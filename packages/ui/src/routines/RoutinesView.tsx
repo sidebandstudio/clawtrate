@@ -55,7 +55,6 @@ import { Calendar } from "./Calendar.tsx";
 import { useKeyedRead, type Read } from "./read.ts";
 import { shownStamp } from "../stamp.ts";
 import {
-  fullWhen,
   ownerOf,
   routineZone,
   runKey,
@@ -67,6 +66,7 @@ import {
   zoneCity,
   zoneWords,
 } from "./schedule.ts";
+import { nextRunWords, omittedWords, ordered, scheduleLine, zoneOf } from "./words.ts";
 import "./routines.css";
 
 export type RoutinesMode = "list" | "day" | "3day" | "week";
@@ -104,29 +104,6 @@ function useNow(): number {
   }, []);
   return now;
 }
-
-/** Enabled routines by next run, then paused ones by name (automation.md section 3). */
-export function ordered(routines: Routine[]): Routine[] {
-  return [...routines].sort((a, b) =>
-    a.enabled !== b.enabled
-      ? a.enabled
-        ? -1
-        : 1
-      : a.enabled
-        ? (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity) || a.name.localeCompare(b.name)
-        : a.name.localeCompare(b.name),
-  );
-}
-
-/** The schedule as a row and the page say it, with its zone: "Weekdays at 8:00 AM, New York". */
-export function scheduleLine(routine: Routine): { text: string; written: boolean } {
-  const words = scheduleWords(routine.schedule);
-  const zone = zoneWords(routine.schedule);
-  return { text: zone ? `${words.text}, ${zone}` : words.text, written: words.written };
-}
-
-/** The zone a routine's times are said in: its own, else the viewer's. */
-const zoneOf = (routine: Routine) => routineZone(routine.schedule) ?? viewerZone();
 
 function lastWords(routine: Routine, now: number): { text: string; failed: boolean } {
   if (routine.lastRunAt === null) return { text: "No runs yet", failed: false };
@@ -526,7 +503,6 @@ function Page({
     when(routine.nextRunAt, now, tz) !== when(routine.nextRunAt, now, viewer)
       ? `${when(routine.nextRunAt, now, viewer).replace(/^\S+ /u, "")} your time`
       : null;
-  const ranOnce = routine.schedule.kind === "at" && routine.lastRunAt !== null;
   return (
     <>
       <p className="r-state" role="status" data-testid="routine-state">
@@ -586,9 +562,9 @@ function Page({
           <div>
             <dt>Next run</dt>
             <dd data-testid="routine-next">
-              {routine.nextRunAt !== null && routine.enabled ? (
+              {nextRunWords(routine, now)}
+              {routine.nextRunAt !== null && routine.enabled && (
                 <>
-                  {fullWhen(routine.nextRunAt, now, zoneOf(routine))}
                   {tz && !nextYours && <small>{zoneCity(tz)} time</small>}
                   {nextYours && <small>{nextYours}</small>}
                   {!tz && (
@@ -599,12 +575,6 @@ function Page({
                     </small>
                   )}
                 </>
-              ) : !routine.enabled ? (
-                "None while paused"
-              ) : ranOnce ? (
-                "None: it ran once and is done"
-              ) : (
-                "None scheduled"
               )}
             </dd>
           </div>
@@ -1311,10 +1281,7 @@ export function RoutinesView({
             {store.omitted > 0 && (
               <Note testId="routines-omitted">
                 <p>
-                  <strong>
-                    The gateway has {store.omitted} more{" "}
-                    {store.omitted === 1 ? "routine" : "routines"} than Clawtrate keeps.
-                  </strong>{" "}
+                  <strong>{omittedWords(store.omitted)}</strong>{" "}
                   {nav.bot === null
                     ? "Choose a bot to see all of its routines."
                     : botRead.status === "ready" && botRead.value.omitted === 0

@@ -69,6 +69,7 @@ import {
   shownArchived,
   shownTitle,
   spokenTaskWords,
+  stillGone,
   stillOn,
   TASK_ACTION_WORDS as W,
   taskSheet,
@@ -80,7 +81,7 @@ import {
 import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
-import { useReduceMotion } from "./Creature.tsx";
+import { useReduceMotion } from "./motion.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { Button, Txt } from "./ui.tsx";
 
@@ -421,26 +422,34 @@ export function useTaskActions({
           const kept = { drafts, questions, attached };
           const place = draftKey(at, task.key);
           // A draft the store didn't let go of is said, tried once more, then offered again; its
-          // line stays when the deleted task's chat closes.
-          const clear = () =>
-            forgetDeletedTask(kept, place).then(
+          // line stays when the deleted task's chat closes. Once the key is another session's, the
+          // words kept there are that one's, and nothing goes.
+          const clear = async () => {
+            if (replacedSince(held, listedNow())) return true;
+            return forgetDeletedTask(kept, place).then(
               () => true,
               () => false,
             );
-          const keptAgain = (): Notice => ({
+          };
+          const keptAgain: Notice = {
             text: W.draftKeptAgain(task.title),
             tone: "danger",
-            retry: () =>
+            // Only where the list says whose the key is now; a line come since is left alone.
+            retry: () => {
+              const why = notHere(at);
+              if (why) return tell({ ...keptAgain, text: why });
               void clear().then((cleared) => {
-                if (!cleared) tell(keptAgain());
-                else if (mounted.current) setNotice(null);
-              }),
-          });
+                if (!mounted.current) return;
+                if (!cleared) return say(keptAgain.text);
+                setNotice((was) => (was?.retry === keptAgain.retry ? null : was));
+              });
+            },
+          };
           let cleared = await clear();
           if (!cleared) {
             tell({ text: W.draftKept(task.title), tone: "danger" });
             cleared = await clear();
-            if (!cleared) tell(keptAgain());
+            if (!cleared) tell(keptAgain);
           }
           if (listed) await afterRemoval(held, at, cleared ? TASK_SAID.deleted(task.title) : null);
           else goneFromArchive(task);
@@ -539,7 +548,13 @@ export function useTaskActions({
           setNotice(null);
           // This attempt, by itself: a later rename of the task takes its place, and what becomes
           // of this one then changes nothing.
-          const attempt: Renaming = { key: task.key, label, from: task.title, status: "sending" };
+          const attempt: Renaming = {
+            key: task.key,
+            sessionId: task.sessionId,
+            label,
+            from: task.title,
+            status: "sending",
+          };
           setRenames((all) => [...all.filter((each) => each.key !== task.key), attempt]);
           void run(W.renameFailed(task.title), async () => {
             try {
@@ -570,6 +585,7 @@ export function useTaskActions({
         now={now}
         onRead={(read) => {
           archivedRead.current = read;
+          if (read) setGone((all) => stillGone(all, read));
         }}
         onHold={(task, at) => {
           const why = notHere(at);
@@ -586,8 +602,8 @@ export function useTaskActions({
   };
 }
 
-/** The line under the list after an action: its words, Restore when it has one, and Dismiss. */
-function TaskNotice({
+/** The line under a list after an action: its words, Restore when it has one, and Dismiss. */
+export function TaskNotice({
   notice,
   onRestore,
   onDismiss,

@@ -234,17 +234,22 @@ export function UseAnotherGateway({
   label?: string;
   testID?: string;
 }) {
-  const { send, drafts, attached } = useRuntime();
+  const { client, send, drafts, attached, arrangements, reads } = useRuntime();
   const [status, setStatus] = useState<"idle" | "forgetting" | "failed">("idle");
   const pending = useRef(false);
   const forget = async () => {
     if (pending.current) return;
     pending.current = true;
     setStatus("forgetting");
+    // Who the gateway is, as it was before the disconnect forgets it.
+    const gatewayId = client.state.connection.gatewayId;
     const forgotten = await forgetGateway(send, gatewayUrl, onForgotten, {
-      // The words and the files written for it.
+      // The words and the files written for it, how this phone arranged its bots, and what it
+      // read there.
       forget: () => {
         attached.forget();
+        arrangements.forget();
+        if (gatewayId !== null) reads.forget(gatewayId);
         return drafts.forget();
       },
     });

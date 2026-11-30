@@ -51,6 +51,7 @@ export const LIVE_SCENES = [
   "run-failed",
   "not-run-api-key",
   "not-run-other",
+  "not-run-setting-up",
   "not-run-files-gone",
   "not-run-computer-use",
   "not-run-computer-use-repeat",
@@ -941,6 +942,22 @@ export function liveScene(
         }),
         steps: [],
       };
+    // A task's first message the gateway couldn't run while the task was still being set up
+    // (#1314, OpenClaw 2026.11.11 and 2026.11.12): its words, which the card doesn't show.
+    case "not-run-setting-up":
+      return {
+        initial: withRun(base, now, {
+          state: "failed",
+          reportedStartAt: null,
+          endedAt: now - 2 * SECOND,
+          error: {
+            message:
+              "SessionMutationAuthorizationChangedError: session changed before sessions.create; retry the request",
+            kind: null,
+          },
+        }),
+        steps: [],
+      };
     case "not-run-files-gone": {
       const anchor = "retry-file-message";
       const state = withRun(base, now, {
@@ -1228,6 +1245,13 @@ export function liveCommand(
 ): Promise<unknown> | undefined {
   const now = Date.now();
   const update = (change: (t: Transcript) => Transcript) => set(withTranscript(get(), change));
+  /** The conversation a command names, when the fixture holds it; else the open task, as before. */
+  const updateAt = (key: string, change: (t: Transcript) => Transcript) => {
+    const state = get();
+    const current = state.transcripts[key];
+    if (!current) return update(change);
+    set({ ...state, transcripts: { ...state.transcripts, [key]: change(current) } });
+  };
   switch (command.type) {
     case "requestAccess": {
       set(upgrade(get(), { status: "requesting" }));
@@ -1249,7 +1273,7 @@ export function liveCommand(
         const file = files.get(each);
         return file ? [file] : [];
       });
-      update((transcript) => {
+      updateAt(command.key, (transcript) => {
         const active = transcript.runs.find((each) =>
           ["running", "waiting", "stopping"].includes(each.state),
         );

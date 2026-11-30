@@ -26,7 +26,7 @@
         - listitem:
           - button "Archived"
     - listitem:
-      - button "Marlow, waiting for you, 1 task, editing": Marlow editing
+      - button "Marlow, waiting for you, editing": Marlow editing
       - button "More for Marlow"
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research

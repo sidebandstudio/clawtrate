@@ -36,7 +36,6 @@ import {
 } from "../src/presentation/composer.ts";
 import {
   creationRow,
-  endingRow,
   outgoingLabel,
   outgoingRow,
   spokenState,
@@ -128,9 +127,44 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
     expect(online("queued")).toBe("waiting | Queued | Cancel=cancelQueued");
     // The phone draws no question: the row says where it is answered.
     expect(online("held")).toBe(
-      "waiting | Held until you answer | Answer it in Clawtrate on your computer. | Cancel=cancelQueued",
+      "waiting | Held until you answer | Answer it in Clawtrate on your computer. | Edit=takeBackMessage,Cancel=cancelQueued",
     );
   });
+
+  it("a message stopped before it ran says why and offers Send again through the existing retry", () => {
+    const stopped = message("not-sent", {
+      notSentReason: "stopped-before-it-ran",
+      error: "The earlier send was aborted.",
+    });
+    expect(said(outgoingRow(stopped, true))).toBe(
+      "waiting | Not sent | Stopped before it reached the bot. Send it again if you still want it. | Send again=retryMessage,Remove=deleteMessage",
+    );
+    expect(outgoingRow(stopped, true, false).actions).toEqual([
+      { label: "Remove", command: "deleteMessage" },
+    ]);
+  });
+
+  it.each([
+    ["unknown", "Not known whether the gateway received it"],
+    ["unconfirmed", "The gateway took it, but its history doesn't show it"],
+  ] as const)(
+    "an earlier delivery marked %s keeps its words and resend path",
+    (earlierDelivery, words) => {
+      const earlier = message(earlierDelivery, {
+        earlierDelivery,
+        error: "Send the same message again.",
+      });
+      const row = outgoingRow(earlier, true);
+      expect(row.caption).toBe(words);
+      expect(outgoingLabel(row)).toContain(words);
+      expect(row.reason).toBeNull();
+      expect(row.actions).toEqual([
+        { label: "Resend", command: "retryMessage" },
+        { label: "Delete", command: "deleteMessage" },
+      ]);
+      expect(outgoingRow({ ...earlier, status: "sending" }, true).caption).toBe("Sending");
+    },
+  );
 
   it("VoiceOver hears each message's own state: Sending, Sends when reconnected, then Sent once the gateway accepted it or history holds it", () => {
     const status = (each: OutgoingMessage, connected = true) => outgoingRow(each, connected).status;
@@ -202,6 +236,25 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
     ]);
   });
 
+  it("F-280, F-421: a queued one offers Send now only while its run goes on, not while it stops; held, Edit; where the connection doesn't write, only Cancel", () => {
+    const shelf = (state: Run["state"], status: OutgoingStatus, writes = true) =>
+      withOutgoing(
+        [],
+        transcript({ runs: [run(state)], outbox: [message(status, { mode: "queue" })] }),
+        true,
+        "Otto",
+        writes,
+      ).map((row) => (row.kind === "outgoing" ? said(row) : row.kind));
+    expect(shelf("running", "queued")).toEqual([
+      "waiting | Queued | Send now=sendQueuedNow,Cancel=cancelQueued",
+    ]);
+    expect(shelf("stopping", "queued")).toEqual(["waiting | Queued | Cancel=cancelQueued"]);
+    expect(shelf("running", "queued", false)).toEqual(["waiting | Queued | Cancel=cancelQueued"]);
+    expect(shelf("running", "held", false)).toEqual([
+      "waiting | Held until you answer | Answer it in Clawtrate on your computer. | Cancel=cancelQueued",
+    ]);
+  });
+
   it("F-287: one written offline is marked to send after reconnect, until it has gone", () => {
     for (const status of ["sending", "awaiting-access"] as const)
       expect(said(outgoingRow(message(status), false))).toBe("waiting | Sends when reconnected");
@@ -212,7 +265,17 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
 describe("where your messages go among the chat's rows", () => {
   const history: ChatRow = { kind: "bot", id: "a-1", text: "Earlier answer" };
   const live: ChatRow = { kind: "bot", id: "live:run-1", text: "Writing…" };
-  const running: ChatRow = { kind: "running", id: "running", text: "Thinking", tone: "live" };
+  const running: ChatRow = {
+    kind: "running",
+    id: "running",
+    text: "Thinking",
+    name: "Otto",
+    tone: "live",
+    state: "thinking",
+    badge: null,
+    shimmer: true,
+    callId: null,
+  };
   const ids = (rows: ReturnType<typeof withOutgoing>) => rows.map((row) => row.id);
 
   it("each before the reply of the run it started, a steer after the reply it joined, those that wait last", () => {
@@ -231,6 +294,65 @@ describe("where your messages go among the chat's rows", () => {
       "Otto",
     );
     expect(ids(shown)).toEqual(["a-1", "first", "live:run-1", "steer", "running", "later"]);
+  });
+
+  it("with two runs' replies waiting for history, each steer right after its own run's reply, and each message before its run's", () => {
+    const ended: ChatRow = { kind: "bot", id: "live:run-1", text: "The first answer." };
+    const next: ChatRow = { kind: "bot", id: "live:run-2", text: "Writing…" };
+    const shown = (rows: ChatRow[], second: Run["state"]) =>
+      ids(
+        withOutgoing(
+          rows,
+          transcript({
+            runs: [run("completed", { id: "run-1" }), run(second, { id: "run-2" })],
+            outbox: [
+              message("sent", { id: "first", runId: "run-1" }),
+              message("sent", { id: "steer-1", mode: "steer", runId: "run-1" }),
+              message("sent", { id: "second", runId: "run-2" }),
+              message("sent", { id: "steer-2", mode: "steer", runId: "run-2" }),
+            ],
+          }),
+          true,
+          "Otto",
+        ),
+      );
+    const placed = ["a-1", "first", "live:run-1", "steer-1", "second", "live:run-2", "steer-2"];
+    // The second run goes on: its steer after the rest, before the line that says what it does.
+    expect(shown([history, ended, next, running], "running")).toEqual([...placed, "running"]);
+    // Both ended: each after its own reply.
+    expect(shown([history, ended, next], "completed")).toEqual(placed);
+  });
+
+  it("F-616: an ended run without live text keeps its joined steer and stop note before the next run", () => {
+    const prompt = message("sent", { id: "first", runId: "run-1" });
+    const steer = message("sent", { id: "steer", mode: "steer", runId: "run-1", steer: "joined" });
+    const next = message("sent", { id: "second", runId: "run-2" });
+    const reply: ChatRow = { kind: "bot", id: "live:run-2", text: "The second answer." };
+    const ended = run("stopped", { messageId: prompt.id, outcomeKnown: true });
+
+    for (const second of ["running", "completed"] as const) {
+      const status = second === "running" ? [running] : [];
+      for (const first of [[prompt], []]) {
+        const shown = withOutgoing(
+          [history, reply, ...status],
+          transcript({
+            runs: [ended, run(second, { id: "run-2", messageId: next.id })],
+            outbox: [...first, steer, next],
+          }),
+          true,
+          "Otto",
+        );
+        expect(ids(shown)).toEqual([
+          "a-1",
+          ...first.map((message) => message.id),
+          "steer",
+          "ending:run-1",
+          "second",
+          "live:run-2",
+          ...status.map((row) => row.id),
+        ]);
+      }
+    }
   });
 
   it("with nothing running, after history", () => {
@@ -353,35 +475,6 @@ describe("where Send goes", () => {
     // Offline, once named: what is written goes to core's outbox.
     expect(sendWait(stamp("gw-1"), at("gw-1", "gw-1", "reconnecting"))).toBeNull();
     expect(sendWait(stamp(null), at(null, null, "reconnecting"))).toBe("waiting");
-  });
-});
-
-describe("how a run you stopped ended (F-097)", () => {
-  const ending = (last: Run, runs: Run[] = []) =>
-    endingRow(transcript({ runs: [...runs, last] }), "Otto")?.text ?? null;
-  const stopped = { stopRequestedAt: 5, outcomeKnown: true };
-
-  it("says it stopped, as the desktop's note does, once the gateway confirmed", () => {
-    expect(ending(run("stopped", stopped))).toBe("Stopped. Completed actions are not undone.");
-    expect(ending(run("stopped", { ...stopped, startedAt: 0, endedAt: 12_000 }))).toBe(
-      "Stopped after 12s. Completed actions are not undone.",
-    );
-    expect(ending(run("stopped", { stopRequestedAt: 5, outcomeKnown: false }))).toBe(
-      "Stop requested. The gateway has not confirmed that the turn stopped.",
-    );
-    expect(ending(run("completed", { finishedBeforeStop: true }))).toBe(
-      "Finished before Stop took effect. The turn completed normally.",
-    );
-    expect(ending(run("stopped", { ...stopped, stoppedForTimeouts: 3 }))).toBe(
-      "Stopped after 3 tool calls in a row timed out. The machine Otto works on may not be responding. Completed actions are not undone.",
-    );
-  });
-
-  it("says nothing for a run stopped elsewhere, one still going, or one a later run followed", () => {
-    expect(ending(run("stopped", { stopRequestedAt: null, outcomeKnown: true }))).toBeNull();
-    expect(ending(run("stopping", stopped))).toBeNull();
-    expect(ending(run("completed"))).toBeNull();
-    expect(ending({ ...run("completed"), id: "run-2" }, [run("stopped", stopped)])).toBeNull();
   });
 });
 

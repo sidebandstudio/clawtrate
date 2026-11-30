@@ -27,7 +27,9 @@ import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as ActionCardModule from "../src/components/ActionCard.tsx";
 import type * as MarkdownModule from "../src/components/Markdown.tsx";
+import type * as MessagedCardModule from "../src/components/MessagedCard.tsx";
 import type * as MessageActionsModule from "../src/components/MessageActions.tsx";
+import type * as StatusLineModule from "../src/components/StatusLine.tsx";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts } from "../src/drafts.ts";
@@ -44,7 +46,10 @@ type Sheet = {
 const native = vi.hoisted(() => ({
   sheets: [] as Sheet[],
   copied: [] as string[],
-  /** What was drawn, in order: a message, its markdown, your words, an action's card. */
+  /**
+   * What was drawn, in order: a message, its markdown, your words, an action's card, a message
+   * between bots, the status line.
+   */
   drew: [] as string[],
   /** The addresses handed to the system to open. */
   opened: [] as string[],
@@ -134,6 +139,17 @@ vi.mock("../src/components/MessageActions.tsx", async (load) => {
     },
   };
 });
+vi.mock("../src/components/StatusLine.tsx", async (load) => {
+  const { createElement } = await import("react");
+  const real = await load<typeof StatusLineModule>();
+  return {
+    ...real,
+    StatusLine: (props: Parameters<typeof real.StatusLine>[0]) => {
+      native.drew.push(`line ${props.line.text}`);
+      return createElement(real.StatusLine, props);
+    },
+  };
+});
 vi.mock("../src/components/ActionCard.tsx", async (load) => {
   const { createElement } = await import("react");
   const real = await load<typeof ActionCardModule>();
@@ -142,6 +158,18 @@ vi.mock("../src/components/ActionCard.tsx", async (load) => {
     ActionCard: (props: Parameters<typeof real.ActionCard>[0]) => {
       native.drew.push(`card ${props.row.id}`);
       return createElement(real.ActionCard, props);
+    },
+  };
+});
+
+vi.mock("../src/components/MessagedCard.tsx", async (load) => {
+  const { createElement } = await import("react");
+  const real = await load<typeof MessagedCardModule>();
+  return {
+    ...real,
+    MessagedCard: (props: Parameters<typeof real.MessagedCard>[0]) => {
+      native.drew.push(`messaged ${props.viewKey}`);
+      return createElement(real.MessagedCard, props);
     },
   };
 });
@@ -260,6 +288,7 @@ async function opened(history: unknown[] = HISTORY, first: Screen = {}) {
       return session.apply(command);
     },
     redact: secrets.redact,
+    redactExcerpt: secrets.excerpt,
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts: createDrafts(memoryStorage(), client.store),
     // Files have checks of their own (attachments.test.ts).
@@ -308,7 +337,7 @@ async function opened(history: unknown[] = HISTORY, first: Screen = {}) {
     return emit("assistant", { text: written, delta: more });
   };
   await emit("lifecycle", { phase: "start" });
-  return { client, renderer, secrets, emit, stream, redraw };
+  return { client, gateway, renderer, secrets, emit, stream, redraw };
 }
 
 function textOf(node: ReactTestInstance | string): string {
@@ -323,12 +352,13 @@ const one = (renderer: ReactTestRenderer, id: string, within?: ReactTestInstance
   expect(found, id).toHaveLength(1);
   return found[0]!;
 };
-const press = (node: ReactTestInstance) => act(async () => node.props.onPress());
+/** A press, with the event React Native hands it. */
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 /** Touch and hold, the conversation still under the finger. */
 const hold = (node: ReactTestInstance) =>
   act(async () => {
-    node.props.onPressIn();
-    node.props.onLongPress();
+    node.props.onPressIn({ nativeEvent: {} });
+    node.props.onLongPress({ nativeEvent: {} });
   });
 /** Choose in the last sheet by the words on its button. */
 async function choose(label: string) {
@@ -434,6 +464,88 @@ describe("#55: a long chat while a reply streams", () => {
     // The streaming reply is drawn again, with what it wrote; nothing else is.
     expect(native.drew).toEqual(["message live", "markdown Looking at the backups."]);
     expect(all(renderer, "turn-bot").map(textOf)).toContain("Looking at the backups.");
+    client.stop();
+  });
+
+  it("F-439: draws again only the Messaged card whose recipient's run changed, and none while the reply streams", async () => {
+    const send = (id: string, agentId: string, runId: string, seq: number) => [
+      assistant(`s${seq}`, seq, [
+        {
+          type: "toolCall",
+          id,
+          name: "sessions_send",
+          arguments: { agentId, message: `Have a look, ${agentId}.`, timeoutSeconds: 0 },
+        },
+      ]),
+      {
+        role: "toolResult",
+        toolCallId: id,
+        toolName: "sessions_send",
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              status: "accepted",
+              runId,
+              sessionKey: `agent:${agentId}:main`,
+            }),
+          },
+        ],
+        details: { sessionKey: `agent:${agentId}:main` },
+        isError: false,
+        timestamp: AT + (seq + 1) * 1000,
+        __openclaw: { id: `t${seq}`, seq: seq + 1, runId: "run-0" },
+      },
+    ];
+    const history = [
+      ...HISTORY,
+      ...send("m1", "marlow", "run-m", 6),
+      ...send("m2", "pip", "run-p", 8),
+    ];
+    const { client, gateway, renderer, stream } = await opened(history);
+    await until(() => all(renderer, "messaged-card").length === 2);
+    await stream("Looking");
+    await until(() => all(renderer, "turn-bot").some((node) => textOf(node) === "Looking"));
+    native.drew = [];
+    await stream(" again.");
+    expect(native.drew).toEqual(["message live", "markdown Looking again."]);
+    native.drew = [];
+    // Pip's run starts: its card alone is drawn again, Working.
+    await act(async () => {
+      gateway.emit(
+        "agent",
+        agentEvent("run-p", 1, "lifecycle", { phase: "start" }, "agent:pip:main"),
+      );
+      await sleep(20);
+    });
+    expect(native.drew).toEqual(["messaged call:m2"]);
+    expect(
+      all(renderer, "messaged-toggle").map((node) => node.props.accessibilityLabel as string),
+      // The gateway listed no bots here: each is named by its id, as on the desktop.
+    ).toEqual([
+      "Messaged marlow: Have a look, marlow. Sent.",
+      "Messaged pip: Have a look, pip. Working.",
+    ]);
+    client.stop();
+  });
+
+  it("draws the status line again only when its phrase changes, and nothing else for it", async () => {
+    const { client, renderer, stream, emit } = await opened();
+    await stream("Looking at");
+    await until(() => all(renderer, "turn-bot").some((node) => textOf(node) === "Looking at"));
+    // Drawn once for each phrase it has said.
+    const said = native.drew.filter((each) => each.startsWith("line"));
+    expect(said.slice(-2)).toEqual(["line Thinking", "line Writing"]);
+    expect(new Set(said).size).toBe(said.length);
+    native.drew = [];
+    // The reply streams on, the phrase the same: the line isn't drawn again.
+    await stream(" the backups.");
+    expect(native.drew).toEqual(["message live", "markdown Looking at the backups."]);
+    native.drew = [];
+    // An action starts: the line alone is drawn again, with its words.
+    await emit("tool", { phase: "start", name: "exec", toolCallId: "c9", args: { command: "ls" } });
+    expect(native.drew).toEqual([`line ${textOf(one(renderer, "running-text"))}`]);
+    expect(native.drew).not.toEqual(["line Writing"]);
     client.stop();
   });
 
@@ -572,6 +684,46 @@ describe("#55: a long chat while a reply streams", () => {
     expect(textOf(one(renderer, "reply-bar"))).toContain("Replying to Pip");
     client.stop();
   });
+  it("reads the rows' order only for a row whose height changed while a reader's place can be returned to, not for each row's first layout", async () => {
+    const history = Array.from({ length: 40 }, (_, i) =>
+      i % 2 === 0
+        ? user(`u${i}`, i + 1, `Question ${i}`)
+        : assistant(`a${i}`, i + 1, [words(`Answer ${i}`)]),
+    );
+    const { client, renderer } = await opened(history);
+    // Each time the rows' order is made: the rows mapped to their keys (`rowKey`).
+    let reads = 0;
+    const map = Array.prototype.map;
+    const spy = vi.spyOn(Array.prototype, "map").mockImplementation(function (
+      this: unknown[],
+      ...args: Parameters<typeof map>
+    ) {
+      if (args[0].name === "rowKey") reads += 1;
+      return map.apply(this, args);
+    });
+    try {
+      // Every view that reports its layout but the conversation's own, not measured yet.
+      const rows = renderer.root.findAll(
+        (node) =>
+          typeof node.type === "string" &&
+          typeof node.props.onLayout === "function" &&
+          node.props.testID !== "transcript",
+      );
+      expect(rows.length).toBeGreaterThan(20);
+      let y = 0;
+      await act(async () => {
+        for (const row of rows) {
+          row.props.onLayout({ nativeEvent: { layout: { x: 0, y, width: 390, height: 40 } } });
+          y += 40;
+        }
+      });
+      expect(reads).toBe(0);
+    } finally {
+      spy.mockRestore();
+      client.stop();
+    }
+  });
+
   it("a link whose address carries a credential only encoded stops being one once it is learned: at the next draw, and pressed or held before it", async () => {
     const encoded = TOKEN.replace("-", "%2D");
     const history = [
@@ -583,14 +735,14 @@ describe("#55: a long chat while a reply streams", () => {
     const [link] = links(renderer);
     expect(link).toBeDefined();
     // Its address held open in its sheet, and the link as the reader last saw it.
-    await act(async () => link!.props.onLongPress());
+    await act(async () => link!.props.onLongPress({ nativeEvent: {} }));
     expect(native.sheets).toHaveLength(1);
 
     // The device learns it: the bot's words don't carry it as written, so they don't change.
     secrets.learn("connection", JSON.stringify({ token: TOKEN }));
     await choose(LINK_WORDS.copy);
-    await act(async () => link!.props.onPress());
-    await act(async () => link!.props.onLongPress());
+    await act(async () => link!.props.onPress({ nativeEvent: {} }));
+    await act(async () => link!.props.onLongPress({ nativeEvent: {} }));
     expect(native.copied).toEqual([]);
     expect(native.opened).toEqual([]);
     expect(native.sheets).toHaveLength(1);

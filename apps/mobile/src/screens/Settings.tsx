@@ -5,7 +5,7 @@
 // Disconnect, which keeps the pairing, Reconnect, and Use another gateway, which
 // forgets this one. Conversation and Advanced hold device settings.
 
-import type { ClawtrateState } from "@clawtrate/core";
+import type { ClawtrateState, UsagePeriod } from "@clawtrate/core";
 import { isCleartext, scopeWords } from "../presentation/connect-words.ts";
 import {
   addressWords,
@@ -21,15 +21,18 @@ import {
   type DeviceSwitch,
 } from "../presentation/gateway-state.ts";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Modal, Pressable, ScrollView, Switch, View } from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Access } from "../components/Access.tsx";
-import { BackIcon, CloseIcon } from "../components/icons.tsx";
+import { BackIcon, ChevronIcon, CloseIcon } from "../components/icons.tsx";
 import { FONT_LICENSES } from "../font-licenses.ts";
 import { Cleartext, UseAnotherGateway } from "./Connect.tsx";
 import { Button, Dot, RoundButton, Txt } from "../components/ui.tsx";
 import { DEVICE_NAME } from "../host/index.ts";
 import { useRuntime } from "../runtime.ts";
+import { Usage, USAGE_TITLE } from "./Usage.tsx";
+import type { Panes } from "../presentation/panes.ts";
+import { useReduceMotion } from "../components/motion.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 
 /** Where the embedded fonts' licenses are read. */
@@ -163,11 +166,17 @@ function DeviceSwitchRow({ setting, shown }: { setting: DeviceSwitch; shown: boo
 
 export function Settings({
   state,
+  now,
   visible,
   onClose,
   onForget,
+  layout,
+  fullScreen = false,
 }: {
-  state: Pick<ClawtrateState, "connection" | DeviceSwitch["stateKey"]>;
+  state: Pick<ClawtrateState, "connection" | "discovery" | "bots" | DeviceSwitch["stateKey"]>;
+  now: number;
+  layout?: Panes;
+  fullScreen?: boolean;
   visible: boolean;
   onClose: () => void;
   /** After Use another gateway: the address screen. */
@@ -177,39 +186,81 @@ export function Settings({
   const { send, redact } = useRuntime();
   const { c } = useTheme();
   const [licenses, setLicenses] = useState(false);
+  const [usage, setUsage] = useState<{ botId: string | null; period: UsagePeriod } | null>(null);
+  const reduceMotion = useReduceMotion(true);
+  if (!visible && (usage || licenses)) {
+    setUsage(null);
+    setLicenses(false);
+  }
+  const split = layout?.kind === "split" && usage !== null ? layout : null;
+  const close = () => {
+    setUsage(null);
+    setLicenses(false);
+    onClose();
+  };
+  const back = () => {
+    if (usage?.botId) setUsage({ ...usage, botId: null });
+    else {
+      setUsage(null);
+      setLicenses(false);
+    }
+  };
   const { label: status, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
   const problem = gatewayProblem(connection);
   const actions = gatewayActions(connection);
   const server = serverWords(connection);
   const pairing = pairingNote(connection);
+  const header = (title: string, backLabel?: string, canClose = true) => (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        padding: S["space-4"],
+        gap: S["space-3"],
+      }}
+    >
+      {backLabel && (
+        <RoundButton
+          label={backLabel}
+          onPress={back}
+          testID={licenses ? "licenses-back" : "usage-back"}
+        >
+          <BackIcon color={c.text} />
+        </RoundButton>
+      )}
+      <Txt size={22} weight="strong" accessibilityRole="header" style={{ flex: 1 }}>
+        {title}
+      </Txt>
+      {canClose && (
+        <RoundButton label={W.close} onPress={close} testID="settings-close">
+          <CloseIcon color={c.text} />
+        </RoundButton>
+      )}
+    </View>
+  );
+  const settingsShown = !usage || split !== null;
+  const outerEdges = fullScreen
+    ? (["top", "bottom", "left", "right"] as const)
+    : (["bottom", "left", "right"] as const);
   return (
     <Modal
       visible={visible}
-      animationType="slide"
-      presentationStyle="pageSheet"
-      onRequestClose={onClose}
+      animationType={reduceMotion ? "none" : "slide"}
+      presentationStyle={fullScreen ? "fullScreen" : "pageSheet"}
+      onRequestClose={close}
     >
-      <SafeAreaView edges={["bottom", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            padding: S["space-4"],
-            gap: S["space-3"],
-          }}
-        >
-          {licenses && (
-            <RoundButton label={W.title} onPress={() => setLicenses(false)} testID="licenses-back">
-              <BackIcon color={c.text} />
-            </RoundButton>
-          )}
-          <Txt size={22} weight="strong" accessibilityRole="header" style={{ flex: 1 }}>
-            {licenses ? LICENSES_TITLE : W.title}
-          </Txt>
-          <RoundButton label={W.close} onPress={onClose} testID="settings-close">
-            <CloseIcon color={c.text} />
-          </RoundButton>
-        </View>
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }]} />
+      <SafeAreaView
+        edges={split ? ["top", "bottom", "left"] : outerEdges}
+        style={
+          split
+            ? [StyleSheet.absoluteFill, { width: split.list.width }]
+            : { flex: 1, display: settingsShown ? "flex" : "none" }
+        }
+        accessibilityElementsHidden={!settingsShown}
+        importantForAccessibility={settingsShown ? "auto" : "no-hide-descendants"}
+      >
+        {header(licenses ? LICENSES_TITLE : W.title, licenses ? W.title : undefined, !usage)}
         {/* Each page has its own key, so each opens at its start: one scroll view
             for both would open the licenses as far down as Settings was. */}
         {licenses ? (
@@ -235,6 +286,27 @@ export function Settings({
             testID="settings"
             contentContainerStyle={{ padding: S["space-4"], gap: S["space-4"] }}
           >
+            <Pressable
+              testID="usage-open"
+              accessibilityRole="button"
+              accessibilityLabel={USAGE_TITLE}
+              onPress={() => setUsage({ botId: null, period: "week" })}
+              style={({ pressed }) => ({
+                minHeight: TOUCH.taskRow,
+                flexDirection: "row",
+                alignItems: "center",
+                paddingVertical: S["space-2"],
+                paddingHorizontal: S["space-4"],
+                gap: S["space-2"],
+                borderRadius: S["radius-lg"],
+                backgroundColor: pressed ? c["bg-selected"] : c["bg-bubble"],
+              })}
+            >
+              <Txt weight="medium" style={{ flex: 1 }}>
+                {USAGE_TITLE}
+              </Txt>
+              <ChevronIcon color={c["text-faint"]} />
+            </Pressable>
             <Txt size={S["text-sm"]} color="text-faint">
               {W.gateway}
             </Txt>
@@ -350,12 +422,42 @@ export function Settings({
             <Button
               label={LICENSES_TITLE}
               variant="quiet"
-              onPress={() => setLicenses(true)}
+              onPress={() => {
+                setUsage(null);
+                setLicenses(true);
+              }}
               testID="licenses-open"
             />
           </ScrollView>
         )}
       </SafeAreaView>
+      {visible && usage && (
+        <SafeAreaView
+          edges={split ? ["top", "bottom", "right"] : outerEdges}
+          style={
+            split
+              ? [
+                  StyleSheet.absoluteFill,
+                  { left: split.chat.x, width: split.chat.width },
+                  !split.atFold && {
+                    borderLeftWidth: StyleSheet.hairlineWidth,
+                    borderLeftColor: c.border,
+                  },
+                ]
+              : { flex: 1 }
+          }
+        >
+          {header(USAGE_TITLE, usage.botId === null ? W.title : USAGE_TITLE)}
+          <Usage
+            state={state}
+            now={now}
+            botId={usage.botId}
+            period={usage.period}
+            onPeriod={(period) => setUsage({ ...usage, period })}
+            onBot={(botId) => setUsage({ ...usage, botId })}
+          />
+        </SafeAreaView>
+      )}
     </Modal>
   );
 }

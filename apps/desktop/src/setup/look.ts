@@ -44,9 +44,6 @@ export const LIMITS = {
 export const FILE_CHECK_MS = 2_000;
 const MAX_MANIFEST_BYTES = 64 * 1024;
 
-/** The steps the person sees: "Finding OpenClaw", "Checking its version", "Asking the gateway". */
-export const LOOK_STEPS = 3;
-
 /**
  * A gateway the look found and Connect may pair with: the facts the host's
  * dialog shows and checks again. Its identities stay in the host, never in a

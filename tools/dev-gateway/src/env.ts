@@ -48,7 +48,6 @@ import {
 
 /** The default instance's ports. Named instances record their own. */
 export const GATEWAY_PORT = DEFAULT_GATEWAY_PORT;
-export const GATEWAY_URL = `ws://127.0.0.1:${GATEWAY_PORT}`;
 export const PROVIDER_PORT = DEFAULT_PROVIDER_PORT;
 export const PROVIDER_ID = "scripted";
 export const IOS_STREAM_HOLD_FILE = "ios-stream-hold";
@@ -80,11 +79,6 @@ export function assertInstanceStateDir(
     const expected = instance === null ? "~/.openclaw-dev" : `~/.openclaw-${profileFor(instance)}`;
     throw new Error(`refusing to use ${path}: this instance lives only in ${expected}`);
   }
-}
-
-/** The default instance's check, kept for its callers. */
-export function assertDevStateDir(path: string, home: string = homedir()): void {
-  assertInstanceStateDir(path, null, home);
 }
 
 /** Variables passed through from the caller's shell. Everything else is dropped. */

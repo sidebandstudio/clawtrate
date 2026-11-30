@@ -2,15 +2,24 @@
 // list on the composer, above the keyboard, and the chip a skill or command becomes. The list is
 // core's read for the task (`readComposerMenu`), asked each time a menu opens or its trigger
 // changes; only the latest answer, for the task and gateway it was asked for, is drawn. It
-// scrolls within a quarter of the window, its rows 44 points at least, wrapping at every text
-// size. Choosing a row keeps the keyboard up (`keyboardShouldPersistTaps`). VoiceOver hears how
-// many match as that changes and at the top of the list. What a row shows and says is scrubbed
-// of any credential this device holds before rows are matched (`shownRows`), and the row chosen
-// is the scrubbed one. The chip is one element, read with its tag, with Remove as its action.
+// scrolls within a quarter of the window, less where the keyboard, the reply bar and the
+// attached files leave little room (`menuMaxHeight`), its rows 44 points at least, wrapping at
+// every text size. Choosing a row keeps the keyboard up (`keyboardShouldPersistTaps`). VoiceOver
+// hears how many match as that changes and at the top of the list. What a row shows and says is
+// scrubbed of any credential this device holds before rows are matched (`shownRows`), and the
+// row chosen is the scrubbed one. The chip is one element, read with its tag, with Remove as its
+// action.
 
 import type { MenuRow } from "@clawtrate/core";
 import { useEffect, useState } from "react";
-import { AccessibilityInfo, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import {
+  AccessibilityInfo,
+  Keyboard,
+  Pressable,
+  ScrollView,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { MENU_WORDS, shown, TAG } from "../../../../packages/ui/src/menu-rows.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import {
@@ -25,6 +34,22 @@ import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { CloseIcon } from "./icons.tsx";
 import { Button, Txt } from "./ui.tsx";
+
+/** How tall the screen's keyboard is now: 0 while it is down, or a hardware keyboard is used. */
+function useKeyboardHeight(): number {
+  const [height, setHeight] = useState(() => Keyboard.metrics()?.height ?? 0);
+  useEffect(() => {
+    const shown = Keyboard.addListener("keyboardWillShow", ({ endCoordinates }) =>
+      setHeight(endCoordinates.height),
+    );
+    const hidden = Keyboard.addListener("keyboardWillHide", () => setHeight(0));
+    return () => {
+      shown.remove();
+      hidden.remove();
+    };
+  }, []);
+  return height;
+}
 
 /** Taps on the screen outside the composer: an open menu closes on one. */
 export type Outside = { tap: () => void; subscribe: (listener: () => void) => () => void };
@@ -97,6 +122,7 @@ export function ComposerMenu({
   error,
   onChoose,
   onRetry,
+  taken,
 }: {
   trigger: "/" | "@";
   query: string;
@@ -104,10 +130,13 @@ export function ComposerMenu({
   error: string | null;
   onChoose: (row: MenuRow) => void;
   onRetry: () => void;
+  /** The height the reply bar and the attached files take beside the keyboard's. */
+  taken: number;
 }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
   const { height } = useWindowDimensions();
+  const keyboard = useKeyboardHeight();
   const listed = rows === null ? null : shownRows(rows, query, redact);
   const count = error === null && listed !== null ? listed.length : null;
   // VoiceOver hears how many match each time that changes, the field keeping the focus.
@@ -149,7 +178,7 @@ export function ComposerMenu({
       ) : (
         <ScrollView
           testID="composer-menu-list"
-          style={{ maxHeight: menuMaxHeight(height) }}
+          style={{ maxHeight: menuMaxHeight(height, keyboard + taken) }}
           // A tap on a row chooses it; the field keeps the keyboard.
           keyboardShouldPersistTaps="always"
         >
@@ -246,7 +275,7 @@ export function TokenChip({ chip, onRemove }: { chip: MenuRow; onRemove: () => v
         testID="token-chip-remove"
         accessibilityRole="button"
         accessibilityLabel={MENU_WORDS.remove(chip)}
-        onPress={onRemove}
+        onPress={() => onRemove()}
         style={{
           width: TOUCH.taskRow,
           minHeight: TOUCH.taskRow,

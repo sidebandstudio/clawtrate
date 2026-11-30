@@ -69,6 +69,7 @@ vi.mock("react-native", async () => {
     }),
     KeyboardAvoidingView: "KeyboardAvoidingView",
     useWindowDimensions: () => native.window,
+    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
       sendAccessibilityEvent: (node: unknown, event: string) => {
@@ -262,7 +263,8 @@ const buttons = (drawn: Drawn, name: string) =>
   );
 const field = (drawn: Drawn) => one(drawn, "composer-field");
 const type = (drawn: Drawn, text: string) => act(async () => field(drawn).props.onChangeText(text));
-const press = (node: ReactTestInstance) => act(async () => node.props.onPress());
+/** A press, with the event React Native hands it. */
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 /** Type a message and press Send. */
 async function sendText(drawn: Drawn, text: string) {
   await type(drawn, text);
@@ -400,12 +402,13 @@ describe("the composer at the foot of a task's chat (F-068)", () => {
     expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: true });
     expect(input.focus).toHaveBeenCalled();
     expect(native.focused).toEqual([input]);
-    // Sent only once the gateway has it: until then, Sending (#4).
-    expect(native.announced).toEqual(["Sending"]);
+    // Sent only once the gateway has it: until then, Sending (#4). The run's start is the
+    // status line's to say.
+    expect(native.announced).toEqual(["Otto is working", "Sending"]);
     expect(field(drawn).props.value).toBe("");
     answer.resolve({ runId: "run-1", status: "started" });
     await settle(() => transcript().outbox[0]?.status === "sent");
-    expect(native.announced).toEqual(["Sending", "Sent"]);
+    expect(native.announced).toEqual(["Otto is working", "Sending", "Sent"]);
     client.stop();
   });
 
@@ -446,26 +449,41 @@ describe("the composer at the foot of a task's chat (F-068)", () => {
     expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: false });
     // Once there, a chat that goes elsewhere, as VoiceOver's scroll takes it, is followed no more.
     await at(2_900, 3_400);
+    // There, what comes in is followed also when a scroll event brings its height first.
+    await sendText(drawn, "And the logs");
+    await at(2_900, 3_700);
+    await at(2_950, 3_700);
+    scroll.scrollToEnd.mockClear();
+    await grow(3_700);
+    expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: false });
+    await at(3_200, 3_700);
+    // Dragged up a point at a time past the near-end margin, the chat has left the end as one
+    // move takes it: what comes in then stays below.
+    await act(async () => view().onScrollBeginDrag());
+    for (let y = 3_199; y >= 3_100; y -= 1) await at(y, 3_700);
+    scroll.scrollToEnd.mockClear();
+    await grow(3_750);
+    expect(scroll.scrollToEnd).not.toHaveBeenCalled();
     const left = async (y: number, height: number) => {
       await at(y, height);
       scroll.scrollToEnd.mockClear();
       await grow(height + 100);
       expect(scroll.scrollToEnd).not.toHaveBeenCalled();
     };
-    await left(1_000, 3_400);
+    await left(1_000, 3_700);
     // Nor on the way there, once the reader drags it, or it has come to rest short of the end.
     await sendText(drawn, "And the backups");
-    await at(1_500, 3_500);
+    await at(1_500, 3_800);
     await act(async () => view().onScrollBeginDrag());
     // At once: what comes in before the drag's first scroll event moves nothing.
     scroll.scrollToEnd.mockClear();
-    await grow(3_550);
+    await grow(3_850);
     expect(scroll.scrollToEnd).not.toHaveBeenCalled();
-    await left(1_400, 3_550);
+    await left(1_400, 3_850);
     await sendText(drawn, "And the rest");
-    await at(1_500, 3_650);
+    await at(1_500, 3_950);
     await act(async () => view().onMomentumScrollEnd());
-    await left(1_400, 3_650);
+    await left(1_400, 3_950);
     client.stop();
   });
 });
@@ -513,6 +531,7 @@ describe("sending (F-075, F-106, F-287)", () => {
     gateway.dropAll();
     await settle(() => client.state.connection.status !== "connected");
     await sendText(drawn, "While you were away");
+    native.announced = native.announced.filter((words) => words !== "Otto is working");
     expect(native.announced).toEqual(["Sends when reconnected"]);
     expect(one(drawn, "outgoing-waiting").props.accessibilityLabel).toBe(
       "While you were away, Sends when reconnected",
@@ -535,7 +554,13 @@ describe("sending (F-075, F-106, F-287)", () => {
     };
     await sendText(drawn, "Try this");
     await settle(() => transcript().outbox[0]?.status === "failed");
-    expect(native.announced).toEqual(["Sending", "Failed to send"]);
+    // The run it would have started ended as the desktop says it (`lifecycleWords`).
+    expect(native.announced).toEqual([
+      "Otto is working",
+      "Sending",
+      "Failed to send",
+      "Otto couldn't finish",
+    ]);
     expect(one(drawn, "outgoing-waiting").props.accessibilityLabel).toBe(
       "Try this, Failed to send",
     );
@@ -1182,7 +1207,8 @@ describe("Stop (F-097)", () => {
     await press(one(drawn, "stop"));
     expect(texts(drawn, "stopping")).toEqual(["Stopping…"]);
     expect(all(drawn, "stop")).toHaveLength(0);
-    expect(native.announced).toEqual(["Sending", "Sent", "Stopping"]);
+    // "Stopping" once: the run's own lifecycle says it, as core has it stopping.
+    expect(native.announced).toEqual(["Otto is working", "Sending", "Sent", "Stopping"]);
     await settle(() => gateway.calls("chat.abort").length === 1);
     const { runId } = gateway.calls("chat.abort")[0] as { runId: string };
     gateway.emit("chat", { runId, sessionKey: KEY, seq: 2, state: "aborted", stopReason: "rpc" });
@@ -1236,8 +1262,8 @@ describe("a new task (F-282)", () => {
     await type(drawn, "Start a report");
     const send = one(drawn, "send");
     await act(async () => {
-      send.props.onPress();
-      send.props.onPress();
+      send.props.onPress({ nativeEvent: {} });
+      send.props.onPress({ nativeEvent: {} });
     });
     await settle(() => drawn.created.length === 1);
     expect(drawn.created).toEqual(["agent:otto:fresh"]);

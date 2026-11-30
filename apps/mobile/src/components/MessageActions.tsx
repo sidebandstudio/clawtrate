@@ -11,13 +11,14 @@
 // keep their own presses. A sheet acts only where it was opened: a choice made once the chat has
 // gone or left the front, or one that writes once the connection no longer does or isn't known to
 // be with the gateway it was opened on, does nothing, and leaving the chat or its gateway puts an
-// open sheet away. What Copy, Select Text and a reply's line take of a message is what
-// its bubble shows (`shownSource`): the bubble's own text, where a row of the gateway's shows
-// several bubbles, while the row's id stays what a reply and a reaction name.
+// open sheet away. Copy and Select Text read a shortened message on request. A reply names
+// the same bubble, with the excerpt the composer already shows.
 
 import {
+  GATEWAY_CUT_NOTE,
   gatewayStamp,
   sameStamp,
+  WHOLE_READ_TASK_CHANGED,
   type ConnectionState,
   type GatewayStamp,
   type Transcript,
@@ -44,13 +45,17 @@ import {
 } from "react-native";
 import { shownSource } from "../markdown.ts";
 import {
+  CUT_WORDS,
+  messageOf,
   REACTIONS,
   reactionName,
   reactionRefused,
   reactionSaid,
   replyQuoteWords,
+  wholeMessageText,
 } from "../../../../packages/ui/src/message-words.ts";
-import { elsewhere } from "../presentation/composer.ts";
+import { elsewhere, refusalWords } from "../presentation/composer.ts";
+import { GATEWAY_APPEARANCE } from "../presentation/gateway-state.ts";
 import { createLast, useCurrent } from "../presentation/kept.ts";
 import {
   MESSAGE_ACTION_WORDS as W,
@@ -97,7 +102,8 @@ export type MessageEnv = {
    * chosen on as Send was pressed, of a row that shows several, for the line above it there.
    */
   quoted: ReadonlyMap<string, ReplyTarget>;
-  select: (text: string) => void;
+  copy: (messageId: string, text: string, bubbleKey?: string) => void;
+  select: (messageId: string, text: string, bubbleKey?: string) => void;
   /** Show the system's sheet, titled when `title` isn't empty; a choice acts only where opened. */
   sheet: (title: string, choices: SheetChoice[]) => void;
   /** A write may go now, as a sheet's choice that writes would: a reaction's badge pressed. */
@@ -112,6 +118,19 @@ export type MessageEnv = {
 
 /** A choice in a sheet: its words, whether it writes, and what it does. */
 type SheetChoice = { label: string; writes: boolean; act: () => void };
+
+type ReadResult = { text: string; failure?: string };
+type MessageRead = {
+  visit: object;
+  current: () => boolean;
+  shownStart: () => string;
+  read: () => Promise<ReadResult | null>;
+};
+type Selection = {
+  draft: string;
+  result: ReadResult | null;
+  whole?: MessageRead;
+};
 
 const say = (words: string) =>
   AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
@@ -130,6 +149,7 @@ export function useMessageActions({
   writes,
   connection,
   opened,
+  covered,
 }: {
   taskKey: string;
   transcript: Transcript | undefined;
@@ -139,31 +159,40 @@ export function useMessageActions({
   connection: Pick<ConnectionState, "gatewayId" | "target">;
   /** The gateway the chat was opened on (`useOpenedOn`): the one its sheets act on. */
   opened: GatewayStamp;
+  covered: boolean;
 }) {
-  const { drafts } = useRuntime();
+  const { client, drafts, redact, redactExcerpt, send } = useRuntime();
   const { scheme } = useTheme();
   const scrolls = useRef(0);
   // Where the chat is now, for a sheet whose choice comes later; whether it is still here; and
   // whether a sheet is open.
-  const latest = useRef({ taskKey, connection, opened, writes, scheme });
+  const [lastVisit] = useState(() => createLast<object>());
+  const visit = lastVisit(
+    [taskKey, covered, connection.target, connection.gatewayId, transcript?.sessionId],
+    () => ({}),
+  );
+  const where = { taskKey, connection, transcript, opened, writes, scheme, covered, visit };
+  const latest = useRef(where);
+  const [selecting, setSelecting] = useState<Selection | null>(null);
   const mounted = useRef(false);
   // The owner of this chat's sheets: putting them away never closes the task list's.
   const owner = useRef({});
   const dismiss = () => dismissSheet(owner.current);
   // During the commit, so a sheet's choice made before the passive effects run sees this one.
   useLayoutEffect(() => {
-    latest.current = { taskKey, connection, opened, writes, scheme };
+    latest.current = where;
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
       dismiss();
     };
   }, []);
-  // Another gateway is named than the one the chat was opened on: an open sheet goes. A reconnect
-  // whose gateway hasn't said who it is yet closes nothing.
-  const left = elsewhere(opened, gatewayStamp(connection));
+  // Another gateway is named than the one the chat was opened on, or the transcript is gone and
+  // with it what a choice acts in (`useCurrent`): an open sheet goes. A reconnect whose gateway
+  // hasn't said who it is yet closes nothing.
+  const left = elsewhere(opened, gatewayStamp(connection)) || !transcript;
   useEffect(() => {
     if (left) dismiss();
   }, [left]);
@@ -201,7 +230,8 @@ export function useMessageActions({
     );
   };
   const [replying, setReplying] = useState<{ draft: string; target: ReplyTarget } | null>(null);
-  const [selecting, setSelecting] = useState<{ draft: string; text: string } | null>(null);
+  const copyInFlight = useRef<object | null>(null);
+  const [copying, setCopying] = useState<object | null>(null);
   const [quoted, setQuoted] = useState<ReadonlyMap<string, ReplyTarget>>(() => new Map());
   // A reply's chosen bubble goes with its message, once that has left the outbox.
   const wanted = (id: string) => !!transcript?.outbox.some((each) => each.id === id);
@@ -209,7 +239,126 @@ export function useMessageActions({
     setQuoted(new Map([...quoted].filter(([id]) => wanted(id))));
   // The composer's draft, where the chat is now; asked only while a reply or the sheet is open.
   const here = (at = { connection, taskKey }) => drafts.place(at.connection, at.taskKey).key;
-  const open = selecting && selecting.draft === here() ? selecting : null;
+  const staleSelection = selecting?.whole !== undefined && selecting.whole.visit !== visit;
+  if (staleSelection) setSelecting(null);
+  const open = selecting && !staleSelection && selecting.draft === here() ? selecting : null;
+  const retry = open?.whole;
+
+  const prepareRead = (
+    messageId: string,
+    bubbleText: string,
+    bubbleKey: string | undefined,
+  ): MessageRead | null => {
+    const at = latest.current;
+    const message = at.transcript && messageOf(at.transcript, messageId, bubbleKey);
+    if (!message?.cut) return null;
+    const cut = message.cut;
+    const shownStart = () => {
+      const marker = cut.clipped && bubbleText.endsWith(GATEWAY_CUT_NOTE) ? GATEWAY_CUT_NOTE : "";
+      const text = bubbleText.slice(0, bubbleText.length - marker.length);
+      return shownSource(redactExcerpt(text) + marker, redact);
+    };
+    const matches = (transcript: Transcript | undefined) => {
+      if (transcript === undefined || transcript.sessionId !== at.transcript?.sessionId)
+        return false;
+      if (transcript === at.transcript) return true;
+      const shown = messageOf(transcript, messageId, bubbleKey);
+      return (
+        shown?.role === message.role &&
+        shown.text === message.text &&
+        shown.cut?.itemId === cut.itemId &&
+        shown.cut.messageId === cut.messageId &&
+        shown.cut.clipped === cut.clipped
+      );
+    };
+    const current = () => {
+      const now = latest.current;
+      // The store can move before the chat draws its next snapshot.
+      const state = client.store.get();
+      return (
+        still({ taskKey: at.taskKey, stamp: at.opened }, false) &&
+        now.visit === at.visit &&
+        !now.covered &&
+        sameStamp(at.opened, gatewayStamp(now.connection)) &&
+        sameStamp(at.opened, gatewayStamp(state.connection)) &&
+        matches(now.transcript) &&
+        matches(state.transcripts[at.taskKey])
+      );
+    };
+    return {
+      visit: at.visit,
+      current,
+      shownStart,
+      read: async () => {
+        if (!current()) return null;
+        try {
+          const text = await wholeMessageText(message, {
+            read: (itemId) => send({ type: "readHistoryItem", key: at.taskKey, itemId }),
+          });
+          return current() ? { text: shownSource(text, redact) } : null;
+        } catch (error: unknown) {
+          const reason = error instanceof Error ? error.message : String(error);
+          if (!current() || reason === WHOLE_READ_TASK_CHANGED) return null;
+          return { text: shownStart(), failure: refusalWords(reason, redact) };
+        }
+      },
+    };
+  };
+
+  const copy = async (messageId: string, text: string, bubbleKey?: string) => {
+    const whole = prepareRead(messageId, text, bubbleKey);
+    if (!whole) return copyAndSay(shownSource(text, redact));
+    if (copyInFlight.current === whole.visit) return;
+    if (!whole.current()) {
+      if (connection.gatewayId === null && !left && !covered) say(GATEWAY_APPEARANCE.idle.label);
+      return;
+    }
+    copyInFlight.current = whole.visit;
+    setCopying(whole.visit);
+    say(W.reading);
+    try {
+      const result = await whole.read();
+      if (!result || !whole.current()) return;
+      if (result.failure === undefined) {
+        await copyAndSay(result.text);
+      } else {
+        const failure = `${CUT_WORDS.copyFailed} ${result.failure} ${CUT_WORDS.notice}`;
+        say(failure);
+        sheet(failure, [
+          {
+            label: W.copyShown,
+            writes: false,
+            act: () => {
+              if (whole.current()) void copyAndSay(whole.shownStart(), W.copiedShown);
+            },
+          },
+        ]);
+      }
+    } finally {
+      if (copyInFlight.current === whole.visit) {
+        copyInFlight.current = null;
+        if (mounted.current) setCopying(null);
+      }
+    }
+  };
+
+  const readSelection = (selection: Selection, whole: MessageRead) => {
+    const pending = { ...selection, result: null, whole };
+    setSelecting(pending);
+    void whole.read().then((result) => {
+      if (mounted.current)
+        setSelecting((now) => (now === pending ? (result ? { ...now, result } : null) : now));
+    });
+  };
+  const select = (messageId: string, text: string, bubbleKey?: string) => {
+    const draft = here(latest.current);
+    const whole = prepareRead(messageId, text, bubbleKey);
+    if (whole) {
+      if (whole.current()) readSelection({ draft, result: null }, whole);
+    } else {
+      setSelecting({ draft, result: { text: shownSource(text, redact) } });
+    }
+  };
   const [last] = useState(() => createLast<object>());
   const drawn = last([botName, writes, transcript?.reactions, quoted], () => ({}));
   const env = useCurrent<MessageEnv>(
@@ -222,7 +371,8 @@ export function useMessageActions({
           scrolls: () => scrolls.current,
           reply: (target) => setReplying({ draft: here(latest.current), target }),
           quoted,
-          select: (text) => setSelecting({ draft: here(latest.current), text }),
+          copy: (id, text, key) => void copy(id, text, key),
+          select,
           sheet,
           writable: () => still({ taskKey, stamp: opened }, true),
           drawn,
@@ -245,9 +395,13 @@ export function useMessageActions({
       setReplying((now) =>
         messageId === undefined || now?.target.messageId === messageId ? null : now,
       ),
-    sheet: open && (
+    copying: copying === visit && !left,
+    sheet: open && (!open.whole || !left) && (
       <SelectText
-        text={open.text}
+        result={open.result}
+        whole={open.whole !== undefined}
+        canUse={open.whole?.current}
+        onRetry={retry && (() => readSelection(open, retry))}
         onAddToChat={
           writes
             ? (words) => drafts.set(open.draft, withQuote(drafts.get(open.draft), words))
@@ -322,6 +476,7 @@ export function HeldMessage(
 type Held = {
   env: MessageEnv;
   messageId: string;
+  bubbleKey?: string;
   text: string;
   /** What a reply names when the message has no words: its files' names. */
   quote?: string;
@@ -334,7 +489,17 @@ type Held = {
 };
 
 function HeldBubble(props: Held) {
-  const { env, messageId, text: bubbleText, quote, side, testID, style, children } = props;
+  const {
+    env,
+    messageId,
+    bubbleKey,
+    text: bubbleText,
+    quote,
+    side,
+    testID,
+    style,
+    children,
+  } = props;
   const parts = props.parts ?? side === "bot";
   const { send, redact } = useRuntime();
   const [pending, setPending] = useState<PendingReaction[]>([]);
@@ -394,8 +559,8 @@ function HeldBubble(props: Held) {
       if (target)
         env.reply({ ...target, sender: redact(target.sender), text: text() || (quote ?? "") });
     } else if (action === "react") chooseReaction();
-    else if (action === "copy") void copyAndSay(text());
-    else env.select(text());
+    else if (action === "copy") env.copy(messageId, bubbleText, bubbleKey);
+    else env.select(messageId, bubbleText, bubbleKey);
   };
   const openMenu = () =>
     env.sheet(
@@ -656,7 +821,7 @@ export function ReplyBar({ target, onClear }: { target: ReplyTarget; onClear: ()
         accessibilityRole="button"
         accessibilityLabel={W.clearReply}
         hitSlop={(TOUCH.taskRow - 32) / 2}
-        onPress={onClear}
+        onPress={() => onClear()}
         style={({ pressed }) => ({
           width: 32,
           height: 32,

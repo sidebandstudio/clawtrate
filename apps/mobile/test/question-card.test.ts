@@ -8,6 +8,7 @@
 import {
   AttachmentStore,
   createBridgeSession,
+  utf8Bytes,
   type BridgeCommand,
   type ClawtrateClient,
   type ClawtrateState,
@@ -35,6 +36,7 @@ import { PROTECTED_BAND } from "../src/components/Top.tsx";
 import { createDrafts, draftKey } from "../src/drafts.ts";
 import { createQuestionDrafts, questionKey } from "../src/question-drafts.ts";
 import { COMPOSER_WORDS } from "../src/presentation/composer.ts";
+import { createSharing, SAVE_TO_FILES } from "../src/host/share.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { CHAT_MIN } from "../src/presentation/panes.ts";
 import { CLOSED_UNKNOWN } from "../src/presentation/questions.ts";
@@ -47,6 +49,7 @@ import { DARK, LIGHT } from "../src/theme/tokens.ts";
 const native = vi.hoisted(() => ({
   window: { width: 390, height: 844, fontScale: 1, scale: 3 },
   announced: [] as string[],
+  focused: [] as string[],
 }));
 
 vi.mock("react-native", () => ({
@@ -56,10 +59,14 @@ vi.mock("react-native", () => ({
   Pressable: "Pressable",
   TextInput: "TextInput",
   KeyboardAvoidingView: "KeyboardAvoidingView",
+  Keyboard: { dismiss: () => {} },
+  Image: "Image",
   useWindowDimensions: () => native.window,
   AccessibilityInfo: {
     announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
-    sendAccessibilityEvent: () => {},
+    sendAccessibilityEvent: (node: { id?: string }) => {
+      if (node.id) native.focused.push(node.id);
+    },
   },
 }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
@@ -155,6 +162,7 @@ const record = (questions: unknown[], id = ASKED) => ({
 beforeEach(() => {
   native.window = { width: 390, height: 844, fontScale: 1, scale: 3 };
   native.announced = [];
+  native.focused = [];
   windowed.chat = [0, 0, 390, 400];
   windowed.field = [0, 120, 390, 48];
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
@@ -244,7 +252,9 @@ const createNodeMock = (element: ReactElement) =>
       ? input
       : (element.props as { testID?: string }).testID === "question-own-row"
         ? fieldRow
-        : null;
+        : (element.props as { testID?: string }).testID === "title-pill"
+          ? { id: "title-pill" }
+          : null;
 
 type Screen = {
   task?: Task;
@@ -315,7 +325,8 @@ const buttons = (drawn: Drawn, name: string) =>
       node.props.accessibilityRole === "button" &&
       ((node.props.accessibilityLabel as string | undefined) ?? textOf(node)) === name,
   );
-const press = (node: ReactTestInstance) => act(async () => node.props.onPress());
+/** A press, with the event React Native hands it. */
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 const settle = (check: () => boolean) => act(() => until(check));
 const option = (drawn: Drawn, letter: string) => one(drawn, `question-option-${letter}`);
 /** The answer rows of the folded card: letter and words. */
@@ -721,13 +732,13 @@ describe("when answering fails (F-113)", () => {
     await act(async () => one(drawn, "question-own").props.onChangeText("Coast"));
     await press(one(drawn, "question-send-own"));
     await settle(() => all(drawn, "question-try-again").length === 1);
-    const retry = one(drawn, "question-try-again").props.onPress as () => void;
+    const retry = one(drawn, "question-try-again").props.onPress as (event: unknown) => void;
     // Edited: the failure and its Try again go, and an old Try again sends nothing.
     await act(async () => one(drawn, "question-own").props.onChangeText("Coast weekend"));
     expect(all(drawn, "question-try-again")).toHaveLength(0);
     expect(all(drawn, "question-error")).toHaveLength(0);
     gateway.handlers["question.resolve"] = take;
-    await act(async () => retry());
+    await act(async () => retry({ nativeEvent: {} }));
     await sleep(20);
     expect(gateway.calls("question.resolve")).toHaveLength(1);
     await press(one(drawn, "question-send-own"));
@@ -745,11 +756,11 @@ describe("when answering fails (F-113)", () => {
     const take = gateway.handlers["question.resolve"]!;
     gateway.handlers["question.resolve"] = (params) => reply.promise.then(() => take(params));
     const drawn = await draw(client);
-    const a = option(drawn, "A").props.onPress as () => void;
-    const b = option(drawn, "B").props.onPress as () => void;
+    const a = option(drawn, "A").props.onPress as (event: unknown) => void;
+    const b = option(drawn, "B").props.onPress as (event: unknown) => void;
     await act(async () => {
-      a();
-      b();
+      a({ nativeEvent: {} });
+      b({ nativeEvent: {} });
     });
     expect(["A", "B"].map((l) => option(drawn, l).props.accessibilityState.selected)).toEqual([
       true,
@@ -978,7 +989,7 @@ describe("an answer belongs to the gateway its card was shown for (F-113)", () =
   it("a press from a render of the first gateway, made once another is connected, sends nothing and leaves the other's card as it is", async () => {
     const { client, gateway, transcript } = await asked([ROUTE]);
     const drawn = await draw(client);
-    const late = option(drawn, "A").props.onPress as () => void;
+    const late = option(drawn, "A").props.onPress as (event: unknown) => void;
     gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-b" });
     gateway.dropAll();
     await settle(
@@ -986,7 +997,7 @@ describe("an answer belongs to the gateway its card was shown for (F-113)", () =
         client.state.connection.gatewayId === "gateway-b" &&
         transcript().questions[0]?.status === "pending",
     );
-    await act(async () => late());
+    await act(async () => late({ nativeEvent: {} }));
     await sleep(50);
     expect(gateway.calls("question.resolve")).toEqual([]);
     expect(transcript().questions[0]).toMatchObject({ submitting: false, error: null });
@@ -1042,9 +1053,9 @@ describe("a card no longer in the chat", () => {
   it("takes no press: one made after the chat was left sends nothing", async () => {
     const { client, gateway } = await asked([ROUTE]);
     const drawn = await draw(client);
-    const late = option(drawn, "A").props.onPress as () => void;
+    const late = option(drawn, "A").props.onPress as (event: unknown) => void;
     await act(async () => drawn.renderer.unmount());
-    await act(async () => late());
+    await act(async () => late({ nativeEvent: {} }));
     await sleep(20);
     expect(drawn.commands.filter((c) => c.type === "answerQuestion")).toEqual([]);
     expect(gateway.calls("question.resolve")).toEqual([]);
@@ -1396,5 +1407,281 @@ describe("at the largest text size, in dark and in the iPhone Duo's narrow pane"
     expect(colourOf(tile.findAll((node) => drawnAs(node, "Text"))[0]!)).toBe(DARK["text-inverse"]);
     expect(colourOf(one(drawn, "question-hint"))).toBe(DARK["text-muted"]);
     client.stop();
+  });
+});
+
+describe("a task's files on iPhone", () => {
+  const note = {
+    path: `notes/${SECRET}/trail.txt`,
+    workspacePath: `notes/${SECRET}/trail.txt`,
+    name: `trail-${SECRET}.txt`,
+    kind: "modified",
+    size: 45,
+    updatedAtMs: 2,
+  };
+  const read = { ...note, path: "guide.md", name: "guide.md", kind: "read" };
+  const content = `Café 🗺️\r\n${SECRET}\n`;
+  const listed = { root: "/workspace", files: [note, read] };
+  const answer = (text = content) => ({
+    file: { ...note, content: text, previewKind: "text", mimeType: "text/plain" },
+  });
+
+  async function setup() {
+    const { gateway, client } = await openTask({ held: [READ_SCOPE] });
+    live.clients.push(client);
+    await until(() => client.state.discovery.tasksRead?.gatewayId != null);
+    gateway.handlers["sessions.files.list"] = () => listed;
+    gateway.handlers["sessions.files.get"] = () => answer();
+    const drawn = await draw(client, { dark: true });
+    return { gateway, client, drawn };
+  }
+  const details = (drawn: Drawn) => one(drawn, "task-info-details");
+  const noteRow = (drawn: Drawn) =>
+    all(drawn, "task-file-row").find((node) =>
+      String(node.props.accessibilityLabel).startsWith(`trail-${REDACTED}.txt`),
+    );
+  async function rendered(check: () => boolean) {
+    await vi.waitFor(
+      async () => {
+        await act(() => sleep(10));
+        expect(check()).toBe(true);
+      },
+      { timeout: 3000 },
+    );
+  }
+  const open = (drawn: Drawn) => press(one(drawn, "title-pill"));
+  const back = (drawn: Drawn, to: string) => press(buttons(drawn, `Back to ${to}`)[0]!);
+
+  it("F-322 F-446: opens task info on a read-only connection, lists both groups, and browses and sorts workspace folders", async () => {
+    native.window = { width: 350, height: 640, fontScale: 2, scale: 3 };
+    const { drawn, gateway } = await setup();
+    gateway.handlers["agents.workspace.list"] = (params) => ({
+      entries:
+        (params as { path?: string }).path === "notes"
+          ? [
+              { ...note, name: "a.txt", path: "notes/a.txt" },
+              { ...note, name: "z.txt", path: "notes/z.txt", updatedAtMs: 5 },
+            ]
+          : [{ name: "notes", path: "notes", kind: "directory" }],
+    });
+    expect(gateway.calls("sessions.files.list")).toEqual([]);
+    expect(one(drawn, "title-pill").props).toMatchObject({
+      accessibilityRole: "button",
+      accessibilityHint: "Opens task info",
+      style: { minHeight: 44 },
+    });
+    await open(drawn);
+    await rendered(() => !!noteRow(drawn));
+    expect(one(drawn, "task-info").props).toMatchObject({
+      accessibilityViewIsModal: true,
+      style: [{ position: "absolute" }, { backgroundColor: DARK.bg }],
+    });
+    expect(textOf(details(drawn))).toContain("Last activity");
+    expect(textOf(details(drawn))).toMatch(/Changed.*trail.*Read.*guide/);
+    expect(noteRow(drawn)!.props.accessibilityLabel).toContain("45 B");
+    expect(textOf(details(drawn))).not.toContain(SECRET);
+    expect(gateway.calls("sessions.files.get")).toEqual([]);
+    expect(gateway.calls("agents.workspace.list")).toEqual([]);
+    await press(one(drawn, "task-folder-row"));
+    await rendered(() => all(drawn, "task-folder-row").length === 1);
+    await press(one(drawn, "task-folder-row"));
+    await rendered(() => all(drawn, "task-file-row").length === 2);
+    expect(all(drawn, "task-file-row").map(textOf).join()).toMatch(/^a\.txt.*,z\.txt/);
+    await press(buttons(drawn, "Sorted by name. Sort by modified time")[0]!);
+    expect(all(drawn, "task-file-row").map(textOf).join()).toMatch(/^z\.txt.*,a\.txt/);
+    expect(gateway.calls("agents.workspace.get")).toEqual([]);
+    await back(drawn, "Otto's workspace");
+    await rendered(() => all(drawn, "task-folder-row").length === 1);
+    await back(drawn, "this task's files");
+    expect(noteRow(drawn)).toBeDefined();
+  });
+
+  it("F-320 F-449: replaces failed lists and previews on retry and shows why an unsupported file has no share actions", async () => {
+    const { drawn, gateway } = await setup();
+    gateway.handlers["sessions.files.list"] = () => {
+      throw new GatewayError({ code: "UNAVAILABLE", message: SECRET });
+    };
+    await open(drawn);
+    await rendered(() => all(drawn, "task-files-error").length === 1);
+    expect(textOf(one(drawn, "task-files-error"))).not.toContain(SECRET);
+    gateway.handlers["sessions.files.list"] = () => listed;
+    await press(buttons(drawn, "Try again")[0]!);
+    await rendered(() => !!noteRow(drawn));
+    expect(all(drawn, "task-files-error")).toHaveLength(0);
+    gateway.handlers["sessions.files.get"] = () => {
+      throw new GatewayError({ code: "UNAVAILABLE", message: SECRET });
+    };
+    await press(noteRow(drawn)!);
+    await rendered(() => all(drawn, "task-files-error").length === 1);
+    expect(textOf(one(drawn, "task-files-error"))).not.toContain(SECRET);
+    gateway.handlers["sessions.files.get"] = () => ({
+      file: { ...note, mimeType: "application/pdf", previewKind: "unsupported" },
+    });
+    await press(buttons(drawn, "Try again")[0]!);
+    await rendered(() => textOf(one(drawn, "task-file-preview")).includes("application/pdf"));
+    expect(all(drawn, "task-files-error")).toHaveLength(0);
+    expect(textOf(one(drawn, "task-file-preview"))).toContain("45 B");
+    expect(textOf(one(drawn, "task-file-preview"))).toContain("None of the gateway's file readers");
+    expect(buttons(drawn, "Share")).toHaveLength(0);
+  });
+
+  it("F-319 F-450: sends the original bytes to both share actions, deletes the file after the sheet ends, and keeps the same chat mounted", async () => {
+    const { drawn } = await setup();
+    const transcript = one(drawn, "transcript");
+    const remove = vi.fn<(name: string) => void>();
+    const written: Array<{ name: string; bytes: Uint8Array }> = [];
+    const saved = { end: "completed", activityType: SAVE_TO_FILES } as const;
+    const activity = deferred<typeof saved>();
+    const sheet = vi.fn(async () => saved).mockImplementationOnce(() => activity.promise);
+    drawn.runtime.runtime.shareFile = createSharing({
+      newName: () => "file",
+      list: () => [],
+      remove,
+      sheet,
+      cancel: () => {},
+      later: () => {},
+      write: async (_folder, name, bytes) => {
+        written.push({ name, bytes });
+        return "preview-file";
+      },
+    }).share;
+    await open(drawn);
+    await rendered(() => !!noteRow(drawn));
+    await press(noteRow(drawn)!);
+    await rendered(() => all(drawn, "task-file-text").length === 1);
+    expect(textOf(one(drawn, "task-file-text"))).toBe(content.replace(SECRET, REDACTED));
+    expect(textOf(one(drawn, "task-file-preview"))).not.toContain(SECRET);
+    await press(buttons(drawn, "Share")[0]!);
+    expect(sheet).toHaveBeenCalledTimes(1);
+    expect(remove).not.toHaveBeenCalled();
+    await act(async () => activity.resolve(saved));
+    await press(buttons(drawn, "Save to Files")[0]!);
+    expect(written).toEqual(
+      Array(2).fill({
+        name: `trail-${REDACTED}.txt`,
+        bytes: utf8Bytes(content),
+      }),
+    );
+    expect(sheet).toHaveBeenCalledTimes(2);
+    expect(remove.mock.calls).toEqual([["file"], ["file"]]);
+    scroll.scrollTo.mockClear();
+    const chat = transcript.parent!.parent!;
+    expect(chat.props.accessibilityElementsHidden).toBe(true);
+    await back(drawn, "this task's files");
+    await back(drawn, "chat");
+    expect(one(drawn, "transcript")).toBe(transcript);
+    expect(chat.props.accessibilityElementsHidden).toBe(false);
+    expect(native.focused.at(-1)).toBe("title-pill");
+    expect(scroll.scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("F-321 F-448: uses file-tool evidence to mark rows and refreshes both the list and the open file", async () => {
+    const { drawn, gateway } = await setup();
+    await open(drawn);
+    await rendered(() => !!noteRow(drawn));
+    await press(noteRow(drawn)!);
+    await rendered(() => all(drawn, "task-file-text").length === 1);
+    const calls = gateway.calls("sessions.files.list").length;
+    let seq = 0;
+    const event = (stream: string, data: Record<string, unknown>) =>
+      gateway.emit("agent", agentEvent("run-files", ++seq, stream, data));
+    await act(async () => {
+      event("lifecycle", { phase: "start" });
+      event("tool", {
+        phase: "start",
+        name: "write",
+        toolCallId: "write-file",
+        args: { path: note.path },
+      });
+    });
+    gateway.handlers["sessions.files.get"] = () => answer("The file changed.");
+    await act(async () =>
+      event("tool", {
+        phase: "result",
+        name: "write",
+        toolCallId: "write-file",
+        isError: false,
+        result: {
+          content: [{ type: "text", text: "Wrote the file." }],
+          details: { changed: true },
+        },
+      }),
+    );
+    await rendered(() => textOf(one(drawn, "task-file-text")) === "The file changed.");
+    expect(gateway.calls("sessions.files.list").length).toBeGreaterThanOrEqual(calls + 2);
+    await back(drawn, "this task's files");
+    expect(noteRow(drawn)!.props.accessibilityLabel).toContain("Changed this run");
+    await act(async () => event("lifecycle", { phase: "end" }));
+    await rendered(() =>
+      String(noteRow(drawn)?.props.accessibilityLabel).includes("Changed last run"),
+    );
+  });
+
+  it("drops a result from a reader that left, and closes task info when the gateway changes", async () => {
+    const { drawn, gateway, client } = await setup();
+    await open(drawn);
+    await rendered(() => !!noteRow(drawn));
+    const reply = deferred<ReturnType<typeof answer>>();
+    gateway.handlers["sessions.files.get"] = () => reply.promise;
+    await press(noteRow(drawn)!);
+    await rendered(() => gateway.calls("sessions.files.get").length === 1);
+    await back(drawn, "this task's files");
+    await act(async () => reply.resolve(answer("Old file read")));
+    const second = deferred<ReturnType<typeof answer>>();
+    gateway.handlers["sessions.files.get"] = () => second.promise;
+    await press(noteRow(drawn)!);
+    expect(all(drawn, "task-file-text")).toHaveLength(0);
+    // Point the chat's host at a different target while an old preview is on its way.
+    await act(async () => {
+      client.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, target: state.connection.target + 1 },
+      }));
+    });
+    await act(async () => second.resolve(answer("Old gateway read")));
+    expect(all(drawn, "task-info")).toHaveLength(0);
+    expect(one(drawn, "title-pill").props.onPress).toBeUndefined();
+  });
+
+  it("holds Share and Save to Files after reconnect until the open file is read again", async () => {
+    const { drawn, client, gateway } = await setup();
+    const shareFile = vi.fn<Runtime["shareFile"]>(async () => "saved");
+    drawn.runtime.runtime.shareFile = shareFile;
+    await open(drawn);
+    await rendered(() => !!noteRow(drawn));
+    await press(noteRow(drawn)!);
+    await rendered(() => all(drawn, "task-file-text").length === 1);
+    const share = () => buttons(drawn, "Share")[0]!;
+    const save = () => buttons(drawn, "Save to Files")[0]!;
+    expect(share().props.disabled).toBe(false);
+    expect(save().props.disabled).toBe(false);
+    const before = client.state.connection.connectedAt;
+    gateway.handlers["sessions.files.list"] = () => {
+      throw new GatewayError({ code: "UNAVAILABLE", message: "File listing refused." });
+    };
+    await act(async () => gateway.dropAll());
+    await rendered(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.connection.connectedAt !== before &&
+        all(drawn, "task-files-error").length === 1,
+    );
+    expect(all(drawn, "task-file-text")).toHaveLength(1);
+    expect(share().props.disabled).toBe(true);
+    expect(save().props.disabled).toBe(true);
+    await press(share());
+    await press(save());
+    expect(shareFile).not.toHaveBeenCalled();
+
+    gateway.handlers["sessions.files.list"] = () => listed;
+    gateway.handlers["sessions.files.get"] = () => answer("From the new socket.");
+    await press(buttons(drawn, "Try again")[0]!);
+    await rendered(() => share().props.disabled === false);
+    await press(save());
+    expect(shareFile).toHaveBeenCalledWith(
+      `trail-${REDACTED}.txt`,
+      utf8Bytes("From the new socket."),
+      expect.any(Object),
+    );
   });
 });

@@ -171,7 +171,7 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     // github.event.inputs holds a boolean as the string "false", which an expression reads as true.
     expect(TEXT).not.toContain("github.event.inputs");
     // Every place either input acts. A pull request's or a schedule's run has no inputs, so each
-    // reads as off there: a skipped step, an empty value, the four jobs, no upload.
+    // reads as off there: a skipped step, an empty value, the six jobs, no upload.
     const acting = TEXT.split("\n")
       .map((line) => line.trim().replace(/^- /, ""))
       .filter((line) => !line.startsWith("#"))
@@ -180,7 +180,7 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
       "check: ${{ steps.check.outputs.check }}",
       "if: inputs.check",
       "CHECK: ${{ inputs.check }}",
-      `job: \${{ fromJSON(needs.resolve.outputs.check && '["check"]' || '[1, 2, 3, 4]') }}`,
+      `job: \${{ fromJSON(needs.resolve.outputs.check && '["check"]' || '[1, 2, 3, 4, 5, 6]') }}`,
       "if: needs.resolve.outputs.check",
       "CHECK: ${{ needs.resolve.outputs.check }}",
       "ONE_CHECK: ${{ steps.one.outputs.pattern }}",
@@ -189,7 +189,7 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     ]);
   });
 
-  it("run one Simulator job for a named check, and the four, named as before, otherwise", () => {
+  it("run one Simulator job for a named check, and the six, named as before, otherwise", () => {
     const [, named, otherwise] =
       /^\$\{\{ fromJSON\(needs\.resolve\.outputs\.check && '(.+)' \|\| '(.+)'\) \}\}$/.exec(
         simulator.strategy.matrix.job,

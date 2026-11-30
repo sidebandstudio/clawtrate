@@ -5,6 +5,7 @@
 import {
   initialState,
   initialSetupState,
+  INSTALL_OPENCLAW_VERSION,
   LOCAL_ROUTE_ONLY,
   PROOF_REFUSAL_LINES,
   type ClawtrateBridge,
@@ -570,6 +571,19 @@ describe("removing an unfinished OpenClaw setup", () => {
     expect(saved).toContain(
       "Removal stopped. Clawtrate saved setup files in the hidden .openclaw-removing folder in Clawtrate’s app data.",
     );
+  });
+
+  it("F-505: an attempt made under an earlier pin names its own version in its first step, and a new one names the pin", () => {
+    const earlier = recovery({
+      step: 2,
+      nodeChecked: true,
+      failure: null,
+      recovery: "replace",
+      version: "2026.11.10",
+    });
+    expect(earlier).toContain('aria-label="Download and check OpenClaw 2026.11.10, done"');
+    const fresh = recovery({ step: 0, nodeChecked: false, failure: null });
+    expect(fresh).toContain(`Download and check OpenClaw ${INSTALL_OPENCLAW_VERSION}`);
   });
 
   it("F-505: when Trash refuses the profile, explains the refusal and still offers Continue", () => {

@@ -11,6 +11,7 @@ import {
   type BudgetInput,
   type BudgetPeriod,
   type DateRange,
+  type LimitWindow,
   type TaskContext,
   type UsageCost,
   type UsageFigure,
@@ -47,6 +48,50 @@ export const kindWord = (period: BudgetPeriod): string => (period === "daily" ? 
 /** When the gateway's figure is from. */
 export function asOf(at: number | null): string {
   return at === null ? "at a time the gateway didn't give" : `as of ${clock(at)}`;
+}
+
+/** The text and bar for one provider window. Colour follows the rounded number on screen. */
+export function limitWords(provider: string, window: LimitWindow, updatedAt: number | null) {
+  const percent = Math.round(window.usedPercent);
+  const when = updatedAt === null ? "" : asOf(updatedAt);
+  const share = `${percent}% used`;
+  const reset = window.resetAt
+    ? `resets ${new Date(window.resetAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
+    : null;
+  return {
+    heading: `${provider} · ${window.label}${when ? ` · ${when}` : ""}`,
+    share,
+    reset,
+    width: Math.min(100, window.usedPercent),
+    tone: meterTone(percent, 100),
+    spoken: `${provider}'s ${window.label} limit: ${share}${when ? `, ${when}` : ""}`,
+  };
+}
+
+export const LIMITS_LOADING = "Reading the providers' limits…";
+export const LIMITS_ERROR = "Couldn't read the providers' limits from the gateway.";
+export const limitsNone = (updatedAt: number | null) =>
+  `No limits reported${updatedAt === null ? "" : `, ${asOf(updatedAt)}`}.`;
+export const silentLimit = (provider: string, error: string | null) =>
+  `${provider}: no limits reported${error ? ` (${error})` : ""}.`;
+export const USAGE_COUNTING = "Some of the gateway's records are still being counted.";
+export const USAGE_LOADING = "Loading usage";
+export const botUsageLoading = (name: string) => `Loading ${name}'s usage`;
+export const botUsageError = (name: string) => `Couldn't load ${name}'s usage`;
+export const TOKEN_PARTS = [
+  ["input", "Input"],
+  ["output", "Output"],
+  ["cacheRead", "Cache read"],
+  ["cacheWrite", "Cache write"],
+] as const;
+export const usageError = (error: string) => `Couldn't load usage: ${error}`;
+
+export function stillCounted(report: UsageReport): boolean {
+  return (
+    report.figure.counting ||
+    report.detailCounting ||
+    (report.bots ?? []).some((each) => each.figure?.counting === true)
+  );
 }
 
 /** A time zone in words: "your time" when it is the device's, its name otherwise. */
@@ -152,6 +197,15 @@ export type BarRow = {
   note?: string;
 };
 
+/** A bar's width, relative to the largest figure shown in the same group. */
+export function barRows(rows: readonly BarRow[]) {
+  const max = Math.max(1, ...rows.map((row) => row.tokens ?? 0));
+  return rows.map((row) => ({
+    ...row,
+    width: row.tokens === null ? null : (row.tokens / max) * 100,
+  }));
+}
+
 /** A bar's figure in words: "1,800 tokens", "1,800 tokens so far", or "Unavailable". */
 export function barText(row: BarRow): string {
   return row.tokens === null ? "Unavailable" : `${full(row.tokens)} tokens${row.note ?? ""}`;
@@ -206,9 +260,13 @@ export function contextValue(context: TaskContext): string {
   return `${context.fresh ? "" : "about "}${full(context.used)} tokens in the latest prompt, of the model's ${full(context.window)}`;
 }
 
+export const BREAKDOWN_UNAVAILABLE =
+  "Breakdown unavailable: what fills it, history, memory or tools, isn't reported.";
+
 /** Said under the context. */
 export const CONTEXT_HINT =
-  "The latest prompt the gateway reported for this task, against the model's context window; a reply's output isn't part of it. Breakdown unavailable: what fills it, history, memory or tools, isn't reported.";
+  "The latest prompt the gateway reported for this task, against the model's context window; a reply's output isn't part of it. " +
+  BREAKDOWN_UNAVAILABLE;
 
 /** While the host is busy reading other usage: the page waits, it hasn't failed. */
 export const USAGE_WAITING =

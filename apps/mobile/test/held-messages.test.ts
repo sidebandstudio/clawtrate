@@ -7,6 +7,8 @@
 import {
   AttachmentStore,
   createBridgeSession,
+  GATEWAY_CUT_NOTE,
+  MAX_TEXT_BLOCK_CHARS,
   type BridgeCommand,
   type ClawtrateClient,
   type ClawtrateState,
@@ -15,6 +17,7 @@ import {
 import { createElement, useLayoutEffect, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_HISTORY_READ_CHARS } from "../../../packages/core/src/client.ts";
 import {
   grantingGateway,
   KEY,
@@ -38,7 +41,7 @@ import { createAttached } from "../src/attached.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, draftKey, type Drafts } from "../src/drafts.ts";
-import { REDACTED } from "../src/host/secrets.ts";
+import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { HeldMessage, type MessageEnv } from "../src/components/MessageActions.tsx";
 import { Chat } from "../src/screens/Chat.tsx";
@@ -133,6 +136,7 @@ vi.mock("../src/host/index.ts", () => ({
 
 /** A credential the gateway echoes back: it is never shown, nor copied. */
 const SECRET = "device-token-7f3a9c2e";
+const EXCERPT_TOKEN = "synthetic-fixture-token-for-excerpt-tests-only";
 const AT = 1_800_000_000_000;
 const BOT = {
   id: "otto",
@@ -247,6 +251,7 @@ const createNodeMock = (element: ReactElement) =>
 type Screen = {
   task?: Task;
   dark?: boolean;
+  covered?: boolean;
   state?: (state: ClawtrateState) => ClawtrateState;
   /** Run in the commit that draws this screen, before its passive effects. */
   during?: () => void;
@@ -267,13 +272,17 @@ async function draw(client: ClawtrateClient, screen: Screen = {}): Promise<Drawn
   const store = new AttachmentStore({ newId: () => `file-${(ids += 1)}` });
   const session = createBridgeSession(client, { attachments: store });
   const commands: BridgeCommand[] = [];
+  const secrets = createSecrets();
+  for (const token of [SECRET, EXCERPT_TOKEN])
+    secrets.learn("connection", JSON.stringify({ token }));
   const runtime = {
     client,
     send: (command: BridgeCommand) => {
       commands.push(command);
       return session.apply(command);
     },
-    redact: (text: string) => text.replaceAll(SECRET, REDACTED),
+    redact: secrets.redact,
+    redactExcerpt: secrets.excerpt,
     // Where each task history shown was read, as the app's runtime keeps it.
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts,
@@ -286,7 +295,7 @@ async function draw(client: ClawtrateClient, screen: Screen = {}): Promise<Drawn
       remove: () => {},
     }),
   } as unknown as Runtime;
-  function Live({ task, state: shape }: Screen) {
+  function Live({ task, covered = false, state: shape }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
     return createElement(Chat, {
       state: shape ? shape(live) : live,
@@ -295,6 +304,7 @@ async function draw(client: ClawtrateClient, screen: Screen = {}): Promise<Drawn
       now: 0,
       onBack: () => {},
       onRead: () => {},
+      covered,
     });
   }
   /** After the chat in the tree: its layout effect runs once the chat's have, in the commit. */
@@ -337,7 +347,8 @@ const one = (drawn: Drawn, id: string) => {
   expect(found, id).toHaveLength(1);
   return found[0]!;
 };
-const press = (node: ReactTestInstance) => act(async () => node.props.onPress());
+/** A press, with the event React Native hands it. */
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 const settle = (check: () => boolean) => act(() => until(check));
 /** Your bubble, and the bot's. */
 const yours = (drawn: Drawn) => one(drawn, "turn-user");
@@ -346,7 +357,7 @@ const theirs = (drawn: Drawn) => one(drawn, "turn-bot");
 /** Touch and hold a bubble, the conversation still under the finger unless `scrolled`. */
 async function hold(drawn: Drawn, bubble: ReactTestInstance, scrolled = false) {
   await act(async () => {
-    bubble.props.onPressIn();
+    bubble.props.onPressIn({ nativeEvent: {} });
     if (scrolled)
       one(drawn, "transcript").props.onScroll({
         nativeEvent: {
@@ -355,7 +366,7 @@ async function hold(drawn: Drawn, bubble: ReactTestInstance, scrolled = false) {
           layoutMeasurement: { height: 700 },
         },
       });
-    bubble.props.onLongPress();
+    bubble.props.onLongPress({ nativeEvent: {} });
   });
 }
 /** The last sheet the system was asked for: its title and its choices but Cancel. */
@@ -402,6 +413,289 @@ const spokenParts = (drawn: Drawn) =>
   theirs(drawn).findAll(
     (node) => typeof node.type === "string" && Array.isArray(node.props.accessibilityActions),
   );
+
+const START = "A".repeat(MAX_TEXT_BLOCK_CHARS - 2);
+const END = "The rest is here.";
+const encoded = [...SECRET]
+  .map((character) => `%${character.charCodeAt(0).toString(16).padStart(2, "0")}`)
+  .join("");
+const LONG = `${START}
+
+${END} [Report](https://example.com/?token=${encoded}) ${SECRET}`;
+const LONG_SHOWN = `${START}
+
+${END} Report ${REDACTED}`;
+
+const longRow = (text = LONG, role = "assistant", clipped = false) => ({
+  role,
+  content: [{ type: "text", text }],
+  timestamp: AT,
+  __openclaw: { id: "long", seq: 1, ...(clipped ? { truncated: true } : {}) },
+});
+
+async function longMessage(role = "assistant", rows = [longRow(LONG, role)]) {
+  const openedTask = await opened({ rows });
+  const { client, gateway } = openedTask;
+  const drawn = await draw(client);
+  const read = deferred<unknown>();
+  const page = gateway.handlers["chat.history"]!;
+  gateway.handlers["chat.history"] = (params) =>
+    (params as { maxChars?: number }).maxChars === MAX_HISTORY_READ_CHARS
+      ? read.promise
+      : page(params);
+  const reads = () => drawn.commands.filter((command) => command.type === "readHistoryItem");
+  const chooseOnMessage = async (choice: string) => {
+    await hold(drawn, role === "user" ? yours(drawn) : theirs(drawn));
+    await choose(choice);
+  };
+  const requested = () =>
+    settle(() =>
+      gateway
+        .calls("chat.history")
+        .some((each) => (each as { maxChars?: number }).maxChars === MAX_HISTORY_READ_CHARS),
+    );
+  return { ...openedTask, drawn, read, reads, chooseOnMessage, requested };
+}
+
+describe("F-243: a shortened message on iPhone", () => {
+  it.each(["assistant", "user"])(
+    "reads the %s message only after Copy, reads once on a repeat press and copies the scrubbed whole",
+    async (role) => {
+      const { drawn, read, reads, chooseOnMessage, requested } = await longMessage(role);
+      const notice = textOf(one(drawn, "shortened-note"));
+      expect(notice).toBe("Shortened here. Some of this message is missing from this view.");
+      expect(reads()).toEqual([]);
+      await chooseOnMessage("Copy");
+      await requested();
+      expect(textOf(one(drawn, "copy-reading"))).toBe("Reading…");
+      expect(native.announced).toEqual(["Reading…"]);
+      await chooseOnMessage("Copy");
+      expect(reads()).toHaveLength(1);
+      expect(reads()[0]).toMatchObject({ type: "readHistoryItem", key: KEY });
+      expect(native.copied).toEqual([]);
+      read.resolve({ messages: [longRow(LONG, role)] });
+      await settle(() => native.copied.length > 0);
+      expect(native.copied).toEqual([LONG_SHOWN]);
+      expect(native.announced).toEqual(["Reading…", "Copied text"]);
+      expect(all(drawn, "copy-reading")).toHaveLength(0);
+      expect(textOf(one(drawn, "shortened-note"))).toBe(notice);
+    },
+  );
+
+  it("reads the held bubble when two bot bubbles share a gateway row", async () => {
+    const row = longRow();
+    row.content.unshift({ type: "text", text: START });
+    const { drawn, read, reads, requested } = await longMessage("assistant", [row]);
+    const [first, second] = all(drawn, "turn-bot");
+    await hold(drawn, first!);
+    await choose("Copy");
+    expect(native.copied).toEqual([START]);
+    expect(reads()).toEqual([]);
+    await hold(drawn, second!);
+    await choose("Copy");
+    await requested();
+    await act(async () => {
+      read.resolve({ messages: [row] });
+      await read.promise;
+    });
+    expect(native.copied).toEqual([START, LONG_SHOWN]);
+  });
+
+  it("says why Copy failed and copies the start only when chosen", async () => {
+    const { read, chooseOnMessage, requested } = await longMessage();
+    await chooseOnMessage("Copy");
+    await requested();
+    read.reject(new GatewayError({ code: "UNAVAILABLE", message: `Read failed for ${SECRET}.` }));
+    const failure = `Couldn't copy: The gateway answered: Read failed for ${REDACTED}. Only the start of this message is shown.`;
+    await settle(() => native.announced.includes(failure));
+    expect(sheet()).toEqual({ title: failure, choices: ["Copy shown text"] });
+    expect(native.copied).toEqual([]);
+    await choose("Copy shown text");
+    await settle(() => native.copied.length > 0);
+    expect(native.copied).toEqual([START]);
+    expect(native.announced).toEqual(["Reading…", failure, "Copied part of the message"]);
+  });
+
+  it("F-243: scrubs a credential split before the gateway marker from both partial text actions", async () => {
+    const tokenStart = EXCERPT_TOKEN.slice(0, -10);
+    const words = `${"a".repeat(8_000 - tokenStart.length - 1)} `;
+    const clipped = longRow(`${words}${tokenStart}${GATEWAY_CUT_NOTE}`, "assistant", true);
+    const uncut = {
+      ...longRow(`Uncut text ending in ${tokenStart}`),
+      __openclaw: { id: "uncut", seq: 2 },
+    };
+    const { drawn, read, reads, requested } = await longMessage("assistant", [clipped, uncut]);
+    const [shortened, full] = all(drawn, "turn-bot");
+
+    await hold(drawn, full!);
+    await choose("Copy");
+    expect(native.copied).toEqual([`Uncut text ending in ${tokenStart}`]);
+    expect(reads()).toEqual([]);
+
+    await hold(drawn, shortened!);
+    await choose("Copy");
+    await requested();
+    await act(async () => {
+      read.resolve({ messages: [clipped, uncut] });
+      await read.promise;
+    });
+    await choose("Copy shown text");
+    const expected = `${words}${REDACTED}${GATEWAY_CUT_NOTE}`;
+    expect(native.copied[1] === expected, "clipboard scrubs the split credential").toBe(true);
+
+    await hold(drawn, shortened!);
+    await choose("Select Text");
+    expect(textOf(one(drawn, "select-partial"))).toContain(
+      "Only the start of this message is shown.",
+    );
+    expect(
+      one(drawn, "select-text-field").props.value === expected,
+      "selection scrubs the split credential",
+    ).toBe(true);
+    await press(one(drawn, "select-copy"));
+    expect(native.copied[2] === expected, "selection copies the scrubbed start").toBe(true);
+  });
+
+  it("F-243: Copy says Not connected while the gateway is still identifying itself", async () => {
+    const { drawn, reads } = await longMessage();
+    await hold(drawn, theirs(drawn));
+    await drawn.update({
+      state: (state) => ({ ...state, connection: { ...state.connection, gatewayId: null } }),
+    });
+    await choose("Copy");
+    expect(native.announced).toEqual(["Not connected"]);
+    expect(native.copied).toEqual([]);
+    expect(reads()).toEqual([]);
+  });
+
+  it.each([
+    { change: "left", label: "leaving the chat" },
+    { change: "covered", label: "covering and returning to the chat" },
+    { change: "task", label: "the task session changes" },
+    { change: "gateway", label: "the gateway changes" },
+    { change: "message", label: "the message changes" },
+  ] as const)("discards a Copy read after $label", async ({ change }) => {
+    const { drawn, read, chooseOnMessage, requested } = await longMessage();
+    await chooseOnMessage("Copy");
+    await requested();
+    if (change === "left") await act(async () => drawn.renderer.unmount());
+    else if (change === "covered") {
+      await drawn.update({ covered: true });
+      await drawn.update({});
+    } else {
+      await drawn.update({
+        state: (state) => {
+          if (change === "gateway")
+            return { ...state, connection: { ...state.connection, gatewayId: "other" } };
+          const transcript = state.transcripts[KEY]!;
+          return {
+            ...state,
+            transcripts: {
+              ...state.transcripts,
+              [KEY]:
+                change === "task"
+                  ? { ...transcript, sessionId: "new-session" }
+                  : {
+                      ...transcript,
+                      items: transcript.items.map((item) => ({
+                        ...item,
+                        blocks: item.blocks.map((block) =>
+                          block.kind === "text"
+                            ? { ...block, text: `B${block.text.slice(1)}` }
+                            : block,
+                        ),
+                      })),
+                    },
+            },
+          };
+        },
+      });
+    }
+    await act(async () => {
+      read.resolve({ messages: [longRow()] });
+      await read.promise;
+      await sleep(0);
+    });
+    if (change !== "left") expect(all(drawn, "copy-reading")).toHaveLength(0);
+    expect(native.copied).toEqual([]);
+    expect(native.announced).toEqual(["Reading…"]);
+    expect(native.sheets).toHaveLength(1);
+  });
+
+  it("waits in Select Text, labels a second gateway cut as partial, retries, and quotes the selected tail", async () => {
+    const { drawn, gateway, read, reads, chooseOnMessage, requested } = await longMessage();
+    await chooseOnMessage("Select Text");
+    await requested();
+    expect(textOf(one(drawn, "select-reading"))).toBe("Reading…");
+    expect(all(drawn, "select-text-field")).toHaveLength(0);
+    expect(all(drawn, "add-to-chat")).toHaveLength(0);
+    await act(async () => {
+      read.resolve({ messages: [longRow(`${START}${GATEWAY_CUT_NOTE}`, "assistant", true)] });
+      await read.promise;
+    });
+    expect(textOf(one(drawn, "select-partial"))).toBe(
+      "Only the start of this message is shown. Couldn't read the rest: The gateway sends only the start of this message.",
+    );
+    expect(one(drawn, "select-text-field").props.value).toBe(START);
+    expect(one(drawn, "select-copy").props.accessibilityLabel).toBe("Copy shown text");
+    await press(one(drawn, "select-copy"));
+    expect(native.copied).toEqual([START]);
+    const retry = deferred<unknown>();
+    const page = gateway.handlers["chat.history"]!;
+    gateway.handlers["chat.history"] = (params) =>
+      (params as { maxChars?: number }).maxChars === MAX_HISTORY_READ_CHARS
+        ? retry.promise
+        : page(params);
+    const retryButton = one(drawn, "select-retry");
+    expect(retryButton.props.accessibilityLabel).toBe("Try again");
+    await press(retryButton);
+    expect(reads()).toHaveLength(2);
+    expect(textOf(one(drawn, "select-reading"))).toBe("Reading…");
+    await act(async () => {
+      retry.resolve({ messages: [longRow()] });
+      await retry.promise;
+    });
+    const shown = one(drawn, "select-text-field");
+    expect(shown.props).toMatchObject({ value: LONG_SHOWN, scrollEnabled: true });
+    expect(all(drawn, "select-partial")).toHaveLength(0);
+    const start = LONG_SHOWN.indexOf(END);
+    await act(async () =>
+      shown.props.onSelectionChange({
+        nativeEvent: { selection: { start, end: start + END.length } },
+      }),
+    );
+    await press(one(drawn, "add-to-chat"));
+    expect(field(drawn).props.value).toBe(`> ${END}
+
+`);
+  });
+
+  it("closing Select Text while reading leaves it closed when the gateway answers", async () => {
+    const { drawn, read, chooseOnMessage, requested } = await longMessage();
+    await chooseOnMessage("Select Text");
+    await requested();
+    await press(one(drawn, "select-text-done"));
+    await act(async () => {
+      read.resolve({ messages: [longRow()] });
+      await read.promise;
+      await sleep(0);
+    });
+    expect(all(drawn, "select-text-done")).toHaveLength(0);
+    expect(native.copied).toEqual([]);
+  });
+
+  it("F-067: Reply still names the shortened message and its excerpt without a whole read", async () => {
+    const { drawn, reads, chooseOnMessage, gateway } = await longMessage();
+    await chooseOnMessage("Reply");
+    expect(one(drawn, "reply-bar-text").props.numberOfLines).toBe(2);
+    expect(textOf(one(drawn, "reply-bar-text"))).toBe(START);
+    await type(drawn, "A follow-up");
+    await press(one(drawn, "send"));
+    await settle(() => sentTexts(gateway).length === 1);
+    expect(gateway.calls("chat.send")[0]).toMatchObject({ replyToId: "long" });
+    expect(reads()).toEqual([]);
+  });
+});
 
 describe("touching and holding a message on iPhone (#54)", () => {
   it("F-243: opens the system's sheet headed by when the message was stored, with Reply, React, Copy and Select Text where the connection writes and the gateway has reactions", async () => {
@@ -473,6 +767,7 @@ describe("touching and holding a message on iPhone (#54)", () => {
     await hold(drawn, theirs(drawn));
     await choose("Copy");
     await settle(() => native.announced.includes("Couldn't copy."));
+    expect(drawn.commands.some((command) => command.type === "readHistoryItem")).toBe(false);
     client.stop();
   });
 
@@ -506,6 +801,7 @@ describe("touching and holding a message on iPhone (#54)", () => {
     await settle(() => sentTexts(gateway).length === 1);
     expect(sentTexts(gateway)).toEqual(["Half a thought\n\n> It is 91% full.\n\nIs it?"]);
     expect(all(drawn, "sent-quote").map(textOf)).toEqual(["It is 91% full."]);
+    expect(drawn.commands.some((command) => command.type === "readHistoryItem")).toBe(false);
     client.stop();
   });
 
@@ -1205,8 +1501,8 @@ describe("touching and holding a message on iPhone (#54)", () => {
       expect(holder!.props).toMatchObject({ accessible: false, delayLongPress: 500 });
       const asked = native.sheets.length;
       await act(async () => {
-        holder!.props.onPressIn();
-        holder!.props.onLongPress();
+        holder!.props.onPressIn({ nativeEvent: {} });
+        holder!.props.onLongPress({ nativeEvent: {} });
       });
       expect(native.sheets, word).toHaveLength(asked + 1);
       expect(sheet().choices).toEqual(["Reply", "React", "Copy", "Select Text"]);
@@ -1259,10 +1555,12 @@ describe("touching and holding a message on iPhone (#54)", () => {
     const { client } = await opened();
     const drawn = await draw(client);
     const reactions = () => drawn.commands.filter((command) => command.type === "setReaction");
-    // Another task: the same message id there is not this one's.
+    // Another task, not open here: the same message id there is not this one's, and with no
+    // history drawn the sheet is put away.
     await hold(drawn, theirs(drawn));
     await choose("React");
     await drawn.update({ task: OTHER });
+    expect(native.dismissed).toBe(1);
     await choose(/Thumbs up/);
     expect(reactions()).toEqual([]);
     await drawn.update({});
@@ -1275,7 +1573,7 @@ describe("touching and holding a message on iPhone (#54)", () => {
       connection: { ...state.connection, gatewayId: "gateway-replacement" },
     });
     await drawn.update({ state: replaced });
-    expect(native.dismissed).toBe(1);
+    expect(native.dismissed).toBe(2);
     await choose(/Thumbs up/);
     expect(reactions()).toEqual([]);
     await drawn.update({});
@@ -1288,9 +1586,16 @@ describe("touching and holding a message on iPhone (#54)", () => {
     await hold(drawn, theirs(drawn));
     await choose("React");
     await drawn.update({ state: naming });
-    expect(native.dismissed).toBe(1);
+    expect(native.dismissed).toBe(2);
     await choose(/Thumbs up/);
     expect(reactions()).toEqual([]);
+    await drawn.update({});
+    // The task's history gone with the chat still drawn: the sheet is put away, as what its
+    // choices act in is let go, and its choice does nothing.
+    await hold(drawn, theirs(drawn));
+    await drawn.update({ state: (state) => ({ ...state, transcripts: {} }) });
+    expect(native.dismissed).toBe(3);
+    await choose("Copy");
     await drawn.update({});
     // The app out of the front: nothing.
     await hold(drawn, theirs(drawn));
@@ -1300,7 +1605,7 @@ describe("touching and holding a message on iPhone (#54)", () => {
     // The chat gone: its sheet is put away, and its choice does nothing.
     await hold(drawn, theirs(drawn));
     await act(async () => drawn.renderer.unmount());
-    expect(native.dismissed).toBe(2);
+    expect(native.dismissed).toBe(4);
     await choose("Copy");
     await act(() => sleep(20));
     expect(native.copied).toEqual([]);

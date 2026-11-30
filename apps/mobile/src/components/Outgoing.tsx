@@ -2,7 +2,8 @@
 // task it starts: right-aligned, in the raised fill until the gateway accepts it and in your
 // colour then, with the line about its delivery, the gateway's words when it refused it, and
 // its buttons (Resend and Delete, and the like) under it, aligned to the right as
-// visual-language.md, section 8 has it. Its files are under its words. VoiceOver reads the
+// visual-language.md, section 8 has it, and why the last press on one did nothing (`note`). Its
+// files are under its words. VoiceOver reads the
 // message with its state; a message that is files alone has its state read from the line, which
 // says Sent too once the gateway takes it. Its
 // ">" lines read as block quotes, as they will once sent (`SentText`).
@@ -18,11 +19,14 @@ export function Outgoing<C extends string>({
   row,
   onAction,
   files = null,
+  note = null,
 }: {
   row: OutgoingRow<C>;
   onAction: (command: C) => void;
   /** Its files, drawn under its words. */
   files?: ReactNode;
+  /** Why the last press on one of its buttons did nothing. */
+  note?: string | null;
 }) {
   const { c } = useTheme();
   const words = row.text !== "";
@@ -75,6 +79,16 @@ export function Outgoing<C extends string>({
           style={{ textAlign: "right", paddingHorizontal: 14 }}
         >
           {row.reason}
+        </Txt>
+      )}
+      {note && (
+        <Txt
+          testID="outgoing-note"
+          size={S["text-sm"]}
+          color="danger"
+          style={{ textAlign: "right", paddingHorizontal: 14 }}
+        >
+          {note}
         </Txt>
       )}
       {row.actions.length > 0 && (

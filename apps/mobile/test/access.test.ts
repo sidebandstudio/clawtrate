@@ -472,6 +472,9 @@ describe("nothing at the admin tier", () => {
   });
 
   it("is done, by a phone whose gateway grants it everything: it sends only what reading, sending, stopping and reading a task use, and stops a run only on the person's Stop", async () => {
+    // It waits on what the phone does, not on timers, with limits of its own (20 seconds a wait,
+    // 40 in all): a loaded machine slows every step of this long check.
+    const ready = (check: () => boolean) => until(check, 20_000);
     // The gateway's owner granted all six: the phone uses only what it signed for.
     const { gateway } = pairingGateway({ approved: true, grant: [...FULL_SCOPES] });
     gateway.handlers["agents.list"] = () => ({
@@ -513,7 +516,7 @@ describe("nothing at the admin tier", () => {
     const { client, session } = phone(gateway);
     await client.start();
     await client.connect({ url: PROTECTED, token: SHARED });
-    await until(
+    await ready(
       () =>
         client.state.discovery.status === "ready" &&
         client.state.tasksByBot.otto?.some((task) => task.key === unnamed) === true,
@@ -523,16 +526,16 @@ describe("nothing at the admin tier", () => {
     // The person opens the task: its chat reads it on the gateway.
     await session.apply({ type: "openSession", key });
     const chat = openChat(client, session, key);
-    await until(() => gateway.calls("sessions.patch").length === 1);
+    await ready(() => gateway.calls("sessions.patch").length === 1);
     expect(gateway.calls("sessions.patch")).toEqual([
       expect.objectContaining({ key, unread: false }),
     ]);
 
     // A run whose tool calls keep timing out goes on: the phone stops it only on the person's Stop.
     client.sendMessage(key, "hello");
-    await until(() => gateway.calls("chat.send").length === 1);
+    await ready(() => gateway.calls("chat.send").length === 1);
     gateway.emit("agent", agentEvent("run-1", 1, "lifecycle", { phase: "start" }, key));
-    await until(() => client.state.transcripts[key]!.runs.some((run) => run.id === "run-1"));
+    await ready(() => client.state.transcripts[key]!.runs.some((run) => run.id === "run-1"));
     for (const [seq, id] of [
       [2, "c1"],
       [4, "c2"],
@@ -569,12 +572,14 @@ describe("nothing at the admin tier", () => {
       );
     }
     const run = () => client.state.transcripts[key]!.runs.find((each) => each.id === "run-1")!;
-    await until(() => run().steps.length === 3);
-    await sleep(100);
+    // Every timeout taken in, the run still goes and nothing stopped it.
+    await ready(
+      () => run().steps.length === 3 && run().steps.every((step) => step.status === "failed"),
+    );
+    expect(run().state).toBe("running");
     expect(gateway.calls("chat.abort")).toEqual([]);
     await client.stopRun(key, "run-1");
-    await until(() => gateway.calls("chat.abort").length === 1);
-    await sleep(200);
+    await ready(() => gateway.calls("chat.abort").length === 1 && run().state === "stopped");
     chat.close();
     // What a phone may send. A core feature that starts sending anything else here fails this:
     // decide whether the phone should, and keep it off by its own option if not.
@@ -587,7 +592,7 @@ describe("nothing at the admin tier", () => {
       ),
     ).toBe(true);
     client.stop();
-  });
+  }, 40_000);
 });
 
 describe("credentials on iPhone", () => {

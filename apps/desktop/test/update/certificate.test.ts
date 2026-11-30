@@ -10,7 +10,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { UpdateEngine } from "../../src/main/update/index.ts";
+import { UpdateEngine } from "../../src/main/update/engine.ts";
 import { feedFor, payload, tempDir } from "./harness.ts";
 
 let dir: { path: string; remove(): void };

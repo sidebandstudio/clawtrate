@@ -217,6 +217,7 @@ function fakePickers() {
     photos: async (): Promise<Picked> => (pickers.asked.push("photos"), { status: "cancelled" }),
     camera: async (): Promise<Picked> => (pickers.asked.push("camera"), { status: "cancelled" }),
     read: async () => toBase64(NOTES),
+    write: async () => "file:///cache/Edited/notes",
     remove: () => {},
     sweep: () => {},
   };
@@ -276,13 +277,14 @@ const one = (drawn: Drawn, id: string) => {
   expect(found, id).toHaveLength(1);
   return found[0]!;
 };
-const press = (node: ReactTestInstance) => act(async () => node.props.onPress());
+/** A press, with the event React Native hands it. */
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 const settle = (check: () => boolean) => act(() => until(check));
 /** Touch and hold a bubble, then choose in the system's sheet by the words on its button. */
 async function holdAndChoose(bubble: ReactTestInstance, label: string) {
   await act(async () => {
-    bubble.props.onPressIn();
-    bubble.props.onLongPress();
+    bubble.props.onPressIn({ nativeEvent: {} });
+    bubble.props.onLongPress({ nativeEvent: {} });
   });
   const last = native.sheets.at(-1)!;
   const index = last.options.options.indexOf(label);

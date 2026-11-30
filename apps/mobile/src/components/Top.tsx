@@ -4,11 +4,11 @@
 
 import type { Bot, ClawtrateState } from "@clawtrate/core";
 import { GATEWAY_APPEARANCE, gatewayState } from "../presentation/gateway-state.ts";
-import type { ReactNode } from "react";
-import { View } from "react-native";
+import { useEffect, useRef, type ComponentRef, type ReactNode } from "react";
+import { AccessibilityInfo, Pressable, View, type ViewStyle } from "react-native";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { Avatar } from "./Avatar.tsx";
-import { BackIcon, SettingsIcon } from "./icons.tsx";
+import { BackIcon, SearchIcon, SettingsIcon } from "./icons.tsx";
 import { useRuntime } from "../runtime.ts";
 import { StatusStrip, type TaskRetry } from "./Strip.tsx";
 import { Dot, RoundButton, Txt } from "./ui.tsx";
@@ -25,13 +25,18 @@ export const PROTECTED_BAND = HEADER_BAND + STRIP_BAND;
 export function Top({
   state,
   left,
+  right,
   bot,
   taskKey,
   retry,
+  onTaskInfo,
+  taskInfoOpen = false,
   overlay = false,
 }: {
   state: ClawtrateState;
   left: ReactNode;
+  /** A round control at the top right: Home's Search. */
+  right?: ReactNode;
   bot?: Bot;
   taskKey: string | null;
   /** The open task's Try again, shared with the chat: the strip offers it after a drop. */
@@ -41,6 +46,8 @@ export function Top({
    * band, and the strip overlays the transcript under them without moving it.
    */
   overlay?: boolean;
+  onTaskInfo?: (() => void) | undefined;
+  taskInfoOpen?: boolean;
 }) {
   const { c } = useTheme();
   if (overlay) {
@@ -57,7 +64,7 @@ export function Top({
           }}
         >
           {left}
-          {bot && <TitlePill bot={bot} />}
+          {bot && <TitlePill bot={bot} onPress={onTaskInfo} infoOpen={taskInfoOpen} />}
         </View>
         <View pointerEvents="box-none" style={{ paddingHorizontal: S["space-3"], paddingTop: 2 }}>
           <StatusStrip state={state} taskKey={taskKey} retry={retry} />
@@ -72,6 +79,7 @@ export function Top({
       <View style={{ height: 56, flexDirection: "row", alignItems: "center", gap: S["space-3"] }}>
         {left}
         {bot && <TitlePill bot={bot} />}
+        {right && <View style={{ marginLeft: "auto" }}>{right}</View>}
       </View>
       <StatusStrip state={state} taskKey={taskKey} retry={retry} />
     </View>
@@ -109,6 +117,16 @@ export function SettingsButton({ state, onPress }: { state: ClawtrateState; onPr
   );
 }
 
+/** Home's round Search button, at its top right (search.md §11). */
+export function SearchButton({ onPress }: { onPress: () => void }) {
+  const { c } = useTheme();
+  return (
+    <RoundButton label="Search" onPress={onPress} testID="search-button">
+      <SearchIcon color={c.text} />
+    </RoundButton>
+  );
+}
+
 export function BackButton({ label, onPress }: { label: string; onPress: () => void }) {
   const { c } = useTheme();
   return (
@@ -119,35 +137,65 @@ export function BackButton({ label, onPress }: { label: string; onPress: () => v
 }
 
 /** The title pill: the bot's avatar and name, centred between the floating controls. */
-function TitlePill({ bot }: { bot: Bot }) {
+function TitlePill({
+  bot,
+  onPress,
+  infoOpen = false,
+}: {
+  bot: Bot;
+  onPress?: (() => void) | undefined;
+  infoOpen?: boolean;
+}) {
   const { c, scheme } = useTheme();
   const { redact } = useRuntime();
-  return (
-    <View
-      testID="title-pill"
-      accessible
-      accessibilityLabel={redact(bot.name)}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: S["space-2"],
-        height: 36,
-        paddingLeft: 7,
-        paddingRight: S["space-4"],
-        borderRadius: 999,
-        backgroundColor: c["bg-raised"],
-        borderWidth: 1,
-        borderColor: scheme === "dark" ? "rgba(255, 255, 255, 0.07)" : "rgba(17, 18, 19, 0.06)",
-        maxWidth: 240,
-        marginLeft: "auto",
-        marginRight: "auto",
-        transform: [{ translateX: -(TOUCH.roundButton + S["space-3"]) / 2 }],
-      }}
-    >
+  const name = redact(bot.name);
+  const button = useRef<ComponentRef<typeof Pressable>>(null);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !infoOpen && button.current)
+      AccessibilityInfo.sendAccessibilityEvent(button.current, "focus");
+    wasOpen.current = infoOpen;
+  }, [infoOpen]);
+  const style: ViewStyle = {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: S["space-2"],
+    minHeight: onPress ? TOUCH.taskRow : 36,
+    paddingLeft: 7,
+    paddingRight: S["space-4"],
+    borderRadius: 999,
+    backgroundColor: c["bg-raised"],
+    borderWidth: 1,
+    borderColor: scheme === "dark" ? "rgba(255, 255, 255, 0.07)" : "rgba(17, 18, 19, 0.06)",
+    maxWidth: 240,
+    flexShrink: 1,
+    marginLeft: "auto",
+    marginRight: "auto",
+    transform: [{ translateX: -(TOUCH.roundButton + S["space-3"]) / 2 }],
+  };
+  const title = (
+    <>
       <Avatar bot={bot} size={S["avatar-pill"]} />
-      <Txt size={S["text-md"]} weight="medium" numberOfLines={1}>
-        {redact(bot.name)}
+      <Txt size={S["text-md"]} weight="medium" numberOfLines={1} style={{ flexShrink: 1 }}>
+        {name}
       </Txt>
+    </>
+  );
+  return onPress ? (
+    <Pressable
+      ref={button}
+      testID="title-pill"
+      accessibilityRole="button"
+      accessibilityLabel={name}
+      accessibilityHint="Opens task info"
+      onPress={() => onPress()}
+      style={style}
+    >
+      {title}
+    </Pressable>
+  ) : (
+    <View testID="title-pill" accessible accessibilityLabel={name} style={style}>
+      {title}
     </View>
   );
 }

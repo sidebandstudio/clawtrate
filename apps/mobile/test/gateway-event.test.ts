@@ -96,7 +96,8 @@ afterEach(() => {
 type NativeProps = {
   children?: ReactNode;
   testID?: string;
-  onPress?: () => void;
+  /** What a press hands it, as React Native does. */
+  onPress?: (event: { nativeEvent: object }) => void;
   accessibilityLabel?: string;
   allowFontScaling?: boolean;
   numberOfLines?: number;
@@ -132,7 +133,7 @@ function childrenOf(element: NativeElement): NativeElement[] {
 function pressToggle(): void {
   childrenOf(renderEvent())
     .find((child) => child.props.testID === "event-text-toggle")
-    ?.props.onPress?.();
+    ?.props.onPress?.({ nativeEvent: {} });
 }
 
 function expectLineOnly(row: ChatRow | undefined, line: string): void {
@@ -265,8 +266,15 @@ function eventInChat(raw: unknown) {
       useState.mockImplementation(useDisclosureState);
     }
   };
-  const [pane] = childrenOf(draw());
-  const [scroller] = childrenOf(pane!) as ReactElement<ScrollProps>[];
+  const pane = (node: NativeElement): NativeElement | undefined => {
+    const children = childrenOf(node);
+    if (children.some((child) => child.props.testID === "transcript")) return node;
+    for (const child of children) {
+      const found = pane(child);
+      if (found) return found;
+    }
+  };
+  const [scroller] = childrenOf(pane(draw())!) as ReactElement<ScrollProps>[];
   expect(scroller?.props.testID).toBe("transcript");
   const [, body] = childrenOf(scroller!);
   const row = childrenOf(body!).find(
@@ -281,7 +289,7 @@ function eventInChat(raw: unknown) {
     event: () => renderChild(component),
     /** Whether Chat's next draw shows Jump to latest. */
     jumpShown: () =>
-      childrenOf(childrenOf(draw())[0]!).some((overlay) => {
+      childrenOf(pane(draw())!).some((overlay) => {
         if (typeof overlay.type !== "function" || overlay.type.name !== "JumpToLatest")
           return false;
         const [button] = childrenOf(renderChild(overlay));
@@ -338,7 +346,7 @@ function openInChat(raw: unknown, at: { height: number; offset: number; added: n
   const { row, event, sendScroll, resize, scrollTo } = chat;
   const toggle = childrenOf(event())[1]!;
   toggle.props.onLayout!(layout(30, 44));
-  toggle.props.onPress!();
+  toggle.props.onPress!({ nativeEvent: {} });
   // A queued event for the old scroll extent still reports where the reader was.
   sendScroll(at.offset, at.height);
   row.onLayout!(layout(1_270, 74 + at.added));
@@ -347,7 +355,7 @@ function openInChat(raw: unknown, at: { height: number; offset: number; added: n
   if (moved !== undefined && moved !== at.offset) sendScroll(moved, at.height + at.added);
 
   const close = (height = at.height) => {
-    childrenOf(event())[1]!.props.onPress!();
+    childrenOf(event())[1]!.props.onPress!({ nativeEvent: {} });
     row.onLayout!(layout(1_270, 74));
     resize(height);
   };
@@ -361,7 +369,7 @@ const HELD_NEAR_END = { height: 1_450, offset: 950, added: 360 };
 function pressEvent(event: () => NativeElement): NativeElement {
   const toggle = childrenOf(event()).find((child) => child.props.testID === "event-text-toggle");
   expect(toggle?.props.onPress).toBeTypeOf("function");
-  toggle!.props.onPress!();
+  toggle!.props.onPress!({ nativeEvent: {} });
   return event();
 }
 

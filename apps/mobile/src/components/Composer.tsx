@@ -24,7 +24,17 @@
 // What the chip shows and says is scrubbed of any credential this device holds (`scrubbedRow`).
 // The menu closes on choosing, once the trigger is gone, on a tap outside the composer
 // (`outside`), on "+", on sending, with the chat, and while the connection is on another gateway
-// than the one the chat was opened on. Dictation and the send menu are not here yet.
+// than the one the chat was opened on. During a run, with something to send, the mode word
+// ("Steer", "Queue" or "Hold") stands before Stop and opens the send menu in the system's sheet
+// (presentation/send-menu.ts), as a touch and hold on Send does, which with no run offers Send
+// and Start as new task; VoiceOver has the items as actions on both. A mode chosen lasts for the
+// rest of the run, then Steer again; Queue sends with core's queue mode. Start as new task makes
+// a task under the same bot with the message, and this one stays open with its draft cleared. A
+// choice acts only while the composer is still where the sheet opened. Above it, under
+// "Notifications", are the notices of what didn't go as asked (F-103, F-300), as the desktop's
+// shelf has them: why a send or a Stop didn't go, and a Stop the gateway refused, "Couldn't stop
+// Otto." with Try again, which asks again where the chat was opened, with write held, once per
+// press. Each has Dismiss, and two or more Clear all. Dictation is not here yet.
 
 import {
   isStopNow,
@@ -45,7 +55,17 @@ import {
   type ComponentRef,
   type ReactNode,
 } from "react";
-import { AccessibilityInfo, Pressable, TextInput, useWindowDimensions, View } from "react-native";
+import {
+  AccessibilityInfo,
+  AppState,
+  Pressable,
+  TextInput,
+  useWindowDimensions,
+  View,
+  type AccessibilityActionEvent,
+  type AccessibilityActionInfo,
+} from "react-native";
+import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { currentRun, sendName } from "../../../../packages/ui/src/live.ts";
 import { chosenText, MENU_WORDS, menuAt } from "../../../../packages/ui/src/menu-rows.ts";
 import {
@@ -58,8 +78,21 @@ import {
 } from "../presentation/composer.ts";
 import { ATTACH_WORDS } from "../presentation/attachments.ts";
 import { scrubbedRow } from "../presentation/composer-menus.ts";
+import { NOTICE_WORDS, stopNotices, type Notice } from "../presentation/endings.ts";
 import { OUTBOX_WORDS, spokenState } from "../presentation/outbox.ts";
+import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
+import {
+  MODE_WORD_MAX,
+  SEND_MENU_WORDS as M,
+  sendMenu,
+  sendsAs,
+  sheetLabel,
+  type Chosen,
+  type SendAs,
+  type SendChoice,
+} from "../presentation/send-menu.ts";
 import { useRuntime } from "../runtime.ts";
+import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { Forgotten, type Chip } from "../attached.ts";
@@ -67,7 +100,7 @@ import { bodyOf, named } from "../drafts.ts";
 import type { ReplyTarget } from "../presentation/message-actions.ts";
 import { AttachButton, AttachedFiles, useAttach } from "./Attach.tsx";
 import { ComposerMenu, TokenChip, useMenuRead, type Outside } from "./ComposerMenu.tsx";
-import { ArrowUpIcon } from "./icons.tsx";
+import { ArrowUpIcon, CloseIcon } from "./icons.tsx";
 import { Button, Txt } from "./ui.tsx";
 
 /** A round control in the bar: 40 points, its hit area 44. */
@@ -77,6 +110,7 @@ function Round({
   testID,
   onPress,
   disabled = null,
+  menu,
   children,
 }: {
   label: string;
@@ -85,6 +119,8 @@ function Round({
   onPress: () => void;
   /** Why it can't be pressed now, said as its hint; grey then. */
   disabled?: string | null;
+  /** The send menu: a touch and hold opens it, and VoiceOver has its items as actions. */
+  menu?: Menu | null;
   children: ReactNode;
 }) {
   const { c } = useTheme();
@@ -95,9 +131,12 @@ function Round({
       accessibilityLabel={label}
       accessibilityState={disabled === null ? undefined : { disabled: true }}
       accessibilityHint={disabled ?? undefined}
+      accessibilityActions={menu?.actions}
+      onAccessibilityAction={menu?.onAction}
       disabled={disabled !== null}
       hitSlop={(TOUCH.taskRow - TOUCH.roundButton) / 2}
-      onPress={onPress}
+      onPress={() => onPress()}
+      onLongPress={menu ? () => menu.open() : undefined}
       style={({ pressed }) => ({
         width: TOUCH.roundButton,
         height: TOUCH.roundButton,
@@ -112,6 +151,13 @@ function Round({
     </Pressable>
   );
 }
+
+/** The send menu as a control offers it: the sheet, and its items as VoiceOver's actions. */
+type Menu = {
+  open: () => void;
+  actions: AccessibilityActionInfo[];
+  onAction: (event: AccessibilityActionEvent) => void;
+};
 
 const say = (words: string) =>
   AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
@@ -129,9 +175,12 @@ export function Composer({
   autoFocus = false,
   replyToId = null,
   quote = null,
+  focusAt = 0,
   outside,
+  replyHeight = 0,
   onSent,
   onCreated,
+  onStarted,
 }: {
   bot: Bot;
   /** The task it sends to; null for a new task, which the first message creates. */
@@ -157,8 +206,14 @@ export function Composer({
   quote?: ReplyTarget | null;
   /** The first message created this task. */
   onCreated?: (key: string) => void;
+  /** Raised to put the focus in the field: Edit put a message back there. */
+  focusAt?: number;
+  /** Start as new task started one with the draft; the reply chosen as it was pressed. */
+  onStarted?: (replied: string | null) => void;
   /** Taps on the screen outside the composer: an open "/" or "@" menu closes on one. */
   outside?: Outside;
+  /** How tall the reply bar over the composer is: the "/" and "@" menus leave it room. */
+  replyHeight?: number;
 }) {
   const { client, send, redact, readOn, drafts, attached } = useRuntime();
   const { c, scheme } = useTheme();
@@ -181,7 +236,8 @@ export function Composer({
   const sending = useRef(false);
   // A Send pressed while it waits (`wait`): where, and the words and files it was pressed for.
   // Once the wait ends the tap is released, while rendering, and sent from an effect (`sentFor`).
-  // The reply it was pressed with goes with them; a press that was Stop stays Stop.
+  // The reply it was pressed with goes with them, and what Send said it would do (`as`); a press
+  // that was Stop stays Stop.
   type Pressed = {
     key: string;
     text: string;
@@ -190,6 +246,7 @@ export function Composer({
     files: readonly Chip[];
     chip: MenuRow | null;
     stopNow: boolean;
+    as: SendAs;
   };
   const [asked, setAsked] = useState<Pressed | null>(null);
   const [released, setReleased] = useState<Pressed | null>(null);
@@ -200,7 +257,13 @@ export function Composer({
   }
   const sentFor = useRef<Pressed | null>(null);
   const replyTo = taskKey ? replyToId : null;
-  const view = composerView(transcript, bot.name, connected, answersHere);
+  // The mode chosen from the menu lasts for the run it was chosen in, then Steer again.
+  const run = currentRun(transcript);
+  const [chosenMode, setChosenMode] = useState<Chosen | null>(null);
+  const chosen = chosenMode && chosenMode.run === run?.id ? chosenMode : null;
+  const view = composerView(transcript, bot.name, connected, answersHere, chosen?.mode ?? null);
+  // What a press of Send now is for: it goes so, or is pressed again (`sendsAs`).
+  const pressedAs: SendAs = { mode: view.mode, chosen, run: run?.id ?? null };
   // The task's history, as shown, was read from the gateway its messages go to.
   const historyRead =
     transcript?.status === "ready" &&
@@ -212,6 +275,9 @@ export function Composer({
     { taskKey, text: bodyOf(chip, text), steer: view.mode === "steer", replyToId: replyTo },
     connection.sendLimits,
   );
+  // How tall the attached files are, while any show: the "/" and "@" menus leave them room.
+  const [filesHeight, setFilesHeight] = useState(0);
+  const filesShown = attach.view.rows.length > 0 || attach.line !== null;
   const hasContent = text.trim() !== "" || attach.count > 0 || chip !== null;
   // Files go only into a named gateway's draft: one named later doesn't take them along.
   const attaches = taskKey !== null && named(draftKey);
@@ -241,12 +307,12 @@ export function Composer({
     }
   });
 
-  // Reply was chosen: the field takes the focus, VoiceOver's too.
+  // Reply was chosen, or Edit put a message back: the field takes the focus, VoiceOver's too.
   useEffect(() => {
-    if (!replyToId) return;
+    if (!replyToId && !focusAt) return;
     field.current?.focus();
     if (field.current) AccessibilityInfo.sendAccessibilityEvent(field.current, "focus");
-  }, [replyToId]);
+  }, [replyToId, focusAt]);
 
   // The "/" and "@" menus (F-071, F-070): what the words before the caret open (`menuAt`), only
   // for a gateway that has named itself, so a list or a chip never lands under a name it may not
@@ -290,27 +356,80 @@ export function Composer({
     field.current?.focus();
   };
 
+  // The notices above the composer: a Stop the gateway refused, until dismissed, then the
+  // composer's own. A refusal dismissed is kept by its run, and a Stop asked of that run again
+  // lets it go, so the same refusal once more is said again.
+  const [dismissedStops, setDismissedStops] = useState<ReadonlyMap<string, string>>(
+    () => new Map(),
+  );
+  const letGo = (runId: string) =>
+    setDismissedStops((was) => {
+      if (!was.has(runId)) return was;
+      const next = new Map(was);
+      next.delete(runId);
+      return next;
+    });
+  // Try again only for the run Stop stops now, on the gateway the chat was opened on.
+  const stoppable = wait === null ? (view.stoppable?.id ?? null) : null;
+  const notices: Notice[] = [
+    ...stopNotices(transcript, bot.name, dismissedStops, stoppable),
+    ...(notice ? [{ id: "composer", ...notice }] : []),
+  ];
+  const dismiss = (shown: readonly Notice[]) => {
+    if (shown.some((each) => each.stop === undefined)) setNotice(null);
+    const stops = shown.filter((each) => each.stop !== undefined);
+    if (stops.length > 0)
+      setDismissedStops(
+        (was) =>
+          new Map([...was, ...stops.map((each) => [each.stop!, each.reason ?? ""] as const)]),
+      );
+  };
+
+  // The run's own lifecycle says "Stopping" once core has it stopping (`useRunAnnouncement`).
   const stop = (run: Run) => {
-    if (taskKey) void send({ type: "stopRun", key: taskKey, runId: run.id }).catch(() => {});
-    say(W.stopSaid);
+    if (!taskKey) return;
+    letGo(run.id);
+    void send({ type: "stopRun", key: taskKey, runId: run.id }).catch(() => {});
+  };
+  // A Stop asked again, once per press, where the chat was opened and with write held.
+  const asking = useRef(false);
+  const stopAgain = (runId: string) => {
+    if (!taskKey || asking.current || AppState.currentState !== "active") return;
+    const state = client.store.get();
+    const waits = sendWait(opened, state);
+    if (waits) return setNotice({ title: W.stopNow, reason: W[waits] });
+    if (!canWrite(state.connection))
+      return setNotice({ title: W.stopNow, reason: TASK_ACTION_WORDS.connectionChanged });
+    asking.current = true;
+    letGo(runId);
+    void send({ type: "stopRun", key: taskKey, runId })
+      .catch(() => {})
+      .finally(() => {
+        asking.current = false;
+      });
   };
 
   // "Stop now" typed during a run is Stop, as the button is: it is not sent as words. Written as
-  // a reply, or with files, it is a message.
+  // a reply, with files or behind a chip, it is a message.
   const stopNow =
     taskKey !== null &&
     !replyTo &&
     attach.count === 0 &&
+    chip === null &&
     !!currentRun(transcript) &&
     isStopNow(text);
-  const submit = () => {
+  /** Send, as it says now, or as `as` says: an idle sheet's Send is a Send. */
+  const submit = (as: SendAs = pressedAs) => {
     if (!hasContent || sending.current || attach.view.sendReason !== null) return;
     setClosed(true);
     if (wait !== null) {
-      setAsked({ key: draftKey, text, replyTo, quote, files: attach.chips, chip, stopNow });
+      setAsked({ key: draftKey, text, replyTo, quote, files: attach.chips, chip, stopNow, as });
       return;
     }
     setNotice(null);
+    // Send does something else now than when it was pressed: nothing goes, and the words stay.
+    if (taskKey && !sendsAs(as, client.store.get().transcripts[taskKey]))
+      return setNotice({ title: W.notSent, reason: W.changed });
     if (stopNow) {
       if (!view.stoppable) {
         setNotice({ title: W.stopNow, reason: W.stopNowWhy });
@@ -320,25 +439,33 @@ export function Composer({
       stop(view.stoppable);
       return;
     }
-    void deliver(text, chip, replyTo, quote);
+    void deliver(text, chip, replyTo, quote, as);
   };
 
   /**
    * Hand the words to core, their chip's text in front, as the reply they were pressed as or
-   * none: nothing else on screen changes until core answers.
+   * none, and as Send said it would (`as`): nothing else on screen changes until core answers.
    */
   const deliver = async (
     words: string,
     token: MenuRow | null,
     replyTo: string | null,
     chosen: ReplyTarget | null,
+    as: SendAs,
   ) => {
     sending.current = true;
     const where = draftKey;
     const body = bodyOf(token, words);
     // Kept until the gateway accepts what they become, so iOS ending the app loses none; the
     // field and the chip empty, and how many files went with them is kept, in the same change.
-    const held = drafts.hold(where, words, taskKey ? undefined : bot.id, attach.count, token);
+    const held = drafts.hold(
+      where,
+      words,
+      taskKey ? undefined : bot.id,
+      attach.count,
+      token,
+      replyTo ? chosen : null,
+    );
     const pressedOn = opened;
     const O = OUTBOX_WORDS;
     const first = !connected ? O.reconnect : O.sending;
@@ -350,20 +477,23 @@ export function Composer({
           // gateway it was pressed on, whether or not this chat is still on screen.
           const waits = sendWait(pressedOn, client.store.get());
           if (waits !== null) throw new Error(W[waits]);
+          // As it was pressed, or not at all: a run that started or ended meanwhile asks again.
+          const how = sendsAs(as, client.store.get().transcripts[taskKey]);
+          if (!how) throw new Error(W.changed);
           return send({
             type: "sendMessage",
             key: taskKey,
             text: body,
-            mode: "auto",
+            mode: how.mode,
             attachmentIds,
             ...(replyTo ? { replyToId: replyTo } : {}),
           });
         });
         held.sent(taskKey, messageId);
         const said =
-          view.mode === "hold"
+          as.mode === "hold"
             ? `${O.held}. ${answersHere ? O.answerAbove : O.answerElsewhere}`
-            : view.stopping
+            : as.mode === "queue"
               ? O.queued
               : first;
         say(said);
@@ -413,8 +543,158 @@ export function Composer({
       !released.stopNow &&
       !stopNow
     )
-      void deliver(text, chip, replyTo, quote);
+      void deliver(text, chip, replyTo, quote, released.as);
   });
+
+  /**
+   * Start as new task (F-282): a task under the same bot, with the words and their chip as its
+   * first message, kept as a new task's first message is (`Drafts.hold`). This task stays open and
+   * its draft clears; refused, the words come back with why. Files don't go: core's `createTask`
+   * takes none, so the menu doesn't offer it with files.
+   */
+  const startNewTask = async () => {
+    if (!hasContent || sending.current || attach.count > 0) return;
+    if (wait !== null) return setNotice({ title: M.notStarted, reason: W[wait] });
+    sending.current = true;
+    setClosed(true);
+    setNotice(null);
+    const where = draftKey;
+    const words = text;
+    const token = chip;
+    const body = bodyOf(token, words);
+    // The reply chosen as it was pressed: only that one clears once the task is made.
+    const replied = replyTo;
+    const held = drafts.hold(where, words, bot.id, 0, token);
+    // Refused for certain, now or once core has checked, the words come back to this draft; while
+    // core still finds out whether the task was made, they stay with that creation.
+    held.backIfRefused();
+    try {
+      const { key } = await send({ type: "createTask", botId: bot.id, text: body, label: null });
+      // The new task runs on its own; this viewer stays on this one.
+      void send({ type: "closeSession", key }).catch(() => {});
+      say(M.started);
+      onStarted?.(replied);
+    } catch (error) {
+      // The words are back here, so the refused creation doesn't wait on the bot's New task too.
+      const refused = client.store
+        .get()
+        .creations.find(
+          (each) =>
+            each.status === "failed" &&
+            each.botId === bot.id &&
+            each.text === body.trim() &&
+            each.label === null,
+        );
+      if (refused) void send({ type: "dismissCreation", creationId: refused.id }).catch(() => {});
+      // Not asked of the gateway: back first in the field. Refused, they already are.
+      if (!held.tracked()) {
+        held.back();
+        setNotice({ title: M.notStarted, reason: refusalWords(error, redact) });
+      } else {
+        // Its answer didn't come: core checks whether it was made, and the words wait with it, so
+        // the line says where they are until it knows (`checking`). Forgotten or dropped since,
+        // there is no creation to wait for, and nothing to say.
+        const pending = client.store
+          .get()
+          .creations.find(
+            (each) => each.botId === bot.id && each.text === body.trim() && each.label === null,
+          );
+        if (pending) {
+          setNotice({ title: M.notSure, reason: M.checking });
+          setChecking({ id: pending.id, replied });
+        }
+      }
+    } finally {
+      sending.current = false;
+    }
+    field.current?.focus();
+    if (field.current) AccessibilityInfo.sendAccessibilityEvent(field.current, "focus");
+  };
+
+  // A new task whose answer didn't come: once core knows, made, the line goes, VoiceOver hears it
+  // started and the reply it was pressed with clears; refused, the words are back in the field and
+  // the line says why, and its record goes; not established, the line gives core's warning.
+  const [checking, setChecking] = useState<{ id: string; replied: string | null } | null>(null);
+  useEffect(() => {
+    if (checking === null) return;
+    const settle = () => {
+      const creation = client.store.get().creations.find((each) => each.id === checking.id);
+      if (creation?.status === "checking" || creation?.status === "creating") return;
+      setChecking(null);
+      if (creation?.status === "failed") {
+        void send({ type: "dismissCreation", creationId: creation.id }).catch(() => {});
+        setNotice({ title: M.notStarted, reason: refusalWords(creation.error ?? "", redact) });
+      } else if (creation?.status === "unknown") {
+        setNotice({ title: M.notSure, reason: refusalWords(creation.error ?? "", redact) });
+      } else {
+        setNotice(null);
+        if (creation?.status === "created") {
+          say(M.started);
+          onStarted?.(checking.replied);
+        }
+      }
+    };
+    settle();
+    return client.store.subscribe(settle);
+  }, [checking, client, send, redact, onStarted]);
+
+  // The send menu (conversation.md, section 15): a task's alone, since a new task's first message
+  // is what makes it. Its sheet is this composer's own, and goes with it.
+  const items = taskKey !== null ? sendMenu(view, attach.count > 0) : [];
+  const [owner] = useState(() => ({}));
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      dismissSheet(owner);
+    };
+  }, [owner]);
+  /** A choice: a mode for the rest of this run, Send, or Start as new task. */
+  const pick = (choice: SendChoice) => {
+    if (choice === "new-task") return void startNewTask();
+    if (choice === "send") return submit({ mode: "send", chosen: null, run: run?.id ?? null });
+    if ((choice === "steer" || choice === "queue") && run)
+      setChosenMode({ run: run.id, mode: choice });
+    // Hold sends nothing now, so it only takes back a Queue chosen for this run.
+    if (choice === "hold") setChosenMode(null);
+    field.current?.focus();
+  };
+  // Where the composer is now, and what a choice does now, for a sheet opened before: a choice
+  // acts as a press would now, whether it may send included (`wait`).
+  const latest = useRef({ draftKey, opened, pick });
+  useLayoutEffect(() => {
+    latest.current = { draftKey, opened, pick };
+  });
+  const sendMenuOf: Menu = {
+    open: () => {
+      const at = { draftKey, opened };
+      showSheet(
+        owner,
+        {
+          title: M.title,
+          ...(attach.count > 0 ? { message: M.noFiles } : {}),
+          options: [...items.map(sheetLabel), M.cancel],
+          cancelButtonIndex: items.length,
+          userInterfaceStyle: scheme,
+        },
+        (index) => {
+          const item = items[index];
+          const now = latest.current;
+          // Only while the composer is still on screen, in front and where it was opened.
+          if (!item || !mounted.current || AppState.currentState !== "active") return;
+          if (now.draftKey !== at.draftKey || !sameStamp(now.opened, at.opened)) return;
+          now.pick(item.choice);
+        },
+      );
+    },
+    actions: items.map((item) => ({ name: item.choice, label: item.label })),
+    onAction: ({ nativeEvent }) => {
+      const item = items.find((each) => each.choice === nativeEvent.actionName);
+      if (item) pick(item.choice);
+    },
+  };
+  const showMode = view.modeWord !== null && hasContent && items.length > 0;
 
   return (
     <View
@@ -444,22 +724,74 @@ export function Composer({
           {ATTACH_WORDS.filesNotKept}
         </Txt>
       )}
-      {notice && (
+      {notices.length > 0 && (
         <View
-          testID="composer-notice"
-          accessibilityRole="alert"
-          style={{
-            backgroundColor: c["danger-soft"],
-            borderRadius: S["radius-md"],
-            padding: S["space-3"],
-          }}
+          testID="notices"
+          accessibilityLabel={NOTICE_WORDS.group}
+          style={{ gap: S["space-2"] }}
         >
-          <Txt size={S["text-sm"]} weight="medium">
-            {notice.title}
-          </Txt>
-          <Txt size={S["text-sm"]} color="text-muted">
-            {notice.reason}
-          </Txt>
+          {notices.map((each) => (
+            <View
+              key={each.id}
+              testID={each.stop === undefined ? "composer-notice" : "stop-notice"}
+              accessibilityRole="alert"
+              style={{
+                flexDirection: "row",
+                alignItems: "flex-start",
+                gap: S["space-2"],
+                backgroundColor: c["danger-soft"],
+                borderRadius: S["radius-md"],
+                padding: S["space-3"],
+              }}
+            >
+              <View style={{ flex: 1, gap: S["space-2"] }}>
+                <View>
+                  <Txt size={S["text-sm"]} weight="medium">
+                    {redact(each.title)}
+                  </Txt>
+                  {each.reason !== null && (
+                    <Txt size={S["text-sm"]} color="text-muted">
+                      {refusalWords(each.reason, redact)}
+                    </Txt>
+                  )}
+                </View>
+                {each.again && (
+                  <Button
+                    testID="stop-notice-retry"
+                    label={NOTICE_WORDS.tryAgain}
+                    onPress={() => stopAgain(each.stop!)}
+                  />
+                )}
+              </View>
+              <Pressable
+                testID="notice-dismiss"
+                accessibilityRole="button"
+                accessibilityLabel={NOTICE_WORDS.dismiss}
+                hitSlop={(TOUCH.taskRow - 28) / 2}
+                onPress={() => dismiss([each])}
+                style={{
+                  width: 28,
+                  height: 28,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <CloseIcon color={c["text-muted"]} size={14} />
+              </Pressable>
+            </View>
+          ))}
+          {notices.length > 1 && (
+            <Pressable
+              testID="notices-clear"
+              accessibilityRole="button"
+              onPress={() => dismiss(notices)}
+              style={{ minHeight: TOUCH.taskRow, justifyContent: "center", alignSelf: "flex-end" }}
+            >
+              <Txt size={S["text-sm"]} weight="medium" color="accent">
+                {NOTICE_WORDS.clearAll}
+              </Txt>
+            </Pressable>
+          )}
         </View>
       )}
       {at && (
@@ -470,9 +802,15 @@ export function Composer({
           error={menu.error}
           onChoose={choose}
           onRetry={menu.retry}
+          taken={replyHeight + (filesShown ? filesHeight : 0)}
         />
       )}
-      <AttachedFiles view={attach.view} line={attach.line} onRemove={attach.remove} />
+      <AttachedFiles
+        view={attach.view}
+        line={attach.line}
+        onRemove={attach.remove}
+        onHeight={setFilesHeight}
+      />
       {chipShown && <TokenChip chip={chipShown} onRemove={removeChip} />}
       <View
         testID="composer"
@@ -533,6 +871,39 @@ export function Composer({
             color: c.text,
           }}
         />
+        {showMode && (
+          <Pressable
+            testID="mode-word"
+            accessibilityRole="button"
+            accessibilityLabel={M.modeWord(view.modeWord!)}
+            accessibilityActions={sendMenuOf.actions}
+            onAccessibilityAction={sendMenuOf.onAction}
+            hitSlop={(TOUCH.taskRow - TOUCH.roundButton) / 2}
+            onPress={() => sendMenuOf.open()}
+            style={({ pressed }) => ({
+              height: TOUCH.roundButton,
+              minWidth: TOUCH.roundButton,
+              maxWidth: MODE_WORD_MAX,
+              paddingHorizontal: S["space-3"],
+              borderRadius: TOUCH.roundButton / 2,
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: c[pressed ? "bg-selected" : "bg-bubble"],
+            })}
+          >
+            {/* One line in its pill at every text size, so the composer stays one row. */}
+            <Txt
+              size={S["text-sm"]}
+              weight="medium"
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.5}
+              adjustsFontSizeToFit
+              minimumFontScale={0.6}
+            >
+              {view.modeWord}
+            </Txt>
+          </Pressable>
+        )}
         {view.stopping && (
           <Txt
             testID="stopping"
@@ -559,7 +930,8 @@ export function Composer({
             label={sendName(view.mode)}
             fill="bg-inverse"
             disabled={attach.view.sendReason}
-            onPress={submit}
+            onPress={() => submit()}
+            menu={items.length > 0 ? sendMenuOf : null}
           >
             <ArrowUpIcon
               color={c[attach.view.sendReason === null ? "text-inverse" : "text-faint"]}

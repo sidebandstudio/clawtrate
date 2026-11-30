@@ -85,6 +85,7 @@ import {
   validTimeZone,
   type BudgetChange,
   type BudgetRoutine,
+  type ProviderLimits,
   type UsagePeriod,
 } from "./usage.ts";
 import {
@@ -563,8 +564,16 @@ export type BridgeCommand =
   | { type: "deleteTask"; key: string; stamp: GatewayStamp }
   /** A bot's archived tasks, read now. */
   | { type: "listArchived"; botId: string }
-  /** Change the rail's arrangement on the gateway; `base` is this device's, used when the gateway holds none. */
-  | { type: "changeSidebar"; change: SidebarChange; base: SidebarPrefs | null }
+  /**
+   * Change the rail's arrangement on the gateway; `base` is this device's, used when the gateway
+   * holds none. With `stamp` (where the arrangement was read), as for archiving.
+   */
+  | {
+      type: "changeSidebar";
+      change: SidebarChange;
+      base: SidebarPrefs | null;
+      stamp?: GatewayStamp;
+    }
   /**
    * The Computer tab (`computer.ts`). `computerShow` makes this viewer's pane
    * about one of its open tasks and answers the pane's id in
@@ -600,7 +609,9 @@ export type BridgeCommand =
       period: UsagePeriod;
       timeZone: string;
       detail: boolean;
+      stamp?: GatewayStamp;
     }
+  | { type: "readUsageLimits"; stamp: GatewayStamp }
   /** Set or remove a warning budget, kept with the gateway. */
   | { type: "changeBudget"; change: BudgetChange }
   /** Count the budgets and read the providers' limits again now. */
@@ -883,7 +894,11 @@ type BridgeResultRest<C extends BridgeCommand> = C extends { type: "sendMessage"
                                                                                                                       type: "readChatFile";
                                                                                                                     }
                                                                                                                   ? ChatFileRead
-                                                                                                                  : void;
+                                                                                                                  : C extends {
+                                                                                                                        type: "readUsageLimits";
+                                                                                                                      }
+                                                                                                                    ? ProviderLimits
+                                                                                                                    : void;
 
 export type HostInfo = {
   kind: "desktop" | "web";
@@ -2200,6 +2215,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         change: sidebarChange(command.change),
         base:
           command.base === null || command.base === undefined ? null : parseSidebar(command.base),
+        ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
       };
     case "readUsage": {
       const period = command.period;
@@ -2213,8 +2229,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         period,
         timeZone,
         detail: flag(command.detail),
+        ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
       };
     }
+    case "readUsageLimits":
+      return { type: "readUsageLimits", stamp: gatewayStampOf(command.stamp) };
     case "changeBudget":
       return { type: "changeBudget", change: budgetChange(command.change) };
     case "refreshUsage":
@@ -2952,7 +2971,10 @@ class ViewerSession implements BridgeSession {
       case "listArchived":
         return client.listArchived(command.botId);
       case "changeSidebar":
-        return client.changeSidebar(command.change, command.base, { owner });
+        return client.changeSidebar(command.change, command.base, {
+          owner,
+          ...(command.stamp === undefined ? {} : { stamp: command.stamp }),
+        });
       case "computerShow":
         client.computerShow(this.viewer, this.mine(command.key));
         return { viewer: this.viewer };
@@ -2992,12 +3014,17 @@ class ViewerSession implements BridgeSession {
       case "readMachine":
         return client.readMachine(this.mine(command.key), command.nodes, command.probe);
       case "readUsage":
-        return client.readUsage({
-          botId: command.botId,
-          period: command.period,
-          timeZone: command.timeZone,
-          detail: command.detail,
-        });
+        return client.readUsage(
+          {
+            botId: command.botId,
+            period: command.period,
+            timeZone: command.timeZone,
+            detail: command.detail,
+          },
+          command.stamp,
+        );
+      case "readUsageLimits":
+        return client.readUsageLimits(command.stamp);
       case "changeBudget":
         return client.changeBudget(command.change, { owner });
       case "refreshUsage":

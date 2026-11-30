@@ -14,13 +14,19 @@ import {
   MIN_TIMEOUT_S,
   runLimit,
   startHeld,
+  statusLineRun,
   type Flows,
   type HeldRun,
 } from "../simulator/held-runs.ts";
 
 const f020 = f020Runs("agent:marlow:ios-anything-new-c62c", "Anything new c62c");
 /** Every run a check holds open. */
-const HELD_RUNS: HeldRun[] = [f020.first, f020.second, F017_RUN];
+const HELD_RUNS: HeldRun[] = [
+  f020.first,
+  f020.second,
+  F017_RUN,
+  statusLineRun("agent:marlow:ios-status-line-c62c"),
+];
 
 /** A command's limit as Maestro keeps it: its own `timeout`, else its lookup limit. */
 function ownLimitMs(command: Step): number {
@@ -88,8 +94,8 @@ describe("a run a check holds open", () => {
     },
   );
 
-  it("looks once in F-020's first run and twice in F-017's", () => {
-    expect(HELD_RUNS.map((run) => run.looks ?? 0)).toEqual([1, 0, 2]);
+  it("looks once in F-020's first run, twice in F-017's and once in the status line check's", () => {
+    expect(HELD_RUNS.map((run) => run.looks ?? 0)).toEqual([1, 0, 2, 1]);
   });
 
   // The scripted model ends a held stream by itself after its own limit: one shorter than a

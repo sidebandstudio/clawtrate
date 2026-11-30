@@ -1,0 +1,83 @@
+// The send menu on iPhone (conversation.md, section 15, "The menu" and "Phone"): the desktop's
+// items, in the system's sheet, from the mode word during a run and from a touch and hold on
+// Send, and as VoiceOver's actions on both. During a run: "Request a steer", or "Hold until you
+// answer" while a question is pending, then "Queue after this turn" and "Start as new task", the
+// current mode marked; with no run, "Send" and "Start as new task". A new task takes no files
+// (core's `createTask` carries none), so with files the sheet leaves it out and says why, in the
+// desktop's words. A Send goes as it was pressed (`sendsAs`): in the run it was pressed in, as the
+// composer said it would then, and a Queue chosen for that run, which core is asked for even while
+// a question holds the message. Pure, so the unit tests cover it.
+
+import type { Transcript } from "@clawtrate/core";
+import {
+  composerFor,
+  currentRun,
+  sendName,
+  type ComposerView,
+  type SendMode,
+} from "../../../../packages/ui/src/live.ts";
+
+/** What an item does: send as that mode, or start a new task with the message. */
+export type SendChoice = SendMode | "new-task";
+export type SendItem = { choice: SendChoice; label: string; checked: boolean };
+
+export const SEND_MENU_WORDS = {
+  title: "How to send",
+  /** The mode word's name, as the desktop's: "How to send: Steer". */
+  modeWord: (word: string) => `How to send: ${word}`,
+  newTask: "Start as new task",
+  noFiles: "A new task can't take files yet. Send them in this task, or remove them first.",
+  notStarted: "Couldn't start a new task.",
+  /** Its answer didn't come, and core is still checking whether it was made. */
+  notSure: "Not sure the new task started.",
+  checking: "Clawtrate is still checking. If it wasn't made, your words come back here.",
+  started: "Started as a new task",
+  cancel: "Cancel",
+} as const;
+
+/** The widest the mode word's pill is: its word shrinks to fit, so the composer stays one row. */
+export const MODE_WORD_MAX = 80;
+
+/** The menu's items, the desktop's (`Composer.tsx`, `menuEntries`); `files`: the draft has some. */
+export function sendMenu(view: Pick<ComposerView, "menu" | "mode">, files: boolean): SendItem[] {
+  const items: SendItem[] =
+    view.menu === "idle"
+      ? [{ choice: "send", label: sendName("send"), checked: false }]
+      : [
+          view.menu === "hold"
+            ? { choice: "hold", label: sendName("hold"), checked: true }
+            : { choice: "steer", label: sendName("steer"), checked: view.mode === "steer" },
+          { choice: "queue", label: sendName("queue"), checked: view.mode === "queue" },
+        ];
+  if (files) return items;
+  return [...items, { choice: "new-task", label: SEND_MENU_WORDS.newTask, checked: false }];
+}
+
+/** An item as the sheet shows it: the current mode marked. */
+export const sheetLabel = (item: SendItem) => (item.checked ? `✓ ${item.label}` : item.label);
+
+/** A mode chosen from the menu, for the run it was chosen in. */
+export type Chosen = { run: string; mode: "steer" | "queue" };
+/**
+ * A Send as it was pressed: what the composer said it would do, the mode chosen then, and the run
+ * it was pressed in, or null.
+ */
+export type SendAs = { mode: SendMode; chosen: Chosen | null; run: string | null };
+
+/**
+ * How a Send pressed `as` goes now, in core's modes: queued when it was pressed to queue, a Queue
+ * chosen while a question holds it included; or null when it would now do something else than
+ * it was pressed for (a run started or ended, a question came or went), so it is pressed again.
+ */
+export function sendsAs(
+  as: SendAs,
+  transcript: Transcript | undefined,
+): { mode: "auto" | "queue" } | null {
+  const run = currentRun(transcript);
+  // Another run is another press, though both would steer. A run gone is the mode's to judge.
+  if (run && as.run !== null && run.id !== as.run) return null;
+  const chosen = as.chosen && as.chosen.run === run?.id ? as.chosen.mode : null;
+  const now = composerFor(transcript, { bot: "", connected: true, chosen }).mode;
+  if (now !== as.mode) return null;
+  return { mode: now === "queue" || chosen === "queue" ? "queue" : "auto" };
+}

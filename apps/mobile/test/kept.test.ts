@@ -14,9 +14,11 @@ import {
 } from "@clawtrate/core";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
+import { createElement, useEffect } from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it } from "vitest";
 import { createSecrets, generationOf } from "../src/host/secrets.ts";
-import { createCurrent, createDrawn, createKept } from "../src/presentation/kept.ts";
+import { createCurrent, createDrawn, createKept, useCurrent } from "../src/presentation/kept.ts";
 import { chatRows } from "../src/transcript.ts";
 
 setFlagsFromString("--expose-gc");
@@ -132,6 +134,45 @@ describe("#55: what a kept row acts in", () => {
     expect(env.reply()).toBe("next");
     expect({ ...env }.transcript).toBe(next.transcript);
     expect(await letGo(old)).toBe(true);
+  });
+
+  it("lets go of the last value once there is nothing to read; the next reads as before", async () => {
+    const current = createCurrent<{ transcript: object; reply: () => string }>();
+    const env = (() => current({ transcript: { items: ["last"] }, reply: () => "last" }))();
+    const last = new WeakRef(env.transcript);
+    // The transcript went: nothing of it is held, and what was handed out reads nothing.
+    expect(current(null)).toBeNull();
+    expect(env.transcript).toBeUndefined();
+    expect(await letGo(last)).toBe(true);
+    const next = { transcript: { items: ["back"] }, reply: () => "back" };
+    expect(current(next)).toBe(env);
+    expect(env.reply()).toBe("back");
+  });
+
+  it("in the chat, lets it go once the transcript is gone, after the rows handed it have cleaned up", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    type Env = { transcript: object };
+    const cleaned: unknown[] = [];
+    let handed: Env | null = null;
+    function Row({ env }: { env: Env }) {
+      handed = env;
+      useEffect(() => () => void cleaned.push(env.transcript), [env]);
+      return null;
+    }
+    function Rows({ value }: { value: Env | null }) {
+      const env = useCurrent(value);
+      return env && createElement(Row, { env });
+    }
+    const transcript = { items: ["last"] };
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(createElement(Rows, { value: { transcript } }));
+    });
+    await act(async () => renderer.update(createElement(Rows, { value: null })));
+    // The rows' clean-up read the chat's last value; after it, what they were handed reads nothing.
+    expect(cleaned).toEqual([transcript]);
+    expect(handed!.transcript).toBeUndefined();
+    act(() => renderer.unmount());
   });
 });
 

@@ -373,12 +373,13 @@ const one = (drawn: Drawn, id: string, within?: ReactTestInstance) => {
   expect(found, id).toHaveLength(1);
   return found[0]!;
 };
-const press = (node: ReactTestInstance) => act(async () => node.props.onPress());
+/** A press, with the event React Native hands it. */
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 const settle = (check: () => boolean) => act(() => until(check));
 /** The line of the card, or fold, VoiceOver reads starting with these words. */
 const card = (drawn: Drawn, words: string) => {
   const found = all(drawn, "action-line").filter((node) =>
-    (node.props.accessibilityLabel as string).startsWith(words),
+    (node.props.accessibilityLabel as string | undefined)?.startsWith(words),
   );
   expect(found, words).toHaveLength(1);
   return found[0]!;
@@ -395,7 +396,7 @@ const isOpen = (line: ReactTestInstance) =>
 /** Touch and hold a line, the conversation still under the finger unless `scrolled`. */
 async function hold(drawn: Drawn, line: ReactTestInstance, scrolled = false) {
   await act(async () => {
-    line.props.onPressIn();
+    line.props.onPressIn({ nativeEvent: {} });
     if (scrolled)
       one(drawn, "transcript").props.onScroll({
         nativeEvent: {
@@ -404,7 +405,7 @@ async function hold(drawn: Drawn, line: ReactTestInstance, scrolled = false) {
           layoutMeasurement: { height: 700 },
         },
       });
-    line.props.onLongPress();
+    line.props.onLongPress({ nativeEvent: {} });
   });
 }
 /** Choose in the last sheet by the words on its button. */
@@ -605,6 +606,38 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     client.stop();
   });
 
+  it("F-293: opening a failed action shows the whole scrubbed reason and lets VoiceOver read it", async () => {
+    const reason = `${"The operation could not finish. ".repeat(5)}Details: ${SECRET}.`;
+    const rows = HISTORY.map((row) =>
+      "toolCallId" in row && (row.toolCallId === "c1" || row.toolCallId === "c3")
+        ? { ...row, content: [{ type: "text", text: reason }], isError: true }
+        : row,
+    );
+    const { client, task } = await opened({ rows: () => rows });
+    const drawn = await draw(client, { task });
+    try {
+      const single = card(drawn, "Couldn't read space.md");
+      expect(single.props.accessibilityLabel).toContain("…");
+      await press(single);
+      expect(textOf(one(drawn, "action-detail", single))).toBe(redact(reason));
+      expect(single.props.accessibilityLabel).toBeUndefined();
+
+      await press(card(drawn, "Read 1 file"));
+      const row = all(drawn, "action-row", one(drawn, "action-rows"))[1]!;
+      const detail = () => one(drawn, "action-detail", row);
+      expect(textOf(detail())).toMatch(/…$/);
+      expect(detail().props.numberOfLines).toBe(1);
+      expect(row.props.accessibilityLabel).toContain("…");
+      await press(row);
+      expect(row.props.accessibilityLabel).toBeUndefined();
+      expect(textOf(detail())).toBe(redact(reason));
+      expect(detail().props.numberOfLines).toBeUndefined();
+    } finally {
+      await act(async () => drawn.renderer.unmount());
+      client.stop();
+    }
+  });
+
   it("F-093: Raw shows what the gateway sent for the call, in monospace and selectable, scrubbed, read whole only once Raw shows", async () => {
     const { client, task } = await opened();
     const drawn = await draw(client, { task });
@@ -688,6 +721,78 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     );
     // The part after the split names the fold it was in, and opens as that fold was left.
     expect(isOpen(card(drawn, "Read 2 files"))).toBe(true);
+    client.stop();
+  });
+
+  /** Four reads in a row, words after the first `split` of them, if any; each test's own ids. */
+  const splits = (prefix: string) => {
+    const user = {
+      role: "user",
+      content: "What do the logs say?",
+      timestamp: AT,
+      __openclaw: { id: "u1", seq: 1 },
+    };
+    const ids = [1, 2, 3, 4].map((n) => `${prefix}${n}`);
+    const reads = ids.map((id, i) => toolCall(id, "read", { path: `logs/${"abcd"[i]}.log` }));
+    const results = ids.map((id, i) => result(id, "read", 3 + i, `line ${i + 1}`));
+    const words = (n: number) => ({ type: "text", text: `After read ${n}.` });
+    return (...after: number[]) => [
+      user,
+      assistant(
+        "a1",
+        2,
+        reads.flatMap((read, i) => (after.includes(i + 1) ? [read, words(i + 1)] : [read])),
+      ),
+      ...results,
+    ];
+  };
+
+  it("F-429: the part after a split opens as the fold was left, closed included, though its first row was open in it", async () => {
+    const rowsAfter = splits("closed-");
+    let rows = rowsAfter();
+    const { client, gateway, task } = await opened({ rows: () => rows });
+    const drawn = await draw(client, { task });
+    await press(card(drawn, "Read 4 files"));
+    await press(all(drawn, "action-row", one(drawn, "action-rows"))[1]!);
+    await press(card(drawn, "Read 4 files"));
+    expect(isOpen(card(drawn, "Read 4 files"))).toBe(false);
+    rows = rowsAfter(1);
+    gateway.emit("session.message", { sessionKey: task.key });
+    await settle(() => all(drawn, "action-card").length === 1);
+    expect(isOpen(card(drawn, "Read 3 files"))).toBe(false);
+    client.stop();
+  });
+
+  it("F-429: a fold that opened as the one it split from keeps that for the next split", async () => {
+    const rowsAfter = splits("kept-");
+    let rows = rowsAfter();
+    const { client, gateway, task } = await opened({ rows: () => rows });
+    const drawn = await draw(client, { task });
+    await press(card(drawn, "Read 4 files"));
+    rows = rowsAfter(1);
+    gateway.emit("session.message", { sessionKey: task.key });
+    await settle(() => all(drawn, "action-card").length === 1);
+    expect(isOpen(card(drawn, "Read 3 files"))).toBe(true);
+    rows = rowsAfter(1, 2);
+    gateway.emit("session.message", { sessionKey: task.key });
+    await settle(() => all(drawn, "action-card").length === 2);
+    expect(isOpen(card(drawn, "Read 2 files"))).toBe(true);
+    client.stop();
+  });
+
+  it("F-429: a card on its own after a split starts a fold later as the card was left, not as its old fold", async () => {
+    const rowsAfter = splits("alone-");
+    let rows = rowsAfter();
+    const { client, gateway, task } = await opened({ rows: () => rows });
+    const drawn = await draw(client, { task });
+    rows = rowsAfter(1, 2);
+    gateway.emit("session.message", { sessionKey: task.key });
+    await settle(() => all(drawn, "action-card").length === 2);
+    await press(card(drawn, "Read b.log"));
+    rows = rowsAfter(1);
+    gateway.emit("session.message", { sessionKey: task.key });
+    await settle(() => all(drawn, "action-card").length === 1);
+    expect(isOpen(card(drawn, "Read 3 files"))).toBe(true);
     client.stop();
   });
 
@@ -1289,6 +1394,23 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     client.stop();
     second.client.stop();
   }, 60_000);
+
+  it("F-093: a Raw panel that shows Readable again before its task's opening settles isn't asked for once it does", async () => {
+    const { label, rows } = notes("o", 2);
+    const { client, task } = await opened({ rows: () => rows });
+    const drawn = await draw(client, { task }, (command) => command.type === "openSession");
+    await openRaw(drawn, label(1));
+    await openRaw(drawn, label(2));
+    await press(one(drawn, "action-tab-readable", shell(card(drawn, `Read ${label(1)}`))));
+    const asked = () => drawn.commands.filter((command) => command.type === "readStepRaw");
+    expect(asked()).toEqual([]);
+    await drawn.held[0]!.release();
+    // Only the panel still showing Raw asks.
+    await settle(() => asked().length === 1);
+    await act(() => sleep(30));
+    expect(asked()).toEqual([{ type: "readStepRaw", key: task.key, stepId: "tool:oc1" }]);
+    client.stop();
+  });
 
   it("F-093: a read waiting its turn goes unasked once another gateway is named at the address", async () => {
     const OPEN = MAX_FULL_READS + 1;

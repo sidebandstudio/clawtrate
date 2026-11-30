@@ -61,9 +61,10 @@ export type SidebarPrefs = {
 
 export type SidebarState = {
   /**
-   * `unknown` until read; `ok` when the gateway keeps the user's preferences
-   * (`prefs` null while it holds no arrangement yet); `unavailable` when this
-   * connection has no durable user (`no_durable_identity`) or the read failed.
+   * `unknown` until read, and while a read fails; `ok` when the gateway keeps
+   * the user's preferences (`prefs` null while it holds no arrangement yet);
+   * `unavailable` when this connection has no durable user
+   * (`no_durable_identity`).
    */
   status: "unknown" | "ok" | "unavailable";
   prefs: SidebarPrefs | null;
@@ -159,6 +160,9 @@ export function applySidebarChange(prefs: SidebarPrefs, change: SidebarChange): 
         prefs.pins.length >= MAX_SIDEBAR_BOTS
       )
         throw new SidebarFullError(`At most ${MAX_SIDEBAR_BOTS} bots can be pinned.`);
+      // A hidden bot is not pinned; an Unpin still clears a pin it kept.
+      if (change.pinned && prefs.hidden.includes(change.botId))
+        throw new Error("A hidden bot can't be pinned.");
       return parseSidebar({
         ...prefs,
         pins: change.pinned
@@ -166,6 +170,13 @@ export function applySidebarChange(prefs: SidebarPrefs, change: SidebarChange): 
           : without(prefs.pins, change.botId),
       });
     case "hide":
+      // Past the bound the Hide would be dropped and only the pin taken away.
+      if (
+        change.hidden &&
+        !prefs.hidden.includes(change.botId) &&
+        prefs.hidden.length >= MAX_SIDEBAR_BOTS
+      )
+        throw new SidebarFullError(`At most ${MAX_SIDEBAR_BOTS} bots can be hidden.`);
       return parseSidebar({
         ...prefs,
         hidden: change.hidden

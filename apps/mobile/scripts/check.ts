@@ -112,20 +112,23 @@ function chooseDevice(env: NodeJS.ProcessEnv): { runtime: string; type: string; 
   throw new Error(`No installed iOS Simulator runtime supports ${wanted.join(" or ")}.`);
 }
 
-function devGateway(...args: string[]): number {
+function devGateway(action: "start" | "reset", ...args: string[]) {
   const result = spawnSync(
     process.execPath,
-    [join(REPO, "tools/dev-gateway/src/cli.ts"), ...args],
+    [join(REPO, "tools/dev-gateway/src/cli.ts"), action, ...args],
     {
       cwd: REPO,
       // The approved workspace listing in the seed fixture uses byte order.
       env: { ...process.env, LC_ALL: "C" },
-      stdio: "inherit",
+      // The start's stderr identifies the health wait separately from later checks and seeding.
+      stdio: action === "start" ? ["inherit", "inherit", "pipe"] : "inherit",
+      encoding: "utf8",
     },
   );
+  if (result.stderr) process.stderr.write(result.stderr);
   // A tool that never started printed nothing of its own, so say why here.
-  if (result.error) console.error(`pnpm dev-gateway ${args[0]}: ${result.error.message}`);
-  return result.status ?? 1;
+  if (result.error) console.error(`pnpm dev-gateway ${action}: ${result.error.message}`);
+  return result;
 }
 
 /** A loopback port nothing listens on, for what must not reach the network. */
@@ -200,7 +203,7 @@ function clean(record: CheckRecord, env: NodeJS.ProcessEnv): boolean {
       } else console.log(`Removed the Simulator device ${found.name}.`);
     }
   }
-  if (devGateway("reset", "--instance", record.instance, "--run-id", record.run) !== 0) {
+  if (devGateway("reset", "--instance", record.instance, "--run-id", record.run).status !== 0) {
     console.error(
       `Could not reset the development gateway instance ${record.instance}; it was left as it is.`,
     );
@@ -288,7 +291,20 @@ export async function main(): Promise<number> {
     console.log(
       `Starting the development gateway instance ${record.instance} (it seeds its bots; a few minutes)…`,
     );
-    if (devGateway("start", "--instance", record.instance, "--run-id", run) !== 0)
+    const start = () => devGateway("start", "--instance", record.instance, "--run-id", run);
+    let started = start();
+    // These are the gateway health wait's two failures (startProblem in the dev tool).
+    if (
+      !stopping &&
+      started.status === 1 &&
+      /^(?:the development gateway exited after \d+ s, before it answered|timed out after \d+ s waiting for the development gateway, which is still running)$/m.test(
+        started.stderr ?? "",
+      )
+    ) {
+      console.log("The development gateway did not answer during startup. Starting it once more.");
+      started = start();
+    }
+    if (started.status !== 0)
       throw new Error("pnpm dev-gateway start failed; its output above says which step.");
     const gateway = readDevConnection(REPO, { instance: record.instance });
     if (!gateway) throw new Error(`The instance ${record.instance} is not running.`);

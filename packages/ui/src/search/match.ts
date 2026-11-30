@@ -64,13 +64,19 @@ function canonical(raw: string): Pick<IndexedLink, "address" | "host" | "refused
   return { address: url.href, host: url.host, refused: null };
 }
 
-/** Links in the user and assistant messages of the transcripts this view holds, each with its message. */
-export function indexLinks(transcripts: Record<string, Transcript>): IndexedLink[] {
+/**
+ * Links in the user and assistant messages of the transcripts this view holds, each with its
+ * message; `drawn` is what the conversation draws of one.
+ */
+export function indexLinks(
+  transcripts: Record<string, Transcript>,
+  drawn: (transcript: Transcript) => Transcript = withoutSaidErrors,
+): IndexedLink[] {
   const out: IndexedLink[] = [];
   const seen = new Set<string>();
   for (const [sessionKey, transcript] of Object.entries(transcripts)) {
     if (transcript.status !== "ready") continue;
-    for (const item of withoutSaidErrors(transcript).items) {
+    for (const item of drawn(transcript).items) {
       if (item.role === "system") continue;
       for (const block of item.blocks) {
         if (block.kind !== "text") continue;

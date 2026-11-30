@@ -131,11 +131,12 @@ async function opened(history: unknown[] = []) {
   return openTask({ gateway });
 }
 
-/** History's next read answers when the test says, with these rows. */
+/** History's next read answers when the test says, with these rows, and what more it says. */
 function readLater(gateway: FakeGateway) {
   const read = deferred<unknown>();
   gateway.handlers["chat.history"] = () => read.promise;
-  return (messages: unknown[]) => read.resolve({ messages });
+  return (messages: unknown[], more: Record<string, unknown> = {}) =>
+    read.resolve({ messages, ...more });
 }
 
 /** A read while the run goes on, answered at once with these rows, as after a row is written. */
@@ -213,13 +214,15 @@ describe("#1284: one copy of a run's reply at every update, from its last words 
       expect(seen.map((each) => each.copies)).toEqual(seen.map(() => 1));
       expect(seen.map((each) => each.at)).toEqual(seen.map(() => 1));
       expect(seen.at(-1)!.id).toBe("a-2:1:t0");
-      // From the stop on: the reply, then how it ended, once, and nothing that says it runs.
+      // From the stop on: the reply, said to be cut off, then how it ended, once, and nothing
+      // that says it runs.
       const stopped = updates.filter((update) => update.transcript.runs[0]!.state === "stopped");
       expect(stopped.length).toBeGreaterThanOrEqual(2);
       for (const update of stopped) {
-        expect(kinds(update)).toEqual(["user", "bot", "ending"]);
-        expect(update.rows[2]!.id).toBe("ending:run-9");
-        expect(update.rows[2]).toMatchObject({ text: expect.stringMatching(/^Stopped after /) });
+        expect(kinds(update)).toEqual(["user", "bot", "note", "ending"]);
+        expect(update.rows[2]).toMatchObject({ text: "Incomplete" });
+        expect(update.rows[3]!.id).toBe("ending:run-9");
+        expect(update.rows[3]).toMatchObject({ text: expect.stringMatching(/^Stopped after /) });
       }
     } finally {
       client.stop();
@@ -255,8 +258,20 @@ describe("#1284: one copy of a run's reply at every update, from its last words 
         ...seen.slice(0, -1).map(() => "live:run-9"),
         "a-2:1:t1",
       ]);
+      // Its card and its line at every update; the reply says it was cut off while the engine
+      // draws it. History keys the failure to no message, so its row isn't placed under a turn.
       const failed = updates.filter((update) => update.transcript.runs[0]!.state === "failed");
-      for (const update of failed) expect(kinds(update)).toEqual(["user", "action", "bot"]);
+      for (const update of failed) {
+        const live = update.rows.some((each) => each.id === "live:run-9");
+        expect(kinds(update)).toEqual([
+          "user",
+          "action",
+          "bot",
+          ...(live ? ["note"] : []),
+          "turn-error",
+          "run-line",
+        ]);
+      }
     } finally {
       client.stop();
     }
@@ -400,7 +415,10 @@ describe("#1284: what is around an awaited reply keeps its place as the run ends
       const { updates, stop } = record(client);
       const next = client.sendMessage(KEY, "And the third disk?");
       await until(() => transcript().outbox.find((m) => m.id === next)?.status === "sent");
-      land([person(`${id}:user`), row("a-2", 2, id, [words(ANSWER)])]);
+      // The gateway has the new message's run in flight, as it does once it took it.
+      land([person(`${id}:user`), row("a-2", 2, id, [words(ANSWER)])], {
+        inFlightRun: { runId: next },
+      });
       await until(() => transcript().items.length === 2);
       stop();
       // The new message's run says it runs, last.

@@ -25,6 +25,7 @@ import {
   blockShown,
   callLine,
   cardLine,
+  cutByGateway,
   foldStartsOpen,
   listToCopy,
   PIECE_CHARS,
@@ -400,6 +401,25 @@ describe("a payload that can't freeze the chat on iPhone", () => {
     expect(formatJson(tricky)).toBe(JSON.stringify(tricky, null, 2));
   });
 
+  it("looks for a line's break only within the piece it is drawing: a long line is read about once", () => {
+    let read = 0;
+    // A text that counts the characters looked at, by a search or one at a time.
+    class Counted extends String {
+      override indexOf(search: string, from = 0): number {
+        const at = super.indexOf(search, from);
+        read += (at === -1 ? this.length : at + search.length) - from;
+        return at;
+      }
+      override charCodeAt(at: number): number {
+        read += 1;
+        return super.charCodeAt(at);
+      }
+    }
+    const text = `${"x".repeat(200_000)}\nend`;
+    expect(piecesOf(new Counted(text) as unknown as string).join("")).toBe(text);
+    expect(read).toBeLessThan(2 * text.length);
+  });
+
   it("draws Show all in pieces of 200 lines or 8,000 characters, a long line split across them", () => {
     const many = lines(450);
     const pieces = piecesOf(many);
@@ -560,6 +580,16 @@ describe("touch and hold on an action on iPhone", () => {
     expect(resultToCopy(readableShown(scrubbed({ text: "" }), ctx, false))).toBeNull();
   });
 
+  it("F-431: a result only history holds, cut by the gateway, says so in the readable view and on Copy, as Raw does", () => {
+    const call = scrubbed({ text: "first line\nsecond line", fromHistory: true, cut: true });
+    const view = readableShown(call, ctx, cutByGateway(call, undefined));
+    expect(view.block!.truncated).toBe(true);
+    expect(resultToCopy(view)!.cut).toBe(true);
+    // With an engine step, its flag says, as the desktop's view reads it.
+    expect(cutByGateway(call, { truncated: false })).toBe(false);
+    expect(cutByGateway(scrubbed({ fromHistory: true }), undefined)).toBe(false);
+  });
+
   it("F-431: Copy list is a fold's scrubbed actions, each its singular line, one per line", () => {
     const calls = [
       scrubbed({ id: "c2", args: { path: "logs/a.log" } }),
@@ -573,7 +603,7 @@ describe("touch and hold on an action on iPhone", () => {
 });
 
 describe("a fold drawn on iPhone", () => {
-  it("F-429: opens when the card it grew from was open, or the fold it split from was; otherwise it starts closed", () => {
+  it("F-429: opens as the fold it split from was left, closed included, or else as the card it grew from; otherwise it starts closed", () => {
     const view = new Map<string, boolean | string>();
     const read = (key: string) => view.get(key);
     expect(foldStartsOpen(read, "c1")).toBe(false);
@@ -583,6 +613,13 @@ describe("a fold drawn on iPhone", () => {
     view.set(viewKeys.member("c3"), "c1");
     expect(foldStartsOpen(read, "c3")).toBe(false);
     view.set(viewKeys.fold("c1"), true);
+    expect(foldStartsOpen(read, "c3")).toBe(true);
+    // Split from a fold left closed: closed, though its first row was open in it.
+    view.set(viewKeys.fold("c1"), false);
+    view.set(viewKeys.call("c3"), true);
+    expect(foldStartsOpen(read, "c3")).toBe(false);
+    // A card on its own since: as the card was left.
+    view.set(viewKeys.member("c3"), false);
     expect(foldStartsOpen(read, "c3")).toBe(true);
   });
 });
