@@ -31,13 +31,14 @@ const sample = () => ({
   discard: vi.fn(),
 });
 
-function setupInput(form: string) {
+function setupInput(form: string, fields: object = {}) {
   const raw = toBase64(
     utf8Bytes(
       JSON.stringify({
         url: "wss://gateway.example",
         bootstrapToken: randomId(),
         expiresAtMs: Date.now() + 60_000,
+        ...fields,
       }),
     ),
   )
@@ -65,27 +66,26 @@ describe("F-507 setup code entry", () => {
     expect(await prepareScanner(camera, true, () => true)).toBe("ready");
   });
 
-  it("ignores unrelated QR codes and explains a setup code that uses cleartext", () => {
+  it("reports invalid and cleartext without exposing parser errors", () => {
     const inspect = vi.fn<SetupCodes["inspect"]>(() => ({ problem: "invalid" }));
     const codes = { inspect, cancel: vi.fn() };
-    expect(inspectSetupCode(codes, "scan", "an unrelated QR")).toBeNull();
+    expect(inspectSetupCode(codes, "an unrelated QR")).toEqual({ problem: "invalid" });
     inspect.mockReturnValue({ problem: "cleartext" });
-    expect(inspectSetupCode(codes, "scan", "a recognized code")).toEqual({ problem: "cleartext" });
-    expect(inspectSetupCode(codes, "paste", " the input ")).toEqual({ problem: "cleartext" });
+    expect(inspectSetupCode(codes, "a recognized code")).toEqual({ problem: "cleartext" });
+    expect(inspectSetupCode(codes, " the input ")).toEqual({ problem: "cleartext" });
     expect(inspect).toHaveBeenLastCalledWith("the input");
     inspect.mockImplementation(() => {
       throw new Error("candidate from the field");
     });
-    expect(inspectSetupCode(codes, "scan", "unreadable")).toBeNull();
-    expect(inspectSetupCode(codes, "paste", "unreadable")).toEqual({ problem: "invalid" });
-    expect(inspectSetupCode(undefined, "paste", "unreadable")).toEqual({ problem: "unavailable" });
+    expect(inspectSetupCode(codes, "unreadable")).toEqual({ problem: "invalid" });
+    expect(inspectSetupCode(undefined, "unreadable")).toEqual({ problem: "unavailable" });
   });
 
   it("keeps the first validated review, consumes it once on Connect, and clears it on Back", async () => {
     const first = sample();
     const next = sample();
     const codes: SetupCodes = { inspect: () => ({ review: first }), cancel: vi.fn() };
-    expect(inspectSetupCode(codes, "scan", "accepted by the stand-in")).toEqual({ review: first });
+    expect(inspectSetupCode(codes, "accepted by the stand-in")).toEqual({ review: first });
     const selection = setupCodeSelection();
     expect(selection.choose(first)).toBe(true);
     expect(selection.pending).toBe(true);
@@ -136,7 +136,7 @@ describe("F-507 setup code entry", () => {
       const markInstalled = vi.fn();
       const codes = createSetupCodes(client, gateway.createWebSocket, markInstalled);
       const value = setupInput(form);
-      const inspected = inspectSetupCode(codes, "scan", value);
+      const inspected = inspectSetupCode(codes, value);
       expect(inspected).toMatchObject({ review: { url: "wss://gateway.example" } });
       expect(gateway.connects).toHaveLength(0);
       if (!inspected || "problem" in inspected) throw new Error("Expected a code review");
@@ -221,14 +221,43 @@ describe("F-507 setup code entry", () => {
     expect(client.state.connection.status).toBe("idle");
   });
 
-  it("keeps a digest only for this run and through the code's expiry", async () => {
-    let time = 100;
-    const claim = setupCodeClaims(() => time);
-    expect(await claim("digest", 200)).toBe(true);
-    expect(await claim("digest", 200)).toBe(false);
-    expect(await setupCodeClaims(() => time)("digest", 200)).toBe(true);
-    time = 200;
-    expect(await claim("digest", 300)).toBe(true);
+  it("deletes a claim at expiry without another redemption", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(100);
+    const removed = vi.spyOn(Map.prototype, "delete");
+    try {
+      const claim = setupCodeClaims();
+      expect(await claim("digest", 200)).toBe(true);
+      expect(await claim("digest", 200)).toBe(false);
+      expect(await setupCodeClaims()("other-digest", 200)).toBe(true);
+      await vi.advanceTimersByTimeAsync(99);
+      expect(removed).not.toHaveBeenCalledWith("digest");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(removed).toHaveBeenCalledWith("digest");
+      expect(await claim("digest", 300)).toBe(true);
+    } finally {
+      removed.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("dials only the address that was shown for confirmation", async () => {
+    const first = new FakeGateway();
+    first.refuseConnections = true;
+    const other = new FakeGateway();
+    const client = new ClawtrateClient({ ...testHost(first), secureCredentials: async () => true });
+    onTestFinished(() => client.stop());
+    const createSocket = vi.fn((url: string) =>
+      url === "wss://gateway.example" ? first.createWebSocket(url) : other.createWebSocket(url),
+    );
+    const codes = createSetupCodes(client, createSocket, vi.fn());
+    const found = codes.inspect(setupInput("bare", { urls: ["wss://other.example"] }));
+    if ("problem" in found) throw new Error(found.problem);
+    expect(found.review.url).toBe("wss://gateway.example");
+    const outcome = await found.review.redeem();
+    expect(createSocket.mock.calls).toEqual([["wss://gateway.example"]]);
+    expect(outcome).toBe("unreachable");
+    expect(other.connects).toHaveLength(0);
   });
 
   it("keeps the setup form to one side of either fold on the Duo", () => {

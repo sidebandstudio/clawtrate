@@ -1,5 +1,6 @@
 import {
   openSetupCode,
+  SETUP_PAIRING_APPEARED,
   parseSetupCode,
   type ClawtrateClient,
   type SetupCodeAttempt,
@@ -21,7 +22,6 @@ export type SetupCodeProblem =
 export type SetupCodeReview = {
   url: string;
   expiresAtMs: number;
-  alternates?: readonly string[];
   discard?: () => void;
   redeem(): Promise<SetupCodeProblem | "paired" | void>;
 };
@@ -33,12 +33,8 @@ export type SetupCodes = {
   cancel(): Promise<void>;
 };
 
-/** Invalid camera frames are discarded. Paste gets an explanation for the same input. */
-export function inspectSetupCode(
-  codes: SetupCodes | undefined,
-  source: SetupCodeSource,
-  value: string,
-): Inspection | null {
+/** Keep parser failures independent of the input. */
+export function inspectSetupCode(codes: SetupCodes | undefined, value: string): Inspection {
   let result: Inspection = { problem: codes ? "invalid" : "unavailable" };
   if (codes && value.trim()) {
     try {
@@ -47,7 +43,7 @@ export function inspectSetupCode(
       // A parser error can include its input. Show only the fixed copy for invalid codes.
     }
   }
-  return source === "scan" && "problem" in result && result.problem === "invalid" ? null : result;
+  return result;
 }
 
 /** Review holds one credential at a time, and Connect consumes it before starting any work. */
@@ -81,6 +77,8 @@ export function setupCodeSelection() {
 
 export function setupCodeConnectionProblem(code: string): SetupCodeProblem {
   switch (code) {
+    case SETUP_PAIRING_APPEARED:
+      return "pairing-appeared";
     case "AUTH_BOOTSTRAP_TOKEN_INVALID":
       // This gateway response does not say whether the code expired or was used.
       return "code-refused";
@@ -93,14 +91,25 @@ export function setupCodeConnectionProblem(code: string): SetupCodeProblem {
   }
 }
 
-/** Only digests live in the runtime. Each new claim drops entries past their expiry. */
+/** A credential claim belongs to this run and ends at the code's expiry. */
 export function setupCodeClaims(now = Date.now): SetupCodeClaim {
-  const expires = new Map<string, number>();
-  return async (digest, expiresAtMs) => {
+  const claims = new Map<string, { expiry: number; timer: ReturnType<typeof setTimeout> }>();
+  return async (digest, expiry) => {
     const time = now();
-    for (const [key, expiry] of expires) if (expiry <= time) expires.delete(key);
-    if (expiresAtMs <= time || expires.has(digest) || expires.size >= 128) return false;
-    expires.set(digest, expiresAtMs);
+    for (const [key, claim] of claims) {
+      if (claim.expiry > time) continue;
+      clearTimeout(claim.timer);
+      claims.delete(key);
+    }
+    if (expiry <= time || claims.has(digest) || claims.size >= 128) return false;
+    const expire = () => {
+      if (claims.get(digest) !== claim) return;
+      const remaining = expiry - now();
+      if (remaining <= 0) claims.delete(digest);
+      else claim.timer = setTimeout(expire, remaining);
+    };
+    const claim = { expiry, timer: setTimeout(expire, expiry - time) };
+    claims.set(digest, claim);
     return true;
   };
 }
@@ -120,11 +129,10 @@ export function createSetupCodes(
       const parsed = parseSetupCode(value);
       if (parsed.kind !== "ready") return { problem: parsed.kind };
       const { code } = parsed;
-      const [url, ...alternates] = code.urls;
+      const url = code.urls[0]!;
       return {
         review: {
-          url: url!,
-          alternates,
+          url,
           expiresAtMs: code.expiresAtMs,
           discard: () => code.discard(),
           redeem: async () => {
@@ -142,6 +150,7 @@ export function createSetupCodes(
             let paired = false;
             const attempt = openSetupCode(client, code, {
               createSocket,
+              url,
               claim: async (digest, expiry) => (reserved = await claim(digest, expiry)),
             });
             active = attempt;

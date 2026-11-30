@@ -22,12 +22,25 @@ const native = vi.hoisted(() => ({
   reduce: true,
   read: vi.fn(),
   gateways: [] as { url: string }[],
+  appChanged: null as ((status: string) => void) | null,
+  cancelSetup: vi.fn(async () => {}),
 }));
 
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",
   StatusBar: "StatusBar",
+  AppState: {
+    currentState: "active",
+    addEventListener: (_: string, callback: (status: string) => void) => {
+      native.appChanged = callback;
+      return {
+        remove: () => {
+          native.appChanged = null;
+        },
+      };
+    },
+  },
   useColorScheme: () => "light",
   AccessibilityInfo: {
     addEventListener: () => ({ remove: () => {} }),
@@ -40,9 +53,13 @@ vi.mock("../src/reads.ts", () => ({ usePhoneReads: () => ({ seen: {}, onRead: na
 vi.mock("../src/runtime.ts", async () => ({
   RuntimeContext: (await import("react")).createContext(null),
   startRuntime: () => ({}),
-  useRuntime: () => ({
-    gateways: { store: { entries: () => native.gateways, subscribe: () => () => {} } },
-  }),
+  useRuntime: (() => {
+    const setupCodes = { cancel: native.cancelSetup };
+    return () => ({
+      setupCodes,
+      gateways: { store: { entries: () => native.gateways, subscribe: () => () => {} } },
+    });
+  })(),
   useClawtrateState: () => native.state,
 }));
 vi.mock("../src/window-shape.tsx", () => ({
@@ -235,6 +252,7 @@ afterEach(async () => {
   native.state = null;
   native.reduce = true;
   native.gateways = [];
+  native.cancelSetup.mockClear();
 });
 
 describe("F-618: the left-edge back gesture", () => {
@@ -397,7 +415,6 @@ describe("F-618: the left-edge back gesture", () => {
     await act(async () => add().props.onCode("paste"));
     const code = host(root, "SetupCodeEntry")[0]!;
     expect(code.props.source).toBe("paste");
-    expect(code.props.swipeBack).toBe(true);
     await press(code, "onBack");
     await goBack(swipeHandlers(root)[0]!);
     expect(host(root, "GatewaysPage")).toHaveLength(1);
@@ -413,6 +430,47 @@ describe("F-618: the left-edge back gesture", () => {
     await press(add(), "onBack");
     await goBack(swipeHandlers(root)[0]!);
     expect(host(root, "Home")).toHaveLength(1);
+  });
+
+  it("F-507: background cancels an active code attempt and returns to Welcome", async () => {
+    native.state = initialState;
+    const { root } = await draw();
+    await act(async () => host(root, "Welcome")[0]!.props.onCode("paste"));
+    await press(host(root, "SetupCodeEntry")[0]!, "onConnect");
+    await act(async () => native.appChanged?.("inactive"));
+    expect(native.cancelSetup).not.toHaveBeenCalled();
+    await act(async () => native.appChanged?.("background"));
+    expect(native.cancelSetup).toHaveBeenCalledOnce();
+    expect(host(root, "Welcome")).toHaveLength(1);
+  });
+
+  it("F-507: the pairing edge swipe cancels the active code attempt", async () => {
+    native.state = initialState;
+    const renderer = await draw();
+    const { root } = renderer;
+    await act(async () => host(root, "Welcome")[0]!.props.onCode("paste"));
+    await press(host(root, "SetupCodeEntry")[0]!, "onConnect");
+    native.state = {
+      ...initialState,
+      connection: { ...initialState.connection, target: 1, status: "connecting" },
+    };
+    await act(async () => renderer.update(createElement(App, {})));
+    expect(host(root, "Setup")).toHaveLength(1);
+    await goBack(swipeHandlers(root)[0]!);
+    expect(native.cancelSetup).toHaveBeenCalledOnce();
+    expect(host(root, "Setup")[0]!.props.onCodeBack).toBeUndefined();
+  });
+
+  it("F-507: the saved-pairing outcome goes to the gateway list", async () => {
+    native.state = initialState;
+    native.gateways = [{ url: "wss://gateway.example.test" }];
+    const { root } = await draw();
+    await act(async () => host(root, "Welcome")[0]!.props.onCode("paste"));
+    const entry = host(root, "SetupCodeEntry")[0]!;
+    await press(entry, "onConnect");
+    await act(async () => entry.props.onFailure("pairing-appeared"));
+    await press(host(root, "Setup")[0]!, "onSavedGateway");
+    expect(host(root, "GatewaysPage")).toHaveLength(1);
   });
 
   it("F-230 F-507: Connect keeps its Gateways link alongside the setup choices", async () => {

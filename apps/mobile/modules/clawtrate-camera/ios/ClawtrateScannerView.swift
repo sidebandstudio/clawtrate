@@ -91,8 +91,13 @@ final class ClawtrateScannerView: ExpoView, AVCaptureMetadataOutputObjectsDelega
     from connection: AVCaptureConnection
   ) {
     guard window != nil, UIApplication.shared.applicationState == .active else { return }
-    for case let code as AVMetadataMachineReadableCodeObject in metadataObjects {
-      if let value = code.stringValue { onCode(["value": value]) }
+    let count = metadataObjects.count
+    // An ambiguous frame carries no payload to JavaScript.
+    guard count == 1 else {
+      if count > 1 { onCode(["count": count]) }
+      return
     }
+    let code = metadataObjects.first as? AVMetadataMachineReadableCodeObject
+    onCode(["count": 1, "value": code?.stringValue ?? ""])
   }
 }

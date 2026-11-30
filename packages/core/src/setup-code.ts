@@ -1,5 +1,5 @@
 import { fromBase64, sha256Hex, toBase64, utf8Bytes } from "./bytes.ts";
-import type { ClawtrateClient } from "./client.ts";
+import { SETUP_PAIRING_APPEARED, type ClawtrateClient } from "./client.ts";
 import { loopbackHost } from "./gateway-url.ts";
 import type { WebSocketFactory } from "./host.ts";
 import type { ConnectionState } from "./types.ts";
@@ -14,6 +14,7 @@ export type SetupCodeOutcome =
         | SetupCodeProblem
         | "cancelled"
         | "pairing-ended"
+        | "pairing-appeared"
         | "code-refused"
         | "unreachable"
         | "too-old"
@@ -25,6 +26,8 @@ export type SetupCodeClaim = (digest: string, expiresAtMs: number) => Promise<bo
 export type SetupCodeOpenOptions = {
   /** Validates TLS for the given name and never follows a redirect. Required on every attempt. */
   createSocket: WebSocketFactory;
+  /** An address the person confirmed, drawn from this code. Omit to try its addresses in order. */
+  url?: string;
   /** Optionally reserve the credential's digest across screens before any socket. */
   claim?: SetupCodeClaim;
   onWaiting?: (outcome: Extract<SetupCodeOutcome, { kind: "waiting" }>) => void;
@@ -170,6 +173,8 @@ type Finished = Awaited<SetupCodeAttempt["result"]>;
 
 function failure(error: ConnectionState["error"]): Finished {
   switch (error?.code) {
+    case SETUP_PAIRING_APPEARED:
+      return { kind: "pairing-appeared" };
     case "UNREACHABLE":
     case "SETUP_ENDPOINT_CHANGED":
       return { kind: "unreachable" };
@@ -194,7 +199,7 @@ function openParsedCode(
   client: ClawtrateClient,
   code: SetupCode,
   token: string | null,
-  { createSocket, claim, onWaiting, now = Date.now }: SetupCodeOpenOptions,
+  { createSocket, url: confirmed, claim, onWaiting, now = Date.now }: SetupCodeOpenOptions,
 ): SetupCodeAttempt {
   const controller = new AbortController();
   const { signal } = controller;
@@ -248,7 +253,8 @@ function openParsedCode(
   async function run(): Promise<Finished> {
     let timer: ReturnType<typeof setTimeout> | null = null;
     try {
-      if (!token) return { kind: "invalid" };
+      if (!token || (confirmed !== undefined && !code.urls.includes(confirmed)))
+        return { kind: "invalid" };
       if (code.expiresAtMs <= now()) return { kind: "expired" };
       if (claim && !(await claim(sha256Hex(utf8Bytes(token)), code.expiresAtMs)))
         return { kind: "code-refused" };
@@ -260,7 +266,7 @@ function openParsedCode(
         },
         Math.max(0, code.expiresAtMs - now()),
       );
-      for (const url of code.urls) {
+      for (const url of confirmed === undefined ? code.urls : [confirmed]) {
         if (signal.aborted) return terminal();
         if (now() >= code.expiresAtMs) return { kind: "expired" };
         await client.connectWithSetupCode(

@@ -22,7 +22,7 @@ import { createSharing, type ShareFile, type SheetEnd, type ShareSystem } from "
 
 export const SetupCodeScanner = requireNativeView<
   ViewProps & {
-    onCode: (event: { nativeEvent: { value: string } }) => void;
+    onCode: (event: { nativeEvent: { count: number; value?: string } }) => void;
     onScanFailed: () => void;
   }
 >("ClawtrateCamera");

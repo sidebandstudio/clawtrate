@@ -9,9 +9,10 @@
 
 import type { ConnectionError } from "@clawtrate/core";
 import { canWrite } from "../../../packages/ui/src/access.ts";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import {
   ActivityIndicator,
+  AppState,
   StatusBar,
   StyleSheet,
   useColorScheme,
@@ -122,12 +123,23 @@ function Screens() {
   const kept = keptMismatch(state, mismatch);
   if (kept !== mismatch) setMismatch(kept);
 
-  const leaveCode = () => {
+  const leaveCode = useCallback(() => {
     setMismatch(null);
     setCodeSource(null);
     setCodeTarget(null);
     setCodeProblem(null);
-  };
+  }, []);
+  const endCode = useCallback(() => {
+    void setupCodes?.cancel().then(leaveCode, () => {});
+  }, [setupCodes, leaveCode]);
+  useEffect(() => {
+    if (!codeSource) return;
+    const subscription = AppState.addEventListener("change", (status) => {
+      if (status === "background") endCode();
+    });
+    if (AppState.currentState === "background") endCode();
+    return () => subscription.remove();
+  }, [codeSource, endCode]);
   const another = () => {
     leaveCode();
     setAddressOpen(true);
@@ -207,7 +219,6 @@ function Screens() {
         }
       : undefined;
     const cancelCode = codeAttempt ? leaveCode : undefined;
-    const swipeCancel = () => void setupCodes?.cancel().then(leaveCode, () => {});
     const openGateways = () => {
       const show = () => {
         leaveCode();
@@ -232,6 +243,7 @@ function Screens() {
         onNewCode={retryCode}
         onCodeBack={cancelCode}
         {...(codeProblem && { codeProblem })}
+        onSavedGateway={leaveAdd}
         gatewayLink={gatewayLink}
       />
     );
@@ -293,8 +305,7 @@ function Screens() {
             onConnect={() => setCodeTarget(connection.target)}
             onPaired={submitted}
             onFailure={setCodeProblem}
-            swipeBack={adding}
-            onSwipeCancel={swipeCancel}
+            onSwipeCancel={endCode}
           />
         );
       return (
@@ -314,8 +325,8 @@ function Screens() {
         <SwipeBack page={addressOpen ? "add-address" : "add-gateway"} onBack={leaveAdd}>
           {screen}
         </SwipeBack>
-      ) : adding && (codeProblem || codeConnecting) ? (
-        <SwipeBack page="add-code-attempt" onBack={swipeCancel}>
+      ) : codeProblem || codeConnecting ? (
+        <SwipeBack page="setup-code-attempt" onBack={endCode}>
           {screen}
         </SwipeBack>
       ) : (

@@ -37,6 +37,7 @@ import { addressWords } from "../presentation/gateway-state.ts";
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
+  AppState,
   Image,
   KeyboardAvoidingView,
   ScrollView,
@@ -465,12 +466,19 @@ function CameraScan({
   onCode,
   onFallback,
 }: {
-  onCode: (value: string) => void;
+  onCode: (frame: { count: number; value?: string }) => void;
   onFallback: (message: string) => void;
 }) {
   const { prepareScan, setupCodes } = useRuntime();
   const { c } = useTheme();
   const [ready, setReady] = useState(false);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   useEffect(() => {
     let current = true;
     const fallback = (message: string) => {
@@ -499,8 +507,12 @@ function CameraScan({
         <SetupCodeScanner
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
-          onCode={({ nativeEvent }) => onCode(nativeEvent.value)}
-          onScanFailed={() => onFallback(C.cameraFailed)}
+          onCode={({ nativeEvent }) => {
+            if (mounted.current) onCode(nativeEvent);
+          }}
+          onScanFailed={() => {
+            if (mounted.current) onFallback(C.cameraFailed);
+          }}
           style={{
             width: "100%",
             height: 184,
@@ -516,7 +528,7 @@ function CameraScan({
 type CodePage =
   | { name: "scan" }
   | { name: "paste"; note?: string; problem?: SetupCodeProblem }
-  | { name: "review"; url: string; alternates: readonly string[]; expiresAtMs: number }
+  | { name: "review"; url: string; expiresAtMs: number }
   | { name: "connecting" };
 
 export function SetupCodeEntry({
@@ -526,7 +538,6 @@ export function SetupCodeEntry({
   onConnect,
   onPaired,
   onFailure,
-  swipeBack = false,
   onSwipeCancel,
 }: {
   source: SetupCodeSource;
@@ -535,7 +546,6 @@ export function SetupCodeEntry({
   onConnect: () => void;
   onPaired?: () => void;
   onFailure: (problem: SetupCodeProblem) => void;
-  swipeBack?: boolean;
   onSwipeCancel?: () => void;
 }) {
   const { setupCodes } = useRuntime();
@@ -543,6 +553,8 @@ export function SetupCodeEntry({
     source === "scan" ? { name: "scan" } : { name: "paste" },
   );
   const [value, setValue] = useState("");
+  const [scanNotice, setScanNotice] = useState<string | null>(null);
+  const scanning = useRef(source === "scan");
   const [selection] = useState(setupCodeSelection);
   const mounted = useRef(false);
   useLayoutEffect(() => {
@@ -553,34 +565,45 @@ export function SetupCodeEntry({
     };
   }, [selection]);
 
+  const showPage = useCallback((next: CodePage) => {
+    scanning.current = next.name === "scan";
+    setPage(next);
+  }, []);
   const fallback = useCallback(
     (note: string) => {
-      if (!selection.pending) setPage({ name: "paste", note });
+      if (scanning.current && !selection.pending) showPage({ name: "paste", note });
     },
-    [selection],
+    [selection, showPage],
   );
   const inspect = (from: SetupCodeSource, candidate: string) => {
     if (!mounted.current || selection.pending) return;
-    const found = inspectSetupCode(setupCodes, from, candidate);
+    const found = inspectSetupCode(setupCodes, candidate);
     if (from === "paste") setValue("");
-    if (!found) return;
     if ("problem" in found) {
-      setPage({ name: "paste", problem: found.problem });
+      if (from === "scan") {
+        setScanNotice(found.problem === "invalid" ? C.unreadable : C.problems[found.problem]);
+      } else showPage({ name: "paste", problem: found.problem });
     } else if (selection.choose(found.review)) {
-      setPage({
-        name: "review",
-        url: found.review.url,
-        alternates: found.review.alternates ?? [],
-        expiresAtMs: found.review.expiresAtMs,
-      });
+      showPage({ name: "review", url: found.review.url, expiresAtMs: found.review.expiresAtMs });
     }
+  };
+  const scan = ({ count, value }: { count: number; value?: string }) => {
+    if (!mounted.current || !scanning.current || AppState.currentState !== "active") return;
+    if (count !== 1) {
+      setScanNotice(C.severalCodes);
+      return;
+    }
+    if (!value) setScanNotice(C.unreadable);
+    else inspect("scan", value);
   };
   const restart = () => {
     selection.clear();
     setValue("");
-    setPage(source === "scan" ? { name: "scan" } : { name: "paste" });
+    setScanNotice(null);
+    showPage(source === "scan" ? { name: "scan" } : { name: "paste" });
   };
   const leave = (next: () => void) => {
+    scanning.current = false;
     selection.clear();
     setValue("");
     next();
@@ -589,10 +612,10 @@ export function SetupCodeEntry({
     const found = selection.take(Date.now());
     if (!found) return;
     if ("problem" in found) {
-      setPage({ name: "paste", problem: found.problem });
+      showPage({ name: "paste", problem: found.problem });
       return;
     }
-    setPage({ name: "connecting" });
+    showPage({ name: "connecting" });
     onConnect();
     let problem: Awaited<ReturnType<typeof found.review.redeem>>;
     try {
@@ -611,12 +634,10 @@ export function SetupCodeEntry({
         <EndCodeAttempt label="Back" testID="setup-code-connecting-back" onEnded={onBack} />
       </Column>
     );
-    return swipeBack ? (
+    return (
       <SwipeBack page="setup-code-connecting" onBack={onSwipeCancel}>
         {connecting}
       </SwipeBack>
-    ) : (
-      connecting
     );
   }
 
@@ -630,8 +651,18 @@ export function SetupCodeEntry({
       </Txt>
       {page.name === "scan" && (
         <>
-          <CameraScan onCode={(code) => inspect("scan", code)} onFallback={fallback} />
-          <Button label={C.paste} large onPress={() => setPage({ name: "paste" })} />
+          <CameraScan onCode={scan} onFallback={fallback} />
+          {scanNotice && (
+            <Txt testID="scan-status" accessibilityLiveRegion="polite">
+              {scanNotice}
+            </Txt>
+          )}
+          <Button
+            label={C.paste}
+            large
+            onPress={() => showPage({ name: "paste" })}
+            testID="scan-setup-code-paste"
+          />
         </>
       )}
       {page.name === "paste" && (
@@ -672,11 +703,6 @@ export function SetupCodeEntry({
       {page.name === "review" && address && (
         <>
           <Txt testID="setup-code-address">{C.address(address)}</Txt>
-          {page.alternates.length > 0 && (
-            <Txt color="text-muted">
-              {C.alternates(page.alternates.map((url) => new URL(url).host).join(", "))}
-            </Txt>
-          )}
           <Txt testID="setup-code-expiry" color="text-muted">
             {C.expires(
               new Date(page.expiresAtMs).toLocaleTimeString([], {
@@ -703,12 +729,10 @@ export function SetupCodeEntry({
       )}
     </Column>
   );
-  return swipeBack ? (
+  return (
     <SwipeBack page={`setup-code-${page.name}`} onBack={back}>
       {content}
     </SwipeBack>
-  ) : (
-    content
   );
 }
 
@@ -912,6 +936,7 @@ export function Setup({
   onNewCode,
   onCodeBack,
   codeProblem,
+  onSavedGateway,
   gatewayLink,
 }: {
   connection: ConnectionState;
@@ -920,12 +945,15 @@ export function Setup({
   onNewCode?: (() => void) | undefined;
   onCodeBack?: (() => void) | undefined;
   codeProblem?: SetupCodeProblem;
+  onSavedGateway?: (() => void) | undefined;
   gatewayLink?: ReactNode;
 }) {
   const { send, redact } = useRuntime();
   const loadingBots = connection.status === "connected" && discovery.status === "loading";
   const error = connection.error;
   const blocked = codeProblem === "switch-waiting" || codeProblem === "gateway-limit";
+  const problem = codeProblem ?? setupCodeConnectionProblem(error?.code ?? "");
+  const savedPairing = problem === "pairing-appeared";
   const showFailure = codeProblem !== undefined || (!loadingBots && error !== null);
   return (
     <Column testID="setup">
@@ -936,13 +964,20 @@ export function Setup({
           {...(codeProblem || onNewCode
             ? {
                 title: failureTitle(error?.code),
-                message: C.problems[codeProblem ?? setupCodeConnectionProblem(error?.code ?? "")],
+                message: C.problems[problem],
               }
             : errorFor(error!, connection.gatewayUrl, redact))}
           {...(!onNewCode && { onTryAgain: () => void send({ type: "retry" }) })}
         />
       )}
-      {showFailure && onNewCode && (
+      {savedPairing && onSavedGateway && (
+        <EndCodeAttempt
+          onEnded={onSavedGateway}
+          label={C.savedGateway}
+          testID="setup-saved-gateways"
+        />
+      )}
+      {showFailure && onNewCode && !savedPairing && (
         <EndCodeAttempt onEnded={onNewCode} label={W.tryAgain} testID="try-again" />
       )}
       {onCodeBack ? (
