@@ -865,8 +865,23 @@
   text-decoration: none;
 }
 
-.artifact-html-note {
-  margin: 0 4px 10px;
+/* A page in the pane: its "i", then its frame, tall, with its own scroll (#1370). */
+.artifact-page-about {
+  display: flex;
+  justify-content: flex-end;
+  margin: 0 0 6px;
+}
+
+.artifact-page-stage {
+  height: min(70vh, 760px);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: #ffffff;
+}
+
+.shell[data-wide="true"] .artifact-page-stage {
+  height: calc(100vh - 220px);
 }
 
 .reader-audio,

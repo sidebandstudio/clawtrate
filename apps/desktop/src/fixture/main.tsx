@@ -129,6 +129,7 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   deviceRead: params.get("deviceread"),
   gatewayName: params.get("gatewayName"),
   showGatewayBot: params.get("gatewaybot") === "on",
+  taskModel: params.get("taskmodel"),
   desktopPictures: params.get("pictures") === "desktop",
 });
 if (params.has("hold")) bridge.hold();

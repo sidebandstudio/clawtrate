@@ -11,6 +11,7 @@
   - status
   - button "New gateway, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
   - button "Juniper. Show details.": Juniper
   - button "Show work panel"
