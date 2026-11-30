@@ -61,7 +61,7 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`bot-pages-page-dark-${size.name}.png`);
       const code = page.getByTestId("handed-code");
       await code.evaluate((element) => element.scrollIntoView({ block: "start" }));
-      await expect(code.locator(".hljs-keyword").first()).toBeVisible();
+      await expect(code.locator(".hljs-attr").first()).toBeVisible();
       await still(page);
       await expect(page).toHaveScreenshot(`bot-pages-code-dark-${size.name}.png`);
     });
@@ -157,8 +157,8 @@ test.describe("bot pages behaviour", () => {
     await code.getByRole("button", { name: `Show all ${total} lines` }).click();
     await expect(code.locator(".code-line")).toHaveCount(total);
     await expect(code.locator("pre")).toBeFocused();
-    await code.getByRole("button", { name: "Copy the text of legs.py" }).click();
-    await expect(code.getByRole("status")).toHaveText("Copied legs.py");
+    await code.getByRole("button", { name: "Copy the text of legs.json" }).click();
+    await expect(code.getByRole("status")).toHaveText("Copied legs.json");
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(ROUTE_SCRIPT);
   });
 

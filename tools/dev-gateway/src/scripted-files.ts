@@ -1,7 +1,8 @@
 // The files the `#attach` scenario writes into a bot's workspace and hands over
 // with `MEDIA:` lines at the end of its answer: a small two-page PDF and a text
 // note; and those of `#attach-page`: a page with a script and an outside link,
-// and a short Python script. Everything is made here; nothing is copied from anywhere.
+// and the loop's legs as JSON (OpenClaw 2026.10.6 hands over no `.py`: only the document
+// types its managed media allows, JSON, YAML, CSV, Markdown, HTML and plain text among them). Everything is made here; nothing is copied from anywhere.
 
 /** Where the scenario writes them, relative to the bot's workspace. */
 export const ATTACH_PDF_PATH = "reports/reviews-draft.pdf";
@@ -46,9 +47,9 @@ export function reviewsDraftPdf(): string {
 
 /** Where `#attach-page` writes its page and its script, relative to the bot's workspace. */
 export const ATTACH_PAGE_PATH = "pages/ridge-loop.html";
-export const ATTACH_CODE_PATH = "pages/legs.py";
+export const ATTACH_CODE_PATH = "pages/legs.json";
 /** What the bot says above its `MEDIA:` lines. */
-export const ATTACH_PAGE_TEXT = "Here's the page, and the script that splits the loop.";
+export const ATTACH_PAGE_TEXT = "Here's the page, and the loop's legs.";
 
 /**
  * A made-up page: styles of its own, a table, a link to an outside address, and a script that
@@ -85,47 +86,6 @@ export const ATTACH_PAGE = `<!doctype html>
 </html>
 `;
 
-/** A made-up Python script that splits the loop into legs. */
-export const ATTACH_CODE = `# Split the ridge loop into legs of about equal effort.
-from dataclasses import dataclass
-
-
-@dataclass
-class Stop:
-    name: str
-    km: float
-    climb: int
-
-
-STOPS = [
-    Stop("Lake car park", 0.0, 0),
-    Stop("Fern gully", 3.1, 120),
-    Stop("Ridge top", 6.0, 410),
-    Stop("Old mill", 9.2, 90),
-    Stop("Lake car park", 12.4, 20),
-]
-
-
-def effort(stop: Stop) -> float:
-    """Kilometres, with every 100 m of climb counted as one more."""
-    return stop.km + stop.climb / 100
-
-
-def legs(stops: list[Stop], parts: int = 2) -> list[list[Stop]]:
-    total = effort(stops[-1]) + sum(s.climb for s in stops) / 100
-    share = total / parts
-    out, leg, used = [], [], 0.0
-    for stop in stops:
-        leg.append(stop)
-        used += effort(stop) - (effort(leg[0]) if len(leg) > 1 else 0)
-        if used >= share and len(out) < parts - 1:
-            out.append(leg)
-            leg, used = [stop], 0.0
-    out.append(leg)
-    return out
-
-
-if __name__ == "__main__":
-    for n, leg in enumerate(legs(STOPS), 1):
-        print(n, " → ".join(s.name for s in leg))
-`;
+/** The loop's legs as JSON: a kind of code the gateway hands over (`application/json`). */
+export const ATTACH_CODE =
+  '{\n  "route": "Ridge loop",\n  "km": 12.4,\n  "legs": [\n    {\n      "from": "Lake car park",\n      "to": "Fern gully",\n      "km": 3.1,\n      "climb_m": 120,\n      "note": "Muddy after rain"\n    },\n    {\n      "from": "Fern gully",\n      "to": "Ridge top",\n      "km": 2.9,\n      "climb_m": 410,\n      "note": "Best view, windy"\n    },\n    {\n      "from": "Ridge top",\n      "to": "Old mill",\n      "km": 3.2,\n      "climb_m": 90,\n      "note": "Shade for lunch"\n    },\n    {\n      "from": "Old mill",\n      "to": "Lake car park",\n      "km": 3.2,\n      "climb_m": 20,\n      "note": "Back where you started"\n    }\n  ],\n  "split": {\n    "parts": 2,\n    "by": "effort",\n    "climb_per_km": 100\n  }\n}\n';

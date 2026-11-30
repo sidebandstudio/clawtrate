@@ -93,7 +93,7 @@ const FILES: Record<
   { name: string; mimeType: string; text: string | null; bytes?: Uint8Array }
 > = {
   [id(1)]: { name: "ridge-loop.html", mimeType: "text/html", text: TRAIL_PAGE },
-  [id(2)]: { name: "legs.py", mimeType: "text/x-python", text: ROUTE_SCRIPT },
+  [id(2)]: { name: "legs.json", mimeType: "application/json", text: ROUTE_SCRIPT },
   // Over the most a frame draws: its size is the gateway's, and nothing is read.
   [id(3)]: { name: "trail-atlas.html", mimeType: "text/html", text: null },
   [id(4)]: { name: "ridge-photos.html", mimeType: "text/html", text: null },
@@ -172,9 +172,9 @@ function rows(scene: BotPageScene, start: number) {
       ]),
     ];
   return [
-    ask(1, 0, "Make a page for the ridge loop, and a script that splits it in two."),
+    ask(1, 0, "Make a page for the ridge loop, and its legs as JSON."),
     answer(2, 3, [
-      { type: "text", text: "Here's the page, and the script that splits the loop." },
+      { type: "text", text: "Here's the page, and the loop's legs." },
       attachment(1),
       attachment(2),
     ]),

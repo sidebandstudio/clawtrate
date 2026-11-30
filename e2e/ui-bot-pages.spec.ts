@@ -1,6 +1,6 @@
 // A page and a script a bot hands over, on this run's own development gateway (#1370,
-// slice 2). The scripted bot writes a page with a script and an outside link, and a Python
-// script, then ends its answer with a `MEDIA:` line for each (`#attach-page`). The page is
+// slice 2). The scripted bot writes a page with a script and an outside link, and the loop's
+// legs as JSON, then ends its answer with a `MEDIA:` line for each (`#attach-page`). The page is
 // drawn under its message in its fenced frame, its script never runs and its link reaches
 // nothing; the script shows with its colours; "Open in the pane" opens the page there, with
 // Source beside it. Nothing the page drew reaches for any address but the app's own.
@@ -101,11 +101,11 @@ test("#1370: a page the bot hands over is drawn in its fence under its message a
   await page.waitForTimeout(500);
   expect(windows).toBe(0);
 
-  // The script: coloured, cut at 15 lines, and Copy names it.
+  // The legs, as JSON: coloured, cut at 15 lines, and Copy names it.
   const code = turn.getByTestId("handed-code");
   await code.scrollIntoViewIfNeeded();
   await expect(code).toHaveAttribute("data-state", "shown", { timeout: 30_000 });
-  await expect(code.locator(".hljs-keyword").first()).toBeVisible();
+  await expect(code.locator(".hljs-attr").first()).toBeVisible();
   await expect(code.locator(".code-line")).toHaveCount(15);
   const total = ATTACH_CODE.trimEnd().split("\n").length;
   await code.getByRole("button", { name: `Show all ${total} lines` }).click();

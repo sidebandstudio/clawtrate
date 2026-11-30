@@ -820,7 +820,7 @@ export const SCENARIOS: Scenario[] = [
   {
     name: "attach-page",
     phrase: "attach the trail page",
-    summary: `Writes a page (${ATTACH_PAGE_PATH}, with a script and an outside link) and a Python script (${ATTACH_CODE_PATH}) in the bot's workspace, then ends its answer with a \`MEDIA:\` line for each: the gateway hands both over as files on the reply.`,
+    summary: `Writes a page (${ATTACH_PAGE_PATH}, with a script and an outside link) and the loop's legs as JSON (${ATTACH_CODE_PATH}) in the bot's workspace, then ends its answer with a \`MEDIA:\` line for each: the gateway hands both over as files on the reply.`,
     steps: () => [
       tool("write", { path: ATTACH_PAGE_PATH, content: ATTACH_PAGE }),
       tool("write", { path: ATTACH_CODE_PATH, content: ATTACH_CODE }),
