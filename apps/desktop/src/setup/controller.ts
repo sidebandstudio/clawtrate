@@ -27,10 +27,9 @@ import {
   SETUP_PAIRING_GONE,
   PROOF_REFUSAL_LINES,
   phoneCodeConfirmation,
-  PHONE_CODE_CONNECTION_ENDED,
   type ClawtrateClient,
   type ClawtrateState,
-  type ReadStamp,
+  type PhoneStamp,
   type InstallAction,
   type InstallFailure,
   type InstallRecovery,
@@ -56,9 +55,6 @@ import type { Opened } from "./sandbox.ts";
 import type { InstallOutcome, Installer } from "./install.ts";
 import type { HeldToken } from "./settings-reader.ts";
 import { guardPort, programPath, SetupRefusedError } from "./world.ts";
-
-/** The page that asked for a phone code has gone, reloaded or been replaced: nothing comes back. */
-export const PHONE_CODE_CALLER_GONE = "The window that asked for this code is gone.";
 
 /** A prepared operation expires after this long and can't be repeated (§2). */
 export const OPERATION_LIFETIME_MS = 2 * 60_000;
@@ -707,41 +703,32 @@ export class SetupController implements SetupHost {
 
   /**
    * Connect a phone (F-506): the host's own dialog, naming the gateway this device is connected
-   * to and what holding a code means. Only on its yes, only while `caller` (the page that asked)
-   * is still the app's page, and only on the connection `stamp` was read on, is the gateway asked
-   * for a limited code; a code that comes back after that page has gone is dropped.
+   * to and what holding a code means. Only on its yes is the gateway asked for a limited code, by
+   * the client, which checks `caller` (the page that asked) and the connection `stamp` names at the
+   * moment the request leaves and again when the answer comes. Every outcome is a value: nothing
+   * is thrown, and no words of the gateway's come back.
    */
-  async phoneCode(stamp: ReadStamp, caller: () => boolean = () => true): Promise<PhoneCodeAnswer> {
-    const client = this.options.client;
-    const confirm = this.options.confirm;
-    if (confirm === null) throw new Error("This host has no dialog of its own to ask with.");
-    const connection = client.state.connection;
-    const url = connection.gatewayUrl;
-    if (
-      url === null ||
-      connection.status !== "connected" ||
-      stamp.connectedAt === null ||
-      connection.connectedAt !== stamp.connectedAt
-    )
-      return { kind: "ended" };
-    let gateway = url;
+  async phoneCode(stamp: PhoneStamp, caller: () => boolean = () => true): Promise<PhoneCodeAnswer> {
     try {
-      gateway = new URL(url).host;
-    } catch {
-      // The address as saved.
-    }
-    if (!(await confirm(phoneCodeConfirmation(gateway)))) return { kind: "cancelled" };
-    if (!caller()) throw new Error(PHONE_CODE_CALLER_GONE);
-    let answer: PhoneCodeAnswer;
-    try {
-      answer = await client.makePhoneCode(stamp);
-    } catch (error) {
-      if (error instanceof Error && error.message === PHONE_CODE_CONNECTION_ENDED)
+      const client = this.options.client;
+      const confirm = this.options.confirm;
+      if (confirm === null) return { kind: "failed" };
+      if (!caller()) return { kind: "gone" };
+      const connection = client.state.connection;
+      const url = connection.gatewayUrl;
+      if (url === null || connection.status !== "connected" || connection.hello !== stamp.hello)
         return { kind: "ended" };
-      throw error;
+      let gateway = url;
+      try {
+        gateway = new URL(url).host;
+      } catch {
+        // The address as saved.
+      }
+      if (!(await confirm(phoneCodeConfirmation(gateway)))) return { kind: "cancelled" };
+      return await client.makePhoneCode(stamp, caller);
+    } catch {
+      return { kind: "failed" };
     }
-    if (!caller()) throw new Error(PHONE_CODE_CALLER_GONE);
-    return answer;
   }
 
   reset(): void {

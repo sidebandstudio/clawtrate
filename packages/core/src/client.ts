@@ -505,10 +505,12 @@ import {
 import { readMachine, type MachineFacts } from "./machine.ts";
 import {
   isLoopbackOnlyRefusal,
-  PHONE_CODE_CONNECTION_ENDED,
   phoneCodeOf,
   phoneCodeUseOf,
   type PhoneCodeAnswer,
+  type PhoneCodeFailure,
+  type PhoneCodeRead,
+  type PhoneCodeRemoval,
   type PhoneCodeUse,
 } from "./phone-code.ts";
 import {
@@ -521,6 +523,7 @@ import {
   type ClawtrateState,
   type ConnectionState,
   type GatewayStamp,
+  type PhoneStamp,
   type ReadStamp,
   type DiscoveryState,
   type MessageReaction,
@@ -2248,6 +2251,8 @@ export class ClawtrateClient {
   private searches = 0;
   /** Changes with every hello and every close, so work started on one connection never runs on the next. */
   private epoch = 0;
+  /** Hellos this client has had (`ConnectionState.hello`): a count, never a clock value. */
+  private hellos = 0;
   /**
    * The host's target (`ConnectionState.target`): raised when the host is pointed at a gateway
    * anew, kept across reconnects to the same one. Never lowered, so no earlier screen matches.
@@ -9373,67 +9378,146 @@ export class ClawtrateClient {
   }
 
   // Connect a phone (`phone-code.ts`, F-506) ---------------------------------------------
+  //
+  // Each of the three answers a value and never throws: no words of the gateway's or the engine's
+  // leave here. Each sends only on the connection `stamp` names (its hello count) and only while
+  // `caller` (the page that asked) is still there, both checked with no wait between the check and
+  // the send, and again before the answer goes back.
 
   /**
-   * A limited setup code for a phone, made by the gateway (`device.pair.setupCode`), on exactly
-   * the connection `stamp` was read on: its gateway, target and hello. The host asks only after
-   * its own dialog. If that connection is gone by the time the gateway answers, the code is
-   * dropped and `ended` comes back. The code is the answer alone: it is not put in state, storage
-   * or a log line here, and no words of the gateway's come back with a refusal.
+   * A limited setup code for a phone, made by the gateway (`device.pair.setupCode`). The host asks
+   * only after its own dialog. The code is the answer alone: it is not put in state, storage or a
+   * log line here.
    */
-  async makePhoneCode(stamp: ReadStamp): Promise<PhoneCodeAnswer> {
-    const alive = await this.phoneCodeConnection(stamp);
+  async makePhoneCode(
+    stamp: PhoneStamp,
+    caller: () => boolean = () => true,
+  ): Promise<PhoneCodeAnswer> {
+    const here = await this.phoneCodeReady(stamp, caller);
+    if (typeof here === "string") return { kind: here };
     let result: unknown;
     try {
-      result = await this.request("device.pair.setupCode", {
+      const lost = this.phoneCodeLost(here, caller);
+      if (lost) return { kind: lost };
+      const sent = this.request("device.pair.setupCode", {
         bootstrapProfile: "limited",
         includeQr: false,
       });
+      result = await sent;
     } catch (error) {
-      if (!alive()) return { kind: "ended" };
+      const lost = this.phoneCodeLost(here, caller);
+      if (lost) return { kind: lost };
       return isLoopbackOnlyRefusal(error) ? { kind: "loopback" } : { kind: "refused" };
     }
-    if (!alive()) return { kind: "ended" };
+    const lost = this.phoneCodeLost(here, caller);
+    if (lost) return { kind: lost };
     return phoneCodeOf(result, this.now());
   }
 
-  /**
-   * What became of the code `setupId` made on the connection `stamp` was read on
-   * (`device.pair.setupStatus`). Refused once that connection is gone, before or after the read.
-   */
-  async readPhoneCodeUse(setupId: string, stamp: ReadStamp): Promise<PhoneCodeUse> {
-    const alive = await this.phoneCodeConnection(stamp);
-    const use = phoneCodeUseOf(await this.request("device.pair.setupStatus", { setupId }), setupId);
-    if (!alive()) throw new Error(PHONE_CODE_CONNECTION_ENDED);
-    return use;
+  /** What became of the code `setupId` (`device.pair.setupStatus`). */
+  async readPhoneCodeUse(
+    setupId: string,
+    stamp: PhoneStamp,
+    caller: () => boolean = () => true,
+  ): Promise<PhoneCodeRead> {
+    const here = await this.phoneCodeReady(stamp, caller);
+    if (typeof here === "string") return { kind: here };
+    const use = await this.phoneCodeUse(setupId, here, caller);
+    return typeof use === "string" ? { kind: use } : { kind: "read", use };
   }
 
   /**
-   * Remove the device a phone code let in, on the connection the code came from: refused once
-   * that connection is gone, and said as not known when it went during the removal.
+   * Remove the device the code `setupId` let in: only once the gateway, read on this same
+   * connection, names `deviceId` as the device that used exactly this code; then
+   * `device.pair.remove`, and the paired list read back on the same connection without it.
    */
-  async removePhoneCodeDevice(deviceId: string, stamp: ReadStamp): Promise<void> {
-    const alive = await this.phoneCodeConnection(stamp);
-    await this.machines.removeDevice(deviceId);
-    if (!alive()) throw new Error(PHONE_CODE_CONNECTION_ENDED);
+  async removePhoneCodeDevice(
+    setupId: string,
+    deviceId: string,
+    stamp: PhoneStamp,
+    caller: () => boolean = () => true,
+  ): Promise<PhoneCodeRemoval> {
+    const here = await this.phoneCodeReady(stamp, caller);
+    if (typeof here === "string") return { kind: here };
+    const use = await this.phoneCodeUse(setupId, here, caller);
+    if (typeof use === "string") return { kind: use };
+    if (!use.used || use.deviceId !== deviceId || deviceId === this.state.connection.deviceId)
+      return { kind: "failed" };
+    try {
+      const lost = this.phoneCodeLost(here, caller);
+      if (lost) return { kind: lost };
+      const sent = this.request("device.pair.remove", { deviceId });
+      await sent;
+    } catch {
+      // Refused, or its answer lost: the read back below says whether it is gone.
+    }
+    let listed: unknown;
+    try {
+      const lost = this.phoneCodeLost(here, caller);
+      if (lost) return { kind: lost };
+      const sent = this.deviceApprovals.listDevices();
+      listed = await sent;
+    } catch {
+      const lost = this.phoneCodeLost(here, caller);
+      return { kind: lost ?? "failed" };
+    }
+    const lost = this.phoneCodeLost(here, caller);
+    if (lost) return { kind: lost };
+    const paired = asRecord(listed)?.paired;
+    if (!Array.isArray(paired)) return { kind: "failed" };
+    return paired.some((row) => asRecord(row)?.deviceId === deviceId)
+      ? { kind: "failed" }
+      : { kind: "removed" };
+  }
+
+  /** `device.pair.setupStatus` for `setupId`, sent and answered on the connection `here` names. */
+  private async phoneCodeUse(
+    setupId: string,
+    here: () => boolean,
+    caller: () => boolean,
+  ): Promise<PhoneCodeUse | PhoneCodeFailure> {
+    let result: unknown;
+    try {
+      const lost = this.phoneCodeLost(here, caller);
+      if (lost) return lost;
+      const sent = this.request("device.pair.setupStatus", { setupId });
+      result = await sent;
+    } catch {
+      return this.phoneCodeLost(here, caller) ?? "failed";
+    }
+    return this.phoneCodeLost(here, caller) ?? phoneCodeUseOf(result, setupId);
   }
 
   /**
-   * The connection a phone code belongs to: admin on a host that writes, the gateway `stamp`
-   * names, and the very connection (hello) it was read on, now and when the answer comes.
+   * The connection a phone code belongs to, after the one wait before any send (the gateway's
+   * identity): admin on a host that writes, the gateway `stamp` names, and the very connection
+   * (its hello count) it was read on. A check of it, or why there is none.
    */
-  private async phoneCodeConnection(stamp: ReadStamp): Promise<() => boolean> {
-    this.requirePhoneCodeAccess();
+  private async phoneCodeReady(
+    stamp: PhoneStamp,
+    caller: () => boolean,
+  ): Promise<(() => boolean) | PhoneCodeFailure> {
     const epoch = this.epoch;
     const here = () =>
       this.epoch === epoch &&
       this.state.connection.status === "connected" &&
-      stamp.connectedAt !== null &&
-      this.state.connection.connectedAt === stamp.connectedAt;
-    if (!here()) throw new Error(PHONE_CODE_CONNECTION_ENDED);
-    await this.requireSameGateway(stamp);
-    if (!here()) throw new Error(PHONE_CODE_CONNECTION_ENDED);
-    return here;
+      this.state.connection.hello === stamp.hello;
+    try {
+      this.requirePhoneCodeAccess();
+      const lost = this.phoneCodeLost(here, caller);
+      if (lost) return lost;
+      await this.requireSameGateway(stamp);
+    } catch {
+      return this.phoneCodeLost(here, caller) ?? "failed";
+    }
+    return this.phoneCodeLost(here, caller) ?? here;
+  }
+
+  /** Why nothing may be sent or handed back now: the page left, or the connection is another. */
+  private phoneCodeLost(here: () => boolean, caller: () => boolean): PhoneCodeFailure | null {
+    if (!caller()) return "gone";
+    if (!here()) return "ended";
+    return null;
   }
 
   /** Making and following a code needs admin on a host that writes (the gateway's own rule). */
@@ -11790,6 +11874,7 @@ export class ClawtrateClient {
       onHello: (hello) => {
         if (generation !== this.generation) return;
         this.epoch += 1;
+        this.hellos += 1;
         this.endConnection();
         this.attemptGreeted = true;
         if (hello.protocol !== PROTOCOL_VERSION) {
@@ -12314,6 +12399,7 @@ export class ClawtrateClient {
       error: null,
       retryAt: null,
       connectedAt: this.now(),
+      hello: this.hellos,
       restart: null,
       paired: true,
       sendLimits: this.sendLimits(),

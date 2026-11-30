@@ -34,6 +34,7 @@ import { startDesktopUpdates } from "./update/build-info.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { windowsAppUserModelId } from "./identity.ts";
 import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
+import { answerPhoneCommand, isPhoneCommand } from "./phone-commands.ts";
 import { safeFileName, writeExactly, type SaveResult } from "./save.ts";
 import {
   keychainCheckName,
@@ -187,7 +188,8 @@ function fromAppPage(event: IpcMainInvokeEvent): boolean {
 
 /**
  * Whether the app's page that made this call is still that page: `fromAppPage`, and no document
- * committed since. Asked when a credential command arrives and again before its answer goes back.
+ * committed since. Asked when a credential command arrives, at the moment each of its requests
+ * leaves, and before its answer goes back.
  */
 function stillAppPage(event: IpcMainInvokeEvent): () => boolean {
   const commits = pageCommits;
@@ -709,19 +711,10 @@ async function main(): Promise<void> {
     }
     const command = parseBridgeCommand(raw);
     // A phone code is a credential: only the app's own page asks for one, follows it or removes
-    // the device it let in, and only while that page is still there (F-506).
-    if (
-      command.type === "makePhoneCode" ||
-      command.type === "readPhoneCodeUse" ||
-      command.type === "removePhoneCodeDevice"
-    ) {
-      const caller = stillAppPage(event);
-      if (!caller()) throw new Error("Only Clawtrate's own window can do this.");
-      if (command.type === "makePhoneCode") return setup.phoneCode(command.stamp, caller);
-      const answer = await session.apply(command);
-      if (!caller()) throw new Error("Only Clawtrate's own window can do this.");
-      return answer;
-    }
+    // the device it let in, only while that page is still there, and every outcome is a value
+    // with a kind, never a rejection (F-506).
+    if (isPhoneCommand(command))
+      return answerPhoneCommand(command, { client, setup }, stillAppPage(event));
     // Only the command's plain-data answer crosses back to the renderer.
     return session.apply(command);
   });

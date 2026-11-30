@@ -916,6 +916,7 @@ const connection = object<ConnectionState>()({
   error: connectionError,
   retryAt: NUMBER,
   connectedAt: NUMBER,
+  hello: NUMBER,
   restart: ENUM,
   target: NUMBER,
   paired: FLAG,
@@ -1027,6 +1028,7 @@ export const DEVICE_REQUESTS: Bound = object<DeviceRequestsState>()({
   prompt: ID,
   error: text(MAX_MESSAGE_LINE_CHARS),
   listedOn: NUMBER,
+  approvals: NUMBER,
 });
 const task = flagged<Task>()({
   key: ID,

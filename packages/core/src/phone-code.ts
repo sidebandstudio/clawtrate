@@ -1,7 +1,8 @@
 // "Connect a phone" (F-506; docs/design/setup.md §12): a limited setup code made through the
 // gateway's own `device.pair.setupCode`, after the host's dialog, and what became of it
 // (`device.pair.setupStatus`). Plain functions over what the gateway answered; the client calls
-// them (`makePhoneCode`, `readPhoneCodeUse`).
+// them (`makePhoneCode`, `readPhoneCodeUse`, `removePhoneCodeDevice`). Every failure is a kind:
+// no words of the gateway's reach the screen.
 //
 // A code is a credential. It goes back only as the answer to the command that asked for it, to
 // be drawn and read on that screen; it is never in the client's state, its storage or a log line.
@@ -17,13 +18,14 @@ import {
 } from "./state-bounds.ts";
 
 /**
- * What holding a code means, said in the host's dialog before it is made and again under it: what
- * the gateway grants anyone who presents a limited code (OpenClaw 2026.10.6 and 2026.11.12), not
- * only what Clawtrate's phone asks for. A device that says it is OpenClaw's own phone app is let
- * in by the code alone, as a node, with sending, approving commands and reading Talk's secrets.
+ * What holding a code means, said in the host's dialog before it is made and again under it: the
+ * whole of what the gateway grants anyone who presents a limited code (OpenClaw 2026.10.6 and
+ * 2026.11.12), not only what Clawtrate's phone asks for. A device that says it is OpenClaw's own
+ * phone app is let in by the code alone, as a node and an operator with read, write, approvals,
+ * questions and Talk's secrets.
  */
 export const PHONE_CODE_HOLDING =
-  "Anyone who has this code in the next 10 minutes can connect without your approval, send to your bots, approve their commands, act as one of your devices and read your voice settings with their keys. Show it only to your own phone.";
+  "Anyone who has this code in the next 10 minutes can connect as one of your devices without your approval, read your bots, tasks and conversations, send messages and stop runs, approve what a bot asks to run, answer its questions and read your voice settings with their keys. Show it only to your own phone.";
 
 /** The host's dialog before a code is made, for the gateway it names. */
 export function phoneCodeConfirmation(gateway: string): {
@@ -38,8 +40,13 @@ export function phoneCodeConfirmation(gateway: string): {
   };
 }
 
-/** Why a phone code's command was refused: the connection it was made on is gone. */
-export const PHONE_CODE_CONNECTION_ENDED = "The connection this code was made on has ended.";
+/**
+ * Why a phone code's command did nothing, as a kind and never as words: `ended`, the connection it
+ * was stamped on is gone; `gone`, the page that asked has gone, reloaded or been replaced;
+ * `elsewhere`, it wasn't asked by the app's own page; `failed`, anything else (the gateway's or the
+ * engine's words are never carried).
+ */
+export type PhoneCodeFailure = "ended" | "gone" | "elsewhere" | "failed";
 
 /**
  * What kind of address a code leads to, said without promising the phone can reach it: a
@@ -74,8 +81,13 @@ export type PhoneCodeAnswer =
   | { kind: "refused" }
   /** The code's address is one Clawtrate's phone refuses (not encrypted, or not valid). */
   | { kind: "unusable-address" }
-  /** The connection the code was asked on ended before it came back: none is shown. */
-  | { kind: "ended" };
+  /**
+   * The address or expiry inside the code isn't the one the gateway answered beside it: none is
+   * shown.
+   */
+  | { kind: "mismatch" }
+  /** Nothing was made or none is shown, for a reason `PhoneCodeFailure` names. */
+  | { kind: PhoneCodeFailure };
 
 /** What became of a code, as the gateway says. */
 export type PhoneCodeUse =
@@ -88,6 +100,12 @@ export type PhoneCodeUse =
       /** The gateway couldn't confirm the device got its pairing. */
       uncertain: boolean;
     };
+
+/** A read of what became of a code: the use, or why there is none. */
+export type PhoneCodeRead = { kind: "read"; use: PhoneCodeUse } | { kind: PhoneCodeFailure };
+
+/** Removing the device a code let in: removed (read back as gone), or why not. */
+export type PhoneCodeRemoval = { kind: "removed" } | { kind: PhoneCodeFailure };
 
 /** The gateway's refusal when it listens only on loopback: a typed code on 2026.11.12, words on 2026.10.6. */
 export function isLoopbackOnlyRefusal(error: unknown): boolean {
@@ -139,11 +157,17 @@ function urlOf(value: string): URL | null {
   }
 }
 
+/** An address as the phone's parser keeps it: the URL whole, without a trailing slash. */
+const routeOf = (value: unknown): string | null =>
+  typeof value === "string" ? (urlOf(value)?.toString().replace(/\/$/, "") ?? null) : null;
+
 /**
  * `device.pair.setupCode`'s answer as a code to show, or the reason none is shown. Only a code
  * the gateway calls `limited`, that lives no longer than OpenClaw's codes do, that Clawtrate's
  * own phone accepts (`parseSetupCode`, the phone's parser), is shown; anything else is dropped
- * here. A code for this computer's own loopback address is the loopback answer.
+ * here. A code for this computer's own loopback address is the loopback answer. What the screen
+ * says of the code (its address and expiry) is what the phone's parser read inside it; a code
+ * whose own address or expiry isn't the one the gateway answered beside it is not shown.
  */
 export function phoneCodeOf(result: unknown, now: number): PhoneCodeAnswer {
   if (!isRecord(result)) return { kind: "refused" };
@@ -169,13 +193,35 @@ export function phoneCodeOf(result: unknown, now: number): PhoneCodeAnswer {
   const qr = JSON.stringify({ setupCode, access });
   // The phone's own parser: a code it would refuse is never shown.
   const phone = parseSetupCode(qr, now);
-  if (phone.kind === "ready") phone.code.discard();
-  else if (phone.kind === "cleartext" || phone.kind === "unsafe-address")
+  if (phone.kind === "cleartext" || phone.kind === "unsafe-address")
     return { kind: "unusable-address" };
-  else return { kind: "refused" };
-  const address = phoneCodeAddress(gatewayUrl, urlSource);
+  if (phone.kind !== "ready") return { kind: "refused" };
+  const inside = { urls: phone.code.urls, expiresAtMs: phone.code.expiresAtMs };
+  phone.code.discard();
+  // The addresses the gateway answered beside the code, as the parser keeps them.
+  const answered = [gatewayUrl, ...(Array.isArray(result.gatewayUrls) ? result.gatewayUrls : [])]
+    .map(routeOf)
+    .filter((route, index, all): route is string => route !== null && all.indexOf(route) === index);
+  if (
+    inside.expiresAtMs !== expiresAtMs ||
+    inside.urls[0] !== routeOf(gatewayUrl) ||
+    inside.urls.length !== answered.length ||
+    !answered.every((route) => inside.urls.includes(route))
+  )
+    return { kind: "mismatch" };
+  const address = phoneCodeAddress(inside.urls[0]!, urlSource);
   if (address === null) return { kind: "unusable-address" };
-  return { kind: "made", code: { setupId, text: setupCode, qr, expiresAtMs, address } };
+  return {
+    kind: "made",
+    code: {
+      setupId,
+      text: setupCode,
+      qr,
+      // The earlier of the two, which agree here.
+      expiresAtMs: Math.min(inside.expiresAtMs, expiresAtMs),
+      address,
+    },
+  };
 }
 
 /** A device's reported name, one line, without control or format characters, bounded. */

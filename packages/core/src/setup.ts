@@ -4,7 +4,7 @@
 // credential, a raw program output or a path the host runs.
 
 import type { PhoneCodeAnswer } from "./phone-code.ts";
-import type { ReadStamp } from "./types.ts";
+import type { PhoneStamp } from "./types.ts";
 
 /** The OpenClaw version this build is tested against (`docs/decisions.md`). */
 export const TESTED_OPENCLAW_VERSION = "2026.10.6";
@@ -379,9 +379,10 @@ export type SetupHost = {
   /**
    * Connect a phone (F-506): the host's own dialog says what holding a code means; only on yes,
    * and only while `caller` (the page that asked) is still there, does it ask for a limited code
-   * on the connection `stamp` was read on. Absent where the host has no dialog.
+   * on the connection `stamp` names. It answers a value, never throws. Absent where the host has
+   * no dialog.
    */
-  phoneCode?(stamp: ReadStamp, caller?: () => boolean): Promise<PhoneCodeAnswer>;
+  phoneCode?(stamp: PhoneStamp, caller?: () => boolean): Promise<PhoneCodeAnswer>;
 };
 
 /**
