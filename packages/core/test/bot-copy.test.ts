@@ -806,7 +806,7 @@ describe("F-048 nothing that can hold a secret or a place of the source's own is
     },
     tools: {
       deny: ["browser"],
-      exec: { mode: "ask", node: "node-of-pip", pathPrepend: ["/srv/pip/bin"] },
+      exec: { mode: "ask", node: "node-of-pip", pathPrepend: ["/srv/pip/bin"], safeBins: ["jq"] },
       message: { crossContext: { marker: { enabled: true, prefix: "from Pip:" } } },
     },
   };

@@ -37,7 +37,7 @@ export const MAX_COPIES_MADE = 8;
  * What of a source's limits is its own and never copied, by kind: its GitHub sign-in
  * (`tools.github`); its sandbox's own set-up (anything under `docker`, `ssh`, `browser`, `prune`,
  * its `workspaceRoot`); and its own paths, machines, senders and free text in its tools (an exec
- * node, `pathPrepend`, trusted folders, binary profiles, the reviewer, apply-patch settings, who
+ * node, `pathPrepend`, its safe binaries, trusted folders, binary profiles, the reviewer, apply-patch settings, who
  * may elevate, per-sender rules, message markers), or any field of the list not of its kind.
  */
 export type LimitLeftOut = "github" | "sandbox-setup" | "own-setup";
@@ -76,7 +76,6 @@ export const COPIED_LIMITS: { [key: string]: Plain } = {
       strictInlineEval: "bool",
       commandHighlighting: "bool",
       grantExpiryDays: "number",
-      safeBins: "names",
       backgroundMs: "number",
       approvalRunningNoticeMs: "number",
       timeoutSeconds: "number",
