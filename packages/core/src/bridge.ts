@@ -16,6 +16,7 @@ import type { BotVoiceAnswer } from "./voice.ts";
 import type { BotGuidesAnswer } from "./guides.ts";
 import type { DesktopUpdates } from "./desktop-updates.ts";
 import type { ChatLinkDelivery } from "./chat-link.ts";
+import type { DesktopNotifications } from "./notifications.ts";
 import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   type AttachmentInfo,
@@ -38,7 +39,8 @@ import { allowRefProblem, withoutProfile } from "./model-allow.ts";
 import { parseInput, type ComputerFrame, type ComputerInput } from "./computer.ts";
 import type { MachineFacts } from "./machine.ts";
 import { FULL_SCOPES } from "./scopes.ts";
-import { type DeviceDecision, type DeviceListRead } from "./device-approval.ts";
+import { plainDecision, type DeviceDecision, type DeviceListRead } from "./device-approval.ts";
+import type { PhoneCodeAnswer, PhoneCodeRead, PhoneCodeRemoval } from "./phone-code.ts";
 import type { QuestionAnswer, RunRawRead, StepRead } from "./runs.ts";
 import {
   MAX_SIDEBAR_BOTS,
@@ -48,9 +50,9 @@ import {
   type SidebarPrefs,
 } from "./sidebar.ts";
 import { MAX_TASK_LABEL_CHARS, type ArchivedList, type ArchiveResult } from "./task-actions.ts";
-import { MAX_MESSAGE_LINE_CHARS } from "./state-bounds.ts";
+import { MAX_MESSAGE_LINE_CHARS, MAX_PHONE_CODE_ID_CHARS } from "./state-bounds.ts";
 import type { ComputerUseChange } from "./not-run.ts";
-import type { ClawtrateState, GatewayStamp, TranscriptItem } from "./types.ts";
+import type { ClawtrateState, GatewayStamp, PhoneStamp, TranscriptItem } from "./types.ts";
 import type { MissingStep } from "./accounts.ts";
 import {
   MAX_SETUP_CODE_TEXT_CHARS,
@@ -562,7 +564,17 @@ export type BridgeCommand =
   | { type: "newMainTask"; botId: string }
   /** `stamp` as for archiving. */
   | { type: "listTaskModels"; task: TaskModelTarget; stamp: GatewayStamp }
-  | { type: "setTaskModel"; task: TaskModelTarget; stamp: GatewayStamp; patch: TaskModelPatch }
+  /**
+   * `connectedAt`: the hello of the connection the screen was read on; when given, the change is
+   * refused on any other connection, and the task is read fresh once before it is written.
+   */
+  | {
+      type: "setTaskModel";
+      task: TaskModelTarget;
+      stamp: GatewayStamp;
+      patch: TaskModelPatch;
+      connectedAt?: number | null;
+    }
   | { type: "renameTask"; key: string; label: string; stamp: GatewayStamp }
   | { type: "pinTask"; key: string; pinned: boolean; stamp: GatewayStamp }
   /**
@@ -669,6 +681,17 @@ export type BridgeCommand =
   | { type: "removeMachine"; nodeId: string; stamp: GatewayStamp }
   | { type: "renameDevice"; deviceId: string; name: string }
   | { type: "removeDevice"; deviceId: string; stamp: GatewayStamp }
+  /**
+   * Connect a phone (F-506), only on a host with its own dialog: the host shows it, then asks for
+   * a limited code on the very connection `stamp` names (its hello count); the code comes back as
+   * this command's answer only. Each of the three answers a value with a kind, never the
+   * gateway's words.
+   */
+  | { type: "makePhoneCode"; stamp: PhoneStamp }
+  /** What became of that code: used, and by which device, on the connection it came from. */
+  | { type: "readPhoneCodeUse"; setupId: string; stamp: PhoneStamp }
+  /** Remove the device that exactly that code let in, on the connection it came from. */
+  | { type: "removePhoneCodeDevice"; setupId: string; deviceId: string; stamp: PhoneStamp }
   /** Waiting devices (setup-effortless.md §5): the list read again, the one opened by itself, a pick. */
   | { type: "readDeviceRequests" }
   | { type: "takeDevicePrompt"; requestId: string }
@@ -679,6 +702,8 @@ export type BridgeCommand =
       scopes: string[];
       listedOn: number;
       stamp: GatewayStamp;
+      /** Answer without the gateway's words (Connect a phone's sheet, F-506). */
+      plain?: true;
     }
   | {
       type: "refuseDevice";
@@ -686,6 +711,7 @@ export type BridgeCommand =
       why: "not-mine" | "none-match";
       listedOn: number;
       stamp: GatewayStamp;
+      plain?: true;
     }
   // Deleting a bot (`bot-delete.ts`). The read is `operator.read`; the delete needs admin.
   /** What the delete dialog lists for a bot, read now. */
@@ -718,9 +744,15 @@ type BridgeResultDevices<C extends BridgeCommand> = C extends {
     ? { taken: boolean }
     : C extends { type: "readDeviceRequests" }
       ? DeviceListRead
-      : C extends { type: "setupReadCode" }
-        ? SetupCodeRead
-        : BridgeResultStart<C>;
+      : C extends { type: "makePhoneCode" }
+        ? PhoneCodeAnswer
+        : C extends { type: "readPhoneCodeUse" }
+          ? PhoneCodeRead
+          : C extends { type: "removePhoneCodeDevice" }
+            ? PhoneCodeRemoval
+            : C extends { type: "setupReadCode" }
+              ? SetupCodeRead
+              : BridgeResultStart<C>;
 
 type BridgeResultStart<C extends BridgeCommand> = C extends { type: "changeNotRunComputerUse" }
   ? ComputerUseChange
@@ -977,6 +1009,13 @@ export type ClawtrateBridge = {
    */
   save?(file: { name: string; data: ArrayBuffer }): Promise<SaveResult>;
   /**
+   * Open a picture the viewer holds in the system's default app for its type (#1385): the
+   * desktop host writes its bytes to a file of its own in the app's temporary folder and asks
+   * the system to open it. Only the picture types a conversation draws, checked from the bytes.
+   * Absent where the host has no system to ask: the web preview.
+   */
+  openPicture?(file: { name: string; data: ArrayBuffer }): Promise<OpenPictureResult>;
+  /**
    * Hear of a task this view had open that the host refused to open again after the
    * bridge reconnected on its own: the view no longer holds it, and `error` says why.
    * Absent where a bridge never reopens tasks itself (the desktop's IPC).
@@ -988,6 +1027,12 @@ export type ClawtrateBridge = {
    * receives none: the web preview and the fixture mode.
    */
   onChatLink?(listener: (link: ChatLinkDelivery) => void): () => void;
+  /**
+   * The host's system notifications (docs/design/notifications.md): each bot's switch, the
+   * system's answer, and the task a chosen notification opens. Absent where the host shows none:
+   * the web preview and the iPhone app.
+   */
+  notifications?: DesktopNotifications;
 };
 
 /**
@@ -1004,6 +1049,9 @@ export type SaveResult =
       message: string;
       target: "unchanged" | "absent" | "saved-anyway" | "unknown";
     };
+
+/** How opening a picture in the default app ended: opened, or refused with the reason. */
+export type OpenPictureResult = { status: "opened" } | { status: "failed"; message: string };
 
 /** Messages a web host sends over its bridge socket. */
 export type BridgeServerMessage =
@@ -1361,6 +1409,43 @@ function gatewayStampOf(value: unknown): GatewayStamp {
     target: count(stamp.target, Number.MAX_SAFE_INTEGER, "gateway stamp"),
   };
 }
+
+/** A phone code's stamp: the gateway, the target and the connection's hello count (`PhoneStamp`). */
+function phoneStampOf(value: unknown): PhoneStamp {
+  const stamp = record(value, "gateway stamp");
+  return {
+    ...gatewayStampOf(value),
+    hello: count(stamp.hello, Number.MAX_SAFE_INTEGER, "gateway stamp"),
+  };
+}
+
+/** A host without a dialog of its own (the web host's included) makes and follows no codes. */
+const NO_PHONE_CODES = "This host doesn't make codes for phones.";
+
+/**
+ * A device decision as asked: with `plain`, none of the gateway's words (`plainDecision`), and a
+ * failure before anything was decided as one fixed sentence.
+ */
+function plainly(
+  plain: true | undefined,
+  decided: Promise<DeviceDecision>,
+): Promise<DeviceDecision> {
+  if (!plain) return decided;
+  return decided.then(plainDecision, () => {
+    throw new Error("Clawtrate couldn't send this.");
+  });
+}
+
+/** A phone code's setup id: a bounded string. */
+function setupIdOf(value: unknown): string {
+  if (typeof value !== "string" || value.length === 0 || value.length > MAX_PHONE_CODE_ID_CHARS)
+    throw new Error("invalid setup id");
+  return value;
+}
+
+/** Whether a device decision is to come back without the gateway's words. */
+const plainOf = (command: Record<string, unknown>): { plain?: true } =>
+  command.plain === true ? { plain: true } : {};
 
 function routineFields(value: Record<string, unknown>): RoutineFields {
   return {
@@ -2187,7 +2272,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         patch.thinkingLevel =
           input.thinkingLevel === null ? null : id(input.thinkingLevel, "thinking level");
       if (Object.keys(patch).length === 0) throw new Error("empty model change");
-      return { type: command.type, task, stamp, patch };
+      const connectedAt: unknown = command.connectedAt;
+      if (connectedAt === undefined) return { type: command.type, task, stamp, patch };
+      if (
+        connectedAt !== null &&
+        !(typeof connectedAt === "number" && Number.isSafeInteger(connectedAt))
+      )
+        throw new Error("invalid connection");
+      return { type: command.type, task, stamp, patch, connectedAt };
     }
     case "renameTask":
       if (typeof command.label !== "string" || command.label.length > MAX_TASK_LABEL_CHARS)
@@ -2403,6 +2495,21 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "readDeviceRequests":
       return { type: "readDeviceRequests" };
+    case "makePhoneCode":
+      return { type: "makePhoneCode", stamp: phoneStampOf(command.stamp) };
+    case "removePhoneCodeDevice":
+      return {
+        type: "removePhoneCodeDevice",
+        setupId: setupIdOf(command.setupId),
+        deviceId: id(command.deviceId, "device"),
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "readPhoneCodeUse":
+      return {
+        type: "readPhoneCodeUse",
+        setupId: setupIdOf(command.setupId),
+        stamp: phoneStampOf(command.stamp),
+      };
     case "takeDevicePrompt":
       return { type: "takeDevicePrompt", requestId: id(command.requestId, "request") };
     case "approveDevice": {
@@ -2415,6 +2522,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         scopes: command.scopes.map((scope) => oneOf(scope, FULL_SCOPES, "scope")),
         listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "listedOn"),
         stamp: gatewayStampOf(command.stamp),
+        ...plainOf(command),
       };
     }
     case "refuseDevice":
@@ -2424,6 +2532,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         why: oneOf(command.why, ["not-mine", "none-match"] as const, "reason"),
         listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "listedOn"),
         stamp: gatewayStampOf(command.stamp),
+        ...plainOf(command),
       };
     default:
       throw new Error("unknown command");
@@ -3031,7 +3140,13 @@ class ViewerSession implements BridgeSession {
       case "listTaskModels":
         return client.listTaskModels(command.task, command.stamp);
       case "setTaskModel":
-        return client.setTaskModel(command.task, command.stamp, command.patch, owner);
+        return client.setTaskModel(
+          command.task,
+          command.stamp,
+          command.patch,
+          owner,
+          ...(command.connectedAt === undefined ? [] : [{ connectedAt: command.connectedAt }]),
+        );
       case "renameTask":
         return client.renameTask(command.key, command.label, { owner, stamp: command.stamp });
       case "pinTask":
@@ -3163,18 +3278,38 @@ class ViewerSession implements BridgeSession {
         return client.removeDevice(command.deviceId, command.stamp);
       case "readDeviceRequests":
         return client.readDeviceRequests();
+      case "makePhoneCode": {
+        // Only a host with its own native dialog makes a code, and only after that dialog; asked
+        // of the host's own object, its receiver.
+        const setup = policy.setup;
+        if (!setup?.phoneCode) throw new Error(NO_PHONE_CODES);
+        return setup.phoneCode(command.stamp);
+      }
+      // Following a code and removing its device are offered only where codes are made.
+      case "readPhoneCodeUse":
+        if (!policy.setup?.phoneCode) throw new Error(NO_PHONE_CODES);
+        return client.readPhoneCodeUse(command.setupId, command.stamp);
+      case "removePhoneCodeDevice":
+        if (!policy.setup?.phoneCode) throw new Error(NO_PHONE_CODES);
+        return client.removePhoneCodeDevice(command.setupId, command.deviceId, command.stamp);
       case "takeDevicePrompt":
         return { taken: client.takeDevicePrompt(command.requestId) };
       case "approveDevice":
-        return client.approveDevice(
-          command.requestId,
-          command.code,
-          command.scopes,
-          command.listedOn,
-          command.stamp,
+        return plainly(
+          command.plain,
+          client.approveDevice(
+            command.requestId,
+            command.code,
+            command.scopes,
+            command.listedOn,
+            command.stamp,
+          ),
         );
       case "refuseDevice":
-        return client.refuseDevice(command.requestId, command.why, command.listedOn, command.stamp);
+        return plainly(
+          command.plain,
+          client.refuseDevice(command.requestId, command.why, command.listedOn, command.stamp),
+        );
     }
   }
 

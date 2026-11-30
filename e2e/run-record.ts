@@ -88,6 +88,7 @@ export const INSTANCE_SUFFIXES = [
   "-tools",
   "-path",
   "-code",
+  "-phone",
 ] as const;
 
 export function readRecord(path: string): RunRecord | null {
