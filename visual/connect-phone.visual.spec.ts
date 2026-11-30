@@ -2,7 +2,8 @@
 // made-up code. Each new state in dark, at 1440 px and the phone: what the phone will ask for, the
 // code shown with what holding it gives anyone, the devices asking, the loopback screen, an
 // address Clawtrate's phone refuses, each failure and the code taken off after an approval; the
-// code in light too, where its square is drawn differently. Then what a person meets: the host is
+// code in light too, where its square is drawn differently; a code taken off after an approval
+// elsewhere, and an answer that disagrees with its own code. Then what a person meets: the host is
 // asked once, No leaves nothing, the code leaves the screen when it expires, is used, a phone is
 // approved here or its use can't be read, Remove it, focus, and the code is kept nowhere in the
 // page's storage.
@@ -108,6 +109,25 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(dialog.getByTestId("phone-approved")).toBeVisible();
       await settle(page);
       await expect(page).toHaveScreenshot(`phone-approved-dark-${size.name}.png`);
+    });
+
+    test("F-506: the code taken off once a device is approved elsewhere", async ({ page }) => {
+      const dialog = await openPhone(page, "elsewhere", "dark", narrow);
+      await make(dialog);
+      await expect(dialog.getByTestId("phone-approved-elsewhere")).toBeVisible();
+      await expect(dialog.getByLabel("QR code of the setup code")).toHaveCount(0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`phone-approved-elsewhere-dark-${size.name}.png`);
+    });
+
+    test("F-506: no code when the gateway's answer disagrees with its own code", async ({
+      page,
+    }) => {
+      const dialog = await openPhone(page, "mismatch", "dark", narrow);
+      await make(dialog);
+      await expect(dialog.getByTestId("phone-mismatch")).toBeVisible();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`phone-mismatch-dark-${size.name}.png`);
     });
 
     test("F-506: a code that expired", async ({ page }) => {
