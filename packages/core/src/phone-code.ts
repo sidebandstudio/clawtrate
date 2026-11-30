@@ -130,6 +130,15 @@ const boundedId = (value: unknown): string | null =>
     ? value
     : null;
 
+/** `value` as a URL, or null when it isn't one. */
+function urlOf(value: string): URL | null {
+  try {
+    return new URL(value);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * `device.pair.setupCode`'s answer as a code to show, or the reason none is shown. Only a code
  * the gateway calls `limited`, that lives no longer than OpenClaw's codes do, that Clawtrate's
@@ -154,13 +163,9 @@ export function phoneCodeOf(result: unknown, now: number): PhoneCodeAnswer {
     typeof gatewayUrl !== "string"
   )
     return { kind: "refused" };
-  let host = "";
-  try {
-    host = new URL(gatewayUrl).hostname;
-  } catch {
-    return { kind: "unusable-address" };
-  }
-  if (loopbackHost(host)) return { kind: "loopback" };
+  const parsed = urlOf(gatewayUrl);
+  if (parsed === null) return { kind: "unusable-address" };
+  if (loopbackHost(parsed.hostname)) return { kind: "loopback" };
   const qr = JSON.stringify({ setupCode, access });
   // The phone's own parser: a code it would refuse is never shown.
   const phone = parseSetupCode(qr, now);
