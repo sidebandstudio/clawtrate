@@ -244,6 +244,20 @@ export function judgeRename(
       ownIdentityFile(step.toolName, step.args),
   );
   if (write === -1) return { whose: "file", source: null };
+  const { asked, source } = judgeAsk(facts, write);
+  const person = asked && facts.text !== null && namesInText(facts.text, name, facts.cut ?? false);
+  return { whose: person ? "person" : "bot", source };
+}
+
+/**
+ * Whether the person asked for what a run's step `write` did: this device sent the run's message
+ * in this conversation, with no files; no steer joined the run; and no step before it read outside
+ * content (a read of any file, the web, another conversation, or a tool this doesn't know). With
+ * the source of the first outside content when there is one. Renames (`judgeRename`) and the Main
+ * Bot's request for a new bot (`bot-requests.ts`) both judge by it.
+ */
+export function judgeAsk(facts: RunFacts, write: number): { asked: boolean; source: NameSource } {
+  const steps = facts.steps ?? [];
   let source: NameSource = null;
   for (const step of steps.slice(0, write)) {
     const tool = step.toolName;
@@ -259,13 +273,7 @@ export function judgeRename(
   }
   // Files sent with the message are outside content too: the person's words aren't all of it.
   if (source === null && facts.sentHere && facts.attachments) source = "attachment";
-  const person =
-    facts.sentHere &&
-    !facts.steered &&
-    source === null &&
-    facts.text !== null &&
-    namesInText(facts.text, name, facts.cut ?? false);
-  return { whose: person ? "person" : "bot", source };
+  return { asked: facts.sentHere && !facts.steered && source === null, source };
 }
 
 /**
@@ -274,6 +282,11 @@ export function judgeRename(
  * Text that merely mentions the file, or `notes/IDENTITY.md`, isn't it.
  */
 function ownIdentityFile(tool: string, args: string | null): boolean {
+  return ownFile(tool, args, "IDENTITY.md");
+}
+
+/** Whether a step acts on the file `name` at the top of the bot's folder and nothing else. */
+export function ownFile(tool: string, args: string | null, name: string): boolean {
   let parsed: Record<string, unknown> | null;
   try {
     parsed = asRecord(JSON.parse(args ?? "null"));
@@ -281,7 +294,7 @@ function ownIdentityFile(tool: string, args: string | null): boolean {
     return false;
   }
   const isOwn = (path: unknown) =>
-    typeof path === "string" && path.trim().replace(/^\.\//, "") === "IDENTITY.md";
+    typeof path === "string" && path.trim().replace(/^\.\//, "") === name;
   if (tool === "apply_patch") {
     const files = [
       ...String(parsed?.input ?? parsed?.patch ?? "").matchAll(
@@ -736,6 +749,29 @@ export class BotNames {
       this.sentRuns.delete(this.sentRuns.keys().next().value!);
   }
 
+  /**
+   * What this device knows of a run that ended in `sessionKey`, to judge whose ask it was
+   * (`judgeAsk`): null unless its history was read through its end and the gateway stored its
+   * message as the owner's (`__openclaw.senderIsOwner`). Unread or not said, nothing is judged.
+   */
+  async factsOf(sessionKey: string, runId: string): Promise<RunFacts | null> {
+    const sent = this.sentRuns.get(runId);
+    const mine = sent?.sessionKey === sessionKey;
+    // History read through the run's end: a steer another device sent is in it by then. Unread,
+    // nothing shows there was none.
+    const read = await this.ctx.readHistory(sessionKey);
+    const run = this.ctx.runFacts(sessionKey, runId);
+    if (!read || !run.owner) return null;
+    return {
+      sentHere: mine,
+      text: mine ? sent!.text : null,
+      cut: mine && sent!.cut,
+      attachments: mine && sent!.attachments,
+      steered: (mine && sent!.steered) || run.steered,
+      steps: run.steps,
+    };
+  }
+
   /** This device steered a message into a run: the run is no longer one message's. */
   steered(runId: string): void {
     const sent = this.sentRuns.get(runId);
@@ -844,24 +880,9 @@ export class BotNames {
       // An edit by another run or writer, or a run whose start wasn't read here, changes nothing.
       const start = runId === undefined ? undefined : this.starts.get(runId);
       if (!start || start.botId !== botId || start.name === name) return this.reconcile();
-      const sent = runId === undefined ? undefined : this.sentRuns.get(runId);
-      const mine = sent?.sessionKey === sessionKey;
-      // History read through the run's end: a steer another device sent is in it by then. Unread,
-      // nothing shows there was none.
-      const read = runId !== undefined && (await this.ctx.readHistory(sessionKey));
+      const facts = runId === undefined ? null : await this.factsOf(sessionKey, runId);
       if (stale()) return;
-      const run = runId === undefined ? null : this.ctx.runFacts(sessionKey, runId);
-      // Only the owner's own turn: the run's message as the gateway stored it says its sender is
-      // the owner (`__openclaw.senderIsOwner`). Unread or not said, nothing is done.
-      if (!read || !run?.owner) return this.reconcile();
-      const facts: RunFacts = {
-        sentHere: mine,
-        text: mine ? sent!.text : null,
-        cut: mine && sent!.cut,
-        attachments: mine && sent!.attachments,
-        steered: (mine && sent!.steered) || !read || (run?.steered ?? false),
-        steps: run?.steps ?? null,
-      };
+      if (!facts) return this.reconcile();
       const judged = judgeRename(facts, name);
       // The run's own write must have put this name on the `Name:` line: a write of another line
       // while someone else changed the name isn't this run's rename.

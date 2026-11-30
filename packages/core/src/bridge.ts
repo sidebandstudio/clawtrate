@@ -484,6 +484,10 @@ export type BridgeCommand =
    * still has the gateway and target `stamp` names, and the connection may write.
    */
   | { type: "sendSetupMessage"; key: string; text: string; stamp: GatewayStamp }
+  /** Undo of a bot the Main Bot made (`bot-requests.ts`): only that bot, only while unwritten to. */
+  | { type: "undoNewBot"; run: string; stamp: GatewayStamp }
+  /** Close a Made line on this device. */
+  | { type: "dismissNewBot"; run: string }
   /** A bot's job, read now from its instructions (`bot-job.ts`): null when it has none. */
   | { type: "readBotJob"; botId: string }
   /** Change a bot's job, held to where Settings read it (`stamp`); read back before it counts. */
@@ -2123,6 +2127,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "readBotJob":
       return { type: "readBotJob", botId: botId(command.botId) };
+    case "undoNewBot":
+      return {
+        type: "undoNewBot",
+        run: id(command.run, "run"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "dismissNewBot":
+      return { type: "dismissNewBot", run: id(command.run, "run") };
     case "setBotJob":
       return {
         type: "setBotJob",
@@ -3234,6 +3246,10 @@ class ViewerSession implements BridgeSession {
         return client.sendSetupMessage(this.mine(command.key), command.text, command.stamp);
       case "readBotJob":
         return client.readBotJob(command.botId);
+      case "undoNewBot":
+        return client.undoNewBot(command.run, command.stamp);
+      case "dismissNewBot":
+        return client.dismissNewBot(command.run);
       case "setBotJob":
         return client.setBotJob(command.botId, command.job, command.stamp);
       case "dismissBotCreation":
