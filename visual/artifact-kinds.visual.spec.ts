@@ -1,0 +1,258 @@
+// More kinds of file a bot hands over, open in the Work pane (work-pane.md, section 13; #1370,
+// F-307, F-117): a table with its header held at the top, JSON laid out, JSON that doesn't parse
+// and JSON nested too deep, an SVG drawn as a picture that runs and loads nothing, a recording
+// and a video that play only when asked, at the speed chosen last. Dark, at 1440 and phone width.
+// The scene is apps/desktop/src/fixture/bot-kinds.ts, all of it made up.
+import { test, type Page } from "@playwright/test";
+import { KINDS_SVG } from "../apps/desktop/src/fixture/bot-kinds.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+
+const WIDE = SIZES.find((size) => size.name === "1440")!;
+const PHONE = SIZES.find((size) => size.phone)!;
+
+const open = (page: Page) =>
+  openFixture(page, `scene=artifact-kinds&${OTTO_DISK}&panel=closed`, "dark");
+const opener = (page: Page, name: string) =>
+  page
+    .getByTestId("bot-file")
+    .filter({ has: page.getByText(name, { exact: true }) })
+    .locator(".bot-file-open");
+const reader = (page: Page) => page.getByTestId("artifact-reader");
+
+/** Open `name` in the pane and wait for its body, with nothing hovered or focused. */
+async function show(page: Page, name: string, body: string) {
+  await opener(page, name).scrollIntoViewIfNeeded();
+  await opener(page, name).click();
+  await expect(reader(page)).toHaveAttribute("data-state", "content");
+  await expect(reader(page)).toHaveAttribute("data-body", body);
+  await rest(page);
+}
+
+async function rest(page: Page) {
+  await page.mouse.move(0, 0);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await settle(page);
+}
+
+/** The pane's player, once it has read its media's length. */
+async function loaded(page: Page) {
+  const player = reader(page).locator("audio, video");
+  await expect
+    .poll(() => player.evaluate((media: HTMLMediaElement) => media.readyState), {
+      timeout: 15_000,
+    })
+    .toBeGreaterThanOrEqual(1);
+  return player;
+}
+
+for (const size of [WIDE, PHONE]) {
+  test.describe(`artifact kinds ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#1370: a table file, its first row heading the columns, matches its baseline", async ({
+      page,
+    }) => {
+      await open(page);
+      await show(page, "loop-stops.csv", "table");
+      await expect(reader(page).locator("thead th")).toHaveText(["stop", "km", "climb_m", "note"]);
+      // A quote inside a quoted field, and a line break inside one, read as the file wrote them.
+      await expect(reader(page).locator("tbody tr").nth(2).locator("td").nth(3)).toHaveText(
+        'Best view, "windy"',
+      );
+      await expect(page).toHaveScreenshot(`artifact-table-dark-${size.name}.png`);
+    });
+
+    test("#1370: JSON laid out and coloured matches its baseline", async ({ page }) => {
+      await open(page);
+      await show(page, "plan.json", "json");
+      await expect(reader(page).locator(".code-view[data-highlighted]")).toBeVisible();
+      await expect(reader(page).locator(".code-line").nth(1)).toHaveText(
+        /^2\s+"route": "Ridge loop",$/,
+      );
+      await rest(page);
+      await expect(page).toHaveScreenshot(`artifact-json-dark-${size.name}.png`);
+    });
+
+    test("#1370: an SVG drawn as a picture matches its baseline", async ({ page }) => {
+      await open(page);
+      await show(page, "loop-map.svg", "svg");
+      const picture = reader(page).locator(".reader-svg img");
+      await expect
+        .poll(() => picture.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth))
+        .toBe(320);
+      await rest(page);
+      await expect(page).toHaveScreenshot(`artifact-svg-dark-${size.name}.png`);
+    });
+
+    test("#1370 F-117: a recording, with its speed, matches its baseline", async ({ page }) => {
+      await open(page);
+      await show(page, "trail-tone.wav", "audio");
+      await loaded(page);
+      await rest(page);
+      await expect(page).toHaveScreenshot(`artifact-audio-dark-${size.name}.png`);
+    });
+
+    test("#1370 F-117: a video, with its speed, matches its baseline", async ({ page }) => {
+      await open(page);
+      await show(page, "ridge-clip.webm", "video");
+      await loaded(page);
+      await rest(page);
+      await expect(page).toHaveScreenshot(`artifact-video-dark-${size.name}.png`);
+    });
+  });
+}
+
+test.describe("artifact kinds states 1440", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("#1370: a table past its bounds says how many of how many, and matches its baseline", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "readings.csv", "table");
+    await expect(reader(page).getByTestId("artifact-cut")).toHaveText(
+      "This preview shows the first 500 of 600 rows and 50 of 56 columns, the most it shows; Download and Copy give the whole file.",
+    );
+    await expect(reader(page).locator("tr")).toHaveCount(500);
+    await expect(reader(page).locator("thead th")).toHaveCount(50);
+    await expect(page).toHaveScreenshot("artifact-table-cut-dark-1440.png");
+  });
+
+  test("#1370: JSON that doesn't parse shows as text with no word about it, and matches its baseline", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "draft-plan.json", "code");
+    await expect(reader(page).getByRole("tablist")).toHaveCount(0);
+    await expect(reader(page).getByTestId("artifact-cut")).toHaveCount(0);
+    await expect(reader(page).locator(".code-view")).toBeVisible();
+    await rest(page);
+    await expect(page).toHaveScreenshot("artifact-json-unparsed-dark-1440.png");
+  });
+
+  test("#1370: JSON nested too deep shows its source under its sentence, and matches its baseline", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "nested.json", "json");
+    await expect(reader(page).getByTestId("artifact-source-only")).toHaveText(
+      "This file is shown as its source: it nests deeper than 64 levels, more than the preview lays out.",
+    );
+    await rest(page);
+    await expect(page).toHaveScreenshot("artifact-json-deep-dark-1440.png");
+  });
+
+  test("F-117: the speed menu matches its baseline", async ({ page }) => {
+    await open(page);
+    await show(page, "trail-tone.wav", "audio");
+    await loaded(page);
+    await reader(page).getByRole("button", { name: "Playback speed, 1×" }).click();
+    const menu = page.getByRole("menu", { name: "Playback speed" });
+    await expect(menu.getByRole("menuitemradio")).toHaveText(["0.5×", "1×", "1.5×", "2×"]);
+    await expect(menu.getByRole("menuitemradio", { name: "1×" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await page.mouse.move(0, 0);
+    await settle(page);
+    await expect(page).toHaveScreenshot("artifact-speed-menu-dark-1440.png");
+  });
+});
+
+test.describe("artifact kinds behaviour", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("#1370: an SVG with a script, an outside picture and an outside stylesheet runs nothing and fetches nothing; inline, the same file would", async ({
+    page,
+    browser,
+  }) => {
+    const requests: string[] = [];
+    await page.context().route("**/*", (route) => {
+      const url = route.request().url();
+      if (url.startsWith("http://127.0.0.1:")) return route.continue();
+      requests.push(url);
+      return route.fulfill({ contentType: "text/plain", body: "reached" });
+    });
+    await open(page);
+    await show(page, "loop-map.svg", "svg");
+    const picture = reader(page).locator(".reader-svg img");
+    await expect
+      .poll(() => picture.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth))
+      .toBe(320);
+    // Drawn only through an <img> whose address is the bytes the app holds.
+    expect(await picture.getAttribute("src")).toMatch(/^data:image\/svg\+xml;base64,/);
+    // Its elements are never in the app's document. (Under its message the conversation shows
+    // its source as code: text, never elements.)
+    await expect(page.locator("svg text, svg image, svg script")).toHaveCount(0);
+    expect(await reader(page).innerHTML()).not.toContain("pictures.example");
+    // Opened large in the viewer, it is still only an <img>.
+    await picture.click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.waitForTimeout(1_000);
+    expect(requests).toEqual([]);
+    expect(await page.title()).not.toBe("ran");
+
+    // The control: the same file in a document of its own runs its script and fetches.
+    const control = await browser.newContext();
+    const seen: string[] = [];
+    await control.route("**/*", (route) => {
+      seen.push(route.request().url());
+      return route.fulfill({ contentType: "text/plain", body: "reached" });
+    });
+    const plain = await control.newPage();
+    await plain.setContent(KINDS_SVG.replace(/^<\?xml[^>]*\?>\n/, ""));
+    await expect.poll(() => plain.title()).toBe("ran");
+    await expect.poll(() => seen.some((url) => url.includes("pictures.example"))).toBe(true);
+    await control.close();
+  });
+
+  test("#1370: the table's header row stays in view while its body scrolls", async ({ page }) => {
+    await open(page);
+    await show(page, "readings.csv", "table");
+    const box = reader(page).getByTestId("artifact-table");
+    const head = box.locator("thead th").first();
+    const before = (await head.boundingBox())!;
+    await box.evaluate((element) => element.scrollTo(0, 4_000));
+    await expect.poll(() => box.evaluate((element) => element.scrollTop)).toBeGreaterThan(1_000);
+    const after = (await head.boundingBox())!;
+    expect(after.y).toBe(before.y);
+    await expect(head).toBeInViewport();
+  });
+
+  test("F-117: nothing plays until asked; it plays and pauses, its position moves, and the speed chosen is kept for the next one", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "trail-tone.wav", "audio");
+    const audio = await loaded(page);
+    expect(await audio.getAttribute("src")).toMatch(/^data:audio\/wav;base64,/);
+    await page.waitForTimeout(500);
+    expect(await audio.evaluate((media: HTMLMediaElement) => media.paused)).toBe(true);
+    expect(await audio.evaluate((media: HTMLMediaElement) => media.currentTime)).toBe(0);
+    expect(await audio.evaluate((media: HTMLMediaElement) => media.duration)).toBeCloseTo(1.5, 1);
+    // The position can be moved.
+    await audio.evaluate((media: HTMLMediaElement) => (media.currentTime = 0.75));
+    await expect
+      .poll(() => audio.evaluate((media: HTMLMediaElement) => media.currentTime))
+      .toBe(0.75);
+    // The speed, from its menu.
+    await reader(page).getByRole("button", { name: "Playback speed, 1×" }).click();
+    await page.getByRole("menuitemradio", { name: "2×" }).click();
+    await expect(reader(page).getByRole("button", { name: "Playback speed, 2×" })).toBeFocused();
+    expect(await audio.evaluate((media: HTMLMediaElement) => media.playbackRate)).toBe(2);
+    // Plays when asked, and pauses.
+    await audio.evaluate((media: HTMLMediaElement) => media.play());
+    await expect.poll(() => audio.evaluate((media: HTMLMediaElement) => media.paused)).toBe(false);
+    await audio.evaluate((media: HTMLMediaElement) => media.pause());
+    expect(await audio.evaluate((media: HTMLMediaElement) => media.paused)).toBe(true);
+
+    // The next one, a video, starts at the speed kept, and doesn't play by itself either.
+    await show(page, "ridge-clip.webm", "video");
+    const video = await loaded(page);
+    expect(await video.getAttribute("src")).toMatch(/^data:video\/webm;base64,/);
+    await expect(reader(page).getByRole("button", { name: "Playback speed, 2×" })).toBeVisible();
+    expect(await video.evaluate((media: HTMLMediaElement) => media.playbackRate)).toBe(2);
+    expect(await video.evaluate((media: HTMLMediaElement) => media.paused)).toBe(true);
+    expect(await video.evaluate((media: HTMLMediaElement) => media.autoplay)).toBe(false);
+  });
+});

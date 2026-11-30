@@ -11,12 +11,23 @@ import {
   mapHistory,
   RawTable,
   runsFromHistory,
+  toBase64,
   type ChatFileRead,
   type ClawtrateState,
   type EngineContext,
   type SaveResult,
 } from "@clawtrate/core";
 import { reviewsDraftPdf } from "../../../../tools/dev-gateway/src/scripted-files.ts";
+import {
+  KINDS_BROKEN_JSON,
+  KINDS_DEEP_JSON,
+  KINDS_JSON,
+  KINDS_LARGE_TABLE,
+  KINDS_SVG,
+  KINDS_TABLE,
+  RIDGE_CLIP_WEBM,
+  toneWav,
+} from "./bot-kinds.ts";
 import { OPEN_TASK } from "./data.ts";
 
 // `artifact-pane` adds a later answer with a Markdown report, a script, a file kept at an
@@ -24,7 +35,14 @@ import { OPEN_TASK } from "./data.ts";
 // pane's view of each (work-pane.md, section 13).
 // `artifact-limits` instead adds an answer with a PDF of more pages, and a text of more lines,
 // than the pane draws, for the sentence that says what it shows of each.
-export const BOT_FILE_SCENES = ["bot-files", "artifact-pane", "artifact-limits"] as const;
+// `artifact-kinds` instead adds an answer with a table, JSON, an SVG, a recording and a video, and
+// the states of each (`bot-kinds.ts`).
+export const BOT_FILE_SCENES = [
+  "bot-files",
+  "artifact-pane",
+  "artifact-limits",
+  "artifact-kinds",
+] as const;
 export type BotFileScene = (typeof BOT_FILE_SCENES)[number];
 
 export const isBotFileScene = (value: string): value is BotFileScene =>
@@ -42,6 +60,14 @@ const FAQ = "artifact_managed_media_7d9e0f1a-2b3c-4d5e-8f60-718293a4b5c6";
 const LOG = "artifact_managed_media_0a1b2c3d-4e5f-4a6b-9c7d-8e9f0a1b2c3d";
 const SCANS = "artifact_managed_media_5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f7a8b9";
 const NOTES_LONG = "artifact_managed_media_6f7a8b9c-0d1e-4f2a-b3c4-d5e6f7a8b9c0";
+const TABLE = "artifact_managed_media_1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
+const PLAN = "artifact_managed_media_2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a";
+const BROKEN = "artifact_managed_media_3e4f5a6b-7c8d-4e9f-a0b1-2c3d4e5f6a7b";
+const DEEP = "artifact_managed_media_4f5a6b7c-8d9e-4fa0-b1c2-3d4e5f6a7b8c";
+const MAP = "artifact_managed_media_5a6b7c8d-9e0f-4a1b-c2d3-4e5f6a7b8c9d";
+const TONE = "artifact_managed_media_6b7c8d9e-0f1a-4b2c-d3e4-5f6a7b8c9d0e";
+const CLIP = "artifact_managed_media_7c8d9e0f-1a2b-4c3d-e4f5-6a7b8c9d0e1f";
+const READINGS = "artifact_managed_media_8d9e0f1a-2b3c-4d4e-f5a6-7b8c9d0e1f2a";
 
 /** A made-up PDF of `count` small pages, each with one line naming it. */
 export function manyPagesPdf(count: number): string {
@@ -213,6 +239,90 @@ function paneRows(start: number) {
   ];
 }
 
+/** A recording or a video as the gateway's history gives it (`buildManagedMediaBlock`). */
+const media = (
+  type: "audio" | "video",
+  artifactId: string,
+  fileName: string,
+  mimeType: string,
+  sizeBytes: number,
+) => ({
+  type,
+  artifactId,
+  url: outgoing(artifactId),
+  openUrl: outgoing(artifactId),
+  fileName,
+  mimeType,
+  playback: "native",
+  sizeBytes,
+});
+
+/** The kinds scene's later answer: a table, JSON three ways, an SVG, a recording and a video. */
+function kindRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "Send the loop as a table, the plan, the map and the recordings.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here they are." },
+        attachment(TABLE, "loop-stops.csv", "text/csv", KINDS_TABLE.length),
+        attachment(PLAN, "plan.json", "application/json", KINDS_JSON.length),
+        attachment(BROKEN, "draft-plan.json", "application/json", KINDS_BROKEN_JSON.length),
+        attachment(DEEP, "nested.json", "application/json", KINDS_DEEP_JSON.length),
+        attachment(MAP, "loop-map.svg", "image/svg+xml", KINDS_SVG.length),
+        media("audio", TONE, "trail-tone.wav", "audio/wav", toneWav().length),
+        media("video", CLIP, "ridge-clip.webm", "video/webm", 1_257),
+        attachment(READINGS, "readings.csv", "text/csv", KINDS_LARGE_TABLE.length),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
+/** The kinds scene's reads: each file's bytes as the host hands them over. */
+function kindAnswer(artifactId: string): ChatFileRead | null {
+  const text = (value: string, mimeType: string) =>
+    bytes(new TextEncoder().encode(value), mimeType);
+  const bytes = (data: Uint8Array, mimeType: string): ChatFileRead => ({
+    status: "content",
+    mimeType,
+    bytes: data.length,
+    transfer: { id: null, chunks: 1, data: toBase64(data) },
+  });
+  switch (artifactId) {
+    case TABLE:
+      return text(KINDS_TABLE, "text/csv");
+    case PLAN:
+      return text(KINDS_JSON, "application/json");
+    case BROKEN:
+      return text(KINDS_BROKEN_JSON, "application/json");
+    case DEEP:
+      return text(KINDS_DEEP_JSON, "application/json");
+    case MAP:
+      return text(KINDS_SVG, "image/svg+xml");
+    case TONE:
+      return bytes(toneWav(), "audio/wav");
+    case CLIP:
+      return {
+        status: "content",
+        mimeType: "video/webm",
+        bytes: 1_257,
+        transfer: { id: null, chunks: 1, data: RIDGE_CLIP_WEBM },
+      };
+    case READINGS:
+      return text(KINDS_LARGE_TABLE, "text/csv");
+    default:
+      return null;
+  }
+}
+
 /** The limits scene's later answer: a PDF of 120 pages and a text of 6,000 lines. */
 function limitRows(start: number) {
   return [
@@ -251,6 +361,7 @@ export function botFileScene(
     ...rows(start),
     ...(scene === "artifact-pane" ? paneRows(start) : []),
     ...(scene === "artifact-limits" ? limitRows(start) : []),
+    ...(scene === "artifact-kinds" ? kindRows(start) : []),
   ];
   const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
   const transcript = base.transcripts[OPEN_TASK]!;
@@ -272,6 +383,8 @@ export function botFileScene(
 
 /** The host's read of a file: the PDF's bytes and the route's; the notes the gateway no longer has. */
 export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
+  const kind = kindAnswer(command.artifactId);
+  if (kind) return kind;
   if (command.artifactId === FAQ)
     return {
       status: "elsewhere",
