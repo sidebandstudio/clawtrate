@@ -263,6 +263,22 @@ test.describe("each lock alone", () => {
       expect(seen.requests).toEqual([]);
       await close();
     });
+    test("the frame inherits the app page's policy, which alone admits only pictures", async ({
+      browser,
+    }) => {
+      const { seen, close } = await frameIn(browser, {
+        srcdoc: LOADS_PAGE,
+        sandbox: PERMISSIVE,
+        policy: APP_POLICIES["the app page's policy (desktop and web host)"],
+      });
+      // Its styles, fonts, media, frames and objects are refused; its pictures are the frame
+      // policy's to refuse, which is why that one comes first in the frame's head.
+      expect(seen.requests.length).toBeGreaterThan(0);
+      // A relative picture resolves to the app's own address, which its `'self'` admits.
+      for (const url of seen.requests)
+        expect(url).toMatch(/^(outside:|https:\/\/app\.test\/)[\w-]+\.png$/);
+      await close();
+    });
     test("the cleaning alone stops it", async ({ browser }) => {
       const { seen, close } = await frameIn(browser, {
         srcdoc: cleaningOnly("loads.html"),
