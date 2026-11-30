@@ -441,9 +441,24 @@ function differences(shown: DeviceRequest, row: RawRecord, paired: unknown[] | n
   if (reported(row.browserOrigin) !== shown.origin) what.push("origin");
   if (row.isRepair === true && !shown.repair) what.push("already paired");
   if (shown.repair) {
-    const now = readDeviceRequest(row, paired)?.paired ?? null;
+    const read = readDeviceRequest(row, paired);
+    const now = read?.paired ?? null;
     if (!now || !shown.paired || !sameSet(now.scopes, shown.paired.scopes))
       what.push("current access");
+    // The pairing read again may no longer be approved here with the same scopes: another key,
+    // another role or a second live token, or a token that holds other than its pairing.
+    const blocked = read?.blocked ?? null;
+    const named =
+      blocked === null
+        ? null
+        : blocked === "bad-key"
+          ? "key"
+          : blocked === "paired-beyond"
+            ? "role"
+            : blocked === "repair"
+              ? "current access"
+              : "access";
+    if (named !== null && !what.includes(named)) what.push(named);
   }
   return what;
 }

@@ -1703,6 +1703,41 @@ describe("a paired device asking for more (F-621)", () => {
     },
   );
 
+  it.each([
+    [
+      "its pairing's key changed",
+      (t: Asking) => (t.gw.paired[0] = { ...t.gw.paired[0]!, publicKey: newKey().publicKey }),
+      ["key"],
+    ],
+    [
+      "it holds a second live token",
+      (t: Asking) =>
+        (t.gw.paired[0] = {
+          ...t.gw.paired[0]!,
+          tokens: [
+            { role: "operator", scopes: READ },
+            { role: "node", scopes: [] },
+          ],
+        }),
+      ["role"],
+    ],
+    [
+      "its token holds other than its pairing",
+      (t: Asking) =>
+        (t.gw.paired[0] = { ...t.gw.paired[0]!, tokens: [{ role: "operator", scopes: FOUR }] }),
+      ["current access"],
+    ],
+  ])(
+    "F-621: approves nothing when %s between the sheet and the press, its scopes unchanged, and says so",
+    async (_, change, what) => {
+      const t = await asking();
+      change(t);
+      expect(t.gw.paired[0]!.scopes).toEqual(READ);
+      expect(await t.more()).toEqual({ kind: "changed", what });
+      expect(t.calls).not.toContain("device.pair.approve");
+    },
+  );
+
   it("F-621: approves nothing when the press carries other lists than the sheet was shown", async () => {
     const t = await asking();
     expect(await t.more([...READ], ["operator.write"])).toEqual({
