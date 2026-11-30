@@ -44,6 +44,8 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/mac-install.ts:RESULTS": "static, the helper's eight result lines",
   "apps/desktop/src/main/mac-install.ts:HELPER_STEPS": "static, the helper's eleven step names",
   "packages/core/src/approvals.ts:APPROVAL_KINDS": "static, three kinds",
+  "packages/core/src/setup.ts:INSTALL_OPENCLAW_VERSIONS":
+    "static, the OpenClaw versions setup installs or has installed",
   "packages/core/src/origins.ts:OTHER_TOOL_VIA":
     "static, the gateway's five createdVia values for other tools",
   "packages/core/src/origins.ts:OTHER_TOOL_CLASS":
@@ -82,7 +84,6 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/files.ts:DOCUMENT_EXTENSIONS": "static, twenty-three extensions",
   "packages/core/src/approvals.ts:DECISIONS": "static, three decisions",
   "packages/core/src/cards.ts:T3_CODE_TOOLS": "static, T3 Code's seven tool names",
-  "packages/core/src/client.ts:REQUESTED_SCOPES": "static, one scope",
   "packages/core/src/client.ts:CLIENT_CAPS": "static, one cap",
   "packages/core/src/client.ts:APPROVAL_CAPS": "static, three caps",
   "packages/core/src/client.ts:APPROVAL_SOURCES": "static, three list readers",

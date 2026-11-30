@@ -42,6 +42,7 @@ import type {
   OnboardClassification,
   SetupInstall,
 } from "@clawtrate/core";
+import { INSTALL_OPENCLAW_VERSIONS } from "@clawtrate/core";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, createWriteStream, realpathSync, type Stats } from "node:fs";
 import {
@@ -199,7 +200,7 @@ export const NODE_CHECK =
 
 /**
  * The checked installer's functions the install's copy replaces whole
- * (OpenClaw 2026.11.11, `install-cli.sh`), each from its `name() {` line to
+ * (OpenClaw 2026.11.12, `install-cli.sh`), each from its `name() {` line to
  * its closing `}` line, by the SHA-256 of that text: a function of another
  * text is never changed, and the installer doesn't run.
  */
@@ -1142,19 +1143,28 @@ const identity = (stat: Stats) => `${stat.dev}:${stat.ino}`;
 
 type PendingInstall = {
   id: string;
+  /** The OpenClaw version its records name. */
+  version: string;
   port: number;
   profile: ProfileProof;
   canRemove: boolean;
 };
 
 type RemovalMove = { from: string; to: string; staged: boolean };
-type Removal = { id: string; receipt: Owned } & (
+type Removal = {
+  id: string;
+  receipt: Owned;
+  /** The OpenClaw version its record names, while the record is there to say. */
+  version: string | null;
+} & (
   | { record: Owned; moves: RemovalMove[]; bundleGone: false }
   | { record: Owned | null; moves: []; bundleGone: true }
 );
 
 type Proof = {
   id: string;
+  /** The OpenClaw version both records name. */
+  version: string;
   dir: Stats;
   marker: Owned;
   record: Owned;
@@ -1171,6 +1181,8 @@ export type InstallRecoveryFound = {
   id?: string;
   action: InstallRecovery;
   location?: InstallLocation;
+  /** The OpenClaw version the attempt's records name, when they are proved. */
+  version?: string;
 };
 
 export type InstallSite = "clear" | "leftover" | "exists" | "unreadable";
@@ -1279,6 +1291,8 @@ export class Installer {
   private reading = false;
   /** The attempt this run made or took up: its programs are known to this app's runner. */
   private ownAttempt: string | null = null;
+  /** That attempt's OpenClaw version: the pin for a new one, its records' own for one continued. */
+  private attemptVersion: string | null = null;
   /** While this run holds the attempt's lock whole: how deep (`withLock`). */
   private holding = 0;
   /** Whether Clawtrate's app data is on this computer's own disk, once asked. */
@@ -1515,11 +1529,23 @@ export class Installer {
   }
 
   /**
+   * A version Clawtrate's setup installs or has installed: this build's pin, or one of
+   * `INSTALL_OPENCLAW_VERSIONS`, so an install made under an earlier pin stays its own.
+   */
+  private ownVersion(version: unknown): version is string {
+    return (
+      typeof version === "string" &&
+      (version === this.options.pins.version || INSTALL_OPENCLAW_VERSIONS.includes(version))
+    );
+  }
+
+  /**
    * Proves the attempt from both records and the program folder. The records must agree
-   * on id, version and profile, and the app record must say the expected stage.
+   * on id, version and profile, the version one Clawtrate's setup installs or has installed,
+   * and the app record must say the expected stage.
    */
   private async prove(stage: Stage = "installing"): Promise<Proof | null> {
-    const { place, pins } = this.options;
+    const { place } = this.options;
     const dir = await lstat(place.programDir).catch(() => null);
     if (!dir?.isDirectory()) return null;
     const [marker, record] = await Promise.all([
@@ -1537,8 +1563,8 @@ export class Installer {
       own.id !== there.id ||
       Object.keys(there).sort().join(",") !== "id,profile,version" ||
       own.stage !== stage ||
-      own.version !== pins.version ||
-      there.version !== pins.version ||
+      !this.ownVersion(own.version) ||
+      there.version !== own.version ||
       own.profile !== INSTALL_PROFILE ||
       there.profile !== INSTALL_PROFILE ||
       own.programDir !== place.programDir ||
@@ -1550,7 +1576,7 @@ export class Installer {
     );
     // A staging place of that name that isn't a folder, or can't be read, isn't the attempt's.
     if (staging === false || (staging !== null && !staging.isDirectory())) return null;
-    return { id: own.id, dir, marker, record, staging };
+    return { id: own.id, version: own.version, dir, marker, record, staging };
   }
 
   /**
@@ -1812,7 +1838,7 @@ export class Installer {
 
   /** A receipt stays outside the one bundle moved into the Trash, so reopening can finish it. */
   private async removal(): Promise<Removal | null> {
-    const { place, pins } = this.options;
+    const { place } = this.options;
     const paths = this.removalPaths;
     const root = await lstat(paths.root).catch(() => null);
     if (!root?.isDirectory()) return null;
@@ -1838,7 +1864,7 @@ export class Installer {
       saved.id === installed.id &&
       saved.record === identity(record.stat) &&
       installed.stage === "onboarded" &&
-      installed.version === pins.version &&
+      this.ownVersion(installed.version) &&
       installed.profile === INSTALL_PROFILE &&
       installed.programDir === place.programDir &&
       installed.stateDir === place.stateDir;
@@ -1854,12 +1880,14 @@ export class Installer {
       return {
         id: saved.id,
         receipt,
+        version: matching ? (installed.version as string) : null,
         record: matching ? record : null,
         moves: [],
         bundleGone: true,
       };
     }
     if (!matching || !record || !installed) return null;
+    const version = installed.version as string;
     const bundle = await lstat(paths.bundle).catch(() => null);
     if (!bundle?.isDirectory() || identity(bundle) !== saved.bundle) return null;
     const moves: RemovalMove[] = [];
@@ -1873,7 +1901,7 @@ export class Installer {
         text: (body: Record<string, unknown> | null) =>
           body !== null &&
           body.id === saved.id &&
-          body.version === pins.version &&
+          body.version === version &&
           body.profile === INSTALL_PROFILE,
       },
       {
@@ -1897,7 +1925,7 @@ export class Installer {
       if (!own || identity(own.stat) !== markerId || !text(parsed(own.text))) return null;
       moves.push({ from, to, staged });
     }
-    return { id: saved.id, receipt, record, moves, bundleGone: false };
+    return { id: saved.id, receipt, version, record, moves, bundleGone: false };
   }
 
   private async clearRemoval(receipt: Owned | null): Promise<boolean> {
@@ -2101,7 +2129,7 @@ export class Installer {
     const { place, pins } = this.options;
     return {
       id,
-      version: pins.version,
+      version: this.attemptVersion ?? pins.version,
       profile: INSTALL_PROFILE,
       programDir: place.programDir,
       stateDir: place.stateDir,
@@ -2236,6 +2264,7 @@ export class Installer {
     if (written === "absent" && !(await this.serviceAbsent())) return null;
     return {
       id: proof.id,
+      version: proof.version,
       port,
       profile: { dir, owner: owner.stat },
       canRemove: written === "absent",
@@ -2285,6 +2314,7 @@ export class Installer {
         id: staged.id,
         action: staged.bundleGone ? "finish" : "staged",
         location: "staging",
+        ...(staged.version ? { version: staged.version } : {}),
       };
     const pending = await this.pending();
     // A removal ends by unlinking its receipt, then the folder that held it. An empty folder is
@@ -2295,7 +2325,12 @@ export class Installer {
       (!pending || this.holding === 0 || !(await this.clearUnusedRemoval(pending.id)))
     )
       return { action: "inspect", location: "staging" };
-    if (pending) return { id: pending.id, action: pending.canRemove ? "replace" : "continue" };
+    if (pending)
+      return {
+        id: pending.id,
+        action: pending.canRemove ? "replace" : "continue",
+        version: pending.version,
+      };
     if ((await this.prove("installed")) || (await this.leftoverProgram())) return null;
     const locations = [
       ["profile", place.stateDir],
@@ -2377,14 +2412,16 @@ export class Installer {
         }
         const pending = await this.pending();
         if (!pending || pending.id !== expectedId) return stopped("changed", -1);
-        // The checkpoint Continue takes up, as its record stands, before its first command.
+        // The checkpoint Continue takes up, as its record stands, before its first command, with
+        // the version its records name: the program already there, never a download.
+        this.attemptVersion = pending.version;
         this.stageAt = {
           id: pending.id,
           stage: "onboarded",
           port: pending.port,
           profile: pending.profile,
         };
-        publish({ step: 2, nodeChecked: true });
+        publish({ step: 2, nodeChecked: true, version: pending.version });
         return this.finishProfile(
           publish,
           pending.id,
@@ -2393,21 +2430,24 @@ export class Installer {
           !pending.canRemove,
         );
       }
+      // The attempt being removed, whose steps a failure here shows.
+      let earlier = saved?.version ?? null;
       if (!saved) {
         const pending = await this.pending();
         if (!pending || pending.id !== expectedId || !pending.canRemove)
           return stopped("changed", -1);
+        earlier = pending.version;
         const prepared = await this.prepareRemoval(pending.id, pending.profile);
         if (prepared === "held") return stopped("running", -1);
         if (!prepared) {
-          publish({ step: 2, nodeChecked: true });
+          publish({ step: 2, nodeChecked: true, version: earlier });
           return stopped("trash", -1);
         }
       }
       const discarded = await this.finishRemoval(expectedId);
       if (discarded === "held") return stopped("running", -1);
       if (discarded === "trash-failed") {
-        publish({ step: 2, nodeChecked: true });
+        publish({ step: 2, nodeChecked: true, ...(earlier ? { version: earlier } : {}) });
         return stopped("trash", -1);
       }
       if (discarded === "kept") return stopped("changed", -1, { cleanup: "unproven" });
@@ -2421,6 +2461,8 @@ export class Installer {
 
     const id = (this.options.newId ?? randomUUID)();
     this.ownAttempt = id;
+    // A new attempt always installs the pin.
+    this.attemptVersion = pins.version;
     const refused = await this.reserve(id);
     if (refused) return { ok: false, failure: refused };
 
@@ -2553,6 +2595,8 @@ export class Installer {
   ): Promise<InstallOutcome> {
     const { place, pins } = this.options;
     this.ownAttempt = id;
+    // The version the attempt installed, which its gateway answers with.
+    const version = this.attemptVersion ?? pins.version;
     const stopped = (
       kind: InstallFailureKind,
       step: number,
@@ -2674,7 +2718,7 @@ export class Installer {
       );
       // A status read whose group outlived it: no later read may finish setup while it runs.
       if (status.lingering) return kept("not-answering", { cleanup: "running" }, 3);
-      if (ok(status) && now() <= until && readAnswering(status.stdout, port, pins.version)) break;
+      if (ok(status) && now() <= until && readAnswering(status.stdout, port, version)) break;
       if (now() >= until || this.closing) return kept("not-answering", {}, 3);
       await sleep(Math.min(STATUS_EVERY_MS, Math.max(0, until - now())));
     }

@@ -236,6 +236,7 @@ test.beforeAll(async ({ accountsInstance, browser }) => {
 
 test.afterAll(async () => {
   await admin?.close();
+  await page?.context().close();
   if (host) {
     await stopChild(host.child);
     rmSync(host.data, { recursive: true, force: true });

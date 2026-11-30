@@ -1,0 +1,544 @@
+import {
+  applyCronEvent,
+  enforceState,
+  MAX_NAME_CHARS,
+  initialRoutinesState,
+  initialState,
+  MAX_SHOWN_RUNS,
+  parseRoutine,
+  parseRun,
+  withOlderRuns,
+  type Bot,
+  type BridgeCommand,
+  type ClawtrateState,
+} from "@clawtrate/core";
+import { createElement } from "react";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, expect, it, vi } from "vitest";
+import { deferred } from "../../../packages/core/test/fake-gateway.ts";
+import { createSecrets, REDACTED } from "../src/host/secrets.ts";
+import {
+  back,
+  current,
+  dropped,
+  panesFor,
+  type Route,
+  type RoutinesRoute,
+} from "../src/navigation.ts";
+import { BotTasks } from "../src/screens/BotTasks.tsx";
+import { Routines } from "../src/screens/Routines.tsx";
+import { ThemeContext, themeFor, TOUCH } from "../src/theme/index.ts";
+import { DARK } from "../src/theme/tokens.ts";
+
+vi.mock("react-native", () => ({
+  View: "View",
+  Animated: { View: "Animated.View" },
+  Text: "Text",
+  ScrollView: "ScrollView",
+  Pressable: "Pressable",
+  Switch: "Switch",
+  useWindowDimensions: () => ({ fontScale: 3.2 }),
+}));
+vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("../src/components/Top.tsx", () => ({ BackButton: "BackButton", Top: "Top" }));
+vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
+vi.mock("../src/components/StateMark.tsx", () => ({ StateMark: "StateMark" }));
+vi.mock("../src/components/TaskActions.tsx", () => ({ useTaskActions: () => ({}) }));
+vi.mock("../src/runtime.ts", () => ({
+  useRuntime: () => ({
+    send,
+    client: { store: { get: () => latest } },
+    redact: secrets.redact,
+    redactExcerpt: secrets.excerpt,
+  }),
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const NOW = Date.UTC(2026, 10, 29, 12);
+const KEY = "agent:main:notes";
+const secrets = createSecrets();
+const secret = "unlisted-test-device-token";
+secrets.learn("connection", JSON.stringify({ token: secret }));
+const bot = { id: "main", name: "Notes" } as Bot;
+const task = { botId: bot.id, key: KEY };
+const job = (id: string, enabled = true, agentId = bot.id) => ({
+  id,
+  agentId,
+  name: id,
+  enabled,
+  schedule: { kind: "cron", expr: "0 8 * * 1-5", tz: "America/New_York" },
+  sessionTarget: "isolated",
+  payload: { kind: "agentTurn", message: `Check notes.\n${secret}` },
+  state: { nextRunAtMs: NOW + 3_600_000 },
+});
+const active = parseRoutine(job("Check notes"))!;
+const paused = parseRoutine(job("Read agenda", false))!;
+const run = (runAtMs: number, extras: Record<string, unknown> = {}) =>
+  parseRun({ jobId: active.id, runAtMs, status: "ok", ...extras })!;
+
+function fixture(admin = false): ClawtrateState {
+  return {
+    ...initialState,
+    bots: [bot],
+    tasksByBot: { [bot.id]: [task] } as ClawtrateState["tasksByBot"],
+    discovery: { ...initialState.discovery, status: "ready" },
+    connection: {
+      ...initialState.connection,
+      status: "connected",
+      scopes: admin ? ["operator.admin"] : ["operator.read"],
+      canAdmin: admin,
+      target: 5,
+      connectedAt: NOW,
+      gatewayId: "notes-gateway",
+    },
+    routines: {
+      ...initialRoutinesState,
+      status: "loaded",
+      listedOn: 3,
+      routines: [paused, active],
+    },
+  };
+}
+
+let latest: ClawtrateState;
+let view: ReactTestRenderer | undefined;
+const send = vi.fn<(command: BridgeCommand) => Promise<unknown>>();
+const onTask = vi.fn();
+const onRoutine = vi.fn();
+
+afterEach(async () => {
+  await act(async () => view?.unmount());
+  view = undefined;
+  send.mockReset();
+  onTask.mockReset();
+  onRoutine.mockReset();
+});
+
+async function render(state: ClawtrateState, id: string | null = active.id) {
+  latest = state;
+  const content = createElement(
+    ThemeContext.Provider,
+    { value: themeFor("dark") },
+    createElement(Routines, { state, bot, id, now: NOW, onBack: vi.fn(), onRoutine, onTask }),
+  );
+  await act(async () => {
+    if (view) view.update(content);
+    else view = create(content);
+  });
+}
+
+const tree = () => JSON.stringify(view!.toJSON());
+// The stand-in host element names aren't intrinsics in React Native's declarations.
+const nativeType = (name: string) => name as ReactTestInstance["type"];
+const row = (id: string) =>
+  view!.root.find((node) => node.type === nativeType("Pressable") && node.props.testID === id);
+const press = async (node: ReactTestInstance) =>
+  act(async () => node.props.onPress({ nativeEvent: {} }));
+const routineRows = () =>
+  view!.root.findAll(
+    (node) =>
+      node.type === nativeType("Pressable") &&
+      typeof node.props.testID === "string" &&
+      node.props.testID.startsWith("routine-"),
+  );
+const switchNode = () => view!.root.findByType(nativeType("Switch"));
+const labels = (text: string) =>
+  view!.root.findAll(
+    (node) => node.type === nativeType("Pressable") && node.props.accessibilityLabel === text,
+  );
+const EMPTY = { runs: [], nextOffset: null };
+
+it("F-252: a read-only bot task list offers Routines at touch size", async () => {
+  const onRoutines = vi.fn();
+  const state = { ...fixture(), tasksByBot: {} };
+  await act(async () => {
+    view = create(
+      createElement(BotTasks, {
+        state,
+        bot,
+        seen: {},
+        now: NOW,
+        onBack: vi.fn(),
+        onOpenTask: vi.fn(),
+        onRoutines,
+      }),
+    );
+  });
+  const entry = row("bot-routines");
+  expect(entry.props.accessibilityLabel).toBe("Routines");
+  expect(entry.props.style({ pressed: false }).at(-1)).toMatchObject({ minHeight: TOUCH.taskRow });
+  await press(row("bot-routines"));
+  expect(onRoutines).toHaveBeenCalledOnce();
+});
+
+it("F-252: lists only this bot's routines in schedule order and reads each wrapping row once", async () => {
+  const state = fixture();
+  state.routines.routines.push(parseRoutine(job("Other bot", true, "elsewhere"))!);
+  state.routines.routines.push(
+    parseRoutine({ ...job("Earlier check"), state: { nextRunAtMs: NOW } })!,
+  );
+  await render(state, null);
+  expect(routineRows().map((node) => node.props.testID)).toEqual([
+    "routine-Earlier check",
+    "routine-Check notes",
+    "routine-Read agenda",
+  ]);
+  const running = row("routine-Check notes");
+  expect(running.props.accessibilityRole).toBe("button");
+  expect(running.props.accessibilityLabel).toMatch(
+    /^Check notes, Weekdays at 8:00 AM, New York, Next run, /,
+  );
+  expect(row("routine-Read agenda").props.accessibilityLabel).toContain("Paused");
+  expect(running.props.style({ pressed: false })).toMatchObject({
+    minHeight: TOUCH.taskRow,
+    backgroundColor: DARK["bg-bubble"],
+  });
+  expect(
+    running
+      .findAllByType(nativeType("Text"))
+      .every(
+        (node) => node.props.numberOfLines === undefined && node.props.allowFontScaling !== false,
+      ),
+  ).toBe(true);
+  expect(tree()).not.toMatch(/Animated|LayoutAnimation/);
+  await press(row("routine-Check notes"));
+  expect(onRoutine).toHaveBeenCalledExactlyOnceWith(active.id);
+});
+
+it("F-252: scrubs a cut credential in the routine row, spoken label and detail title", async () => {
+  const cut = secret.slice(0, -3);
+  const prefix = "a".repeat(MAX_NAME_CHARS - 2 - cut.length);
+  const state = fixture();
+  state.routines.routines = [{ ...active, name: prefix + secret }];
+  const bounded = enforceState(state);
+  expect(bounded.routines.routines[0]?.name).toBe(prefix + cut);
+  send.mockResolvedValue(EMPTY);
+  await render(bounded, null);
+  expect(row(`routine-${active.id}`).props.accessibilityLabel).toContain(prefix + REDACTED);
+  expect(tree()).toContain(prefix + REDACTED);
+  expect(tree()).not.toContain(cut);
+  await render(bounded);
+  expect(tree()).toContain(prefix + REDACTED);
+  expect(tree()).not.toContain(cut);
+});
+
+it("F-252: shows loading, retries the list's scrubbed error, and names an empty answer", async () => {
+  const state = fixture();
+  const routines = { ...state.routines, routines: [] };
+  await render({ ...state, routines: { ...routines, status: "loading" } }, null);
+  expect(tree()).toContain("Loading routines…");
+  expect(tree()).not.toContain("No routines yet");
+  await render({ ...state, routines: { ...routines, status: "error", error: secret } }, null);
+  expect(tree()).toContain(`Couldn't load routines. ${REDACTED}`);
+  send.mockResolvedValue(undefined);
+  await press(labels("Try again")[0]!);
+  expect(send).toHaveBeenCalledExactlyOnceWith({ type: "refreshRoutines" });
+  await render({ ...state, routines }, null);
+  expect(tree()).toContain("No routines yet");
+});
+
+it("F-252: reads the bot's own capped list and says how many of its routines are omitted", async () => {
+  const pending = deferred<unknown>();
+  send
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce({ routines: [active], omitted: 2 });
+  const state = fixture();
+  state.routines = { ...state.routines, routines: [], omitted: 17 };
+  await render(state, null);
+  expect(send).toHaveBeenCalledExactlyOnceWith({ type: "readBotRoutines", botId: bot.id });
+  expect(tree()).toContain("The gateway has 17 more routines than Clawtrate keeps.");
+  expect(tree()).not.toContain("No routines yet");
+  await act(async () => pending.reject(new Error("Read failed.")));
+  expect(tree()).toContain("Couldn't load this bot's routines. Read failed.");
+  await press(labels("Try again")[0]!);
+  expect(tree()).toContain("The gateway has 2 more routines than Clawtrate keeps.");
+  expect(routineRows()).toHaveLength(1);
+});
+
+it("F-252: shows the scrubbed instruction, schedule and next run, and links only listed run tasks", async () => {
+  const failed = run(NOW - 1000, { status: "error", error: secret, sessionKey: KEY });
+  const older = run(NOW - 2000, { sessionKey: "agent:main:unlisted" });
+  send.mockResolvedValue({ runs: [failed, older], nextOffset: null });
+  await render(fixture());
+  expect(tree()).toContain("Schedule");
+  expect(tree()).toContain("Weekdays at 8:00 AM, New York");
+  expect(tree()).toContain("Next run");
+  expect(tree()).toContain("Nov 29");
+  expect(tree()).toContain(`Check notes.\\n${REDACTED}`);
+  expect(tree()).not.toContain(secret);
+  const [listed, unlisted] = routineRows();
+  expect(listed!.props.accessibilityRole).toBe("button");
+  expect(listed!.props.accessibilityLabel).toContain(`Failed: ${REDACTED}`);
+  expect(unlisted!.props.accessibilityRole).toBe("text");
+  expect(unlisted!.props.onPress).toBeUndefined();
+  expect(unlisted!.props.accessibilityLabel).toContain("Succeeded");
+  expect(view!.root.findAllByType(nativeType("Switch"))).toHaveLength(0);
+  await press(listed!);
+  expect(onTask).toHaveBeenCalledExactlyOnceWith(task);
+  latest = { ...latest, tasksByBot: {} };
+  await press(listed!);
+  expect(onTask).toHaveBeenCalledTimes(1);
+});
+
+it("F-252: folds the routines pane without changing its route, and Back from a run task returns to history", () => {
+  const list: RoutinesRoute = { name: "routines", botId: bot.id, target: 5, id: null };
+  const detail = { ...list, id: active.id };
+  const chat: Route = { name: "task", ...task, from: "routines", routine: detail };
+  expect(panesFor(list, false)).toEqual({ list: null, chat: "routines" });
+  expect(panesFor(detail, true)).toEqual({ list: "bot", chat: "routines" });
+  expect(back(chat)).toBe(detail);
+  expect(back(detail)).toEqual(list);
+  expect(back(list)).toEqual({ name: "bot", botId: bot.id });
+  const state = fixture();
+  expect(current(chat, state)).toBe(chat);
+  expect(dropped(chat, null, { ...state, tasksByBot: { [bot.id]: [] } })).toBe(detail);
+  expect(dropped(chat, null, { ...state, tasksByBot: {} })).toBe(detail);
+  state.connection.target++;
+  expect(current(detail, state)).toEqual(back(list));
+});
+
+it("F-252: pages history newest first, does not repeat a run, and loads no more at the bound", async () => {
+  const newest = run(NOW);
+  const old = run(NOW - 60_000);
+  send
+    .mockResolvedValueOnce({ runs: [newest], nextOffset: 20 })
+    .mockRejectedValueOnce(new Error("Older page failed."))
+    .mockResolvedValueOnce({ runs: [newest, old], nextOffset: null });
+  await render(fixture());
+  expect(send).toHaveBeenCalledExactlyOnceWith({
+    type: "readRoutineRuns",
+    id: active.id,
+    offset: 0,
+  });
+  await press(labels("Load older runs")[0]!);
+  expect(tree()).toContain("Couldn't load older runs. Older page failed.");
+  expect(routineRows()).toHaveLength(1);
+  await press(labels("Try again")[0]!);
+  expect(send.mock.calls.slice(1)).toEqual(
+    Array(2).fill([{ type: "readRoutineRuns", id: active.id, offset: 20 }]),
+  );
+  expect(routineRows().map((node) => node.props.testID)).toEqual([
+    `routine-run-${active.id}:at:${NOW}`,
+    `routine-run-${active.id}:at:${NOW - 60_000}`,
+  ]);
+  expect(labels("Load older runs")).toHaveLength(0);
+  const full = withOlderRuns(
+    {
+      runs: Array.from({ length: MAX_SHOWN_RUNS - 1 }, (_, i) => run(NOW - i)),
+      nextOffset: MAX_SHOWN_RUNS - 1,
+    },
+    { runs: [run(1000), run(999)], nextOffset: MAX_SHOWN_RUNS + 1 },
+  );
+  expect(full.runs).toHaveLength(MAX_SHOWN_RUNS);
+  expect(full.nextOffset).toBeNull();
+});
+
+it("F-252: retries a failed first page and scrubs a credential cut at the end of the instruction", async () => {
+  const state = fixture();
+  state.routines.routines = [
+    { ...active, text: `Check notes. ${secret.slice(0, -3)}`, textCut: true },
+  ];
+  send.mockRejectedValueOnce(new Error(secret)).mockResolvedValueOnce(EMPTY);
+  await render(state);
+  expect(tree()).toContain(`Couldn't load runs. ${REDACTED}`);
+  expect(tree()).toContain(`Check notes. ${REDACTED}`);
+  await press(labels("Try again")[0]!);
+  expect(send.mock.calls).toEqual(
+    Array(2).fill([{ type: "readRoutineRuns", id: active.id, offset: 0 }]),
+  );
+  expect(tree()).toContain("No runs yet.");
+});
+
+it("F-252: a cron update reaches the open detail and a run finish replaces stale history", async () => {
+  const pending = deferred<unknown>();
+  send
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce({ runs: [run(NOW)], nextOffset: null });
+  const state = fixture();
+  await render(state);
+  state.routines = {
+    ...state.routines,
+    routines: applyCronEvent(state.routines.routines, {
+      jobId: active.id,
+      action: "updated",
+      job: job(active.id, false),
+    }),
+  };
+  await render(state);
+  expect(tree()).toContain("None while paused");
+  expect(send).toHaveBeenCalledTimes(1);
+  state.routines = {
+    ...state.routines,
+    routines: applyCronEvent(state.routines.routines, {
+      jobId: active.id,
+      action: "finished",
+      runAtMs: NOW,
+      status: "ok",
+    }),
+  };
+  await render(state);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(tree()).toContain("Succeeded");
+  await act(async () => pending.resolve(EMPTY));
+  expect(tree()).toContain("Succeeded");
+});
+
+it("F-252: the live running row stays visible while history loads and after a read failure", async () => {
+  const pending = deferred<unknown>();
+  send.mockReturnValueOnce(pending.promise);
+  const state = fixture();
+  state.routines.routines = [{ ...active, runningAt: NOW }];
+  await render(state);
+  expect(tree()).toContain("Loading runs…");
+  expect(tree()).toContain("Running…");
+  await act(async () => pending.reject(new Error("Read failed.")));
+  expect(tree()).toContain("Couldn't load runs. Read failed.");
+  expect(tree()).toContain("Running…");
+});
+
+it("F-252: a one-shot's confirmed removal keeps its outcome and last confirmed history", async () => {
+  const pending = deferred<unknown>();
+  send
+    .mockResolvedValueOnce({ runs: [run(NOW - 60_000, { status: "skipped" })], nextOffset: 20 })
+    .mockReturnValueOnce(pending.promise);
+  const state = fixture(true);
+  const once = parseRoutine({
+    ...job(active.id),
+    schedule: { kind: "at", at: new Date(NOW).toISOString() },
+    deleteAfterRun: true,
+  })!;
+  state.routines.routines = [once];
+  await render(state);
+  expect(tree()).toContain("Skipped");
+  await render({
+    ...state,
+    routines: { ...state.routines, routines: [{ ...once, runningAt: NOW }] },
+  });
+  expect(tree()).toContain("Loading runs…");
+  const removed = {
+    ...state.routines,
+    routines: [],
+    removed: { id: once.id, ranOnce: true, runAt: NOW },
+  };
+  await render({ ...state, routines: removed });
+  expect(tree()).toContain("This routine ran once, and the gateway removed it.");
+  expect(tree()).toContain("Its run succeeded");
+  expect(tree()).toContain("Skipped");
+  expect(labels("Load older runs")).toHaveLength(0);
+  expect(view!.root.findAllByType(nativeType("Switch"))).toHaveLength(0);
+  await act(async () => pending.resolve(EMPTY));
+  await render({
+    ...state,
+    routines: { ...removed, removed: { id: "another", ranOnce: false, runAt: null } },
+  });
+  expect(tree()).toContain("Its run succeeded");
+  expect(tree()).toContain("Skipped");
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+it("F-252: Active sends a stamped pause, flips immediately, and a refusal puts it back with the gateway's words", async () => {
+  const pending = deferred<unknown>();
+  send.mockResolvedValueOnce(EMPTY).mockReturnValueOnce(pending.promise);
+  const state = fixture(true);
+  await render(state);
+  expect(switchNode().props).toMatchObject({
+    accessibilityRole: "switch",
+    accessibilityLabel: "Active",
+    value: true,
+  });
+  await act(async () => switchNode().props.onValueChange(false));
+  expect(switchNode().props).toMatchObject({ value: false, disabled: true });
+  expect(send).toHaveBeenLastCalledWith({
+    type: "setRoutineEnabled",
+    id: active.id,
+    enabled: false,
+    listedOn: 3,
+    stamp: { gatewayId: "notes-gateway", target: 5 },
+  });
+  await act(async () =>
+    pending.resolve({ status: "refused", error: `The scheduler refused ${secret}.` }),
+  );
+  expect(switchNode().props.value).toBe(true);
+  expect(tree()).toContain(`Couldn't pause: The scheduler refused ${REDACTED}.`);
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+it("F-252: Active resumes through core and reads again after an unconfirmed answer", async () => {
+  const state = fixture(true);
+  send
+    .mockResolvedValueOnce(EMPTY)
+    .mockResolvedValueOnce({ status: "unknown", error: "The gateway didn't answer in time." })
+    .mockResolvedValueOnce(undefined);
+  await render(state, paused.id);
+  await act(async () => switchNode().props.onValueChange(true));
+  expect(send.mock.calls.slice(1)).toEqual([
+    [
+      {
+        type: "setRoutineEnabled",
+        id: paused.id,
+        enabled: true,
+        listedOn: 3,
+        stamp: { gatewayId: "notes-gateway", target: 5 },
+      },
+    ],
+    [{ type: "refreshRoutines" }],
+  ]);
+  expect(tree()).toContain("Not confirmed. The gateway didn't answer in time.");
+  expect(switchNode().props.value).toBe(false);
+});
+
+it("F-252: a stale switch sends nothing after the grant, gateway, target or list changes", async () => {
+  send.mockResolvedValue(EMPTY);
+  const state = fixture(true);
+  await render(state);
+  const flip = switchNode().props.onValueChange;
+  for (const patch of [
+    { canAdmin: false },
+    { gatewayId: "other" },
+    { target: 6 },
+    { connectedAt: NOW + 1 },
+  ]) {
+    latest = { ...state, connection: { ...state.connection, ...patch } };
+    await act(async () => flip(false));
+  }
+  latest = { ...state, routines: { ...state.routines, listedOn: 4 } };
+  await act(async () => flip(false));
+  expect(send).toHaveBeenCalledExactlyOnceWith({
+    type: "readRoutineRuns",
+    id: active.id,
+    offset: 0,
+  });
+  await render({ ...state, connection: { ...state.connection, gatewayId: null } });
+  expect(view!.root.findAllByType(nativeType("Switch"))).toHaveLength(0);
+});
+
+it("F-252: Active rejects a moved routine and an outdated capped bot read", async () => {
+  const state = fixture(true);
+  send.mockResolvedValueOnce(EMPTY).mockResolvedValueOnce({ routines: [active], omitted: 0 });
+  await render(state);
+  latest = {
+    ...state,
+    routines: { ...state.routines, routines: [{ ...active, botId: "elsewhere" }] },
+  };
+  await act(async () => switchNode().props.onValueChange(false));
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(switchNode().props.value).toBe(true);
+
+  const capped = { ...state.routines, routines: [], omitted: 1, revision: 4 };
+  await render({ ...state, routines: capped });
+  expect(send).toHaveBeenLastCalledWith({ type: "readBotRoutines", botId: bot.id });
+  latest = { ...state, routines: { ...capped, revision: 5 } };
+  await act(async () => switchNode().props.onValueChange(false));
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(switchNode().props.value).toBe(true);
+
+  send
+    .mockResolvedValueOnce({ routines: [active], omitted: 0 })
+    .mockResolvedValueOnce({ status: "refused", error: "No." });
+  await render(latest);
+  await act(async () => switchNode().props.onValueChange(false));
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "setRoutineEnabled", id: active.id }),
+  );
+});

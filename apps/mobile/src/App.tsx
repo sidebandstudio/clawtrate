@@ -13,6 +13,8 @@ import { useEffect, useState } from "react";
 import { StatusBar, StyleSheet, useColorScheme, View, type ViewStyle } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { BotTasks } from "./screens/BotTasks.tsx";
+import { Routines } from "./screens/Routines.tsx";
+import { HISTORY_BACK } from "./presentation/routines.ts";
 import { Chat, NoChat } from "./screens/Chat.tsx";
 import { Address, Pairing, Protocol, Setup, Welcome } from "./screens/Connect.tsx";
 import { Home } from "./screens/Home.tsx";
@@ -151,6 +153,9 @@ function Screens() {
         onBack={() => setRoute(HOME)}
         {...(searching ? { backLabel: SEARCH_SCREEN_WORDS.back } : {})}
         onOpenTask={(key) => setRoute({ name: "task", botId: bot.id, key })}
+        onRoutines={() =>
+          setRoute({ name: "routines", botId: bot.id, id: null, target: state.connection.target })
+        }
         // Archived or deleted here, its chat closes for good: a Restore doesn't reopen it. One a
         // message opened over another chat goes back to that chat.
         onTaskGone={(key) => {
@@ -223,6 +228,16 @@ function Screens() {
     (under?.name === "task" || under?.name === "new")
       ? under
       : null;
+  const routinePlace =
+    shown.name === "routines"
+      ? shown
+      : shown.name === "task" && shown.from === "routines"
+        ? shown.routine
+        : beneath?.name === "task" && beneath.from === "routines"
+          ? beneath.routine
+          : null;
+  const routineBot = routinePlace && state.bots.find((each) => each.id === routinePlace.botId);
+  const routinesVisible = show.chat === "routines";
   const beneathBot = beneath && state.bots.find((each) => each.id === beneath.botId);
   const beneathKey = beneath?.key ?? null;
   const beneathTask =
@@ -283,9 +298,11 @@ function Screens() {
         onOpenTask={openFromMessage}
         {...(shown.name === "task" && shown.from === "search"
           ? { backLabel: SEARCH_SCREEN_WORDS.back }
-          : {})}
+          : shown.name === "task" && shown.from === "routines"
+            ? { backLabel: HISTORY_BACK }
+            : {})}
       />
-    ) : show.chat ? (
+    ) : show.chat === "none" ? (
       <NoChat />
     ) : null;
   const divided = layout.kind === "split" && !layout.atFold;
@@ -322,6 +339,40 @@ function Screens() {
             {covered}
           </View>
         ),
+        routinePlace && routineBot && routinePlace.target === state.connection.target && (
+          <View
+            key={`routines:${routinePlace.target}:${routineBot.id}`}
+            style={[
+              place("chat"),
+              !routinesVisible && { opacity: 0 },
+              divided && {
+                borderLeftWidth: StyleSheet.hairlineWidth,
+                borderLeftColor: theme.c.border,
+              },
+            ]}
+            pointerEvents={routinesVisible ? "auto" : "none"}
+            accessibilityElementsHidden={!routinesVisible}
+            importantForAccessibility={routinesVisible ? "auto" : "no-hide-descendants"}
+          >
+            <Routines
+              state={state}
+              bot={routineBot}
+              id={routinePlace.id}
+              now={now}
+              onBack={() => setRoute(back(routinePlace))}
+              onRoutine={(id) => setRoute({ ...routinePlace, id })}
+              onTask={(task) =>
+                setRoute({
+                  name: "task",
+                  botId: task.botId,
+                  key: task.key,
+                  from: "routines",
+                  routine: routinePlace,
+                })
+              }
+            />
+          </View>
+        ),
         chat && (
           <View
             key={chatsTask ? `chat:${chatsTask.key}` : "chat"}
@@ -340,7 +391,10 @@ function Screens() {
       {show.list === "home" && (
         <Settings
           state={state}
+          now={now}
           visible={settingsOpen}
+          layout={layout}
+          fullScreen={shape?.hasHinge === true}
           onClose={() => setSettingsOpen(false)}
           onForget={another}
         />

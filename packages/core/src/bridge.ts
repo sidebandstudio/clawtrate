@@ -85,6 +85,7 @@ import {
   validTimeZone,
   type BudgetChange,
   type BudgetRoutine,
+  type ProviderLimits,
   type UsagePeriod,
 } from "./usage.ts";
 import {
@@ -608,7 +609,9 @@ export type BridgeCommand =
       period: UsagePeriod;
       timeZone: string;
       detail: boolean;
+      stamp?: GatewayStamp;
     }
+  | { type: "readUsageLimits"; stamp: GatewayStamp }
   /** Set or remove a warning budget, kept with the gateway. */
   | { type: "changeBudget"; change: BudgetChange }
   /** Count the budgets and read the providers' limits again now. */
@@ -891,7 +894,11 @@ type BridgeResultRest<C extends BridgeCommand> = C extends { type: "sendMessage"
                                                                                                                       type: "readChatFile";
                                                                                                                     }
                                                                                                                   ? ChatFileRead
-                                                                                                                  : void;
+                                                                                                                  : C extends {
+                                                                                                                        type: "readUsageLimits";
+                                                                                                                      }
+                                                                                                                    ? ProviderLimits
+                                                                                                                    : void;
 
 export type HostInfo = {
   kind: "desktop" | "web";
@@ -2222,8 +2229,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         period,
         timeZone,
         detail: flag(command.detail),
+        ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
       };
     }
+    case "readUsageLimits":
+      return { type: "readUsageLimits", stamp: gatewayStampOf(command.stamp) };
     case "changeBudget":
       return { type: "changeBudget", change: budgetChange(command.change) };
     case "refreshUsage":
@@ -3004,12 +3014,17 @@ class ViewerSession implements BridgeSession {
       case "readMachine":
         return client.readMachine(this.mine(command.key), command.nodes, command.probe);
       case "readUsage":
-        return client.readUsage({
-          botId: command.botId,
-          period: command.period,
-          timeZone: command.timeZone,
-          detail: command.detail,
-        });
+        return client.readUsage(
+          {
+            botId: command.botId,
+            period: command.period,
+            timeZone: command.timeZone,
+            detail: command.detail,
+          },
+          command.stamp,
+        );
+      case "readUsageLimits":
+        return client.readUsageLimits(command.stamp);
       case "changeBudget":
         return client.changeBudget(command.change, { owner });
       case "refreshUsage":

@@ -15,9 +15,10 @@
 // the live text until history holds a row at its place (`replyAwaited`), so it
 // never leaves the screen between the run's end and that read (#1284).
 // A message the engine cut or the gateway truncated, and
-// earlier messages not loaded, are said. How a run ended goes under its turn, before your next
-// message, once history holds it (presentation/endings.ts): a failed run's row that only repeats
-// its error is left to its card, and a reply a stop or a failure cut off says "Incomplete". Each
+// earlier messages not loaded, are said. How a run ended goes under its last steer, before the next
+// turn, once history holds the run and its steers (presentation/endings.ts). A failed run's row
+// that only repeats its error is left to its card. A reply a stop or a failure cut off says
+// "Incomplete". Each
 // item's rows are kept while it and what they're read from stay the same (`itemRows`), so a draw
 // while a reply streams reads only what changed. Pure, so the unit tests cover it.
 
@@ -27,6 +28,7 @@ import {
   type Bot,
   foldLineOf,
   groupFeed,
+  isSteerRow,
   lineOf,
   questionPending,
   readingContextOf,
@@ -52,6 +54,7 @@ import { CONVERSATION_WORDS, stampBefore } from "./presentation/conversation-wor
 import { createKept } from "./presentation/kept.ts";
 import { isMessagedStep } from "./presentation/messaged.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
+import { messageBubbleKey } from "../../../packages/ui/src/message-words.ts";
 import { replyCutOff, statusLineFor, type AvatarState } from "../../../packages/ui/src/live.ts";
 import { STATE_WORDS } from "./presentation/summary.ts";
 
@@ -65,6 +68,7 @@ export type ChatRow =
       messageKey: string | null;
       /** The files the person sent with it, in the order sent. */
       files: readonly SentAttachment[];
+      steered?: true;
       /** The gateway's id of its row, what its actions name (`MessageActions`). */
       messageId?: string;
       /** The message it replies to, as the gateway's history says. */
@@ -174,7 +178,7 @@ function entriesOf(
       if (block.text.trim() && i !== reply)
         entries.push({
           type: "bubble",
-          id: `${item.id}:t${i}`,
+          id: messageBubbleKey(item.id, i),
           ref: { text: block.text, messageId: block.messageId },
         });
     } else if (block.kind === "reasoning") {
@@ -325,6 +329,7 @@ function rowsOf(
   link: Link,
   given: number,
   incoming: Incoming | undefined,
+  steered: boolean,
 ): ChatRow[] {
   const rows: ChatRow[] = [];
   // Another bot's message is drawn as it came, never as yours or the bot's own words.
@@ -354,6 +359,7 @@ function rowsOf(
         text,
         messageKey: item.idempotencyKey ?? item.messageId ?? null,
         files,
+        ...(steered ? { steered: true as const } : {}),
         ...(item.messageId ? { messageId: item.messageId } : {}),
         ...(item.replyTo ? { replyTo: item.replyTo } : {}),
       });
@@ -469,8 +475,10 @@ export function chatRows(
       ];
     });
     const from = incoming.get(item.id);
+    const steered = isSteerRow(item, transcript);
     const read = [
       given,
+      steered,
       from?.message,
       from?.runId,
       link.connected,
@@ -479,7 +487,9 @@ export function chatRows(
       transcript.workspaceRoot,
       ...steps,
     ];
-    rows.push(...itemRows(item, null, read, () => rowsOf(item, index, ctx, link, given, from)));
+    rows.push(
+      ...itemRows(item, null, read, () => rowsOf(item, index, ctx, link, given, from, steered)),
+    );
     if (places.incomplete.has(item.id))
       rows.push({ kind: "note", id: `incomplete:${item.id}`, text: ENDING_WORDS.incomplete });
   }

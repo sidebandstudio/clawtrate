@@ -14,7 +14,6 @@ import {
   kindOf,
   lineOf,
   outcomeOf,
-  payloadOutcome,
   phraseCall,
   projectArgs,
   projectDetails,
@@ -1089,7 +1088,6 @@ describe("F-294 the general reading of a payload (7.3): every field, for a tool 
     for (const status of ["ok", "completed", "success", "sent", "accepted", "answered", "replied"])
       expect(general({ status }).outcome).toBe("done");
     expect(general({ ok: true, removed: true, effect: "confirmed" }).outcome).toBe("done");
-    expect(payloadOutcome(null)).toBeNull();
   });
   it("nothing reaches Done by default: a result with no text and no details is Call made", () => {
     expect(outcomeOf(call("custom_tool", {}, { text: "", details: null })).outcome).toBe("made");

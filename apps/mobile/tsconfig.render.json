@@ -21,6 +21,7 @@
     "test/status-line.test.ts",
     "test/send-modes.test.ts",
     "test/search-screen.test.ts",
+    "test/routines.test.ts",
     "test/run-endings.test.ts",
     "test/messaged.test.ts",
     "src/env.d.ts"

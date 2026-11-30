@@ -5,7 +5,6 @@ import {
   type AllowAddition,
   allowRemoval,
   botModelRef,
-  listAllows,
   listVerdict,
   ownModelRefusal,
   withoutProfile,
@@ -135,11 +134,15 @@ describe("F-042: which list a chosen model goes on (#799)", () => {
     // On a version it doesn't know, it can't tell: nothing is written.
     expect(allows(["openai/gpt-*"], null)).toBe(true);
     expect(
-      listAllows(["openrouter/anthropic/*"], { provider: "openrouter", model: "anthropic/x" }, V10),
-    ).toBe(true);
+      listVerdict(
+        ["openrouter/anthropic/*"],
+        { provider: "openrouter", model: "anthropic/x" },
+        V10,
+      ),
+    ).toBe("allows");
     expect(
-      listAllows(["openrouter/anthropic/*"], { provider: "openrouter", model: "openai/x" }, V11),
-    ).toBe(false);
+      listVerdict(["openrouter/anthropic/*"], { provider: "openrouter", model: "openai/x" }, V11),
+    ).not.toBe("allows");
   });
 
   it("never a wildcard or another model: exactly the chosen provider/model, without its account", () => {

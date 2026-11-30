@@ -197,7 +197,19 @@ export type SetupPhase =
   | "install-failed";
 
 /** The pinned OpenClaw release used by the desktop installer. */
-export const INSTALL_OPENCLAW_VERSION = "2026.11.11";
+export const INSTALL_OPENCLAW_VERSION = "2026.11.12";
+
+/**
+ * Every OpenClaw version Clawtrate's setup installs or has installed, the pin among them: an
+ * install whose records name one of these is Clawtrate's own after the pin moves on. A version
+ * is never taken out. The next pin is added before the pin moves to it, so a Mac set up on it
+ * is still recognised if that move is undone.
+ */
+export const INSTALL_OPENCLAW_VERSIONS: readonly string[] = [
+  "2026.11.10",
+  "2026.11.11",
+  "2026.11.12",
+];
 
 /** The pinned Node.js that setup installs beside OpenClaw. */
 export const INSTALL_NODE_VERSION = "24.22.1";
@@ -294,6 +306,11 @@ export type SetupInstall = {
   foldersTrashed?: boolean;
   /** A location containing files from an earlier setup. */
   recoveryLocation?: InstallLocation;
+  /**
+   * The OpenClaw version an earlier attempt's records name, while these steps are that attempt's;
+   * absent for a new attempt, which installs `INSTALL_OPENCLAW_VERSION`.
+   */
+  version?: string;
   /** The step under way, from 0; 4 once every step is done. */
   step: number;
   /** The installer reported that it used the checked Node.js. */

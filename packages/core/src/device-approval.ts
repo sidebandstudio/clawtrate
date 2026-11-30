@@ -268,15 +268,7 @@ const errorText = (error: unknown) =>
   cleanLine(error instanceof Error ? error.message : String(error), 240);
 
 /** One `device.pair.list` pending row as a request, or null when it names no id or key. */
-export function readDeviceRequest(
-  row: unknown,
-  secret: Uint8Array,
-  spent: boolean,
-  /** A block that comes from the other waiting requests, used when the row has none of its own. */
-  among: DeviceRequestBlock | null = null,
-  /** Make its choices: only for a request that is shown and offers codes. */
-  withChoices = true,
-): DeviceRequest | null {
+export function readDeviceRequest(row: unknown): DeviceRequest | null {
   const r = asRecord(row) ?? {};
   const requestId = str(r.requestId);
   const deviceId = str(r.deviceId);
@@ -295,7 +287,7 @@ export function readDeviceRequest(
           ? "repair"
           : scopes.some((scope) => !FULL_SCOPES.includes(scope))
             ? "unknown-scope"
-            : among;
+            : null;
   return {
     requestId,
     deviceId,
@@ -309,8 +301,8 @@ export function readDeviceRequest(
     scopes: scopes.slice(0, 16).map((scope) => cleanLine(scope, MAX_REPORTED_CHARS)),
     at: typeof r.ts === "number" && Number.isFinite(r.ts) ? r.ts : 0,
     blocked,
-    choices: blocked || !withChoices ? [] : (codeChoices(publicKey, requestId, secret) ?? []),
-    spent,
+    choices: [],
+    spent: false,
     deciding: false,
   };
 }
@@ -679,7 +671,7 @@ export class DeviceApprovals {
    */
   private snapshot(rows: unknown[]): { all: DeviceRequest[]; requests: DeviceRequest[] } {
     const parsed = rows
-      .map((row) => readDeviceRequest(row, this.secret, false, null, false))
+      .map((row) => readDeviceRequest(row))
       .filter((request): request is DeviceRequest => request !== null);
     const codeFor = this.ctx.code ?? pairCode;
     const codeOf = (request: DeviceRequest) =>

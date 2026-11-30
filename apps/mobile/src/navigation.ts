@@ -18,9 +18,18 @@ import type { ClawtrateState, ConnectionError, Task } from "@clawtrate/core";
 import { COMPOSER_WORDS } from "./presentation/composer.ts";
 import { screenFor } from "../../../packages/ui/src/screen.ts";
 
+export type RoutinesRoute = {
+  name: "routines";
+  botId: string;
+  target: number;
+  id: string | null;
+};
+
 export type Route =
   | { name: "home" }
   | { name: "bot"; botId: string }
+  | RoutinesRoute
+  | { name: "task"; botId: string; key: string; from: "routines"; routine: RoutinesRoute }
   /**
    * `from: "search"` when Search opened it: Back goes to Search. `from: "message"` when a card's
    * "Open in <bot>" opened it over another chat: Back goes to that chat (`backFrom`).
@@ -35,7 +44,10 @@ export const HOME: Route = { name: "home" };
 export function back(route: Route): Route {
   switch (route.name) {
     case "task":
+      if (route.from === "routines") return route.routine;
       return route.from === "search" ? HOME : { name: "bot", botId: route.botId };
+    case "routines":
+      return route.id === null ? { name: "bot", botId: route.botId } : { ...route, id: null };
     case "new":
       return { name: "bot", botId: route.botId };
     default:
@@ -68,10 +80,7 @@ export function opened(
   const { botId } = now;
   return {
     route,
-    under:
-      now.from === "search"
-        ? { name: "task", botId, key, from: "search" }
-        : { name: "task", botId, key },
+    under: now.from === "search" || now.from === "routines" ? now : { name: "task", botId, key },
   };
 }
 
@@ -87,19 +96,40 @@ export function backFrom(route: Route, under: Route | null): Route {
  */
 export function afterGone(route: Route, under: Route | null): Route {
   if (route.name !== "task") return route;
-  return route.from === "message" && under ? under : { name: "bot", botId: route.botId };
+  return route.from === "message" && under
+    ? under
+    : route.from === "routines"
+      ? route.routine
+      : { name: "bot", botId: route.botId };
 }
 
 /** The chat to go back to when the task a message opened over it is no longer listed; else null. */
 export function dropped(route: Route, under: Route | null, state: ClawtrateState): Route | null {
-  if (route.name !== "task" || route.from !== "message" || !under) return null;
+  if (route.name !== "task") return null;
+  if (route.from === "routines") {
+    const found = current(route, state);
+    return found === route ? null : found;
+  }
+  if (route.from !== "message" || !under) return null;
   return current(route, state) === route ? null : afterGone(route, under);
 }
 
 /** A route whose bot or task the gateway no longer lists falls back to what still exists. */
 export function current(route: Route, state: ClawtrateState): Route {
   if (route.name === "home") return route;
-  if (!state.bots.some((bot) => bot.id === route.botId)) return HOME;
+  const botListed = state.bots.some((bot) => bot.id === route.botId);
+  if (
+    route.name === "task" &&
+    route.from === "routines" &&
+    (!botListed ||
+      route.routine.target !== state.connection.target ||
+      (state.discovery.status === "ready" &&
+        !state.tasksByBot[route.botId]?.some((task) => task.key === route.key)))
+  )
+    return current(route.routine, state);
+  if (!botListed) return HOME;
+  if (route.name === "routines" && route.target !== state.connection.target)
+    return { name: "bot", botId: route.botId };
   // A new task is its task once the list has it.
   if (route.name === "new")
     return route.key && state.tasksByBot[route.botId]?.some((t) => t.key === route.key)
@@ -150,11 +180,12 @@ export function panesFor(
   route: Route,
   split: boolean,
   searching = false,
-): { list: "home" | "search" | "bot" | null; chat: "task" | "none" | null } {
+): { list: "home" | "search" | "bot" | null; chat: "task" | "routines" | "none" | null } {
   const home = searching ? "search" : "home";
   const list =
     route.name === "home" ? home : route.name === "task" && route.from === "search" ? home : "bot";
   const chat = route.name === "task" || route.name === "new";
+  if (route.name === "routines") return { list: split ? "bot" : null, chat: "routines" };
   if (!split) return chat ? { list: null, chat: "task" } : { list, chat: null };
   return { list, chat: chat ? "task" : "none" };
 }

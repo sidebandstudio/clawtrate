@@ -33,12 +33,14 @@
 // nothing read until it shows again.
 
 import {
+  gatewayStamp,
   LIVE_UPDATES_NOT_STARTED,
   type Bot,
   type ClawtrateState,
   type ReadingContext,
   type Task,
 } from "@clawtrate/core";
+import { MESSAGE_ACTION_WORDS } from "../presentation/message-actions.ts";
 import { CONVERSATION_WORDS as W, emptyBody } from "../presentation/conversation-words.ts";
 import {
   useEffect,
@@ -62,6 +64,7 @@ import {
   AccessibilityInfo,
   Animated,
   findNodeHandle,
+  Keyboard,
   KeyboardAvoidingView,
   Pressable,
   ScrollView,
@@ -115,8 +118,9 @@ import {
   type MessagedEnv,
   type MessagedView,
 } from "../presentation/messaged.ts";
-import { refusalWords, sendWait } from "../presentation/composer.ts";
+import { elsewhere, refusalWords, sendWait } from "../presentation/composer.ts";
 import { createDrawn, createKept, createLast } from "../presentation/kept.ts";
+import { TaskInfo } from "./TaskInfo.tsx";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { canLoadFiles } from "../presentation/bot-files.ts";
@@ -126,7 +130,12 @@ import { failureInChat, refreshNoteShown, refreshNoteWords } from "../presentati
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { liveFlags } from "../../../../packages/ui/src/live-flags.ts";
 import { chatRows, runningWords } from "../transcript.ts";
-import { withOutgoing, type OutgoingRow, type ShownRow } from "../presentation/outbox.ts";
+import {
+  OUTBOX_WORDS,
+  withOutgoing,
+  type OutgoingRow,
+  type ShownRow,
+} from "../presentation/outbox.ts";
 import {
   answersHere,
   cardToShow,
@@ -420,11 +429,22 @@ function RowView({
           </HeldMessage>
         );
       const quote = row.replyTo && <ReplyQuote reference={row.replyTo} />;
+      const caption = row.steered && (
+        <Txt
+          testID="turn-steer"
+          size={S["text-sm"]}
+          color="text-faint"
+          style={{ textAlign: "right", paddingHorizontal: 14 }}
+        >
+          {OUTBOX_WORDS.steer}
+        </Txt>
+      );
       if (row.files.length === 0)
         return (
           <>
             {quote}
             {bubble}
+            {caption}
           </>
         );
       const sent = (
@@ -457,6 +477,7 @@ function RowView({
               {ringed}
             </HeldMessage>
           )}
+          {caption}
         </View>
       );
     }
@@ -482,6 +503,7 @@ function RowView({
           messageId={row.messageId}
           text={row.text}
           side="bot"
+          bubbleKey={row.id}
           testID="turn-bot"
           style={{
             alignSelf: "flex-start",
@@ -534,6 +556,19 @@ function RowView({
           {ringed}
         </View>
       ) : null;
+    case "no-reply":
+      return (
+        <Txt
+          testID="no-reply"
+          accessible
+          accessibilityLabel={row.text}
+          size={S["text-sm"]}
+          color="text-faint"
+          style={{ paddingHorizontal: 14 }}
+        >
+          {row.text}
+        </Txt>
+      );
     case "note":
       return (
         <Txt
@@ -781,6 +816,11 @@ export function Chat({
   // (`sendWait`).
   const opened = useOpenedOn(state.connection);
   const wait = sendWait(opened, state);
+  const [info, setInfo] = useState(false);
+  const canShowInfo = !covered && !elsewhere(opened, gatewayStamp(state.connection));
+  const showingInfo = info && canShowInfo;
+  if (info && !canShowInfo) setInfo(false);
+  const closeInfo = () => setInfo(false);
   const actions = useMessageActions({
     taskKey: task.key,
     transcript,
@@ -788,6 +828,7 @@ export function Chat({
     writes,
     connection: state.connection,
     opened,
+    covered,
   });
   const cards = useActionCards(task.key, transcript, state.connection, opened, taskOpen);
   // The Messaged cards: core's selection, each state only moving forward from the last, and each
@@ -1401,8 +1442,11 @@ export function Chat({
     scroller.current?.scrollToEnd({ animated: true });
   };
 
-  return (
+  const conversation = (
     <SafeAreaView
+      pointerEvents={showingInfo ? "none" : "auto"}
+      accessibilityElementsHidden={showingInfo}
+      importantForAccessibility={showingInfo ? "no-hide-descendants" : "auto"}
       edges={["top", "bottom", "left", "right"]}
       style={{ flex: 1, backgroundColor: c.bg }}
     >
@@ -1560,6 +1604,15 @@ export function Chat({
           taskKey={task.key}
           retry={retry}
           bot={bot}
+          taskInfoOpen={showingInfo}
+          onTaskInfo={
+            canShowInfo
+              ? () => {
+                  Keyboard.dismiss();
+                  setInfo(true);
+                }
+              : undefined
+          }
           left={
             <BackButton
               label={backLabel ?? redact(`Back to ${bot.name}'s tasks`)}
@@ -1569,6 +1622,16 @@ export function Chat({
         />
       </View>
       <KeyboardAvoidingView behavior="padding">
+        {actions.copying && (
+          <Txt
+            testID="copy-reading"
+            size={S["text-sm"]}
+            color="text-muted"
+            style={{ paddingHorizontal: S["space-4"] }}
+          >
+            {MESSAGE_ACTION_WORDS.reading}
+          </Txt>
+        )}
         {actions.replying && (
           <View onLayout={({ nativeEvent }) => setReplyHeight(nativeEvent.layout.height)}>
             <ReplyBar target={actions.replying} onClear={() => actions.clearReply()} />
@@ -1609,5 +1672,21 @@ export function Chat({
       </KeyboardAvoidingView>
       {actions.sheet}
     </SafeAreaView>
+  );
+
+  return (
+    <View style={{ flex: 1 }}>
+      {conversation}
+      {showingInfo && (
+        <TaskInfo
+          state={state}
+          opened={opened}
+          task={task}
+          bot={bot}
+          transcript={transcript}
+          onClose={closeInfo}
+        />
+      )}
+    </View>
   );
 }
