@@ -1733,6 +1733,16 @@ button.b-open > .icon {
 .b-import-row summary {
   cursor: pointer;
 }
+.b-import-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.b-import-file .link-button {
+  margin-left: auto;
+}
 
 .b-import-row .b-list {
   margin-top: 8px;

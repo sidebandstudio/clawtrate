@@ -24,6 +24,8 @@ import {
   exportFacts,
   exportFileLine,
   HOLDS_HEADING,
+  INSTRUCTION_NAMES,
+  instructionFileLine,
   NEVER_HEADING,
   NEVER_LINES,
   saveView,
@@ -32,6 +34,7 @@ import {
   type SaveView,
 } from "./file-words.ts";
 import { Note, Wait } from "./parts.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 
 type Picture = { type: string; width: number; height: number } | null;
 type Phase =
@@ -293,7 +296,14 @@ export function ExportBot({
                     }
                   />
                   <span>{exportFileLine(file, state)}</span>
-                </label>
+                </label>{" "}
+                <InfoTip
+                  id={`b-export-file-${file === "AGENTS.md" ? "agents" : "soul"}`}
+                  about={INSTRUCTION_NAMES[file]}
+                />
+                <InfoCard id={`b-export-file-${file === "AGENTS.md" ? "agents" : "soul"}`}>
+                  {instructionFileLine(file)}
+                </InfoCard>
                 {chosen.has(file) && state.state === "present" && (
                   <pre className="b-export-text" data-testid={`export-text-${file}`}>
                     {state.text}
