@@ -43,6 +43,7 @@ import { ManageGroup } from "./DeleteBot.tsx";
 import { connectionKey, RunsOnPage, RunsOnRow, usePlacement } from "../machines/RunsOn.tsx";
 import { BotMemory, MemoryRow } from "../memory/BotMemory.tsx";
 import { StartTasksRow } from "./StartTasks.tsx";
+import { NotificationsRow } from "./NotificationsRow.tsx";
 import { NameChanges } from "./NameLine.tsx";
 import { AdminBar, CommandBlock, GrantedBar, Note, useGranted, Wait } from "./parts.tsx";
 import {
@@ -463,6 +464,7 @@ export function BotSettings({
           </div>
         )}
         <MemoryRow onOpen={() => go("memory")} />
+        <NotificationsRow botId={bot.id} name={name} announce={announce} />
         <StartTasksRow name={name} botId={bot.id} transcripts={transcripts} />
         {extraGroups}
         {runsOnRow}
@@ -640,6 +642,7 @@ export function BotSettings({
         {/* The model and the list that limits it (#799): what was added, or why tasks can't start. */}
         <ModelAllowedLine botId={bot.id} botName={name} />
         <MemoryRow onOpen={() => go("memory")} />
+        <NotificationsRow botId={bot.id} name={name} announce={announce} />
         <StartTasksRow name={name} botId={bot.id} transcripts={transcripts} />
         {extraGroups}
         {runsOnRow}
