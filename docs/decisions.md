@@ -221,7 +221,9 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_CANVAS_PIXELS` 8,388,608: pixels of one drawn page of a PDF a bot handed over; a larger page is drawn smaller
   - `MAX_CANVAS_SIDE` 4,096: the longest side, in pixels, of one drawn page of a PDF a bot handed over
   - `MAX_FULL_READS` 4: whole reads from history in flight
+  - `MAX_MARKDOWN_NESTING` 32: levels of nesting (quotation and list markers, and indent) of a handed-over Markdown file the Work pane renders; deeper, it shows the source
   - `MAX_OUTCOME_LOOKUPS` 16: outcome lookups in flight
+  - `MAX_PDF_IMAGE_PIXELS` 4,194,304: pixels of one picture inside a handed-over PDF that pdf.js decodes; a larger one is left out of the page
   - `MAX_PDF_PAGES` 100: pages of a PDF a bot handed over that the Work pane lists and draws
   - `MAX_PREVIEW_CHARS` 262,144: characters of a handed-over text file the Work pane draws, cut before Markdown or lines are built
   - `MAX_PREVIEW_LINES` 5,000: lines of a handed-over text file the Work pane draws
@@ -335,6 +337,10 @@ When a bot's answer ends with `MEDIA:` lines, the gateway stages each file and t
 - Text and code are coloured by `lowlight` 3.3.0 (MIT), over highlight.js 11 (BSD-3-Clause) and its 37 common grammars. That is about 163 KB, loaded with the first file shown as code. The colouring only splits each line into spans that join back to that line. Copy and Download use the text and bytes as they came. A text over 262,144 characters is shown plain.
 - What the pane builds from a file is bounded too, below the 5 MiB it reads. A text file's preview is its first `MAX_PREVIEW_LINES` lines and `MAX_PREVIEW_CHARS` characters, cut before Markdown is parsed or any line is drawn. A PDF lists at most `MAX_PDF_PAGES` pages, whatever it declares. Each drawn page's canvas is at most `MAX_CANVAS_SIDE` pixels a side and `MAX_CANVAS_PIXELS` pixels in all, so a page that declares itself huge is drawn smaller. Past a bound, one sentence over the preview says how many of how many it shows; Download, and Copy for text, still give the whole file. Closing or changing the file ends pdf.js's worker at once, while it is still parsing too.
 - A file opened in the pane belongs to the gateway and the task it was opened from. The request is cleared as soon as either changes, and Files never keeps it in the place it remembers for a task, so nothing of it (name, type, size, time) is drawn under another gateway's bot, even one whose task has the same key.
+- A file stays in the pane only on the connection it was opened on: the same host target, the same connection start and a gateway whose name is known and the same. A new connection of any kind, a reconnect included, or a gateway not yet named, clears it, and it is opened again with one press.
+- A picture inside a PDF over `MAX_PDF_IMAGE_PIXELS` is never decoded: pdf.js is opened with that as its `maxImageSize`, and the page is drawn without it.
+- A line ends at `\r\n`, `\r` or `\n`, so a file with carriage-return line ends is counted and cut like any other; the part drawn has its line ends as `\n`, and Copy and Download keep the file's own.
+- Before a handed-over Markdown file is rendered, its nesting is counted against `MAX_MARKDOWN_NESTING`; deeper, it is shown as its source with one sentence saying why. Whatever the renderer throws ends inside the reader, which then shows the source.
 - An address outside the gateway that carries a user name or a password is never passed to the viewer (`elsewhereAddress` keeps only its host). The pane shows that host as text, with no link. Every other outside link is titled by its host alone.
 - The libraries' licences and copyright notices ship in both builds, in `third-party-notices.txt`, from the renderer's `public` folder that both builds already copy.
 
