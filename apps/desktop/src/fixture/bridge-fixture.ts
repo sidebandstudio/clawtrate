@@ -795,9 +795,11 @@ export function createFixtureBridge(
     deviceRead?: string | null;
     /**
      * Connect a phone (`?phone=`, F-506): the host offers it, and Make a code answers with a made-up
-     * limited code (`made`), the loopback answer (`loopback`), a refusal (`refused`) or No in the
-     * host's dialog (`cancelled`); `used`: the code, then a device the code let in by itself;
-     * `expiring`: a code that expires a moment after it is shown.
+     * limited code (`made`), the loopback answer (`loopback`), a refusal (`refused`), a code for an
+     * address Clawtrate's phone refuses (`unusable`) or No in the host's dialog (`cancelled`);
+     * `used`: the code, then a device the code let in by itself; `expiring`: a code that expires a
+     * moment after it is shown; `asking`: the phone asks, approved by its code here;
+     * `unreadable`: a code whose use can't be read.
      */
     phone?: string | null;
     /** A name given to the fixture gateway on this device (`?gatewayName=`). */
@@ -1716,19 +1718,21 @@ export function createFixtureBridge(
           phone === "loopback"
             ? { kind: "loopback" }
             : phone === "refused"
-              ? { kind: "refused", message: "The gateway didn't answer in time." }
-              : phone === "cancelled"
-                ? { kind: "cancelled" }
-                : {
-                    kind: "made",
-                    code: {
-                      setupId: "fixture-setup",
-                      text: FIXTURE_PHONE_CODE,
-                      qr: JSON.stringify({ setupCode: FIXTURE_PHONE_CODE, access: "limited" }),
-                      expiresAtMs: Date.now() + (phone === "expiring" ? 1500 : 600_000),
-                      address: { kind: "tailscale", host: "studio.tailnet.example" },
-                    },
-                  };
+              ? { kind: "refused" }
+              : phone === "unusable"
+                ? { kind: "unusable-address" }
+                : phone === "cancelled"
+                  ? { kind: "cancelled" }
+                  : {
+                      kind: "made",
+                      code: {
+                        setupId: "fixture-setup",
+                        text: FIXTURE_PHONE_CODE,
+                        qr: JSON.stringify({ setupCode: FIXTURE_PHONE_CODE, access: "limited" }),
+                        expiresAtMs: Date.now() + (phone === "expiring" ? 1500 : 600_000),
+                        address: { kind: "tailscale", host: "studio.tailnet.example" },
+                      },
+                    };
         return new Promise((resolve) =>
           timers.deferred(() => {
             resolve(made as BridgeResultFor<C>);
@@ -1751,6 +1755,7 @@ export function createFixtureBridge(
         );
       }
       case "readPhoneCodeUse": {
+        if (options.phone === "unreadable") throw new Error("The gateway didn't answer in time.");
         const use: PhoneCodeUse =
           options.phone === "used"
             ? { used: true, deviceId: "fixture-let-in", name: "Spare tablet", uncertain: false }
@@ -1805,6 +1810,10 @@ export function createFixtureBridge(
       case "refuseDevice": {
         sent.push({ ...command });
         return decideDevice(command) as Promise<BridgeResultFor<C>>;
+      }
+      case "removePhoneCodeDevice": {
+        sent.push({ ...command });
+        return undefined as BridgeResultFor<C>;
       }
       default:
         // The live scenes answer their own commands (takeBackMessage, sendAgain, sendMessage).

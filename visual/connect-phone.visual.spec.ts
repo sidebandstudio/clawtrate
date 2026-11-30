@@ -1,9 +1,11 @@
 // F-506: Connect a phone in Settings, Gateway (docs/design/setup.md §12), on the fixture with a
-// made-up code. Each new state in dark, at 1440 px and the phone: what the phone will be able to
-// do, the code shown, the devices asking, the loopback screen and each failure; the code in light
-// too, where its square is drawn differently. Then what a person meets: the host is asked once,
-// No leaves nothing, the code leaves the screen when it expires or is used, Remove it, focus,
-// and the code is kept nowhere in the page's storage.
+// made-up code. Each new state in dark, at 1440 px and the phone: what the phone will ask for, the
+// code shown with what holding it gives anyone, the devices asking, the loopback screen, an
+// address Clawtrate's phone refuses, each failure and the code taken off after an approval; the
+// code in light too, where its square is drawn differently. Then what a person meets: the host is
+// asked once, No leaves nothing, the code leaves the screen when it expires, is used, a phone is
+// approved here or its use can't be read, Remove it, focus, and the code is kept nowhere in the
+// page's storage.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, settle, SIZES, type Theme } from "./fixture.ts";
 
@@ -13,7 +15,7 @@ type Sent = Array<Record<string, unknown>>;
 const sent = (page: Page) =>
   page.evaluate(() =>
     (window as unknown as { clawtrateFixture: { sent: Sent } }).clawtrateFixture.sent
-      .filter((each) => each.type === "makePhoneCode" || each.type === "removeDevice")
+      .filter((each) => each.type === "makePhoneCode" || each.type === "removePhoneCodeDevice")
       .map(({ type, deviceId }) => ({ type, ...(deviceId ? { deviceId } : {}) })),
   );
 
@@ -38,9 +40,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
   test.describe(`${size.name} dark`, () => {
     test.use(contextFor(size, "dark"));
 
-    test("F-506: before a code is made, what the phone will be able to do", async ({ page }) => {
+    test("F-506: before a code is made, what the phone will ask for", async ({ page }) => {
       const dialog = await openPhone(page, "made", "dark", narrow);
-      await expect(dialog.getByText("The phone will be able to")).toBeVisible();
+      await expect(dialog.getByText("The phone will ask to")).toBeVisible();
       await settle(page);
       await expect(page).toHaveScreenshot(`phone-offer-dark-${size.name}.png`);
     });
@@ -87,6 +89,25 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(dialog.getByTestId("phone-used")).toBeVisible({ timeout: 15_000 });
       await settle(page);
       await expect(page).toHaveScreenshot(`phone-used-dark-${size.name}.png`);
+    });
+
+    test("F-506: no code for an address Clawtrate's phone refuses", async ({ page }) => {
+      const dialog = await openPhone(page, "unusable", "dark", narrow);
+      await make(dialog);
+      await expect(dialog.getByTestId("phone-unusable")).toBeVisible();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`phone-unusable-dark-${size.name}.png`);
+    });
+
+    test("F-506: the code taken off once the phone is approved here", async ({ page }) => {
+      const dialog = await openPhone(page, "asking", "dark", narrow);
+      await make(dialog);
+      await dialog.getByRole("button", { name: /Pat's iPhone/ }).click();
+      const sheet = page.getByRole("dialog", { name: "A device is asking to use this gateway" });
+      await sheet.getByRole("button", { name: "Code K 7 Q F, 2 M X A", exact: true }).click();
+      await expect(dialog.getByTestId("phone-approved")).toBeVisible();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`phone-approved-dark-${size.name}.png`);
     });
 
     test("F-506: a code that expired", async ({ page }) => {
@@ -173,8 +194,21 @@ test.describe("what a person meets", () => {
     await expect(dialog.getByText("Removed. That device can no longer connect.")).toBeVisible();
     expect(await sent(page)).toEqual([
       { type: "makePhoneCode" },
-      { type: "removeDevice", deviceId: "fixture-let-in" },
+      { type: "removePhoneCodeDevice", deviceId: "fixture-let-in" },
     ]);
+  });
+
+  test("F-506: a code whose use can't be read leaves the screen, saying so", async ({ page }) => {
+    const dialog = await openPhone(page, "unreadable", "dark", false);
+    await make(dialog);
+    await expect(dialog.getByText(CODE)).toBeVisible();
+    await expect(
+      dialog.getByText(
+        "Clawtrate can no longer tell whether this code was used, so it isn't shown any more.",
+      ),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(dialog.getByText(CODE)).toHaveCount(0);
+    await expect(dialog.getByLabel("QR code of the setup code")).toHaveCount(0);
   });
 
   test("F-506: the phone's request opens the approve sheet with its codes; one asking for more has no button", async ({
@@ -193,5 +227,12 @@ test.describe("what a person meets", () => {
     await page.keyboard.press("Escape");
     await expect(sheet).toHaveCount(0);
     await expect(dialog.getByText(CODE)).toBeVisible();
+    // Approved here by its code: the code leaves the screen, which offers another.
+    await dialog.getByRole("button", { name: /Pat's iPhone/ }).click();
+    await sheet.getByRole("button", { name: "Code K 7 Q F, 2 M X A", exact: true }).click();
+    await expect(dialog.getByText("The phone is connected.")).toBeVisible();
+    await expect(dialog.getByText(CODE)).toHaveCount(0);
+    await expect(dialog.getByLabel("QR code of the setup code")).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "Make a new code" })).toBeVisible();
   });
 });
