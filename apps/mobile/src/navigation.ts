@@ -14,9 +14,16 @@
 // Back goes to it (`opened`, `backFrom`), as does the task on top going (`dropped`, `afterGone`).
 // Pure, so the unit tests cover it.
 
-import type { ClawtrateState, ConnectionError, Task } from "@clawtrate/core";
+import type { ClawtrateState, ConnectionError, GatewayStamp, Task } from "@clawtrate/core";
 import { COMPOSER_WORDS } from "./presentation/composer.ts";
 import { screenFor } from "../../../packages/ui/src/screen.ts";
+
+export type ProfileRoute = GatewayStamp & {
+  name: "profile";
+  botId: string;
+  page: "overview" | "usage" | "files";
+  fromHome?: true;
+};
 
 export type RoutinesRoute = {
   name: "routines";
@@ -24,11 +31,13 @@ export type RoutinesRoute = {
   target: number;
   gatewayId: string | null;
   id: string | null;
+  profile?: ProfileRoute;
 };
 
 export type Route =
   | { name: "home" }
   | { name: "bot"; botId: string }
+  | ProfileRoute
   | RoutinesRoute
   | { name: "task"; botId: string; key: string; from: "routines"; routine: RoutinesRoute }
   /**
@@ -47,8 +56,13 @@ export function back(route: Route): Route {
     case "task":
       if (route.from === "routines") return route.routine;
       return route.from === "search" ? HOME : { name: "bot", botId: route.botId };
+    case "profile":
+      if (route.page !== "overview") return { ...route, page: "overview" };
+      return route.fromHome ? HOME : { name: "bot", botId: route.botId };
     case "routines":
-      return route.id === null ? { name: "bot", botId: route.botId } : { ...route, id: null };
+      return route.id === null
+        ? (route.profile ?? { name: "bot", botId: route.botId })
+        : { ...route, id: null };
     case "new":
       return { name: "bot", botId: route.botId };
     default:
@@ -119,7 +133,7 @@ export function dropped(route: Route, under: Route | null, state: ClawtrateState
 }
 
 /** A reconnect can name a replacement at the same address. */
-export function sameRoutineGateway(route: RoutinesRoute, connection: ClawtrateState["connection"]) {
+export function sameRoutineGateway(route: GatewayStamp, connection: ClawtrateState["connection"]) {
   return (
     route.target === connection.target &&
     (connection.gatewayId === null || route.gatewayId === connection.gatewayId)
@@ -140,7 +154,10 @@ export function current(route: Route, state: ClawtrateState): Route {
   )
     return current(route.routine, state);
   if (!botListed) return HOME;
-  if (route.name === "routines" && !sameRoutineGateway(route, state.connection))
+  if (
+    (route.name === "routines" || route.name === "profile") &&
+    !sameRoutineGateway(route, state.connection)
+  )
     return { name: "bot", botId: route.botId };
   // A new task is its task once the list has it.
   if (route.name === "new")
@@ -160,6 +177,7 @@ export function current(route: Route, state: ClawtrateState): Route {
 export function settled(route: Route, state: ClawtrateState): Route {
   const found = current(route, state);
   if (route.name === "routines" && !sameRoutineGateway(route, state.connection)) return found;
+  if (route.name === "profile") return found;
   return route.name === "new" && found.name === "task" ? found : route;
 }
 
@@ -204,12 +222,18 @@ export function panesFor(
   route: Route,
   split: boolean,
   searching = false,
-): { list: "home" | "search" | "bot" | null; chat: "task" | "routines" | "none" | null } {
+): {
+  list: "home" | "search" | "bot" | null;
+  chat: "task" | "routines" | "profile" | "none" | null;
+} {
   const home = searching ? "search" : "home";
   const list =
     route.name === "home" ? home : route.name === "task" && route.from === "search" ? home : "bot";
   const chat = route.name === "task" || route.name === "new";
-  if (route.name === "routines") return { list: split ? "bot" : null, chat: "routines" };
+  if (route.name === "routines" || route.name === "profile") {
+    const profile = route.name === "profile" ? route : route.profile;
+    return { list: split ? (profile?.fromHome ? home : "bot") : null, chat: route.name };
+  }
   if (!split) return chat ? { list: null, chat: "task" } : { list, chat: null };
   return { list, chat: chat ? "task" : "none" };
 }

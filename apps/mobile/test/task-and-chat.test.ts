@@ -320,6 +320,7 @@ async function draw(client: ClawtrateClient): Promise<Drawn> {
         now: Date.now(),
         openKey,
         onBack: () => {},
+        onProfile: () => {},
         onOpenTask: () => {},
         onTaskGone: (key: string) => setOpenKey((now) => (now === key ? null : now)),
       }),

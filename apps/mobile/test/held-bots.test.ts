@@ -251,6 +251,7 @@ type Drawn = {
   arrangements: Arrangements;
   /** The bots whose new task's chat a held bot's New task opened. */
   newTasks: string[];
+  profiles: string[];
 };
 
 /** Home, drawn from the client's state. */
@@ -274,6 +275,7 @@ async function draw(
     arrangements,
   } as unknown as Runtime;
   const newTasks: string[] = [];
+  const profiles: string[] = [];
   function Live() {
     const state = useSyncExternalStore(client.store.subscribe, client.store.get);
     return createElement(Home, {
@@ -282,6 +284,7 @@ async function draw(
       now: Date.now(),
       kept: null,
       onOpenBot: () => {},
+      onProfile: (botId: string) => void profiles.push(botId),
       onNewTask: (botId: string) => void newTasks.push(botId),
       onSettings: () => {},
       onSearch: () => {},
@@ -298,7 +301,7 @@ async function draw(
     );
   });
   shown.push(renderer);
-  return { renderer, commands, answers, arrangements, newTasks };
+  return { renderer, commands, answers, arrangements, newTasks, profiles };
 }
 
 function textOf(node: ReactTestInstance | string): string {
@@ -378,8 +381,8 @@ describe("pinning and hiding a bot on Home, on a connection that writes", () => 
     const sheet = (await hold(drawn, "bot-otto"))!;
     expect(sheet.options).toMatchObject({
       title: "Otto",
-      options: ["New task", "Pin", "Hide from sidebar", "Cancel"],
-      cancelButtonIndex: 3,
+      options: ["New task", "Profile", "Pin", "Hide from sidebar", "Cancel"],
+      cancelButtonIndex: 4,
     });
     expect(sheet.options.message).toBeUndefined();
     // The gateway holds the write until the tile has been looked at.
@@ -408,7 +411,13 @@ describe("pinning and hiding a bot on Home, on a connection that writes", () => 
     expect(where(drawn)).toEqual({ pinned: ["otto"], rows: ["pip"] });
     // The tile, held: Unpin, which puts it back among the rows.
     const tile = (await hold(drawn, "pin-otto"))!;
-    expect(tile.options.options).toEqual(["New task", "Unpin", "Hide from sidebar", "Cancel"]);
+    expect(tile.options.options).toEqual([
+      "New task",
+      "Profile",
+      "Unpin",
+      "Hide from sidebar",
+      "Cancel",
+    ]);
     await choose(tile, "Unpin");
     await settle(() => where(drawn).pinned.length === 0);
     expect(made.kept.prefs).toMatchObject({ pins: [] });
@@ -419,6 +428,14 @@ describe("pinning and hiding a bot on Home, on a connection that writes", () => 
     const drawn = await draw(made.client);
     await choose((await hold(drawn, "bot-pip"))!, "New task");
     expect(drawn.newTasks).toEqual(["pip"]);
+  });
+
+  it("F-242: Profile in the sheet opens the selected bot without writing", async () => {
+    const made = await phone();
+    const drawn = await draw(made.client);
+    await choose((await hold(drawn, "bot-pip"))!, "Profile");
+    expect(drawn.profiles).toEqual(["pip"]);
+    expect(drawn.commands).toEqual([]);
   });
 
   it("F-014: a change the gateway refuses puts the row back and says why", async () => {
@@ -492,7 +509,7 @@ describe("hiding a bot", () => {
     // Its row still says what it does: hidden bots keep working.
     expect(one(drawn, "bot-otto").props.accessibilityLabel).toMatch(/^Otto, 1 task/);
     const sheet = (await hold(drawn, "bot-otto"))!;
-    expect(sheet.options.options).toEqual(["New task", "Unhide", "Cancel"]);
+    expect(sheet.options.options).toEqual(["New task", "Profile", "Unhide", "Cancel"]);
     await press(one(drawn, "unhide-otto"));
     await settle(() => !has(drawn, "hidden-toggle"));
     expect(where(drawn)).toEqual({ pinned: [], rows: ["otto", "pip"] });
@@ -565,6 +582,7 @@ describe("swiping a row", () => {
     const row = one(drawn, "bot-otto");
     expect(row.props.accessibilityActions).toEqual([
       { name: "new", label: "New task" },
+      { name: "profile", label: "Profile" },
       { name: "pin", label: "Pin" },
       { name: "hide", label: "Hide from sidebar" },
     ]);
@@ -581,13 +599,13 @@ describe("where the gateway keeps none", () => {
     expect(sheet.options).toMatchObject({
       title: "Otto",
       message: "This device only",
-      options: ["New task", "Pin", "Hide from sidebar", "Cancel"],
+      options: ["New task", "Profile", "Pin", "Hide from sidebar", "Cancel"],
     });
     await choose(sheet, "Pin");
     expect(where(drawn)).toEqual({ pinned: ["otto"], rows: ["pip"] });
     expect(drawn.arrangements.get("gateway-a")).toMatchObject({ pins: ["otto"] });
     expect(prefsSet(made)).toEqual([]);
-    expect(one(drawn, "bot-pip").props.accessibilityActions[1]).toEqual({
+    expect(one(drawn, "bot-pip").props.accessibilityActions[2]).toEqual({
       name: "pin",
       label: "Pin, this device only",
     });
@@ -609,23 +627,25 @@ describe("where the gateway keeps none", () => {
     const sheet = (await hold(drawn, "bot-otto"))!;
     expect(sheet.options).toMatchObject({
       message: "This device only",
-      options: ["Pin", "Hide from sidebar", "Cancel"],
+      options: ["Profile", "Pin", "Hide from sidebar", "Cancel"],
     });
     await choose(sheet, "Hide from sidebar");
     expect(where(drawn)).toEqual({ pinned: [], rows: ["pip"] });
     expect(prefsSet(made)).toEqual([]);
   });
 
-  it("F-014: a read-only connection whose gateway keeps an arrangement offers neither, nor a swipe", async () => {
+  it("F-014: a read-only connection with a gateway arrangement offers Profile with no swipe", async () => {
     const made = await phone({
       read: true,
       prefs: { pins: ["pip"], sections: [], hidden: [], order: [] },
     });
     const drawn = await draw(made.client);
     expect(where(drawn)).toEqual({ pinned: ["pip"], rows: ["otto"] });
-    expect(await hold(drawn, "bot-otto")).toBeUndefined();
-    expect(await hold(drawn, "pin-pip")).toBeUndefined();
-    expect(one(drawn, "bot-otto").props.accessibilityActions).toBeUndefined();
+    expect((await hold(drawn, "bot-otto"))?.options.options).toEqual(["Profile", "Cancel"]);
+    expect((await hold(drawn, "pin-pip"))?.options.options).toEqual(["Profile", "Cancel"]);
+    expect(one(drawn, "bot-otto").props.accessibilityActions).toEqual([
+      { name: "profile", label: "Profile" },
+    ]);
     expect(
       drawn.renderer.root.findAll((node) => (node.type as unknown) === "Animated.View"),
     ).toHaveLength(0);
@@ -700,7 +720,11 @@ describe("a choice, checked again when it is made", () => {
     // Its refusal reaches the client.
     await new Promise<void>((resolve) => setTimeout(resolve, 50));
     const drawn = await draw(client);
-    expect((await hold(drawn, "bot-otto"))!.options.options).toEqual(["New task", "Cancel"]);
+    expect((await hold(drawn, "bot-otto"))!.options.options).toEqual([
+      "New task",
+      "Profile",
+      "Cancel",
+    ]);
     expect(
       drawn.renderer.root.findAll((node) => (node.type as unknown) === "Animated.View"),
     ).toHaveLength(0);
@@ -709,6 +733,7 @@ describe("a choice, checked again when it is made", () => {
     await settle(() => client.state.sidebar?.status === "ok");
     expect((await hold(drawn, "bot-otto"))!.options.options).toEqual([
       "New task",
+      "Profile",
       "Pin",
       "Hide from sidebar",
       "Cancel",
@@ -748,6 +773,7 @@ describe("a refresh of Home after the first read of the preferences failed", () 
     await settle(() => client.state.sidebar?.status === "ok");
     expect((await hold(drawn, "bot-otto"))!.options.options).toEqual([
       "New task",
+      "Profile",
       "Pin",
       "Hide from sidebar",
       "Cancel",
