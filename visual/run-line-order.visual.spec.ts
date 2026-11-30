@@ -3,7 +3,7 @@
 // later, by a new message of the person's, as the gateway's history would hold it.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 /** Change Otto's open task, as the host's next snapshot would. */
 async function changeTask(page: Page, change: string) {
@@ -68,4 +68,49 @@ test.describe("a run's line and the next message's time (#466)", () => {
         dividerAboveMessage: true,
       });
     });
+});
+
+// A history page that starts inside yesterday's run, then today's turn: yesterday's line sits under
+// yesterday's reply, above today's divider, and the foot has today's line alone (#1373).
+test.describe("yesterday's run on a page that starts inside it (#1373)", () => {
+  for (const size of [SIZES[0]!, SIZES.find((each) => each.phone)!]) {
+    test.describe(size.name, () => {
+      test.use(contextFor(size));
+      test(`each run's line under its own reply, one at the foot (${size.name})`, async ({
+        page,
+      }) => {
+        await openFixture(page, `scene=actions-earlier-page&${OTTO_DISK}&panel=closed`);
+        await expect(page.getByTestId("run-line")).toHaveCount(2);
+        const places = await page.getByTestId("transcript").evaluate((transcript) => {
+          const before = (a: Node, b: Node) =>
+            !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+          const lines = [...transcript.querySelectorAll('[data-testid="run-line"]')];
+          const message = [...transcript.querySelectorAll("p")].find(
+            (p) => p.textContent === "Is last night's backup log there, and did it finish?",
+          )!;
+          const stamp = [...transcript.querySelectorAll(".stamp")].at(-1)!;
+          const reply = [...transcript.querySelectorAll("p")].find((p) =>
+            p.textContent?.startsWith("Three drives passed."),
+          )!;
+          return {
+            yesterday: lines[0]!.textContent,
+            afterItsReply: before(reply, lines[0]!),
+            aboveDivider: before(lines[0]!, stamp),
+            dividerAboveMessage: before(stamp, message),
+            today: lines[1]!.textContent,
+            todayAfterMessage: before(message, lines[1]!),
+          };
+        });
+        expect(places).toMatchObject({
+          afterItsReply: true,
+          aboveDivider: true,
+          dividerAboveMessage: true,
+          todayAfterMessage: true,
+        });
+        expect(places.yesterday).toContain("1 failed");
+        await settle(page);
+        await expect(page).toHaveScreenshot(`run-line-earlier-page-dark-${size.name}.png`);
+      });
+    });
+  }
 });
