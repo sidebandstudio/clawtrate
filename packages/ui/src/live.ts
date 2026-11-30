@@ -533,6 +533,13 @@ export function notRunWords(
         reason: "Codex couldn't finish checking Computer Use, so your message didn't run.",
         ways: [],
       };
+    case "still-setting-up":
+      return {
+        title,
+        // "Try again." follows on the card only where Try again is offered (`RunEnding`).
+        reason: "The gateway was still setting up this task, so this message didn't run.",
+        ways: [],
+      };
     case "other":
       return {
         title,
@@ -795,8 +802,12 @@ export function turnErrorOf(
     ending.kind === "not-run" || ending.kind === "not-started"
       ? notRunWords(ending, bot, earlier)
       : null;
+  // A message the gateway couldn't run while the task was still being set up is a race of its own
+  // (#1314): a second one is no sign that sending again won't help, and says the same.
   const repeated =
-    ending.kind === "not-run" && repeatedNotRun(run, transcript.runs, transcript.items);
+    ending.kind === "not-run" &&
+    ending.cause?.kind !== "still-setting-up" &&
+    repeatedNotRun(run, transcript.runs, transcript.items);
   const cause = ending.kind === "not-run" ? ending.cause : null;
   // The app's own limit and the gateway's are worded apart: each says who ended the turn.
   const title = notRun
@@ -822,7 +833,9 @@ export function turnErrorOf(
   const reason = notRun
     ? cause?.kind === "other" && (repeated || !resend) && !run.retryGatewayChanged
       ? "Choose another model for this bot."
-      : notRun.reason
+      : cause?.kind === "still-setting-up" && resend
+        ? `${notRun.reason} Try again.`
+        : notRun.reason
     : ending.kind === "turn-limit"
       ? "Clawtrate stopped it at the Turn time limit in Settings, and the gateway confirmed. Send a message to pick up where it left off."
       : ending.kind === "gateway-timeout"
