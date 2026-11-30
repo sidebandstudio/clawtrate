@@ -131,6 +131,41 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
     );
   });
 
+  it("a message stopped before it ran says why and offers Send again through the existing retry", () => {
+    const stopped = message("not-sent", {
+      notSentReason: "stopped-before-it-ran",
+      error: "The earlier send was aborted.",
+    });
+    expect(said(outgoingRow(stopped, true))).toBe(
+      "waiting | Not sent | Stopped before it reached the bot. Send it again if you still want it. | Send again=retryMessage,Remove=deleteMessage",
+    );
+    expect(outgoingRow(stopped, true, false).actions).toEqual([
+      { label: "Remove", command: "deleteMessage" },
+    ]);
+  });
+
+  it.each([
+    ["unknown", "Not known whether the gateway received it"],
+    ["unconfirmed", "The gateway took it, but its history doesn't show it"],
+  ] as const)(
+    "an earlier delivery marked %s keeps its words and resend path",
+    (earlierDelivery, words) => {
+      const earlier = message(earlierDelivery, {
+        earlierDelivery,
+        error: "Send the same message again.",
+      });
+      const row = outgoingRow(earlier, true);
+      expect(row.caption).toBe(words);
+      expect(outgoingLabel(row)).toContain(words);
+      expect(row.reason).toBeNull();
+      expect(row.actions).toEqual([
+        { label: "Resend", command: "retryMessage" },
+        { label: "Delete", command: "deleteMessage" },
+      ]);
+      expect(outgoingRow({ ...earlier, status: "sending" }, true).caption).toBe("Sending");
+    },
+  );
+
   it("VoiceOver hears each message's own state: Sending, Sends when reconnected, then Sent once the gateway accepted it or history holds it", () => {
     const status = (each: OutgoingMessage, connected = true) => outgoingRow(each, connected).status;
     expect(status(message("sending"))).toBe("Sending");

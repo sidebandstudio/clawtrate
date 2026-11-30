@@ -4,10 +4,9 @@
 // with the run; a finish that beat Stop; the failed turn's card, with what its Try again sends;
 // "Incomplete" under a reply a stop or a failure cut off; and the run line after everything the
 // run put in the transcript. An end core reads as a quiet answer (`quietEnd`, #680) is a
-// completed run, so it has no card. A run's ending is drawn under its turn, before your next
-// message, once history holds the run; while the engine still holds it (`heldByEngine`), or no
-// message anchors it, after its reply at the chat's foot. Each run's rows are kept while the run
-// and what they're read from stay the same, so a draw while a reply streams makes none again.
+// completed run, so it has no failure card. A run's ending follows its last steer. While the engine
+// still holds the run or a joined steer, or no message anchors it, the ending is at the foot.
+// Each run's rows are kept while the run and what they're read from stay the same.
 // The notices above the composer that a Stop the gateway refused leaves are here too. Pure, so
 // the unit tests cover it.
 
@@ -16,22 +15,23 @@ import {
   activeRun,
   callFromStep,
   isTerminal,
+  noReplyWords,
   readingContextOf,
   runLineOf,
+  unansweredMessage,
   type Bot,
   type Run,
   type Transcript,
 } from "@clawtrate/core";
 import {
   botOfSession,
-  cutRow,
   endingOf,
   heldByEngine,
+  historyEnding,
   saidErrorRow,
   steersMayRun,
   stoppedWithLines,
   turnErrorOf,
-  userMessageAfter,
   type RunEnding,
 } from "../../../../packages/ui/src/live.ts";
 import { createKept } from "./kept.ts";
@@ -89,7 +89,8 @@ export type RunLineRow = {
   model: string | null;
 };
 
-export type EndingRow = StopNoteRow | TurnErrorRow | RunLineRow;
+export type EndingRow =
+  StopNoteRow | TurnErrorRow | RunLineRow | { kind: "no-reply"; id: string; text: string };
 
 /** The desktop's words for an ending's parts (packages/ui/src/LiveTurn.tsx). */
 export const ENDING_WORDS = {
@@ -287,10 +288,12 @@ export function endingRows(
     transcript.items,
     transcript.outbox,
     transcript.steerAliases,
+    transcript.queueAliases,
+    transcript.interSession,
+    notRun || run.endReadWhole ? transcript.runs : null,
     transcript.mcpTools,
     transcript.builtinTools,
     transcript.workspaceRoot,
-    notRun ? transcript.runs : null,
   ];
   return keptRows(run, null, deps, () => {
     const rows: EndingRow[] = [];
@@ -300,6 +303,8 @@ export function endingRows(
         turnError(run, ending, transcript, bot, bots, writes);
       if (said) rows.push(said);
     }
+    if (unansweredMessage(run, transcript) !== null)
+      rows.push({ kind: "no-reply", id: `no-reply:${run.id}`, text: noReplyWords(bot) });
     const line = runLine(run, transcript);
     if (line) rows.push(line);
     return rows;
@@ -308,9 +313,9 @@ export function endingRows(
 
 /** Where each run's ending goes, and which of history's rows its end marks. */
 export type EndPlaces = {
-  /** Runs drawn at the chat's foot: going on, held by the engine, or anchored by no message. */
+  /** Runs drawn at the chat's foot, including those whose joined steer is still in the outbox. */
   foot: Run[];
-  /** The other runs, by the person's message their ending goes before (null: history's end). */
+  /** Runs placed in history, keyed by the next turn's first message (null: history's end). */
   before: Map<string | null, Run[]>;
   /**
    * History items a failed run's card says: the run's own error row as core marks it, wherever
@@ -324,14 +329,10 @@ export type EndPlaces = {
 /** Each run's place, kept while the run and history stay the same. */
 const keptPlaces = createKept<
   Run,
-  { foot: true } | { next: string | null; ended: ReturnType<typeof cutRow> } | null
+  { foot: boolean; next: string | null; cut: ReturnType<typeof historyEnding>["cut"] } | null
 >();
 
-/**
- * Where each of the task's runs ends, as the desktop's `buildLive` places it, but after a steer
- * the run took in, which the desktop's places before, and before a message from another bot that
- * started the next run, which the desktop's places after when the gateway keeps it as its own row.
- */
+/** Where each run ends, with another bot's message treated as the start of a turn on iPhone. */
 export function endPlaces(transcript: Transcript): EndPlaces {
   const active = activeRun(transcript);
   const places: EndPlaces = {
@@ -340,17 +341,12 @@ export function endPlaces(transcript: Transcript): EndPlaces {
     echoes: new Set(),
     incomplete: new Set(),
   };
-  // A message from another bot that started a run starts a turn as a person's does, though the
-  // gateway may keep it as a row of its own (OpenClaw 2026.10.6): the run before ends above it.
+  // Some gateways keep a message that started a run from another bot as an assistant row.
   const anchors = new Set(transcript.runs.map((run) => run.anchorItemId));
-  const byBot = transcript.items.filter((item) => item.role !== "user" && anchors.has(item.id));
-  const turns = transcript.items.flatMap((item) =>
-    byBot.includes(item)
-      ? [{ id: item.id, role: "user" }]
-      : item.role === "user" && item.steered === true
-        ? []
-        : [item],
+  const turns = transcript.items.map((item) =>
+    item.role !== "user" && anchors.has(item.id) ? { ...item, role: "user" as const } : item,
   );
+  const history = { ...transcript, items: turns };
   for (const run of transcript.runs) {
     // Wherever the run's card is drawn, as the desktop's `buildLive` leaves it (#818).
     const said = saidErrorRow(run);
@@ -358,25 +354,27 @@ export function endPlaces(transcript: Transcript): EndPlaces {
     const place = keptPlaces(
       run,
       null,
-      [run === active, transcript.items, transcript.outbox, byBot.map((item) => item.id).join(" ")],
+      [
+        run === active,
+        transcript.items,
+        transcript.outbox,
+        transcript.runs,
+        transcript.steerAliases,
+        transcript.queueAliases,
+      ],
       () => {
         if (run.state === "queued" || run.state === "cancelled") return null;
         if (run === active || heldByEngine(run, transcript) || run.anchorItemId === null)
-          return { foot: true as const };
-        // A message history places inside a run joined it as a steer: what the run wrote after
-        // it is the run's too, so its ending follows that (7.7).
-        const next = userMessageAfter(turns, run.anchorItemId);
-        return { next, ended: cutRow(run, transcript.items, next) };
+          return { foot: true, next: null, cut: null };
+        const ending = historyEnding(run, history);
+        return { foot: ending.foot.length > 0, next: ending.at, cut: ending.cut };
       },
     );
     if (place === null) continue;
-    if ("foot" in place) {
-      places.foot.push(run);
-      continue;
-    }
-    places.before.set(place.next, [...(places.before.get(place.next) ?? []), run]);
-    if (place.ended?.kind === "echo") places.echoes.add(place.ended.itemId);
-    else if (place.ended) places.incomplete.add(place.ended.itemId);
+    if (place.foot) places.foot.push(run);
+    else places.before.set(place.next, [...(places.before.get(place.next) ?? []), run]);
+    if (place.cut?.kind === "echo") places.echoes.add(place.cut.itemId);
+    else if (place.cut) places.incomplete.add(place.cut.itemId);
   }
   return places;
 }

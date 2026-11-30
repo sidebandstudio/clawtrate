@@ -269,6 +269,54 @@ describe("the Simulator check stopped early", () => {
     expect(io.rmSync).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [
+      "retries after the gateway exits before answering",
+      "the development gateway exited after 247 s, before it answered",
+      false,
+      2,
+    ],
+    [
+      "retries a startup timeout only once",
+      "timed out after 300 s waiting for the development gateway, which is still running",
+      true,
+      2,
+    ],
+    ["does not retry a failed seed", "the seed stopped: the gateway did not respond", true, 1],
+    [
+      "does not retry an exec policy failure after the gateway answered",
+      "the start's exec policy check stopped: the gateway did not respond",
+      true,
+      1,
+    ],
+  ] as const)("%s", async (_name, diagnostic, fails, count) => {
+    const original = io.spawnSync.getMockImplementation()!;
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    let starts = 0;
+    io.spawnSync.mockImplementation((...args) => {
+      const [command, argv] = args;
+      if (command === process.execPath && argv?.[1] === "start" && (++starts === 1 || fails)) {
+        return { status: 1, stdout: "", stderr: `${diagnostic}\n  last health check: none\n` };
+      }
+      return original(...args);
+    });
+    try {
+      if (fails) await expect(main()).rejects.toThrow("pnpm dev-gateway start failed");
+      else expect(await main()).toBe(130);
+      expect(calls().filter(([, args]) => (args as string[])[1] === "start")).toEqual(
+        Array.from({ length: count }, () => gatewayCommand("start")),
+      );
+      expect(stderr).toHaveBeenCalledWith(expect.stringContaining(diagnostic));
+      const retry = "The development gateway did not answer during startup. Starting it once more.";
+      expect(log.mock.calls.flat().filter((line) => line === retry)).toHaveLength(count - 1);
+    } finally {
+      io.spawnSync.mockImplementation(original);
+      log.mockRestore();
+      stderr.mockRestore();
+    }
+  });
+
   it("says why the dev tool never ran when it can't be started, and that its start failed", async () => {
     const original = io.spawnSync.getMockImplementation()!;
     const spawnFailed = new Error(`spawnSync ${process.execPath} ENOENT`);

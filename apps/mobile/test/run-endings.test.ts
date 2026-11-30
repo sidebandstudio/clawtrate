@@ -9,11 +9,13 @@ import {
   AttachmentStore,
   createBridgeSession,
   emptyActivity,
+  mapHistory,
   newRun,
   type BridgeCommand,
   type ClawtrateClient,
   type ClawtrateState,
   type Run,
+  type OutgoingMessage,
   type Transcript,
 } from "@clawtrate/core";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
@@ -655,6 +657,126 @@ const one = (drawn: Drawn, id: string) => {
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 const of = (drawn: Drawn, kind: BridgeCommand["type"]) =>
   drawn.commands.filter((command) => command.type === kind);
+
+describe("the iPhone transcript after a steer", () => {
+  const prompt = person("u1", 1, ASK, "run-1");
+  const action = reply("a1", 2, "run-1", [call("read")], "toolUse");
+  const steer = person("u2", 3, "Only the first disk.", "steer-1");
+  const next = person("u3", 4, "Check another disk.", "run-2");
+  const finished = newRun(
+    "run-1",
+    {
+      state: "completed",
+      origin: "local",
+      bound: true,
+      anchorItemId: "u1:0",
+      anchorKeyed: true,
+      endedAt: 1000,
+      endReadWhole: true,
+      steers: ["steer-1"],
+    },
+    1,
+  );
+  const outgoing: OutgoingMessage = {
+    id: "steer-1",
+    runId: "before-rename",
+    mode: "steer",
+    status: "sent",
+    text: steer.content,
+    messageSeq: null,
+    createdAt: 1,
+    leftAt: 1,
+    error: null,
+    attachments: [],
+  };
+
+  it("F-616: a run line follows a confirmed steer in history before the next message", async () => {
+    const { client, gateway, transcript } = await opened([prompt, action, steer, next]);
+    try {
+      frames(gateway, "run-1", [...start, ...readCall("read")]);
+      await until(() => transcript().runs.some((run) => run.steps.length > 0));
+      const t = transcript();
+      const run = { ...finished, steps: t.runs.find((run) => run.id === "run-1")!.steps };
+      // The history row has no mark of its own. Core's record still confirms the steer.
+      const items = mapHistory([prompt, action, steer, next]);
+      const ids = shown({ ...t, items, runs: [run] }).map((row) => row.id);
+      expect(ids.slice(-4)).toEqual(["u2:2", "no-reply:run-1", "run-line:run-1", "u3:3"]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("F-616: a finished run with a steer still in the outbox ends in the foot under that steer", async () => {
+    const { client, gateway, transcript } = await opened([prompt, action, next]);
+    try {
+      frames(gateway, "run-1", [...start, ...readCall("read")]);
+      await until(() => transcript().runs.some((run) => run.steps.length > 0));
+      const t = transcript();
+      const run = { ...finished, steps: t.runs.find((run) => run.id === "run-1")!.steps };
+      const ids = shown({
+        ...t,
+        items: mapHistory([prompt, action, next]),
+        runs: [run],
+        outbox: [outgoing],
+        steerAliases: { "steer-1": "before-rename" },
+        queueAliases: { "before-rename": "run-1" },
+      }).map((row) => row.id);
+      expect(ids.slice(-3)).toEqual(["u3:2", "steer-1", "run-line:run-1"]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("F-616: the quiet line under the last unanswered message is read in full by VoiceOver", async () => {
+    const { client } = await opened([prompt, action, steer, next]);
+    try {
+      const items = mapHistory([prompt, action, steer, next]);
+      const drawn = await draw(client, (state) => ({
+        ...state,
+        transcripts: {
+          ...state.transcripts,
+          [KEY]: { ...state.transcripts[KEY]!, items, runs: [finished] },
+        },
+      }));
+      const line = one(drawn, "no-reply");
+      expect(line.props.accessible).toBe(true);
+      expect(line.props.accessibilityLabel).toBe("Otto finished without replying.");
+      expect(textOf(line)).toBe(line.props.accessibilityLabel);
+      expect(
+        shown({
+          ...client.store.get().transcripts[KEY]!,
+          items,
+          runs: [{ ...finished, endUnread: true }],
+        }).some((row) => row.kind === "no-reply"),
+      ).toBe(false);
+      await act(async () => drawn.renderer.unmount());
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("F-096: a confirmed steer in history keeps its Steer caption on the person's message", async () => {
+    const { client } = await opened([prompt, action, steer, next]);
+    try {
+      const items = mapHistory([prompt, action, steer, next]);
+      const drawn = await draw(client, (state) => ({
+        ...state,
+        transcripts: {
+          ...state.transcripts,
+          [KEY]: { ...state.transcripts[KEY]!, items, runs: [finished] },
+        },
+      }));
+      const caption = one(drawn, "turn-steer");
+      expect(textOf(caption)).toBe("Steer");
+      let message = caption.parent!;
+      while (typeof message.props.onLayout !== "function") message = message.parent!;
+      expect(textOf(message)).toContain(steer.content);
+      await act(async () => drawn.renderer.unmount());
+    } finally {
+      client.stop();
+    }
+  });
+});
 
 describe("#55: the failed turn's card, pressed", () => {
   it("F-102: Try again sends the same message again as a new run, once however often it is pressed before the gateway answers", async () => {
