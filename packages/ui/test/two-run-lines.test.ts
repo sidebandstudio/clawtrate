@@ -427,6 +427,11 @@ const CASES: Record<string, () => Case> = {
     };
   },
   // The latest run never moves.
+  "the latest run's calls, then a person's message no run answers": () => ({
+    transcript: page([user("u1", null), ...calls("run-a", 2), user("u2", null)], 1),
+    moves: {},
+    runs: ["run-a"],
+  }),
   "the latest run, its page starting at its stopped partial reply": () => {
     const rows = [...yesterday, user("u2", null), ...calls("run-b", 3), stoppedReply("run-b")];
     return { transcript: reread(rows, rows.length - 1), moves: {}, runs: ["run-a", "run-b"] };
@@ -512,6 +517,22 @@ CASES["a task with one run, not run"] = () => oneRun("not run", 0);
 
 // Recorded with this file run against the merge base's `Conversation.tsx` and `live.ts`.
 const BEFORE: Record<string, Drawing> = {
+  "the latest run's calls, then a person's message no run answers": {
+    pieces: [
+      ["foot", "feed-run-a", ""],
+      ["foot", "end-run-a", ""],
+      [
+        "foot",
+        "line-run-a",
+        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-a",
+      ],
+    ],
+    incomplete: [],
+    echoes: [],
+    folded: [],
+    drawsCards: ["run-a"],
+    engineRuns: ["run-a"],
+  },
   "a page that starts inside yesterday's run, today's turn after it": {
     pieces: [
       ["end", "end-run-b", ""],
