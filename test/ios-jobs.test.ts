@@ -43,7 +43,10 @@ describe("the iOS job lists", () => {
       expect(titles.length).toBeGreaterThan(10);
       expect(jobProblems(titles)).toEqual([]);
       const left = unlisted(titles);
-      expect(left.some((title) => title.startsWith("F-230 F-389 F-390:"))).toBe(false);
+      for (const prefix of ["F-230 F-389 F-390:", "F-230 F-507:"]) {
+        expect(titles.some((title) => title.startsWith(prefix))).toBe(true);
+        expect(left.some((title) => title.startsWith(prefix))).toBe(false);
+      }
       // Not a failure: it runs in the last job until someone places it.
       if (left.length > 0)
         console.log(`In no list yet, so in the last iOS job: ${left.join("; ")}`);
@@ -55,6 +58,20 @@ describe("the iOS job lists", () => {
       expect(startsOnItsOwn(titles[2]!)).toBe(false);
       // The second is the pairing check, which ends in the session the others start from.
       expect(titles.filter((title) => title.startsWith(PAIRING))).toEqual([titles[1]]);
+    },
+    LISTING,
+  );
+
+  it(
+    "gives each setup-code check its own app launch and places it in one job",
+    async () => {
+      const titles = (await listChecks()).map((path) => path[1]!);
+      const codeChecks = titles.filter((title) => title.startsWith("F-507"));
+      expect(codeChecks).toHaveLength(3);
+      for (const title of codeChecks) {
+        expect(startsOnItsOwn(title)).toBe(true);
+        expect(JOBS.flat().filter((entry) => title.startsWith(entry))).toHaveLength(1);
+      }
     },
     LISTING,
   );

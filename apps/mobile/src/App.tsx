@@ -9,9 +9,10 @@
 
 import type { ConnectionError } from "@clawtrate/core";
 import { canWrite } from "../../../packages/ui/src/access.ts";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import {
   ActivityIndicator,
+  AppState,
   StatusBar,
   StyleSheet,
   useColorScheme,
@@ -26,7 +27,7 @@ import { BotTasks } from "./screens/BotTasks.tsx";
 import { Routines } from "./screens/Routines.tsx";
 import { HISTORY_BACK } from "./presentation/routines.ts";
 import { Chat, NoChat } from "./screens/Chat.tsx";
-import { Address, Pairing, Protocol, Setup, Welcome } from "./screens/Connect.tsx";
+import { Address, Pairing, Protocol, Setup, SetupCodeEntry, Welcome } from "./screens/Connect.tsx";
 import { Home } from "./screens/Home.tsx";
 import { NewTask } from "./screens/NewTask.tsx";
 import { Search, type SearchTarget } from "./screens/Search.tsx";
@@ -66,6 +67,7 @@ import { TASK_WORDS } from "./presentation/summary.ts";
 import { READS_STORE } from "./reads-store.ts";
 import { usePhoneReads } from "./reads.ts";
 import { RuntimeContext, startRuntime, useClawtrateState, useRuntime } from "./runtime.ts";
+import { setupWindowInsets, type SetupCodeProblem, type SetupCodeSource } from "./setup-code.ts";
 import { useSwitcherProbe } from "./switcher-probe.ts";
 import { S, ThemeContext, themeFor, useTheme } from "./theme/index.ts";
 import { useWindowShape, WindowShapeProvider } from "./window-shape.tsx";
@@ -82,7 +84,7 @@ function useMinuteClock(): number {
 
 function Screens() {
   const state = useClawtrateState();
-  const { gateways, reads } = useRuntime();
+  const { gateways, reads, setupCodes } = useRuntime();
   const entries = useSyncExternalStore(gateways.store.subscribe, gateways.store.entries);
   const gatewayStatus = useGatewayStatus();
   const [adding, setAdding] = useState(false);
@@ -93,6 +95,9 @@ function Screens() {
   const [route, setRoute] = useState<Route>(HOME);
   const [readProfile] = useState(createProfileReader);
   const [addressOpen, setAddressOpen] = useState(false);
+  const [codeSource, setCodeSource] = useState<SetupCodeSource | null>(null);
+  const [codeTarget, setCodeTarget] = useState<number | null>(null);
+  const [codeProblem, setCodeProblem] = useState<SetupCodeProblem | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsInBar = useVerticalBar(settingsOpen);
   const [mismatch, setMismatch] = useState<ConnectionError | null>(null);
@@ -120,8 +125,25 @@ function Screens() {
   const kept = keptMismatch(state, mismatch);
   if (kept !== mismatch) setMismatch(kept);
 
-  const another = () => {
+  const leaveCode = useCallback(() => {
     setMismatch(null);
+    setCodeSource(null);
+    setCodeTarget(null);
+    setCodeProblem(null);
+  }, []);
+  const endCode = useCallback(() => {
+    void setupCodes?.cancel().then(leaveCode, () => {});
+  }, [setupCodes, leaveCode]);
+  useEffect(() => {
+    if (!codeSource) return;
+    const subscription = AppState.addEventListener("change", (status) => {
+      if (status === "background") endCode();
+    });
+    if (AppState.currentState === "background") endCode();
+    return () => subscription.remove();
+  }, [codeSource, endCode]);
+  const another = () => {
+    leaveCode();
     setAddressOpen(true);
     setSettingsOpen(false);
     setRoute(HOME);
@@ -133,6 +155,8 @@ function Screens() {
 
   const addGateway = () => {
     another();
+    setAddressOpen(false);
+    setConnectGateways(false);
     setAdding(true);
   };
   const { connection } = state;
@@ -153,24 +177,6 @@ function Screens() {
         )}
       </View>
     );
-  if (adding)
-    return (
-      <Address
-        key="add-gateway"
-        connection={connection}
-        adding
-        onBack={() => {
-          setAdding(false);
-          setAddressOpen(false);
-          setConnectGateways(true);
-        }}
-        onSubmitted={() => {
-          setAddressOpen(false);
-          setAdding(false);
-          setConnectGateways(false);
-        }}
-      />
-    );
   if (connectGateways)
     return (
       <SwipeBack page="connect-gateways" onBack={() => setConnectGateways(false)}>
@@ -187,60 +193,156 @@ function Screens() {
       </SwipeBack>
     );
 
-  if (!inShell(state, kept)) {
-    const gatewayLink = (
+  if (adding || !inShell(state, kept)) {
+    const codeAttempt = codeTarget !== null;
+    const codeConnecting = codeAttempt && codeTarget !== connection.target;
+    const leaveAdd = () => {
+      leaveCode();
+      setAdding(false);
+      setAddressOpen(false);
+      setConnectGateways(true);
+    };
+    const submitted = () => {
+      leaveCode();
+      setAdding(false);
+      setAddressOpen(false);
+      setConnectGateways(false);
+    };
+    const openAddress = () => {
+      leaveCode();
+      setAddressOpen(true);
+    };
+    const closeAddress = adding ? leaveAdd : () => setAddressOpen(false);
+    const retryCode = codeAttempt
+      ? () => {
+          setMismatch(null);
+          setCodeTarget(null);
+          setCodeProblem(null);
+        }
+      : undefined;
+    const cancelCode = codeAttempt ? leaveCode : undefined;
+    const openGateways = () => {
+      const show = () => {
+        leaveCode();
+        setConnectGateways(true);
+      };
+      if (codeAttempt) void setupCodes?.cancel().then(show, () => {});
+      else show();
+    };
+    const gatewayLink = !adding && (
       <>
-        <GatewayFeedback removal />
+        {!codeAttempt && <GatewayFeedback removal />}
         {entries.length > 0 && (
-          <Button
-            label="Gateways"
-            large
-            onPress={() => setConnectGateways(true)}
-            testID="connect-gateways"
-          />
+          <Button label="Gateways" large onPress={openGateways} testID="connect-gateways" />
         )}
       </>
     );
-    switch (connectView(state, kept, addressOpen)) {
-      case "protocol":
+    const showSetup = () => (
+      <Setup
+        connection={connection}
+        discovery={state.discovery}
+        onAnother={another}
+        onNewCode={retryCode}
+        onCodeBack={cancelCode}
+        {...(codeProblem && { codeProblem })}
+        onSavedGateway={leaveAdd}
+        gatewayLink={gatewayLink}
+      />
+    );
+    const connectScreen = () => {
+      if (codeAttempt && codeProblem) return showSetup();
+      // Add gateway leaves the old connection in place until the person submits a new choice.
+      const view =
+        adding && !codeConnecting
+          ? addressOpen
+            ? "address"
+            : "welcome"
+          : connectView(state, kept, addressOpen);
+      switch (view) {
+        case "protocol":
+          return (
+            <Protocol
+              connection={connection}
+              error={kept!}
+              onAnother={another}
+              onNewCode={retryCode}
+              onCodeBack={cancelCode}
+              gatewayLink={gatewayLink}
+            />
+          );
+        case "pairing":
+          return (
+            <Pairing
+              connection={connection}
+              onAnother={another}
+              onCodeBack={cancelCode}
+              gatewayLink={gatewayLink}
+            />
+          );
+        case "setup":
+          return showSetup();
+        case "address":
+          if (codeConnecting || (codeAttempt && connection.error)) return showSetup();
+          if (addressOpen || !codeSource)
+            return (
+              <Address
+                connection={connection}
+                adding={adding}
+                onBack={closeAddress}
+                onSubmitted={submitted}
+                gatewayLink={gatewayLink}
+              />
+            );
+          break;
+        case "welcome":
+          if (codeConnecting) return showSetup();
+          break;
+      }
+      if (codeSource)
         return (
-          <Protocol
-            connection={connection}
-            error={kept!}
-            onAnother={another}
-            gatewayLink={gatewayLink}
+          <SetupCodeEntry
+            source={codeSource}
+            onBack={leaveCode}
+            onAdvanced={openAddress}
+            onConnect={() => setCodeTarget(connection.target)}
+            onPaired={submitted}
+            onFailure={setCodeProblem}
+            onSwipeCancel={endCode}
           />
         );
-      case "pairing":
-        return <Pairing connection={connection} onAnother={another} gatewayLink={gatewayLink} />;
-      case "setup":
-        return (
-          <Setup
-            connection={connection}
-            discovery={state.discovery}
-            onAnother={another}
-            gatewayLink={gatewayLink}
-          />
-        );
-      case "address":
-        return (
-          <Address
-            connection={connection}
-            onBack={() => setAddressOpen(false)}
-            onSubmitted={() => setAddressOpen(false)}
-            gatewayLink={gatewayLink}
-          />
-        );
-      case "welcome":
-        return (
-          <Welcome
-            connection={connection}
-            onConnect={() => setAddressOpen(true)}
-            gatewayLink={gatewayLink}
-          />
-        );
-    }
+      return (
+        <Welcome
+          connection={connection}
+          onConnect={openAddress}
+          onCode={setCodeSource}
+          onBack={adding ? leaveAdd : undefined}
+          gatewayLink={gatewayLink}
+        />
+      );
+    };
+    const insets = setupWindowInsets(shape);
+    const screen = connectScreen();
+    const content =
+      adding && !codeSource ? (
+        <SwipeBack page={addressOpen ? "add-address" : "add-gateway"} onBack={leaveAdd}>
+          {screen}
+        </SwipeBack>
+      ) : codeProblem || codeConnecting ? (
+        <SwipeBack page="setup-code-attempt" onBack={endCode}>
+          {screen}
+        </SwipeBack>
+      ) : (
+        screen
+      );
+    return insets ? (
+      <View style={[{ flex: 1, backgroundColor: theme.c.bg }, insets]}>{content}</View>
+    ) : (
+      content
+    );
   }
+  if (codeSource) setCodeSource(null);
+  if (codeTarget !== null) setCodeTarget(null);
+  if (codeProblem) setCodeProblem(null);
 
   const keep = settled(route, state);
   if (keep !== route) setRoute(keep);

@@ -1,9 +1,9 @@
-# Whether the device has a camera, before "+" → Camera opens it (src/host/pickers.ts).
+# Camera availability for photos and AVFoundation QR scanning for setup.
 # Autolinked from apps/mobile/modules.
 Pod::Spec.new do |s|
   s.name           = 'ClawtrateCamera'
   s.version        = '0.1.0'
-  s.summary        = 'Whether the system camera picker has a camera to open.'
+  s.summary        = 'Camera availability and QR scanning.'
   s.license        = 'MIT'
   s.author         = 'Clawtrate contributors'
   s.homepage       = 'https://clawtrate.dev'
