@@ -475,7 +475,9 @@ export class GatewaySettingsEngine {
   /** Taken before a save's fresh read, or a change's write, and held to its end: one at a time. */
   private writing = false;
   /** The gateway's settings from its schema, read once per connection (by its socket number). */
-  private schema: { epoch: number; settings: SchemaSetting[] } | null = null;
+  private schemaSettings: SchemaSetting[] = [];
+  /** The socket number the schema was read on; null before it is read. */
+  private schemaEpoch: number | null = null;
   /** Each listed setting's `reloadKind`, looked up when it is first shown on that connection. */
   private readonly reloads = new Map<string, string | null>();
 
@@ -1065,15 +1067,16 @@ export class GatewaySettingsEngine {
     const resets = this.resets;
     const epoch = this.ctx.socketEpoch();
     beforeSend?.(false);
-    if (this.schema?.epoch !== epoch) {
+    if (this.schemaEpoch !== epoch) {
       const answer = await this.ctx.request("config.schema", {});
       beforeSend?.(false);
       if (this.resets !== resets || this.ctx.socketEpoch() !== epoch)
         throw new Error("The connection changed before the settings were read.");
-      this.schema = { epoch, settings: settingsOfSchema(answer) };
+      this.schemaSettings = settingsOfSchema(answer);
+      this.schemaEpoch = epoch;
       this.reloads.clear();
     }
-    const settings = this.schema.settings;
+    const settings = this.schemaSettings;
     const found = searchSettings(settings, cut(query, MAX_SETTINGS_QUERY_CHARS));
     const read = asRecord(await this.ctx.request("config.get", {}));
     const config = asRecord(read?.config);
@@ -1105,7 +1108,8 @@ export class GatewaySettingsEngine {
   reset(): void {
     this.resets += 1;
     this.writing = false;
-    this.schema = null;
+    this.schemaSettings = [];
+    this.schemaEpoch = null;
     this.reloads.clear();
     this.ctx.update(() => initialGatewaySettings);
   }

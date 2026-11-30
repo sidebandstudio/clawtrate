@@ -37,6 +37,12 @@ export const MAX_SETTING_TEXT_CHARS = 200;
 export const MAX_SETTING_LIST_ENTRIES = 32;
 /** The longest pattern kept to check a text before it is sent. */
 const MAX_PATTERN_CHARS = 200;
+/**
+ * The most JSON characters one listed setting takes: its key, label, help and group, its choices,
+ * its pattern, and room for its field names, bounds and flags. A number, not a sum of the imported
+ * bounds, so it is whole whichever module loads first; a test holds it above that sum.
+ */
+export const MAX_SCHEMA_SETTING_CHARS = 4_400;
 /** The deepest a setting's key goes in the walk. */
 const MAX_DEPTH = 12;
 

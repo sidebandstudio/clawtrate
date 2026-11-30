@@ -10,6 +10,9 @@ import { AccountsGateway, accountsClient } from "./accounts-fake.ts";
 import { gatewayStamp } from "../src/types.ts";
 import { parseBridgeCommand } from "../src/bridge.ts";
 import {
+  MAX_SCHEMA_SETTING_CHARS,
+  MAX_SETTING_CHOICES,
+  MAX_SETTING_HELP_CHARS,
   MAX_SHOWN_SETTINGS,
   offered,
   rowOf,
@@ -19,7 +22,12 @@ import {
   shownValue,
   type SchemaSetting,
 } from "../src/gateway-schema.ts";
-import { REDACTED_SECRET, sensitiveSettingPath } from "../src/gateway-settings.ts";
+import {
+  MAX_SETTING_LABEL_CHARS,
+  MAX_SETTING_PATH_CHARS,
+  REDACTED_SECRET,
+  sensitiveSettingPath,
+} from "../src/gateway-settings.ts";
 
 const SCHEMA = {
   schema: {
@@ -233,6 +241,41 @@ describe("#794: All OpenClaw settings: the schema's settings and their kinds", (
     expect(settingProblem(find("gateway.port"), 18800)).toBe(
       "This setting can't be changed here. Nothing was changed.",
     );
+  });
+});
+
+describe("#794: All OpenClaw settings: bounds", () => {
+  it("one listed setting's bound covers its parts", () => {
+    expect(MAX_SCHEMA_SETTING_CHARS).toBeGreaterThanOrEqual(
+      MAX_SETTING_PATH_CHARS +
+        3 * MAX_SETTING_LABEL_CHARS +
+        MAX_SETTING_HELP_CHARS +
+        MAX_SETTING_CHOICES * (MAX_SETTING_LABEL_CHARS + 3) +
+        200 +
+        512,
+    );
+    const widest = settingsOfSchema({
+      schema: {
+        type: "object",
+        properties: {
+          a: {
+            type: "object",
+            properties: {
+              b: {
+                anyOf: Array.from({ length: 32 }, (_, i) => ({
+                  type: "string",
+                  const: `${"x".repeat(78)}${String(i).padStart(2, "0")}`,
+                })),
+                title: "y".repeat(500),
+                description: "z".repeat(900),
+              },
+            },
+          },
+        },
+      },
+      uiHints: { a: { group: "g".repeat(200) } },
+    })[0]!;
+    expect(JSON.stringify(widest).length).toBeLessThanOrEqual(MAX_SCHEMA_SETTING_CHARS);
   });
 });
 
