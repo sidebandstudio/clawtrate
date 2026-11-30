@@ -351,6 +351,7 @@ import {
   readComputerUse,
   repeatedNotRun,
   retryPlan,
+  settingUpByRow,
   startSeen,
 } from "./not-run.ts";
 import {
@@ -13208,17 +13209,22 @@ export class ClawtrateClient {
       // The gateway has a turn of this task in flight or queued: a run history only infers to
       // have ended is not ended by this read.
       const busy = inFlightId !== null || holdsInput(history);
-      // What the rows alone rebuild, the run the row says failed unseen failed too (#766).
-      const fromHistory = failedByRow(
-        runsFromHistory(
+      // What the rows alone rebuild, the run the row says failed unseen failed too (#766), and a
+      // first message failed while its task was still being set up says so after a reload (#1314).
+      const fromHistory = settingUpByRow(
+        failedByRow(
+          runsFromHistory(
+            messages,
+            inFlight,
+            { ...ctx, raw: scratch },
+            { windowCut: history?.hasMore === true, busy },
+          ),
           messages,
-          inFlight,
-          { ...ctx, raw: scratch },
-          { windowCut: history?.hasMore === true, busy },
+          this.rows.get(key),
+          this.state.transcripts[key]?.queueAliases ?? {},
         ),
-        messages,
+        asRecord(history?.sessionInfo),
         this.rows.get(key),
-        this.state.transcripts[key]?.queueAliases ?? {},
       );
       const current = this.state.transcripts[key] ?? this.emptyTranscript(key);
       const merge = mergeHistoryRuns(

@@ -525,6 +525,13 @@ export function notRunWords(
         reason: "Codex couldn't finish checking Computer Use, so your message didn't run.",
         ways: [],
       };
+    case "still-setting-up":
+      return {
+        title,
+        // "Try again." follows on the card only where Try again is offered (`RunEnding`).
+        reason: "The gateway was still setting up this task, so this message didn't run.",
+        ways: [],
+      };
     case "other":
       return {
         title,
