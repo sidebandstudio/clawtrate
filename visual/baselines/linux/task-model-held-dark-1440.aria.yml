@@ -38,6 +38,7 @@
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
   - button "Otto, Rotate the logs on every machine in the rack before the disks fill up again. Show details.": Otto ·Rotate the logs on every machine in the rack before the disks fill up again
   - button "Hide work panel" [pressed]
