@@ -11,7 +11,7 @@ import {
   type ImportModelCheck,
   type SaveResult,
 } from "@clawtrate/core";
-import { accountName } from "./copy-words.ts";
+import { accountName, type CopyOffer } from "./copy-words.ts";
 
 export const EXPORT_INTRO =
   "A Clawtrate file: this app's own JSON format, for another Clawtrate to read. The gateway doesn't know it.";
