@@ -255,33 +255,14 @@ export function ownedElsewhere(path: string): string | null {
 }
 
 /**
- * The settings that decide whether this app can still reach OpenClaw, or who else can: its mode,
- * address, port and bind, sign-in, TLS, Tailscale, the link to a remote gateway, proxies and the
- * addresses they pass on, its HTTP endpoints, portals, device pairing, and whether its web page is
- * served and how it checks a browser. Each, and every setting under it, is shown and never
- * changed here until the lock-out ask of gateway-settings.md section 5 exists.
+ * The settings that decide whether this app can still reach OpenClaw, or who else can: the whole
+ * `gateway` subtree (its mode, address, port and bind, sign-in, TLS, Tailscale, the link to a remote
+ * gateway, proxies, HTTP endpoints, portals, device pairing and its web page's access are all under
+ * it), and any such setting outside it. The subtree is named whole, not key by key, because a list
+ * built from one OpenClaw version lets a later version's new reach setting through. Each is shown
+ * and never changed here until the lock-out ask of gateway-settings.md section 5 exists.
  */
-export const REACH_SETTINGS = [
-  "gateway.mode",
-  "gateway.port",
-  "gateway.bind",
-  "gateway.customBindHost",
-  "gateway.publicOrigin",
-  "gateway.auth",
-  "gateway.tls",
-  "gateway.tailscale",
-  "gateway.remote",
-  "gateway.trustedProxies",
-  "gateway.allowRealIpFallback",
-  "gateway.http",
-  "gateway.portals",
-  "gateway.nodes.pairing",
-  "gateway.controlUi.enabled",
-  "gateway.controlUi.allowedOrigins",
-  "gateway.controlUi.allowInsecureAuth",
-  "gateway.controlUi.dangerouslyDisableDeviceAuth",
-  "gateway.controlUi.dangerouslyAllowHostHeaderOriginFallback",
-] as const;
+export const REACH_SETTINGS = ["gateway"] as const;
 
 /** Said when a change would decide who can reach OpenClaw. */
 export const REACH_REFUSED =

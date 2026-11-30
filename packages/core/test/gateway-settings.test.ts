@@ -1159,6 +1159,8 @@ describe("#794: a setting that decides who can reach OpenClaw", () => {
       ["gateway.bind", "lan", "loopback"],
       ["gateway.port", 18800, 18790],
       ["gateway.tls.enabled", true, false],
+      // A setting under `gateway` that no version named yet.
+      ["gateway.futureListener.enabled", true, false],
     ] as const)
       await expect(
         viewer.apply({

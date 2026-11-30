@@ -2961,7 +2961,8 @@ class ViewerSession implements BridgeSession {
         return client.putBackModelDefaults(command.stamp, command.changeId, command.restart);
       case "changeGatewaySetting":
         // A setting that decides who can reach OpenClaw is refused by the same list the screen
-        // uses, before the gateway is asked anything.
+        // uses, before the gateway is asked anything. The engine does not check it: whoever calls
+        // the engine's `changeGatewaySetting` another way applies `decidesReach` first.
         if (decidesReach(command.path)) throw new Error(REACH_REFUSED);
         return client.changeGatewaySetting(
           command.path,

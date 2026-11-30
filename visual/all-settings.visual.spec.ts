@@ -20,7 +20,7 @@ async function allSettings(page: Page) {
 async function twoWaiting(page: Page) {
   await allSettings(page);
   await page.getByTestId("all-discovery-mdns-mode-control").selectOption("minimal");
-  await page.getByTestId("all-gateway-terminal-enabled-control").click();
+  await page.getByTestId("all-diagnostics-enabled-control").click();
   await expect(page.getByTestId("settings-foot")).toContainText("2 changes");
 }
 
@@ -78,7 +78,7 @@ test.describe("All OpenClaw settings in the fixture", () => {
         stamp: expect.objectContaining({ hello: 1 }),
       }),
       expect.objectContaining({
-        path: "gateway.terminal.enabled",
+        path: "diagnostics.enabled",
         value: true,
         shown: { value: false, set: true },
       }),
@@ -100,6 +100,10 @@ test.describe("All OpenClaw settings in the fixture", () => {
     await expect(page.getByTestId("all-gateway-bind-value")).toHaveText("loopback");
     await expect(page.getByTestId("all-gateway-bind-control")).toHaveCount(0);
     await expect(page.getByTestId("all-gateway-tls-enabled-control")).toHaveCount(0);
+    // So does any other switch under `gateway`.
+    await expect(page.getByTestId("all-gateway-projects-nativeGitHubSearch-control")).toHaveCount(
+      0,
+    );
     await expect(page.getByText("Changed in Models")).toBeVisible();
   });
 

@@ -18,8 +18,11 @@ import { devGateway, listInstances, startHost, stopChild } from "./global-setup.
 
 const INSTANCE = ACCOUNTS;
 const STATIC = process.env.CLAWTRATE_E2E_STATIC!;
-/** A switch that applies at once on 2026.10.6 and 2026.11.x and that nothing here uses. */
-const SWITCH = "gateway.controlUi.automaticallyFetchFavicons";
+/**
+ * A switch outside `gateway`, so offered, that OpenClaw 2026.10.6 applies at once and that nothing
+ * here uses.
+ */
+const SWITCH = "diagnostics.enabled";
 
 test.describe.configure({ mode: "serial" });
 
@@ -30,7 +33,7 @@ let initial: { set: boolean; value: unknown } | null = null;
 
 type ConfigRead = {
   hash: string;
-  config: { gateway?: { controlUi?: { automaticallyFetchFavicons?: unknown } } };
+  config: { diagnostics?: { enabled?: unknown } };
 };
 
 async function approve(): Promise<void> {
@@ -62,7 +65,7 @@ async function hostCommand(command: Record<string, unknown>): Promise<void> {
 
 async function current(): Promise<unknown> {
   const read = await admin.request<ConfigRead>("config.get", {});
-  return read.config.gateway?.controlUi?.automaticallyFetchFavicons ?? null;
+  return read.config.diagnostics?.enabled ?? null;
 }
 
 test.beforeAll(async ({ accountsInstance, browser }) => {
@@ -76,10 +79,10 @@ test.beforeAll(async ({ accountsInstance, browser }) => {
     [...ACCOUNT_CLIENTS.admin.caps],
   );
   const read = await admin.request<ConfigRead>("config.get", {});
-  const controlUi = read.config.gateway?.controlUi;
+  const diagnostics = read.config.diagnostics;
   initial = {
-    set: controlUi !== undefined && Object.hasOwn(controlUi, "automaticallyFetchFavicons"),
-    value: controlUi?.automaticallyFetchFavicons ?? null,
+    set: diagnostics !== undefined && Object.hasOwn(diagnostics, "enabled"),
+    value: diagnostics?.enabled ?? null,
   };
   const data = mkdtempSync(join(tmpdir(), "clawtrate-all-settings-"));
   const started = startHost(INSTANCE, STATIC, data);
@@ -107,9 +110,7 @@ test.afterAll(async () => {
       const read = await admin.request<ConfigRead>("config.get", {});
       await admin.request("config.patch", {
         raw: JSON.stringify({
-          gateway: {
-            controlUi: { automaticallyFetchFavicons: initial.set ? initial.value : null },
-          },
+          diagnostics: { enabled: initial.set ? initial.value : null },
         }),
         baseHash: read.hash,
       });
@@ -170,7 +171,7 @@ test("F-623: a switch that applies at once is changed from the part and read bac
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "OpenClaw", exact: true }).click();
   await settings.getByRole("tab", { name: "All OpenClaw settings" }).click();
-  await settings.getByRole("searchbox", { name: "Search OpenClaw's settings" }).fill("favicons");
+  await settings.getByRole("searchbox", { name: "Search OpenClaw's settings" }).fill(SWITCH);
   const control = settings.getByTestId(`all-${SWITCH.replace(/\./g, "-")}-control`);
   await expect(control).toHaveAttribute("aria-checked", String(before), { timeout: 30_000 });
   // A secret's value is never on the page.

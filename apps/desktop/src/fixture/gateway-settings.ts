@@ -168,9 +168,10 @@ const SCHEMA: SchemaSetting[] = [
   }),
   setting({ path: "gateway.projects.nativeGitHubSearch", kind: "switch" }),
   setting({
-    path: "gateway.terminal.enabled",
-    label: "Terminal in OpenClaw's web page",
-    help: "Lets OpenClaw's own web page open a terminal on this computer.",
+    path: "diagnostics.enabled",
+    label: "Diagnostics in OpenClaw's logs",
+    help: "Writes extra detail about what OpenClaw does to its logs.",
+    group: "Diagnostics",
     kind: "switch",
   }),
   setting({
@@ -202,7 +203,7 @@ const values = new Map<string, SettingValue>([
   ["gateway.auth.token", "__OPENCLAW_REDACTED__"],
   ["gateway.tls.enabled", false],
   ["discovery.mdns.mode", "off"],
-  ["gateway.terminal.enabled", false],
+  ["diagnostics.enabled", false],
   ["messages.ackReaction", "👀"],
   ["messages.groupChat.mentionOnly", true],
   ["agents.defaults.model", "openai/gpt-5.5"],
@@ -212,11 +213,16 @@ const RESTARTS = new Set([
   "gateway.port",
   "gateway.tls.enabled",
   "discovery.mdns.mode",
-  "gateway.terminal.enabled",
+  "diagnostics.enabled",
 ]);
 
 /** The group sizes a whole schema has, made up. */
-const GROUP_TOTALS: Record<string, number> = { Gateway: 212, Messages: 31, Agents: 165 };
+const GROUP_TOTALS: Record<string, number> = {
+  Gateway: 212,
+  Diagnostics: 9,
+  Messages: 31,
+  Agents: 165,
+};
 
 function searchFixture(query: string): SettingsSearch {
   const found = searchSettings(SCHEMA, query);

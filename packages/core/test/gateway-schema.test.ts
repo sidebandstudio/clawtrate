@@ -178,8 +178,9 @@ describe("F-623: All OpenClaw settings: the schema's settings and their kinds", 
         offered: false,
       });
     }
-    // The list covers each setting named, everything under one, and what holds one.
+    // The rule covers the whole `gateway` subtree, and what holds it.
     for (const path of [
+      "gateway",
       "gateway.mode",
       "gateway.port",
       "gateway.bind",
@@ -194,18 +195,29 @@ describe("F-623: All OpenClaw settings: the schema's settings and their kinds", 
       "gateway.controlUi.enabled",
       "gateway.controlUi.dangerouslyDisableDeviceAuth",
       "gateway.allowRealIpFallback",
+      "gateway.projects.nativeGitHubSearch",
+      "gateway.terminal.enabled",
     ])
       expect(decidesReach(path), path).toBe(true);
-    // A setting beside them is not.
+    // A setting outside it is not.
     for (const path of [
-      "gateway.projects.nativeGitHubSearch",
-      "gateway.controlUi.sessionObserver",
-      "gateway.terminal.enabled",
-      "gateway.portsOpen",
       "discovery.mdns.mode",
+      "diagnostics.enabled",
+      "gateways.enabled",
       "browser.profile",
     ])
       expect(decidesReach(path), path).toBe(false);
+  });
+
+  it("a switch under `gateway` that no version named yet is shown with its value and never offered", () => {
+    const made = { ...find("gateway.tls.enabled"), path: "gateway.futureListener.enabled" };
+    expect(made).toMatchObject({ kind: "switch", secret: false, owner: null });
+    expect(decidesReach(made.path)).toBe(true);
+    expect(offered(made)).toBe(false);
+    expect(rowOf(made, { value: true, set: true }, "restart")).toMatchObject({
+      value: true,
+      offered: false,
+    });
   });
 
   it("a setting that can hold a secret is listed and never offered: by its mark, a mark below it, its name, a link's tag", () => {
