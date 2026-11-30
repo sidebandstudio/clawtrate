@@ -1786,6 +1786,37 @@ button.reaction {
   cursor: zoom-in;
 }
 
+/* A picture's More (#1385; work-pane.md, "Pictures"): a 28 px button on a dark disc at its top
+   right, shown on hover or keyboard focus, and always on touch. It opens the picture's menu. */
+.picture-more {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  /* Dark in both themes, so it reads over any picture. */
+  background: rgb(0 0 0 / 0.55);
+  color: #fff;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.picture:hover .picture-more,
+.picture:focus-within .picture-more,
+[data-input="touch"] .picture-more {
+  opacity: 1;
+}
+
+/* Its menu sits over everything, the picture's view included. */
+.picture-menu {
+  z-index: 60;
+}
+
 /* The files you sent, under your message and on its side (#451). */
 .sent-files {
   display: flex;
@@ -1878,10 +1909,29 @@ button.reaction {
   object-fit: contain;
 }
 
-.picture-viewer-close {
+/* More and Close, at the view's top right. */
+.picture-viewer-controls {
   position: absolute;
   top: 12px;
   right: 16px;
+  display: flex;
+  gap: 8px;
+}
+
+.picture-viewer-more {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.picture-viewer-close {
   display: inline-flex;
   align-items: center;
   gap: 6px;

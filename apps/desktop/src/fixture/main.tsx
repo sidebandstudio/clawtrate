@@ -126,6 +126,7 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   gatewayName: params.get("gatewayName"),
   showGatewayBot: params.get("gatewaybot") === "on",
   taskModel: params.get("taskmodel"),
+  desktopPictures: params.get("pictures") === "desktop",
 });
 if (params.has("hold")) bridge.hold();
 // "Show sessions from other tools" on, for checks of what it lists (F-563, F-193).
