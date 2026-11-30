@@ -59,9 +59,15 @@ still notifies, and choosing a notification opens the window.
   notifies. What a read brings, the list read on connecting or connecting again, or a read to catch
   up (the questions and approvals waiting), never does: no burst of old questions after the computer
   wakes.
-- **What came before the switches were read is the starting point.** A state that arrives while
-  the saved switches load is what the first state after them is compared with: nothing from before
-  notifies, and nothing after it is lost.
+- **A run's end is said once it is known.** OpenClaw 2026.11.10 ends a quiet answer and a failure
+  alike (the row `failed`, marked not to show); the engine reads the task's history to tell them
+  apart and shows it done meanwhile. A run whose end arrived as an event is not "Finished." while
+  that check is under way: nothing is shown until it settles, then "Finished." for a quiet answer
+  or "Couldn't finish." for a failure, as that event's news, on the same connection and only for
+  that run (`ClawtrateClient.outcomePending`). A check on connecting or catching up stays silent.
+- **What came before is the starting point.** The engine's state when the host starts following it,
+  and any state that arrives while the saved switches load, is what the first state after it is
+  compared with: nothing from before notifies, and nothing after it is lost.
 - Words follow `visual-language.md`: plain, short, a full stop at the end of a sentence.
 
 ## 3. What notifies
@@ -109,7 +115,10 @@ else changes (the sidebar's marks and the dock's count stay).
 The choice is kept on this device, in the desktop app's own settings, until the gateway can keep it
 (a plugin, section 7). The file is read only when it is an ordinary file (a link, a folder or a
 pipe is as none), and within 3 s of start (`MAX_NOTIFICATION_READ_MS`): past that, every bot is on
-for this launch, and nothing waits on the read. The "i" beside the name says so: "Kept on this device." There is no
+until the read ends, and reads of the switches answer. A change of a switch waits for the read
+itself, however late, so it never replaces saved choices it hasn't read; if the read fails, the
+change is refused ("Couldn't keep this: The notification settings saved on this device couldn't
+be read.") and the file is left alone. The "i" beside the name says so: "Kept on this device." There is no
 paragraph under the switch.
 
 The row is shown only where the host notifies: the desktop app. The web preview and the iPhone app
