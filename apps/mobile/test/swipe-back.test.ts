@@ -76,6 +76,7 @@ vi.mock("../src/screens/Connect.tsx", () => ({
   Welcome: "Welcome",
 }));
 vi.mock("../src/screens/Settings.tsx", () => ({ Settings: "Settings" }));
+vi.mock("../src/screens/NewBot.tsx", () => ({ NewBotSheet: "NewBotSheet" }));
 vi.mock("../src/screens/Gateways.tsx", () => ({
   GatewayFeedback: "GatewayFeedback",
   GatewaysPage: "GatewaysPage",

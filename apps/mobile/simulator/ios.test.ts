@@ -10,9 +10,11 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import {
+  ADMIN_SCOPES,
   AVATAR_BALL,
   AVATAR_COLORS,
   contentText,
+  choiceFromPicture,
   MAX_STEP_BODY_CHARS,
   SHELLFOLK_CREAM,
   avatarScene,
@@ -3759,6 +3761,73 @@ describe("the iOS app", () => {
       await gatewayCall("sessions.delete", { key: own.key, deleteTranscript: true }).catch(
         () => {},
       );
+    }
+  });
+
+  it("F-034 F-035 F-472 F-520: on iPhone, New bot saves the chosen creature and opens its main conversation", async () => {
+    const name = "Copper Lantern";
+    const id = "copper-lantern";
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    try {
+      launch({ fresh: true, devGateway: front.url });
+      await steps("new-bot-pair", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      const request = await until("the iPhone's pairing", async () =>
+        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+      );
+      devGateway("approve");
+      await steps("new-bot-look", [
+        waitFor({ id: "new-bot-open" }, 120_000),
+        tap({ id: "new-bot-open" }),
+        still,
+        typeInto("new-bot-name", name),
+        "hideKeyboard",
+        scrollTo({ id: "creature-shellfolk" }, "DOWN"),
+        tap({ id: "creature-shellfolk" }),
+        scrollTo({ id: "creature-pink" }, "DOWN"),
+        tap({ id: "creature-pink" }),
+        tap({ id: "new-bot-next" }),
+        tap({ id: "new-bot-access-ask" }),
+      ]);
+      const admin = await until("the iPhone's admin request", async () =>
+        (await devices()).pending.find((r) => r.deviceId === request.deviceId),
+      );
+      // The gateway lists a request's scopes in its own order: compare the set asked for.
+      expect([...(admin.scopes ?? [])].sort()).toEqual([...ADMIN_SCOPES].sort());
+      devGateway("approve");
+      await steps("new-bot-create", [
+        waitFor({ id: "new-bot-create" }, 120_000),
+        scrollTo({ id: "new-bot-gateway-choice" }, "DOWN"),
+        tap({ id: "new-bot-gateway-choice" }),
+        tap({ id: "new-bot-create" }),
+        waitGone({ id: "new-bot" }, 60_000),
+        waitFor({ id: "transcript" }),
+        see({ id: "title-pill", text: lit(name) }),
+        tap({ id: "back", text: "Back to bots" }),
+        waitFor({ id: `bot-${id}` }),
+      ]);
+      const { config } = await gatewayCall<{
+        config: { agents: { entries: Record<string, { identity?: { avatar?: string } }> } };
+      }>("config.get", {});
+      const avatar = config.agents.entries[id]?.identity?.avatar ?? "";
+      expect(choiceFromPicture(avatar)).toEqual(firstChoice("shellfolk", "pink"));
+      const png = Buffer.from(avatar.split(",")[1] ?? "", "base64");
+      // The phone draws the picture at the screen's scale, so its side is a whole number of
+      // points near 128 pixels (126 on a 3x screen); the desktop's is exactly 128 (#1430).
+      const [width, height] = [png.readUInt32BE(16), png.readUInt32BE(20)];
+      expect(width).toBe(height);
+      expect(Math.abs(width - 128)).toBeLessThanOrEqual(3);
+      const { file } = await gatewayCall<{ file: { content?: string } }>("agents.files.get", {
+        agentId: id,
+        name: "IDENTITY.md",
+      });
+      expect(file.content).toContain(`- **Name:** ${name}`);
+    } finally {
+      await front.close();
     }
   });
 
