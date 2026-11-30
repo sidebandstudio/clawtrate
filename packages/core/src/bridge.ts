@@ -985,9 +985,7 @@ type BridgeResultRest<C extends BridgeCommand> = C extends { type: "sendMessage"
                                                                     type: "newTask" | "newMainTask";
                                                                   }
                                                                 ? { key: string }
-                                                                : C extends {
-                                                                      type: "archiveTask";
-                                                                    }
+                                                                : C extends { type: "archiveTask" }
                                                                   ? ArchiveResult
                                                                   : C extends {
                                                                         type: "listArchived";
