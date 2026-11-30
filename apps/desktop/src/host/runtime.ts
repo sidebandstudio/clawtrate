@@ -16,19 +16,12 @@ import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { provenEndpoint } from "../../../../tools/dev-gateway/src/endpoint.ts";
-import {
-  DEFAULT_GATEWAY_URL,
-  runDirFor,
-  validateInstanceName,
-} from "../../../../tools/dev-gateway/src/instance.ts";
+import { runDirFor, validateInstanceName } from "../../../../tools/dev-gateway/src/instance.ts";
 import type { Identify } from "../../../../tools/dev-gateway/src/state-guard.ts";
 
 export { selectInstance } from "../../../../tools/dev-gateway/src/instance.ts";
 
 export const APP_VERSION = "0.1.0";
-
-/** The default development instance's endpoint (`openclaw --dev`, loopback). */
-export const DEV_GATEWAY_URL = DEFAULT_GATEWAY_URL;
 
 export type DevGatewayConnection = {
   url: string;

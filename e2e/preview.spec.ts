@@ -50,6 +50,7 @@ type SessionRow = {
   agentId?: string;
   updatedAt?: number | null;
   archived?: boolean;
+  isMain?: boolean;
   lastMessagePreview?: string;
   totalTokens?: number;
   contextTokens?: number;
@@ -83,30 +84,23 @@ function botRow(page: Page, bot: string) {
 }
 
 /**
- * Open a bot without folding it: the open bot's row folds and unfolds, so it is
- * clicked only when its tasks are not showing and it is not a single-task row
- * that is already current.
+ * Open a bot: its row opens its main conversation and lists its tasks under it. A click never
+ * folds it (docs/design/bot-opens-main.md).
  */
 async function openBot(page: Page, bot: string) {
-  const row = botRow(page, bot);
-  const expanded = await row.getAttribute("aria-expanded");
-  const current = await row.getAttribute("aria-current");
-  if (expanded === "true" || (expanded === null && current === "true")) return;
-  await row.click();
+  await botRow(page, bot).click();
 }
 
 async function openTask(page: Page, bot: string, task: string) {
   await openBot(page, bot);
-  // A bot with one task shows no task rows: opening the bot is the whole action.
   const list = page.getByRole("list", { name: `${bot}'s tasks` });
   const rows = list.getByTestId("task");
-  if ((await rows.count()) > 0) {
-    // Past six tasks the rail lists the most recent; the rest are behind "Show all".
-    const showAll = list.getByRole("button", { name: /^Show all/ });
-    if ((await rows.filter({ hasText: task }).count()) === 0 && (await showAll.count()) > 0)
-      await showAll.click();
-    await rows.filter({ hasText: task }).first().click({ timeout: 20_000 });
-  }
+  // Past six tasks the rail lists the most recent; the rest are behind "Show all".
+  await expect(rows.first()).toBeVisible({ timeout: 20_000 });
+  const showAll = list.getByRole("button", { name: /^Show all/ });
+  if ((await rows.filter({ hasText: task }).count()) === 0 && (await showAll.count()) > 0)
+    await showAll.click();
+  await rows.filter({ hasText: task }).first().click({ timeout: 20_000 });
   await expect(page.getByRole("heading", { level: 1, name: task })).toBeVisible({
     timeout: 20_000,
   });
@@ -183,22 +177,33 @@ async function runOnGateway(botId: string, key: string, message: string): Promis
   ]);
 }
 
-/** A bot's task rows, all of them: past six the rail lists the newest, the rest behind Show all. */
+/**
+ * A bot's task rows, all of them: past six the rail lists the newest, the rest behind Show all.
+ * The bot is unfolded without being opened, so the conversation on screen stays.
+ */
 async function allTasks(page: Page, bot: string) {
-  await openBot(page, bot);
+  const row = botRow(page, bot);
+  if ((await row.getAttribute("aria-expanded")) === "false") {
+    await row.focus();
+    await page.keyboard.press("ArrowRight");
+  }
   const list = page.getByRole("list", { name: `${bot}'s tasks` });
   const showAll = list.getByRole("button", { name: /^Show all/ });
   if ((await showAll.count()) > 0) await showAll.click();
   return list.getByTestId("task");
 }
 
-/** How many tasks the gateway lists for a bot now, as the rail counts them. */
+/**
+ * How many tasks the gateway lists for a bot now, as the rail counts them: its main conversation
+ * is the bot's own row, not one of them.
+ */
 async function gatewayTaskCount(botId: string): Promise<number> {
   const { sessions } = await gatewayCall<{ sessions: SessionRow[] }>("sessions.list", {
     ...SESSION_LIST,
     limit: 500,
   });
-  return sessions.filter((row) => row.agentId === botId && !row.archived).length;
+  return sessions.filter((row) => row.agentId === botId && !row.archived && row.isMain !== true)
+    .length;
 }
 
 /**
@@ -578,7 +583,7 @@ test("a task stays read after it was opened", async ({ page }) => {
   await expect(backup).toHaveAttribute("data-unread", "false");
   await page.reload();
   await expect(page.getByTestId("bot")).toHaveCount(4, { timeout: 20_000 });
-  // Otto is restored as the open bot and is already unfolded; a click would fold it.
+  // Otto is restored as the open bot, unfolded; its row opens its main conversation.
   await openBot(page, "Otto");
   await expect(backup).toHaveAttribute("data-unread", "false");
 });
@@ -874,7 +879,7 @@ test("the rail names every bot", async ({ page }) => {
   await expect(page.getByTestId("rail-tooltip")).toHaveCount(0);
 });
 
-test("on one pane a bot unfolds in place, and folding never changes the conversation", async ({
+test("on one pane a bot opens its main conversation and Back shows its tasks; folding never changes the conversation", async ({
   page,
 }) => {
   await openShell(page);
@@ -883,18 +888,21 @@ test("on one pane a bot unfolds in place, and folding never changes the conversa
   await page.setViewportSize({ width: 600, height: 700 });
   await page.getByRole("button", { name: "Back to bots" }).click();
   await openBot(page, "Juniper");
-  await expect(botRow(page, "Juniper")).toHaveAttribute("aria-expanded", "true");
-  await expect(page.locator(".conversation")).toBeHidden();
+  await expect(page.locator(".conversation")).toBeVisible();
+  await expect(page.locator(".title-pill-task")).toHaveCount(0);
+  await page.getByRole("button", { name: "Back to bots" }).click();
   const juniperTasks = page.getByRole("list", { name: "Juniper's tasks" }).getByTestId("task");
   await juniperTasks.first().click();
   await expect(page.locator(".conversation")).toBeVisible();
   await page.getByRole("button", { name: "Back to bots" }).click();
-  await expect(botRow(page, "Juniper")).toHaveAttribute("aria-expanded", "true");
+  await expect(juniperTasks.first()).toBeVisible();
 
   // Two panes: folding the open bot keeps its conversation.
   await page.setViewportSize({ width: 1440, height: 900 });
   await openTask(page, "Otto", "Weekly backup check");
-  await botRow(page, "Otto").click();
+  // The fold shows while the pointer is over the bot.
+  await botRow(page, "Otto").hover();
+  await page.getByRole("button", { name: "Hide Otto's tasks" }).click();
   await expect(botRow(page, "Otto")).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByRole("heading", { level: 1, name: "Weekly backup check" })).toBeVisible();
 });
@@ -1660,6 +1668,35 @@ test("F-097: a typed Stop now stops the run through the gateway, as the Stop but
   expect(await runRecord(runId)).toMatchObject({ status: "error", stopReason: "rpc" });
 });
 
+test("F-097 F-071: Stop now typed behind a chosen skill is that skill's message, and the run goes on", async ({
+  page,
+}) => {
+  await openShell(page);
+  const { key } = await ownTask(page, "Stop now behind a chip");
+  await composer(page).fill("Go through the old logs. #slow 15");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("status-line")).toBeVisible();
+  const runId = await inFlightRunId(key);
+  await composer(page).click();
+  await page.keyboard.type("/weath");
+  const rows = page.getByRole("listbox", { name: "Skills and commands" }).getByRole("option");
+  await expect(rows).toHaveCount(1, { timeout: 30_000 });
+  await page.keyboard.press("Enter");
+  // A skill whose command the gateway's list was too late to name goes as "/skill weather".
+  const chip = page.getByTestId("token-chip");
+  await expect(chip).toContainText(/\/(?:skill )?weather/);
+  const command = (await chip.innerText()).includes("/skill ") ? "/skill weather" : "/weather";
+  await page.keyboard.type("Stop now");
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => gatewayHasMessage(key, `${command} Stop now`), { timeout: 30_000 })
+    .toBe(true);
+  // Not a Stop: no note says so, and the run ends as it would have.
+  await expect(stopNote(page, runId)).toHaveCount(0);
+  await expect.poll(() => gatewayIdle(key), { timeout: 60_000 }).toBe(true);
+  expect((await runRecord(runId)).stopReason).not.toBe("rpc");
+});
+
 test("F-074 F-285: a file chosen with + reaches the gateway; one over the gateway's limit stays a marked chip, holds Send until removed, and the valid 1 MiB file then sends", async ({
   page,
 }) => {
@@ -1719,10 +1756,13 @@ test("F-301: a turn the gateway fails offers Copy request ID, which copies the i
   const shown = ((await card.getByTestId("request-id").textContent()) ?? "").trim();
   // The protocol client's own id for the frame, as it set it ("<n>:<uuid>").
   expect(shown).toMatch(/^\S{8,}$/);
-  // Read when opened: what the gateway sent that ended the run, labelled as exactly that.
-  await expect(card.getByTestId("turn-error-raw")).toContainText(
-    /The (chat event|data of the agent lifecycle event) that ended the turn, as received/,
-  );
+  // Read when opened: what the gateway sent that ended the run, labelled as exactly that. Its
+  // credentials are scrubbed before it is kept, so the label no longer says "as received".
+  await expect(
+    card
+      .getByTestId("turn-error-raw")
+      .getByText(/^The (chat event|data of the agent lifecycle event) that ended the turn$/),
+  ).toBeVisible();
   await expect(card.getByTestId("run-raw")).toBeVisible();
   // One failure is shown once: no bot bubble repeats it, and nothing is "Incomplete".
   await expect(page.getByTestId("incomplete")).toHaveCount(0);
@@ -1986,7 +2026,14 @@ test("F-071: / lists a skill the person saved to their own library, as theirs, i
     await composer(page).click();
     await page.keyboard.type("/");
     await expect(rows.first()).toBeVisible({ timeout: 30_000 });
-    await expect(listed(rows)).toHaveCount(0);
+    // Offered only to attach first (the next check covers choosing it): the task doesn't have it.
+    await expect(listed(rows)).toHaveCount(1);
+    const library = (await person.request("skills.library.list", { sessionKey: before.key })) as {
+      session: { selections: Array<{ skillId: string }> };
+    };
+    expect(library.session.selections.map((each) => each.skillId)).not.toContain(
+      saved.entry.skillId,
+    );
     await page.keyboard.press("Escape");
     await composer(page).fill("");
 
@@ -2015,6 +2062,82 @@ test("F-071: / lists a skill the person saved to their own library, as theirs, i
     const reply = JSON.stringify(history.messages.filter((row) => row.role === "assistant"));
     expect(reply).toContain("Use the following explicitly referenced skills");
     expect(reply).toContain(command);
+  } finally {
+    try {
+      if (saved)
+        await person.request("skills.library.mutate", {
+          skillId: saved.entry.skillId,
+          expectedRevision: saved.entry.revision,
+          action: "remove",
+        });
+    } finally {
+      await person.close();
+    }
+  }
+});
+
+test("F-071: a skill the person saves while a task is open is offered by / in that task; choosing it attaches it, the bot has it, and Undo takes it off", async ({
+  page,
+}) => {
+  // Paired as the person before the page opens, as the check above is.
+  const person = await openOperator(
+    openInstance(INSTANCE),
+    "Clawtrate skill attach check",
+    ["operator.read", "operator.write"],
+    [],
+  );
+  await openShell(page);
+  const slug = `moon-phase-${randomBytes(3).toString("hex")}`;
+  let saved: { entry: { skillId: string; name: string; revision: string } } | null = null;
+  type Library = { session: { selections: Array<{ skillId: string }> } };
+  const selected = async (key: string) =>
+    (
+      (await person.request("skills.library.list", { sessionKey: key })) as Library
+    ).session.selections.map((each) => each.skillId);
+  try {
+    const { key, title } = newTaskName("otto", "Attach a skill");
+    await person.request("sessions.create", { key, agentId: "otto", label: title });
+    await openNewTask(page, "Otto", title);
+    saved = (await person.request("skills.library.save", {
+      expectedRevision: null,
+      slug,
+      content: `---\nname: ${slug}\ndescription: Use when someone asks about tonight's moon.\n---\n\nGive tonight's moon phase and when it rises.\n`,
+    })) as { entry: { skillId: string; name: string; revision: string } };
+    const { skillId, name: command } = saved.entry;
+    // Saved while the task was open: the gateway hasn't given the task the skill.
+    expect(await selected(key)).not.toContain(skillId);
+    const rows = page.getByRole("listbox", { name: "Skills and commands" }).getByRole("option");
+    const listed = rows.and(page.locator(`[data-name="${slug}"]`));
+    await composer(page).click();
+    await page.keyboard.type("/");
+    await expect(listed).toHaveCount(1, { timeout: 30_000 });
+    await expect(listed.locator(".composer-menu-tag")).toHaveText("Your skill");
+    await page.keyboard.type(slug);
+    await expect(rows).toHaveCount(1);
+    await page.keyboard.press("Enter");
+    const line = page.getByTestId("skill-attached");
+    await expect(line).toContainText(`Attached ${slug} to this task.`, { timeout: 30_000 });
+    await expect(page.getByTestId("token-chip")).toHaveText(new RegExp(`Your skill\\s*${slug}`));
+    await expect(page.getByTestId("token-chip")).not.toHaveAttribute("aria-busy");
+    expect(await selected(key)).toContain(skillId);
+    await page.keyboard.type("for tonight");
+    await page.keyboard.press("Enter");
+    // The gateway ran the skill in this task: the model was told to read it.
+    await expect
+      .poll(() => gatewayHasMessage(key, `/skill ${command} for tonight`), { timeout: 30_000 })
+      .toBe(true);
+    await expect.poll(() => gatewayIdle(key), { timeout: 60_000 }).toBe(true);
+    const history = await gatewayCall<{ messages: Array<{ role: string; content?: unknown }> }>(
+      "chat.history",
+      { sessionKey: key, limit: 10 },
+    );
+    const reply = JSON.stringify(history.messages.filter((row) => row.role === "assistant"));
+    expect(reply).toContain("Use the following explicitly referenced skills");
+    expect(reply).toContain(command);
+
+    await line.getByRole("button", { name: `Undo: attached ${slug} to this task` }).click();
+    await expect(line).toContainText(`Detached ${slug} from this task.`, { timeout: 30_000 });
+    expect(await selected(key)).not.toContain(skillId);
   } finally {
     try {
       if (saved)
@@ -2887,15 +3010,47 @@ test("F-528 F-529 F-530: by default a real run shows no card: the status line na
   await expect(run.locator(".run-actions")).toContainText("Read 5 files · 6 reads");
 });
 
+/** F-551's run, and the reply the scripted model ends it with. */
+const NOTES_RUN = "Look for my old notes. #think #tool-fail";
+const NOTES_REPLY = "That file does not exist, so the step failed. I will carry on without it.";
+
+/**
+ * Watches the page from now on, at every change: whether the status line has shown, and each
+ * count of bubbles that say `text` whole, as it changes. A moment between two polls is not missed.
+ */
+async function watchConversation(page: Page, text: string) {
+  type Seen = { status: boolean; counts: number[] };
+  await page.evaluate((text) => {
+    const seen: Seen = { status: false, counts: [] };
+    (window as unknown as { conversationSeen: Seen }).conversationSeen = seen;
+    const look = () => {
+      if (document.querySelector('[data-testid="status-line"]')) seen.status = true;
+      const count = [...document.querySelectorAll(".transcript .bubble")].filter(
+        (bubble) => bubble.textContent?.trim() === text,
+      ).length;
+      if (seen.counts.at(-1) !== count) seen.counts.push(count);
+    };
+    look();
+    new MutationObserver(look).observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    });
+  }, text);
+  return () =>
+    page.evaluate(() => (window as unknown as { conversationSeen: Seen }).conversationSeen);
+}
+
 test("F-551: by default a real run shows no thinking and no failed action, which its run line counts, the same after a reload; Show thinking in Settings → Advanced brings the thinking back", async ({
   page,
 }) => {
   await openShell(page);
   const { title } = await ownTaskOf(page, "pip", "Pip", "Think, then look for notes");
-  await composer(page).fill("Look for my old notes. #think #tool-fail");
+  const reply = NOTES_REPLY;
+  const seen = await watchConversation(page, reply);
+  await composer(page).fill(NOTES_RUN);
   await page.keyboard.press("Enter");
   const transcript = page.getByTestId("transcript");
-  const reply = "That file does not exist, so the step failed. I will carry on without it.";
   // The run is its words and one line: no reasoning, and the failed action is in the line.
   const quiet = async () => {
     await expect(transcript.getByText(reply, { exact: true })).toBeVisible({ timeout: 30_000 });
@@ -2910,6 +3065,9 @@ test("F-551: by default a real run shows no thinking and no failed action, which
       run.locator('.run-actions details.card.action[data-status="failed"]'),
     ).toBeVisible();
   };
+  // The run has started before its status line is waited out: a look right after Enter comes
+  // before the line is drawn (#912).
+  await expect.poll(async () => (await seen()).status, { timeout: 30_000 }).toBe(true);
   await expect(page.getByTestId("status-line")).toHaveCount(0, { timeout: 30_000 });
   await quiet();
   // From the gateway's history, the same.
@@ -2927,6 +3085,25 @@ test("F-551: by default a real run shows no thinking and no failed action, which
   await expect(toggle).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Escape");
   await expect(transcript.locator("details.thought").first()).toBeVisible();
+});
+
+test("F-095: a real run's reply stays on screen from its last words until history's row of it is drawn", async ({
+  page,
+}) => {
+  // At the run's end the conversation draws the reply from history's row instead of the run.
+  // History is read 1 to 150 ms after the end; the run's reply stays drawn until then (#912).
+  await openShell(page);
+  await ownTaskOf(page, "pip", "Pip", "Keep the answer in view");
+  const seen = await watchConversation(page, NOTES_REPLY);
+  await composer(page).fill(NOTES_RUN);
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await seen()).status, { timeout: 30_000 }).toBe(true);
+  await expect(page.getByTestId("status-line")).toHaveCount(0, { timeout: 30_000 });
+  // History's row draws it now, not the run.
+  await expect(page.getByTestId("live-turn")).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.getByText(NOTES_REPLY, { exact: true })).toHaveCount(1);
+  // Whole once, and never off screen or doubled after.
+  expect((await seen()).counts).toEqual([0, 1]);
 });
 
 /** The action cards' and folds' lines in a transcript, in order. */

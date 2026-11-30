@@ -26,13 +26,23 @@ import {
 import type { BotGuidesAnswer } from "../src/guides.ts";
 import { ADMIN_SCOPES, INTERACTIVE_SCOPES } from "../src/scopes.ts";
 import { parseBridgeCommand } from "../src/bridge.ts";
-import { agentEvent, grantingGateway, openTask } from "./client-harness.ts";
+import { agentEvent, grantingGateway, openTask as openNamedTask } from "./client-harness.ts";
 import { GatewayError, memoryStorage, sleep, testHost, tokenKey, until } from "./fake-gateway.ts";
 import { GatewayProtocolRequestError } from "@openclaw/gateway-client/browser";
 import { ClawtrateClient, CONNECTION_CHANGED, ROUTE_IDENTITY_CHANGED } from "../src/client.ts";
 import { PUBLISHED_SECTIONS } from "./guides-published.ts";
 import { V2_SECTION, v2Pass } from "./guides-build-v2.ts";
+import { V3_SECTION, v3Pass } from "./guides-build-v3.ts";
 import { FAST, URL_A } from "./client-harness.ts";
+
+/** The harness's task on a gateway that names itself only once it is given files (`withFiles`). */
+const openTask = (options: Parameters<typeof openNamedTask>[0] = {}) => {
+  const gateway = options.gateway ?? grantingGateway();
+  gateway.handlers["gateway.identity.get"] ??= () => {
+    throw new GatewayError({ code: "UNKNOWN_METHOD", message: "gateway.identity.get" });
+  };
+  return openNamedTask({ ...options, gateway });
+};
 
 const hash = (text: string) => sha256Hex(utf8Bytes(text));
 /** What the section adds to each prompt, with the blank line after it. */
@@ -135,7 +145,7 @@ function fakeFiles(
 describe("the section", () => {
   it("is the two guides between Clawtrate's markers, says changes inside it are replaced, and is bounded", () => {
     const lines = GUIDES_SECTION.split("\n");
-    expect(lines[0]).toMatch(/^<!-- clawtrate:guides begin v3 sha256=[a-f0-9]{64} -->$/);
+    expect(lines[0]).toMatch(/^<!-- clawtrate:guides begin v4 sha256=[a-f0-9]{64} -->$/);
     expect(lines[1]).toBe(GUIDES_NOTICE);
     expect(GUIDES_NOTICE).toBe(
       "<!-- Added by Clawtrate, which keeps it current. Changes inside this section are replaced, so edit outside it. -->",
@@ -147,8 +157,8 @@ describe("the section", () => {
     expect(GUIDES_SECTION.split(VOICE_GUIDE)).toHaveLength(2);
     expect(GUIDES_SECTION.split(WHERE_GUIDE)).toHaveLength(2);
     // It is in every run's prompt: bounded.
-    expect(GUIDES_SIZE).toBe(3_978);
-    expect(GUIDES_SIZE).toBeLessThanOrEqual(4_000);
+    expect(GUIDES_SIZE).toBe(4_078);
+    expect(GUIDES_SIZE).toBeLessThanOrEqual(4_100);
   });
 
   it("is added at the top, and every other byte of the file stays as it was", () => {
@@ -280,7 +290,7 @@ describe("the section", () => {
         `^<!-- clawtrate:guides begin v${GUIDES_VERSION} sha256=${GUIDES_PINNED_SHA256}[a-f0-9]{48} -->$`,
       ),
     );
-    expect(GUIDES_VERSION).toBe(3);
+    expect(GUIDES_VERSION).toBe(4);
   });
 });
 
@@ -419,6 +429,39 @@ describe("keeping the section current", () => {
       // Settled: this version, and neither build writes it again.
       expect(files.store.get("pip"), name).toBe(withSection(BOT_FILE));
       expect(v2Pass(files.store.get("pip")!), name).toBeNull();
+      const before = files.sets.length;
+      await keepGuidesCurrent(files.request);
+      expect(files.sets, name).toHaveLength(before);
+    }
+  });
+
+  it("version 3's build and this one, taking turns on one file, write at most twice and then leave it", async () => {
+    // The released version 3 build's own parser and rule (guides-build-v3.ts), as it shipped.
+    const v3 = PUBLISHED_SECTIONS.find((each) => each.version === 3)!.section;
+    expect(V3_SECTION).toBe(v3);
+    const starts = {
+      "no section": BOT_FILE,
+      "version 3's": `${v3}\n${BOT_FILE}`,
+      "version 3's, edited": `${v3.replace("Be warm", "Be bold")}\n${BOT_FILE}`,
+      "this version's": withSection(BOT_FILE),
+      "this version's, edited": edited(),
+    };
+    for (const [name, start] of Object.entries(starts)) {
+      const files = fakeFiles({ pip: start });
+      let v3Writes = 0;
+      for (let round = 0; round < 4; round += 1) {
+        // The older build's device, then this build's, on the same file.
+        const written = v3Pass(files.store.get("pip")!);
+        if (written !== null) {
+          files.store.set("pip", written);
+          v3Writes += 1;
+        }
+        await keepGuidesCurrent(files.request);
+      }
+      expect(v3Writes + files.sets.length, name).toBeLessThanOrEqual(2);
+      // Settled: this version, and neither build writes it again.
+      expect(files.store.get("pip"), name).toBe(withSection(BOT_FILE));
+      expect(v3Pass(files.store.get("pip")!), name).toBeNull();
       const before = files.sets.length;
       await keepGuidesCurrent(files.request);
       expect(files.sets, name).toHaveLength(before);
@@ -674,6 +717,213 @@ describe("the gateway's length limit", () => {
     const all = fakeFiles({ pip: file }, {}, {}, { agents: { list: [{ id: "Pip" }] } });
     await keepGuidesCurrent(all.request);
     expect(all.sets).toHaveLength(1);
+  });
+});
+
+describe("workspace folders", () => {
+  /**
+   * A gateway with workspace paths as `agents.list` reports them, an optional case-folding disk,
+   * and one config per `config.get` (the last one repeats).
+   */
+  function fakeWorkspaceFiles(
+    bots: { id: string; workspace?: string }[],
+    files: Record<string, string | null>,
+    config: Record<string, unknown> | Record<string, unknown>[] = {},
+    foldCase = false,
+  ) {
+    const normalize = (path: string) => (foldCase ? path.toLowerCase() : path);
+    const configs = Array.isArray(config) ? [...config] : [config];
+    const store = new Map<string, string | null>(
+      Object.entries(files).map(([path, content]) => [normalize(path), content]),
+    );
+    const byId = new Map(bots.map((bot) => [bot.id, bot.workspace ?? bot.id]));
+    const gets: string[] = [];
+    const setAttempts: string[] = [];
+    const conflicts: string[] = [];
+    const sets: { agentId: string; content: string }[] = [];
+    const request = async (method: string, params: unknown) => {
+      const p = params as Record<string, unknown>;
+      if (method === "agents.list")
+        return {
+          defaultId: bots[0]?.id ?? "main",
+          mainKey: "main",
+          scope: "per-sender",
+          agents: bots.map(({ id, workspace }) =>
+            workspace === undefined ? { id } : { id, workspace },
+          ),
+        };
+      if (method === "config.get")
+        return {
+          config: configs.length > 1 ? configs.shift() : configs[0],
+          hash: "h",
+          valid: true,
+          configRevisionHash: "r1",
+          appliedConfigHash: "r1",
+        };
+      const agentId = p.agentId as string;
+      const key = normalize(byId.get(agentId) ?? agentId);
+      const content = store.get(key) ?? null;
+      if (method === "agents.files.get") {
+        gets.push(agentId);
+        return {
+          file:
+            content === null
+              ? { name: "AGENTS.md", missing: true }
+              : { name: "AGENTS.md", content, hash: hash(content) },
+        };
+      }
+      if (method === "agents.files.set") {
+        setAttempts.push(agentId);
+        const held =
+          content === null ? p.expectedMissing === true : p.expectedHash === hash(content);
+        if (!held) {
+          conflicts.push(agentId);
+          throw Object.assign(new Error("file changed"), {
+            details: { type: "agent_file_conflict", name: "AGENTS.md" },
+          });
+        }
+        store.set(key, p.content as string);
+        sets.push({ agentId, content: p.content as string });
+        return { ok: true };
+      }
+      throw new Error(`unknown method ${method}`);
+    };
+    return { request, store, gets, setAttempts, conflicts, sets };
+  }
+
+  it("case-only spellings stay two groups, each held to the lowest limit across both", async () => {
+    const bots = [
+      { id: "pip", workspace: "/srv/bots" },
+      { id: "otto", workspace: "/srv/Bots" },
+    ];
+    const config = { agents: { list: [{ id: "pip" }, { id: "otto", bootstrapMaxChars: 10_000 }] } };
+
+    // On a case-sensitive disk each spelling keeps its own file current.
+    const bothShort = fakeWorkspaceFiles(
+      bots,
+      { "/srv/bots": BOT_FILE, "/srv/Bots": "# Otto\n" },
+      config,
+    );
+    expect((await readGuideFolders(bothShort.request)).map((f) => f.bots)).toEqual([
+      ["pip"],
+      ["otto"],
+    ]);
+    expect(await keepGuidesCurrent(bothShort.request)).toEqual({
+      errors: [],
+      wrote: true,
+      missing: [],
+    });
+    expect(bothShort.sets.map((s) => s.agentId)).toEqual(["pip", "otto"]);
+    expect(bothShort.store.get("/srv/bots")).toBe(withSection(BOT_FILE));
+    expect(bothShort.store.get("/srv/Bots")).toBe(withSection("# Otto\n"));
+
+    // Pip's file (9,500 chars) fits Pip's 20,000 limit, but is held to Otto's 10,000 limit.
+    const long = `# Bots\n${"x".repeat(9_500)}\n`;
+    const bothLong = fakeWorkspaceFiles(bots, { "/srv/bots": long, "/srv/Bots": long }, config);
+    expect((await readGuideFolders(bothLong.request)).map((f) => [f.bots, f.long])).toEqual([
+      [["pip"], true],
+      [["otto"], true],
+    ]);
+    await keepGuidesCurrent(bothLong.request);
+    await keepGuidesCurrent(bothLong.request, "pip");
+    expect(bothLong.sets).toEqual([]);
+
+    // When only Otto's file is too long, Pip's short file still gets the section under the 10,000 limit.
+    const mixed = fakeWorkspaceFiles(bots, { "/srv/bots": BOT_FILE, "/srv/Bots": long }, config);
+    expect((await readGuideFolders(mixed.request)).map((f) => [f.bots, f.long])).toEqual([
+      [["pip"], false],
+      [["otto"], true],
+    ]);
+    await keepGuidesCurrent(mixed.request);
+    expect(mixed.sets.map((s) => s.agentId)).toEqual(["pip"]);
+  });
+
+  it("a case-only sibling's limit holds at the first check and at the one before the write", async () => {
+    const bots = [
+      { id: "pip", workspace: "/srv/bots" },
+      { id: "otto", workspace: "/srv/Bots" },
+    ];
+    const ottoAt = (limit: number) => ({
+      agents: { list: [{ id: "pip" }, { id: "otto", bootstrapMaxChars: limit }] },
+    });
+    // With the section, this fits Pip's own 20,000 limit but not 10,000.
+    const long = `# Bots\n${"x".repeat(9_500)}\n`;
+
+    const lowFirst = fakeWorkspaceFiles(bots, { "/srv/bots": long }, [
+      ottoAt(10_000),
+      ottoAt(20_000),
+    ]);
+    await keepGuidesCurrent(lowFirst.request, "pip");
+    expect(lowFirst.sets).toEqual([]);
+
+    const lowLast = fakeWorkspaceFiles(bots, { "/srv/bots": long }, [
+      ottoAt(20_000),
+      ottoAt(10_000),
+    ]);
+    await keepGuidesCurrent(lowLast.request, "pip");
+    expect(lowLast.sets).toEqual([]);
+
+    const neverLow = fakeWorkspaceFiles(bots, { "/srv/bots": long }, [
+      ottoAt(20_000),
+      ottoAt(20_000),
+    ]);
+    await keepGuidesCurrent(neverLow.request, "pip");
+    expect(neverLow.sets.map((s) => s.agentId)).toEqual(["pip"]);
+  });
+
+  it("on a fake gateway whose files fold case, the second group's write is refused on its hash, re-reads current, and writes nothing more", async () => {
+    const bots = [
+      { id: "pip", workspace: "/srv/bots" },
+      { id: "otto", workspace: "/srv/Bots" },
+    ];
+    const folded = fakeWorkspaceFiles(bots, { "/srv/bots": BOT_FILE }, {}, true);
+
+    // Hold both groups' initial reads until both have the original hash, then let Pip write first.
+    let initialReads = 0;
+    let releaseReads = () => {};
+    const bothRead = new Promise<void>((resolve) => (releaseReads = resolve));
+    let releaseSecondWrite = () => {};
+    const firstWrote = new Promise<void>((resolve) => (releaseSecondWrite = resolve));
+    const racing = async (method: string, params: unknown) => {
+      const p = params as Record<string, unknown>;
+      if (method === "agents.files.get" && initialReads < 2) {
+        const answer = await folded.request(method, params);
+        initialReads += 1;
+        if (initialReads === 2) releaseReads();
+        await bothRead;
+        return answer;
+      }
+      if (method === "agents.files.set" && p.agentId === "otto") {
+        await firstWrote;
+        return folded.request(method, params);
+      }
+      const answer = await folded.request(method, params);
+      if (method === "agents.files.set" && p.agentId === "pip") releaseSecondWrite();
+      return answer;
+    };
+
+    const [first, second] = await Promise.all([
+      keepGuidesCurrent(racing, "pip"),
+      keepGuidesCurrent(racing, "otto"),
+    ]);
+    expect(first).toEqual({ errors: [], wrote: true, missing: [] });
+    expect(second).toEqual({ errors: [], wrote: false, missing: [] });
+    expect(folded.sets.map((s) => s.agentId)).toEqual(["pip"]);
+    expect(folded.setAttempts).toEqual(["pip", "otto"]);
+    expect(folded.conflicts).toEqual(["otto"]);
+    expect(folded.gets.filter((id) => id === "otto")).toHaveLength(2);
+    expect(folded.store.get("/srv/bots")).toBe(withSection(BOT_FILE));
+
+    // In one sequential pass, the second group reads the already-current file and writes nothing.
+    const sequential = fakeWorkspaceFiles(bots, { "/srv/bots": BOT_FILE }, {}, true);
+    expect(await keepGuidesCurrent(sequential.request)).toEqual({
+      errors: [],
+      wrote: true,
+      missing: [],
+    });
+    expect(sequential.sets.map((s) => s.agentId)).toEqual(["pip"]);
+    expect(sequential.conflicts).toEqual([]);
+    expect(sequential.store.get("/srv/bots")).toBe(withSection(BOT_FILE));
   });
 });
 
@@ -1245,7 +1495,7 @@ describe("the guides in the client", () => {
 // so it is brought up to date by itself under the same rules as any write.
 describe("the sections earlier builds wrote", () => {
   it("each is pinned, of a lower version, and reads as Clawtrate's own, unedited and older", () => {
-    expect(PUBLISHED_SECTIONS.map((each) => each.version)).toEqual([1, 2]);
+    expect(PUBLISHED_SECTIONS.map((each) => each.version)).toEqual([1, 2, 3]);
     for (const { version, pin, section } of PUBLISHED_SECTIONS) {
       expect(section.split("\n")[0]).toMatch(
         new RegExp(`^<!-- clawtrate:guides begin v${version} sha256=${pin}[a-f0-9]{48} -->$`),
@@ -1257,13 +1507,26 @@ describe("the sections earlier builds wrote", () => {
 
   it("version 3 changes only the notice: it names no switch, and says edits inside are replaced", () => {
     const v2 = PUBLISHED_SECTIONS.find((each) => each.version === 2)!.section;
+    const v3 = PUBLISHED_SECTIONS.find((each) => each.version === 3)!.section;
     const body = (section: string) => section.slice(section.indexOf("## How you talk"));
-    expect(body(v2)).toBe(body(GUIDES_SECTION));
+    expect(body(v2)).toBe(body(v3));
     expect(v2).toContain("Turn it off in Clawtrate: Settings, Conversation.");
-    expect(GUIDES_SECTION.length - v2.length).toBe(12);
+    expect(v3).toContain(GUIDES_NOTICE);
+    expect(v3.length - v2.length).toBe(12);
     // Written over only within its bound, and a file with only the section is far from the cut.
     expect(GUIDES_SECTION.length).toBeLessThanOrEqual(MAX_SECTION_SPAN_CHARS);
     expect(guidesWouldBeCut(withSection(""), GUIDES_LONG_CHARS)).toBe(false);
+  });
+
+  it("version 4 adds only one sentence: a start refused for its model is started again on an allowed one", () => {
+    const v3 = PUBLISHED_SECTIONS.find((each) => each.version === 3)!.section;
+    const sentence =
+      " If it's refused because its model isn't allowed, start it again with `model` set to an allowed one.";
+    expect(WHERE_GUIDE).toContain(
+      `so don't send a link.${sentence} If you only think a task would help, ask first and wait for a yes.`,
+    );
+    const inner = (section: string) => section.split("\n").slice(1).join("\n");
+    expect(inner(GUIDES_SECTION).replace(sentence, "")).toBe(inner(v3));
   });
 
   it("an unedited one is brought up to date, and nothing else in the file changes", async () => {

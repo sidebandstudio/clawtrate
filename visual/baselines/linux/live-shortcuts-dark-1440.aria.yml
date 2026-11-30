@@ -30,7 +30,7 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
@@ -120,6 +120,8 @@
   - definition: Send from anywhere in the window
   - term: ⌘.
   - definition: Stop
+  - term: Esc
+  - definition: Stop, from the message field
   - term: ⌘J
   - definition: Go to what needs you
   - term: ⌘I

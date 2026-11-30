@@ -57,7 +57,9 @@ jobs:
     name: latest scenarios
     needs: resolve
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The locked account's rate-limit retries took about 9 to 10 minutes on 2026.11.10 and
+    # 2026.11.11. The account checks took 20 minutes in all on 2026.11.11.
+    timeout-minutes: 45
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       OPENCLAW_UNDER_TEST: ${{ needs.resolve.outputs.version }}
@@ -80,7 +82,7 @@ jobs:
       - if: ${{ !cancelled() }}
         run: OPENCLAW_PACKAGE_DIR="$(npm root --global)/openclaw" pnpm exec vitest run test/croner-gateway.test.ts
 
-  # The same three runners and lists as ci.yml's e2e job.
+  # The same six runners and lists as ci.yml's e2e job.
   e2e:
     name: latest e2e (${{ matrix.shard }})
     needs: resolve
@@ -91,7 +93,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6

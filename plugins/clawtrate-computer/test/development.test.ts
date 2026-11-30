@@ -65,7 +65,10 @@ function instance(name = "computer") {
       gatewayPid: process.pid,
     }),
   );
-  vi.stubEnv("HOME", home);
+  // As the dev-gateway tool runs the gateway: the person's home as OPENCLAW_HOME, a home of the
+  // instance's own as HOME.
+  vi.stubEnv("HOME", join(stateDir, "home"));
+  vi.stubEnv("OPENCLAW_HOME", home);
   vi.stubEnv("OPENCLAW_STATE_DIR", stateDir);
   vi.stubEnv("OPENCLAW_PROFILE", `clawtrate-dev-${name}`);
   return { home, stateDir, copy };

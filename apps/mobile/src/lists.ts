@@ -1,7 +1,18 @@
 // What Home and a bot's task list show, from the engine's state.
 // Pure, so the unit tests cover it.
 
-import { listedBots, listedTasks, type Bot, type ClawtrateState, type Task } from "@clawtrate/core";
+import {
+  gatewayBotHidden,
+  listedBots,
+  listedTasks,
+  taskWithoutQuietLines,
+  updateNoticeScope,
+  type Bot,
+  type ClawtrateState,
+  type SidebarPrefs,
+  type Task,
+} from "@clawtrate/core";
+import { gatewayOwnsUnread } from "./presentation/access.ts";
 import { arrange, fromSidebar, type RosterPrefs } from "./presentation/arrangement.ts";
 import {
   botLabel,
@@ -12,9 +23,10 @@ import {
   taskState,
   taskTime,
   TASK_WORDS,
+  waitingWords,
   type RunState,
 } from "./presentation/summary.ts";
-import { isUnread, type SeenMap } from "../../../packages/ui/src/unread.ts";
+import { isUnread, unreadSeenOf, type SeenMap } from "../../../packages/ui/src/unread.ts";
 
 export type BotRow = {
   bot: Bot;
@@ -36,6 +48,8 @@ export type HomeModel = {
   pinned: BotRow[];
   rows: BotRow[];
   sections: Array<{ name: string; rows: BotRow[] }>;
+  /** Hidden bots, apart at the foot: they keep working (F-027). */
+  hidden: BotRow[];
 };
 
 /** No arrangement on the gateway: no pins, nothing hidden, the most recent activity first. */
@@ -52,20 +66,45 @@ export const TASKS_FAILED = "Couldn't load tasks";
 
 /**
  * A task as a row on this phone may say it: a run counts as present only while
- * connected with discovery ready, and this read-only connection cannot answer
- * what a task waits for.
+ * connected with discovery ready. A task that waits for an answer to a bot's
+ * question waits for you, as the card in its chat does (F-292); one that waits
+ * for an approval doesn't say so, since this phone shows no approval card.
  */
 function rowTask(task: Task, current: boolean): Task {
+  if (task.status === "waiting" && current && task.waitingFor === "question") return task;
   if (task.status === "waiting" || (!current && task.status === "running"))
     return { ...task, status: "idle" };
   return task;
 }
 
-export function botRow(state: ClawtrateState, bot: Bot, seen: SeenMap, now: number): BotRow {
+/**
+ * What this phone read, for unread: nothing on a connection that writes, where the gateway's
+ * marks alone count, as the desktop's (`gatewayOwnsUnread`); else its own memory, past the quiet
+ * lines the gateway vouches for, as the desktop's on a read-only connection (`unreadSeenOf`,
+ * F-560, F-590).
+ */
+export function unreadSeenOnPhone(state: ClawtrateState, seen: SeenMap): SeenMap {
+  return unreadSeenOf(seen, gatewayOwnsUnread(state.connection), state);
+}
+
+export function botRow(
+  state: ClawtrateState,
+  bot: Bot,
+  seen: SeenMap,
+  now: number,
+  unreadSeen: SeenMap,
+): BotRow {
   const known = state.tasksByBot[bot.id];
   const current = state.connection.status === "connected" && state.discovery.status === "ready";
-  const tasks = (known ?? []).map((task) => rowTask(task, current));
-  const summary = summarize(tasks, seen, null);
+  // A quiet line is not what the bot said: the preview is what came before it.
+  const scope = updateNoticeScope(state);
+  const tasks = (known ?? []).map((task) =>
+    rowTask(
+      taskWithoutQuietLines(task, state.transcripts[task.key], scope, state.quietTails?.[task.key]),
+      current,
+    ),
+  );
+  const summary = summarize(tasks, seen, null, unreadSeen);
   // No list yet, and none to come until discovery is ready: no count to claim.
   const unknown = known === undefined && state.discovery.status !== "ready";
   return {
@@ -80,7 +119,7 @@ export function botRow(state: ClawtrateState, bot: Bot, seen: SeenMap, now: numb
         : unknown
           ? TASK_WORDS.loading
           : botPreview(tasks, summary, state.discovery.status === "loading"),
-    waiting: false,
+    waiting: waitingWords(tasks) !== null,
     unread: summary.unread,
     state: summary.state,
     spoken: unknown
@@ -91,21 +130,24 @@ export function botRow(state: ClawtrateState, bot: Bot, seen: SeenMap, now: numb
 
 /**
  * Home: pinned bots as tiles, then the rows, then the user's sections, in the
- * arrangement the gateway keeps for its user, ordered by recent activity.
- * Hidden bots are not listed, nor, as on the desktop (F-562), the gateway's own
- * bot while another exists and "Show the gateway's own bot" is off: it comes
- * back while one of its tasks waits on the person, and stays while the person
- * keeps it open (`kept`).
+ * arrangement shown (`arrangement`: the gateway's for its user by default, or
+ * this phone's own, components/BotActions.tsx), ordered by recent activity.
+ * Hidden bots are apart, for the foot. Not listed, as on the desktop (F-562), is
+ * the gateway's own bot while another exists and "Show the gateway's own bot"
+ * is off: it comes back while one of its tasks waits on the person, and stays
+ * while the person keeps it (`kept`, `keptAfterOpening`).
  */
 export function homeModel(
   state: ClawtrateState,
   seen: SeenMap,
   now: number,
   kept: string | null = null,
+  arrangement: SidebarPrefs | null = state.sidebar?.prefs ?? null,
 ): HomeModel {
-  const prefs = state.sidebar?.prefs ? fromSidebar(state.sidebar.prefs, "recent") : DEFAULT_PREFS;
+  const prefs = arrangement ? fromSidebar(arrangement, "recent") : DEFAULT_PREFS;
   const arranged = arrange(listedBots(state, kept), listedTasks(state, kept), prefs);
-  const row = (bot: Bot) => botRow(state, bot, seen, now);
+  const unreadSeen = unreadSeenOnPhone(state, seen);
+  const row = (bot: Bot) => botRow(state, bot, seen, now, unreadSeen);
   return {
     pinned: arranged.pinned.map(row),
     rows: arranged.list.map(row),
@@ -113,7 +155,26 @@ export function homeModel(
       name: section.name,
       rows: section.bots.map(row),
     })),
+    hidden: arranged.hidden.map(row),
   };
+}
+
+/**
+ * The bot Home keeps listed after the person opens `botId`, as the desktop keeps
+ * the bot open (F-562): the gateway's own bot when the rule leaves it out, so
+ * shown only because it waits, and the bot already kept when it is opened again.
+ * A bot the switch lists isn't kept, so turning the switch off takes it off
+ * Home. Opening another bot lets the kept one go.
+ */
+export function keptAfterOpening(
+  state: Pick<ClawtrateState, "bots" | "showGatewayBot">,
+  kept: string | null,
+  botId: string,
+): string | null {
+  const opened = state.bots.find((bot) => bot.id === botId);
+  const leftOut =
+    opened !== undefined && gatewayBotHidden(opened, state.bots, state.showGatewayBot === true);
+  return kept === botId || leftOut ? botId : null;
 }
 
 export type TaskRow = {
@@ -126,12 +187,21 @@ export type TaskRow = {
   spoken: string;
 };
 
-/** A bot's task rows, newest activity first, as the engine orders them. */
-export function taskRows(tasks: Task[], seen: SeenMap, now: number, current = true): TaskRow[] {
+/**
+ * A bot's task rows, newest activity first, as the engine orders them. `unreadSeen` is what this
+ * phone read, for unread (`unreadSeenOnPhone`).
+ */
+export function taskRows(
+  tasks: Task[],
+  seen: SeenMap,
+  now: number,
+  current = true,
+  unreadSeen: SeenMap = seen,
+): TaskRow[] {
   return tasks.map((task) => {
     const shown = rowTask(task, current);
     const state = taskState(shown, seen, null);
-    const unread = isUnread(task, seen);
+    const unread = isUnread(task, unreadSeen);
     return {
       task,
       title: task.title,

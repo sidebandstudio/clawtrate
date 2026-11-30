@@ -87,12 +87,6 @@
   margin: 0;
 }
 
-.computer-plugin-note {
-  max-width: 40ch;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-}
-
 .screen {
   position: relative;
   display: grid;
@@ -867,4 +861,20 @@
 [data-input="touch"] .zoom-controls .icon-button {
   width: 44px;
   height: 44px;
+}
+
+/* Failures that read the same, in a row, as one row: how many there were (#1243). */
+.action-count {
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+/* A plain statement of what is wrong, with the gateway's reason behind its "i" (#1243). */
+.computer-failure {
+  margin: 0 0 8px;
+}
+
+.computer-failure .files-alert {
+  margin: 0;
 }

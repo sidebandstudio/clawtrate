@@ -291,8 +291,6 @@ export const BROWSER_CONFIG = {
   },
 };
 
-export type Host = Awaited<ReturnType<typeof load>>;
-
 /**
  * Register the plugin on a fake host. `hostConfig` is the gateway config
  * the plugin reads; `current` replaces what `api.runtime.config.current()`

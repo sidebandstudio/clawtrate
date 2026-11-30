@@ -20,6 +20,7 @@ import {
   cannotKeep,
   CHECKIN_BOT_DELETED,
   MAX_CHECKIN_PROMPT_CHARS,
+  randomId,
   sameStamp,
   type Bot,
   type CheckInsState,
@@ -30,6 +31,7 @@ import {
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
 import { Avatar } from "../Avatar.tsx";
+import { Deferred } from "../PanelBoundary.tsx";
 import { CheckIcon, CloseIcon } from "../icons.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { AdminBar, GrantedBar, Note, Select, useGranted } from "../bots/parts.tsx";
@@ -148,64 +150,68 @@ export function useCheckInsSection({
           </Note>
         )}
         <div className="ci-list" data-testid="check-ins">
-          {bots.map((bot) => {
-            if (!checkIns.readBotIds?.includes(bot.id)) return null;
-            const job = jobOf(bot.id);
-            const next =
-              job?.enabled && checkIns.scheduler !== false && job.nextRunAtMs !== null
-                ? `Next scheduled attempt ${clock(job.nextRunAtMs)}`
-                : null;
-            return (
-              <section
-                key={bot.id}
-                className="ci-block"
-                aria-labelledby={`ci-${bot.id}`}
-                data-testid="check-in"
-                data-bot={bot.id}
-              >
-                <div className="ci-head">
-                  <Avatar bot={bot} className="ci-avatar" />
-                  <h4 id={`ci-${bot.id}`}>{bot.name}</h4>
-                  {!asRoutines && <span className="ci-summary">{summary(job)}</span>}
-                  {admin && !asRoutines && (
-                    <button
-                      type="button"
-                      className="button"
-                      data-size="sm"
-                      aria-label={`Change ${bot.name}'s check-ins`}
-                      disabled={checkIns.stamp?.gatewayId == null}
-                      onClick={() => edit(bot)}
-                    >
-                      Change
-                    </button>
-                  )}
-                </div>
-                {asRoutines ? (
-                  <p data-testid="check-in-text">
-                    {AS_ROUTINES}
-                    {openRoutines && (
-                      <>
-                        {" "}
+          <Deferred
+            render={() =>
+              bots.map((bot) => {
+                if (!checkIns.readBotIds?.includes(bot.id)) return null;
+                const job = jobOf(bot.id);
+                const next =
+                  job?.enabled && checkIns.scheduler !== false && job.nextRunAtMs !== null
+                    ? `Next scheduled attempt ${clock(job.nextRunAtMs)}`
+                    : null;
+                return (
+                  <section
+                    key={bot.id}
+                    className="ci-block"
+                    aria-labelledby={`ci-${bot.id}`}
+                    data-testid="check-in"
+                    data-bot={bot.id}
+                  >
+                    <div className="ci-head">
+                      <Avatar bot={bot} className="ci-avatar" />
+                      <h4 id={`ci-${bot.id}`}>{bot.name}</h4>
+                      {!asRoutines && <span className="ci-summary">{summary(job)}</span>}
+                      {admin && !asRoutines && (
                         <button
                           type="button"
-                          className="link-button"
-                          data-testid="check-in-routines"
-                          onClick={() => openRoutines(bot.id)}
+                          className="button"
+                          data-size="sm"
+                          aria-label={`Change ${bot.name}'s check-ins`}
+                          disabled={checkIns.stamp?.gatewayId == null}
+                          onClick={() => edit(bot)}
                         >
-                          {bot.name}'s routines
+                          Change
                         </button>
-                      </>
+                      )}
+                    </div>
+                    {asRoutines ? (
+                      <p data-testid="check-in-text">
+                        {AS_ROUTINES}
+                        {openRoutines && (
+                          <>
+                            {" "}
+                            <button
+                              type="button"
+                              className="link-button"
+                              data-testid="check-in-routines"
+                              onClick={() => openRoutines(bot.id)}
+                            >
+                              {bot.name}'s routines
+                            </button>
+                          </>
+                        )}
+                      </p>
+                    ) : (
+                      <p data-testid="check-in-text">
+                        {sentence(bot.name, job, checkIns.settings, checkIns.defaults)}
+                      </p>
                     )}
-                  </p>
-                ) : (
-                  <p data-testid="check-in-text">
-                    {sentence(bot.name, job, checkIns.settings, checkIns.defaults)}
-                  </p>
-                )}
-                {next && <p className="ci-faint">{next}</p>}
-              </section>
-            );
-          })}
+                    {next && <p className="ci-faint">{next}</p>}
+                  </section>
+                );
+              })
+            }
+          />
         </div>
       </>
     );
@@ -313,7 +319,7 @@ function CheckInsDialog({
   };
   const submit = () => {
     if (saving || unpublished() || waitingForBase) return;
-    const id = crypto.randomUUID();
+    const id = randomId();
     submitting.current = id;
     setPending(true);
     change({ saveId: id, refused: null });
@@ -375,6 +381,7 @@ function CheckInsDialog({
   const inheritedPrompt = checkIns.defaults?.prompt ?? null;
   // Said from what is known of the prompt in effect, never from its wording.
   const kind = promptKind(prompt.trim() === "" ? null : prompt, checkIns.defaults);
+  const fallback = promptKind(null, checkIns.defaults);
   const typed = kind === "own";
   const checkedHere = save?.status === "unknown" && draft.rebased === save.id;
   const title = `${bot.name}'s check-ins`;
@@ -453,7 +460,9 @@ function CheckInsDialog({
                 value={prompt}
                 readOnly={base.promptCut || saving}
                 maxLength={MAX_CHECKIN_PROMPT_CHARS}
-                placeholder={inheritedPrompt ?? DEFAULT_PROMPT}
+                placeholder={
+                  inheritedPrompt ?? (fallback === "builtin" ? DEFAULT_PROMPT : undefined)
+                }
                 aria-describedby={[
                   typed ? "ci-prompt-note" : null,
                   base.promptCut ? "ci-prompt-cut" : null,
@@ -466,14 +475,16 @@ function CheckInsDialog({
                 }
               />
               <InfoCard id="ci-prompt-hint">
-                {inheritedPrompt !== null
+                {fallback === "default"
                   ? "Empty uses the prompt the gateway sets for every bot."
-                  : "Empty uses the gateway's built-in prompt, which asks the bot to reply NO_REPLY when nothing needs attention."}{" "}
+                  : fallback === "builtin"
+                    ? "Empty uses the gateway's built-in prompt, which asks the bot to reply NO_REPLY when nothing needs attention."
+                    : "Empty uses the gateway's own prompt."}{" "}
                 Up to {MAX_CHECKIN_PROMPT_CHARS.toLocaleString("en-US")} characters.
               </InfoCard>
               {typed && (
                 <p className="ci-hint" id="ci-prompt-note" data-testid="prompt-note">
-                  {promptKind(null, checkIns.defaults) === "builtin"
+                  {fallback === "builtin"
                     ? `This prompt replaces the gateway's own, which asks ${bot.name} to reply NO_REPLY when nothing needs attention.`
                     : "This prompt replaces the gateway's default for this bot."}{" "}
                   Whether {bot.name} stays quiet depends on what this prompt asks.

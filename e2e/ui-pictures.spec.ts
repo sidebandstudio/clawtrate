@@ -3,8 +3,10 @@
 // (`--with-images`). The bot's run asks for the picture, the gateway delivers
 // it in a turn of its own (on 2026.11.10, a row of its own), and the page
 // draws the bytes the host fetched through the download the gateway issued.
-// The file runs after preview.spec.ts, whose checks read Otto's task list as
-// the seed left it.
+// It adds a task to Otto, whose task list preview.spec.ts reads as the seed
+// left it. The two are in different e2e/shards/ lists; in one list this file
+// would still run after preview.spec.ts, since a runner takes its files in
+// name order.
 import { expect, test, type Page } from "@playwright/test";
 import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -59,7 +61,11 @@ async function openTask(page: Page, bot: string, task: string) {
   const back = page.getByRole("button", { name: "Back to bots" });
   if (await back.isVisible()) await back.click();
   const row = page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${bot}\\b`) });
-  if ((await row.getAttribute("aria-expanded")) !== "true") await row.click();
+  if ((await row.getAttribute("aria-expanded")) !== "true") {
+    // The row opens the bot's main conversation; on a phone, Back shows its tasks under it.
+    await row.click();
+    if (await back.isVisible()) await back.click();
+  }
   const list = page.getByRole("list", { name: `${bot}'s tasks` });
   const all = list.getByRole("button", { name: /^Show all/ });
   if (await all.isVisible()) await all.click();

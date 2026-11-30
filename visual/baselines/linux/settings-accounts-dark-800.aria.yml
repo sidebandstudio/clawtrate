@@ -5,6 +5,7 @@
     - heading "Settings" [level=2]
     - button "Gateway"
     - button "Accounts"
+    - button "OpenClaw"
     - button "Conversation"
     - button "Usage"
     - button "Machines"
@@ -66,7 +67,7 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:

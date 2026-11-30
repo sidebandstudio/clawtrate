@@ -185,7 +185,11 @@ async function openTask(page: Page, bot: string, task: string) {
   const back = page.getByRole("button", { name: "Back to bots" });
   if (await back.isVisible()) await back.click();
   const row = botRow(page, bot);
-  if ((await row.getAttribute("aria-expanded")) !== "true") await row.click();
+  if ((await row.getAttribute("aria-expanded")) !== "true") {
+    // The row opens the bot's main conversation; on a phone, Back shows its tasks under it.
+    await row.click();
+    if (await back.isVisible()) await back.click();
+  }
   const list = page.getByRole("list", { name: `${bot}'s tasks` });
   const all = list.getByRole("button", { name: /^Show all/ });
   if (await all.isVisible()) await all.click();
@@ -693,7 +697,7 @@ test("F-142 F-150: a dropped connection ends the view and control at once, and o
   }
 });
 
-test("F-141: without the computer plugin the screen section says watching isn't set up, and the rest of the tab works", async ({
+test("F-141: without the computer plugin watching isn't offered or explained, and the tab shows what the gateway reports", async ({
   browser,
 }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -702,15 +706,16 @@ test("F-141: without the computer plugin the screen section says watching isn't 
     await pair(page, await hostOn(MAIN), MAIN);
     await openTask(page, "Otto", "Disk almost full on the media box");
     await showComputer(page);
-    await expect(panel(page).getByTestId("computer-noplugin")).toContainText(
-      "Watching isn't set up on this gateway",
-    );
-    await expect(panel(page).getByTestId("computer-noplugin")).toContainText(
-      "On a gateway without it, bots that use the browser may share one default profile, with its sign-ins.",
-    );
-    await expect(panel(page).getByTestId("computer-machine")).toContainText(
-      "Command approval target",
-    );
+    // What the gateway reports for the task, or that there is nothing yet.
+    await expect(
+      panel(page)
+        .getByTestId("computer-actions")
+        .or(panel(page).getByTestId("computer-nothing"))
+        .or(panel(page).getByTestId("computer-machine")),
+    ).not.toHaveCount(0);
+    for (const words of ["Watching", "development gateway", "Not reported"])
+      await expect(panel(page)).not.toContainText(words);
+    await expect(panel(page).getByRole("heading", { name: "Screen" })).toHaveCount(0);
     await shoot(page, "noplugin-1440");
     if (SHOTS) {
       await page.setViewportSize({ width: 390, height: 844 });

@@ -1,0 +1,29 @@
+{
+  // The unit tests that render the app's components, checked with the app's own settings: React
+  // Native's types change Node's globals, so they stay out of tsconfig.node.json (#1144).
+  "extends": "./tsconfig.json",
+  "include": [
+    "test/access.test.ts",
+    "test/gateway-event.test.ts",
+    "test/settings.test.ts",
+    "test/composer.test.ts",
+    "test/held-tasks.test.ts",
+    "test/task-and-chat.test.ts",
+    "test/attachments.test.ts",
+    "test/question-card.test.ts",
+    "test/held-messages.test.ts",
+    "test/questions-with-actions.test.ts",
+    "test/keyboard-appearance.test.ts",
+    "test/action-cards.test.ts",
+    "test/long-chat.test.ts",
+    "test/held-bots.test.ts",
+    "test/composer-menus.test.ts",
+    "test/status-line.test.ts",
+    "test/send-modes.test.ts",
+    "test/search-screen.test.ts",
+    "test/routines.test.ts",
+    "test/run-endings.test.ts",
+    "test/messaged.test.ts",
+    "src/env.d.ts"
+  ]
+}

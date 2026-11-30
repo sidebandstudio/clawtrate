@@ -22,7 +22,7 @@
         - listitem:
           - button "Archived"
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
@@ -83,19 +83,6 @@
     - tab "Computer" [selected]
     - tab "Settings"
   - tabpanel "Computer":
-    - region "Screen":
-      - heading "Screen" [level=3]
-      - heading "Watching isn't set up on this gateway" [level=4]
-      - paragraph: Watching is available on a Clawtrate development gateway configured for this bot.
-      - paragraph: On a gateway without it, bots that use the browser may share one default profile, with its sign-ins.
-    - region "Machine":
-      - heading "Machine" [level=3]
-      - term: Command approval target
-      - definition: Not reported in this task.
-      - term: Set for Juniper
-      - definition: "Commands: not set Not resolved: the gateway chooses where each of Juniper's commands runs. Where one ran is only in its own result."
-      - term: Browser
-      - definition: Not reported.
     - region "Recent actions":
       - heading "Recent actions" [level=3]
       - list:

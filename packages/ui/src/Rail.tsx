@@ -12,6 +12,7 @@ import {
   avatarFor,
   gatewayAddress,
   MAX_GATEWAY_NAME_CHARS,
+  tasksUnderBot,
 } from "@clawtrate/core";
 import {
   createContext,
@@ -60,8 +61,6 @@ import { Menu, type MenuEntry } from "./Menu.tsx";
 import { DEFAULT_THEME, type BubbleChoice, type ThemeChoice } from "./preferences.ts";
 import {
   ArchivedGroup,
-  isActive,
-  neighbour,
   RailDialog,
   RenameField,
   useActionRunner,
@@ -69,7 +68,7 @@ import {
 } from "./RailActions.tsx";
 import { arrange, rosterScope, SORT_ORDERS, useRoster } from "./roster.ts";
 import {
-  botLabel,
+  botRowLabel,
   summarize,
   taskState,
   TASK_CAP,
@@ -81,6 +80,21 @@ import {
 } from "./selection.ts";
 import type { SettingsSection } from "./Settings.tsx";
 import { updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
+import {
+  ARCHIVED_WORDS,
+  archivedMenuItems,
+  archiveNote,
+  archiveWords,
+  deleteQuestion,
+  isActive,
+  markWords,
+  neighbour,
+  stopAndArchiveQuestion,
+  TASK_FAILED,
+  TASK_MENU_WORDS,
+  TASK_SAID,
+  taskMenuItems,
+} from "./task-menu.ts";
 import { isUnread } from "./unread.ts";
 
 /**
@@ -856,7 +870,9 @@ export function Rail({
   const archive = (bot: Bot, task: Task, trigger: HTMLElement | null) => {
     const tasks = tasksByBot[bot.id] ?? [];
     const remaining = tasks.filter((other) => other.key !== task.key);
-    const next = neighbour(tasks, task.key);
+    // The row focus moves to: a task listed under the bot, never its main conversation, which has
+    // no row (the bot's own row takes focus then).
+    const next = neighbour(tasksUnderBot(tasks), task.key);
     // Where the row was listed: a restored copy has the same keys, so the host sends it nowhere else.
     const shown = listedOn();
     const act = async (stop: boolean) => {
@@ -866,26 +882,27 @@ export function Rail({
         stop,
         stamp: await screenStamp(bridge, shown),
       });
-      setAnnouncement(`Archived ${task.title}.`);
+      setAnnouncement(TASK_SAID.archived(task.title));
       // The gateway's archive ends anything running in the task: a run that had just started,
       // seen to end as stopped on its own end event, is said here, with the way back.
       if (stoppedRun)
         runner.tell({
           tone: "info",
-          text: "Archived. A run that had just started was stopped.",
+          text: TASK_SAID.stoppedByArchive,
           action: {
-            label: "Restore",
+            label: TASK_MENU_WORDS.restore,
             onSelect: () => restore({ key: task.key, title: task.title, botId: bot.id }),
           },
         });
       await afterRemoval(bot, task, remaining, next);
     };
+    const question = stopAndArchiveQuestion(task.title, bot.name);
     const askStop = () =>
       setDialog({
         botId: bot.id,
-        title: `Stop and archive “${task.title}”?`,
-        body: <p>{bot.name} is still working on this task. Archiving it stops its run first.</p>,
-        confirm: { label: "Stop and archive" },
+        title: question.title,
+        body: question.body.map((line) => <p key={line}>{line}</p>),
+        confirm: { label: question.confirm },
         onConfirm: () => act(true),
         returnTo: trigger,
       });
@@ -895,7 +912,7 @@ export function Rail({
     }
     // The task may have started working since its row was drawn: the engine sends nothing then,
     // and the person gets the same question as for a task that was already working.
-    void runner.run(`archive ${task.title}`, async () => {
+    void runner.run(TASK_FAILED.archive(task.title), async () => {
       try {
         await act(false);
       } catch (failure) {
@@ -915,27 +932,26 @@ export function Rail({
   ) => {
     const tasks = tasksByBot[bot.id] ?? [];
     const remaining = tasks.filter((other) => other.key !== task.key);
-    const next = neighbour(tasks, task.key);
+    // The row focus moves to: a task listed under the bot, never its main conversation, which has
+    // no row (the bot's own row takes focus then).
+    const next = neighbour(tasksUnderBot(tasks), task.key);
+    const question = deleteQuestion(
+      task.title,
+      bot.name,
+      task.status !== undefined && isActive({ status: task.status }),
+    );
     setDialog({
       botId: bot.id,
-      title: `Delete “${task.title}”?`,
-      body: (
-        <>
-          <p>
-            This removes the task and its conversation from the gateway. It can't be undone. What{" "}
-            {bot.name} saved to memory during it stays.
-          </p>
-          {task.status && isActive({ status: task.status }) && <p>Its run is stopped first.</p>}
-        </>
-      ),
-      confirm: { label: "Delete", tone: "danger" },
+      title: question.title,
+      body: question.body.map((line) => <p key={line}>{line}</p>),
+      confirm: { label: question.confirm, tone: "danger" },
       onConfirm: async () => {
         await bridge.invoke({
           type: "deleteTask",
           key: task.key,
           stamp: await screenStamp(bridge, shown),
         });
-        setAnnouncement(`Deleted ${task.title}.`);
+        setAnnouncement(TASK_SAID.deleted(task.title));
         if (listed) await afterRemoval(bot, task as Task, remaining, next);
         else {
           goneFromArchive(task);
@@ -949,10 +965,10 @@ export function Rail({
   const restore = (
     task: Pick<ArchivedTask, "key" | "title" | "botId"> & { archivedAt?: number | null },
   ) => {
-    void runner.run(`restore ${task.title}`, async () => {
+    void runner.run(TASK_FAILED.restore(task.title), async () => {
       await bridge.invoke({ type: "restoreTask", key: task.key });
       goneFromArchive(task);
-      setAnnouncement(`Restored ${task.title}.`);
+      setAnnouncement(TASK_SAID.restored(task.title));
       setFocusTask({ key: task.key, bot: task.botId });
     });
   };
@@ -971,7 +987,7 @@ export function Rail({
             label,
             stamp: await screenStamp(bridge, renaming?.shown ?? listedOn()),
           });
-          setAnnouncement(`Renamed to ${label}.`);
+          setAnnouncement(TASK_SAID.renamed(label));
         },
         endRename: (task) => {
           setRenaming(null);
@@ -985,7 +1001,7 @@ export function Rail({
   // This viewer's own read state follows only once the gateway took the change: a refused or
   // failed one leaves the rail and the badge as the gateway reports them.
   const mark = (task: Task, unread: boolean) =>
-    void runner.run(unread ? "mark it unread" : "mark it read", async () => {
+    void runner.run(TASK_FAILED.mark(unread), async () => {
       await bridge.invoke({
         type: "markTask",
         key: task.key,
@@ -1025,34 +1041,18 @@ export function Rail({
     shown: shownStamp(connection),
   });
 
-  const clickBot = (bot: Bot, count: number) => {
-    // In the rail of pictures no tasks are listed: a picture opens its bot.
-    if (count < 2 || pictures) {
-      selection.selectBot(bot.id);
-      onOpen();
-    } else if (onePane || bot.id === selection.bot?.id) {
-      // One pane: a bot with several tasks unfolds in place. Two panes: the
-      // open bot's row folds and unfolds it.
-      selection.toggleFold(bot.id);
-    } else {
-      selection.selectBot(bot.id);
-    }
+  // A bot's row opens its main conversation, also from one of its own tasks
+  // (docs/design/bot-opens-main.md). Its fold, and Right and Left, show and hide its tasks.
+  const clickBot = (bot: Bot) => {
+    selection.selectBot(bot.id);
+    onOpen();
   };
 
-  // A pinned tile. The grid has one task block, with one owner at a time.
-  const clickPin = (bot: Bot, count: number) => {
-    const hasRoutines = pinHasRoutines(bot.id);
-    if ((count < 2 && !hasRoutines) || pictures) {
-      selection.selectBot(bot.id);
-      onOpen();
-    } else if (bot.id === owner?.id) {
-      selection.toggleFold(bot.id, hasRoutines);
-    } else if (onePane || bot.id === selection.bot?.id) {
-      selection.unfoldOnly(bot.id, pinnedIds, hasRoutines);
-    } else {
-      selection.selectBot(bot.id);
-      selection.release(pinnedIds.filter((id) => id !== bot.id));
-    }
+  // A pinned tile, the same. The grid has one task block, with one owner at a time: the bot opened.
+  const clickPin = (bot: Bot) => {
+    selection.selectBot(bot.id);
+    selection.release(pinnedIds.filter((id) => id !== bot.id));
+    onOpen();
   };
 
   const openSearch = useCallback(() => {
@@ -1128,7 +1128,7 @@ export function Rail({
   useEffect(() => {
     const open = (bot: Bot) => {
       // Routines covers the conversation: the selected bot's is not on screen yet.
-      if (bot.id === selection.bot?.id && !routinesOpen) return;
+      if (bot.id === selection.bot?.id && selection.task?.isMain === true && !routinesOpen) return;
       const inList = listRef.current?.contains(document.activeElement) ?? false;
       selection.selectBot(bot.id);
       onOpen();
@@ -1771,12 +1771,13 @@ export function Rail({
       (task.key !== onScreenKey || selection.keptUnread.has(task.key));
     const trigger = menu?.trigger ?? null;
     const close = () => setMenu(null);
+    const items = taskMenuItems(task, interactive);
     return tidy([
-      ...(interactive
+      ...(items.includes("rename")
         ? [
             {
               kind: "item" as const,
-              label: "Rename",
+              label: TASK_MENU_WORDS.rename,
               icon: <EditIcon />,
               hint: "F2",
               onSelect: () => {
@@ -1784,9 +1785,13 @@ export function Rail({
                 setRenaming({ key: task.key, shown: listedOn() });
               },
             },
+          ]
+        : []),
+      ...(items.includes("pin")
+        ? [
             {
               kind: "item" as const,
-              label: task.pinned ? "Unpin" : "Pin",
+              label: task.pinned ? TASK_MENU_WORDS.unpin : TASK_MENU_WORDS.pin,
               icon: <PinIcon />,
               onSelect: () => {
                 close();
@@ -1802,9 +1807,13 @@ export function Rail({
                 });
               },
             },
+          ]
+        : []),
+      ...(items.includes("mark")
+        ? [
             {
               kind: "item" as const,
-              label: unread ? "Mark as read" : "Mark as unread",
+              label: markWords(unread),
               icon: <UnreadIcon />,
               onSelect: () => {
                 closeMenu(true);
@@ -1815,7 +1824,7 @@ export function Rail({
         : []),
       {
         kind: "item",
-        label: "Copy conversation ID",
+        label: TASK_MENU_WORDS.copyId,
         icon: <CopyIcon />,
         onSelect: () => {
           closeMenu(true);
@@ -1829,23 +1838,26 @@ export function Rail({
         },
       },
       // The gateway never archives or deletes a bot's main session: neither is offered for it.
-      ...(interactive && !task.isMain
+      ...(items.includes("archive")
         ? [
             { kind: "rule" as const },
             {
               kind: "item" as const,
-              label: isActive(task) ? "Stop and archive…" : "Archive",
-              // The gateway's archive ends whatever runs in the task, also a run started just now.
-              ...(isActive(task) ? {} : { note: "Ends anything running in this task." }),
+              label: archiveWords(task),
+              ...(archiveNote(task) === null ? {} : { note: archiveNote(task)! }),
               icon: <ArchiveIcon />,
               onSelect: () => {
                 close();
                 archive(bot, task, trigger);
               },
             },
+          ]
+        : []),
+      ...(items.includes("delete")
+        ? [
             {
               kind: "item" as const,
-              label: "Delete…",
+              label: TASK_MENU_WORDS.delete,
               icon: <TrashIcon />,
               tone: "danger" as const,
               onSelect: () => {
@@ -1862,11 +1874,12 @@ export function Rail({
   const archivedEntries = (task: ArchivedTask, shown: ShownStamp): MenuEntry[] => {
     const bot = bots.find((each) => each.id === task.botId);
     const trigger = menu?.trigger ?? null;
-    if (!interactive || !bot) return [{ kind: "head", title: task.title, lines: ["Archived"] }];
+    if (archivedMenuItems(interactive).length === 0 || !bot)
+      return [{ kind: "head", title: task.title, lines: [ARCHIVED_WORDS.group] }];
     return [
       {
         kind: "item",
-        label: "Restore",
+        label: TASK_MENU_WORDS.restore,
         icon: <RestoreIcon />,
         onSelect: () => {
           setMenu(null);
@@ -1876,7 +1889,7 @@ export function Rail({
       { kind: "rule" },
       {
         kind: "item",
-        label: "Delete…",
+        label: TASK_MENU_WORDS.delete,
         icon: <TrashIcon />,
         tone: "danger",
         onSelect: () => {
@@ -1941,7 +1954,10 @@ export function Rail({
       running,
     );
     const open = place !== "search" && !pictures && selection.isOpen(bot.id);
-    const several = tasks.length > 1 && !pictures;
+    // The row says what all of the bot's conversations say; the rows under it list all but its
+    // main conversation, which the row itself opens (docs/design/bot-opens-main.md).
+    const listed = tasksUnderBot(tasks);
+    const several = listed.length > 0 && !pictures;
     const routineRuns = place !== "search" && !pictures && (open || !several) ? runsUnder(bot) : [];
     const showTasks =
       open || (place !== "search" && !pictures && interactive && archivedOpen.has(bot.id));
@@ -1974,17 +1990,15 @@ export function Rail({
             setDrag({ id: bot.id, over: null, before: true });
           }}
           onDragEnd={() => setDrag(null)}
-          aria-current={selected && !open ? "true" : undefined}
+          aria-current={selected && (selection.task?.isMain === true || !open) ? "true" : undefined}
           aria-expanded={several && place !== "search" ? open : undefined}
-          aria-label={botLabel(bot, tasks.length, summary, {
+          aria-label={botRowLabel(bot, tasks, summary, {
             primary: bot.isDefault,
             label: bot.theme,
             loading: discovery.status === "loading",
           })}
           title={pictures ? bot.name : undefined}
-          onClick={() =>
-            clickBot(bot, place === "search" ? Math.min(tasks.length, 1) : tasks.length)
-          }
+          onClick={() => clickBot(bot)}
           onContextMenu={onContextMenu(bot)}
         >
           <Presence bot={bot} state={summary.state} primary={bot.isDefault} />
@@ -2018,7 +2032,7 @@ export function Rail({
         {(showTasks || routineRuns.length > 0) && (
           <TaskRows
             bot={bot}
-            tasks={showTasks ? tasks : []}
+            tasks={showTasks ? listed : []}
             routineRuns={routineRuns}
             onOpenRoutineRun={onOpenRoutineRun}
             selection={selection}
@@ -2042,7 +2056,7 @@ export function Rail({
       summarize(tasks, selection.seen, onScreenKey, selection.unreadSeen),
       runningRoutine(bot.id),
     );
-    const several = tasks.length > 1 || pinHasRoutines(bot.id);
+    const several = tasksUnderBot(tasks).length > 0 || pinHasRoutines(bot.id);
     return (
       <li key={bot.id}>
         <button
@@ -2053,12 +2067,12 @@ export function Rail({
           data-state={summary.state ?? undefined}
           aria-current={bot.id === selection.bot?.id ? "true" : undefined}
           aria-expanded={several ? owner?.id === bot.id : undefined}
-          aria-label={botLabel(bot, tasks.length, summary, {
+          aria-label={botRowLabel(bot, tasks, summary, {
             primary: bot.isDefault,
             label: bot.theme,
           })}
           title={bot.name}
-          onClick={() => clickPin(bot, tasks.length)}
+          onClick={() => clickPin(bot)}
           onContextMenu={onContextMenu(bot)}
         >
           <Presence bot={bot} state={summary.state} primary={bot.isDefault} />
@@ -2223,7 +2237,7 @@ export function Rail({
                   </p>
                   <TaskRows
                     bot={owner}
-                    tasks={tasksByBot[owner.id] ?? []}
+                    tasks={tasksUnderBot(tasksByBot[owner.id] ?? [])}
                     routineRuns={runsUnder(owner)}
                     onOpenRoutineRun={onOpenRoutineRun}
                     selection={selection}

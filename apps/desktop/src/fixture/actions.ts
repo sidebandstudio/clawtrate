@@ -40,6 +40,7 @@ export const ACTION_SCENES = [
   "actions-retained-history",
   "actions-outcomes",
   "actions-repeat",
+  "actions-app",
 ] as const;
 
 export type ActionScene = (typeof ACTION_SCENES)[number];
@@ -64,14 +65,8 @@ type Call = {
 /** An item of a run, in order. */
 type Part = { call: Call } | { text: string } | { thinking: string; took?: number };
 
-const diff = (path: string, added: string[], removed: string[] = []) =>
-  [
-    `--- a/${path}`,
-    `+++ b/${path}`,
-    "@@ -1,3 +1,6 @@",
-    ...removed.map((l) => `-${l}`),
-    ...added.map((l) => `+${l}`),
-  ].join("\n");
+const diff = (path: string, added: string[]) =>
+  [`--- a/${path}`, `+++ b/${path}`, "@@ -1,3 +1,6 @@", ...added.map((l) => `+${l}`)].join("\n");
 const exec = (command: string, text: string, exitCode = 0, took = 0.8): Call => ({
   name: "exec",
   args: { command, workdir: "~/house" },
@@ -185,6 +180,39 @@ function scene(name: ActionScene): Turn[] {
             {
               text: "Yes. The log is there, and the backup finished at 3:25 AM. The next run is tonight at 2:14.",
             },
+          ],
+        },
+      ];
+    case "actions-app":
+      // A tool-server call whose result the gateway marked as an MCP App (`mcpAppPreview`), as
+      // OpenClaw 2026.10.6 sends it live and keeps it in history.
+      return [
+        {
+          user: "Show me the coding board.",
+          parts: [
+            {
+              call: {
+                name: "coder__show_board",
+                args: {},
+                text: '{"threads":2}',
+                details: {
+                  mcpServer: "coder",
+                  mcpTool: "show_board",
+                  mcpAppPreview: {
+                    kind: "canvas",
+                    view: { id: "mcp-app-1" },
+                    mcpApp: {
+                      viewId: "mcp-app-1",
+                      serverName: "coder",
+                      toolName: "show_board",
+                      uiResourceUri: "ui://coder/board",
+                      toolCallId: "call_1_01",
+                    },
+                  },
+                },
+              },
+            },
+            { text: "Here is the coding board. It has two threads open." },
           ],
         },
       ];

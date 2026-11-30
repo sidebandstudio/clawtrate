@@ -30,7 +30,7 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
@@ -125,11 +125,15 @@
       - listitem:
         - button "OpenAI Connected"
       - listitem:
+        - button "Claude Connected · API key · Billed per token"
+      - listitem:
         - button "GitHub Copilot Connected"
       - listitem:
         - button "xAI Connected"
       - listitem:
         - button "OpenRouter Billed per token"
+      - listitem:
+        - button "MiniMax"
     - button "Show more"
     - group: Use an API key instead
   - status

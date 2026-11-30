@@ -11,14 +11,18 @@ import type {
 } from "@clawtrate/core";
 import {
   browserUse,
+  isSteerRow,
   isTerminal,
   lastSaidItem,
   LIVE_UPDATES_NOT_STARTED,
+  noReplyWords,
+  unansweredMessage,
   updateNoticeLine,
   updateNoticeScope,
 } from "@clawtrate/core";
 import { refreshNoteWords } from "./StatusStrip.tsx";
 import {
+  Fragment,
   useCallback,
   useContext,
   useEffect,
@@ -30,7 +34,7 @@ import {
   type RefObject,
 } from "react";
 import { AccessBar } from "./AccessBar.tsx";
-import { NameCard } from "./bots/NameCard.tsx";
+import { NameLine } from "./bots/NameLine.tsx";
 import { useClawtrateState, useCommand } from "./bridge.tsx";
 import { Avatar, Presence } from "./Avatar.tsx";
 import {
@@ -44,8 +48,15 @@ import {
 import { Composer, reachable, type NeedsYou, type Notice } from "./Composer.tsx";
 import {
   currentRun,
+  cutRow,
+  echoesError,
+  heldByEngine,
+  historyEnding,
+  lifecycleWords,
   outgoingBubbles,
+  saidErrorRow,
   statusLineFor,
+  steersOutside,
   userMessageAfter,
   type StatusLineView,
 } from "./live.ts";
@@ -66,8 +77,15 @@ import { ArrowDownIcon, BackIcon, PanelIcon, ScreenIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
 import { UpdateLine } from "./UpdateLine.tsx";
 import { SkillNoteLine, type SkillNoteItem } from "./SkillNotes.tsx";
-import { Markdown } from "./Markdown.tsx";
-import { itemText, MessageProvider, MessageUnit, ReplyQuote, ThreadView } from "./Messages.tsx";
+import {
+  itemText,
+  MessageProvider,
+  MessageUnit,
+  ReplyQuote,
+  ThreadView,
+  userCut,
+} from "./Messages.tsx";
+import { CutMarkdown, CutNotice, cutOf, useWholeReads, WholeReadsProvider } from "./whole-text.tsx";
 import { SentFiles } from "./SentFiles.tsx";
 import { TEXT_BLOCKS } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
@@ -80,11 +98,14 @@ import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx
 function Turn({
   taskKey,
   item,
+  steered = item.steered === true,
   incomplete = false,
   starter = null,
 }: {
   taskKey: string;
   item: TranscriptItem;
+  /** The gateway took this message of the person's into a run (`isSteerRow`). */
+  steered?: boolean;
   incomplete?: boolean;
   /** Who started the task, for the brief it wrote (F-565). */
   starter?: Starter | null;
@@ -104,19 +125,29 @@ function Turn({
         <MessageUnit
           message={
             item.messageId
-              ? { messageId: item.messageId, role: "user", text: itemText(item) }
+              ? {
+                  messageId: item.messageId,
+                  role: "user",
+                  text: itemText(item),
+                  cut: userCut(item),
+                }
               : null
           }
         >
-          {item.blocks.map((block, i) =>
-            block.kind === "text" && block.text.trim() ? (
-              <div className="msg" data-role={role} key={i}>
-                <div className="bubble" title={time}>
-                  <Markdown text={block.text} />
+          {item.blocks.map((block, i) => {
+            if (block.kind !== "text" || !block.text.trim()) return null;
+            const cut = cutOf(item, i);
+            return (
+              <Fragment key={i}>
+                <div className="msg" data-role={role}>
+                  <div className="bubble" title={time}>
+                    <CutMarkdown text={block.text} cut={cut} />
+                  </div>
                 </div>
-              </div>
-            ) : null,
-          )}
+                <CutNotice text={block.text} cut={cut} />
+              </Fragment>
+            );
+          })}
           <SentFiles
             taskKey={taskKey}
             messageKey={item.idempotencyKey ?? item.messageId ?? null}
@@ -124,7 +155,7 @@ function Turn({
           />
         </MessageUnit>
       )}
-      {item.steered && (
+      {steered && role === "user" && (
         <div className="msg-caption">
           <span>Steer</span>
         </div>
@@ -134,12 +165,22 @@ function Turn({
   );
 }
 
-/** A history item whose visible text is exactly a failed run's error: the gateway's own row of it. */
-export function echoesError(item: TranscriptItem, run: Run): boolean {
-  // The row's text may escape punctuation for markdown ("fail\\."); the event's does not.
-  const plain = (text: string) => text.replace(/\\([\\`*_{}[\]()#+\-.!|>~])/g, "$1").trim();
-  const error = plain(run.error?.message ?? "");
-  return error !== "" && plain(itemText(item)) === error;
+export { cutRow, echoesError, heldByEngine, historyEnding };
+
+/**
+ * The conversation's heading: a task's title, or in the bot's main conversation the bot's name,
+ * for screen readers only, since the header already names the bot (docs/design/bot-opens-main.md).
+ */
+function TaskHeading({ task, bot }: { task: Task; bot: Bot }) {
+  return task.isMain === true ? (
+    <h1 className="task-line visually-hidden" tabIndex={-1}>
+      {bot.name}
+    </h1>
+  ) : (
+    <h1 className="task-line" tabIndex={-1}>
+      {task.title}
+    </h1>
+  );
 }
 
 /** Under the task's name: how much of the model's context the task uses, once the gateway reports it. */
@@ -430,6 +471,14 @@ function TranscriptView({
     if (near) setSeenActivity(activity);
   }, [activity, toEnd, pinAt]);
 
+  // Show all draws a message's rest below where the reader is: their place stays (#1257).
+  const holdPlace = useCallback(() => {
+    pinAt(null);
+    following.current = false;
+    setAtEnd(false);
+  }, [pinAt]);
+  const wholeReads = useWholeReads(task.key, transcript.sessionId, holdPlace);
+
   const jumpToLatest = useCallback(() => {
     following.current = true;
     toEnd();
@@ -486,6 +535,7 @@ function TranscriptView({
           <Turn
             taskKey={task.key}
             item={item}
+            steered={isSteerRow(item, transcript)}
             incomplete={live.incomplete.has(item.id)}
             starter={starter}
           />
@@ -519,33 +569,35 @@ function TranscriptView({
               effort={task.effort ?? null}
               ctx={reading}
             >
-              <MessageProvider env={messageEnv}>
-                <h1 className="task-line" tabIndex={-1}>
-                  {task.title}
-                </h1>
-                {starter && <StartedLine starter={starter} onOpen={openTask} />}
-                <TaskContext task={task} />
-                {note}
-                {rows}
-                <BudgetLine bot={bot} />
-                <TrailingCards except={live.drawsCards} />
-                {live.foot}
-              </MessageProvider>
+              <WholeReadsProvider reads={wholeReads}>
+                <MessageProvider env={messageEnv}>
+                  <TaskHeading task={task} bot={bot} />
+                  {starter && <StartedLine starter={starter} onOpen={openTask} />}
+                  <TaskContext task={task} />
+                  {note}
+                  {rows}
+                  <BudgetLine bot={bot} />
+                  <TrailingCards except={live.drawsCards} />
+                  {live.foot}
+                </MessageProvider>
+              </WholeReadsProvider>
             </ActionScope>
           </CardScope>
         </div>
       </div>
       {thread && (
-        <MessageProvider env={messageEnv}>
-          <ThreadView
-            messageId={thread.messageId}
-            onClose={() => {
-              const from = thread.from;
-              setThread(null);
-              requestAnimationFrame(() => from?.focus());
-            }}
-          />
-        </MessageProvider>
+        <WholeReadsProvider reads={wholeReads}>
+          <MessageProvider env={messageEnv}>
+            <ThreadView
+              messageId={thread.messageId}
+              onClose={() => {
+                const from = thread.from;
+                setThread(null);
+                requestAnimationFrame(() => from?.focus());
+              }}
+            />
+          </MessageProvider>
+        </WholeReadsProvider>
       )}
       {live.needsYou && !atEnd ? (
         <button
@@ -624,6 +676,15 @@ function itemIdentity(itemId: string | undefined): string {
   return itemId?.replace(/:\d+$/, "") ?? "";
 }
 
+/** Under the person's message a run took and never answered: one quiet line (#1244). */
+function NoReplyLine({ bot }: { bot: Bot }) {
+  return (
+    <div className="event-line" data-testid="no-reply">
+      {noReplyWords(bot.name)}
+    </div>
+  );
+}
+
 /** What the engine holds beyond history, laid out for the transcript. */
 type LiveParts = {
   bot: Bot;
@@ -648,13 +709,6 @@ type LiveParts = {
   onReview: () => void;
 };
 
-/** A terminal run's reply is shown from the engine only until history holds its message. */
-function heldByEngine(run: Run, transcript: Transcript): boolean {
-  return (
-    run.messageId !== null && transcript.outbox.some((message) => message.id === run.messageId)
-  );
-}
-
 type LiveOptions = {
   /** What the reading needs beyond each call, as the cards read it. */
   reading?: ReadingContext;
@@ -676,7 +730,12 @@ type LiveOptions = {
   leaving: { key: string; run: Run } | null;
 };
 
-function buildLive(bot: Bot, task: Task, transcript: Transcript, options: LiveOptions): LiveParts {
+export function buildLive(
+  bot: Bot,
+  task: Task,
+  transcript: Transcript,
+  options: LiveOptions,
+): LiveParts {
   const active = currentRun(transcript);
   const foot: ReactNode[] = [];
   const placed = new Set<string>();
@@ -713,10 +772,22 @@ function buildLive(bot: Bot, task: Task, transcript: Transcript, options: LiveOp
       run.state !== "cancelled" &&
       (run === active || heldByEngine(run, transcript) || run.anchorItemId === null),
   );
+  // A finished run with a steer history doesn't hold yet draws its ending in the foot, under it.
+  const afterSteers: Run[] = [];
   for (const run of transcript.runs) {
+    // Wherever the run's card is drawn, so search, which leaves out the same rows, agrees (#723).
+    const said = saidErrorRow(run);
+    if (said) echoes.add(said);
     if (footRuns.includes(run) || run.anchorItemId === null) continue;
-    // A finished run that history holds: its ending sits under its turn.
-    const at = nextUser(run.anchorItemId);
+    // A finished run that history holds: its ending sits under its turn, after every message
+    // sent into it (#1244).
+    const { at, foot: outside, cut } = historyEnding(run, transcript);
+    if (cut?.kind === "echo") echoes.add(cut.itemId);
+    else if (cut?.kind === "incomplete") incomplete.add(cut.itemId);
+    if (outside.length > 0) {
+      afterSteers.push(run);
+      continue;
+    }
     const list = endingsBefore.get(at) ?? [];
     list.push(
       <RunEnding
@@ -726,6 +797,9 @@ function buildLive(bot: Bot, task: Task, transcript: Transcript, options: LiveOp
         transcript={transcript}
         taskKey={task.key}
       />,
+      ...(unansweredMessage(run, transcript) !== null
+        ? [<NoReplyLine key={`no-reply-${run.id}`} bot={bot} />]
+        : []),
       <RunLine
         key={`line-${run.id}`}
         run={run}
@@ -734,25 +808,6 @@ function buildLive(bot: Bot, task: Task, transcript: Transcript, options: LiveOp
       />,
     );
     endingsBefore.set(at, list);
-    if (run.state === "stopped" || run.state === "failed") {
-      const group = transcript.items.slice(
-        transcript.items.findIndex((item) => item.id === run.anchorItemId) + 1,
-        at === null ? undefined : transcript.items.findIndex((item) => item.id === at),
-      );
-      const last = [...group]
-        .reverse()
-        .find(
-          (item) =>
-            item.role === "assistant" &&
-            item.runless !== true &&
-            item.blocks.some((block) => block.kind === "text" && block.text.trim()),
-        );
-      // The gateway writes a failure as the run's last row, its text the error itself: the
-      // card says it, once. Otherwise only a reply the gateway had not reported complete was cut.
-      if (last && run.state === "failed" && echoesError(last, run)) {
-        if (last.blocks.every((block) => block.kind === "text")) echoes.add(last.id);
-      } else if (last && !run.textComplete) incomplete.add(last.id);
-    }
   }
 
   const bubble = (id: string) => {
@@ -770,6 +825,29 @@ function buildLive(bot: Bot, task: Task, transcript: Transcript, options: LiveOp
       />,
     );
   };
+
+  for (const run of afterSteers) {
+    for (const message of steersOutside(run, transcript)) bubble(message.id);
+    signature.push(`${run.id}:${run.state}`);
+    const anchor = run.anchorItemId!;
+    foot.push(
+      <RunEnding
+        key={`end-${run.id}`}
+        run={run}
+        bot={bot}
+        transcript={transcript}
+        taskKey={task.key}
+      />,
+      <RunLine
+        key={`line-${run.id}`}
+        run={run}
+        notes={
+          shown.has(anchor) && isTerminal(run.state) ? notesAfter(anchor, nextUser(anchor)) : []
+        }
+        botName={bot.name}
+      />,
+    );
+  }
 
   const engineRuns: Run[] = [];
   for (const run of footRuns) {
@@ -897,22 +975,6 @@ function needsYouOf(
   return null;
 }
 
-/** The lifecycle words the announcer speaks for a run (section 2). */
-function lifecycleWords(bot: Bot, run: Run | undefined, last: Run | undefined): string | null {
-  if (run) {
-    if (run.state === "stopping") return "Stopping";
-    if (run.state === "waiting" || run.pendingCards.length > 0)
-      return `${bot.name} is waiting for you`;
-    return `${bot.name} is working`;
-  }
-  // An ending nothing established is not announced as one.
-  if (!last || !last.outcomeKnown) return null;
-  if (last.state === "stopped") return "Stopped";
-  if (last.state === "completed") return `${bot.name} finished`;
-  if (last.state === "failed") return `${bot.name} couldn't finish`;
-  return null;
-}
-
 export function Conversation({
   task,
   bot,
@@ -937,11 +999,15 @@ export function Conversation({
   granted,
   onShowComputer,
   updatingWords = null,
+  onFirstBot,
+  firstConversation = false,
 }: {
   task: Task | null;
   bot: Bot | undefined;
   taskCount: number;
   discovery: DiscoveryState;
+  onFirstBot?: (() => void) | null;
+  firstConversation?: boolean;
   transcript: Transcript | undefined;
   /** Why the host refused to open this task, while this view doesn't hold it. */
   openError: string | null;
@@ -1014,9 +1080,16 @@ export function Conversation({
     });
   }, []);
 
+  // The first run's screen, as with no task: it also covers the gateway's own bot's main
+  // conversation while the bot has no conversation at all, which is a stand-in with nothing on the
+  // gateway yet (docs/design/bot-opens-main.md).
+  const firstRun = !!onFirstBot && (!task || (task.isMain === true && taskCount === 0));
+  // The bot's main conversation is the bot: its name alone. A task adds its title.
   const pillName = bot
-    ? task
-      ? `${bot.name}, ${task.title}. Show details.`
+    ? task && !firstRun
+      ? task.isMain === true
+        ? `${bot.name}. Show details.`
+        : `${bot.name}, ${task.title}. Show details.`
       : `${bot.name}, no task selected. Show details.`
     : "";
 
@@ -1155,7 +1228,15 @@ export function Conversation({
       transcript.runs.some((run) => run.state !== "queued" && run.state !== "cancelled"));
 
   let body: ReactNode;
-  if (!bot) {
+  if (firstRun) {
+    body = (
+      <EmptyState title="Set up your first bot" body={null}>
+        <button type="button" className="button" data-variant="primary" onClick={onFirstBot}>
+          Get started
+        </button>
+      </EmptyState>
+    );
+  } else if (!bot) {
     body =
       discovery.status === "loading" ? (
         <EmptyState title="Loading" body="Loading this gateway's bots." busy />
@@ -1205,9 +1286,7 @@ export function Conversation({
       <div className="transcript-wrap">
         <div className="transcript" data-testid="transcript">
           <div className="transcript-inner" aria-busy="true" aria-label="Loading conversation">
-            <h1 className="task-line" tabIndex={-1}>
-              {task.title}
-            </h1>
+            <TaskHeading task={task} bot={bot} />
             <TaskContext task={task} />
             <div className="skeleton" data-side="end" style={{ width: "46%", marginTop: 22 }} />
             <div className="skeleton" style={{ width: "62%", height: 88, marginTop: 16 }} />
@@ -1234,8 +1313,14 @@ export function Conversation({
     body = (
       <EmptyState
         bot={bot}
-        title="Nothing here yet"
-        body={`Messages between you and ${bot.name} in this task will appear here.`}
+        title={firstConversation ? "Send a message to start" : "Nothing here yet"}
+        body={
+          firstConversation
+            ? null
+            : task.isMain === true
+              ? `Ask ${bot.name} anything, or to put work in a task.`
+              : `Messages between you and ${bot.name} in this task will appear here.`
+        }
       />
     );
   } else {
@@ -1303,18 +1388,20 @@ export function Conversation({
             type="button"
             className="title-pill"
             aria-label={pillName}
-            title={task?.title}
+            title={task && !firstRun ? (task.isMain !== true ? task.title : bot.name) : undefined}
             onClick={onOpenPanel}
           >
             <Avatar bot={bot} />
             <bdi className="title-pill-name">{bot.name}</bdi>
-            {task && <span className="title-pill-task">{task.title}</span>}
+            {task && !firstRun && task.isMain !== true && (
+              <span className="title-pill-task">{task.title}</span>
+            )}
           </button>
         ) : (
           <span />
         )}
         <div className="header-side" data-side="end">
-          {bot && task && onShowComputer && computerUse.used && (
+          {bot && task && !firstRun && onShowComputer && computerUse.used && (
             <button
               type="button"
               className="icon-button computer-button"
@@ -1343,9 +1430,9 @@ export function Conversation({
         </div>
       </header>
       {body}
-      {task && bot && <UsageNotes bot={bot} canSet={!info.readOnly} />}
-      {task && bot && <NameCard bot={bot} connection={connection} onAnnounce={onAnnounce} />}
-      {task && bot && interactive && (
+      {task && !firstRun && bot && <UsageNotes bot={bot} canSet={!info.readOnly} />}
+      {task && !firstRun && bot && <NameLine bot={bot} onAnnounce={onAnnounce} />}
+      {task && !firstRun && bot && interactive && (
         <Composer
           key={`composer:${connection.gatewayUrl ?? ""}:${task.key}`}
           bot={bot}
@@ -1383,7 +1470,7 @@ export function Conversation({
           focusRef={fieldRef}
         />
       )}
-      {task && bot && !interactive && (
+      {task && !firstRun && bot && !interactive && (
         <AccessBar bot={bot.name} connection={connection} info={info} />
       )}
       <p className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">

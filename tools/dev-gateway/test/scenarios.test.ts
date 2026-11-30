@@ -11,16 +11,18 @@ import {
 } from "../src/scenario-check.ts";
 import type { OperatorSession } from "../src/operator.ts";
 import {
+  lastStartedTask,
   resolveRound,
+  SAME_CALL_REPLY_SECONDS,
   scenarioRounds,
   SCENARIOS,
   selectScenarios,
   SHELL_COMMANDS,
-  SHELL_SCENARIOS,
   type PlanContext,
 } from "../src/scenarios.ts";
 import {
   DELIVERY_FAILED_SECONDS,
+  isSessionStateNotice,
   planReply,
   type ChatMessage,
   type ReplyStep,
@@ -89,6 +91,98 @@ describe("scenario selection", () => {
     expect(rounds.slice(1, 6).every((round) => round.length === 1)).toBe(true);
   });
 
+  it("reads and edits the same full path, and asks for a path if one is missing", () => {
+    const path = "notes and plans/AGENTS.md";
+    const prompt = `#edit-path ${path}`;
+    const [read, edit] = scenarioRounds(selectScenarios(prompt));
+    expect(resolveRound(read!, { ...ctx(), prompt }, "x")).toMatchObject([
+      { kind: "tool", name: "read", arguments: { path } },
+    ]);
+    expect(
+      resolveRound(edit!, { ...ctx(), prompt, results: [{ name: "read", text: "# Notes" }] }, "x"),
+    ).toMatchObject([{ kind: "tool", name: "edit", arguments: { path } }]);
+    const [none] = scenarioRounds(selectScenarios("#edit-path"));
+    expect(resolveRound(none!, { ...ctx(), prompt: "#edit-path" }, "x")).toMatchObject([
+      { kind: "text", text: "I need a file path." },
+    ]);
+  });
+
+  it("reads and edits each path when #edit-path names two", () => {
+    const prompt = "#edit-path notes/one.md #edit-path notes/two.md";
+    const rounds = scenarioRounds(selectScenarios(prompt));
+    const read = [{ name: "read", text: "# Notes" }];
+    expect(
+      rounds
+        .slice(0, 4)
+        .map((round) => resolveRound(round, { ...ctx(), prompt, results: read }, "x")[0]),
+    ).toMatchObject([
+      { kind: "tool", name: "read", arguments: { path: "notes/one.md" } },
+      { kind: "tool", name: "edit", arguments: { path: "notes/one.md" } },
+      { kind: "tool", name: "read", arguments: { path: "notes/two.md" } },
+      { kind: "tool", name: "edit", arguments: { path: "notes/two.md" } },
+    ]);
+  });
+
+  it.each([
+    ["#run-routine-id first #run-routine-id second", { jobId: "first" }, { jobId: "second" }],
+    ["#end-routine j1 #end-routine j2", { jobId: "j1" }, { jobId: "j2" }],
+    ["#end-routine-mixed j1 #end-routine-mixed j2", { job_id: "j1" }, { job_id: "j2" }],
+    [
+      "#notes-set first notes #notes-set second notes",
+      { action: "scratch_set", content: "first notes" },
+      { action: "scratch_set", content: "second notes" },
+    ],
+  ])("reads each occurrence's own argument: %s", (prompt, first, second) => {
+    // A notes write follows a read of the notes, here empty at revision 0.
+    const read = [{ name: "automations", text: '{"ok":true,"currentRevision":0}' }];
+    const routineCtx = {
+      ...ctx(),
+      prompt,
+      sessionKey: "agent:pip:cron:j0:run:r1",
+      results: prompt.startsWith("#notes-set") ? read : [],
+    };
+    const calls = scenarioRounds(selectScenarios(prompt))
+      .flatMap((round) => resolveRound(round, routineCtx, "x"))
+      .filter((step) => step.kind === "tool" && step.name === "automations")
+      .map((step) => (step as { arguments: Record<string, unknown> }).arguments)
+      .filter((args) => args.action !== "scratch_get");
+    expect(calls).toMatchObject([first, second]);
+  });
+
+  it("writes notes only over a read that gave a revision", () => {
+    const prompt = "#notes-set my list";
+    const [, write] = scenarioRounds(selectScenarios(prompt));
+    const at = (text: string) =>
+      resolveRound(write!, { ...ctx(), prompt, results: [{ name: "automations", text }] }, "x");
+    expect(at('{"ok":true,"currentRevision":0}')).toMatchObject([
+      {
+        kind: "tool",
+        name: "automations",
+        arguments: { action: "scratch_set", expectedRevision: 0 },
+      },
+    ]);
+    expect(at('{"status":"error","error":"scratch unavailable"}')).toMatchObject([
+      { kind: "text", text: "I couldn't read my notes, so I left them." },
+    ]);
+  });
+
+  it("ends the path #edit-path names before the next directive on its line", () => {
+    const readOf = (prompt: string) =>
+      resolveRound(scenarioRounds(selectScenarios(prompt))[0]!, { ...ctx(), prompt }, "x");
+    const prompt = "#edit-path notes and plans/AGENTS.md #search";
+    expect(selectScenarios(prompt).map((s) => s.scenario.name)).toEqual(["edit-path", "search"]);
+    expect(readOf(prompt)).toMatchObject([
+      { kind: "tool", name: "read", arguments: { path: "notes and plans/AGENTS.md" } },
+    ]);
+    // A "#" that isn't a directive stays part of the path.
+    expect(readOf("#edit-path plans #draft/AGENTS.md")).toMatchObject([
+      { kind: "tool", name: "read", arguments: { path: "plans #draft/AGENTS.md" } },
+    ]);
+    expect(readOf("#edit-path #search")).toMatchObject([
+      { kind: "text", text: "I need a file path." },
+    ]);
+  });
+
   it("gives tool calls ids that differ between rounds and sessions", () => {
     const [round] = scenarioRounds(selectScenarios("#steps"));
     const id = (seed: string) =>
@@ -100,6 +194,17 @@ describe("scenario selection", () => {
 });
 
 describe("shell commands", () => {
+  /** The scenarios that emit a shell command. They are meant for the shell bot only. */
+  const SHELL_SCENARIOS = SCENARIOS.filter((scenario) =>
+    scenario.steps(scenario.defaultArg ?? 1).some(
+      (step) =>
+        typeof step !== "function" &&
+        step.kind === "tool" &&
+        step.name === "exec" &&
+        // A Code Mode cell is `exec` with JavaScript, not a command.
+        "command" in step.arguments,
+    ),
+  ).map((scenario) => scenario.name);
   const shellSteps = (name: string): ReplyStep[] =>
     scenarioRounds(selectScenarios(`#${name}`)).flatMap((round) =>
       resolveRound(round, ctx("otto"), "x"),
@@ -113,7 +218,9 @@ describe("shell commands", () => {
       ...[5, 20, 120].map(SHELL_COMMANDS.sleep),
     ]);
     const all = SCENARIOS.flatMap((s) => shellSteps(s.name)).flatMap((step) =>
-      step.kind === "tool" && step.name === "exec" ? [String(step.arguments.command)] : [],
+      step.kind === "tool" && step.name === "exec" && "command" in step.arguments
+        ? [String(step.arguments.command)]
+        : [],
     );
     expect(all.length).toBeGreaterThan(0);
     for (const command of all) expect(allowed).toContain(command);
@@ -174,7 +281,7 @@ describe("#take-name", () => {
   it("edits either form of the name line, from the directive or its phrase", () => {
     expect(take("#take-name Johnny", "# IDENTITY.md\n\n- **Name:** New bot\n")).toEqual({
       edits: [{ oldText: "- **Name:** New bot", newText: "- **Name:** Johnny" }],
-      said: "Johnny it is. It shows once you confirm it in Clawtrate.",
+      said: "Johnny it is.",
     });
     // The line as the gateway writes it after a rename.
     expect(take("#take-name Scout", "# IDENTITY.md\n\n- Name: Johnny\n").edits).toEqual([
@@ -223,6 +330,26 @@ describe("the planner", () => {
     expect(target("pip")).toBe("marlow");
     expect(target("marlow")).toBe("pip");
     expect(target("main")).toBe("marlow");
+  });
+
+  it("messages the other bot's task the directive names, and its main conversation without one", () => {
+    const args = (text: string) =>
+      (
+        planReply([user(text, "pip")], ALL_TOOLS).find((s) => s.kind === "tool") as {
+          arguments: Record<string, unknown>;
+        }
+      ).arguments;
+    expect(args("#message agent:marlow:ios-messaged-here-1a2b")).toEqual({
+      agentId: "marlow",
+      sessionKey: "agent:marlow:ios-messaged-here-1a2b",
+      message: "#reply Could you look over the plan?",
+      timeoutSeconds: SAME_CALL_REPLY_SECONDS,
+    });
+    expect(args("#message")).toEqual({
+      agentId: "marlow",
+      message: "#reply Could you look over the plan?",
+      timeoutSeconds: SAME_CALL_REPLY_SECONDS,
+    });
   });
 
   it("echoes the answers to a question", () => {
@@ -368,6 +495,98 @@ describe("the planner", () => {
       text: expect.stringContaining("It has no reply written for"),
     });
   });
+
+  it("answers the gateway's notice that a task the main task watches changed with its own 'nothing to say' (#576)", () => {
+    const notice = (key: string, since: number) =>
+      `Session "${key}" changed (other actor). Reconcile before acting: session_status sessionKey "${key}" changesSince ${since}.`;
+    const quiet = [{ kind: "text", text: "NO_REPLY" }];
+    // As 2026.10.6 sent it to Marlow's main task after a seed: the notice is the turn's prompt.
+    expect(
+      planReply(
+        [
+          { role: "system", content: "x" },
+          {
+            role: "user",
+            content: `[Sat 2026-11-28 06:03 EST] ${notice("agent:marlow:newsletter-intro", 8)}`,
+          },
+        ],
+        ALL_TOOLS,
+      ),
+    ).toEqual(quiet);
+    // Notices for two tasks, delivered in one turn: one line each.
+    expect(
+      planReply(
+        [
+          {
+            role: "user",
+            content: `[Sat 2026-11-28 06:03 EST] ${notice("agent:marlow:cover-letter", 3)}\n${notice("agent:marlow:newsletter-intro", 8)}`,
+          },
+        ],
+        ALL_TOOLS,
+      ),
+    ).toEqual(quiet);
+    // A person's message that only starts like one still gets the fallback.
+    expect(
+      planReply(
+        [user('Session "agent:marlow:cover-letter" changed (other actor). What changed?')],
+        ALL_TOOLS,
+      ).at(-1),
+    ).toMatchObject({ kind: "text", text: expect.stringContaining("It has no reply written for") });
+  });
+
+  it("gives the notice its 'nothing to say' only when both of its keys are the same task (#1066)", () => {
+    const notice = (key: string, again: string, since: number) =>
+      `Session "${key}" changed (other actor). Reconcile before acting: session_status sessionKey "${again}" changesSince ${since}.`;
+    const reply = (prompt: string) =>
+      planReply([{ role: "user", content: `[Sat 2026-11-28 06:03 EST] ${prompt}` }], ALL_TOOLS);
+    const fallback = { kind: "text", text: expect.stringContaining("It has no reply written for") };
+    const same = notice("agent:marlow:cover-letter", "agent:marlow:cover-letter", 3);
+    expect(reply(same)).toEqual([{ kind: "text", text: "NO_REPLY" }]);
+    // OpenClaw repeats the key it names. Two different keys are no notice of the gateway's, so
+    // the prompt gets the fallback, as any prompt with no script does.
+    expect(
+      reply(notice("agent:marlow:cover-letter", "agent:marlow:newsletter-intro", 3)).at(-1),
+    ).toMatchObject(fallback);
+    // One key a prefix of the other is no match either.
+    expect(
+      reply(notice("agent:marlow:cover", "agent:marlow:cover-letter", 3)).at(-1),
+    ).toMatchObject(fallback);
+    // Every line must be the notice, each with its own key twice.
+    expect(
+      reply(
+        `${same}\n${notice("agent:marlow:newsletter-intro", "agent:marlow:newsletter-intro", 8)}`,
+      ),
+    ).toEqual([{ kind: "text", text: "NO_REPLY" }]);
+    expect(
+      reply(
+        `${same}\n${notice("agent:marlow:newsletter-intro", "agent:marlow:cover-letter", 8)}`,
+      ).at(-1),
+    ).toMatchObject(fallback);
+  });
+
+  it("counts a text as the notice, where the seed's history check reads it too, only with both keys the same (#1066)", () => {
+    const notice = (key: string, again: string, since: number) =>
+      `Session "${key}" changed (other actor). Reconcile before acting: session_status sessionKey "${again}" changesSince ${since}.`;
+    // As 2026.10.6 wrote it into Marlow's main task (#1108).
+    const real = notice("agent:marlow:newsletter-intro", "agent:marlow:newsletter-intro", 7);
+    expect(isSessionStateNotice(real)).toBe(true);
+    expect(
+      isSessionStateNotice(
+        `${notice("agent:marlow:cover-letter", "agent:marlow:cover-letter", 3)}\n${real}`,
+      ),
+    ).toBe(true);
+    expect(
+      isSessionStateNotice(notice("agent:marlow:cover-letter", "agent:marlow:newsletter-intro", 7)),
+    ).toBe(false);
+    expect(isSessionStateNotice(notice("agent:marlow:cover", "agent:marlow:cover-letter", 7))).toBe(
+      false,
+    );
+    expect(
+      isSessionStateNotice(
+        `${real}\n${notice("agent:marlow:cover-letter", "agent:marlow:newsletter-intro", 3)}`,
+      ),
+    ).toBe(false);
+  });
 });
 
 describe("the stand-in coding agent", () => {
@@ -376,7 +595,14 @@ describe("the stand-in coding agent", () => {
     const tools = await agent.handle({ id: 1, method: "tools/list" });
     expect(
       ((tools!.result as { tools: { name: string }[] }).tools ?? []).map((t) => t.name),
-    ).toEqual(["send_message", "run_checks", "slow_task", "long_output", "received_notifications"]);
+    ).toEqual([
+      "send_message",
+      "run_checks",
+      "slow_task",
+      "long_output",
+      "received_notifications",
+      "show_board",
+    ]);
     const sent = await agent.handle({
       id: 2,
       method: "tools/call",
@@ -814,5 +1040,37 @@ describe("the stopped stream's partial text and the queue-only schema exception"
       /agent error does not match the protocol schema/,
     );
     expect(() => viewOf([gap, here], 0).validate()).not.toThrow();
+  });
+});
+
+describe("the task a conversation started last (#follow-up)", () => {
+  const spawn = (key: string) => ({
+    name: "sessions_spawn",
+    text: JSON.stringify({ status: "accepted", childSessionKey: key, runId: "r" }, null, 2),
+  });
+  // OpenClaw 2026.11.10's `sessions_create`: compact JSON, the task's key as `sessionKey`.
+  const create = (key: string) => ({
+    name: "sessions_create",
+    text: JSON.stringify({ sessionKey: key, sessionId: "s", runStarted: true, runId: "r" }),
+  });
+  const ctx = (history: { name: string; text: string }[]) => ({
+    agentId: "pip",
+    sessionKey: "agent:pip:main",
+    results: [],
+    history,
+  });
+
+  it("is the newest start, by either tool, each read by its own key", () => {
+    const spawned = "agent:pip:dashboard:spawned";
+    const created = "agent:pip:dashboard:created";
+    expect(lastStartedTask(ctx([spawn(spawned), create(created)]))).toBe(created);
+    expect(lastStartedTask(ctx([create(created), spawn(spawned)]))).toBe(spawned);
+    // A refused start names no task: the one before it is the last started.
+    const refused = {
+      name: "sessions_create",
+      text: JSON.stringify({ status: "error", tool: "sessions_create", error: "x" }),
+    };
+    expect(lastStartedTask(ctx([spawn(spawned), refused]))).toBe(spawned);
+    expect(lastStartedTask(ctx([refused]))).toBeNull();
   });
 });

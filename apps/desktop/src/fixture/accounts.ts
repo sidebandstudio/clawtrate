@@ -5,7 +5,8 @@
 //
 // Address parameters:
 //   access=read|write|admin   what the connection may do (default: the scene's)
-//   accounts=none|loading|error   no account yet, still loading, or a failed read
+//   accounts=none|loading|error|partial   no account yet, still loading, a failed read, or
+//                             Marlow's and Pip's reads failed while the others answered
 //   lock=locked|bound|stale|gone|failed|multi|old|gateway|retained|none|watching|differs|lost|unwritten
 //        |configured|unavailable|elsewhere
 //                             the open bot's binding and evidence
@@ -17,9 +18,12 @@
 //   keyread=fail              a key saved directly whose read afterwards fails
 //   keyfails=1                xAI's key goes through a sign-in that refuses it
 //   plugin=1                  a plugin's provider the app has no name or logo for, with two sign-ins
+//   plan=1                    the gateway offers its plan's setup token beside the key (#932);
+//                             otherwise, as the app ships, Claude takes a key alone. A pasted
+//                             token shorter than 20 characters is refused, as a malformed one is
 //   saved=1                   a sign-in that ended uncleanly left an account behind
 //   kept=1                    the gateway has no main bot with a shared store
-//   create=failed|slow|checking|partial   how New bot's Create goes
+//   create=failed|slow|checking|partial|account-model   how New bot's Create goes
 //   finish=release|release-failed   New bot's Finish answers, or is refused, on releaseFinish()
 //   admin=grant               a request for admin access is approved after a moment, or on
 //                             release if a test holds answers
@@ -48,21 +52,33 @@
 //   allowlist=1               the gateway's config names the models bots may use
 //   version=<version>         the OpenClaw version the gateway runs (default 2026.10.6), such as
 //                             2026.11.10, which changes a bot's account order only while stopped
+//   models=<state>            Settings › Models (gateway-settings.md section 4.1): held (a change
+//                             that waits for Save and restart, with the gateway's reload off) or
+//                             since (the read-back found another device's value), or refused
+//                             (a change is refused before it is sent, as for another gateway),
+//                             long (17 backups), cut (a saved change whose earlier value was
+//                             too long to keep) or indirect (the backups come from a file the
+//                             config includes; indirectlong: one with an 80-character name)
+//   modelsave=hold            a Models save is never answered, as while OpenClaw restarts;
+//                             fail: it fails before it is sent, and the change stays held
 //   clear=<status>            how Unlock or Clear order ends (default cleared): refused, unanswered,
 //                             kept, unread, moved (the order is Home's alone), unsent, or hold
 //                             (sending until releaseClear(), then cleared)
 
 import { isUpdateRunScene, type UpdateRunScene } from "./openclaw-update.ts";
+import { GATEWAY_ID } from "./bridge-fixture.ts";
 import {
   ADMIN_SCOPES,
   INTERACTIVE_SCOPES,
   gatewayStamp,
   initialAccountsState,
+  type DefaultsValues,
   sameStamp,
   type AccountsState,
   type BotBinding,
   type CatalogModel,
   MAX_PROVIDER_MODELS,
+  SETUP_TOKEN_SIGN_IN_ENABLED,
   type ModelList,
   type ModelRefresh,
   type BridgeCommand,
@@ -75,7 +91,7 @@ import {
 
 export type AccountParams = {
   access: "read" | "write" | "admin" | null;
-  accounts: "ready" | "none" | "loading" | "error";
+  accounts: "ready" | "none" | "loading" | "error" | "partial";
   lock: string | null;
   signin: string | null;
   saved: boolean;
@@ -91,6 +107,8 @@ export type AccountParams = {
   keyfails: boolean;
   /** A plugin adds a provider Clawtrate has no name or logo for. */
   plugin: boolean;
+  /** The gateway offers its setup sign-in, and with it a Claude plan's setup token (#932). */
+  plan: boolean;
   /** A key saved directly whose read afterwards fails; Check again reads it. */
   keyread: boolean;
   /**
@@ -118,6 +136,19 @@ export type AccountParams = {
   version: string | null;
   /** How Unlock or Clear order ends, when the address names it. */
   clear: string | null;
+  /** Settings › Models' last change, when the address names one: held or since. */
+  models: "held" | "since" | "refused" | "long" | "cut" | "indirect" | "indirectlong" | null;
+  /** A Models save is never answered. */
+  modelsHold: boolean;
+  /** A Models save fails before it is sent, as when the connection changes. */
+  modelsFail: boolean;
+  /**
+   * The open bot's model and its model list (#799): `refused`, the list doesn't allow the bot's
+   * own model; `added`, Clawtrate has just added it, with Undo.
+   */
+  modellist: "refused" | "added" | null;
+  /** How Undo of that line ends: refused by the host before any write, or its write failed. */
+  undo: "refused" | "failed" | null;
 };
 
 export function accountParams(params: URLSearchParams): AccountParams {
@@ -126,7 +157,12 @@ export function accountParams(params: URLSearchParams): AccountParams {
   return {
     access: access === "read" || access === "write" || access === "admin" ? access : null,
     accounts:
-      accounts === "none" || accounts === "loading" || accounts === "error" ? accounts : "ready",
+      accounts === "none" ||
+      accounts === "loading" ||
+      accounts === "error" ||
+      accounts === "partial"
+        ? accounts
+        : "ready",
     lock: params.get("lock"),
     signin: params.get("signin"),
     saved: params.get("saved") === "1",
@@ -137,6 +173,7 @@ export function accountParams(params: URLSearchParams): AccountParams {
     defacct: params.get("defacct") === "1",
     keyfails: params.get("keyfails") === "1",
     plugin: params.get("plugin") === "1",
+    plan: params.has("plan") ? params.get("plan") === "1" : SETUP_TOKEN_SIGN_IN_ENABLED,
     keyread: params.get("keyread") === "fail",
     picturesave:
       params.get("picturesave") === "hold" ||
@@ -162,6 +199,14 @@ export function accountParams(params: URLSearchParams): AccountParams {
         : null,
     refresh: params.get("refresh"),
     allowlist: params.get("allowlist") === "1",
+    modellist:
+      params.get("modellist") === "refused" || params.get("modellist") === "added"
+        ? (params.get("modellist") as "refused" | "added")
+        : null,
+    undo:
+      params.get("undo") === "refused" || params.get("undo") === "failed"
+        ? (params.get("undo") as "refused" | "failed")
+        : null,
     openclawRun: isUpdateRunScene(params.get("openclawRun"))
       ? (params.get("openclawRun") as UpdateRunScene)
       : null,
@@ -169,6 +214,13 @@ export function accountParams(params: URLSearchParams): AccountParams {
       ? params.get("version")
       : null,
     clear: params.get("clear"),
+    models: ["held", "since", "refused", "long", "cut", "indirect", "indirectlong"].includes(
+      params.get("models") ?? "",
+    )
+      ? (params.get("models") as AccountParams["models"])
+      : null,
+    modelsHold: params.get("modelsave") === "hold",
+    modelsFail: params.get("modelsave") === "fail",
   };
 }
 
@@ -186,6 +238,7 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   labels: null,
   keyfails: false,
   plugin: false,
+  plan: SETUP_TOKEN_SIGN_IN_ENABLED,
   keyread: false,
   picturesave: null,
   finish: null,
@@ -198,6 +251,11 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   openclawRun: null,
   version: null,
   clear: null,
+  models: null,
+  modelsHold: false,
+  modelsFail: false,
+  modellist: null,
+  undo: null,
 };
 
 /** The fixture's endings of an Unlock or Clear that keep the order, with the words each carries. */
@@ -288,6 +346,10 @@ const bound = (
 };
 
 /** The accounts and bindings every fixture scene has, read at `now`. */
+/** The accounts every bot sees: not one a single bot keeps. */
+const sharedAccountIds = (accounts: AccountsState["accounts"]) =>
+  accounts.filter((account) => !account.keptBy).map((account) => account.id);
+
 export function fixtureAccounts(now: number, params: AccountParams): AccountsState {
   if (params.accounts === "loading") return { ...initialAccountsState, status: "loading" };
   if (params.accounts === "error")
@@ -340,16 +402,70 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         bound("pip", "openai/gpt-5.5-mini@openai:home", "low", now),
         binding("quartermaster", {}),
       ];
+  // Two bots' reads refused as the gateway words it, with its state path (#1292); the others answered.
+  const partial = params.accounts === "partial";
+  const refused = (botId: string) =>
+    `Error: prepared model runtime publication was superseded for /made-up/state/agents/${botId}/agent`;
+  if (partial)
+    for (const [at, each] of bindings.entries())
+      if (each.botId === "marlow" || each.botId === "pip")
+        bindings[at] = {
+          ...each,
+          evidence: { ...each.evidence, status: "failed", error: refused(each.botId) },
+        };
   const state: AccountsState = {
     ...initialAccountsState,
-    status: "ready",
+    status: partial ? "error" : "ready",
+    ...(partial ? { error: refused("marlow") } : {}),
     readAt: now - READ_AGO,
     labels: params.access === "admin",
     defaultModel: params.defacct ? "openai/gpt-5.5@openai:work" : "openai/gpt-5.5",
+    // Settings › Models (gateway-settings.md section 4.1): the same default, with one backup.
+    defaults: {
+      primary: params.defacct ? "openai/gpt-5.5@openai:work" : "openai/gpt-5.5",
+      fallbacks:
+        params.models === "long"
+          ? Array.from({ length: 17 }, (_, i) => `openai/backup-${i + 1}`)
+          : ["openai/gpt-5.5-mini@openai:home"],
+      thinking: null,
+      reloadOff: params.models === "held",
+      ...(params.models === "indirect"
+        ? { backupsFrom: { kind: "file" as const, from: "backups.json5" } }
+        : params.models === "indirectlong"
+          ? { backupsFrom: { kind: "file" as const, from: `${"b".repeat(74)}.json5` } }
+          : {}),
+    },
+    defaultsChange:
+      params.models === null ||
+      params.models === "refused" ||
+      params.models === "long" ||
+      params.models === "indirect" ||
+      params.models === "indirectlong"
+        ? null
+        : {
+            id: "fixture-models-change",
+            status:
+              params.models === "held"
+                ? "held"
+                : params.models === "cut"
+                  ? "saved"
+                  : "changedSince",
+            before: { primary: "openai/gpt-5.5" },
+            after: { primary: "openai/gpt-5.5-mini@openai:home" },
+            current: params.models === "since" ? { primary: "openai/gpt-5.5@openai:work" } : null,
+            // What it replaced was longer than Clawtrate keeps: no Put back.
+            ...(params.models === "cut" ? { canPutBack: true, cut: ["before.primary"] } : {}),
+            restart: params.models === "held",
+            putBack: false,
+            error: null,
+            at: now,
+            gatewayId: null,
+          },
     modelAllowlist: params.allowlist
       ? { whole: [], wildcards: false, prefixWildcards: false }
       : null,
     mainShared: !params.kept,
+    defaultModelAccounts: sharedAccountIds(accounts),
     accounts,
     methods: [
       {
@@ -452,6 +568,21 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         flow: "paste",
         group: "token",
       },
+      // A Claude plan's setup token, through the gateway's setup sign-in.
+      ...(params.plan
+        ? [
+            {
+              id: "anthropic/setup-token",
+              provider: "anthropic",
+              providerLabel: "Anthropic",
+              label: "Claude plan setup token",
+              hint: null,
+              kind: "secret",
+              flow: "token" as const,
+              group: "subscription" as const,
+            },
+          ]
+        : []),
       // A plugin's provider Clawtrate has no name or logo for: shown under the gateway's name.
       ...(params.plugin
         ? [
@@ -569,11 +700,43 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         ),
       }
     : state;
+  if (params.modellist) {
+    // The bot's model as the rest of the address leaves it.
+    const locked = withLock(own, params, now);
+    const botId = params.bot ?? "otto";
+    const binding = locked.bindings.find((b) => b.botId === botId);
+    const ref = { provider: binding?.provider ?? "openai", model: binding?.model ?? "gpt-5.5" };
+    return params.modellist === "refused"
+      ? { ...locked, modelsRefused: [{ botId, ...ref, why: null }] }
+      : { ...locked, allowed: allowedLine(botId, ref, now) };
+  }
   // The picker arrives after the accounts, when the page calls releasePicker().
   if (params.catalog === "latepicker") return withLock({ ...own, models: [] }, params, now);
   if (params.catalog === "pickercut")
     return withLock({ ...own, modelsCut: [{ provider: "openai", total: 140 }] }, params, now);
   return withLock(own, params, now);
+}
+
+/** The line after a model went on a bot's model list (#799): the gateway's default list. */
+function allowedLine(
+  botId: string,
+  ref: { provider: string; model: string },
+  at: number,
+): AccountsState["allowed"] {
+  const entry = `${ref.provider}/${ref.model}`;
+  return {
+    id: `allowed-${at}`,
+    // The fixture's one gateway: the line is shown only there.
+    gatewayId: GATEWAY_ID,
+    botId,
+    ...ref,
+    entry,
+    scope: "gateway",
+    revision: "0".repeat(64),
+    status: "added",
+    error: null,
+    at,
+  };
 }
 
 /**
@@ -1036,6 +1199,8 @@ const REQUEST = "3f9a2c71-5b0e-4d6a-9c18-7e2f0a4b6d93";
 
 /** The read a "Check again" makes, when the read after a direct key save failed (`keyread=fail`). */
 let pendingRead: (() => void) | null = null;
+/** Sign-ins started so far: each gets an id of its own, as the gateway's do. */
+let signIns = 0;
 
 /**
  * The account commands, answered on the fixture's state. Returns undefined
@@ -1049,8 +1214,17 @@ export function accountCommand(
   deferred: (run: () => void, ms: number) => void,
 ): Promise<unknown> | undefined {
   const accounts = () => get().accounts;
-  const put = (change: (a: AccountsState) => AccountsState) =>
-    set({ ...get(), accounts: change(accounts()) });
+  // As the host does on each read: Models offers the shared accounts there are now.
+  const put = (change: (a: AccountsState) => AccountsState) => {
+    const next = change(accounts());
+    set({
+      ...get(),
+      accounts:
+        next.accounts === accounts().accounts
+          ? next
+          : { ...next, defaultModelAccounts: sharedAccountIds(next.accounts) },
+    });
+  };
   const later = (ms: number, run: () => void) => setTimeout(run, ms);
   const signIn = (patch: Partial<SignInState>) =>
     put((a) => (a.signIn ? { ...a, signIn: { ...a.signIn, ...patch } } : a));
@@ -1062,6 +1236,8 @@ export function accountCommand(
     keptBy: keeper(),
     readFailed: false,
     locks: [],
+    modelChange: null,
+    model: null,
   });
   switch (command.type) {
     case "requestAccess": {
@@ -1135,12 +1311,17 @@ export function accountCommand(
     case "startSignIn": {
       const method = accounts().methods.find((m) => m.id === command.methodId)!;
       const base: SignInState = {
-        id: "fixture-signin",
+        // The caller's id when it sent one, as the gateway's sign-in is told apart by it; each
+        // sign-in its own id either way.
+        id: command.signInId ?? `fixture-signin-${(signIns += 1)}`,
+        ...(command.signInId === undefined ? {} : { request: command.signInId }),
         method: method.id,
         provider: method.provider,
         label: method.label,
         flow: method.flow,
-        forBot: params.kept ? (command.botId ?? "otto") : "main",
+        forBot: params.kept
+          ? (command.botId ?? (get().bots.length === 1 ? get().bots[0]?.id : null) ?? "otto")
+          : "main",
         keptOnly: params.kept,
         stage: "starting",
         step: null,
@@ -1152,6 +1333,7 @@ export function accountCommand(
         byKey: false,
         known: [],
         cancelUnknown: false,
+        unsure: false,
       };
       put((a) => ({ ...a, signIn: base }));
       const stage = params.signin ?? "waiting";
@@ -1162,7 +1344,7 @@ export function accountCommand(
             error: "OpenClaw setup is already in progress; try again when it finishes.",
           });
         if (stage === "starting") return;
-        if (stage === "connected") {
+        if (stage === "connected" || stage === "reconnected") {
           // The person approves on the provider's page a moment later.
           signIn({
             stage: "waiting",
@@ -1178,7 +1360,29 @@ export function accountCommand(
               sensitive: false,
             },
           });
-          later(500, () => connected());
+          later(500, () => {
+            if (stage === "connected") return connected();
+            const connection = get().connection;
+            // This reconnect attempt: the connection as it publishes it. A retry, a disconnect or
+            // another connection since publishes another, and is left as it is.
+            const attempt = { ...connection, status: "reconnecting" as const };
+            set({ ...get(), connection: attempt });
+            signIn({ stage: "ended", step: null });
+            later(1_000, () => {
+              if (get().connection !== attempt) return;
+              const connectedAt = (connection.connectedAt ?? Date.now()) + 1;
+              const state = get();
+              set({
+                ...state,
+                connection: { ...connection, connectedAt },
+                accounts: {
+                  ...state.accounts,
+                  readOn: { ...gatewayStamp(connection), connectedAt },
+                },
+              });
+              connected(true);
+            });
+          });
           return;
         }
         if (stage === "several") {
@@ -1215,6 +1419,14 @@ export function accountCommand(
               sensitive: false,
             },
           });
+        // signin=unsure: a step Clawtrate can't read, and the read after it finds an account.
+        if (stage === "unsure")
+          return signIn({
+            stage: "failed",
+            unsure: true,
+            error: "The gateway sent a step Clawtrate can't read.",
+            result: result([`${method.provider}:second`]),
+          });
         if (["failed", "expired", "cancelled", "ended", "unconfirmed"].includes(stage)) {
           return signIn({
             stage: stage as SignInState["stage"],
@@ -1244,6 +1456,24 @@ export function accountCommand(
               sensitive: true,
             },
           });
+        if (method.flow === "token") {
+          const current = accounts().signIn;
+          if (current?.id !== base.id || current.stage !== "starting") return;
+          return signIn({
+            stage: "entering",
+            step: {
+              id: "setup-token",
+              type: "text",
+              title: null,
+              message: "Paste Anthropic setup-token",
+              url: null,
+              code: null,
+              expiresInMinutes: null,
+              placeholder: null,
+              sensitive: false,
+            },
+          });
+        }
         if (method.flow === "domain")
           return signIn({
             stage: "entering",
@@ -1310,12 +1540,27 @@ export function accountCommand(
         });
         return Promise.resolve();
       }
+      // A plan's setup token: one too short is refused on the same step; one taken connects the
+      // plan and gives the bot an Anthropic model, as the gateway's setup sign-in does.
+      if (current?.flow === "token") {
+        // Only the step that waits for it takes it: one arriving after Cancel changes nothing.
+        if (current.stage !== "entering" || !current.step) return Promise.resolve();
+        if (command.value.trim().length < 20) {
+          signIn({ stage: "entering", error: "refused" });
+          return Promise.resolve();
+        }
+        signIn({ stage: "checking", error: null });
+        later(400, () => planConnected(current.id));
+        return Promise.resolve();
+      }
       signIn({ stage: "checking" });
       // signin=checking: the gateway is still finishing, for a picture of that stage.
       if (params.signin !== "checking") later(400, () => connected());
       return Promise.resolve();
     }
     case "cancelSignIn":
+      if (command.signInId !== undefined && accounts().signIn?.id !== command.signInId)
+        return Promise.resolve({ cancelled: false });
       // signin=cancel-unknown: the gateway's answer to the cancel says nothing.
       if (params.signin === "cancel-unknown") {
         signIn({ cancelUnknown: true });
@@ -1329,6 +1574,8 @@ export function accountCommand(
       return Promise.resolve({ cancelled: true });
     case "dismissSignIn": {
       const current = accounts().signIn;
+      if (command.signInId !== undefined && current?.id !== command.signInId)
+        return Promise.resolve({ dismissed: false });
       if (params.signin === "cancel-unknown" && current && current.result === null)
         return Promise.resolve({ dismissed: false });
       put((a) => ({ ...a, signIn: null }));
@@ -1346,10 +1593,16 @@ export function accountCommand(
       });
       return Promise.resolve();
     }
-    case "recheckSignIn":
+    case "recheckSignIn": {
+      // Its answer is this sign-in's only: one dismissed or replaced meanwhile is left alone.
+      const checked = accounts().signIn?.id;
       signIn({ stage: "checking", result: null });
-      later(300, () => connected());
+      later(300, () => {
+        const current = accounts().signIn;
+        if (current && current.id === checked && current.stage === "checking") connected();
+      });
       return Promise.resolve();
+    }
     case "saveApiKey": {
       const keyed = accounts().keyProviders.find((k) => k.provider === command.provider);
       if (keyed?.method) {
@@ -1359,6 +1612,7 @@ export function accountCommand(
           ...a,
           signIn: {
             id: "fixture-key",
+            ...(command.signInId === undefined ? {} : { request: command.signInId }),
             method: method.id,
             provider: method.provider,
             label: method.label,
@@ -1375,6 +1629,7 @@ export function accountCommand(
             byKey: true,
             known: [],
             cancelUnknown: false,
+            unsure: false,
           },
         }));
         later(300, () => signIn({ stage: "failed", error: "xAI refused the key." }));
@@ -1445,6 +1700,13 @@ export function accountCommand(
           new Error("This change was made for another gateway, so nothing was sent."),
         );
       const name = command.name.trim() || "New bot";
+      const check =
+        (command.account?.endsWith(":second") || command.account?.endsWith(":unusable")) &&
+        (params.create === "account-unusable" || params.create === "account-unchecked")
+          ? params.create === "account-unusable"
+            ? "unusable"
+            : "unchecked"
+          : null;
       put((a) => ({
         ...a,
         creation: {
@@ -1455,6 +1717,11 @@ export function accountCommand(
           error: null,
           missing: [],
           uncertain: false,
+          ...(check ? { accountCheck: "checking" as const } : {}),
+          // As the engine does for first setup: the account the attempt was made with.
+          ...(command.verifyAccountModel && command.account
+            ? { accountChecked: command.account }
+            : {}),
         },
       }));
       if (params.create === "slow") {
@@ -1467,7 +1734,9 @@ export function accountCommand(
       const answer = (run: () => void) =>
         params.create === "release" || params.create === "release-failed"
           ? ((globalThis as unknown as { releaseCreate: () => void }).releaseCreate = run)
-          : later(500, run);
+          : check
+            ? deferred(run, 500)
+            : later(500, run);
       // As the host does (`forgetGatewayState`): what a gateway answers after another has
       // replaced it changes nothing kept; only the reply goes back.
       const asked = get().connection.gatewayId;
@@ -1478,10 +1747,26 @@ export function accountCommand(
             else resolve({ botId: "made-elsewhere", missing: [] });
             return;
           }
-          if (params.create === "failed" || params.create === "release-failed") {
+          if (
+            check ||
+            params.create === "failed" ||
+            params.create === "release-failed" ||
+            params.create === "uncertain"
+          ) {
             put((a) =>
               a.creation
-                ? { ...a, creation: { ...a.creation, status: "failed", error: "refused" } }
+                ? {
+                    ...a,
+                    creation: {
+                      ...a.creation,
+                      status: "failed",
+                      error: "refused",
+                      uncertain: params.create === "uncertain",
+                      ...(check && command.account
+                        ? { accountCheck: check, accountChecked: command.account }
+                        : {}),
+                    },
+                  }
                 : a,
             );
             reject(new Error("Could not create the bot."));
@@ -1498,7 +1783,11 @@ export function accountCommand(
               ? ["task"]
               : params.create === "partial-identity"
                 ? ["identity"]
-                : [];
+                : // create=account-model: a gateway without the probe, whose catalogue read for
+                  // the new conversation didn't complete; Finish checks it again.
+                  params.create === "account-model"
+                  ? ["account-model"]
+                  : [];
           const state = get();
           set({
             ...state,
@@ -1585,6 +1874,16 @@ export function accountCommand(
     case "dismissBotCreation":
       put((a) => ({ ...a, creation: null }));
       return Promise.resolve();
+    case "putBackModel": {
+      // The model the setup sign-in gave the bot, put back; the line then says so.
+      put((a) => ({
+        ...a,
+        signIn: a.signIn?.result
+          ? { ...a.signIn, result: { ...a.signIn.result, modelChange: null } }
+          : a.signIn,
+      }));
+      return Promise.resolve();
+    }
     case "changeBotAccount":
     case "setBotModel": {
       put((a) => ({
@@ -1612,6 +1911,73 @@ export function accountCommand(
           return { ...next, evidence: { ...b.evidence, status, checkedAt: Date.now() } };
         }),
       }));
+      // Under a model list that refuses the bot's model, the model goes on it in the same write.
+      if (params.modellist) {
+        const provider =
+          command.type === "changeBotAccount"
+            ? command.provider
+            : (accounts().bindings.find((b) => b.botId === command.botId)?.provider ?? "openai");
+        put((a) => ({
+          ...a,
+          modelsRefused: a.modelsRefused.filter((each) => each.botId !== command.botId),
+          allowed: allowedLine(command.botId, { provider, model: command.model }, Date.now()),
+        }));
+      }
+      return Promise.resolve();
+    }
+    case "setBotEffort": {
+      // As the engine does: only for the model the menu was drawn for, and only the effort.
+      const binding = accounts().bindings.find((b) => b.botId === command.botId);
+      if (binding?.provider !== command.provider || binding.model !== command.model)
+        return Promise.reject(
+          new Error("The bot's model has changed since this was shown, so nothing was changed."),
+        );
+      put((a) => ({
+        ...a,
+        bindings: a.bindings.map((b) =>
+          b.botId === command.botId ? { ...b, effort: command.effort } : b,
+        ),
+      }));
+      return Promise.resolve();
+    }
+    case "allowBotModel": {
+      const refused = accounts().modelsRefused.find((each) => each.botId === command.botId);
+      // As the engine does: only for the model the button named.
+      if (refused && (refused.provider !== command.provider || refused.model !== command.model))
+        return Promise.reject(
+          new Error("The bot's model has changed since this was shown, so nothing was changed."),
+        );
+      if (refused)
+        put((a) => ({
+          ...a,
+          modelsRefused: a.modelsRefused.filter((each) => each.botId !== command.botId),
+          allowed: allowedLine(command.botId, refused, Date.now()),
+        }));
+      return Promise.resolve();
+    }
+    case "undoModelAllowed": {
+      const allowed = accounts().allowed;
+      // As the engine does: only for the line the screen shows.
+      if (allowed?.botId !== command.botId || allowed.id !== command.id)
+        return Promise.reject(
+          new Error("That change is no longer the latest one here, so nothing was undone."),
+        );
+      if (params.undo === "refused")
+        return Promise.reject(new Error("The gateway this screen showed is no longer connected."));
+      if (params.undo === "failed") {
+        const error = "gateway request timeout for config.patch";
+        put((a) => ({ ...a, allowed: { ...allowed, status: "failed", error, at: Date.now() } }));
+        return Promise.reject(new Error(error));
+      }
+      if (allowed.status === "added" || allowed.status === "failed")
+        put((a) => ({
+          ...a,
+          modelsRefused: [
+            ...a.modelsRefused.filter((each) => each.botId !== allowed.botId),
+            { botId: allowed.botId, provider: allowed.provider, model: allowed.model, why: null },
+          ],
+          allowed: { ...allowed, status: "undone", at: Date.now() },
+        }));
       return Promise.resolve();
     }
     case "setBotPicture": {
@@ -1716,6 +2082,72 @@ export function accountCommand(
       }
       return Promise.resolve();
     }
+    case "setModelDefaults": {
+      // As the host does when another gateway is here (`requireSameGateway`): nothing is sent.
+      if (params.models === "refused")
+        return Promise.reject(
+          new Error("This change was made for another gateway, so nothing was sent."),
+        );
+      if (params.modelsHold) return new Promise(() => {});
+      if (params.modelsFail)
+        return Promise.reject(new Error("The connection changed before saving."));
+      // Applied and read back as written: the fixture's gateway is the only writer.
+      const current = accounts();
+      const held = current.defaultsChange;
+      if (command.changeId && (held?.id !== command.changeId || held.status !== "held"))
+        return Promise.reject(new Error("This change is no longer waiting to save."));
+      const list = current.defaults?.fallbacks ?? [];
+      const values: DefaultsValues = command.edit
+        ? {
+            fallbacks:
+              command.edit.operation === "add"
+                ? [...list, command.edit.model]
+                : list.filter((ref) => ref !== command.edit?.model),
+          }
+        : command.changeId && held
+          ? held.after
+          : command.values;
+      const before: DefaultsValues = {};
+      for (const key of Object.keys(values) as Array<keyof DefaultsValues>)
+        before[key] = (accounts().defaults?.[key] ?? null) as never;
+      put((a) => ({
+        ...a,
+        defaultModel: values.primary ?? a.defaultModel,
+        defaults: a.defaults ? { ...a.defaults, ...values } : a.defaults,
+        defaultsChange: {
+          id: `fixture-models-${Date.now()}`,
+          status: "saved",
+          before,
+          after: values,
+          current: null,
+          restart: false,
+          putBack: false,
+          error: null,
+          at: Date.now(),
+          gatewayId: null,
+        },
+      }));
+      return Promise.resolve();
+    }
+    case "putBackModelDefaults": {
+      const last = accounts().defaultsChange;
+      if (!last || last.status !== "saved" || last.id !== command.changeId)
+        return Promise.reject(new Error("This change is no longer available to put back."));
+      put((a) => ({
+        ...a,
+        defaultModel: last.before.primary ?? a.defaultModel,
+        defaults: a.defaults ? { ...a.defaults, ...last.before } : a.defaults,
+        defaultsChange: {
+          ...last,
+          id: `fixture-models-${Date.now()}`,
+          before: last.after,
+          after: last.before,
+          putBack: true,
+          at: Date.now(),
+        },
+      }));
+      return Promise.resolve();
+    }
     case "removeBotFallbacks":
       put((a) => ({
         ...a,
@@ -1728,7 +2160,29 @@ export function accountCommand(
       return undefined;
   }
 
-  function connected() {
+  function planConnected(signInId: string) {
+    const current = accounts().signIn;
+    if (current?.id !== signInId || current.stage !== "checking") return;
+    const id = "anthropic:setup-fixture";
+    const before = accounts().bindings.find((b) => b.botId === current.forBot)?.primary ?? null;
+    const after = `anthropic/claude-sonnet-5-5@${id}`;
+    put((a) => ({
+      ...a,
+      accounts: a.accounts.some((x) => x.id === id)
+        ? a.accounts
+        : [...a.accounts, account(id, null, "token", "subscription")],
+      signIn: a.signIn
+        ? {
+            ...a.signIn,
+            stage: "connected",
+            step: null,
+            result: { ...result([id]), modelChange: { before, after } },
+          }
+        : null,
+    }));
+  }
+
+  function connected(recovered = false) {
     const current = accounts().signIn;
     if (!current) return;
     const id = `${current.provider}:second`;
@@ -1747,7 +2201,12 @@ export function accountCommand(
             ),
           ],
       signIn: a.signIn
-        ? { ...a.signIn, stage: "connected", step: null, result: result([id]) }
+        ? {
+            ...a.signIn,
+            stage: recovered ? "ended" : "connected",
+            step: null,
+            result: result([id]),
+          }
         : null,
     }));
   }

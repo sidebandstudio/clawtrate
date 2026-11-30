@@ -23,6 +23,7 @@ import {
 import type { TSchema } from "typebox";
 import { Value } from "typebox/value";
 import {
+  BOARD_URI,
   CODING_AGENT_SERVER,
   SEND_MESSAGE_TEXT,
   THREAD_URL_BASE,
@@ -50,8 +51,14 @@ import {
   SEND_PICTURE_AFTER,
   SEND_PICTURE_TEXT,
 } from "./scenarios.ts";
-import { FOLLOW_UP_MESSAGE, HAND_OFF, HAND_OFF_HIDDEN, HAND_OFF_PARTNER } from "./scenarios.ts";
-import { startedTaskReply } from "./scripts.ts";
+import {
+  CREATE_TASK,
+  FOLLOW_UP_MESSAGE,
+  HAND_OFF,
+  HAND_OFF_HIDDEN,
+  HAND_OFF_PARTNER,
+} from "./scenarios.ts";
+import { NO_REPLY_WRITTEN, startedTaskReply } from "./scripts.ts";
 import { FILES_BOT, PICTURE_PATH, trailMap } from "./seed-files.ts";
 import {
   ATTACH_NOTE,
@@ -65,6 +72,7 @@ import { shape, toolJson } from "./versions.ts";
 import { OFFERED_TOOLS_PATH, QUIET_TURNS_PATH } from "./fake-provider.ts";
 import { COMPUTER_CHECKS } from "./computer-checks.ts";
 import { RULES_CHECKS } from "./rules-checks.ts";
+import { BOTS_CHECKS } from "./bots-checks.ts";
 
 type JsonRecord = Record<string, unknown>;
 const rec = (value: unknown): JsonRecord =>
@@ -839,6 +847,18 @@ const jsonText =
   (value) =>
     same(value, toolJson(details()), `${where} text is its details as JSON`);
 
+/**
+ * A tool result's text as the gateway's events carry it: past 8,000 characters, the start (never
+ * half a surrogate pair) and a mark. The details stay whole. OpenClaw 2026.10.6
+ * `embedded-agent-tool-results-*.mjs`, `truncateToolText`; the same in 2026.11.12. A bot's
+ * `AGENTS.md` is that long once Clawtrate's guides are in it.
+ */
+function sentText(text: string): string {
+  if (text.length <= 8_000) return text;
+  const end = /[\uD800-\uDBFF]/.test(text[7_999]!) ? 7_999 : 8_000;
+  return `${text.slice(0, end)}\n…(truncated)…`;
+}
+
 async function fileCall(
   h: Harness,
   agentId: string,
@@ -856,7 +876,7 @@ async function fileCall(
     name: "read",
     args: offset ? { path, offset } : { path },
     isError: false,
-    content: [text],
+    content: [sentText(text)],
     details: { kind: "text", content: text },
     title: offset ? `Read from line ${offset} in ${path}` : `Read from ${path}`,
   };
@@ -1115,6 +1135,9 @@ export const EXPECTED_OFFERED_TOOLS = [
   "write",
 ].sort();
 
+/** The tools offered on the version that runs: the list above and the ones only it has. */
+const offeredTools = () => [...EXPECTED_OFFERED_TOOLS, ...shape().extraAllowedTools].sort();
+
 /** What `tools.effective` reports available; it lists owner-only tools whoever asks. */
 export const EXPECTED_EFFECTIVE_TOOLS = [
   "apply_patch",
@@ -1160,6 +1183,7 @@ const BARE_TITLES: Record<string, string> = {
   sessions_list: "Sessions",
   sessions_send: "Send to session",
   sessions_spawn: "Start subagent",
+  sessions_create: "New session",
   sessions_history: "Read session history",
   image_generate: IMAGE_CALL_TITLE,
   message: "Message",
@@ -1609,6 +1633,24 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
     },
   },
   {
+    name: "the silent token alone",
+    covers: ["#say-nothing"],
+    run: async (h) => {
+      const view = await h.run("plain", await h.session("main", "say-nothing"), "#say-nothing");
+      view.expectCalls([]);
+      if (shape().silentReplyEndsTurn) {
+        // The gateway takes the silent token as the answer: one model call, an end with no message.
+        same(view.lifecycle("start").length, 1, "model attempts in the run");
+        view.expectEnd("final", "");
+      } else {
+        // The gateway asks the model again for a visible answer; that ask has no script.
+        expect(view.lifecycle("start").length > 1, "the gateway asked again");
+        view.expectEnd("final", null);
+        expect(view.finalText().startsWith(NO_REPLY_WRITTEN), "the answer to the second ask");
+      }
+    },
+  },
+  {
     name: "reasoning, tool, reasoning, tool, text",
     covers: ["#steps"],
     run: async (h) => {
@@ -1793,6 +1835,63 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
         same(streamed, scriptedFinalText("#text"), "the queued turn's streamed reply");
         second.expectEnd("final", null);
       }
+    },
+  },
+  {
+    // #1299: Clawtrate sends a message again under its own id; the gateway answers by its input.
+    name: "a queued message sent again under its own id, then after a stop",
+    covers: ["#slow"],
+    run: async (h) => {
+      const key = await h.session("main", "resend-same-id");
+      const first = await h.start("plain", key, "#slow 12");
+      await h
+        .op("plain")
+        .waitFor(
+          "the first run's reasoning",
+          (e) => isAgent("thinking")(e) && rec(e.payload).runId === first.runId,
+        );
+      const params = {
+        sessionKey: key,
+        message: "#text",
+        idempotencyKey: `resend-${Date.now().toString(36)}`,
+        queueMode: "followup",
+      };
+      const send = () =>
+        h
+          .op("plain")
+          .request("chat.send", params)
+          .then(
+            (ok) => ({ ok }),
+            (error: { gatewayCode?: string; details?: unknown }) => ({ error }),
+          );
+      const from = h.op("plain").lastSeq;
+      expect("ok" in (await send()), "the queued message is taken");
+      // Still queued, its sender still connected: the gateway says it is under way.
+      const again = await send();
+      same(again, { ok: { runId: params.idempotencyKey, status: "in_flight" } }, "sent again");
+      // The stop ends the run and, where the gateway says so, the input queued behind it.
+      const stop = await h.op("plain").request("chat.abort", { sessionKey: key });
+      const stoppedIds = Array.isArray(stop.runIds) ? stop.runIds : [];
+      expect(stop.aborted === true && stoppedIds.includes(first.runId), "the stop ends the run");
+      if (shape().resendStoppedRefused)
+        expect(stoppedIds.includes(params.idempotencyKey), "the stop ends the queued input");
+      await h.wait(first, 30_000);
+      first.expectCalls([]);
+      first.expectEnd("aborted", null);
+      // The queued input never runs: it ends aborted, under its own id.
+      const queued = await h.wait(new RunView(h.op("plain"), params.idempotencyKey, key, from));
+      queued.expectCalls([]);
+      queued.expectEnd("aborted", null);
+      // Stopped before it ran: 2026.11.12 refuses the id; earlier versions answer the first send.
+      const stopped = await send();
+      if (shape().resendStoppedRefused) {
+        const error = "error" in stopped ? stopped.error : {};
+        same(
+          [error.gatewayCode, rec(error.details).reason],
+          ["INVALID_REQUEST", "chat-input-cancelled"],
+          "sent again after the stop",
+        );
+      } else expect("ok" in stopped, "sent again after the stop, it is answered");
     },
   },
   {
@@ -2658,6 +2757,55 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
     },
   },
   {
+    name: "an MCP App call: its result names the app, live and in history",
+    covers: ["#mcp-app"],
+    run: async (h) => {
+      const view = await h.run("plain", await h.session("main", "mcp-app"), "#mcp-app");
+      const name = `${CODING_AGENT_SERVER}__show_board`;
+      let viewId: unknown;
+      view.expectCalls([
+        {
+          name,
+          args: {},
+          isError: false,
+          content: (texts, where) =>
+            expect(
+              texts.some((t) => t.includes('"threads"')),
+              `${where}: ${texts.join(" | ")}`,
+            ),
+          details: (details: JsonRecord | undefined, where: string) => {
+            const app = rec(rec(details?.mcpAppPreview).mcpApp);
+            same(
+              [
+                details?.mcpServer,
+                details?.mcpTool,
+                app.serverName,
+                app.toolName,
+                app.uiResourceUri,
+              ],
+              [CODING_AGENT_SERVER, "show_board", CODING_AGENT_SERVER, "show_board", BOARD_URI],
+              `${where}: the app`,
+            );
+            viewId = app.viewId;
+            expect(typeof viewId === "string" && viewId !== "", `${where}: the app's view id`);
+          },
+          title: "Coder Show Board",
+        },
+      ]);
+      const history = await h
+        .op("plain")
+        .request<{ messages: JsonRecord[] }>("chat.history", { sessionKey: view.sessionKey });
+      const row = history.messages.find((m) => m.role === "toolResult");
+      const kept = rec(rec(rec(row?.details).mcpAppPreview).mcpApp);
+      same(
+        [kept.serverName, kept.toolName, kept.viewId],
+        [CODING_AGENT_SERVER, "show_board", viewId],
+        "history's app",
+      );
+      view.expectEnd("final", "Here is the coding board.");
+    },
+  },
+  {
     name: "a slow MCP call",
     covers: ["#mcp-slow"],
     run: async (h) => {
@@ -2793,7 +2941,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       const result = view.result("read");
       same(
         [result.text, result.details.kind, result.details.content],
-        [file, "text", file],
+        [sentText(file), "text", file],
         "the file read",
       );
       same(
@@ -2884,7 +3032,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
         const text = (results[i]!.content as JsonRecord[]).map((p) => String(p.text)).join("");
         same(
           text,
-          expected,
+          sentText(expected),
           `read ${i + 1} (${args.path}${args.offset ? ` from line ${args.offset}` : ""})`,
         );
       }
@@ -3511,6 +3659,59 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
     },
   },
   {
+    name: "a task a bot starts with sessions_create when the gateway offers it",
+    covers: ["#create-task"],
+    run: async (h) => {
+      const key = await h.session("pip", "create-task");
+      const view = await h.run("plain", key, "#create-task");
+      const args = { label: CREATE_TASK.label, message: CREATE_TASK.message };
+      if (!shape().extraAllowedTools.includes("sessions_create")) {
+        // 2026.10.6 has no such tool: the call is refused as unknown and nothing is made.
+        view.expectCalls([{ ...refusedCall("sessions_create", args), title: "Sessions Create" }]);
+        view.expectEnd("final", "The task did not start (unknown)");
+        return;
+      }
+      // A task made is its key, its id and its first run, with no status, in the text and the
+      // details alike.
+      let made: JsonRecord | undefined;
+      view.expectCalls([
+        {
+          name: "sessions_create",
+          args,
+          isError: false,
+          details: (d: JsonRecord | undefined, where: string) => {
+            made = d;
+            detailsLike({
+              sessionKey: matchesPattern(/^agent:pip:dashboard:/),
+              sessionId: matchesPattern(UUID),
+              runStarted: true,
+              runId: matchesPattern(UUID),
+            })(d, where);
+          },
+          content: (texts: string[], where: string) =>
+            textsLike([jsonText(where, () => made!)])(texts, where),
+          title: "Sessions Create",
+        },
+      ]);
+      const childKey = String(made!.sessionKey);
+      view.expectEnd("final", `I started a task for it: ${CREATE_TASK.label}.`);
+      // The task's first run is its brief, answered as any plain message.
+      LEDGER.add(childKey);
+      const child = new RunView(h.op("plain"), String(made!.runId), childKey, view.from);
+      await h.wait(child, 60_000);
+      child.expectCalls([]);
+      child.expectEnd("final", scriptedFinalText("#text"));
+      // Listed as a task started from this conversation, by the same fields as sessions_spawn's.
+      const row = await listedRow(h, childKey);
+      expect(row, "the task is in the task list");
+      same(
+        [row.agentId, row.label, row.createdVia, row.spawnedBy],
+        ["pip", CREATE_TASK.label, "spawn", key],
+        "the task's row",
+      );
+    },
+  },
+  {
     name: "a hidden helper a bot starts stays out of the task list",
     covers: ["#hand-off-hidden"],
     run: async (h) => {
@@ -3716,9 +3917,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       same(
         await h.offeredTools(paired),
         withImages(
-          shape().pairedAutomations
-            ? [...EXPECTED_OFFERED_TOOLS, "automations"].sort()
-            : EXPECTED_OFFERED_TOOLS,
+          shape().pairedAutomations ? [...offeredTools(), "automations"].sort() : offeredTools(),
         ),
         "tools offered in a paired client's run",
       );
@@ -3728,7 +3927,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       ownerRun.expectEnd("final", scriptedFinalText("#text"));
       same(
         await h.offeredTools(ownerKey),
-        withImages([...EXPECTED_OFFERED_TOOLS, "automations"].sort()),
+        withImages([...offeredTools(), "automations"].sort()),
         "tools offered in an owner's run",
       );
       // What the gateway reports as available, which does not know the sender.
@@ -3744,7 +3943,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
           .filter((t) => t.status === "available")
           .map((t) => String(t.id))
           .sort(),
-        withImages(EXPECTED_EFFECTIVE_TOOLS),
+        withImages([...EXPECTED_EFFECTIVE_TOOLS, ...shape().extraAllowedTools].sort()),
         "tools.effective available tools",
       );
       for (const tool of [...DENIED_TOOLS, ...shape().extraDeniedTools].filter(
@@ -4605,7 +4804,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
           title: "Edit in IDENTITY.md",
         },
       ]);
-      view.expectEnd("final", "Johnny it is. It shows once you confirm it in Clawtrate.");
+      view.expectEnd("final", "Johnny it is.");
       const file = await workspaceFile(h, "marlow", "IDENTITY.md");
       expect(/^- \*\*Name:\*\* Johnny$/m.test(file), `IDENTITY.md after the edit: ${file}`);
       // The edit leaves the listed name as it was, whatever it was: only Rename changes it.
@@ -4616,10 +4815,13 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
 
 /** Directives of the scripted model that no scenario check claims to send. */
 export function uncoveredDirectives(): string[] {
-  // The browser directives are sent by the computer checks, and #message-read
-  // by the rules checks, each on an instance of their own.
+  // The browser directives are sent by the computer checks, #message-read
+  // by the rules checks, and the bots plugin's by the bots checks, each on an
+  // instance of their own.
   const covered = new Set(
-    [...SCENARIO_CHECKS, ...COMPUTER_CHECKS, ...RULES_CHECKS].flatMap((check) => check.covers),
+    [...SCENARIO_CHECKS, ...COMPUTER_CHECKS, ...RULES_CHECKS, ...BOTS_CHECKS].flatMap(
+      (check) => check.covers,
+    ),
   );
   return SCENARIOS.map((s) => `#${s.name}`).filter((directive) => !covered.has(directive));
 }

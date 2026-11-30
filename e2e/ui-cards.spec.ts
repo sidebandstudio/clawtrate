@@ -151,6 +151,15 @@ async function requestAccess(on: Page): Promise<void> {
 }
 
 /** Open a bot's task in the rail. */
+/** A bot's main conversation: its own row opens it, with its name alone in the header. */
+async function openMain(on: Page, bot: string): Promise<void> {
+  await on
+    .getByTestId("bot-list")
+    .getByRole("button", { name: new RegExp(`^${bot}\\b`) })
+    .click();
+  await expect(on.getByRole("heading", { level: 1, name: bot })).toBeAttached({ timeout: 20_000 });
+}
+
 async function openTask(on: Page, bot: string, title: string): Promise<void> {
   const row = on.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${bot}\\b`) });
   if ((await row.getAttribute("aria-expanded")) !== "true") await row.click();
@@ -274,6 +283,8 @@ test.afterEach(async ({}, testInfo) => {
 test.afterAll(async () => {
   for (const op of Object.values(clients ?? {})) await op.close();
   await admin?.close();
+  await page?.context().close();
+  await reader?.context().close();
   for (const host of hosts) {
     await stopChild(host.child);
     rmSync(host.data, { recursive: true, force: true });
@@ -583,7 +594,7 @@ test.describe("Messaged cards on a real gateway", () => {
     await expect(state(page)).toHaveText("Failed");
   });
 
-  test("F-122 F-469: a slow recipient: Sent, Working while its run is seen, then No reply yet, in that order, and its reply arrives in the task", async () => {
+  test("F-122 F-469: a slow recipient: Sent, Working while its run is seen, then Finished, in that order, and its reply arrives in the task", async () => {
     test.setTimeout(180_000);
     const t = await sent("message-slow", "#message-slow");
     await clients.plain.terminal(t.runId);
@@ -624,14 +635,15 @@ test.describe("Messaged cards on a real gateway", () => {
       await page.waitForTimeout(250);
     }
     await expect(incoming).toContainText("Marlow");
-    // In lifecycle order only: Sent before the run is seen, Working while it is, No reply yet
-    // once it ended without a reply. Never back to an earlier state, and never Sent again once
-    // the run was seen: what was known of the recipient is not lost. The host follows every
+    // In lifecycle order only: Sent before the run is seen, Working while it is, Finished once
+    // it ended: the send was accepted without a reply, so the answer is in the recipient's task.
+    // Never back to an earlier state, and never Sent again once the run was seen: what was
+    // known of the recipient is not lost. The host follows every
     // session from before the send, so it sees the recipient's run: once the gateway has ended
     // it, the card says so, and a card still Sent has lost it.
     // Before the send's own result is read the card can say Unknown: the gateway sends a run's
     // tool results to other clients as session.tool, and this host reads them from history.
-    const order = ["Unknown", "Sent", "Working", "No reply yet"];
+    const order = ["Unknown", "Sent", "Working", "Finished"];
     expect(
       states.every((each) => order.includes(each)),
       states.join(" → "),
@@ -642,7 +654,7 @@ test.describe("Messaged cards on a real gateway", () => {
     ).toBe(true);
     // It was seen working: the card said so before it said how the run ended.
     expect(states, states.join(" → ")).toContain("Working");
-    expect(states.at(-1), states.join(" → ")).toBe("No reply yet");
+    expect(states.at(-1), states.join(" → ")).toBe("Finished");
     await shot(page, "messaged-slow-reply-arrived");
   });
 
@@ -655,9 +667,9 @@ test.describe("Messaged cards on a real gateway", () => {
     // The host follows every session (sessions.subscribe), so whether it has seen Marlow's run
     // yet, and so whether the card says Sent or how that run stands, depends only on when its
     // events arrive. Each of these is right.
-    await expect(state(page)).toHaveText(/^(Sent|Working|Recipient waiting|No reply yet)$/);
+    await expect(state(page)).toHaveText(/^(Sent|Working|Recipient waiting|Finished)$/);
     await shot(card(page, "messaged-card"), "messaged-recipient-asked");
-    await openTask(page, "Marlow", "Notes for Pip");
+    await openMain(page, "Marlow");
     // Marlow's main task is shared by every check that messages Marlow: this check's question is
     // the one the gateway lists for the recipient's run, and its card is found by that id.
     let questionId = "";
@@ -685,7 +697,7 @@ test.describe("Messaged cards on a real gateway", () => {
     await expect(
       page.getByTestId("incoming-line").or(page.getByTestId("received-card")),
     ).toHaveCount(1, { timeout: 60_000 });
-    await expect(state(page)).toHaveText(/^(Sent|No reply yet)$/, { timeout: 30_000 });
+    await expect(state(page)).toHaveText(/^(Sent|Finished)$/, { timeout: 30_000 });
   });
 });
 
@@ -705,18 +717,18 @@ test.describe("Messaged cards sent from this app on a real gateway", () => {
     return states;
   };
 
-  test("F-122 F-438 F-469: a slow recipient: Working while its run is seen, then No reply yet; its later reply arrives as a message from Marlow", async () => {
+  test("F-122 F-438 F-469: a slow recipient: Working while its run is seen, then Finished; its later reply arrives as a message from Marlow", async () => {
     const { title } = await hostTask("pip", "Slow from here", "message your slow partner");
     await openTask(page, "Pip", title);
-    const states = await seen(/^No reply yet$/);
+    const states = await seen(/^Finished$/);
     expect(states).toContain("Working");
-    expect(states.at(-1)).toBe("No reply yet");
+    expect(states.at(-1)).toBe("Finished");
     await shot(card(page, "messaged-card"), "messaged-no-reply-yet");
     // Nothing in the late reply names this message: it arrives on its own, and the card stays.
     await expect(
       page.getByTestId("incoming-line").or(page.getByTestId("received-card")),
     ).toHaveCount(1, { timeout: 30_000 });
-    await expect(card(page, "messaged-card").locator("summary .state")).toHaveText("No reply yet");
+    await expect(card(page, "messaged-card").locator("summary .state")).toHaveText("Finished");
   });
 
   test("F-122 F-434: a recipient whose run is stopped while it works: Recipient stopped", async () => {
@@ -735,7 +747,7 @@ test.describe("Messaged cards sent from this app on a real gateway", () => {
     const states = await seen(/^Recipient waiting$/);
     expect(states.at(-1)).toBe("Recipient waiting");
     await shot(card(page, "messaged-card"), "messaged-recipient-waiting");
-    await openTask(page, "Marlow", "Notes for Pip");
+    await openMain(page, "Marlow");
     // Marlow's main task is shared: this check's question is the one the gateway lists as
     // pending there, asked since this check began, and its card is found by that id.
     let questionId = "";
@@ -767,8 +779,8 @@ test.describe("Messaged cards sent from this app on a real gateway", () => {
     await question.getByRole("radio", { name: /Lake loop/ }).click();
     await expect(question).toHaveAttribute("data-state", "answered", { timeout: 30_000 });
     await openTask(page, "Pip", title);
-    const after = await seen(/^(No reply yet|Replied)$/);
-    expect(after.at(-1)).toMatch(/^(No reply yet|Replied)$/);
+    const after = await seen(/^(Finished|Replied)$/);
+    expect(after.at(-1)).toMatch(/^(Finished|Replied)$/);
   });
 });
 
@@ -788,7 +800,7 @@ test.describe("Messaged cards' actions on a real gateway", () => {
     // The card's own line: its body may hold the Thought line of the reasoning that led to it.
     await sender.locator(":scope > summary").click();
     await sender.getByRole("button", { name: "Open this message in Marlow's task" }).click();
-    await expect(page.locator(".title-pill")).toContainText("Notes for Pip");
+    await expect(page.locator(".title-pill")).toHaveAccessibleName("Marlow. Show details.");
     // Marlow's task, at the Message from Pip card of the run this message started, open and
     // focused: that card by its run, among the cards other checks left in this shared task.
     const received = page.locator(`[data-testid="received-card"][data-run-id="${recipientRunId}"]`);
@@ -868,6 +880,17 @@ test.describe("tool-server calls on a real gateway", () => {
     expect(map["coder__run_checks"]).toEqual({ server: "coder", tool: "run_checks" });
     // Built-in tools are not tool-server tools.
     expect(Object.keys(map).every((name) => name.startsWith("coder__"))).toBe(true);
+  });
+
+  test("F-615: a result the gateway marks as an MCP App says which server's app it is, live and from history, with no Open app", async () => {
+    const t = await called("mcp-app", "#mcp-app");
+    await openTask(page, "Juniper", t.title);
+    await clients.plain.terminal(t.runId);
+    const step = await ordinaryStep(page, "An app from coder");
+    await expect(step).toContainText('"threads"');
+    await expect(page.getByRole("button", { name: /open app/i })).toHaveCount(0);
+    await reload(page, "Juniper", t.title);
+    await ordinaryStep(page, "An app from coder");
   });
 
   test("F-314: an error result is an ordinary failed step", async () => {

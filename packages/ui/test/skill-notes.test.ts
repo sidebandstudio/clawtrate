@@ -26,6 +26,22 @@ const note = (text = TEXT, at = T + 40_000) => ({
   idempotencyKey: NOTE_KEY,
   __openclaw: { id: "n1", idempotencyKey: NOTE_KEY, seq: 3 },
 });
+/** The note as OpenClaw 2026.11.10 writes it, with the skill workshop's mark. */
+const markedNote = (at = T + 40_000) => ({
+  ...note(TEXT, at),
+  openclawDeliveryMirror: {
+    kind: "plugin-notice",
+    pluginId: "skill-workshop",
+    type: "skills-changed",
+    data: {
+      agentId: "pip",
+      runId: `skill-workshop-review:${REVIEW}`,
+      skills: [
+        { name: "trail-check", action: "created", summary: "check the trail before a hike" },
+      ],
+    },
+  },
+});
 const replyRow = (text: string, at: number) => ({
   role: "assistant",
   content: [{ type: "text", text }],
@@ -42,11 +58,14 @@ const history = (rows: unknown[]): Transcript => ({
   mcpTools: {},
   sessionKey: KEY,
   status: "ready",
-  items: mapHistory(rows),
+  // As the client maps them once the gateway's list of skill changes confirms each note.
+  items: mapHistory(rows, { skillNoteConfirmed: () => true }),
   error: null,
   hasMore: false,
   live: null,
   loadedAt: 3_200,
+  // Read after the list held the task's row (`historyHoldsRow`).
+  listedAs: { updatedAt: listed.updatedAt, preview: listed.preview },
 });
 const listed: Task = {
   key: KEY,
@@ -67,11 +86,74 @@ const stateWith = (transcript: Transcript) =>
     openclawUpdating: null,
   }) as unknown as Parameters<typeof unreadSeenOf>[2];
 
+/** An update this device followed, whose notice the gateway wrote into this task (F-590). */
+const RUN = "3f2b8c1d-4e5a-4b6c-8d7e-9f0a1b2c3d4e";
+const UPDATED = {
+  updated: [{ gatewayId: "gw-a", runId: RUN, to: "2026.11.10", at: 1, succeededAt: T + 50_000 }],
+  gatewayId: "gw-a",
+  mainKey: KEY,
+};
+const UPDATE_TEXT = "✅ OpenClaw updated.";
+const updateNotice = (at: number) => ({
+  role: "assistant",
+  content: [{ type: "text", text: UPDATE_TEXT }],
+  api: "openclaw-transcript",
+  provider: "openclaw",
+  model: "delivery-mirror",
+  stopReason: "stop",
+  timestamp: at,
+  idempotencyKey: `update-run-finished:${RUN}`,
+  __openclaw: { id: "u1", idempotencyKey: `update-run-finished:${RUN}` },
+});
+
 describe("F-560: the skill note in the rail", () => {
+  it("on a read-only connection, a run of an update line and a skill note after the read, in either order, doesn't make the task unread", () => {
+    const main = { ...listed, isMain: true };
+    const state = (rows: unknown[], preview: string) =>
+      ({
+        bots: [
+          {
+            id: "pip",
+            name: "Pip",
+            emoji: null,
+            avatarUrl: null,
+            theme: null,
+            model: null,
+            isDefault: true,
+          },
+        ],
+        tasksByBot: { pip: [{ ...main, preview, updatedAt: T + 70_000 }] },
+        transcripts: {
+          [KEY]: { ...history(rows), listedAs: { updatedAt: T + 70_000, preview } },
+        },
+        connection: { gatewayId: "gw-a" },
+        openclawUpdating: { updated: UPDATED.updated },
+      }) as unknown as Parameters<typeof unreadSeenOf>[2];
+    const reply = replyRow("The trail is open.", T + 2_000);
+    const seen = { [KEY]: T + 2_000 };
+    expect(
+      unreadSeenOf(
+        seen,
+        false,
+        state([reply, updateNotice(T + 50_100), markedNote(T + 60_000)], LISTED),
+      ),
+    ).toEqual({ [KEY]: T + 70_000 });
+    expect(
+      unreadSeenOf(
+        seen,
+        false,
+        state([reply, markedNote(T + 40_000), updateNotice(T + 50_100)], UPDATE_TEXT),
+      ),
+    ).toEqual({ [KEY]: T + 70_000 });
+  });
+
   it("on a read-only connection the viewer's own memory goes past the note; on one that writes, unread is the gateway's", () => {
-    const transcript = history([replyRow("The trail is open.", T + 2_000), note()]);
+    const transcript = history([replyRow("The trail is open.", T + 2_000), markedNote()]);
     const seen = { [KEY]: T + 2_050 };
     const readOnly = unreadSeenOf(seen, false, stateWith(transcript));
+    // An unmarked note (OpenClaw 2026.10.6), which a bot can imitate, is still to read.
+    const unmarked = history([replyRow("The trail is open.", T + 2_000), note()]);
+    expect(unreadSeenOf(seen, false, stateWith(unmarked))).toBe(seen);
     expect(readOnly).toEqual({ [KEY]: T + 40_100 });
     expect(summarize([listed], readOnly, null, readOnly).unread).toBe(false);
     // A viewer that read before the reply still has it to read.
@@ -79,5 +161,28 @@ describe("F-560: the skill note in the rail", () => {
     expect(unreadSeenOf(early, false, stateWith(transcript))).toBe(early);
     // A connection that writes reads none of it.
     expect(unreadSeenOf(seen, true, stateWith(transcript))).toEqual({});
+  });
+
+  it("on a read-only connection, a row that moved after the history was read isn't passed", () => {
+    const transcript = history([replyRow("The trail is open.", T + 2_000), markedNote()]);
+    const seen = { [KEY]: T + 2_050 };
+    const moved = (task: Task) =>
+      ({
+        bots: [],
+        tasksByBot: { pip: [task] },
+        transcripts: { [KEY]: transcript },
+        connection: { gatewayId: "gw-a" },
+        openclawUpdating: null,
+      }) as unknown as Parameters<typeof unreadSeenOf>[2];
+    // A newer reply whose preview reads as the note, before history holds it.
+    expect(unreadSeenOf(seen, false, moved({ ...listed, updatedAt: T + 60_000 }))).toBe(seen);
+    // A change of the row that sent no preview, which keeps the note's.
+    expect(unreadSeenOf(seen, false, moved({ ...listed, updatedAt: T + 40_200 }))).toBe(seen);
+    // A history read before the list held the row at all.
+    const unheld = { ...transcript };
+    delete unheld.listedAs;
+    expect(unreadSeenOf(seen, false, stateWith(unheld))).toBe(seen);
+    // The same row the history was read after: passed.
+    expect(unreadSeenOf(seen, false, moved(listed))).toEqual({ [KEY]: T + 40_100 });
   });
 });

@@ -4,10 +4,15 @@
 
 import { cutText, jsonTextLength } from "./bounds.ts";
 import { utf8Length } from "./encoding.ts";
-import { channelChatTitle, externalChannelOf, stripChannelMetadata } from "./channels.ts";
+import {
+  channelChatTitle,
+  externalChannelOf,
+  isMainSession,
+  stripChannelMetadata,
+} from "./channels.ts";
 import { isOtherToolSession } from "./origins.ts";
 import { previewWithoutMarker, titleWithoutMarker } from "./send-marker.ts";
-import { skillNoteOf } from "./skill-notes.ts";
+import { skillNoteOf, type SkillNote } from "./skill-notes.ts";
 import {
   gatewayPreviewOf,
   LIST_PREVIEW_MAX_CHARS,
@@ -20,6 +25,8 @@ import {
 } from "./update-notice.ts";
 import type {
   Bot,
+  QuietEnd,
+  QuietTail,
   Task,
   TaskContext,
   TaskStarter,
@@ -182,6 +189,49 @@ export function plainPreview(text: string | null): string | null {
   return previewWithoutMarker(plain, atLimit) || null;
 }
 
+/**
+ * The gateway failed a task's first message because the task was still being set up: a write of
+ * its own to the new task landed while that message was dispatched, and the check it makes then
+ * fails (OpenClaw 2026.11.11 and 2026.11.12, `sessions.create`'s first turn of a task a bot
+ * started under another bot; #1314). Known only by the creation's own phrase at the start of the
+ * reason, after the error's class name the gateway puts in front of it, from the run's error or the
+ * row's `lastRunError`. The class alone is not enough: the gateway also throws it for a change
+ * during an ordinary `chat.send` ("session changed before chat.send"), which is not this.
+ */
+export function stillSettingUp(error: unknown): boolean {
+  return (
+    typeof error === "string" &&
+    /^(?:SessionMutationAuthorizationChangedError:\s*)?session changed before sessions\.create(?:[;:,.]|\s|$)/.test(
+      error.trim(),
+    )
+  );
+}
+
+/**
+ * The run a session row (a task's row, or `chat.history`'s `sessionInfo`) says failed because its
+ * task was still being set up (`stillSettingUp`); null when the row says it is active, or anything
+ * else.
+ */
+export function settingUpRun(row: unknown): string | null {
+  const record = asRecord(row);
+  const run = record ? str(record.lastRunId) : null;
+  return record && run && taskStatus(record) === "failed" && stillSettingUp(record.lastRunError)
+    ? run
+    : null;
+}
+
+/** The run the row says failed because its task was still being set up (`settingUpRun`). */
+function settingUpOf(row: RawRecord): { stillSettingUp?: string } {
+  const run = settingUpRun(row);
+  return run ? { stillSettingUp: run } : {};
+}
+
+/** The row says its latest run failed (`status`, or a `lastRunError` with nothing active). */
+export function rowSaysFailed(row: unknown): boolean {
+  const record = asRecord(row);
+  return record !== null && taskStatus(record) === "failed";
+}
+
 function taskStatus(row: RawRecord): TaskStatus {
   const status = str(row.status);
   if (status === "running") return "running";
@@ -325,10 +375,11 @@ export function mapSessionRow(row: RawRecord, names: TaskTitleNames = {}): Task 
     preview: plainPreview(str(row.lastMessagePreview)),
     updatedAt: num(row.updatedAt) ?? num(row.lastActivityAt) ?? num(row.createdAt),
     status: taskStatus(row),
+    ...settingUpOf(row),
     unread: row.unread === true,
-    ...((typeof row.isMain === "boolean" ? row.isMain : /^agent:[^:]+:main$/.test(key))
-      ? { isMain: true }
-      : {}),
+    // The gateway's own word first (`isMain`, `classification: "main"`), then the key, as
+    // `isMainSession` decides for channels: a bot's main conversation is never one of its tasks.
+    ...(isMainSession(row) ? { isMain: true } : {}),
     ...(row.pinned === true ? { pinned: true } : {}),
     ...(row.markedUnreadAt !== undefined ? { unreadMarker: num(row.markedUnreadAt) } : {}),
     ...contextOf(row),
@@ -635,6 +686,24 @@ export function sentSources(messages: unknown): Map<string, string> {
   return sources;
 }
 
+/**
+ * What the gateway puts after a text it cut to `maxChars` (OpenClaw 2026.10.6 and 2026.11.10,
+ * `truncateChatHistoryText`), on a row it flags `truncated`.
+ */
+export const GATEWAY_CUT_NOTE = "\n...(truncated)...";
+
+/**
+ * Mark the text blocks of a row the gateway cut that are the cut ones (#1257): those that end
+ * with its note, or every one when it left the row out as too large (`reason: "oversized"`).
+ */
+function markClipped(blocks: TranscriptBlock[], info: RawRecord | null): void {
+  if (info?.truncated !== true) return;
+  const placeholder = info.reason === "oversized";
+  for (const block of blocks)
+    if (block.kind === "text" && (placeholder || block.text.endsWith(GATEWAY_CUT_NOTE)))
+      block.clipped = true;
+}
+
 function assistantBlocks(content: unknown): TranscriptBlock[] {
   if (typeof content === "string") return content.trim() ? [{ kind: "text", text: content }] : [];
   const blocks: TranscriptBlock[] = [];
@@ -722,6 +791,34 @@ const SYSTEM_ROW_TEXT: Record<string, string> = {
 };
 
 /**
+ * The system item of a compaction: the gateway compacts a session's earlier messages when its
+ * context fills, during a run as well as between runs, so it starts no turn of its own. A reset's
+ * item and a turn the gateway started itself do.
+ */
+export function compactionItem(item: TranscriptItem): boolean {
+  if (item.role !== "system") return false;
+  const first = item.blocks[0];
+  return first?.kind === "text" && first.text === SYSTEM_ROW_TEXT.compaction;
+}
+
+/**
+ * The `customType` of the row the gateway keeps in history for a message it failed before any run
+ * of it started (OpenClaw 2026.10.6 and 2026.11.10): `content` says so, with the reason on
+ * 2026.10.6; 2026.11.10 also sends it as `openclawRunError.summary`, often without the reason.
+ * 2026.11.10 also writes it for a run that failed after a steer joined it (#1244).
+ */
+export const RUN_FAILED_BEFORE_REPLY = "run-failed-before-reply";
+
+/** The system line and disclosure copy for a turn the gateway started. */
+export const GATEWAY_EVENT_WORDS = {
+  started: "The gateway started a turn by itself",
+  resumed: "The gateway resumed an earlier turn by itself",
+  label: "Text that came with it",
+  attribution:
+    "Written by whatever started this turn (a command, a bot or another app), not by the gateway or Clawtrate.",
+} as const;
+
+/**
  * A turn the gateway wrote itself: a user row whose `provenance.kind` is
  * `internal_system` (OpenClaw 2026.10.6 and 2026.11.10, `input-provenance`). It shows
  * as a line saying what the gateway did. The restart recovery's prompt names a
@@ -740,9 +837,9 @@ function gatewayTurn(
   if (provenance?.kind !== "internal_system") return null;
   const source = str(provenance.sourceTool)?.toLowerCase();
   if (source === "main_session_restart_recovery" || (events && source === "restart"))
-    return { line: "The gateway resumed an earlier turn by itself", event: null };
+    return { line: GATEWAY_EVENT_WORDS.resumed, event: null };
   return {
-    line: "The gateway started a turn by itself",
+    line: GATEWAY_EVENT_WORDS.started,
     event: events && isSessionEventRow(message) ? eventText(textOf(message.content)) : null,
   };
 }
@@ -830,6 +927,11 @@ export function mapHistory(
      * by its reported version): a row without the mark is then never the note (`skillNoteOf`).
      */
     skillNotesMarked?: boolean;
+    /**
+     * Whether the gateway's list of skill changes confirms a skill note (`skillNoteOf`'s
+     * `confirmed`). Left out, none is confirmed: a row in the note's form is a message.
+     */
+    skillNoteConfirmed?: (note: SkillNote, text: string) => boolean;
   } = {},
 ): TranscriptItem[] {
   const items: TranscriptItem[] = [];
@@ -919,17 +1021,20 @@ export function mapHistory(
           first &&
           idempotencyKey?.endsWith(":user") === true &&
           num(message.timestamp)! - startedAt! <= BRIEF_WINDOW_MS;
+        const userBlocks: TranscriptBlock[] = text.trim() ? [{ kind: "text", text }] : [];
+        markClipped(userBlocks, info);
         const user: TranscriptItem = {
           id,
           role: "user",
           timestamp,
-          blocks: text.trim() ? [{ kind: "text", text }] : [],
+          blocks: userBlocks,
           model: null,
           ...(attachments.length > 0 ? { attachments } : {}),
           ...(cutByGateway ? { truncated: true } : {}),
           ...(messageId ? { messageId } : {}),
           ...(replyTo ? { replyTo } : {}),
           ...(idempotencyKey ? { idempotencyKey } : {}),
+          ...(info.senderIsOwner === true ? { owner: true as const } : {}),
           ...(brief ? { brief: true as const } : {}),
         };
         items.push(user);
@@ -938,6 +1043,7 @@ export function mapHistory(
       }
       case "assistant": {
         const blocks = assistantBlocks(message.content);
+        markClipped(blocks, info);
         for (const block of blocks) {
           if (block.kind === "tool-call" && block.callId) pendingCalls.set(block.callId, block);
         }
@@ -968,7 +1074,11 @@ export function mapHistory(
             item.runless = true;
           }
           // Perhaps the gateway's skill note, folded into the line of the run it follows.
-          const skillNote = skillNoteOf(message, options.skillNotesMarked === true);
+          const skillNote = skillNoteOf(
+            message,
+            options.skillNotesMarked === true,
+            options.skillNoteConfirmed ?? (() => false),
+          );
           if (skillNote)
             item.skillNote = before !== null ? { ...skillNote, after: before } : skillNote;
           // Perhaps the gateway's update notice: the first row with its key, never a later one.
@@ -1018,6 +1128,16 @@ export function mapHistory(
           for (const block of blocks)
             if (block.kind === "text" && block.text.trim()) block.replyToId = answers;
         }
+        // A row the gateway wrote itself, never a model's streamed message (`replyRow`).
+        if (message.provider === "openclaw") {
+          for (const block of blocks) if (block.kind === "text") block.gatewayRow = true;
+        }
+        // Text after a call in its own row is that message's, not a later one's (`replyRow`).
+        let called = false;
+        for (const block of blocks) {
+          if (block.kind === "tool-call") called = true;
+          else if (block.kind === "text" && called) block.afterCall = true;
+        }
         for (const block of blocks) {
           if (block.kind === "tool-call" && block.callId) callItems.set(block.callId, item);
         }
@@ -1044,8 +1164,20 @@ export function mapHistory(
         if (cutByGateway && holder) holder.truncated = true;
         return;
       }
-      default:
+      default: {
+        // The gateway's record of the run's failure is the run's too: the person's rows before it
+        // joined that run (#1244). Only that record: no other row is known to be written there.
+        const runId = str(info.runId);
+        if (
+          message.role === "custom" &&
+          message.customType === RUN_FAILED_BEFORE_REPLY &&
+          runId !== null &&
+          runId === precedingRun
+        ) {
+          for (const user of pendingUsers) user.steered = true;
+        }
         return;
+      }
     }
   });
   return items;
@@ -1077,8 +1209,8 @@ export function liveTextFromChatMessage(message: unknown): string {
 
 /**
  * The detail keys of a history row the reading reads: those the gateway's
- * chat display projection keeps that say how a call ended, and a diff's line
- * counts (the diff itself is in the step's raw payload).
+ * chat display projection keeps that say how a call ended, a diff's line
+ * counts (the diff itself is in the step's raw payload), and the MCP App it names.
  */
 function historyFacts(details: unknown): Record<string, unknown> | null {
   const d = asRecord(details);
@@ -1094,7 +1226,39 @@ function historyFacts(details: unknown): Record<string, unknown> | null {
       removed: rows.filter((l) => l.startsWith("-") && !l.startsWith("---")).length,
     };
   }
+  const app = mcpAppOf(d);
+  if (app) out.mcpApp = app;
   return Object.keys(out).length ? out : null;
+}
+
+/** An MCP App's server and tool names, and its view id, in JSON characters. */
+export const MAX_MCP_APP_NAME_CHARS = 64;
+export const MAX_MCP_APP_VIEW_ID_CHARS = 130;
+
+/**
+ * The MCP App a tool result's `details` name (`mcpAppPreview.mcpApp`, OpenClaw 2026.10.6), as its
+ * server, its tool and its view, each cut to its bound (a cut name ends in "…"). A view id past its
+ * bound is left out, since cut it would name another view; the gateway's own limit (128
+ * characters) keeps it within.
+ */
+export function mcpAppOf(
+  details: unknown,
+): { serverName: string; toolName: string; viewId?: string } | null {
+  const app = asRecord(asRecord(asRecord(details)?.mcpAppPreview)?.mcpApp);
+  const serverName = str(app?.serverName);
+  const toolName = str(app?.toolName);
+  if (!serverName || !toolName) return null;
+  const viewId = str(app?.viewId);
+  // A name cut to its bound ends in "…", so it doesn't read as the whole name.
+  const name = (whole: string) =>
+    cutText(whole, MAX_MCP_APP_NAME_CHARS) === whole
+      ? whole
+      : `${cutText(whole, MAX_MCP_APP_NAME_CHARS - 1)}…`;
+  return {
+    serverName: name(serverName),
+    toolName: name(toolName),
+    ...(viewId && jsonTextLength(viewId) <= MAX_MCP_APP_VIEW_ID_CHARS ? { viewId } : {}),
+  };
 }
 
 /**
@@ -1120,8 +1284,9 @@ function beforeUpdateNotice(
  * For a viewer that keeps its own memory of what it read (a read-only connection), when it read a
  * task through, past an update notice that is all that came since: when the task's listed preview
  * is the notice its loaded history ends with, and the viewer read the task at or after the latest
- * row before it (`updateNoticeAfter`, so every row of a merged turn; both are the gateway's times),
- * the task's own time. Otherwise `seenAt`. On a
+ * row before it, or before the first of the quiet lines it ends a run of (skill notes included,
+ * `readThroughQuietLines`; so every row of a merged turn; both are the gateway's times), the
+ * task's own time. Otherwise `seenAt`. On a
  * connection that writes, the gateway keeps unread, and the notice doesn't raise it: writing it
  * moves only the row's `updatedAt` (OpenClaw 2026.10.6, `deriveSessionUnread`).
  */
@@ -1133,18 +1298,173 @@ export function seenThroughUpdateNotice(
 ): number | undefined {
   if (seenAt === undefined || task.updatedAt === null || task.updatedAt <= seenAt) return seenAt;
   if (beforeUpdateNotice(task, transcript, scope) === undefined) return seenAt;
-  // Back through earlier update lines (two updates with nothing between them) to the first: what
-  // came before it is what the viewer must have read.
-  const items = transcript!.items;
+  return readThroughQuietLines({ ...task, updatedAt: task.updatedAt }, seenAt, transcript!, scope);
+}
+
+/**
+ * Past the quiet lines a loaded history ends with, whose last one the listed preview is: back
+ * through every earlier one to the first. Quiet is only what the gateway vouches for: a skill note
+ * it marks (OpenClaw 2026.11.10, `SkillNote.agentId`) and an update line this device followed
+ * (F-560, F-590). An unmarked note, which a bot's message can imitate (2026.10.6), a row the
+ * gateway cut, and anything else is what the viewer must have read: it stops the walk, and as the
+ * last line it isn't passed.
+ * The viewer read the task through when it read at or after the latest row before the first quiet
+ * line (`updateNoticeAfter` or `SkillNote.after`, both the gateway's times): then the task's own
+ * time.
+ */
+function readThroughQuietLines(
+  task: Task & { updatedAt: number },
+  seenAt: number,
+  transcript: Transcript,
+  scope: UpdateNoticeScope,
+): number {
+  const from = quietLinesReadFrom(task.key, transcript, scope);
+  return from === null || seenAt < from ? seenAt : task.updatedAt;
+}
+
+/**
+ * The time a viewer must have read a task at to have read it through, past the quiet lines its
+ * history ends with (`readThroughQuietLines`): the latest row before the first of them; 0, so any
+ * read, when the whole conversation has nothing else; null when no read is enough: the history
+ * doesn't end with a quiet line, or what came before them has no time or isn't loaded.
+ */
+function quietLinesReadFrom(
+  taskKey: string,
+  history: Pick<Transcript, "items" | "hasMore">,
+  scope: UpdateNoticeScope,
+): number | null {
+  const items = history.items;
+  const quiet = (item: TranscriptItem | undefined) => quietLine(item, taskKey, scope);
+  if (!quiet(items.at(-1))) return null;
   let first = items.length - 1;
-  while (first > 0 && updateNoticeLine(items[first - 1], task.key, scope)) first -= 1;
-  if (first === 0) {
-    // Nothing loaded before the line: the conversation had nothing else only if it is all loaded.
-    return transcript!.hasMore ? seenAt : task.updatedAt;
+  while (first > 0 && quiet(items[first - 1])) first -= 1;
+  // Nothing loaded before the lines: the conversation had nothing else only if it is all loaded.
+  if (first === 0) return history.hasMore ? null : 0;
+  const head = items[first]!;
+  return (head.skillNote ? head.skillNote.after : head.updateNoticeAfter) ?? null;
+}
+
+/**
+ * Whether an item of task `taskKey` is a quiet line (`readThroughQuietLines`): a skill note the
+ * gateway marks, or an update line this device followed. A row the gateway cut is still to read: a
+ * real notice is never that long (the gateway cuts at 8,000 characters; a note folds only up to
+ * `MAX_SKILL_NOTE_CHARS`).
+ */
+function quietLine(
+  item: TranscriptItem | undefined,
+  taskKey: string,
+  scope: UpdateNoticeScope,
+): boolean {
+  return (
+    item?.truncated !== true &&
+    ((item?.skillNote !== undefined && item.skillNote.agentId !== null) ||
+      updateNoticeLine(item, taskKey, scope) !== null)
+  );
+}
+
+/** The most of a message's words kept for a preview in place of the gateway's: more than two lines show. */
+const MAX_PREVIEW_CHARS = 400;
+
+/**
+ * Whether a task's loaded history was asked for while the list held the row it lists now
+ * (`Transcript.listedAs`). Only then does it hold whatever made that row: the gateway stamps a
+ * row's `updatedAt` after writing what moved it, and this client held that row before it asked.
+ * A row moved since, by a newer reply or a change without a preview, is not yet in it.
+ */
+export function historyHoldsRow(
+  task: Task,
+  transcript: Transcript | undefined,
+): transcript is Transcript {
+  const row = transcript?.listedAs;
+  return row !== undefined && row.updatedAt === task.updatedAt && row.preview === task.preview;
+}
+
+/**
+ * The quiet lines a task's history ends with, read after the list held its row (F-560, F-590):
+ * null unless the last row is a quiet line (`quietLine`) and the listed preview is the one the
+ * gateway makes of it (`gatewayPreviewOf`). Then the time a viewer must have read at to have read
+ * them through (`quietLinesReadFrom`), and the latest text before them that isn't a quiet line too,
+ * null when nothing loaded has any, so the title shows. A quiet line is not what the bot said.
+ */
+export function quietEnd(
+  task: Task,
+  history: Pick<Transcript, "items" | "hasMore">,
+  scope: UpdateNoticeScope,
+): QuietEnd | null {
+  const items = history.items;
+  const quiet = (item: TranscriptItem | undefined) => quietLine(item, task.key, scope);
+  const last = items.at(-1);
+  if (task.preview === null || !last || !quiet(last)) return null;
+  const listed = gatewayPreviewOf(updateNoticeText(last));
+  if (listed === null || plainPreview(listed) !== task.preview) return null;
+  let shown: string | null = null;
+  for (let index = items.length - 2; index >= 0 && shown === null; index -= 1) {
+    const item = items[index]!;
+    if (item.role === "system" || quiet(item)) continue;
+    const text = item.blocks.findLast((block) => block.kind === "text" && block.text.trim());
+    // Cut after its Markdown is read, so a long link isn't cut inside its address.
+    if (text?.kind === "text") shown = plainPreview(text.text)?.slice(0, MAX_PREVIEW_CHARS) ?? null;
   }
-  const after = items[first]!.updateNoticeAfter;
-  if (after === undefined || seenAt < after) return seenAt;
-  return task.updatedAt;
+  return { readFrom: quietLinesReadFrom(task.key, history, scope), shown };
+}
+
+/** Whether a read of a task's last rows was for the row it lists now, on this gateway. */
+export function tailHoldsRow(
+  task: Task | undefined,
+  tail: QuietTail | undefined,
+  gatewayId: string | null,
+): tail is QuietTail {
+  return (
+    task !== undefined &&
+    gatewayId !== null &&
+    tail?.gatewayId === gatewayId &&
+    tail.updatedAt === task.updatedAt &&
+    tail.preview === task.preview
+  );
+}
+
+/** The quiet end a read of a task's last rows found, while it holds the row the task lists. */
+function tailEnd(
+  task: Task,
+  tail: QuietTail | undefined,
+  gatewayId: string | null,
+): QuietEnd | null {
+  return tailHoldsRow(task, tail, gatewayId) ? tail.end : null;
+}
+
+/**
+ * A task as a list shows it (the iPhone's Home): while its newest rows are quiet lines, as its
+ * loaded history read after the list held its row says (`historyHoldsRow`), or else a read of its
+ * last rows for that row (`tail`), its preview is the text before them (`quietEnd`). No time is
+ * changed, so the order stays the gateway's. Otherwise the task as listed.
+ */
+export function taskWithoutQuietLines(
+  task: Task,
+  transcript: Transcript | undefined,
+  scope: UpdateNoticeScope,
+  tail?: QuietTail,
+): Task {
+  const end = historyHoldsRow(task, transcript)
+    ? quietEnd(task, transcript, scope)
+    : tailEnd(task, tail, scope.gatewayId);
+  return !end || end.shown === task.preview ? task : { ...task, preview: end.shown };
+}
+
+/**
+ * For a viewer that keeps its own memory of what it read (a read-only connection), when it read a
+ * task through, past the quiet lines a read of its last rows found for the row the task lists now
+ * (`QuietTail`) on the gateway `gatewayId`: the task's own time when the viewer read at or after
+ * the latest row before them (`QuietEnd.readFrom`). Otherwise `seenAt`.
+ */
+export function seenThroughQuietTail(
+  task: Task,
+  seenAt: number | undefined,
+  tail: QuietTail | undefined,
+  gatewayId: string | null,
+): number | undefined {
+  if (seenAt === undefined || task.updatedAt === null || task.updatedAt <= seenAt) return seenAt;
+  const readFrom = tailEnd(task, tail, gatewayId)?.readFrom ?? null;
+  return readFrom !== null && seenAt >= readFrom ? task.updatedAt : seenAt;
 }
 
 /**
@@ -1165,23 +1485,20 @@ function trailingSkillNotes(task: Task, transcript: Transcript | undefined): num
 
 /**
  * For a viewer that keeps its own memory of what it read (a read-only connection), when it read a
- * task through, past skill notes that are all that came since: when the task's listed preview is
- * the note its loaded history ends with, and the viewer read the task at or after the latest row
- * before the first of them (`SkillNote.after`; both are the gateway's times), the task's own
- * time. Otherwise `seenAt`. On a connection that writes, the gateway keeps unread, and the note
+ * task through, past quiet lines that are all that came since: when the task's listed preview is
+ * the skill note its loaded history ends with, the gateway marks that note, and the viewer read the
+ * task at or after the latest row before the first of the quiet lines there, update lines this
+ * device vouches for included (`readThroughQuietLines`), the task's own time. Otherwise `seenAt`:
+ * an unmarked note (2026.10.6), which a bot can imitate, is still to read. On a connection that writes, the gateway keeps unread, and the note
  * doesn't raise it (OpenClaw 2026.10.6 and 2026.11.10: writing it moves only `updatedAt`).
  */
 export function seenThroughSkillNote(
   task: Task,
   seenAt: number | undefined,
   transcript: Transcript | undefined,
+  scope: UpdateNoticeScope,
 ): number | undefined {
   if (seenAt === undefined || task.updatedAt === null || task.updatedAt <= seenAt) return seenAt;
-  const first = trailingSkillNotes(task, transcript);
-  if (first === undefined) return seenAt;
-  // Nothing loaded before the notes: the conversation had nothing else only if it is all loaded.
-  if (first === 0) return transcript!.hasMore ? seenAt : task.updatedAt;
-  const after = transcript!.items[first]!.skillNote!.after;
-  if (after === undefined || seenAt < after) return seenAt;
-  return task.updatedAt;
+  if (trailingSkillNotes(task, transcript) === undefined) return seenAt;
+  return readThroughQuietLines({ ...task, updatedAt: task.updatedAt }, seenAt, transcript!, scope);
 }

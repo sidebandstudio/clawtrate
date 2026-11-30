@@ -5,6 +5,7 @@
     - heading "Settings" [level=2]
     - button "Gateway"
     - button "Accounts"
+    - button "OpenClaw"
     - button "Conversation"
     - button "Usage"
     - button "Machines"
@@ -28,7 +29,6 @@
       - radio "Today"
       - radio "This week" [checked]
       - radio "30 days"
-    - paragraph: From the gateway's usage records this week (Nov 16, your time).
     - list:
       - 'listitem "main: 0 tokens, as of 5:39 PM"': main
       - 'listitem "Juniper: 2,239,000 tokens, as of 5:39 PM"': Juniper
@@ -75,7 +75,7 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:

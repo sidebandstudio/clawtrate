@@ -56,8 +56,8 @@ import {
   mainWindowTitle,
   taskbarOverlayDescription,
   windowsProcesses,
-  type OverlayRead,
 } from "./windows.ts";
+import { overlayEvidence, type OverlayStep } from "./overlay-diagnostics.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const INSTANCE = process.env.CLAWTRATE_DEV_INSTANCE!;
@@ -88,9 +88,24 @@ function holds(path: string, value: string): string[] {
 const WINDOWS = process.platform === "win32";
 const NO_GATEWAY = "no development gateway runs on Windows";
 
+/**
+ * Every Windows process, asked for again when the list timed out. The first list of a run starts
+ * PowerShell and the provider it asks, which on a slow runner takes longer than the list's own
+ * 5 seconds; the next is quicker (#1209). Any other error, and a third timeout, is thrown.
+ */
+function windowsProcessesAgain(): ReturnType<typeof windowsProcesses> {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      return windowsProcesses();
+    } catch (error) {
+      if (tries === 3 || (error as NodeJS.ErrnoException).code !== "ETIMEDOUT") throw error;
+    }
+  }
+}
+
 /** The app's direct children, as the system reports them: PID and full command line. */
 function helpers(): { pid: number; command: string }[] {
-  if (WINDOWS) return windowsProcesses().filter(({ ppid }) => ppid === APP_PID);
+  if (WINDOWS) return windowsProcessesAgain().filter(({ ppid }) => ppid === APP_PID);
   const out = execFileSync("ps", ["-axww", "-o", "pid=,ppid=,command="], { encoding: "utf8" });
   return out.split("\n").flatMap((line) => {
     const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
@@ -140,6 +155,10 @@ test.afterAll(async () => {
   // Disconnects; the teardown quits the app.
   await browser?.close();
 });
+
+/** The taskbar overlay check's report, kept at its failure, or here if it timed out before its catch. */
+const overlay = overlayEvidence(APP_EXIT);
+test.afterEach(() => overlay.after(test.info()));
 
 test("opens its window from the packaged app on the connect screen", async () => {
   expect(USER_DATA).toBe(realpathSync.native(USER_DATA));
@@ -198,14 +217,16 @@ test("opens its window from the packaged app on the connect screen", async () =>
   }));
   expect(page_.require).toBe("undefined");
   expect(page_.process).toBe("undefined");
-  // The whole bridge: six functions and the platform name. `attach` hands a file's
+  // The whole bridge: seven functions and the platform name. `attach` hands a file's
   // bytes to the main process for a later message, `save` hands it the bytes of a file
-  // the Work pane holds to save where the person chooses, and `setBadge` gives it the
-  // number of unread tasks for the dock badge; anything else here is a regression.
+  // the Work pane holds to save where the person chooses, `setBadge` gives it the
+  // number of unread tasks for the dock badge, and `onChatLink` hears each Clawtrate
+  // link the main process validated, never the raw link; anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
     "desktopUpdates",
     "hello",
+    "onChatLink",
     "onState",
     "platform",
     "save",
@@ -306,23 +327,28 @@ test("shows unread tasks as an overlay on its taskbar button, and clears it at z
         window as unknown as { clawtrateHost: { setBadge(n: number): void } }
       ).clawtrateHost.setBadge(value);
     }, count);
-  const reads: OverlayRead[] = [];
-  let step = { phase: "set", expected: "3 unread" };
+  const steps = overlay.begin();
+  const phase = async (name: OverlayStep["phase"], count: number, expected: string) => {
+    const step: OverlayStep = {
+      phase: name,
+      expected,
+      started: Date.now(),
+      badgeCallReturned: false,
+      reads: [],
+    };
+    steps.push(step);
+    await setBadge(count);
+    step.badgeCallReturned = true;
+    await expect
+      .poll(() => taskbarOverlayDescription(APP_ID, step.reads), { timeout: 15_000 })
+      .toBe(expected);
+  };
   try {
-    await setBadge(3);
-    await expect
-      .poll(() => taskbarOverlayDescription(APP_ID, reads), { timeout: 15_000 })
-      .toBe(step.expected);
-    step = { phase: "clear", expected: "" };
-    await setBadge(0);
-    await expect
-      .poll(() => taskbarOverlayDescription(APP_ID, reads), { timeout: 15_000 })
-      .toBe(step.expected);
+    await phase("set", 3, "3 unread");
+    await phase("clear", 0, "");
   } catch (error) {
-    await test.info().attach("taskbar-overlay", {
-      body: JSON.stringify({ ...step, lastReads: reads.slice(-5) }, null, 2),
-      contentType: "application/json",
-    });
+    // A report CI keeps, in this test's output folder; the test fails with its own error.
+    await overlay.failed(test.info());
     throw error;
   }
 });
