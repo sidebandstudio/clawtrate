@@ -17,7 +17,7 @@ import {
 } from "../src/bots/file-words.ts";
 
 const read = (over: Partial<BotExportRead> = {}): BotExportRead => ({
-  stamp: { gatewayId: "gateway-a", target: 1 },
+  stamp: { gatewayId: "gateway-a", target: 1, connectedAt: 5 },
   botId: "wren",
   name: "Wren",
   label: "Garden",
