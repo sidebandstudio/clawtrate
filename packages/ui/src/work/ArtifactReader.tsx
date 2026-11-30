@@ -85,7 +85,7 @@ export function contentPhase(
  * Read the file through the host, with the stamp of the gateway that drew its row: the host
  * refuses it once that gateway is gone, and drops an answer a reconnect or a switch crossed.
  */
-async function readArtifact(
+export async function readArtifact(
   bridge: ClawtrateBridge,
   request: ArtifactRequest,
 ): Promise<ArtifactPhase> {

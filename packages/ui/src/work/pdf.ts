@@ -5,7 +5,9 @@
 // an address, so none is loaded: a PDF that needs one draws without it. Its
 // scripts never run (pdf.js runs them only for a viewer that turns scripting
 // on, and this one draws pages only), no annotation layer is drawn, so its
-// links are only the text on the page, and no form or XFA is drawn.
+// links are only the text on the page, and no form or XFA is drawn. pdf.js 6
+// has no path that evaluates a string as code, and the app's content policy
+// (no 'unsafe-eval') would refuse one.
 
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
@@ -16,6 +18,7 @@ export const PDF_OPTIONS = {
   standardFontDataUrl: undefined,
   iccUrl: undefined,
   wasmUrl: undefined,
+  useWasm: false,
   useWorkerFetch: false,
   enableXfa: false,
   disableAutoFetch: true,
