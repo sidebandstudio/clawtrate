@@ -778,6 +778,11 @@ export function createFixtureBridge(
      * `main` is out of view beside Juniper, the Main Bot; `gatewaybot=on` shows it.
      */
     showGatewayBot?: boolean;
+    /**
+     * `pictures=desktop`: the host saves and opens pictures as the desktop app's does, recording
+     * what it was handed (`savedFiles`, `openedPictures`) and opening nothing (#1385).
+     */
+    desktopPictures?: boolean;
   } = {},
 ): ClawtrateBridge & {
   setState(change: (state: ClawtrateState) => ClawtrateState): void;
@@ -827,6 +832,8 @@ export function createFixtureBridge(
   releaseReads(): number;
   /** What the host's own save wrote, in the scenes that have one (`bot-files`). */
   savedFiles: SavedFile[];
+  /** What the host was asked to open in the default app, with `pictures=desktop`. */
+  openedPictures: SavedFile[];
 } {
   const now = Date.now();
   const setupName = isSetupState(options.setup ?? null) ? options.setup! : null;
@@ -1029,6 +1036,7 @@ export function createFixtureBridge(
   const decisions: DecisionMode = isCardScene(name) ? cardScene(name, now).decisions : "apply";
   const timers = holdableTimers();
   const savedFiles: SavedFile[] = [];
+  const openedPictures: SavedFile[] = [];
   const { deferred } = timers;
   const searchCommand = searchCommands(search, deferred);
   const later = (ms: number, change: (state: ClawtrateState) => ClawtrateState) =>
@@ -1757,10 +1765,21 @@ export function createFixtureBridge(
       await apply(command);
     },
     invoke: answer,
-    ...(isBotFileScene(name)
+    ...(isBotFileScene(name) || options.desktopPictures
       ? { save: botFileSave(savedFiles, (run) => timers.deferred(run, 0)) }
       : {}),
+    ...(options.desktopPictures
+      ? {
+          openPicture: async (file: { name: string; data: ArrayBuffer }) => {
+            let binary = "";
+            for (const byte of new Uint8Array(file.data)) binary += String.fromCharCode(byte);
+            openedPictures.push({ name: file.name, data: btoa(binary) });
+            return { status: "opened" as const };
+          },
+        }
+      : {}),
     savedFiles,
+    openedPictures,
     attach: async (file) => {
       const info = {
         id: `file-${files.size + 1}`,
