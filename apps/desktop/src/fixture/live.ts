@@ -79,6 +79,7 @@ export const LIVE_SCENES = [
   "run-stopped-follow-up",
   "run-stopped-timeouts",
   "run-reasoning",
+  "steer-no-reply",
 ] as const;
 
 export type LiveScene = (typeof LIVE_SCENES)[number];
@@ -218,6 +219,74 @@ function withRun(
 
 const readStep = (now: number, change: Partial<Step> = {}) =>
   toolStep("call-read-1", "read", { path: "/var/log/backup/backup-2026-11-15.log" }, now, change);
+
+const STEER = "Only the photos folder, please.";
+
+/**
+ * History holds the message, the run's read and a steer the gateway took into that run, which
+ * then finished with no message after it (#1244): the run as the engine keeps it, its record of
+ * the steer included, once the outbox has given both messages up to their rows.
+ */
+function withSteerUnanswered(state: ClawtrateState, now: number): ClawtrateState {
+  const at = (seconds: number) => now - seconds * SECOND;
+  const path = { path: "/var/log/backup/backup-2026-11-15.log" };
+  return withTranscript(interactive(state), (transcript) => ({
+    ...transcript,
+    items: [
+      ...transcript.items,
+      {
+        id: "row-ask:90",
+        role: "user",
+        timestamp: at(42),
+        blocks: [{ kind: "text", text: ASK }],
+        model: null,
+        messageId: "row-ask",
+        idempotencyKey: "msg-1",
+      },
+      {
+        id: "row-read:91",
+        role: "assistant",
+        timestamp: at(30),
+        blocks: [
+          {
+            kind: "tool-call",
+            callId: "call-read-1",
+            name: "read",
+            argumentsText: JSON.stringify(path, null, 2),
+            result: { isError: false, text: "Backup finished 02:14, 41 GB written." },
+          },
+        ],
+        model: null,
+      },
+      {
+        id: "row-steer:92",
+        role: "user",
+        timestamp: at(26),
+        blocks: [{ kind: "text", text: STEER }],
+        model: null,
+        messageId: "row-steer",
+        idempotencyKey: "msg-steer",
+      },
+    ],
+    outbox: [],
+    runs: [
+      run(now, {
+        state: "completed",
+        messageId: null,
+        anchorItemId: "row-ask:90",
+        anchorKeyed: true,
+        textComplete: true,
+        endedAt: at(20),
+        steps: [readStep(at(30), { status: "done", endedAt: at(29) })],
+        steers: ["msg-steer"],
+        // The read after its end held every row of it.
+        endReadWhole: true,
+      }),
+    ],
+    approvals: [],
+    questions: [],
+  }));
+}
 
 const THINKING =
   "The backup log ends with a clean summary, so last night's run finished. The disk is the open question: the media folder grew by about 40 GB this week, and the transcode cache is the likeliest reason. I'll check its size before suggesting anything.";
@@ -565,6 +634,8 @@ export function liveScene(
       };
     case "run-working":
       return { initial: withRun(base, now, { steps: [readStep(now - 3 * SECOND)] }), steps: [] };
+    case "steer-no-reply":
+      return { initial: withSteerUnanswered(base, now), steps: [] };
     case "run-streaming":
       return {
         initial: withRun(base, now, {

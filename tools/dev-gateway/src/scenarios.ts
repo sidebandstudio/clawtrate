@@ -652,6 +652,12 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
+    name: "say-nothing",
+    phrase: "say nothing at all",
+    summary: "The silent token `NO_REPLY` and nothing else: no reasoning, no tool (#1244).",
+    steps: () => [say("NO_REPLY")],
+  },
+  {
     name: "reply-to",
     phrase: "answer that message",
     summary:

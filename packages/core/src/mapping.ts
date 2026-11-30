@@ -741,6 +741,25 @@ const SYSTEM_ROW_TEXT: Record<string, string> = {
   reset: "Session was reset",
 };
 
+/**
+ * The system item of a compaction: the gateway compacts a session's earlier messages when its
+ * context fills, during a run as well as between runs, so it starts no turn of its own. A reset's
+ * item and a turn the gateway started itself do.
+ */
+export function compactionItem(item: TranscriptItem): boolean {
+  if (item.role !== "system") return false;
+  const first = item.blocks[0];
+  return first?.kind === "text" && first.text === SYSTEM_ROW_TEXT.compaction;
+}
+
+/**
+ * The `customType` of the row the gateway keeps in history for a message it failed before any run
+ * of it started (OpenClaw 2026.10.6 and 2026.11.10): `content` says so, with the reason on
+ * 2026.10.6; 2026.11.10 also sends it as `openclawRunError.summary`, often without the reason.
+ * 2026.11.10 also writes it for a run that failed after a steer joined it (#1244).
+ */
+export const RUN_FAILED_BEFORE_REPLY = "run-failed-before-reply";
+
 /** The system line and disclosure copy for a turn the gateway started. */
 export const GATEWAY_EVENT_WORDS = {
   started: "The gateway started a turn by itself",
@@ -1096,8 +1115,20 @@ export function mapHistory(
         if (cutByGateway && holder) holder.truncated = true;
         return;
       }
-      default:
+      default: {
+        // The gateway's record of the run's failure is the run's too: the person's rows before it
+        // joined that run (#1244). Only that record: no other row is known to be written there.
+        const runId = str(info.runId);
+        if (
+          message.role === "custom" &&
+          message.customType === RUN_FAILED_BEFORE_REPLY &&
+          runId !== null &&
+          runId === precedingRun
+        ) {
+          for (const user of pendingUsers) user.steered = true;
+        }
         return;
+      }
     }
   });
   return items;
