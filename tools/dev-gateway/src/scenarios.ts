@@ -652,6 +652,12 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
+    name: "say-nothing",
+    phrase: "say nothing at all",
+    summary: "The silent token `NO_REPLY` and nothing else: no reasoning, no tool (#1244).",
+    steps: () => [say("NO_REPLY")],
+  },
+  {
     name: "reply-to",
     phrase: "answer that message",
     summary:
@@ -1572,6 +1578,13 @@ export const SCENARIOS: Scenario[] = [
         return [say(`The coding agent picked it up: ${String(result?.url ?? "no link returned")}`)];
       },
     ],
+  },
+  {
+    name: "mcp-app",
+    phrase: "show the coding board",
+    summary:
+      "A call to the coding agent's show_board, an MCP App: its result names a view the gateway can open.",
+    steps: () => [mcp("show_board", {}), say("Here is the coding board.")],
   },
   {
     name: "mcp-slow",

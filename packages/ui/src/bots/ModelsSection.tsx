@@ -295,9 +295,25 @@ export function useModelsSection({
   const body = (
     <div className="b-models">
       {defaults === null ? (
-        <p className="b-hint">
-          {accounts.status === "error" ? accounts.error : "Reading the models…"}
-        </p>
+        accounts.status === "error" ? (
+          // The heading's words alone: the gateway's own sentence isn't for a person and can carry a
+          // path (#1292).
+          <div className="b-actions" data-testid="models-failed">
+            <p className="b-hint" style={{ margin: 0 }}>
+              Couldn't load the gateway's accounts
+            </p>
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              onClick={() => void bridge.send({ type: "refreshAccounts" })}
+            >
+              Try again
+            </button>
+          </div>
+        ) : (
+          <p className="b-hint">Reading the models…</p>
+        )
       ) : (
         <>
           <h4 className="b-group">For every bot</h4>
