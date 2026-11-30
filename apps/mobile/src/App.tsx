@@ -4,7 +4,8 @@
 // through every reconnect once it has something to show. One screen shows at a
 // time, except on iPhone Duo unfolded, where the list and the chat share the
 // window (presentation/panes.ts). Search stays mounted under what it opened, so
-// Back finds its query, scope, results and scroll as they were.
+// Back finds its query, scope, results and scroll as they were; so does a chat under the task its
+// Messaged card opened, so Back finds it where it was, the card still open.
 
 import type { ConnectionError } from "@clawtrate/core";
 import { canWrite } from "../../../packages/ui/src/access.ts";
@@ -18,15 +19,20 @@ import { Home } from "./screens/Home.tsx";
 import { NewTask } from "./screens/NewTask.tsx";
 import { Search, type SearchTarget } from "./screens/Search.tsx";
 import { Settings } from "./screens/Settings.tsx";
+import type { OpenTarget } from "./components/MessagedCard.tsx";
 import {
+  afterGone,
   back,
+  backFrom,
   connectView,
   created,
   current,
+  dropped,
   HOME,
   inShell,
   keptMismatch,
   newTask,
+  opened,
   panesFor,
   settled,
   startedTask,
@@ -37,7 +43,7 @@ import { SEARCH_SCREEN_WORDS } from "./presentation/search.ts";
 import { keptAfterOpening } from "./lists.ts";
 import { READS_STORE } from "./reads-store.ts";
 import { usePhoneReads } from "./reads.ts";
-import { RuntimeContext, startRuntime, useClawtrateState } from "./runtime.ts";
+import { RuntimeContext, startRuntime, useClawtrateState, useRuntime } from "./runtime.ts";
 import { useSwitcherProbe } from "./switcher-probe.ts";
 import { ThemeContext, themeFor, useTheme } from "./theme/index.ts";
 import { useWindowShape, WindowShapeProvider } from "./window-shape.tsx";
@@ -62,7 +68,7 @@ function Screens() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mismatch, setMismatch] = useState<ConnectionError | null>(null);
   // What this phone has read, by gateway: the gateway's unread marks need write to change.
-  const { seen, onRead } = usePhoneReads(state, READS_STORE);
+  const { seen, onRead } = usePhoneReads(state, READS_STORE, useRuntime().reads);
   // The bot kept on Home: the gateway's own bot, opened while the rule left it out, stays until
   // the person opens another bot, as on the desktop (F-562, `keptAfterOpening`).
   const [keptBot, setKeptBot] = useState<string | null>(null);
@@ -71,6 +77,10 @@ function Screens() {
   const [searchAt, setSearchAt] = useState<{ key: string; messageId: string; said: string } | null>(
     null,
   );
+  // The chat a Messaged card's "Open in <bot>" opened another over, and the run of the card the
+  // one on top opens at.
+  const [under, setUnder] = useState<Route | null>(null);
+  const [arrive, setArrive] = useState<{ key: string; runId: string } | null>(null);
 
   const kept = keptMismatch(state, mismatch);
   if (kept !== mismatch) setMismatch(kept);
@@ -82,6 +92,7 @@ function Screens() {
     setRoute(HOME);
     setKeptBot(null);
     setSearching(false);
+    setUnder(null);
   };
 
   if (!inShell(state, kept)) {
@@ -102,6 +113,14 @@ function Screens() {
 
   const keep = settled(route, state);
   if (keep !== route) setRoute(keep);
+  // A task a message opened over another chat that the list no longer holds: back to that chat,
+  // letting go of its route and of the card it opened at.
+  const gone = dropped(route, under, state);
+  if (gone) {
+    setRoute(gone);
+    setUnder(null);
+    setArrive(null);
+  }
   const found = current(route, state);
   const bot = found.name === "home" ? undefined : state.bots.find((b) => b.id === found.botId);
   const task =
@@ -132,12 +151,12 @@ function Screens() {
         onBack={() => setRoute(HOME)}
         {...(searching ? { backLabel: SEARCH_SCREEN_WORDS.back } : {})}
         onOpenTask={(key) => setRoute({ name: "task", botId: bot.id, key })}
-        // Archived or deleted here, its chat closes for good: a Restore doesn't reopen it.
-        onTaskGone={(key) =>
-          setRoute((now) =>
-            now.name === "task" && now.key === key ? { name: "bot", botId: now.botId } : now,
-          )
-        }
+        // Archived or deleted here, its chat closes for good: a Restore doesn't reopen it. One a
+        // message opened over another chat goes back to that chat.
+        onTaskGone={(key) => {
+          setRoute((now) => (now.name === "task" && now.key === key ? afterGone(now, under) : now));
+          setArrive((now) => (now?.key === key ? null : now));
+        }}
         onNewTask={
           canWrite(state.connection) ? () => setRoute((now) => newTask(now, bot.id)) : undefined
         }
@@ -185,6 +204,53 @@ function Screens() {
       onOpen={openFromSearch}
     />
   );
+  // "Open in <bot>": that task's chat over this one, at the card of the run its message started.
+  const openFromMessage = (target: OpenTarget) => {
+    const next = opened(shown, under, target);
+    if (next.route === shown) return;
+    setSearchAt(null);
+    setArrive(
+      next.under && target.runId !== null ? { key: target.key, runId: target.runId } : null,
+    );
+    setUnder(next.under);
+    setRoute(next.route);
+  };
+  // The chat kept under the one on top, while it is there: its listed task, or one just created
+  // here that the list doesn't have yet.
+  const beneath =
+    shown.name === "task" &&
+    shown.from === "message" &&
+    (under?.name === "task" || under?.name === "new")
+      ? under
+      : null;
+  const beneathBot = beneath && state.bots.find((each) => each.id === beneath.botId);
+  const beneathKey = beneath?.key ?? null;
+  const beneathTask =
+    beneath && beneathKey !== null
+      ? ((state.tasksByBot[beneath.botId] ?? []).find((t) => t.key === beneathKey) ??
+        (beneath.name === "new" ? startedTask(beneath.botId, beneathKey) : undefined))
+      : undefined;
+  const covered =
+    beneath && beneathBot && beneathTask && beneathTask.key !== task?.key ? (
+      <Chat
+        key={beneathTask.key}
+        state={state}
+        bot={beneathBot}
+        task={beneathTask}
+        now={now}
+        onBack={() => {}}
+        onRead={onRead}
+        covered
+        {...(beneath.name === "task" && beneath.from === "search"
+          ? { backLabel: SEARCH_SCREEN_WORDS.back }
+          : {})}
+      />
+    ) : null;
+  const chatsTask =
+    show.chat === "task" &&
+    (shown.name === "task" || (shown.name === "new" && shown.key !== null)) &&
+    bot &&
+    task;
   const chat =
     show.chat === "task" && shown.name === "new" && !shown.key && bot ? (
       <NewTask
@@ -206,11 +272,15 @@ function Screens() {
         // The message Search opened it at is that visit's only: the next opens at the start.
         onBack={() => {
           setSearchAt(null);
-          setRoute(back(shown));
+          setArrive(null);
+          setRoute(backFrom(shown, under));
+          setUnder(null);
         }}
         onRead={onRead}
         autoFocus={shown.name === "new"}
         at={searchAt?.key === task.key ? searchAt : null}
+        arrive={arrive?.key === task.key ? arrive : null}
+        onOpenTask={openFromMessage}
         {...(shown.name === "task" && shown.from === "search"
           ? { backLabel: SEARCH_SCREEN_WORDS.back }
           : {})}
@@ -239,9 +309,22 @@ function Screens() {
             {list}
           </View>
         ),
+        // Under the chat on top, unseen and untouchable, and out of VoiceOver's reach. Each chat
+        // is keyed by its task, so Back shows this one as it was left.
+        covered && (
+          <View
+            key={`chat:${beneathTask!.key}`}
+            style={[place("chat"), { opacity: 0 }]}
+            pointerEvents="none"
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+          >
+            {covered}
+          </View>
+        ),
         chat && (
           <View
-            key="chat"
+            key={chatsTask ? `chat:${chatsTask.key}` : "chat"}
             style={[
               place("chat"),
               divided && {

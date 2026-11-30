@@ -5,7 +5,8 @@
 // leaving the chat and past a launch, and a read on one gateway never counts on another whose task
 // has the same key. Before the gateway's identity is known, nothing is read or kept. While the
 // connection writes, the gateway's marks count (`gatewayOwnsUnread`) and nothing here is kept or
-// changed, so what was read before counts again if write is lost.
+// changed, so what was read before counts again if write is lost. Forgetting a gateway lets its
+// reads go, and only its own (`createReadsForget`); Disconnect keeps them.
 
 import type { ClawtrateState, Task } from "@clawtrate/core";
 import { useCallback, useEffect, useState } from "react";
@@ -111,6 +112,33 @@ export function keepReached(reads: Reads, state: ClawtrateState): Reads {
   return withReads(reads, gatewayId, unreadSeenOnPhone(state, kept.seen), kept.usedAt);
 }
 
+/** The reads without one gateway's. */
+export function withoutGateway(reads: Reads, gatewayId: string): Reads {
+  if (!Object.hasOwn(reads, gatewayId)) return reads;
+  const { [gatewayId]: _gone, ...rest } = reads;
+  return rest;
+}
+
+/** A gateway forgotten (Use another gateway): its reads go from this device and from the lists. */
+export type ReadsForget = {
+  forget(gatewayId: string): void;
+  subscribe(listener: (gatewayId: string) => void): () => void;
+};
+
+export function createReadsForget(store: ReadsStore): ReadsForget {
+  const listeners = new Set<(gatewayId: string) => void>();
+  return {
+    forget: (gatewayId) => {
+      saveReads(store, withoutGateway(loadReads(store), gatewayId));
+      for (const listener of listeners) listener(gatewayId);
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
+}
+
 /** Keep the reads on this device. One that can't be kept still counts until the app quits. */
 export function saveReads(store: ReadsStore, reads: Reads): void {
   try {
@@ -121,8 +149,12 @@ export function saveReads(store: ReadsStore, reads: Reads): void {
 }
 
 /** The phone's reads for its lists, and `onRead` for the chat. */
-export function usePhoneReads(state: ClawtrateState, store: ReadsStore) {
+export function usePhoneReads(state: ClawtrateState, store: ReadsStore, forgets?: ReadsForget) {
   const [reads, setReads] = useState<Reads>(() => loadReads(store));
+  useEffect(
+    () => forgets?.subscribe((gatewayId) => setReads((was) => withoutGateway(was, gatewayId))),
+    [forgets],
+  );
   const gatewayId = state.connection.gatewayId;
   const own = !gatewayOwnsUnread(state.connection);
   const onRead = useCallback(

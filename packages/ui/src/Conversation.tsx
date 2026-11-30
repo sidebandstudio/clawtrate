@@ -4,7 +4,6 @@ import type {
   ConnectionState,
   DiscoveryState,
   HostInfo,
-  OutgoingMessage,
   Run,
   Task,
   Transcript,
@@ -17,7 +16,6 @@ import {
   lastSaidItem,
   LIVE_UPDATES_NOT_STARTED,
   noReplyWords,
-  replyAwaited,
   unansweredMessage,
   updateNoticeLine,
   updateNoticeScope,
@@ -50,7 +48,10 @@ import {
 import { Composer, reachable, type NeedsYou, type Notice } from "./Composer.tsx";
 import {
   currentRun,
-  endingPlace,
+  cutRow,
+  echoesError,
+  heldByEngine,
+  historyEnding,
   lifecycleWords,
   outgoingBubbles,
   saidErrorRow,
@@ -164,57 +165,7 @@ function Turn({
   );
 }
 
-/**
- * Where a finished run that history holds draws its ending (#1244): before the item `at` (null:
- * last), or in the foot under the steers of it history doesn't hold yet (`foot`, non-empty); and,
- * either way, the row of it the ending speaks for (`cutRow`).
- */
-export function historyEnding(
-  run: Run,
-  transcript: Transcript,
-): { at: string | null; foot: OutgoingMessage[]; cut: ReturnType<typeof cutRow> } {
-  const at = endingPlace(run, transcript);
-  return { at, foot: steersOutside(run, transcript), cut: cutRow(run, transcript.items, at) };
-}
-
-/**
- * The row of a stopped or failed run that history holds, between its message and `at`, that its
- * ending speaks for: its last text, when the gateway wrote the failure as that row (`echo`, the
- * card says it once), or a reply the gateway had not reported complete (`incomplete`).
- */
-export function cutRow(
-  run: Run,
-  items: readonly TranscriptItem[],
-  at: string | null,
-): { kind: "echo" | "incomplete"; itemId: string } | null {
-  if (run.state !== "stopped" && run.state !== "failed") return null;
-  const group = items.slice(
-    items.findIndex((item) => item.id === run.anchorItemId) + 1,
-    at === null ? undefined : items.findIndex((item) => item.id === at),
-  );
-  const last = [...group]
-    .reverse()
-    .find(
-      (item) =>
-        item.role === "assistant" &&
-        item.runless !== true &&
-        item.blocks.some((block) => block.kind === "text" && block.text.trim()),
-    );
-  if (!last) return null;
-  if (run.state === "failed" && echoesError(last, run))
-    return last.blocks.every((block) => block.kind === "text")
-      ? { kind: "echo", itemId: last.id }
-      : null;
-  return run.textComplete ? null : { kind: "incomplete", itemId: last.id };
-}
-
-/** A history item whose visible text is exactly a failed run's error: the gateway's own row of it. */
-export function echoesError(item: TranscriptItem, run: Run): boolean {
-  // The row's text may escape punctuation for markdown ("fail\\."); the event's does not.
-  const plain = (text: string) => text.replace(/\\([\\`*_{}[\]()#+\-.!|>~])/g, "$1").trim();
-  const error = plain(run.error?.message ?? "");
-  return error !== "" && plain(itemText(item)) === error;
-}
+export { cutRow, echoesError, heldByEngine, historyEnding };
 
 /** Under the task's name: how much of the model's context the task uses, once the gateway reports it. */
 function TaskContext({ task }: { task: Task }) {
@@ -743,17 +694,6 @@ type LiveParts = {
   needsYou: boolean;
   onReview: () => void;
 };
-
-/**
- * A terminal run's reply is shown from the engine only until history holds its message, and its
- * reply's row where that row's place is known (`replyAwaited`).
- */
-export function heldByEngine(run: Run, transcript: Transcript): boolean {
-  return (
-    (run.messageId !== null && transcript.outbox.some((message) => message.id === run.messageId)) ||
-    replyAwaited(run, transcript.items)
-  );
-}
 
 type LiveOptions = {
   /** What the reading needs beyond each call, as the cards read it. */

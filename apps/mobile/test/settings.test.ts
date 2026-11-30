@@ -144,7 +144,7 @@ function press(renderer: ReactTestRenderer, testID: string) {
   const button = renderer.root.find(
     (node) => (node.type as string) === "Pressable" && node.props.testID === testID,
   );
-  act(() => button.props.onPress());
+  act(() => button.props.onPress({ nativeEvent: {} }));
 }
 
 describe("Settings' device switches on iPhone", () => {
@@ -200,7 +200,7 @@ describe("Settings' device switches on iPhone", () => {
         expect(rowOf(reopened).props.disabled).toBe(true);
         // A tap on the switch or its row sends nothing while the first save is on its way.
         act(() => reopened.props.onChange({ nativeEvent: { value: false } }));
-        act(() => rowOf(reopened).props.onPress());
+        act(() => rowOf(reopened).props.onPress({ nativeEvent: {} }));
         expect(send).toHaveBeenCalledTimes(1);
 
         await act(async () => save.reject(new Error("The Keychain could not keep the setting.")));

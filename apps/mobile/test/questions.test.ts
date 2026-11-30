@@ -194,7 +194,8 @@ describe("where a question card goes among the chat's rows", () => {
       questions: [card({ status: "cancelled" })],
       outbox: [waiter("not-sent")],
     });
-    expect(shape(rowsOf(ended)).slice(-2)).toEqual(["question:ask_1", "outgoing"]);
+    // Before how the run ended, too.
+    expect(shape(rowsOf(ended)).slice(-3)).toEqual(["question:ask_1", "ending", "outgoing"]);
   });
 
   it("with no run to place it by, at the very end; and a chat with no question is unchanged", () => {

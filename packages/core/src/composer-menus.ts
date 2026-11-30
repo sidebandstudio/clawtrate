@@ -48,7 +48,7 @@ export const MAX_MENU_ROWS = 200;
 const MAX_DESCRIPTION_CHARS = 160;
 const MAX_NAME_CHARS = 120;
 /** The longest text a row inserts. */
-const MAX_INSERT_CHARS = 256;
+export const MAX_INSERT_CHARS = 256;
 
 const cut = (text: string | null, max: number) =>
   text === null ? null : text.length > max ? `${text.slice(0, max - 1)}…` : text;

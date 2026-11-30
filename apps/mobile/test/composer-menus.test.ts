@@ -5,6 +5,7 @@
 
 import {
   createBridgeSession,
+  MAX_INSERT_CHARS,
   type BridgeCommand,
   type ClawtrateClient,
   type ClawtrateState,
@@ -13,7 +14,12 @@ import {
 import { createElement, useSyncExternalStore } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { KEY, openTask, sentTexts } from "../../../packages/core/test/client-harness.ts";
+import {
+  grantingGateway,
+  KEY,
+  openTask,
+  sentTexts,
+} from "../../../packages/core/test/client-harness.ts";
 import {
   deferred,
   memoryStorage,
@@ -27,7 +33,8 @@ import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, draftKey, MAX_DRAFTS, returnedDraft, type Drafts } from "../src/drafts.ts";
-import { menuMaxHeight } from "../src/presentation/composer-menus.ts";
+import { PHONE_CLIENT } from "../src/client-options.ts";
+import { menuMaxHeight, shownRows } from "../src/presentation/composer-menus.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { NewTask } from "../src/screens/NewTask.tsx";
@@ -36,6 +43,10 @@ import { ThemeContext, themeFor } from "../src/theme/index.ts";
 const native = vi.hoisted(() => ({
   window: { width: 390, height: 844, fontScale: 1, scale: 3 },
   announced: [] as string[],
+  /** How tall the screen's keyboard is, and who listens for it to move. */
+  keyboard: 0,
+  keyboardListeners: new Map<string, (event: { endCoordinates: { height: number } }) => void>(),
+  sheets: [] as Array<{ options: { options: string[] }; choose: (index: number) => void }>,
 }));
 
 vi.mock("react-native", async () => {
@@ -54,7 +65,24 @@ vi.mock("react-native", async () => {
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
       sendAccessibilityEvent: () => {},
     },
-    ActionSheetIOS: { showActionSheetWithOptions: () => {}, dismissActionSheet: () => {} },
+    ActionSheetIOS: {
+      showActionSheetWithOptions: (
+        options: { options: string[] },
+        choose: (index: number) => void,
+      ) => native.sheets.push({ options, choose }),
+      dismissActionSheet: () => {},
+    },
+    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+    Keyboard: {
+      metrics: () => (native.keyboard > 0 ? { height: native.keyboard } : undefined),
+      addListener: (
+        event: string,
+        listener: (event: { endCoordinates: { height: number } }) => void,
+      ) => {
+        native.keyboardListeners.set(event, listener);
+        return { remove: () => native.keyboardListeners.delete(event) };
+      },
+    },
   };
 });
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
@@ -157,6 +185,8 @@ const SLASH_ROWS = [
 beforeEach(() => {
   native.window = { width: 390, height: 844, fontScale: 1, scale: 3 };
   native.announced = [];
+  native.keyboard = 0;
+  native.sheets = [];
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
   return () => vi.unstubAllGlobals();
 });
@@ -301,6 +331,15 @@ describe('the "/" menu on iPhone (F-071)', () => {
     client.stop();
   });
 
+  it("is read with the phone's own client, which is given no skill to attach, so none takes a place among the rows", async () => {
+    const { client, gateway } = await openTask({ client: PHONE_CLIENT });
+    lists(gateway);
+    const read = await client.readComposerMenu(KEY, "/");
+    expect(read.filter((row) => row.attach)).toEqual([]);
+    expect(read.map((row) => row.insert)).toContain("/status");
+    client.stop();
+  });
+
   it("choosing one makes it a chip, sent in front of the words as the desktop sends it, with the keyboard kept up", async () => {
     const { client, gateway, transcript } = await openTask();
     lists(gateway);
@@ -404,6 +443,18 @@ describe('the "/" menu on iPhone (F-071)', () => {
 });
 
 describe('the "@" menu on iPhone (F-070)', () => {
+  it("leaves out a bot whose name is too long to put in the words whole, as core does a routine", () => {
+    const named = (name: string) => ({
+      kind: "bot" as const,
+      name: name.slice(0, 120),
+      description: null,
+      insert: `@${name}`,
+    });
+    const long = named("B".repeat(MAX_INSERT_CHARS));
+    const fits = named("B".repeat(MAX_INSERT_CHARS - 1));
+    expect(shownRows([long, fits], "", (text) => text)).toEqual([fits]);
+  });
+
   it("lists the bots and routines as the desktop does, and puts the name where it was typed, the caret after it", async () => {
     const { client, gateway } = await openTask();
     lists(gateway);
@@ -507,6 +558,61 @@ describe("the list and the chip, on the phone", () => {
       // Nothing in a row is cut to a line count: it wraps.
       expect(row.findAll((node) => node.props.numberOfLines !== undefined)).toEqual([]);
     }
+    client.stop();
+  });
+
+  it("leave the keyboard, the reply bar and the files attached their room: the list takes at most half of what is left", async () => {
+    native.keyboard = 336;
+    const gateway = grantingGateway();
+    lists(gateway);
+    gateway.handlers["chat.history"] = () => ({
+      messages: [
+        {
+          role: "assistant",
+          content: [{ type: "text", text: "The disk is nearly full." }],
+          timestamp: 1_800_000_000_000,
+          __openclaw: { id: "a1", seq: 1 },
+        },
+      ],
+      hasMore: false,
+    });
+    const { client } = await openTask({ gateway });
+    const drawn = await draw(client);
+    await act(() => until(() => all(drawn, "turn-bot").length === 1));
+    await focus(drawn);
+    await typeAt(drawn, "/");
+    await flush();
+    const tallest = () => one(drawn, "composer-menu-list").props.style.maxHeight as number;
+    // With the keyboard up and nothing else, a quarter of the window, as before.
+    expect(tallest()).toBe(menuMaxHeight(844));
+    // A reply bar 200 points tall: half of what the keyboard and it leave.
+    const bubble = one(drawn, "turn-bot");
+    await act(async () => {
+      bubble.props.onPressIn({ nativeEvent: {} });
+      bubble.props.onLongPress({ nativeEvent: {} });
+    });
+    const sheet = native.sheets.at(-1)!;
+    await act(async () => sheet.choose(sheet.options.options.indexOf("Reply")));
+    let bar = one(drawn, "reply-bar").parent!;
+    while (!bar.props.onLayout) bar = bar.parent!;
+    await act(async () => bar.props.onLayout({ nativeEvent: { layout: { height: 200 } } }));
+    expect(tallest()).toBe((844 - 336 - 200) / 2);
+    // And a file, 100 points with its line.
+    const draft = drawn.drafts.place(client.state.connection, TASK.key).key;
+    await act(async () => {
+      drawn.runtime.attached.add(draft, [
+        { uri: "file:///cache/a.txt", name: "a.txt", mimeType: "text/plain", bytes: 10 },
+      ]);
+    });
+    await act(async () =>
+      one(drawn, "attached").props.onLayout({ nativeEvent: { layout: { height: 100 } } }),
+    );
+    expect(tallest()).toBe((844 - 336 - 200 - 100) / 2);
+    // The keyboard put away: the room comes back, to a quarter of the window.
+    await act(async () =>
+      native.keyboardListeners.get("keyboardWillHide")!({ endCoordinates: { height: 0 } }),
+    );
+    expect(tallest()).toBe(menuMaxHeight(844));
     client.stop();
   });
 
@@ -688,7 +794,7 @@ describe("a chip in the draft (F-073)", () => {
     client.stop();
   });
 
-  it("typed as Stop now during a run, still stops and keeps the chip, as on the desktop", async () => {
+  it("with Stop now typed behind it during a run, goes as the chip's message, and the run goes on, as on the desktop", async () => {
     const { client, gateway, transcript } = await openTask();
     const drawn = await draw(client);
     await typeAt(drawn, "Start");
@@ -697,9 +803,11 @@ describe("a chip in the draft (F-073)", () => {
     act(() => drawn.drafts.setChip(draftKey(client.state.connection, KEY), WEATHER));
     await typeAt(drawn, "Stop now");
     await press(one(drawn, "send"));
-    await act(() => until(() => gateway.calls("chat.abort").length === 1));
-    expect(sentTexts(gateway)).toEqual(["Start"]);
-    expect(chip(drawn)).toBe("Bot skill, /weather");
+    await act(() => until(() => transcript().outbox[1]?.status === "sent"));
+    expect(sentTexts(gateway)).toEqual(["Start", "/weather Stop now"]);
+    expect(gateway.calls("chat.abort")).toEqual([]);
+    expect(transcript().runs.at(-1)?.state).toBe("running");
+    expect(chip(drawn)).toBeNull();
     client.stop();
   });
   /** The gateway's status command as the "/" menu lists it. */
@@ -807,8 +915,9 @@ describe("a chip in the draft (F-073)", () => {
     await flush();
     writes.length = 0;
     await choose(drawn, SLASH_ROWS[1]!);
-    expect(writes[0]).toMatchObject({ drafts: {}, chips: { [key]: { insert: "/weather" } } });
-    expect(writes[0]!.drafts).toEqual({});
+    expect(writes[0]).toMatchObject({ chips: { [key]: { insert: "/weather" } } });
+    // The draft is the chip alone, kept in its place with no words.
+    expect(writes[0]!.drafts).toEqual({ [key]: "" });
     client.stop();
   });
 
@@ -821,6 +930,45 @@ describe("a chip in the draft (F-073)", () => {
     drafts.set("g|old", "for Boston", WEATHER);
     for (let each = 0; each < MAX_DRAFTS; each++) drafts.setChip(`g|chip-${each}`, STATUS);
     expect([drafts.get("g|old"), drafts.chip("g|old")]).toEqual(["", null]);
+  });
+
+  /** Drafts written to the store, once every write on its way has landed. */
+  const landed = () => act(() => sleep(20));
+
+  it("taken away, moves its draft to the newest in what is kept as in memory: after a launch, the oldest still gives way first", async () => {
+    const storage = memoryStorage();
+    const first = createDrafts(storage);
+    await first.ready;
+    first.set("g|old", "for Boston", WEATHER);
+    for (let each = 1; each < MAX_DRAFTS; each++) first.set(`g|words-${each}`, "newer");
+    first.setChip("g|old", null);
+    await landed();
+    const second = createDrafts(storage);
+    await second.ready;
+    second.set("g|newest", "one more");
+    expect(second.get("g|old")).toBe("for Boston");
+    expect(second.get("g|words-1")).toBe("");
+  });
+
+  it("chosen before the kept drafts were read, comes back with its words though what was kept fills the drafts; one chosen and taken away stays away", async () => {
+    const storage = memoryStorage();
+    const first = createDrafts(storage);
+    await first.ready;
+    for (let each = 1; each < MAX_DRAFTS; each++) first.set(`g|kept-${each}`, "kept");
+    first.set("g|taken", "kept", STATUS);
+    await landed();
+    const second = createDrafts(storage);
+    second.set("g|early", "for Boston", WEATHER);
+    second.setChip("g|taken", WEATHER);
+    second.setChip("g|taken", null);
+    await second.ready;
+    expect([second.get("g|early"), second.chip("g|early")?.insert]).toEqual([
+      "for Boston",
+      WEATHER.insert,
+    ]);
+    expect([second.get("g|taken"), second.chip("g|taken")]).toEqual(["kept", null]);
+    // One more than the most kept: the oldest of what was kept gave way.
+    expect(second.get("g|kept-1")).toBe("");
   });
 });
 

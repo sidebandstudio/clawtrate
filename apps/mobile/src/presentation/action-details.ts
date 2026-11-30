@@ -285,8 +285,16 @@ export type ShownReadable = {
 };
 
 /**
- * What a scrubbed call opens to, in the desktop's words (`readableOf`). `truncated` is the
- * engine's step's flag that the gateway cut the call's text, as the desktop's view reads it.
+ * Whether the gateway cut what it stored of a call's text: its engine step's flag, as the
+ * desktop's view reads it, or for a call only history holds, its row's (`cut`), as Raw reads it.
+ */
+export function cutByGateway(call: ActionCall, step: Pick<Step, "truncated"> | undefined): boolean {
+  return step ? step.truncated === true : call.cut === true;
+}
+
+/**
+ * What a scrubbed call opens to, in the desktop's words (`readableOf`). `truncated`: the gateway
+ * cut the call's text (`cutByGateway`).
  */
 export function readableShown(
   call: ActionCall,
@@ -355,9 +363,13 @@ export function piecesOf(text: string): string[] {
   do {
     let end = start;
     let lines = 0;
+    const limit = start + PIECE_CHARS;
     while (end < text.length && lines < PIECE_LINES) {
-      const next = text.indexOf("\n", end);
-      const lineEnd = next === -1 ? text.length : next + 1;
+      // The line's break, looked for within the piece only: a long line isn't read to its end
+      // for each piece it gives. Past the piece, its end is somewhere after.
+      let next = end;
+      while (next < text.length && next < limit && text.charCodeAt(next) !== 10) next += 1;
+      const lineEnd = next === text.length ? next : next + 1;
       if (lineEnd - start > PIECE_CHARS) {
         // Full: the piece ends after its last whole line, or, with none, within the line.
         if (lines === 0) end = whole(text, start + PIECE_CHARS);
@@ -461,17 +473,16 @@ export function rawShown(raw: RawContent, redact: Redact): ShownRaw {
 }
 
 /**
- * Whether a fold opens as it is first drawn (7.4): as the card it grew from was left, so an open
- * card becomes an open fold with that card as its open first row, or as the fold it split from was
- * left. `read` reads the task's view state (`view-state.ts`).
+ * Whether a fold opens as it is first drawn (7.4): as the fold it split from was left, closed
+ * included, or else as the card it grew from was left, so an open card becomes an open fold with
+ * that card as its open first row. `read` reads the task's view state (`view-state.ts`).
  */
 export function foldStartsOpen(
   read: (key: string) => boolean | string | undefined,
   first: string,
 ): boolean {
   const from = read(viewKeys.member(first));
-  return (
-    read(viewKeys.call(first)) === true ||
-    (typeof from === "string" && read(viewKeys.fold(from)) === true)
-  );
+  return typeof from === "string" && from !== first
+    ? read(viewKeys.fold(from)) === true
+    : read(viewKeys.call(first)) === true;
 }
