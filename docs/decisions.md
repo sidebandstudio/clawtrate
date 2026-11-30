@@ -222,6 +222,14 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_CANVAS_SIDE` 4,096: the longest side, in pixels, of one drawn page of a PDF a bot handed over
   - `MAX_FULL_READS` 4: whole reads from history in flight
   - `MAX_MARKDOWN_NESTING` 32: levels of nesting (quotation and list markers, and indent) of a handed-over Markdown file the Work pane renders; deeper, it shows the source
+  - `MAX_NOTICES_HELD` 16: "Finished." notifications waiting a moment to give way to a question, an approval or a failure of the same task
+  - `MAX_NOTICES_SHOWN` 16: system notifications the desktop app keeps for their choice, the oldest closed first
+  - `MAX_NOTICE_BODY_CHARS` 144: a notification's text, the task's name and its sentence
+  - `MAX_NOTICE_LINE_CHARS` 120: a notification's title, and the task's name in its text
+  - `MAX_NOTIFICATIONS_OFF` 64: bots whose notifications are off on this device
+  - `MAX_NOTIFICATION_FILE_BYTES` 8400: the file that keeps them, read or written, counted after encoding
+  - `MAX_NOTIFICATION_READ_MS` 3000: the wait for that file at start, in milliseconds; past it every bot notifies for this launch
+  - `MAX_NOTIFY_BOT_ID_CHARS` 128: the id of each of those bots, letters, digits, `_`, `.` and `-` only
   - `MAX_OPENED_PICTURE_PIXELS` 67,108,864: pixels, width times height, of a picture the desktop host writes to open in the default app
   - `MAX_OPENED_PICTURE_SIDE` 16,384: the width and the height, each, of a picture the desktop host writes to open in the default app
   - `MAX_OUTCOME_LOOKUPS` 16: outcome lookups in flight
