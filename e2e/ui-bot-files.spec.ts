@@ -10,7 +10,11 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { openInstance } from "../tools/dev-gateway/src/cli.ts";
 import { parseJsonOutput } from "../tools/dev-gateway/src/env.ts";
-import { ATTACH_TEXT, reviewsDraftPdf } from "../tools/dev-gateway/src/scripted-files.ts";
+import {
+  ATTACH_NOTE,
+  ATTACH_TEXT,
+  reviewsDraftPdf,
+} from "../tools/dev-gateway/src/scripted-files.ts";
 import { devGateway, listInstances } from "./global-setup.ts";
 
 const INSTANCE = process.env.CLAWTRATE_DEV_INSTANCE!;
@@ -134,4 +138,77 @@ test("F-115: a PDF the bot attaches shows under its message as it arrives, Save 
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(390);
   await page.emulateMedia({ colorScheme: null });
+});
+
+test("F-115 F-307: choosing a PDF or a text file the bot handed over opens it in the Work pane, Download there gives its exact bytes, and the page fetches nothing", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const key = `${KEY}-pane`;
+  const task = `${TASK} in the pane`;
+  await gatewayCall("sessions.create", { key, agentId: "pip", label: task });
+  const own = new URL(process.env.CLAWTRATE_E2E_URL!).origin;
+  const elsewhere: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.protocol !== "data:" && url.protocol !== "blob:" && url.origin !== own)
+      elsewhere.push(request.url());
+  });
+  await openShell(page);
+  await openTask(page, "Pip", task);
+  await gatewayCall("chat.send", {
+    sessionKey: key,
+    message: "#attach",
+    idempotencyKey: `e2e-attach-pane-${RUN}`,
+  });
+  const turn = page.getByTestId("transcript-turn").filter({ hasText: ATTACH_TEXT });
+  const opener = (name: string) =>
+    turn.getByRole("button", {
+      name: new RegExp(`^${name.replace(".", "\\.")}, .*Open in the Work pane\\.$`),
+    });
+  await expect(opener("reviews-draft.pdf")).toBeVisible({ timeout: 60_000 });
+
+  // The PDF: its pages, drawn on this device, one under another.
+  await opener("reviews-draft.pdf").click();
+  const pane = page.getByTestId("work-panel");
+  const reader = pane.getByTestId("artifact-reader");
+  await expect(reader).toHaveAttribute("data-body", "pdf", { timeout: 30_000 });
+  await expect(reader.getByRole("heading", { name: "reviews-draft.pdf" })).toBeVisible();
+  await expect(reader).toContainText("Sent by Pip");
+  await expect(reader.locator(".pdf-page-label")).toHaveText(["Page 1 of 2", "Page 2 of 2"]);
+  await expect
+    .poll(() =>
+      reader
+        .locator(".pdf-canvas")
+        .first()
+        .evaluate((c) => (c as HTMLCanvasElement).width),
+    )
+    .toBeGreaterThan(0);
+  const [pdfDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    reader.getByRole("button", { name: "Download reviews-draft.pdf" }).click(),
+  ]);
+  expect(pdfDownload.suggestedFilename()).toBe("reviews-draft.pdf");
+  expect(readFileSync((await pdfDownload.path())!, "latin1")).toBe(reviewsDraftPdf());
+
+  // The whole window, and Escape gives it back.
+  await reader.getByRole("button", { name: "Show in the whole window" }).click();
+  await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
+  await expect(page.getByTestId("bot-list")).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".shell")).not.toHaveAttribute("data-wide", "true");
+  await expect(reader.getByRole("button", { name: "Show in the whole window" })).toBeFocused();
+
+  // The text file: the code view with its lines, and its bytes as they came.
+  await opener("reviews.txt").click();
+  await expect(reader).toHaveAttribute("data-body", "code", { timeout: 30_000 });
+  await expect(reader.locator(".code-line .lc")).toHaveText(ATTACH_NOTE.trimEnd().split("\n"));
+  const [textDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    reader.getByRole("button", { name: "Download reviews.txt" }).click(),
+  ]);
+  expect(readFileSync((await textDownload.path())!, "utf8")).toBe(ATTACH_NOTE);
+
+  // Nothing the page drew reached for any address but its own host.
+  expect(elsewhere).toEqual([]);
 });
