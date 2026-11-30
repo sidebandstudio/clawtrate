@@ -84,17 +84,22 @@ async function asPng(bytes: Uint8Array, type: string): Promise<Blob> {
 /**
  * A PNG of the picture as it is decoded on screen, drawn here: what the desktop host opens in the
  * default app, so what reaches its disk is a picture this page drew, never the file as it came.
+ * Any failure to draw it, a canvas without a context included, rejects with one sentence.
  */
-function drawnPng(image: HTMLImageElement): Promise<Blob> {
+async function drawnPng(image: HTMLImageElement): Promise<Blob> {
+  const failed = new Error("The picture couldn't be drawn.");
   const canvas = document.createElement("canvas");
   canvas.width = image.naturalWidth;
   canvas.height = image.naturalHeight;
-  canvas.getContext("2d")!.drawImage(image, 0, 0);
+  try {
+    const context = canvas.getContext("2d");
+    if (!context) throw failed;
+    context.drawImage(image, 0, 0);
+  } catch {
+    throw failed;
+  }
   return new Promise<Blob>((resolve, reject) =>
-    canvas.toBlob(
-      (png) => (png ? resolve(png) : reject(new Error("The picture couldn't be drawn."))),
-      "image/png",
-    ),
+    canvas.toBlob((png) => (png ? resolve(png) : reject(failed)), "image/png"),
   );
 }
 

@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { lstat, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { crc32, deflateSync, inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import {
   MAX_OPENED_PICTURES,
@@ -42,6 +43,44 @@ const GIF = [...Buffer.from("GIF89a"), 1, 0, 1, 0, 0x3b];
 const WEBP = [...Buffer.from("RIFF"), 20, 0, 0, 0, ...Buffer.from("WEBPVP8 ")];
 
 const buffer = (bytes: number[] | Uint8Array) => new Uint8Array(bytes).buffer as ArrayBuffer;
+
+const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+/** One PNG chunk: its length, type, data and CRC. */
+function chunk(type: string, data: number[] | Uint8Array = [], crc?: number): number[] {
+  const body = [...Buffer.from(type, "latin1"), ...data];
+  const word = (value: number) => [...Buffer.from(new Uint32Array([value]).buffer).reverse()];
+  return [...word(data.length), ...body, ...word(crc ?? crc32(Buffer.from(body)))];
+}
+const ihdr = (width: number, height: number, colour = 6) =>
+  chunk("IHDR", [
+    ...Buffer.from(new Uint32Array([width]).buffer).reverse(),
+    ...Buffer.from(new Uint32Array([height]).buffer).reverse(),
+    8,
+    colour,
+    0,
+    0,
+    0,
+  ]);
+/** A 3 by 2 RGBA picture's rows, each with its filter byte, as a PNG stores them. */
+const ROWS = Uint8Array.from([
+  0,
+  ...Array(12).keys(),
+  0,
+  ...Array.from({ length: 12 }, (_, at) => 200 - at),
+]);
+const DEFLATED = [...deflateSync(ROWS)];
+const half = Math.floor(DEFLATED.length / 2);
+const IDATS = [...chunk("IDAT", DEFLATED.slice(0, half)), ...chunk("IDAT", DEFLATED.slice(half))];
+const IEND = chunk("IEND");
+
+/** Each chunk's type, in order, after the signature. */
+function chunkTypes(bytes: Uint8Array): string[] {
+  const types: string[] = [];
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (let at = 8; at < bytes.length; at += 12 + view.getUint32(at))
+    types.push(Buffer.from(bytes.subarray(at + 4, at + 8)).toString("latin1"));
+  return types;
+}
 
 const REAL: OpenedPictureFs = {
   lstat,
@@ -117,6 +156,81 @@ describe("a picture opened in the default app", () => {
     });
     expect(opened).toHaveLength(1);
     expect(existsSync(root)).toBe(false);
+  });
+
+  it("#1385: what is written is a PNG the host builds from IHDR, the IDATs and IEND alone; a picture that isn't whole is refused", async () => {
+    const { root, opened, pictures } = setUp();
+    const handed = [
+      ...SIGNATURE,
+      ...ihdr(3, 2),
+      ...chunk("iCCP", [...Buffer.from("made-up profile"), 0, 0, 1, 2, 3]),
+      ...chunk("tEXt", [...Buffer.from("Comment"), 0, ...Buffer.from("made-up words")]),
+      ...IDATS,
+      ...chunk("tIME", [7, 234, 11, 30, 3, 0, 0]),
+      ...IEND,
+    ];
+    expect(await pictures.open({ name: "sketch.png", data: buffer(handed) })).toEqual({
+      status: "opened",
+    });
+    const written = readFileSync(opened[0]!);
+    expect(chunkTypes(written)).toEqual(["IHDR", "IDAT", "IDAT", "IEND"]);
+    expect([...written]).toEqual([...SIGNATURE, ...ihdr(3, 2), ...IDATS, ...IEND]);
+    // Its pixels are the picture's own: the rows its image data holds.
+    const data = Buffer.concat(
+      [0, 1].map((each) => {
+        const at = 8 + ihdr(3, 2).length + (each ? 12 + half : 0);
+        return written.subarray(at + 8, at + 8 + (each ? DEFLATED.length - half : half));
+      }),
+    );
+    expect([...inflateSync(data)]).toEqual([...ROWS]);
+    rmSync(root, { recursive: true });
+
+    const whole = (...chunks: number[][]) => [...SIGNATURE, ...chunks.flat()];
+    const badCrc = chunk("IDAT", DEFLATED, 1);
+    const longer = chunk("IDAT", DEFLATED);
+    longer.splice(0, 4, 0, 0, 0x10, 0);
+    for (const bytes of [
+      [...SIGNATURE, ...IEND],
+      whole(ihdr(3, 2), longer, IEND),
+      whole(ihdr(3, 2), badCrc, IEND),
+      whole(ihdr(16_385, 1), IDATS, IEND),
+      whole(ihdr(16_384, 16_384), IDATS, IEND),
+      whole(ihdr(0, 2), IDATS, IEND),
+      whole(ihdr(3, 2, 3), chunk("PLTE", [0, 0, 0]), IDATS, IEND),
+      whole(ihdr(3, 2), IDATS, IEND, IEND),
+      [...whole(ihdr(3, 2), IDATS, IEND), 0],
+      whole(ihdr(3, 2), IEND),
+      whole(IDATS, ihdr(3, 2), IEND),
+      whole(ihdr(3, 2), ihdr(3, 2), IDATS, IEND),
+      whole(ihdr(3, 2), IDATS),
+    ]) {
+      expect(await pictures.open({ name: "sketch.png", data: buffer(bytes) })).toEqual({
+        status: "failed",
+        message: NOT_A_PICTURE,
+      });
+    }
+    expect(opened).toHaveLength(1);
+    expect(existsSync(root)).toBe(false);
+  });
+
+  it("#1385: a waiting request keeps only its file's short name, made as it arrives", async () => {
+    const { data } = setUp();
+    let release = () => {};
+    const held = new Promise<string>((resolve) => (release = () => resolve("")));
+    const paths: string[] = [];
+    const pictures = new OpenedPictures(join(data, "opened-pictures"), REAL, (path) => {
+      paths.push(path);
+      return held;
+    });
+    const open = [
+      pictures.open({ name: `${"a".repeat(100_000)}.png`, data: buffer(PNG) }),
+      pictures.open({ name: { toString: () => "harbour.png" }, data: buffer(PNG) }),
+    ];
+    const kept = (pictures as unknown as { waiting: Array<{ name: unknown }> }).waiting;
+    expect(kept.map((each) => each.name)).toEqual([`${"a".repeat(64)}.png`, "picture.png"]);
+    release();
+    await Promise.all(open);
+    expect(paths.map((path) => basename(path))).toEqual([`${"a".repeat(64)}.png`, "picture.png"]);
   });
 
   it("#1385: the folder is the app's own; a link standing in its place is never followed, written through or cleared through", async () => {

@@ -761,7 +761,6 @@ async function main(): Promise<void> {
     },
     (path) => shell.openPath(path),
   );
-  pictures.clear();
   app.on("will-quit", () => pictures.clear());
   ipcMain.handle("clawtrate:openPicture", (event, raw: unknown) => {
     if (!fromAppPage(event)) throw new Error("not the app's page");
@@ -799,6 +798,8 @@ async function main(): Promise<void> {
 
   started = true;
   window = createWindow();
+  // Pictures opened before go once the window is asked for, so their removal never holds it up.
+  pictures.clear();
   if (process.env.CLAWTRATE_SCREENSHOT)
     void captureAndQuit(window, process.env.CLAWTRATE_SCREENSHOT);
 

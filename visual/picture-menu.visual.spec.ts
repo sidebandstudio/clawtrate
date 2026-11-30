@@ -261,6 +261,37 @@ test.describe("a picture's menu", () => {
     expect((await download).suggestedFilename()).toBe("calendar.png");
   });
 
+  test("#1385: a picture that can't be drawn into a PNG says it couldn't open it, and nothing escapes the menu", async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await open(page, "pictures-sent");
+    await drawn(page, MINE);
+    for (const broken of ["no context", "drawing throws"] as const) {
+      await page.evaluate((broken) => {
+        HTMLCanvasElement.prototype.getContext = function () {
+          if (broken === "no context") return null;
+          return {
+            drawImage: () => {
+              throw new Error("drawing failed");
+            },
+          } as unknown as CanvasRenderingContext2D;
+        } as typeof HTMLCanvasElement.prototype.getContext;
+      }, broken);
+      await picture(page, MINE).click({ button: "right" });
+      await item(page, MINE, "Open in default app").click();
+      await expect(
+        page
+          .getByRole("status")
+          .filter({ hasText: "Couldn't open calendar.png. The picture couldn't be drawn." }),
+      ).toHaveCount(1);
+      await expect(picture(page, MINE)).toBeFocused();
+    }
+    expect((await host(page)).opened).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
   test("#1385: nothing is read again: every item works from the picture already drawn", async ({
     page,
   }) => {

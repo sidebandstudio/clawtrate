@@ -1,7 +1,8 @@
 // Opening a picture of the conversation in the system's default app for its type (#1385).
 // The page draws the picture it has on screen into a PNG and hands over those bytes, never a
-// path. This process accepts only a whole PNG within `MAX_PICTURE_BYTES` and decodes nothing:
-// anything else is refused when it arrives, whatever the page asks. It writes the PNG to a file
+// path. This process accepts only a whole PNG within `MAX_PICTURE_BYTES`, its chunks walked and
+// checked, and decodes nothing: anything else is refused when it arrives, whatever the page asks.
+// It writes a PNG it builds itself from that one's `IHDR`, `IDAT`s and `IEND` alone, to a file
 // of its own making, in a fresh folder of its own inside the app's data folder, under a name it
 // makes from a safe form of the title, and asks the system to open that file. At most
 // `MAX_WAITING_PICTURE_OPENS` requests wait, at most `MAX_OPENED_PICTURES` files are kept, and
@@ -9,12 +10,15 @@
 // still counts, and while the bound can't be kept a new open is refused.
 
 import {
+  MAX_OPENED_PICTURE_PIXELS,
+  MAX_OPENED_PICTURE_SIDE,
   MAX_OPENED_PICTURES,
   MAX_PICTURE_BYTES,
   MAX_WAITING_PICTURE_OPENS,
   type OpenPictureResult,
 } from "@clawtrate/core";
 import { dirname, join } from "node:path";
+import { crc32 } from "node:zlib";
 
 export { MAX_OPENED_PICTURES, MAX_WAITING_PICTURE_OPENS };
 /** The longest stem a picture's file name keeps, in characters and in UTF-8 bytes. */
@@ -25,18 +29,48 @@ export const NOT_A_PICTURE = "This isn't a picture this app opens.";
 export const TOO_LARGE = "This picture is larger than this app opens.";
 export const NOT_NOW = "Try again in a moment.";
 
-/** How a PNG begins, and its `IEND` chunk (a length of 0, its type and its CRC), how one ends. */
+/** How a PNG begins. */
 const PNG_START = "89504e470d0a1a0a";
-const PNG_END = "0000000049454e44ae426082";
 
-/** Whether the bytes begin as a PNG and end with its `IEND` chunk, as their last twelve bytes. */
-export function isWholePng(bytes: Uint8Array): boolean {
-  const hex = (from: number, to: number) => Buffer.from(bytes.subarray(from, to)).toString("hex");
-  return (
-    bytes.length >= 20 &&
-    hex(0, 8) === PNG_START &&
-    hex(bytes.length - 12, bytes.length) === PNG_END
-  );
+/**
+ * The PNG this process writes, built from `bytes`: its signature, its `IHDR`, its `IDAT`s in
+ * order and its `IEND`, and nothing else. Null unless `bytes` is a whole PNG: every chunk's length
+ * inside the buffer and its CRC right, `IHDR` first with a side of 1 to `MAX_OPENED_PICTURE_SIDE`
+ * and at most `MAX_OPENED_PICTURE_PIXELS` pixels, not indexed (its palette is not kept), at least
+ * one `IDAT`, and one `IEND` with nothing after it. Nothing is decoded.
+ */
+export function rebuiltPng(bytes: Uint8Array): Uint8Array | null {
+  if (bytes.length < 8 || Buffer.from(bytes.subarray(0, 8)).toString("hex") !== PNG_START)
+    return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const chunks: Uint8Array[] = [bytes.subarray(0, 8)];
+  let images = 0;
+  for (let at = 8; at + 12 <= bytes.length;) {
+    const length = view.getUint32(at);
+    const end = at + 12 + length;
+    if (end > bytes.length) return null;
+    const type = Buffer.from(bytes.subarray(at + 4, at + 8)).toString("latin1");
+    if (crc32(bytes.subarray(at + 4, end - 4)) !== view.getUint32(end - 4)) return null;
+    const chunk = bytes.subarray(at, end);
+    if (at === 8) {
+      if (type !== "IHDR" || length !== 13) return null;
+      const width = view.getUint32(at + 8);
+      const height = view.getUint32(at + 12);
+      const side = (each: number) => each >= 1 && each <= MAX_OPENED_PICTURE_SIDE;
+      if (!side(width) || !side(height) || width * height > MAX_OPENED_PICTURE_PIXELS) return null;
+      if (bytes[at + 17] === 3) return null;
+      chunks.push(chunk);
+    } else if (type === "IDAT") {
+      images += 1;
+      chunks.push(chunk);
+    } else if (type === "IEND") {
+      if (length !== 0 || end !== bytes.length || images === 0) return null;
+      chunks.push(chunk);
+      return new Uint8Array(Buffer.concat(chunks));
+    } else if (type === "IHDR") return null;
+    at = end;
+  }
+  return null;
 }
 
 type Entry = { isDirectory(): boolean; isSymbolicLink(): boolean };
@@ -94,8 +128,8 @@ const missing = (error: unknown) => (error as NodeJS.ErrnoException | null)?.cod
 export class OpenedPictures {
   /** The folders on disk, oldest first: one is forgotten only once it has been removed. */
   private readonly folders: string[] = [];
-  /** The requests waiting their turn, the one being opened included. */
-  private readonly waiting: Array<{ name: unknown; bytes: Uint8Array }> = [];
+  /** The requests waiting their turn, the one being opened included, each with its file's name. */
+  private readonly waiting: Array<{ name: string; bytes: Uint8Array }> = [];
   /** Clearing couldn't tell what is in `root`: nothing is opened until it is cleared again. */
   private unknown = false;
   private last: Promise<unknown> = Promise.resolve();
@@ -115,10 +149,11 @@ export class OpenedPictures {
     const data = file?.data;
     if (!(data instanceof ArrayBuffer)) return Promise.resolve(refused(NOT_A_PICTURE));
     if (data.byteLength > MAX_PICTURE_BYTES) return Promise.resolve(refused(TOO_LARGE));
-    const bytes = new Uint8Array(data);
-    if (!isWholePng(bytes)) return Promise.resolve(refused(NOT_A_PICTURE));
+    const bytes = rebuiltPng(new Uint8Array(data));
+    if (!bytes) return Promise.resolve(refused(NOT_A_PICTURE));
     if (this.waiting.length >= MAX_WAITING_PICTURE_OPENS) return Promise.resolve(refused(NOT_NOW));
-    const request = { name: file?.name, bytes };
+    // Only the file's short name is kept, made now from whatever came as the title.
+    const request = { name: pictureFileName(file?.name), bytes };
     this.waiting.push(request);
     const next = this.last
       .then(() => this.openOne(request.name, request.bytes))
@@ -127,7 +162,7 @@ export class OpenedPictures {
     return next;
   }
 
-  private async openOne(name: unknown, bytes: Uint8Array): Promise<OpenPictureResult> {
+  private async openOne(name: string, bytes: Uint8Array): Promise<OpenPictureResult> {
     try {
       if (!(await this.makeRoom())) return refused(NOT_NOW);
       const root = await this.ownRoot();
@@ -137,7 +172,7 @@ export class OpenedPictures {
       // Where it really is, links followed, must be directly inside the folder that is ours.
       const real = await this.fs.realpath(folder);
       if (dirname(real) !== root) return refused(NOT_NOW);
-      const path = join(real, pictureFileName(name));
+      const path = join(real, name);
       if (dirname(path) !== real) return refused(NOT_NOW);
       await this.fs.writeFile(path, bytes, { flag: "wx", mode: 0o600 });
       const answer = await this.openWith(path);
