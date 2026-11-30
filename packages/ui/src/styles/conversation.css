@@ -717,6 +717,11 @@ div.status-line:hover {
   outline-offset: -1px;
 }
 
+/* The thumbnail opens the picture larger, as a picture in the conversation does (#1369). */
+.chip[data-preview] .picture-open {
+  border-radius: inherit;
+}
+
 .chip[data-preview] .chip-remove {
   position: absolute;
   top: var(--space-1);
@@ -914,6 +919,20 @@ div.status-line:hover {
   width: max(100%, 44px);
   height: 44px;
   transform: translate(-50%, -50%);
+}
+
+/* On a tile, a tap on the picture opens it and never removes it (#1369): Remove's touch area
+   lies under the picture, so it takes the disc and the touch area past the tile's corner. */
+[data-input="touch"] .chip[data-preview] {
+  isolation: isolate;
+}
+
+[data-input="touch"] .chip[data-preview] .chip-remove {
+  z-index: auto;
+}
+
+[data-input="touch"] .chip[data-preview] .chip-remove::after {
+  z-index: -1;
 }
 
 /* On a narrow column the composer's row stays one row. */
