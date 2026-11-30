@@ -41,6 +41,7 @@ export const ACTION_SCENES = [
   "actions-outcomes",
   "actions-repeat",
   "actions-app",
+  "actions-earlier-page",
 ] as const;
 
 export type ActionScene = (typeof ACTION_SCENES)[number];
@@ -1416,6 +1417,51 @@ function retainedHistory(now: number): Pick<Transcript, "items" | "runs"> {
   return { items: mapHistory(rows), runs };
 }
 
+const DAY = 24 * 60 * 60 * SECOND;
+
+/**
+ * Yesterday's run and today's, read as one history page that starts inside yesterday's run: its
+ * message is on an earlier page (`hasMore`), so history rebuilds that run with no message (#1373).
+ */
+function earlierPage(now: number): Pick<Transcript, "items" | "runs" | "hasMore"> {
+  const checks = ["sda", "sdb", "sdc", "sdd"].map((disk, i) => ({
+    call: {
+      ...exec(
+        `smartctl -H /dev/${disk}`,
+        i === 2 ? `/dev/${disk}: no such device` : `/dev/${disk}: PASSED`,
+        i === 2 ? 1 : 0,
+        0.4,
+      ),
+      isError: i === 2,
+    },
+  }));
+  const turns: Turn[] = [
+    {
+      user: "Check every drive in the house for errors.",
+      parts: [
+        ...checks,
+        { text: "Three drives passed. The third slot is empty, so there was nothing to check." },
+      ],
+    },
+    {
+      user: "Is last night's backup log there, and did it finish?",
+      parts: scene("actions-short")[0]!.parts,
+    },
+  ];
+  const all = historyRows(turns, now - 30 * 60 * SECOND) as Rec[];
+  const today = all.findLastIndex((row) => row.role === "user");
+  // Yesterday's rows a day earlier; the page starts at its second call.
+  const rows = all
+    .map((row, i) => (i < today ? { ...row, timestamp: (row.timestamp as number) - DAY } : row))
+    .slice(3);
+  const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
+  return {
+    items: mapHistory(rows),
+    runs: runsFromHistory(rows, null, ctx, { windowCut: true }),
+    hasMore: true,
+  };
+}
+
 // Scenes --------------------------------------------------------------------------------
 
 const withOpenTask = (
@@ -1490,7 +1536,11 @@ export function actionScene(
     };
   }
   const history =
-    name === "actions-retained-history" ? retainedHistory(now) : fromHistory(scene(name), now);
+    name === "actions-retained-history"
+      ? retainedHistory(now)
+      : name === "actions-earlier-page"
+        ? earlierPage(now)
+        : fromHistory(scene(name), now);
   return {
     initial: withOpenTask(base, (t) => ({
       ...t,
