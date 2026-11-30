@@ -82,7 +82,7 @@
       - listitem:
         - radio "Let the gateway choose. No fixed account. The gateway uses what it has for OpenAI, with its default model, gpt-5.5.": Let the gateway choose No fixed account. The gateway uses what it has for OpenAI, with its default model, gpt-5.5.
   - contentinfo:
-    - button "Create" [disabled]
+    - button "Create and set up" [disabled]
     - paragraph: Choose an account, or let the gateway choose.
   - status
 - status

@@ -159,6 +159,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_ATTEMPT_ERROR_CHARS` 1,024: attempt errors
   - `MAX_AVATAR_CHARS` 32,768: avatars
   - `MAX_BLOCK_CHARS` 2,048: a history item's reasoning and tool blocks
+  - `MAX_BOT_JOB_CHARS` 400: a bot's job, as New bot and Settings write it into the bot's `AGENTS.md` (`bot-job.ts`, counted in characters; read from the gateway when shown, never kept in the state)
   - `MAX_COMMAND_CHARS` 8,192: an approval's command
   - `MAX_CUT_PATHS` 8: cut paths
   - `MAX_CUT_PATH_CHARS` 96: each cut path
@@ -187,6 +188,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_SETTING_PATH_CHARS` 200: the key of one of OpenClaw's settings that Clawtrate changes
   - `MAX_SETTING_REVISION_CHARS` 256: the revision a settings write's answer names, kept to tell its own revision running
   - `MAX_SETTING_VALUE_CHARS` 2,000: one of OpenClaw's settings' values, waiting, written or read back
+  - `MAX_SETUP_CODE_HOST_CHARS` 253: the host name a pasted setup code's screen keeps, as read from the code
   - `MAX_STEP_BODY_CHARS` 2,048: step texts
   - `MAX_TASK_LINE_CHARS` 1,024: task lines
   - `MAX_TEXT_BLOCK_CHARS` 16,384: a history item's text blocks, the words of a person's message or a bot's reply, as much as the live reply keeps, so a reply does not lose its end when history's row takes the live one's place, and the history page asks `chat.history` for that much text a row (`maxChars`, with a tool's plain-text result at the gateway's default 8,000, `toolResultMaxChars`) (#1257)
@@ -263,10 +265,12 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_PHONE_CODE_LIFE_MS` 660,000: how far ahead a phone code's expiry may be when it is taken, in milliseconds (OpenClaw's codes live 10 minutes)
   - `MAX_PREVIEW_CHARS` 262,144: characters of a handed-over text file the Work pane draws, cut before Markdown or lines are built
   - `MAX_PREVIEW_LINES` 5,000: lines of a handed-over text file the Work pane draws
+  - `MAX_SETUP_CODE_TEXT_CHARS` 8,192: the text pasted as a setup code that the bridge takes to the host, the parser's own limit (refused when longer, never cut)
   - `MAX_STREAMS_PER_TASK` 2: streaming runs whose text is kept per task
   - `MAX_TABLE_COLUMNS` 50: columns of a handed-over table file (CSV, TSV) the Work pane draws
   - `MAX_TABLE_ROWS` 500: rows of a handed-over table file the Work pane draws, its first row among them
   - `MAX_TASK_NOTIFY_CHOICES` 64: tasks with their own notification setting on this device; a new one beyond it is refused
+  - `MAX_TRIED_CODES` 32: digests of pasted setup codes one run of the desktop app remembers having tried, each until the code expires, in memory only
   - `MAX_VIEWER_OPEN_TASKS` 4: open tasks per viewer, also the most a host may set (`BridgePolicy.maxOpenTasks`)
   - `MAX_VIEWER_PENDING_COMMANDS` 16: commands in flight per viewer
 

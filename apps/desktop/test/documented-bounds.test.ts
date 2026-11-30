@@ -52,6 +52,7 @@ import {
 } from "../../../packages/core/src/accounts.ts";
 import * as actions from "../../../packages/core/src/actions.ts";
 import * as attachments from "../../../packages/core/src/attachments.ts";
+import * as botJob from "../../../packages/core/src/bot-job.ts";
 import * as bounds from "../../../packages/core/src/bounds.ts";
 import * as bridge from "../../../packages/core/src/bridge.ts";
 import * as chatFiles from "../../../packages/core/src/chat-files.ts";
@@ -66,6 +67,7 @@ import * as notifications from "../../../packages/core/src/notifications.ts";
 import * as pictures from "../../../packages/core/src/pictures.ts";
 import * as runs from "../../../packages/core/src/runs.ts";
 import * as search from "../../../packages/core/src/search.ts";
+import * as setupCode from "../../../packages/core/src/setup.ts";
 import * as stateBounds from "../../../packages/core/src/state-bounds.ts";
 import * as usageEngine from "../../../packages/core/src/usage-engine.ts";
 import {
@@ -80,6 +82,7 @@ import {
   MAX_WEB_VIEWERS,
 } from "../src/web-host/server.ts";
 import * as webHost from "../src/web-host/server.ts";
+import * as setupController from "../src/setup/controller.ts";
 import {
   PARSE_GROWTH,
   PARSE_RETRIES,
@@ -370,6 +373,7 @@ function split(line: string): [name: string, text: string] {
 const constantModules = {
   actions,
   attachments,
+  botJob,
   bounds,
   bridge,
   chatFiles,
@@ -384,6 +388,8 @@ const constantModules = {
   pictures,
   runs,
   search,
+  setupCode,
+  setupController,
   stateBounds,
   usageEngine,
   webHost,

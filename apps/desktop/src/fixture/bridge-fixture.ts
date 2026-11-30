@@ -44,6 +44,7 @@ import {
   type PhoneCodeAnswer,
   type PhoneCodeRead,
   type PhoneCodeRemoval,
+  type SetupCodeRead,
   type RunRawRead,
   type TaskActivity,
   type Transcript,
@@ -51,6 +52,9 @@ import {
   gatewayStamp,
   NOT_OPEN_IN_VIEW,
   DISCOVERY_NOT_READY,
+  cleanJob,
+  NEEDS_A_JOB,
+  sameStamp,
 } from "@clawtrate/core";
 import {
   CARD_SCENES,
@@ -878,6 +882,12 @@ export function createFixtureBridge(
      * elsewhere; `unreadable`: a code whose use can't be read.
      */
     phone?: string | null;
+    /**
+     * A pasted setup code (`?code=`, F-508): what the host finds in whatever is pasted (`ready`
+     * unless `cleartext`, `unsafe-address`, `expired`, `invalid` or `full-access`; `port`, one at port 8443), and with `refused`, a ready
+     * code whose Connect the gateway refuses.
+     */
+    code?: string | null;
     /** A name given to the fixture gateway on this device (`?gatewayName=`). */
     gatewayName?: string | null;
     /**
@@ -981,6 +991,8 @@ export function createFixtureBridge(
   const accountParams = options.accounts ?? NO_ACCOUNT_PARAMS;
   const routineParams = options.routines ?? { state: "none" };
   const firstBotScene = name === "first-bot" || name === "first-bot-zero";
+  // Each bot's job as New bot or Settings wrote it, by bot id (a plain record: replaced whole).
+  let jobs: Record<string, string> = {};
   let state =
     fileParams.state === null
       ? initial
@@ -1205,6 +1217,40 @@ export function createFixtureBridge(
       sent.push(command);
       return guides();
     }
+    // A bot's job (#1444): kept here as the host keeps it in the bot's instructions.
+    if (command.type === "readBotJob") {
+      sent.push(command);
+      return {
+        job: jobs[command.botId] ?? accountParams.job,
+        stamp: gatewayStamp(state.connection),
+      };
+    }
+    if (command.type === "setBotJob") {
+      sent.push(command);
+      if (!sameStamp(command.stamp, gatewayStamp(state.connection)))
+        throw new Error("This change was made for another gateway, so nothing was sent.");
+      if (!state.connection.canAdmin) throw new Error("Changing a bot's job needs admin access.");
+      const job = cleanJob(command.job);
+      if (!job) throw new Error(NEEDS_A_JOB);
+      jobs = { ...jobs, [command.botId]: job };
+      return { job };
+    }
+    // New bot's first message: sent as any message is, on the gateway New bot was read on.
+    if (command.type === "sendSetupMessage") {
+      sent.push(command);
+      if (
+        accountParams.firstmsg === "refused" ||
+        !sameStamp(command.stamp, gatewayStamp(state.connection))
+      )
+        throw new Error("This change was made for another gateway, so nothing was sent.");
+      return apply({
+        type: "sendMessage",
+        key: command.key,
+        text: command.text,
+        mode: "auto",
+        attachmentIds: [],
+      });
+    }
     // A skill note's undo (F-560): the gateway's answer, for a connection with admin access.
     if (command.type === "undoSkillChange") {
       sent.push(command);
@@ -1271,10 +1317,12 @@ export function createFixtureBridge(
       if (command.type === "answerSignIn") sent.push({ ...command, value: "" });
       else if (command.type === "saveApiKey") sent.push({ ...command, key: "" });
       else sent.push(command);
-      if (firstBotScene && command.type === "createBot")
+      // A bot made with a job (New bot) gets its main conversation, as first setup's does.
+      if (command.type === "createBot")
         return account.then(async (result) => {
           const created = result as BridgeResultFor<typeof command>;
-          if (created.missing.length === 0)
+          if (command.job !== undefined) jobs = { ...jobs, [created.botId]: cleanJob(command.job) };
+          if (created.missing.length === 0 && (firstBotScene || command.job !== undefined))
             await railCommand({ type: "newMainTask", botId: created.botId }, () => state, set);
           return created;
         });
@@ -1403,6 +1451,7 @@ export function createFixtureBridge(
         },
         (ms, run) => deferred(run, ms),
         setupName === "found-protocol" ? "protocol" : refusedToken ? "token-refused" : "connected",
+        options.code === "refused" ? "refused" : "connected",
       )
     )
       return;
@@ -1927,6 +1976,26 @@ export function createFixtureBridge(
                 }
               : { kind: "read", use: { used: false } };
         return read as unknown as BridgeResultFor<C>;
+      }
+      case "setupReadCode": {
+        // Recorded without its text: what was pasted is kept nowhere.
+        sent.push({ type: "setupReadCode", text: "" });
+        const kind = options.code;
+        const read: SetupCodeRead =
+          kind === "cleartext" ||
+          kind === "unsafe-address" ||
+          kind === "expired" ||
+          kind === "invalid" ||
+          kind === "full-access"
+            ? { kind }
+            : {
+                kind: "ready",
+                // `port`: a code whose address has a port other than 443.
+                host: kind === "port" ? "gateway.example:8443" : "gateway.example",
+                expiresAtMs: Date.now() + 600_000,
+                readId: "fixture-read",
+              };
+        return read as BridgeResultFor<C>;
       }
       case "readApprovalText": {
         const whole = wholeApproval(name, now, command.approvalId);

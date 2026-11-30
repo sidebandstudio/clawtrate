@@ -1,0 +1,11 @@
+- status
+- main:
+  - button "Back"
+  - heading "Use a setup code" [level=2]
+  - text: Setup code
+  - textbox "Setup code":
+    - /placeholder: Paste a setup code
+    - text: made-up-code-for-pictures-only
+  - status: This code gives full access, which Clawtrate doesn't take. Ask for a limited code.
+  - button "Connect" [disabled]
+  - paragraph: Use a setup code

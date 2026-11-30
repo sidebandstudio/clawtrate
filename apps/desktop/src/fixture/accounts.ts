@@ -106,6 +106,10 @@ export type AccountParams = {
   saved: boolean;
   kept: boolean;
   create: string | null;
+  /** Every bot's job as Settings reads it (#1444); none when absent. */
+  job: string | null;
+  /** `refused`: New bot's first message is refused, so the conversation says it wasn't sent. */
+  firstmsg: string | null;
   admin: string | null;
   bot: string | null;
   /** The gateway's default model names an account. */
@@ -188,6 +192,8 @@ export function accountParams(params: URLSearchParams): AccountParams {
     saved: params.get("saved") === "1",
     kept: params.get("kept") === "1",
     create: params.get("create"),
+    job: params.get("job"),
+    firstmsg: params.get("firstmsg"),
     admin: params.get("admin"),
     bot: params.get("bot"),
     defacct: params.get("defacct") === "1",
@@ -262,6 +268,8 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   saved: false,
   kept: false,
   create: null,
+  job: null,
+  firstmsg: null,
   admin: null,
   bot: null,
   defacct: false,

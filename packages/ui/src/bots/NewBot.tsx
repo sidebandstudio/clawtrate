@@ -10,7 +10,7 @@ import type {
   GatewayAccount,
   HostInfo,
 } from "@clawtrate/core";
-import { firstChoice } from "@clawtrate/core";
+import { cleanJob, firstChoice, MAX_BOT_JOB_CHARS, NEEDS_A_JOB } from "@clawtrate/core";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
 import { BackIcon, CloseIcon, LockIcon, PlusIcon } from "../icons.tsx";
@@ -22,6 +22,13 @@ import { Dialog } from "./Dialog.tsx";
 import { AdminBar, GrantedBar, Note, useAnnouncer, useGranted } from "./parts.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { recall, remember } from "./memory.ts";
+import {
+  CREATE_AND_SET_UP,
+  JOB_EXAMPLE,
+  jobGiven,
+  setupAskFor as setupFor,
+  type SetupAsk,
+} from "./setup-ask.ts";
 import {
   accountName,
   defaultAccount,
@@ -42,6 +49,8 @@ import {
 
 type Draft = {
   name: string;
+  /** What the person says the bot is for (New bot alone): required, kept as their text. */
+  job: string;
   /** Null until the person changes the picture: the new bot then gets the Clawling its id gives. */
   picture: PictureDraft | null;
   /** An account id, `GATEWAY_CHOICE`, or null: nothing chosen. */
@@ -56,6 +65,7 @@ const PICTURE_FAILED = "Couldn't draw that picture. Choose it again, or choose a
 
 const freshDraft = (): Draft => ({
   name: "",
+  job: "",
   picture: null,
   account: null,
   model: null,
@@ -109,17 +119,23 @@ export function NewBot({
   info: HostInfo;
   first?: boolean;
   onClose: () => void;
-  onCreated: (botId: string, taskKey?: string) => void;
+  /** `setup`: the first message for a bot made here, to send in its main conversation, or say isn't sent. */
+  onCreated: (botId: string, taskKey?: string, setup?: SetupAsk) => void;
 }) {
   const bridge = useBridge();
   const [draft, setDraftState] = useState<Draft>(() =>
     first
       ? { ...freshDraft(), name: firstDraftFor(connection)?.name ?? "Juniper" }
-      : (recall<Kept>(KEPT)?.draft ?? freshDraft()),
+      : { ...freshDraft(), ...recall<Kept>(KEPT)?.draft },
   );
-  const [step, setStepState] = useState<"look" | "account" | "connect">(
-    () => recall<Kept>(KEPT)?.step ?? "look",
+  // A kept draft without a job (from an earlier build) starts where the job is asked.
+  const [step, setStepState] = useState<"look" | "account" | "connect">(() =>
+    first || jobGiven(recall<Kept>(KEPT)?.draft.job ?? "")
+      ? (recall<Kept>(KEPT)?.step ?? "look")
+      : "look",
   );
+  const [jobMissing, setJobMissing] = useState(false);
+  const jobRef = useRef<HTMLTextAreaElement>(null);
   const [announcer, announce] = useAnnouncer();
   const [pictureFailed, setPictureFailed] = useState(false);
   const [pictureBusy, setPictureBusy] = useState(false);
@@ -228,6 +244,17 @@ export function NewBot({
     remember(KEPT, { draft, step: next });
     setStepState(next);
     focusStep();
+  };
+
+  // Past the look only with a job: the bot is never made without one by this path.
+  const toAccount = () => {
+    if (pictureBusy) return;
+    if (!jobGiven(draft.job)) {
+      setJobMissing(true);
+      jobRef.current?.focus();
+      return;
+    }
+    setStep("account");
   };
 
   // The accounts are read when the dialog opens.
@@ -626,6 +653,7 @@ export function NewBot({
         }
       : { ...draft, effort: shownEffort };
     if (!sent.account || !(first || listedChoice) || !provider || !sent.model || busy) return;
+    if (!first && !jobGiven(sent.job)) return;
     // One Create at a time, for this opening of the dialog and the gateway it was opened on.
     if (pending.current) return;
     pending.current = true;
@@ -664,7 +692,7 @@ export function NewBot({
         provider,
         model: sent.model,
         effort: sent.effort,
-        ...(first ? { verifyAccountModel: true } : {}),
+        ...(first ? { verifyAccountModel: true } : { job: cleanJob(sent.job) }),
         // The host refuses it unless this is still the gateway, and the target, it names.
         stamp: { gatewayId: now$.current.gatewayId, target },
       });
@@ -680,7 +708,9 @@ export function NewBot({
       if (first) remember(FIRST_KEPT, null);
       announce(`Created ${name}`);
       void bridge.send({ type: "dismissBotCreation" }).catch(() => {});
-      onCreated(botId);
+      if (first) onCreated(botId);
+      // The first message goes on the connection this dialog was read on, or not at all.
+      else onCreated(botId, undefined, setupFor(botId, sent.job, { gatewayId: openedOn, target }));
     } catch {
       if (stands()) {
         if (first) setFirstRequestFailed(true);
@@ -705,7 +735,8 @@ export function NewBot({
       if (first) remember(FIRST_KEPT, null);
       announce(`Created ${partial.name}`);
       void bridge.send({ type: "dismissBotCreation" }).catch(() => {});
-      onCreated(botId);
+      if (first) onCreated(botId);
+      else onCreated(botId, undefined, setupFor(botId, draft.job, null));
     } catch {
       if (stands()) announce(`Could not finish ${partial.name}`);
     } finally {
@@ -1025,11 +1056,38 @@ export function NewBot({
           onKeyDown={(event) => {
             if (event.key === "Enter") {
               event.preventDefault();
-              // Not while a chosen picture is still being read.
-              if (!pictureBusy) setStep("account");
+              // On to the job while it's empty; else on, but not while a picture is being read.
+              if (!jobGiven(draft.job)) jobRef.current?.focus();
+              else toAccount();
             }
           }}
         />
+        <label className="b-label b-job-label" htmlFor="b-job">
+          What is it for?
+        </label>
+        <textarea
+          ref={jobRef}
+          className="input b-job"
+          id="b-job"
+          rows={2}
+          maxLength={MAX_BOT_JOB_CHARS}
+          placeholder={JOB_EXAMPLE}
+          value={draft.job}
+          aria-invalid={jobMissing && !jobGiven(draft.job) ? true : undefined}
+          aria-describedby={jobMissing && !jobGiven(draft.job) ? "b-job-error" : undefined}
+          onChange={(event) => setDraft((was) => ({ ...was, job: event.target.value }))}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              toAccount();
+            }
+          }}
+        />
+        {jobMissing && !jobGiven(draft.job) && (
+          <p className="b-field-error" id="b-job-error" role="alert">
+            {NEEDS_A_JOB}
+          </p>
+        )}
         <AvatarPicker
           draft={shown}
           onChange={(picture) => setDraft((was) => ({ ...was, picture }))}
@@ -1044,7 +1102,7 @@ export function NewBot({
         data-variant="primary"
         data-size="lg"
         disabled={pictureBusy}
-        onClick={() => setStep("account")}
+        onClick={toAccount}
       >
         {pictureBusy ? "Reading the picture…" : "Next"}
       </button>
@@ -1239,7 +1297,7 @@ export function NewBot({
                   data-size="sm"
                   onClick={() => {
                     void bridge.send({ type: "dismissBotCreation" }).catch(() => {});
-                    onCreated(partial.botId!);
+                    onCreated(partial.botId!, undefined, setupFor(partial.botId!, draft.job, null));
                   }}
                 >
                   Open {partial.name} as it is
@@ -1260,12 +1318,13 @@ export function NewBot({
             !draft.account ||
             !listedChoice ||
             !draft.model ||
+            !jobGiven(draft.job) ||
             !canSubmitHere
           }
           onClick={() => void create()}
           data-testid="create"
         >
-          {busy || preparing ? "Creating…" : "Create"}
+          {busy || preparing ? "Creating…" : CREATE_AND_SET_UP}
         </button>
         {!canSubmitHere && (
           <p className="b-hint" role="status" style={{ textAlign: "center", margin: 0 }}>

@@ -75,6 +75,8 @@ export const SETUP_CODE_WORDS = {
     cleartext:
       "That code leads to an unencrypted address. Ask for a code with an encrypted address.",
     expired: "This code has expired. Make a new one on the gateway's computer.",
+    "full-access":
+      "This code gives full access, which Clawtrate doesn't take. Ask for a limited code.",
     "code-refused": "This code couldn't be used. Make a new one on the gateway's computer.",
     "pairing-appeared": "This iPhone already has a pairing for this gateway. The pairing was kept.",
     "pairing-ended": "The pairing request is no longer pending.",

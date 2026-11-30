@@ -211,6 +211,7 @@ test.describe("Settings › Models in the fixture", () => {
   }) => {
     await openFixture(page, ADMIN);
     await page.keyboard.press("ControlOrMeta+n");
+    await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
     await page.getByRole("button", { name: "Next" }).click();
     await page.getByRole("button", { name: "Connect another account" }).click();
     const newBot = page.getByTestId("new-bot");
