@@ -550,6 +550,8 @@ export function Rail({
   onOpenSettings,
   settingsKeys = "⌘,",
   onNewBot,
+  onDuplicateBot = null,
+  duplicateReason = () => null,
   inert,
   interactive = false,
   sidebar,
@@ -592,6 +594,10 @@ export function Rail({
    * 3); absent, with the "+" itself, when the connection may not write.
    */
   onNewBot: (() => void) | null;
+  /** "Duplicate…" in a bot's menu (bots.md section 24); absent where the host offers no copy. */
+  onDuplicateBot?: ((bot: Bot) => void) | null;
+  /** Why Duplicate… isn't offered on this connection, for a bot of this name; null when it is. */
+  duplicateReason?: (name: string) => string | null;
   inert: boolean;
   /** The connection writes: the rail offers New task and every task and arrangement action. */
   interactive?: boolean;
@@ -1644,6 +1650,25 @@ export function Rail({
                 setAnnouncement(`${bot.name} is hidden. Hidden bots keep working.`);
               }),
             },
+      ...(onDuplicateBot
+        ? [
+            { kind: "rule" as const },
+            {
+              kind: "item" as const,
+              label: "Duplicate…",
+              icon: <CopyIcon />,
+              // Shown, and not offered, with why, on a connection that can't make the copy.
+              ...(duplicateReason(bot.name)
+                ? { disabled: true, note: duplicateReason(bot.name)! }
+                : {}),
+              onSelect: () => {
+                // Focus goes back to the bot's row first, so the dialog returns it there.
+                closeMenu(true);
+                onDuplicateBot(bot);
+              },
+            },
+          ]
+        : []),
       ...(interactive && only && !only.isMain
         ? [
             { kind: "rule" as const },
