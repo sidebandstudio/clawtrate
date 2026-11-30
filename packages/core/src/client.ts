@@ -9964,6 +9964,7 @@ export class ClawtrateClient {
       stamp,
       status: "refused",
       name: verdict.request.name,
+      job: verdict.request.job,
       made: null,
       createdAt: null,
       reason: null,

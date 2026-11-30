@@ -172,6 +172,8 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_MESSAGE_JSON_CHARS` 34,000: an outgoing message (refused when longer, never cut)
   - `MAX_MESSAGE_LINE_CHARS` 2,048: status lines
   - `MAX_NAME_CHARS` 256: names
+  - `MAX_NEW_BOT_JOB_CHARS` 1,024: the job on a line the Main Bot's request left in its conversation (`bot-requests.ts`), cleaned as a job is
+  - `MAX_NEW_BOT_REQUEST_CHARS` 1,024: the Main Bot's request for a new bot, a write's whole text, read only up to this; longer is no request (`bot-requests.ts`)
   - `MAX_OPTION_CHARS` 512: options
   - `MAX_PHONE_CODE_CHARS` 2,048: a setup code Connect a phone takes from the gateway, no more than its QR can draw with its envelope (`phone-code.ts`; the code is never in state)
   - `MAX_PHONE_CODE_HOST_CHARS` 253: the host name Connect a phone shows for a code's address
@@ -211,6 +213,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_INTER_SESSION` 64: inter-session messages
   - `MAX_LINKED_RUNS` 32: linked runs per task
   - `MAX_LISTED_TASKS` 500: listed tasks
+  - `MAX_NEW_BOT_LINES` 4: lines the Main Bot's requests for a new bot left, the latest first kept (`bot-requests.ts`)
   - `MAX_OUTBOX` 16: outbox messages per task
   - `MAX_PENDING_APPROVAL_COUNT` 16: pending approvals per task (128 in total, more wait unrouted)
   - `MAX_PENDING_CARDS` 4: pending cards per run

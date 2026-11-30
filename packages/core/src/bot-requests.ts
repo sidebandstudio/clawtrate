@@ -103,6 +103,8 @@ export type NewBotLine = {
   status: "making" | "made" | "refused" | "undoing" | "undone";
   /** The name asked for, as cleaned. */
   name: string;
+  /** The job asked for, as cleaned (`cleanJob`): Open offers to ask the new bot with it. */
+  job: string;
   /** The bot made: its id and the gateway's creation record, which Undo is held to. */
   made: string | null;
   createdAt: number | null;

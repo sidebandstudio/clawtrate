@@ -202,6 +202,11 @@ import type { ComputerUseUndo } from "./not-run.ts";
 import { MAX_ACTION_FACTS_CHARS } from "./actions.ts";
 import { MAX_RECORD_CHANGES } from "./bot-names.ts";
 import { MAX_NEW_BOT_LINES, type NewBotLine } from "./bot-requests.ts";
+/**
+ * A job in JSON characters: at most `MAX_BOT_JOB_CHARS` code points of two UTF-16 units each, with
+ * no control character left to escape (`cleanJob`), quoted.
+ */
+export const MAX_NEW_BOT_JOB_CHARS = 1_024;
 import type {
   Bot,
   ClawtrateState,
@@ -978,6 +983,7 @@ const newBotLine = object<NewBotLine>()({
   stamp: object<NewBotLine["stamp"]>()({ gatewayId: ID, target: NUMBER }),
   status: ENUM,
   name: NAME,
+  job: text(MAX_NEW_BOT_JOB_CHARS),
   made: ID,
   createdAt: NUMBER,
   reason: ENUM,
