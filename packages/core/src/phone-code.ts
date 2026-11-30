@@ -6,6 +6,8 @@
 // A code is a credential. It goes back only as the answer to the command that asked for it, to
 // be drawn and read on that screen; it is never in the client's state, its storage or a log line.
 
+import { loopbackHost } from "./gateway-url.ts";
+
 /**
  * What holding a code means, said in the host's dialog before it is made and again under it. A
  * limited code lets a device that says it is OpenClaw's own phone app in without approval.
@@ -85,8 +87,6 @@ export function isLoopbackOnlyRefusal(error: unknown): boolean {
   return typeof message === "string" && message.startsWith("Gateway is only bound to loopback");
 }
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
-
 /**
  * The kind of address, or null for one a phone can't use from elsewhere (loopback, not ws). A
  * Tailscale name is told by where the gateway says it took the address from
@@ -101,7 +101,7 @@ export function phoneCodeAddress(url: string, urlSource?: unknown): PhoneCodeAdd
   }
   const host = parsed.hostname.toLowerCase();
   if (!host || host.length > MAX_PHONE_CODE_HOST_CHARS) return null;
-  if (LOOPBACK_HOSTS.has(host) || host.startsWith("127.")) return null;
+  if (loopbackHost(host)) return null;
   if (parsed.protocol === "wss:")
     return {
       kind:
