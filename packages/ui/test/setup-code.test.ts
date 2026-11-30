@@ -100,7 +100,7 @@ describe("F-508: the field", () => {
     expect(readLine({ kind: "cleartext" })).toBe(unsafe);
     expect(readLine({ kind: "unsafe-address" })).toBe(unsafe);
     expect(readLine({ kind: "expired" })).toBe(
-      "This code has expired. Make a new code on the gateway's computer.",
+      "This code has expired. Make a new one on the gateway's computer.",
     );
     expect(readLine({ kind: "invalid" })).toBe("That isn't a setup code Clawtrate can use.");
   });
@@ -120,7 +120,7 @@ describe("F-508: a connect with the code", () => {
     const lines = {
       "code-refused": "This code didn't work. Ask for a fresh one.",
       "used-here": "This code was already used here. Ask for a fresh one.",
-      expired: "This code has expired. Make a new code on the gateway's computer.",
+      expired: "This code has expired. Make a new one on the gateway's computer.",
       unreachable: "Nothing answered at gateway.example.",
       "pairing-ended": "This request is no longer pending.",
       "too-old": "This OpenClaw is too old for Clawtrate.",

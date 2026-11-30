@@ -9,6 +9,7 @@
     - listitem:
       - button "Another computer A computer you reach with SSH, such as a server or a desktop at home."
   - paragraph:
+    - button "Have a setup code?"
     - button "Advanced"
   - paragraph: New to OpenClaw? Choose where it should run, and Clawtrate says what it finds there.
   - paragraph: Where does OpenClaw run?

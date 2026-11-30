@@ -46,7 +46,7 @@ export function readLine(read: SetupCodeRead): string {
     case "unsafe-address":
       return "That address can't be used safely. Clawtrate needs an encrypted address that isn't this computer's own.";
     case "expired":
-      return "This code has expired. Make a new code on the gateway's computer.";
+      return "This code has expired. Make a new one on the gateway's computer.";
     case "invalid":
       return "That isn't a setup code Clawtrate can use.";
   }
@@ -60,7 +60,7 @@ export function failureLine(failure: SetupCodeFailure, host: string): string {
     case "used-here":
       return "This code was already used here. Ask for a fresh one.";
     case "expired":
-      return "This code has expired. Make a new code on the gateway's computer.";
+      return "This code has expired. Make a new one on the gateway's computer.";
     case "unreachable":
       return `Nothing answered at ${host}.`;
     case "pairing-ended":
