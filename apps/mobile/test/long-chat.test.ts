@@ -269,6 +269,7 @@ type Screen = {
   bot?: typeof BOT;
   task?: Task;
   state?: (state: ClawtrateState) => ClawtrateState;
+  onTasks?: () => void;
 };
 
 /**
@@ -298,7 +299,7 @@ async function opened(history: unknown[] = HISTORY, first: Screen = {}) {
     }),
   } as unknown as Runtime;
   const theme = themeFor("light");
-  function Live({ bot = BOT, task = TASK, state: shape }: Screen) {
+  function Live({ bot = BOT, task = TASK, state: shape, onTasks }: Screen) {
     const state = useSyncExternalStore(client.store.subscribe, client.store.get);
     // Keyed by task, as the app draws it.
     return createElement(Chat, {
@@ -309,6 +310,7 @@ async function opened(history: unknown[] = HISTORY, first: Screen = {}) {
       now: AT + 600_000,
       onBack: () => {},
       onRead: () => {},
+      onTasks,
     });
   }
   const tree = (screen: Screen) =>
@@ -352,6 +354,65 @@ const one = (renderer: ReactTestRenderer, id: string, within?: ReactTestInstance
   expect(found, id).toHaveLength(1);
   return found[0]!;
 };
+
+const LONG_BOT = {
+  ...BOT,
+  name: "The caretaker of the media box, backups and certificates. ".repeat(5).trim(),
+};
+
+describe("a bot conversation's bounds on iPhone", () => {
+  it("F-427: reserves room for Back and Tasks and keeps the whole accessible title", async () => {
+    const { client, renderer } = await opened([], { bot: LONG_BOT, onTasks: vi.fn() });
+    try {
+      const title = one(renderer, "title-pill");
+      const row = title.parent!.parent!;
+      const back = one(renderer, "back", row);
+      const tasks = one(renderer, "conversation-tasks", row);
+      expect(back.props.onPress).toBeTypeOf("function");
+      expect(title.props.accessibilityLabel).toBe(LONG_BOT.name);
+      expect(title.props.style).toMatchObject({ flexShrink: 1 });
+      expect(title.find((node) => String(node.type) === "Text").props).toMatchObject({
+        numberOfLines: 1,
+        maxFontSizeMultiplier: 2,
+      });
+      expect(tasks.props.accessibilityLabel).toContain(`${LONG_BOT.name}'s tasks, `);
+      expect(tasks.props.style({ pressed: false })).toContainEqual(
+        expect.objectContaining({ flexShrink: 0, maxWidth: "55%" }),
+      );
+      expect(tasks.find((node) => String(node.type) === "Text").props).toMatchObject({
+        numberOfLines: 1,
+        maxFontSizeMultiplier: 2,
+      });
+    } finally {
+      await act(async () => renderer.unmount());
+      client.stop();
+    }
+  });
+
+  it("bounds the read-only notice and scrolls its text and action together below the chat", async () => {
+    const { client, renderer } = await opened([], {
+      bot: LONG_BOT,
+      state: (state) => ({ ...state, connection: { ...state.connection, canWrite: false } }),
+    });
+    try {
+      const viewport = one(renderer, "read-only-scroll");
+      expect(viewport.type).toBe("ScrollView");
+      expect(viewport.props.style).toMatchObject({ flexGrow: 0, maxHeight: "35%" });
+      const screen = renderer.root.find((node) => String(node.type) === "SafeAreaView");
+      expect(screen.children.at(-1)).toBe(viewport);
+      expect(one(renderer, "read-only", viewport).props.accessibilityLabel).toContain(
+        LONG_BOT.name,
+      );
+      expect(one(renderer, "read-only-ask", viewport).props.accessibilityLabel).toBe(
+        "Request access",
+      );
+    } finally {
+      await act(async () => renderer.unmount());
+      client.stop();
+    }
+  });
+});
+
 /** A press, with the event React Native hands it. */
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 /** Touch and hold, the conversation still under the finger. */

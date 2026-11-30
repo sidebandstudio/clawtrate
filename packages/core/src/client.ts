@@ -5,9 +5,11 @@ import { readOpenClawUpdate, type OpenClawUpdate } from "./gateway-update.ts";
 import { OpenClawUpdates } from "./openclaw-update.ts";
 import {
   DeviceApprovals,
+  holdsFullControl,
   pairCode,
   type DeviceDecision,
   type DeviceListRead,
+  type ShownRequest,
 } from "./device-approval.ts";
 import {
   INSTRUCTION_FILES,
@@ -68,6 +70,7 @@ import {
   isCertainRefusal,
 } from "./accounts-engine.ts";
 import { BotNames, CLAIM_DELAY_MS, NAME_RECORD_KEY } from "./bot-names.ts";
+import { saveBotLabel } from "./bot-label.ts";
 import {
   SETUP_AUTH_START,
   SETUP_TOKEN_SIGN_IN_ENABLED,
@@ -113,15 +116,21 @@ import {
 } from "./machines.ts";
 import {
   checkBotCopy,
+  checkImportModel,
   duplicateBot,
   findCopy,
+  importBot,
+  readBotExport,
   readCopySource,
   retryBotCopy,
   type BotCopyContext,
   type BotCopyOutcome,
   type BotCopySource,
+  type BotExportRead,
   type CopyPlan,
   type DuplicateRequest,
+  type ImportModelCheck,
+  type ImportRequest,
   type MadeCopy,
   CONNECTION_CHANGED_COPY,
   MAX_COPIES_MADE,
@@ -800,6 +809,12 @@ export type FullControlBinding = { gatewayUrl: string; deviceId: string; stamp: 
 export const FULL_PAIRING_LIMIT =
   "This device's full pairing holds what the gateway granted; it asks for no more.";
 
+/** Why a client with `adminOnRequest` asks for admin only while its connection writes. */
+export const ADMIN_NEEDS_WRITE = "Connect with write access before asking for admin access.";
+
+/** Why a client with `adminOnRequest` asks for admin only at a protected address. */
+export const ADMIN_NEEDS_PROTECTED = "Admin access needs an encrypted address.";
+
 /**
  * The person's answer to the offer of full control, per device and gateway endpoint: asked
  * (sent, not yet decided), granted, narrower, refused or dismissed ("Keep current access").
@@ -1075,6 +1090,8 @@ export type ClientOptions = {
    * sends, stops and answers, and changes nothing at the admin tier.
    */
   interactiveOnly?: boolean;
+  /** Keep first pairings interactive. Allow a person who can write to explicitly ask for admin. */
+  adminOnRequest?: boolean;
   /** Keep session model overrides for the phone's picker and run records. */
   taskModelSettings?: boolean;
   /**
@@ -3854,9 +3871,14 @@ export class ClawtrateClient {
       throw new Error("This host only reads; it does not ask for more access.");
     if (this.options.interactiveOnly && tier !== "interactive")
       throw new Error("This host asks for no admin or device access.");
+    if (this.options.adminOnRequest && tier === "pairing")
+      throw new Error("This host asks for no device access.");
+    const adminRefusal = this.adminRefusal(tier);
+    if (adminRefusal) throw new Error(adminRefusal);
     // A full pairing's grant is the gateway's limit, a narrower one too: nothing asks again,
     // whatever calls this (setup-effortless.md §2).
-    if (this.holdsFullPairing()) throw new Error(FULL_PAIRING_LIMIT);
+    if (this.holdsFullPairing() && !this.canStepUpToAdmin(tier))
+      throw new Error(FULL_PAIRING_LIMIT);
     // The six asked for already cover any tier: a smaller ask never replaces that request.
     if (this.upgradeWanted && this.upgradeTier === "full") return;
     // A request for admin is never narrowed by a later one for less, and device access
@@ -3923,6 +3945,7 @@ export class ClawtrateClient {
       throw new Error("This host only reads; it does not ask for more access.");
     if (this.options.interactiveOnly)
       throw new Error("This host asks for no admin or device access.");
+    if (this.options.adminOnRequest) throw new Error("This host does not ask for full control.");
     if (!sameStamp(binding.stamp, gatewayStamp(this.state.connection)))
       throw new Error(CONNECTION_CHANGED);
     const generation = this.generation;
@@ -4032,7 +4055,13 @@ export class ClawtrateClient {
    */
   private offerFor(scopes: readonly string[]): "offer" | "settings" | null {
     const url = this.settings?.url;
-    if (!url || !this.fullAccess || this.options.interactiveOnly || !protectedGatewayUrl(url))
+    if (
+      !url ||
+      !this.fullAccess ||
+      this.options.interactiveOnly ||
+      this.options.adminOnRequest ||
+      !protectedGatewayUrl(url)
+    )
       return null;
     if (this.holdsFullPairing() || this.isSetup(url)) return null;
     // Only a device the gateway paired: a hello that left no saved token offers nothing.
@@ -4072,7 +4101,9 @@ export class ClawtrateClient {
   private withinCap(scopes: readonly string[]): string[] {
     return this.options.interactiveOnly
       ? scopes.filter((scope) => INTERACTIVE_SCOPES.includes(scope))
-      : [...scopes];
+      : this.options.adminOnRequest
+        ? scopes.filter((scope) => ADMIN_SCOPES.includes(scope))
+        : [...scopes];
   }
 
   private setUpgrade(patch: Partial<ScopeUpgradeState>): void {
@@ -4083,15 +4114,39 @@ export class ClawtrateClient {
     }));
   }
 
+  /**
+   * Why a client with `adminOnRequest` can't ask for admin on this connection now, or null: it
+   * asks only while it writes, and only at a protected address, since an approval sends the
+   * admin credential back over this connection.
+   */
+  private adminRefusal(tier: string): string | null {
+    if (!this.options.adminOnRequest || tier !== "admin") return null;
+    if (!this.holds(WRITE_SCOPE)) return ADMIN_NEEDS_WRITE;
+    if (!protectedGatewayUrl(this.settings?.url ?? "")) return ADMIN_NEEDS_PROTECTED;
+    return null;
+  }
+
+  private canStepUpToAdmin(tier: string): boolean {
+    return this.options.adminOnRequest === true && tier === "admin" && this.holds(WRITE_SCOPE);
+  }
+
   private startUpgrade(): void {
     // A full pairing asks for nothing more, a request queued before its grant was known too.
-    if (this.holdsFullPairing()) {
+    if (this.holdsFullPairing() && !this.canStepUpToAdmin(this.upgradeTier)) {
       if (!this.upgradeWanted) return;
       this.upgradeWanted = false;
       this.pairingWanted = false;
       const waiters = this.accessWaiters;
       this.accessWaiters = [];
       for (const waiter of waiters) waiter.reject(new Error(FULL_PAIRING_LIMIT));
+      return;
+    }
+    // Admin is asked for only while the connection writes, at a protected address
+    // (`adminOnRequest`): a request resumed without either ends here, says why, and asks for nothing.
+    const adminRefusal = this.adminRefusal(this.upgradeTier);
+    if (adminRefusal) {
+      if (!this.upgradeWanted) return;
+      this.failAccess(new AccessRequestError("error", adminRefusal), adminRefusal);
       return;
     }
     const protocol = this.protocol;
@@ -4318,10 +4373,10 @@ export class ClawtrateClient {
     this.setUpgrade(initialScopeUpgrade);
   }
 
-  private failAccess(error: AccessRequestError): void {
+  private failAccess(error: AccessRequestError, shown = error.message): void {
     this.upgradeWanted = false;
     this.pairingWanted = false;
-    this.setUpgrade({ status: error.status, error: error.message });
+    this.setUpgrade({ status: error.status, error: shown });
     const waiters = this.accessWaiters;
     this.accessWaiters = [];
     for (const waiter of waiters) waiter.reject(error);
@@ -9312,6 +9367,51 @@ export class ClawtrateClient {
   }
 
   /**
+   * A name the person typed for a bot where its name is shown (F-026, F-038): the one rename path
+   * (`bot-names.ts`), with its record and Undo, only while the bot is still called `seen` on the
+   * gateway its field was read from (`stamp`).
+   */
+  renameBot(botId: string, name: string, seen: string, stamp: GatewayStamp): Promise<void> {
+    if (this.options.readOnly) return Promise.reject(new Error("This host only reads."));
+    return this.botNames.rename(botId, name, seen, stamp);
+  }
+
+  /**
+   * A bot's label, the line under its name (F-039, `bot-label.ts`): saved while the gateway's
+   * label is still `seen`, held to the config read, only on the gateway the field was read from.
+   */
+  async setBotLabel(
+    botId: string,
+    label: string,
+    seen: string | null,
+    stamp: GatewayStamp,
+  ): Promise<{ label: string | null; confirmed: boolean }> {
+    if (this.options.readOnly) throw new Error("This host only reads.");
+    if (!this.state.connection.canAdmin)
+      throw new Error("Changing a bot's label needs admin access.");
+    await this.requireSameGateway(stamp);
+    // Each request goes only while the connection is the one the field's bot list was read on:
+    // the same target, socket and gateway; an answer after a change is not taken as this one's.
+    const generation = this.generation;
+    const same = this.sameConnection(stamp);
+    const sameConnection = (sent: boolean) => {
+      same(sent);
+      if (this.generation !== generation || !sameStamp(gatewayStamp(this.state.connection), stamp))
+        throw new Error(sent ? CONNECTION_CHANGED_AFTER_SEND : CONNECTION_CHANGED);
+    };
+    return saveBotLabel(
+      {
+        request: (method, params) => this.request(method, params),
+        sameConnection,
+        refreshBots: () => this.refreshBots(),
+      },
+      botId,
+      label,
+      seen,
+    );
+  }
+
+  /**
    * Update OpenClaw (#565): the person's press, after the confirmation. One `update.run`, only to
    * the gateway the screen showed (`stamp`), and only while it reports a newer OpenClaw.
    */
@@ -9363,6 +9463,24 @@ export class ClawtrateClient {
   ): Promise<DeviceDecision> {
     await this.requireSameGateway(stamp);
     return this.deviceApprovals.approve(requestId, code, scopes, listedOn);
+  }
+
+  /**
+   * The person pressed Approve for a device already paired, on the sheet that showed `shown`,
+   * read on connection `listedOn` of the gateway of `stamp`. Only with full control.
+   */
+  async approveMoreAccess(
+    requestId: string,
+    shown: ShownRequest,
+    listedOn: number,
+    stamp: GatewayStamp,
+  ): Promise<DeviceDecision> {
+    await this.requireSameGateway(stamp);
+    // Full control, not admin alone: every one of the six confirmed on this connection.
+    const connection = this.state.connection;
+    if (connection.status !== "connected" || !holdsFullControl(connection.scopes))
+      return { kind: "not-allowed" };
+    return this.deviceApprovals.approveMore(requestId, shown, listedOn);
   }
 
   /** "I didn't start this" denies the request; "None of these match" sends nothing. */
@@ -9875,6 +9993,55 @@ export class ClawtrateClient {
     const link = this.deleteLink();
     const bound = await this.requireSameCopyConnection(stamp);
     return findCopy(this.botCopyContext(link, bound), name);
+  }
+
+  /** What a Clawtrate file of this bot would hold, read now (`operator.read`). */
+  async readBotExport(botId: string): Promise<BotExportRead> {
+    const { link, stamp } = await this.copyLink();
+    return readBotExport(this.botCopyContext(link, stamp), botId);
+  }
+
+  /** Whether this gateway lists a file's model and offers its effort (`operator.read`). */
+  async checkBotImport(model: string | null, effort: string | null): Promise<ImportModelCheck> {
+    const { link, stamp } = await this.copyLink();
+    return checkImportModel(this.botCopyContext(link, stamp), model, effort);
+  }
+
+  /**
+   * Add Bot from a Clawtrate file (admin): the file read again, then the same create, writes and
+   * read-backs as a copy, on the gateway the review was read on. One import of a name per gateway
+   * at a time, counted with the copies.
+   */
+  async importBot(
+    bytes: Uint8Array,
+    request: ImportRequest,
+    options: { owner?: object } = {},
+  ): Promise<BotCopyOutcome> {
+    const notSent = (message: string): BotCopyOutcome => ({ kind: "not-sent", message });
+    if (
+      jsonTextLength(String(request.stamp.gatewayId)) > MAX_ID_CHARS ||
+      jsonTextLength(request.name) > MAX_ID_CHARS
+    )
+      return notSent("This names a bot or gateway Clawtrate can't take. Nothing was made.");
+    const key = deleteKey(String(request.stamp.gatewayId), request.name.trim().toLowerCase());
+    if (this.botCopies.has(key))
+      return notSent("This bot is already being made from another window. Nothing more was sent.");
+    if (this.botCopies.size >= MAX_BOT_COPIES)
+      return notSent("Too many bots are being made. Nothing was made; try again in a moment.");
+    this.botCopies.add(key);
+    try {
+      const link = this.deleteLink();
+      let bound: { gatewayId: string; target: number; connectedAt: number | null };
+      try {
+        bound = await this.requireSameCopyConnection(request.stamp);
+      } catch (error) {
+        return notSent(errorMessage(error));
+      }
+      if (!link.alive()) return notSent("The connection changed before anything was sent.");
+      return await importBot(this.botCopyContext(link, bound, options.owner), bytes, request);
+    } finally {
+      this.botCopies.delete(key);
+    }
   }
 
   /** One connection's reads and writes for a copy: the delete's, with nothing to drop after. */
@@ -15922,7 +16089,11 @@ export class ClawtrateClient {
       return token ? this.withinCap(token.heldScopes) : [...INTERACTIVE_SCOPES];
     if (!token)
       return this.fullAccess && this.fullEligible && this.firstPairingMayAskFull(url)
-        ? [...(this.options.interactiveOnly ? INTERACTIVE_SCOPES : FULL_SCOPES)]
+        ? [
+            ...(this.options.interactiveOnly || this.options.adminOnRequest
+              ? INTERACTIVE_SCOPES
+              : FULL_SCOPES),
+          ]
         : [...READ_SCOPES];
     // A full pairing's token is used for more than read only while full access holds.
     if (token.fullGrant && !this.fullAccess) return [...READ_SCOPES];

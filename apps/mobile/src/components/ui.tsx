@@ -61,6 +61,7 @@ export function Button({
   busy = false,
   large = false,
   spoken = label,
+  labelProps,
   hint,
   testID,
   style,
@@ -74,6 +75,7 @@ export function Button({
   large?: boolean;
   /** The accessible name, when the label alone doesn't say what it acts on. */
   spoken?: string;
+  labelProps?: Pick<TextProps, "numberOfLines" | "maxFontSizeMultiplier">;
   hint?: string;
   testID?: string;
   style?: StyleProp<ViewStyle>;
@@ -115,7 +117,7 @@ export function Button({
         style,
       ]}
     >
-      <Txt weight="medium" size={S["text-base"]} color={text}>
+      <Txt weight="medium" size={S["text-base"]} color={text} {...labelProps}>
         {label}
       </Txt>
     </Pressable>

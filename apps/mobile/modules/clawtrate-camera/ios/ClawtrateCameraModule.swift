@@ -13,5 +13,9 @@ public final class ClawtrateCameraModule: Module {
       return UIImagePickerController.isSourceTypeAvailable(.camera)
     }
     .runOnQueue(DispatchQueue.main)
+
+    View(ClawtrateScannerView.self) {
+      Events("onCode", "onScanFailed")
+    }
   }
 }

@@ -30,6 +30,24 @@ export function folderOf(path: string): string {
   return at > 0 ? path.slice(0, at) : "";
 }
 
+const inside = (path: string | null): path is string =>
+  path !== null &&
+  path !== "" &&
+  !path.startsWith("/") &&
+  !path.startsWith("~") &&
+  !/^[A-Za-z]:[\\/]/.test(path);
+
+/**
+ * The folder a file sits in, relative to the bot's workspace (#1442): from its path in the
+ * workspace when the list gives one, or its own path when that is relative. "" at the root; null
+ * when the file is outside the workspace: an absolute path, which may be one of the person's own
+ * home, is never shown.
+ */
+export function shownFolder(path: string, workspacePath: string | null = null): string | null {
+  const within = inside(workspacePath) ? workspacePath : inside(path) ? path : null;
+  return within === null ? null : folderOf(within);
+}
+
 const what = (media: "audio" | "video") => (media === "audio" ? "recording" : "video");
 
 /** The one sentence that names the limit a file met (section 8). */

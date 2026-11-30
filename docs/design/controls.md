@@ -48,7 +48,7 @@ Work pane, Settings tab            a bot's settings (bots.md §8), in this order
     Messaging other bots             outgoing policy (section 11)
     From xAI                         bots.md §14; its rows open their rule (5)
     T3 Code                          bots.md §17
-  Memory                             what the bot has stored, what loads, what is searchable (section 12)
+  Memory                             what the bot knows about you and remembers (section 12)
   Usage                              its budget first, then its usage and context (sections 16, 17)
   Runs on                            where its commands, files and browser are (section 14)
 gateway menu, Settings (⌘,)        bots.md §7: Gateway, Accounts, Integrations, then:
@@ -169,7 +169,7 @@ Each is defined once, in `prototype/css/controls.css`, from existing tokens. No 
 | Mark (`.c-mark`)           | Section 2's marks: icon and words, 12 px                                                                                                                                                                                                               | `--text-faint`, `--danger`         |
 | Meter (`.c-meter`)         | A 6 px bar on `--bg-inset` with its numbers in text beside it, never alone: `--text-muted` fill, `--warn` from 80 percent, `--danger` at 100. Role `meter`, its text as its name                                                                       | `--bg-inset`, `--warn`, `--danger` |
 | Log row (`.c-log`)         | A row of the activity: time, the bot's 20 px avatar, the summary, a tag for the verdict, and on a second line its cause, "Recorded" or "Inferred", or "Cause not recorded"                                                                             | `--bg-bubble`                      |
-| Memory item (`.c-mem`)     | An item's text, and under it the file and three facts in short: stored, loads, searchable                                                                                                                                                              | `--bg-bubble`                      |
+| Memory item (`.c-mem`)     | An item's plain text                                                                                                                                                                                                                                   | `--bg-bubble`                      |
 | Bars (`.c-bars`)           | Horizontal bars for usage by bot or by source, one row each: the name, the bar, the figure in text                                                                                                                                                     | `--text-muted`                     |
 
 ### Access
@@ -191,7 +191,7 @@ A connection is judged by the scopes the gateway granted it, never by its tier's
 | Usage, provider limits                                                    | Sees                                                                                                                       | Sees                                                                           | Sees                                           | —                            |
 | A budget                                                                  | Sees                                                                                                                       | Sets a Shown-only budget (needs write, which Clawtrate's interactive tier has) | Also pauses a routine                          | —                            |
 
-The bar's words, by page: "Changing Otto's permissions needs admin access." (permissions, a rule); "Changing rules for every bot needs admin access."; "Seeing saved approvals needs approvals access."; "Removing an allowlist entry needs admin access."; "Changing Otto's messaging needs admin access."; "Changing Otto's memory needs admin access. The gateway lets only admin connections write a bot's files."; "Changing where Otto runs needs admin access."; "Setting a machine's approvals needs admin access."; "Managing paired devices needs device access."; "Pausing a routine needs admin access. A budget is yours to set."
+The bar's words, by page: "Changing Otto's permissions needs admin access." (permissions, a rule); "Changing rules for every bot needs admin access."; "Seeing saved approvals needs approvals access."; "Removing an allowlist entry needs admin access."; "Changing Otto's messaging needs admin access."; "Changing where Otto runs needs admin access."; "Setting a machine's approvals needs admin access."; "Managing paired devices needs device access."; "Pausing a routine needs admin access. A budget is yours to set."
 
 ### Input
 
@@ -485,45 +485,13 @@ A refused send carries a run id that is not a recipient run; it opens nothing.
 
 ## 12. What a bot remembers
 
-The Memory group of a bot's settings has one row, **Memory**, with "3 root items · 3 notes · changed 5:41 PM". It opens the bot's memory page (F-211).
+The Memory group of a bot's settings has one row, **Memory**. It opens the bot's memory page (F-211): "Otto's memory" with one "i": "Changes reach Otto's new tasks. A task already open keeps what it had."
 
-**Three facts, never merged.** For every file and item the page keeps apart:
-
-| Fact                     | Means                                                                                           | From                                                                                                                                                                                                                                                                                               |
-| ------------------------ | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Stored**               | The text is in this file now, at this revision                                                  | `agents.files.get` (read; returns the file's hash) and the workspace reader                                                                                                                                                                                                                        |
-| **Loads into new tasks** | The gateway puts this file into the prompt of a new task, as far as the conditions below let it | The file's size against the gateway's budgets, which Clawtrate reads from its settings; never the content of a given task's prompt, which Clawtrate does not see                                                                                                                                   |
-| **Searchable**           | A memory search has returned an excerpt from this file                                          | A search result naming this file ("Search returned an excerpt from this file"); "Not confirmed for this revision" when the gateway provides no revision. A search status of Ready is not that (row 26), and neither is a direct read of the file by name, which doesn't consult the index (row 17) |
-
-**The conditions, said under the root memory group, in full:** "Loaded at the start of Otto's new private tasks. Not in its routines, helpers, or group and channel tasks, and not text the gateway doesn't trust. Past 20,000 characters MEMORY.md is cut in the middle: the gateway keeps the start and the end (about three quarters of what fits from the start, a quarter from the end) with a marker between. All loaded files together are limited to 60,000 (now about 10,800, estimated from the files under these conditions). If you keep your own USER.md on this gateway, Otto's tasks with you use yours instead of About you. A task already open may keep the earlier copy until it starts again." When the file or the total is over its budget, the meter turns `--danger` and the line says what is cut, as it is cut: "The gateway keeps the start and the end and leaves out about 1,250 characters from the middle." Each root item then reads "Over budget: the middle of MEMORY.md isn't loaded", because which items fall in the middle depends on the whole file. (Row 25.)
-
-**The page**, three groups:
-
-| Group       | File          | Each item                                | Its foot                                                                                                      |
-| ----------- | ------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Root memory | `MEMORY.md`   | One per top-level list item or paragraph | The per-file meter, the total meter, and the conditions                                                       |
-| About you   | `USER.md`     | The same                                 | "420 of 4,000 characters (the gateway's fixed limit for this file)." and the profile line                     |
-| Notes       | `memory/*.md` | One per file, newest first               | "Not loaded into tasks. Otto finds notes by searching its memory, or reads one by name." and the search state |
-
-**An item's facts**: File and line; Scope ("Otto only"); Stored ("Revision 7c1e, changed Nov 17, 5:41 PM"); Loads ("Loads into new private tasks; fits its budget" in the list; on the item's page "Into Otto's new private tasks, within the conditions on the memory page.") or, for a note, "Not loaded into tasks"; Searchable ("Search returned an excerpt from this file", or "Not confirmed for this revision" when the gateway provides no revision; for a root file "Search for this file is unconfirmed"); Saved by: "Otto, in 'Disk almost full on the media box'", with an exact revision only for a write that reports it, and only when a successful write was recorded (the memory plugin's record, or the file tool's result Clawtrate saw with the same hash); otherwise "Who saved this revision isn't recorded."
-
-**Actions** (admin): Edit, Delete; Add at the page's foot; Export; Import…; Clear memory….
-
-| Action           | What it does                                                                                                                                                          | Needs                               | Takes effect                                                                              |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------- |
-| Edit a root item | `agents.files.set` with the hash read; refused if the file changed (shown: "Otto's memory changed while you were editing. Your text is kept here; the file now has:") | Admin                               | Loads into Otto's next new private task, within the conditions                            |
-| Edit a note      | The memory plugin's `write` with the note's hash                                                                                                                      | Admin, memory plugin running        | Searchable only once a search returns the new revision; a read by name returns it at once |
-| Delete           | After a confirmation that quotes the item and says what it doesn't remove (chat history, earlier tasks' prompts)                                                      | Admin; the memory plugin for a note | As Edit                                                                                   |
-| Add              | A field and "Root memory" or "As a note"                                                                                                                              | As above                            | As above                                                                                  |
-
-- **Without the memory plugin**: root memory and About you can be edited and deleted from; notes are read-only: "Changing notes needs Clawtrate's memory plugin running." Importing is not offered.
-- **Search state**: from `memory.status` and per bot: "Search is off for Otto in the gateway's settings." / "Otto's memory search isn't set up on this gateway: <its message>." Files are listed either way.
-
-**Export** (read: a read and a save on this device) saves one Markdown file with each file under its heading; "Exported 7 files". **Import…** (admin) shows what it found as items before anything is saved, each with where it goes; "Add 6 items" saves; Cancel saves nothing (F-008).
-
-**Clear memory…** names exactly what it removes and what it doesn't: "Clear Otto's memory? This empties MEMORY.md and deletes memory/2026-11-17.md, memory/2026-11-16.md and memory/2026-11-12-backup.md. It doesn't remove: Otto's chat history; what tasks already running were given; search results until the index refreshes; copies of shared items in other bots; About you, unless you include it. This can't be undone; export first to keep a copy." with "Also clear About you", "Cancel" and "Clear memory". Without the memory plugin: "This empties MEMORY.md. Notes under memory/ stay: deleting them needs Clawtrate's memory plugin." (F-215)
-
-**States**: loading; couldn't load; empty; read-only (every item and fact; the bar); over budget; a write refused.
+- **Two parts:** "What Otto knows about you" (`USER.md`) and "What Otto remembers" (`MEMORY.md`, then its notes under `memory/` as rows "Saved Nov 17, 5:41 PM" that open the note's items). Each is a list of short plain items: one per top-level list entry or paragraph, with no file name, path or Markdown mark; headings and comments are not items.
+- **Template:** a block that is one of the blocks of the `USER.md` template OpenClaw writes (2026.10.6's form, or the form 2026.11.10 to 2026.11.12 share; no version ships one for `MEMORY.md`) is not an item. A part with no items reads "Nothing saved yet."
+- **Changes** (admin, F-212): Edit and Delete on each item, Add under each part. A change rewrites that item's range alone, with the hash read (`agents.files.set`); every other byte of the file stays. Delete asks first: "“…” will be removed. Past conversations stay as they are." A file changed elsewhere refuses the save: "Otto's memory changed while you were editing. Your text is kept here." Notes are read-only.
+- **Read-only:** the items, no controls, and nothing asks for more access.
+- **Long:** ten items or rows, then "Show all 12"; an item past 300 characters, then "Show all".
 
 ## 13. Shared memory
 
@@ -544,6 +512,8 @@ The Runs on group has one row, **Where Otto runs**, with "Commands on media-box"
 | **Commands**  | "Configured to run Otto's commands on:" the gateway's machine or a paired node. "A configured setting for Otto. A task can be sent to another machine; where a command ran is in its own result."                                                                                                            | The gateway (`tools.exec.host`, `tools.exec.node`, admin)    |
 | **Workspace** | Otto's configured folder on the gateway's machine (`workspaces/otto`), in mono. "Configured as the folder for Otto's file tools. On media-box, commands run in media-box's own folder unless a task names one." "Change…" takes a path on the gateway's machine; the gateway creates it if it doesn't exist. | The gateway (`agents.update`, admin)                         |
 | **Browser**   | "The gateway's shared browser, on the gateway's machine. Every bot that uses the browser shares it." or "Otto's own browser, on the gateway's machine" with Clawtrate's computer plugin. "Commands running on media-box don't change where the browser is."                                                  | The gateway; the computer plugin for a browser of Otto's own |
+
+**The gateway's desktop** (F-150, moved here from the Computer tab, #1440): under Commands, only when the gateway's own desktop isn't available or a prepare of it failed, one line with the gateway's reason behind an "i" and "Prepare it again" (`work-pane.md` section 16). Nothing is said of a desktop that is only idle.
 
 **Shared with** (F-272): when another bot is set to the same command machine, uses the same workspace folder, or shares the browser, the page leads with a note: "Otto shares its workspace folder with Pip. Files one bot writes, the other can change."
 
