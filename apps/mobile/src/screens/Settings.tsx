@@ -26,6 +26,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Access } from "../components/Access.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../components/icons.tsx";
 import { FONT_LICENSES } from "../font-licenses.ts";
+import { GatewaysPage } from "./Gateways.tsx";
 import { Cleartext, UseAnotherGateway } from "./Connect.tsx";
 import { Button, Dot, RoundButton, Txt } from "../components/ui.tsx";
 import { DEVICE_NAME } from "../host/index.ts";
@@ -171,6 +172,7 @@ export function Settings({
   visible,
   onClose,
   onForget,
+  onAddGateway,
   layout,
   fullScreen = false,
 }: {
@@ -182,10 +184,12 @@ export function Settings({
   onClose: () => void;
   /** After Use another gateway: the address screen. */
   onForget: () => void;
+  onAddGateway: () => void;
 }) {
   const { connection } = state;
   const { send, redact } = useRuntime();
   const { c } = useTheme();
+  const [showGateways, setShowGateways] = useState(false);
   const [licenses, setLicenses] = useState(false);
   const [usage, setUsage] = useState<{
     botId: string | null;
@@ -195,12 +199,14 @@ export function Settings({
   } | null>(null);
   const [settingsReveal, setSettingsReveal] = useState<BackReveal | null>(null);
   const reduceMotion = useReduceMotion(true);
-  if (!visible && (usage || licenses)) {
+  if (!visible && (usage || licenses || showGateways)) {
+    setShowGateways(false);
     setUsage(null);
     setLicenses(false);
   }
   const split = layout?.kind === "split" && usage !== null ? layout : null;
   const close = () => {
+    setShowGateways(false);
     setUsage(null);
     setLicenses(false);
     onClose();
@@ -245,7 +251,7 @@ export function Settings({
       )}
     </View>
   );
-  const settingsShown = (!usage && !licenses) || split !== null;
+  const settingsShown = (!usage && !licenses && !showGateways) || split !== null;
   const outerEdges = fullScreen
     ? (["top", "bottom", "left", "right"] as const)
     : (["bottom", "left", "right"] as const);
@@ -328,6 +334,12 @@ export function Settings({
             </Fact>
           )}
         </View>
+        <Button
+          label="Gateways"
+          large
+          onPress={() => setShowGateways(true)}
+          testID="gateways-open"
+        />
         <Access connection={connection} testID="settings-access" cleartextShown />
         {problem && (
           <View
@@ -434,6 +446,22 @@ export function Settings({
           >
             {settingsPage}
           </BackLayer>
+        )}
+        {showGateways && (
+          <SwipeBack
+            page="gateways"
+            onBack={() => setShowGateways(false)}
+            onPreview={setSettingsReveal}
+          >
+            <GatewaysPage
+              connection={connection}
+              inSettings
+              fullScreen={fullScreen}
+              onBack={() => setShowGateways(false)}
+              onSwitch={close}
+              onAdd={onAddGateway}
+            />
+          </SwipeBack>
         )}
         {licenses && (
           <SwipeBack page="licenses" onBack={back} onPreview={setSettingsReveal}>

@@ -21,6 +21,7 @@ const native = vi.hoisted(() => ({
   state: null as ClawtrateState | null,
   reduce: true,
   read: vi.fn(),
+  gateways: [] as { url: string }[],
 }));
 
 vi.mock("react-native", async () => ({
@@ -39,7 +40,9 @@ vi.mock("../src/reads.ts", () => ({ usePhoneReads: () => ({ seen: {}, onRead: na
 vi.mock("../src/runtime.ts", async () => ({
   RuntimeContext: (await import("react")).createContext(null),
   startRuntime: () => ({}),
-  useRuntime: () => ({}),
+  useRuntime: () => ({
+    gateways: { store: { entries: () => native.gateways, subscribe: () => () => {} } },
+  }),
   useClawtrateState: () => native.state,
 }));
 vi.mock("../src/window-shape.tsx", () => ({
@@ -52,9 +55,16 @@ vi.mock("../src/screens/Connect.tsx", () => ({
   Pairing: "Pairing",
   Protocol: "Protocol",
   Setup: "Setup",
+  SetupCodeEntry: "SetupCodeEntry",
   Welcome: "Welcome",
 }));
 vi.mock("../src/screens/Settings.tsx", () => ({ Settings: "Settings" }));
+vi.mock("../src/screens/Gateways.tsx", () => ({
+  GatewayFeedback: "GatewayFeedback",
+  GatewaysPage: "GatewaysPage",
+  useGatewayStatus: () => ({ loading: false, problem: null }),
+}));
+vi.mock("../src/components/ui.tsx", () => ({ Button: "Button" }));
 vi.mock("../src/screens/Home.tsx", () => ({
   Home: ({ onOpenBot, onSearch, onNewTask, onProfile }: ComponentProps<typeof Home>) =>
     createElement("Home", {
@@ -224,6 +234,7 @@ afterEach(async () => {
   native.shape = null;
   native.state = null;
   native.reduce = true;
+  native.gateways = [];
 });
 
 describe("F-618: the left-edge back gesture", () => {
@@ -376,6 +387,49 @@ describe("F-618: the left-edge back gesture", () => {
     expect(host(root, "NewTask")).toHaveLength(1);
     await goBack(swipeHandlers(root)[0]!);
     expect(host(root, "BotTasks")).toHaveLength(1);
+  });
+
+  it("F-230 F-507: Back and the edge swipe return from Add gateway to Gateways", async () => {
+    const { root } = await shell();
+    await press(host(root, "Settings")[0]!, "onAddGateway");
+    const add = () => host(root, "Welcome")[0]!;
+    expect(add().props.onBack).toBeTypeOf("function");
+    await act(async () => add().props.onCode("paste"));
+    const code = host(root, "SetupCodeEntry")[0]!;
+    expect(code.props.source).toBe("paste");
+    expect(code.props.swipeBack).toBe(true);
+    await press(code, "onBack");
+    await goBack(swipeHandlers(root)[0]!);
+    expect(host(root, "GatewaysPage")).toHaveLength(1);
+
+    await press(host(root, "GatewaysPage")[0]!, "onAdd");
+    await press(add(), "onConnect");
+    const address = host(root, "Address")[0]!;
+    expect(address.props.adding).toBe(true);
+    await press(address, "onBack");
+    expect(host(root, "GatewaysPage")).toHaveLength(1);
+
+    await press(host(root, "GatewaysPage")[0]!, "onAdd");
+    await press(add(), "onBack");
+    await goBack(swipeHandlers(root)[0]!);
+    expect(host(root, "Home")).toHaveLength(1);
+  });
+
+  it("F-230 F-507: Connect keeps its Gateways link alongside the setup choices", async () => {
+    native.state = {
+      ...initialState,
+      connection: { ...initialState.connection, status: "disconnected" },
+    };
+    native.gateways = [{ url: "wss://gateway.example.test" }];
+    const { root } = await draw();
+    const welcome = host(root, "Welcome")[0]!;
+    expect(welcome.props.onCode).toBeTypeOf("function");
+    const link = welcome.props.gatewayLink.props.children[1];
+    expect(link.props.testID).toBe("connect-gateways");
+    await act(async () => link.props.onPress({ nativeEvent: {} }));
+    expect(host(root, "GatewaysPage")).toHaveLength(1);
+    await goBack(swipeHandlers(root)[0]!);
+    expect(host(root, "Welcome")).toHaveLength(1);
   });
 
   it("reveals the same covered chat and Search results, then returns to Home", async () => {

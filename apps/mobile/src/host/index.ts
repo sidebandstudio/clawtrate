@@ -14,6 +14,7 @@ import { createSetupSocketFactory, type NativeSetupSocket } from "./setup-socket
 import { createSocketFactory, type WebSocketConstructor } from "./socket.ts";
 import { prepareScanner, type ScannerStatus } from "./scanner.ts";
 import { createKeychainSigner } from "./signer.ts";
+import { createGatewayStore, type GatewayStore } from "./gateways.ts";
 import { createKeychainStore } from "./store.ts";
 import { createPickers, type CameraCheck, type Pickers } from "./pickers.ts";
 import { createSecrets, learningStore, type Secrets } from "./secrets.ts";
@@ -40,6 +41,7 @@ export const INSTALL_MARK = "ClawtrateInstalled";
 export type IosHost = {
   host: ClawtrateHost;
   createSetupSocket: WebSocketFactory;
+  gateways: GatewayStore;
   devGateway: DevGatewayHint | null;
   secrets: Secrets;
   /** This install has run before: a saved gateway is its own choice. */
@@ -100,6 +102,7 @@ export function createIosHost(): IosHost {
   const accessible = SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY;
   const devGateway = devGatewayHint((key) => Settings.get(key));
   const secrets = createSecrets();
+  const gateways = createGatewayStore(createKeychainStore(SecureStore, accessible));
   const sharing = createSharing(iosShareSystem(requireNativeModule<NativeShare>("ClawtrateShare")));
   // What a run closed with the sheet open, or a delete that failed, left: gone before anything else.
   sharing.sweep();
@@ -111,6 +114,7 @@ export function createIosHost(): IosHost {
   return {
     createSetupSocket: createSetupSocketFactory(fetch),
     devGateway,
+    gateways,
     secrets,
     installedBefore: Settings.get(INSTALL_MARK) === "1",
     markInstalled: () => Settings.set({ [INSTALL_MARK]: "1" }),
@@ -124,7 +128,7 @@ export function createIosHost(): IosHost {
       ),
     host: {
       createWebSocket: createSocketFactory(WebSocket as unknown as WebSocketConstructor),
-      storage: learningStore(createKeychainStore(SecureStore, accessible), secrets),
+      storage: learningStore(gateways.storage, secrets),
       // Every credential is a Keychain item of this device's alone (`accessible`).
       secureCredentials: async () => true,
       signer: createKeychainSigner(SecureStore, accessible, getRandomBytes),

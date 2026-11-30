@@ -2114,6 +2114,85 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-230 F-507: Add gateway offers setup codes and returns to Gateways", async () => {
+    const raw = Buffer.from(
+      JSON.stringify({
+        url: "wss://setup.example.test",
+        bootstrapToken: randomBytes(32).toString("base64url"),
+        expiresAtMs: Date.now() + 120_000,
+      }),
+    ).toString("base64url");
+    setPasteboard(raw);
+    try {
+      await steps("add-gateway-code", [
+        tap({ id: "settings-button" }),
+        waitFor({ id: "settings" }, 20_000),
+        scrollTo({ id: "gateways-open" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "gateways-open" }),
+        tap({ id: "add-gateway" }),
+        waitFor({ id: "add-gateway-choices" }),
+        see({ id: "scan-setup-code" }),
+        tap({ id: "paste-setup-code" }),
+        { longPressOn: { id: "setup-code-field" } },
+        waitFor("Paste"),
+        tap("Paste"),
+        waitFor({ id: "review-setup-code", enabled: true }),
+        tap({ id: "review-setup-code" }),
+        tap({ id: "cancel-setup-code" }),
+        waitFor({ id: "add-gateway-choices" }),
+        { swipe: { start: "1%,50%", end: "80%,50%", duration: 400 } },
+        waitFor({ id: "gateways" }),
+        notSee({ id: "saved-gateway-1" }),
+        tap({ id: "gateways-back" }),
+        waitFor({ id: "home" }),
+      ]);
+    } finally {
+      setPasteboard("");
+    }
+  });
+
+  it("F-230 F-389 F-390: on iPhone, add a gateway, switch back, and remove the other address", async () => {
+    const second = new Proxy(Number(new URL(env.gateway).port));
+    const address = await second.start();
+    const openGateways = [
+      tap({ id: "settings-button" }),
+      waitFor({ id: "settings" }, 20_000),
+      scrollTo({ id: "gateways-open" }, "DOWN", SETTINGS_SCROLL_MS),
+      tap({ id: "gateways-open" }),
+      waitFor({ id: "gateways" }, 20_000),
+    ];
+    try {
+      await steps("add-gateway", [
+        ...openGateways,
+        tap({ id: "add-gateway" }),
+        waitFor({ id: "add-gateway-choices" }),
+        see({ id: "scan-setup-code" }),
+        see({ id: "paste-setup-code" }),
+        tap({ id: "connect-a-gateway", text: lit(SETUP_CODE_WORDS.advanced) }),
+        still,
+        ...typeAddress(address, env.token),
+        waitFor({ id: "home" }, 120_000),
+      ]);
+      await steps("switch-gateway", [
+        ...openGateways,
+        see({ id: "saved-gateway-1", text: lit(`${address}. Connected`) }),
+        tap({ id: "saved-gateway-0" }),
+        waitFor({ id: "home" }, 60_000),
+      ]);
+      await steps("remove-gateway", [
+        ...openGateways,
+        see({ id: "saved-gateway-0", text: lit(`${gateway}. Connected`) }),
+        { longPressOn: { id: "saved-gateway-1" } },
+        tap(lit("Remove")),
+        waitGone({ id: "saved-gateway-1" }, 20_000),
+        tap({ id: "gateways-back" }),
+        tap({ id: "settings-close" }),
+      ]);
+    } finally {
+      await second.stop();
+    }
+  });
+
   it("on iPhone, Use another gateway lets go of what this phone read on that gateway: connected to it again, a task read before is unread again (#1200)", async () => {
     const { key, title } = await gatewayTask("pip", "Forget reads");
     await inject(key, "A note to read before forgetting.");

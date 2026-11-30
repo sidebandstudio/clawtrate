@@ -13,14 +13,17 @@ import { uprightFold, type WindowShape } from "./presentation/panes.ts";
 export type SetupCodeSource = "scan" | "paste";
 
 export type SetupCodeProblem =
-  Exclude<SetupCodeOutcome["kind"], "waiting" | "paired" | "cancelled"> | "unavailable";
+  | Exclude<SetupCodeOutcome["kind"], "waiting" | "paired" | "cancelled">
+  | "unavailable"
+  | "switch-waiting"
+  | "gateway-limit";
 
 export type SetupCodeReview = {
   url: string;
   expiresAtMs: number;
   alternates?: readonly string[];
   discard?: () => void;
-  redeem(): Promise<SetupCodeProblem | void>;
+  redeem(): Promise<SetupCodeProblem | "paired" | void>;
 };
 
 type Inspection = { review: SetupCodeReview } | { problem: SetupCodeProblem };
@@ -106,7 +109,8 @@ export function setupCodeClaims(now = Date.now): SetupCodeClaim {
 export function createSetupCodes(
   client: ClawtrateClient,
   createSocket: WebSocketFactory,
-  markInstalled: () => void,
+  onPaired: () => void,
+  prepare?: () => SetupCodeProblem | void,
 ): SetupCodes {
   let active: SetupCodeAttempt | null = null;
   let pending = false;
@@ -128,6 +132,11 @@ export function createSetupCodes(
               code.discard();
               return "code-refused";
             }
+            const problem = prepare?.();
+            if (problem) {
+              code.discard();
+              return problem;
+            }
             const previous = active;
             let reserved = false;
             let paired = false;
@@ -142,8 +151,8 @@ export function createSetupCodes(
               if (active !== attempt || outcome.kind === "cancelled") return;
               if (outcome.kind === "paired") {
                 paired = true;
-                markInstalled();
-                return;
+                onPaired();
+                return "paired";
               }
               return outcome.kind;
             } finally {

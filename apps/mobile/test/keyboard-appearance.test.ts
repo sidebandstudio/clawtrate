@@ -24,7 +24,7 @@ import { createDrafts } from "../src/drafts.ts";
 import { createQuestionDrafts } from "../src/question-drafts.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
-import { Address, SetupCodeEntry } from "../src/screens/Connect.tsx";
+import { Address, SetupCodeEntry, Welcome } from "../src/screens/Connect.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
 vi.mock("react-native", async () => {
@@ -286,6 +286,74 @@ describe("the keyboard and the app's appearance", () => {
     expect(field().props.value).toBe("test input");
     await act(async () => field().props.onSubmitEditing());
     expect(field().props.value).toBe("");
+  });
+
+  it("F-230 F-507: Add gateway offers Scan and Paste before Advanced", async () => {
+    const { client } = await openTask();
+    const onCode = vi.fn();
+    const onBack = vi.fn();
+    const onConnect = vi.fn();
+    const { renderer } = await draw(client, () =>
+      createElement(Welcome, { connection: client.state.connection, onCode, onBack, onConnect }),
+    );
+    const buttons = renderer.root.findAll(
+      (node) => (node.type as unknown) === "Pressable" && node.props.testID,
+    );
+    expect(buttons.map((button) => button.props.testID)).toEqual([
+      "scan-setup-code",
+      "paste-setup-code",
+      "connect-a-gateway",
+      "add-gateway-back",
+    ]);
+    for (const button of buttons) await act(async () => button.props.onPress({ nativeEvent: {} }));
+    expect(onCode.mock.calls).toEqual([["scan"], ["paste"]]);
+    expect(onConnect).toHaveBeenCalledOnce();
+    expect(onBack).toHaveBeenCalledOnce();
+    client.stop();
+  });
+
+  it("F-507: Cancel discards the reviewed code before returning to the setup choices", async () => {
+    const { client } = await openTask();
+    const onBack = vi.fn();
+    const discard = vi.fn();
+    const redeem = vi.fn(async () => {});
+    const { renderer } = await draw(
+      client,
+      () =>
+        createElement(SetupCodeEntry, {
+          source: "paste",
+          onBack,
+          onAdvanced: () => {},
+          onConnect: () => {},
+          onFailure: () => {},
+        }),
+      {
+        setupCodes: {
+          inspect: () => ({
+            review: {
+              url: "wss://gateway.example",
+              expiresAtMs: Date.now() + 60_000,
+              discard,
+              redeem,
+            },
+          }),
+          cancel: vi.fn(),
+        },
+      },
+    );
+    const element = (type: string, id: string) =>
+      renderer.root.find((node) => (node.type as unknown) === type && node.props.testID === id);
+    await act(async () => element("TextInput", "setup-code-field").props.onChangeText("input"));
+    await act(async () =>
+      element("Pressable", "review-setup-code").props.onPress({ nativeEvent: {} }),
+    );
+    await act(async () =>
+      element("Pressable", "cancel-setup-code").props.onPress({ nativeEvent: {} }),
+    );
+    expect(discard).toHaveBeenCalledOnce();
+    expect(onBack).toHaveBeenCalledOnce();
+    expect(redeem).not.toHaveBeenCalled();
+    client.stop();
   });
 
   it("F-507: reviews only the address and expiry before Connect", async () => {

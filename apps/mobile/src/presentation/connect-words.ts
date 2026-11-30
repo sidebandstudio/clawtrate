@@ -1,7 +1,8 @@
 // The copy and setup steps for the iOS connection and pairing screens.
 
 import type { SetupCodeProblem } from "../setup-code.ts";
-import type { ConnectionState } from "@clawtrate/core";
+import { GATEWAY_SWITCH_WAITING, type ConnectionState } from "@clawtrate/core";
+import { GATEWAY_LIMIT } from "../host/gateways.ts";
 import { gatewayLabel } from "../../../../packages/ui/src/format.ts";
 
 export const PRODUCT_NAME = "Clawtrate";
@@ -76,6 +77,8 @@ export const SETUP_CODE_WORDS = {
     "pairing-ended": "The pairing request is no longer pending.",
     unreachable: "Could not reach this gateway from your iPhone.",
     "too-old": "Update the gateway to use a setup code.",
+    "switch-waiting": GATEWAY_SWITCH_WAITING,
+    "gateway-limit": GATEWAY_LIMIT,
     unavailable: "Setup codes aren't available in this version. Use Advanced to connect.",
     failed: "The gateway refused the setup connection.",
   } satisfies Record<SetupCodeProblem, string>,

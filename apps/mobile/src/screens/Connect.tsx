@@ -7,7 +7,9 @@
 // at the foot. Gateway text is shown with credentials removed.
 
 import {
+  GATEWAY_SWITCH_WAITING,
   spokenCode,
+  validateGatewayUrl,
   type ConnectionError,
   type ConnectionState,
   type DiscoveryState,
@@ -47,8 +49,10 @@ import MARK from "../../assets/logo-mark.png";
 import { addressAttemptInProgress, addressSubmission } from "../address.ts";
 import { Creature } from "../components/Creature.tsx";
 import { EyeIcon } from "../components/icons.tsx";
+import { SwipeBack } from "../components/SwipeBack.tsx";
 import { Button, Dot, Txt } from "../components/ui.tsx";
-import { checkPairing, forgetGateway } from "../gateway-actions.ts";
+import { savedConnectAddress } from "../host/gateways.ts";
+import { checkPairing } from "../gateway-actions.ts";
 import { APP_VERSION, SetupCodeScanner } from "../host/index.ts";
 import { localNetworkHint } from "../local-network.ts";
 import {
@@ -70,7 +74,7 @@ function Column({
 }: {
   children: ReactNode;
   testID: string;
-  onAccessibilityEscape?: () => void;
+  onAccessibilityEscape?: (() => void) | undefined;
 }) {
   const { c } = useTheme();
   const { height } = useWindowDimensions();
@@ -258,31 +262,28 @@ export function UseAnotherGateway({
   label?: string;
   testID?: string;
 }) {
-  const { client, send, drafts, attached, arrangements, reads } = useRuntime();
-  const [status, setStatus] = useState<"idle" | "forgetting" | "failed">("idle");
+  const { gateways } = useRuntime();
+  const [status, setStatus] = useState<"idle" | "forgetting" | "failed" | "waiting">("idle");
   const pending = useRef(false);
   const forget = async () => {
     if (pending.current) return;
     pending.current = true;
     setStatus("forgetting");
-    // Who the gateway is, as it was before the disconnect forgets it.
-    const gatewayId = client.state.connection.gatewayId;
-    const forgotten = await forgetGateway(send, gatewayUrl, onForgotten, {
-      // The words and the files written for it, how this phone arranged its bots, and what it
-      // read there.
-      forget: async () => {
-        attached.forget();
-        if (gatewayId !== null) reads.forget(gatewayId);
-        await drafts.forget();
-        arrangements.forget();
-      },
-    });
+    const forgotten = gatewayUrl === null || (await gateways.remove(gatewayUrl, false));
+    if (forgotten) onForgotten();
     pending.current = false;
-    setStatus(forgotten ? "idle" : "failed");
+    setStatus(forgotten ? "idle" : gateways.status().problem === "waiting" ? "waiting" : "failed");
   };
   const forgetting = status === "forgetting";
   return (
     <View style={{ gap: S["space-2"] }}>
+      {status === "waiting" && (
+        <Failure
+          testID="forget-error"
+          title="Couldn't switch gateways"
+          message={GATEWAY_SWITCH_WAITING}
+        />
+      )}
       {status === "failed" && (
         <Failure testID="forget-error" title={W.forgetFailed} message={W.forgetAgain(label)} />
       )}
@@ -316,20 +317,24 @@ function errorFor(error: ConnectionError, url: string | null, redact: (text: str
 export function Welcome({
   onConnect,
   onCode,
+  onBack,
   connection,
+  gatewayLink,
 }: {
   onConnect: () => void;
   onCode: (source: SetupCodeSource) => void;
+  onBack?: (() => void) | undefined;
+  gatewayLink?: ReactNode;
   connection: ConnectionState;
 }) {
   const { send, redact } = useRuntime();
   // A gateway kept from an earlier install, or after Disconnect, is a choice, never a default.
-  const saved = connection.status === "disconnected" ? connection.gatewayUrl : null;
+  const saved = !onBack && connection.status === "disconnected" ? connection.gatewayUrl : null;
   return (
-    <Column testID="welcome">
+    <Column testID={onBack ? "add-gateway-choices" : "welcome"} onAccessibilityEscape={onBack}>
       <Brand />
       <Txt accessibilityRole="header" weight="medium" style={{ textAlign: "center" }}>
-        {C.title}
+        {onBack ? "Add a gateway" : C.title}
       </Txt>
       <Button
         label={C.scan}
@@ -357,6 +362,10 @@ export function Welcome({
           testID="reconnect-saved"
         />
       )}
+      {onBack && (
+        <Button label="Back" variant="quiet" large onPress={onBack} testID="add-gateway-back" />
+      )}
+      {gatewayLink}
       <Foot>{footWords("connect", connection, HOST)}</Foot>
     </Column>
   );
@@ -515,13 +524,19 @@ export function SetupCodeEntry({
   onBack,
   onAdvanced,
   onConnect,
+  onPaired,
   onFailure,
+  swipeBack = false,
+  onSwipeCancel,
 }: {
   source: SetupCodeSource;
   onBack: () => void;
   onAdvanced: () => void;
   onConnect: () => void;
+  onPaired?: () => void;
   onFailure: (problem: SetupCodeProblem) => void;
+  swipeBack?: boolean;
+  onSwipeCancel?: () => void;
 }) {
   const { setupCodes } = useRuntime();
   const [page, setPage] = useState<CodePage>(
@@ -579,27 +594,35 @@ export function SetupCodeEntry({
     }
     setPage({ name: "connecting" });
     onConnect();
-    let problem: SetupCodeProblem | void;
+    let problem: Awaited<ReturnType<typeof found.review.redeem>>;
     try {
       problem = await found.review.redeem();
     } catch {
       problem = "failed";
     }
-    if (problem) onFailure(problem);
+    if (problem === "paired") onPaired?.();
+    else if (problem) onFailure(problem);
   };
 
   if (page.name === "connecting") {
-    return (
+    const connecting = (
       <Column testID="setup-code-connecting">
         <Txt accessibilityRole="header">{W.connecting}</Txt>
         <EndCodeAttempt label="Back" testID="setup-code-connecting-back" onEnded={onBack} />
       </Column>
     );
+    return swipeBack ? (
+      <SwipeBack page="setup-code-connecting" onBack={onSwipeCancel}>
+        {connecting}
+      </SwipeBack>
+    ) : (
+      connecting
+    );
   }
 
   const address = page.name === "review" ? new URL(page.url).host : null;
   const back = page.name === "review" ? restart : () => leave(onBack);
-  return (
+  const content = (
     <Column testID={`setup-code-${page.name}`} onAccessibilityEscape={back}>
       <Button label="Back" variant="quiet" large onPress={back} testID="setup-code-back" />
       <Txt accessibilityRole="header" weight="strong" size={S["text-title"]}>
@@ -669,30 +692,51 @@ export function SetupCodeEntry({
             onPress={() => void connect()}
             testID="connect-setup-code"
           />
-          <Button label="Cancel" variant="quiet" large onPress={() => leave(onBack)} />
+          <Button
+            label="Cancel"
+            variant="quiet"
+            large
+            onPress={() => leave(onBack)}
+            testID="cancel-setup-code"
+          />
         </>
       )}
     </Column>
+  );
+  return swipeBack ? (
+    <SwipeBack page={`setup-code-${page.name}`} onBack={back}>
+      {content}
+    </SwipeBack>
+  ) : (
+    content
   );
 }
 
 export function Address({
   connection,
   onBack,
+  gatewayLink,
+  adding = false,
+  onSubmitted,
 }: {
   connection: ConnectionState;
   onBack: () => void;
+  gatewayLink?: ReactNode;
+  adding?: boolean;
+  onSubmitted?: () => void;
 }) {
-  const { client, send, redact } = useRuntime();
+  const { client, send, redact, gateways } = useRuntime();
   const [editedUrl, setEditedUrl] = useState<string | null>(null);
-  const url = editedUrl ?? (connection.gatewayUrl ? addressWords(connection.gatewayUrl) : "");
+  const savedUrl = adding ? null : connection.gatewayUrl;
+  const url = editedUrl ?? (savedUrl ? addressWords(savedUrl) : "");
   const [token, setToken] = useState("");
   const [submitError, setSubmitError] = useState<{ title: string; message: string } | null>(null);
   const submitting = useRef(false);
-  const busy = addressAttemptInProgress(connection);
+  const busy = !adding && addressAttemptInProgress(connection);
   const submit = async () => {
-    if (submitting.current || addressAttemptInProgress(client.state.connection)) return;
-    const command = addressSubmission(connection.gatewayUrl, editedUrl, token);
+    if (submitting.current || (!adding && addressAttemptInProgress(client.state.connection)))
+      return;
+    const command = addressSubmission(savedUrl, editedUrl, token);
     if (!command) {
       setSubmitError(W.missingAddress);
       return;
@@ -703,7 +747,18 @@ export function Address({
     // secure field holds when it goes, and this token is not one to keep there.
     setToken("");
     try {
-      await send(command);
+      if (
+        adding &&
+        command.type === "connect" &&
+        gateways.store.settings(validateGatewayUrl(command.url))
+      )
+        throw new Error("This gateway is already saved. Choose it in Gateways.");
+      await send(
+        command.type === "connect" && command.url === savedUrl
+          ? { ...command, url: savedConnectAddress(savedUrl) }
+          : command,
+      );
+      onSubmitted?.();
     } catch (error) {
       setSubmitError({
         title: failureTitle(null),
@@ -715,7 +770,7 @@ export function Address({
   };
   const error = submitError
     ? { ...submitError, code: null }
-    : connection.error
+    : !adding && connection.error
       ? errorFor(connection.error, connection.gatewayUrl, redact)
       : null;
   return (
@@ -758,9 +813,10 @@ export function Address({
         onPress={submit}
         testID="connect-button"
       />
-      {!connection.gatewayUrl && (
+      {(adding || !connection.gatewayUrl) && (
         <Button label="Back" variant="quiet" large onPress={onBack} testID="address-back" />
       )}
+      {gatewayLink}
       <Txt size={S["text-sm"]} color="text-faint" style={{ textAlign: "center" }}>
         {W.hint}
       </Txt>
@@ -856,6 +912,7 @@ export function Setup({
   onNewCode,
   onCodeBack,
   codeProblem,
+  gatewayLink,
 }: {
   connection: ConnectionState;
   discovery: DiscoveryState;
@@ -863,15 +920,17 @@ export function Setup({
   onNewCode?: (() => void) | undefined;
   onCodeBack?: (() => void) | undefined;
   codeProblem?: SetupCodeProblem;
+  gatewayLink?: ReactNode;
 }) {
   const { send, redact } = useRuntime();
   const loadingBots = connection.status === "connected" && discovery.status === "loading";
   const error = connection.error;
-  const showFailure = !loadingBots && (error !== null || codeProblem !== undefined);
+  const blocked = codeProblem === "switch-waiting" || codeProblem === "gateway-limit";
+  const showFailure = codeProblem !== undefined || (!loadingBots && error !== null);
   return (
     <Column testID="setup">
       <Brand />
-      <Steps connection={connection} loadingBots={loadingBots} />
+      {!blocked && <Steps connection={connection} loadingBots={loadingBots} />}
       {showFailure && (
         <Failure
           {...(codeProblem || onNewCode
@@ -891,6 +950,7 @@ export function Setup({
       ) : (
         <UseAnotherGateway gatewayUrl={connection.gatewayUrl} onForgotten={onAnother} />
       )}
+      {gatewayLink}
       <Foot>{footWords("connect", connection, HOST)}</Foot>
     </Column>
   );
@@ -900,10 +960,12 @@ export function Pairing({
   connection,
   onAnother,
   onCodeBack,
+  gatewayLink,
 }: {
   connection: ConnectionState;
   onAnother: () => void;
   onCodeBack?: (() => void) | undefined;
+  gatewayLink?: ReactNode;
 }) {
   const { send, redact } = useRuntime();
   const { c } = useTheme();
@@ -1045,6 +1107,7 @@ export function Pairing({
       {!onCodeBack && (
         <UseAnotherGateway gatewayUrl={connection.gatewayUrl} onForgotten={onAnother} />
       )}
+      {gatewayLink}
       <Foot>{redact(footWords("pairing", connection, HOST))}</Foot>
     </Column>
   );
@@ -1056,12 +1119,14 @@ export function Protocol({
   onAnother,
   onNewCode,
   onCodeBack,
+  gatewayLink,
 }: {
   connection: ConnectionState;
   error: ConnectionError;
   onAnother: () => void;
   onNewCode?: (() => void) | undefined;
   onCodeBack?: (() => void) | undefined;
+  gatewayLink?: ReactNode;
 }) {
   const { send, redact } = useRuntime();
   const retrying = connection.status === "connecting" || connection.status === "reconnecting";
@@ -1102,6 +1167,7 @@ export function Protocol({
           testID="choose-another"
         />
       )}
+      {gatewayLink}
       <Foot>{redact(footWords("protocol", connection, HOST))}</Foot>
     </Column>
   );

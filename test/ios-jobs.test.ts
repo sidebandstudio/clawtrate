@@ -42,6 +42,10 @@ describe("the iOS job lists", () => {
       expect(titles.length).toBeGreaterThan(10);
       expect(jobProblems(titles)).toEqual([]);
       const left = unlisted(titles);
+      for (const prefix of ["F-230 F-389 F-390:", "F-230 F-507:"]) {
+        expect(titles.some((title) => title.startsWith(prefix))).toBe(true);
+        expect(left.some((title) => title.startsWith(prefix))).toBe(false);
+      }
       // Not a failure: it runs in the last job until someone places it.
       if (left.length > 0)
         console.log(`In no list yet, so in the last iOS job: ${left.join("; ")}`);
