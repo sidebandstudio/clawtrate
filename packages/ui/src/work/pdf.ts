@@ -68,12 +68,30 @@ export async function loadPdf(
   }
 }
 
-/** Open a PDF in a worker of its own, from the app's bundled copy of pdf.js. */
+/**
+ * Open a PDF in a worker of its own, from the app's bundled copy of pdf.js. A worker that can't
+ * start fails the open (the pane then says there's no preview, with Download), never a wait.
+ */
 export async function openPdf(bytes: Uint8Array): Promise<PdfFile> {
   const pdfjs = await import("pdfjs-dist");
   const worker = new Worker(workerUrl, { type: "module", name: "pdf" });
-  const { doc, close } = await loadPdf(pdfjs, bytes, worker);
-  return { pages: doc.numPages, page: (number) => doc.getPage(number), close };
+  const broken = new Promise<never>((_, reject) =>
+    worker.addEventListener("error", () => reject(new Error("The PDF reader couldn't start.")), {
+      once: true,
+    }),
+  );
+  const opening = loadPdf(pdfjs, bytes, worker);
+  try {
+    const { doc, close } = await Promise.race([opening, broken]);
+    return { pages: doc.numPages, page: (number) => doc.getPage(number), close };
+  } catch (error) {
+    worker.terminate();
+    void opening.then(
+      ({ close }) => close(),
+      () => {},
+    );
+    throw error;
+  }
 }
 
 /** Draw one page into a canvas `width` CSS pixels wide, sharp on this screen. */
