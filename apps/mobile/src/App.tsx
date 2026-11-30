@@ -36,25 +36,29 @@ import {
   afterGone,
   back,
   backFrom,
+  backFromTaskList,
   connectView,
+  conversationRoute,
   created,
   current,
   dropped,
   HOME,
   inShell,
   keptMismatch,
+  mainRoute,
   newTask,
   opened,
   panesFor,
+  routeTask,
   settled,
   settledUnder,
-  startedTask,
   sameRoutineGateway,
   type Route,
 } from "./navigation.ts";
 import { panes } from "./presentation/panes.ts";
 import { SEARCH_SCREEN_WORDS } from "./presentation/search.ts";
 import { keptAfterOpening } from "./lists.ts";
+import { TASK_WORDS } from "./presentation/summary.ts";
 import { READS_STORE } from "./reads-store.ts";
 import { usePhoneReads } from "./reads.ts";
 import { RuntimeContext, startRuntime, useClawtrateState, useRuntime } from "./runtime.ts";
@@ -99,6 +103,8 @@ function Screens() {
   // The chat a Messaged card's "Open in <bot>" opened another over, and the run of the card the
   // one on top opens at.
   const [under, setUnder] = useState<Route | null>(null);
+  // A main chat stays mounted under the task list it opened, ready for Back or an edge swipe.
+  const [listMain, setListMain] = useState<Route | null>(null);
   const [preview, setPreview] = useState<{ layer: string; reveal: BackReveal } | null>(null);
   const showPreview = (layer: string) => (reveal: BackReveal | null) =>
     setPreview((before) => (reveal ? { layer, reveal } : before?.layer === layer ? null : before));
@@ -116,6 +122,7 @@ function Screens() {
     setKeptBot(null);
     setSearching(false);
     setUnder(null);
+    setListMain(null);
   };
 
   const addGateway = () => {
@@ -243,15 +250,15 @@ function Screens() {
   }
   const found = current(route, state);
   const bot = found.name === "home" ? undefined : state.bots.find((b) => b.id === found.botId);
-  const task =
-    found.name === "task"
-      ? (state.tasksByBot[found.botId] ?? []).find((t) => t.key === found.key)
-      : // Created here and not listed yet (`current`): its chat shows it until the list has it.
-        found.name === "new" && found.key
-        ? startedTask(found.botId, found.key)
-        : undefined;
+  const task = routeTask(state, found);
   // A task the list has not sent yet shows its bot's tasks until it arrives.
   const shown = found.name === "task" && !task ? back(found) : found;
+  const mainUnder =
+    listMain && listMain.name === "task" && bot?.id === listMain.botId
+      ? routeTask(state, listMain)
+      : undefined;
+  const mainUnderKey = mainUnder ? `chat:${mainUnder.key}` : null;
+  if (listMain && (shown.name === "home" || !mainUnder)) setListMain(null);
   const layout = panes(shape);
   const show = panesFor(shown, layout.kind === "split", searching);
   // Each pane keeps its key whichever way the window is split, so folding or
@@ -263,8 +270,21 @@ function Screens() {
   const split = layout.kind === "split";
   const listLeft = split ? layout.list.x : 0;
   const chatLeft = split ? layout.chat.x : 0;
-  const backFromList = () => setRoute(HOME);
-  const botTasks = (listedBot: NonNullable<typeof bot>, openKey: string | null) => (
+  const listBack = bot
+    ? shown.name === "bot" && mainUnder
+      ? listMain!
+      : backFromTaskList(state, shown, bot.id, searching)
+    : HOME;
+  const backFromList = () => {
+    setSearchAt(null);
+    setArrive(null);
+    setRoute(listBack);
+  };
+  const botTasks = (
+    listedBot: NonNullable<typeof bot>,
+    openKey: string | null,
+    showMain = false,
+  ) => (
     <BotTasks
       state={state}
       bot={listedBot}
@@ -272,8 +292,29 @@ function Screens() {
       now={now}
       openKey={openKey}
       onBack={backFromList}
-      {...(searching ? { backLabel: SEARCH_SCREEN_WORDS.back } : {})}
-      onOpenTask={(key) => setRoute({ name: "task", botId: listedBot.id, key })}
+      backLabel={
+        listBack.name === "task"
+          ? `Back to ${listedBot.name}`
+          : searching
+            ? SEARCH_SCREEN_WORDS.back
+            : TASK_WORDS.back
+      }
+      onOpenMain={
+        showMain
+          ? () => {
+              if (task?.isMain && task.botId === listedBot.id) return;
+              setSearchAt(null);
+              setArrive(null);
+              setUnder(null);
+              setRoute(mainRoute(state, listedBot.id, searching ? "search" : undefined));
+            }
+          : undefined
+      }
+      onOpenTask={(key) => {
+        setSearchAt(null);
+        setArrive(null);
+        setRoute(conversationRoute(state, { botId: listedBot.id, key }));
+      }}
       onRoutines={() =>
         setRoute({
           name: "routines",
@@ -301,7 +342,7 @@ function Screens() {
       kept={keptBot}
       onOpenBot={(botId) => {
         setKeptBot(keptAfterOpening(state, keptBot, botId));
-        setRoute({ name: "bot", botId });
+        setRoute(mainRoute(state, botId));
       }}
       onNewTask={(botId) => {
         setKeptBot(keptAfterOpening(state, keptBot, botId));
@@ -314,27 +355,35 @@ function Screens() {
   const list =
     show.list === "bot" && bot ? (
       <SwipeBack
-        page={bot.id}
+        page={JSON.stringify(listBack)}
         left={listLeft}
         onBack={backFromList}
-        onPreview={searching ? showPreview("search") : undefined}
-        preview={searching ? null : home}
+        onPreview={
+          listBack.name === "task"
+            ? mainUnderKey && !split
+              ? showPreview(mainUnderKey)
+              : undefined
+            : searching
+              ? showPreview("search")
+              : undefined
+        }
+        preview={listBack.name === "home" && !searching ? home : undefined}
       >
-        {botTasks(bot, show.chat === "task" && shown.name === "task" ? shown.key : null)}
+        {botTasks(bot, task?.key ?? null, split)}
       </SwipeBack>
     ) : show.list === "home" ? (
       home
     ) : null;
-  // A result pushes its place over Search: a bot's tasks, or a task's chat that goes Back to it.
+  // A result pushes its conversation over Search, which stays mounted for Back.
   const openFromSearch = (target: SearchTarget) => {
     if (target.kind === "bot") {
       setSearchAt(null);
       setKeptBot(keptAfterOpening(state, keptBot, target.botId));
-      setRoute({ name: "bot", botId: target.botId });
+      setRoute(mainRoute(state, target.botId, "search"));
       return;
     }
     setSearchAt(target.kind === "message" ? target : null);
-    setRoute({ name: "task", botId: target.botId, key: target.key, from: "search" });
+    setRoute(conversationRoute(state, target, "search"));
   };
   const closeSearch = () => {
     setSearching(false);
@@ -353,7 +402,7 @@ function Screens() {
   );
   // "Open in <bot>": that task's chat over this one, at the card of the run its message started.
   const openFromMessage = (target: OpenTarget) => {
-    const next = opened(shown, under, target);
+    const next = opened(shown, under, conversationRoute(state, target));
     if (next.route === shown) return;
     setSearchAt(null);
     setArrive(
@@ -381,14 +430,10 @@ function Screens() {
   const routineBot = routinePlace && state.bots.find((each) => each.id === routinePlace.botId);
   const routinesVisible = show.chat === "routines";
   const beneathBot = beneath && state.bots.find((each) => each.id === beneath.botId);
-  const beneathKey = beneath?.key ?? null;
-  const beneathTask =
-    beneath && beneathKey !== null
-      ? ((state.tasksByBot[beneath.botId] ?? []).find((t) => t.key === beneathKey) ??
-        (beneath.name === "new" ? startedTask(beneath.botId, beneathKey) : undefined))
-      : undefined;
-  const coveredKey =
-    beneathTask && beneathTask.key !== task?.key ? `chat:${beneathTask.key}` : null;
+  const beneathTask = beneath ? routeTask(state, beneath) : undefined;
+  const keptChat = beneathTask ?? mainUnder;
+  const keptChatBot = beneathTask ? beneathBot : bot;
+  const coveredKey = keptChat && keptChat.key !== task?.key ? `chat:${keptChat.key}` : null;
   const routineKey =
     routinePlace && routineBot ? `routines:${routinePlace.target}:${routineBot.id}` : null;
   const backPage = backFrom(shown, under);
@@ -398,7 +443,7 @@ function Screens() {
     destination.name === "bot" && state.bots.find((each) => each.id === destination.botId);
   // In a split, a list beside the chat stays where it is. The chat pane reveals its own destination.
   const chatUnder =
-    coveredKey ??
+    (beneathTask && coveredKey) ||
     (backPanes.chat === "routines"
       ? routineKey
       : !split && backPanes.list === "search"
@@ -415,7 +460,7 @@ function Screens() {
     setSearchAt(null);
     setArrive(null);
     setRoute(backPage);
-    setUnder(null);
+    if (shown.name === "task" && shown.from === "message") setUnder(null);
   };
   const backSwipe = {
     page: JSON.stringify(backPage),
@@ -424,20 +469,19 @@ function Screens() {
     ...(chatUnder ? { onPreview: showPreview(chatUnder) } : {}),
   };
   const covered =
-    beneath && beneathBot && beneathTask && beneathTask.key !== task?.key ? (
+    keptChatBot && keptChat && coveredKey ? (
       <Chat
-        key={beneathTask.key}
+        key={keptChat.key}
         state={state}
-        bot={beneathBot}
-        task={beneathTask}
+        bot={keptChatBot}
+        task={keptChat}
         now={now}
         onBack={() => {}}
         onRead={onRead}
         covered
         backSwipe={{ page: "", left: chatLeft }}
-        {...(beneath.name === "task" && beneath.from === "search"
-          ? { backLabel: SEARCH_SCREEN_WORDS.back }
-          : {})}
+        onTasks={keptChat.isMain && !split ? () => {} : undefined}
+        backLabel={searching ? SEARCH_SCREEN_WORDS.back : TASK_WORDS.back}
       />
     ) : null;
   const chatsTask =
@@ -473,11 +517,23 @@ function Screens() {
         at={searchAt?.key === task.key ? searchAt : null}
         arrive={arrive?.key === task.key ? arrive : null}
         onOpenTask={openFromMessage}
-        {...(shown.name === "task" && shown.from === "search"
+        onTasks={
+          task.isMain && !split
+            ? () => {
+                setListMain(shown);
+                setRoute({ name: "bot", botId: bot.id });
+              }
+            : undefined
+        }
+        {...(backPanes.list === "search"
           ? { backLabel: SEARCH_SCREEN_WORDS.back }
           : shown.name === "task" && shown.from === "routines"
             ? { backLabel: HISTORY_BACK }
-            : {})}
+            : task.isMain && backPage.name === "home"
+              ? { backLabel: TASK_WORDS.back }
+              : task.isMain && beneathBot
+                ? { backLabel: `Back to ${beneathBot.name}` }
+                : {})}
       />
     ) : show.chat === "none" ? (
       <NoChat />
@@ -510,15 +566,15 @@ function Screens() {
             </SwipeBack>
           </BackLayer>
         ),
-        list && (
-          <View key="list" style={place("list")}>
-            {list}
-          </View>
-        ),
         covered && coveredKey && (
           <BackLayer key={coveredKey} style={chatStyle} reveal={revealOf(coveredKey)}>
             {covered}
           </BackLayer>
+        ),
+        list && (
+          <View key="list" style={place("list")}>
+            {list}
+          </View>
         ),
         routinePlace && routineBot && sameRoutineGateway(routinePlace, state.connection) && (
           <BackLayer
