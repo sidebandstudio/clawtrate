@@ -11,7 +11,7 @@ import {
   UpdateEngine,
   type UpdateEngineOptions,
   type UpdateState,
-} from "../../src/main/update/index.ts";
+} from "../../src/main/update/engine.ts";
 
 export type Handler = (request: IncomingMessage, response: ServerResponse) => void;
 
