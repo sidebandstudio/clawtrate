@@ -10,8 +10,8 @@
 //
 // A device already paired that asks for more (`isRepair`) offers no code: the gateway ties its
 // request to a device it already knows. It is shown with what it holds now, read from the same
-// list, beside what it asks to add, and approved only while the result stays within the four
-// scopes below. Afterwards the paired device must hold exactly both; if it doesn't, the sheet says
+// list, beside what it asks to add, and approved only while the result stays within the six
+// without the gateway's settings (`operator.admin`) or approving devices (`operator.pairing`). Afterwards the paired device must hold exactly both; if it doesn't, the sheet says
 // what differs and the person may remove it. Nothing of a device already paired is removed here
 // without that press.
 
@@ -19,18 +19,6 @@ import { fromBase64, sha256Hex, utf8Bytes } from "./bytes.ts";
 import { cleanLine } from "./gateway-names.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
 import { FULL_SCOPES } from "./scopes.ts";
-
-/**
- * What a device already paired may hold after an approval here: read, send and stop, decide what
- * a bot asks to run, and answer its questions. Not the gateway's settings (`operator.admin`) nor
- * approving other devices (`operator.pairing`).
- */
-export const MORE_ACCESS_SCOPES: readonly string[] = [
-  "operator.read",
-  "operator.write",
-  "operator.approvals",
-  "operator.questions",
-];
 
 /** Requests kept and shown, newest first; past it, `omitted` counts the rest. */
 export const MAX_DEVICE_REQUESTS = 16;
