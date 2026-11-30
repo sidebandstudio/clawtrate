@@ -75,6 +75,15 @@ describe("the iOS job lists", () => {
     LISTING,
   );
 
+  it("runs the PDF preview check once, with its own protected pairing", () => {
+    const title = "F-115: on iPhone, tapping a PDF opens the system preview";
+    const jobs = JOBS.flatMap((_, i) =>
+      selected(jobPattern(i + 1), [title]).length ? [i + 1] : [],
+    );
+    expect(jobs).toEqual([4]);
+    expect(startsOnItsOwn(title)).toBe(true);
+  });
+
   it("are the ones CI's iOS workflow runs, one job each", () => {
     const ios = readFileSync(join(ROOT, ".github/workflows/ios.yml"), "utf8");
     const job = ios.slice(ios.indexOf("\n  simulator:\n"), ios.indexOf("\n  report:\n"));

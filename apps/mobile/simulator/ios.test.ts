@@ -3455,7 +3455,7 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-115: on iPhone, a file a bot attaches shows under its message with a document icon, its name and size, and Save opens the share sheet for it at once, from a file of the app's own that is gone once the sheet closes", async ({
+  it("F-115: on iPhone, a file a bot attaches shows under its message with its name and size, and Save opens the share sheet for it at once, from a file of the app's own that is gone once the sheet closes", async ({
     annotate,
   }) => {
     // The scripted bot writes a two-page PDF and a text note and hands both over (`#attach`).
@@ -3508,14 +3508,10 @@ describe("the iOS app", () => {
         see(save),
         see({ id: "bot-file-save", text: lit("Save reviews.txt") }),
         notSee("MEDIA:"),
-        // Nothing is read before Save.
         notSee({ id: "bot-file-note" }),
       ]);
       await shoot("bot-files-ready");
-      expect(containerHits([inPdf])).toEqual([0]);
-      expect(front.requests.filter((request) => request.url.startsWith("/api/chat/media"))).toEqual(
-        [],
-      );
+      expect(sharedFolders()).toEqual([]);
 
       // Save: the sheet opens with no question first, for the file the app wrote of its own.
       // Its header names the file and its exact size, as iOS reads it from the file the app wrote.
@@ -3545,9 +3541,12 @@ describe("the iOS app", () => {
       expect(others).toEqual([]);
       expect(folder).toBeDefined();
       const asked = front.requests.filter((request) => request.url.startsWith("/api/chat/media"));
-      expect(asked).toHaveLength(1);
-      expect(asked[0]!.method).toBe("GET");
-      expect(asked[0]!.cookie).toBeUndefined();
+      // The visible PDF can already have been read for its thumbnail.
+      expect(asked.length).toBeGreaterThan(0);
+      for (const request of asked) {
+        expect(request.method).toBe("GET");
+        expect(request.cookie).toBeUndefined();
+      }
 
       // A person closes the sheet with a tap outside it, at a point with no control under it,
       // near the top beside the title. On iOS 27 that tap also reaches the screen under the
@@ -3632,6 +3631,47 @@ describe("the iOS app", () => {
       expect(containerHits([inPdf])).toEqual([0]);
     } finally {
       await front?.close();
+      await gatewayCall("sessions.delete", { key: own.key, deleteTranscript: true }).catch(
+        () => {},
+      );
+    }
+  });
+
+  it("F-115: on iPhone, tapping a PDF opens the system preview and closing it returns to the chat", async () => {
+    const own = await gatewayTask("pip", "Preview check");
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    const pdf = { id: "bot-file-info", text: "reviews-draft\\.pdf.*" };
+    const close = { id: "document-preview-close" };
+    const ask = (directive: string): Step[] => [
+      typeInto("composer-field", directive),
+      tap({ id: "send" }),
+    ];
+    try {
+      launch({ fresh: true, devGateway: front.url });
+      await steps("preview-connect", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      devGateway("approve");
+      await steps("preview-pdf", [
+        waitFor({ id: "bot-pip" }, 120_000),
+        tap({ id: "bot-pip" }),
+        waitFor({ id: `task-${lit(own.key)}` }, 60_000),
+        tap({ id: `task-${lit(own.key)}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+        ...ask("#attach"),
+        waitFor(lit(ATTACH_TEXT), 120_000),
+        scrollTo(pdf, "DOWN"),
+        still,
+        tap(pdf),
+        waitFor(close, 60_000),
+        tap(close),
+        waitFor(pdf, 30_000),
+      ]);
+    } finally {
+      await front.close();
       await gatewayCall("sessions.delete", { key: own.key, deleteTranscript: true }).catch(
         () => {},
       );

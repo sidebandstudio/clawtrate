@@ -16,6 +16,7 @@ import { prepareScanner, type ScannerStatus } from "./scanner.ts";
 import { createKeychainSigner } from "./signer.ts";
 import { createGatewayStore, type GatewayStore } from "./gateways.ts";
 import { createKeychainStore } from "./store.ts";
+import { createDocumentPreviews, type DocumentPreviews, type NativePreview } from "./preview.ts";
 import { createPickers, type CameraCheck, type Pickers } from "./pickers.ts";
 import { createSecrets, learningStore, type Secrets } from "./secrets.ts";
 import { createSharing, type ShareFile, type SheetEnd, type ShareSystem } from "./share.ts";
@@ -49,6 +50,7 @@ export type IosHost = {
   markInstalled: () => void;
   /** Offer a file a bot handed over in the share sheet (F-115). */
   shareFile: ShareFile;
+  previews: DocumentPreviews;
   /** Photos, Camera and Files for "+" (F-284). */
   pickers: Pickers;
   prepareScan: (canInspect: boolean, current: () => boolean) => Promise<ScannerStatus>;
@@ -106,6 +108,11 @@ export function createIosHost(): IosHost {
   const sharing = createSharing(iosShareSystem(requireNativeModule<NativeShare>("ClawtrateShare")));
   // What a run closed with the sheet open, or a delete that failed, left: gone before anything else.
   sharing.sweep();
+  const previews = createDocumentPreviews(
+    requireNativeModule<NativePreview>("ClawtratePreview"),
+    randomUUID,
+  );
+  previews.sweep();
   // Files chosen in an earlier launch and not sent: they don't outlast it (`attached.ts`).
   const camera = requireNativeModule<CameraCheck>("ClawtrateCamera");
   const pickers = createPickers(camera);
@@ -119,6 +126,7 @@ export function createIosHost(): IosHost {
     installedBefore: Settings.get(INSTALL_MARK) === "1",
     markInstalled: () => Settings.set({ [INSTALL_MARK]: "1" }),
     shareFile: sharing.share,
+    previews,
     pickers,
     prepareScan: (canInspect, current) =>
       prepareScanner(
