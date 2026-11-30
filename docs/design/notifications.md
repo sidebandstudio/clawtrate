@@ -168,37 +168,21 @@ notifies: the desktop app. The web preview and the iPhone app show none.
   later than the end spans midnight: 22:00 to 08:00 is in force from 22:00 until 08:00 the next
   morning. In force at the start's minute, no longer at the end's. A start equal to the end is no
   quiet hours at all.
-- **The "i"** says: "No notifications from the start to the end time, by this device's clock. When
-  they end, you're told of any task still waiting for you. Kept on this device." There is no
-  paragraph under the switch.
+- **The "i"** says: "No notifications from the start to the end time, by this device's clock. Kept
+  on this device." There is no paragraph under the switch.
 - **While they are in force, no notification is shown**, of any kind: no event, no "Finished."
   that was waiting its moment. Everything else is as it was: the sidebar's marks, the unread and
   waiting marks, the Dock's or the taskbar's count. A notification already on screen when they
   begin stays as the system has it.
-- **When they end, what still needs the person is said, and nothing else.** For each task that at
-  that moment waits on the person (a question or an approval still pending, by the engine's state
-  as it is then), its notification is shown: "Has a question for you." or "Needs your approval.",
-  under the same rules as any other (section 2): the bot's switch and the task's own setting, the
-  bot on screen in a focused window, only rows read on the connection open now, and at most
-  `MAX_NOTICES_SHOWN` of them, the most recently changed first. A run that finished or failed
-  during quiet hours is not announced afterwards. Nothing is queued or kept for this: a task
-  answered meanwhile says nothing, and a task that was waiting before they began and still waits is
-  said again, since it still needs the person.
-- **The end is found by one timer**, never by polling. The host keeps the time of the end it waits
-  for (the end's next minute on the wall clock) and sets the timer for it. Whenever it looks at the
-  clock (the timer, a wake, a state of the engine, a change of any setting) and finds that time
-  passed, it handles that end exactly once, whether or not it ever saw the hours in force, and
-  only then waits for the next. So a device asleep from before the start until after the end
-  (the lid shut overnight) says, as it wakes, what still waits. A wake before the end says
-  nothing; an end is never handled twice; with the switch off, or a start equal to the end, there
-  is none. Every setting of the timer goes through that check first, so nothing that sets it again
-  (a bot's switch saved after the end passed, say) loses an end not yet handled. When the timer
-  goes off with the clock still before the end (the clock was set back), it is set again.
-  Turning them off, or moving the end to a time already past, while they are in force ends them
-  then.
-- **With the engine not connected** at that moment (the app has only just woken), the end is
-  handled at the first whole task list read on the connection that follows, once, and is not
-  dropped.
+- **Read from the clock at the moment a notification would be shown**, never kept: whether they
+  are in force is what this device's clock says then. A clock set back or forward, a device that
+  slept, an app started inside them, or a change of the setting while they are in force is simply
+  the clock and the setting as they are at that moment. No timer is set for them and nothing is
+  polled.
+- **Nothing is said when they end.** A task that asked for the person during them shows its marks
+  in the app as always, and its next move after them notifies as any other. A run that finished or
+  failed during them is not announced afterwards. (Saying, at their end, what was silenced and
+  still waits comes later, section 9.)
 - A change is the person's press and is kept at once; a save that fails puts the row back and says
   "Couldn't keep this on this device."
 
@@ -226,13 +210,8 @@ it inherits), "On" and "Off". The bot's own is the default for every task.
   small. At the bound a new choice is refused with "Only 64 tasks can have their own notification
   setting on this device.", and no earlier choice is dropped to make room; setting one back to the
   bot's own makes room.
-- **Dropped only on proof that the gateway no longer has the task:** when a whole task list has
-  been read on a gateway (on connecting, the read complete, with fewer rows than the engine keeps,
-  and neither channel chats nor other tools' sessions hidden, so the list is the gateway's whole
-  set), the choices of that gateway's tasks it doesn't list are dropped. Never after a partial,
-  failed or cut read, never while either filter hides tasks from the list, never another
-  gateway's, and never a choice saved after that read began (by the order of the engine's states,
-  not the clock): a task made while the list was read isn't in it yet.
+- **Never dropped by the app on its own:** a setting stays until the person sets it back to the
+  bot's own. A task the gateway has deleted keeps its setting (section 9).
 - A choice is the person's press and is kept at once; a save that fails puts the row back and says
   "Couldn't keep this on this device."
 
@@ -245,8 +224,10 @@ it inherits), "On" and "Off". The bot's own is the default for every task.
   shares it: needs a plugin (F-202's gateway half). Until then the choice is this device's. The
   same holds for quiet hours and a task's own setting (F-203, F-367 and F-368's gateway halves).
 - **The phone**: push is #77 and #108.
-- **A deleted task's own setting** stays while either list filter is on (the engine then holds no
-  whole set of the gateway's tasks to prove it gone), until the bound refuses a new one.
+- **Saying, when quiet hours end, what was silenced and still waits** on the person (F-368's
+  second half).
+- **Clearing the setting of a task the gateway has deleted.** Until then it stays, and counts
+  toward the bound, until the person sets it back to the bot's own.
 - **A completion learned while reconnecting to the same gateway** stays silent, as any read does;
   the task's next move notifies.
 - **A task the gateway names no session for** makes no notification, since choosing it couldn't
@@ -257,22 +238,21 @@ it inherits), "On" and "Off". The bot's own is the default for every task.
 - `packages/core/src/notifications.ts`: the events (`noticesBetween`, a pure comparison of two
   states with the view: the bot on screen, the window's focus, the bots switched off, the tasks'
   own settings, quiet hours in force) and the notifier that holds the previous state and the 1.5 s
-  wait (`createNotifier`; its `waiting` says what still waits when quiet hours end, from
-  `noticesWaiting`). Quiet hours by the wall clock: `inQuietHours`, `quietHoursEnd`. Which setting
-  holds for a task: `taskNotifies`. A whole task list read just now, and the tasks' own settings it
-  keeps: `wholeListRead`, `listedChoices`. Tests: `packages/core/test/notifications.test.ts`.
+  wait (`createNotifier`). Quiet hours by the wall clock: `inQuietHours`. Which setting holds for a
+  task: `taskNotifies`; whether a task is listed now: `notifyTaskListed`. Tests:
+  `packages/core/test/notifications.test.ts`.
 - `apps/desktop/src/main/notifications.ts`: the switches, quiet hours and the tasks' own settings
   kept in `notifications.json` in the app's settings folder (`readNotificationFile`: each field
   read on its own, an older file with only the bots' switches being quiet hours off and no task's
   own setting) (read only from an ordinary file, within `MAX_NOTIFICATION_READ_MS`, and changed
   only after that; staged in a file made new each time, never through a link, and never larger
   than it may be read), the system's answer, the pending choice (handed over only while it still
-  names that very task, `noticeStillOpens`), the quiet hours' one timer for their end, and the six channels the window uses, each
-  answering only the app's own page (`serveNotifications`); the system's notification behind `SystemNotifier`, so tests use a
-  stand-in. The engine says whether a state comes from an event as it happens
-  (`ClawtrateClient.handlingEvent`). `index.ts` wires Electron's `Notification` to it, and
-  only for a person's own packaged app: a development build and every automated run show none
-  (`systemNotifierFor`), and tells it when the device wakes (`powerMonitor`'s `resume`).
+  names that very task, `noticeStillOpens`), and the six channels the window uses, each answering
+  only the app's own page (`serveNotifications`); the system's notification behind
+  `SystemNotifier`, so tests use a stand-in. The engine says whether a state comes from an event as
+  it happens (`ClawtrateClient.handlingEvent`). `index.ts` wires Electron's `Notification` to it,
+  and only for a person's own packaged app: a development build and every automated run show none
+  (`systemNotifierFor`), and gives it the device's clock (`now`).
 - The bridge gains `notifications` (`DesktopNotifications`), present only on the desktop; the fixture
   has a stand-in whose state the pictures choose.
 - `packages/ui/src/bots/NotificationsRow.tsx`: the bot's row, quiet hours' row

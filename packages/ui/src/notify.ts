@@ -58,7 +58,7 @@ export function notificationsNote(snapshot: Pick<NotificationsSnapshot, "system"
 
 /** What the "i" beside quiet hours says. */
 export const QUIET_HOURS_NOTE =
-  "No notifications from the start to the end time, by this device's clock. When they end, you're told of any task still waiting for you. Kept on this device.";
+  "No notifications from the start to the end time, by this device's clock. Kept on this device.";
 
 /** What the "i" beside a task's own Notifications says. */
 export const TASK_NOTIFY_NOTE = "For this task only. Quiet hours still apply. Kept on this device.";

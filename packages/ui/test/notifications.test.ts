@@ -180,7 +180,7 @@ describe("which bot the host is told is on screen", () => {
 describe("quiet hours and a task's own setting, by their exact words", () => {
   it("F-203 F-367 the words behind their i, a change not kept, and a choice refused at the bound", () => {
     expect(QUIET_HOURS_NOTE).toBe(
-      "No notifications from the start to the end time, by this device's clock. When they end, you're told of any task still waiting for you. Kept on this device.",
+      "No notifications from the start to the end time, by this device's clock. Kept on this device.",
     );
     expect(TASK_NOTIFY_NOTE).toBe(
       "For this task only. Quiet hours still apply. Kept on this device.",

@@ -220,7 +220,7 @@ test.describe("quiet hours", () => {
     const toggle = settings.getByRole("switch", { name: "Quiet hours" });
     await expect(toggle).toHaveAttribute("aria-checked", "false");
     await expect(toggle).toHaveAccessibleDescription(
-      "No notifications from the start to the end time, by this device's clock. When they end, you're told of any task still waiting for you. Kept on this device.",
+      "No notifications from the start to the end time, by this device's clock. Kept on this device.",
     );
     await expect(settings.getByTestId("quiet-hours-from")).toHaveCount(0);
     await toggle.focus();
