@@ -776,6 +776,9 @@ export type FullControlBinding = { gatewayUrl: string; deviceId: string; stamp: 
 export const FULL_PAIRING_LIMIT =
   "This device's full pairing holds what the gateway granted; it asks for no more.";
 
+/** Why a client with `adminOnRequest` asks for admin only while its connection writes. */
+const ADMIN_NEEDS_WRITE = "Connect with write access before asking for admin access.";
+
 /**
  * The person's answer to the offer of full control, per device and gateway endpoint: asked
  * (sent, not yet decided), granted, narrower, refused or dismissed ("Keep current access").
@@ -3801,7 +3804,7 @@ export class ClawtrateClient {
     if (this.options.adminOnRequest && tier === "pairing")
       throw new Error("This host asks for no device access.");
     if (this.options.adminOnRequest && tier === "admin" && !this.holds(WRITE_SCOPE))
-      throw new Error("Connect with write access before asking for admin access.");
+      throw new Error(ADMIN_NEEDS_WRITE);
     // A full pairing's grant is the gateway's limit, a narrower one too: nothing asks again,
     // whatever calls this (setup-effortless.md §2).
     if (this.holdsFullPairing() && !this.canStepUpToAdmin(tier))
@@ -4054,6 +4057,17 @@ export class ClawtrateClient {
       const waiters = this.accessWaiters;
       this.accessWaiters = [];
       for (const waiter of waiters) waiter.reject(new Error(FULL_PAIRING_LIMIT));
+      return;
+    }
+    // Admin is asked for only while the connection writes (`adminOnRequest`): a request resumed
+    // on a connection that came back without write ends here and asks for nothing.
+    if (this.options.adminOnRequest && this.upgradeTier === "admin" && !this.holds(WRITE_SCOPE)) {
+      if (!this.upgradeWanted) return;
+      this.upgradeWanted = false;
+      this.pairingWanted = false;
+      const waiters = this.accessWaiters;
+      this.accessWaiters = [];
+      for (const waiter of waiters) waiter.reject(new Error(ADMIN_NEEDS_WRITE));
       return;
     }
     const protocol = this.protocol;

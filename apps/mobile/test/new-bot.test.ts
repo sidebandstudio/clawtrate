@@ -11,7 +11,8 @@ import {
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { drawBotPicture, useNewBotDraft } from "../src/presentation/new-bot.ts";
+import { GATEWAY_CHOICE } from "../../../packages/ui/src/bots/words.ts";
+import { accountPlan, drawBotPicture, useNewBotDraft } from "../src/presentation/new-bot.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { NewBotSheet } from "../src/screens/NewBot.tsx";
 
@@ -54,6 +55,40 @@ const drawn: ReactTestRenderer[] = [];
 
 afterEach(async () => {
   await act(async () => drawn.splice(0).forEach((renderer) => renderer.unmount()));
+});
+
+describe("the account a new bot runs on", () => {
+  it("F-472: a shared account waits for the models read; letting the gateway choose doesn't", () => {
+    const accounts = {
+      ...initialAccountsState,
+      status: "ready" as const,
+      modelsStatus: "loading" as const,
+      accounts: [account],
+      labels: true,
+      defaultModel: "openai/model",
+      models: [
+        {
+          provider: "openai",
+          id: "model",
+          name: null,
+          available: true,
+          levels: ["low", "medium", "high"],
+          defaultLevel: "high",
+        },
+      ],
+    };
+    expect(accountPlan(accounts, "openai:work")).toBeNull();
+    expect(accountPlan({ ...accounts, modelsStatus: "ready" }, "openai:work")).toMatchObject({
+      account: "openai:work",
+      provider: "openai",
+      model: "model",
+    });
+    expect(accountPlan(accounts, GATEWAY_CHOICE)).toMatchObject({
+      account: null,
+      provider: "openai",
+      model: "model",
+    });
+  });
 });
 
 async function sheet(defaultModel: string, admin = true) {
@@ -223,6 +258,12 @@ describe("New bot on iPhone", () => {
     await ui.coreCreation({ ...creating, status: "failed", slow: false });
     expect(ui.text()).toContain("Could not create the bot. Please try again.");
     expect(ui.host("new-bot-create").props.disabled).toBe(false);
+    // An answer that didn't settle whether the bot was made says so, in the desktop's words.
+    await ui.coreCreation({ ...creating, status: "failed", slow: false, uncertain: true });
+    expect(ui.text()).toContain(
+      "The gateway didn't confirm whether it made your bot. Create checks before trying again.",
+    );
+    expect(ui.text()).not.toContain("Could not create the bot.");
     expect(ui.radio("Let the gateway choose").props.accessibilityState.checked).toBe(true);
     ui.creation(Promise.resolve({ botId: "test-bot", missing: [] }));
     await ui.press("new-bot-create");

@@ -59,7 +59,9 @@ export function accountPlan(
   const provider = gateway
     ? ref?.provider
     : sharedAccounts(accounts).find((a) => a.id === choice)?.provider;
-  if (!provider || (!gateway && accounts.status !== "ready")) return null;
+  // A shared account needs the models read too, as the desktop's New bot does.
+  if (!provider || (!gateway && (accounts.status !== "ready" || accounts.modelsStatus !== "ready")))
+    return null;
   const model = gateway ? ref?.model : firstModel(accounts, provider);
   return model
     ? {
@@ -97,8 +99,11 @@ export function newBotFoot(
       ? creation?.slow
         ? "Still creating. What you entered is kept."
         : null
-      : failed || creation?.status === "failed"
-        ? "Could not create the bot. Please try again."
-        : null,
+      : creation?.status === "failed" && creation.uncertain
+        ? // The desktop's sentence (NewBot.tsx), with the phone's button name.
+          "The gateway didn't confirm whether it made your bot. Create checks before trying again."
+        : failed || creation?.status === "failed"
+          ? "Could not create the bot. Please try again."
+          : null,
   };
 }

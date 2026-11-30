@@ -59,7 +59,11 @@ export function phoneAccess(connection: ConnectionState, need: Need = "write"): 
     case "pending":
       return "waiting";
     case "approved":
-      if (need === "admin") return "approved";
+      // An approval whose reconnect asked for admin and came back without it says what it got.
+      if (need === "admin")
+        return connection.status === "connected" && connection.requestedScopes.includes(ADMIN_SCOPE)
+          ? "granted-less"
+          : "approved";
       // Until the reconnect asks for the scope, the approval's connection is still to come.
       return connection.status === "connected" &&
         connection.requestedScopes.includes(need === "answer" ? QUESTIONS_SCOPE : WRITE_SCOPE)
@@ -206,6 +210,12 @@ function wordsFor(connection: ConnectionState, work: string, need: Need): Access
         action: ACCESS_WORDS.tryAgain,
       };
     case "granted-less":
+      if (need === "admin")
+        return {
+          lead: `OpenClaw granted ${grantedOfFour(connection)}.`,
+          rest: " Creating a bot needs admin access.",
+          action: ACCESS_WORDS.again,
+        };
       return {
         lead: `OpenClaw granted ${grantedOfFour(connection)}.`,
         rest: connection.fullPairing
