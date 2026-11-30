@@ -51,7 +51,7 @@ import {
 import { MAX_TASK_LABEL_CHARS, type ArchivedList, type ArchiveResult } from "./task-actions.ts";
 import { MAX_MESSAGE_LINE_CHARS } from "./state-bounds.ts";
 import type { ComputerUseChange } from "./not-run.ts";
-import type { ClawtrateState, GatewayStamp, TranscriptItem } from "./types.ts";
+import type { ClawtrateState, GatewayStamp, ReadStamp, TranscriptItem } from "./types.ts";
 import type { MissingStep } from "./accounts.ts";
 import type { InstallAction, SetupHost, SetupOffer } from "./setup.ts";
 import {
@@ -725,7 +725,8 @@ export type BridgeCommand =
   | {
       type: "duplicateBot";
       botId: string;
-      stamp: GatewayStamp;
+      /** With the connection it was read on: a press after a reconnect sends nothing. */
+      stamp: ReadStamp;
       name: string;
       copy: CopyItem[];
       account?: string | null;
@@ -735,7 +736,7 @@ export type BridgeCommand =
   /** Try again: the rows still at their starting values written once more. */
   | { type: "retryBotCopy"; plan: CopyPlan }
   /** Check again after a create whose answer didn't come: the bot list, read. */
-  | { type: "findBotCopy"; name: string; stamp: GatewayStamp };
+  | { type: "findBotCopy"; name: string; stamp: ReadStamp };
 
 /** What each command answers with. */
 export type BridgeResultFor<C extends BridgeCommand> = C extends { type: "listTaskModels" }
@@ -1243,7 +1244,7 @@ function copyPlan(value: unknown): CopyPlan {
     };
   });
   return {
-    stamp: gatewayStampOf(plan.stamp),
+    stamp: readStampOf(plan.stamp),
     sourceId: botId(plan.sourceId),
     botId: botId(plan.botId),
     name: shortText(plan.name, MAX_SHOWN_NAME_CHARS, "name"),
@@ -1446,6 +1447,17 @@ function routineSchedule(value: unknown): RoutineSchedule {
 function oneOf<T extends string>(value: unknown, options: readonly T[], what: string): T {
   if (!options.includes(value as T)) throw new Error(`invalid ${what}`);
   return value as T;
+}
+
+/** A read stamp (`ReadStamp`): the gateway stamp and the connection's start it was read on. */
+function readStampOf(value: unknown): ReadStamp {
+  const stamp = record(value, "read stamp");
+  return {
+    ...gatewayStampOf(stamp),
+    connectedAt: nullable(stamp.connectedAt, (v) =>
+      count(v, Number.MAX_SAFE_INTEGER, "connection"),
+    ),
+  };
 }
 
 /** Where a screen was read (`GatewayStamp`): the gateway's identity, or null, and the host's target. */
@@ -2452,7 +2464,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: "duplicateBot",
         botId: botId(command.botId),
-        stamp: gatewayStampOf(command.stamp),
+        stamp: readStampOf(command.stamp),
         name: shortText(command.name, MAX_SHOWN_NAME_CHARS, "name"),
         copy: [...new Set(copy)],
         ...(command.account === undefined
@@ -2468,7 +2480,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: "findBotCopy",
         name: shortText(command.name, MAX_SHOWN_NAME_CHARS, "name"),
-        stamp: gatewayStampOf(command.stamp),
+        stamp: readStampOf(command.stamp),
       };
     case "readBotDelete":
       return { type: "readBotDelete", botId: botId(command.botId) };

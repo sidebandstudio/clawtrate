@@ -122,6 +122,9 @@ import {
   type BotCopySource,
   type CopyPlan,
   type DuplicateRequest,
+  type MadeCopy,
+  CONNECTION_CHANGED_COPY,
+  MAX_COPIES_MADE,
 } from "./bot-copy.ts";
 import {
   deleteBot,
@@ -791,6 +794,7 @@ export const MAX_BOT_DELETES = 8;
 const deleteKey = (gatewayId: string, botId: string) => `${gatewayId}\u0000${botId}`;
 /** Bot copies under way at once, whichever viewer asks: one per gateway and name. */
 export const MAX_BOT_COPIES = 4;
+export { MAX_COPIES_MADE } from "./bot-copy.ts";
 /**
  * Approval outcomes the gateway reported, kept by id apart from the visible
  * cards so a request or list entry that arrives after its resolution can never
@@ -1928,6 +1932,11 @@ export class ClawtrateClient {
   private readonly botDeletes = new Set<string>();
   /** Copies under way, by gateway and the copy's name as its id would be: at most `MAX_BOT_COPIES`. */
   private readonly botCopies = new Set<string>();
+  /**
+   * The copies this host made, by gateway and id, with what their press chose: the only ones Check
+   * again and Try again reach. At most `MAX_COPIES_MADE`; the oldest goes first.
+   */
+  private readonly copiesMade = new Map<string, MadeCopy>();
   /** Open transcripts, counted, so several viewers can share one. */
   private readonly openSessions = new Map<string, number>();
   /** The streaming reply text of each task's newest `MAX_STREAMS_PER_TASK` runs, only while they stream. */
@@ -9478,10 +9487,11 @@ export class ClawtrateClient {
   /** The connection open now and the gateway it names, for a copy; throws when there is none. */
   private async copyLink(): Promise<{
     link: ReturnType<ClawtrateClient["deleteLink"]>;
-    stamp: { gatewayId: string; target: number };
+    stamp: { gatewayId: string; target: number; connectedAt: number | null };
   }> {
     const link = this.deleteLink();
     const target = this.target;
+    const connectedAt = this.state.connection.connectedAt;
     if (!link.alive()) throw new Error("Not connected to the gateway.");
     const gatewayId = await this.readGatewayIdentity();
     this.confirmGatewayIdentity(gatewayId, link.alive);
@@ -9490,7 +9500,22 @@ export class ClawtrateClient {
       throw new Error(
         "The gateway hasn't said which gateway it is, so Clawtrate can't copy on it.",
       );
-    return { link, stamp: { gatewayId, target } };
+    return { link, stamp: { gatewayId, target, connectedAt } };
+  }
+
+  /**
+   * Bound a copy's later command to the connection its dialog read on: a reconnect since, the same
+   * gateway's included, ends it. Then the gateway, as `requireSameGateway` checks it.
+   */
+  private async requireSameCopyConnection(stamp: ReadStamp): Promise<{
+    gatewayId: string;
+    target: number;
+    connectedAt: number | null;
+  }> {
+    if (stamp.connectedAt !== this.state.connection.connectedAt)
+      throw new Error(CONNECTION_CHANGED_COPY);
+    const bound = await this.requireSameGateway(stamp);
+    return { ...bound, connectedAt: stamp.connectedAt };
   }
 
   /** What Duplicate lists of a bot, read now from the gateway it was read on. */
@@ -9523,9 +9548,9 @@ export class ClawtrateClient {
     this.botCopies.add(key);
     try {
       const link = this.deleteLink();
-      let bound: { gatewayId: string; target: number };
+      let bound: { gatewayId: string; target: number; connectedAt: number | null };
       try {
-        bound = await this.requireSameGateway(request.stamp);
+        bound = await this.requireSameCopyConnection(request.stamp);
       } catch (error) {
         return notSent(errorMessage(error));
       }
@@ -9539,37 +9564,64 @@ export class ClawtrateClient {
   /** Check again after a copy: its rows read again on the gateway it was made on. */
   async checkBotCopy(plan: CopyPlan): Promise<CopyPlan> {
     const link = this.deleteLink();
-    const bound = await this.requireSameGateway(plan.stamp);
+    const bound = await this.requireSameCopyConnection(plan.stamp);
     return checkBotCopy(this.botCopyContext(link, bound), plan);
   }
 
   /** Try again after a copy: the rows still at their starting values, written once more. */
   async retryBotCopy(plan: CopyPlan, options: { owner?: object } = {}): Promise<CopyPlan> {
     const link = this.deleteLink();
-    const bound = await this.requireSameGateway(plan.stamp);
+    const bound = await this.requireSameCopyConnection(plan.stamp);
     return retryBotCopy(this.botCopyContext(link, bound, options.owner), plan);
   }
 
   /** Check again after a create whose answer didn't come: the bot list, read. */
-  async findBotCopy(name: string, stamp: GatewayStamp): Promise<BotCopyOutcome> {
+  async findBotCopy(name: string, stamp: ReadStamp): Promise<BotCopyOutcome> {
     const link = this.deleteLink();
-    const bound = await this.requireSameGateway(stamp);
+    const bound = await this.requireSameCopyConnection(stamp);
     return findCopy(this.botCopyContext(link, bound), name);
   }
 
   /** One connection's reads and writes for a copy: the delete's, with nothing to drop after. */
   private botCopyContext(
     link: ReturnType<ClawtrateClient["deleteLink"]>,
-    stamp: { gatewayId: string; target: number },
+    stamp: { gatewayId: string; target: number; connectedAt: number | null },
     owner?: object,
   ): BotCopyContext {
     const shared = this.botDeleteContext(link, stamp, owner);
+    const key = (botId: string) => deleteKey(stamp.gatewayId, botId);
     return {
       stamp,
       request: link.request,
       readBots: shared.readBots,
       admin: shared.admin,
       wanted: shared.wanted,
+      // Read now, on this gateway, as the account screens read them: whose store keeps each.
+      accounts: async () => {
+        await this.accounts.load();
+        const read = this.state.accounts;
+        if (
+          !link.alive() ||
+          read.status !== "ready" ||
+          read.readOn === null ||
+          read.readOn.gatewayId !== stamp.gatewayId ||
+          read.readOn.target !== stamp.target
+        )
+          throw new Error("Clawtrate couldn't read the accounts on the gateway.");
+        return read.accounts.map((each) => ({
+          id: each.id,
+          provider: each.provider,
+          keptBy: each.keptBy,
+        }));
+      },
+      remember: (made) => {
+        const at = key(made.botId);
+        this.copiesMade.delete(at);
+        this.copiesMade.set(at, made);
+        while (this.copiesMade.size > MAX_COPIES_MADE)
+          this.copiesMade.delete(this.copiesMade.keys().next().value!);
+      },
+      recall: (botId) => this.copiesMade.get(key(botId)) ?? null,
     };
   }
 

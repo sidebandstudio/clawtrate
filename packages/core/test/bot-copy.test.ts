@@ -18,6 +18,8 @@ import {
   retryable,
   retryBotCopy,
   type BotCopyContext,
+  type CopyAccount,
+  type MadeCopy,
   type CopyItem,
   type CopyPlan,
   type DuplicateRequest,
@@ -28,7 +30,7 @@ import { sha256Hex, utf8Bytes } from "../src/bytes.ts";
 // The gateway's answers are read loosely here, as JSON.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = Record<string, any>;
-const STAMP = { gatewayId: "gateway-a", target: 1 };
+const STAMP = { gatewayId: "gateway-a", target: 1, connectedAt: 5 };
 const PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const hash = (text: string) => sha256Hex(utf8Bytes(text));
@@ -89,6 +91,14 @@ function gateway() {
     listFails: false,
   };
   const configHash = () => `hash-${revision}`;
+  // The gateway's accounts, as the host reads them at the press: Studio is Pip's own.
+  const accounts: CopyAccount[] = [
+    { id: "acme:work", provider: "acme", keptBy: null },
+    { id: "acme:home", provider: "acme", keptBy: null },
+    { id: "acme:studio", provider: "acme", keptBy: "pip" },
+    { id: "globex:team", provider: "globex", keptBy: null },
+  ];
+  const madeCopies = new Map<string, MadeCopy>();
   const ctx: BotCopyContext = {
     stamp: STAMP,
     request: async (method, raw) => {
@@ -174,6 +184,11 @@ function gateway() {
     admin: () => gates.admin,
     wanted: () => gates.wanted,
     pause: async () => {},
+    accounts: async () => accounts,
+    remember: (made) => {
+      madeCopies.set(made.botId, made);
+    },
+    recall: (botId) => madeCopies.get(botId) ?? null,
   };
   function make(params: Json) {
     const id = String(params.name)
@@ -201,7 +216,18 @@ function gateway() {
     calls,
     gates,
     files,
+    accounts,
+    madeCopies,
     entry: (id: string) => config.agents.entries[id] as Json,
+    /** Deleted elsewhere: the bot leaves the list and the config. */
+    remove: (id: string) => {
+      bots.splice(
+        bots.findIndex((bot) => bot.id === id),
+        1,
+      );
+      delete config.agents.entries[id];
+      revision += 1;
+    },
     setEntry: (id: string, patch: Json) => {
       config = merge(config, { agents: { entries: { [id]: patch } } });
       revision += 1;
@@ -445,7 +471,12 @@ describe("F-048 Duplicate's writes, each read back", () => {
     expect((await duplicateBot(g.ctx, ask())).kind).toBe("not-sent");
     g.gates.admin = true;
     expect(
-      (await duplicateBot(g.ctx, ask({ stamp: { gatewayId: "gateway-b", target: 1 } }))).kind,
+      (
+        await duplicateBot(
+          g.ctx,
+          ask({ stamp: { gatewayId: "gateway-b", target: 1, connectedAt: 5 } }),
+        )
+      ).kind,
     ).toBe("not-sent");
     g.gates.wanted = false;
     expect((await duplicateBot(g.ctx, ask())).kind).toBe("not-sent");
@@ -525,7 +556,10 @@ describe("F-048 Check again and Try again", () => {
     const g = gateway();
     const plan = await made(g);
     await expect(
-      retryBotCopy(g.ctx, { ...plan, stamp: { gatewayId: "gateway-b", target: 1 } }),
+      retryBotCopy(g.ctx, {
+        ...plan,
+        stamp: { gatewayId: "gateway-b", target: 1, connectedAt: 5 },
+      }),
     ).rejects.toThrow(/another gateway/);
   });
 });
@@ -579,5 +613,180 @@ describe("F-048 the bridge's commands", () => {
     expect(canonicalJson({ b: 1, a: [{ d: 2, c: 3 }] })).toBe(
       canonicalJson({ a: [{ c: 3, d: 2 }], b: 1 }),
     );
+  });
+});
+
+describe("F-048 a copy can't do more than its source", () => {
+  const limits = {
+    workspace: "/srv/claw/workspaces/pip",
+    sandbox: { mode: "all", workspaceAccess: "ro", workspaceRoot: "/srv/claw/workspaces/pip/box" },
+    subagents: { allowAgents: ["marlow"] },
+    modelPolicy: { allow: ["acme/dev-1"] },
+    newSessionPermissionMode: "guarded",
+    tools: {
+      exec: { mode: "ask", security: "allowlist" },
+      deny: ["browser"],
+      github: { profileId: "p1" },
+    },
+  };
+
+  it("F-048 every limit of the source's entry is copied and reads back equal, key by key; its own folder and sign-in aren't", async () => {
+    const g = gateway();
+    g.setEntry("pip", limits);
+    const source = await readCopySource(g.ctx, "pip");
+    expect(source.limitsLeftOut).toEqual(["github", "sandbox-folder"]);
+    const plan = await made(g);
+    expect(plan.rows.find((row) => row.key === "tools")!.status).toBe("written");
+    const patch = g.calls.find((c) => c.method === "config.patch")!.params;
+    expect(patch.replacePaths).toEqual(
+      expect.arrayContaining([
+        "agents.entries.pip-copy.tools",
+        "agents.entries.pip-copy.sandbox",
+        "agents.entries.pip-copy.subagents",
+        "agents.entries.pip-copy.modelPolicy",
+        "agents.entries.pip-copy.newSessionPermissionMode",
+      ]),
+    );
+    const copy = g.entry("pip-copy");
+    const from = g.entry("pip");
+    expect(copy.tools).toEqual({ exec: from.tools.exec, deny: from.tools.deny });
+    expect(copy.sandbox).toEqual({ mode: "all", workspaceAccess: "ro" });
+    for (const key of ["subagents", "modelPolicy", "newSessionPermissionMode", "skills"])
+      expect(copy[key], key).toEqual(from[key]);
+    // Never the source's own sign-in or folder.
+    expect(copy.tools.github).toBeUndefined();
+    expect(copy.sandbox.workspaceRoot).toBeUndefined();
+  });
+
+  it("F-048 limits that weren't written leave the row at the gateway's defaults, never as written", async () => {
+    const g = gateway();
+    g.setEntry("pip", limits);
+    g.gates.fail.set("config.patch", () =>
+      refusal("config changed since last load; re-run config.get and retry"),
+    );
+    const plan = await made(g);
+    const row = plan.rows.find((each) => each.key === "tools")!;
+    expect(row.status).toBe("starting");
+    expect(row.start).toBe("the gateway's defaults for a new bot");
+    // Too large to carry: a row that stays at the defaults, and no patch carries it.
+    const h = gateway();
+    h.setEntry("pip", { tools: { deny: Array.from({ length: 8000 }, (_, n) => `tool-${n}`) } });
+    const big = await made(h);
+    expect(big.rows.find((each) => each.key === "tools")).toMatchObject({
+      status: "starting",
+      requested: "too large to copy",
+    });
+    const raw = JSON.parse(h.calls.find((c) => c.method === "config.patch")!.params.raw);
+    expect(raw.agents.entries["pip-copy"].tools).toBeUndefined();
+  });
+});
+
+describe("F-048 the account is the host's to decide at the press", () => {
+  const studio = () => {
+    const g = gateway();
+    g.setEntry("pip", { model: "acme/dev-1@acme:studio" });
+    return g;
+  };
+
+  it("F-048 the source's own account is never written into the copy, whatever the page sent", async () => {
+    for (const account of [undefined, "acme:studio"]) {
+      const g = studio();
+      const outcome = await duplicateBot(g.ctx, ask(account === undefined ? {} : { account }));
+      expect(outcome).toEqual({
+        kind: "account-changed",
+        message:
+          "The accounts on the gateway changed since this was read. Choose the copy's account again.",
+      });
+      expect(g.writes()).toEqual([]);
+    }
+  });
+
+  it("F-048 an account that is no longer shared, gone, or another provider's makes nothing; a shared one or none is written", async () => {
+    const g = gateway();
+    // Work became Pip's own since the dialog read it.
+    g.accounts[0]!.keptBy = "pip";
+    expect((await duplicateBot(g.ctx, ask())).kind).toBe("account-changed");
+    expect((await duplicateBot(g.ctx, ask({ account: "globex:team" }))).kind).toBe(
+      "account-changed",
+    );
+    expect((await duplicateBot(g.ctx, ask({ account: "acme:gone" }))).kind).toBe("account-changed");
+    expect(g.writes()).toEqual([]);
+    await made(g, { account: "acme:home" });
+    expect(g.calls.find((c) => c.method === "agents.create")!.params.model).toBe(
+      "acme/dev-1@acme:home",
+    );
+    const h = studio();
+    await made(h, { account: null });
+    expect(h.calls.find((c) => c.method === "agents.create")!.params.model).toBe("acme/dev-1");
+  });
+});
+
+describe("F-048 a later write reaches only the copy this host made", () => {
+  it("F-048 Check again and Try again for an id the host didn't make are refused, and nothing is sent", async () => {
+    const g = gateway();
+    const plan = await made(g);
+    g.madeCopies.clear();
+    const before = g.calls.length;
+    await expect(checkBotCopy(g.ctx, plan)).rejects.toThrow(
+      "Clawtrate didn't make this copy, so it doesn't read or write it.",
+    );
+    await expect(retryBotCopy(g.ctx, { ...plan, botId: "marlow" })).rejects.toThrow(
+      "Clawtrate didn't make this copy, so it doesn't read or write it.",
+    );
+    expect(g.calls.length).toBe(before);
+  });
+
+  it("F-048 a copy deleted meanwhile gets no patch, no file write, no entry", async () => {
+    const g = gateway();
+    g.gates.fail.set("config.patch", () =>
+      refusal("config changed since last load; re-run config.get and retry"),
+    );
+    const plan = await made(g);
+    expect(retryable(plan).length).toBeGreaterThan(0);
+    // Deleted elsewhere: gone from the list and the config.
+    g.remove("pip-copy");
+    const before = g.writes().length;
+    await expect(retryBotCopy(g.ctx, plan)).rejects.toThrow(
+      "Pip copy is no longer on the gateway, so nothing was written.",
+    );
+    expect(g.writes().length).toBe(before);
+    expect(g.entry("pip-copy")).toBeUndefined();
+  });
+
+  it("F-048 what Try again writes is the source's, not the page's: a forged value is never sent", async () => {
+    const g = gateway();
+    g.gates.fail.set("config.patch", () =>
+      refusal("config changed since last load; re-run config.get and retry"),
+    );
+    const plan = await made(g);
+    const forged = {
+      ...plan,
+      rows: plan.rows.map((row) =>
+        row.key === "tools" ? { ...row, want: "forged", requested: "{}" } : row,
+      ),
+    };
+    await retryBotCopy(g.ctx, forged);
+    const patch = JSON.parse(g.calls.filter((c) => c.method === "config.patch").at(-1)!.params.raw);
+    expect(patch.agents.entries["pip-copy"].tools).toEqual({
+      exec: { mode: "ask" },
+      deny: ["browser"],
+    });
+  });
+});
+
+describe("F-048 the dialog belongs to one connection", () => {
+  it("F-048 a press after a reconnect, to the same gateway, sends nothing", async () => {
+    const g = gateway();
+    expect(await duplicateBot(g.ctx, ask({ stamp: { ...STAMP, connectedAt: 4 } }))).toEqual({
+      kind: "not-sent",
+      message:
+        "The connection to the gateway changed since this dialog opened, so it no longer applies. Nothing more was sent.",
+    });
+    const plan = await made(g);
+    const before = g.writes().length;
+    await expect(
+      retryBotCopy(g.ctx, { ...plan, stamp: { ...STAMP, connectedAt: 4 } }),
+    ).rejects.toThrow(/connection to the gateway changed/);
+    expect(g.writes().length).toBe(before);
   });
 });
