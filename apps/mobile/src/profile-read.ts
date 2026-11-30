@@ -50,7 +50,9 @@ export function profileWords(
   { text, cut }: { text: string; cut: boolean },
   { redact, redactExcerpt }: Redactors,
 ): string {
-  const clean = (cut ? redactExcerpt : redact)(text).replace(/\p{Bidi_Control}/gu, "");
+  const scrub = cut ? redactExcerpt : redact;
+  // Again once the direction controls are out: one could have split a credential.
+  const clean = scrub(scrub(text).replace(/\p{Bidi_Control}/gu, ""));
   return cut ? `${clean}…` : clean;
 }
 

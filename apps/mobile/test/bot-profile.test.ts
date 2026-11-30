@@ -323,6 +323,13 @@ it("F-040 F-361: an instruction excerpt hides a credential piece at the core bou
         },
       ),
     ).toBe("A ••• label");
+    // A direction control inside a credential doesn't hide it.
+    expect(
+      profileWords(
+        { text: "A token-prefix\u202e-tail label", cut: false },
+        { redact: secrets.redact, redactExcerpt: secrets.excerpt },
+      ),
+    ).toBe("A ••• label");
   } finally {
     client.stop();
   }
