@@ -205,7 +205,10 @@ export function BotInstructions({
 
   const draftOf = (read: InstructionRead): Draft =>
     drafts[read.name] ?? { text: read.text, base: read };
+  // Each file's draft revision: Check again settles only the draft it started with.
+  const revisions = useRef<Partial<Record<InstructionFile, number>>>({});
   const setDraft = (name: InstructionFile, draft: Draft) => {
+    revisions.current[name] = (revisions.current[name] ?? 0) + 1;
     keep(key, name, draft);
     setDrafts((current) => ({ ...current, [name]: draft }));
   };
@@ -290,9 +293,11 @@ export function BotInstructions({
   /** Check again: only reads. The file holds the person's text, is as before, or is another's. */
   const checkAgain = async (file: InstructionFile) => {
     if (!stamp) return;
+    const started = revisions.current[file] ?? 0;
     try {
       const files = await bridge.invoke({ type: "readBotInstructions", botId, stamp });
-      if (!live.current) return;
+      // Text typed while the read was out is kept: the answer was for the draft before it.
+      if (!live.current || (revisions.current[file] ?? 0) !== started) return;
       const now = files.find((each) => each.name === file)!;
       const draft = drafts[file];
       setReads(files);

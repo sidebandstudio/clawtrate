@@ -213,6 +213,28 @@ test.describe("bot instructions behaviour", () => {
     await expect(page.getByTestId("instructions-changed-SOUL.md")).toHaveCount(0);
   });
 
+  test("F-040: text typed while Check again waits is kept; the check's answer doesn't replace it", async ({
+    page,
+  }) => {
+    await open(page, `${ADMIN}&instructions=unknownlanded`);
+    await soul(page).fill("Brisk and exact.\n");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    const file = page.getByTestId("instructions-SOUL.md");
+    await expect(file.getByText("Personality: couldn't check")).toBeVisible();
+    await file.getByRole("button", { name: "Check again" }).click();
+    // The first text landed on the gateway; the check's read waits while the person types on.
+    await soul(page).fill("Brisk, exact and warm.\n");
+    await page.waitForFunction(() => "releaseInstructionsCheck" in window);
+    await page.evaluate(() =>
+      (
+        window as unknown as { releaseInstructionsCheck: () => Promise<void> }
+      ).releaseInstructionsCheck(),
+    );
+    await expect(soul(page)).toHaveValue("Brisk, exact and warm.\n");
+    await expect(file.getByText("Personality: couldn't check")).toBeVisible();
+    await expect(file.getByText(/Personality: saved/)).toHaveCount(0);
+  });
+
   test("F-040: a refusal keeps the text with the gateway's reason", async ({ page }) => {
     await open(page, `${ADMIN}&instructions=refused`);
     await soul(page).fill("Brisk and exact.\n");

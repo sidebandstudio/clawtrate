@@ -139,9 +139,11 @@ export type AccountParams = {
   botedit: "hold" | "refused" | "elsewhere" | null;
   /**
    * A bot's instructions (F-040): how a save is answered (refused as changed elsewhere, its answer
-   * lost, refused by the gateway, never), or AGENTS.md too long to edit.
+   * lost, refused by the gateway, never), or AGENTS.md too long to edit. `unknownlanded`: the
+   * save lands but its answer is lost, and the read after it (Check again) waits for
+   * `releaseInstructionsCheck()`.
    */
-  instructions: "changed" | "unknown" | "refused" | "hold" | "long" | null;
+  instructions: "changed" | "unknown" | "unknownlanded" | "refused" | "hold" | "long" | null;
   /** New bot's Finish answered, or refused, when the page calls `releaseFinish()`. */
   finish: "release" | "release-failed" | null;
   /** How "View more" and the picker load. */
@@ -212,7 +214,7 @@ export function accountParams(params: URLSearchParams): AccountParams {
         ? (params.get("picturesave") as "hold" | "refused" | "unconfirmed" | "release")
         : null,
     instructions:
-      (["changed", "unknown", "refused", "hold", "long"] as const).find(
+      (["changed", "unknown", "unknownlanded", "refused", "hold", "long"] as const).find(
         (each) => each === params.get("instructions"),
       ) ?? null,
     botedit:
@@ -1243,6 +1245,8 @@ const REQUEST = "3f9a2c71-5b0e-4d6a-9c18-7e2f0a4b6d93";
 
 /** Each bot's instruction files in this fixture, made on first read: made-up text (the one too long to edit without Clawtrate's section). */
 const instructionFiles = new Map<string, Record<InstructionFile, string | null>>();
+/** Bots whose save landed with its answer lost; their next read waits (`instructions=unknownlanded`). */
+const landedUnanswered = new Set<string>();
 /** Bots whose first save met another writer's version (`instructions=changed`). */
 const changedOnce = new Set<string>();
 function fixtureInstructions(botId: string, long: boolean): Record<InstructionFile, string | null> {
@@ -2095,13 +2099,28 @@ export function accountCommand(
           command.botId,
           name,
         );
-      if (command.type === "readBotInstructions")
+      if (command.type === "readBotInstructions") {
+        if (params.instructions === "unknownlanded" && landedUnanswered.delete(command.botId))
+          return new Promise((resolve) => {
+            (
+              globalThis as unknown as { releaseInstructionsCheck: () => Promise<void> }
+            ).releaseInstructionsCheck = () => {
+              resolve(INSTRUCTION_FILES.map(read));
+              return new Promise((done) => setTimeout(done, 0));
+            };
+          });
         return Promise.resolve(INSTRUCTION_FILES.map(read));
+      }
       if (params.instructions === "hold") return new Promise(() => {});
       if (params.instructions === "refused")
         return Promise.reject(
           new Error("agents.files.set: INVALID_REQUEST (a gateway's own words)"),
         );
+      if (params.instructions === "unknownlanded") {
+        files[command.name] = command.content;
+        landedUnanswered.add(command.botId);
+        return Promise.resolve({ outcome: "unknown", error: "The gateway didn't answer." });
+      }
       if (params.instructions === "unknown")
         return Promise.resolve({ outcome: "unknown", error: "The gateway didn't answer." });
       const now = files[command.name];
