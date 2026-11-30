@@ -9,7 +9,10 @@ import {
 import { describe, expect, it } from "vitest";
 import { collect, isShown } from "../src/work/content.ts";
 import { downloadBytes } from "../src/work/download.ts";
-import { formatSize, limitSentence, nameParts } from "../src/work/files-format.ts";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { FileRow } from "../src/work/FileRow.tsx";
+import { formatSize, limitSentence, nameParts, shownFolder } from "../src/work/files-format.ts";
 import { parseNumberedDiff, parsePatch, patchCounts } from "../src/work/patch.ts";
 
 describe("sizes and names", () => {
@@ -179,4 +182,43 @@ describe("content put together from its chunks", () => {
     expect(saved.length).toBe(bytes.length);
     expect(saved.findIndex((byte, i) => byte !== bytes[i])).toBe(-1);
   }, 60_000);
+});
+
+describe("a file's folder is where it sits in the workspace, never an absolute path (#1442)", () => {
+  it("relative to the workspace: from the list's workspace path, or the file's own relative path", () => {
+    expect(shownFolder("/home/sam/.bots/otto/notes/disk.md", "notes/disk.md")).toBe("notes");
+    expect(shownFolder("notes/2026/disk.md")).toBe("notes/2026");
+    expect(shownFolder("disk.md")).toBe("");
+  });
+
+  it("outside the workspace, or given only as an absolute path, it has no folder", () => {
+    expect(shownFolder("/Users/sam/Documents/report.md")).toBeNull();
+    expect(
+      shownFolder("/Users/sam/Documents/report.md", "/Users/sam/Documents/report.md"),
+    ).toBeNull();
+    expect(shownFolder("~/Documents/report.md")).toBeNull();
+    expect(shownFolder("C:\\Users\\sam\\report.md")).toBeNull();
+  });
+
+  it("a row of a file with an absolute path shows, titles and names it without that path", () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        "ul",
+        null,
+        createElement(FileRow, {
+          rowKey: "task:/Users/sam/Documents/report.md",
+          name: "report.md",
+          folder: shownFolder("/Users/sam/Documents/report.md") || null,
+          size: 2_458,
+          updatedAt: null,
+          bot: "Otto",
+          now: 0,
+          onOpen: () => {},
+        }),
+      ),
+    );
+    const shown = html.replace(/data-row="[^"]*"/, "");
+    expect(shown).not.toContain("/Users");
+    expect(shown).toContain('aria-label="report.md, 2.4 KB"');
+  });
 });

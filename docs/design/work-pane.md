@@ -161,7 +161,8 @@ Read
   file-row ...
 Sent in chat         (Part 2)
   artifact row ...
-Otto's workspace     a row that opens the workspace (section 5)
+Workspace            small grey word
+  Otto's workspace   a row that opens the workspace (section 5)
 ```
 
 **Groups.** Each group is headed by a small grey word and lists its rows newest first by modified time. A group with no rows is not shown.
@@ -174,7 +175,7 @@ Otto's workspace     a row that opens the workspace (section 5)
 
 A file the task both read and changed is in Changed only.
 
-**The workspace row** is the last row of the tab, always: a folder icon, "<Bot>'s workspace", a second line "All files, by folder", and a chevron. It opens section 5.
+**The workspace row** is the last row of the tab, always, under its own small grey word, "Workspace", so the tab reads as its groups at a glance (#1442): a folder icon, "<Bot>'s workspace", a second line "All files, by folder", and a chevron. It opens section 5.
 
 **Filter.** When the task has more than 12 files, a pill field (36 px, `--bg-inset`, placeholder "Filter by name") sits under the freshness line. It asks the gateway, which searches the task's files itself (`sessions.files.list` with `search`). While it is filtering, the groups show only matches, and a line under the field says "3 of 41 files". Clearing the field, or Escape in it, shows everything again. It filters this task's files only; "Sent in chat" is filtered by name on the device.
 
@@ -202,7 +203,7 @@ A file the task both read and changed is in Changed only.
 - **Icon**: a 32 px tile, radius 10, `--bg-bubble`, with a 16 px icon in `--text-muted` for the kind: a page for text, the picture for an image, a page with lines for a document, a folder for a folder. A file being written shows the working mark in its place.
 - **Name**: 14, `--text`, one line; a long name is cut in the middle so that its extension stays ("disk-report-…-final.md"). The full name is the row's tooltip.
 - **Time**: 12, `--text-faint`, tabular, in the rail's short form ("5:36 PM", "Mon", "Nov 9"), at the right.
-- **Second line**: 12, `--text-faint`: the folder it is in, relative to the task's root (absent at the root), the size, and, when it applies, one of:
+- **Second line**: 12, `--text-faint`: the folder it is in, relative to the bot's workspace (absent at the root), the size, and, when it applies, one of:
   - "Writing…" in `--text-muted`, while a file tool call for this path is running (section 9);
   - "Changed this run" in `--text-muted`, medium weight, while the task's run is active and a file tool result in that run named this path (F-321);
   - "Changed last run", the same, after that run ended, until the next run starts;
@@ -212,6 +213,8 @@ A file the task both read and changed is in Changed only.
 The run markers name only what a file tool's events established. A file a shell command changed carries no marker, because nothing reports which file a command touched; section 9 says how the tab says so. (F-321)
 
 **Accessible name**: "notes.md, in notes, 2.4 KB, changed 5:36 PM, changed this run". Writing: "notes.md, Otto is writing it".
+
+**Never an absolute path** (#1442). The folder comes from the file's path in the workspace when the list gives one, or from its own path when that is relative. A file outside the workspace, or named only by an absolute path, has no folder on its row, and the reader's facts say "Outside the workspace": a path of the person's home is never on screen, in a tooltip or in an accessible name.
 
 ## 5. The workspace
 
