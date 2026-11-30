@@ -131,6 +131,41 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
     );
   });
 
+  it("a message stopped before it ran says why and offers Send again through the existing retry", () => {
+    const stopped = message("not-sent", {
+      notSentReason: "stopped-before-it-ran",
+      error: "The earlier send was aborted.",
+    });
+    expect(said(outgoingRow(stopped, true))).toBe(
+      "waiting | Not sent | Stopped before it reached the bot. Send it again if you still want it. | Send again=retryMessage,Remove=deleteMessage",
+    );
+    expect(outgoingRow(stopped, true, false).actions).toEqual([
+      { label: "Remove", command: "deleteMessage" },
+    ]);
+  });
+
+  it.each([
+    ["unknown", "Not known whether the gateway received it"],
+    ["unconfirmed", "The gateway took it, but its history doesn't show it"],
+  ] as const)(
+    "an earlier delivery marked %s keeps its words and resend path",
+    (earlierDelivery, words) => {
+      const earlier = message(earlierDelivery, {
+        earlierDelivery,
+        error: "Send the same message again.",
+      });
+      const row = outgoingRow(earlier, true);
+      expect(row.caption).toBe(words);
+      expect(outgoingLabel(row)).toContain(words);
+      expect(row.reason).toBeNull();
+      expect(row.actions).toEqual([
+        { label: "Resend", command: "retryMessage" },
+        { label: "Delete", command: "deleteMessage" },
+      ]);
+      expect(outgoingRow({ ...earlier, status: "sending" }, true).caption).toBe("Sending");
+    },
+  );
+
   it("VoiceOver hears each message's own state: Sending, Sends when reconnected, then Sent once the gateway accepted it or history holds it", () => {
     const status = (each: OutgoingMessage, connected = true) => outgoingRow(each, connected).status;
     expect(status(message("sending"))).toBe("Sending");
@@ -286,6 +321,38 @@ describe("where your messages go among the chat's rows", () => {
     expect(shown([history, ended, next, running], "running")).toEqual([...placed, "running"]);
     // Both ended: each after its own reply.
     expect(shown([history, ended, next], "completed")).toEqual(placed);
+  });
+
+  it("F-616: an ended run without live text keeps its joined steer and stop note before the next run", () => {
+    const prompt = message("sent", { id: "first", runId: "run-1" });
+    const steer = message("sent", { id: "steer", mode: "steer", runId: "run-1", steer: "joined" });
+    const next = message("sent", { id: "second", runId: "run-2" });
+    const reply: ChatRow = { kind: "bot", id: "live:run-2", text: "The second answer." };
+    const ended = run("stopped", { messageId: prompt.id, outcomeKnown: true });
+
+    for (const second of ["running", "completed"] as const) {
+      const status = second === "running" ? [running] : [];
+      for (const first of [[prompt], []]) {
+        const shown = withOutgoing(
+          [history, reply, ...status],
+          transcript({
+            runs: [ended, run(second, { id: "run-2", messageId: next.id })],
+            outbox: [...first, steer, next],
+          }),
+          true,
+          "Otto",
+        );
+        expect(ids(shown)).toEqual([
+          "a-1",
+          ...first.map((message) => message.id),
+          "steer",
+          "ending:run-1",
+          "second",
+          "live:run-2",
+          ...status.map((row) => row.id),
+        ]);
+      }
+    }
   });
 
   it("with nothing running, after history", () => {

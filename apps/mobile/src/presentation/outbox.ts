@@ -5,25 +5,30 @@
 // outbox as the history row comes in, so it shows exactly once. Messages that wait (queued, held,
 // not sent after a Stop) come last, where the desktop's shelf is, with its actions: Queued, Send
 // now (not while the run stops or a question is pending) and Cancel; Held, Edit and Cancel; Not
-// sent, Send and Remove; Couldn't start, Try again and Delete. A new task's first message shows the
-// same way while core creates the task (`creationRow`). VoiceOver hears each message's own state
+// sent, Send or Send again and Remove; Couldn't start, Try again and Delete. A new task's first
+// message shows the same way while core creates the task (`creationRow`). VoiceOver hears each
+// message's own state
 // as it changes (`spokenState`). Where the connection doesn't write, only the buttons that take
 // a message away stay. The words are the desktop's (packages/ui/src/LiveTurn.tsx, Composer.tsx's
 // ShelfRow, live.ts). Pure, so the unit tests cover it.
 
 import {
   activeRun,
+  STOPPED_BEFORE_IT_REACHED,
   type Bot,
   type OutgoingMessage,
+  type Run,
   type SentAttachment,
   type TaskCreation,
   type Transcript,
 } from "@clawtrate/core";
 import {
   couldNotStart,
+  heldByEngine,
   outgoingBubbles,
   questionPending,
   shelfMessages,
+  steersOutside,
 } from "../../../../packages/ui/src/live.ts";
 import type { ChatRow } from "../transcript.ts";
 import { endPlaces, endingRows } from "./endings.ts";
@@ -158,19 +163,21 @@ function drawnRow(
       return { ...row, caption: W.unconfirmed, actions: RESEND };
     case "failed":
       return { ...row, caption: W.failed, reason: message.error, tone: "danger", actions: RESEND };
-    case "not-sent":
+    case "not-sent": {
+      const stopped = message.notSentReason === "stopped-before-it-ran";
       return {
         ...row,
         caption: W.notSent,
-        reason: message.error,
+        reason: stopped ? STOPPED_BEFORE_IT_REACHED : message.error,
         // Its files are gone: Send could only fail.
         actions: [
           ...(message.notSentReason === "files-unavailable"
             ? []
-            : [{ label: "Send", command: "retryMessage" } as const]),
+            : [{ label: stopped ? "Send again" : "Send", command: "retryMessage" } as const]),
           { label: "Remove", command: "deleteMessage" },
         ],
       };
+    }
     case "queued":
       return {
         ...row,
@@ -301,18 +308,34 @@ export function withOutgoing(
 ): ShownRow[] {
   const active = activeRun(transcript);
   const bubbles = outgoingBubbles(transcript);
+  const { foot } = endPlaces(transcript);
+  const joined = new Map<string, string>();
+  // Steers whose finished run is already in history go before the live rows.
+  const afterHistory: OutgoingMessage[] = [];
+  for (const run of foot) {
+    const steers = steersOutside(run, transcript);
+    for (const steer of steers) joined.set(steer.id, run.id);
+    if (run !== active && run.anchorItemId !== null && !heldByEngine(run, transcript))
+      afterHistory.push(...steers);
+  }
   // Where each run's reply is drawn live, by the run.
   const live = new Map<string | null, number>();
   rows.forEach((each, at) => {
     if (each.id.startsWith("live:")) live.set(each.id.slice("live:".length), at);
   });
-  const steers = bubbles.filter(
-    (m) => m.mode === "steer" && ((active && m.runId === active.id) || live.has(m.runId)),
-  );
   const row = (message: OutgoingMessage) => outgoingRow(message, connected, writes, answersHere);
   const running = rows.findIndex((each) => each.kind === "running");
   const end = running < 0 ? rows.length : running;
+  const footStart = live.values().next().value ?? end;
+  const afterHistoryRows = afterHistory.map(row);
   const reply = (active ? live.get(active.id) : undefined) ?? end;
+  const promptPlaces = new Map<string, number>();
+  let nextReply = end;
+  for (const run of [...foot].reverse()) {
+    const at = live.get(run.id);
+    if (at !== undefined) nextReply = at;
+    else if (run !== active && run.messageId !== null) promptPlaces.set(run.messageId, nextReply);
+  }
   const put = (map: Map<number, OutgoingRow[]>, at: number, message: OutgoingMessage) =>
     map.set(at, [...(map.get(at) ?? []), row(message)]);
   // Each message before the reply of the run it started, else before the running run's reply.
@@ -320,26 +343,42 @@ export function withOutgoing(
   // An ended run's steer right after its own reply, before a later run's messages; the running
   // run's after everything, beside the line that says what it does.
   const after = new Map<number, OutgoingRow[]>();
+  const steersWithoutReply = new Map<string, OutgoingRow[]>();
   const last: OutgoingRow[] = [];
   for (const message of bubbles) {
-    if (!steers.includes(message)) put(before, live.get(message.runId) ?? reply, message);
-    else {
-      const at = message.runId === active?.id ? undefined : live.get(message.runId);
+    if (afterHistory.includes(message)) continue;
+    const confirmed = joined.get(message.id);
+    const owner = confirmed ?? message.runId;
+    if (confirmed !== undefined && confirmed !== active?.id && !live.has(confirmed)) {
+      steersWithoutReply.set(confirmed, [
+        ...(steersWithoutReply.get(confirmed) ?? []),
+        row(message),
+      ]);
+      continue;
+    }
+    if (message.mode === "steer" && (owner === active?.id || live.has(owner))) {
+      const at = owner === active?.id ? undefined : live.get(owner);
       if (at === undefined || at >= end) last.push(row(message));
       else put(after, at, message);
-    }
+    } else put(before, promptPlaces.get(message.id) ?? live.get(owner) ?? reply, message);
   }
   // Send now steers into the run, so not while it stops or a question holds every message.
   const sendNow = active?.state !== "stopping" && !questionPending(transcript, active);
   const shown: ShownRow[] = [
     ...rows
       .slice(0, end)
-      .flatMap((each, at) => [...(before.get(at) ?? []), each, ...(after.get(at) ?? [])]),
+      .flatMap((each, at) => [
+        ...(at === footStart ? afterHistoryRows : []),
+        ...(before.get(at) ?? []),
+        each,
+        ...(after.get(at) ?? []),
+      ]),
+    ...(footStart === end ? afterHistoryRows : []),
     ...(before.get(end) ?? []),
     ...last,
   ];
   return [
-    ...withFootEndings(shown, transcript, bot, writes, bots),
+    ...withFootEndings(shown, transcript, foot, joined, steersWithoutReply, bot, writes, bots),
     ...rows.slice(end),
     ...shelfMessages(transcript).map((message) =>
       outgoingRow(message, connected, writes, answersHere, sendNow),
@@ -355,18 +394,23 @@ export function withOutgoing(
 function withFootEndings(
   shown: readonly ShownRow[],
   transcript: Transcript,
+  foot: readonly Run[],
+  joined: ReadonlyMap<string, string>,
+  steersWithoutReply: ReadonlyMap<string, OutgoingRow[]>,
   bot: string,
   writes: boolean,
   bots: readonly Pick<Bot, "id" | "name">[] | undefined,
 ): ShownRow[] {
-  const { foot } = endPlaces(transcript);
   const runOf = new Map(transcript.outbox.map((message) => [message.id, message.runId]));
   const first = new Map<string, number>();
   const last = new Map<string, number>();
   shown.forEach((each, at) => {
     const id =
       each.kind === "outgoing"
-        ? (foot.find((run) => run.messageId === each.id)?.id ?? runOf.get(each.id) ?? null)
+        ? (foot.find((run) => run.messageId === each.id)?.id ??
+          joined.get(each.id) ??
+          runOf.get(each.id) ??
+          null)
         : /^(?:shortened:|incomplete:)?live:(.+)$/.exec(each.id)?.[1];
     if (!id) return;
     if (!first.has(id)) first.set(id, at);
@@ -375,10 +419,12 @@ function withFootEndings(
   const after = new Map<number, ShownRow[]>();
   foot.forEach((run, i) => {
     const ended = endingRows(run, transcript, bot, writes, bots);
-    if (ended.length === 0) return;
+    const steers = steersWithoutReply.get(run.id) ?? [];
+    if (steers.length === 0 && ended.length === 0) return;
+    // Without live text, the joined steers follow the prompt, or end before the next run.
     const later = foot.slice(i + 1).flatMap((each) => first.get(each.id) ?? []);
     const at = last.get(run.id) ?? (later.length > 0 ? Math.min(...later) - 1 : shown.length - 1);
-    after.set(at, [...(after.get(at) ?? []), ...ended]);
+    after.set(at, [...(after.get(at) ?? []), ...steers, ...ended]);
   });
   if (after.size === 0) return [...shown];
   return [
