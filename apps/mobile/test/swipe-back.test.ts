@@ -252,6 +252,37 @@ describe("F-618: the left-edge back gesture", () => {
     },
   );
 
+  it.each(["the transfer is rejected", "a second finger lands"])(
+    "resets the drag when %s",
+    async (interruption) => {
+      const onBack = vi.fn();
+      const onPreview = vi.fn();
+      const { root } = await draw(
+        createElement(SwipeBack, {
+          page: "front",
+          onBack,
+          onPreview,
+          preview: createElement("Previous"),
+          children: createElement("Current"),
+        }),
+      );
+      const front = swipeHandlers(root)[0]!;
+      const swipe = await startSwipe(front, { dx: 45 });
+      expect(swipe.captured).toBe(true);
+      expect(front.props.style.transform[0].translateX.value).toBe(45);
+      expect(host(root, "Previous")).toHaveLength(1);
+      await act(async () => {
+        if (interruption === "the transfer is rejected") front.props.onPanResponderReject?.();
+        else front.props.onPanResponderStart?.({}, { numberActiveTouches: 2 });
+      });
+      expect(front.props.style.transform[0].translateX.value).toBe(0);
+      expect(host(root, "Previous")).toHaveLength(0);
+      expect(onPreview).toHaveBeenLastCalledWith(null);
+      if (interruption === "a second finger lands") await swipe.release(250);
+      expect(onBack).not.toHaveBeenCalled();
+    },
+  );
+
   it("goes from chat to the task list and from the list to Home", async () => {
     const { root } = await shell();
     expect(swipeHandlers(root)).toHaveLength(0);
