@@ -21,6 +21,8 @@ import { Dot, RoundButton, Txt } from "./ui.tsx";
 export const HEADER_BAND = 56;
 export const STRIP_BAND = 42;
 export const PROTECTED_BAND = HEADER_BAND + STRIP_BAND;
+// Single-line labels can grow within the fixed header band at accessibility sizes.
+export const HEADER_FONT_SCALE_LIMIT = 2;
 
 export function Top({
   state,
@@ -188,7 +190,13 @@ function TitlePill({
   const title = (
     <>
       <Avatar bot={bot} size={S["avatar-pill"]} />
-      <Txt size={S["text-md"]} weight="medium" numberOfLines={1} style={{ flexShrink: 1 }}>
+      <Txt
+        size={S["text-md"]}
+        weight="medium"
+        numberOfLines={1}
+        maxFontSizeMultiplier={HEADER_FONT_SCALE_LIMIT}
+        style={{ flexShrink: 1 }}
+      >
         {name}
       </Txt>
     </>

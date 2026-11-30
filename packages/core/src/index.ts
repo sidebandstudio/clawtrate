@@ -27,6 +27,7 @@ export * from "./files.ts";
 export * from "./pictures.ts";
 export * from "./chat-files.ts";
 export * from "./bot-names.ts";
+export * from "./bot-label.ts";
 export * from "./gateway-bot.ts";
 export * from "./computer.ts";
 export * from "./machine.ts";
@@ -95,6 +96,7 @@ export {
   GatewayChangedError,
   LIVE_UPDATES_NOT_STARTED,
   WHOLE_READ_TASK_CHANGED,
+  CONNECTION_CHANGED,
   LOCAL_ROUTE_ONLY,
   SendTooLargeError,
   SETUP_ENDPOINT_CHANGED,

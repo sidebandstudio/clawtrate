@@ -2797,6 +2797,16 @@ describe("the iOS app", () => {
       ]);
       expect(title).toBeGreaterThan(1.8 * (await heightOf(`task-title-${BACKUP}`, "Log")));
       await shoot("long-tasks-largest");
+      await steps("long-read-only-largest", [
+        tap({ id: "back" }),
+        waitFor({ id: "conversation-tasks" }),
+        see({ id: "title-pill", text: lit(LONG_BOT) }),
+        { swipe: { from: { id: "read-only-scroll" }, direction: "UP", duration: 400 } },
+        still,
+        see({ id: "read-only-ask", text: "Request access" }),
+        tap({ id: "conversation-tasks" }),
+        waitFor({ id: "bot-tasks-otto" }),
+      ]);
       await steps("long-home-largest", [
         ...backToBots(),
         waitFor({ id: "home" }, 20_000),
@@ -3201,7 +3211,7 @@ describe("the iOS app", () => {
 
   it("F-040 F-042 F-242: on iPhone, the bot header opens its profile and its instructions", async () => {
     await steps("bot-profile", [
-      tap({ id: "bot-pip" }),
+      ...openBotTasks("pip"),
       tap({ id: "bot-name", text: "Pip" }),
       waitFor({ id: "bot-profile" }),
       see("Model"),
@@ -3213,7 +3223,7 @@ describe("the iOS app", () => {
       tap({ id: "back", text: "Back to profile" }),
       tap({ id: "back", text: lit("Back to Pip's tasks") }),
       waitFor({ id: "bot-tasks-pip" }),
-      tap({ id: "back", text: "Back to bots" }),
+      ...backToBots(),
       waitFor({ id: "home" }),
     ]);
   });
@@ -3489,7 +3499,7 @@ describe("the iOS app", () => {
       devGateway("approve");
       await steps("preview-pdf", [
         waitFor({ id: "bot-pip" }, 120_000),
-        tap({ id: "bot-pip" }),
+        ...openBotTasks("pip"),
         waitFor({ id: `task-${lit(own.key)}` }, 60_000),
         tap({ id: `task-${lit(own.key)}` }),
         waitFor({ id: "composer-field" }, 60_000),
@@ -4376,7 +4386,7 @@ describe("the iOS app", () => {
       const choice = { id: "task-model-choice", text: model };
       await steps("choose-chat-model", [
         waitFor({ id: "bot-otto" }, 120_000),
-        tap({ id: "bot-otto" }),
+        ...openBotTasks("otto"),
         waitFor({ id: `task-${lit(key)}` }),
         tap({ id: `task-${lit(key)}` }),
         waitFor({ id: "title-pill" }),
