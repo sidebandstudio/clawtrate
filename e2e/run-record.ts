@@ -88,6 +88,7 @@ export const INSTANCE_SUFFIXES = [
   "-tools",
   "-path",
   "-code",
+  "-install",
   "-phone",
 ] as const;
 

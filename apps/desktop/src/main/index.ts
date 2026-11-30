@@ -847,6 +847,7 @@ async function main(): Promise<void> {
     platform: process.platform,
     focused: () => !!window && !window.isDestroyed() && window.isFocused(),
     current: () => client.state,
+    now: () => Date.now(),
     settling: (key) => client.outcomePending(key),
     setTimer: (run, ms) => setTimeout(run, ms),
     clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
