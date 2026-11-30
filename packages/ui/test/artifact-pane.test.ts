@@ -35,26 +35,28 @@ const note = file("reviews.txt", "text/plain", 42);
 const SHOWN = { gatewayId: "gateway-a", target: 1, connectedAt: 1 };
 
 function view(phase: ArtifactPhase, f: ChatFile = note, extra: { wide?: boolean } = {}) {
-  return renderToStaticMarkup(
-    createElement(ArtifactView, {
-      file: f,
-      bot: "Pip",
-      sentAt: null,
-      phase,
-      view: "preview",
-      onView: () => {},
-      wide: extra.wide ?? false,
-      backLabel: "Back to files",
-      actionNote: null,
-      onBack: () => {},
-      onWide: () => {},
-      onDownload: () => {},
-      onCopy: () => {},
-      onRetry: () => {},
-      onShowInChat: () => {},
-      onCannotDraw: () => {},
-    }),
-  );
+  return renderToStaticMarkup(createElement(ArtifactView, viewProps(phase, f, extra)));
+}
+
+function viewProps(phase: ArtifactPhase, f: ChatFile = note, extra: { wide?: boolean } = {}) {
+  return {
+    file: f,
+    bot: "Pip",
+    sentAt: null,
+    phase,
+    view: "preview",
+    onView: () => {},
+    wide: extra.wide ?? false,
+    backLabel: "Back to files",
+    actionNote: null,
+    onBack: () => {},
+    onWide: () => {},
+    onDownload: () => {},
+    onCopy: () => {},
+    onRetry: () => {},
+    onShowInChat: () => {},
+    onCannotDraw: () => {},
+  } as const;
 }
 
 /** The text a person reads in `html`, tags gone and entities read. */
@@ -184,16 +186,26 @@ describe("F-307: the pane's words for each state", () => {
     expect(rendered).toMatch(/role="tab" aria-selected="true"[^>]*data-view="preview"/);
     expect(rendered).toMatch(/role="tab" aria-selected="false"[^>]*data-view="source"/);
 
-    // HTML, for now, is its source in the code view, with one line saying so; never drawn.
+    // HTML opens on Preview: drawn only inside its fenced frame (`sandbox=""`), its "i" saying
+    // its scripts aren't run; Source is the code view. Its own markup never joins the pane's.
     const page = file("page.html", "text/html");
     const html = view(
       contentPhase(page, "text/html", bytes("<script>x()</script><b>hi</b>")),
       page,
     );
+    expect(html).toMatch(/role="tab" aria-selected="true"[^>]*data-view="preview"/);
+    expect(html).toMatch(/<iframe [^>]*sandbox=""/);
     expect(words(html)).toContain(ARTIFACT_WORDS.html);
-    expect(html).toContain("&lt;script&gt;x()&lt;/script&gt;");
     expect(html).not.toContain("<script>");
     expect(html).not.toContain("<b>hi</b>");
+    const source = renderToStaticMarkup(
+      createElement(ArtifactView, {
+        ...viewProps(contentPhase(page, "text/html", bytes("<script>x()</script><b>hi</b>")), page),
+        view: "source",
+      }),
+    );
+    expect(source).toContain("&lt;script&gt;x()&lt;/script&gt;");
+    expect(source).not.toContain("<iframe");
   });
 
   it("F-307: a PDF is its pages' list; Copy is only for text", () => {

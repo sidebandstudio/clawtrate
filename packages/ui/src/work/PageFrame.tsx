@@ -58,7 +58,11 @@ export function useOnScreen<T extends Element>(): [boolean, (element: T | null) 
 
 /** The page in its frame. `title` names the frame for a screen reader. */
 export function PageFrame({ html, title }: { html: string; title: string }) {
-  const srcdoc = useMemo(() => pageDocument(html), [html]);
+  // Where there is no `DOMParser` (a page drawn on a server, in a test) the frame stays empty.
+  const srcdoc = useMemo(
+    () => (typeof DOMParser === "undefined" ? undefined : pageDocument(html)),
+    [html],
+  );
   return (
     <iframe
       className="page-frame"

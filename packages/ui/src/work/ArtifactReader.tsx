@@ -6,12 +6,19 @@
 // after the pane moved on is dropped. Download saves the bytes as they came,
 // and Copy copies the text as it came, whatever the body draws.
 
-import { isTooLargeToSave, toBase64, type ChatFile, type ClawtrateBridge } from "@clawtrate/core";
+import {
+  isTooLargeToSave,
+  MAX_DRAWN_PAGE_BYTES,
+  toBase64,
+  type ChatFile,
+  type ClawtrateBridge,
+} from "@clawtrate/core";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { copyText, selectContents } from "../clipboard.ts";
 import { clockTime, stampTime } from "../format.ts";
 import { OpenablePicture } from "../PictureViewer.tsx";
 import { BackIcon, CollapseIcon, CopyIcon, DownloadIcon, ExpandIcon } from "../icons.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { screenStamp, type ShownStamp } from "../stamp.ts";
 import { ARTIFACT_WORDS, bodyOf, languageOf, metaLine, textOf, typeWords } from "./artifact.ts";
@@ -20,6 +27,7 @@ import { collectBytes } from "./content.ts";
 import { downloadBytes } from "./download.ts";
 import { formatSize } from "./files-format.ts";
 import type { Line } from "./highlight.ts";
+import { PageFrame } from "./PageFrame.tsx";
 import { PdfPages } from "./PdfPages.tsx";
 import { CodeView } from "./Reader.tsx";
 
@@ -350,7 +358,7 @@ export function ArtifactView({
           {actionNote}
         </p>
       )}
-      {content?.body === "markdown" && (
+      {(content?.body === "markdown" || content?.body === "html") && (
         <div className="seg reader-views" role="tablist" aria-label="View">
           {(["preview", "source"] as const).map((each) => (
             <button
@@ -390,7 +398,7 @@ export function ArtifactView({
           className="reader-body"
           ref={bodyRef}
           tabIndex={0}
-          aria-label={`${name}, ${content.body === "markdown" && view === "preview" ? "preview" : "content"}`}
+          aria-label={`${name}, ${(content.body === "markdown" || content.body === "html") && view === "preview" ? "preview" : "content"}`}
         >
           <ArtifactBodyView phase={content} name={name} view={view} onCannotDraw={onCannotDraw} />
         </div>
@@ -562,11 +570,10 @@ function ArtifactBodyView({
         <CodeView text={text ?? ""} wrap={false} lines={lines} />
       );
     case "html":
-      return (
-        <>
-          <p className="reader-why artifact-html-note">{ARTIFACT_WORDS.html}</p>
-          <ArtifactHtml text={text ?? ""} lines={lines} />
-        </>
+      return view === "preview" ? (
+        <ArtifactPage text={text ?? ""} name={name} bytes={data.length} />
+      ) : (
+        <CodeView text={text ?? ""} wrap={false} lines={lines} />
       );
     case "code":
       return <CodeView text={text ?? ""} wrap={false} lines={lines} />;
@@ -602,9 +609,22 @@ function ArtifactBodyView({
 }
 
 /**
- * HTML a bot handed over. The seam for drawing it (#1370's second slice): this slice shows its
- * source in the code view and never parses or draws it.
+ * A page a bot handed over, drawn in its fence (`PageFrame`, docs/design/work-pane.md, "Drawing a
+ * bot's HTML"), with the one line behind its "i" that its scripts are not run. A page over
+ * `MAX_DRAWN_PAGE_BYTES` is not drawn: Source still shows it.
  */
-export function ArtifactHtml({ text, lines }: { text: string; lines: Line[] | undefined }) {
-  return <CodeView text={text} wrap={false} lines={lines} />;
+export function ArtifactPage({ text, name, bytes }: { text: string; name: string; bytes: number }) {
+  if (bytes > MAX_DRAWN_PAGE_BYTES)
+    return <p className="reader-why">{ARTIFACT_WORDS.pageTooLarge(name, bytes)}</p>;
+  return (
+    <div className="artifact-page" data-testid="artifact-page">
+      <p className="artifact-page-about">
+        <InfoTip id="artifact-page-scripts" about="this page" describes={false} />
+      </p>
+      <InfoCard id="artifact-page-scripts">{ARTIFACT_WORDS.html}</InfoCard>
+      <div className="artifact-page-stage">
+        <PageFrame html={text} title={`Page: ${name}`} />
+      </div>
+    </div>
+  );
 }
