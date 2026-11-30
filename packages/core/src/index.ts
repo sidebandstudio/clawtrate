@@ -127,6 +127,7 @@ export {
   addMemoryItem,
   changeMemoryItem,
   memoryItems,
+  USER_TEMPLATES,
   type MemoryItem,
 } from "./memory-items.ts";
 export { type BotVoice, type BotVoiceAnswer, type VoiceHook } from "./voice.ts";
