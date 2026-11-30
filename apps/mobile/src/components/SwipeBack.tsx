@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Animated, PanResponder, StyleSheet, View, type ViewStyle } from "react-native";
 import { backOffset, endsBack, isBackSwipe, SWIPE_SLOP } from "../presentation/swipe.ts";
 import { useTheme } from "../theme/index.ts";
+import { VerticalBarScope } from "./VerticalBar.tsx";
 import { useReduceMotion } from "./motion.ts";
 
 export type BackReveal = { offset: Animated.Value; width: number; reduce: boolean };
@@ -18,7 +19,7 @@ export function BackLayer({
   reveal?: BackReveal | null;
 }) {
   const parallax = reveal && !reveal.reduce;
-  return (
+  const layer = (
     <View
       style={[style ?? StyleSheet.absoluteFill, { overflow: "hidden" }]}
       pointerEvents={shown ? "auto" : "none"}
@@ -67,6 +68,7 @@ export function BackLayer({
       </Animated.View>
     </View>
   );
+  return <VerticalBarScope active={shown}>{layer}</VerticalBarScope>;
 }
 
 export type SwipeBackProps = {
