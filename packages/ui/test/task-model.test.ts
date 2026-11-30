@@ -136,6 +136,12 @@ const TASK = {
   inheritedModel: "acme/dev-1",
   effort: "low",
 } as Task;
+/** The task with a field left out, as a row that doesn't report it. */
+const without = (field: "effort" | "inheritedModel"): Task => {
+  const task = { ...TASK };
+  delete task[field];
+  return task;
+};
 const CONNECTION: ConnectionState = {
   ...initialConnectionState,
   status: "connected",
@@ -143,7 +149,7 @@ const CONNECTION: ConnectionState = {
   target: 2,
 };
 const bridge = {
-  getState: () => initialState(),
+  getState: () => initialState,
   subscribe: () => () => {},
   send: () => Promise.resolve(),
   invoke: () => new Promise(() => {}),
@@ -155,10 +161,9 @@ vi.stubGlobal("innerWidth", 1440);
 
 const render = (interactive: boolean, task: Task = TASK) =>
   renderToStaticMarkup(
-    createElement(
-      BridgeProvider,
-      { bridge },
-      createElement(TaskModel, {
+    createElement(BridgeProvider, {
+      bridge,
+      children: createElement(TaskModel, {
         bot: OTTO,
         task,
         transcript: undefined,
@@ -167,7 +172,7 @@ const render = (interactive: boolean, task: Task = TASK) =>
         visible: true,
         announce: () => {},
       }),
-    ),
+    }),
   );
 
 describe("F-045: the task's model and effort in its Details", () => {
@@ -194,13 +199,11 @@ describe("F-045: the task's model and effort in its Details", () => {
     expect(html).not.toContain('<button class="b-select"');
     expect(html).toContain("<dd>acme/dev-1</dd>");
     expect(html).toContain("<dd>Low</dd>");
-    expect(render(false, { ...TASK, effort: undefined } as Task)).toContain(
-      "<dd>Otto&#x27;s own</dd>",
-    );
+    expect(render(false, without("effort"))).toContain("<dd>Otto&#x27;s own</dd>");
   });
 
   it("draws nothing when the session row reports no model", () => {
-    expect(render(true, { ...TASK, inheritedModel: undefined } as Task)).toBe("");
+    expect(render(true, without("inheritedModel"))).toBe("");
   });
 });
 
@@ -214,9 +217,7 @@ describe("F-045: the line follows the row core read back, not the one shown befo
     expect(shows(TASK, { model: "acme/dev-2" })).toBe(false);
     // Back to the bot's own: no model or effort of the task's own left.
     expect(shows(TASK, { model: null, thinkingLevel: null })).toBe(false);
-    expect(
-      shows({ ...TASK, effort: undefined } as Task, { model: null, thinkingLevel: null }),
-    ).toBe(true);
+    expect(shows(without("effort"), { model: null, thinkingLevel: null })).toBe(true);
     expect(shows(undefined, { thinkingLevel: "high" })).toBe(false);
   });
 });
