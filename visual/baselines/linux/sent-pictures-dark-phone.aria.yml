@@ -11,6 +11,8 @@
     - figure:
       - 'button "Your picture: calendar.png"':
         - 'img "Your picture: calendar.png"'
+      - button "More"
+      - status
     - toolbar "Message actions":
       - button "More"
     - paragraph: "Added: Thursday, 4 pm, dentist."

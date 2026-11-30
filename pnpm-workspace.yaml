@@ -9,3 +9,7 @@ packages:
 allowBuilds:
   electron: false
   electron-winstaller: false
+# pdfjs-dist names a native canvas only for rendering under Node; the app draws PDFs in its own
+# renderer, so that package (a prebuilt binary for each platform) is never installed.
+ignoredOptionalDependencies:
+  - "@napi-rs/canvas"

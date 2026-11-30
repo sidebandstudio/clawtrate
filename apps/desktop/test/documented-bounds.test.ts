@@ -58,6 +58,7 @@ import * as computer from "../../../packages/core/src/computer.ts";
 import * as computerLimits from "../../../packages/core/src/computer-limits.ts";
 import * as files from "../../../packages/core/src/files.ts";
 import * as mapping from "../../../packages/core/src/mapping.ts";
+import * as pictures from "../../../packages/core/src/pictures.ts";
 import * as runs from "../../../packages/core/src/runs.ts";
 import * as search from "../../../packages/core/src/search.ts";
 import * as stateBounds from "../../../packages/core/src/state-bounds.ts";
@@ -366,6 +367,7 @@ const constantModules = {
   computerLimits,
   files,
   mapping,
+  pictures,
   runs,
   search,
   stateBounds,

@@ -19,6 +19,7 @@ import { stampTime } from "./format.ts";
 import { CloseIcon } from "./icons.tsx";
 import { BotSettingsWithUsage } from "./usage/BotUsage.tsx";
 import { ComputerTab } from "./work/ComputerTab.tsx";
+import type { ArtifactRequest } from "./work/ArtifactReader.tsx";
 import { FilesTab } from "./work/FilesTab.tsx";
 import type { FileRequest } from "./work/links.tsx";
 import { TabBar } from "./work/TabBar.tsx";
@@ -77,8 +78,12 @@ export function WorkPanel({
   online,
   connectedAt,
   fileRequest,
+  artifactRequest = null,
   onShowInChat,
+  onShowArtifact,
   onFilePath,
+  wide = false,
+  onWide,
   computer,
   connection,
   interactive,
@@ -107,8 +112,15 @@ export function WorkPanel({
   online: boolean;
   connectedAt: number | null;
   fileRequest: FileRequest | null;
+  /** A file a bot handed over, to open in Files (work-pane.md, section 13). */
+  artifactRequest?: ArtifactRequest | null;
   onShowInChat: (stepId: string, from: { path: string }) => void;
+  /** "Show in chat" on a handed-over file: its row in the conversation. */
+  onShowArtifact?: (rowId: string) => void;
   onFilePath: (path: string | null) => void;
+  /** The pane has the whole window, and the way to give it back. */
+  wide?: boolean;
+  onWide?: (wide: boolean) => void;
   computer: ComputerState | undefined;
   connection: ConnectionState;
   interactive: boolean;
@@ -226,6 +238,7 @@ export function WorkPanel({
       className="work-panel"
       aria-label="Work"
       data-testid="work-panel"
+      data-wide={wide || undefined}
       ref={panelRef}
       role={drawer ? "dialog" : undefined}
       aria-modal={drawer ? true : undefined}
@@ -347,11 +360,15 @@ export function WorkPanel({
               online={online}
               connectedAt={connectedAt}
               request={fileRequest}
+              artifactRequest={artifactRequest}
               drawer={drawer}
               now={now}
               announce={announce}
               onShowInChat={onShowInChat}
+              onShowArtifact={onShowArtifact}
               onPathChange={onFilePath}
+              wide={wide}
+              onWide={onWide}
             />
           ) : (
             <p className="work-note">Pick one of {name}'s tasks to see its files.</p>
