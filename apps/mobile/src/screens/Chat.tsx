@@ -109,7 +109,7 @@ import {
 } from "../components/ActionCard.tsx";
 import { AskedLine, QuestionCard, type FieldRow } from "../components/QuestionCard.tsx";
 import { useSyncPhase, useTaskRetry } from "../components/Strip.tsx";
-import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
+import { BackButton, HEADER_FONT_SCALE_LIMIT, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
 import { RunLine, StopNote, TurnError, type EndingEnv } from "../components/RunEnd.tsx";
 import { Button, Txt } from "../components/ui.tsx";
@@ -1688,8 +1688,11 @@ export function Chat({
                 label={`Tasks ${taskCount}`}
                 spoken={redact(`${bot.name}'s tasks, ${taskCount}`)}
                 testID="conversation-tasks"
+                labelProps={{ numberOfLines: 1, maxFontSizeMultiplier: HEADER_FONT_SCALE_LIMIT }}
                 style={{
                   alignSelf: "center",
+                  flexShrink: 0,
+                  maxWidth: "55%",
                   paddingHorizontal: S["space-3"],
                   minHeight: TOUCH.taskRow,
                 }}
@@ -1732,7 +1735,7 @@ export function Chat({
             <ReplyBar target={actions.replying} onClear={() => actions.clearReply()} />
           </View>
         )}
-        {writes ? (
+        {writes && (
           <Composer
             bot={bot}
             taskKey={task.key}
@@ -1756,15 +1759,22 @@ export function Chat({
               if (chosen) actions.sent(messageId, chosen);
             }}
           />
-        ) : (
+        )}
+      </KeyboardAvoidingView>
+      {!writes && (
+        <ScrollView
+          testID="read-only-scroll"
+          style={{ flexGrow: 0, maxHeight: "35%" }}
+          keyboardShouldPersistTaps="handled"
+        >
           <Access
             connection={state.connection}
             botName={bot.name}
             testID="read-only"
             style={{ marginHorizontal: S["space-4"], marginBottom: S["space-2"] }}
           />
-        )}
-      </KeyboardAvoidingView>
+        </ScrollView>
+      )}
       {actions.sheet}
     </SafeAreaView>
   );

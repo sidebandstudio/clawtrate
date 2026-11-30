@@ -3,7 +3,12 @@
 // from a screen drawn then waits for it, on the connection the screen was drawn on, rather than
 // going without one, which the host refuses.
 
-import type { ConnectionState, GatewayStamp } from "@clawtrate/core";
+import {
+  CONNECTION_CHANGED,
+  type ConnectionState,
+  type DiscoveryState,
+  type GatewayStamp,
+} from "@clawtrate/core";
 
 /** How long a write waits for the gateway to name itself before it is sent without its name. */
 export const IDENTITY_WAIT_MS = 15_000;
@@ -19,6 +24,46 @@ export const shownStamp = (
   target: connection.target,
   connectedAt: connection.connectedAt,
 });
+
+/**
+ * Where the bots shown now were read, for a write that changes one of them (its name or label,
+ * bots.md section 25): the bot list's own read (`discovery.botsRead`), and only while that read is
+ * of the connection live now (its target, its socket and its gateway) and the gateway has named
+ * itself. Null otherwise: then nothing that edits a bot is offered, and a field already open sends
+ * nothing.
+ */
+export function botListStamp(
+  connection: Pick<ConnectionState, "status" | "gatewayId" | "target" | "connectedAt">,
+  discovery: Pick<DiscoveryState, "botsRead">,
+): ShownStamp | null {
+  const read = discovery.botsRead ?? null;
+  if (connection.status !== "connected" || !read || read.gatewayId === null) return null;
+  if (
+    read.gatewayId !== connection.gatewayId ||
+    read.target !== connection.target ||
+    read.connectedAt !== connection.connectedAt
+  )
+    return null;
+  return { gatewayId: read.gatewayId, target: read.target, connectedAt: read.connectedAt };
+}
+
+/** Whether two reads are the same read: the same gateway, target and connection. */
+export const sameShown = (a: ShownStamp, b: ShownStamp) =>
+  a.gatewayId === b.gatewayId && a.target === b.target && a.connectedAt === b.connectedAt;
+
+/**
+ * The stamp a bot edit's field sends at its press: the read it was opened on, only while the bot
+ * list shown now is still that read. Otherwise nothing is sent, and the field says so.
+ */
+export function editStamp(
+  state: { connection: ConnectionState; discovery: Pick<DiscoveryState, "botsRead"> },
+  opened: ShownStamp,
+): GatewayStamp {
+  const now = botListStamp(state.connection, state.discovery);
+  if (!now || !sameShown(now, opened) || opened.gatewayId === null)
+    throw new Error(CONNECTION_CHANGED);
+  return { gatewayId: opened.gatewayId, target: opened.target };
+}
 
 type StateSource = {
   getState(): { connection: ConnectionState };

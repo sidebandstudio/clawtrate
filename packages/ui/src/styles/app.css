@@ -1565,6 +1565,80 @@ textarea {
   color: var(--text-faint);
 }
 
+/* new: on admin the name and the label are buttons that turn into a field in place (bots.md
+   section 25). They look like the text they are until hovered or focused. */
+/* Below admin: the name, and the "i" that says why it isn't a button, side by side. */
+.work-name-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.work-name-row h2 {
+  margin: 0;
+}
+
+.work-name,
+.work-label {
+  max-width: 100%;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+
+.work-name:hover,
+.work-label:hover {
+  background: var(--bg-hover);
+}
+
+.work-label {
+  margin: 1px 0 0;
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+}
+
+.work-name-field,
+.work-label-field {
+  margin: 6px auto 0;
+  max-width: 320px;
+}
+
+.work-name-field .in-place-input {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-medium);
+  text-align: center;
+}
+
+.work-label-field .in-place-input {
+  height: 28px;
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
+.work-hero .info-tip-card {
+  margin: 6px auto 6px;
+  max-width: 320px;
+  text-align: left;
+}
+
+/* The hero's own text rule is for its label line: a field's lines keep their own colour, centred
+   under the centred field. */
+.work-hero .in-place-error {
+  color: var(--danger);
+  text-align: center;
+}
+
+.work-hero .in-place-note {
+  text-align: center;
+}
+
 /* new: tabs are plain words; the chosen one gets a soft pill. */
 .tabs {
   display: flex;
@@ -2881,6 +2955,60 @@ textarea {
   width: 12px;
   height: 12px;
   color: var(--text-faint);
+}
+
+/* A bot's name or label as a field where it is shown (bots.md section 25). */
+.in-place-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-raised);
+  font: inherit;
+  font-size: var(--text-base);
+  color: var(--text);
+}
+
+.in-place-input:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 0;
+}
+
+.in-place-input::placeholder {
+  color: var(--text-faint);
+}
+
+.in-place-note {
+  margin: 4px 0 2px;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-faint);
+}
+
+.in-place-error {
+  margin: 4px 0 2px;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--danger);
+  text-align: left;
+}
+
+/* A bot's row while its name is a field: the picture stays, the field takes the name's place. */
+.bot.bot-renaming {
+  cursor: default;
+}
+
+.bot.bot-renaming:hover {
+  background: transparent;
+}
+
+.bot-rename {
+  min-width: 0;
+}
+
+[data-input="touch"] .in-place-input {
+  height: 40px;
 }
 
 /* Rename in place: the row's title as a field, the same height as the row. */
