@@ -14,7 +14,7 @@ import {
 import { createBridgeSession } from "../src/bridge.ts";
 import { GUIDES_SECTION, withSection } from "../src/guides.ts";
 import { AccountsGateway, accountsClient } from "./accounts-fake.ts";
-import { GatewayError } from "./fake-gateway.ts";
+import { GatewayError, until } from "./fake-gateway.ts";
 import { KEY, openTask, sentTexts, stampOn } from "./client-harness.ts";
 
 const input = {
@@ -69,7 +69,7 @@ describe("F-627: a bot made with a job", () => {
     const files = new Map([["AGENTS.md", TEMPLATE]]);
     let hash = 0;
     const request = async (method: string, params: unknown) => {
-      const { name, content } = params as { name: string; content?: string };
+      const { name } = params as { name: string };
       if (method === "agents.files.set") {
         // Takes the write and keeps something else.
         files.set(name, TEMPLATE);
@@ -133,7 +133,7 @@ describe("F-627: New bot's first message", () => {
       stamp: stampOn("gateway-test", client),
     });
     expect(messageId).toBeTruthy();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await until(() => sentTexts(gateway).length > 0);
     expect(sentTexts(gateway)).toEqual([text]);
     const shown = client.state.transcripts[KEY]!;
     expect(JSON.stringify(shown)).toContain(JSON.stringify(text).slice(1, -1));

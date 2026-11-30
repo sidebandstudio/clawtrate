@@ -100,7 +100,10 @@ describe("F-627: the job in Settings", () => {
     const html = renderToStaticMarkup(
       createElement(
         BridgeProvider,
-        { bridge },
+        {
+          bridge,
+          children: null,
+        },
         createElement(JobRow, {
           bot: {
             id: "pip",

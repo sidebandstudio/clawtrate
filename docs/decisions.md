@@ -159,6 +159,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_ATTEMPT_ERROR_CHARS` 1,024: attempt errors
   - `MAX_AVATAR_CHARS` 32,768: avatars
   - `MAX_BLOCK_CHARS` 2,048: a history item's reasoning and tool blocks
+  - `MAX_BOT_JOB_CHARS` 400: a bot's job, as New bot and Settings write it into the bot's `AGENTS.md` (`bot-job.ts`, counted in characters; read from the gateway when shown, never kept in the state)
   - `MAX_COMMAND_CHARS` 8,192: an approval's command
   - `MAX_CUT_PATHS` 8: cut paths
   - `MAX_CUT_PATH_CHARS` 96: each cut path

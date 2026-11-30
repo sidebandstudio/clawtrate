@@ -52,6 +52,7 @@ import {
 } from "../../../packages/core/src/accounts.ts";
 import * as actions from "../../../packages/core/src/actions.ts";
 import * as attachments from "../../../packages/core/src/attachments.ts";
+import * as botJob from "../../../packages/core/src/bot-job.ts";
 import * as bounds from "../../../packages/core/src/bounds.ts";
 import * as bridge from "../../../packages/core/src/bridge.ts";
 import * as chatFiles from "../../../packages/core/src/chat-files.ts";
@@ -369,6 +370,7 @@ function split(line: string): [name: string, text: string] {
 const constantModules = {
   actions,
   attachments,
+  botJob,
   bounds,
   bridge,
   chatFiles,
