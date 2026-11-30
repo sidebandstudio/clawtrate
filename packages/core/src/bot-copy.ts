@@ -476,6 +476,10 @@ function copyablePicture(agent: RawRecord | undefined): string | null {
 
 function configOf(answer: unknown): RawRecord {
   const read = asRecord(answer);
+  // A settings file the gateway can't read or parse is answered `valid: false` with an empty
+  // `config`: read as settings, that would be every setting unset. It is a failed read.
+  if (read?.valid === false)
+    throw new Error("The gateway reports that its settings file isn't valid, so it can't be read.");
   const config = asRecord(read?.config);
   if (!read || !config) throw new Error("The gateway didn't return its settings.");
   return config;
@@ -985,14 +989,16 @@ async function writeCopy(
 ): Promise<BotCopyOutcome> {
   const { botId } = made;
   // The new bot's starting values, before anything is written to it.
-  const startConfig = await ctx.request("config.get", {}).then(
-    (answer) => {
+  // A read that fails, or that the gateway marks invalid, leaves no starting values: nothing is
+  // patched, and each setting is only what a valid read-back shows.
+  const startConfig = await ctx
+    .request("config.get", {})
+    .then((answer) => {
       const read = rec(answer);
       configOf(read);
       return read;
-    },
-    () => null,
-  );
+    })
+    .catch(() => null);
   const startEntry = startConfig ? entryOf(configOf(startConfig), botId) : null;
   const defaults = startConfig ? defaultsOf(configOf(startConfig)) : { model: null, effort: null };
   const rows: CopyRow[] = [
