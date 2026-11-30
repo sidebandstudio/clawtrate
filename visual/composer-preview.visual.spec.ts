@@ -2,7 +2,8 @@
 // mode: which files get one, that it is the picture's middle made on this device, that its name
 // and size are read rather than printed, Remove on its corner, a row of tiles and chips, that one
 // that can't be drawn stays today's chip, that its memory is let go when the tile is removed, its
-// message sent or the conversation left, and that what is sent is unchanged.
+// message sent or the conversation left, that what is sent is unchanged, and that the thumbnail
+// opens the attached picture in the conversation's viewer (#1369).
 import { crc32, deflateSync } from "node:zlib";
 import { test, type Locator, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
