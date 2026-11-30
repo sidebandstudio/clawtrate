@@ -686,7 +686,6 @@ export type FileReaderContext = {
   now: () => number;
 };
 
-const dirname = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 const basename = (path: string) => path.split("/").pop() ?? path;
 
 /** Keep what fits an answer of `maxChars`, newest first as given; the rest are counted. */
@@ -1416,9 +1415,4 @@ export function stepPatch(raw: StepRaw | null): {
     created: typeof details?.created === "boolean" ? details.created : null,
     tooLarge: details?.truncated === true && patch === null && diff === null,
   };
-}
-
-/** The folder of a path, relative to the task's root ("" at the root). */
-export function folderOf(path: string): string {
-  return dirname(path);
 }

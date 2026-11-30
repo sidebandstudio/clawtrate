@@ -45,7 +45,7 @@ import {
 } from "./menu-rows.ts";
 import { drawable, previewOf } from "./picture-preview.ts";
 
-export { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
+export { messageRefusal, refusalFor, size } from "./file-limits.ts";
 
 /** How long a touch on Send is held before its menu opens. */
 const LONG_PRESS_MS = 500;

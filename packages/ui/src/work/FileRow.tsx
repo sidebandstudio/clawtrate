@@ -3,7 +3,6 @@
 // happened to it.
 
 import { guessKind, type FileMark } from "@clawtrate/core";
-import type { ReactNode } from "react";
 import { rowTime } from "../format.ts";
 import {
   ChevronIcon,
@@ -58,7 +57,6 @@ export function FileRow({
   bot,
   now,
   onOpen,
-  extra,
 }: {
   rowKey: string;
   name: string;
@@ -72,7 +70,6 @@ export function FileRow({
   bot: string;
   now: number;
   onOpen: () => void;
-  extra?: ReactNode;
 }) {
   const time = rowTime(updatedAt, now);
   const writing = mark === "writing";
@@ -119,7 +116,6 @@ export function FileRow({
               {MARK_WORDS[mark]}
             </strong>
           )}
-          {extra}
         </span>
         {isFolder && <ChevronIcon className="chevron" />}
       </button>

@@ -1740,26 +1740,6 @@ export function bindRun(activity: TaskActivity, localId: string, runId: string):
 }
 
 /**
- * A steer the gateway answered with a run id of its own: that run belongs to the
- * message. Its state comes from its own events.
- */
-export function adoptRun(
-  activity: TaskActivity,
-  runId: string,
-  messageId: string,
-  now: number,
-): TaskActivity {
-  const existing = findRun(activity, runId);
-  if (existing)
-    return replaceRun(activity, { ...existing, origin: "local", messageId, bound: true });
-  const run = newRun(runId, { state: "running", origin: "local", bound: true, messageId }, now);
-  const queuedAt = activity.runs.findIndex((each) => each.state === "queued");
-  const runs = [...activity.runs];
-  runs.splice(queuedAt === -1 ? runs.length : queuedAt, 0, run);
-  return { ...activity, runs };
-}
-
-/**
  * Forget a local run whose send never got an answer. Whether the gateway
  * started it is unknown; if it did, its events or history bring it back.
  */
@@ -1807,16 +1787,6 @@ export function settleUnboundStops(
 
 /** "The gateway refuses to start the run": `running` or `queued` to `failed`, "Couldn't start". */
 export function failRunStart(
-  activity: TaskActivity,
-  runId: string,
-  error: RunError,
-  ctx: EngineContext,
-): TaskActivity {
-  return updateRun(activity, runId, (run) => finishRun(run, "failed", ctx, error));
-}
-
-/** Clawtrate's turn limit or another client-side failure. */
-export function failRun(
   activity: TaskActivity,
   runId: string,
   error: RunError,

@@ -431,7 +431,13 @@ import {
   type UsageReport,
   type UsageReportRequest,
 } from "./usage-engine.ts";
-import { initialUsage, type BudgetChange, type BudgetRoutine } from "./usage.ts";
+import {
+  initialUsage,
+  parseLimits,
+  type BudgetChange,
+  type BudgetRoutine,
+  type ProviderLimits,
+} from "./usage.ts";
 import {
   archiveTask,
   deleteTask,
@@ -497,8 +503,6 @@ import {
   type Transcript,
 } from "./types.ts";
 
-/** A read-only connection's scopes. Every connect asks for these until write access is approved. */
-export const REQUESTED_SCOPES = ["operator.read"] as const;
 /** Why forgetting a gateway was refused: another viewer chose a different one meanwhile. */
 export const GATEWAY_CHANGED_MESSAGE = "The selected gateway changed. Choose again.";
 
@@ -1000,6 +1004,8 @@ export type ClientOptions = {
    * sends, stops and answers, and changes nothing at the admin tier.
    */
   interactiveOnly?: boolean;
+  /** Read usage only on request. The desktop watches limits and warning budgets by default. */
+  usageOnDemand?: boolean;
   /**
    * Whether this client stops a run nobody asked it to stop: one whose tool calls keep timing out
    * (F-101), or one it started that reached the turn limit. On unless false. What follows the
@@ -1861,8 +1867,6 @@ export class ClawtrateClient {
   /** The streaming reply text of each task's newest `MAX_STREAMS_PER_TASK` runs, only while they stream. */
   private readonly streams = new ChatTextBaselines(MAX_STREAMS_PER_TASK, MAX_RUN_TEXT_CHARS);
   private readonly historyTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  /** Why a pending history reload runs, when it is a resync. */
-  private readonly resyncReasons = new Map<string, CaughtUp["reason"]>();
   private readonly raw = new RawTable();
   private readonly turnTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Tasks no viewer has open that still hold unsent words or a run this client started. */
@@ -3549,7 +3553,6 @@ export class ClawtrateClient {
     const timer = this.historyTimers.get(key);
     if (timer) clearTimeout(timer);
     this.historyTimers.delete(key);
-    this.resyncReasons.delete(key);
     this.raw.clearTask(key);
     this.clearTurnTimers(key);
     const expiry = this.expiryTimers.get(key);
@@ -9519,24 +9522,48 @@ export class ClawtrateClient {
   /** One file list or read, at most `MAX_FILE_READS` at once; past it, refused. */
   private async fileRead<T>(
     read: (ctx: FileReaderContext) => Promise<T>,
-    options: FileReadOptions,
+    options: FileReadOptions & { checksOwnConnection?: true },
   ): Promise<T> {
     if (this.state.connection.status !== "connected")
       throw new Error("Not connected to the gateway.");
     if (this.fileReads >= MAX_FILE_READS)
       throw new Error("Other files are being read; try again in a moment.");
+    const protocol = this.protocol;
+    const epoch = this.epoch;
+    const target = this.target;
+    const current = () =>
+      protocol === this.protocol &&
+      epoch === this.epoch &&
+      target === this.target &&
+      this.state.connection.status === "connected";
     this.fileReads += 1;
     const owner = options.owner ?? DIRECT_CALLER;
     try {
       const result = await read({
-        request: (method, params) => this.request(method, params),
+        // The reader may fall back to another RPC after awaiting the first.
+        request: async (method, params) => {
+          if (!current()) throw new Error(WHOLE_READ_CONNECTION_CHANGED);
+          const answer = await this.request(method, params);
+          if (!current()) throw new Error(WHOLE_READ_CONNECTION_CHANGED);
+          return answer;
+        },
         transfers: this.fileTransfers,
         owner,
         ...(options.maxChars !== undefined ? { maxChars: options.maxChars } : {}),
         now: () => this.now(),
+      }).catch((error: unknown) => {
+        if (!options.checksOwnConnection && !current())
+          throw new Error(WHOLE_READ_CONNECTION_CHANGED, { cause: error });
+        throw error;
       });
       // A viewer that went away while this read ran can't release what it started: drop it now.
       if (this.withdrawnOwners.has(owner)) this.fileTransfers.release(owner);
+      // A compound reader may handle an RPC failure and still assemble a result.
+      if (!options.checksOwnConnection && !current()) {
+        const transfer = (result as { transfer?: FileTransferStart }).transfer;
+        if (transfer?.id) this.fileTransfers.release(owner, transfer.id);
+        throw new Error(WHOLE_READ_CONNECTION_CHANGED);
+      }
       return result;
     } finally {
       this.fileReads -= 1;
@@ -9952,7 +9979,7 @@ export class ClawtrateClient {
     const gatewayUrl = this.state.connection.gatewayUrl ?? "";
     const answer = await this.fileRead(
       (ctx) => read({ ...ctx, fetch: this.host.fetch ?? null, gatewayUrl }),
-      options,
+      { ...options, checksOwnConnection: true },
     );
     // Bytes that arrive after a switch to another gateway, or a reconnect, are the old
     // connection's: none reach a viewer.
@@ -10057,22 +10084,25 @@ export class ClawtrateClient {
       this.checkNotWithdrawn(options.owner);
       const gatewayUrl = this.state.connection.gatewayUrl ?? "";
       const deviceId = this.state.connection.deviceId;
-      const read = await this.fileRead(async (ctx) => {
-        // This device's token for the gateway connected now, and no other gateway's.
-        const held =
-          deviceId && this.settings?.url === gatewayUrl
-            ? await this.loadToken(gatewayUrl, deviceId, "operator")
-            : null;
-        if (elsewhere()) return changed;
-        // A token bound to a proved route goes only on that route's sockets, never on this request.
-        if (held?.route !== undefined) return { status: "cannot-load" } as const;
-        const token = held?.token ?? null;
-        return fetchInboundPicture(
-          { fetch: this.host.fetch ?? null, gatewayUrl, token, now: ctx.now },
-          key,
-          ref,
-        );
-      }, options);
+      const read = await this.fileRead(
+        async (ctx) => {
+          // This device's token for the gateway connected now, and no other gateway's.
+          const held =
+            deviceId && this.settings?.url === gatewayUrl
+              ? await this.loadToken(gatewayUrl, deviceId, "operator")
+              : null;
+          if (elsewhere()) return changed;
+          // A token bound to a proved route goes only on that route's sockets, never on this request.
+          if (held?.route !== undefined) return { status: "cannot-load" } as const;
+          const token = held?.token ?? null;
+          return fetchInboundPicture(
+            { fetch: this.host.fetch ?? null, gatewayUrl, token, now: ctx.now },
+            key,
+            ref,
+          );
+        },
+        { ...options, checksOwnConnection: true },
+      );
       // Bytes that arrive after a switch are the old gateway's, and a task deleted meanwhile keeps
       // none: neither is kept or shown.
       if (elsewhere() || flight.dropped) return changed;
@@ -12008,7 +12038,7 @@ export class ClawtrateClient {
         this.accounts.onHello();
         // Every connect reads the list again: runs that started or ended while away are in it.
         if (this.state.connection.status === "connected") void this.routines.load();
-        this.usage.onHello();
+        if (!this.options.usageOnDemand) this.usage.onHello();
         if (!this.isSetup(this.settings?.url)) void this.openclawUpdates.onHello();
         void this.keepGuides(generation, epoch);
       })
@@ -13467,16 +13497,13 @@ export class ClawtrateClient {
     });
   }
 
-  private scheduleHistory(key: string, resync: CaughtUp["reason"] | null = null): void {
-    if (resync) this.resyncReasons.set(key, resync);
+  private scheduleHistory(key: string): void {
     if (this.historyTimers.has(key)) return;
     this.historyTimers.set(
       key,
       setTimeout(() => {
         this.historyTimers.delete(key);
-        const reason = this.resyncReasons.get(key) ?? null;
-        this.resyncReasons.delete(key);
-        void this.loadTranscript(key, false, reason);
+        void this.loadTranscript(key, false, null);
       }, 150),
     );
   }
@@ -13668,7 +13695,7 @@ export class ClawtrateClient {
           void this.loadSidebar(this.generation);
         if (Array.isArray(keys) && keys.includes(NAME_RECORD_KEY))
           void this.botNames.onPrefsChanged(keys);
-        this.usage.onPrefsChanged(keys);
+        if (!this.options.usageOnDemand) this.usage.onPrefsChanged(keys);
         return;
       }
       case "question.requested": {
@@ -14397,10 +14424,28 @@ export class ClawtrateClient {
   // Usage and warning budgets (`usage.ts`, `usage-engine.ts`; controls.md sections 16, 17) ------
 
   /** A page's usage figures, read now and not kept; `busy` while the host reads as many as it reads at once. */
-  readUsage(request: Omit<UsageReportRequest, "bots">): Promise<UsageReport | UsageBusy> {
+  async readUsage(
+    request: Omit<UsageReportRequest, "bots">,
+    stamp?: GatewayStamp,
+  ): Promise<UsageReport | UsageBusy> {
     if (this.state.connection.status !== "connected")
-      return Promise.reject(new Error("Not connected to the gateway."));
+      throw new Error("Not connected to the gateway.");
+    if (stamp && !sameStamp(stamp, gatewayStamp(this.state.connection)))
+      throw new Error(CONNECTION_CHANGED);
     return this.usage.readReport({ ...request, bots: this.state.bots.map((bot) => bot.id) });
+  }
+
+  /** Read the provider limits for this screen without starting the desktop's poll or keeping the answer. */
+  async readUsageLimits(stamp: GatewayStamp): Promise<ProviderLimits> {
+    if (
+      this.state.connection.status !== "connected" ||
+      !sameStamp(stamp, gatewayStamp(this.state.connection))
+    )
+      throw new Error(CONNECTION_CHANGED);
+    const current = this.sameConnection(stamp);
+    const answer = await this.request("usage.status", {});
+    current(false);
+    return parseLimits(answer);
   }
 
   /** Set or remove a warning budget, kept with the gateway as this person's preference. */

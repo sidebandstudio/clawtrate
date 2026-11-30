@@ -34,7 +34,6 @@ import { isTerminal, type QuestionAnswer, type QuestionCard, type Run } from "./
 
 // What the plugin is and what it promises (plugins/clawtrate-computer/README.md) -----------
 
-export const COMPUTER_PREFIX = "clawtrate-computer.";
 /** The method whose presence in `hello-ok.features.methods` says the plugin is loaded. */
 export const COMPUTER_TABS_METHOD = "clawtrate-computer.tabs";
 export const CONTROL_EVENT = "plugin.clawtrate-computer.control";
@@ -124,9 +123,6 @@ export const RELEASE_DEADLINE_MS = 10_000;
 export const RENEW_DEADLINE_MS = 5_000;
 /** A viewer's frame request waits at most this long, then answers with no frame. */
 export const FRAME_WAIT_MS = 15_000;
-/** Busy refusals for the same reason in a row before the tab offers to stop the task. */
-export const STUCK_AFTER = 3;
-
 // The state ------------------------------------------------------------------------------------
 
 export type ComputerLease = {

@@ -183,7 +183,11 @@ main() {
     mkdir -p "\${SERVICE_FILE%/*}"
     printf "someone's\\n" > "$SERVICE_FILE"
   fi
-  printf '%s\\n' '{"event":"done","ok":true,"version":"OpenClaw 2026.10.6 (fe06181)"}'
+  # The version the pins name, as the tarball's name carries it: an earlier build's pin, say.
+  local version="\${tgz##*/openclaw-}"
+  version="\${version%.tgz}"
+  printf '%s' "$version" > "$HOME/stand-in-installed-version"
+  printf '{"event":"done","ok":true,"version":"OpenClaw %s (fe06181)"}\\n' "$version"
 }
 SERVICE_FILE="@SERVICE_FILE@"
 if [[ "\${OPENCLAW_INSTALL_CLI_SH_NO_RUN:-0}" != "1" ]]; then
@@ -275,7 +279,9 @@ case "$1" in
     fi
     ok=true
     [[ "$SCENARIO" == "not-answering" || -e "$HOME/stand-in-stopped" ]] && ok=false
-    printf '{"service":{"label":"LaunchAgent","loaded":true},"gateway":{"version":"2026.10.6","bindMode":"loopback","port":%s},"rpc":{"ok":%s}}\\n' "$port" "$ok"
+    # The version installed, or the one OpenClaw was updated to since (\`stand-in-gateway-version\`).
+    version="$(cat "$HOME/stand-in-gateway-version" 2>/dev/null || cat "$HOME/stand-in-installed-version")"
+    printf '{"service":{"label":"LaunchAgent","loaded":true},"gateway":{"version":"%s","bindMode":"loopback","port":%s},"rpc":{"ok":%s}}\\n' "$version" "$port" "$ok"
     ;;
   *) exit 64 ;;
 esac

@@ -1563,6 +1563,7 @@ const setup = object<SetupState>()({
     recovery: ENUM,
     foldersTrashed: FLAG,
     recoveryLocation: ENUM,
+    version: NAME,
     step: NUMBER,
     nodeChecked: FLAG,
     failure: object<InstallFailure>()({

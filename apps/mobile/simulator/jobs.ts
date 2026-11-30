@@ -45,6 +45,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-519:", // 13 (8 to 21)
     "F-014 F-027 F-244 F-399:", // new, not timed yet
     "on iPhone, Use another gateway lets go", // new, not timed yet, before Settings forgets it
+    "F-131 F-232 F-233 F-235 F-237:", // new, with the job's read-only pairing
     "on iPhone, Settings shows", // 17 (9 to 25)
     "on iPhone, a bot whose tasks the gateway failed", // 6 (5 to 10)
   ],
@@ -54,6 +55,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-017:", // 13 (10 to 21)
     "F-557:", // 12 (8 to 15)
     "F-115:", // 13 (8 to 16)
+    "F-252:", // new, not timed yet, with the job's read pairing
   ],
   [
     "F-022 F-056 F-277 F-278:", // new, not timed yet
@@ -62,6 +64,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-119 F-121 F-122 F-123 F-124 F-125 F-440:", // new, not timed yet, pairs read-only first, after Pip's and Marlow's first runs
   ],
   [
+    "F-322 F-450:", // with the job's read-only pairing
     "F-091 F-093 F-293 F-429 F-430 F-431:", // new, not timed yet, with the job's pairing
     "F-070 F-071:", // new, not timed yet
     "F-061 F-096 F-281 F-282:", // new, not timed yet

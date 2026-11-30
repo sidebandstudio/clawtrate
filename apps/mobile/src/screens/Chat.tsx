@@ -33,6 +33,7 @@
 // nothing read until it shows again.
 
 import {
+  gatewayStamp,
   LIVE_UPDATES_NOT_STARTED,
   type Bot,
   type ClawtrateState,
@@ -62,6 +63,7 @@ import {
   AccessibilityInfo,
   Animated,
   findNodeHandle,
+  Keyboard,
   KeyboardAvoidingView,
   Pressable,
   ScrollView,
@@ -115,8 +117,9 @@ import {
   type MessagedEnv,
   type MessagedView,
 } from "../presentation/messaged.ts";
-import { refusalWords, sendWait } from "../presentation/composer.ts";
+import { elsewhere, refusalWords, sendWait } from "../presentation/composer.ts";
 import { createDrawn, createKept, createLast } from "../presentation/kept.ts";
+import { TaskInfo } from "./TaskInfo.tsx";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { canLoadFiles } from "../presentation/bot-files.ts";
@@ -811,6 +814,11 @@ export function Chat({
   // (`sendWait`).
   const opened = useOpenedOn(state.connection);
   const wait = sendWait(opened, state);
+  const [info, setInfo] = useState(false);
+  const canShowInfo = !covered && !elsewhere(opened, gatewayStamp(state.connection));
+  const showingInfo = info && canShowInfo;
+  if (info && !canShowInfo) setInfo(false);
+  const closeInfo = () => setInfo(false);
   const actions = useMessageActions({
     taskKey: task.key,
     transcript,
@@ -1431,8 +1439,11 @@ export function Chat({
     scroller.current?.scrollToEnd({ animated: true });
   };
 
-  return (
+  const conversation = (
     <SafeAreaView
+      pointerEvents={showingInfo ? "none" : "auto"}
+      accessibilityElementsHidden={showingInfo}
+      importantForAccessibility={showingInfo ? "no-hide-descendants" : "auto"}
       edges={["top", "bottom", "left", "right"]}
       style={{ flex: 1, backgroundColor: c.bg }}
     >
@@ -1590,6 +1601,15 @@ export function Chat({
           taskKey={task.key}
           retry={retry}
           bot={bot}
+          taskInfoOpen={showingInfo}
+          onTaskInfo={
+            canShowInfo
+              ? () => {
+                  Keyboard.dismiss();
+                  setInfo(true);
+                }
+              : undefined
+          }
           left={
             <BackButton
               label={backLabel ?? redact(`Back to ${bot.name}'s tasks`)}
@@ -1639,5 +1659,21 @@ export function Chat({
       </KeyboardAvoidingView>
       {actions.sheet}
     </SafeAreaView>
+  );
+
+  return (
+    <View style={{ flex: 1 }}>
+      {conversation}
+      {showingInfo && (
+        <TaskInfo
+          state={state}
+          opened={opened}
+          task={task}
+          bot={bot}
+          transcript={transcript}
+          onClose={closeInfo}
+        />
+      )}
+    </View>
   );
 }

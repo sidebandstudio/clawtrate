@@ -18,6 +18,9 @@ import {
   avatarVariation,
   defaultAvatar,
   firstChoice,
+  figureOf,
+  rangeFor,
+  rangeParams,
   INBOUND_MEDIA_ROUTE,
   INTERACTIVE_SCOPES,
   pictureWithChoice,
@@ -56,11 +59,13 @@ import { SENT_PICTURE_LINES, sentPictureAlt } from "../src/presentation/sent-fil
 import { BOT_FILE_WORDS } from "../src/presentation/bot-files.ts";
 import { ATTACH_TEXT, reviewsDraftPdf } from "../../../tools/dev-gateway/src/scripted-files.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
+import { costValue, deviceTimeZone, full } from "../../../packages/ui/src/usage/words.ts";
 import { reactionName } from "../../../packages/ui/src/message-words.ts";
 import { DETAIL_SHOWN_CHARS, detailText } from "../../../packages/ui/src/strip-detail.ts";
 import { addressWords, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
 import { WebSocket, WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
+import { scriptedRoutine } from "../../../tools/dev-gateway/src/routines.ts";
 import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
 import { NO_REPLY_WRITTEN } from "../../../tools/dev-gateway/src/scripts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
@@ -1954,6 +1959,90 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-131 F-232 F-233 F-235 F-237: on iPhone, Settings reads provider limits and usage and opens a bot's figures for the chosen period", async () => {
+    const botId = "otto";
+    const { key } = await gatewayTask(botId, "Usage check");
+    const params = {
+      agentId: botId,
+      ...rangeParams(rangeFor("month", Date.now(), deviceTimeZone())),
+    };
+    try {
+      // The app starts paired read-only. The scripted model gives each answer 120 input
+      // and 80 output tokens at the gateway's configured zero price.
+      await gatewayCall("chat.send", {
+        sessionKey: key,
+        message: "Hello",
+        idempotencyKey: key,
+      });
+      const figure = await until(
+        "the scripted run's usage in the gateway's totals",
+        async () => {
+          const listed = await gatewayCall<{
+            sessions?: Array<{ key: string; usage?: { totalTokens: number } }>;
+            totals?: { totalTokens: number };
+          }>("sessions.usage", params);
+          if (
+            !listed.sessions?.some(
+              (task) => task.key === key && (task.usage?.totalTokens ?? 0) >= 200,
+            )
+          )
+            return null;
+          const figure = figureOf(await gatewayCall("usage.cost", params));
+          return !figure.counting && listed.totals?.totalTokens === figure.tokens.total
+            ? figure
+            : null;
+        },
+        120_000,
+      );
+
+      const limits = { id: "usage-limits-none", text: "No limits reported.*" };
+      const bot = {
+        id: `usage-bot-${botId}`,
+        text: `Otto, ${lit(full(figure.tokens.total))} tokens.*`,
+      };
+      await steps("usage-overview", [
+        tap({ id: "settings-button" }),
+        waitFor({ id: "usage-open" }, 20_000),
+        tap({ id: "usage-open" }),
+        waitFor(limits, 60_000),
+        tap({ id: "usage-period-month" }),
+        waitFor({ id: "usage-all-total", text: "Every bot: .*tokens.*" }, 60_000),
+        scrollTo(bot, "DOWN", SETTINGS_SCROLL_MS),
+        still,
+      ]);
+      await shoot("usage-overview");
+      await steps("usage-bot", [
+        tap(bot),
+        waitFor({ id: "usage-input", text: lit(`${full(figure.tokens.input)} tokens`) }, 60_000),
+        see({ id: "usage-output", text: lit(`${full(figure.tokens.output)} tokens`) }),
+        see({ id: "usage-cacheRead", text: lit(`${full(figure.tokens.cacheRead)} tokens`) }),
+        see({ id: "usage-cacheWrite", text: lit(`${full(figure.tokens.cacheWrite)} tokens`) }),
+        scrollTo(
+          { id: "usage-cost", text: lit(costValue(figure.cost)) },
+          "DOWN",
+          SETTINGS_SCROLL_MS,
+        ),
+        scrollTo(
+          { id: "usage-breakdown", text: "Breakdown unavailable.*" },
+          "DOWN",
+          SETTINGS_SCROLL_MS,
+        ),
+        scrollTo({ id: "usage-source-bots", text: "[0-9,]+ tokens" }, "DOWN", SETTINGS_SCROLL_MS),
+        see("Messages from other bots"),
+        still,
+      ]);
+      await shoot("usage-bot");
+      await steps("usage-back", [
+        tap({ id: "usage-back" }),
+        waitFor(limits, 60_000),
+        tap({ id: "settings-close" }),
+        waitFor({ id: "home" }),
+      ]);
+    } finally {
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+    }
+  });
+
   it("on iPhone, Settings shows the gateway, this device and the read scope it holds, and the fonts' licenses; a reinstall offers the old gateway as a choice; Disconnect keeps the pairing until Reconnect, and Use another gateway forgets the gateway but keeps the device", async ({
     annotate,
   }) => {
@@ -3004,6 +3093,46 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-252: on iPhone, a bot's routines show the schedule, next run and live run history, with no Active switch on a read connection", async () => {
+    const name = "Phone routine check";
+    const instruction = "Check the morning notes.";
+    const { id } = await gatewayCall<{ id: string }>(
+      "cron.add",
+      scriptedRoutine(name, "pip", instruction),
+    );
+    const row = { id: `routine-${lit(id)}`, text: `${name}, Every hour, Next run, .+` };
+    try {
+      await steps("routine-detail", [
+        tap({ id: "bot-pip" }),
+        scrollTo({ id: "bot-routines" }, "DOWN"),
+        tap({ id: "bot-routines" }),
+        waitFor(row),
+        tap(row),
+        still,
+        see({ id: "routines-title", text: name }),
+        see("Schedule"),
+        see("Every hour"),
+        see("Next run"),
+        notSee({ id: "routine-active" }),
+        scrollTo({ text: lit(instruction) }, "DOWN"),
+        scrollTo({ text: "Run history" }, "DOWN"),
+        waitFor(lit("No runs yet.")),
+      ]);
+      await gatewayCall("cron.run", { id, mode: "force" });
+      await steps("routine-history", [
+        waitFor({ id: "routine-run-.*", text: ".*Succeeded.*" }, 60_000),
+        tap({ id: "back", text: "Back to routines" }),
+        waitFor(row),
+        tap({ id: "back" }),
+        waitFor({ id: "bot-tasks-pip" }),
+        tap({ id: "back", text: "Back to bots" }),
+        waitFor({ id: "home" }),
+      ]);
+    } finally {
+      await gatewayCall("cron.remove", { id }).catch(() => {});
+    }
+  });
+
   it("F-115: on iPhone, a file a bot attaches shows under its message with a document icon, its name and size, and Save opens the share sheet for it at once, from a file of the app's own that is gone once the sheet closes", async ({
     annotate,
   }) => {
@@ -4008,6 +4137,41 @@ describe("the iOS app", () => {
           },
         );
     }
+  });
+
+  it("F-322 F-450: on iPhone, task info lists changed and read files, opens a workspace file with share actions, and Back restores the chat", async () => {
+    const key = "agent:otto:disk-space";
+    const file = { id: "task-file-row", text: "2026-transcode-cache\\.md, .*" };
+    const folder = { id: "task-folder-row", text: "changes, .*" };
+    await steps("task-files", [
+      tap({ id: "bot-otto" }),
+      waitFor({ id: "bot-tasks-otto" }, 20_000),
+      tap({ id: `task-${lit(key)}` }),
+      waitFor({ id: "title-pill" }, 60_000),
+      tap({ id: "title-pill" }),
+      waitFor({ id: "task-info-details" }),
+      waitFor(file, 60_000),
+      scrollTo({ text: "Read" }, "DOWN"),
+      scrollTo({ id: "task-folder-row", text: "Otto's workspace, .*" }, "DOWN"),
+      tap({ id: "task-folder-row", text: "Otto's workspace, .*" }),
+      waitFor(folder, 60_000),
+      tap(folder),
+      waitFor(file, 60_000),
+      tap(file),
+      waitFor({ id: "task-file-text" }, 60_000),
+      still,
+      see("Cleared transcode cache"),
+      see("Share"),
+      see("Save to Files"),
+      tap({ id: "back", text: "Back to changes" }),
+      tap({ id: "back", text: "Back to Otto's workspace" }),
+      tap({ id: "back", text: "Back to this task's files" }),
+      tap({ id: "back", text: "Back to chat" }),
+      see({ id: "transcript" }),
+      tap({ id: "back", text: "Back to Otto's tasks" }),
+      tap({ id: "back", text: "Back to bots" }),
+      waitFor({ id: "home" }),
+    ]);
   });
 
   it("F-091 F-093 F-293 F-429 F-430 F-431: on iPhone, an action is a card the column's width that opens where it was tapped to its readable view, with Raw a tab further, stays open after leaving the task and coming back, and touch and hold copies exactly the result it shows", async () => {
