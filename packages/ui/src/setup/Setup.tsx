@@ -31,6 +31,7 @@ import { PRODUCT_NAME, SLOGAN } from "../ConnectScreen.tsx";
 import { FullControlConsent } from "../FullControl.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { leaveLook } from "../this-computer.ts";
+import { CodeProgress, PasteCode } from "./CodeScreens.tsx";
 import {
   BackIcon,
   CheckIcon,
@@ -46,7 +47,7 @@ import {
 import "./setup.css";
 
 /** The screens the person moves between here; the look's own come from the host. */
-export type SetupView = "first" | "here" | "another" | "advanced";
+export type SetupView = "first" | "here" | "another" | "advanced" | "code";
 
 const INSTALL_DOCS = "https://docs.openclaw.ai/install";
 
@@ -1100,6 +1101,7 @@ function Installing({
 
 /** A screen's identity, so that a new one takes focus and is announced. */
 function screenKey(view: SetupView, setup: SetupState): string {
+  if (setup.code) return `code:${setup.code.phase}:${setup.code.failure ?? ""}`;
   if (setup.phase === "install-failed" && setup.install?.recovery)
     return `install-recovery:${setup.install.recovery}`;
   if (view !== "here") return view;
@@ -1195,11 +1197,29 @@ export function SetupFlow({
     if (view === "here") void send({ type: "setupReset" });
     onView("another");
   };
+  // A pasted setup code (§13): the field, and back to it after a connect that ended.
+  const pasteCode = () => {
+    if (view === "here") void send({ type: "setupReset" });
+    onView("code");
+  };
+  const leaveCode = () => {
+    void send({ type: "setupCancelCode" });
+    onView("first");
+  };
+  const anotherCode = () => {
+    void send({ type: "setupCancelCode" });
+    onView("code");
+  };
   // Back from a wait or a failure of Connect returns to what the look found.
   const backFromConnect = () => void send({ type: "setupCancel" });
   const startFailed = setup.phase === "failed" && setup.failure?.kind === "not-started";
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Escape" || view === "first" || setup.phase === "installing") return;
+    if (event.key !== "Escape") return;
+    if (setup.code || view === "code") {
+      event.preventDefault();
+      return leaveCode();
+    }
+    if (view === "first" || setup.phase === "installing") return;
     event.preventDefault();
     // As each screen's Back: a refused sandbox's goes to the first question.
     if (setup.install?.recovery) return toFirst();
@@ -1215,7 +1235,11 @@ export function SetupFlow({
   };
 
   let body: ReactNode;
-  if (setup.phase === "install-failed" && setup.install?.recovery && view === "first") {
+  if (setup.code && setup.code.phase !== "waiting") {
+    body = <CodeProgress code={setup.code} onBack={leaveCode} onAnother={anotherCode} />;
+  } else if (view === "code") {
+    body = <PasteCode onBack={leaveCode} />;
+  } else if (setup.phase === "install-failed" && setup.install?.recovery && view === "first") {
     body = (
       <Installing setup={setup} onBack={toFirst} onRecover={installHere} onAdvanced={advanced} />
     );
@@ -1232,7 +1256,13 @@ export function SetupFlow({
           onAdvanced={advanced}
         />
       ) : (
-        <FirstScreen offer={offer} onThis={lookHere} onAnother={another} onAdvanced={advanced} />
+        <FirstScreen
+          offer={offer}
+          onThis={lookHere}
+          onAnother={another}
+          onAdvanced={advanced}
+          onCode={pasteCode}
+        />
       );
   } else if (view === "another") {
     body = (
@@ -1247,6 +1277,11 @@ export function SetupFlow({
         <Actions>
           <Primary onClick={advanced}>Use Advanced</Primary>
         </Actions>
+        {offer.code && (
+          <p className="s-links">
+            <SmallLink onClick={pasteCode}>Have a setup code instead?</SmallLink>
+          </p>
+        )}
       </>
     );
   } else if (setup.phase === "installing" || setup.phase === "install-failed") {
@@ -1473,11 +1508,14 @@ function FirstScreen({
   onThis,
   onAnother,
   onAdvanced,
+  onCode,
 }: {
   offer: NonNullable<HostInfo["setup"]>;
   onThis: () => void;
   onAnother: () => void;
   onAdvanced: () => void;
+  /** A pasted setup code (§13), where the host takes one. */
+  onCode: () => void;
 }) {
   // Up and Down move between the two rows, Home and End go to the ends (§2 "Input").
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
@@ -1527,6 +1565,7 @@ function FirstScreen({
         )}
       </ul>
       <p className="s-links">
+        {offer.code && <SmallLink onClick={onCode}>Have a setup code?</SmallLink>}
         <SmallLink onClick={onAdvanced}>Advanced</SmallLink>
       </p>
       <Hint>

@@ -738,7 +738,9 @@ export function ConnectScreen({
   };
   const setupOwns =
     setup !== undefined &&
-    (setup.phase === "installing" ||
+    // A pasted code's connect, until its pairing waits on the pairing screen (setup.md §13).
+    ((setup.code !== undefined && setup.code !== null && setup.code.phase !== "waiting") ||
+      setup.phase === "installing" ||
       setup.phase === "install-failed" ||
       setup.phase === "confirming" ||
       setup.phase === "connecting" ||
