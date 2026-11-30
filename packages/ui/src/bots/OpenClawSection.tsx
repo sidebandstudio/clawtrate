@@ -1,12 +1,14 @@
 // Settings › OpenClaw (docs/design/gateway-settings.md section 3): one row in Settings' list for
 // all of OpenClaw's own settings. Its parts sit inside it: Models first. Chat apps, Plugins and
 // All OpenClaw settings join as parts here, never as rows of Settings' list. With one part the
-// section opens straight on it; the parts' tabs show only once there are two.
+// section opens straight on it; the parts' tabs show only once there are two. Changes that
+// restart OpenClaw wait in the section's foot, whichever part they were made in (section 7).
 
 import { type AccountsState, type Bot, type ConnectionState, type HostInfo } from "@clawtrate/core";
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { SectionView } from "./AccountsSection.tsx";
 import { useModelsSection } from "./ModelsSection.tsx";
+import { useSettingsFoot } from "./SettingsFoot.tsx";
 
 /** The row's name in Settings' list, and the section's heading. */
 export const OPENCLAW_SECTION_NAME = "OpenClaw";
@@ -107,6 +109,8 @@ export function useOpenClawSection(options: {
 }): SectionView {
   // Every part's hook runs on every render, so a part can be added without moving the others.
   const models = useModelsSection(options);
+  // Changes that restart OpenClaw wait together under every part, for one Save and restart.
+  const gathered = useSettingsFoot(options);
   const parts: OpenClawPart[] = [{ id: "models", label: "Models", view: models }];
   const [current, setCurrent] = useState(parts[0]!.id);
   const shown = parts.find((part) => part.id === current) ?? parts[0]!;
@@ -115,6 +119,14 @@ export function useOpenClawSection(options: {
     title: OPENCLAW_SECTION_NAME,
     back: options.toNav,
     body: partsBody(parts, shown.id, tabs),
-    foot: shown.view.foot,
+    foot:
+      gathered && shown.view.foot ? (
+        <>
+          {gathered}
+          {shown.view.foot}
+        </>
+      ) : (
+        (gathered ?? shown.view.foot)
+      ),
   };
 }
