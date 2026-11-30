@@ -112,6 +112,8 @@ const ALLOWED: Record<string, string> = {
     "the words for those steps, one each, gone when it returns",
   "packages/core/src/accounts-engine.ts:readAll>sent":
     "one accounts read's number per listed bot, as its request was sent, at most `MAX_BOTS`, gone when it returns",
+  "packages/core/src/accounts-engine.ts:readViews>views":
+    "one accounts read's view per listed bot, at most `MAX_BOTS`, gone when it returns",
   "packages/core/src/accounts-engine.ts:writeModel>paths":
     "one model write's replaced paths, one, gone when it returns",
   "packages/core/src/scopes.ts:IMPLIED_BY_WRITE": "static, the scopes write implies",
@@ -213,6 +215,8 @@ const ALLOWED: Record<string, string> = {
     "one hello; the gateways named by the access waiters it grants, at most `MAX_ACCESS_WAITERS`, dropped once its identity answers",
   "packages/core/src/client.ts:botDeleteContext>listedUnder":
     "one delete; the bot each listed task is under as the delete is sent, at most `MAX_LISTED_TASKS`, dropped with the context",
+  "packages/core/src/client.ts:readTranscript>settled":
+    "one history read; its skill notes' verdicts, at most `MAX_SKILL_VERDICTS`, then the task's `skillVerdicts` value, counted there",
   "packages/core/src/client.ts:readRecipientRuns>inferred":
     "one history read; the run ids whose end that read does not establish, at most 40 messages' runs, dropped when it returns",
   // The renderer's side of the web bridge, in a browser tab, not the host.

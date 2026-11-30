@@ -266,7 +266,8 @@ const flush = () => act(() => sleep(10));
 const rows = (drawn: Drawn) =>
   all(drawn, "composer-menu-row").map((node) => node.props.accessibilityLabel as string);
 const open = (drawn: Drawn) => all(drawn, "composer-menu").length === 1;
-const press = (node: ReactTestInstance) => act(async () => node.props.onPress());
+/** A press, with the event React Native hands it. */
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 const choose = (drawn: Drawn, label: string) =>
   press(all(drawn, "composer-menu-row").find((node) => node.props.accessibilityLabel === label)!);
 const chip = (drawn: Drawn) => all(drawn, "token-chip")[0]?.props.accessibilityLabel ?? null;

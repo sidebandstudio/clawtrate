@@ -16,10 +16,12 @@ import {
 } from "@clawtrate/core";
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
 import type { ShownStamp } from "../../../packages/ui/src/stamp.ts";
+import { createArrangements, type Arrangements } from "./arrangements.ts";
 import { createAttached, type Attached } from "./attached.ts";
 import { historyStamps } from "./bot-files.ts";
 import { PHONE_CLIENT } from "./client-options.ts";
 import { createDrafts, type Drafts } from "./drafts.ts";
+import { countedHolds } from "./holds.ts";
 import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
 import { createIosHost } from "./host/index.ts";
 import type { DevGatewayHint } from "./host/dev-gateway.ts";
@@ -34,8 +36,12 @@ export type Runtime = {
   session: BridgeSession;
   devGateway: DevGatewayHint | null;
   send: <C extends BridgeCommand>(command: C) => Promise<BridgeResultFor<C>>;
+  /** Give a screen's hold on a task to the next screen that opens it (`holds.ts`). */
+  handOver: (key: string) => () => void;
   /** Any credential this host holds, scrubbed from a string about to be shown. */
   redact: (text: string) => string;
+  /** The same for an excerpt another text was cut to, and a credential's piece at its edges. */
+  redactExcerpt: (text: string) => string;
   /** Where a task's history shown now was read (`historyStamps`): its rows' writes carry it. */
   readOn: (items: readonly TranscriptItem[]) => ShownStamp;
   /** Offer a file in the system's share sheet (`host/share.ts`). */
@@ -50,6 +56,8 @@ export type Runtime = {
   attached: Attached;
   /** Question cards' answers so far, kept while the app runs (`question-drafts.ts`). */
   questions: QuestionDrafts;
+  /** This phone's own arrangement of Home, per gateway, where the gateway keeps none (`arrangements.ts`). */
+  arrangements: Arrangements;
 };
 
 let runtime: Runtime | null = null;
@@ -73,8 +81,10 @@ export function startRuntime(): Runtime {
   const session = createBridgeSession(client, { attachments });
   // From before the first connect, so every read of a task's history is stamped.
   const reads = historyStamps({ getState: client.store.get, subscribe: client.store.subscribe });
+  // A chat and Search can hold one task at once (`holds.ts`).
+  const holds = countedHolds((command) => session.apply(command));
   const send: Runtime["send"] = async (command) => {
-    const result = await session.apply(command);
+    const result = await holds.apply(command);
     if (command.type === "connect" || command.type === "retry") markInstalled();
     return result;
   };
@@ -83,7 +93,9 @@ export function startRuntime(): Runtime {
     session,
     devGateway,
     send,
+    handOver: holds.handOver,
     redact: secrets.redact,
+    redactExcerpt: secrets.excerpt,
     readOn: reads.of,
     shareFile,
     saves: createSwitchSaves(send, secrets.redact),
@@ -91,6 +103,7 @@ export function startRuntime(): Runtime {
     pickers,
     attached: createAttached(attachments, pickers),
     questions: createQuestionDrafts(client.store),
+    arrangements: createArrangements(READS_STORE),
   };
   void client.start({ resume: installedBefore ? true : "disconnected" }).catch((error: unknown) => {
     console.error(

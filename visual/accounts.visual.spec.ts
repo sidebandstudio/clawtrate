@@ -438,6 +438,26 @@ const SCENES: Scene[] = [
   { name: "settings-accounts-unlabelled", query: `${ADMIN}&labels=none`, ready: accounts },
   { name: "settings-accounts-read", query: `scene=main&${OTTO_DISK}&access=read`, ready: accounts },
   { name: "settings-accounts-empty", query: `${ADMIN}&accounts=none`, ready: accounts },
+  // Marlow's and Pip's reads failed while the others answered: the note says whose (#1292).
+  {
+    name: "settings-accounts-partial",
+    query: `${ADMIN}&accounts=partial`,
+    ready: async (page) => {
+      await accounts(page);
+      await expect(page.getByTestId("accounts-partial")).toBeVisible();
+    },
+  },
+  // No account read at all: the heading's words alone, never the gateway's sentence (#1292).
+  {
+    name: "settings-accounts-failed",
+    query: `${ADMIN}&accounts=error`,
+    ready: async (page) => {
+      await accounts(page);
+      await expect(
+        page.getByRole("heading", { name: "Couldn't load the gateway's accounts" }),
+      ).toBeVisible();
+    },
+  },
   {
     name: "settings-account-page",
     query: ADMIN,

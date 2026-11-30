@@ -19,7 +19,6 @@ import { TOUCH } from "../theme/tokens.ts";
 
 export const COMPOSER_WORDS = {
   stopping: "Stopping…",
-  stopSaid: "Stopping",
   /** Under words sent before iOS ended the app, not known to have gone. */
   returned: "This may already have been sent. Look before you send it again.",
   notSent: "Couldn't send this message.",
@@ -30,6 +29,8 @@ export const COMPOSER_WORDS = {
   waiting: "Waiting for the gateway. Your words stay here.",
   naming: "Waiting for the gateway to say who it is. Your words stay here.",
   elsewhere: "This chat is from another gateway. Go back and open the task again to send there.",
+  /** What Send does changed between the press and the send: nothing went. */
+  changed: "What Send does changed after you pressed it. Your words stay here. Press Send again.",
   retry: "Retry",
   newTask: "New task",
   /** The title a new task has until the gateway's list names it. */
@@ -41,14 +42,15 @@ export function newTaskBody(bot: string): string {
   return `Say what you need, and ${bot} will take it from there.`;
 }
 
-/** The composer during a run, with the iPhone's placeholder. */
+/** The composer during a run, with the iPhone's placeholder; `chosen`, the mode the menu set. */
 export function composerView(
   transcript: Transcript | undefined,
   bot: string,
   connected: boolean,
   answersHere = false,
+  chosen: "steer" | "queue" | null = null,
 ): ComposerView {
-  const view = composerFor(transcript, { bot, connected, chosen: null });
+  const view = composerFor(transcript, { bot, connected, chosen });
   if (view.placeholder === `Message ${bot}`) return { ...view, placeholder: `Ask ${bot}` };
   if (view.placeholder === `Answer above, or message ${bot}`)
     return {

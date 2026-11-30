@@ -4,6 +4,7 @@ import type {
   ConnectionState,
   DiscoveryState,
   HostInfo,
+  OutgoingMessage,
   Run,
   Task,
   Transcript,
@@ -11,10 +12,13 @@ import type {
 } from "@clawtrate/core";
 import {
   browserUse,
+  isSteerRow,
   isTerminal,
   lastSaidItem,
   LIVE_UPDATES_NOT_STARTED,
+  noReplyWords,
   replyAwaited,
+  unansweredMessage,
   updateNoticeLine,
   updateNoticeScope,
 } from "@clawtrate/core";
@@ -46,9 +50,12 @@ import {
 import { Composer, reachable, type NeedsYou, type Notice } from "./Composer.tsx";
 import {
   currentRun,
+  endingPlace,
+  lifecycleWords,
   outgoingBubbles,
   saidErrorRow,
   statusLineFor,
+  steersOutside,
   userMessageAfter,
   type StatusLineView,
 } from "./live.ts";
@@ -90,11 +97,14 @@ import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx
 function Turn({
   taskKey,
   item,
+  steered = item.steered === true,
   incomplete = false,
   starter = null,
 }: {
   taskKey: string;
   item: TranscriptItem;
+  /** The gateway took this message of the person's into a run (`isSteerRow`). */
+  steered?: boolean;
   incomplete?: boolean;
   /** Who started the task, for the brief it wrote (F-565). */
   starter?: Starter | null;
@@ -144,7 +154,7 @@ function Turn({
           />
         </MessageUnit>
       )}
-      {item.steered && (
+      {steered && role === "user" && (
         <div className="msg-caption">
           <span>Steer</span>
         </div>
@@ -152,6 +162,50 @@ function Turn({
       {incomplete && <IncompleteCaption />}
     </div>
   );
+}
+
+/**
+ * Where a finished run that history holds draws its ending (#1244): before the item `at` (null:
+ * last), or in the foot under the steers of it history doesn't hold yet (`foot`, non-empty); and,
+ * either way, the row of it the ending speaks for (`cutRow`).
+ */
+export function historyEnding(
+  run: Run,
+  transcript: Transcript,
+): { at: string | null; foot: OutgoingMessage[]; cut: ReturnType<typeof cutRow> } {
+  const at = endingPlace(run, transcript);
+  return { at, foot: steersOutside(run, transcript), cut: cutRow(run, transcript.items, at) };
+}
+
+/**
+ * The row of a stopped or failed run that history holds, between its message and `at`, that its
+ * ending speaks for: its last text, when the gateway wrote the failure as that row (`echo`, the
+ * card says it once), or a reply the gateway had not reported complete (`incomplete`).
+ */
+export function cutRow(
+  run: Run,
+  items: readonly TranscriptItem[],
+  at: string | null,
+): { kind: "echo" | "incomplete"; itemId: string } | null {
+  if (run.state !== "stopped" && run.state !== "failed") return null;
+  const group = items.slice(
+    items.findIndex((item) => item.id === run.anchorItemId) + 1,
+    at === null ? undefined : items.findIndex((item) => item.id === at),
+  );
+  const last = [...group]
+    .reverse()
+    .find(
+      (item) =>
+        item.role === "assistant" &&
+        item.runless !== true &&
+        item.blocks.some((block) => block.kind === "text" && block.text.trim()),
+    );
+  if (!last) return null;
+  if (run.state === "failed" && echoesError(last, run))
+    return last.blocks.every((block) => block.kind === "text")
+      ? { kind: "echo", itemId: last.id }
+      : null;
+  return run.textComplete ? null : { kind: "incomplete", itemId: last.id };
 }
 
 /** A history item whose visible text is exactly a failed run's error: the gateway's own row of it. */
@@ -514,6 +568,7 @@ function TranscriptView({
           <Turn
             taskKey={task.key}
             item={item}
+            steered={isSteerRow(item, transcript)}
             incomplete={live.incomplete.has(item.id)}
             starter={starter}
           />
@@ -656,6 +711,15 @@ function itemIdentity(itemId: string | undefined): string {
   return itemId?.replace(/:\d+$/, "") ?? "";
 }
 
+/** Under the person's message a run took and never answered: one quiet line (#1244). */
+function NoReplyLine({ bot }: { bot: Bot }) {
+  return (
+    <div className="event-line" data-testid="no-reply">
+      {noReplyWords(bot.name)}
+    </div>
+  );
+}
+
 /** What the engine holds beyond history, laid out for the transcript. */
 type LiveParts = {
   bot: Bot;
@@ -754,13 +818,22 @@ export function buildLive(
       run.state !== "cancelled" &&
       (run === active || heldByEngine(run, transcript) || run.anchorItemId === null),
   );
+  // A finished run with a steer history doesn't hold yet draws its ending in the foot, under it.
+  const afterSteers: Run[] = [];
   for (const run of transcript.runs) {
     // Wherever the run's card is drawn, so search, which leaves out the same rows, agrees (#723).
     const said = saidErrorRow(run);
     if (said) echoes.add(said);
     if (footRuns.includes(run) || run.anchorItemId === null) continue;
-    // A finished run that history holds: its ending sits under its turn.
-    const at = nextUser(run.anchorItemId);
+    // A finished run that history holds: its ending sits under its turn, after every message
+    // sent into it (#1244).
+    const { at, foot: outside, cut } = historyEnding(run, transcript);
+    if (cut?.kind === "echo") echoes.add(cut.itemId);
+    else if (cut?.kind === "incomplete") incomplete.add(cut.itemId);
+    if (outside.length > 0) {
+      afterSteers.push(run);
+      continue;
+    }
     const list = endingsBefore.get(at) ?? [];
     list.push(
       <RunEnding
@@ -770,6 +843,9 @@ export function buildLive(
         transcript={transcript}
         taskKey={task.key}
       />,
+      ...(unansweredMessage(run, transcript) !== null
+        ? [<NoReplyLine key={`no-reply-${run.id}`} bot={bot} />]
+        : []),
       <RunLine
         key={`line-${run.id}`}
         run={run}
@@ -778,25 +854,6 @@ export function buildLive(
       />,
     );
     endingsBefore.set(at, list);
-    if (run.state === "stopped" || run.state === "failed") {
-      const group = transcript.items.slice(
-        transcript.items.findIndex((item) => item.id === run.anchorItemId) + 1,
-        at === null ? undefined : transcript.items.findIndex((item) => item.id === at),
-      );
-      const last = [...group]
-        .reverse()
-        .find(
-          (item) =>
-            item.role === "assistant" &&
-            item.runless !== true &&
-            item.blocks.some((block) => block.kind === "text" && block.text.trim()),
-        );
-      // The gateway writes a failure as the run's last row, its text the error itself: the
-      // card says it, once. Otherwise only a reply the gateway had not reported complete was cut.
-      if (last && run.state === "failed" && echoesError(last, run)) {
-        if (last.blocks.every((block) => block.kind === "text")) echoes.add(last.id);
-      } else if (last && !run.textComplete) incomplete.add(last.id);
-    }
   }
 
   const bubble = (id: string) => {
@@ -814,6 +871,29 @@ export function buildLive(
       />,
     );
   };
+
+  for (const run of afterSteers) {
+    for (const message of steersOutside(run, transcript)) bubble(message.id);
+    signature.push(`${run.id}:${run.state}`);
+    const anchor = run.anchorItemId!;
+    foot.push(
+      <RunEnding
+        key={`end-${run.id}`}
+        run={run}
+        bot={bot}
+        transcript={transcript}
+        taskKey={task.key}
+      />,
+      <RunLine
+        key={`line-${run.id}`}
+        run={run}
+        notes={
+          shown.has(anchor) && isTerminal(run.state) ? notesAfter(anchor, nextUser(anchor)) : []
+        }
+        botName={bot.name}
+      />,
+    );
+  }
 
   const engineRuns: Run[] = [];
   for (const run of footRuns) {
@@ -938,22 +1018,6 @@ function needsYouOf(
     return { kind: "approval", text: `${bot.name} needs your approval to run a command` };
   if (oldest?.kind === "question")
     return { kind: "question", text: `${bot.name} asked you a question` };
-  return null;
-}
-
-/** The lifecycle words the announcer speaks for a run (section 2). */
-function lifecycleWords(bot: Bot, run: Run | undefined, last: Run | undefined): string | null {
-  if (run) {
-    if (run.state === "stopping") return "Stopping";
-    if (run.state === "waiting" || run.pendingCards.length > 0)
-      return `${bot.name} is waiting for you`;
-    return `${bot.name} is working`;
-  }
-  // An ending nothing established is not announced as one.
-  if (!last || !last.outcomeKnown) return null;
-  if (last.state === "stopped") return "Stopped";
-  if (last.state === "completed") return `${bot.name} finished`;
-  if (last.state === "failed") return `${bot.name} couldn't finish`;
   return null;
 }
 

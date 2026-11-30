@@ -30,11 +30,14 @@ export function Avatar({
   size,
   primary = false,
   state = "idle",
+  animate = true,
 }: {
   bot: Bot;
   size: number;
   primary?: boolean;
   state?: string;
+  /** False holds the creature still, as with Reduce Motion on. */
+  animate?: boolean;
 }) {
   const { c } = useTheme();
   const { id, avatarUrl } = bot;
@@ -47,6 +50,7 @@ export function Avatar({
       variation={variation}
       size={size}
       state={state}
+      animate={animate}
     />
   );
 

@@ -58,7 +58,7 @@ import {
   HAND_OFF_HIDDEN,
   HAND_OFF_PARTNER,
 } from "./scenarios.ts";
-import { startedTaskReply } from "./scripts.ts";
+import { NO_REPLY_WRITTEN, startedTaskReply } from "./scripts.ts";
 import { FILES_BOT, PICTURE_PATH, trailMap } from "./seed-files.ts";
 import {
   ATTACH_NOTE,
@@ -1621,6 +1621,24 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
     },
   },
   {
+    name: "the silent token alone",
+    covers: ["#say-nothing"],
+    run: async (h) => {
+      const view = await h.run("plain", await h.session("main", "say-nothing"), "#say-nothing");
+      view.expectCalls([]);
+      if (shape().silentReplyEndsTurn) {
+        // The gateway takes the silent token as the answer: one model call, an end with no message.
+        same(view.lifecycle("start").length, 1, "model attempts in the run");
+        view.expectEnd("final", "");
+      } else {
+        // The gateway asks the model again for a visible answer; that ask has no script.
+        expect(view.lifecycle("start").length > 1, "the gateway asked again");
+        view.expectEnd("final", null);
+        expect(view.finalText().startsWith(NO_REPLY_WRITTEN), "the answer to the second ask");
+      }
+    },
+  },
+  {
     name: "reasoning, tool, reasoning, tool, text",
     covers: ["#steps"],
     run: async (h) => {
@@ -1805,6 +1823,63 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
         same(streamed, scriptedFinalText("#text"), "the queued turn's streamed reply");
         second.expectEnd("final", null);
       }
+    },
+  },
+  {
+    // #1299: Clawtrate sends a message again under its own id; the gateway answers by its input.
+    name: "a queued message sent again under its own id, then after a stop",
+    covers: ["#slow"],
+    run: async (h) => {
+      const key = await h.session("main", "resend-same-id");
+      const first = await h.start("plain", key, "#slow 12");
+      await h
+        .op("plain")
+        .waitFor(
+          "the first run's reasoning",
+          (e) => isAgent("thinking")(e) && rec(e.payload).runId === first.runId,
+        );
+      const params = {
+        sessionKey: key,
+        message: "#text",
+        idempotencyKey: `resend-${Date.now().toString(36)}`,
+        queueMode: "followup",
+      };
+      const send = () =>
+        h
+          .op("plain")
+          .request("chat.send", params)
+          .then(
+            (ok) => ({ ok }),
+            (error: { gatewayCode?: string; details?: unknown }) => ({ error }),
+          );
+      const from = h.op("plain").lastSeq;
+      expect("ok" in (await send()), "the queued message is taken");
+      // Still queued, its sender still connected: the gateway says it is under way.
+      const again = await send();
+      same(again, { ok: { runId: params.idempotencyKey, status: "in_flight" } }, "sent again");
+      // The stop ends the run and, where the gateway says so, the input queued behind it.
+      const stop = await h.op("plain").request("chat.abort", { sessionKey: key });
+      const stoppedIds = Array.isArray(stop.runIds) ? stop.runIds : [];
+      expect(stop.aborted === true && stoppedIds.includes(first.runId), "the stop ends the run");
+      if (shape().resendStoppedRefused)
+        expect(stoppedIds.includes(params.idempotencyKey), "the stop ends the queued input");
+      await h.wait(first, 30_000);
+      first.expectCalls([]);
+      first.expectEnd("aborted", null);
+      // The queued input never runs: it ends aborted, under its own id.
+      const queued = await h.wait(new RunView(h.op("plain"), params.idempotencyKey, key, from));
+      queued.expectCalls([]);
+      queued.expectEnd("aborted", null);
+      // Stopped before it ran: 2026.11.12 refuses the id; earlier versions answer the first send.
+      const stopped = await send();
+      if (shape().resendStoppedRefused) {
+        const error = "error" in stopped ? stopped.error : {};
+        same(
+          [error.gatewayCode, rec(error.details).reason],
+          ["INVALID_REQUEST", "chat-input-cancelled"],
+          "sent again after the stop",
+        );
+      } else expect("ok" in stopped, "sent again after the stop, it is answered");
     },
   },
   {

@@ -1,4 +1,5 @@
-// The phone's settings, where what it read is kept (`reads.ts`).
+// The phone's settings, where what it read is kept (`reads.ts`), and its own arrangement of
+// Home (`arrangements.ts`).
 
 import { Settings } from "react-native";
 import type { ReadsStore } from "./reads.ts";
