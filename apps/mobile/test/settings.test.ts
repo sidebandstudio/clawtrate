@@ -6,6 +6,7 @@
 import {
   figureOf,
   initialState,
+  MAX_LIMIT_TEXT_CHARS,
   parseLimits,
   type BridgeCommand,
   type ClawtrateState,
@@ -24,6 +25,7 @@ import { Settings } from "../src/screens/Settings.tsx";
 import { Access } from "../src/components/Access.tsx";
 import { CLEARTEXT_WORDS } from "../src/presentation/connect-words.ts";
 import { createSwitchSaves } from "../src/switch-saves.ts";
+import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { themeFor, ThemeContext } from "../src/theme/index.ts";
 import { DARK, TOUCH } from "../src/theme/tokens.ts";
 import type { Panes } from "../src/presentation/panes.ts";
@@ -114,6 +116,7 @@ function settings(
       { value: runtime },
       createElement(Settings, {
         state: { ...initialState, connection, ...shown },
+        now: 0,
         visible,
         onClose: () => {},
         onForget: () => {},
@@ -434,7 +437,10 @@ function readUsage(command: BridgeCommand): unknown {
   } satisfies UsageReport;
 }
 
-async function usageSettings(handle = async (command: BridgeCommand) => readUsage(command)) {
+async function usageSettings(
+  handle = async (command: BridgeCommand) => readUsage(command),
+  token = "fixture-secret",
+) {
   const send = vi.fn(handle);
   let state: ClawtrateState = {
     ...initialState,
@@ -450,12 +456,15 @@ async function usageSettings(handle = async (command: BridgeCommand) => readUsag
   };
   let layout: Panes = { kind: "stack" };
   let visible = true;
-  const redact = (text: string) => text.replaceAll("fixture-secret", "•••");
+  let now = Date.UTC(2026, 10, 29, 12);
+  const secrets = createSecrets();
+  secrets.learn("connection", JSON.stringify({ token }));
   const runtime = {
     send,
-    redact,
+    redact: secrets.redact,
+    redactExcerpt: secrets.excerpt,
     client: { store: { get: () => state } },
-    saves: createSwitchSaves(send, redact),
+    saves: createSwitchSaves(send, secrets.redact),
   } as unknown as Runtime;
   const tree = () =>
     createElement(
@@ -466,6 +475,7 @@ async function usageSettings(handle = async (command: BridgeCommand) => readUsag
         { value: themeFor("dark") },
         createElement(Settings, {
           state,
+          now,
           layout,
           visible,
           fullScreen: layout.kind === "split",
@@ -492,11 +502,18 @@ async function usageSettings(handle = async (command: BridgeCommand) => readUsag
     async render(next: {
       layout?: Panes;
       visible?: boolean;
+      now?: number;
+      bots?: ClawtrateState["bots"];
       connection?: Partial<ClawtrateState["connection"]>;
     }) {
       if (next.layout) layout = next.layout;
       visible = next.visible ?? visible;
-      state = { ...state, connection: { ...state.connection, ...next.connection } };
+      now = next.now ?? now;
+      state = {
+        ...state,
+        bots: next.bots ?? state.bots,
+        connection: { ...state.connection, ...next.connection },
+      };
       await act(async () => renderer.update(tree()));
     },
     dispose: () => act(() => renderer.unmount()),
@@ -606,6 +623,86 @@ describe("Usage in iPhone Settings", () => {
       older = true;
       await screen.button("usage-retry");
       expect(screen.text()).toContain("This gateway doesn't report usage.");
+    } finally {
+      screen.dispose();
+    }
+  });
+
+  it("F-235: scrubs a credential fragment at the provider error limit", async () => {
+    const token = "synthetic-test-credential-0123456789";
+    const prefix = "Provider returned an error. ".padEnd(MAX_LIMIT_TEXT_CHARS - 12, ".");
+    const limits = parseLimits({
+      providers: [{ provider: "example", displayName: "Example provider", error: prefix + token }],
+    });
+    expect(limits.providers[0]?.error).toBe(prefix + token.slice(0, 12));
+    const screen = await usageSettings(
+      async (command) => (command.type === "readUsageLimits" ? limits : readUsage(command)),
+      token,
+    );
+    try {
+      await screen.button("usage-open");
+      const shown = textOf(screen.byId("usage-screen"));
+      expect(shown).not.toContain(token.slice(0, 12));
+      expect(shown).toContain(prefix + REDACTED);
+    } finally {
+      screen.dispose();
+    }
+  });
+
+  it("rereads Today when the local date or time zone changes", async () => {
+    const original = new Intl.DateTimeFormat().resolvedOptions();
+    const zone = vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions");
+    zone.mockReturnValue({ ...original, timeZone: "UTC" });
+    const screen = await usageSettings();
+    const reports = () =>
+      screen.send.mock.calls
+        .map(([call]) => call)
+        .filter((call) => call.type === "readUsage")
+        .filter((call) => call.period === "today");
+    try {
+      await screen.render({ now: Date.UTC(2026, 10, 29, 23, 59) });
+      await screen.button("usage-open");
+      await screen.button("usage-period-today");
+      expect(reports()).toHaveLength(1);
+      await screen.render({ now: Date.UTC(2026, 10, 30, 0, 1) });
+      expect(reports()).toHaveLength(2);
+      zone.mockReturnValue({ ...original, timeZone: "Europe/Berlin" });
+      await screen.render({});
+      expect(reports()).toHaveLength(3);
+      expect(reports().at(-1)?.timeZone).toBe("Europe/Berlin");
+    } finally {
+      screen.dispose();
+      zone.mockRestore();
+    }
+  });
+
+  it("F-237: rereads the overview when the roster arrives", async () => {
+    let rosterArrived = false;
+    const screen = await usageSettings(async (command) => {
+      const result = readUsage(command);
+      return command.type === "readUsage" && !rosterArrived
+        ? { ...(result as UsageReport), bots: [] }
+        : result;
+    });
+    try {
+      await screen.button("usage-open");
+      expect(() => screen.byId("usage-bot-pip")).toThrow();
+      rosterArrived = true;
+      await screen.render({
+        bots: [
+          {
+            id: "pip",
+            name: "Example bot",
+            emoji: null,
+            avatarUrl: null,
+            theme: null,
+            model: null,
+            isDefault: false,
+          },
+        ],
+      });
+      expect(screen.send.mock.calls.filter(([call]) => call.type === "readUsage")).toHaveLength(2);
+      expect(textOf(screen.byId("usage-bot-pip"))).toContain("Example bot");
     } finally {
       screen.dispose();
     }

@@ -7,10 +7,9 @@ import {
   type UsagePeriod,
   type UsageReport,
 } from "@clawtrate/core";
-import { deviceTimeZone } from "../../../packages/ui/src/usage/words.ts";
 
 type Send = <C extends BridgeCommand>(command: C) => Promise<BridgeResultFor<C>>;
-type Request = { stamp: GatewayStamp; botId: string | null; period: UsagePeriod };
+type Request = { stamp: GatewayStamp; botId: string | null; period: UsagePeriod; timeZone: string };
 export type UsageResult<T> =
   | { status: "ready"; value: T }
   | { status: "unavailable" }
@@ -67,7 +66,7 @@ export function createUsageReader() {
   let pending = Promise.resolve();
   return (
     send: Send,
-    { stamp, botId, period }: Request,
+    { stamp, botId, period, timeZone }: Request,
     current: () => boolean,
     safeError: (error: unknown) => string,
   ): Promise<UsageRead | null> => {
@@ -78,7 +77,6 @@ export function createUsageReader() {
           ? await result(() => send({ type: "readUsageLimits", stamp }), safeError)
           : null;
       if (!current()) return null;
-      const timeZone = deviceTimeZone();
       const report = await result(
         () => send({ type: "readUsage", stamp, botId, period, timeZone, detail: botId !== null }),
         safeError,

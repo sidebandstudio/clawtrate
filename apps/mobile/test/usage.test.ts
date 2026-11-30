@@ -37,7 +37,7 @@ function report(read: Read): UsageReport {
 }
 
 const stamp = { gatewayId: "gateway", target: 1 };
-const request = { stamp, botId: "pip", period: "week" } as const;
+const request = { stamp, botId: "pip", period: "week", timeZone: "UTC" } as const;
 const clean = (error: unknown) => safeUsageError(error, null, (text) => text);
 
 /** Use the command's result type at the boundary, as the real bridge does. */
@@ -72,7 +72,6 @@ describe("iPhone usage reads", () => {
         ...request,
         stamp: on,
         detail: false,
-        timeZone: "UTC",
       } as const;
       const stale = { ...on, target: on.target + 1 };
       await expect(session.apply({ ...limitCommand, stamp: stale })).rejects.toThrow();

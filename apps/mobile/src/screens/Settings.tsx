@@ -166,6 +166,7 @@ function DeviceSwitchRow({ setting, shown }: { setting: DeviceSwitch; shown: boo
 
 export function Settings({
   state,
+  now,
   visible,
   onClose,
   onForget,
@@ -173,6 +174,7 @@ export function Settings({
   fullScreen = false,
 }: {
   state: Pick<ClawtrateState, "connection" | "discovery" | "bots" | DeviceSwitch["stateKey"]>;
+  now: number;
   layout?: Panes;
   fullScreen?: boolean;
   visible: boolean;
@@ -448,6 +450,7 @@ export function Settings({
           {header(USAGE_TITLE, usage.botId === null ? W.title : USAGE_TITLE)}
           <Usage
             state={state}
+            now={now}
             botId={usage.botId}
             period={usage.period}
             onPeriod={(period) => setUsage({ ...usage, period })}

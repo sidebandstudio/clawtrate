@@ -1,4 +1,5 @@
 import {
+  dateIn,
   gatewayStamp,
   sameStamp,
   type ClawtrateState,
@@ -17,6 +18,7 @@ import {
   BREAKDOWN_UNAVAILABLE,
   costHint,
   costValue,
+  deviceTimeZone,
   figureLine,
   full,
   LIMITS_ERROR,
@@ -261,25 +263,39 @@ function BotList({
 
 export function Usage({
   state,
+  now,
   botId,
   period,
   onPeriod,
   onBot,
 }: {
   state: Pick<ClawtrateState, "connection" | "discovery" | "bots">;
+  now: number;
   botId: string | null;
   period: UsagePeriod;
   onPeriod: (period: UsagePeriod) => void;
   onBot: (id: string) => void;
 }) {
   const { c } = useTheme();
-  const { client, send, redact } = useRuntime();
+  const { client, send, redact, redactExcerpt } = useRuntime();
   const { connection } = state;
   const opened = useOpenedOn(connection);
   const foreground = useInFront(true);
   const { target, gatewayId, connectedAt, gatewayUrl, status } = connection;
   const [attempt, setAttempt] = useState({ id: 0, pull: false });
-  const key = JSON.stringify([target, gatewayId, connectedAt, status, botId, period, attempt.id]);
+  const timeZone = deviceTimeZone();
+  const key = JSON.stringify([
+    target,
+    gatewayId,
+    connectedAt,
+    status,
+    botId,
+    period,
+    dateIn(now, timeZone),
+    timeZone,
+    botId === null ? state.bots.map((bot) => bot.id).sort() : null,
+    attempt.id,
+  ]);
   const [answer, setAnswer] = useState<{ key: string; read: UsageRead | null }>({
     key,
     read: null,
@@ -303,7 +319,7 @@ export function Usage({
         sameStamp(opened, gatewayStamp(now))
       );
     };
-    void readUsage(send, { stamp: opened, botId, period }, current, (error) =>
+    void readUsage(send, { stamp: opened, botId, period, timeZone }, current, (error) =>
       safeUsageError(error, gatewayUrl, redact),
     ).then((read) => {
       if (read && current()) setAnswer({ key, read });
@@ -323,6 +339,7 @@ export function Usage({
     period,
     redact,
     send,
+    timeZone,
   ]);
 
   const fresh = sameGateway && status === "connected" && answered ? answer.read : null;
@@ -361,7 +378,7 @@ export function Usage({
           {fresh?.limits?.status === "ready" ? (
             <LimitList
               limits={fresh.limits.value}
-              clean={(text) => safeUsageError(text, gatewayUrl, redact)}
+              clean={(text) => safeUsageError(text, gatewayUrl, redactExcerpt)}
             />
           ) : fresh?.limits?.status === "unavailable" ? (
             <Note>This gateway doesn't report provider limits.</Note>
