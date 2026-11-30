@@ -2401,6 +2401,52 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       ),
   },
   {
+    // Clawtrate's guide tells the Main Bot this (#1444); the scripted model plays it for any bot.
+    name: "a new bot asked for: two question cards, then the request block",
+    covers: ["#make-bot"],
+    run: async (h) => {
+      const key = await h.session("pip", "make-bot");
+      const view = await h.start("questions", key, "#make-bot");
+      const first = await question(h, key);
+      same(
+        rec((first.questions as JsonRecord[])[0]).questionId,
+        "name",
+        "the first card asks the name",
+      );
+      await answer(h, first, { name: ["Wren"] });
+      const second = rec(
+        (
+          await h
+            .op("questions")
+            .waitFor(
+              `a second question in ${key}`,
+              (e) =>
+                e.event === "question.requested" &&
+                rec(e.payload).sessionKey === key &&
+                rec(e.payload).id !== first.id,
+              30_000,
+            )
+        ).payload,
+      );
+      same(
+        rec((second.questions as JsonRecord[])[0]).questionId,
+        "job",
+        "the second card asks the job",
+      );
+      const job = "Keeps my reading list and tells me what to read next.";
+      await answer(h, second, { job: [job] });
+      await h.wait(view);
+      view.expectEnd("final", "I've asked Clawtrate to make it.");
+      const write = view.result("write");
+      same(write.isError, false, "the request's write");
+      const file = rec(
+        rec(await h.op("plain").request("agents.files.get", { agentId: "pip", name: "NEW-BOT.md" }))
+          .file,
+      );
+      same(file.content, `Name: Wren\nJob: ${job}\n`, "the request block");
+    },
+  },
+  {
     name: "a question answered in free text",
     covers: ["#ask-text"],
     run: (h) =>
