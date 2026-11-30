@@ -5,9 +5,10 @@
 // interface: the screens are the visual checks'.
 //
 // A development gateway listens only on loopback, so first it makes no code. Then the instance
-// is given a made-up plain address with its own CLI, and no code is shown: Clawtrate's phone
-// refuses one. Then a made-up encrypted public origin, and the gateway makes limited codes; a
-// stamp read on the connection before the gateway restarted makes none. The
+// is given a made-up plain local address with its own CLI (`gateway.remote.url`, which a gateway in
+// local mode only names in its codes), and no code is shown: Clawtrate's phone refuses one. Then
+// that address is removed and a made-up encrypted public origin set, and the gateway makes limited
+// codes; a stamp read on the connection before the gateway restarted makes none. The
 // phone is Clawtrate's core client in this process, redeeming the code; every development
 // instance keeps local auto-approval off, so its request waits as one from a phone does, and the
 // desktop approves it by the phone's own code. A device that says it is OpenClaw's own phone app
@@ -55,8 +56,8 @@ const record: RunRecord = {
 const PHONE = `e2e-${record.run}-phone`;
 /** Made up: the address the instance says it has, which nothing here dials. */
 const ORIGIN = "https://phone.clawtrate.test";
-/** Made up: a plain local address, which Clawtrate's phone refuses. */
-const PLAIN_ORIGIN = "http://phone-lan.clawtrate.test";
+/** Made up: a plain local-network address, which Clawtrate's phone refuses. Nothing dials it. */
+const PLAIN_ADDRESS = "ws://phone-lan.local:18888";
 
 const flip = (bytes: Uint8Array) => Uint8Array.from(bytes, (byte) => byte ^ 0x5a);
 const box: SecretBox = {
@@ -122,15 +123,10 @@ async function makeCode() {
   return answer.code;
 }
 
-/** Set the instance's public origin with its own CLI; the gateway restarts if it must. */
-async function setOrigin(origin: string) {
-  const set = await openInstance(PHONE).runner.run([
-    "config",
-    "set",
-    "gateway.publicOrigin",
-    origin,
-  ]);
-  expect(set.status).toBe(0);
+/** Change the instance's settings with its own CLI; the gateway restarts if it must. */
+async function config(...args: string[]) {
+  const changed = await openInstance(PHONE).runner.run(["config", ...args]);
+  expect(changed.status).toBe(0);
 }
 
 /** Ask for a code until the gateway answers with anything but loopback, on a live connection. */
@@ -224,7 +220,7 @@ test("F-506: a gateway that listens only on loopback makes no code; the host ask
 
 test("F-506: a plain local address gives no code that Clawtrate's phone would refuse", async () => {
   test.setTimeout(240_000);
-  await setOrigin(PLAIN_ORIGIN);
+  await config("set", "gateway.remote.url", PLAIN_ADDRESS);
   // The gateway takes its new setting, restarting if it must; the desktop reconnects by itself.
   expect((await codeAfterOrigin()).kind).toBe("unusable-address");
 });
@@ -233,7 +229,8 @@ test("F-506: with an encrypted address, the gateway makes a limited code, and a 
   test.setTimeout(240_000);
   // A stamp read on the connection before the gateway restarts with its new address.
   const before = stampNow();
-  await setOrigin(ORIGIN);
+  await config("unset", "gateway.remote.url");
+  await config("set", "gateway.publicOrigin", ORIGIN);
   const answer = await codeAfterOrigin();
   expect(answer.kind).toBe("made");
   const made = (answer as Extract<typeof answer, { kind: "made" }>).code;
