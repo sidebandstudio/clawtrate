@@ -605,10 +605,10 @@ describe("drafts (F-073)", () => {
       returned: string[];
     } | null;
   /** Core's state as the drafts follow it, changed by the test. */
-  function core(gatewayId: string | null = "gw-1", target = 1) {
+  function core(gatewayId: string | null = "gw-1", target = 1, gatewayUrl: string | null = null) {
     let now: ClawtrateState = {
       ...initialState,
-      connection: { ...initialState.connection, gatewayId, target },
+      connection: { ...initialState.connection, gatewayId, target, gatewayUrl },
     };
     const listeners = new Set<() => void>();
     return {
@@ -995,6 +995,26 @@ describe("drafts (F-073)", () => {
     const drafts = createDrafts(kept);
     await drafts.ready;
     expect(drafts.get(A)).toBe("Continue\nCheck the disk\nContinue");
+  });
+
+  it("F-389: an unnamed address cannot use the preceding address's private draft slot", async () => {
+    const urlA = "wss://first.example.test";
+    const urlB = "wss://second.example.test";
+    const state = core("gw-1", 1, urlA);
+    const drafts = createDrafts(memoryStorage(), state);
+    await drafts.ready;
+    drafts.set(A, "Private to the first address");
+    state.change((s) => ({ ...s, connection: { ...s.connection, target: 2 } }));
+    state.change((s) => ({
+      ...s,
+      connection: { ...s.connection, gatewayUrl: urlB, gatewayId: null },
+      transcripts: { [KEY]: transcript({ outbox: [] }) },
+    }));
+    const slot = drafts.place(state.get().connection, KEY).key;
+    expect(slot).not.toBe(A);
+    expect(drafts.get(slot)).toBe("");
+    drafts.set(slot, "Only on the second address");
+    expect(drafts.get(A)).toBe("Private to the first address");
   });
 
   it("while a connection says who its gateway is again, are still the gateway's it last confirmed in this launch", () => {
