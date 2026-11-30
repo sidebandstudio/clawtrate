@@ -552,10 +552,10 @@ export const LIVE_UPDATES_NOT_STARTED = "Live updates for this task couldn't be 
 const IDENTITY_RETRIES = 4;
 const IDENTITY_RETRY_MS = 500;
 
-/** Why a write stamped on an earlier connection target is not sent (`requireSameGateway`). */
 /** A task's model change whose fresh read couldn't tell whether a turn runs: nothing was written. */
 export const TASK_TURN_UNREAD =
   "Couldn't read whether this task's turn has ended. Nothing was changed.";
+/** Why a write stamped on an earlier connection target is not sent (`requireSameGateway`). */
 export const CONNECTION_CHANGED =
   "The connection changed since this screen was read, so nothing was sent. Look again, then try again.";
 /** Why a write stamped with one gateway's identity is not sent to another (`requireSameGateway`). */
