@@ -115,7 +115,12 @@ export const initialGatewaySettings: GatewaySettingsState = {
 };
 
 /** What `change` did with an edit. */
-export type SettingChange = "staged" | "unstaged" | "applied";
+/**
+ * What `change` did with an edit: it waits (`staged`), left the foot (`unstaged`), was written and
+ * a read showed it running (`applied`), was written and not confirmed (`unconfirmed`), or a newer
+ * edit of the same setting took its place before it finished (`superseded`).
+ */
+export type SettingChange = "staged" | "unstaged" | "applied" | "unconfirmed" | "superseded";
 
 export type GatewaySettingsContext = {
   request(method: string, params: unknown): Promise<unknown>;
@@ -327,7 +332,14 @@ export type SettingControl =
 export function controlOf(node: unknown): SettingControl | null {
   const schema = asRecord(node);
   if (!schema) return null;
-  if (schema.type === "boolean" && !("enum" in schema) && !("anyOf" in schema))
+  // A boolean the schema limits to one value (`const`, an `enum` or alternatives) is no switch.
+  if (
+    schema.type === "boolean" &&
+    !("const" in schema) &&
+    !("enum" in schema) &&
+    !("anyOf" in schema) &&
+    !("oneOf" in schema)
+  )
     return { kind: "switch" };
   const plain = (each: unknown): each is string | number =>
     typeof each === "string" || (typeof each === "number" && Number.isFinite(each));
@@ -454,6 +466,10 @@ export const NOT_CHECKED =
   "Clawtrate couldn't check this setting with OpenClaw. Nothing was changed.";
 /** Every setting but a switch or a choice, and every value that isn't one it takes. */
 export const CANT_CHANGE_HERE = "Clawtrate can't change that setting here yet.";
+/** More settings changed at once than are followed. */
+const TOO_MANY_EDITS = "Too many changes are under way. Try again in a moment.";
+/** The most settings with an edit under way at once. */
+export const MAX_EDITS_UNDER_WAY = 32;
 /** Said in place of OpenClaw's words when they aren't safe to show. */
 export const REFUSED = "OpenClaw refused this change. Nothing was changed.";
 /** What was waiting changed while a save read the config: nothing is sent. */
@@ -480,6 +496,10 @@ export class GatewaySettingsEngine {
   private schemaEpoch: number | null = null;
   /** Each listed setting's `reloadKind`, looked up when it is first shown on that connection. */
   private readonly reloads = new Map<string, string | null>();
+  /** The newest edit received for each setting with one under way: an older one changes nothing. */
+  private readonly latest = new Map<string, number>();
+  /** The edits received, counted. */
+  private edits = 0;
 
   private readonly ctx: GatewaySettingsContext;
 
@@ -556,10 +576,20 @@ export class GatewaySettingsEngine {
     label?: string | null,
     beforeSend?: (sent: boolean) => void,
   ): Promise<SettingChange> {
+    // The newest edit of a setting wins: from the moment it arrives, any older one still under way
+    // changes nothing when it finishes.
+    if (!this.latest.has(path) && this.latest.size >= MAX_EDITS_UNDER_WAY)
+      throw new Error(TOO_MANY_EDITS);
+    const edit = (this.edits += 1);
+    this.latest.set(path, edit);
+    const newest = () => this.latest.get(path) === edit;
     try {
-      return await this.changeNow(path, value, shown, label, beforeSend);
+      return await this.changeNow(path, value, shown, label, beforeSend, newest);
     } catch (error) {
+      if (!newest()) return "superseded";
       throw kept(error);
+    } finally {
+      if (newest()) this.latest.delete(path);
     }
   }
 
@@ -569,6 +599,7 @@ export class GatewaySettingsEngine {
     shown: ReadValue,
     label?: string | null,
     beforeSend?: (sent: boolean) => void,
+    newest: () => boolean = () => true,
   ): Promise<SettingChange> {
     this.requireAdmin();
     const problem = settingPathProblem(path);
@@ -612,6 +643,8 @@ export class GatewaySettingsEngine {
       throw new Error(CANT_CHANGE_HERE);
     beforeSend?.(false);
     if (this.resets !== resets) throw new Error("The connection changed before saving.");
+    // A newer edit of this setting arrived while this one looked it up: it has the say.
+    if (!newest()) return "superseded";
     const name = cut(
       label?.trim() || hint.label || path.split(".").at(-1)!,
       MAX_SETTING_LABEL_CHARS,
@@ -623,12 +656,21 @@ export class GatewaySettingsEngine {
       if (!sameValue(current, shown)) throw new Error(CHANGED_SINCE_SHOWN);
       if (this.writing || this.saveUnderWay()) throw new Error(SAVE_UNDER_WAY);
       this.writing = true;
+      let id: string | null;
       try {
-        await this.write([{ path, label: name, value }], read, false, beforeSend);
+        id = await this.write([{ path, label: name, value }], read, false, beforeSend);
       } finally {
         if (this.resets === resets) this.writing = false;
       }
-      return "applied";
+      // A choice for this setting that waited is replaced by the one written now: it is retired.
+      if (this.resets === resets)
+        this.ctx.update((state) => ({
+          ...state,
+          staged: state.staged.filter((each) => each.path !== path),
+        }));
+      // Applied only when a read showed it running; otherwise said as not confirmed.
+      const save = this.ctx.get().save;
+      return save?.id === id && save.status === "saved" ? "applied" : "unconfirmed";
     }
     this.refuseOverlap(path);
     // Still the connection the screen was drawn on, as the edit is kept.
@@ -810,7 +852,7 @@ export class GatewaySettingsEngine {
     restart: boolean,
     beforeSend?: (sent: boolean) => void,
     stillWaiting: () => boolean = () => true,
-  ): Promise<void> {
+  ): Promise<string | null> {
     const ctx = this.ctx;
     const resets = this.resets;
     const gatewayId = ctx.gatewayNow();
@@ -860,6 +902,8 @@ export class GatewaySettingsEngine {
       acknowledged = true;
     } catch (error) {
       if (!certainRefusal(error)) {
+        // An answer from an earlier gateway or connection removes nothing of this one's.
+        if (retired()) return null;
         // The answer was lost: the write may have landed. It is read back, never sent again.
         ctx.update((state) => ({ ...state, staged: withoutWritten(state.staged, edits) }));
       } else {
@@ -894,7 +938,7 @@ export class GatewaySettingsEngine {
         throw new Error(line);
       }
     }
-    if (retired()) return;
+    if (retired()) return null;
     const requiresRestart = asRecord(
       asRecord(asRecord(reply?.sentinel)?.payload)?.stats,
     )?.requiresRestart;
@@ -928,6 +972,7 @@ export class GatewaySettingsEngine {
       restarting || (!acknowledged && restart),
       retired,
     );
+    return save.id;
   }
 
   /**

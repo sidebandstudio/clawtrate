@@ -96,6 +96,7 @@ import {
   settingPathProblem,
   MAX_SETTINGS_QUERY_CHARS,
   type ReadValue,
+  type SettingChange,
   type SettingsStamp,
   type SettingValue,
 } from "./gateway-settings.ts";
@@ -758,11 +759,13 @@ export type BridgeCommand =
 /** What each command answers with. */
 export type BridgeResultFor<C extends BridgeCommand> = C extends { type: "searchGatewaySettings" }
   ? SettingsSearch
-  : C extends { type: "listTaskModels" }
-    ? TaskModels
-    : C extends { type: "setTaskModel" }
-      ? TaskModelReceipt
-      : BridgeResultDevices<C>;
+  : C extends { type: "changeGatewaySetting" }
+    ? SettingChange
+    : C extends { type: "listTaskModels" }
+      ? TaskModels
+      : C extends { type: "setTaskModel" }
+        ? TaskModelReceipt
+        : BridgeResultDevices<C>;
 
 type BridgeResultDevices<C extends BridgeCommand> = C extends {
   type: "approveDevice" | "refuseDevice";

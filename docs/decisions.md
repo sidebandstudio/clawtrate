@@ -201,6 +201,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_CLOSED_CARDS_PER_RUN` 8: closed cards per run
   - `MAX_COMMAND_ARGS` 16: arguments of each pending or settled approval
   - `MAX_CREATIONS` 8: unsettled creations
+  - `MAX_EDITS_UNDER_WAY` 32: OpenClaw's settings with an edit under way at once, each its newest edit
   - `MAX_ENDS_SEEN` 32: runs of let-go tasks whose end or steers this client saw
   - `MAX_FILES_PER_MESSAGE` 20: files per outbox message
   - `MAX_HISTORY_BLOCKS` 300: history blocks per page

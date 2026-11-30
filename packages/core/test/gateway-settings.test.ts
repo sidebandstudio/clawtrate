@@ -17,6 +17,7 @@ import { enforceState } from "../src/state-bounds.ts";
 import {
   CANT_CHANGE_HERE,
   CHANGED_SINCE_SHOWN,
+  controlOf,
   GatewaySettingsEngine,
   initialGatewaySettings,
   NOT_CHECKED,
@@ -78,6 +79,8 @@ const NODES: Record<string, { kind: string | null; schema: Record<string, unknow
     kind: "restart",
     schema: { anyOf: [{ type: "string", const: "off" }, { type: "object" }] },
   },
+  // A boolean the schema limits to one value.
+  "gateway.locked": { kind: "restart", schema: { type: "boolean", const: true } },
   // Made-up parent and child, both choices, for the overlap rule.
   "gateway.controlUi": { kind: "restart", schema: { enum: ["on", "off"] } },
 };
@@ -881,6 +884,69 @@ describe("#794 round 3: only a switch or a choice waits, a refusal is a fixed se
   });
 });
 
+describe("#794: what a control can make happen, in any order", () => {
+  it("1. the newest choice of a setting wins: an older edit that finishes later changes nothing", async () => {
+    const fake = settingsGateway();
+    const { change, state } = await settings({ fake });
+    const lookup = fake.gateway.handlers["config.schema.lookup"]!;
+    const first = held(lookup);
+    let lookups = 0;
+    fake.gateway.handlers["config.schema.lookup"] = (params) =>
+      (lookups += 1) === 1 ? first.handler(params) : lookup(params);
+    const older = change("gateway.bind", "lan");
+    await until(() => first.waiting() === 1);
+    await expect(change("gateway.bind", "tailnet")).resolves.toBe("staged");
+    first.release();
+    await expect(older).resolves.toBe("superseded");
+    expect(state()?.staged.map((each) => [each.path, each.value])).toEqual([
+      ["gateway.bind", "tailnet"],
+    ]);
+  });
+
+  it("2. a change that applies at once is said applied only when a read showed it running", async () => {
+    const fake = settingsGateway({ restartDrops: false });
+    const { change, state } = await settings({ fake, restartMs: 300 });
+    await expect(change("messages.ackReaction", "✅")).resolves.toBe("applied");
+    const patch = fake.gateway.handlers["config.patch"]!;
+    fake.gateway.handlers["config.patch"] = (params) => {
+      patch(params);
+      // The gateway takes it and the answer is lost.
+      fake.gateway.dropAll();
+      return { ok: true };
+    };
+    await expect(change("messages.ackReaction", "👍")).resolves.toBe("unconfirmed");
+    expect(state()?.save?.status).not.toBe("saved");
+  }, 15_000);
+
+  it("3. a waiting choice the person replaces with one that applies at once is retired with that write", async () => {
+    const fake = settingsGateway({ restartDrops: false });
+    (fake.config.gateway as Config).reload = { mode: "off" };
+    const { change, state } = await settings({ fake });
+    // With reload off it waits.
+    await expect(change("messages.ackReaction", "✅")).resolves.toBe("staged");
+    otherDeviceWrites(fake, (config) => {
+      delete (config.gateway as Config).reload;
+    });
+    // Now it applies at once: the older choice doesn't stay waiting to be sent later.
+    await expect(change("messages.ackReaction", "👍")).resolves.toBe("applied");
+    expect(state()?.staged).toEqual([]);
+    expect((fake.config.messages as Config).ackReaction).toBe("👍");
+  }, 15_000);
+
+  it("5. a boolean the schema limits to one value is not a two-way switch", async () => {
+    expect(controlOf({ type: "boolean" })).toEqual({ kind: "switch" });
+    for (const node of [
+      { type: "boolean", const: true },
+      { type: "boolean", enum: [true] },
+      { type: "boolean", anyOf: [{ const: false }] },
+    ])
+      expect(controlOf(node), JSON.stringify(node)).toBeNull();
+    const { change, fake } = await settings();
+    await expect(change("gateway.locked", false)).rejects.toThrow(CANT_CHANGE_HERE);
+    expect(fake.gateway.calls("config.patch")).toHaveLength(0);
+  });
+});
+
 /** An engine on its own, with its context in the test's hands. */
 function engineWith(options: {
   request: (method: string, params: unknown) => Promise<unknown>;
@@ -1076,6 +1142,32 @@ describe("#794 round 2: the engine's guards at Save", () => {
     await expect(engine.save()).rejects.toThrow("This setting is changed in Models.");
     expect(patches).toBe(0);
     expect(state().staged).toHaveLength(1);
+  });
+});
+
+describe("#794: an answer from an earlier gateway", () => {
+  it("4. never removes a waiting change of this one", async () => {
+    let lose: ((error: Error) => void) | null = null;
+    const { engine, state } = engineWith({
+      request: answers(
+        () =>
+          new Promise((_, reject) => {
+            lose = reject;
+          }),
+      ),
+    });
+    await engine.change("gateway.port", 18800, { value: 18790, set: true });
+    const saving = engine.save().catch(() => undefined);
+    await until(() => lose !== null);
+    // Another gateway is here, and the same change waits on it.
+    engine.reset();
+    await engine.change("gateway.port", 18800, { value: 18790, set: true });
+    // The first gateway's answer is lost only now.
+    lose!(new Error("The connection closed."));
+    await saving;
+    expect(state().staged.map((each) => [each.path, each.value])).toEqual([
+      ["gateway.port", 18800],
+    ]);
   });
 });
 

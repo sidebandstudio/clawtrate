@@ -178,7 +178,7 @@ export function useAllSettingsPart({
     }
     setProblems(({ [row.path]: _, ...rest }) => rest);
     try {
-      await bridge.invoke({
+      const outcome = await bridge.invoke({
         type: "changeGatewaySetting",
         path: row.path,
         value,
@@ -186,7 +186,11 @@ export function useAllSettingsPart({
         ...(row.label ? { label: row.label } : {}),
         stamp: await stamp(),
       });
-      announce(`${row.label ?? row.path}: ${settingValueWords(value)}`);
+      // Said as done only when a read showed it, or when it waits; the foot's line says the rest.
+      if (outcome === "applied" || outcome === "staged")
+        announce(
+          `${row.label ?? row.path}: ${settingValueWords(value)}${outcome === "staged" ? ", waiting to be saved" : ""}`,
+        );
       void search(query);
     } catch (error) {
       const said = error instanceof Error ? error.message : String(error);

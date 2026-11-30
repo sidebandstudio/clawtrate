@@ -76,7 +76,7 @@ import {
 } from "./computer.ts";
 import { MAX_STORE_LISTENERS } from "./store.ts";
 import { MAX_INDEXED_SETTINGS, MAX_SCHEMA_SETTING_CHARS } from "./gateway-schema.ts";
-import { MAX_SETTING_PATH_CHARS } from "./gateway-settings.ts";
+import { MAX_EDITS_UNDER_WAY, MAX_SETTING_PATH_CHARS } from "./gateway-settings.ts";
 import {
   MAX_CHECKED_RUN_CHARS,
   MAX_CHECKED_RUNS,
@@ -449,6 +449,11 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   // both let go on another connection or gateway.
   "gatewaySettings.reloads": {
     max: MAX_INDEXED_SETTINGS,
+    each: MAX_SETTING_PATH_CHARS + SHORT,
+    row: "bookkeeping",
+  },
+  "gatewaySettings.latest": {
+    max: MAX_EDITS_UNDER_WAY,
     each: MAX_SETTING_PATH_CHARS + SHORT,
     row: "bookkeeping",
   },
