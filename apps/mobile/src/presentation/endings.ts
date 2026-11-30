@@ -24,7 +24,7 @@ import {
 } from "@clawtrate/core";
 import {
   botOfSession,
-  endedReply,
+  cutRow,
   endingOf,
   heldByEngine,
   saidErrorRow,
@@ -324,7 +324,7 @@ export type EndPlaces = {
 /** Each run's place, kept while the run and history stay the same. */
 const keptPlaces = createKept<
   Run,
-  { foot: true } | { next: string | null; ended: ReturnType<typeof endedReply> } | null
+  { foot: true } | { next: string | null; ended: ReturnType<typeof cutRow> } | null
 >();
 
 /**
@@ -366,7 +366,7 @@ export function endPlaces(transcript: Transcript): EndPlaces {
         // A message history places inside a run joined it as a steer: what the run wrote after
         // it is the run's too, so its ending follows that (7.7).
         const next = userMessageAfter(turns, run.anchorItemId);
-        return { next, ended: endedReply(run, transcript.items, next) };
+        return { next, ended: cutRow(run, transcript.items, next) };
       },
     );
     if (place === null) continue;
@@ -375,8 +375,8 @@ export function endPlaces(transcript: Transcript): EndPlaces {
       continue;
     }
     places.before.set(place.next, [...(places.before.get(place.next) ?? []), run]);
-    if (place.ended && "echo" in place.ended) places.echoes.add(place.ended.echo);
-    else if (place.ended) places.incomplete.add(place.ended.incomplete);
+    if (place.ended?.kind === "echo") places.echoes.add(place.ended.itemId);
+    else if (place.ended) places.incomplete.add(place.ended.itemId);
   }
   return places;
 }

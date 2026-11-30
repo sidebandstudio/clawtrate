@@ -41,6 +41,7 @@ import {
   MAX_APPROVAL_OUTCOMES,
   MAX_APPROVAL_READERS,
   MAX_DEFERRED_STOPS,
+  MAX_ENDS_SEEN,
   MAX_NAMED_TASKS,
   MAX_TEXTLESS_SENDS,
   MAX_FIRST_MESSAGE_TITLES,
@@ -49,6 +50,7 @@ import {
   MAX_PICTURE_READS,
   MAX_READ_BACK_PICTURES,
   MAX_SENT_PICTURE_MESSAGES,
+  MAX_SKILL_VERDICTS,
   MAX_SPAWN_LINKS,
   MAX_STREAMS_PER_TASK,
 } from "./client.ts";
@@ -105,6 +107,7 @@ import {
   MAX_PENDING_APPROVAL_COUNT,
   MAX_RUN_LIST,
   MAX_RUN_TEXT_CHARS,
+  MAX_STEERS_PER_RUN,
   MAX_STEPS_PER_TASK,
   MAX_TITLE_CHARS,
   MAX_TRACKED_TASKS,
@@ -139,6 +142,8 @@ const ID = MAX_ID_CHARS;
 const N = 24;
 /** A scope name, a resync reason, a list kind. */
 const SHORT = 32;
+/** A skill note's verdict key: a SHA-256 in hex. */
+const VERDICT_KEY = 64;
 /** A digest key (`digestKey`): three base-36 numbers. */
 const DIGEST = 32;
 const runWithoutSteps = worstCase(RUN, new Map([["steps", 0]]));
@@ -175,6 +180,19 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   // A task's `agent.wait` check in flight, and the ids of the active runs it last checked.
   endChecking: { max: T, each: ID, row: "bookkeeping" },
   endChecked: { max: T, each: ID + MAX_RUN_LIST * (ID + 1), row: "bookkeeping" },
+  // Runs of tasks let go whose completion or steers this client saw: task and run ids, the flag,
+  // the gateway's id, the run's end, and the steers' ids (#1244).
+  endsSeen: {
+    max: MAX_ENDS_SEEN,
+    each: 3 * ID + 2 * N + MAX_STEERS_PER_RUN * (ID + 1),
+    row: "bookkeeping",
+  },
+  "endsSeen.*.steers": {
+    max: MAX_STEERS_PER_RUN,
+    each: ID + 1,
+    row: null,
+    opaque: "counted in `endsSeen`",
+  },
   // Computer Stops whose first abort waits for the gateway to name the run: task and run ids, and
   // the task's opening that asked (an empty object); gone once sent, settled or withdrawn.
   unsentStops: { max: T * MAX_RUN_LIST, each: 2 * ID + 1, row: "bookkeeping" },
@@ -356,6 +374,13 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
     row: "bookkeeping",
   },
   "sentSources.*": { max: MAX_SENT_SOURCES, each: 2 * MAX_INBOUND_REF_CHARS + N, row: null },
+  // Each followed task's skill notes, by review id, and whether the gateway's skill changes confirm it.
+  skillVerdicts: {
+    max: T,
+    each: ID + MAX_SKILL_VERDICTS * (VERDICT_KEY + N),
+    row: "bookkeeping",
+  },
+  "skillVerdicts.*": { max: MAX_SKILL_VERDICTS, each: VERDICT_KEY + N, row: null },
   // Each followed task's last history read, by key: the session it was read in, the connection's
   // count, the gateway that connection named and whether a title asked for it again, with the
   // names and marks of its fields and its place in the map.

@@ -31,6 +31,7 @@ import {
   isActive,
   runningRunId,
   questionPending,
+  steersInto,
   type OutgoingMessage,
   type Run,
   type Transcript,
@@ -578,6 +579,38 @@ export function userMessageAfter(
 }
 
 /**
+ * Where a finished run that history holds draws its ending and its line: before the person's
+ * next message after every message sent into it, its steers included (#1244), or last (null).
+ */
+export function endingPlace(
+  run: Run,
+  transcript: Pick<Transcript, "items" | "runs" | "steerAliases" | "queueAliases">,
+): string | null {
+  const last = steersInto(run, transcript).at(-1)?.id ?? run.anchorItemId;
+  return last === null ? null : userMessageAfter(transcript.items, last);
+}
+
+/**
+ * Steers the gateway accepted into `run` that history does not hold yet, drawn as bubbles: the
+ * run's ending is drawn under them, in the foot, until history holds them (#1244). A steer is the
+ * run's while it is an alias of the run (through a rename, `queueAliases`), or once the gateway
+ * said it joined it; one that became a run of its own is not.
+ */
+export function steersOutside(run: Run, transcript: Transcript): OutgoingMessage[] {
+  const alias = (id: string) => {
+    const target = transcript.steerAliases[id];
+    return target === undefined ? null : (transcript.queueAliases[target] ?? target);
+  };
+  return outgoingBubbles(transcript).filter(
+    (message) =>
+      message.mode === "steer" &&
+      message.status === "sent" &&
+      !transcript.runs.some((each) => each.id === message.id) &&
+      (alias(message.id) === run.id || (message.steer === "joined" && message.runId === run.id)),
+  );
+}
+
+/**
  * How a finished run ended, when the transcript says more than its text. A stop is this
  * client's only when its own Stop of that run stands (`stopRequestedAt`, cleared when the gateway
  * refused it; a typed `/stop` marks the exact runs its answer names).
@@ -634,20 +667,32 @@ export function replyCutOff(run: Pick<Run, "state" | "textComplete">): boolean {
 }
 
 /**
- * What a stopped or failed run's rows in history end on: the bot's last row with text between its
- * anchor and `next` (the person's next message, or the end), and whether that row only repeats the
- * run's error, which its card already says (`echo`), or is a reply cut off ("Incomplete"). The
- * gateway writes a failure as the run's last row, its text the error itself. Null when neither.
+ * Where a finished run that history holds draws its ending (#1244): before the item `at` (null:
+ * last), or in the foot under the steers of it history doesn't hold yet (`foot`, non-empty); and,
+ * either way, the row of it the ending speaks for (`cutRow`).
  */
-export function endedReply(
+export function historyEnding(
+  run: Run,
+  transcript: Transcript,
+): { at: string | null; foot: OutgoingMessage[]; cut: ReturnType<typeof cutRow> } {
+  const at = endingPlace(run, transcript);
+  return { at, foot: steersOutside(run, transcript), cut: cutRow(run, transcript.items, at) };
+}
+
+/**
+ * The row of a stopped or failed run that history holds, between its message and `at`, that its
+ * ending speaks for: its last text, when the gateway wrote the failure as that row (`echo`, the
+ * card says it once), or a reply the gateway had not reported complete (`incomplete`).
+ */
+export function cutRow(
   run: Run,
   items: readonly TranscriptItem[],
-  next: string | null,
-): { echo: string } | { incomplete: string } | null {
+  at: string | null,
+): { kind: "echo" | "incomplete"; itemId: string } | null {
   if (run.state !== "stopped" && run.state !== "failed") return null;
   const group = items.slice(
     items.findIndex((item) => item.id === run.anchorItemId) + 1,
-    next === null ? undefined : items.findIndex((item) => item.id === next),
+    at === null ? undefined : items.findIndex((item) => item.id === at),
   );
   const last = [...group]
     .reverse()
@@ -659,8 +704,10 @@ export function endedReply(
     );
   if (!last) return null;
   if (run.state === "failed" && echoesError(last, run))
-    return last.blocks.every((block) => block.kind === "text") ? { echo: last.id } : null;
-  return run.textComplete ? null : { incomplete: last.id };
+    return last.blocks.every((block) => block.kind === "text")
+      ? { kind: "echo", itemId: last.id }
+      : null;
+  return run.textComplete ? null : { kind: "incomplete", itemId: last.id };
 }
 
 /** A bot's name from one of its session keys (`agent:<bot>:…`), or the key's bot id. */
