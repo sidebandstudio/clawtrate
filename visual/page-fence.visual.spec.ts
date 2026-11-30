@@ -263,7 +263,7 @@ test.describe("each lock alone", () => {
       expect(seen.requests).toEqual([]);
       await close();
     });
-    test("the frame inherits the app page's policy, which alone admits only pictures", async ({
+    test("the frame inherits the app page's policy, which alone admits pictures and a prefetch", async ({
       browser,
     }) => {
       const { seen, close } = await frameIn(browser, {
@@ -271,12 +271,13 @@ test.describe("each lock alone", () => {
         sandbox: PERMISSIVE,
         policy: APP_POLICIES["the app page's policy (desktop and web host)"],
       });
-      // Its styles, fonts, media, frames and objects are refused; its pictures are the frame
-      // policy's to refuse, which is why that one comes first in the frame's head.
+      // Its styles, fonts, media, frames and objects are refused; its pictures and its prefetch
+      // are the frame policy's to refuse, which is why that one comes first in the frame's head.
       expect(seen.requests.length).toBeGreaterThan(0);
-      // A relative picture resolves to the app's own address, which its `'self'` admits.
+      // A relative picture resolves to the app's own address, which its `'self'` admits; and
+      // Chromium does not hold a prefetch to a page's policy at all.
       for (const url of seen.requests)
-        expect(url).toMatch(/^(outside:|https:\/\/app\.test\/)[\w-]+\.png$/);
+        expect(url).toMatch(/^((outside:|https:\/\/app\.test\/)[\w-]+\.png|outside:prefetch)$/);
       await close();
     });
     test("the cleaning alone stops it", async ({ browser }) => {
