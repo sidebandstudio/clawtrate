@@ -126,7 +126,12 @@ import { failureInChat, refreshNoteShown, refreshNoteWords } from "../presentati
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { liveFlags } from "../../../../packages/ui/src/live-flags.ts";
 import { chatRows, runningWords } from "../transcript.ts";
-import { withOutgoing, type OutgoingRow, type ShownRow } from "../presentation/outbox.ts";
+import {
+  OUTBOX_WORDS,
+  withOutgoing,
+  type OutgoingRow,
+  type ShownRow,
+} from "../presentation/outbox.ts";
 import {
   answersHere,
   cardToShow,
@@ -420,11 +425,22 @@ function RowView({
           </HeldMessage>
         );
       const quote = row.replyTo && <ReplyQuote reference={row.replyTo} />;
+      const caption = row.steered && (
+        <Txt
+          testID="turn-steer"
+          size={S["text-sm"]}
+          color="text-faint"
+          style={{ textAlign: "right", paddingHorizontal: 14 }}
+        >
+          {OUTBOX_WORDS.steer}
+        </Txt>
+      );
       if (row.files.length === 0)
         return (
           <>
             {quote}
             {bubble}
+            {caption}
           </>
         );
       const sent = (
@@ -457,6 +473,7 @@ function RowView({
               {ringed}
             </HeldMessage>
           )}
+          {caption}
         </View>
       );
     }
@@ -534,6 +551,19 @@ function RowView({
           {ringed}
         </View>
       ) : null;
+    case "no-reply":
+      return (
+        <Txt
+          testID="no-reply"
+          accessible
+          accessibilityLabel={row.text}
+          size={S["text-sm"]}
+          color="text-faint"
+          style={{ paddingHorizontal: 14 }}
+        >
+          {row.text}
+        </Txt>
+      );
     case "note":
       return (
         <Txt
