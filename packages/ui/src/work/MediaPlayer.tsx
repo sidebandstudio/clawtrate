@@ -64,7 +64,8 @@ export function MediaPlayer({
     controls: true,
     // Its own Download and speed are the pane's; it is never sent to another device.
     controlsList: "nodownload noplaybackrate noremoteplayback",
-    preload: "metadata",
+    // The bytes are already here: reading them all costs nothing and draws the first frame.
+    preload: "auto",
     src: url,
     "aria-label": name,
     onError,
@@ -72,7 +73,11 @@ export function MediaPlayer({
   } as const;
   return (
     <div className="media-player" data-testid="media-player" data-kind={kind}>
-      {kind === "audio" ? <audio {...props} /> : <video {...props} playsInline />}
+      {kind === "audio" ? (
+        <audio {...props} />
+      ) : (
+        <video {...props} playsInline disablePictureInPicture />
+      )}
       <div className="media-speed">
         <button
           type="button"

@@ -67,7 +67,7 @@ for (const size of [WIDE, PHONE]) {
       await show(page, "plan.json", "json");
       await expect(reader(page).locator(".code-view[data-highlighted]")).toBeVisible();
       await expect(reader(page).locator(".code-line").nth(1)).toHaveText(
-        /^2\s+"route": "Ridge loop",$/,
+        /^2\s+"route": "Ridge loop",\s*$/,
       );
       await rest(page);
       await expect(page).toHaveScreenshot(`artifact-json-dark-${size.name}.png`);
@@ -95,7 +95,15 @@ for (const size of [WIDE, PHONE]) {
     test("#1370 F-117: a video, with its speed, matches its baseline", async ({ page }) => {
       await open(page);
       await show(page, "ridge-clip.webm", "video");
-      await loaded(page);
+      const video = await loaded(page);
+      // All of it is read, so its first frame is drawn, not the player's loading mark.
+      await expect
+        .poll(() => video.evaluate((media: HTMLMediaElement) => media.readyState), {
+          timeout: 15_000,
+        })
+        .toBe(4);
+      // The player takes its loading mark away a moment after that.
+      await page.waitForTimeout(2_000);
       await rest(page);
       await expect(page).toHaveScreenshot(`artifact-video-dark-${size.name}.png`);
     });

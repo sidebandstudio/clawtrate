@@ -276,7 +276,7 @@ function kindRows(start: number) {
         attachment(DEEP, "nested.json", "application/json", KINDS_DEEP_JSON.length),
         attachment(MAP, "loop-map.svg", "image/svg+xml", KINDS_SVG.length),
         media("audio", TONE, "trail-tone.wav", "audio/wav", toneWav().length),
-        media("video", CLIP, "ridge-clip.webm", "video/webm", 1_257),
+        media("video", CLIP, "ridge-clip.webm", "video/webm", 2_201),
         attachment(READINGS, "readings.csv", "text/csv", KINDS_LARGE_TABLE.length),
       ],
       timestamp: start + 122 * SECOND,
@@ -313,7 +313,7 @@ function kindAnswer(artifactId: string): ChatFileRead | null {
       return {
         status: "content",
         mimeType: "video/webm",
-        bytes: 1_257,
+        bytes: 2_201,
         transfer: { id: null, chunks: 1, data: RIDGE_CLIP_WEBM },
       };
     case READINGS:

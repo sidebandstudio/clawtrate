@@ -333,10 +333,11 @@ describe("#1370 F-117: a recording and a video play in the pane", () => {
       expect(player).toContain(`src="${bytesAddress(type, data)}"`);
       expect(player).toMatch(/src="data:/);
       expect(player).toContain('controls=""');
-      expect(player).toContain('preload="metadata"');
+      expect(player).toContain('preload="auto"');
       expect(player).not.toMatch(/autoplay/i);
       // Its own Download and speed are the pane's.
       expect(player).toMatch(/controlslist="nodownload noplaybackrate noremoteplayback"/i);
+      if (tag === "video") expect(player).toMatch(/disablepictureinpicture=""/i);
       expect(html).toContain('aria-label="Playback speed, 1×"');
       expect(html).toContain(`aria-label="Download ${f.name}"`);
     }
