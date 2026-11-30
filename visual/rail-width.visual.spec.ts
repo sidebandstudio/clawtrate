@@ -270,6 +270,49 @@ test.describe("the sidebar's width, desktop", () => {
     expect(await kept(page)).toBeNull();
   });
 
+  test("#792: narrower than its default, a bot's name has the room first: a label shows whole or not at all", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => localStorage.setItem("clawtrate.railWidth", "208"));
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    expect(await railWidth(page)).toBe(208);
+    // What each row shows: its name whole or cut, and its label whole, cut or not shown.
+    const rows = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>("[data-testid='bot-list'] .bot")].map((row) => {
+          const name = row.querySelector<HTMLElement>(".bot-name")!;
+          const label = row.querySelector<HTMLElement>(".bot-label");
+          const shown = label !== null && label.getClientRects().length > 0;
+          return {
+            name: name.textContent,
+            nameWhole: name.scrollWidth <= name.clientWidth,
+            label:
+              label === null
+                ? "none"
+                : !shown
+                  ? "hidden"
+                  : label.scrollWidth <= label.clientWidth
+                    ? "whole"
+                    : "cut",
+            dot: row.querySelector(".bot-line .unread-dot") !== null,
+          };
+        }),
+      );
+    const narrow = await rows();
+    for (const name of ["Otto", "Juniper", "Marlow", "Pip"]) {
+      expect(narrow.find((row) => row.name === name)?.nameWhole, name).toBe(true);
+    }
+    for (const row of narrow) expect(row.label, row.name ?? "").not.toBe("cut");
+    // Out of view, a label is still in its row's accessible name.
+    await expect(bot(page, "Otto")).toHaveAccessibleName(/home server operations/);
+    // At the default width the label gives way first, down to a few letters, as before.
+    await edge(page).dblclick();
+    await expect.poll(() => railWidth(page)).toBe(280);
+    const wide = await rows();
+    expect(wide.find((row) => row.name === "Otto")?.label).toBe("cut");
+    expect(wide.find((row) => row.name === "Juniper")?.label).toBe("whole");
+  });
+
   test("#792: a kept width leaves the conversation its room in a smaller window", async ({
     page,
   }) => {
