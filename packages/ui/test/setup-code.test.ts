@@ -109,7 +109,12 @@ describe("F-508: the field", () => {
 
   it("says what the host found, in the design's words", () => {
     expect(
-      readLine({ kind: "ready", host: "gateway.example", expiresAtMs: Date.UTC(2026, 0, 1) }),
+      readLine({
+        kind: "ready",
+        host: "gateway.example",
+        expiresAtMs: Date.UTC(2026, 0, 1),
+        readId: "read-1",
+      }),
     ).toMatch(/^Connects to gateway\.example, over an encrypted connection\. Expires at .+\.$/);
     const unsafe =
       "That address can't be used safely. Clawtrate needs an encrypted address that isn't this computer's own.";

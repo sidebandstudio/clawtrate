@@ -7,9 +7,12 @@
 // connects, each command through the desktop's own answer of it (`answerSetupCodeCommand`); the
 // request waits, the admin approves it, and the desktop is paired with what it asked for. The same
 // code again is not sent; on another desktop the gateway refuses it as used. A code marked for full
-// access is refused before anything is sent, and a code whose own expiry passes while its request
-// waits ends as expired. Nothing here drives the interface, and no code is printed or written
-// anywhere: a code is compared only as a boolean computed here.
+// access, or naming a second gateway, is refused before anything is sent; a Connect naming an
+// earlier read sends nothing; a code whose own expiry passes while its request waits ends as
+// expired; and Cancel while the request waits keeps nothing, whichever comes first, it or the
+// approval's retry. Each desktop takes codes by the app's own wiring (`takesSetupCodes`): one
+// without secure storage takes none. Nothing here drives the interface, and no code is printed or
+// written anywhere: a code is compared only as a boolean computed here.
 import { expect, test } from "@playwright/test";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync } from "node:fs";
@@ -78,16 +81,40 @@ function expiringIn(value: string, ms: number): string {
   return JSON.stringify({ setupCode: again, access });
 }
 
+/** The same code naming a second gateway too: read in memory only, never kept. */
+function withSecondGateway(value: string): string {
+  const { setupCode, access } = JSON.parse(value) as { setupCode: string; access: string };
+  const inside = JSON.parse(Buffer.from(setupCode, "base64url").toString("utf8")) as Json;
+  const again = Buffer.from(
+    JSON.stringify({ ...inside, urls: [inside.url, "wss://elsewhere.clawtrate.test"] }),
+  ).toString("base64url");
+  return JSON.stringify({ setupCode: again, access });
+}
+
 /** Whether `value` holds the pasted code's own text. */
 const holdsCode = (value: unknown, pasted: string) =>
   JSON.stringify(value).includes((JSON.parse(pasted) as { setupCode: string }).setupCode);
 
-/** One of the three, as the desktop's own page asks it of its host. */
-const ask = <C extends SetupCodeCommand>(command: C, host = setup) =>
-  answerSetupCodeCommand(command, host, () => true);
+/** Each host's last ready read, which its page's Connect names. */
+const shown = new Map<SetupController, string>();
 
-/** A desktop of its own, as the packaged app has it, with its own host for codes. */
-async function aDesktop(name: string) {
+/** One of the three, as the desktop's own page asks it of its host. */
+async function ask<C extends SetupCodeCommand>(command: C, host = setup) {
+  const answer = await answerSetupCodeCommand(command, host, () => true);
+  if (answer.kind === "ready" && "readId" in answer) shown.set(host, answer.readId);
+  return answer;
+}
+
+/** Connect, naming the read the page shows. */
+const connect = (host = setup) =>
+  ask({ type: "setupConnectCode", readId: shown.get(host) ?? "no-read" }, host);
+
+/**
+ * A desktop of its own, as the packaged app has it, with its own host for codes, wired as the app
+ * wires it (`apps/desktop/src/main/index.ts`): the code socket only where the runtime says this
+ * device's token is kept securely. `secure: false`, a desktop without secure storage.
+ */
+async function aDesktop(name: string, secure = true) {
   const dataDir = mkdtempSync(join(tmpdir(), TEMP_PREFIX));
   record.dirs.push(dataDir);
   saveRecord(RECORDS, record);
@@ -95,7 +122,7 @@ async function aDesktop(name: string) {
     kind: "desktop",
     displayName: name,
     dataDir,
-    secretBox: box,
+    ...(secure ? { secretBox: box } : {}),
     devGateway: null,
     resume: false,
   });
@@ -105,10 +132,13 @@ async function aDesktop(name: string) {
     open: () => Promise.reject(new Error("no look in this check")),
     stopPrograms: () => {},
     confirm: null,
-    codeSocket,
+    ...(runtime.takesSetupCodes === true ? { codeSocket } : {}),
   });
-  return { client: runtime.client, setup: host };
+  return { client: runtime.client, setup: host, takesSetupCodes: runtime.takesSetupCodes === true };
 }
+
+/** The gateway's protected address, as a code names it and the screen shows it. */
+const shownHost = () => new URL(proxy.url).host;
 const desktops: ClawtrateClient[] = [];
 
 test.describe.configure({ mode: "serial" });
@@ -147,7 +177,9 @@ test.beforeAll(async () => {
     .toBe(true);
   // The desktop app's own runtime, with secure storage as the packaged app has it (the test's own
   // box, never the Keychain): a pasted code is opened only by a host that keeps credentials so.
-  ({ client: desktop, setup } = await aDesktop("Pasted code desk"));
+  const first = await aDesktop("Pasted code desk");
+  expect(first.takesSetupCodes).toBe(true);
+  ({ client: desktop, setup } = first);
 });
 
 test.afterAll(async () => {
@@ -165,22 +197,80 @@ test("F-508: a code the gateway marks for full access is refused, and nothing is
   expect(made.access).toBe("full");
   const value = JSON.stringify({ setupCode: made.setupCode, access: made.access });
   expect(await ask({ type: "setupReadCode", text: value })).toEqual({ kind: "full-access" });
-  expect(await ask({ type: "setupConnectCode" })).toEqual({ kind: "no-code" });
+  expect(await connect()).toEqual({ kind: "no-code" });
   expect(desktop.state.connection.status === "connected").toBe(false);
 });
+
+test("F-508: codes are taken only where this device's token is kept securely", async () => {
+  const plain = await aDesktop("Desk without secure storage", false);
+  expect(plain.takesSetupCodes).toBe(false);
+  expect(await ask({ type: "setupReadCode", text: await limitedCode() }, plain.setup)).toEqual({
+    kind: "failed",
+  });
+  expect(await connect(plain.setup)).toEqual({ kind: "failed" });
+  expect(plain.client.state.connection.status === "connecting").toBe(false);
+});
+
+test("F-508: a code naming a second gateway is refused at the read, and nothing is dialled", async () => {
+  const value = withSecondGateway(await limitedCode());
+  expect(await ask({ type: "setupReadCode", text: value })).toEqual({ kind: "several-gateways" });
+  expect(await connect()).toEqual({ kind: "no-code" });
+  expect(desktop.state.connection.gatewayUrl).toBeNull();
+});
+
+test("F-508: a Connect naming an earlier read, after a newer one, sends nothing", async () => {
+  await ask({ type: "setupReadCode", text: await limitedCode() });
+  const earlier = shown.get(setup)!;
+  await ask({ type: "setupReadCode", text: await limitedCode() });
+  expect(await ask({ type: "setupConnectCode", readId: earlier })).toEqual({ kind: "no-code" });
+  expect(desktop.state.connection.gatewayUrl).toBeNull();
+  expect(await ask({ type: "setupCancelCode" })).toEqual({ kind: "cancelled" });
+});
+
+for (const order of ["Cancel, then the approval's retry", "the approval's retry, then Cancel"])
+  test(`F-508: Cancel while the request waits keeps nothing (${order})`, async () => {
+    test.setTimeout(120_000);
+    const leaving = await aDesktop(`Leaving desk ${order.length}`);
+    await ask({ type: "setupReadCode", text: await limitedCode() }, leaving.setup);
+    const connecting = connect(leaving.setup);
+    await expect
+      .poll(() => leaving.setup.current.code?.phase ?? null, { timeout: 60_000 })
+      .toBe("waiting");
+    const listed = await admin.request<{ pending: Json[] }>("device.pair.list", {});
+    const request = listed.pending.find(
+      (row) => row.displayName === `Leaving desk ${order.length}`,
+    )!;
+    await admin.request("device.pair.approve", { requestId: request.requestId });
+    if (order.startsWith("Cancel")) {
+      const cancelled = ask({ type: "setupCancelCode" }, leaving.setup);
+      void leaving.client.retryNow();
+      expect(await cancelled).toEqual({ kind: "cancelled" });
+    } else {
+      void leaving.client.retryNow();
+      expect(await ask({ type: "setupCancelCode" }, leaving.setup)).toEqual({ kind: "cancelled" });
+    }
+    expect(await connecting).toEqual({ kind: "cancelled" });
+    await expect
+      .poll(() => leaving.client.state.connection.status === "connecting", { timeout: 30_000 })
+      .toBe(false);
+    expect(leaving.client.state.connection.status === "connected").toBe(false);
+    // Neither the chosen gateway nor a device token is kept.
+    expect(await leaving.client.savedSettings()).toBeNull();
+    expect(leaving.setup.current.code).toBeNull();
+  });
 
 test("F-508: a code whose own expiry passes while its request waits ends as expired, and nothing is kept", async () => {
   test.setTimeout(120_000);
   const value = expiringIn(await limitedCode(), 8_000);
   expect((await ask({ type: "setupReadCode", text: value })).kind).toBe("ready");
-  const connecting = ask({ type: "setupConnectCode" });
+  const connecting = connect();
   await expect
     .poll(() => setup.current.code?.phase ?? null, { timeout: 60_000 })
     .not.toBe("connecting");
   expect(await connecting).toEqual({ kind: "ended" });
   expect(setup.current.code).toEqual({
     phase: "failed",
-    host: "gateway.clawtrate.test",
+    host: shownHost(),
     failure: "expired",
   });
   expect(desktop.state.connection.status === "connected").toBe(false);
@@ -192,13 +282,14 @@ test("F-508: a pasted code leads to the gateway's protected address; its request
   test.setTimeout(240_000);
   const value = await limitedCode();
   const read = await ask({ type: "setupReadCode", text: value });
-  expect(read).toMatchObject({ kind: "ready", host: "gateway.clawtrate.test" });
+  // The line names exactly what is dialled: the protected address, with its port.
+  expect(read).toMatchObject({ kind: "ready", host: shownHost() });
   // The expiry shown is the code's own.
   const inside = JSON.parse(
     Buffer.from((JSON.parse(value) as { setupCode: string }).setupCode, "base64url").toString(),
   ) as { expiresAtMs: number };
   expect(read.kind === "ready" && read.expiresAtMs === inside.expiresAtMs).toBe(true);
-  const connecting = ask({ type: "setupConnectCode" });
+  const connecting = connect();
   // Until it waits, or ends: what it ended in is said (phase, host and failure; never the code).
   await expect
     .poll(() => setup.current.code?.phase ?? null, { timeout: 60_000 })
@@ -216,19 +307,20 @@ test("F-508: a pasted code leads to the gateway's protected address; its request
   await desktop.retryNow();
   expect(await connecting).toEqual({ kind: "connected" });
   expect(desktop.state.connection.status).toBe("connected");
+  expect(desktop.state.connection.gatewayUrl === proxy.url).toBe(true);
   expect([...desktop.state.connection.scopes].sort()).toEqual([...INTERACTIVE_SCOPES].sort());
   expect(setup.current.code).toBeNull();
   expect(holdsCode(desktop.state, value)).toBe(false);
 
   // The same code, pasted again in this run: not sent again.
   await ask({ type: "setupReadCode", text: value });
-  expect(await ask({ type: "setupConnectCode" })).toEqual({ kind: "ended" });
+  expect(await connect()).toEqual({ kind: "ended" });
   expect(setup.current.code?.failure).toBe("used-here");
 
   // On another desktop, the gateway refuses it as used.
   const other = await aDesktop("Second desk");
   await ask({ type: "setupReadCode", text: value }, other.setup);
-  expect(await ask({ type: "setupConnectCode" }, other.setup)).toEqual({ kind: "ended" });
+  expect(await connect(other.setup)).toEqual({ kind: "ended" });
   expect(other.setup.current.code?.failure).toBe("code-refused");
   expect(other.client.state.connection.status === "connected").toBe(false);
 });
