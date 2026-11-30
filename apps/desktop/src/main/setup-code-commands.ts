@@ -2,7 +2,7 @@
 // the code, connect with it, cancel. A setup code is a credential, so these are answered here and
 // not by the bridge session: only for the app's own page while it is still there (`caller`, checked
 // when a command arrives, by the client with no wait before each socket, the frame that carries the
-// code and each write of the connect's pairing, and again before the answer goes back), and always
+// code and the pairing's point of no return, and again before the answer goes back), and always
 // as a value with a kind. Nothing is thrown out of the IPC
 // handler, which the framework would log and hand back as text: no words of the gateway's or the
 // engine's leave this function.

@@ -821,8 +821,9 @@ export class SetupController implements SetupHost {
    * sent. Its request waits for the gateway's owner; the screen follows `SetupState.code`. A code
    * this run has already tried isn't sent again. The attempt goes on only while `caller`, the page
    * that asked, is still the app's own: asked as the code is claimed, and by the client with no
-   * wait before each socket, the frame that carries the code and each write of its pairing; a no
-   * ends it with nothing more sent and nothing kept. Never throws.
+   * wait before each socket, the frame that carries the code and its point of no return, just
+   * before the pairing's first write; a no ends it with nothing more sent and nothing stored.
+   * Past that point the pairing is saved as any pairing is. Never throws.
    */
   async connectCode(readId: string, caller: () => boolean = () => true): Promise<SetupCodeAnswer> {
     let attempt: SetupCodeAttempt | null = null;
@@ -847,7 +848,7 @@ export class SetupController implements SetupHost {
       const shown = host;
       attempt = openSetupCode(this.options.client, held.code, {
         createSocket: codeSocket,
-        // The attempt's guard: a no ends it as cancelled, with nothing more sent and nothing kept.
+        // The attempt's guard: a no ends it as cancelled, with nothing more sent and nothing stored.
         allowed: () => {
           if (caller()) return true;
           left = true;
@@ -893,14 +894,21 @@ export class SetupController implements SetupHost {
     }
   }
 
-  /** Stop the code's connect under way and drop the code held: nothing it began is kept. */
+  /**
+   * Stop the code's connect under way and drop the code held. Before its point of no return
+   * nothing of it was stored; past it, the pairing is saved as any pairing is, and the answer says
+   * this computer is connecting to that gateway, never that it was cancelled.
+   */
   async cancelCode(): Promise<SetupCodeAnswer> {
     try {
       this.dropHeldCode();
       const attempt = this.codeAttempt;
-      this.codeAttempt = null;
-      if (attempt) await attempt.cancel();
-      this.publishCode(null);
+      if (attempt && !(await attempt.cancel())) return { kind: "connected" };
+      // A newer attempt's progress is left as it is.
+      if (this.codeAttempt === attempt || this.codeAttempt === null) {
+        this.codeAttempt = null;
+        this.publishCode(null);
+      }
       return { kind: "cancelled" };
     } catch {
       this.publishCode(null);

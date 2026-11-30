@@ -3,8 +3,8 @@
 // shown and used; a code marked for full access is refused; one attempt per code in one run of the
 // app, across screens; the device asks only for the four as the app's own client; a pairing that
 // waits shows as waiting, one the gateway grants at once ends connected with nothing said of an
-// approval; a Cancel between the two storage writes (the device token, the chosen gateway) leaves
-// neither; the code held is gone after Connect, Cancel, a new read or its own expiry; every answer
+// approval; a Cancel past the point of no return (the grant being saved) is answered as connected,
+// with both records kept; the code held is gone after Connect, Cancel, a new read or its own expiry; every answer
 // is a value with a kind and none of the gateway's words; and the three commands are the app's own
 // page's alone, checked as each socket opens. The gateway is the core tests' fake. Every made-up
 // code is compared as a boolean, never as a matcher's argument.
@@ -294,7 +294,7 @@ describe("F-508: connecting with a pasted code", () => {
     expect(gateway.connects).toHaveLength(1);
   });
 
-  it("a Cancel between the two storage writes leaves neither the device token nor the gateway", async () => {
+  it("a Cancel past the point of no return keeps both records and is answered as connected, never cancelled", async () => {
     const storage = memoryStorage();
     const writing = deferred<void>();
     const held = deferred<void>();
@@ -302,8 +302,8 @@ describe("F-508: connecting with a pasted code", () => {
     let wrote = 0;
     storage.set = async (key, value) => {
       wrote += 1;
-      // The second write waits until the Cancel has been asked.
-      if (wrote === 2) {
+      // The first write waits until the Cancel has been asked.
+      if (wrote === 1) {
         writing.resolve();
         await held.promise;
       }
@@ -319,12 +319,12 @@ describe("F-508: connecting with a pasted code", () => {
     await writing.promise;
     const cancelled = setup.cancelCode();
     held.resolve();
-    expect(await cancelled).toEqual({ kind: "cancelled" });
-    await connecting;
-    await until(() => client.state.connection.status !== "connecting");
-    expect(storage.data.has(tokenKey(ADDRESS))).toBe(false);
-    expect(storage.data.has("connection")).toBe(false);
-    expect(setup.current.code).toBeNull();
+    expect(await cancelled).toEqual({ kind: "connected" });
+    expect(await connecting).toEqual({ kind: "connected" });
+    expect(storage.data.has(tokenKey(ADDRESS))).toBe(true);
+    expect(JSON.parse(storage.data.get("connection")!).url).toBe(ADDRESS);
+    expect(["connected", "connecting"].includes(client.state.connection.status)).toBe(true);
+    expect(client.state.connection.gatewayUrl).toBe(ADDRESS);
   });
 });
 
@@ -569,7 +569,7 @@ describe("F-508: the page is checked as the code leaves and before anything is s
     expect(storage.data.has("connection")).toBe(false);
   });
 
-  it("a page that leaves while the pairing is written: nothing of it is kept", async () => {
+  it("a page that leaves once the pairing is being written: both records are kept, and the connection is an ordinary one", async () => {
     const storage = memoryStorage();
     let here = true;
     const set = storage.set;
@@ -589,10 +589,10 @@ describe("F-508: the page is checked as the code leaves and before anything is s
       setup,
       () => here,
     );
+    // The page that asked has gone, so its answer says so; the pairing is saved as any is.
     expect(answer).toEqual({ kind: "gone" });
-    await until(() => client.state.connection.status !== "connecting");
-    expect(storage.data.has(tokenKey(ADDRESS))).toBe(false);
-    expect(storage.data.has("connection")).toBe(false);
-    expect(client.state.connection.status === "connected").toBe(false);
+    expect(storage.data.has(tokenKey(ADDRESS))).toBe(true);
+    expect(JSON.parse(storage.data.get("connection")!).url).toBe(ADDRESS);
+    await until(() => client.state.connection.status === "connected");
   });
 });

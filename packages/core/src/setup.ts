@@ -447,8 +447,8 @@ export type SetupHost = {
   readCode?(text: string, caller?: () => boolean): Promise<SetupCodeRead>;
   /**
    * Connect with the code the read `readId` found, only if it is still the one held, checking
-   * `caller` with no wait before each socket, the frame that carries the code and each write of
-   * its pairing: its request waits for the gateway's owner.
+   * `caller` with no wait before each socket, the frame that carries the code and the pairing's
+   * point of no return, just before its first write: its request waits for the gateway's owner.
    */
   connectCode?(readId: string, caller?: () => boolean): Promise<SetupCodeAnswer>;
   /** Stop that connect and drop the code held: nothing it began is kept. */

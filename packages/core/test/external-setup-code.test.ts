@@ -219,38 +219,44 @@ describe("external setup codes", () => {
     ["stop", "connection"],
     ["cancel", "token"],
     ["cancel", "connection"],
-  ])("rolls back the pairing when %s interrupts the %s write", async (action, write) => {
-    const { client, gateway, storage } = setup();
-    const existing = JSON.stringify({ url: SECOND, token: null });
-    storage.data.set("connection", existing);
-    await client.start({ resume: "disconnected" });
-    const writing = deferred<void>();
-    const release = deferred<void>();
-    const set = storage.set;
-    const heldKey = write === "token" ? tokenKey(FIRST) : "connection";
-    let held = false;
-    storage.set = async (key, value) => {
-      if (key === heldKey && !held) {
-        held = true;
-        writing.resolve();
-        await release.promise;
-      }
-      await set(key, value);
-    };
-    gateway.connectReply = () => ({
-      ok: true,
-      payload: helloOk([...INTERACTIVE_SCOPES], "new-device-token"),
-    });
-    const attempt = openSetupCode(client, ready(encoded().value), {
-      createSocket: gateway.createWebSocket,
-    });
-    await writing.promise;
-    const stopped = action === "cancel" ? attempt.cancel() : client.stop();
-    release.resolve();
-    await stopped;
-    expect(await attempt.result).toEqual({ kind: "cancelled" });
-    expect([...storage.data.entries()]).toEqual([["connection", existing]]);
-  });
+  ])(
+    "past the point of no return, a %s during the %s write keeps both records, and the attempt ends paired",
+    async (action, write) => {
+      const { client, gateway, storage } = setup();
+      const existing = JSON.stringify({ url: SECOND, token: null });
+      storage.data.set("connection", existing);
+      await client.start({ resume: "disconnected" });
+      const writing = deferred<void>();
+      const release = deferred<void>();
+      const set = storage.set;
+      const heldKey = write === "token" ? tokenKey(FIRST) : "connection";
+      let held = false;
+      storage.set = async (key, value) => {
+        if (key === heldKey && !held) {
+          held = true;
+          writing.resolve();
+          await release.promise;
+        }
+        await set(key, value);
+      };
+      gateway.connectReply = () => ({
+        ok: true,
+        payload: helloOk([...INTERACTIVE_SCOPES], "new-device-token"),
+      });
+      const attempt = openSetupCode(client, ready(encoded().value), {
+        createSocket: gateway.createWebSocket,
+      });
+      await writing.promise;
+      const stopped = action === "cancel" ? attempt.cancel() : client.stop();
+      release.resolve();
+      // A Cancel there is no longer the attempt's: it says so, and nothing is taken back.
+      if (action === "cancel") expect(await stopped).toBe(false);
+      else await stopped;
+      expect(await attempt.result).toEqual({ kind: "paired", url: FIRST });
+      expect(storage.data.has(tokenKey(FIRST))).toBe(true);
+      expect(JSON.parse(storage.data.get("connection")!).url).toBe(FIRST);
+    },
+  );
 
   it("rolls the token back when the gateway selection cannot be saved", async () => {
     const { client, gateway, storage } = setup();
@@ -420,31 +426,45 @@ describe("external setup codes: the attempt's guard and leaving it", () => {
     expect(nothingStored(storage)).toBe(true);
   });
 
-  for (const [when, leaveAtWrite] of [
-    ["before the device token's write", 0],
-    ["between the device token's write and the gateway's", 1],
-  ] as const)
-    it(`a guard that says no ${when} stores nothing`, async () => {
-      const { client, gateway, storage } = setup();
-      gateway.connectReply = () => {
-        if (leaveAtWrite === 0) here = false;
-        return { ok: true, payload: helloOk([...INTERACTIVE_SCOPES], "paired-token") };
-      };
-      let here = true;
-      const set = storage.set;
-      storage.set = async (key, value) => {
-        await set(key, value);
-        if (leaveAtWrite === 1 && key === tokenKey(FIRST)) here = false;
-      };
-      const attempt = openSetupCode(client, ready(encoded().value), {
-        createSocket: gateway.createWebSocket,
-        allowed: () => here,
-      });
-      expect(await attempt.result).toEqual({ kind: "cancelled" });
-      expect(gateway.connects).toHaveLength(1);
-      expect(nothingStored(storage)).toBe(true);
-      expect(client.state.connection.status === "connected").toBe(false);
+  it("a guard that says no at the point of no return stores nothing", async () => {
+    const { client, gateway, storage } = setup();
+    // The page leaves once the code has gone, before the grant is saved.
+    gateway.connectReply = () => {
+      here = false;
+      return { ok: true, payload: helloOk([...INTERACTIVE_SCOPES], "paired-token") };
+    };
+    let here = true;
+    const attempt = openSetupCode(client, ready(encoded().value), {
+      createSocket: gateway.createWebSocket,
+      allowed: () => here,
     });
+    expect(await attempt.result).toEqual({ kind: "cancelled" });
+    expect(gateway.connects).toHaveLength(1);
+    expect(nothingStored(storage)).toBe(true);
+    expect(client.state.connection.status === "connected").toBe(false);
+  });
+
+  it("past the point of no return the guard is no longer asked: both records are stored", async () => {
+    const { client, gateway, storage } = setup();
+    gateway.connectReply = () => ({
+      ok: true,
+      payload: helloOk([...INTERACTIVE_SCOPES], "paired-token"),
+    });
+    let here = true;
+    const set = storage.set;
+    storage.set = async (key, value) => {
+      await set(key, value);
+      // The page leaves between the two writes.
+      if (key === tokenKey(FIRST)) here = false;
+    };
+    const attempt = openSetupCode(client, ready(encoded().value), {
+      createSocket: gateway.createWebSocket,
+      allowed: () => here,
+    });
+    expect(await attempt.result).toEqual({ kind: "paired", url: FIRST });
+    expect(storage.data.has(tokenKey(FIRST))).toBe(true);
+    expect(JSON.parse(storage.data.get("connection")!).url).toBe(FIRST);
+  });
 
   it("Cancel during a storage read inside the attempt's open: no socket opens after it", async () => {
     const { client, gateway, storage } = setup();
@@ -474,7 +494,7 @@ describe("external setup codes: the attempt's guard and leaving it", () => {
   });
 
   for (const order of ["the press, then the retry", "the retry, then the press"] as const)
-    it(`Use another gateway while the request waits ends the attempt, keeping neither (${order})`, async () => {
+    it(`Use another gateway while the request waits: before the point of no return nothing is stored; after it, a Disconnect like any other (${order})`, async () => {
       const { client, gateway, storage } = setup();
       let approved = false;
       gateway.connectReply = () =>
@@ -509,9 +529,17 @@ describe("external setup codes: the attempt's guard and leaving it", () => {
         held.resolve();
       }
       await left;
-      expect(await attempt.result).toEqual({ kind: "cancelled" });
-      await until(() => client.state.connection.status !== "connecting");
-      expect(nothingStored(storage)).toBe(true);
+      if (order === "the press, then the retry") {
+        // Pressed before the grant: the attempt ends, and nothing is stored.
+        expect(await attempt.result).toEqual({ kind: "cancelled" });
+        await until(() => client.state.connection.status !== "connecting");
+        expect(nothingStored(storage)).toBe(true);
+      } else {
+        // Pressed while the grant is saved: the pairing is saved, never "cancelled", and the
+        // Disconnect then forgets the gateway as it does any saved one.
+        expect(await attempt.result).toEqual({ kind: "paired", url: FIRST });
+        expect(storage.data.has(tokenKey(FIRST))).toBe(true);
+      }
       expect(client.state.connection.status === "connected").toBe(false);
     });
 });

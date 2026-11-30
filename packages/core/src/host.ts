@@ -10,14 +10,6 @@ export type KeyValueStore = {
   get(key: string): Promise<string | null>;
   set(key: string, value: string): Promise<void>;
   delete(key: string): Promise<void>;
-  /**
-   * The one record a device token's write for `url` retires besides its own key (the secure
-   * store's earlier build's saved token for exactly that address), noted in this process only,
-   * with a restore that puts exactly that record back, if it has gone since and nothing has taken
-   * its place. Null when the store holds none for `url`. Nothing of another address is read into
-   * the note or rewritten. Absent: the store's writes change only the key they name.
-   */
-  keepRetired?(url: string): Promise<(() => Promise<void>) | null>;
 };
 
 /**

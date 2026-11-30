@@ -1,11 +1,12 @@
-// F-508: a pasted code's attempt that ends without a pairing leaves this device's store exactly
-// as it found it, in the secure store the desktop app keeps its credentials in. The device token's
-// write retires an earlier build's gateway token for the same address; an undo puts that back. For
-// an address with nothing saved, a saved gateway with a shared token, and a saved gateway with this
-// device's own token, the settings file is compared byte for byte, and the sealed record's values
-// (opened with the stand-in box's key) as they are, before and after an attempt whose page leaves
-// between its two writes. The store lives in a temporary folder of this file's own, under a
-// stand-in for the system's secure storage; the gateway is the core tests' in-memory fake.
+// F-508: a pasted code's attempt writes nothing before its point of no return (the gateway's grant,
+// just before the first write), so whatever ends it before then leaves this device's store as it
+// was: nothing to put back, and no write at all. In the secure store the desktop app keeps its
+// credentials in, for an address with nothing saved, a saved gateway with a shared token, and a
+// saved gateway with this device's own token, an attempt ended by the page gone, by Cancel, by a
+// Disconnect of its own address and by a refusal: the settings file compared byte for byte and the
+// sealed record's values (opened with the stand-in box's key) as they are, and the store's `set`
+// and `delete` counted. The store lives in a temporary folder of this file's own, under a stand-in
+// for the system's secure storage; the gateway is the core tests' in-memory fake.
 import {
   ClawtrateClient,
   INTERACTIVE_SCOPES,
@@ -27,6 +28,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { FakeGateway, helloOk, until } from "../../../packages/core/test/fake-gateway.ts";
+
+const refusal = (code: string, details: object = {}) => ({
+  ok: false as const,
+  error: { code: "INVALID_REQUEST", message: "made-up refusal", details: { code, ...details } },
+});
 
 const ADDRESS = "wss://gateway.example";
 /** Plainly made up. */
@@ -112,214 +118,80 @@ function code() {
   return parsed.code;
 }
 
-describe("F-508: an attempt that ends without a pairing leaves the store exactly as it found it", () => {
+const ENDINGS = [
+  "the page gone",
+  "Cancel",
+  "a Disconnect of its own address",
+  "a refusal",
+] as const;
+
+describe("F-508: before the point of no return, whatever ends the attempt, the store is as it was and saw no write", () => {
   for (const saved of ["nothing", "shared token", "device token"] as const)
-    it(`for an address with ${saved === "nothing" ? "nothing saved" : `a saved gateway with a ${saved}`}`, async () => {
-      const dir = folder(saved);
-      const gateway = new FakeGateway();
-      gateway.connectReply = () => ({
-        ok: true,
-        payload: helloOk([...INTERACTIVE_SCOPES], "made-up-paired-token"),
+    for (const ending of ENDINGS)
+      it(`${saved === "nothing" ? "nothing saved" : `a saved gateway with a ${saved}`}, ended by ${ending}`, async () => {
+        const dir = folder(saved);
+        const gateway = new FakeGateway();
+        let here = true;
+        gateway.connectReply = () => {
+          if (ending === "a refusal") return refusal("AUTH_BOOTSTRAP_TOKEN_INVALID");
+          if (ending === "the page gone") {
+            // The code has gone and the grant comes back; the page went in between.
+            here = false;
+            return { ok: true, payload: helloOk([...INTERACTIVE_SCOPES], "made-up-paired-token") };
+          }
+          return refusal("PAIRING_REQUIRED", { requestId: "request-example" });
+        };
+        const host = createNodeHost({
+          dataDir: dir,
+          secretBox: box,
+          client: { displayName: "Undo desk", version: "0.0.0", platform: "darwin" },
+        });
+        // Every write the store is asked for, from the moment the attempt begins.
+        let counting = false;
+        let writes = 0;
+        const { set, delete: remove } = host.storage;
+        const storage = {
+          ...host.storage,
+          set: async (key: string, value: string) => {
+            if (counting) writes += 1;
+            await set(key, value);
+          },
+          delete: async (key: string) => {
+            if (counting) writes += 1;
+            await remove(key);
+          },
+        };
+        const client = new ClawtrateClient(
+          { ...host, storage },
+          { reconnect: { initialMs: 15, maxMs: 30 }, readAgainMs: 5 },
+        );
+        onTestFinished(() => client.stop());
+        // The store opened, migrated as it would be, and this device's identity loaded.
+        await host.signer.loadIdentity();
+        await client.start({ resume: false });
+        const before = await snapshot(dir);
+        counting = true;
+        const attempt = openSetupCode(client, code(), {
+          createSocket: gateway.createWebSocket,
+          allowed: () => here,
+        });
+        if (ending === "Cancel" || ending === "a Disconnect of its own address") {
+          // Once the request waits, or, with this device's own token saved, once the attempt has
+          // found that pairing and ended before dialling.
+          await until(() => ["pairing", "error"].includes(client.state.connection.status));
+          if (ending === "Cancel") expect(await attempt.cancel()).toBe(true);
+          else await client.disconnect(ADDRESS).catch(() => {});
+        }
+        const result = await attempt.result;
+        expect(result.kind === "paired").toBe(false);
+        await until(() => client.state.connection.status !== "connecting");
+        client.stop();
+        const after = await snapshot(dir);
+        expect(writes).toBe(0);
+        // Compared as booleans: a failure never prints what the store holds.
+        expect(after.settings.equals(before.settings)).toBe(true);
+        expect(JSON.stringify(after.sealed) === JSON.stringify(before.sealed)).toBe(true);
+        if (saved === "shared token")
+          expect(JSON.stringify(after.sealed).includes(SHARED)).toBe(true);
       });
-      const host = createNodeHost({
-        dataDir: dir,
-        secretBox: box,
-        client: { displayName: "Undo desk", version: "0.0.0", platform: "darwin" },
-      });
-      // The page leaves right after the device token's write, before the gateway's.
-      let here = true;
-      const set = host.storage.set;
-      const storage = {
-        ...host.storage,
-        set: async (key: string, value: string) => {
-          await set(key, value);
-          if (key.startsWith("deviceToken:")) here = false;
-        },
-      };
-      const client = new ClawtrateClient(
-        { ...host, storage },
-        { reconnect: { initialMs: 15, maxMs: 30 }, readAgainMs: 5 },
-      );
-      onTestFinished(() => client.stop());
-      // The store opened, migrated as it would be, and this device's identity loaded.
-      await host.signer.loadIdentity();
-      await client.start({ resume: false });
-      const before = await snapshot(dir);
-      const attempt = openSetupCode(client, code(), {
-        createSocket: gateway.createWebSocket,
-        allowed: () => here,
-      });
-      const result = await attempt.result;
-      expect(result.kind === "paired").toBe(false);
-      await until(() => client.state.connection.status !== "connecting");
-      client.stop();
-      const after = await snapshot(dir);
-      // Compared as booleans: a failure never prints what the store holds.
-      expect(after.settings.equals(before.settings)).toBe(true);
-      expect(JSON.stringify(after.sealed) === JSON.stringify(before.sealed)).toBe(true);
-      if (saved === "shared token")
-        expect(JSON.stringify(after.sealed).includes(SHARED)).toBe(true);
-    });
-});
-
-const OTHER = "wss://other.example";
-const THIRD = "wss://third.example";
-/** Plainly made up: what another writer saves meanwhile. */
-const ROTATED = JSON.stringify({
-  token: "made-up-rotated-token-for-this-test",
-  grantedScopes: ["operator.read"],
-  heldScopes: ["operator.read"],
-});
-const THIRDS = JSON.stringify({
-  token: "made-up-third-gateway-token-for-this-test",
-  grantedScopes: ["operator.read"],
-  heldScopes: ["operator.read"],
-});
-
-const tokenKeyOf = (url: string, pem: string) =>
-  `deviceToken:${encodeURIComponent(url)}:${deviceIdOf(pem)}:operator`;
-
-/**
- * A desktop on the secure store in `dir`, with the store's writes seen by `onWrite` and its
- * deletes by `onDelete` (each may throw, as a failing store would), and a code's attempt for
- * ADDRESS whose page is there while `here()` says so.
- */
-async function attemptOn(
-  dir: string,
-  hooks: {
-    here: () => boolean;
-    onWrite?: (
-      key: string,
-      store: { set(key: string, value: string): Promise<void> },
-    ) => Promise<void>;
-    onDelete?: (key: string) => void;
-  },
-) {
-  const gateway = new FakeGateway();
-  gateway.connectReply = () => ({
-    ok: true,
-    payload: helloOk([...INTERACTIVE_SCOPES], "made-up-paired-token"),
-  });
-  const host = createNodeHost({
-    dataDir: dir,
-    secretBox: box,
-    client: { displayName: "Undo desk", version: "0.0.0", platform: "darwin" },
-  });
-  const { set, delete: remove } = host.storage;
-  const storage = {
-    ...host.storage,
-    set: async (key: string, value: string) => {
-      await set(key, value);
-      await hooks.onWrite?.(key, host.storage);
-    },
-    delete: async (key: string) => {
-      hooks.onDelete?.(key);
-      await remove(key);
-    },
-  };
-  const client = new ClawtrateClient(
-    { ...host, storage },
-    { reconnect: { initialMs: 15, maxMs: 30 }, readAgainMs: 5 },
-  );
-  onTestFinished(() => client.stop());
-  await host.signer.loadIdentity();
-  await client.start({ resume: false });
-  return {
-    client,
-    run: async () => {
-      const attempt = openSetupCode(client, code(), {
-        createSocket: gateway.createWebSocket,
-        allowed: hooks.here,
-      });
-      const result = await attempt.result;
-      await until(() => client.state.connection.status !== "connecting");
-      client.stop();
-      return result;
-    },
-  };
-}
-
-/** The data folder's settings file, as the store wrote it. */
-const settingsOf = (dir: string) =>
-  JSON.parse(readFileSync(join(dir, STATE_FILE), "utf8")) as Record<string, string>;
-
-describe("F-508: an attempt's undo touches only what the attempt's own writes touched", () => {
-  it("what another writer saved between the attempt's first write and its undo is still there", async () => {
-    // The gateway in use is OTHER, paired with this device's own token; the attempt is for ADDRESS.
-    const dir = mkdtempSync(join(tmpdir(), "clawtrate-code-undo-"));
-    dirs.push(dir);
-    const pem = newDeviceKeyPem();
-    writeFileSync(join(dir, DEVICE_KEY_FILE), pem);
-    writeFileSync(
-      join(dir, STATE_FILE),
-      JSON.stringify({
-        connection: JSON.stringify({ url: OTHER, token: null }),
-        [tokenKeyOf(OTHER, pem)]: RECORD,
-        "turn-limit-minutes": "30",
-      }),
-    );
-    let here = true;
-    let wrote = false;
-    const { run } = await attemptOn(dir, {
-      here: () => here,
-      onWrite: async (key, store) => {
-        if (wrote || key !== tokenKeyOf(ADDRESS, pem)) return;
-        wrote = true;
-        // Another writer, between this attempt's first write and its undo: another gateway's
-        // device token, a rotated token of the gateway in use, and a setting.
-        await store.set(tokenKeyOf(THIRD, pem), THIRDS);
-        await store.set(tokenKeyOf(OTHER, pem), ROTATED);
-        await store.set("turn-limit-minutes", "45");
-        here = false;
-      },
-    });
-    expect((await run()).kind === "paired").toBe(false);
-    const sealed = await sealedValues(dir);
-    // Compared as booleans: a failure never prints what the store holds.
-    expect(sealed[tokenKeyOf(THIRD, pem)] === THIRDS).toBe(true);
-    expect(sealed[tokenKeyOf(OTHER, pem)] === ROTATED).toBe(true);
-    expect(settingsOf(dir)["turn-limit-minutes"]).toBe("45");
-    // The attempt's own write is gone, and the gateway in use is still the one saved.
-    expect(tokenKeyOf(ADDRESS, pem) in sealed).toBe(false);
-    expect(JSON.parse(settingsOf(dir).connection!).url).toBe(OTHER);
-  });
-
-  it("an attempt that commits has retired the earlier credential and keeps nothing of the undo's notes", async () => {
-    const dir = folder("shared token");
-    const pem = readFileSync(join(dir, DEVICE_KEY_FILE), "utf8");
-    const { run } = await attemptOn(dir, { here: () => true });
-    expect((await run()).kind).toBe("paired");
-    const sealed = await sealedValues(dir);
-    // Only this device's own token for the address: the earlier build's token is retired.
-    expect(Object.keys(sealed)).toEqual([tokenKeyOf(ADDRESS, pem)]);
-    expect(JSON.stringify(sealed).includes(SHARED)).toBe(false);
-    expect(readFileSync(join(dir, STATE_FILE), "utf8").includes(SHARED)).toBe(false);
-  });
-
-  it("every step of the undo is tried: a token's delete that fails still puts the settings back", async () => {
-    const dir = folder("nothing");
-    const pem = readFileSync(join(dir, DEVICE_KEY_FILE), "utf8");
-    let here = true;
-    let failures = 0;
-    const { run } = await attemptOn(dir, {
-      here: () => here,
-      // The page leaves once both writes are done.
-      onWrite: async (key) => {
-        if (key === "connection") here = false;
-      },
-      onDelete: (key) => {
-        if (key === tokenKeyOf(ADDRESS, pem) && failures++ === 0)
-          throw new Error("made-up storage failure");
-      },
-    });
-    // As the store holds it once opened, before the attempt.
-    const before = readFileSync(join(dir, STATE_FILE));
-    expect((await run()).kind === "paired").toBe(false);
-    expect(failures).toBe(1);
-    expect(readFileSync(join(dir, STATE_FILE)).equals(before)).toBe(true);
-    // What the store holds then: the attempt's write at the key whose undo failed, and nothing else
-    // of the attempt.
-    const sealed = await sealedValues(dir);
-    expect(Object.keys(sealed)).toEqual([tokenKeyOf(ADDRESS, pem)]);
-  });
 });

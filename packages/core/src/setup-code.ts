@@ -38,8 +38,9 @@ export type SetupCodeOpenOptions = {
   createSocket: WebSocketFactory;
   /**
    * Whether the attempt may still go on (the page that asked is still there): asked with no wait
-   * before the frame that carries the code and before each storage write of its pairing. A no
-   * ends the attempt as `cancelled`: nothing more is sent, and what it stored is removed.
+   * before each socket, the frame that carries the code and the point of no return, just before
+   * the pairing's first write. A no ends the attempt as `cancelled`, with nothing more sent and
+   * nothing stored. Past that point it is no longer asked: the pairing is saved as any pairing is.
    */
   allowed?: () => boolean;
   /** Optionally reserve the credential's digest across screens and launches before any socket. */
@@ -50,7 +51,11 @@ export type SetupCodeOpenOptions = {
 
 export type SetupCodeAttempt = {
   result: Promise<Exclude<SetupCodeOutcome, { kind: "waiting" }>>;
-  cancel(): Promise<void>;
+  /**
+   * Ends the attempt, if it hasn't reached its point of no return: true when it was cancelled,
+   * false when the gateway's grant is already being saved (it then ends paired, as any pairing).
+   */
+  cancel(): Promise<boolean>;
 };
 
 export type SetupCodeParseResult = { kind: "ready"; code: SetupCode } | { kind: SetupCodeProblem };
@@ -231,24 +236,35 @@ function openParsedCode(
     signal,
     onCredential: () => {},
     committed: false,
+    // Set by the client at the attempt's point of no return, just before its first write.
+    committing: false,
+    // Called by the client when the writes begun there have ended, saved or failed.
+    onSettled: () => {},
     // Ends the attempt: the client calls this when the person leaves it by any way (Disconnect
-    // included) or, with `allowed`, at the frame that carries the code or a write when it says no.
-    stop: () => controller.abort(),
+    // included) or, with `allowed`, at the frame that carries the code or its point of no return
+    // when it says no. Past that point it does nothing: the pairing is saved, as any pairing is.
+    stop: () => {
+      if (!external.committing && !external.committed) controller.abort();
+    },
     ...(allowed ? { allowed } : {}),
   };
   let expired = false;
   let finished = false;
   const terminal = (): Finished => ({ kind: expired ? "expired" : "cancelled" });
   const cancel = async () => {
-    if (external.committed) return;
+    if (external.committed || external.committing) return false;
     controller.abort();
     await client.cancelExternalSetupCode(signal);
+    return true;
   };
 
   async function wait(url: string): Promise<Finished> {
     return new Promise((resolve) => {
       let pairing: string | null | undefined;
+      let ended = false;
       const done = (outcome: Finished) => {
+        if (ended) return;
+        ended = true;
         signal.removeEventListener("abort", abort);
         unsubscribe();
         resolve(outcome);
@@ -256,6 +272,19 @@ function openParsedCode(
       const abort = () => done(terminal());
       const inspect = () => {
         const connection = client.state.connection;
+        // Past the point of no return the attempt ends as its writes do: saved is paired, whatever
+        // ended the connection or the page since; a failed write ends below, as any failure.
+        if (external.committed) {
+          // Saved: it ends paired once connected, or at once if it no longer owns the connection.
+          if (
+            connection.status === "connected" ||
+            signal.aborted ||
+            !client.ownsExternalSetupCode(signal)
+          )
+            return done({ kind: "paired", url });
+          return;
+        }
+        if (external.committing) return;
         if (signal.aborted || !client.ownsExternalSetupCode(signal)) return done(terminal());
         if (connection.status === "connected") return done({ kind: "paired", url });
         if (connection.status === "error")
@@ -270,6 +299,7 @@ function openParsedCode(
         }
       };
       const unsubscribe = client.store.subscribe(inspect);
+      external.onSettled = inspect;
       signal.addEventListener("abort", abort, { once: true });
       inspect();
     });
@@ -284,7 +314,7 @@ function openParsedCode(
         return { kind: "code-refused" };
       timer = setTimeout(
         () => {
-          if (external.committed) return;
+          if (external.committed || external.committing) return;
           expired = true;
           void cancel().catch(() => {});
         },
@@ -321,8 +351,9 @@ function openParsedCode(
   return {
     result: run(),
     cancel: async () => {
-      if (!finished) await cancel();
-      else await client.cancelExternalSetupCode(signal);
+      if (!finished) return cancel();
+      await client.cancelExternalSetupCode(signal);
+      return !external.committed && !external.committing;
     },
   };
 }

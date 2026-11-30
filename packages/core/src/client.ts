@@ -1387,8 +1387,15 @@ type ExternalSetupCode = {
   onCredential: () => void;
   committed?: boolean;
   /**
+   * Past its point of no return: the gateway granted the pairing and its writes have begun. It is
+   * no longer consulted and can't be stopped; `committed` follows when both writes are done.
+   */
+  committing?: boolean;
+  /** Told when the writes begun at the point of no return have ended, saved or failed. */
+  onSettled?: () => void;
+  /**
    * Whether the attempt may still go on, asked with no wait before its socket, the frame that
-   * carries the code and each storage write of its pairing; a no calls `stop`, which ends it.
+   * carries the code and its point of no return; a no calls `stop`, which ends it.
    */
   allowed?: () => boolean;
   stop?: () => void;
@@ -1400,7 +1407,7 @@ type ExternalSetupCode = {
  * consulted any more.
  */
 function externalHalted(external: ExternalSetupCode | undefined): boolean {
-  if (!external || external.committed) return false;
+  if (!external || external.committed || external.committing) return false;
   if (external.signal.aborted) return true;
   if (external.allowed && !external.allowed()) {
     external.stop?.();
@@ -3144,7 +3151,8 @@ export class ClawtrateClient {
   async cancelExternalSetupCode(signal: AbortSignal): Promise<void> {
     await this.connectionCommand(async () => {
       const external = this.setupIntent?.external;
-      if (external?.signal !== signal || external.committed) return;
+      // Past its point of no return, an attempt is an ordinary pairing: nothing of it is undone.
+      if (external?.signal !== signal || external.committed || external.committing) return;
       this.dropSetupCredentials();
       const previous = this.replacing?.previous ?? null;
       this.replacing = null;
@@ -3230,14 +3238,16 @@ export class ClawtrateClient {
    */
   async disconnect(gatewayUrl?: string, selection?: number): Promise<void> {
     const asked = ++this.selectionAsked;
-    // Leaving a code attempt that hasn't committed ends it now, before this waits its turn: a
-    // pairing being written meanwhile sees it at its next write and removes what it stored. Only a
-    // Disconnect of that attempt's own address and selection: one meant for another leaves it alone.
+    // Leaving a code attempt before its point of no return ends it now, before this waits its turn,
+    // and nothing of it has been stored; past that point it is an ordinary pairing, and this a
+    // Disconnect like any other. Only a Disconnect of that attempt's own address and selection:
+    // one meant for another leaves it alone.
     const attempt = this.setupIntent?.external;
     const ours = () =>
       (gatewayUrl === undefined || this.settings?.url === gatewayUrl) &&
       (selection === undefined || this.selectionApplied === selection);
-    if (attempt && !attempt.committed && ours()) attempt.stop?.();
+    const open = () => !!attempt && !attempt.committed && !attempt.committing;
+    if (open() && ours()) attempt!.stop?.();
     return this.connectionCommand(async (stops) => {
       if (!this.settings) return;
       if (gatewayUrl !== undefined && this.settings.url !== gatewayUrl) {
@@ -3247,9 +3257,9 @@ export class ClawtrateClient {
       if (selection !== undefined && this.selectionApplied !== selection) {
         throw new GatewayChangedError();
       }
-      // That attempt's own undo, as Cancel's: nothing of it is kept, the earlier gateway selected.
-      if (attempt && !attempt.committed && this.setupIntent?.external === attempt) {
-        attempt.stop?.();
+      // That attempt's end, as Cancel's: it stored nothing, and the earlier gateway is selected.
+      if (open() && this.setupIntent?.external === attempt) {
+        attempt!.stop?.();
         this.dropSetupCredentials();
         const previous = this.replacing?.previous ?? null;
         this.replacing = null;
@@ -12099,6 +12109,7 @@ export class ClawtrateClient {
           // A record saved meanwhile keeps what it holds, as a replacement token does. Queued
           // with every other token change, so a late rejection cannot remove it.
           const written = await this.changeConnection(async () => {
+            const previous = external ? await this.savedSettings() : null;
             const existing = await this.loadToken(settings.url, staged.deviceId, staged.role);
             if (externalHalted(external)) return false;
             if (!live() || generation !== this.generation || this.settings?.url !== settings.url)
@@ -12129,6 +12140,7 @@ export class ClawtrateClient {
               await this.commitExternalPairing({
                 settings,
                 staged,
+                previous,
                 choice,
                 current,
                 external,
@@ -15762,10 +15774,17 @@ export class ClawtrateClient {
     });
   }
 
-  /** Within the connection queue, keep both records or undo the writes this attempt made. */
+  /**
+   * Within the connection queue, a code attempt's pairing: its point of no return, then both
+   * records. Checked once, with no wait between the check and the first write: the attempt's
+   * guard, Cancel and the connection. Before it nothing is written; from it the two writes run to
+   * the end with nothing consulted between them, and the attempt can no longer be stopped. A write
+   * that fails undoes the writes this attempt made.
+   */
   private async commitExternalPairing({
     settings,
     staged,
+    previous,
     choice,
     current,
     external,
@@ -15773,81 +15792,57 @@ export class ClawtrateClient {
   }: {
     settings: ConnectionSettings;
     staged: StagedDeviceToken;
+    previous: ConnectionSettings | null;
     choice: number;
     current: () => boolean;
     external: ExternalSetupCode;
     record: StoredDeviceToken;
   }): Promise<void> {
+    // The point of no return: nothing has been written, and nothing will be taken back.
+    if (!current()) {
+      if (!external.signal.aborted && this.setupIntent?.external === external) {
+        this.pairingUnsaved();
+      }
+      return;
+    }
+    external.committing = true;
     const key = this.tokenKey(settings.url, staged.deviceId, staged.role);
-    const storage = this.host.storage;
-    // Noted before this attempt's first write, in this process only and never logged: what its
-    // two keys held, and the one record its token's write retires besides (`keepRetired`). An
-    // undo touches only these, and each only while the store still holds what this attempt wrote.
-    let tokenBefore: string | null = null;
-    let settingsBefore: string | null = null;
-    let putBackRetired: (() => Promise<void>) | null = null;
-    let tokenWritten: string | null = null;
-    let settingsWritten: string | null = null;
     let wroteToken = false;
     let wroteSettings = false;
     try {
-      tokenBefore = await storage.get(key);
-      settingsBefore = await storage.get(SETTINGS_KEY);
-      putBackRetired = (await storage.keepRetired?.(settings.url)) ?? null;
-      // Each write is asked for with no wait between the attempt's guard and the write.
-      if (!current()) throw new Error("The setup code was cancelled.");
       await this.writeToken(settings.url, staged.deviceId, staged.role, record);
       wroteToken = true;
-      tokenWritten = await storage.get(key);
-      if (current()) {
-        await this.writeRecord(settings);
-        wroteSettings = true;
-        settingsWritten = await storage.get(SETTINGS_KEY);
-        if (current()) {
-          this.settings = settings;
-          this.writes.chosen = choice;
-          this.replacing = null;
-          this.planHadToken = true;
-          external.committed = true;
-          return;
-        }
-      }
+      await this.writeRecord(settings);
+      wroteSettings = true;
+      this.settings = settings;
+      this.writes.chosen = choice;
+      this.replacing = null;
+      this.planHadToken = true;
+      external.committed = true;
+      external.onSettled?.();
+      return;
     } catch {
       // Settings or token storage failed. The same rollback applies.
     }
+    // Not saved: the attempt ends as a failure does, and nothing of it is kept.
+    external.committing = false;
 
-    // No other core write on this store can start until the rollback finishes. The token first,
-    // then the record its write retired, then the settings: each put back as noted, and only if
-    // the store still holds what this attempt wrote there; what another writer saved since stays.
-    // Every step is tried even when an earlier one fails, and the first failure is thrown after
-    // all: the store then holds the attempt's write only at the key whose undo failed.
-    const failed: { error: unknown }[] = [];
-    const step = async (run: () => Promise<void>) => {
-      try {
-        await run();
-      } catch (error) {
-        failed.push({ error });
+    // No other core write on this store can start until the rollback finishes.
+    try {
+      if (wroteSettings) {
+        if (previous) await this.writeRecord(previous);
+        else await this.forgetRecord();
       }
-    };
-    if (wroteToken) {
-      await step(async () => {
-        if ((await storage.get(key)) !== tokenWritten) return;
-        if (tokenBefore === null) await storage.delete(key);
-        else await storage.set(key, tokenBefore);
-      });
-      this.writes.grants.delete(key);
+    } finally {
+      if (wroteToken) {
+        await this.host.storage.delete(key);
+        this.writes.grants.delete(key);
+      }
     }
-    if (putBackRetired) await step(putBackRetired);
-    if (wroteSettings)
-      await step(async () => {
-        if ((await storage.get(SETTINGS_KEY)) !== settingsWritten) return;
-        if (settingsBefore === null) await this.forgetRecord();
-        else await this.writeRecord(JSON.parse(settingsBefore) as ConnectionSettings);
-      });
-    if (failed.length > 0) throw failed[0]!.error;
     if (!external.signal.aborted && this.setupIntent?.external === external) {
       this.pairingUnsaved();
     }
+    external.onSettled?.();
   }
 
   /** A setup reuse found no saved token for its gateway: nothing is sent, the person consents again. */
