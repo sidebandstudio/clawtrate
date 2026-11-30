@@ -87,6 +87,8 @@ export type RunLineRow = {
   text: string;
   /** The model the run used, as the gateway reported it. */
   model: string | null;
+  /** The session effort requested around this run, when this device recorded a change. */
+  effort?: string | null;
 };
 
 export type EndingRow =

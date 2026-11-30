@@ -9,6 +9,7 @@ import type { ClientOptions } from "@clawtrate/core";
  */
 export const PHONE_CLIENT: ClientOptions = {
   interactiveOnly: true,
+  taskModelSettings: true,
   usageOnDemand: true,
   blockSwitchWhileMessagesWait: true,
   unattendedStops: false,
