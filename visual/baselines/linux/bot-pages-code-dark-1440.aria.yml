@@ -56,7 +56,6 @@
     - button "Show all 39 lines"
     - button "Copy the text of legs.json": Copy
     - button "Open legs.json in the Work pane": Open in the pane
-    - status
     - toolbar "Message actions":
       - button "More"
     - paragraph: And the atlas and the photos?
@@ -91,7 +90,6 @@
     - paragraph: "Import it and ask for three parts:"
     - code: "from legs import STOPS, legs for leg in legs(STOPS, parts=3): print(\" → \".join(stop.name for stop in leg))"
     - button "Copy the code"
-    - status
     - toolbar "Message actions":
       - button "More"
     - status

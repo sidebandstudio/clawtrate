@@ -55,7 +55,6 @@
     - paragraph: "Import it and ask for three parts:"
     - code: "from legs import STOPS, legs for leg in legs(STOPS, parts=3): print(\" → \".join(stop.name for stop in leg))"
     - button "Copy the code"
-    - status
     - toolbar "Message actions":
       - button "More"
     - status
