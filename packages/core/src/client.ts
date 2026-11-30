@@ -770,6 +770,17 @@ type OfferAnswer = "asked" | "granted" | "narrower" | "refused" | "dismissed";
 const OFFER_ANSWERS: readonly string[] = ["asked", "granted", "narrower", "refused", "dismissed"];
 /** Reads on opening a task on their way at once; past it, one more waits for the next opening. */
 export const MAX_OPENED_READS = 16;
+/**
+ * While a task's model change waits for its turn to end, its row is read again this often: a row
+ * this client keeps can still say a turn runs that has ended, and a turn another device started
+ * may not have reached this client yet.
+ */
+export const TASK_MODEL_READ_MS = 2_000;
+/**
+ * The longest a message waits behind a task's model change; then it goes, and the change keeps
+ * waiting for its turn.
+ */
+export const TASK_MODEL_SEND_HOLD_MS = 5_000;
 /** Bot deletes under way at once, from every viewer. */
 export const MAX_BOT_DELETES = 8;
 /** One bot on one gateway, as the delete's bookkeeping keys it. */
@@ -1892,6 +1903,14 @@ export class ClawtrateClient {
   /** Tasks whose read on opening is on its way: one per task at a time, however often it is asked. */
   private readonly openedReads = new Set<string>();
   private readonly taskModelWrites = new Set<string>();
+  /**
+   * Sends held behind a task's model change, by task: when the change began waiting, whether the
+   * hold has ended (the turn ended, or its deadline passed), and the deadline's timer.
+   */
+  private readonly taskModelHolds = new Map<
+    string,
+    { since: number; released: boolean; timer: ReturnType<typeof setTimeout> | null }
+  >();
   private taskModelsAdvertised: boolean | null = null;
   /** Reads and writes of the rail's arrangement in the order they were asked, and the latest shown. */
   private sidebarIssued = 0;
@@ -4451,7 +4470,7 @@ export class ClawtrateClient {
     }
     const active = activeRun(transcript);
     const resolved = !active
-      ? this.taskModelWrites.has(key)
+      ? this.taskModelHeld(key)
         ? "queue"
         : "new"
       : active.state === "stopping" || options.mode === "queue"
@@ -5922,7 +5941,7 @@ export class ClawtrateClient {
     // The active run may have changed while access was pending.
     if (message.mode === "steer") {
       const active = activeRun(this.state.transcripts[key]!);
-      if (!active && !this.taskModelWrites.has(key)) {
+      if (!active && !this.taskModelHeld(key)) {
         this.updateActivity(key, (activity) => {
           const next = updateMessage(activity, messageId, { mode: "new", runId: null });
           return startLocalRun(
@@ -10591,8 +10610,31 @@ export class ClawtrateClient {
       }
     }
     const active = activeRun(transcript);
-    // A model change takes its place between this run and the next local send.
-    if (this.taskModelWrites.has(key)) return;
+    // A model change takes its place between this run and the next local send, while its hold
+    // lasts: never longer than the turn's end as an event, the change's own fresh read showing
+    // no turn (it is then written at once), or `TASK_MODEL_SEND_HOLD_MS`.
+    if (this.taskModelHeld(key)) {
+      const hold = this.taskModelHolds.get(key)!;
+      const ended = transcript.runs.some(
+        (run) => isTerminal(run.state) && run.endedAt !== null && run.endedAt >= hold.since,
+      );
+      if (ended) hold.released = true;
+      else {
+        if (
+          hold.timer === null &&
+          transcript.outbox.some(
+            (message) => message.status === "queued" || message.status === "held",
+          )
+        )
+          hold.timer = setTimeout(() => {
+            hold.timer = null;
+            if (this.taskModelHolds.get(key) !== hold) return;
+            hold.released = true;
+            this.afterActivity(key);
+          }, TASK_MODEL_SEND_HOLD_MS);
+        return;
+      }
+    }
     const held = transcript.outbox
       .filter((message) => message.status === "held")
       .map((message) => message.id);
@@ -14527,22 +14569,68 @@ export class ClawtrateClient {
     );
   }
 
+  /** Until the task's turn looks settled, or `TASK_MODEL_READ_MS`, when its row is read again. */
   private waitForTaskModelTurn(target: TaskModelTarget, check: () => void): Promise<void> {
     return new Promise((resolve, reject) => {
+      let unsubscribe = () => {};
+      const finish = (error?: unknown) => {
+        clearTimeout(timer);
+        unsubscribe();
+        if (error === undefined) resolve();
+        else reject(error);
+      };
+      const timer = setTimeout(() => finish(), TASK_MODEL_READ_MS);
       const settled = () => {
         try {
           check();
-          if (this.taskModelRunActive(target)) return;
-          unsubscribe();
-          resolve();
+          if (!this.taskModelRunActive(target)) finish();
         } catch (error) {
-          unsubscribe();
-          reject(error);
+          finish(error);
         }
       };
-      const unsubscribe = this.store.subscribe(settled);
+      unsubscribe = this.store.subscribe(settled);
       settled();
     });
+  }
+
+  /**
+   * Whether a turn of the task runs, read fresh: the bot's sessions with running or queued work
+   * (`sessions.list {activeOnly}`, both supported versions). The task's row there is kept, when it
+   * is still the task the change was made for. Unknown when the read fails.
+   */
+  private async readTaskModelActivity(
+    target: TaskModelTarget,
+    sameConnection: (afterSend: boolean) => void,
+  ): Promise<"active" | "idle" | "unknown"> {
+    let rows: RawRecord[];
+    try {
+      const answer = asRecord(
+        await this.request("sessions.list", {
+          agentId: target.botId,
+          activeOnly: true,
+          limit: MAX_LISTED_TASKS,
+        }),
+      );
+      sameConnection(false);
+      if (!Array.isArray(answer?.sessions)) return "unknown";
+      rows = sessionRowsFromList(answer);
+    } catch {
+      // A connection that changed ends the change; any other failure leaves what is known.
+      sameConnection(false);
+      return "unknown";
+    }
+    const row = rows.find((each) => sessionRowKey(each) === target.key);
+    if (!row) return "idle";
+    if (isTaskModelRow(row, target) && isTaskModelRow(this.rows.get(target.key), target)) {
+      this.rows.set(target.key, SESSION_ROW(row, this.options.taskModelSettings));
+      this.publishTasks();
+    }
+    return row.hasActiveRun === false && row.status !== "running" ? "idle" : "active";
+  }
+
+  private taskModelHeld(key: string): boolean {
+    const hold = this.taskModelHolds.get(key);
+    return hold !== undefined && !hold.released;
   }
 
   /** Change a chat's model between turns, with the write grant the device already holds. */
@@ -14557,6 +14645,7 @@ export class ClawtrateClient {
     if (this.taskModelWrites.size >= MAX_OPENED_READS)
       throw new Error("Other model changes are still waiting. Try again.");
     this.taskModelWrites.add(key);
+    this.taskModelHolds.set(key, { since: this.now(), released: false, timer: null });
     try {
       const sameConnection = this.sameConnection(stamp);
       await this.requireSameGateway(stamp);
@@ -14572,10 +14661,24 @@ export class ClawtrateClient {
       };
       if (this.taskModelsAdvertised === false)
         throw new Error("This gateway is too old to change a chat's model.");
-      check();
-      while (this.taskModelRunActive(target)) {
-        await this.waitForTaskModelTurn(target, check);
+      // Written only once a fresh read of the row, right before the write, shows no turn running.
+      // The gateway takes no precondition for that, so a turn another device starts in the moment
+      // between that read and the write can still take the change up.
+      for (;;) {
         check();
+        if (this.taskModelRunActive(target)) {
+          await this.waitForTaskModelTurn(target, check);
+          check();
+        }
+        const fresh = await this.readTaskModelActivity(target, sameConnection);
+        check();
+        // A turn this client follows counts whatever the read says; otherwise the fresh read
+        // decides, over a kept row that can still say a turn runs that has ended.
+        const following =
+          this.state.transcripts[key]?.runs.some((run) => isActive(run.state)) === true;
+        const running =
+          following || (fresh === "unknown" ? this.taskModelRunActive(target) : fresh === "active");
+        if (!running) break;
       }
       const row = this.taskModelRow(target);
       const previousEffort = typeof row.thinkingLevel === "string" ? row.thinkingLevel : null;
@@ -14617,6 +14720,9 @@ export class ClawtrateClient {
       this.taskModelRow(target);
       return { at, patch, previousEffort };
     } finally {
+      const hold = this.taskModelHolds.get(key);
+      if (hold?.timer) clearTimeout(hold.timer);
+      this.taskModelHolds.delete(key);
       this.taskModelWrites.delete(key);
       this.afterActivity(key);
     }

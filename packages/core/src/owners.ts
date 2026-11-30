@@ -239,6 +239,8 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   // A task's read on opening, while it is on its way.
   openedReads: { max: MAX_OPENED_READS, each: ID, row: "bookkeeping" },
   taskModelWrites: { max: MAX_OPENED_READS, each: ID, row: "bookkeeping" },
+  // A send held behind each of those changes: the task, when it began waiting, and a flag.
+  taskModelHolds: { max: MAX_OPENED_READS, each: ID + N + 1, row: "bookkeeping" },
   // Bot deletes under way, by gateway and bot: two ids, each within `ID` as JSON, and the
   // separator between them, which JSON escapes to six characters (`\u0000`).
   botDeletes: { max: MAX_BOT_DELETES, each: 2 * ID + 4, row: "bookkeeping" },
