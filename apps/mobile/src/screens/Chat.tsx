@@ -1491,6 +1491,7 @@ export function Chat({
           }}
           scrollEventThrottle={64}
           onScroll={({ nativeEvent }) => {
+            if (showingInfo) return;
             actions.scrolled();
             const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
             // Before the view has its height, nothing says where the reader is.
@@ -1548,7 +1549,7 @@ export function Chat({
             setViewHeight(height);
             const was = extent.current.width;
             // The keyboard or a taller composer took room: a reader at the end stays there.
-            if (height !== extent.current.view && following.current)
+            if (!showingInfo && height !== extent.current.view && following.current)
               scroller.current?.scrollToEnd({ animated: false });
             extent.current = { ...extent.current, width, view: height };
             // A new width rewraps every message: go back to the reader's place.
@@ -1593,8 +1594,14 @@ export function Chat({
               kind: "content-laid-out",
               width: contentWidth,
             });
-            if (following.current) scroller.current?.scrollToEnd({ animated: false });
-            else returnToPlace();
+            if (showingInfo && grew && following.current) {
+              following.current = false;
+              heading.current = false;
+              setAtEnd(false);
+            }
+            if (!showingInfo && following.current)
+              scroller.current?.scrollToEnd({ animated: false });
+            else if (!showingInfo) returnToPlace();
             // The rows moved without a scroll (a message grew): once they have
             // reported, read the place again from where the view is.
             if (returning.current === null) {

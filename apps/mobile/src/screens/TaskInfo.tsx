@@ -159,8 +159,12 @@ function LevelTitle({ text, active }: { text: string; active: boolean }) {
   );
 }
 
+function fileName(name: string): string {
+  return name.replace(/\p{Bidi_Control}/gu, "");
+}
+
 function FileRow({
-  name,
+  name: rawName,
   detail,
   folder = false,
   onPress,
@@ -171,6 +175,7 @@ function FileRow({
   onPress: () => void;
 }) {
   const { c } = useTheme();
+  const name = fileName(rawName);
   const Icon = folder ? FolderIcon : FileIcon;
   return (
     <Pressable
@@ -434,7 +439,7 @@ function Reader({
   );
 
   const facts = value && "facts" in value ? value.facts : null;
-  const name = redact(facts?.name ?? file.name);
+  const name = fileName(redact(facts?.name ?? file.name));
   const size = facts?.size ?? file.size;
   const modified = facts?.updatedAt ?? file.updatedAt;
   const mimeType = facts?.mimeType ?? (value?.status === "content" ? value.mimeType : null);
@@ -642,7 +647,10 @@ export function TaskInfo({
                 : "task-info-details"
         }
       >
-        <LevelTitle text={redact(file?.name ?? folder?.name ?? task.title)} active={!preview} />
+        <LevelTitle
+          text={fileName(redact(file?.name ?? folder?.name ?? task.title))}
+          active={!preview}
+        />
         {file ? (
           <Reader
             scope={scope}
