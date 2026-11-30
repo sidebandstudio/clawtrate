@@ -80,6 +80,15 @@ const SCENES: Scene[] = [
     ready: (page) => expect(page.getByTestId("files-failed")).toBeVisible(),
   },
   {
+    // Nothing touched yet: the empty state says why, and the workspace is one step away (#1442).
+    name: "files-empty",
+    query: `${FILES}&files=empty`,
+    ready: async (page) => {
+      await expect(filesPanel(page).getByRole("heading", { name: "No files yet" })).toBeVisible();
+      await expect(filesPanel(page).getByRole("heading", { name: "Workspace" })).toBeVisible();
+    },
+  },
+  {
     name: "files-writing",
     query: `${FILES}&files=writing`,
     ready: async (page) => {
