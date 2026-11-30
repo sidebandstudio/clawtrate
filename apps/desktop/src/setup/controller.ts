@@ -26,11 +26,19 @@ import {
   SETUP_PAIRING_APPEARED,
   SETUP_PAIRING_GONE,
   PROOF_REFUSAL_LINES,
+  openSetupCode,
+  parseSetupCode,
   type ClawtrateClient,
   type ClawtrateState,
   type InstallAction,
   type InstallFailure,
   type InstallRecovery,
+  type SetupCode,
+  type SetupCodeAttempt,
+  type SetupCodeFailure,
+  type SetupCodeRead,
+  type SetupCodeUse,
+  type WebSocketFactory,
   type SetupFailure,
   type SetupHost,
   type SetupInstall,
@@ -52,6 +60,25 @@ import type { Opened } from "./sandbox.ts";
 import type { InstallOutcome, Installer } from "./install.ts";
 import type { HeldToken } from "./settings-reader.ts";
 import { guardPort, programPath, SetupRefusedError } from "./world.ts";
+
+/**
+ * Codes one run of the app remembers having tried, until each expires (OpenClaw's live ten
+ * minutes): past it, a new code isn't tried until one of them expires.
+ */
+export const MAX_TRIED_CODES = 32;
+
+/** What a code's connect ended in, as the screen says it. */
+export function codeFailure(kind: string, triedHere: boolean): SetupCodeFailure {
+  if (kind === "code-refused") return triedHere ? "used-here" : "code-refused";
+  if (
+    kind === "expired" ||
+    kind === "unreachable" ||
+    kind === "pairing-ended" ||
+    kind === "too-old"
+  )
+    return kind;
+  return "failed";
+}
 
 /** A prepared operation expires after this long and can't be repeated (§2). */
 export const OPERATION_LIFETIME_MS = 2 * 60_000;
@@ -84,6 +111,12 @@ export type Confirmation = { message: string; detail: string; confirm: string };
 
 export type SetupControllerOptions = {
   client: ClawtrateClient;
+  /**
+   * Pasted setup codes (setup.md §13, F-508): the socket a code's connect opens, which checks
+   * the address's TLS certificate for its name and never follows a redirect
+   * (`code-socket.ts`). Absent: this host takes no codes.
+   */
+  codeSocket?: WebSocketFactory;
   /**
    * The world the look and Connect run against and what answers their
    * commands, opened again for every look and every Connect: the real
@@ -206,6 +239,15 @@ export class SetupController implements SetupHost {
   private unasked = false;
   /** The connection this setup attempt opened, by attempt and address: the only one Back closes. */
   private owned: Owned | null = null;
+  /** The pasted code read last: in memory only, until its Connect, another read, or Back. */
+  private heldCode: { code: SetupCode; host: string } | null = null;
+  /**
+   * Digests of codes this run of the app has started a connect with, each until the code
+   * expires: one attempt per code across screens. At most `MAX_TRIED_CODES`; nothing of it
+   * is written anywhere.
+   */
+  private readonly triedCodes = new Map<string, number>();
+  private codeAttempt: SetupCodeAttempt | null = null;
   /** Closing `owned`, while that is under way: one at a time, for that owner only. */
   private cleaning: { owned: Owned; done: Promise<boolean> } | null = null;
   private slowTimer: ReturnType<typeof setTimeout> | null = null;
@@ -698,7 +740,85 @@ export class SetupController implements SetupHost {
     }
   }
 
+  /**
+   * A pasted setup code (§13): read and checked here, held in memory for one Connect. The
+   * answer names where it leads and when it expires, never its token.
+   */
+  async readCode(text: string): Promise<SetupCodeRead> {
+    if (!this.options.codeSocket) throw new Error("This host doesn't take setup codes.");
+    this.heldCode?.code.discard();
+    this.heldCode = null;
+    const parsed = parseSetupCode(text, this.now());
+    if (parsed.kind !== "ready") return { kind: parsed.kind };
+    const host = new URL(parsed.code.urls[0]!).hostname;
+    this.heldCode = { code: parsed.code, host };
+    return { kind: "ready", host, expiresAtMs: parsed.code.expiresAtMs };
+  }
+
+  /**
+   * Connect with the code read last. Its request waits for the gateway's owner; the screen
+   * follows `SetupState.code`. A code this run has already tried isn't sent again.
+   */
+  async connectCode(): Promise<void> {
+    const createSocket = this.options.codeSocket;
+    if (!createSocket) throw new Error("This host doesn't take setup codes.");
+    if (this.codeAttempt) throw new Error("A setup code is already connecting.");
+    const held = this.heldCode;
+    if (!held) throw new Error("Paste a setup code first.");
+    this.heldCode = null;
+    const { host } = held;
+    let triedHere = false;
+    this.publishCode({ phase: "connecting", host, failure: null });
+    const attempt = openSetupCode(this.options.client, held.code, {
+      createSocket,
+      claim: async (digest, expiresAtMs) => {
+        const claimed = this.claimCode(digest, expiresAtMs);
+        triedHere = !claimed;
+        return claimed;
+      },
+      onWaiting: () => {
+        if (this.codeAttempt === attempt)
+          this.publishCode({ phase: "waiting", host, failure: null });
+      },
+      now: this.now,
+    });
+    this.codeAttempt = attempt;
+    const result = await attempt.result;
+    if (this.codeAttempt !== attempt) return;
+    this.codeAttempt = null;
+    if (result.kind === "paired" || result.kind === "cancelled") {
+      this.publishCode(null);
+      return;
+    }
+    this.publishCode({ phase: "failed", host, failure: codeFailure(result.kind, triedHere) });
+  }
+
+  /** Stop the code's connect under way: what it began is undone, and nothing is kept. */
+  async cancelCode(): Promise<void> {
+    this.heldCode?.code.discard();
+    this.heldCode = null;
+    const attempt = this.codeAttempt;
+    this.codeAttempt = null;
+    if (attempt) await attempt.cancel();
+    this.publishCode(null);
+  }
+
+  /** One attempt per code in this run: false if it was tried and hasn't expired. */
+  private claimCode(digest: string, expiresAtMs: number): boolean {
+    const now = this.now();
+    for (const [each, until] of this.triedCodes) if (until <= now) this.triedCodes.delete(each);
+    if (this.triedCodes.has(digest) || this.triedCodes.size >= MAX_TRIED_CODES) return false;
+    this.triedCodes.set(digest, expiresAtMs);
+    return true;
+  }
+
+  private publishCode(code: SetupCodeUse | null): void {
+    this.publish({ ...this.state, code });
+  }
+
   reset(): void {
+    this.heldCode?.code.discard();
+    this.heldCode = null;
     if (this.installing) return;
     this.attempt += 1;
     this.clearSlow();

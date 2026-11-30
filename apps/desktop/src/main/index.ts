@@ -53,6 +53,7 @@ import {
   type HostRuntime,
 } from "../host/runtime.ts";
 import { SetupController } from "../setup/controller.ts";
+import { codeSocket } from "../setup/code-socket.ts";
 import { computerPlace, Installer, installSupported } from "../setup/install.ts";
 import { installTarget, PINS } from "../setup/install-pins.ts";
 import { InstallRunner } from "../setup/install-runner.ts";
@@ -651,6 +652,7 @@ async function main(): Promise<void> {
     open: opener.open,
     stopPrograms: () => programs.stopAll(),
     confirm: confirmNatively,
+    codeSocket,
     log: (line) => console.log(line),
     // The settings reader's parse worker is an entry of the main bundle (electron.vite.config.ts).
     ...(LOCAL_CONNECT
@@ -671,6 +673,7 @@ async function main(): Promise<void> {
     platform: process.platform,
     local: !!LOCAL_CONNECT,
     install: installer !== null,
+    code: true,
   };
   // With local connect, the look only reads files and proves a socket, so it runs before the
   // person is asked anything: a gateway found here is offered on the first screen.

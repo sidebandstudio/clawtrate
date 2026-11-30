@@ -52,7 +52,13 @@ import { MAX_MESSAGE_LINE_CHARS } from "./state-bounds.ts";
 import type { ComputerUseChange } from "./not-run.ts";
 import type { ClawtrateState, GatewayStamp, TranscriptItem } from "./types.ts";
 import type { MissingStep } from "./accounts.ts";
-import type { InstallAction, SetupHost, SetupOffer } from "./setup.ts";
+import {
+  MAX_SETUP_CODE_TEXT_CHARS,
+  type InstallAction,
+  type SetupCodeRead,
+  type SetupHost,
+  type SetupOffer,
+} from "./setup.ts";
 import {
   CHECKIN_EVERY,
   MAX_CHECKIN_EVERY_CHARS,
@@ -129,6 +135,10 @@ export type BridgeCommand =
   | { type: "setupConnect" }
   | { type: "setupStart" }
   | { type: "setupReset" }
+  /** A pasted setup code (setup.md §13): the text goes to the host once, which reads it. */
+  | { type: "setupReadCode"; text: string }
+  | { type: "setupConnectCode" }
+  | { type: "setupCancelCode" }
   /** Set OpenClaw up on the host's computer, after the host's own dialog (`setup.ts`). */
   | { type: "setupInstall"; action?: InstallAction }
   /** Close the connection and keep the gateway and the pairing, until `retry` reconnects. */
@@ -708,7 +718,9 @@ type BridgeResultDevices<C extends BridgeCommand> = C extends {
     ? { taken: boolean }
     : C extends { type: "readDeviceRequests" }
       ? DeviceListRead
-      : BridgeResultStart<C>;
+      : C extends { type: "setupReadCode" }
+        ? SetupCodeRead
+        : BridgeResultStart<C>;
 
 type BridgeResultStart<C extends BridgeCommand> = C extends { type: "changeNotRunComputerUse" }
   ? ComputerUseChange
@@ -1791,7 +1803,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "setupConnect":
     case "setupStart":
     case "setupReset":
+    case "setupConnectCode":
+    case "setupCancelCode":
       return { type: command.type };
+    case "setupReadCode":
+      if (typeof command.text !== "string" || command.text.length > MAX_SETUP_CODE_TEXT_CHARS)
+        throw new Error("That isn't a setup code Clawtrate can use.");
+      return { type: "setupReadCode", text: command.text };
     case "setupInstall":
       if (command.action === undefined) return { type: "setupInstall" };
       if (command.action === "continue" || command.action === "replace")
@@ -2582,6 +2600,16 @@ class ViewerSession implements BridgeSession {
         if (command.type === "setupStart") return setup.start();
         if (command.type === "setupCancel") return setup.cancel();
         return setup.reset();
+      }
+      case "setupReadCode":
+      case "setupConnectCode":
+      case "setupCancelCode": {
+        const setup = policy.setup;
+        if (!setup?.readCode || !setup.connectCode || !setup.cancelCode)
+          throw new Error("This host doesn't take setup codes.");
+        if (command.type === "setupReadCode") return setup.readCode(command.text);
+        if (command.type === "setupConnectCode") return setup.connectCode();
+        return setup.cancelCode();
       }
       case "suspend":
         return client.suspend();

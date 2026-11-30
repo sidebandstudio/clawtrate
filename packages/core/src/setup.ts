@@ -3,6 +3,8 @@
 // interface. The host fills it (apps/desktop/src/setup); nothing in it is a
 // credential, a raw program output or a path the host runs.
 
+import type { SetupCodeProblem } from "./setup-code.ts";
+
 /** The OpenClaw version this build is tested against (`docs/decisions.md`). */
 export const TESTED_OPENCLAW_VERSION = "2026.10.6";
 
@@ -333,6 +335,42 @@ export type SetupState = {
   failure: SetupFailure | null;
   /** Setting OpenClaw up, while it runs or after it failed; absent otherwise. */
   install?: SetupInstall | null;
+  /** A pasted setup code being used (§13, F-508); absent otherwise. Never the code itself. */
+  code?: SetupCodeUse | null;
+};
+
+/**
+ * What the host found in a pasted setup code (§13), before anything is sent: the address it
+ * leads to and when it expires, or why it can't be used. Never the code or its token.
+ */
+export type SetupCodeRead =
+  | { kind: "ready"; host: string; expiresAtMs: number }
+  | { kind: SetupCodeProblem };
+
+/** Why a pasted code's connect ended without a pairing, each said in fixed copy. */
+export type SetupCodeFailure =
+  /** Refused by the gateway: invalid, expired, revoked and used all answer alike. */
+  | "code-refused"
+  /** This code was already used for an attempt in this run of the app. */
+  | "used-here"
+  | "expired"
+  | "unreachable"
+  | "pairing-ended"
+  | "too-old"
+  | "failed";
+
+/** The most a pasted setup code may be, as text: the parser's own limit (`setup-code.ts`). */
+export const MAX_SETUP_CODE_TEXT_CHARS = 8192;
+
+/** The longest host name a pasted code's screen keeps (DNS's own limit). */
+export const MAX_SETUP_CODE_HOST_CHARS = 253;
+
+/** A pasted code's connect, as the screen shows it (§13). */
+export type SetupCodeUse = {
+  phase: "connecting" | "waiting" | "failed";
+  /** The address's host name, as read from the code. */
+  host: string;
+  failure: SetupCodeFailure | null;
 };
 
 export const initialSetupState: SetupState = {
@@ -373,6 +411,15 @@ export type SetupHost = {
   install(action?: InstallAction): Promise<void>;
   /** Back to the first screen. */
   reset(): void;
+  /**
+   * A pasted setup code (§13): read and checked in the host, and held there, in memory only,
+   * for one Connect; the answer says where it leads, never its token.
+   */
+  readCode?(text: string): Promise<SetupCodeRead>;
+  /** Connect with the code read last: its request waits for the gateway's owner. */
+  connectCode?(): Promise<void>;
+  /** Stop that connect: nothing it began is kept. */
+  cancelCode?(): Promise<void>;
 };
 
 /**
@@ -388,4 +435,6 @@ export type SetupOffer = {
   local?: boolean;
   /** A person's packaged app that may set OpenClaw up on this computer (§10). */
   install?: boolean;
+  /** The host takes a pasted setup code (`SetupHost.readCode`, §13, F-508). */
+  code?: boolean;
 };
