@@ -167,6 +167,22 @@ function Turn({
 
 export { cutRow, echoesError, heldByEngine, historyEnding };
 
+/**
+ * The conversation's heading: a task's title, or in the bot's main conversation the bot's name,
+ * for screen readers only, since the header already names the bot (docs/design/bot-opens-main.md).
+ */
+function TaskHeading({ task, bot }: { task: Task; bot: Bot }) {
+  return task.isMain === true ? (
+    <h1 className="task-line visually-hidden" tabIndex={-1}>
+      {bot.name}
+    </h1>
+  ) : (
+    <h1 className="task-line" tabIndex={-1}>
+      {task.title}
+    </h1>
+  );
+}
+
 /** Under the task's name: how much of the model's context the task uses, once the gateway reports it. */
 function TaskContext({ task }: { task: Task }) {
   const words = contextWords(task.context);
@@ -555,9 +571,7 @@ function TranscriptView({
             >
               <WholeReadsProvider reads={wholeReads}>
                 <MessageProvider env={messageEnv}>
-                  <h1 className="task-line" tabIndex={-1}>
-                    {task.title}
-                  </h1>
+                  <TaskHeading task={task} bot={bot} />
                   {starter && <StartedLine starter={starter} onOpen={openTask} />}
                   <TaskContext task={task} />
                   {note}
@@ -1066,9 +1080,16 @@ export function Conversation({
     });
   }, []);
 
+  // The first run's screen, as with no task: it also covers the gateway's own bot's main
+  // conversation while the bot has no conversation at all, which is a stand-in with nothing on the
+  // gateway yet (docs/design/bot-opens-main.md).
+  const firstRun = !!onFirstBot && (!task || (task.isMain === true && taskCount === 0));
+  // The bot's main conversation is the bot: its name alone. A task adds its title.
   const pillName = bot
-    ? task
-      ? `${bot.name}, ${task.title}. Show details.`
+    ? task && !firstRun
+      ? task.isMain === true
+        ? `${bot.name}. Show details.`
+        : `${bot.name}, ${task.title}. Show details.`
       : `${bot.name}, no task selected. Show details.`
     : "";
 
@@ -1207,7 +1228,7 @@ export function Conversation({
       transcript.runs.some((run) => run.state !== "queued" && run.state !== "cancelled"));
 
   let body: ReactNode;
-  if (onFirstBot && !task) {
+  if (firstRun) {
     body = (
       <EmptyState title="Set up your first bot" body={null}>
         <button type="button" className="button" data-variant="primary" onClick={onFirstBot}>
@@ -1265,9 +1286,7 @@ export function Conversation({
       <div className="transcript-wrap">
         <div className="transcript" data-testid="transcript">
           <div className="transcript-inner" aria-busy="true" aria-label="Loading conversation">
-            <h1 className="task-line" tabIndex={-1}>
-              {task.title}
-            </h1>
+            <TaskHeading task={task} bot={bot} />
             <TaskContext task={task} />
             <div className="skeleton" data-side="end" style={{ width: "46%", marginTop: 22 }} />
             <div className="skeleton" style={{ width: "62%", height: 88, marginTop: 16 }} />
@@ -1298,7 +1317,9 @@ export function Conversation({
         body={
           firstConversation
             ? null
-            : `Messages between you and ${bot.name} in this task will appear here.`
+            : task.isMain === true
+              ? `Ask ${bot.name} anything, or to put work in a task.`
+              : `Messages between you and ${bot.name} in this task will appear here.`
         }
       />
     );
@@ -1367,18 +1388,20 @@ export function Conversation({
             type="button"
             className="title-pill"
             aria-label={pillName}
-            title={task?.title}
+            title={task && !firstRun ? (task.isMain !== true ? task.title : bot.name) : undefined}
             onClick={onOpenPanel}
           >
             <Avatar bot={bot} />
             <bdi className="title-pill-name">{bot.name}</bdi>
-            {task && <span className="title-pill-task">{task.title}</span>}
+            {task && !firstRun && task.isMain !== true && (
+              <span className="title-pill-task">{task.title}</span>
+            )}
           </button>
         ) : (
           <span />
         )}
         <div className="header-side" data-side="end">
-          {bot && task && onShowComputer && computerUse.used && (
+          {bot && task && !firstRun && onShowComputer && computerUse.used && (
             <button
               type="button"
               className="icon-button computer-button"
@@ -1407,9 +1430,9 @@ export function Conversation({
         </div>
       </header>
       {body}
-      {task && bot && <UsageNotes bot={bot} canSet={!info.readOnly} />}
-      {task && bot && <NameLine bot={bot} onAnnounce={onAnnounce} />}
-      {task && bot && interactive && (
+      {task && !firstRun && bot && <UsageNotes bot={bot} canSet={!info.readOnly} />}
+      {task && !firstRun && bot && <NameLine bot={bot} onAnnounce={onAnnounce} />}
+      {task && !firstRun && bot && interactive && (
         <Composer
           key={`composer:${connection.gatewayUrl ?? ""}:${task.key}`}
           bot={bot}
@@ -1447,7 +1470,7 @@ export function Conversation({
           focusRef={fieldRef}
         />
       )}
-      {task && bot && !interactive && (
+      {task && !firstRun && bot && !interactive && (
         <AccessBar bot={bot.name} connection={connection} info={info} />
       )}
       <p className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">

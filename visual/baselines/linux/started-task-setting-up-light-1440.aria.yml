@@ -23,7 +23,7 @@
         - listitem:
           - button "Show all 14"
     - listitem:
-      - button "Marlow, a run failed, 2 tasks, editing": Marlow editing
+      - button "Marlow, a run failed, 1 task, editing": Marlow editing
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
