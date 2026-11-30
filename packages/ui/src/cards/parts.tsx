@@ -28,7 +28,7 @@ import {
 } from "./raw-format.ts";
 
 export type { RawContent };
-export { formatJson, timeOf, tookOf } from "./raw-format.ts";
+export { timeOf, tookOf } from "./raw-format.ts";
 
 // Icons, drawn for Clawtrate on the app's 16px grid ---------------------------------
 

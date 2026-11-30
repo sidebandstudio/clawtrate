@@ -1781,15 +1781,3 @@ export function resolveRound(round: Step[], ctx: PlanContext, callSeed: string):
     return { ...step, id: `call_${id}` };
   });
 }
-
-/** The scenarios that emit a shell command. They are meant for the shell bot only. */
-export const SHELL_SCENARIOS = SCENARIOS.filter((scenario) =>
-  scenario.steps(scenario.defaultArg ?? 1).some(
-    (step) =>
-      typeof step !== "function" &&
-      step.kind === "tool" &&
-      step.name === "exec" &&
-      // A Code Mode cell is `exec` with JavaScript, not a command.
-      "command" in step.arguments,
-  ),
-).map((scenario) => scenario.name);

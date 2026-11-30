@@ -30,14 +30,12 @@ export function Meter({
   limit,
   words,
   label,
-  right,
   testId,
 }: {
   used: number;
   limit: number;
   words: string;
   label: string;
-  right?: string;
   testId?: string;
 }) {
   const share = limit > 0 ? used / limit : 0;
@@ -56,7 +54,7 @@ export function Meter({
       </div>
       <div className="c-meter-text">
         <span>{words}</span>
-        <span>{right ?? `${percent}%`}</span>
+        <span>{percent}%</span>
       </div>
     </div>
   );

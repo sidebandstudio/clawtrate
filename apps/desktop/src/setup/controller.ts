@@ -518,6 +518,7 @@ export class SetupController implements SetupHost {
           failure: null,
           recovery: recovery.action,
           ...(recovery.location ? { recoveryLocation: recovery.location } : {}),
+          ...(recovery.version ? { version: recovery.version } : {}),
         },
       });
       return;
@@ -910,6 +911,7 @@ export class SetupController implements SetupHost {
           ...(recovery?.action === "inspect" ? { step: 0, nodeChecked: false } : {}),
           ...(recovery ? { recovery: recovery.action } : {}),
           ...(recovery?.location ? { recoveryLocation: recovery.location } : {}),
+          ...(recovery?.version ? { version: recovery.version } : {}),
         },
       });
       if (outcome.failure.cleanup === "running") this.stillRunning = this.state.install ?? null;

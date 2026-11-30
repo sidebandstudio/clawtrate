@@ -65,14 +65,8 @@ type Call = {
 /** An item of a run, in order. */
 type Part = { call: Call } | { text: string } | { thinking: string; took?: number };
 
-const diff = (path: string, added: string[], removed: string[] = []) =>
-  [
-    `--- a/${path}`,
-    `+++ b/${path}`,
-    "@@ -1,3 +1,6 @@",
-    ...removed.map((l) => `-${l}`),
-    ...added.map((l) => `+${l}`),
-  ].join("\n");
+const diff = (path: string, added: string[]) =>
+  [`--- a/${path}`, `+++ b/${path}`, "@@ -1,3 +1,6 @@", ...added.map((l) => `+${l}`)].join("\n");
 const exec = (command: string, text: string, exitCode = 0, took = 0.8): Call => ({
   name: "exec",
   args: { command, workdir: "~/house" },
