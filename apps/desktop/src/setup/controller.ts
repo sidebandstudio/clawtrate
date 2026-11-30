@@ -27,7 +27,7 @@ import {
   SETUP_PAIRING_GONE,
   PROOF_REFUSAL_LINES,
   openSetupCode,
-  parseSetupCode,
+  parseSetupCode as parsePastedCode,
   type ClawtrateClient,
   type ClawtrateState,
   type InstallAction,
@@ -748,7 +748,7 @@ export class SetupController implements SetupHost {
     if (!this.options.codeSocket) throw new Error("This host doesn't take setup codes.");
     this.heldCode?.code.discard();
     this.heldCode = null;
-    const parsed = parseSetupCode(text, this.now());
+    const parsed = parsePastedCode(text, this.now());
     if (parsed.kind !== "ready") return { kind: parsed.kind };
     const host = new URL(parsed.code.urls[0]!).hostname;
     this.heldCode = { code: parsed.code, host };
