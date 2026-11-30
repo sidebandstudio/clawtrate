@@ -89,11 +89,14 @@
   - heading "Instructions, if you choose them" [level=3]
   - list:
     - listitem:
-      - checkbox "AGENTS.md · 3 lines" [checked]
-      - text: "AGENTS.md · 3 lines # Pip Plan the week with the household. Keep lists short."
+      - checkbox "How it works · 3 lines" [checked]
+      - text: How it works · 3 lines
+      - button "About How it works"
+      - text: "# Pip Plan the week with the household. Keep lists short."
     - listitem:
-      - checkbox "SOUL.md · 1 line"
-      - text: SOUL.md · 1 line
+      - checkbox "Personality · 1 line"
+      - text: Personality · 1 line
+      - button "About Personality"
   - paragraph: The file leaves out account bindings and sign-in stores. The fields you export can contain private text, credentials or paths. Review them before saving.
   - heading "Never in a Clawtrate file" [level=3]
   - list:
