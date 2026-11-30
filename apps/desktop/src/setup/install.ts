@@ -2235,7 +2235,7 @@ export class Installer {
 
   /** The recorded checkpoint after onboarding, with the same profile and owner files on disk. */
   private async pending(): Promise<PendingInstall | null> {
-    const { place } = this.options;
+    const { place, pins } = this.options;
     const proof = await this.prove("onboarded");
     if (!proof || proof.staging) return null;
     const record = parsed(proof.record.text);
@@ -2258,7 +2258,7 @@ export class Installer {
       record.ownerIdentity !== identity(owner.stat)
     )
       return null;
-    if (!(await this.checkedProgram(proof.version, proof.version))) return null;
+    if (!(await this.checkedProgram(pins.version))) return null;
     const written = await this.writtenService(port);
     if (written !== "absent" && written !== "ours") return null;
     if (written === "absent" && !(await this.serviceAbsent())) return null;
@@ -2885,16 +2885,12 @@ export class Installer {
 
   /**
    * The installed program is the checked one: the installer's reported
-   * version is `pinned` (the pin, or a continued attempt's own), its wrapper is exactly
-   * the one it writes for this prefix, and the installed `entry.js` and `index.js` are the
-   * checked tarball's.
+   * version is the pinned one, its wrapper is exactly the one it writes for
+   * this prefix, and the installed `entry.js` and `index.js` are the checked tarball's.
    */
-  private async checkedProgram(
-    version: string | null,
-    pinned = this.options.pins.version,
-  ): Promise<boolean> {
+  private async checkedProgram(version: string | null): Promise<boolean> {
     const { place, pins } = this.options;
-    if (!version?.split(/\s+/).includes(pinned)) return false;
+    if (!version?.split(/\s+/).includes(pins.version)) return false;
     const wrapper = await lstat(this.at.openclaw).catch(() => null);
     if (!wrapper?.isFile()) return false;
     const text = await readFile(this.at.openclaw, "utf8").catch(() => null);
