@@ -108,10 +108,17 @@ export function useShelf(chat: {
     });
     // The chat may have gone, left the front or moved to another gateway while they were copied:
     // the message stays held, as a press then would have left it.
-    const moved = elsewhere(now.opened, gatewayStamp(client.store.get().connection));
-    if (!mounted.current || AppState.currentState !== "active" || moved) {
+    const state = client.store.get();
+    const waits = sendWait(now.opened, state);
+    if (
+      !mounted.current ||
+      AppState.currentState !== "active" ||
+      waits ||
+      !canWrite(state.connection)
+    ) {
       copies.discard();
-      return moved ? note(messageId, COMPOSER_WORDS.elsewhere) : undefined;
+      if (waits) return note(messageId, COMPOSER_WORDS[waits]);
+      return;
     }
     const back = await send({ type: "takeBackMessage", key: now.taskKey, messageId }).catch(
       (error: unknown) => {

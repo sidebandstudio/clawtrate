@@ -2,6 +2,7 @@ import {
   MAX_SHOWN_RUNS,
   withOlderRuns,
   type Bot,
+  type BotRoutines,
   type ClawtrateState,
   type Routine,
   type RoutineRun,
@@ -28,6 +29,7 @@ import {
   routineToggle,
   runReadKey,
   runTask,
+  runTime,
   sameRoutineConnection,
   toggleRoutine,
 } from "../presentation/routines.ts";
@@ -68,26 +70,53 @@ export function Routines({
   covered?: boolean;
 }) {
   const { c } = useTheme();
-  const { send, redact, redactExcerpt } = useRuntime();
+  const { client, send, redact, redactExcerpt } = useRuntime();
   const { connection, routines } = state;
   const scoped = routines.omitted > 0;
+  const drawn = shownStamp(connection);
+  // Core keeps its last list through a reconnect. The first list from the new hello
+  // advances listedOn, even when the routines themselves are identical.
+  const [hello, setHello] = useState({
+    at: connection.connectedAt,
+    listedOn: routines.listedOn,
+    stale: false,
+  });
+  const stale =
+    connection.connectedAt !== hello.at
+      ? routines.listedOn === hello.listedOn
+      : hello.stale && routines.listedOn === hello.listedOn;
+  if (connection.connectedAt !== hello.at || routines.listedOn !== hello.listedOn)
+    setHello({ at: connection.connectedAt, listedOn: routines.listedOn, stale });
+  const listConnection = JSON.stringify([drawn, bot.id]);
   const [botRead, retryBot] = useRoutineRead(
-    scoped && connection.status === "connected"
-      ? JSON.stringify([
-          connection.target,
-          connection.gatewayId,
-          connection.connectedAt,
-          bot.id,
-          routines.revision,
-        ])
+    scoped && connection.status === "connected" && connection.gatewayId !== null && !stale
+      ? JSON.stringify([listConnection, routines.revision])
       : null,
-    () => send({ type: "readBotRoutines", botId: bot.id }),
+    () => {
+      if (!sameRoutineConnection(drawn, client.store.get()))
+        return Promise.reject(new Error("The connection to the gateway changed."));
+      return send({ type: "readBotRoutines", botId: bot.id });
+    },
     covered,
   );
-  const list = routineList(routines, bot.id, botRead);
+  const [keptList, setKeptList] = useState<{ key: string; value: BotRoutines } | null>(null);
+  if (keptList && keptList.key !== listConnection) setKeptList(null);
+  if (scoped && botRead.status === "ready" && keptList?.value !== botRead.value)
+    setKeptList({ key: listConnection, value: botRead.value });
+  const list = routineList(
+    routines,
+    bot.id,
+    botRead,
+    keptList?.key === listConnection ? keptList.value : undefined,
+  );
+  const confirmed =
+    connection.gatewayId !== null &&
+    !stale &&
+    routines.status === "loaded" &&
+    (!scoped || botRead.status === "ready");
   const routine = list.rows.find((row) => row.id === id);
   const [held, setHeld] = useState<Routine | undefined>();
-  if (routine && routine !== held) setHeld(routine);
+  if (confirmed && routine && routine !== held) setHeld(routine);
   const detail = routine ?? (held?.id === id ? held : undefined);
   const deleted =
     !!detail &&
@@ -181,6 +210,7 @@ export function Routines({
         state={state}
         routine={detail}
         listed={!!routine}
+        confirmed={confirmed}
         deleted={deleted}
         now={now}
         onTask={onTask}
@@ -210,6 +240,7 @@ function RoutineDetail({
   state,
   routine,
   listed,
+  confirmed,
   deleted,
   now,
   onTask,
@@ -219,6 +250,7 @@ function RoutineDetail({
   state: ClawtrateState;
   routine: Routine;
   listed: boolean;
+  confirmed: boolean;
   deleted: boolean;
   now: number;
   onTask: (target: { botId: string; key: string }) => void;
@@ -230,7 +262,7 @@ function RoutineDetail({
   const { id } = routine;
   const { connection } = state;
   const words = routineRow(routine, now, redact, redactExcerpt);
-  const target = listed ? routineToggle(state, routine) : null;
+  const target = listed && confirmed ? routineToggle(state, routine) : null;
   const drawn = shownStamp(connection);
   const [change, setChange] = useState<{
     enabled: boolean | null;
@@ -275,8 +307,12 @@ function RoutineDetail({
   const gone = deleted || ranOnce !== null;
   const readKey = runReadKey(connection, routine);
   const [first, retry] = useRoutineRead(
-    connection.status === "connected" && !gone ? readKey : null,
-    () => send({ type: "readRoutineRuns", id, offset: 0 }),
+    connection.status === "connected" && listed && confirmed && !gone ? readKey : null,
+    () => {
+      if (!sameRoutineConnection(drawn, client.store.get()))
+        return Promise.reject(new Error("The connection to the gateway changed."));
+      return send({ type: "readRoutineRuns", id, offset: 0 });
+    },
     covered,
   );
   const [older, setOlder] = useState<{
@@ -293,7 +329,7 @@ function RoutineDetail({
   const history =
     readHistory ?? (ranOnce && kept?.connection === historyConnection ? kept.history : null);
   const running =
-    !gone && routine.runningAt !== null ? when(routine.runningAt, now, viewerZone()) : null;
+    !gone && routine.runningAt !== null ? runTime(routine.runningAt, now, viewerZone()) : null;
   const loadOlder = () => {
     if (
       first.status !== "ready" ||
@@ -366,7 +402,7 @@ function RoutineDetail({
         </Txt>
       )}
       <Fact label="Schedule" text={words.schedule} />
-      <Fact label="Next run" text={words.next} />
+      <Fact label="Next run" text={words.next} note={words.nextZone ?? undefined} />
       <Fact label="Instruction" text={(routine.textCut ? redactExcerpt : redact)(routine.text)} />
       <Txt accessibilityRole="header" weight="medium">
         Run history
@@ -391,7 +427,7 @@ function RoutineDetail({
             <Txt color="text-muted">No runs yet.</Txt>
           )}
           {history.runs.map((run) => {
-            const at = when(run.runAt, now, viewerZone());
+            const at = runTime(run.runAt, now, viewerZone());
             const outcome = runOutcome(run);
             const how = redactExcerpt(outcome.text);
             const key = runKey(run.jobId, run.runId, run.runAt);
@@ -432,7 +468,7 @@ function RoutineDetail({
   );
 }
 
-function Fact({ label, text }: { label: string; text: string }) {
+function Fact({ label, text, note }: { label: string; text: string; note?: string | undefined }) {
   const { c } = useTheme();
   return (
     <View
@@ -446,6 +482,7 @@ function Fact({ label, text }: { label: string; text: string }) {
         {label}
       </Txt>
       <Txt color="text-muted">{text}</Txt>
+      {note && <Txt color="text-muted">{note}</Txt>}
     </View>
   );
 }

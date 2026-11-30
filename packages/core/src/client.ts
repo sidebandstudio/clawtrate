@@ -14445,7 +14445,7 @@ export class ClawtrateClient {
    * Change the rail's arrangement on the gateway; `base` is this device's, for the first change.
    * With `stamp` (where the arrangement was read), as for a task's action: a gateway the screen
    * wasn't read on is never asked, not even for access, and every request goes on one connection.
-   * A write that connection lost the answer to is unconfirmed (`CONNECTION_CHANGED_AFTER_SEND`),
+   * A sent write that timed out or lost its connection is unconfirmed (`CONNECTION_CHANGED_AFTER_SEND`),
    * not refused: the next read shows what the gateway kept.
    */
   async changeSidebar(
@@ -14453,7 +14453,6 @@ export class ClawtrateClient {
     base: SidebarPrefs | null,
     options: { owner?: object; stamp?: GatewayStamp } = {},
   ): Promise<void> {
-    const generation = this.generation;
     // Asked now: a read asked after this write began outranks its answer when they tie.
     const issued = ++this.sidebarIssued;
     const owner = options.owner ?? null;
@@ -14467,11 +14466,12 @@ export class ClawtrateClient {
           try {
             return await bound.request(method, params);
           } catch (error) {
-            // Sent, and its connection closed before the gateway answered.
+            // A timed-out request may have gone out even when the connection stays open.
             if (
               method === "users.prefs.set" &&
-              this.epoch !== on &&
-              !(error instanceof GatewayProtocolRequestError)
+              (error instanceof GatewayProtocolRequestTimeoutError
+                ? error.requestSent
+                : this.epoch !== on && !(error instanceof GatewayProtocolRequestError))
             )
               throw new Error(CONNECTION_CHANGED_AFTER_SEND, { cause: error });
             throw error;
@@ -14479,6 +14479,7 @@ export class ClawtrateClient {
         },
       };
     }
+    const generation = this.generation;
     const next = await changeSidebar(ctx, change, base);
     // Shown only if nothing newer, by the arrangement's own revision, is shown already.
     if (generation === this.generation) this.setSidebar(next, issued);
@@ -14490,12 +14491,16 @@ export class ClawtrateClient {
   async readUsage(
     request: Omit<UsageReportRequest, "bots">,
     stamp?: GatewayStamp,
+    current?: () => boolean,
   ): Promise<UsageReport | UsageBusy> {
     if (this.state.connection.status !== "connected")
       throw new Error("Not connected to the gateway.");
     if (stamp && !sameStamp(stamp, gatewayStamp(this.state.connection)))
       throw new Error(CONNECTION_CHANGED);
-    return this.usage.readReport({ ...request, bots: this.state.bots.map((bot) => bot.id) });
+    return this.usage.readReport(
+      { ...request, bots: this.state.bots.map((bot) => bot.id) },
+      current,
+    );
   }
 
   /** Read the provider limits for this screen without starting the desktop's poll or keeping the answer. */

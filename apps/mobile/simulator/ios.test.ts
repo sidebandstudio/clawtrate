@@ -138,6 +138,8 @@ import {
   stillWords,
   switcherSnapshot,
   tap,
+  backToBots,
+  openBotTasks,
   tapsTaken,
   tapUntilGone,
   tapUntilShown,
@@ -178,9 +180,12 @@ type SessionRow = {
   derivedTitle?: string;
   updatedAt?: number | null;
   archived?: boolean;
+  isMain?: boolean;
   hasActiveRun?: boolean;
   status?: string;
 };
+
+const isMainRow = (row: SessionRow) => row.isMain ?? /^agent:[^:]+:main$/.test(row.key);
 
 const SESSION_LIST = {
   limit: 500,
@@ -834,7 +839,7 @@ describe("the iOS app", () => {
   // Registered only when `pnpm mobile:check` runs on an iPhone Duo (CLAWTRATE_IOS_DEVICE_TYPE),
   // never on the run's usual iPhone; see docs/development/ios.md.
   if (process.env.CLAWTRATE_IOS_FORM === "duo") {
-    it("on iPhone Duo folded, the outer display keeps the phone's layout: Home, a bot's tasks and a task's chat each fill the screen inside its safe area, one at a time, clear of the clock and camera at its side, and Back goes from the chat to the bot's tasks and on to Home", async () => {
+    it("on iPhone Duo folded, the outer display keeps the phone's layout: Home, a bot's tasks and a task's chat each fill the screen inside its safe area, one at a time, clear of the clock and camera at its side, and Back goes from the task through the list and bot conversation to Home", async () => {
       // Folded: the outer display is the one in use, and the inner one is off.
       const [outer, inner] = displays().sort((a, b) => a.width * a.height - b.width * b.height);
       expect(outer?.active).toBe(true);
@@ -860,7 +865,7 @@ describe("the iOS app", () => {
       await fills("home");
       await shoot("duo-folded-home");
       await steps("duo-folded-bot", [
-        tap({ id: "bot-otto" }),
+        ...openBotTasks("otto"),
         waitFor({ id: "bot-tasks-otto" }, 20_000),
         notSee({ id: "no-chat" }),
       ]);
@@ -877,7 +882,7 @@ describe("the iOS app", () => {
       await steps("duo-folded-back", [
         tap({ id: "back", text: "Back to Otto's tasks" }),
         waitFor({ id: "bot-tasks-otto" }, 20_000),
-        tap({ id: "back", text: "Back to bots" }),
+        ...backToBots(),
         waitFor({ id: "home" }, 20_000),
       ]);
     });
@@ -985,7 +990,7 @@ describe("the iOS app", () => {
     await steps("home-rows", [
       waitFor({ id: "home" }),
       ...order.flatMap((agent) => {
-        const count = rows.filter((r) => r.agentId === agent.id).length;
+        const count = rows.filter((r) => r.agentId === agent.id && !isMainRow(r)).length;
         return [
           see({
             id: `bot-${agent.id}`,
@@ -1026,9 +1031,7 @@ describe("the iOS app", () => {
       expect(preview.length).toBeGreaterThan(0);
       const lastLine =
         (newest as { lastMessagePreview?: string }).lastMessagePreview ??
-        newest.label ??
-        newest.derivedTitle ??
-        "";
+        (isMainRow(newest) ? name(agent) : (newest.label ?? newest.derivedTitle ?? ""));
       expect(
         lastLine
           .replace(/\s+/g, " ")
@@ -1067,10 +1070,34 @@ describe("the iOS app", () => {
     expect(proxy.connections).toBe(connections);
   });
 
-  it("F-427: on iPhone, tapping a bot opens its task list, tapping a task opens its chat, Back returns to the task list, and Back again returns to Home, for a bot with one task as for one with many", async () => {
-    const otto = (await sessions()).filter((r) => r.agentId === "otto");
-    await steps("bot-tasks", [
+  it("F-427: on iPhone, tapping a bot opens its main conversation and Tasks opens its list", async () => {
+    const mainKey = "agent:otto:main";
+    const tasks = await sessions();
+    const existing = tasks.find((row) => row.key === mainKey);
+    const count = tasks.filter((row) => row.agentId === "otto" && !isMainRow(row)).length;
+    await steps("bot-main", [
       tap({ id: "bot-otto" }),
+      waitFor({ id: "conversation-tasks", text: `Otto's tasks, ${count}` }),
+      see({ id: "title-pill", text: "Otto" }),
+      notSee({ id: "bot-tasks-otto" }),
+      ...(!existing ? [waitFor(lit("Ask Otto anything, or to put work in a task."))] : []),
+      tap({ id: "conversation-tasks" }),
+      waitFor({ id: "bot-tasks-otto" }),
+      notSee({ id: `task-${lit(mainKey)}` }),
+      tap({ id: "back", text: "Back to Otto" }),
+      waitFor({ id: "conversation-tasks" }),
+      tap({ id: "back", text: "Back to bots" }),
+      waitFor({ id: "home" }),
+    ]);
+    const after = (await sessions()).find((row) => row.key === mainKey);
+    if (existing) expect(after?.sessionId).toBe(existing.sessionId);
+    else expect(after).toBeUndefined();
+  });
+
+  it("on iPhone, a bot's Tasks list opens a task and Back returns to the list, with one task or many", async () => {
+    const otto = (await sessions()).filter((r) => r.agentId === "otto" && !isMainRow(r));
+    await steps("bot-tasks", [
+      ...openBotTasks("otto"),
       waitFor({ id: "bot-tasks-otto" }, 20_000),
       see({ id: "bot-name", text: "Otto" }),
       ...otto.map((row) =>
@@ -1086,7 +1113,7 @@ describe("the iOS app", () => {
       see({ id: "task-line", text: "Disk almost full on the media box" }),
       tap({ id: "back", text: "Back to Otto's tasks" }),
       waitFor({ id: "bot-tasks-otto" }, 20_000),
-      tap({ id: "back", text: "Back to bots" }),
+      ...backToBots(),
       waitFor({ id: "home" }, 20_000),
     ]);
 
@@ -1095,7 +1122,7 @@ describe("the iOS app", () => {
       agents: Array<{ id: string; name?: string; identity?: { name?: string } }>;
       defaultId: string;
     }>("agents.list", {});
-    const rows = await sessions();
+    const rows = (await sessions()).filter((row) => !isMainRow(row));
     const count = (id: string) => rows.filter((r) => r.agentId === id).length;
     const single = agents
       // Not Juniper, whose reading task a later check opens, nor the gateway's own bot, off Home.
@@ -1114,7 +1141,7 @@ describe("the iOS app", () => {
     const name = single.identity?.name ?? single.name ?? single.id;
     await steps("single-task", [
       waitFor({ id: `bot-${single.id}`, text: `${lit(name)}, (.+, )?1 task(, .+)?` }, 60_000),
-      tap({ id: `bot-${single.id}` }),
+      ...openBotTasks(single.id),
       waitFor({ id: `bot-tasks-${single.id}` }, 20_000),
       see({ id: `task-${lit(only.key)}` }),
       tap({ id: `task-${lit(only.key)}` }),
@@ -1123,15 +1150,15 @@ describe("the iOS app", () => {
       tap({ id: "back", text: lit(`Back to ${name}'s tasks`) }),
       waitFor({ id: `bot-tasks-${single.id}` }, 20_000),
       see({ id: `task-${lit(only.key)}` }),
-      tap({ id: "back", text: "Back to bots" }),
+      ...backToBots(),
       waitFor({ id: "home" }, 20_000),
     ]);
   });
 
-  it("F-618: on iPhone, a left-edge swipe returns from chat to its task list and then Home, while a short drag stays in chat", async () => {
+  it("F-618: on iPhone, a left-edge swipe returns from a task to its list, the bot conversation and Home, while a short drag stays in chat", async () => {
     const swipeBack = { swipe: { start: "1%,50%", end: "80%,50%", duration: 400 } };
     await steps("swipe-back", [
-      tap({ id: "bot-otto" }),
+      ...openBotTasks("otto"),
       waitFor({ id: "bot-tasks-otto" }),
       tap({ id: `task-${lit("agent:otto:disk-space")}` }),
       waitFor({ id: "transcript" }),
@@ -1140,6 +1167,8 @@ describe("the iOS app", () => {
       see({ id: "transcript" }),
       swipeBack,
       waitFor({ id: "bot-tasks-otto" }),
+      swipeBack,
+      waitFor({ id: "conversation-tasks" }),
       swipeBack,
       waitFor({ id: "home" }),
     ]);
@@ -1239,7 +1268,7 @@ describe("the iOS app", () => {
       await inject(long.key, message);
       setPasteboard("Before Copy");
       await steps("read-long", [
-        tap({ id: `bot-${MAIN_BOT}` }),
+        ...openBotTasks(MAIN_BOT),
         waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
         waitFor({ id: `task-${lit(long.key)}` }, 60_000),
         tap({ id: `task-${lit(long.key)}` }),
@@ -1266,7 +1295,7 @@ describe("the iOS app", () => {
         tap({ id: "select-text-done" }),
         tap({ id: "back" }),
         waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
-        tap({ id: "back" }),
+        ...backToBots(),
         waitFor({ id: "home" }, 20_000),
       ]);
       await until("Select Text Copy has the whole message", async () => pasteboard() === message);
@@ -1283,7 +1312,7 @@ describe("the iOS app", () => {
     // the stamp shows this message's own time, under "Today" or "Yesterday".
     const diskAskAt = await storedAt("agent:otto:disk-space", DISK_ASK);
     await steps("read-disk", [
-      tap({ id: "bot-otto" }),
+      ...openBotTasks("otto"),
       waitFor({ id: "bot-tasks-otto" }, 20_000),
       tap({ id: `task-${lit("agent:otto:disk-space")}` }),
       waitFor({ id: "turn-bot" }, 60_000),
@@ -1340,7 +1369,7 @@ describe("the iOS app", () => {
       scrollTo({ text: "Read AGENTS\\.md.*" }, "UP", TRANSCRIPT_SCROLL_MS),
       tap({ id: "back" }),
       waitFor({ id: "bot-tasks-otto" }, 20_000),
-      tap({ id: "back" }),
+      ...backToBots(),
       waitFor({ id: "home" }, 20_000),
     ]);
 
@@ -1369,7 +1398,7 @@ describe("the iOS app", () => {
     const laterAt = await storedAt(reading.key, LATER_NOTE);
     expect(laterAt - firstNoteAt).toBeGreaterThan(10 * 60_000);
     await steps("read-own", [
-      tap({ id: `bot-${MAIN_BOT}` }),
+      ...openBotTasks(MAIN_BOT),
       waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
       tap({ id: `task-${lit(reading.key)}` }),
       waitFor({ id: "task-line", text: lit(reading.title) }, 60_000),
@@ -1509,7 +1538,7 @@ describe("the iOS app", () => {
           see(browserText),
           tap({ id: "back" }),
           waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
-          tap({ id: "back" }),
+          ...backToBots(),
           waitFor({ id: "home" }, 20_000),
         ]),
       { ...leftForCheck, noProcess: browserNoProcess },
@@ -1662,7 +1691,7 @@ describe("the iOS app", () => {
       expect(checked).toBeGreaterThanOrEqual(2);
       await shoot("home-largest");
       await steps("largest-tasks", [
-        tap({ id: "bot-otto" }),
+        ...openBotTasks("otto"),
         waitFor({ id: "bot-tasks-otto" }, 20_000),
         // At this size a task may be below the fold too.
         scrollTo(
@@ -1683,7 +1712,7 @@ describe("the iOS app", () => {
       }
       expect(checked).toBeGreaterThanOrEqual(2);
       await shoot("bot-tasks-largest");
-      await steps("normal-size", [tap({ id: "back" }), waitFor({ id: "home" }, 20_000)]);
+      await steps("normal-size", [...backToBots(), waitFor({ id: "home" }, 20_000)]);
     } finally {
       // Whatever happened, the checks after this one see the usual size.
       textSize("large");
@@ -1790,31 +1819,31 @@ describe("the iOS app", () => {
     const theme = agents.find((agent) => agent.id === bot)?.identity?.theme;
     /** The bot's row on Home, as it is spoken. */
     const spoken = (count: number, unread: boolean) =>
-      `${lit(name)}, ${count} tasks${unread ? ", unread" : ""}${theme ? `, ${lit(theme)}` : ""}`;
+      `${lit(name)}, ${count} ${count === 1 ? "task" : "tasks"}${unread ? ", unread" : ""}${theme ? `, ${lit(theme)}` : ""}`;
     const task = (sessionKey: string) => ({ id: `task-${lit(sessionKey)}` });
 
     const hidden: Step[] = [
-      waitFor({ id: `bot-${bot}`, text: spoken(2, false) }, 60_000),
+      waitFor({ id: `bot-${bot}`, text: spoken(1, false) }, 60_000),
       see({ id: `bot-preview-${bot}`, text: lit(own) }),
-      tap({ id: `bot-${bot}` }),
+      ...openBotTasks(bot),
       waitFor({ id: `bot-tasks-${bot}` }, 20_000),
-      waitFor({ ...task(key.main), text: "Main.*" }),
+      notSee(task(key.main)),
       see(task(key.native)),
       notSee(task(key.discord)),
       notSee(task(key.slack)),
-      tap({ id: "back", text: "Back to bots" }),
+      ...backToBots(),
       waitFor({ id: "home" }, 20_000),
     ];
     const shown: Step[] = [
-      waitFor({ id: `bot-${bot}`, text: spoken(4, true) }, 60_000),
+      waitFor({ id: `bot-${bot}`, text: spoken(3, true) }, 60_000),
       see({ id: `bot-preview-${bot}`, text: lit(all) }),
-      tap({ id: `bot-${bot}` }),
+      ...openBotTasks(bot),
       waitFor({ id: `bot-tasks-${bot}` }, 20_000),
       waitFor({ ...task(key.discord), text: "Discord chat.*" }),
       see(task(key.slack)),
-      see({ ...task(key.main), text: "Main.*" }),
+      notSee(task(key.main)),
       see(task(key.native)),
-      tap({ id: "back", text: "Back to bots" }),
+      ...backToBots(),
       waitFor({ id: "home" }, 20_000),
     ];
     /** Open Settings, see the switch as it is, and change it when `to` is given. */
@@ -1969,14 +1998,14 @@ describe("the iOS app", () => {
     try {
       // Read on this read-only connection, kept on the phone: the gateway still calls it unread.
       await steps("forget-reads-read", [
-        tap({ id: "bot-pip" }),
+        ...openBotTasks("pip"),
         waitFor({ id: "bot-tasks-pip" }, 20_000),
         waitFor(row(true), 60_000),
         tap(row(true)),
         waitFor("A note to read before forgetting\\.", 60_000),
         tap({ id: "back" }),
         waitFor(row(false), 20_000),
-        tap({ id: "back", text: "Back to bots" }),
+        ...backToBots(),
         waitFor({ id: "home" }, 20_000),
       ]);
       // Forgotten, and connected again with the device token it kept: unread again.
@@ -1987,10 +2016,10 @@ describe("the iOS app", () => {
         tap({ id: "forget" }),
         ...typeAddress(gateway, env.token),
         waitFor({ id: "home" }, 120_000),
-        tap({ id: "bot-pip" }),
+        ...openBotTasks("pip"),
         waitFor({ id: "bot-tasks-pip" }, 20_000),
         waitFor(row(true), 60_000),
-        tap({ id: "back", text: "Back to bots" }),
+        ...backToBots(),
         waitFor({ id: "home" }, 20_000),
       ]);
     } finally {
@@ -2322,7 +2351,7 @@ describe("the iOS app", () => {
       await steps("echo-tasks", [
         tap({ id: "settings-close" }),
         waitFor({ id: "bot-otto" }),
-        tap({ id: "bot-otto" }),
+        ...openBotTasks("otto"),
         waitFor({ id: "bot-tasks-otto" }),
         waitFor({ id: `task-${lit("agent:otto:disk-space")}` }),
       ]);
@@ -2507,7 +2536,7 @@ describe("the iOS app", () => {
         textSize("large");
       }
       await steps("tasks-failed-list", [
-        tap({ id: "bot-otto" }),
+        ...openBotTasks("otto"),
         waitFor({ id: "bot-tasks-otto" }),
         see(lit(TASKS_FAILED)),
         notSee(lit(TASK_WORDS.loading)),
@@ -2698,7 +2727,7 @@ describe("the iOS app", () => {
       expect(home.get("bot-otto")?.[0]?.text.startsWith(`${LONG_BOT}, `)).toBe(true);
       expect(home.get("pin-pip")?.[0]?.text.startsWith(`${LONG_PIN}, `)).toBe(true);
       await steps("long-tasks", [
-        tap({ id: "bot-otto" }),
+        ...openBotTasks("otto"),
         waitFor({ id: "bot-tasks-otto" }, 20_000),
         waitFor({ id: `task-${lit(DISK)}` }),
       ]);
@@ -2731,7 +2760,7 @@ describe("the iOS app", () => {
       expect(title).toBeGreaterThan(1.8 * (await heightOf(`task-title-${BACKUP}`, "Log")));
       await shoot("long-tasks-largest");
       await steps("long-home-largest", [
-        tap({ id: "back" }),
+        ...backToBots(),
         waitFor({ id: "home" }, 20_000),
         // The long pinned name can be taller than the screen: its short neighbour brings the
         // row of tiles into view, and the layout reads both.
@@ -2979,7 +3008,7 @@ describe("the iOS app", () => {
         `${lit(name)}, \\d+ KB\\. ${lit(line)}`;
       const openTask = (name: string): Step[] => [
         waitFor({ id: "bot-pip" }, 120_000),
-        tap({ id: "bot-pip" }),
+        ...openBotTasks("pip"),
         waitFor({ id: `task-${lit(own.key)}` }, 60_000),
         tap({ id: `task-${lit(own.key)}` }),
         waitFor(lit(words), 60_000),
@@ -3142,7 +3171,7 @@ describe("the iOS app", () => {
     const row = { id: `routine-${lit(id)}`, text: `${name}, Every hour, Next run, .+` };
     try {
       await steps("routine-detail", [
-        tap({ id: "bot-pip" }),
+        ...openBotTasks("pip"),
         scrollTo({ id: "bot-routines" }, "DOWN"),
         tap({ id: "bot-routines" }),
         waitFor(row),
@@ -3164,7 +3193,36 @@ describe("the iOS app", () => {
         waitFor(row),
         tap({ id: "back" }),
         waitFor({ id: "bot-tasks-pip" }),
-        tap({ id: "back", text: "Back to bots" }),
+        ...backToBots(),
+        waitFor({ id: "home" }),
+      ]);
+    } finally {
+      await gatewayCall("cron.remove", { id }).catch(() => {});
+    }
+  });
+
+  it("F-252: on iPhone, Next run names the viewer's time for a cron routine without a zone", async () => {
+    const { id } = await gatewayCall<{ id: string }>("cron.add", {
+      ...scriptedRoutine("Phone schedule zone", "pip"),
+      schedule: { kind: "cron", expr: "0 8 * * 1-5" },
+    });
+    const row = { id: `routine-${lit(id)}` };
+    try {
+      await steps("routine-next-run-zone", [
+        ...openBotTasks("pip"),
+        scrollTo({ id: "bot-routines" }, "DOWN"),
+        tap({ id: "bot-routines" }),
+        waitFor(row),
+        tap(row),
+        still,
+        scrollTo(
+          { text: lit("Your time. The schedule itself runs in the gateway's time zone.") },
+          "DOWN",
+        ),
+        tap({ id: "back", text: "Back to routines" }),
+        tap({ id: "back" }),
+        waitFor({ id: "bot-tasks-pip" }),
+        ...backToBots(),
         waitFor({ id: "home" }),
       ]);
     } finally {
@@ -3215,7 +3273,7 @@ describe("the iOS app", () => {
       const save = { id: "bot-file-save", text: lit("Save reviews-draft.pdf") };
       await steps("file-row", [
         waitFor({ id: "bot-pip" }, 120_000),
-        tap({ id: "bot-pip" }),
+        ...openBotTasks("pip"),
         waitFor({ id: `task-${lit(own.key)}` }, 60_000),
         tap({ id: `task-${lit(own.key)}` }),
         waitFor(lit(ATTACH_TEXT), 60_000),
@@ -3398,7 +3456,7 @@ describe("the iOS app", () => {
         waitGone({ id: "settings" }, 20_000),
       ]);
       await steps("write-chat", [
-        tap({ id: "bot-pip" }),
+        ...openBotTasks("pip"),
         waitFor({ id: `task-${lit(own.key)}` }, 60_000),
         tap({ id: `task-${lit(own.key)}` }),
         waitFor({ id: "transcript" }, 30_000),
@@ -3441,7 +3499,7 @@ describe("the iOS app", () => {
       await steps("composer-open", [
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: "bot-marlow" }, 60_000),
-        tap({ id: "bot-marlow" }),
+        ...openBotTasks("marlow"),
         waitFor({ id: "bot-tasks-marlow" }, 20_000),
         waitFor({ id: `task-${lit(key)}` }, 60_000),
         tap({ id: `task-${lit(key)}` }),
@@ -3532,7 +3590,7 @@ describe("the iOS app", () => {
       await steps("menus-open", [
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: "bot-marlow" }, 60_000),
-        tap({ id: "bot-marlow" }),
+        ...openBotTasks("marlow"),
         waitFor({ id: "bot-tasks-marlow" }, 20_000),
         waitFor({ id: `task-${lit(key)}` }, 60_000),
         tap({ id: `task-${lit(key)}` }),
@@ -3603,7 +3661,7 @@ describe("the iOS app", () => {
       await steps("modes-open", [
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: "bot-marlow" }, 60_000),
-        tap({ id: "bot-marlow" }),
+        ...openBotTasks("marlow"),
         waitFor({ id: "bot-tasks-marlow" }, 20_000),
         waitFor({ id: `task-${lit(key)}` }, 60_000),
         tap({ id: `task-${lit(key)}` }),
@@ -3714,7 +3772,7 @@ describe("the iOS app", () => {
       await steps("questions-open", [
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: "bot-pip" }, 60_000),
-        tap({ id: "bot-pip" }),
+        ...openBotTasks("pip"),
         waitFor({ id: "bot-tasks-pip" }, 20_000),
         waitFor({ id: `task-${lit(key)}` }, 60_000),
         tap({ id: `task-${lit(key)}` }),
@@ -3904,7 +3962,7 @@ describe("the iOS app", () => {
       await steps("held-open", [
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: "bot-marlow" }, 60_000),
-        tap({ id: "bot-marlow" }),
+        ...openBotTasks("marlow"),
         waitFor({ id: "bot-tasks-marlow" }, 20_000),
         waitFor({ id: `task-${lit(key)}` }, 60_000),
         tap({ id: `task-${lit(key)}` }),
@@ -4070,7 +4128,7 @@ describe("the iOS app", () => {
       await steps("task-actions-open", [
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: "bot-marlow" }, 60_000),
-        tap({ id: "bot-marlow" }),
+        ...openBotTasks("marlow"),
         waitFor({ id: "bot-tasks-marlow" }, 20_000),
         waitFor(row, 60_000),
       ]);
@@ -4183,7 +4241,7 @@ describe("the iOS app", () => {
     const file = { id: "task-file-row", text: "2026-transcode-cache\\.md, .*" };
     const folder = { id: "task-folder-row", text: "changes, .*" };
     await steps("task-files", [
-      tap({ id: "bot-otto" }),
+      ...openBotTasks("otto"),
       waitFor({ id: "bot-tasks-otto" }, 20_000),
       tap({ id: `task-${lit(key)}` }),
       waitFor({ id: "title-pill" }, 60_000),
@@ -4208,7 +4266,7 @@ describe("the iOS app", () => {
       tap({ id: "back", text: "Back to chat" }),
       see({ id: "transcript" }),
       tap({ id: "back", text: "Back to Otto's tasks" }),
-      tap({ id: "back", text: "Back to bots" }),
+      ...backToBots(),
       waitFor({ id: "home" }),
     ]);
   });
@@ -4232,7 +4290,7 @@ describe("the iOS app", () => {
     const readLine = async () =>
       (await layout()).get("action-line")?.find((box) => /^Read AGENTS\.md/.test(box.text));
     await steps("action-card", [
-      tap({ id: "bot-otto" }),
+      ...openBotTasks("otto"),
       waitFor({ id: "bot-tasks-otto" }, 20_000),
       tap({ id: `task-${lit(key)}` }),
       waitFor({ id: "turn-bot" }, 60_000),
@@ -4300,7 +4358,7 @@ describe("the iOS app", () => {
     await steps("action-home", [
       tap({ id: "back" }),
       waitFor({ id: "bot-tasks-otto" }, 20_000),
-      tap({ id: "back" }),
+      ...backToBots(),
       waitFor({ id: "home" }, 20_000),
     ]);
   });
@@ -4353,7 +4411,7 @@ describe("the iOS app", () => {
         180_000,
       );
       await steps("endings-card", [
-        tap({ id: "bot-otto" }),
+        ...openBotTasks("otto"),
         waitFor({ id: `task-${lit(key)}` }, 60_000),
         tap({ id: `task-${lit(key)}` }),
         scrollTo({ id: "run-line" }, "DOWN", 120_000),
@@ -4371,7 +4429,7 @@ describe("the iOS app", () => {
         waitFor({ id: "turn-error" }, 10_000),
         tap({ id: "back" }),
         waitFor({ id: `task-${lit(key)}` }, 20_000),
-        tap({ id: "back" }),
+        ...backToBots(),
         waitFor({ id: "home" }, 20_000),
       ]);
     } finally {
@@ -4408,7 +4466,7 @@ describe("the iOS app", () => {
         300_000,
       );
       await steps("messaged-card", [
-        tap({ id: "bot-pip" }),
+        ...openBotTasks("pip"),
         waitFor({ id: `task-${lit(key)}` }, 60_000),
         tap({ id: `task-${lit(key)}` }),
         scrollTo(card, "DOWN", TRANSCRIPT_SCROLL_MS),
@@ -4463,7 +4521,7 @@ describe("the iOS app", () => {
       await steps("messaged-home", [
         tap({ id: "back" }),
         waitFor({ id: "bot-tasks-pip" }, 20_000),
-        tap({ id: "back" }),
+        ...backToBots(),
         waitFor({ id: "home" }, 20_000),
       ]);
     } finally {
