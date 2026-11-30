@@ -1,5 +1,13 @@
 import type { Routine } from "@clawtrate/core";
-import { fullWhen, routineZone, scheduleWords, viewerZone, zoneWords } from "./schedule.ts";
+import {
+  fullWhen,
+  routineZone,
+  scheduleWords,
+  viewerZone,
+  when,
+  zoneCity,
+  zoneWords,
+} from "./schedule.ts";
 
 /** Enabled routines by next run, then paused ones by name (automation.md section 3). */
 export function ordered(routines: Routine[]): Routine[] {
@@ -31,6 +39,21 @@ export function nextRunWords(routine: Routine, now: number): string {
   return routine.schedule.kind === "at" && routine.lastRunAt !== null
     ? "None: it ran once and is done"
     : "None scheduled";
+}
+
+/** The time zone note below Next run in the routine's detail. */
+export function nextRunZoneWords(routine: Routine, now: number): string | null {
+  const at = routine.nextRunAt;
+  if (at === null || !routine.enabled) return null;
+  const tz = routineZone(routine.schedule);
+  if (!tz)
+    return routine.schedule.kind === "cron"
+      ? "Your time. The schedule itself runs in the gateway's time zone."
+      : "Your time";
+  const yours = when(at, now, viewerZone());
+  return when(at, now, tz) === yours
+    ? `${zoneCity(tz)} time`
+    : `${yours.replace(/^\S+ /u, "")} your time`;
 }
 
 export function omittedWords(omitted: number): string {

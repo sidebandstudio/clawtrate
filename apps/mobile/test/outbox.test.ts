@@ -699,6 +699,24 @@ describe("drafts (F-073)", () => {
     expect(stored(storage)!.drafts).toEqual({ [A]: "What" });
   });
 
+  it("F-061: early words and chips keep one order when saved drafts arrive", async () => {
+    const saved = deferred<string | null>();
+    const drafts = createDrafts({ ...memoryStorage(), get: () => saved.promise });
+    drafts.setChip("early-chip", {
+      kind: "skill",
+      name: "notes",
+      description: "",
+      insert: "/notes",
+    });
+    drafts.set("later-words", "The newest draft");
+    for (let i = 0; i < MAX_DRAFTS - 2; i += 1) drafts.set(`draft-${i}`, "Draft");
+    saved.resolve(null);
+    await drafts.ready;
+    drafts.set("one-more", "One more draft");
+    expect(drafts.get("later-words")).toBe("The newest draft");
+    expect(drafts.chip("early-chip")).toBeNull();
+  });
+
   it("keep the newest fifty, live on when the store fails, and ignore a kept value that isn't drafts", async () => {
     for (const value of ["not json", JSON.stringify({ [A]: "flat" }), "[]"]) {
       const odd = createDrafts(memoryStorage({ [DRAFTS_KEY]: value }));

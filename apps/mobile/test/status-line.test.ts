@@ -430,6 +430,66 @@ describe("#55: the status line while a bot works", () => {
     client.stop();
   });
 
+  it("F-087: a status line tap reveals and focuses the running Messaged card", async () => {
+    const args = { agentId: "marlow", message: "Check the schedule." };
+    const { client, renderer, emit } = await opened([
+      user("u1", 1, "Check with Marlow"),
+      assistant("a1", 2, [
+        { type: "toolCall", id: "c-message", name: "sessions_send", arguments: args },
+      ]),
+    ]);
+    try {
+      await emit("tool", {
+        phase: "start",
+        name: "sessions_send",
+        toolCallId: "c-message",
+        args,
+      });
+      expect(one(renderer, "running").props.accessibilityRole).toBe("button");
+      await lay(renderer, 2_400, { "messaged-card": 500 });
+      native.scrolledTo = [];
+      await act(async () => one(renderer, "running").props.onPress({ nativeEvent: {} }));
+      expect(native.scrolledTo).toHaveLength(1);
+      await scrollEvent(renderer, native.scrolledTo[0]!.y);
+      expect(native.views.get(native.focused.at(-1)!)?.props.testID).toBe("messaged-toggle");
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("F-087: focus stays with the action chosen before another action starts during the reveal", async () => {
+    const { client, renderer, emit } = await opened([
+      ...HISTORY,
+      assistant("a2", 3, [
+        { type: "toolCall", id: "c2", name: "read", arguments: { path: "notes.txt" } },
+      ]),
+    ]);
+    try {
+      await emit("tool", { phase: "start", name: "exec", toolCallId: "c1", args: {} });
+      await lay(renderer, 2_400);
+      await act(async () =>
+        laidOutAbove(all(renderer, "action-card")[0]!).props.onLayout(layout(500, 60)),
+      );
+      native.scrolledTo = [];
+      await act(async () => one(renderer, "running").props.onPress({ nativeEvent: {} }));
+      const to = native.scrolledTo[0]!.y;
+      await emit("tool", { phase: "result", name: "exec", toolCallId: "c1", result: {} });
+      await emit("tool", {
+        phase: "start",
+        name: "read",
+        toolCallId: "c2",
+        args: { path: "notes.txt" },
+      });
+      expect(all(renderer, "action-line")).toHaveLength(2);
+      const original = all(renderer, "action-line")[0]!.props.accessibilityLabel;
+      expect(original).not.toBe(all(renderer, "action-line")[1]!.props.accessibilityLabel);
+      await scrollEvent(renderer, to);
+      expect(native.views.get(native.focused.at(-1)!)?.props.accessibilityLabel).toBe(original);
+    } finally {
+      client.stop();
+    }
+  });
+
   it("F-087: what the reveal passes near the end, and what comes in meanwhile, doesn't pull the chat back to the end; once it settles, or the reader drags, the end is followed again", async () => {
     const { client, renderer, emit } = await opened();
     await emit("tool", { phase: "start", name: "exec", toolCallId: "c1", args: {} });
@@ -848,19 +908,50 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
 
   /** A chat's announcements over these transcripts, one after another. */
   async function hearing(first: Transcript | undefined, redact = (text: string) => text) {
-    function Hear({ shown }: { shown: Transcript | undefined }) {
-      useRunAnnouncement("Otto", shown, redact);
+    function Hear({
+      shown,
+      covered = false,
+    }: {
+      shown: Transcript | undefined;
+      covered?: boolean;
+    }) {
+      useRunAnnouncement("Otto", shown, redact, redact, covered);
       return null;
     }
     let renderer!: ReactTestRenderer;
     await act(async () => {
       renderer = create(createElement(Hear, { shown: first }));
     });
-    return (next: Transcript | undefined) =>
-      act(async () => renderer.update(createElement(Hear, { shown: next })));
+    return (next: Transcript | undefined, covered = false) =>
+      act(async () => renderer.update(createElement(Hear, { shown: next, covered })));
   }
   const ending = (id: string, state: Run["state"], outcomeKnown = true) =>
     run({ id, state, outcomeKnown, endedAt: 200 });
+
+  it("F-102: follows the run under another chat without speaking its end on return", async () => {
+    const hear = await hearing(transcript([]));
+    await hear(transcript([run({ id: "covered" })]), true);
+    const finished = transcript([ending("covered", "failed")]);
+    await hear(finished, true);
+    await hear(finished);
+    expect(native.announced).toEqual([]);
+    await hear(transcript([run({ id: "next" })]));
+    expect(native.announced).toEqual(["Otto is working"]);
+  });
+
+  it("F-102: speaks a failure discovered by history after a confirmed finish once", async () => {
+    const hear = await hearing(transcript([]));
+    await hear(transcript([run({ id: "corrected" })]));
+    await hear(transcript([ending("corrected", "completed")]));
+    const failed = () => transcript([ending("corrected", "failed")]);
+    await hear(failed());
+    await hear(failed());
+    expect(native.announced).toEqual([
+      "Otto is working",
+      "Otto finished",
+      "The gateway couldn't run an earlier message. The gateway didn't say why.",
+    ]);
+  });
 
   it("says the end of the run it followed, by its id, and only as the gateway confirmed it", async () => {
     const hear = await hearing(transcript([]));

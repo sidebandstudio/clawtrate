@@ -123,7 +123,8 @@ export function TurnError({
   const { client, send, redact } = useRuntime();
   const [dismissed, setDismissed] = useState(false);
   const [rawOpen, setRawOpen] = useState(false);
-  const [read, setRead] = useState<RunRawRead | null>(null);
+  const [read, setRead] = useState<RunRawRead | { status: "failed" } | null>(null);
+  const reading = useRef(false);
   const [retrying, setRetrying] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const pressing = useRef(false);
@@ -154,11 +155,18 @@ export function TurnError({
     setRawOpen(open);
     onToggle(open);
     // Read when it is opened, as a step's raw is; it is not in the state.
-    if (open && !read)
-      void send({ type: "readRunRaw", key: env.taskKey, runId: row.runId }).then(
-        (answer) => mounted.current && setRead(answer ?? { status: "not-kept", holds: null }),
-        () => mounted.current && setRead({ status: "not-kept", holds: null }),
-      );
+    if (open && !reading.current && (!read || read.status === "failed")) {
+      reading.current = true;
+      setRead(null);
+      void send({ type: "readRunRaw", key: env.taskKey, runId: row.runId })
+        .then(
+          (answer) => mounted.current && setRead(answer ?? { status: "not-kept", holds: null }),
+          () => mounted.current && setRead({ status: "failed" }),
+        )
+        .finally(() => {
+          reading.current = false;
+        });
+    }
   };
 
   /** Try again: what the card's run sends now, as the chat is now, once per press. */
@@ -350,7 +358,14 @@ export function TurnError({
             </Txt>
           )}
           {/* What the gateway sent of the failure; with only its words, nothing more. */}
-          {!row.details && <RunRaw read={read} />}
+          {!row.details &&
+            (read?.status === "failed" ? (
+              <Txt testID="run-raw-error" color="text-muted">
+                Couldn't read Raw.
+              </Txt>
+            ) : (
+              <RunRaw read={read} />
+            ))}
         </View>
       )}
     </View>

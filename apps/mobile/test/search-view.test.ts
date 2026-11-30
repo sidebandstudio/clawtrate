@@ -475,7 +475,7 @@ describe("credentials the phone holds", () => {
     expect(JSON.stringify(shown)).not.toContain(SECRET);
   });
 
-  it("are scrubbed from a link's address that carries one percent-encoded, the whole address as an action's, before it is matched, drawn or said; its key and what it opens stay", () => {
+  it("are scrubbed from a link's address that carries one percent-encoded, the whole address as an action's, before it is matched, drawn or said; its key carries no address and it opens the same message", () => {
     const encoded = [...SECRET].map((ch) => `%${ch.charCodeAt(0).toString(16)}`).join("");
     const address = `https://disk.example/?t=${encoded}`;
     const leaky = state({
@@ -487,14 +487,25 @@ describe("credentials the phone holds", () => {
     const shown = view({ query: REDACTED, state: leaky });
     const [row] = rows(shown.groups.find((g) => g.id === "links")!);
     expect(row).toMatchObject({
-      key: `link:${DISK.key}:m-link:${address}`,
+      key: `link:${DISK.key}:m-link:0`,
       first: "disk.example",
       address: REDACTED,
       open: { kind: "message", hit: { key: DISK.key, messageId: "m-link" } },
     });
-    const { key: _key, ...drawn } = row!;
-    expect(JSON.stringify(drawn)).not.toContain(encoded);
+    expect(JSON.stringify(row)).not.toContain(encoded);
     expect(row!.spoken).toContain(REDACTED);
+  });
+
+  it("F-240: a link key keeps its ordinal within the message when another transcript loads", () => {
+    const own = history(DISK.key, "m-link", "https://first.example/ https://second.example/");
+    const otherKey = "agent:otto:other";
+    const other = history(otherKey, "m-other", "https://other.example/");
+    const key = (transcripts: ClawtrateState["transcripts"], query: string) =>
+      rows(view({ query, state: state({ transcripts }) }).groups.find((g) => g.id === "links")!)[0]
+        ?.key;
+    const shown = key({ [DISK.key]: own }, "second.example");
+    expect(shown).toBe(`link:${DISK.key}:m-link:1`);
+    expect(key({ [otherKey]: other, [DISK.key]: own }, "second.example")).toBe(shown);
   });
 
   it("are scrubbed where core cut a task's title through one, in its row and its link's row", () => {

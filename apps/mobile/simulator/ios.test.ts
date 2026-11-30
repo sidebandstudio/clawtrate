@@ -1128,6 +1128,23 @@ describe("the iOS app", () => {
     ]);
   });
 
+  it("F-618: on iPhone, a left-edge swipe returns from chat to its task list and then Home, while a short drag stays in chat", async () => {
+    const swipeBack = { swipe: { start: "1%,50%", end: "80%,50%", duration: 400 } };
+    await steps("swipe-back", [
+      tap({ id: "bot-otto" }),
+      waitFor({ id: "bot-tasks-otto" }),
+      tap({ id: `task-${lit("agent:otto:disk-space")}` }),
+      waitFor({ id: "transcript" }),
+      { swipe: { start: "1%,50%", end: "22%,50%", duration: 650 } },
+      still,
+      see({ id: "transcript" }),
+      swipeBack,
+      waitFor({ id: "bot-tasks-otto" }),
+      swipeBack,
+      waitFor({ id: "home" }),
+    ]);
+  });
+
   it("on iPhone, Search opens from Home's top right with its field ready, asks the gateway once typing pauses, opens a message's chat, and Back returns to the same results; Cancel empties it", async ({
     annotate,
   }) => {
@@ -3147,6 +3164,34 @@ describe("the iOS app", () => {
         waitFor(row),
         tap({ id: "back" }),
         waitFor({ id: "bot-tasks-pip" }),
+        tap({ id: "back", text: "Back to bots" }),
+        waitFor({ id: "home" }),
+      ]);
+    } finally {
+      await gatewayCall("cron.remove", { id }).catch(() => {});
+    }
+  });
+
+  it("F-252: on iPhone, Next run names the viewer's time for a cron routine without a zone", async () => {
+    const { id } = await gatewayCall<{ id: string }>("cron.add", {
+      ...scriptedRoutine("Phone schedule zone", "pip"),
+      schedule: { kind: "cron", expr: "0 8 * * 1-5" },
+    });
+    const row = { id: `routine-${lit(id)}` };
+    try {
+      await steps("routine-next-run-zone", [
+        tap({ id: "bot-pip" }),
+        scrollTo({ id: "bot-routines" }, "DOWN"),
+        tap({ id: "bot-routines" }),
+        waitFor(row),
+        tap(row),
+        still,
+        scrollTo(
+          { text: lit("Your time. The schedule itself runs in the gateway's time zone.") },
+          "DOWN",
+        ),
+        tap({ id: "back", text: "Back to routines" }),
+        tap({ id: "back" }),
         tap({ id: "back", text: "Back to bots" }),
         waitFor({ id: "home" }),
       ]);

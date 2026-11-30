@@ -995,6 +995,25 @@ describe('Edit on a held message, its files and its reply (conversation.md, sect
     client.stop();
   });
 
+  it("F-061: Edit leaves the message held if the gateway is still being identified after copying", async () => {
+    const { client, gateway, transcript } = await asked();
+    const drawn = await draw(client);
+    await type(drawn, "Take the map");
+    await attachNotes(drawn);
+    await press(one(drawn, "send"));
+    await settle(() => transcript().outbox[0]?.status === "held");
+    const copied = deferred<void>();
+    drawn.pickers.hold = copied.promise;
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    await reconnecting(client, gateway, "gateway-other");
+    await act(async () => copied.resolve());
+    expect(of(drawn, "takeBackMessage")).toEqual([]);
+    expect(texts(drawn, "outgoing-note")).toEqual([COMPOSER_WORDS.naming]);
+    expect(transcript().outbox[0]).toMatchObject({ status: "held" });
+    expect(field(drawn).props.value).toBe("");
+    client.stop();
+  });
+
   it("a reply chosen while its files are copied stays the reply, and the words still come back", async () => {
     const { client, transcript } = await asked();
     const drawn = await draw(client);

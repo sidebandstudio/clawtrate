@@ -771,6 +771,37 @@ describe("touching and holding a message on iPhone (#54)", () => {
     client.stop();
   });
 
+  it("F-243: a deleted message can't be copied from an open menu", async () => {
+    const { client, drawn } = await longMessage();
+    await hold(drawn, theirs(drawn));
+    await act(async () => {
+      client.store.update((state) => ({
+        ...state,
+        transcripts: { ...state.transcripts, [KEY]: { ...state.transcripts[KEY]!, items: [] } },
+      }));
+      chooseNow("Copy");
+    });
+    expect(native.copied).toEqual([]);
+    expect(native.announced).not.toContain("Copied text");
+    client.stop();
+  });
+
+  it("F-243: Select Text closes when the message is deleted", async () => {
+    const { client } = await opened();
+    const drawn = await draw(client);
+    await hold(drawn, theirs(drawn));
+    await choose("Select Text");
+    expect(all(drawn, "select-text")).toHaveLength(1);
+    await act(async () => {
+      client.store.update((state) => ({
+        ...state,
+        transcripts: { ...state.transcripts, [KEY]: { ...state.transcripts[KEY]!, items: [] } },
+      }));
+    });
+    expect(all(drawn, "select-text")).toHaveLength(0);
+    client.stop();
+  });
+
   it("F-243 F-260: Select Text shows the text to select; Add to Chat puts the selection into the composer as a block quote after the draft, and Copy copies the selection", async () => {
     native.reduceMotion = true;
     const { client, gateway } = await opened();
