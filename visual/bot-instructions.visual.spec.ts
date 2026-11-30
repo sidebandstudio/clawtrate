@@ -101,7 +101,9 @@ for (const size of [WIDE, PHONE]) {
       await open(page, `${ADMIN}&instructions=unknown`);
       await soul(page).fill("Brisk and exact.\n");
       await page.getByRole("button", { name: "Save", exact: true }).click();
-      await expect(page.getByText("SOUL.md: Couldn't check")).toBeVisible();
+      await expect(
+        page.getByTestId("instructions-SOUL.md").getByText("SOUL.md: Couldn't check"),
+      ).toBeVisible();
       await settle(page);
       await expect(page).toHaveScreenshot(`bot-instructions-unknown-dark-${size.name}.png`);
     });
