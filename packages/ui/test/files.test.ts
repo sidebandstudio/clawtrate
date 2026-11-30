@@ -186,16 +186,14 @@ describe("content put together from its chunks", () => {
 
 describe("a file's folder is where it sits in the workspace, never an absolute path (#1442)", () => {
   it("relative to the workspace: from the list's workspace path, or the file's own relative path", () => {
-    expect(shownFolder("/home/sam/.bots/otto/notes/disk.md", "notes/disk.md")).toBe("notes");
+    expect(shownFolder("/srv/bots/otto/notes/disk.md", "notes/disk.md")).toBe("notes");
     expect(shownFolder("notes/2026/disk.md")).toBe("notes/2026");
     expect(shownFolder("disk.md")).toBe("");
   });
 
   it("outside the workspace, or given only as an absolute path, it has no folder", () => {
-    expect(shownFolder("/Users/sam/Documents/report.md")).toBeNull();
-    expect(
-      shownFolder("/Users/sam/Documents/report.md", "/Users/sam/Documents/report.md"),
-    ).toBeNull();
+    expect(shownFolder("/var/sam/Documents/report.md")).toBeNull();
+    expect(shownFolder("/var/sam/Documents/report.md", "/var/sam/Documents/report.md")).toBeNull();
     expect(shownFolder("~/Documents/report.md")).toBeNull();
     expect(shownFolder("C:\\Users\\sam\\report.md")).toBeNull();
   });
@@ -206,9 +204,9 @@ describe("a file's folder is where it sits in the workspace, never an absolute p
         "ul",
         null,
         createElement(FileRow, {
-          rowKey: "task:/Users/sam/Documents/report.md",
+          rowKey: "task:/var/sam/Documents/report.md",
           name: "report.md",
-          folder: shownFolder("/Users/sam/Documents/report.md") || null,
+          folder: shownFolder("/var/sam/Documents/report.md") || null,
           size: 2_458,
           updatedAt: null,
           bot: "Otto",
@@ -218,7 +216,7 @@ describe("a file's folder is where it sits in the workspace, never an absolute p
       ),
     );
     const shown = html.replace(/data-row="[^"]*"/, "");
-    expect(shown).not.toContain("/Users");
+    expect(shown).not.toContain("/var/sam");
     expect(shown).toContain('aria-label="report.md, 2.4 KB"');
   });
 });
