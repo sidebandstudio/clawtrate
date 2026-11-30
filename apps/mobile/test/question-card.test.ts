@@ -17,7 +17,7 @@ import {
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { agentEvent, KEY, openTask, URL_B } from "../../../packages/core/test/client-harness.ts";
+import { agentEvent, KEY, openTask } from "../../../packages/core/test/client-harness.ts";
 import {
   deferred,
   GatewayError,
@@ -1643,28 +1643,45 @@ describe("a task's files on iPhone", () => {
     expect(one(drawn, "title-pill").props.onPress).toBeUndefined();
   });
 
-  it("keeps the core reader on its original connection across a gateway switch between RPCs", async () => {
-    const { client, gateway } = await setup();
-    // Deliver the list from the old socket, then change targets before the read can use it.
-    const requests = client as unknown as {
-      request(method: string, params: unknown): Promise<unknown>;
+  it("holds Share and Save to Files after reconnect until the open file is read again", async () => {
+    const { drawn, client, gateway } = await setup();
+    const shareFile = vi.fn<Runtime["shareFile"]>(async () => "saved");
+    drawn.runtime.runtime.shareFile = shareFile;
+    await open(drawn);
+    await rendered(() => !!noteRow(drawn));
+    await press(noteRow(drawn)!);
+    await rendered(() => all(drawn, "task-file-text").length === 1);
+    const share = () => buttons(drawn, "Share")[0]!;
+    const save = () => buttons(drawn, "Save to Files")[0]!;
+    expect(share().props.disabled).toBe(false);
+    expect(save().props.disabled).toBe(false);
+    const before = client.state.connection.connectedAt;
+    gateway.handlers["sessions.files.list"] = () => {
+      throw new GatewayError({ code: "UNAVAILABLE", message: "File listing refused." });
     };
-    const original = requests.request.bind(client);
-    const old = client.state.connection.target;
-    const read = vi.spyOn(requests, "request").mockImplementation(async (method, params) => {
-      const value = await original(method, params);
-      if (method === "sessions.files.list") {
-        await client.connect({ url: URL_B, token: "new-connection" });
-        await until(() => client.state.connection.status === "connected");
-      }
-      return value;
-    });
-    try {
-      await expect(client.readTaskFile(KEY, note.path)).rejects.toThrow(/connection changed/i);
-      expect(client.state.connection.target).not.toBe(old);
-      expect(gateway.calls("sessions.files.get")).toEqual([]);
-    } finally {
-      read.mockRestore();
-    }
+    await act(async () => gateway.dropAll());
+    await rendered(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.connection.connectedAt !== before &&
+        all(drawn, "task-files-error").length === 1,
+    );
+    expect(all(drawn, "task-file-text")).toHaveLength(1);
+    expect(share().props.disabled).toBe(true);
+    expect(save().props.disabled).toBe(true);
+    await press(share());
+    await press(save());
+    expect(shareFile).not.toHaveBeenCalled();
+
+    gateway.handlers["sessions.files.list"] = () => listed;
+    gateway.handlers["sessions.files.get"] = () => answer("From the new socket.");
+    await press(buttons(drawn, "Try again")[0]!);
+    await rendered(() => share().props.disabled === false);
+    await press(save());
+    expect(shareFile).toHaveBeenCalledWith(
+      `trail-${REDACTED}.txt`,
+      utf8Bytes("From the new socket."),
+      expect.any(Object),
+    );
   });
 });

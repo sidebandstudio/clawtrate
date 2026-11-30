@@ -9239,7 +9239,7 @@ export class ClawtrateClient {
   /** One file list or read, at most `MAX_FILE_READS` at once; past it, refused. */
   private async fileRead<T>(
     read: (ctx: FileReaderContext) => Promise<T>,
-    options: FileReadOptions,
+    options: FileReadOptions & { checksOwnConnection?: true },
   ): Promise<T> {
     if (this.state.connection.status !== "connected")
       throw new Error("Not connected to the gateway.");
@@ -9249,25 +9249,38 @@ export class ClawtrateClient {
     const epoch = this.epoch;
     const target = this.target;
     const current = () =>
-      protocol === this.protocol && epoch === this.epoch && target === this.target;
+      protocol === this.protocol &&
+      epoch === this.epoch &&
+      target === this.target &&
+      this.state.connection.status === "connected";
     this.fileReads += 1;
     const owner = options.owner ?? DIRECT_CALLER;
     try {
       const result = await read({
         // The reader may fall back to another RPC after awaiting the first.
         request: async (method, params) => {
-          if (!current()) throw new Error(CONNECTION_CHANGED);
+          if (!current()) throw new Error(WHOLE_READ_CONNECTION_CHANGED);
           const answer = await this.request(method, params);
-          if (!current()) throw new Error(CONNECTION_CHANGED);
+          if (!current()) throw new Error(WHOLE_READ_CONNECTION_CHANGED);
           return answer;
         },
         transfers: this.fileTransfers,
         owner,
         ...(options.maxChars !== undefined ? { maxChars: options.maxChars } : {}),
         now: () => this.now(),
+      }).catch((error: unknown) => {
+        if (!options.checksOwnConnection && !current())
+          throw new Error(WHOLE_READ_CONNECTION_CHANGED, { cause: error });
+        throw error;
       });
       // A viewer that went away while this read ran can't release what it started: drop it now.
       if (this.withdrawnOwners.has(owner)) this.fileTransfers.release(owner);
+      // A compound reader may handle an RPC failure and still assemble a result.
+      if (!options.checksOwnConnection && !current()) {
+        const transfer = (result as { transfer?: FileTransferStart }).transfer;
+        if (transfer?.id) this.fileTransfers.release(owner, transfer.id);
+        throw new Error(WHOLE_READ_CONNECTION_CHANGED);
+      }
       return result;
     } finally {
       this.fileReads -= 1;
@@ -9683,7 +9696,7 @@ export class ClawtrateClient {
     const gatewayUrl = this.state.connection.gatewayUrl ?? "";
     const answer = await this.fileRead(
       (ctx) => read({ ...ctx, fetch: this.host.fetch ?? null, gatewayUrl }),
-      options,
+      { ...options, checksOwnConnection: true },
     );
     // Bytes that arrive after a switch to another gateway, or a reconnect, are the old
     // connection's: none reach a viewer.
@@ -9788,22 +9801,25 @@ export class ClawtrateClient {
       this.checkNotWithdrawn(options.owner);
       const gatewayUrl = this.state.connection.gatewayUrl ?? "";
       const deviceId = this.state.connection.deviceId;
-      const read = await this.fileRead(async (ctx) => {
-        // This device's token for the gateway connected now, and no other gateway's.
-        const held =
-          deviceId && this.settings?.url === gatewayUrl
-            ? await this.loadToken(gatewayUrl, deviceId, "operator")
-            : null;
-        if (elsewhere()) return changed;
-        // A token bound to a proved route goes only on that route's sockets, never on this request.
-        if (held?.route !== undefined) return { status: "cannot-load" } as const;
-        const token = held?.token ?? null;
-        return fetchInboundPicture(
-          { fetch: this.host.fetch ?? null, gatewayUrl, token, now: ctx.now },
-          key,
-          ref,
-        );
-      }, options);
+      const read = await this.fileRead(
+        async (ctx) => {
+          // This device's token for the gateway connected now, and no other gateway's.
+          const held =
+            deviceId && this.settings?.url === gatewayUrl
+              ? await this.loadToken(gatewayUrl, deviceId, "operator")
+              : null;
+          if (elsewhere()) return changed;
+          // A token bound to a proved route goes only on that route's sockets, never on this request.
+          if (held?.route !== undefined) return { status: "cannot-load" } as const;
+          const token = held?.token ?? null;
+          return fetchInboundPicture(
+            { fetch: this.host.fetch ?? null, gatewayUrl, token, now: ctx.now },
+            key,
+            ref,
+          );
+        },
+        { ...options, checksOwnConnection: true },
+      );
       // Bytes that arrive after a switch are the old gateway's, and a task deleted meanwhile keeps
       // none: neither is kept or shown.
       if (elsewhere() || flight.dropped) return changed;

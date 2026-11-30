@@ -55,11 +55,21 @@ import { S, TOUCH, useTheme } from "../theme/index.ts";
 const REFETCH_AFTER_MS = 600;
 
 type Scope = { connectedAt: number | null; current: () => number | null };
-type ReadState<T> = { value: T | null; loading: boolean; error: string | null };
+type ReadState<T> = {
+  value: T | null;
+  readOn: number | null;
+  loading: boolean;
+  error: string | null;
+};
 type Loader<T> = (current: () => boolean) => Promise<T | null>;
 
 function useFileRead<T>(scope: Scope, load: Loader<T>, version: string | number) {
-  const [state, setState] = useState<ReadState<T>>({ value: null, loading: false, error: null });
+  const [state, setState] = useState<ReadState<T>>({
+    value: null,
+    readOn: null,
+    loading: false,
+    error: null,
+  });
   const { connectedAt, current } = scope;
   const request = useRef<object | null>(null);
   const failed = useRef<Loader<T> | null>(null);
@@ -82,7 +92,7 @@ function useFileRead<T>(scope: Scope, load: Loader<T>, version: string | number)
         (value) => {
           if (!live() || value === null) return;
           failed.current = null;
-          setState({ value, loading: false, error: null });
+          setState({ value, readOn: connectedAt, loading: false, error: null });
         },
         (error: unknown) => {
           if (!live()) return;
@@ -385,6 +395,7 @@ function Reader({
   const value = read.value;
   const { connectedAt, current } = scope;
   const online = connectedAt !== null;
+  const canShare = online && read.readOn === connectedAt;
   useLayoutEffect(
     () => () => {
       activeShare.current?.leave();
@@ -414,7 +425,7 @@ function Reader({
   const share = () => {
     if (
       value?.status !== "content" ||
-      connectedAt === null ||
+      !canShare ||
       current() !== connectedAt ||
       activeShare.current
     )
@@ -466,7 +477,7 @@ function Reader({
             hint="Opens the share sheet"
             onPress={share}
             busy={sharing}
-            disabled={!online || sharing}
+            disabled={!canShare || sharing}
             style={target}
           />
           <Button
@@ -474,12 +485,12 @@ function Reader({
             hint="Choose Save to Files in the share sheet"
             onPress={share}
             busy={sharing}
-            disabled={!online || sharing}
+            disabled={!canShare || sharing}
             style={target}
           />
         </View>
       )}
-      {shareError !== null && <Trouble text={shareError} retry={share} online={online} />}
+      {shareError !== null && <Trouble text={shareError} retry={share} online={canShare} />}
       {(failed !== null || imageFailed || value?.status === "missing") && (
         <Trouble
           text={redact(
