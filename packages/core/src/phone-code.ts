@@ -87,8 +87,12 @@ export function isLoopbackOnlyRefusal(error: unknown): boolean {
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 
-/** The kind of address, or null for one a phone can't use from elsewhere (loopback, not ws). */
-export function phoneCodeAddress(url: string): PhoneCodeAddress | null {
+/**
+ * The kind of address, or null for one a phone can't use from elsewhere (loopback, not ws). A
+ * Tailscale name is told by where the gateway says it took the address from
+ * (`gateway.tailscale.mode=serve` or `=funnel`, both versions), not by the name's spelling.
+ */
+export function phoneCodeAddress(url: string, urlSource?: unknown): PhoneCodeAddress | null {
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -99,7 +103,13 @@ export function phoneCodeAddress(url: string): PhoneCodeAddress | null {
   if (!host || host.length > MAX_PHONE_CODE_HOST_CHARS) return null;
   if (LOOPBACK_HOSTS.has(host) || host.startsWith("127.")) return null;
   if (parsed.protocol === "wss:")
-    return { kind: host.endsWith(".ts.net") ? "tailscale" : "encrypted", host };
+    return {
+      kind:
+        typeof urlSource === "string" && urlSource.startsWith("gateway.tailscale.mode=")
+          ? "tailscale"
+          : "encrypted",
+      host,
+    };
   if (parsed.protocol === "ws:") return { kind: "local", host };
   return null;
 }
@@ -119,7 +129,7 @@ const boundedId = (value: unknown): string | null =>
 export function phoneCodeOf(result: unknown, now: number): PhoneCodeAnswer {
   const refused = (message: string): PhoneCodeAnswer => ({ kind: "refused", message });
   if (!isRecord(result)) return refused("The gateway didn't answer with a code.");
-  const { setupCode, access, expiresAtMs, gatewayUrl } = result;
+  const { setupCode, access, expiresAtMs, gatewayUrl, urlSource } = result;
   const setupId = boundedId(result.setupId);
   if (
     typeof setupCode !== "string" ||
@@ -137,7 +147,7 @@ export function phoneCodeOf(result: unknown, now: number): PhoneCodeAnswer {
     expiresAtMs > now + MAX_PHONE_CODE_LIFE_MS
   )
     return refused("The gateway's code doesn't say when it expires.");
-  const address = typeof gatewayUrl === "string" ? phoneCodeAddress(gatewayUrl) : null;
+  const address = typeof gatewayUrl === "string" ? phoneCodeAddress(gatewayUrl, urlSource) : null;
   if (address === null) return { kind: "loopback" };
   return {
     kind: "made",

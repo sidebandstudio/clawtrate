@@ -48,17 +48,21 @@ describe("F-506: the gateway's answer, as a code to show", () => {
   });
 
   it("names a Tailscale name, an encrypted address and a local address apart", () => {
-    expect(phoneCodeAddress("wss://box.tail1234.ts.net")).toEqual({
+    expect(phoneCodeAddress("wss://box.tailnet.example", "gateway.tailscale.mode=serve")).toEqual({
       kind: "tailscale",
-      host: "box.tail1234.ts.net",
+      host: "box.tailnet.example",
+    });
+    expect(phoneCodeAddress("wss://box.tailnet.example", "gateway.publicOrigin")).toEqual({
+      kind: "encrypted",
+      host: "box.tailnet.example",
     });
     expect(phoneCodeAddress("wss://gateway.example/ws")).toEqual({
       kind: "encrypted",
       host: "gateway.example",
     });
-    expect(phoneCodeAddress("ws://192.168.1.20:18789")).toEqual({
+    expect(phoneCodeAddress("ws://studio.local:18789")).toEqual({
       kind: "local",
-      host: "192.168.1.20",
+      host: "studio.local",
     });
   });
 

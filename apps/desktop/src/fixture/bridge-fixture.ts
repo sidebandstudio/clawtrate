@@ -1726,7 +1726,7 @@ export function createFixtureBridge(
                       text: FIXTURE_PHONE_CODE,
                       qr: JSON.stringify({ setupCode: FIXTURE_PHONE_CODE, access: "limited" }),
                       expiresAtMs: Date.now() + (phone === "expiring" ? 1500 : 600_000),
-                      address: { kind: "tailscale", host: "studio.tail0000.ts.net" },
+                      address: { kind: "tailscale", host: "studio.tailnet.example" },
                     },
                   };
         return new Promise((resolve) =>
@@ -1741,10 +1741,9 @@ export function createFixtureBridge(
                     deviceRequest(5, {
                       name: "Pat's iPhone",
                       platform: "ios",
-                      remoteIp: "100.64.0.7",
                       scopes: [...INTERACTIVE_SCOPES],
                     }),
-                    deviceRequest(4, { name: "Work laptop", remoteIp: "198.51.100.24" }),
+                    deviceRequest(4, { name: "Work laptop" }),
                   ],
                 }),
               });

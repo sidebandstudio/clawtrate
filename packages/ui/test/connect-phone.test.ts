@@ -47,7 +47,7 @@ const CODE: PhoneCode = {
   text: "made-up-code-for-pictures",
   qr: JSON.stringify({ setupCode: "made-up-code-for-pictures", access: "limited" }),
   expiresAtMs: Date.UTC(2026, 10, 30, 1, 30),
-  address: { kind: "tailscale", host: "studio.tail0000.ts.net" },
+  address: { kind: "tailscale", host: "studio.tailnet.example" },
 };
 const request = (extra: Partial<DeviceRequest> = {}): DeviceRequest => ({
   requestId: "req-1",
@@ -56,7 +56,7 @@ const request = (extra: Partial<DeviceRequest> = {}): DeviceRequest => ({
   name: "Pat's phone",
   platform: "ios",
   app: "gateway-client · ui",
-  remoteIp: "100.64.0.7",
+  remoteIp: null,
   origin: null,
   roles: ["operator"],
   scopes: [...INTERACTIVE_SCOPES],
@@ -173,7 +173,7 @@ describe("F-506: the code", () => {
     expect(html).toContain('aria-label="QR code of the setup code"');
     expect(html).toContain(`<code>${CODE.text}</code>`);
     expect(html).toContain("Expires at ");
-    expect(html).toContain("It leads to studio.tail0000.ts.net, a Tailscale name.");
+    expect(html).toContain("It leads to studio.tailnet.example, a Tailscale name.");
     expect(html).toContain(PHONE_CODE_HOLDING);
     expect(html).toContain(STAYS_VALID);
     expect(STAYS_VALID).toBe(
@@ -184,14 +184,14 @@ describe("F-506: the code", () => {
   });
 
   it("names each kind of address without promising the phone can reach it", () => {
-    expect(addressLine({ kind: "tailscale", host: "a.ts.net" })).toBe(
-      "It leads to a.ts.net, a Tailscale name.",
+    expect(addressLine({ kind: "tailscale", host: "a.tailnet.example" })).toBe(
+      "It leads to a.tailnet.example, a Tailscale name.",
     );
     expect(addressLine({ kind: "encrypted", host: "gateway.example" })).toBe(
       "It leads to gateway.example, an encrypted address.",
     );
-    expect(addressLine({ kind: "local", host: "192.168.1.20" })).toBe(
-      "It leads to 192.168.1.20, a local address that isn't encrypted until pairing.",
+    expect(addressLine({ kind: "local", host: "studio.local" })).toBe(
+      "It leads to studio.local, a local address that isn't encrypted until pairing.",
     );
   });
 
