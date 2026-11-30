@@ -687,7 +687,7 @@ describe("F-265 Add Bot from a file", () => {
 
   it("F-265 the host reads the file again: a file that fails a check makes nothing", async () => {
     const g = gateway();
-    const bad = new TextEncoder().encode(
+    const bad = utf8Bytes(
       JSON.stringify({
         format: "clawtrate.bot",
         formatVersion: 1,

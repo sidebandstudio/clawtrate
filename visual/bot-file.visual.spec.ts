@@ -183,14 +183,12 @@ test.describe("behaviour", () => {
     const requests: string[] = [];
     page.on("request", (request) => requests.push(request.url()));
     const dialog = await openImport(page, "access=admin");
-    await dialog
-      .getByTestId("import-input")
-      .setInputFiles(
-        asFile({
-          ...FILE,
-          bot: { ...FILE.bot, picture: "https://pictures.example.invalid/w.png" },
-        }),
-      );
+    await dialog.getByTestId("import-input").setInputFiles(
+      asFile({
+        ...FILE,
+        bot: { ...FILE.bot, picture: "https://pictures.example.invalid/w.png" },
+      }),
+    );
     await expect(dialog.getByTestId("import-refused")).toContainText(
       "This file's picture is at an outside address.",
     );

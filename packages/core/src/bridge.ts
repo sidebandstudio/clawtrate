@@ -3287,13 +3287,14 @@ class ViewerSession implements BridgeSession {
         return client.checkBotImport(command.model, command.effort);
       case "importBot": {
         // The file the viewer attached leaves the store: the host reads it again, in its order.
-        let bytes: Uint8Array | null = null;
-        try {
-          const taken = policy.attachments?.take([command.attachmentId]).attachments[0];
-          bytes = taken ? fromBase64(taken.content) : null;
-        } catch {
-          bytes = null;
-        }
+        const bytes = (() => {
+          try {
+            const taken = policy.attachments?.take([command.attachmentId]).attachments[0];
+            return taken ? fromBase64(taken.content) : null;
+          } catch {
+            return null;
+          }
+        })();
         if (!bytes)
           return {
             kind: "not-sent",

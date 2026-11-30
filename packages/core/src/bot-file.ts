@@ -7,20 +7,21 @@
 // then the picture), and the first check it fails refuses all of it, with only that reason.
 // Export checks its own file the same way before it is written.
 
-import { MAX_PICTURE_CHARS } from "./avatar.ts";
+// The two bounds below are the desktop host's save limit (`MAX_SAVE_BYTES`, files.ts) and what
+// Clawtrate keeps of a picture (`MAX_PICTURE_CHARS`, avatar.ts), held here as numbers so this
+// module loads before those (a test holds them equal).
 import { fromBase64, utf8Bytes } from "./bytes.ts";
-import { MAX_SAVE_BYTES } from "./files.ts";
 
 export const BOT_FILE_FORMAT = "clawtrate.bot";
 export const BOT_FILE_VERSION = 1;
 /** The whole file: what the desktop host saves at most. */
-export const MAX_BOT_FILE_BYTES = MAX_SAVE_BYTES;
+export const MAX_BOT_FILE_BYTES = 5_242_880;
 /** `writtenBy`, `name`, `label`, `effort` and `model`: the engine's cap on a name. */
 export const MAX_BOT_FILE_TEXT_CHARS = 256;
 /** An instruction file, in UTF-8 bytes: the gateway's bound on a bootstrap file. */
 export const MAX_BOT_FILE_INSTRUCTION_BYTES = 2_097_152;
 /** A file's picture, as its `data:` URL: what Clawtrate keeps of a picture. */
-export const MAX_BOT_FILE_PICTURE_CHARS = MAX_PICTURE_CHARS;
+export const MAX_BOT_FILE_PICTURE_CHARS = 32_768;
 /** The picture's decoded width and height, at most: the size Clawtrate sends a picture at. */
 export const MAX_BOT_FILE_PICTURE_SIDE = 128;
 /** The file's name ending, offered by the save dialog and named in the import's drop area. */

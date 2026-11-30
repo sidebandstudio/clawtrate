@@ -5,13 +5,16 @@ import { describe, expect, it } from "vitest";
 import {
   botFileName,
   MAX_BOT_FILE_BYTES,
+  MAX_BOT_FILE_PICTURE_CHARS,
   pictureProblem,
   readBotFile,
   utf8Strict,
   writeBotFile,
   type BotFile,
 } from "../src/bot-file.ts";
+import { MAX_PICTURE_CHARS } from "../src/avatar.ts";
 import { utf8Bytes } from "../src/bytes.ts";
+import { MAX_SAVE_BYTES } from "../src/files.ts";
 
 const PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -56,6 +59,9 @@ describe("F-265 the order a file is read in", () => {
     const big = new Uint8Array(6_200_000).fill(0x7b);
     expect(reason(big)).toBe("It is 6.2 MB, and a Clawtrate bot file holds at most 5 MB.");
     expect(MAX_BOT_FILE_BYTES).toBe(5_242_880);
+    // The host's save limit and the picture's bound, held equal.
+    expect(MAX_BOT_FILE_BYTES).toBe(MAX_SAVE_BYTES);
+    expect(MAX_BOT_FILE_PICTURE_CHARS).toBe(MAX_PICTURE_CHARS);
   });
 
   it("F-265 2, the JSON: text that isn't JSON, or isn't UTF-8, is refused", () => {
@@ -144,12 +150,12 @@ describe("F-049 the file Export writes", () => {
 
   it("F-049 holds only the files chosen, and reads back as written", () => {
     const bytes = writeBotFile(file);
-    const parsed = JSON.parse(new TextDecoder().decode(bytes));
+    const parsed = JSON.parse(utf8Strict(bytes)!);
     expect(Object.keys(parsed)).toEqual(["format", "formatVersion", "writtenBy", "bot"]);
     expect(parsed.bot.instructions).toEqual({ "SOUL.md": "Patient.\n" });
     expect(readBotFile(bytes)).toEqual({ ok: true, file });
     // Without a chosen file, no instructions at all.
-    const none = JSON.parse(new TextDecoder().decode(writeBotFile({ ...file, instructions: {} })));
+    const none = JSON.parse(utf8Strict(writeBotFile({ ...file, instructions: {} }))!);
     expect(none.bot.instructions).toBeUndefined();
   });
 
