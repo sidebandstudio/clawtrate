@@ -94,6 +94,8 @@ import {
   holdsSecret,
   MAX_SETTING_LABEL_CHARS,
   settingPathProblem,
+  decidesReach,
+  REACH_REFUSED,
   MAX_SETTINGS_QUERY_CHARS,
   type ReadValue,
   type SettingChange,
@@ -2958,6 +2960,9 @@ class ViewerSession implements BridgeSession {
       case "putBackModelDefaults":
         return client.putBackModelDefaults(command.stamp, command.changeId, command.restart);
       case "changeGatewaySetting":
+        // A setting that decides who can reach OpenClaw is refused by the same list the screen
+        // uses, before the gateway is asked anything.
+        if (decidesReach(command.path)) throw new Error(REACH_REFUSED);
         return client.changeGatewaySetting(
           command.path,
           command.value,

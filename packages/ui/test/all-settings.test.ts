@@ -64,7 +64,7 @@ const row = (over: Partial<SettingRow>, admin = true, extra: Record<string, unkn
     }),
   );
 
-describe("#794: All OpenClaw settings: a row", () => {
+describe("F-623: All OpenClaw settings: a row", () => {
   it("a choice is a picker of its values, with Restarts OpenClaw and its help and key behind an i", () => {
     const html = row({});
     expect(html).toContain('<span id="all-gateway-bind-label">Who can reach OpenClaw</span>');

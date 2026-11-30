@@ -254,6 +254,46 @@ export function ownedElsewhere(path: string): string | null {
   return null;
 }
 
+/**
+ * The settings that decide whether this app can still reach OpenClaw, or who else can: its mode,
+ * address, port and bind, sign-in, TLS, Tailscale, the link to a remote gateway, proxies and the
+ * addresses they pass on, its HTTP endpoints, portals, device pairing, and whether its web page is
+ * served and how it checks a browser. Each, and every setting under it, is shown and never
+ * changed here until the lock-out ask of gateway-settings.md section 5 exists.
+ */
+export const REACH_SETTINGS = [
+  "gateway.mode",
+  "gateway.port",
+  "gateway.bind",
+  "gateway.customBindHost",
+  "gateway.publicOrigin",
+  "gateway.auth",
+  "gateway.tls",
+  "gateway.tailscale",
+  "gateway.remote",
+  "gateway.trustedProxies",
+  "gateway.allowRealIpFallback",
+  "gateway.http",
+  "gateway.portals",
+  "gateway.nodes.pairing",
+  "gateway.controlUi.enabled",
+  "gateway.controlUi.allowedOrigins",
+  "gateway.controlUi.allowInsecureAuth",
+  "gateway.controlUi.dangerouslyDisableDeviceAuth",
+  "gateway.controlUi.dangerouslyAllowHostHeaderOriginFallback",
+] as const;
+
+/** Said when a change would decide who can reach OpenClaw. */
+export const REACH_REFUSED =
+  "This setting decides who can reach OpenClaw. Clawtrate can't change it here yet.";
+
+/** Whether `path` is one of `REACH_SETTINGS`, under one, or holds one. */
+export function decidesReach(path: string): boolean {
+  return REACH_SETTINGS.some(
+    (each) => path === each || path.startsWith(`${each}.`) || each.startsWith(`${path}.`),
+  );
+}
+
 /** Key names OpenClaw redacts (`isSensitiveConfigPath`, the same on 2026.10.6 and 2026.11.x). */
 const SENSITIVE_KEY_PATTERNS = [
   /token$/i,

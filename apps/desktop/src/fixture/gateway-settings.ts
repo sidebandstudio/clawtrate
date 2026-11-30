@@ -168,6 +168,12 @@ const SCHEMA: SchemaSetting[] = [
   }),
   setting({ path: "gateway.projects.nativeGitHubSearch", kind: "switch" }),
   setting({
+    path: "gateway.terminal.enabled",
+    label: "Terminal in OpenClaw's web page",
+    help: "Lets OpenClaw's own web page open a terminal on this computer.",
+    kind: "switch",
+  }),
+  setting({
     path: "messages.ackReaction",
     label: "Reaction when a message arrives",
     group: "Messages",
@@ -196,6 +202,7 @@ const values = new Map<string, SettingValue>([
   ["gateway.auth.token", "__OPENCLAW_REDACTED__"],
   ["gateway.tls.enabled", false],
   ["discovery.mdns.mode", "off"],
+  ["gateway.terminal.enabled", false],
   ["messages.ackReaction", "👀"],
   ["messages.groupChat.mentionOnly", true],
   ["agents.defaults.model", "openai/gpt-5.5"],
@@ -205,6 +212,7 @@ const RESTARTS = new Set([
   "gateway.port",
   "gateway.tls.enabled",
   "discovery.mdns.mode",
+  "gateway.terminal.enabled",
 ]);
 
 /** The group sizes a whole schema has, made up. */

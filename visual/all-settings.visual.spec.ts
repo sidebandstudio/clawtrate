@@ -19,8 +19,8 @@ async function allSettings(page: Page) {
 /** Two changes that restart OpenClaw, made with the part's own controls. */
 async function twoWaiting(page: Page) {
   await allSettings(page);
-  await page.getByTestId("all-gateway-bind-control").selectOption("tailnet");
-  await page.getByTestId("all-gateway-tls-enabled-control").click();
+  await page.getByTestId("all-discovery-mdns-mode-control").selectOption("minimal");
+  await page.getByTestId("all-gateway-terminal-enabled-control").click();
   await expect(page.getByTestId("settings-foot")).toContainText("2 changes");
 }
 
@@ -72,13 +72,13 @@ test.describe("All OpenClaw settings in the fixture", () => {
     );
     expect(sent).toEqual([
       expect.objectContaining({
-        path: "gateway.bind",
-        value: "tailnet",
-        shown: { value: "loopback", set: true },
+        path: "discovery.mdns.mode",
+        value: "minimal",
+        shown: { value: "off", set: true },
         stamp: expect.objectContaining({ hello: 1 }),
       }),
       expect.objectContaining({
-        path: "gateway.tls.enabled",
+        path: "gateway.terminal.enabled",
         value: true,
         shown: { value: false, set: true },
       }),
@@ -96,6 +96,10 @@ test.describe("All OpenClaw settings in the fixture", () => {
     await expect(page.locator("body")).not.toContainText("__OPENCLAW_REDACTED__");
     await expect(page.getByTestId("all-gateway-port-value")).toHaveText("18790");
     await expect(page.getByTestId("all-gateway-port-control")).toHaveCount(0);
+    // A switch and a choice that decide who can reach OpenClaw show their value and offer nothing.
+    await expect(page.getByTestId("all-gateway-bind-value")).toHaveText("loopback");
+    await expect(page.getByTestId("all-gateway-bind-control")).toHaveCount(0);
+    await expect(page.getByTestId("all-gateway-tls-enabled-control")).toHaveCount(0);
     await expect(page.getByText("Changed in Models")).toBeVisible();
   });
 

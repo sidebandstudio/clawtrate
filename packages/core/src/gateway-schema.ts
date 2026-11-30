@@ -18,6 +18,7 @@ import {
   MAX_SETTING_PATH_CHARS,
   MAX_SETTING_VALUE_CHARS,
   ownedElsewhere,
+  decidesReach,
   sensitiveSettingPath,
   type ReadValue,
   type SettingValue,
@@ -310,14 +311,15 @@ export function settingsOfSchema(answer: unknown): SchemaSetting[] {
 
 /**
  * Whether a setting is offered a control: a switch or a closed choice, holding no secret, that no
- * other part of Clawtrate writes. Numbers, texts and lists are shown with their value and come
- * in a later step.
+ * other part of Clawtrate writes and that does not decide who can reach OpenClaw (`decidesReach`).
+ * Numbers, texts and lists are shown with their value and come in a later step.
  */
 export function offered(setting: SchemaSetting): boolean {
   return (
     (setting.kind === "switch" || setting.kind === "choice") &&
     !setting.secret &&
-    setting.owner === null
+    setting.owner === null &&
+    !decidesReach(setting.path)
   );
 }
 

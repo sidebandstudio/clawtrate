@@ -12,7 +12,7 @@ import { describe, expect, it, vi } from "vitest";
 import { GatewayError, until } from "./fake-gateway.ts";
 import { AccountsGateway, accountsClient } from "./accounts-fake.ts";
 import { gatewayStamp } from "../src/types.ts";
-import { parseBridgeCommand } from "../src/bridge.ts";
+import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
 import { enforceState } from "../src/state-bounds.ts";
 import {
   CANT_CHANGE_HERE,
@@ -23,6 +23,7 @@ import {
   NOT_CHECKED,
   overlapsWaiting,
   ownedElsewhere,
+  REACH_REFUSED,
   REFUSED,
   WAITING_CHANGED,
   patchFor,
@@ -1142,6 +1143,46 @@ describe("#794 round 2: the engine's guards at Save", () => {
     await expect(engine.save()).rejects.toThrow("This setting is changed in Models.");
     expect(patches).toBe(0);
     expect(state().staged).toHaveLength(1);
+  });
+});
+
+describe("#794: a setting that decides who can reach OpenClaw", () => {
+  it("is refused by the bridge's command before the gateway is asked anything", async () => {
+    const fake = settingsGateway();
+    (fake.config.gateway as Config).tls = { enabled: false };
+    const { client, stamp, state, shownStamp } = await settings({ fake });
+    const viewer = createBridgeSession(client);
+    const asked = () =>
+      ["config.schema.lookup", "config.patch"].map((method) => fake.gateway.calls(method).length);
+    const before = asked();
+    for (const [path, value, shown] of [
+      ["gateway.bind", "lan", "loopback"],
+      ["gateway.port", 18800, 18790],
+      ["gateway.tls.enabled", true, false],
+    ] as const)
+      await expect(
+        viewer.apply({
+          type: "changeGatewaySetting",
+          path,
+          value,
+          shown: { value: shown, set: true },
+          stamp,
+        }),
+        path,
+      ).rejects.toThrow(REACH_REFUSED);
+    expect(asked()).toEqual(before);
+    expect(state()?.staged ?? []).toEqual([]);
+    // A setting beside them goes through the same command.
+    await expect(
+      viewer.apply({
+        type: "changeGatewaySetting",
+        path: "messages.ackReaction",
+        value: "✅",
+        shown: { value: "👀", set: true },
+        stamp: shownStamp(),
+      }),
+    ).resolves.toBe("applied");
+    viewer.dispose();
   });
 });
 

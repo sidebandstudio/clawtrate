@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { offered, settingsOfSchema } from "../packages/core/src/gateway-schema.ts";
-import { sensitiveSettingPath } from "../packages/core/src/gateway-settings.ts";
+import { decidesReach, sensitiveSettingPath } from "../packages/core/src/gateway-settings.ts";
 import { ACCOUNT_CLIENTS } from "../tools/dev-gateway/src/account-checks.ts";
 import { openInstance, openOperator } from "../tools/dev-gateway/src/cli.ts";
 import type { OperatorSession } from "../tools/dev-gateway/src/operator.ts";
@@ -124,7 +124,7 @@ test.afterAll(async () => {
   }
 });
 
-test("#794: the gateway's whole schema is listed, and only a switch or a choice that holds no secret is offered", async () => {
+test("F-623: the gateway's whole schema is listed, and only a switch or a choice that holds no secret is offered", async () => {
   const schema = await admin.request<{ uiHints: Record<string, { sensitive?: boolean }> }>(
     "config.schema",
     {},
@@ -146,6 +146,13 @@ test("#794: the gateway's whole schema is listed, and only a switch or a choice 
     expect(sensitive.some((path) => path === each.path || each.path.startsWith(`${path}.`))).toBe(
       false,
     );
+    // Nothing that decides who can reach OpenClaw has a control yet.
+    expect(decidesReach(each.path), each.path).toBe(false);
+  }
+  for (const path of ["gateway.bind", "gateway.tls.enabled", "gateway.auth.mode"]) {
+    const setting = settings.find((each) => each.path === path)!;
+    expect(["switch", "choice"], path).toContain(setting.kind);
+    expect(offered(setting), path).toBe(false);
   }
   expect(settings.find((each) => each.path === "gateway.auth.token")).toMatchObject({
     secret: true,
@@ -156,7 +163,7 @@ test("#794: the gateway's whole schema is listed, and only a switch or a choice 
   );
 });
 
-test("#794: a switch that applies at once is changed from the part and read back", async () => {
+test("F-623: a switch that applies at once is changed from the part and read back", async () => {
   test.setTimeout(120_000);
   const before = (await current()) === true;
   await page.keyboard.press("ControlOrMeta+,");
