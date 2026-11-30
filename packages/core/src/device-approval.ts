@@ -11,9 +11,10 @@
 // A device already paired that asks for more (`isRepair`) offers no code: the gateway ties its
 // request to a device it already knows. It is shown with what it holds now, read from the same
 // list, beside what it asks to add, and approved only while the result stays within the six
-// without the gateway's settings (`operator.admin`) or approving devices (`operator.pairing`). Afterwards the paired device must hold exactly both; if it doesn't, the sheet says
-// what differs and the person may remove it. Nothing of a device already paired is removed here
-// without that press.
+// without the gateway's settings (`operator.admin`) or approving devices (`operator.pairing`).
+// Afterwards the paired device must hold exactly both; if it doesn't, the sheet says what differs
+// and the person may remove it. Nothing of a device already paired is removed here without that
+// press.
 
 import { fromBase64, sha256Hex, utf8Bytes } from "./bytes.ts";
 import { cleanLine } from "./gateway-names.ts";
