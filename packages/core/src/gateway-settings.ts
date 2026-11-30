@@ -16,6 +16,17 @@ import { isCertainRefusal } from "./accounts-engine.ts";
 import { openClawAtLeast } from "./gateway-version.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
 import type { GatewayStamp } from "./types.ts";
+import {
+  indexSchema,
+  MAX_INDEXED_SETTINGS,
+  rowOf,
+  searchSettings,
+  type SchemaSetting,
+  type SettingsSearch,
+} from "./gateway-schema.ts";
+
+/** The longest search kept for All OpenClaw settings. */
+export const MAX_SETTINGS_QUERY_CHARS = 80;
 
 /**
  * Where a settings screen was drawn: the gateway, the host's target and the connection's hello
@@ -43,8 +54,11 @@ export const REDACTED_SECRET = "__OPENCLAW_REDACTED__";
 export type SettingValue =
   null | boolean | number | string | SettingValue[] | { [key: string]: SettingValue };
 
-/** A setting's value as one read found it; `set` false when the config doesn't hold it. */
-export type ReadValue = { value: SettingValue; set: boolean };
+/**
+ * A setting's value as one read found it; `set` false when the config doesn't hold it. `other`
+ * marks a value kept only as "holds something else": its content stays in the engine (`keptValue`).
+ */
+export type ReadValue = { value: SettingValue; set: boolean; other?: true };
 
 /** One edit waiting for Save and restart (section 5). */
 export type StagedSetting = {
@@ -79,8 +93,11 @@ export type SettingsSave = {
   written: Array<{ path: string; label: string; value: SettingValue }>;
   /** Whether the write restarts OpenClaw. */
   restart: boolean;
-  /** After `changedSince`: the settings that read back as something else, and what they hold. */
-  current: Array<{ path: string; label: string; value: SettingValue; set: boolean }>;
+  /**
+   * After `changedSince`: the settings that read back as something else, and what the foot may
+   * keep of what they hold (`keptValue`).
+   */
+  current: Array<{ path: string; label: string } & ReadValue>;
   /** OpenClaw answered the write: it was saved. */
   acknowledged: boolean;
   /** The saved revision the answer named (`hash`), or null when it named none. */
@@ -104,7 +121,12 @@ export const initialGatewaySettings: GatewaySettingsState = {
 };
 
 /** What `change` did with an edit. */
-export type SettingChange = "staged" | "unstaged" | "applied";
+/**
+ * What `change` did with an edit: it waits (`staged`), left the foot (`unstaged`), was written and
+ * a read showed it running (`applied`), was written and not confirmed (`unconfirmed`), or a newer
+ * edit of the same setting took its place before it finished (`superseded`).
+ */
+export type SettingChange = "staged" | "unstaged" | "applied" | "unconfirmed" | "superseded";
 
 export type GatewaySettingsContext = {
   request(method: string, params: unknown): Promise<unknown>;
@@ -165,8 +187,12 @@ export function valueAt(config: unknown, path: string): ReadValue {
     : { value: node as SettingValue, set: true };
 }
 
-/** Whether two values are the same JSON. An unset setting matches only a removal. */
+/**
+ * Whether two values are the same JSON. An unset setting matches only a removal; "holds something
+ * else" matches only itself.
+ */
 export function sameValue(a: ReadValue, b: ReadValue): boolean {
+  if (a.other || b.other) return a.other === b.other && a.set === b.set;
   if (!a.set || !b.set) return a.set === b.set || (a.value === null && b.value === null);
   return sameJson(a.value, b.value);
 }
@@ -188,6 +214,22 @@ function sameJson(a: unknown, b: unknown): boolean {
     keys.length === Object.keys(right).length &&
     keys.every((key) => Object.hasOwn(right, key) && sameJson(left[key], right[key]))
   );
+}
+
+/** What is kept of a value that is neither a switch's nor one of a choice's own values. */
+export const OTHER_VALUE: ReadValue = { value: null, set: true, other: true };
+
+/**
+ * A value as the foot may keep it (`staged[].since`, `save.current`): a switch's `true` or
+ * `false`, or one of a choice's own listed values. Anything else is kept as `OTHER_VALUE`, with
+ * no content: no text of the configuration leaves the engine.
+ */
+export function keptValue(read: ReadValue, control: SettingControl | null | undefined): ReadValue {
+  if (!read.set) return { value: null, set: false };
+  if (read.other) return OTHER_VALUE;
+  return typeof read.value === "boolean" || (control && fitsControl(control, read.value))
+    ? { value: read.value, set: true }
+    : OTHER_VALUE;
 }
 
 /** Whether a value carries the redaction marker anywhere: it holds a secret. */
@@ -215,6 +257,7 @@ export const SETTINGS_OWNED_ELSEWHERE: ReadonlyArray<{ path: string; shownIn: st
   { path: "agents.entries.*.heartbeat", shownIn: "Check-ins" },
   { path: "agents.entries.*.tools.exec", shownIn: "Machines" },
   { path: "plugins.entries.clawtrate-*", shownIn: "Plugins" },
+  { path: "plugins.entries.codex.config.computerUse.enabled", shownIn: "the Computer Use card" },
   { path: "channels.*", shownIn: "Chat apps" },
   { path: "bindings", shownIn: "Chat apps" },
   { path: "commands.ownerAllowFrom", shownIn: "Chat apps" },
@@ -236,6 +279,29 @@ export function ownedElsewhere(path: string): string | null {
       return owned.shownIn;
   }
   return null;
+}
+
+/**
+ * Whole subtrees All OpenClaw settings never changes, whatever a version's schema names in them:
+ * `gateway` decides whether this app can still reach OpenClaw and who else can; `hooks` opens its
+ * webhook endpoint; `plugins` holds plugins' own schemas, which OpenClaw's secret marks don't
+ * cover. Named whole, not key by key: a list built from one version lets the next version's new
+ * setting through. Each is shown and never changed here until the lock-out ask of
+ * gateway-settings.md section 5 exists.
+ */
+export const CLOSED_SUBTREES = ["gateway", "hooks", "plugins"] as const;
+
+/**
+ * Settings outside those subtrees that decide who can reach OpenClaw, held back the same way:
+ * MCP Apps opens a listener of its own beside the gateway's.
+ */
+export const REACH_SETTINGS = ["mcp.apps"] as const;
+
+/** Whether `path` is one of `CLOSED_SUBTREES` or `REACH_SETTINGS`, under one, or holds one. */
+export function closedHere(path: string): boolean {
+  return [...CLOSED_SUBTREES, ...REACH_SETTINGS].some(
+    (each) => path === each || path.startsWith(`${each}.`) || each.startsWith(`${path}.`),
+  );
 }
 
 /** Key names OpenClaw redacts (`isSensitiveConfigPath`, the same on 2026.10.6 and 2026.11.x). */
@@ -261,10 +327,18 @@ const NOT_SENSITIVE_SUFFIXES = [
   "passwordfile",
 ];
 
-/** Whether OpenClaw treats the setting at `path` as a secret by its name. */
+/** Whether OpenClaw treats the setting at `path` as a secret by its name, or as a link that can carry one. */
 export function sensitiveSettingPath(path: string): boolean {
   const lower = path.toLowerCase();
   if (lower.includes("localservice.env.")) return true;
+  // Links OpenClaw redacts because they can carry a credential (`isSensitiveUrlConfigPath`, the
+  // same on 2026.10.6 and 2026.11.x).
+  if (
+    /\.(?:baseUrl|httpUrl|cdpUrl)$/.test(path) ||
+    path.endsWith(".request.proxy.url") ||
+    /^(?:nodeHost\.)?mcp\.servers\.(?:\*|[^.]+)\.url$/.test(path)
+  )
+    return true;
   if (NOT_SENSITIVE_SUFFIXES.some((suffix) => lower.endsWith(suffix))) return false;
   return SENSITIVE_KEY_PATTERNS.some((pattern) => pattern.test(path));
 }
@@ -293,7 +367,7 @@ export function settingPathProblem(path: string): string | null {
 }
 
 /** The most choices a setting may offer to be changed here. */
-const MAX_CHOICES = 64;
+export const MAX_CHOICES = 64;
 
 /** What a setting's own schema node lets be changed here: a switch, or a fixed list of values. */
 export type SettingControl =
@@ -308,7 +382,14 @@ export type SettingControl =
 export function controlOf(node: unknown): SettingControl | null {
   const schema = asRecord(node);
   if (!schema) return null;
-  if (schema.type === "boolean" && !("enum" in schema) && !("anyOf" in schema))
+  // A boolean the schema limits to one value (`const`, an `enum` or alternatives) is no switch.
+  if (
+    schema.type === "boolean" &&
+    !("const" in schema) &&
+    !("enum" in schema) &&
+    !("anyOf" in schema) &&
+    !("oneOf" in schema)
+  )
     return { kind: "switch" };
   const plain = (each: unknown): each is string | number =>
     typeof each === "string" || (typeof each === "number" && Number.isFinite(each));
@@ -435,6 +516,16 @@ export const NOT_CHECKED =
   "Clawtrate couldn't check this setting with OpenClaw. Nothing was changed.";
 /** Every setting but a switch or a choice, and every value that isn't one it takes. */
 export const CANT_CHANGE_HERE = "Clawtrate can't change that setting here yet.";
+/** More settings changed at once than are followed. */
+const TOO_MANY_EDITS = "Too many changes are under way. Try again in a moment.";
+/** The most settings with an edit under way at once. */
+export const MAX_EDITS_UNDER_WAY = 32;
+/** The settings whose control the engine keeps, to say a value in the foot (`keptValue`). */
+export const MAX_KEPT_CONTROLS = 2 * MAX_STAGED_SETTINGS + MAX_EDITS_UNDER_WAY;
+/** The reload kinds OpenClaw answers (`config.schema.lookup`'s `reloadKind`); any other is unknown. */
+const RELOAD_KINDS = ["restart", "hot", "none"];
+/** Said when All OpenClaw settings can't be read, whatever went wrong. */
+export const SEARCH_FAILED = "Clawtrate couldn't read OpenClaw's settings. Try again.";
 /** Said in place of OpenClaw's words when they aren't safe to show. */
 export const REFUSED = "OpenClaw refused this change. Nothing was changed.";
 /** What was waiting changed while a save read the config: nothing is sent. */
@@ -455,6 +546,23 @@ export class GatewaySettingsEngine {
   private resets = 0;
   /** Taken before a save's fresh read, or a change's write, and held to its end: one at a time. */
   private writing = false;
+  /** The gateway's settings from its schema, read once per connection (by its socket number). */
+  private schemaSettings: SchemaSetting[] = [];
+  /** The socket number the schema was read on; null before it is read. */
+  private schemaEpoch: number | null = null;
+  /** The schema named more settings than are kept (`MAX_INDEXED_SETTINGS`). */
+  private schemaMore = false;
+  /**
+   * The control of each setting with an edit waiting, written or under way, from its lookup: what
+   * the foot may say of its value (`keptValue`). Let go on another gateway.
+   */
+  private readonly controls = new Map<string, SettingControl | null>();
+  /** Each listed setting's `reloadKind`, looked up when it is first shown on that connection. */
+  private readonly reloads = new Map<string, string | null>();
+  /** The newest edit received for each setting with one under way: an older one changes nothing. */
+  private readonly latest = new Map<string, number>();
+  /** The edits received, counted. */
+  private edits = 0;
 
   private readonly ctx: GatewaySettingsContext;
 
@@ -504,7 +612,11 @@ export class GatewaySettingsEngine {
       });
     if (!missing && !answer) failed = true;
     const hint = asRecord(answer?.hint);
-    const kind = typeof answer?.reloadKind === "string" ? answer.reloadKind : null;
+    // Only a kind the engine knows is kept: any other is unknown.
+    const kind =
+      typeof answer?.reloadKind === "string" && RELOAD_KINDS.includes(answer.reloadKind)
+        ? answer.reloadKind
+        : null;
     const label = typeof hint?.label === "string" && hint.label.trim() ? hint.label.trim() : null;
     return {
       kind,
@@ -531,10 +643,20 @@ export class GatewaySettingsEngine {
     label?: string | null,
     beforeSend?: (sent: boolean) => void,
   ): Promise<SettingChange> {
+    // The newest edit of a setting wins: from the moment it arrives, any older one still under way
+    // changes nothing when it finishes.
+    if (!this.latest.has(path) && this.latest.size >= MAX_EDITS_UNDER_WAY)
+      throw new Error(TOO_MANY_EDITS);
+    const edit = (this.edits += 1);
+    this.latest.set(path, edit);
+    const newest = () => this.latest.get(path) === edit;
     try {
-      return await this.changeNow(path, value, shown, label, beforeSend);
+      return await this.changeNow(path, value, shown, label, beforeSend, newest);
     } catch (error) {
+      if (!newest()) return "superseded";
       throw kept(error);
+    } finally {
+      if (newest()) this.latest.delete(path);
     }
   }
 
@@ -544,6 +666,7 @@ export class GatewaySettingsEngine {
     shown: ReadValue,
     label?: string | null,
     beforeSend?: (sent: boolean) => void,
+    newest: () => boolean = () => true,
   ): Promise<SettingChange> {
     this.requireAdmin();
     const problem = settingPathProblem(path);
@@ -587,6 +710,9 @@ export class GatewaySettingsEngine {
       throw new Error(CANT_CHANGE_HERE);
     beforeSend?.(false);
     if (this.resets !== resets) throw new Error("The connection changed before saving.");
+    // A newer edit of this setting arrived while this one looked it up: it has the say.
+    if (!newest()) return "superseded";
+    this.remember(path, control);
     const name = cut(
       label?.trim() || hint.label || path.split(".").at(-1)!,
       MAX_SETTING_LABEL_CHARS,
@@ -598,12 +724,21 @@ export class GatewaySettingsEngine {
       if (!sameValue(current, shown)) throw new Error(CHANGED_SINCE_SHOWN);
       if (this.writing || this.saveUnderWay()) throw new Error(SAVE_UNDER_WAY);
       this.writing = true;
+      let id: string | null;
       try {
-        await this.write([{ path, label: name, value }], read, false, beforeSend);
+        id = await this.write([{ path, label: name, value }], read, false, beforeSend);
       } finally {
         if (this.resets === resets) this.writing = false;
       }
-      return "applied";
+      // A choice for this setting that waited is replaced by the one written now: it is retired.
+      if (this.resets === resets)
+        this.ctx.update((state) => ({
+          ...state,
+          staged: state.staged.filter((each) => each.path !== path),
+        }));
+      // Applied only when a read showed it running; otherwise said as not confirmed.
+      const save = this.ctx.get().save;
+      return save?.id === id && save.status === "saved" ? "applied" : "unconfirmed";
     }
     this.refuseOverlap(path);
     // Still the connection the screen was drawn on, as the edit is kept.
@@ -612,7 +747,9 @@ export class GatewaySettingsEngine {
     const earlier = staged.find((each) => each.path === path);
     // The baseline is what the person saw: the gateway's value now never takes its place.
     const baseline = earlier?.baseline ?? shown;
-    const since = earlier?.since ?? (sameValue(current, baseline) ? undefined : current);
+    // What another device holds there now is kept only as a switch's or a listed choice's value.
+    const since =
+      earlier?.since ?? (sameValue(current, baseline) ? undefined : keptValue(current, control));
     const back = sameValue({ value, set: value !== null }, baseline);
     if (!earlier && back) return "unstaged";
     if (!earlier && staged.length >= MAX_STAGED_SETTINGS)
@@ -635,6 +772,27 @@ export class GatewaySettingsEngine {
       };
     });
     return back ? "unstaged" : "staged";
+  }
+
+  /**
+   * Keeps `path`'s control while an edit of it waits, is written or is under way: one whose choices
+   * are longer than a label is kept as none, so only a boolean of it is said.
+   */
+  private remember(path: string, control: SettingControl): void {
+    const short =
+      control.kind === "switch" ||
+      (control.choices.length <= MAX_CHOICES &&
+        control.choices.every((each) => String(each).length <= MAX_SETTING_LABEL_CHARS));
+    this.controls.delete(path);
+    this.controls.set(path, short ? control : null);
+    if (this.controls.size <= MAX_KEPT_CONTROLS) return;
+    const state = this.ctx.get();
+    const needed = (key: string) =>
+      this.latest.has(key) ||
+      state.staged.some((each) => each.path === key) ||
+      (state.save?.written ?? []).some((each) => each.path === key);
+    for (const key of [...this.controls.keys()])
+      if (this.controls.size > MAX_KEPT_CONTROLS && !needed(key)) this.controls.delete(key);
   }
 
   /**
@@ -720,8 +878,9 @@ export class GatewaySettingsEngine {
       beforeSend?.(false);
       if (this.resets !== resets) throw new Error("The connection changed before saving.");
       // Each staged setting must still hold the value the person started from (section 5).
+      // Told by what the foot may keep of it: another device's value is never kept as it is.
       const moved = staged.flatMap((each) => {
-        const now = valueAt(read.config, each.path);
+        const now = keptValue(valueAt(read.config, each.path), this.controls.get(each.path));
         return sameValue(now, each.baseline) ? [] : [{ path: each.path, now }];
       });
       if (moved.length > 0) {
@@ -785,7 +944,7 @@ export class GatewaySettingsEngine {
     restart: boolean,
     beforeSend?: (sent: boolean) => void,
     stillWaiting: () => boolean = () => true,
-  ): Promise<void> {
+  ): Promise<string | null> {
     const ctx = this.ctx;
     const resets = this.resets;
     const gatewayId = ctx.gatewayNow();
@@ -835,6 +994,8 @@ export class GatewaySettingsEngine {
       acknowledged = true;
     } catch (error) {
       if (!certainRefusal(error)) {
+        // An answer from an earlier gateway or connection removes nothing of this one's.
+        if (retired()) return null;
         // The answer was lost: the write may have landed. It is read back, never sent again.
         ctx.update((state) => ({ ...state, staged: withoutWritten(state.staged, edits) }));
       } else {
@@ -869,7 +1030,7 @@ export class GatewaySettingsEngine {
         throw new Error(line);
       }
     }
-    if (retired()) return;
+    if (retired()) return null;
     const requiresRestart = asRecord(
       asRecord(asRecord(reply?.sentinel)?.payload)?.stats,
     )?.requiresRestart;
@@ -903,6 +1064,7 @@ export class GatewaySettingsEngine {
       restarting || (!acknowledged && restart),
       retired,
     );
+    return save.id;
   }
 
   /**
@@ -988,7 +1150,7 @@ export class GatewaySettingsEngine {
           current: mismatched.map((edit) => ({
             path: edit.path,
             label: edit.label,
-            ...valueAt(config, edit.path),
+            ...keptValue(valueAt(config, edit.path), this.controls.get(edit.path)),
           })),
         });
       }
@@ -1022,10 +1184,99 @@ export class GatewaySettingsEngine {
       });
   }
 
+  /**
+   * All OpenClaw settings: the settings that match `query`, each with its value only where it may
+   * be shown (a secret's, never), its reload kind, and whether a control is offered. Reads only.
+   */
+  async search(
+    query: string,
+    beforeSend?: (sent: boolean) => void,
+  ): Promise<Omit<SettingsSearch, "stamp">> {
+    try {
+      return await this.searchNow(query, beforeSend);
+    } catch (error) {
+      throw kept(error);
+    }
+  }
+
+  private async searchNow(
+    query: string,
+    beforeSend?: (sent: boolean) => void,
+  ): Promise<Omit<SettingsSearch, "stamp">> {
+    const { resets, epoch } = await this.schemaNow(beforeSend);
+    const settings = this.schemaSettings;
+    const found = searchSettings(settings, cut(query, MAX_SETTINGS_QUERY_CHARS));
+    const read = asRecord(await this.ctx.request("config.get", {}));
+    const config = asRecord(read?.config);
+    if (!read || !config || read.valid === false)
+      throw new Error("OpenClaw didn't provide its settings.");
+    await Promise.all(
+      found.shown
+        .filter((each) => !this.reloads.has(each.path))
+        .map(async (each) => {
+          const hint = await this.lookup(each.path);
+          if (this.reloads.size < MAX_INDEXED_SETTINGS)
+            this.reloads.set(each.path, hint.failed || hint.missing ? null : hint.kind);
+        }),
+    );
+    beforeSend?.(false);
+    if (this.resets !== resets || this.ctx.socketEpoch() !== epoch)
+      throw new Error("The connection changed before the settings were read.");
+    return {
+      rows: found.shown.map((each) =>
+        rowOf(each, valueAt(config, each.path), this.reloads.get(each.path) ?? null),
+      ),
+      groups: found.groups,
+      matched: found.matched,
+      total: settings.length,
+      more: this.schemaMore,
+    };
+  }
+
+  /** The schema's settings, read once per connection (by its socket number). */
+  private async schemaNow(
+    beforeSend?: (sent: boolean) => void,
+  ): Promise<{ resets: number; epoch: number }> {
+    if (!this.ctx.connected()) throw new Error("Not connected to the gateway.");
+    const resets = this.resets;
+    const epoch = this.ctx.socketEpoch();
+    beforeSend?.(false);
+    if (this.schemaEpoch !== epoch) {
+      const answer = await this.ctx.request("config.schema", {});
+      beforeSend?.(false);
+      if (this.resets !== resets || this.ctx.socketEpoch() !== epoch)
+        throw new Error("The connection changed before the settings were read.");
+      const index = indexSchema(answer);
+      this.schemaSettings = index.settings;
+      this.schemaMore = index.more;
+      this.schemaEpoch = epoch;
+      this.reloads.clear();
+    }
+    return { resets, epoch };
+  }
+
+  /**
+   * The setting All OpenClaw settings lists at `path` on this connection, exactly as its row was
+   * made, or null when the schema lists none there: what the bridge's command judges a change by.
+   */
+  async listed(path: string, beforeSend?: (sent: boolean) => void): Promise<SchemaSetting | null> {
+    try {
+      await this.schemaNow(beforeSend);
+    } catch (error) {
+      throw kept(error);
+    }
+    return this.schemaSettings.find((each) => each.path === path) ?? null;
+  }
+
   /** Another gateway is here: nothing staged or under way belongs to it. */
   reset(): void {
     this.resets += 1;
     this.writing = false;
+    this.schemaSettings = [];
+    this.schemaEpoch = null;
+    this.schemaMore = false;
+    this.reloads.clear();
+    this.controls.clear();
     this.ctx.update(() => initialGatewaySettings);
   }
 

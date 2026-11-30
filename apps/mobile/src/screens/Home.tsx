@@ -18,10 +18,12 @@ import { useBotActions } from "../components/BotActions.tsx";
 import { ChevronIcon } from "../components/icons.tsx";
 import { SwipeRow } from "../components/SwipeRow.tsx";
 import type { HeldRow } from "../components/TaskActions.tsx";
+import { canWrite } from "../../../../packages/ui/src/access.ts";
+import { PlusIcon } from "../components/icons.tsx";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { barAction } from "../presentation/vertical-bar.ts";
 import { SearchButton, SettingsButton, settingsButtonLabel, Top } from "../components/Top.tsx";
-import { Button, Txt, UnreadDot } from "../components/ui.tsx";
+import { Button, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
 import { StateMark } from "../components/StateMark.tsx";
 import { homeModel, type BotRow } from "../lists.ts";
 import { BOT_ACTION_WORDS, hiddenToggleWords } from "../presentation/bot-actions.ts";
@@ -205,6 +207,7 @@ export function Home({
   now,
   kept,
   onOpenBot,
+  onNewBot,
   onProfile,
   onNewTask,
   onSettings,
@@ -216,6 +219,7 @@ export function Home({
   /** The bot the person keeps open, listed even when F-562 would leave it out. */
   kept: string | null;
   onOpenBot: (botId: string) => void;
+  onNewBot?: () => void;
   onProfile: (botId: string) => void;
   /** A held bot's New task: its new task's chat. */
   onNewTask: (botId: string) => void;
@@ -284,6 +288,7 @@ export function Home({
   };
   // No bots: loading, a failed read (never "No bots" then), or a gateway that has none.
   const note = listNote(state.bots.length, state.discovery);
+  const newBot = !!onNewBot && canWrite(state.connection);
   return (
     <SafeAreaView edges={["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
       {vertical && (
@@ -292,6 +297,10 @@ export function Home({
             barAction("settings-button", "slider.horizontal.3", "Settings", "leading", onSettings, {
               label: settingsButtonLabel(state),
             }),
+            // New bot, where the in-app header has it: only on a connection that writes.
+            ...(newBot
+              ? [barAction("new-bot-open", "plus", "New bot", "pinned", () => onNewBot?.())]
+              : []),
             barAction("search-button", "magnifyingglass", "Search", "pinned", onSearch),
           ]}
         />
@@ -301,7 +310,18 @@ export function Home({
         state={state}
         taskKey={null}
         left={!vertical && <SettingsButton state={state} onPress={onSettings} />}
-        right={!vertical && <SearchButton onPress={onSearch} />}
+        right={
+          !vertical && (
+            <View style={{ flexDirection: "row", gap: 12 }}>
+              {newBot && (
+                <RoundButton label="New bot" testID="new-bot-open" onPress={onNewBot}>
+                  <PlusIcon color={c.text} />
+                </RoundButton>
+              )}
+              <SearchButton onPress={onSearch} />
+            </View>
+          )
+        }
       />
       {/* A refused change, where it is seen however far Home is scrolled. */}
       {actions.notice && <View style={{ paddingHorizontal: S["space-2"] }}>{actions.notice}</View>}

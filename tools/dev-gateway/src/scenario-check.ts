@@ -67,6 +67,11 @@ import {
   ATTACH_PAGE,
   ATTACH_PAGE_PATH,
   ATTACH_PAGE_TEXT,
+  ATTACH_SVG,
+  ATTACH_SVG_PATH,
+  ATTACH_TABLE,
+  ATTACH_TABLE_PATH,
+  ATTACH_TABLE_TEXT,
   ATTACH_PDF_PATH,
   ATTACH_TEXT,
   ATTACH_TEXT_PATH,
@@ -4684,6 +4689,58 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
         [
           ["document", "ridge-loop.html", "text/html", ATTACH_PAGE.length],
           ["document", "legs.json", "application/json", ATTACH_CODE.length],
+        ],
+        "the answer's files",
+      );
+    },
+  },
+  {
+    name: "a table and an SVG a bot attaches with MEDIA: lines",
+    covers: ["#attach-table"],
+    run: async (h) => {
+      const key = await h.session(FILES_BOT, "attach-table");
+      const view = await h.run("plain", key, "#attach-table");
+      view.expectCalls(
+        [
+          [ATTACH_TABLE_PATH, ATTACH_TABLE],
+          [ATTACH_SVG_PATH, ATTACH_SVG],
+        ].map(([path, content]) => ({
+          name: "write",
+          args: { path, content },
+          isError: false,
+          content: (texts: string[], where: string) =>
+            expect(
+              texts.length === 1 &&
+                texts[0]!.startsWith(`Successfully wrote ${content!.length} bytes`),
+              `${where} text: ${texts.join(" ")}`,
+            ),
+          details: (details: JsonRecord | undefined, where: string) =>
+            same(typeof details?.changed, "boolean", `${where} changed`),
+          title: `Write to ${path} (${content!.length} chars)`,
+        })),
+      );
+      view.expectEnd("final", ATTACH_TABLE_TEXT);
+      // As for #attach: the blocks are written into the row just after the run ends.
+      let content: JsonRecord[] = [];
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        const history = await h
+          .op("plain")
+          .request<{ messages: JsonRecord[] }>("chat.history", { sessionKey: key });
+        const last = history.messages.at(-1);
+        content = Array.isArray(last?.content) ? (last.content as JsonRecord[]) : [];
+        if (content.some((part) => part.type === "attachment")) break;
+        await sleep(500);
+      }
+      same(content[0], { type: "text", text: ATTACH_TABLE_TEXT }, "the answer's text");
+      // The table is a document; an SVG has no kind the gateway hands over, so it is refused.
+      same(
+        content.slice(1).map((block) => {
+          const file = rec(block.attachment);
+          return [block.type, file.kind, file.label, file.mimeType ?? null];
+        }),
+        [
+          ["attachment", "document", "loop-stops.csv", "text/csv"],
+          ["attachment_error", "image", "loop-map.svg", "image/svg+xml"],
         ],
         "the answer's files",
       );

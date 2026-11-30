@@ -1,6 +1,6 @@
 // More kinds of file a bot hands over, open in the Work pane (work-pane.md, section 13; #1370,
-// F-307): a table file as a table, JSON laid out and coloured, and an SVG as a picture through an
-// `<img>`. Made-up content only.
+// F-307, F-117): a table file as a table, JSON laid out and coloured, an SVG as a picture through
+// an `<img>`, and a recording and a video in a player with its speed. Made-up content only.
 
 import {
   MAX_JSON_NESTING,
@@ -18,6 +18,7 @@ import { describe, expect, it } from "vitest";
 import {
   ArtifactView,
   contentPhase,
+  firstPhase,
   readArtifact,
   type ArtifactPhase,
 } from "../src/work/ArtifactReader.tsx";
@@ -29,6 +30,7 @@ import {
   typeWords,
 } from "../src/work/artifact.ts";
 import { formatJson } from "../src/work/json.ts";
+import { SPEEDS, speedEntries, speedWords } from "../src/work/MediaPlayer.tsx";
 import { tableOf } from "../src/work/table.ts";
 
 const bytes = (text: string) => new TextEncoder().encode(text);
@@ -316,14 +318,61 @@ describe("#1370: an SVG is a picture drawn only through an <img>", () => {
   });
 });
 
-describe("#1370: a picture's address is made only from bytes", () => {
-  it("#1370: a type that isn't a plain media type is never written into the address", () => {
-    const data = new Uint8Array([0x3c, 0x73, 0x76, 0x67, 0x2f]);
-    expect(bytesAddress("image/svg+xml", data)).toBe("data:image/svg+xml;base64,PHN2Zy8=");
-    expect(bytesAddress("image/svg+xml,https://elsewhere.example/x", data)).toBe(
-      "data:application/octet-stream;base64,PHN2Zy8=",
+describe("#1370 F-117: a recording and a video play in the pane", () => {
+  const voice = file("voice-note.mp3", "audio/mpeg");
+  const clip = file("walkthrough.mp4", "video/mp4");
+  const data = new Uint8Array([0x49, 0x44, 0x33, 0x04, 0x00]);
+
+  it("F-117: the player's source is a data: address made from the bytes the gateway sent, and nothing plays until the person presses play", () => {
+    for (const [f, type, tag] of [
+      [voice, "audio/mpeg", "audio"],
+      [clip, "video/mp4", "video"],
+    ] as const) {
+      const html = render(contentPhase(f, type, data), f);
+      const player = new RegExp(`<${tag} [^>]*>`).exec(html)?.[0] ?? "";
+      expect(player).toContain(`src="${bytesAddress(type, data)}"`);
+      expect(player).toMatch(/src="data:/);
+      expect(player).toContain('controls=""');
+      expect(player).toContain('preload="auto"');
+      expect(player).not.toMatch(/autoplay/i);
+      // Its own Download and speed are the pane's.
+      expect(player).toMatch(/controlslist="nodownload noplaybackrate noremoteplayback"/i);
+      if (tag === "video") expect(player).toMatch(/disablepictureinpicture=""/i);
+      expect(html).toContain('aria-label="Playback speed, 1×"');
+      expect(html).toContain(`aria-label="Download ${f.name}"`);
+    }
+  });
+
+  it("F-117: the speeds are 0.5× to 2×, one radio each, the one playing checked", () => {
+    expect(SPEEDS.map(speedWords)).toEqual(["0.5×", "1×", "1.5×", "2×"]);
+    const chosen: number[] = [];
+    const entries = speedEntries(1.5, (speed) => chosen.push(speed));
+    expect(entries.map((entry) => entry.kind === "radio" && [entry.label, entry.checked])).toEqual([
+      ["0.5×", false],
+      ["1×", false],
+      ["1.5×", true],
+      ["2×", false],
+    ]);
+    const half = entries[0];
+    if (half?.kind === "radio") half.onSelect();
+    expect(chosen).toEqual([0.5]);
+  });
+
+  it("F-117: an address is only ever made from bytes: a type that isn't a plain media type is never written into it", () => {
+    expect(bytesAddress("audio/mpeg", data)).toBe("data:audio/mpeg;base64,SUQzBAA=");
+    expect(bytesAddress("audio/mpeg,https://elsewhere.example/x", data)).toBe(
+      "data:application/octet-stream;base64,SUQzBAA=",
     );
-    expect(bytesAddress(null, data)).toBe("data:application/octet-stream;base64,PHN2Zy8=");
+    expect(bytesAddress(null, data)).toBe("data:application/octet-stream;base64,SUQzBAA=");
+  });
+
+  it("F-117: a recording over what Clawtrate reads is never read: its facts and the sentence naming the limit", () => {
+    const large = file("walkthrough.mp4", "video/mp4", 9 * 1024 * 1024);
+    const phase = firstPhase(large);
+    expect(phase).toEqual({ status: "too-large", size: 9 * 1024 * 1024 });
+    const html = render(phase, large);
+    expect(html).not.toContain("<video");
+    expect(words(html)).toContain(ARTIFACT_WORDS.tooLarge("walkthrough.mp4", 9 * 1024 * 1024));
   });
 });
 

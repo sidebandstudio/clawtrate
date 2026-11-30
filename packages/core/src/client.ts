@@ -477,6 +477,7 @@ import {
   type SettingsStamp,
   type SettingValue,
 } from "./gateway-settings.ts";
+import { changeRefusal, type SettingsSearch } from "./gateway-schema.ts";
 import {
   UsageEngine,
   type UsageBusy,
@@ -808,6 +809,12 @@ export type FullControlBinding = { gatewayUrl: string; deviceId: string; stamp: 
 export const FULL_PAIRING_LIMIT =
   "This device's full pairing holds what the gateway granted; it asks for no more.";
 
+/** Why a client with `adminOnRequest` asks for admin only while its connection writes. */
+export const ADMIN_NEEDS_WRITE = "Connect with write access before asking for admin access.";
+
+/** Why a client with `adminOnRequest` asks for admin only at a protected address. */
+export const ADMIN_NEEDS_PROTECTED = "Admin access needs an encrypted address.";
+
 /**
  * The person's answer to the offer of full control, per device and gateway endpoint: asked
  * (sent, not yet decided), granted, narrower, refused or dismissed ("Keep current access").
@@ -1083,6 +1090,8 @@ export type ClientOptions = {
    * sends, stops and answers, and changes nothing at the admin tier.
    */
   interactiveOnly?: boolean;
+  /** Keep first pairings interactive. Allow a person who can write to explicitly ask for admin. */
+  adminOnRequest?: boolean;
   /** Keep session model overrides for the phone's picker and run records. */
   taskModelSettings?: boolean;
   /**
@@ -3862,9 +3871,14 @@ export class ClawtrateClient {
       throw new Error("This host only reads; it does not ask for more access.");
     if (this.options.interactiveOnly && tier !== "interactive")
       throw new Error("This host asks for no admin or device access.");
+    if (this.options.adminOnRequest && tier === "pairing")
+      throw new Error("This host asks for no device access.");
+    const adminRefusal = this.adminRefusal(tier);
+    if (adminRefusal) throw new Error(adminRefusal);
     // A full pairing's grant is the gateway's limit, a narrower one too: nothing asks again,
     // whatever calls this (setup-effortless.md §2).
-    if (this.holdsFullPairing()) throw new Error(FULL_PAIRING_LIMIT);
+    if (this.holdsFullPairing() && !this.canStepUpToAdmin(tier))
+      throw new Error(FULL_PAIRING_LIMIT);
     // The six asked for already cover any tier: a smaller ask never replaces that request.
     if (this.upgradeWanted && this.upgradeTier === "full") return;
     // A request for admin is never narrowed by a later one for less, and device access
@@ -3931,6 +3945,7 @@ export class ClawtrateClient {
       throw new Error("This host only reads; it does not ask for more access.");
     if (this.options.interactiveOnly)
       throw new Error("This host asks for no admin or device access.");
+    if (this.options.adminOnRequest) throw new Error("This host does not ask for full control.");
     if (!sameStamp(binding.stamp, gatewayStamp(this.state.connection)))
       throw new Error(CONNECTION_CHANGED);
     const generation = this.generation;
@@ -4040,7 +4055,13 @@ export class ClawtrateClient {
    */
   private offerFor(scopes: readonly string[]): "offer" | "settings" | null {
     const url = this.settings?.url;
-    if (!url || !this.fullAccess || this.options.interactiveOnly || !protectedGatewayUrl(url))
+    if (
+      !url ||
+      !this.fullAccess ||
+      this.options.interactiveOnly ||
+      this.options.adminOnRequest ||
+      !protectedGatewayUrl(url)
+    )
       return null;
     if (this.holdsFullPairing() || this.isSetup(url)) return null;
     // Only a device the gateway paired: a hello that left no saved token offers nothing.
@@ -4080,7 +4101,9 @@ export class ClawtrateClient {
   private withinCap(scopes: readonly string[]): string[] {
     return this.options.interactiveOnly
       ? scopes.filter((scope) => INTERACTIVE_SCOPES.includes(scope))
-      : [...scopes];
+      : this.options.adminOnRequest
+        ? scopes.filter((scope) => ADMIN_SCOPES.includes(scope))
+        : [...scopes];
   }
 
   private setUpgrade(patch: Partial<ScopeUpgradeState>): void {
@@ -4091,15 +4114,39 @@ export class ClawtrateClient {
     }));
   }
 
+  /**
+   * Why a client with `adminOnRequest` can't ask for admin on this connection now, or null: it
+   * asks only while it writes, and only at a protected address, since an approval sends the
+   * admin credential back over this connection.
+   */
+  private adminRefusal(tier: string): string | null {
+    if (!this.options.adminOnRequest || tier !== "admin") return null;
+    if (!this.holds(WRITE_SCOPE)) return ADMIN_NEEDS_WRITE;
+    if (!protectedGatewayUrl(this.settings?.url ?? "")) return ADMIN_NEEDS_PROTECTED;
+    return null;
+  }
+
+  private canStepUpToAdmin(tier: string): boolean {
+    return this.options.adminOnRequest === true && tier === "admin" && this.holds(WRITE_SCOPE);
+  }
+
   private startUpgrade(): void {
     // A full pairing asks for nothing more, a request queued before its grant was known too.
-    if (this.holdsFullPairing()) {
+    if (this.holdsFullPairing() && !this.canStepUpToAdmin(this.upgradeTier)) {
       if (!this.upgradeWanted) return;
       this.upgradeWanted = false;
       this.pairingWanted = false;
       const waiters = this.accessWaiters;
       this.accessWaiters = [];
       for (const waiter of waiters) waiter.reject(new Error(FULL_PAIRING_LIMIT));
+      return;
+    }
+    // Admin is asked for only while the connection writes, at a protected address
+    // (`adminOnRequest`): a request resumed without either ends here, says why, and asks for nothing.
+    const adminRefusal = this.adminRefusal(this.upgradeTier);
+    if (adminRefusal) {
+      if (!this.upgradeWanted) return;
+      this.failAccess(new AccessRequestError("error", adminRefusal), adminRefusal);
       return;
     }
     const protocol = this.protocol;
@@ -4326,10 +4373,10 @@ export class ClawtrateClient {
     this.setUpgrade(initialScopeUpgrade);
   }
 
-  private failAccess(error: AccessRequestError): void {
+  private failAccess(error: AccessRequestError, shown = error.message): void {
     this.upgradeWanted = false;
     this.pairingWanted = false;
-    this.setUpgrade({ status: error.status, error: error.message });
+    this.setUpgrade({ status: error.status, error: shown });
     const waiters = this.accessWaiters;
     this.accessWaiters = [];
     for (const waiter of waiters) waiter.reject(error);
@@ -9178,6 +9225,25 @@ export class ClawtrateClient {
     };
     guard(false);
     return guard;
+  }
+
+  /**
+   * All OpenClaw settings (gateway-settings.md section 5): the settings matching `query`, read
+   * from the gateway and on the connection the screen showed. A secret's value is never in it.
+   */
+  async searchGatewaySettings(query: string, stamp: SettingsStamp): Promise<SettingsSearch> {
+    const guard = await this.requireShownConnection(stamp);
+    // The answer names the connection it was read on: a press on its rows is sent with it.
+    return { ...(await this.gatewaySettings.search(query, guard)), stamp };
+  }
+
+  /**
+   * Why All OpenClaw settings may not change `path`, by the rule its rows were offered by
+   * (`changeRefusal`) and the schema read on the connection the screen showed; null when it may.
+   */
+  async gatewaySettingRefusal(path: string, stamp: SettingsStamp): Promise<string | null> {
+    const guard = await this.requireShownConnection(stamp);
+    return changeRefusal(await this.gatewaySettings.listed(path, guard));
   }
 
   /** Discard every waiting edit; nothing is written. */
@@ -16023,7 +16089,11 @@ export class ClawtrateClient {
       return token ? this.withinCap(token.heldScopes) : [...INTERACTIVE_SCOPES];
     if (!token)
       return this.fullAccess && this.fullEligible && this.firstPairingMayAskFull(url)
-        ? [...(this.options.interactiveOnly ? INTERACTIVE_SCOPES : FULL_SCOPES)]
+        ? [
+            ...(this.options.interactiveOnly || this.options.adminOnRequest
+              ? INTERACTIVE_SCOPES
+              : FULL_SCOPES),
+          ]
         : [...READ_SCOPES];
     // A full pairing's token is used for more than read only while full access holds.
     if (token.fullGrant && !this.fullAccess) return [...READ_SCOPES];

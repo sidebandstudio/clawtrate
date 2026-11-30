@@ -45,6 +45,7 @@ export * from "./sidebar.ts";
 export * from "./main-conversation.ts";
 export * from "./usage.ts";
 export * from "./gateway-settings.ts";
+export * from "./gateway-schema.ts";
 export {
   COUNT_AFTER_RUN_MS,
   COUNT_COUNTING_MS,
@@ -97,6 +98,8 @@ export {
   GatewayChangedError,
   LIVE_UPDATES_NOT_STARTED,
   WHOLE_READ_TASK_CHANGED,
+  ADMIN_NEEDS_PROTECTED,
+  ADMIN_NEEDS_WRITE,
   CONNECTION_CHANGED,
   LOCAL_ROUTE_ONLY,
   SendTooLargeError,
