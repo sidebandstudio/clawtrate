@@ -1,6 +1,7 @@
 // A bot's job in its Settings (#1444): what it is for, read now from its instructions, as plain
 // text a person can change in place. Saved by the writer New bot uses, held to where it was read.
-// Shown for a bot that has one (every bot New bot makes): nothing until the read says so.
+// Every bot has the row: one with no job says "Not set yet", and setting it there for the first
+// time offers to ask the bot to set itself up. Saving alone sends nothing.
 
 import {
   MAX_BOT_JOB_CHARS,
@@ -13,6 +14,7 @@ import {
 import { useEffect, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { InPlaceField } from "./InPlace.tsx";
+import { askWords, noteJobSaved, NOT_SET_YET, requestSetupAsk, setupAskFor } from "./setup-ask.ts";
 
 /** The row's name. */
 export const JOB_ROW = "What it's for";
@@ -36,6 +38,8 @@ export function JobRow({
   const online = connection.status === "connected";
   const [read, setRead] = useState<Read | null>(null);
   const [editing, setEditing] = useState(false);
+  // A first job saved here, for this bot on this read: the row offers to ask the bot once.
+  const [firstJob, setFirstJob] = useState<{ botId: string; job: string } | null>(null);
   const at = connection.connectedAt;
   useEffect(() => {
     if (!visible || !online) return;
@@ -55,7 +59,7 @@ export function JobRow({
   const shown = read?.botId === bot.id && read.at === at ? read : null;
   const canEdit = connection.canAdmin && online && !info.readOnly && shown !== null;
   const value = shown?.job ?? null;
-  if (value === null) return null;
+  const ask = firstJob?.botId === bot.id && shown ? firstJob : null;
   return (
     <dl className="facts b-job-fact" data-testid="bot-job">
       <div>
@@ -63,7 +67,7 @@ export function JobRow({
         <dd>
           {editing && shown ? (
             <InPlaceField
-              value={value}
+              value={value ?? ""}
               label={`What ${bot.name} is for`}
               maxLength={MAX_BOT_JOB_CHARS}
               emptyWords={NEEDS_A_JOB}
@@ -76,7 +80,9 @@ export function JobRow({
                   job: text,
                   stamp: shown.stamp,
                 });
+                if (shown.job === null) setFirstJob({ botId: bot.id, job });
                 setRead({ ...shown, job });
+                noteJobSaved(bot.id, job);
                 announce("Saved");
               }}
               onDone={() => setEditing(false)}
@@ -85,13 +91,36 @@ export function JobRow({
             <button
               type="button"
               className="b-job-text"
-              aria-label={`${JOB_ROW}: ${value}. Change`}
+              data-bs-job=""
+              data-empty={value === null || undefined}
+              aria-label={`${JOB_ROW}: ${value ?? NOT_SET_YET}. Change`}
               onClick={() => setEditing(true)}
             >
-              {value}
+              {value ?? NOT_SET_YET}
             </button>
           ) : (
-            <span className="b-job-text">{value}</span>
+            <span
+              className="b-job-text"
+              data-bs-job=""
+              tabIndex={-1}
+              data-empty={(shown !== null && value === null) || undefined}
+            >
+              {shown ? (value ?? NOT_SET_YET) : ""}
+            </span>
+          )}
+          {ask && !editing && (
+            <button
+              type="button"
+              className="button b-job-ask"
+              data-size="sm"
+              disabled={!connection.canWrite}
+              onClick={() => {
+                const made = setupAskFor(bot.id, ask.job, shown!.stamp);
+                if (made && requestSetupAsk(made)) setFirstJob(null);
+              }}
+            >
+              {askWords(bot.name)}
+            </button>
           )}
         </dd>
       </div>

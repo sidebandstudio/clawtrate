@@ -102,6 +102,8 @@ export type AccountParams = {
   create: string | null;
   /** Every bot's job as Settings reads it (#1444); none when absent. */
   job: string | null;
+  /** Every bot has no job, as one made before #1444 has none. */
+  nojob: boolean;
   /** `refused`: New bot's first message is refused, so the conversation says it wasn't sent. */
   firstmsg: string | null;
   admin: string | null;
@@ -182,6 +184,7 @@ export function accountParams(params: URLSearchParams): AccountParams {
     kept: params.get("kept") === "1",
     create: params.get("create"),
     job: params.get("job"),
+    nojob: params.get("nojob") === "1",
     firstmsg: params.get("firstmsg"),
     admin: params.get("admin"),
     bot: params.get("bot"),
@@ -254,6 +257,7 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   kept: false,
   create: null,
   job: null,
+  nojob: false,
   firstmsg: null,
   admin: null,
   bot: null,

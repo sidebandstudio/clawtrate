@@ -11,8 +11,17 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { JOB_ROW, JobRow } from "../src/bots/JobRow.tsx";
+import { settlement } from "../src/bots/settings-request.ts";
 import {
   askWords,
+  jobLineShows,
+  noJobWords,
+  noteJobSaved,
+  NOT_SET_YET,
+  requestSetupAsk,
+  SET_JOB,
+  setSetupAskHandler,
+  type SetupAsk,
   CREATE_AND_SET_UP,
   JOB_EXAMPLE,
   jobGiven,
@@ -94,8 +103,8 @@ describe("F-627: the new bot's first message", () => {
   });
 });
 
-describe("F-627: the job in Settings", () => {
-  it("F-627: shows nothing until the bot's instructions are read and hold a job", () => {
+describe("F-627: the job in Settings, for every bot", () => {
+  it("F-627: every bot has the row, before its read too", () => {
     const bridge = { invoke: () => new Promise(() => {}) } as unknown as ClawtrateBridge;
     const html = renderToStaticMarkup(
       createElement(
@@ -122,6 +131,40 @@ describe("F-627: the job in Settings", () => {
       ),
     );
     expect(JOB_ROW).toBe("What it's for");
-    expect(html).toBe("");
+    expect(html).toContain("<dt>What it&#x27;s for</dt>");
+    expect(html.match(/<dt>/g)).toHaveLength(1);
+    expect(NOT_SET_YET).toBe("Not set yet");
+  });
+
+  it("F-627: a press on the conversation's line goes to the row, once it is drawn", () => {
+    const request = { botId: "pip", part: "job" as const, seq: 1 };
+    expect(settlement(request, "pip", () => null)).toBeNull();
+    expect(settlement(request, "pip", (s) => (s === "[data-bs-job]" ? "usable" : null))).toEqual({
+      focus: "[data-bs-job]",
+    });
+    expect(settlement(request, "otto", () => "usable")).toBeNull();
+  });
+
+  it("F-627: saving a job sends nothing; Ask hands one ask to the shell, on the row's read", () => {
+    const taken: SetupAsk[] = [];
+    noteJobSaved("pip", JOB);
+    expect(taken).toEqual([]);
+    const ask = setupAskFor("pip", JOB, STAMP)!;
+    expect(requestSetupAsk(ask)).toBe(false);
+    const forget = setSetupAskHandler((each) => taken.push(each));
+    expect(requestSetupAsk(ask)).toBe(true);
+    forget();
+    expect(taken).toEqual([{ botId: "pip", text: setupMessage(JOB), stamp: STAMP, state: "send" }]);
+  });
+});
+
+describe("F-627: the main conversation of a bot with no job", () => {
+  it("F-627: says so once its read has no job, and not after a job is saved", () => {
+    expect(noJobWords("Pip")).toBe("Pip has no job yet.");
+    expect(SET_JOB).toBe("Set what it's for");
+    expect(jobLineShows(undefined, null)).toBe(false);
+    expect(jobLineShows(null, null)).toBe(true);
+    expect(jobLineShows(JOB, null)).toBe(false);
+    expect(jobLineShows(null, JOB)).toBe(false);
   });
 });
