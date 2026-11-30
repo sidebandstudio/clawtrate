@@ -4,6 +4,8 @@
 // message actions read the same words from here.
 
 import {
+  GATEWAY_CUT_NOTE,
+  OVERSIZED_PLACEHOLDER,
   textBlockCut,
   type MessageReaction,
   type ReplyReference,
@@ -81,18 +83,27 @@ export function itemText(item: TranscriptItem): string {
     .join("\n\n");
 }
 
+/** The chat's key for each bot bubble in a grouped history item. */
+export const messageBubbleKey = (itemId: string, index: number) => `${itemId}:t${index}`;
+
 /**
  * The message a transcript shows under an id: the user's item, or the bot's bubble whose row it
  * is. Null when the loaded history does not show it.
  */
-export function messageOf(transcript: Transcript, messageId: string): MessageRef | null {
+export function messageOf(
+  transcript: Transcript,
+  messageId: string,
+  bubbleKey?: string,
+): MessageRef | null {
   for (const item of transcript.items) {
     if (item.role === "user" && item.messageId === messageId)
       return { messageId, role: "user", text: itemText(item), cut: userCut(item) };
     if (item.role !== "assistant") continue;
-    for (const [index, block] of item.blocks.entries())
-      if (block.kind === "text" && block.messageId === messageId)
-        return { messageId, role: "assistant", text: block.text, cut: cutOf(item, index) };
+    for (const [index, block] of item.blocks.entries()) {
+      if (block.kind !== "text" || block.messageId !== messageId) continue;
+      if (bubbleKey !== undefined && bubbleKey !== messageBubbleKey(item.id, index)) continue;
+      return { messageId, role: "assistant", text: block.text, cut: cutOf(item, index) };
+    }
   }
   return null;
 }
@@ -117,4 +128,98 @@ export const reactionRefused = (error: unknown): string =>
 /** The line above a reply: who wrote what it answers, and the gateway's preview of its text. */
 export function replyQuoteWords(reference: Pick<ReplyReference, "text" | "sender">): string {
   return `${reference.sender ?? "A message"}: ${reference.text ?? "a message no longer shown"}`;
+}
+
+/** The words beside a message shown only in part. */
+export const CUT_WORDS = {
+  notice: "Only the start of this message is shown.",
+  showAll: "Show all",
+  /** After it, the reason in Clawtrate's words: core's, or the gateway's own answer as said. */
+  readFailed: "Couldn't read the rest:",
+  copyFailed: "Couldn't copy:",
+  gone: "The gateway no longer has this message.",
+  /** A whole read the gateway cut too: past what any read gives, or a row it leaves out. */
+  gatewayCut: "The gateway sends only the start of this message.",
+  /** A read whose answer came after the conversation changed. */
+  changed: "This conversation changed before the gateway answered. Try again.",
+  live: "Only the start shows until the reply ends.",
+} as const;
+
+/** A text as shown, without the note the gateway put after a text it cut, when it is there. */
+const withoutNote = (text: string, clipped: boolean | undefined) =>
+  clipped && text.endsWith(GATEWAY_CUT_NOTE) ? text.slice(0, -GATEWAY_CUT_NOTE.length) : text;
+
+/** Text blocks joined as a message shows them: the non-blank ones, a blank line between. */
+const joined = (blocks: Array<{ text: string; clipped?: boolean | undefined }>) => ({
+  text: blocks
+    .map((block) => block.text)
+    .filter((each) => each.trim())
+    .join("\n\n"),
+  clipped: blocks.some((block) => block.clipped === true),
+});
+
+/**
+ * A message's words in an item read whole: for a person's message all its text; for a bot's
+ * bubble the block at its place in its row (`part`), still beginning with the shown text (the
+ * gateway's note left out of the comparison when the gateway marked the text cut). A row the
+ * gateway left out shows only its placeholder, which the words read are not expected to begin
+ * with: it is the row by its item and id, all of its text. `clipped` when the gateway cut what
+ * the read gave too. Null when the item no longer holds it.
+ */
+export function wholeOf(
+  whole: TranscriptItem,
+  shown: {
+    role: "user" | "assistant";
+    text: string;
+    messageId?: string | undefined;
+    clipped?: boolean | undefined;
+    part?: number | undefined;
+  },
+): { text: string; clipped: boolean } | null {
+  const texts = whole.blocks.flatMap((block) => (block.kind === "text" ? [block] : []));
+  const start = withoutNote(shown.text, shown.clipped);
+  const leftOut = shown.clipped === true && shown.text === OVERSIZED_PLACEHOLDER;
+  if (shown.role === "user") {
+    const all = joined(texts);
+    return leftOut || all.text.startsWith(start.trimEnd()) ? all : null;
+  }
+  // The row's text blocks, as `cutOf` counts `part`: those with its id, or with none when it has none.
+  const row = texts.filter((block) => block.messageId === shown.messageId);
+  if (leftOut) return row.length > 0 ? joined(row) : null;
+  const found =
+    shown.part === undefined
+      ? row.find((block) => block.text.startsWith(start))
+      : row[shown.part]?.text.startsWith(start)
+        ? row[shown.part]
+        : undefined;
+  return found ? { text: found.text, clipped: found.clipped === true } : null;
+}
+
+/**
+ * What Copy takes of a message: its text, or for one drawn in part its whole text, read first.
+ * Rejects with the reason, in words, when it can't be read whole: nothing shortened is copied
+ * instead.
+ */
+export async function wholeMessageText(
+  message: {
+    role: "user" | "assistant";
+    text: string;
+    cut?: CutRef | undefined;
+  },
+  reads: { read(itemId: string): Promise<TranscriptItem | null> } | null,
+): Promise<string> {
+  const cut = message.cut;
+  if (!cut) return message.text;
+  if (!reads) throw new Error(CUT_WORDS.gone);
+  const item = await reads.read(cut.itemId);
+  if (item === null) throw new Error(CUT_WORDS.gone);
+  const whole = wholeOf(item, {
+    ...message,
+    messageId: cut.messageId,
+    clipped: cut.clipped,
+    part: cut.part,
+  });
+  if (whole === null) throw new Error(CUT_WORDS.gone);
+  if (whole.clipped) throw new Error(CUT_WORDS.gatewayCut);
+  return whole.text;
 }

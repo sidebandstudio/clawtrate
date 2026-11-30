@@ -54,6 +54,7 @@ import { CONVERSATION_WORDS, stampBefore } from "./presentation/conversation-wor
 import { createKept } from "./presentation/kept.ts";
 import { isMessagedStep } from "./presentation/messaged.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
+import { messageBubbleKey } from "../../../packages/ui/src/message-words.ts";
 import { replyCutOff, statusLineFor, type AvatarState } from "../../../packages/ui/src/live.ts";
 import { STATE_WORDS } from "./presentation/summary.ts";
 
@@ -177,7 +178,7 @@ function entriesOf(
       if (block.text.trim() && i !== reply)
         entries.push({
           type: "bubble",
-          id: `${item.id}:t${i}`,
+          id: messageBubbleKey(item.id, i),
           ref: { text: block.text, messageId: block.messageId },
         });
     } else if (block.kind === "reasoning") {
