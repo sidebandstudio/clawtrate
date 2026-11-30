@@ -3,6 +3,7 @@ import {
   parseSetupCode,
   type ClawtrateClient,
   type SetupCodeAttempt,
+  type SetupCodeClaim,
   type SetupCodeOutcome,
   type WebSocketFactory,
 } from "@clawtrate/core";
@@ -89,6 +90,18 @@ export function setupCodeConnectionProblem(code: string): SetupCodeProblem {
   }
 }
 
+/** Only digests live in the runtime. Each new claim drops entries past their expiry. */
+export function setupCodeClaims(now = Date.now): SetupCodeClaim {
+  const expires = new Map<string, number>();
+  return async (digest, expiresAtMs) => {
+    const time = now();
+    for (const [key, expiry] of expires) if (expiry <= time) expires.delete(key);
+    if (expiresAtMs <= time || expires.has(digest) || expires.size >= 128) return false;
+    expires.set(digest, expiresAtMs);
+    return true;
+  };
+}
+
 /** The app's one in-progress pairing. The code is owned and consumed by core. */
 export function createSetupCodes(
   client: ClawtrateClient,
@@ -96,6 +109,8 @@ export function createSetupCodes(
   markInstalled: () => void,
 ): SetupCodes {
   let active: SetupCodeAttempt | null = null;
+  let pending = false;
+  const claim = setupCodeClaims();
   return {
     inspect(value) {
       const parsed = parseSetupCode(value);
@@ -109,16 +124,34 @@ export function createSetupCodes(
           expiresAtMs: code.expiresAtMs,
           discard: () => code.discard(),
           redeem: async () => {
-            const attempt = openSetupCode(client, code, { createSocket });
-            active = attempt;
-            const outcome = await attempt.result;
-            if (active !== attempt || outcome.kind === "cancelled") return;
-            if (outcome.kind === "paired") {
-              active = null;
-              markInstalled();
-              return;
+            if (pending) {
+              code.discard();
+              return "code-refused";
             }
-            return outcome.kind;
+            const previous = active;
+            let reserved = false;
+            let paired = false;
+            const attempt = openSetupCode(client, code, {
+              createSocket,
+              claim: async (digest, expiry) => (reserved = await claim(digest, expiry)),
+            });
+            active = attempt;
+            pending = true;
+            try {
+              const outcome = await attempt.result;
+              if (active !== attempt || outcome.kind === "cancelled") return;
+              if (outcome.kind === "paired") {
+                paired = true;
+                markInstalled();
+                return;
+              }
+              return outcome.kind;
+            } finally {
+              if (active === attempt) {
+                pending = false;
+                active = paired ? null : reserved ? attempt : previous;
+              }
+            }
           },
         },
       };
@@ -126,7 +159,10 @@ export function createSetupCodes(
     async cancel() {
       const attempt = active;
       await attempt?.cancel();
-      if (active === attempt) active = null;
+      if (active === attempt) {
+        active = null;
+        pending = false;
+      }
     },
   };
 }

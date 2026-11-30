@@ -79,6 +79,7 @@ export function startRuntime(): Runtime {
   if (runtime) return runtime;
   const {
     host,
+    createSetupSocket,
     devGateway,
     secrets,
     installedBefore,
@@ -124,8 +125,7 @@ export function startRuntime(): Runtime {
     drafts: createDrafts(host.storage, client.store),
     pickers,
     prepareScan,
-    // iOS React Native's SocketRocket verifies the TLS chain and never follows a redirect.
-    setupCodes: createSetupCodes(client, host.createWebSocket, markInstalled),
+    setupCodes: createSetupCodes(client, createSetupSocket, markInstalled),
     attached: createAttached(attachments, pickers),
     questions: createQuestionDrafts(client.store),
     arrangements: createArrangements(READS_STORE),

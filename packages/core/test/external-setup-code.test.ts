@@ -5,11 +5,20 @@ import {
   openSetupCode,
   parseSetupCode,
   randomId,
+  sha256Hex,
   toBase64,
   utf8Bytes,
   type SetupCode,
 } from "../src/index.ts";
-import { FakeGateway, helloOk, memoryStorage, testHost, tokenKey, until } from "./fake-gateway.ts";
+import {
+  deferred,
+  FakeGateway,
+  helloOk,
+  memoryStorage,
+  testHost,
+  tokenKey,
+  until,
+} from "./fake-gateway.ts";
 
 const FIRST = "wss://first.example";
 const SECOND = "wss://second.example";
@@ -167,6 +176,104 @@ describe("external setup codes", () => {
     });
     expect(await attempt.result).toEqual({ kind: "failed" });
     expect(storage.data.size).toBe(0);
+  });
+
+  it("refuses a hello that echoes the bootstrap credential as a device token", async () => {
+    const { client, gateway, storage } = setup();
+    const { token, value } = encoded();
+    gateway.connectReply = () => ({
+      ok: true,
+      payload: helloOk([...INTERACTIVE_SCOPES], token),
+    });
+    const attempt = openSetupCode(client, ready(value), { createSocket: gateway.createWebSocket });
+    expect(await attempt.result).toEqual({ kind: "failed" });
+    expect(client.state.connection.error?.code).toBe("SETUP_GRANT_REFUSED");
+    expect(storage.data.size).toBe(0);
+  });
+
+  it("keeps a pairing that appeared after the credential frame", async () => {
+    const { client, gateway, storage } = setup();
+    const key = tokenKey(FIRST);
+    const other = JSON.stringify({ token: "other-device-token", heldScopes: ["operator.read"] });
+    gateway.connectReply = () => {
+      storage.data.set(key, other);
+      return { ok: true, payload: helloOk([...INTERACTIVE_SCOPES], "new-device-token") };
+    };
+    const attempt = openSetupCode(client, ready(encoded().value), {
+      createSocket: gateway.createWebSocket,
+    });
+    expect(await attempt.result).toEqual({ kind: "failed" });
+    expect(client.state.connection.error?.code).toBe("SETUP_PAIRING_APPEARED");
+    expect([...storage.data.entries()]).toEqual([[key, other]]);
+  });
+
+  it.each([
+    ["stop", "token"],
+    ["stop", "connection"],
+    ["cancel", "token"],
+    ["cancel", "connection"],
+  ])("rolls back the pairing when %s interrupts the %s write", async (action, write) => {
+    const { client, gateway, storage } = setup();
+    const existing = JSON.stringify({ url: SECOND, token: null });
+    storage.data.set("connection", existing);
+    await client.start({ resume: "disconnected" });
+    const writing = deferred<void>();
+    const release = deferred<void>();
+    const set = storage.set;
+    const heldKey = write === "token" ? tokenKey(FIRST) : "connection";
+    let held = false;
+    storage.set = async (key, value) => {
+      if (key === heldKey && !held) {
+        held = true;
+        writing.resolve();
+        await release.promise;
+      }
+      await set(key, value);
+    };
+    gateway.connectReply = () => ({
+      ok: true,
+      payload: helloOk([...INTERACTIVE_SCOPES], "new-device-token"),
+    });
+    const attempt = openSetupCode(client, ready(encoded().value), {
+      createSocket: gateway.createWebSocket,
+    });
+    await writing.promise;
+    const stopped = action === "cancel" ? attempt.cancel() : client.stop();
+    release.resolve();
+    await stopped;
+    expect(await attempt.result).toEqual({ kind: "cancelled" });
+    expect([...storage.data.entries()]).toEqual([["connection", existing]]);
+  });
+
+  it("rolls the token back when the gateway selection cannot be saved", async () => {
+    const { client, gateway, storage } = setup();
+    const set = storage.set;
+    storage.set = async (key, value) => {
+      if (key === "connection") throw new Error("Can't write");
+      await set(key, value);
+    };
+    gateway.connectReply = () => ({
+      ok: true,
+      payload: helloOk([...INTERACTIVE_SCOPES], "new-device-token"),
+    });
+    const attempt = openSetupCode(client, ready(encoded().value), {
+      createSocket: gateway.createWebSocket,
+    });
+    expect(await attempt.result).toEqual({ kind: "failed" });
+    expect(storage.data.size).toBe(0);
+  });
+
+  it("calls the host's claim with a digest before opening a socket", async () => {
+    const { client, gateway } = setup();
+    const { token, value } = encoded();
+    const code = ready(value);
+    const claim = vi.fn(async () => false);
+    const createSocket = vi.fn(gateway.createWebSocket);
+    expect(await openSetupCode(client, code, { createSocket, claim }).result).toEqual({
+      kind: "code-refused",
+    });
+    expect(claim).toHaveBeenCalledWith(sha256Hex(utf8Bytes(token)), code.expiresAtMs);
+    expect(createSocket).not.toHaveBeenCalled();
   });
 
   it("tries the next proven address after a connection closes without sending a credential", async () => {

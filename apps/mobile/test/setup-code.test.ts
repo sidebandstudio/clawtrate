@@ -18,6 +18,7 @@ import {
   createSetupCodes,
   inspectSetupCode,
   setupCodeConnectionProblem,
+  setupCodeClaims,
   setupCodeSelection,
   setupWindowInsets,
   type SetupCodes,
@@ -175,6 +176,59 @@ describe("F-507 setup code entry", () => {
     expect(await attempt).toBeUndefined();
     expect(storage.data.size).toBe(0);
     expect(markInstalled).not.toHaveBeenCalled();
+  });
+
+  it("keeps a second review from sending the same code while pairing and after refusal", async () => {
+    const gateway = new FakeGateway();
+    let refused = false;
+    gateway.connectReply = () => ({
+      ok: false,
+      error: {
+        code: "INVALID_REQUEST",
+        message: "Setup response",
+        details: refused
+          ? { code: "AUTH_BOOTSTRAP_TOKEN_INVALID" }
+          : { code: "PAIRING_REQUIRED", requestId: "request-example" },
+      },
+    });
+    const client = new ClawtrateClient({
+      ...testHost(gateway),
+      secureCredentials: async () => true,
+    });
+    onTestFinished(() => client.stop());
+    const codes = createSetupCodes(client, gateway.createWebSocket, vi.fn());
+    const raw = setupInput("bare");
+    const redeem = (input: string) => {
+      const inspected = codes.inspect(input);
+      if ("problem" in inspected) throw new Error("Expected a code review");
+      return inspected.review.redeem();
+    };
+    const first = redeem(raw);
+    await until(() => client.state.connection.status === "pairing");
+    const second = JSON.stringify({ setupCode: raw, access: "limited" });
+    expect(await redeem(second)).toBe("code-refused");
+    expect(gateway.connects).toHaveLength(1);
+
+    refused = true;
+    await client.retryNow();
+    expect(await first).toBe("code-refused");
+    const refusedCount = gateway.connects.length;
+    const opened = gateway.sockets.length;
+    expect(await redeem(second)).toBe("code-refused");
+    expect(gateway.sockets).toHaveLength(opened);
+    expect(gateway.connects).toHaveLength(refusedCount);
+    await codes.cancel();
+    expect(client.state.connection.status).toBe("idle");
+  });
+
+  it("keeps a digest only for this run and through the code's expiry", async () => {
+    let time = 100;
+    const claim = setupCodeClaims(() => time);
+    expect(await claim("digest", 200)).toBe(true);
+    expect(await claim("digest", 200)).toBe(false);
+    expect(await setupCodeClaims(() => time)("digest", 200)).toBe(true);
+    time = 200;
+    expect(await claim("digest", 300)).toBe(true);
   });
 
   it("keeps the setup form to one side of either fold on the Duo", () => {

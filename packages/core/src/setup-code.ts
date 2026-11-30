@@ -1,4 +1,4 @@
-import { fromBase64, toBase64 } from "./bytes.ts";
+import { fromBase64, sha256Hex, toBase64, utf8Bytes } from "./bytes.ts";
 import type { ClawtrateClient } from "./client.ts";
 import { loopbackHost } from "./gateway-url.ts";
 import type { WebSocketFactory } from "./host.ts";
@@ -20,9 +20,13 @@ export type SetupCodeOutcome =
         | "failed";
     };
 
+export type SetupCodeClaim = (digest: string, expiresAtMs: number) => Promise<boolean>;
+
 export type SetupCodeOpenOptions = {
   /** Validates TLS for the given name and never follows a redirect. Required on every attempt. */
   createSocket: WebSocketFactory;
+  /** Optionally reserve the credential's digest across screens and launches before any socket. */
+  claim?: SetupCodeClaim;
   onWaiting?: (outcome: Extract<SetupCodeOutcome, { kind: "waiting" }>) => void;
   now?: () => number;
 };
@@ -190,7 +194,7 @@ function openParsedCode(
   client: ClawtrateClient,
   code: SetupCode,
   token: string | null,
-  { createSocket, onWaiting, now = Date.now }: SetupCodeOpenOptions,
+  { createSocket, claim, onWaiting, now = Date.now }: SetupCodeOpenOptions,
 ): SetupCodeAttempt {
   const controller = new AbortController();
   const { signal } = controller;
@@ -200,13 +204,13 @@ function openParsedCode(
     onCredential: () => {
       sent = true;
     },
-    committing: false,
+    committed: false,
   };
   let expired = false;
   let finished = false;
   const terminal = (): Finished => ({ kind: expired ? "expired" : "cancelled" });
   const cancel = async () => {
-    if (external.committing) return;
+    if (external.committed) return;
     controller.abort();
     await client.cancelExternalSetupCode(signal);
   };
@@ -242,14 +246,20 @@ function openParsedCode(
   }
 
   async function run(): Promise<Finished> {
-    if (!token) return { kind: "invalid" };
-    if (code.expiresAtMs <= now()) return { kind: "expired" };
-    const timer = setTimeout(() => {
-      if (external.committing) return;
-      expired = true;
-      void cancel().catch(() => {});
-    }, code.expiresAtMs - now());
+    let timer: ReturnType<typeof setTimeout> | null = null;
     try {
+      if (!token) return { kind: "invalid" };
+      if (code.expiresAtMs <= now()) return { kind: "expired" };
+      if (claim && !(await claim(sha256Hex(utf8Bytes(token)), code.expiresAtMs)))
+        return { kind: "code-refused" };
+      timer = setTimeout(
+        () => {
+          if (external.committed) return;
+          expired = true;
+          void cancel().catch(() => {});
+        },
+        Math.max(0, code.expiresAtMs - now()),
+      );
       for (const url of code.urls) {
         if (signal.aborted) return terminal();
         if (now() >= code.expiresAtMs) return { kind: "expired" };
@@ -259,6 +269,11 @@ function openParsedCode(
           external,
         );
         const outcome = await wait(url);
+        if (outcome.kind === "cancelled" || (expired && outcome.kind === "expired")) {
+          // The socket can go away while a storage write is out. Wait for its queue to settle.
+          await client.cancelExternalSetupCode(signal);
+          return outcome;
+        }
         // A second address may belong to a different gateway. Once a frame could have
         // carried the credential, keep this address alone, even if it stopped answering.
         if (outcome.kind !== "unreachable" || sent) return outcome;
@@ -268,7 +283,7 @@ function openParsedCode(
       await client.cancelExternalSetupCode(signal).catch(() => {});
       return signal.aborted ? terminal() : { kind: "failed" };
     } finally {
-      clearTimeout(timer);
+      if (timer !== null) clearTimeout(timer);
       token = null;
       finished = true;
     }

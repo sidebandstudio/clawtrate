@@ -61,7 +61,7 @@ describe("the iOS job lists", () => {
     async () => {
       const titles = (await listChecks()).map((path) => path[1]!);
       const codeChecks = titles.filter((title) => title.startsWith("F-507"));
-      expect(codeChecks).toHaveLength(2);
+      expect(codeChecks).toHaveLength(3);
       for (const title of codeChecks) {
         expect(startsOnItsOwn(title)).toBe(true);
         expect(JOBS.flat().filter((entry) => title.startsWith(entry))).toHaveLength(1);

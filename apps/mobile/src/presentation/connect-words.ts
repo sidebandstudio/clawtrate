@@ -72,7 +72,7 @@ export const SETUP_CODE_WORDS = {
     cleartext:
       "That code leads to an unencrypted address. Ask for a code with an encrypted address.",
     expired: "This code has expired. Make a new one on the gateway's computer.",
-    "code-refused": "The gateway couldn't use this code. Make a new one on the gateway's computer.",
+    "code-refused": "This code couldn't be used. Make a new one on the gateway's computer.",
     "pairing-ended": "The pairing request is no longer pending.",
     unreachable: "Could not reach this gateway from your iPhone.",
     "too-old": "Update the gateway to use a setup code.",

@@ -5,6 +5,7 @@
 // the largest text size, and Settings with the app switcher and a reinstall.
 // Each title starts with the parity rows it proves on iOS.
 
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -1706,6 +1707,58 @@ describe("the iOS app", () => {
       waitFor({ id: "setup-code-field" }),
       see({ id: "review-setup-code", enabled: false }),
     ]);
+  });
+
+  it("F-507: setup sends no credential on an untrusted socket or through a redirect", async () => {
+    const port = Number(new URL(env.gateway).port);
+    const target = await protectedFront(port);
+    onTestFinished(() => target.close());
+    const untrusted = await protectedFront(port, undefined, undefined, { trust: false });
+    onTestFinished(() => untrusted.close());
+    const redirect = await protectedFront(port, undefined, undefined, {
+      redirectUpgrade: target.url.replace(/^wss:/, "https:"),
+    });
+    onTestFinished(() => redirect.close());
+    launch({ fresh: true, devGateway: target.url });
+    for (const [label, front] of [
+      ["untrusted", untrusted],
+      ["redirect", redirect],
+    ] as const) {
+      const raw = Buffer.from(
+        JSON.stringify({
+          url: front.url,
+          bootstrapToken: randomBytes(32).toString("base64url"),
+          expiresAtMs: Date.now() + 60_000,
+        }),
+      ).toString("base64url");
+      setPasteboard(raw);
+      try {
+        await steps(`code-${label}`, [
+          waitFor({ id: "paste-setup-code" }),
+          tap({ id: "paste-setup-code" }),
+          { longPressOn: { id: "setup-code-field" } },
+          waitFor("Paste"),
+          tap("Paste"),
+          waitFor({ id: "review-setup-code", enabled: true }),
+          tap({ id: "review-setup-code" }),
+          waitFor({ id: "connect-setup-code" }),
+          tap({ id: "connect-setup-code" }),
+          waitFor(
+            { id: "connect-error-message", text: lit(SETUP_CODE_WORDS.problems.unreachable) },
+            90_000,
+          ),
+          tap({ id: "setup-back" }),
+        ]);
+      } finally {
+        setPasteboard("");
+      }
+      expect(front.setupTraffic()).toEqual({
+        upgrades: label === "redirect" ? 1 : 0,
+        bootstrapFrames: 0,
+      });
+      expect(target.setupTraffic()).toEqual({ upgrades: 0, bootstrapFrames: 0 });
+      expect(target.requests).toHaveLength(0);
+    }
   });
 
   it("F-507 F-509: a pasted limited setup code waits for approval and keeps the scopes the phone asked for", async () => {

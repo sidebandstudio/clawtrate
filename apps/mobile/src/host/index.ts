@@ -1,7 +1,7 @@
 // The iOS host: what `packages/core/src/host.ts` asks for, from React Native
 // and Expo's native modules. The same core runs here as in Electron and Node.
 
-import type { ClawtrateHost } from "@clawtrate/core";
+import type { ClawtrateHost, WebSocketFactory } from "@clawtrate/core";
 import { requireNativeModule, requireNativeView } from "expo";
 import { getRandomBytes, randomUUID } from "expo-crypto";
 import { Directory, Paths } from "expo-file-system";
@@ -10,6 +10,7 @@ import * as SecureStore from "expo-secure-store";
 import { Settings, type ViewProps } from "react-native";
 import { approvalInstructionsFor, devGatewayHint, type DevGatewayHint } from "./dev-gateway.ts";
 import { createHostFetch, type NativeFetch } from "./fetch.ts";
+import { createSetupSocketFactory, type NativeSetupSocket } from "./setup-socket.ts";
 import { createSocketFactory, type WebSocketConstructor } from "./socket.ts";
 import { prepareScanner, type ScannerStatus } from "./scanner.ts";
 import { createKeychainSigner } from "./signer.ts";
@@ -38,6 +39,7 @@ export const INSTALL_MARK = "ClawtrateInstalled";
 
 export type IosHost = {
   host: ClawtrateHost;
+  createSetupSocket: WebSocketFactory;
   devGateway: DevGatewayHint | null;
   secrets: Secrets;
   /** This install has run before: a saved gateway is its own choice. */
@@ -105,7 +107,9 @@ export function createIosHost(): IosHost {
   const camera = requireNativeModule<CameraCheck>("ClawtrateCamera");
   const pickers = createPickers(camera);
   pickers.sweep();
+  const fetch = requireNativeModule<NativeFetch & NativeSetupSocket>("ClawtrateFetch");
   return {
+    createSetupSocket: createSetupSocketFactory(fetch),
     devGateway,
     secrets,
     installedBefore: Settings.get(INSTALL_MARK) === "1",
@@ -127,7 +131,7 @@ export function createIosHost(): IosHost {
       client: { displayName: DEVICE_NAME, version: APP_VERSION, platform: "ios" },
       randomId: randomUUID,
       approvalInstructions: approvalInstructionsFor(devGateway),
-      fetch: createHostFetch(requireNativeModule<NativeFetch>("ClawtrateFetch")),
+      fetch: createHostFetch(fetch),
       log: (level, message) => {
         // Only problems reach the console, and never a credential the gateway sent back.
         if (level === "warn" || level === "error")
