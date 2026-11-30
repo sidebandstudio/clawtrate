@@ -544,6 +544,10 @@ foot           Raw
 | Video                                                      | The poster with the play button; it plays in the viewer                                                                                        |
 | Anything else (an archive, a format the device can't draw) | The facts block (Name, Type, Size, Sent) and "There's no preview for this kind of file." with Download as a default button under it (F-307)    |
 
+- **Text and code are coloured by language**, taken from the media type or the extension (Python, TypeScript, JSON, shell and the other common languages; plain text stays plain). The colours use the theme's own text colours, and a text over 256 K characters is shown plain. Colouring never changes the text: Copy and Download give it exactly as it came.
+- **A PDF** is drawn on the device by a reader that ships inside the app: nothing is fetched, its scripts never run, its links and form fields are not drawn as controls (a link is only the text on the page), and a page needing a font or colour profile that isn't in the file is drawn without it. Only the pages near the view are drawn. Choosing a page opens it large in the viewer.
+- **HTML**, until the pane draws it, shows as its source in the code view, with one line over it: "This page is shown as its source."
+- **The whole window.** A round button at the end of the head, "Show in the whole window", gives the pane the whole window: the bots and the conversation stay where they were, behind it. The same button, now "Show beside the conversation", and Escape give the window back; Back, closing the pane and "Show in chat" do too.
 - **Actions**: Download when the gateway can send it, Copy for text and pictures.
 - **Raw**, a text button at the foot, is the conversation's Raw (`conversation.md` section 9): the record `artifacts.get` returns for the card's own id, with its id, type, media type, size, download mode, run and message. `artifacts.get` leaves out the record's data and its address, so Raw never holds the item's bytes or a download link.
 
@@ -557,6 +561,7 @@ foot           Raw
 | At an address somewhere else             | The facts, with the address's domain, and "This file is at help.library.example, outside the gateway. Opening it leaves the app, and it may have changed since it was sent." with "Open in your browser" (default button). No Download, no preview |
 | A picture with no content at the gateway | The quiet tile and "The gateway lists this picture, but not its content, so it can't be shown or downloaded here." No Download, no Copy image                                                                                                      |
 | The device can't draw it                 | As "Anything else" above, with Download                                                                                                                                                                                                            |
+| Over what Clawtrate reads (5 MB)         | The facts and "reviews-draft.pdf is 9 MB. Clawtrate opens and saves files a bot hands over up to 5 MB, Clawtrate's limit, so it can't be shown or downloaded here." No Download, no preview: nothing is read                                       |
 
 **"Sent in chat"** in the Files tab (section 3) lists the task's artifacts newest first, as file rows: the kind's icon (or a 32 px thumbnail for a picture whose preview was fetched), the title, and "Sent 5:37 PM · 37 KB". A page is listed with its type, "Page"; an item at another address with "from help.library.example". They come from the same one query as the cards (section 11), so the list and the cards always agree.
 

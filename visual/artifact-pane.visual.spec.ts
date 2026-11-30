@@ -1,0 +1,181 @@
+// A file a bot handed over, open in the Work pane (work-pane.md, section 13; F-115, F-307):
+// a PDF's pages, a script coloured by language, a Markdown report rendered and as its source,
+// the whole window, and each state that can't show a preview (loading, couldn't load, no
+// content at the gateway, at an address elsewhere, too large, not handed over, and a recording
+// this device can't play). Dark, at 1440 and phone width. The scene is in the gateway's own
+// shapes (apps/desktop/src/fixture/bot-files.ts); the live check is e2e/ui-bot-files.spec.ts.
+import { test, type Page } from "@playwright/test";
+import {
+  contextFor,
+  expect,
+  hold,
+  openFixture,
+  OTTO_DISK,
+  release,
+  settle,
+  SIZES,
+} from "./fixture.ts";
+
+const WIDE = SIZES.find((size) => size.name === "1440")!;
+const PHONE = SIZES.find((size) => size.phone)!;
+
+const open = (page: Page) =>
+  openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed`, "dark");
+const opener = (page: Page, name: string) =>
+  page
+    .getByTestId("bot-file")
+    .filter({ has: page.getByText(name, { exact: true }) })
+    .locator(".bot-file-open");
+const reader = (page: Page) => page.getByTestId("artifact-reader");
+
+/** Open `name` in the pane and wait for its body or state, with nothing hovered or focused. */
+async function show(page: Page, name: string, state: string, body?: string) {
+  await opener(page, name).scrollIntoViewIfNeeded();
+  await opener(page, name).click();
+  await expect(reader(page)).toHaveAttribute("data-state", state);
+  if (body) await expect(reader(page)).toHaveAttribute("data-body", body);
+  if (body === "code" || (body === "markdown" && state === "content"))
+    await expect(reader(page).locator(".code-view, .reader-preview").first()).toBeVisible();
+  await page.mouse.move(0, 0);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await settle(page);
+}
+
+for (const size of [WIDE, PHONE]) {
+  test.describe(`artifact pane ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("F-307: a PDF's pages match their baseline", async ({ page }) => {
+      await open(page);
+      await show(page, "reviews-draft.pdf", "content", "pdf");
+      await expect(reader(page).locator(".pdf-page[data-drawn]")).toHaveCount(2, {
+        timeout: 20_000,
+      });
+      await settle(page);
+      await expect(page).toHaveScreenshot(`artifact-pdf-dark-${size.name}.png`);
+    });
+
+    test("F-307: a script, coloured by language, matches its baseline", async ({ page }) => {
+      await open(page);
+      await show(page, "disk_sizes.py", "content", "code");
+      await expect(reader(page).locator(".code-view[data-highlighted]")).toBeVisible();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`artifact-code-dark-${size.name}.png`);
+    });
+
+    test("F-307: Markdown rendered, and its Source, match their baselines", async ({ page }) => {
+      await open(page);
+      await show(page, "disk-report.md", "content", "markdown");
+      await expect(page).toHaveScreenshot(`artifact-markdown-dark-${size.name}.png`);
+      await reader(page).getByRole("tab", { name: "Source" }).click();
+      await expect(reader(page).locator(".code-view[data-highlighted]")).toBeVisible();
+      await page.mouse.move(0, 0);
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await settle(page);
+      await expect(page).toHaveScreenshot(`artifact-markdown-source-dark-${size.name}.png`);
+    });
+
+    test("F-307: loading, and couldn't load with Try again, match their baselines", async ({
+      page,
+    }) => {
+      await open(page);
+      await hold(page);
+      await show(page, "reviews.txt", "loading");
+      await expect(page).toHaveScreenshot(`artifact-loading-dark-${size.name}.png`);
+      await release(page);
+      await expect(reader(page)).toHaveAttribute("data-state", "failed");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`artifact-failed-dark-${size.name}.png`);
+    });
+
+    for (const [name, state, picture] of [
+      ["cleanup.log", "unsupported", "no-content"],
+      ["lending-faq.pdf", "elsewhere", "elsewhere"],
+      ["trail-photos.zip", "too-large", "too-large"],
+      ["gps-track.bin", "not-handed-over", "not-handed-over"],
+    ] as const) {
+      test(`F-307: ${picture} matches its baseline`, async ({ page }) => {
+        await open(page);
+        await show(page, name, state);
+        await expect(page).toHaveScreenshot(`artifact-${picture}-dark-${size.name}.png`);
+      });
+    }
+
+    test("F-307: a recording this device can't play says there's no preview, with Download", async ({
+      page,
+    }) => {
+      await open(page);
+      await opener(page, "voice-note.wav").click();
+      await expect(reader(page).getByTestId("artifact-cannot")).toBeVisible();
+      await page.mouse.move(0, 0);
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await settle(page);
+      await expect(page).toHaveScreenshot(`artifact-cannot-draw-dark-${size.name}.png`);
+    });
+  });
+}
+
+test.describe("artifact pane behaviour", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("F-307: the whole window matches its baseline, and Escape gives it back with focus kept", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "reviews-draft.pdf", "content", "pdf");
+    const wide = reader(page).getByRole("button", { name: "Show in the whole window" });
+    await wide.click();
+    await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
+    await expect(reader(page).locator(".pdf-page[data-drawn]")).toHaveCount(2, { timeout: 20_000 });
+    await page.mouse.move(0, 0);
+    await settle(page);
+    await expect(page).toHaveScreenshot("artifact-whole-window-dark-1440.png");
+    // Nothing behind it takes focus or clicks while it covers them.
+    expect(await page.locator(".rail").getAttribute("inert")).not.toBeNull();
+    const back = reader(page).getByRole("button", { name: "Show beside the conversation" });
+    await back.focus();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".shell")).not.toHaveAttribute("data-wide", "true");
+    await expect(
+      reader(page).getByRole("button", { name: "Show in the whole window" }),
+    ).toBeFocused();
+    // The next Escape goes Back, as anywhere in Files.
+    await page.keyboard.press("Escape");
+    await expect(reader(page)).toHaveCount(0);
+  });
+
+  test("F-307: Show in chat brings the file's row into view, focused, and fills it", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "disk-report.md", "content", "markdown");
+    await reader(page).getByRole("button", { name: "Show in chat" }).click();
+    const row = page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText("disk-report.md", { exact: true }) });
+    await expect(row).toHaveAttribute("data-flash", "true");
+    await expect(row.locator(".bot-file-open")).toBeFocused();
+    await expect(page.getByText("Showing the file in the chat")).toBeAttached();
+  });
+
+  test("F-307: the head's words: the file, its type and size, who sent it, Download and Copy", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "disk_sizes.py", "content", "code");
+    await expect(reader(page).getByRole("heading", { name: "disk_sizes.py" })).toBeVisible();
+    await expect(reader(page).locator(".reader-meta")).toHaveText(/^Code · \d+ B$/);
+    await expect(reader(page).locator(".reader-source")).toHaveText(
+      /^Sent by Otto at .+Show in chat$/,
+    );
+    await expect(
+      reader(page).getByRole("button", { name: "Download disk_sizes.py" }),
+    ).toBeVisible();
+    await expect(
+      reader(page).getByRole("button", { name: "Copy the text of disk_sizes.py" }),
+    ).toBeVisible();
+    // The colours are only spans: the lines' text is the file's own.
+    const first = await reader(page).locator(".code-line .lc").first().textContent();
+    expect(first).toBe("# Free space by folder, largest first.");
+  });
+});

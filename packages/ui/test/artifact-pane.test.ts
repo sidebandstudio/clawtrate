@@ -1,0 +1,429 @@
+// A file a bot handed over, open in the Work pane (work-pane.md, section 13; F-115, F-307):
+// what body its bytes get, the words for each state, the head's actions, highlighting that
+// never changes the text, the read through the host, and a PDF whose script and link do nothing.
+
+import type { ChatFile, ChatFileRead, ClawtrateBridge } from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { BotFiles, openName } from "../src/BotFiles.tsx";
+import { BridgeProvider } from "../src/bridge.tsx";
+import {
+  ArtifactView,
+  contentPhase,
+  firstPhase,
+  readArtifact,
+  type ArtifactPhase,
+  type ArtifactRequest,
+} from "../src/work/ArtifactReader.tsx";
+import { ARTIFACT_WORDS, bodyOf, languageOf, metaLine, typeWords } from "../src/work/artifact.ts";
+import { highlightLines, linesOf, MAX_HIGHLIGHT_CHARS } from "../src/work/highlight.ts";
+import { WorkLinksContext, type WorkLinks } from "../src/work/links.tsx";
+import { drawPage, loadPdf, PDF_OPTIONS } from "../src/work/pdf.ts";
+
+const KEY = "agent:pip:reports";
+const bytes = (text: string) => new TextEncoder().encode(text);
+const file = (name: string, mimeType: string | null, sizeBytes: number | null = 861): ChatFile => ({
+  artifactId: `artifact_managed_media_${name}`,
+  name,
+  mimeType,
+  sizeBytes,
+});
+
+const pdf = file("reviews-draft.pdf", "application/pdf");
+const note = file("reviews.txt", "text/plain", 42);
+const SHOWN = { gatewayId: "gateway-a", target: 1, connectedAt: 1 };
+
+function view(phase: ArtifactPhase, f: ChatFile = note, extra: { wide?: boolean } = {}) {
+  return renderToStaticMarkup(
+    createElement(ArtifactView, {
+      file: f,
+      bot: "Pip",
+      sentAt: null,
+      phase,
+      view: "preview",
+      onView: () => {},
+      wide: extra.wide ?? false,
+      backLabel: "Back to files",
+      actionNote: null,
+      onBack: () => {},
+      onWide: () => {},
+      onDownload: () => {},
+      onCopy: () => {},
+      onRetry: () => {},
+      onShowInChat: () => {},
+      onCannotDraw: () => {},
+    }),
+  );
+}
+
+/** The text a person reads in `html`, tags gone and entities read. */
+const words = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ")
+    .trim();
+
+describe("F-307: what body a handed-over file's bytes get", () => {
+  it("F-307: a PDF only when its bytes start as one, text only when they are UTF-8, a picture only when its bytes match its type", () => {
+    expect(bodyOf("reviews-draft.pdf", "application/pdf", bytes("%PDF-1.4\n%%EOF"))).toBe("pdf");
+    // Named a PDF, but not one: no preview, never the PDF reader.
+    expect(bodyOf("reviews-draft.pdf", "application/pdf", bytes("<html>"))).toBe("none");
+    expect(bodyOf("notes.md", "text/markdown", bytes("# Notes\n"))).toBe("markdown");
+    expect(bodyOf("page.html", "text/html", bytes("<p>hi</p>"))).toBe("html");
+    expect(bodyOf("job.py", "text/x-python", bytes("print(1)\n"))).toBe("code");
+    expect(bodyOf("reviews.txt", "text/plain", bytes("Fine.\n"))).toBe("code");
+    // A text type whose bytes are not UTF-8, or carry a NUL, is not drawn as text.
+    expect(bodyOf("reviews.txt", "text/plain", new Uint8Array([0xff, 0xfe, 0x41]))).toBe("none");
+    expect(bodyOf("reviews.txt", "text/plain", new Uint8Array([0x41, 0x00, 0x42]))).toBe("none");
+    // Unknown type, text bytes: text. Unknown type, binary bytes: nothing.
+    expect(bodyOf("README", "application/octet-stream", bytes("hello\n"))).toBe("code");
+    expect(bodyOf("trail-photos.zip", "application/zip", bytes("PK\u0003\u0004"))).toBe("none");
+    expect(bodyOf("blob.bin", null, new Uint8Array([0, 1, 2, 3]))).toBe("none");
+    // A picture's bytes must be the picture its type says.
+    expect(bodyOf("map.png", "image/png", bytes("not a png"))).toBe("none");
+    expect(bodyOf("voice.mp3", "audio/mpeg", new Uint8Array([1]))).toBe("audio");
+    expect(bodyOf("walk.mp4", "video/mp4", new Uint8Array([1]))).toBe("video");
+  });
+
+  it("F-307: the type in words and the language to colour come from the media type or the extension", () => {
+    expect(metaLine(pdf)).toBe("PDF · 861 B");
+    expect(metaLine({ name: "disk-report.md", mimeType: null, sizeBytes: null })).toBe("Markdown");
+    expect(typeWords("trail-photos.zip", "application/zip")).toBe("ZIP archive");
+    expect(typeWords("blob.bin", null)).toBe("File");
+    expect(languageOf("job.py", null)).toBe("python");
+    expect(languageOf("data", "application/json")).toBe("json");
+    expect(languageOf("reviews.txt", "text/plain")).toBeNull();
+  });
+
+  it("F-307: a file the gateway didn't hand over, or that is over the limit, is never read", () => {
+    expect(firstPhase({ ...note, artifactId: null })).toEqual({ status: "not-handed-over" });
+    expect(firstPhase({ ...pdf, sizeBytes: 5_242_881 })).toEqual({
+      status: "too-large",
+      size: 5_242_881,
+    });
+    expect(firstPhase({ ...pdf, sizeBytes: 5_242_880 })).toEqual({ status: "loading" });
+    expect(firstPhase({ ...pdf, sizeBytes: null })).toEqual({ status: "loading" });
+  });
+});
+
+describe("F-307: the pane's words for each state", () => {
+  it("F-307: loading, couldn't load with Try again, no content, elsewhere, too large, and no preview each say why, in the design's words", () => {
+    expect(words(view({ status: "loading" }))).toContain("Loading reviews.txt…");
+
+    const failed = view({
+      status: "failed",
+      message: "The gateway couldn't be reached for this file.",
+    });
+    expect(words(failed)).toContain(
+      "Couldn't open reviews.txt. The gateway couldn't be reached for this file. Try again",
+    );
+
+    const unsupported = view({ status: "unsupported" });
+    expect(words(unsupported)).toContain(
+      "The gateway lists this item, but not its content, so it can't be opened or downloaded here.",
+    );
+    expect(unsupported).not.toContain("Download reviews.txt");
+
+    const elsewhere = view({
+      status: "elsewhere",
+      url: "https://help.library.example/files/lending-faq.pdf",
+      host: "help.library.example",
+    });
+    expect(words(elsewhere)).toContain(
+      "This file is at help.library.example, outside the gateway. Opening it leaves the app, and it may have changed since it was sent. Open in your browser",
+    );
+    expect(words(elsewhere)).toContain("Type Text · from help.library.example");
+    expect(elsewhere).not.toContain("Download reviews.txt");
+
+    const large = view({ status: "too-large", size: 9_437_184 }, { ...pdf, sizeBytes: 9_437_184 });
+    expect(words(large)).toContain(
+      "reviews-draft.pdf is 9 MB. Clawtrate opens and saves files a bot hands over up to 5 MB, Clawtrate's limit, so it can't be shown or downloaded here.",
+    );
+    expect(large).not.toContain("Download reviews-draft.pdf");
+    expect(large).not.toContain("pdf-pages");
+
+    const notGiven = view({ status: "not-handed-over" });
+    expect(words(notGiven)).toContain(
+      "The gateway didn't hand this file over, so it can't be opened or downloaded here.",
+    );
+
+    const zip = file("trail-photos.zip", "application/zip");
+    const none = view(contentPhase(zip, "application/zip", bytes("PK\u0003\u0004")), zip);
+    expect(words(none)).toContain("There's no preview for this kind of file. Download");
+    expect(words(none)).toContain("Name trail-photos.zip Type ZIP archive Size 861 B");
+  });
+
+  it("F-307: the head names the file, its type and size, who sent it with Show in chat, and the whole-window button", () => {
+    const html = view({ status: "loading" });
+    expect(words(html)).toContain("reviews.txt Text · 42 B Sent by Pip Show in chat");
+    expect(html).toContain('aria-label="Show in the whole window"');
+    expect(html).toContain('aria-pressed="false"');
+    const wide = view({ status: "loading" }, note, { wide: true });
+    expect(wide).toContain('aria-label="Show beside the conversation"');
+    expect(wide).toContain('title="Show beside the conversation (Esc)"');
+  });
+
+  it("F-307: text shows in the code view with line numbers, Copy and Download; Markdown shows rendered with Source beside it", () => {
+    const code = view(contentPhase(note, "text/plain", bytes("one\ntwo\n")));
+    expect(code).toContain('class="code-view"');
+    expect(words(code)).toContain("1 one 2 two");
+    expect(code).toContain('aria-label="Copy the text of reviews.txt"');
+    expect(code).toContain('aria-label="Download reviews.txt"');
+
+    const md = file("disk-report.md", "text/markdown");
+    const rendered = view(
+      contentPhase(md, "text/markdown", bytes("# Disk\n\nAll **fine**.\n")),
+      md,
+    );
+    expect(rendered).toContain("<h1>Disk</h1>");
+    expect(rendered).toContain("<strong>fine</strong>");
+    expect(rendered).toMatch(/role="tab" aria-selected="true"[^>]*data-view="preview"/);
+    expect(rendered).toMatch(/role="tab" aria-selected="false"[^>]*data-view="source"/);
+
+    // HTML, for now, is its source in the code view, with one line saying so; never drawn.
+    const page = file("page.html", "text/html");
+    const html = view(
+      contentPhase(page, "text/html", bytes("<script>x()</script><b>hi</b>")),
+      page,
+    );
+    expect(words(html)).toContain(ARTIFACT_WORDS.html);
+    expect(html).toContain("&lt;script&gt;x()&lt;/script&gt;");
+    expect(html).not.toContain("<script>");
+    expect(html).not.toContain("<b>hi</b>");
+  });
+
+  it("F-307: a PDF is its pages' list; Copy is only for text", () => {
+    const html = view(contentPhase(pdf, "application/pdf", bytes("%PDF-1.4\n%%EOF")), pdf);
+    expect(html).toContain("pdf-skeleton");
+    expect(html).toContain('aria-label="Download reviews-draft.pdf"');
+    expect(html).not.toContain("Copy the text");
+  });
+});
+
+describe("F-307: highlighting never changes the text", () => {
+  it("F-307: each line's coloured pieces join back to exactly that line, newlines inside strings and comments included", () => {
+    const text = 'const a = "x";\n/* two\nlines */\nfunction f() {\n  return `a\nb`;\n}\n';
+    const lines = highlightLines(text, "javascript");
+    expect(lines.map((line) => line.map((piece) => piece.text).join(""))).toEqual(linesOf(text));
+    expect(lines.flat().some((piece) => piece.classes.includes("hljs-keyword"))).toBe(true);
+    expect(lines.flat().some((piece) => piece.classes.includes("hljs-comment"))).toBe(true);
+  });
+
+  it("F-307: no language, one the app doesn't carry, or a text over the limit is plain", () => {
+    const text = "a\nb";
+    for (const language of [null, "klingon"]) {
+      expect(highlightLines(text, language)).toEqual([
+        [{ text: "a", classes: [] }],
+        [{ text: "b", classes: [] }],
+      ]);
+    }
+    const long = `${"x".repeat(MAX_HIGHLIGHT_CHARS)}\n`;
+    expect(
+      highlightLines(long, "javascript")
+        .flat()
+        .every((piece) => !piece.classes.length),
+    ).toBe(true);
+  });
+
+  it("F-307: Copy and Download take the text and bytes as they came, whatever the colours", () => {
+    const data = bytes("x = 1  \r\n\ty = 2\n");
+    const phase = contentPhase(file("a.py", "text/x-python"), "text/x-python", data);
+    expect(phase.status === "content" && phase.text).toBe("x = 1  \r\n\ty = 2\n");
+    expect(phase.status === "content" && phase.data).toBe(data);
+  });
+});
+
+describe("F-115: the row opens the file in the pane", () => {
+  it("F-115: the row is one button, named with the file, its type and size, that asks the pane to open it", () => {
+    expect(openName(pdf)).toBe("reviews-draft.pdf, PDF, 861 B. Open in the Work pane.");
+    const opened: unknown[] = [];
+    const links = {
+      openArtifact: (request: unknown) => opened.push(request),
+    } as unknown as WorkLinks;
+    const html = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: { getState: () => ({ connection: SHOWN }) } as unknown as ClawtrateBridge,
+        children: createElement(WorkLinksContext.Provider, {
+          value: links,
+          children: createElement(BotFiles, { taskKey: KEY, files: [pdf], sentAt: 5 }),
+        }),
+      }),
+    );
+    expect(html).toContain(
+      'class="bot-file-open" aria-label="reviews-draft.pdf, PDF, 861 B. Open in the Work pane."',
+    );
+    // Save stays beside it, its own button.
+    expect(html).toContain('aria-label="Save reviews-draft.pdf"');
+    // Without the pane (the web viewer's page with no Work pane), the row is as before.
+    const bare = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: { getState: () => ({ connection: SHOWN }) } as unknown as ClawtrateBridge,
+        children: createElement(BotFiles, { taskKey: KEY, files: [pdf] }),
+      }),
+    );
+    expect(bare).not.toContain("bot-file-open");
+  });
+});
+
+describe("F-307: the read, through the host", () => {
+  const request = (f: ChatFile): ArtifactRequest => ({
+    taskKey: KEY,
+    file: f,
+    sentAt: null,
+    shown: SHOWN,
+    rowId: "row",
+    nonce: 1,
+  });
+  const host = (read: ChatFileRead | Error) => {
+    const invoked: unknown[] = [];
+    const bridge = {
+      getState: () => ({ connection: SHOWN }),
+      subscribe: () => () => {},
+      invoke: async (command: unknown) => {
+        invoked.push(command);
+        if (read instanceof Error) throw read;
+        return read;
+      },
+    } as unknown as ClawtrateBridge;
+    return { bridge, invoked };
+  };
+
+  it("F-307: reads the row's task and id with the stamp of the gateway that drew it, and makes the body from the bytes", async () => {
+    const data = bytes("Fine.\n");
+    const { bridge, invoked } = host({
+      status: "content",
+      mimeType: "text/plain",
+      bytes: data.length,
+      transfer: { id: null, chunks: 1, data: Buffer.from(data).toString("base64") },
+    });
+    const phase = await readArtifact(bridge, request(note));
+    expect(invoked).toEqual([
+      {
+        type: "readChatFile",
+        key: KEY,
+        artifactId: note.artifactId,
+        stamp: { gatewayId: "gateway-a", target: 1 },
+      },
+    ]);
+    expect(phase).toMatchObject({ status: "content", body: "code", text: "Fine.\n" });
+  });
+
+  it("F-307: each refusal becomes its state, and a lost host is a failure to try again", async () => {
+    const cases: Array<[ChatFileRead | Error, ArtifactPhase]> = [
+      [
+        { status: "too-large", limit: 5_242_880 },
+        { status: "too-large", size: 861 },
+      ],
+      [{ status: "unsupported", message: "x" }, { status: "unsupported" }],
+      [
+        { status: "elsewhere", url: "https://a.example/f", host: "a.example", message: "x" },
+        { status: "elsewhere", url: "https://a.example/f", host: "a.example" },
+      ],
+      [
+        { status: "failed", message: "The gateway refused this file's download ticket." },
+        { status: "failed", message: "The gateway refused this file's download ticket." },
+      ],
+      [new Error("The host is gone."), { status: "failed", message: "The host is gone." }],
+    ];
+    for (const [read, phase] of cases)
+      expect(await readArtifact(host(read).bridge, request(pdf))).toEqual(phase);
+    const unread = host(new Error("never"));
+    expect(await readArtifact(unread.bridge, request({ ...pdf, artifactId: null }))).toEqual({
+      status: "not-handed-over",
+    });
+    expect(unread.invoked).toEqual([]);
+  });
+});
+
+// A made-up one-page PDF with a script that runs when it opens and a link to an outside address.
+function hostilePdf(): Uint8Array {
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R /OpenAction 5 0 R /Names << /JavaScript << /Names [(boot) 5 0 R] >> >> >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Annots [6 0 R] /AA << /O 5 0 R >> >>",
+    "<< /Length 21 >>\nstream\n0 0 1 rg 10 10 50 50 re f\nendstream",
+    "<< /S /JavaScript /JS (globalThis.__pdfRan = 1; app.launchURL\\('https://outside.example/run'\\);) >>",
+    "<< /Type /Annot /Subtype /Link /Rect [10 10 60 60] /A << /S /URI /URI (https://outside.example/page) >> >>",
+  ];
+  let out = "%PDF-1.7\n";
+  const offsets: number[] = [];
+  objects.forEach((body, index) => {
+    offsets.push(out.length);
+    out += `${index + 1} 0 obj\n${body}\nendobj\n`;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) out += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return bytes(out);
+}
+
+describe("F-307: a PDF's content is untrusted", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete (globalThis as { __pdfRan?: unknown }).__pdfRan;
+  });
+
+  it("F-307: a PDF that carries a script and an outside link runs nothing and fetches nothing", async () => {
+    const fetched: unknown[] = [];
+    vi.stubGlobal("fetch", (...args: unknown[]) => {
+      fetched.push(args);
+      return Promise.reject(new Error("no fetch"));
+    });
+    // pdf.js's own parser on this thread, as a test under Node has no worker.
+    (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker =
+      // @ts-expect-error pdf.js ships no types for its worker's module.
+      await import("pdfjs-dist/build/pdf.worker.mjs");
+    const pdfjs = await import("pdfjs-dist");
+    const { doc, close } = await loadPdf(pdfjs, hostilePdf(), null);
+    try {
+      expect(doc.numPages).toBe(1);
+      const page = await doc.getPage(1);
+      // The script and the link are in the file, read as data ...
+      const text = (value: unknown) =>
+        JSON.stringify(value instanceof Map ? [...value] : value) ?? "";
+      expect(text(await doc.getJSActions())).toContain("__pdfRan");
+      expect(text(await page.getJSActions())).toContain("__pdfRan");
+      const links = await page.getAnnotations();
+      expect(links.map((a: { url?: string }) => a.url)).toEqual(["https://outside.example/page"]);
+      // ... and drawing the page's content runs neither: nothing ran, nothing was fetched.
+      await page.getOperatorList();
+      expect((globalThis as { __pdfRan?: unknown }).__pdfRan).toBeUndefined();
+      expect(fetched).toEqual([]);
+    } finally {
+      close();
+      delete (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker;
+    }
+  });
+
+  it("F-307: every PDF opens with no address for anything and draws without its annotation layer", async () => {
+    expect(PDF_OPTIONS).toMatchObject({
+      cMapUrl: undefined,
+      standardFontDataUrl: undefined,
+      iccUrl: undefined,
+      wasmUrl: undefined,
+      useWasm: false,
+      useWorkerFetch: false,
+      enableXfa: false,
+      docBaseUrl: undefined,
+    });
+    const rendered: Array<{ annotationMode: number }> = [];
+    const page = {
+      getViewport: ({ scale }: { scale: number }) => ({ width: 200 * scale, height: 100 * scale }),
+      render: (options: { annotationMode: number }) => {
+        rendered.push(options);
+        return { promise: Promise.resolve(), cancel: () => {} };
+      },
+    };
+    const canvas = { width: 0, height: 0, style: {} as Record<string, string> };
+    await drawPage(page as never, canvas as never, 400).done;
+    // 0 is pdf.js's AnnotationMode.DISABLE: no link, form or widget is drawn or made live.
+    expect(rendered.map((options) => options.annotationMode)).toEqual([0]);
+    expect(canvas.width).toBe(400);
+    expect(canvas.style.aspectRatio).toBe("200 / 100");
+  });
+});

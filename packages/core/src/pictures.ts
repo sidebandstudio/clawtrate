@@ -243,7 +243,40 @@ async function readAtMost(
 /** What a download the gateway issued gave: its bytes and their type, or why not. */
 export type IssuedBytes =
   | { ok: true; mimeType: string; bytes: Uint8Array }
-  | { ok: false; tooLarge: boolean; message: string };
+  | {
+      ok: false;
+      tooLarge: boolean;
+      message: string;
+      /**
+       * Why nothing was fetched, when the gateway said so: it lists the item without its content
+       * (`artifact_download_unsupported`), or it named an address that isn't on the gateway, which
+       * is never fetched (`elsewhere`, with that address as the gateway passed it).
+       */
+      not?: { kind: "unsupported" } | { kind: "elsewhere"; url: string; host: string };
+    };
+
+/** The gateway's refusal of a download for an item it lists without its content. */
+const UNSUPPORTED = "artifact_download_unsupported";
+
+/** An `http` or `https` address with a host whose origin isn't the gateway's, as given; else null. */
+export function elsewhereAddress(
+  url: unknown,
+  origin: string,
+): { url: string; host: string } | null {
+  if (typeof url !== "string" || url.length > 4096 || !/^https?:\/\//i.test(url)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (
+    !parsed.hostname ||
+    `${parsed.protocol}//${parsed.host}`.toLowerCase() === origin.toLowerCase()
+  )
+    return null;
+  return { url, host: parsed.hostname };
+}
 
 /** What a read calls the thing it reads, and what it takes. */
 export type IssuedRead = {
@@ -269,7 +302,7 @@ export async function readIssued(
   read: IssuedRead,
 ): Promise<IssuedBytes> {
   const { noun } = read;
-  const failed = (message: string, tooLarge = false): IssuedBytes => ({
+  const failed = (message: string, tooLarge = false): Extract<IssuedBytes, { ok: false }> => ({
     ok: false,
     tooLarge,
     message,
@@ -281,14 +314,21 @@ export async function readIssued(
   try {
     answer = asRecord(await ctx.request("artifacts.download", { sessionKey: key, artifactId }));
   } catch (error) {
-    return failed(
-      `The gateway didn't give this ${noun}: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    const message = error instanceof Error ? error.message : String(error);
+    const code = asRecord((error as { details?: unknown } | null)?.details)?.code;
+    const reply = failed(`The gateway didn't give this ${noun}: ${message}`);
+    return code === UNSUPPORTED || message.includes(UNSUPPORTED)
+      ? { ...reply, not: { kind: "unsupported" } }
+      : reply;
   }
   const path = issuedPath(key, artifactId, answer?.url);
   const expires = expiry(answer?.expiresAt);
-  if (!path || expires === null || !(expires > ctx.now()))
-    return failed(`The gateway didn't give a download for this ${noun}.`);
+  if (!path || expires === null || !(expires > ctx.now())) {
+    const reply = failed(`The gateway didn't give a download for this ${noun}.`);
+    // An address somewhere else is named, never fetched: the person may open it themselves.
+    const elsewhere = path ? null : elsewhereAddress(answer?.url, origin);
+    return elsewhere ? { ...reply, not: { kind: "elsewhere", ...elsewhere } } : reply;
+  }
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PICTURE_FETCH_MS);

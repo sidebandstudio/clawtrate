@@ -5,21 +5,26 @@
 // as Save reads it, only once it is on screen, and only up to `MAX_DRAWN_PAGE_BYTES`.
 
 import { MAX_DRAWN_PAGE_BYTES, type ChatFile, type ClawtrateBridge } from "@clawtrate/core";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
 import { useBridge } from "./bridge.tsx";
 import { size } from "./Composer.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { collectBytes } from "./work/content.ts";
-import { CodeBlock, codeLanguage } from "./work/CodeBlock.tsx";
+import { languageOf, typeWords } from "./work/artifact.ts";
+import { CodeBlock } from "./work/CodeBlock.tsx";
+import { WorkLinksContext } from "./work/links.tsx";
 import { PageFrame, useLiveFrame, useOnScreen } from "./work/PageFrame.tsx";
 
 const LIMIT = `${MAX_DRAWN_PAGE_BYTES / 1_048_576} MB`;
 
-/** A page: an HTML file, by the type the gateway gave it or else by its name. */
-export function isPageFile(file: Pick<ChatFile, "name" | "mimeType">): boolean {
-  const type = file.mimeType?.split(";")[0]?.trim().toLowerCase() ?? "";
-  if (type === "text/html" || type === "application/xhtml+xml") return true;
-  return !type && /\.x?html?$/i.test(file.name);
+/** A page: an HTML file, as the Work pane names its kind. */
+export const isPageFile = (file: Pick<ChatFile, "name" | "mimeType">): boolean =>
+  typeWords(file.name, file.mimeType) === "HTML";
+
+/** Code: a file in a language the pane colours, other than a page or Markdown. */
+export function isCodeFile(file: Pick<ChatFile, "name" | "mimeType">): boolean {
+  const kind = typeWords(file.name, file.mimeType);
+  return kind !== "HTML" && kind !== "Markdown" && languageOf(file.name, file.mimeType) !== null;
 }
 
 export type HandedRead =
@@ -74,7 +79,7 @@ export function useHandedText(
   taskKey: string,
   file: ChatFile,
   onScreen: boolean,
-): [HandedRead, () => void] {
+): [HandedRead, () => void, ShownStamp] {
   const bridge = useBridge();
   // The gateway this message was drawn from: the file is read only while the host still has it.
   const [shown] = useState(() => shownStamp(bridge.getState().connection));
@@ -103,7 +108,7 @@ export function useHandedText(
       current = false;
     };
   }, [bridge, taskKey, artifactId, tooLarge, onScreen, attempt, shown]);
-  return [read, () => setAttempt((n) => n + 1)];
+  return [read, () => setAttempt((n) => n + 1), shown];
 }
 
 /** What shows in place of a page or code that isn't shown: its one line, and Try again. */
@@ -132,15 +137,56 @@ export function HandedNote({
   );
 }
 
+/** "Open in the pane": the file opened in the Work pane, as choosing its row does. */
+function OpenInPane({
+  taskKey,
+  file,
+  sentAt,
+  shown,
+  blockId,
+}: {
+  taskKey: string;
+  file: ChatFile;
+  sentAt: number | null;
+  shown: ShownStamp;
+  blockId: string;
+}) {
+  const open = useContext(WorkLinksContext)?.openArtifact;
+  if (!open) return null;
+  return (
+    <button
+      type="button"
+      className="link-button"
+      aria-label={`Open ${file.name} in the Work pane`}
+      onClick={() => open({ taskKey, file, sentAt, shown, rowId: blockId })}
+    >
+      Open in the pane
+    </button>
+  );
+}
+
+/** An id for a block, for "Show in chat" to come back to. */
+const useBlockId = (prefix: string) => `${prefix}-${useId().replace(/[^\w-]/g, "")}`;
+
 /** A page a bot handed over, drawn under its row in a frame of a fixed height. */
-export function HandedPage({ taskKey, file }: { taskKey: string; file: ChatFile }) {
+export function HandedPage({
+  taskKey,
+  file,
+  sentAt,
+}: {
+  taskKey: string;
+  file: ChatFile;
+  sentAt: number | null;
+}) {
   const [onScreen, watch] = useOnScreen<HTMLDivElement>();
-  const [read, retry] = useHandedText(taskKey, file, onScreen);
+  const [read, retry, shown] = useHandedText(taskKey, file, onScreen);
+  const blockId = useBlockId("handed-page");
   const live = useLiveFrame(onScreen && read.status === "shown");
   const drawn = read.status === "shown" || read.status === "loading" || read.status === "waiting";
   return (
     <div
       ref={watch}
+      id={blockId}
       className="handed handed-page"
       data-testid="handed-page"
       data-state={read.status === "shown" ? (live ? "drawn" : "resting") : read.status}
@@ -157,32 +203,53 @@ export function HandedPage({ taskKey, file }: { taskKey: string; file: ChatFile 
       ) : (
         <HandedNote name={file.name} read={read} kind="page" onRetry={retry} />
       )}
+      <p className="handed-foot">
+        <OpenInPane taskKey={taskKey} file={file} sentAt={sentAt} shown={shown} blockId={blockId} />
+      </p>
     </div>
   );
 }
 
 /** Code a bot handed over, under its row: highlighted, with Copy, cut when long. */
-export function HandedCode({ taskKey, file }: { taskKey: string; file: ChatFile }) {
+export function HandedCode({
+  taskKey,
+  file,
+  sentAt,
+}: {
+  taskKey: string;
+  file: ChatFile;
+  sentAt: number | null;
+}) {
   const [onScreen, watch] = useOnScreen<HTMLDivElement>();
-  const [read, retry] = useHandedText(taskKey, file, onScreen);
-  const language = codeLanguage(file.name, file.mimeType);
+  const [read, retry, shown] = useHandedText(taskKey, file, onScreen);
+  const blockId = useBlockId("handed-code");
+  const language = languageOf(file.name, file.mimeType);
+  const open = (
+    <OpenInPane taskKey={taskKey} file={file} sentAt={sentAt} shown={shown} blockId={blockId} />
+  );
   const waiting = read.status === "loading" || read.status === "waiting";
   return (
     <div
       ref={watch}
+      id={blockId}
       className="handed handed-code"
       data-testid="handed-code"
       data-state={read.status}
       aria-busy={waiting ? true : undefined}
     >
       {read.status === "shown" ? (
-        <CodeBlock text={read.text} language={language} name={file.name} />
+        <CodeBlock text={read.text} language={language} name={file.name}>
+          {open}
+        </CodeBlock>
       ) : waiting ? (
         <div className="handed-code-wait">
           <span className="visually-hidden">{`Loading ${file.name}…`}</span>
         </div>
       ) : (
-        <HandedNote name={file.name} read={read} kind="code" onRetry={retry} />
+        <>
+          <HandedNote name={file.name} read={read} kind="code" onRetry={retry} />
+          <p className="handed-foot">{open}</p>
+        </>
       )}
     </div>
   );

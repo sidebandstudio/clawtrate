@@ -473,6 +473,45 @@ describe("F-115: a file a bot attaches, read", () => {
     refused.client.stop();
   });
 
+  it("F-307: a file the gateway lists without its content, or at an address somewhere else, is never fetched and says which", async () => {
+    const fetched: string[] = [];
+    const fetch: HttpFetch = async (url) => {
+      fetched.push(url);
+      return response(200, {}, BYTES);
+    };
+    const unsupported = await open(fetch, () => {
+      throw new Error("artifact_download_unsupported");
+    });
+    expect(await unsupported.client.readChatFile(KEY, PDF)).toEqual({
+      status: "unsupported",
+      message: "The gateway lists this file, but not its content.",
+    });
+    unsupported.client.stop();
+    const away = "https://help.library.example/files/lending-faq.pdf?x=1";
+    const elsewhere = await open(fetch, () => ({ url: away }));
+    expect(await elsewhere.client.readChatFile(KEY, PDF)).toEqual({
+      status: "elsewhere",
+      url: away,
+      host: "help.library.example",
+      message: "This file is at help.library.example, outside the gateway.",
+    });
+    elsewhere.client.stop();
+    // The gateway's own origin, or a scheme that isn't the web's, is not "somewhere else".
+    for (const url of [
+      `http://${new URL(URL_A).host}/files/lending-faq.pdf`,
+      "file:///etc/hosts",
+      "javascript:alert(1)",
+    ]) {
+      const own = await open(fetch, () => ({ url }));
+      expect(await own.client.readChatFile(KEY, PDF)).toEqual({
+        status: "failed",
+        message: "The gateway didn't give a download for this file.",
+      });
+      own.client.stop();
+    }
+    expect(fetched).toEqual([]);
+  });
+
   it("F-115: the bridge takes a file read only with a task key, an id and the stamp of the gateway that drew it", () => {
     const stamp = { gatewayId: "gateway-a", target: 3 };
     expect(parseBridgeCommand({ type: "readChatFile", key: KEY, artifactId: PDF, stamp })).toEqual({
