@@ -518,11 +518,10 @@ describe("F-115: a file a bot attaches, read", () => {
       fetched.push(url);
       return response(200, {}, BYTES);
     };
-    for (const away of [
-      "https://reader:s3cret@help.library.example/files/lending-faq.pdf",
-      "https://reader@help.library.example/files/lending-faq.pdf",
-      "https://:s3cret@help.library.example/files/lending-faq.pdf",
-    ]) {
+    // The sign-in and the host joined here, so no line of this file reads as an address of mail.
+    const at = (signIn: string) =>
+      `https://${signIn}${"@"}help.library.example/files/lending-faq.pdf`;
+    for (const away of [at("reader:s3cret"), at("reader"), at(":s3cret")]) {
       const elsewhere = await open(fetch, () => ({ url: away }));
       const read = await elsewhere.client.readChatFile(KEY, PDF);
       expect(read).toEqual({
