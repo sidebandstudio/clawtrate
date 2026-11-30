@@ -1,13 +1,13 @@
 // Settings › OpenClaw's gathered Save and restart (docs/design/gateway-settings.md sections 5, 7
 // and 10 item 2) against the accounts instance's real gateway: a change to
-// `gateway.controlUi.basePath`, which OpenClaw restarts to apply, waits in the section's foot
+// `gateway.projects.nativeGitHubSearch`, a switch OpenClaw restarts to apply on 2026.10.6 and
+// 2026.11.x and that nothing here uses, waits in the section's foot
 // with the version's words for running work; Save and restart sends it, OpenClaw restarts by
 // itself, and the foot says it is applied once a read shows this write's own revision running
 // with what this device wrote. Two Saves sent together write once, and a Save from before a
 // reconnect sends nothing on the connection that replaced it. No real provider is involved.
 import { expect, type Page } from "@playwright/test";
 import type { ChildProcess } from "node:child_process";
-import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,7 +20,7 @@ import { devGateway, listInstances, startHost, stopChild } from "./global-setup.
 
 const INSTANCE = ACCOUNTS;
 const STATIC = process.env.CLAWTRATE_E2E_STATIC!;
-const PATH = "gateway.controlUi.basePath";
+const PATH = "gateway.projects.nativeGitHubSearch";
 /**
  * From Save and restart to the foot's "is now": OpenClaw restarts in about 8 s on either version
  * (the design's runs), and Clawtrate waits up to 60 s on 2026.11.x and 6 minutes on 2026.10.6,
@@ -39,7 +39,7 @@ type ConfigRead = {
   hash: string;
   configRevisionHash?: string;
   appliedConfigHash?: string;
-  config: { gateway?: { controlUi?: { basePath?: unknown } } };
+  config: { gateway?: { projects?: { nativeGitHubSearch?: unknown } } };
 };
 
 async function approve(): Promise<void> {
@@ -119,8 +119,8 @@ async function stampNow(): Promise<Stamp> {
 }
 
 /** An edit of the setting, as a control drawn from what the gateway holds now sends it. */
-async function stage(value: string): Promise<Result> {
-  const now = await basePath();
+async function stage(value: boolean): Promise<Result> {
+  const now = await current();
   return hostCommand({
     type: "changeGatewaySetting",
     path: PATH,
@@ -131,10 +131,10 @@ async function stage(value: string): Promise<Result> {
 }
 
 /** The setting as the gateway holds it now, and whether what it saved is what it runs. */
-async function basePath(): Promise<{ value: unknown; applied: boolean }> {
+async function current(): Promise<{ value: unknown; applied: boolean }> {
   const read = await admin.request<ConfigRead>("config.get", {});
   return {
-    value: read.config.gateway?.controlUi?.basePath ?? null,
+    value: read.config.gateway?.projects?.nativeGitHubSearch ?? null,
     applied: read.configRevisionHash === read.appliedConfigHash,
   };
 }
@@ -150,10 +150,10 @@ test.beforeAll(async ({ accountsInstance, browser }) => {
     [...ACCOUNT_CLIENTS.admin.caps],
   );
   const read = await admin.request<ConfigRead>("config.get", {});
-  const controlUi = read.config.gateway?.controlUi;
+  const projects = read.config.gateway?.projects;
   initial = {
-    set: controlUi !== undefined && Object.hasOwn(controlUi, "basePath"),
-    value: controlUi?.basePath ?? null,
+    set: projects !== undefined && Object.hasOwn(projects, "nativeGitHubSearch"),
+    value: projects?.nativeGitHubSearch ?? null,
   };
   const data = mkdtempSync(join(tmpdir(), "clawtrate-restart-"));
   const started = startHost(INSTANCE, STATIC, data);
@@ -179,17 +179,17 @@ test.afterAll(async () => {
   // is up again with it applied before the next spec starts.
   try {
     if (admin && initial) {
-      const now = await basePath();
+      const now = await current();
       if (now.value !== initial.value) {
         const read = await admin.request<ConfigRead>("config.get", {});
         await admin.request("config.patch", {
           raw: JSON.stringify({
-            gateway: { controlUi: { basePath: initial.set ? initial.value : null } },
+            gateway: { projects: { nativeGitHubSearch: initial.set ? initial.value : null } },
           }),
           baseHash: read.hash,
         });
         await expect
-          .poll(() => basePath().catch(() => null), { timeout: APPLIED_MS, intervals: [1000] })
+          .poll(() => current().catch(() => null), { timeout: APPLIED_MS, intervals: [1000] })
           .toEqual({ value: initial.value, applied: true });
       }
     }
@@ -205,10 +205,10 @@ test.afterAll(async () => {
 
 test("F-620: a change that restarts OpenClaw waits for Save and restart, and comes back applied", async () => {
   test.setTimeout(APPLIED_MS + 60_000);
-  const next = `/c794-${randomBytes(3).toString("hex")}`;
+  const next = (await current()).value !== true;
   expect(await stage(next)).toMatchObject({ ok: true, value: "staged" });
   // Nothing is written until the press.
-  expect((await basePath()).value).toBe(initial!.value);
+  expect((await current()).value).toBe(initial!.value);
 
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
@@ -218,17 +218,17 @@ test("F-620: a change that restarts OpenClaw waits for Save and restart, and com
   await foot.getByRole("button", { name: "Save and restart", exact: true }).click();
 
   // "Is now" only once a read from this gateway shows this write's own revision running.
-  await expect(foot.getByRole("status")).toContainText(` is now ${next}.`, {
+  await expect(foot.getByRole("status")).toContainText(` is now ${next ? "On" : "Off"}.`, {
     timeout: APPLIED_MS,
   });
   await expect(foot.getByRole("button", { name: "Save and restart" })).toHaveCount(0);
-  expect(await basePath()).toEqual({ value: next, applied: true });
+  expect(await current()).toEqual({ value: next, applied: true });
   await page.keyboard.press("Escape");
 });
 
 test("F-620: two Saves sent together write once", async () => {
   test.setTimeout(APPLIED_MS + 60_000);
-  const next = `/c794-${randomBytes(3).toString("hex")}`;
+  const next = (await current()).value !== true;
   expect(await stage(next)).toMatchObject({ ok: true, value: "staged" });
   const results = await hostCommands([
     { type: "saveGatewaySettings", stamp: "now" },
@@ -238,7 +238,7 @@ test("F-620: two Saves sent together write once", async () => {
   expect(results.filter((each) => each.ok)).toHaveLength(1);
   expect(results.filter((each) => !each.ok).map((each) => each.error)).toEqual([SAVE_UNDER_WAY]);
   await expect
-    .poll(() => basePath().catch(() => null), { timeout: APPLIED_MS, intervals: [1000] })
+    .poll(() => current().catch(() => null), { timeout: APPLIED_MS, intervals: [1000] })
     .toEqual({ value: next, applied: true });
 });
 
@@ -246,14 +246,14 @@ test("F-620: a Save from before a reconnect sends nothing on the connection that
   test.setTimeout(APPLIED_MS * 2 + 60_000);
   // Back on a settled connection after the last restart.
   await expect.poll(async () => (await stampNow()).hello, { timeout: APPLIED_MS }).not.toBeNull();
-  const held = `/c794-${randomBytes(3).toString("hex")}`;
+  const held = (await current()).value !== true;
   expect(await stage(held)).toMatchObject({ ok: true, value: "staged" });
   const before = await stampNow();
   // Another device restarts OpenClaw; the host reconnects to the same gateway.
-  const theirs = `/c794-${randomBytes(3).toString("hex")}`;
+  const theirs = held;
   const read = await admin.request<ConfigRead>("config.get", {});
   await admin.request("config.patch", {
-    raw: JSON.stringify({ gateway: { controlUi: { basePath: theirs } } }),
+    raw: JSON.stringify({ gateway: { projects: { nativeGitHubSearch: theirs } } }),
     baseHash: read.hash,
   });
   await expect
@@ -266,12 +266,12 @@ test("F-620: a Save from before a reconnect sends nothing on the connection that
     )
     .toBe(before.gatewayId);
   await expect
-    .poll(() => basePath().catch(() => null), { timeout: APPLIED_MS, intervals: [1000] })
+    .poll(() => current().catch(() => null), { timeout: APPLIED_MS, intervals: [1000] })
     .toEqual({ value: theirs, applied: true });
   // The press from the screen drawn before the reconnect.
   const refused = await hostCommand({ type: "saveGatewaySettings", stamp: before });
   expect(refused.ok).toBe(false);
-  expect((await basePath()).value).toBe(theirs);
+  expect((await current()).value).toBe(theirs);
   // The change still waits; it is set aside here.
   expect(await hostCommand({ type: "discardGatewaySettings" })).toMatchObject({ ok: true });
 });

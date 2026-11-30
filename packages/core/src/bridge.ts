@@ -92,7 +92,6 @@ import type { UsageBusy, UsageReport } from "./usage-engine.ts";
 import {
   holdsSecret,
   MAX_SETTING_LABEL_CHARS,
-  MAX_SETTING_VALUE_CHARS,
   settingPathProblem,
   type ReadValue,
   type SettingsStamp,
@@ -1170,16 +1169,18 @@ function settingLabel(value: unknown): string {
 }
 
 /** A setting's value: JSON of at most `MAX_SETTING_VALUE_CHARS`, never the redaction marker. */
+/**
+ * A setting's value as these commands take it: a switch's `true` or `false`, or one plain value of
+ * a choice (a short text or a number). No object, list or free text crosses for a setting.
+ */
 function settingValueOf(value: unknown): SettingValue {
-  let text: string | undefined;
-  try {
-    text = JSON.stringify(value);
-  } catch {
-    text = undefined;
-  }
-  if (text === undefined || text.length > MAX_SETTING_VALUE_CHARS || holdsSecret(value))
-    throw new Error("invalid setting value");
-  return JSON.parse(text) as SettingValue;
+  if (
+    typeof value === "boolean" ||
+    (typeof value === "number" && Number.isFinite(value)) ||
+    (typeof value === "string" && value.length <= MAX_SETTING_LABEL_CHARS && !holdsSecret(value))
+  )
+    return value;
+  throw new Error("invalid setting value");
 }
 
 function id(value: unknown, what: string): string {
@@ -1503,7 +1504,8 @@ const plainOf = (command: Record<string, unknown>): { plain?: true } =>
 function readValueOf(value: unknown): ReadValue {
   const shown = record(value, "shown value");
   if (typeof shown.set !== "boolean") throw new Error("invalid shown value");
-  return { value: settingValueOf(shown.value), set: shown.set };
+  // A setting the config doesn't hold reads as null.
+  return { value: shown.set ? settingValueOf(shown.value) : null, set: shown.set };
 }
 
 function routineFields(value: Record<string, unknown>): RoutineFields {

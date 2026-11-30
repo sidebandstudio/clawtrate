@@ -269,18 +269,11 @@ export function sensitiveSettingPath(path: string): boolean {
   return SENSITIVE_KEY_PATTERNS.some((pattern) => pattern.test(path));
 }
 
-/** Every key inside a value, at every depth, as a full config key (list entries keep `path`). */
-export function keysWithin(path: string, value: unknown): string[] {
-  if (Array.isArray(value)) return value.flatMap((each) => keysWithin(path, each));
-  const record = asRecord(value);
-  if (!record) return [];
-  return Object.entries(record).flatMap(([key, each]) => [
-    `${path}.${key}`,
-    ...keysWithin(`${path}.${key}`, each),
-  ]);
-}
-
-/** A config key Clawtrate writes: dotted, no empty part, no part that reaches a prototype. */
+/**
+ * A config key Clawtrate writes, spelled one way only: dotted parts of letters, digits, `_` and
+ * `-`, none empty, none a list index (all digits), none that reaches a prototype. Brackets,
+ * spaces and any other spelling are refused before the gateway is asked.
+ */
 export function settingPathProblem(path: string): string | null {
   if (typeof path !== "string" || path.length === 0 || path.length > MAX_SETTING_PATH_CHARS)
     return "That isn't a setting Clawtrate can change.";
@@ -288,11 +281,58 @@ export function settingPathProblem(path: string): string | null {
   if (
     parts.some(
       (part) =>
-        part === "" || part === "__proto__" || part === "constructor" || part === "prototype",
+        !/^[A-Za-z0-9_-]+$/.test(part) ||
+        /^\d+$/.test(part) ||
+        part === "__proto__" ||
+        part === "constructor" ||
+        part === "prototype",
     )
   )
     return "That isn't a setting Clawtrate can change.";
   return null;
+}
+
+/** The most choices a setting may offer to be changed here. */
+const MAX_CHOICES = 64;
+
+/** What a setting's own schema node lets be changed here: a switch, or a fixed list of values. */
+export type SettingControl =
+  { kind: "switch" } | { kind: "choice"; choices: Array<string | number> };
+
+/**
+ * The control a schema node (as `config.schema.lookup` answers it for that setting) lets this
+ * engine change: a boolean, or one of a fixed list of plain values (an `enum` of strings or
+ * numbers, or alternatives that are each such a `const`). Null for every other node: no object,
+ * list, free text or number outside a fixed list is ever changed here.
+ */
+export function controlOf(node: unknown): SettingControl | null {
+  const schema = asRecord(node);
+  if (!schema) return null;
+  if (schema.type === "boolean" && !("enum" in schema) && !("anyOf" in schema))
+    return { kind: "switch" };
+  const plain = (each: unknown): each is string | number =>
+    typeof each === "string" || (typeof each === "number" && Number.isFinite(each));
+  const alternatives = Array.isArray(schema.anyOf)
+    ? schema.anyOf
+    : Array.isArray(schema.oneOf)
+      ? schema.oneOf
+      : null;
+  const choices = Array.isArray(schema.enum)
+    ? schema.enum
+    : alternatives?.map((each) => {
+        const record = asRecord(each);
+        return record && Object.hasOwn(record, "const") ? record.const : undefined;
+      });
+  if (!choices || choices.length === 0 || choices.length > MAX_CHOICES || !choices.every(plain))
+    return null;
+  return { kind: "choice", choices };
+}
+
+/** Whether `value` is one the control takes: `true` or `false`, or exactly one of its choices. */
+export function fitsControl(control: SettingControl, value: unknown): boolean {
+  return control.kind === "switch"
+    ? typeof value === "boolean"
+    : control.choices.some((each) => each === value);
 }
 
 /**
@@ -393,9 +433,8 @@ const UNKNOWN_SETTING = "OpenClaw doesn't have that setting.";
 /** A lookup that failed for any reason but "no such setting": nothing unchecked waits. */
 export const NOT_CHECKED =
   "Clawtrate couldn't check this setting with OpenClaw. Nothing was changed.";
-/** A value with more parts than can be looked up for a secret inside them. */
-export const TOO_MANY_PARTS =
-  "That value has too many parts for Clawtrate to check. Nothing was changed.";
+/** Every setting but a switch or a choice, and every value that isn't one it takes. */
+export const CANT_CHANGE_HERE = "Clawtrate can't change that setting here yet.";
 /** Said in place of OpenClaw's words when they aren't safe to show. */
 export const REFUSED = "OpenClaw refused this change. Nothing was changed.";
 /** What was waiting changed while a save read the config: nothing is sent. */
@@ -403,42 +442,12 @@ export const WAITING_CHANGED = "The changes waiting changed while saving. Nothin
 /** A change over or under a setting already waiting. */
 export const overlapsWaiting = (label: string) =>
   `${label} is waiting to be saved and overlaps this change. Save or discard it first.`;
-/** The most parts of a value whose own schema is looked up for a secret inside it. */
-const MAX_NESTED_LOOKUPS = 32;
-/** A run of this many characters with no space is the shape of a key or a token. */
-const CREDENTIAL_RUN = /\S{20,}/;
-/** A waiting text this long or longer is never repeated in OpenClaw's words. */
-const MIN_ECHO_CHARS = 4;
-
-/** Every text inside a value, at every depth. */
-function textsWithin(value: unknown): string[] {
-  if (typeof value === "string") return [value];
-  if (Array.isArray(value)) return value.flatMap(textsWithin);
-  const record = asRecord(value);
-  return record ? Object.values(record).flatMap(textsWithin) : [];
-}
-
 /**
- * OpenClaw's words, as they may be kept and shown: scrubbed of the credentials the client holds,
- * one line and bounded; null when they repeat a value waiting to be saved or hold a run with the
- * shape of a key or token, so they are dropped for a fixed sentence.
+ * An error as it may cross the bridge: OpenClaw's own words never do (a refusal is the fixed
+ * sentence); every other error is one of Clawtrate's own sentences.
  */
-export function safeWords(
-  text: string,
-  waiting: readonly SettingValue[],
-  scrub: (text: string) => string,
-): string | null {
-  const line = scrub(text).replace(/\s+/g, " ").trim();
-  if (!line || CREDENTIAL_RUN.test(line)) return null;
-  const echoed = waiting
-    .flatMap(textsWithin)
-    .some((each) => each.length >= MIN_ECHO_CHARS && line.includes(each));
-  return echoed ? null : cut(line, MAX_SETTING_ISSUE_CHARS);
-}
-
-/** An error as it may cross the bridge: the same safe words the engine keeps, or a fixed sentence. */
-function kept(error: unknown, scrub: (text: string) => string, waiting: SettingValue[]): Error {
-  return new Error(safeWords(errorText(error), waiting, scrub) ?? REFUSED);
+function kept(error: unknown): Error {
+  return new Error(error instanceof GatewayProtocolRequestError ? REFUSED : errorText(error));
 }
 
 export class GatewaySettingsEngine {
@@ -479,7 +488,10 @@ export class GatewaySettingsEngine {
     sensitive: boolean;
     missing: boolean;
     failed: boolean;
-    children: Array<{ key: string; sensitive: boolean }>;
+    /** The setting the answer names: exactly the one asked for, or the edit is refused. */
+    path: string | null;
+    /** What its own schema node lets be changed here. */
+    control: SettingControl | null;
   }> {
     let missing = false;
     let failed = false;
@@ -494,58 +506,15 @@ export class GatewaySettingsEngine {
     const hint = asRecord(answer?.hint);
     const kind = typeof answer?.reloadKind === "string" ? answer.reloadKind : null;
     const label = typeof hint?.label === "string" && hint.label.trim() ? hint.label.trim() : null;
-    const children = Array.isArray(answer?.children)
-      ? answer.children.flatMap((each) => {
-          const child = asRecord(each);
-          return child && typeof child.key === "string"
-            ? [{ key: child.key, sensitive: asRecord(child.hint)?.sensitive === true }]
-            : [];
-        })
-      : [];
-    return { kind, label, sensitive: hint?.sensitive === true, missing, failed, children };
-  }
-
-  /**
-   * Whether the schema marks a field inside `value` sensitive, at any depth: each object and each
-   * list item in it is looked up by its own path (a list item by its index, as OpenClaw's lookup
-   * resolves it), for its own hint and its children's. A lookup that fails, or more parts than
-   * can be looked up, refuses the edit.
-   */
-  private async secretWithin(path: string, value: SettingValue): Promise<boolean> {
-    const parts: Array<{ path: string; keys: string[] }> = [];
-    const walk = (at: string, node: unknown) => {
-      if (Array.isArray(node)) {
-        node.forEach((each, index) => {
-          parts.push({ path: `${at}.${index}`, keys: Object.keys(asRecord(each) ?? {}) });
-          walkInside(`${at}.${index}`, each);
-        });
-        return;
-      }
-      if (!asRecord(node)) return;
-      parts.push({ path: at, keys: Object.keys(asRecord(node)!) });
-      walkInside(at, node);
+    return {
+      kind,
+      label,
+      sensitive: hint?.sensitive === true,
+      missing,
+      failed,
+      path: typeof answer?.path === "string" ? answer.path : null,
+      control: controlOf(answer?.schema),
     };
-    const walkInside = (at: string, node: unknown) => {
-      if (Array.isArray(node)) return walk(at, node);
-      const record = asRecord(node);
-      if (!record) return;
-      for (const [key, each] of Object.entries(record))
-        if (Array.isArray(each) || asRecord(each)) walk(`${at}.${key}`, each);
-    };
-    walk(path, value);
-    if (parts.length > MAX_NESTED_LOOKUPS) throw new Error(TOO_MANY_PARTS);
-    for (const part of parts) {
-      const { sensitive, children, failed, missing } = await this.lookup(part.path);
-      if (failed || missing) throw new Error(NOT_CHECKED);
-      if (sensitive && part.path !== path) return true;
-      if (
-        part.keys.some((key) =>
-          children.some((child) => (child.key === key || child.key === "*") && child.sensitive),
-        )
-      )
-        return true;
-    }
-    return false;
   }
 
   /**
@@ -565,7 +534,7 @@ export class GatewaySettingsEngine {
     try {
       return await this.changeNow(path, value, shown, label, beforeSend);
     } catch (error) {
-      throw kept(error, this.ctx.scrub, [value, shown.value, ...this.waitingValues()]);
+      throw kept(error);
     }
   }
 
@@ -582,19 +551,15 @@ export class GatewaySettingsEngine {
     const owner = ownedElsewhere(path);
     if (owner) throw new Error(`This setting is changed in ${owner}.`);
     this.refuseOverlap(path);
-    if (
-      JSON.stringify(value).length > MAX_SETTING_VALUE_CHARS ||
-      JSON.stringify(shown.value).length > MAX_SETTING_VALUE_CHARS
-    )
-      throw new Error("That value is longer than Clawtrate can save here.");
-    // A secret is refused whole, by its marker or its name anywhere inside: nothing of it is kept.
-    if (
-      holdsSecret(value) ||
-      holdsSecret(shown.value) ||
-      sensitiveSettingPath(path) ||
-      keysWithin(path, value).some(sensitiveSettingPath)
-    )
-      throw new Error(SECRET_REFUSED);
+    // Only a switch's `true` or `false`, or one plain value of a choice, is ever taken: no object,
+    // list or free text reaches the engine, so nothing in a value is a secret to look for.
+    const plain = (each: unknown) =>
+      typeof each === "boolean" ||
+      (typeof each === "number" && Number.isFinite(each)) ||
+      (typeof each === "string" && each.length <= MAX_SETTING_LABEL_CHARS);
+    if (!plain(value) || (shown.set && !plain(shown.value))) throw new Error(CANT_CHANGE_HERE);
+    // A setting the schema or OpenClaw's key-name rules mark a secret: refused on the setting.
+    if (sensitiveSettingPath(path)) throw new Error(SECRET_REFUSED);
     if (this.writing || this.saveUnderWay()) throw new Error(SAVE_UNDER_WAY);
     const gatewayId = this.ctx.gatewayNow();
     const resets = this.resets;
@@ -606,9 +571,20 @@ export class GatewaySettingsEngine {
     if (hint.missing) throw new Error(UNKNOWN_SETTING);
     // A setting whose schema couldn't be read can't be checked: nothing unchecked waits.
     if (hint.failed) throw new Error(NOT_CHECKED);
+    // The answer names exactly the setting asked for, or nothing is changed: one spelling only.
+    if (hint.path !== path) throw new Error(CANT_CHANGE_HERE);
+    if (hint.sensitive) throw new Error(SECRET_REFUSED);
     const current = valueAt(read.config, path);
-    if (hint.sensitive || holdsSecret(current.value) || (await this.secretWithin(path, value)))
-      throw new Error(SECRET_REFUSED);
+    // A switch or a choice, by its own schema node, and every value of it here one it takes: what
+    // the screen showed, what is sent and what OpenClaw holds now.
+    const control = hint.control;
+    if (
+      !control ||
+      !fitsControl(control, value) ||
+      (shown.set && !fitsControl(control, shown.value)) ||
+      (current.set && !fitsControl(control, current.value))
+    )
+      throw new Error(CANT_CHANGE_HERE);
     beforeSend?.(false);
     if (this.resets !== resets) throw new Error("The connection changed before saving.");
     const name = cut(
@@ -676,11 +652,6 @@ export class GatewaySettingsEngine {
     if (other) throw new Error(overlapsWaiting(other.label));
   }
 
-  /** Every value waiting: OpenClaw's words that repeat one are never kept or shown. */
-  private waitingValues(): SettingValue[] {
-    return this.ctx.get().staged.map((each) => each.value);
-  }
-
   /**
    * Every staged edit is set aside; nothing is written. Refused while a save holds its latch: the
    * foot never shows the changes gone while a save of them goes out.
@@ -728,7 +699,7 @@ export class GatewaySettingsEngine {
     try {
       await this.saveNow(beforeSend);
     } catch (error) {
-      throw kept(error, this.ctx.scrub, this.waitingValues());
+      throw kept(error);
     }
   }
 
@@ -817,7 +788,6 @@ export class GatewaySettingsEngine {
   ): Promise<void> {
     const ctx = this.ctx;
     const resets = this.resets;
-    const waiting = [...edits.map((edit) => edit.value), ...this.waitingValues()];
     const gatewayId = ctx.gatewayNow();
     const retired = () => this.resets !== resets;
     let patch: RawRecord = {};
@@ -868,7 +838,7 @@ export class GatewaySettingsEngine {
         // The answer was lost: the write may have landed. It is read back, never sent again.
         ctx.update((state) => ({ ...state, staged: withoutWritten(state.staged, edits) }));
       } else {
-        if (retired()) throw kept(error, ctx.scrub, waiting);
+        if (retired()) throw kept(error);
         const said = errorText(error);
         const stale = /changed since last load|config changed/i.test(said);
         const issues = issuesOf(error);
@@ -884,15 +854,13 @@ export class GatewaySettingsEngine {
             ? "Changed on another device while saving. Nothing was changed."
             : placed
               ? REFUSED
-              : (safeWords(said, waiting, ctx.scrub) ?? REFUSED);
+              : REFUSED;
         ctx.update((state) => ({
           ...state,
           staged: state.staged.map((each) => {
             const issue = issueFor(each.path);
             const { issue: _, ...rest } = each;
-            return issue
-              ? { ...rest, issue: safeWords(issue, waiting, ctx.scrub) ?? REFUSED }
-              : rest;
+            return issue ? { ...rest, issue: REFUSED } : rest;
           }),
           save: { ...save, status: "failed", error: line, at: ctx.now() },
         }));

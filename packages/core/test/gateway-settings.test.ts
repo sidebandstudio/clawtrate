@@ -15,6 +15,7 @@ import { gatewayStamp } from "../src/types.ts";
 import { parseBridgeCommand } from "../src/bridge.ts";
 import { enforceState } from "../src/state-bounds.ts";
 import {
+  CANT_CHANGE_HERE,
   CHANGED_SINCE_SHOWN,
   GatewaySettingsEngine,
   initialGatewaySettings,
@@ -22,7 +23,6 @@ import {
   overlapsWaiting,
   ownedElsewhere,
   REFUSED,
-  safeWords,
   WAITING_CHANGED,
   patchFor,
   REDACTED_SECRET,
@@ -41,31 +41,49 @@ import {
 
 type Config = Record<string, unknown>;
 
-/** Both versions answered these kinds for these paths. */
-const KINDS: Record<string, string | null> = {
-  "gateway.controlUi.basePath": "restart",
-  "gateway.port": "restart",
-  "gateway.bind": "restart",
-  "messages.ackReaction": "hot",
-  "session.idleMinutes": "hot",
-  "hooks.relay": "restart",
-  "hooks.relay.endpoint": "restart",
-  "hooks.relays": "restart",
-  "hooks.relays.*": "restart",
-  "hooks.relays.*.endpoint": "restart",
-  "gateway.controlUi": "restart",
+/**
+ * Each setting's own node as `config.schema.lookup` answers it, with its `reloadKind` (both
+ * versions answer these kinds for the real ones). The engine changes only a switch or a choice,
+ * so the stand-in declares the values its tests choose as a setting's fixed choices.
+ */
+const NODES: Record<string, { kind: string | null; schema: Record<string, unknown> }> = {
+  "gateway.port": {
+    kind: "restart",
+    schema: { enum: [18790, 18800, 18801, 18802, 18810, 18820, 18900] },
+  },
+  "gateway.bind": {
+    kind: "restart",
+    schema: {
+      anyOf: ["auto", "lan", "loopback", "custom", "tailnet", "everywhere"].map((each) => ({
+        type: "string",
+        const: each,
+      })),
+    },
+  },
+  "gateway.controlUi.basePath": {
+    kind: "restart",
+    schema: { type: "string", enum: ["/", "/c794", "/c794-reach", "/other"] },
+  },
+  "gateway.tls.enabled": { kind: "restart", schema: { type: "boolean" } },
+  "messages.ackReaction": { kind: "hot", schema: { type: "string", enum: ["👀", "✅", "👍"] } },
   // A path no reload rule matches comes back without a kind.
-  "plugins.unknownThing": null,
+  "plugins.unknownThing": { kind: null, schema: { type: "boolean" } },
+  // Shapes that are not a switch or a choice, each changed here never.
+  "hooks.relay": { kind: "restart", schema: { type: "object", additionalProperties: true } },
+  "hooks.names": { kind: "restart", schema: { type: "array", items: { type: "string" } } },
+  "hooks.note": { kind: "hot", schema: { type: "string" } },
+  "hooks.limit": { kind: "hot", schema: { type: "integer", minimum: 1 } },
+  "hooks.byName.relay": { kind: "restart", schema: { $ref: "#/$defs/secretInput" } },
+  "hooks.either": {
+    kind: "restart",
+    schema: { anyOf: [{ type: "string", const: "off" }, { type: "object" }] },
+  },
+  // Made-up parent and child, both choices, for the overlap rule.
+  "gateway.controlUi": { kind: "restart", schema: { enum: ["on", "off"] } },
 };
 
-/** The schema's children of an object setting, for the secret check inside a value. */
-const CHILDREN: Record<string, Array<{ key: string; hint?: { sensitive?: boolean } }>> = {
-  "hooks.relay": [{ key: "endpoint" }, { key: "name" }],
-  "hooks.relay.endpoint": [{ key: "url" }, { key: "header", hint: { sensitive: true } }],
-  "hooks.relays.*": [{ key: "name" }, { key: "endpoint" }],
-  "hooks.relays.*.endpoint": [{ key: "url" }, { key: "header", hint: { sensitive: true } }],
-  "gateway.controlUi": [{ key: "basePath" }, { key: "enabled" }],
-};
+/** The setting each lookup answers for, when a test makes it answer for another. */
+const ANSWERS_FOR: Record<string, string> = {};
 
 /** Paths whose lookup fails as a busy gateway's does: not "no such setting". */
 const LOOKUP_FAILS = new Set<string>();
@@ -79,15 +97,15 @@ function settingsGateway(options: { restartDrops?: boolean } = {}) {
     const path = (params as { path: string }).path;
     if (LOOKUP_FAILS.has(path))
       throw new GatewayError({ code: "UNAVAILABLE", message: "schema is loading" });
-    // A list item is looked up by its index, as OpenClaw resolves it to the list's item schema.
-    const node = path.replace(/\.\d+(?=\.|$)/g, ".*");
-    if (!Object.hasOwn(KINDS, node))
+    const answered = ANSWERS_FOR[path] ?? path;
+    if (!Object.hasOwn(NODES, answered))
       throw new GatewayError({ code: "INVALID_REQUEST", message: "config schema path not found" });
-    const kind = KINDS[node];
+    const { kind, schema } = NODES[answered]!;
     return {
-      path,
-      hint: { label: path === "gateway.port" ? "Gateway Port" : undefined },
-      children: CHILDREN[node] ?? [],
+      path: answered,
+      schema,
+      hint: { label: answered === "gateway.port" ? "Gateway Port" : undefined },
+      children: [],
       ...(kind === null ? {} : { reloadKind: kind }),
     };
   };
@@ -352,10 +370,8 @@ describe("F-620: OpenClaw's settings: changes that restart wait for one Save and
     await expect(client.saveGatewaySettings(stamp)).rejects.toThrow(
       "OpenClaw refused this change. Nothing was changed.",
     );
-    expect(state()?.staged[0]).toMatchObject({
-      path: "gateway.bind",
-      issue: 'Invalid input (allowed: "auto", "lan", "loopback", "custom", "tailnet")',
-    });
+    // The setting is named, and the fixed sentence is all that is said of OpenClaw's refusal.
+    expect(state()?.staged[0]).toMatchObject({ path: "gateway.bind", issue: REFUSED });
     expect(state()?.save).toMatchObject({
       status: "failed",
       error: "OpenClaw refused this change. Nothing was changed.",
@@ -665,32 +681,6 @@ describe("#794: what a change and its save may write, and what the foot may say"
     expect(gatewayOf(fake).port).toBe(18802);
   }, 15_000);
 
-  it("6. a credential nested under a setting that isn't one is refused, and nothing of it is kept", async () => {
-    const { change, client, fake } = await settings();
-    const credential = "made-up-header-value-0000";
-    for (const value of [
-      // The schema marks the field sensitive.
-      { endpoint: { url: "https://relay.example.test", header: credential } },
-      // Its name says so, as OpenClaw's own redaction reads names.
-      { name: "relay", auth: { apiKey: credential } },
-    ]) {
-      await expect(change("hooks.relay", value)).rejects.toThrow(SECRET_REFUSED);
-    }
-    expect(client.state.gatewaySettings?.staged ?? []).toEqual([]);
-    expect(JSON.stringify(client.state)).not.toContain(credential);
-    expect(fake.gateway.calls("config.patch")).toHaveLength(0);
-    // The bridge refuses the redaction marker anywhere inside a value too.
-    expect(() =>
-      parseBridgeCommand({
-        type: "changeGatewaySetting",
-        path: "hooks.relay",
-        value: { endpoint: { header: REDACTED_SECRET } },
-        shown: { value: null, set: false },
-        stamp: { gatewayId: "gateway-a", target: 1, hello: 1 },
-      }),
-    ).toThrow();
-  });
-
   it("9. a setting another part of Clawtrate writes, or one OpenClaw doesn't have, is refused before anything is kept", async () => {
     const { change, client, fake } = await settings();
     for (const path of [
@@ -717,60 +707,6 @@ describe("#794: what a change and its save may write, and what the foot may say"
 });
 
 describe("#794 round 2: what may wait, what a refusal may say, and what Discard stops", () => {
-  it("2. a credential in a list item the schema marks sensitive is refused, and kept nowhere", async () => {
-    const { change, client, fake, state } = await settings();
-    const credential = "made-up-list-credential-2222";
-    await expect(
-      change("hooks.relays", [
-        { name: "first" },
-        { name: "second", endpoint: { url: "https://relay.example.test", header: credential } },
-      ]),
-    ).rejects.toThrow(SECRET_REFUSED);
-    expect(state()?.staged ?? []).toEqual([]);
-    expect(JSON.stringify(client.state)).not.toContain(credential);
-    expect(JSON.stringify(fake.gateway.calls("config.patch"))).not.toContain(credential);
-    // A list with nothing marked sensitive waits as any other.
-    await expect(change("hooks.relays", [{ name: "first" }])).resolves.toBe("staged");
-  });
-
-  it("3. OpenClaw's words that hold a credential, or repeat a waiting value, are dropped for the fixed sentence", async () => {
-    const fake = settingsGateway();
-    const { change, client, stamp, state } = await settings({ fake });
-    const credential = "made-up-provider-credential-3333";
-    await change("gateway.controlUi.basePath", "/c794-reach");
-    fake.gateway.handlers["config.patch"] = () => {
-      throw new GatewayError({
-        code: "INVALID_REQUEST",
-        message: `invalid config: provider rejected key ${credential}`,
-        details: {
-          issues: [{ path: "gateway.controlUi.basePath", message: `rejected with ${credential}` }],
-        },
-      });
-    };
-    await expect(client.saveGatewaySettings(stamp)).rejects.toThrow(REFUSED);
-    expect(state()?.staged[0]?.issue).toBe(REFUSED);
-    expect(JSON.stringify(client.state)).not.toContain(credential);
-    // Words that repeat a value waiting to be saved are dropped too.
-    fake.gateway.handlers["config.patch"] = () => {
-      throw new GatewayError({
-        code: "INVALID_REQUEST",
-        message: 'invalid config: "/c794-reach" is not a path',
-        details: { issues: [{ path: "gateway.controlUi.basePath", message: '"/c794-reach" no' }] },
-      });
-    };
-    const refused = await client.saveGatewaySettings(stamp).then(
-      () => "",
-      (error: unknown) => (error as Error).message,
-    );
-    expect(refused).toBe(REFUSED);
-    expect(state()?.staged[0]?.issue).toBe(REFUSED);
-    expect(state()?.save?.error).toBe(REFUSED);
-    expect(safeWords('Invalid input (allowed: "lan", "loopback")', ["tailnet"], (t) => t)).toBe(
-      'Invalid input (allowed: "lan", "loopback")',
-    );
-    expect(safeWords("two\nlines", [], (t) => t)).toBe("two lines");
-  });
-
   it("4. Discard is refused while a Save holds its latch, and that Save sends what waits", async () => {
     const fake = settingsGateway({ restartDrops: false });
     const { change, client, stamp, state } = await settings({ fake });
@@ -791,13 +727,13 @@ describe("#794 round 2: what may wait, what a refusal may say, and what Discard 
   it("5. a change over or under a setting already waiting is refused, naming it", async () => {
     const { change, fake, state } = await settings();
     await change("gateway.controlUi.basePath", "/c794");
-    await expect(
-      change("gateway.controlUi", { basePath: "/other", enabled: true }),
-    ).rejects.toThrow(overlapsWaiting("basePath"));
+    await expect(change("gateway.controlUi", "on")).rejects.toThrow(overlapsWaiting("basePath"));
     expect(state()?.staged.map((each) => each.path)).toEqual(["gateway.controlUi.basePath"]);
     fake.config.gateway = { ...(fake.config.gateway as Config) };
-    const other = await settings();
-    await other.change("gateway.controlUi", { basePath: "/c794", enabled: true });
+    const parentless = settingsGateway();
+    parentless.config.gateway = { port: 18790, bind: "loopback" };
+    const other = await settings({ fake: parentless });
+    await other.change("gateway.controlUi", "on");
     await expect(other.change("gateway.controlUi.basePath", "/other")).rejects.toThrow(
       overlapsWaiting("controlUi"),
     );
@@ -807,18 +743,141 @@ describe("#794 round 2: what may wait, what a refusal may say, and what Discard 
   it("6. a setting whose schema couldn't be read is not staged", async () => {
     const { change, fake, state } = await settings();
     LOOKUP_FAILS.add("gateway.port");
-    LOOKUP_FAILS.add("hooks.relay.endpoint");
     try {
       await expect(change("gateway.port", 18800)).rejects.toThrow(NOT_CHECKED);
-      // A part inside the value whose schema couldn't be read: the same.
-      await expect(
-        change("hooks.relay", { endpoint: { url: "https://relay.example.test" } }),
-      ).rejects.toThrow(NOT_CHECKED);
     } finally {
       LOOKUP_FAILS.clear();
     }
     expect(state()?.staged ?? []).toEqual([]);
     expect(fake.gateway.calls("config.patch")).toHaveLength(0);
+  });
+});
+
+describe("#794 round 3: only a switch or a choice waits, a refusal is a fixed sentence, a setting is named one way", () => {
+  it("1. every kind that is not a switch or a choice is refused, and nothing of its value is kept anywhere", async () => {
+    const { change, client, fake } = await settings();
+    const secret = "made-up-secret-7k2";
+    const cases: Array<[string, SettingValue]> = [
+      // An object, a list, free text and a number outside a fixed list.
+      ["hooks.relay", { endpoint: { header: secret } }],
+      ["hooks.names", [secret]],
+      ["hooks.note", secret],
+      ["hooks.limit", 7],
+      // A value not in the setting's list.
+      ["gateway.bind", secret],
+      ["gateway.port", 18799],
+      // Under a patterned map, a `$ref`, an `anyOf` that isn't only plain values.
+      ["hooks.byName.relay", secret],
+      ["hooks.either", secret],
+    ];
+    const errors: string[] = [];
+    for (const [path, value] of cases) {
+      const refused = await change(path, value).then(
+        () => null,
+        (error: unknown) => (error as Error).message,
+      );
+      expect(refused, path).not.toBeNull();
+      errors.push(refused!);
+    }
+    // Each is refused with the one fixed sentence.
+    expect(new Set(errors)).toEqual(new Set([CANT_CHANGE_HERE]));
+    expect(JSON.stringify(client.state)).not.toContain(secret);
+    expect(JSON.stringify(errors)).not.toContain(secret);
+    expect(JSON.stringify(fake.gateway.calls("config.patch"))).not.toContain(secret);
+    expect(client.state.gatewaySettings?.staged ?? []).toEqual([]);
+    // The bridge takes no object, list or long text for a setting at all.
+    const stamp = { gatewayId: "gateway-a", target: 1, hello: 1 };
+    for (const value of [{ header: secret }, [secret], "x".repeat(81)])
+      expect(() =>
+        parseBridgeCommand({
+          type: "changeGatewaySetting",
+          path: "hooks.relay",
+          value,
+          shown: { value: null, set: false },
+          stamp,
+        }),
+      ).toThrow();
+  });
+
+  it("1. a switch and a choice are staged, saved with one patch and read back", async () => {
+    const fake = settingsGateway();
+    (fake.config.gateway as Config).tls = { enabled: false };
+    const { change, client, state, shownStamp } = await settings({ fake });
+    await expect(change("gateway.tls.enabled", true)).resolves.toBe("staged");
+    await expect(change("gateway.bind", "lan")).resolves.toBe("staged");
+    await client.saveGatewaySettings(shownStamp());
+    const patches = fake.gateway.calls("config.patch") as Array<{ raw: string }>;
+    expect(patches).toHaveLength(1);
+    expect(JSON.parse(patches[0]!.raw)).toEqual({
+      gateway: { tls: { enabled: true }, bind: "lan" },
+    });
+    expect(state()?.save?.status).toBe("saved");
+  }, 15_000);
+
+  it("2. OpenClaw's refusal is the fixed sentence: a short secret, one split by spaces or over two lines reaches neither the state nor the bridge", async () => {
+    const fake = settingsGateway();
+    const { change, client, stamp, state } = await settings({ fake });
+    await change("gateway.bind", "tailnet");
+    for (const said of ["pw7kq", "madeup 12ab 34cd 56ef", "first line\nzq2-second-line"]) {
+      fake.gateway.handlers["config.patch"] = () => {
+        throw new GatewayError({
+          code: "INVALID_REQUEST",
+          message: `invalid config: ${said}`,
+          details: { issues: [{ path: "gateway.bind", message: said }] },
+        });
+      };
+      const refused = await client.saveGatewaySettings(stamp).then(
+        () => "",
+        (error: unknown) => (error as Error).message,
+      );
+      expect(refused).toBe(REFUSED);
+      expect(state()?.staged[0]?.issue).toBe(REFUSED);
+      expect(state()?.save?.error).toBe(REFUSED);
+      // Each made-up part of the secret, which nothing else in the state says.
+      for (const part of said.split(/\s+/).filter((each) => /\d/.test(each)))
+        expect(JSON.stringify(client.state), part).not.toContain(part);
+    }
+  });
+
+  it("3. the lookup's answer must name exactly the setting asked for", async () => {
+    const { change, client, fake } = await settings();
+    // A switch nobody has set yet, whose lookup answers for a choice that takes "lan".
+    ANSWERS_FOR["gateway.tls.enabled"] = "gateway.bind";
+    try {
+      await expect(change("gateway.tls.enabled", "lan")).rejects.toThrow(CANT_CHANGE_HERE);
+    } finally {
+      delete ANSWERS_FOR["gateway.tls.enabled"];
+    }
+    expect(client.state.gatewaySettings?.staged ?? []).toEqual([]);
+    expect(fake.gateway.calls("config.patch")).toHaveLength(0);
+  });
+
+  it("3. any other spelling of a setting is refused before the gateway is asked", async () => {
+    const { change, fake } = await settings();
+    const asked = fake.gateway.calls("config.schema.lookup").length;
+    for (const path of [
+      "gateway[bind]",
+      "gateway. bind",
+      "gateway.bind ",
+      "gateway..bind",
+      ".gateway.bind",
+      "gateway.*",
+      "hooks.mappings.0",
+      "gateway\\bind",
+    ])
+      await expect(change(path, "lan"), path).rejects.toThrow(
+        "That isn't a setting Clawtrate can change.",
+      );
+    expect(fake.gateway.calls("config.schema.lookup")).toHaveLength(asked);
+  });
+
+  it("3. a second choice for a setting already waiting replaces the first: one row, the newest", async () => {
+    const { change, state } = await settings();
+    await change("gateway.bind", "lan");
+    await change("gateway.bind", "tailnet");
+    expect(state()?.staged.map((each) => [each.path, each.value])).toEqual([
+      ["gateway.bind", "tailnet"],
+    ]);
   });
 });
 
@@ -862,16 +921,21 @@ const contexts = new WeakMap<
 const engineState = (engine: GatewaySettingsEngine) => contexts.get(engine)!;
 
 const config = { gateway: { port: 18790 } };
-const answers = (patch: () => unknown) => async (method: string) => {
+const answers = (patch: () => unknown) => async (method: string, params?: unknown) => {
   if (method === "config.get")
     return { config, hash: "h1", configRevisionHash: "r1", appliedConfigHash: "r1" };
-  if (method === "config.schema.lookup") return { reloadKind: "restart", children: [] };
+  if (method === "config.schema.lookup")
+    return {
+      path: (params as { path: string } | undefined)?.path,
+      reloadKind: "restart",
+      schema: NODES["gateway.port"]!.schema,
+    };
   if (method === "config.patch") return patch();
   throw new Error(method);
 };
 
 describe("#794: the engine's own guards", () => {
-  it("7. a refusal crosses the bridge only as the scrubbed, bounded words kept", async () => {
+  it("7. a refusal crosses the bridge only as the fixed sentence", async () => {
     const credential = "made-up-credential-1111";
     const raw = `invalid config: gateway.port rejected for ${credential}`;
     const { engine, state } = engineWith({
@@ -887,9 +951,8 @@ describe("#794: the engine's own guards", () => {
     );
     expect(refused).toBeInstanceOf(Error);
     expect(refused).not.toBeInstanceOf(GatewayProtocolRequestError);
-    expect((refused as Error).message).toBe(
-      "invalid config: gateway.port rejected for [credential]",
-    );
+    // OpenClaw's own words never cross: the fixed sentence does.
+    expect((refused as Error).message).toBe(REFUSED);
     expect(JSON.stringify(state())).not.toContain(credential);
   });
 
@@ -901,10 +964,10 @@ describe("#794: the engine's own guards", () => {
       return { ok: true, hash: "h2" };
     });
     const { engine, state } = engineWith({
-      request: async (method) => {
+      request: async (method, params) => {
         // The grant goes while the save reads the config.
         if (method === "config.get" && state().staged.length > 0) admin = false;
-        return plain(method);
+        return plain(method, params);
       },
       admin: () => admin,
     });
@@ -973,9 +1036,9 @@ describe("#794 round 2: the engine's guards at Save", () => {
       return { ok: true, hash: "h2" };
     });
     const { engine, state } = engineWith({
-      request: async (method) => {
+      request: async (method, params) => {
         if (method === "config.get" && during) during();
-        return plain(method);
+        return plain(method, params);
       },
     });
     await engine.change("gateway.port", 18800, { value: 18790, set: true });
