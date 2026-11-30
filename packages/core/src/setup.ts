@@ -344,8 +344,7 @@ export type SetupState = {
  * leads to and when it expires, or why it can't be used. Never the code or its token.
  */
 export type SetupCodeRead =
-  | { kind: "ready"; host: string; expiresAtMs: number }
-  | { kind: SetupCodeProblem };
+  { kind: "ready"; host: string; expiresAtMs: number } | { kind: SetupCodeProblem };
 
 /** Why a pasted code's connect ended without a pairing, each said in fixed copy. */
 export type SetupCodeFailure =
