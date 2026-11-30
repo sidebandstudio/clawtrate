@@ -529,12 +529,15 @@ describe("#794: what a change and its save may write, and what the foot may say"
     const plain = fake.gateway.handlers["config.get"]!;
     const get = held(plain);
     fake.gateway.handlers["config.get"] = get.handler;
-    const first = client.saveGatewaySettings(stamp);
-    const second = client.saveGatewaySettings(stamp);
+    // Both pressed together; each outcome is taken as it comes.
+    const settled = Promise.allSettled([
+      client.saveGatewaySettings(stamp),
+      client.saveGatewaySettings(stamp),
+    ]);
     await until(() => get.waiting() >= 1);
     fake.gateway.handlers["config.get"] = plain;
     get.release();
-    const outcomes = await Promise.allSettled([first, second]);
+    const outcomes = await settled;
     expect(outcomes.map((each) => each.status).sort()).toEqual(["fulfilled", "rejected"]);
     expect(
       outcomes.flatMap((each) => (each.status === "rejected" ? [String(each.reason)] : [])),
