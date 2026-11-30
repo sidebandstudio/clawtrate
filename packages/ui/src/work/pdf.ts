@@ -94,17 +94,21 @@ export async function openPdf(bytes: Uint8Array): Promise<PdfFile> {
   }
 }
 
-/** Draw one page into a canvas `width` CSS pixels wide, sharp on this screen. */
-export async function drawPage(
+/**
+ * Draw one page into a canvas `width` CSS pixels wide, sharp on this screen. `cancel` stops a
+ * drawing still under way, so a newer one may use the same canvas.
+ */
+export function drawPage(
   page: PDFPageProxy,
   canvas: HTMLCanvasElement,
   width: number,
-): Promise<void> {
+): { done: Promise<void>; cancel: () => void } {
   const base = page.getViewport({ scale: 1 });
   const ratio = Math.min(globalThis.devicePixelRatio || 1, 2);
   const viewport = page.getViewport({ scale: (width / base.width) * ratio });
   canvas.width = Math.floor(viewport.width);
   canvas.height = Math.floor(viewport.height);
   canvas.style.aspectRatio = `${base.width} / ${base.height}`;
-  await page.render({ canvas, viewport, annotationMode: 0 }).promise;
+  const task = page.render({ canvas, viewport, annotationMode: 0 });
+  return { done: task.promise, cancel: () => task.cancel() };
 }

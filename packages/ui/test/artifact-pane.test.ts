@@ -416,11 +416,11 @@ describe("F-307: a PDF's content is untrusted", () => {
       getViewport: ({ scale }: { scale: number }) => ({ width: 200 * scale, height: 100 * scale }),
       render: (options: { annotationMode: number }) => {
         rendered.push(options);
-        return { promise: Promise.resolve() };
+        return { promise: Promise.resolve(), cancel: () => {} };
       },
     };
     const canvas = { width: 0, height: 0, style: {} as Record<string, string> };
-    await drawPage(page as never, canvas as never, 400);
+    await drawPage(page as never, canvas as never, 400).done;
     // 0 is pdf.js's AnnotationMode.DISABLE: no link, form or widget is drawn or made live.
     expect(rendered.map((options) => options.annotationMode)).toEqual([0]);
     expect(canvas.width).toBe(400);

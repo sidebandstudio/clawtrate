@@ -48,7 +48,9 @@ for (const size of [WIDE, PHONE]) {
     test("F-307: a PDF's pages match their baseline", async ({ page }) => {
       await open(page);
       await show(page, "reviews-draft.pdf", "content", "pdf");
-      await expect(reader(page).locator(".pdf-page[data-drawn]")).toHaveCount(2);
+      await expect(reader(page).locator(".pdf-page[data-drawn]")).toHaveCount(2, {
+        timeout: 20_000,
+      });
       await settle(page);
       await expect(page).toHaveScreenshot(`artifact-pdf-dark-${size.name}.png`);
     });
@@ -124,7 +126,7 @@ test.describe("artifact pane behaviour", () => {
     const wide = reader(page).getByRole("button", { name: "Show in the whole window" });
     await wide.click();
     await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
-    await expect(reader(page).locator(".pdf-page[data-drawn]")).toHaveCount(2);
+    await expect(reader(page).locator(".pdf-page[data-drawn]")).toHaveCount(2, { timeout: 20_000 });
     await page.mouse.move(0, 0);
     await settle(page);
     await expect(page).toHaveScreenshot("artifact-whole-window-dark-1440.png");

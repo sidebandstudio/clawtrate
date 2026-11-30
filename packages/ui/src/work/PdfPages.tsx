@@ -12,6 +12,15 @@ import { drawPage, openPdf, type PdfFile } from "./pdf.ts";
 /** How far beyond the view a page is drawn ahead, and kept once drawn. */
 const NEAR = "1200px 0px";
 
+/** The nearest ancestor that scrolls, or null for the window. */
+function scrollerOf(element: HTMLElement): HTMLElement | null {
+  for (let at = element.parentElement; at; at = at.parentElement) {
+    const { overflowY } = getComputedStyle(at);
+    if (overflowY === "auto" || overflowY === "scroll") return at;
+  }
+  return null;
+}
+
 export function PdfPages({
   data,
   name,
@@ -108,9 +117,11 @@ function PdfPage({
   useEffect(() => {
     const item = itemRef.current;
     if (!item) return;
+    // Measured against the pane's own scrolling area: the window's margin doesn't reach past
+    // what the pane clips, so pages just below its view would wait until scrolled to.
     const observer = new IntersectionObserver(
       ([entry]) => setNear(entry?.isIntersecting ?? false),
-      { rootMargin: NEAR },
+      { root: scrollerOf(item), rootMargin: NEAR },
     );
     observer.observe(item);
     return () => observer.disconnect();
@@ -126,15 +137,22 @@ function PdfPage({
       return;
     }
     let live = true;
+    let drawing: ReturnType<typeof drawPage> | null = null;
     void file
       .page(number)
-      .then((page) => (live ? drawPage(page, canvas, width) : undefined))
+      .then((page) => {
+        if (!live) return;
+        drawing = drawPage(page, canvas, width);
+        return drawing.done;
+      })
       .then(() => {
         if (live) setDrawnAt(width);
       })
       .catch(() => {});
     return () => {
       live = false;
+      // A drawing still under way ends, so the next one (a new width) can use the canvas.
+      drawing?.cancel();
     };
   }, [file, number, near, width]);
 
@@ -143,7 +161,7 @@ function PdfPage({
     try {
       const page = await file.page(number);
       const fit = Math.min(window.innerWidth, 1600);
-      await drawPage(page, canvas, fit);
+      await drawPage(page, canvas, fit).done;
       setLarge(canvas.toDataURL("image/png"));
     } catch {
       // A page that can't be drawn larger stays as it is in the pane.
