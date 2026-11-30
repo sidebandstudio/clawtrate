@@ -9,6 +9,7 @@ import {
   updateNoticeScope,
   type Bot,
   type ClawtrateState,
+  type SidebarPrefs,
   type Task,
 } from "@clawtrate/core";
 import { gatewayOwnsUnread } from "./presentation/access.ts";
@@ -47,6 +48,8 @@ export type HomeModel = {
   pinned: BotRow[];
   rows: BotRow[];
   sections: Array<{ name: string; rows: BotRow[] }>;
+  /** Hidden bots, apart at the foot: they keep working (F-027). */
+  hidden: BotRow[];
 };
 
 /** No arrangement on the gateway: no pins, nothing hidden, the most recent activity first. */
@@ -127,19 +130,21 @@ export function botRow(
 
 /**
  * Home: pinned bots as tiles, then the rows, then the user's sections, in the
- * arrangement the gateway keeps for its user, ordered by recent activity.
- * Hidden bots are not listed, nor, as on the desktop (F-562), the gateway's own
- * bot while another exists and "Show the gateway's own bot" is off: it comes
- * back while one of its tasks waits on the person, and stays while the person
- * keeps it (`kept`, `keptAfterOpening`).
+ * arrangement shown (`arrangement`: the gateway's for its user by default, or
+ * this phone's own, components/BotActions.tsx), ordered by recent activity.
+ * Hidden bots are apart, for the foot. Not listed, as on the desktop (F-562), is
+ * the gateway's own bot while another exists and "Show the gateway's own bot"
+ * is off: it comes back while one of its tasks waits on the person, and stays
+ * while the person keeps it (`kept`, `keptAfterOpening`).
  */
 export function homeModel(
   state: ClawtrateState,
   seen: SeenMap,
   now: number,
   kept: string | null = null,
+  arrangement: SidebarPrefs | null = state.sidebar?.prefs ?? null,
 ): HomeModel {
-  const prefs = state.sidebar?.prefs ? fromSidebar(state.sidebar.prefs, "recent") : DEFAULT_PREFS;
+  const prefs = arrangement ? fromSidebar(arrangement, "recent") : DEFAULT_PREFS;
   const arranged = arrange(listedBots(state, kept), listedTasks(state, kept), prefs);
   const unreadSeen = unreadSeenOnPhone(state, seen);
   const row = (bot: Bot) => botRow(state, bot, seen, now, unreadSeen);
@@ -150,6 +155,7 @@ export function homeModel(
       name: section.name,
       rows: section.bots.map(row),
     })),
+    hidden: arranged.hidden.map(row),
   };
 }
 

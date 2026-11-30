@@ -212,6 +212,16 @@ describe("the plugins the app carries", () => {
       expect(digest).toMatch(/^[0-9a-f]{64}$/);
   });
 
+  it("records voice 0.1.0 on OpenClaw 2026.11.12 with the digest its gateway reported", () => {
+    // plugins.setEnabled's runtime.sourceDigests on a development gateway of 2026.11.12, the same
+    // digest 2026.10.6, 2026.11.10 and 2026.11.11 reported for this packing.
+    const record = readRecord();
+    expect(record.openclaw).toContain("2026.11.12");
+    expect(record.plugins["clawtrate-voice"]!.sourceDigests["2026.11.12"]).toBe(
+      "99dfd0ed8aedfd66ca983024dc0bd56510358a3236b8530d1943eb722556c760",
+    );
+  });
+
   it("records every capability group the voice plugin's manifest declares", () => {
     const out = temp();
     const [voice] = packCarried(out).plugins;

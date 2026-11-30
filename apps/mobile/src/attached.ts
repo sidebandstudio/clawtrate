@@ -10,9 +10,16 @@
 // copy whose content isn't the size it was chosen at goes back marked unreadable. Forget ends
 // what was under way: a pick or a send that lands after it keeps nothing, and deletes its copies.
 // A deleted task's draft goes the same way on its own (`drop`): its files and their copies, and
-// a pick or send for that draft that lands after it; every other draft's are as they were.
+// a pick or send for that draft that lands after it; every other draft's are as they were. Files
+// a held message holds are written to new copies before it is given back to be edited (`copy`),
+// all of them or none, so a draft still holds no file's content and a failed write loses none.
 
-import { validateAttachmentMeta, type AttachmentStore } from "@clawtrate/core";
+import {
+  validateAttachmentMeta,
+  type AttachmentInfo,
+  type AttachmentStore,
+  type OutgoingAttachment,
+} from "@clawtrate/core";
 import type { PickedFile, Pickers } from "./host/pickers.ts";
 import { ATTACH_WORDS } from "./presentation/attachments.ts";
 
@@ -56,6 +63,12 @@ export type Attached = {
    * nothing comes back, the copies are deleted, and `Forgotten` is thrown.
    */
   send<T>(draft: string, deliver: (ids: string[]) => Promise<T>): Promise<T>;
+  /**
+   * The files a held message holds, each written to a new copy of the app's own before the message
+   * is taken back to be edited: all of them, or, one failing, none, the copies deleted and the
+   * error thrown, so the message keeps its files.
+   */
+  copy(files: readonly OutgoingAttachment[]): Promise<Copies>;
   /** Forget every draft's files: the gateway is forgotten. */
   forget(): void;
   /** A deleted task's files where its draft was: as Forget, for that draft alone. */
@@ -88,9 +101,26 @@ class Unread extends Error {
   }
 }
 
+/** A held message's files, copied to be edited (`Attached.copy`). */
+export type Copies = {
+  /**
+   * The message was taken back: its files join a draft, after any it has, and core's store lets go
+   * of the ones the take back held (`held`). A Forget, or a drop of that draft, since the copies
+   * began keeps none.
+   */
+  keep(draft: string, held: readonly AttachmentInfo[]): void;
+  /** The message stays: the copies are deleted. */
+  discard(): void;
+};
+
+/** The bytes a base64 text holds. */
+const sizeOf = (content: string) =>
+  (content.length / 4) * 3 - (content.endsWith("==") ? 2 : content.endsWith("=") ? 1 : 0);
+
 export function createAttached(
   store: AttachmentStore,
-  pickers: Pick<Pickers, "read" | "remove">,
+  /** Without `write`, a file given back to be edited comes back marked unreadable. */
+  pickers: Pick<Pickers, "read" | "remove"> & Partial<Pick<Pickers, "write">>,
 ): Attached {
   const drafts = new Map<string, readonly Chip[]>();
   const listeners = new Set<() => void>();
@@ -193,6 +223,40 @@ export function createAttached(
         }
         throw error;
       }
+    },
+    copy: async (files) => {
+      const at = generation;
+      const written: PickedFile[] = [];
+      const discard = () => {
+        for (const file of written) pickers.remove(file.uri);
+      };
+      try {
+        for (const file of files) {
+          if (!pickers.write) throw new Error("No copies are written here.");
+          const uri = await pickers.write(file.content);
+          written.push({
+            name: file.fileName,
+            mimeType: file.mimeType,
+            bytes: sizeOf(file.content),
+            uri,
+          });
+        }
+      } catch (error) {
+        discard();
+        throw error;
+      }
+      return {
+        keep: (draft, held) => {
+          store.release(held.map((file) => file.id));
+          if (ended(draft, at)) return discard();
+          if (written.length === 0) return;
+          put(draft, [
+            ...get(draft),
+            ...written.map((file): Chip => ({ key: `file-${(next += 1)}`, ...file, error: null })),
+          ]);
+        },
+        discard,
+      };
     },
     forget: () => {
       generation += 1;

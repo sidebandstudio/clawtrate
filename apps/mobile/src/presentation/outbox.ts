@@ -3,7 +3,9 @@
 // the raised fill until the gateway accepts it and in your colour then, with a line under it
 // while its delivery needs saying; once history holds it, core takes it out of the outbox as the
 // history row comes in, so it shows exactly once. Messages that wait (queued, held, not sent
-// after a Stop) come last, where the desktop's shelf is. A new task's first message shows the
+// after a Stop) come last, where the desktop's shelf is, with its actions: Queued, Send now (not
+// while the run stops or a question is pending) and Cancel; Held, Edit and Cancel; Not sent,
+// Send and Remove; Couldn't start, Try again and Delete. A new task's first message shows the
 // same way while core creates the task (`creationRow`). VoiceOver hears each message's own state
 // as it changes (`spokenState`). Where the connection doesn't write, only the buttons that take
 // a message away stay. The words are the desktop's (packages/ui/src/LiveTurn.tsx, Composer.tsx's
@@ -21,12 +23,18 @@ import {
   couldNotStart,
   endingOf,
   outgoingBubbles,
+  questionPending,
   shelfMessages,
 } from "../../../../packages/ui/src/live.ts";
 import type { ChatRow } from "../transcript.ts";
 
 /** Core's commands for a message in the outbox. */
-export type MessageCommand = "retryMessage" | "deleteMessage" | "cancelQueued";
+export type MessageCommand =
+  "retryMessage" | "deleteMessage" | "cancelQueued" | "sendQueuedNow" | "takeBackMessage";
+
+/** The commands that only take a message away: they send nothing, so they need no write. */
+const TAKES_AWAY: ReadonlySet<MessageCommand> = new Set(["deleteMessage", "cancelQueued"]);
+export const takesAway = (command: MessageCommand) => TAKES_AWAY.has(command);
 /** What a new task's first message offers while core creates the task, and once it has. */
 export type CreationCommand = "retryCreation" | "dismissCreation" | "openTask" | "showTasks";
 
@@ -86,15 +94,17 @@ const RESEND: OutgoingAction[] = [
 
 /**
  * One message of the outbox as the chat draws it; `writes` false keeps only what takes it away.
- * A held one says where to answer: above, when `answersHere`, else on the computer.
+ * A held one says where to answer: above, when `answersHere`, else on the computer. A queued one
+ * offers Send now only when `sendNow`: not while the run stops or a question is pending.
  */
 export function outgoingRow(
   message: OutgoingMessage,
   connected: boolean,
   writes = true,
   answersHere = false,
+  sendNow = false,
 ): OutgoingRow {
-  const row = drawnRow(message, connected, answersHere);
+  const row = drawnRow(message, connected, answersHere, sendNow);
   const W = OUTBOX_WORDS;
   return {
     ...row,
@@ -103,11 +113,16 @@ export function outgoingRow(
       : message.status === "held"
         ? `${W.held}. ${answersHere ? W.answerAbove : W.answerElsewhere}`
         : (row.caption ?? W.sending),
-    actions: writes ? row.actions : row.actions.filter((a) => a.command !== "retryMessage"),
+    actions: writes ? row.actions : row.actions.filter((a) => takesAway(a.command)),
   };
 }
 
-function drawnRow(message: OutgoingMessage, connected: boolean, answersHere: boolean): OutgoingRow {
+function drawnRow(
+  message: OutgoingMessage,
+  connected: boolean,
+  answersHere: boolean,
+  sendNow: boolean,
+): OutgoingRow {
   const row: OutgoingRow = {
     kind: "outgoing",
     id: message.id,
@@ -160,13 +175,23 @@ function drawnRow(message: OutgoingMessage, connected: boolean, answersHere: boo
         ],
       };
     case "queued":
-      return { ...row, caption: W.queued, actions: [{ label: "Cancel", command: "cancelQueued" }] };
+      return {
+        ...row,
+        caption: W.queued,
+        actions: [
+          ...(sendNow ? [{ label: "Send now", command: "sendQueuedNow" } as const] : []),
+          { label: "Cancel", command: "cancelQueued" },
+        ],
+      };
     case "held":
       return {
         ...row,
         caption: W.held,
         reason: answersHere ? W.answerAbove : W.answerElsewhere,
-        actions: [{ label: "Cancel", command: "cancelQueued" }],
+        actions: [
+          { label: "Edit", command: "takeBackMessage" },
+          { label: "Cancel", command: "cancelQueued" },
+        ],
       };
     default:
       return row;
@@ -322,12 +347,16 @@ export function withOutgoing(
     before.set(at, [...(before.get(at) ?? []), row(message)]);
   }
   const ending = endingRow(transcript, bot);
+  // Send now steers into the run, so not while it stops or a question holds every message.
+  const sendNow = active?.state !== "stopping" && !questionPending(transcript, active);
   return [
     ...rows.slice(0, end).flatMap((each, at) => [...(before.get(at) ?? []), each]),
     ...(before.get(end) ?? []),
     ...steers.map(row),
     ...(ending ? [ending] : []),
     ...rows.slice(end),
-    ...shelfMessages(transcript).map(row),
+    ...shelfMessages(transcript).map((message) =>
+      outgoingRow(message, connected, writes, answersHere, sendNow),
+    ),
   ];
 }
