@@ -88,7 +88,7 @@ function render(
 const button = (html: string, name: string) =>
   new RegExp(`<button[^>]*>${name}</button>`).exec(html)?.[0] ?? null;
 
-describe("#794: Settings › OpenClaw's foot", () => {
+describe("F-620: Settings › OpenClaw's foot", () => {
   it("shows nothing while nothing waits and nothing was written", () => {
     expect(render(undefined)).toBe("<footer></footer>");
     expect(render({ gatewayId: null, staged: [], save: null })).toBe("<footer></footer>");

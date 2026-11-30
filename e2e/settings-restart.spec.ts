@@ -203,7 +203,7 @@ test.afterAll(async () => {
   }
 });
 
-test("#794: a change that restarts OpenClaw waits for Save and restart, and comes back applied", async () => {
+test("F-620: a change that restarts OpenClaw waits for Save and restart, and comes back applied", async () => {
   test.setTimeout(APPLIED_MS + 60_000);
   const next = `/c794-${randomBytes(3).toString("hex")}`;
   expect(await stage(next)).toMatchObject({ ok: true, value: "staged" });
@@ -226,7 +226,7 @@ test("#794: a change that restarts OpenClaw waits for Save and restart, and come
   await page.keyboard.press("Escape");
 });
 
-test("#794: two Saves sent together write once", async () => {
+test("F-620: two Saves sent together write once", async () => {
   test.setTimeout(APPLIED_MS + 60_000);
   const next = `/c794-${randomBytes(3).toString("hex")}`;
   expect(await stage(next)).toMatchObject({ ok: true, value: "staged" });
@@ -242,7 +242,7 @@ test("#794: two Saves sent together write once", async () => {
     .toEqual({ value: next, applied: true });
 });
 
-test("#794: a Save from before a reconnect sends nothing on the connection that replaced it", async () => {
+test("F-620: a Save from before a reconnect sends nothing on the connection that replaced it", async () => {
   test.setTimeout(APPLIED_MS * 2 + 60_000);
   // Back on a settled connection after the last restart.
   await expect.poll(async () => (await stampNow()).hello, { timeout: APPLIED_MS }).not.toBeNull();

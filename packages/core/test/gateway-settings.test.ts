@@ -162,7 +162,7 @@ function held<T>(handler: (params: unknown) => T) {
   };
 }
 
-describe("#794: OpenClaw's settings: changes that restart wait for one Save and restart", () => {
+describe("F-620: OpenClaw's settings: changes that restart wait for one Save and restart", () => {
   it("a restart change waits in the foot with its baseline; a hot change applies at once", async () => {
     const { change, fake, state } = await settings();
     await expect(change("gateway.controlUi.basePath", "/c794")).resolves.toBe("staged");
