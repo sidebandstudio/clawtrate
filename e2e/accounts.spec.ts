@@ -760,29 +760,49 @@ test("F-474: a browser sign-in with the code pasted back lands where the screen 
   await paste.fill(answered.code);
   // Answered while other bots' refreshing reads are out (#1008): main's own read confirms it.
   const reads = readsUnderTheSave(["chooser", "maple", "marlow", "otto", "pip"]);
-  await settings.getByRole("button", { name: "Continue" }).click();
-  await expect(settings.getByRole("heading", { name: "Connected to Acme" })).toBeVisible({
-    timeout: 30_000,
-  });
-  const refused = await reads.stop();
+  let refused: number;
+  try {
+    await settings.getByRole("button", { name: "Continue" }).click();
+    await expect(settings.getByRole("heading", { name: "Connected to Acme" })).toBeVisible({
+      timeout: 30_000,
+    });
+  } finally {
+    // Whatever threw above, the reads end here, not in teardown.
+    refused = await reads.stop();
+  }
   // Said only when known, and then true: another bot's refreshed view lists it as inherited.
   // This check's own read can meet the same refusal, which on 2026.11.11 and later can last minutes
   // (#1292): asked again until the gateway answers. If it never does, only that refusal may stand.
   if ((await landedSaid(settings, refused, /^Every bot can use it/)) !== "unknown") {
-    let seen: string | undefined;
+    // Answers kept apart from refusals: a later refusal never hides an earlier answer.
+    const answers: Array<string | undefined> = [];
+    const errors: string[] = [];
+    let refusals = 0;
     await expect
       .poll(
         async () =>
           await view("otto", "acme").then(
-            (each) => (seen = each?.profiles.find((p) => p.profileId === "acme:browse")?.source),
-            (error: unknown) =>
-              (seen = /superseded/.test(String(error)) ? "refused" : String(error)),
+            (each) => {
+              const source = each?.profiles.find((p) => p.profileId === "acme:browse")?.source;
+              answers.push(source);
+              return source;
+            },
+            (error: unknown) => {
+              if (/superseded/.test(String(error))) refusals += 1;
+              else errors.push(String(error));
+              return undefined;
+            },
           ),
         { timeout: 45_000, intervals: [1_000, 2_000, 4_000, 8_000] },
       )
       .toBe("inherited")
       .catch(() => {
-        expect(seen, "otto's view, or only the gateway's lasting refusal").toBe("refused");
+        // Only when every read that completed was refused as superseded.
+        expect({ answers, errors }, "otto's view, or only the gateway's lasting refusal").toEqual({
+          answers: [],
+          errors: [],
+        });
+        expect(refusals).toBeGreaterThan(0);
         test.info().annotations.push({ type: "#1008", description: "otto's view stayed refused" });
       });
   }
@@ -810,12 +830,17 @@ test("F-474 F-475: an API key typed into the key path reaches the gateway once a
   await field.fill(TYPED_KEY);
   // Saved while other bots' refreshing reads are out (#1008): main's own read confirms it.
   const reads = readsUnderTheSave(["chooser", "maple", "marlow", "otto", "pip"]);
-  await settings.getByRole("button", { name: "Save key" }).click();
-  await expect(field).toHaveCount(0, { timeout: 30_000 });
-  await expect(settings.getByRole("heading", { name: "Key saved" })).toBeVisible({
-    timeout: 30_000,
-  });
-  const refused = await reads.stop();
+  let refused: number;
+  try {
+    await settings.getByRole("button", { name: "Save key" }).click();
+    await expect(field).toHaveCount(0, { timeout: 30_000 });
+    await expect(settings.getByRole("heading", { name: "Key saved" })).toBeVisible({
+      timeout: 30_000,
+    });
+  } finally {
+    // Whatever threw above, the reads end here, not in teardown.
+    refused = await reads.stop();
+  }
   await landedSaid(settings, refused, /^Every bot can use it/);
   expect(
     (await view("main", "acme"))?.profiles.find((p) => p.profileId === "acme:typed")?.type,

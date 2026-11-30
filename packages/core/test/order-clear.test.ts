@@ -2481,7 +2481,7 @@ describe("#1234: Unlock waits a moment for a newer read of the bot", () => {
       }
       return status(params);
     };
-    let check: Promise<void> | null = null;
+    let check: Promise<void>;
     let pressed: Promise<unknown>;
     if (options.older) {
       // A read sent before Unlock's own, still out when Unlock decides.
@@ -2509,7 +2509,7 @@ describe("#1234: Unlock waits a moment for a newer read of the bot", () => {
 
   it("the newer read answers as Unlock read it: sent, once", async () => {
     const { client, accounts, pressed, check, sends, answer } = await waiting();
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await new Promise<void>((resolve) => setTimeout(resolve, 150));
     expect(sends()).toBe(0);
     expect(accounts().clear?.status).toBe("sending");
     answer("as-is");
