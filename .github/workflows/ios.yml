@@ -118,8 +118,8 @@ jobs:
       fail-fast: false
       matrix:
         job: ${{ fromJSON(needs.resolve.outputs.check && '["check"]' || '[1, 2, 3, 4, 5, 6]') }}
-    # About 1.6 times the longest job's expected time on GitHub's runner.
-    timeout-minutes: 150
+    # About 1.25 times the longest job seen on GitHub's runner, 143 minutes on a loaded one.
+    timeout-minutes: 180
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       CLAWTRATE_IOS_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-27-0
