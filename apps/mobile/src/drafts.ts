@@ -21,10 +21,13 @@
 // front (`bodyOf`); a send refused, or held when iOS ended the app, comes back first in the field
 // with its own chip, in the same store change that stops holding it, and a chip chosen meanwhile
 // becomes its text after them (`returnedDraft`), so the send pressed first goes as it was.
+// The reply each send was pressed with is kept with it in memory only, while it is held, so Edit
+// puts back exactly what Send was pressed with (`pressed`).
 // The kept drafts are one stored item, written again after each change, one write at a time, so
 // a later draft is never overwritten by an earlier one.
 
 import type { ClawtrateState, ConnectionState, KeyValueStore, MenuRow } from "@clawtrate/core";
+import type { ReplyTarget } from "./presentation/message-actions.ts";
 import { sentText } from "../../../packages/ui/src/menu-rows.ts";
 
 /** The stored item that holds every draft, oldest first. */
@@ -68,11 +71,20 @@ export type Held = {
    */
   back(): void;
   /**
+   * Start as new task, from a task's draft: they come back to it, as `back` brings them, once
+   * core's creation of them is refused for certain, whenever that is; until then they stay with
+   * the creation, which may yet be made (`tracked`).
+   */
+  backIfRefused(): void;
+  /**
    * Nothing of them comes back to the draft: a task creation core keeps a record of has them and
    * says what became of them, or the draft was forgotten or dropped since.
    */
   tracked(): boolean;
 };
+
+/** What a Send was pressed with: the words apart from their chip, the chip, and the reply's quote. */
+export type Pressed = { words: string; chip: MenuRow | null; quote: ReplyTarget | null };
 
 export type Drafts = {
   /** The draft for a key (`draftKey`): "" when there is none, or until `ready`. */
@@ -94,9 +106,19 @@ export type Drafts = {
   lostFiles(key: string): boolean;
   /**
    * Keep words being sent from this draft, and the `chip` sent in front of them; `bot` for a new
-   * task's first message, `files` the number of files sent with them. They leave the draft.
+   * task's first message, `files` the number of files sent with them, `quote` the reply they were
+   * pressed as. They leave the draft.
    */
-  hold(key: string, text: string, bot?: string, files?: number, chip?: MenuRow | null): Held;
+  hold(
+    key: string,
+    text: string,
+    bot?: string,
+    files?: number,
+    chip?: MenuRow | null,
+    quote?: ReplyTarget | null,
+  ): Held;
+  /** What the message `id`, still held here, was pressed with (`hold`); null when not known. */
+  pressed(id: string): Pressed | null;
   /**
    * A deleted task's draft (`draftKey`) and the words held from it go: none is sent or brought back
    * on a later launch.
@@ -212,6 +234,12 @@ type Holding = {
   files: number;
   /** Forget or Drop ended the draft they came from: nothing of them comes back. */
   ended: boolean;
+  /** The reply Send was pressed with; in memory only. */
+  quote: ReplyTarget | null;
+  /** Their creation refused for certain, they come back to the draft (`backIfRefused`). */
+  backIfRefused: boolean;
+  /** They came back so. */
+  cameBack: boolean;
 };
 
 export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts {
@@ -390,6 +418,14 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       notify();
     });
 
+  /** Held words back in the draft `key`, first in the field, with their chip (`returnedDraft`). */
+  const bringBack = (each: Holding, key: string) => {
+    const now = { text: get(key), chip: chips.get(key) ?? null };
+    const draft = returnedDraft(now, [{ words: each.text, chip: each.chip }]);
+    assign(key, draft.text);
+    assignChip(key, draft.chip);
+  };
+
   /** Who the gateway is, and what became of each send. */
   const follow = () => {
     const { connection, transcripts, creations } = state!.get();
@@ -418,6 +454,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     }
     const before = held.length;
     let moved = false;
+    const refused: Holding[] = [];
     held = held.filter((each) => {
       if (each.id === null && each.bot !== null) {
         // A new task's first message: the creation core made of it, by core's own match.
@@ -432,6 +469,10 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       if (each.id === null) return true;
       const creation = creations.find((c) => c.id === each.id);
       each.recorded = !!creation;
+      if (each.backIfRefused && creation?.status === "failed") {
+        refused.push(each);
+        return false;
+      }
       if (each.task === null) {
         if (creation && creation.status !== "created") return true;
         // Created: its first message, under the creation's id, is in the new task's outbox.
@@ -454,6 +495,11 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
         transcript?.status === "ready" && loadedFrom.get(transcript.items) === gatewayOf(each.key)
       );
     });
+    for (const each of refused) {
+      each.cameBack = true;
+      bringBack(each, each.key);
+    }
+    if (refused.length > 0) changed = true;
     if (changed || moved || held.length !== before) void write();
     if (changed) notify();
   };
@@ -491,8 +537,12 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       return { key: draftKey({ gatewayId: shown, target: connection.target }, task) };
     },
     returned: (key) => returned.has(key),
+    pressed: (id) => {
+      const each = held.find((one) => one.id === id);
+      return each ? { words: each.text, chip: each.chip, quote: each.quote } : null;
+    },
     lostFiles: (key) => lost.has(key),
-    hold: (key, text, bot, files = 0, chip = null) => {
+    hold: (key, text, bot, files = 0, chip = null, quote = null) => {
       const each: Holding = {
         key,
         text,
@@ -503,6 +553,9 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
         recorded: false,
         files,
         ended: false,
+        quote,
+        backIfRefused: false,
+        cameBack: false,
       };
       held.push(each);
       const lostAt = lost.delete(key) ? clears : null;
@@ -523,14 +576,16 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
           void write();
         },
         back: () => {
+          // Refused for certain, they came back as core said so (`backIfRefused`): not twice.
+          if (each.cameBack) return;
           if (lostAt === clears && held.includes(each)) loseFiles(key);
           held = held.filter((other) => other !== each);
-          const now = { text: get(key), chip: chips.get(key) ?? null };
-          const draft = returnedDraft(now, [{ words: each.text, chip: each.chip }]);
-          assign(key, draft.text);
-          assignChip(key, draft.chip);
+          bringBack(each, key);
           void write();
           notify();
+        },
+        backIfRefused: () => {
+          each.backIfRefused = true;
         },
         tracked: () => (each.recorded && held.includes(each)) || each.ended,
       };

@@ -61,9 +61,10 @@ export type SidebarPrefs = {
 
 export type SidebarState = {
   /**
-   * `unknown` until read; `ok` when the gateway keeps the user's preferences
-   * (`prefs` null while it holds no arrangement yet); `unavailable` when this
-   * connection has no durable user (`no_durable_identity`) or the read failed.
+   * `unknown` until read, and while a read fails; `ok` when the gateway keeps
+   * the user's preferences (`prefs` null while it holds no arrangement yet);
+   * `unavailable` when this connection has no durable user
+   * (`no_durable_identity`).
    */
   status: "unknown" | "ok" | "unavailable";
   prefs: SidebarPrefs | null;

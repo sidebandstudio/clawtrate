@@ -1,0 +1,478 @@
+// What the iPhone's search screen shows for a query (docs/design/search.md, sections 4, 7, 8,
+// 10, 11 and 12; `src/presentation/search.ts`): for the chosen scope, only the groups that found
+// something, in section 5's order, cut short with "See all" in All and "Show all" in a scope; a
+// group's failure, stale and indexing lines; the status lines; what the live region says; and
+// every name, title, snippet, address and gateway message scrubbed before it matches or draws.
+
+import {
+  initialState,
+  type Bot,
+  type ClawtrateState,
+  type MessageSearch,
+  type Task,
+  type Transcript,
+  mapHistory,
+  RawTable,
+  runsFromHistory,
+} from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import { rowTime } from "../../../packages/ui/src/format.ts";
+import { withoutSaidErrors } from "../../../packages/ui/src/live.ts";
+import {
+  dayAndTime,
+  openingOutcome,
+  type MessagesState,
+} from "../../../packages/ui/src/search/rules.ts";
+import { createSecrets, REDACTED } from "../src/host/secrets.ts";
+import {
+  drawnHere,
+  searchView,
+  type SearchInput,
+  type SearchRow,
+} from "../src/presentation/search.ts";
+
+const SECRET = "device-token-7f3a9c2e";
+/** A credential with a run of white space in it, as a bootstrap token may be. */
+const SPACED = "boot  strap-51ee";
+// The phone's own scrubbing, holding the two credentials.
+const secrets = createSecrets();
+secrets.learn("connection", JSON.stringify({ url: "wss://home.example:18789", token: SPACED }));
+secrets.learn("deviceToken:wss://home.example:18789", JSON.stringify({ token: SECRET }));
+const { redact, excerpt: redactExcerpt } = secrets;
+const NOW = Date.UTC(2026, 10, 16, 15, 0);
+/** A row's time `minutes` before now, in this run's zone and locale. */
+const ago = (minutes: number) => rowTime(NOW - minutes * 60_000, NOW);
+
+const bot = (id: string, name: string, theme: string | null = null): Bot => ({
+  id,
+  name,
+  emoji: null,
+  avatarUrl: null,
+  theme,
+  model: null,
+  isDefault: false,
+});
+const task = (key: string, botId: string, title: string, updatedAt = NOW - 60_000): Task => ({
+  key,
+  botId,
+  sessionId: `s-${key}`,
+  title,
+  preview: null,
+  updatedAt,
+  status: "idle",
+  unread: false,
+});
+/** A loaded history whose user message carries `text`. */
+const history = (key: string, messageId: string, text: string): Transcript =>
+  ({
+    sessionKey: key,
+    status: "ready",
+    hasMore: false,
+    error: null,
+    runs: [],
+    items: [
+      { id: messageId, role: "user", messageId, timestamp: 1, blocks: [{ kind: "text", text }] },
+    ],
+  }) as unknown as Transcript;
+
+const OTTO = bot("otto", "Otto", "Operations");
+const DISK = task("agent:otto:disk", "otto", "Disk almost full on the media box");
+
+function state(over: Partial<ClawtrateState> = {}): ClawtrateState {
+  return {
+    ...initialState,
+    connection: {
+      ...initialState.connection,
+      status: "connected",
+      gatewayUrl: "wss://home.example:18789",
+    },
+    discovery: { ...initialState.discovery, status: "ready" },
+    bots: [OTTO, bot("pip", "Pip")],
+    tasksByBot: { otto: [DISK], pip: [task("agent:pip:plan", "pip", "Disk plan for Pip")] },
+    ...over,
+  };
+}
+
+const hit = (n: number, over: Partial<MessageSearch["hits"][number]> = {}) => ({
+  sessionKey: DISK.key,
+  sessionId: DISK.sessionId,
+  messageId: `m-${n}`,
+  botId: "otto",
+  role: "assistant" as const,
+  timestamp: NOW - n * 60_000,
+  snippet: `disk ${n}`,
+  ...over,
+});
+const done = (reply: Partial<MessageSearch> = {}): MessagesState => ({
+  status: "done",
+  reply: { hits: [], titles: {}, truncated: false, indexing: false, archivedExcluded: 0, ...reply },
+  listed: new Set([DISK.key]),
+  each: null,
+});
+
+/** The view, its message search asked on the state's own connection unless `on` says. */
+function view(over: Partial<SearchInput> = {}) {
+  return searchView({
+    query: "disk",
+    scope: "all",
+    state: state(),
+    kept: null,
+    messages: done(),
+    on: (over.state ?? state()).connection,
+    shown: new Set(),
+    opening: null,
+    now: NOW,
+    redact,
+    redactExcerpt,
+    ...over,
+  });
+}
+const rows = (group: { sections: Array<{ rows: SearchRow[] }> }) =>
+  group.sections.flatMap((section) => section.rows);
+
+describe("before anything is typed", () => {
+  it("shows nothing at all: no group, no line, nothing said, nothing pending", () => {
+    expect(view({ query: "", messages: { status: "idle" } })).toEqual({
+      from: state().connection,
+      groups: [],
+      status: [],
+      found: 0,
+      pending: false,
+      said: "",
+    });
+  });
+});
+
+describe("the groups", () => {
+  it("come in section 5's order, and only those that found something", () => {
+    const shown = view({ messages: done({ hits: [hit(1)] }) });
+    expect(shown.groups.map((group) => group.id)).toEqual(["tasks", "messages"]);
+    const otto = view({ query: "ott", messages: done({ hits: [hit(1)] }) });
+    expect(otto.groups.map((group) => group.id)).toEqual(["bots", "messages"]);
+  });
+
+  it("are headed by their name and count, never a count of 0", () => {
+    const shown = view({ messages: done({ hits: [hit(1), hit(2)] }) });
+    expect(shown.groups.map((group) => group.heading)).toEqual(["Tasks · 2", "Messages · 2"]);
+  });
+
+  it("Messages shows Tasks, Messages and Links; Bots shows Bots alone", () => {
+    // "pip" is a bot's name, in a task's title and in a link.
+    const transcripts = { [DISK.key]: history(DISK.key, "m-link", "See https://pip.example/plan") };
+    const ids = (scope: SearchInput["scope"]) =>
+      view({ query: "pip", scope, state: state({ transcripts }) }).groups.map((group) => group.id);
+    expect(ids("messages")).toEqual(["tasks", "links"]);
+    expect(ids("all")).toEqual(["bots", "tasks", "links"]);
+    expect(ids("bots")).toEqual(["bots"]);
+  });
+
+  it("in All show 3 rows each, then See all, which chooses that group's scope", () => {
+    const hits = [1, 2, 3, 4, 5, 6, 7].map((n) => hit(n));
+    const messages = view({ messages: done({ hits }) }).groups.find((g) => g.id === "messages")!;
+    expect(rows(messages)).toHaveLength(3);
+    expect(messages.actions.map((row) => [row.first, row.open])).toEqual([
+      ["See all 7 messages", { kind: "see-all", scope: "messages" }],
+    ]);
+  });
+
+  it("in a scope show 5 rows, then Show all, which shows the rest in place", () => {
+    const hits = [1, 2, 3, 4, 5, 6, 7].map((n) => hit(n));
+    const at = { scope: "messages" as const, messages: done({ hits }) };
+    const cut = view(at).groups.find((g) => g.id === "messages")!;
+    expect(rows(cut)).toHaveLength(5);
+    expect(cut.actions.map((row) => row.first)).toEqual(["Show all 7 messages"]);
+    const all = view({ ...at, shown: new Set(["messages"]) }).groups.find(
+      (g) => g.id === "messages",
+    )!;
+    expect(rows(all)).toHaveLength(7);
+    expect(all.actions).toEqual([]);
+  });
+});
+
+describe("the rows", () => {
+  it("mark where the phone found the query in a name or a title, and never in a snippet", () => {
+    const shown = view({ query: "OTT", messages: done({ hits: [hit(1, { snippet: "Otto" })] }) });
+    const [otto] = rows(shown.groups[0]!);
+    expect([otto!.first, otto!.mark]).toEqual(["Otto", [0, 3]]);
+    const [message] = rows(shown.groups.find((g) => g.id === "messages")!);
+    expect(message!.mark).toBeNull();
+  });
+
+  it("show messages newest first, each with its task, sender and time, and its snippet as text", () => {
+    const hits = [hit(3), hit(1), hit(2, { role: "user", snippet: "<em>Borrow</em>\n\n  this" })];
+    const messages = view({ messages: done({ hits }) }).groups.find((g) => g.id === "messages")!;
+    expect(rows(messages).map((row) => [row.first, row.second])).toEqual([
+      [`Disk almost full on the media box · Otto · ${ago(1)}`, "disk 1"],
+      [`Disk almost full on the media box · User · ${ago(2)}`, "<em>Borrow</em> this"],
+      [`Disk almost full on the media box · Otto · ${ago(3)}`, "disk 3"],
+    ]);
+  });
+
+  it("are read whole: what each is and where it leads", () => {
+    const shown = view({
+      query: "o",
+      scope: "all",
+      messages: done({ hits: [hit(1, { role: "user", snippet: "Clear the cache" })] }),
+    });
+    const spoken = shown.groups.flatMap((group) => rows(group).map((row) => row.spoken));
+    expect(spoken).toEqual([
+      "Bot Otto, Operations",
+      `Task Disk almost full on the media box, Otto, ${ago(1)}`,
+      `Task Disk plan for Pip, Pip, ${ago(1)}`,
+      `Message in Disk almost full on the media box, from a user, ${dayAndTime(NOW - 60_000)}: Clear the cache`,
+    ]);
+  });
+
+  it("find and open a failed run's error row, which this phone draws: no card says it here", () => {
+    const failed = [
+      { role: "user", content: "Check it", timestamp: 1, __openclaw: { id: "u-1", seq: 1 } },
+      {
+        role: "assistant",
+        content: "provider down, see https://status.example.com",
+        stopReason: "error",
+        errorMessage: "provider down, see https://status.example.com",
+        timestamp: 2,
+        __openclaw: { id: "a-2", seq: 2, runId: "run-a" },
+      },
+    ];
+    const transcript = {
+      ...history(DISK.key, "unused", ""),
+      items: mapHistory(failed),
+      runs: runsFromHistory(failed, null, { raw: new RawTable(), sessionKey: DISK.key, now: NOW }),
+    } as Transcript;
+    // The desktop leaves the row to its card: here it is drawn, so it is found and opens.
+    expect(withoutSaidErrors(transcript).items.map((item) => item.messageId)).not.toContain("a-2");
+    const now = state({ transcripts: { [DISK.key]: transcript } });
+    const links = view({ query: "status", state: now }).groups.find((g) => g.id === "links");
+    expect(links && rows(links).map((row) => row.first)).toEqual(["status.example.com"]);
+    const hit = { key: DISK.key, botId: "otto", messageId: "a-2", timestamp: 2 };
+    expect(
+      openingOutcome(now, (id) => id, { ...hit, sessionId: null, wasListed: true }, drawnHere),
+    ).toEqual({ status: "open" });
+  });
+
+  it("show a link's host, then its whole address, and a link that can't be handed over says why", () => {
+    const transcripts = {
+      [DISK.key]: history(
+        DISK.key,
+        "m-link",
+        "See https://disk.example/media and https://name:pw@disk.example/admin",
+      ),
+    };
+    const links = view({ state: state({ transcripts }) }).groups.find((g) => g.id === "links")!;
+    expect(
+      rows(links).map((row) => [row.first, row.address, row.second, row.note?.text ?? null]),
+    ).toEqual([
+      [
+        "disk.example",
+        "https://disk.example/media",
+        "Disk almost full on the media box · Otto",
+        null,
+      ],
+      [
+        "https://name:pw@disk.example/admin",
+        "https://name:pw@disk.example/admin",
+        "Disk almost full on the media box · Otto",
+        "It can't be opened from Clawtrate: it carries a user name or password.",
+      ],
+    ]);
+    // Either goes to its message.
+    expect(rows(links).map((row) => row.open.kind)).toEqual(["message", "message"]);
+  });
+});
+
+describe("what the message search returned", () => {
+  it("offers Search each bot for more when the reply is cut short, with or without matches", () => {
+    const withHits = view({ messages: done({ hits: [hit(1)], truncated: true }) });
+    expect(withHits.groups.find((g) => g.id === "messages")!.actions.map((a) => a.first)).toEqual([
+      "Search each bot for more",
+    ]);
+    const without = view({ query: "zephyr", messages: done({ truncated: true }) });
+    expect(without.groups.map((group) => [group.id, group.actions.map((a) => a.first)])).toEqual([
+      ["messages", ["Search each bot for more"]],
+    ]);
+    expect(without.status).toEqual(["No results for “zephyr”."]);
+  });
+
+  it("says what it left out: under Messages beside matches, as status lines without", () => {
+    const flags = { indexing: true, archivedExcluded: 4 };
+    const beside = view({ messages: done({ hits: [hit(1)], ...flags }) });
+    expect(beside.groups.find((g) => g.id === "messages")!.lines).toEqual([
+      "Some messages are still being indexed.",
+      "Older messages in 4 tasks weren't searched.",
+    ]);
+    const without = view({ query: "zephyr", messages: done(flags) });
+    expect(without.status).toEqual([
+      "No results for “zephyr”.",
+      "Some messages are still being indexed.",
+      "Older messages in 4 tasks weren't searched.",
+    ]);
+  });
+
+  it("a failure is its group's line in the danger tone, with Try again", () => {
+    const shown = view({ query: "zephyr", messages: { status: "failed", error: "busy" } });
+    expect(shown.groups.map((g) => [g.id, g.lines, g.tone, g.actions.map((a) => a.first)])).toEqual(
+      [["messages", ["Couldn't search messages: busy."], "danger", ["Try again"]]],
+    );
+  });
+
+  it("while it searches, says Searching… and draws no Messages group", () => {
+    const shown = view({ messages: { status: "searching" } });
+    expect(shown.groups.map((group) => group.id)).toEqual(["tasks"]);
+    expect([shown.status, shown.pending]).toEqual([["Searching…"], true]);
+  });
+});
+
+describe("nothing found, stale and offline", () => {
+  it("nothing found says so, and nothing else", () => {
+    expect(view({ query: "zephyr" }).status).toEqual(["No results for “zephyr”."]);
+  });
+
+  it("offline, Messages wasn't searched, and the phone's own groups still filter", () => {
+    const shown = view({
+      state: state({ connection: { ...state().connection, status: "reconnecting" } }),
+      messages: { status: "offline" },
+    });
+    expect(shown.groups.map((group) => group.id)).toEqual(["tasks"]);
+    expect(shown.status).toEqual([
+      "Messages weren't searched: home.example:18789 isn't connected.",
+    ]);
+  });
+
+  it("Bots asks nothing of the gateway, so offline it says nothing of it", () => {
+    const shown = view({
+      query: "ott",
+      scope: "bots",
+      state: state({ connection: { ...state().connection, status: "reconnecting" } }),
+      messages: { status: "idle" },
+    });
+    expect(shown.status).toEqual([]);
+  });
+
+  it("a list that couldn't be read is said beside a match, and as a status line without", () => {
+    const failed = state({ discovery: { ...initialState.discovery, status: "error" } });
+    const beside = view({ state: failed });
+    expect(beside.groups.find((g) => g.id === "tasks")!.lines).toEqual([
+      "Couldn't load the task list. Titles in the tasks loaded before.",
+    ]);
+    expect(view({ query: "zephyr", state: failed }).status).toEqual([
+      "No results for “zephyr”.",
+      "Couldn't load the gateway's bots. Searched the bots loaded before.",
+      "Couldn't load the task list. Searched the titles of the tasks loaded before.",
+    ]);
+  });
+});
+
+describe("what VoiceOver hears once it settles", () => {
+  it("how many results there are, and of which kinds, for the chosen scope", () => {
+    expect(view({ messages: done({ hits: [hit(1), hit(2), hit(3)] }) }).said).toBe(
+      "5 results: 2 tasks, 3 messages.",
+    );
+    expect(view({ query: "ott", scope: "bots" }).said).toBe("1 result: 1 bot.");
+  });
+
+  it("the lines on screen, and nothing while a source is pending", () => {
+    expect(view({ query: "zephyr", messages: done({ indexing: true }) }).said).toBe(
+      "No results for “zephyr”. Some messages are still being indexed.",
+    );
+    expect(view({ query: "zephyr", messages: { status: "failed", error: "busy" } }).said).toBe(
+      "Messages couldn't be searched. No results for “zephyr”.",
+    );
+    expect(view({ messages: { status: "searching" } })).toMatchObject({ pending: true });
+  });
+});
+
+describe("credentials the phone holds", () => {
+  it("are scrubbed from every name, title, snippet, address and line before it matches or draws", () => {
+    const leaky = state({
+      bots: [bot("otto", `Otto ${SECRET}`, `ops ${SECRET}`)],
+      tasksByBot: { otto: [task(DISK.key, "otto", `Disk ${SECRET}`)] },
+      transcripts: {
+        [DISK.key]: history(DISK.key, "m-link", `https://disk.example/?t=${SECRET}`),
+      },
+      connection: { ...state().connection, status: "reconnecting" },
+    });
+    const shown = view({
+      query: "o",
+      state: leaky,
+      messages: done({
+        hits: [hit(1, { snippet: `disk ${SECRET}` })],
+        titles: { other: `Other ${SECRET}` },
+      }),
+    });
+    const drawn = JSON.stringify(shown);
+    expect(drawn).not.toContain(SECRET);
+    expect(drawn).toContain(REDACTED);
+    // The credential itself matches nothing.
+    expect(view({ query: SECRET.slice(0, 12), state: leaky }).groups).toEqual([]);
+    const failed = view({
+      query: "zephyr",
+      messages: { status: "failed", error: `refused ${SECRET}` },
+    });
+    expect(JSON.stringify(failed)).not.toContain(SECRET);
+  });
+
+  it("are scrubbed from the no-results line once, before it is drawn or said", () => {
+    const shown = view({ query: `disk ${SECRET}` });
+    expect(shown.status).toEqual([`No results for “disk ${REDACTED}”.`]);
+    expect(shown.said).toBe(`No results for “disk ${REDACTED}”.`);
+  });
+
+  it("are scrubbed from a snippet as the gateway sent it, before its white space is made one", () => {
+    const messages = done({ hits: [hit(1, { snippet: `the token is ${SPACED}, keep it` })] });
+    const [row] = rows(view({ messages }).groups.find((g) => g.id === "messages")!);
+    expect(row!.second).toBe(`the token is ${REDACTED}, keep it`);
+  });
+
+  it("are scrubbed where a snippet's edge cut through one, and an ordinary edge stays", () => {
+    const snippets = [
+      `the token is ${SECRET.slice(0, 15)}…`,
+      `${SECRET.slice(6)} was the token`,
+      "the disk is good",
+    ];
+    const messages = done({ hits: snippets.map((snippet, n) => hit(n + 1, { snippet })) });
+    const shown = rows(view({ messages }).groups.find((g) => g.id === "messages")!);
+    expect(shown.map((row) => row.second)).toEqual([
+      `the token is ${REDACTED}…`,
+      `${REDACTED} was the token`,
+      "the disk is good",
+    ]);
+  });
+});
+
+describe("another connection", () => {
+  it("draws nothing for another gateway, from the moment core names it", () => {
+    const other = state({
+      connection: { ...state().connection, gatewayUrl: "wss://cabin.example", target: 2 },
+    });
+    expect(view({ state: other, on: state().connection, query: "pip" })).toMatchObject({
+      groups: [],
+      status: [],
+      said: "",
+    });
+  });
+
+  it("draws no answer the gateway gave on the connection before", () => {
+    const dropped = state({ connection: { ...state().connection, status: "reconnecting" } });
+    const shown = view({
+      state: dropped,
+      on: state().connection,
+      messages: done({ hits: [hit(1)] }),
+    });
+    expect(shown.groups.map((group) => group.id)).toEqual(["tasks"]);
+    expect(shown.status).toEqual([
+      "Messages weren't searched: home.example:18789 isn't connected.",
+    ]);
+    // Connected again, it waits for Search to ask again.
+    const back = view({
+      state: state(),
+      on: dropped.connection,
+      messages: done({ hits: [hit(1)] }),
+    });
+    expect([back.groups.map((group) => group.id), back.pending]).toEqual([["tasks"], true]);
+  });
+
+  it("names the connection its rows were drawn for", () => {
+    expect(view().from).toMatchObject({ gatewayUrl: "wss://home.example:18789" });
+  });
+});
