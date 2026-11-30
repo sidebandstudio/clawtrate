@@ -167,6 +167,7 @@ test.describe("artifact pane behaviour", () => {
     await expect(page).toHaveScreenshot("artifact-whole-window-dark-1440.png");
     // Nothing behind it takes focus or clicks while it covers them.
     expect(await page.locator(".rail").getAttribute("inert")).not.toBeNull();
+    await expect(page.getByRole("separator", { name: "Sidebar width" })).toHaveCount(0);
     const back = reader(page).getByRole("button", { name: "Show beside the conversation" });
     await back.focus();
     await page.keyboard.press("Escape");
