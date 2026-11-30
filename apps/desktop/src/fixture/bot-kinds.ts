@@ -3,7 +3,7 @@
 // carries a script and outside references, a recording and a video, and a table larger than the
 // pane draws. Everything is made here: the clip is two seconds of a square crossing a plain
 // ground, made for this fixture; the recording is a tone written below. OpenClaw 2026.10.6 and
-// 2026.11.12 hand over no SVG (\`resolveManagedMediaKind\` has no kind for \`image/svg+xml\`): the
+// 2026.11.12 hand over no SVG (`resolveManagedMediaKind` has no kind for `image/svg+xml`): the
 // map here is a gateway that lists one.
 
 /** A table with quoted fields, a quote inside one, a line break inside one and an empty field. */
