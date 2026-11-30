@@ -402,7 +402,8 @@ describe("F-508: only the app's own page, and only while it is still that page",
   ] as const)
     it(`a page that leaves ${when} gets gone, no socket opens and nothing is kept`, async () => {
       const { setup, gateway, sockets, storage } = harness();
-      await setup.readCode(madeUp().value);
+      const { value } = madeUp();
+      await setup.readCode(value);
       // Checks: the command's arrival, Connect's own, the claim, then the socket.
       const answer = await answerSetupCodeCommand(
         { type: "setupConnectCode" },
@@ -414,6 +415,14 @@ describe("F-508: only the app's own page, and only while it is still that page",
       expect(gateway.connects).toHaveLength(0);
       expect(setup.current.code).toBeNull();
       expect(storage.data.size).toBe(0);
+      if (leaveAt === 3) {
+        // Not claimed: pasted again by a page that stays, it is sent.
+        gateway.connectReply = () => refusal("AUTH_BOOTSTRAP_TOKEN_INVALID");
+        await setup.readCode(value);
+        expect(await setup.connectCode()).toEqual({ kind: "ended" });
+        expect(setup.current.code?.failure).toBe("code-refused");
+        expect(sockets).toHaveLength(1);
+      }
     });
 
   it("a page that leaves while the request waits: the next socket isn't opened and nothing is kept", async () => {
