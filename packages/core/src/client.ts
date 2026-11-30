@@ -446,6 +446,14 @@ import {
   type SidebarState,
 } from "./sidebar.ts";
 import {
+  GatewaySettingsEngine,
+  initialGatewaySettings,
+  type ReadValue,
+  type SettingChange,
+  type SettingsStamp,
+  type SettingValue,
+} from "./gateway-settings.ts";
+import {
   UsageEngine,
   type UsageBusy,
   type UsageReport,
@@ -1024,6 +1032,8 @@ export type ClientOptions = {
   creationCheckMs?: number;
   /** First wait before a read answered as passing is asked again; `READ_AGAIN_MS` unless a test shortens it. */
   readAgainMs?: number;
+  /** OpenClaw's settings' read-back waits (`gateway-settings.ts`), unless a test shortens them. */
+  settingsWaits?: { restartMs: number; pauseMs: number };
   /** How long a device that didn't send a run waits before applying a name its bot wrote (`CLAIM_DELAY_MS`). */
   nameClaimDelayMs?: number;
   /**
@@ -2501,6 +2511,28 @@ export class ClawtrateClient {
     connected: () => this.state.connection.status === "connected",
     now: () => this.now(),
     log: (message) => this.logEngine(message),
+  });
+  /** OpenClaw's own settings (`gateway-settings.ts`); its state is `gatewaySettings`. */
+  private readonly gatewaySettings = new GatewaySettingsEngine({
+    request: (method, params) => {
+      if (!this.protocol) return Promise.reject(new NotSentError());
+      return this.protocol.request(method, params);
+    },
+    get: () => this.state.gatewaySettings ?? initialGatewaySettings,
+    update: (change) =>
+      this.store.update((state) => ({
+        ...state,
+        gatewaySettings: change(state.gatewaySettings ?? initialGatewaySettings),
+      })),
+    connected: () => this.state.connection.status === "connected",
+    admin: () => this.holds(ADMIN_SCOPE) && this.state.connection.scopes.includes(ADMIN_SCOPE),
+    gatewayNow: () => this.state.connection.gatewayId,
+    socketEpoch: () => this.epoch,
+    serverVersion: () => this.state.connection.serverVersion,
+    now: () => this.now(),
+    randomId: () => this.randomId(),
+    scrub: (text) => this.scrub(text),
+    waits: () => this.options.settingsWaits,
   });
   /**
    * Where a bot runs and the gateway's machines (`machines.ts`): read when a page
@@ -9056,6 +9088,86 @@ export class ClawtrateClient {
     return this.accounts.setDefaults(values, restart, this.sameConnection(stamp), edit, changeId);
   }
 
+  /**
+   * OpenClaw's settings (gateway-settings.md sections 5 and 7): one edit, made from `shown`, only
+   * to the gateway and on the connection the screen showed. It applies at once, or waits for Save
+   * and restart when it restarts OpenClaw.
+   */
+  async changeGatewaySetting(
+    path: string,
+    value: SettingValue,
+    shown: ReadValue,
+    stamp: SettingsStamp,
+    label?: string | null,
+  ): Promise<SettingChange> {
+    const guard = await this.requireShownConnection(stamp);
+    return this.gatewaySettings.change(path, value, shown, label, guard);
+  }
+
+  /**
+   * Save and restart: every waiting edit in one write, on the gateway and the connection the
+   * screen showed. A press from before a reconnect sends nothing, whichever gateway answers now.
+   */
+  async saveGatewaySettings(stamp: SettingsStamp): Promise<void> {
+    const guard = await this.requireShownConnection(stamp);
+    return this.gatewaySettings.save(guard);
+  }
+
+  /**
+   * Whether the connection open now is the one a settings screen was drawn on: its hello count
+   * (never a clock value), the gateway it named and the host's target.
+   */
+  private shownOn(stamp: SettingsStamp): boolean {
+    const connection = this.state.connection;
+    return (
+      connection.status === "connected" &&
+      connection.hello === stamp.hello &&
+      stamp.gatewayId !== null &&
+      connection.gatewayId === stamp.gatewayId &&
+      this.target === stamp.target
+    );
+  }
+
+  /**
+   * A write from a screen drawn on one connection: refused unless that connection is still the
+   * one open and its gateway the screen's, and each later step (after the fresh read, as the edit
+   * is kept, right before the patch leaves) is taken only on it.
+   */
+  private async requireShownConnection(stamp: SettingsStamp): Promise<(sent: boolean) => void> {
+    if (!this.shownOn(stamp)) throw new Error(CONNECTION_CHANGED);
+    const sameSocket = this.sameConnection(stamp);
+    await this.requireSameGateway(stamp);
+    const guard = (sent: boolean) => {
+      sameSocket(sent);
+      if (!this.shownOn(stamp))
+        throw new Error(sent ? CONNECTION_CHANGED_AFTER_SEND : CONNECTION_CHANGED);
+    };
+    guard(false);
+    return guard;
+  }
+
+  /** Discard every waiting edit; nothing is written. */
+  discardGatewaySettings(): void {
+    this.gatewaySettings.discard();
+  }
+
+  /**
+   * A waiting edit another device changed since: keep this device's value, or theirs. The press
+   * names the conflict it answers (the other device's value and the edit's own) and the
+   * connection its screen was drawn on.
+   */
+  settleGatewaySetting(
+    path: string,
+    keep: "mine" | "theirs",
+    since: ReadValue,
+    value: SettingValue,
+    stamp: SettingsStamp,
+  ): void {
+    this.gatewaySettings.settle(path, keep, since, value, () => {
+      if (!this.shownOn(stamp)) throw new Error(CONNECTION_CHANGED);
+    });
+  }
+
   /** Put back what the last Models change replaced, while its settings still match (section 6). */
   async putBackModelDefaults(
     stamp: GatewayStamp,
@@ -12102,6 +12214,7 @@ export class ClawtrateClient {
   /** What one gateway reported that must never be read against another. */
   private forgetGatewayState(): void {
     this.accounts.reset();
+    this.gatewaySettings.reset();
     this.botNames.reset();
     this.openclawUpdates.reset();
     this.deviceApprovals.reset();
@@ -12517,6 +12630,7 @@ export class ClawtrateClient {
       .then(() => {
         if (generation !== this.generation || epoch !== this.epoch) return;
         this.accounts.onHello();
+        this.gatewaySettings.onHello();
         // Every connect reads the list again: runs that started or ended while away are in it.
         if (this.state.connection.status === "connected") void this.routines.load();
         if (!this.options.usageOnDemand) this.usage.onHello();
@@ -12559,6 +12673,7 @@ export class ClawtrateClient {
         delete kept.epoch;
       }
     this.accounts.onGateway(id);
+    this.gatewaySettings.onGateway(id);
     // Clearing another gateway's creation can notify a host that stops the connection.
     const named = this.state.connection.gatewayId !== id;
     if (current() && named) this.setConnection({ gatewayId: id });

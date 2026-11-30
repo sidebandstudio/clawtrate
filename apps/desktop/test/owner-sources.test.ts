@@ -180,6 +180,18 @@ const ALLOWED: Record<string, string> = {
     "static, an empty list copied on write",
   "packages/core/src/accounts.ts:initialAccountsState.modelsRefused":
     "static, an empty list copied on write",
+  "packages/core/src/gateway-settings.ts:SETTINGS_OWNED_ELSEWHERE":
+    "static, the design's twelve settings other parts of Clawtrate write",
+  "packages/core/src/gateway-settings.ts:SENSITIVE_KEY_PATTERNS":
+    "static, OpenClaw's seven key-name patterns for a secret",
+  "packages/core/src/gateway-settings.ts:NOT_SENSITIVE_SUFFIXES":
+    "static, OpenClaw's ten names that look like a secret and aren't",
+  "packages/core/src/gateway-settings.ts:initialGatewaySettings.staged":
+    "static, an empty list copied on write",
+  "packages/core/src/gateway-settings.ts:patchFor>replacePaths":
+    "one patch's arrays, at most the setting's value of MAX_SETTING_VALUE_CHARS",
+  "packages/core/src/gateway-settings.ts:write>save.current":
+    "an empty list in a save's record, bounded in the state by MAX_STAGED_SETTINGS",
   "packages/core/src/usage.ts:initialUsage.budgets": "static, an empty list copied on write",
   "packages/core/src/usage.ts:initialUsage.counts": "static, an empty list copied on write",
   "packages/core/src/usage.ts:initialUsage.limits.providers":
