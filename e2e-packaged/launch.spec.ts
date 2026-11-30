@@ -217,17 +217,19 @@ test("opens its window from the packaged app on the connect screen", async () =>
   }));
   expect(page_.require).toBe("undefined");
   expect(page_.process).toBe("undefined");
-  // The whole bridge: seven functions and the platform name. `attach` hands a file's
+  // The whole bridge: eight functions and the platform name. `attach` hands a file's
   // bytes to the main process for a later message, `save` hands it the bytes of a file
-  // the Work pane holds to save where the person chooses, `setBadge` gives it the
-  // number of unread tasks for the dock badge, and `onChatLink` hears each Clawtrate
-  // link the main process validated, never the raw link; anything else here is a regression.
+  // the Work pane holds to save where the person chooses, `openPicture` hands it a PNG the
+  // page drew of a picture to open in the default app, `setBadge` gives it the number of
+  // unread tasks for the dock badge, and `onChatLink` hears each Clawtrate link the main
+  // process validated, never the raw link; anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
     "desktopUpdates",
     "hello",
     "onChatLink",
     "onState",
+    "openPicture",
     "platform",
     "save",
     "send",
