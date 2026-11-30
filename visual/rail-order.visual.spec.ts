@@ -11,6 +11,11 @@ const PHONE = SIZES.find((size) => size.name === "phone")!;
 
 const bot = (page: Page, name: string) =>
   page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+/** A bot's row or pinned picture's place in its list, which carries the landing line. */
+const item = (page: Page, name: string) =>
+  page
+    .locator(".bot-group, .pin-grid > li")
+    .filter({ has: page.getByRole("button", { name: new RegExp(`^${name}\\b`) }) });
 const listOrder = (page: Page) =>
   page.locator(".bot-list > .bot-group > .bot .bot-name").allTextContents();
 const pinOrder = (page: Page) =>
@@ -59,26 +64,28 @@ test.describe("your order, desktop", () => {
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
-    await expect(listOrder(page)).resolves.toEqual(LIST);
+    await expect.poll(() => listOrder(page)).toEqual(LIST);
     await expect(sort(page)).toHaveAccessibleName("Sort bots: Recent activity");
     const before = (await bot(page, "Pip").boundingBox())!;
     await dragTo(page, bot(page, "Pip"), bot(page, "Juniper"), "top", false);
     // The row follows the pointer; the line is above Juniper.
     const during = (await bot(page, "Pip").boundingBox())!;
     expect(during.y).toBeLessThan(before.y - 40);
-    const juniper = page.locator(".bot-group", { has: bot(page, "Juniper") });
+    const juniper = item(page, "Juniper");
     await expect(juniper).toHaveAttribute("data-drop", "before");
     await expect(page.locator("[data-drop]")).toHaveCount(1);
     await settle(page);
     await expect(page).toHaveScreenshot("rail-order-drag-dark-1440.png");
     await page.mouse.up();
-    await expect(listOrder(page)).resolves.toEqual([
-      "Otto",
-      "Pip",
-      "Juniper",
-      "Marlow",
-      "Quartermaster of the Family Calendar and Errands",
-    ]);
+    await expect
+      .poll(() => listOrder(page))
+      .toEqual([
+        "Otto",
+        "Pip",
+        "Juniper",
+        "Marlow",
+        "Quartermaster of the Family Calendar and Errands",
+      ]);
     await expect(page.locator("[data-drop]")).toHaveCount(0);
     await expect(said(page)).toHaveText("Pip, 2 of 5");
     // Letting go is not also a click: Pip is not opened.
@@ -87,38 +94,44 @@ test.describe("your order, desktop", () => {
     await expect(sort(page)).toHaveAccessibleName("Sort bots: Your order, this device only");
     expect(await kept(page)).toMatchObject({
       sort: "manual",
-      manual: ["otto", "pip", "main", "marlow", "quartermaster"],
+      manual: ["otto", "pip", "clawtrate-main-bot", "marlow", "quartermaster"],
     });
     await page.reload();
     await page.locator(".app").waitFor();
-    await expect(listOrder(page)).resolves.toEqual([
-      "Otto",
-      "Pip",
-      "Juniper",
-      "Marlow",
-      "Quartermaster of the Family Calendar and Errands",
-    ]);
+    await expect
+      .poll(() => listOrder(page))
+      .toEqual([
+        "Otto",
+        "Pip",
+        "Juniper",
+        "Marlow",
+        "Quartermaster of the Family Calendar and Errands",
+      ]);
     // Another sort keeps the order; choosing Your order again brings it back.
     await sort(page).click();
     await page.getByRole("menuitemradio", { name: "Name" }).click();
-    await expect(listOrder(page)).resolves.toEqual([
-      "Juniper",
-      "Marlow",
-      "Otto",
-      "Pip",
-      "Quartermaster of the Family Calendar and Errands",
-    ]);
+    await expect
+      .poll(() => listOrder(page))
+      .toEqual([
+        "Juniper",
+        "Marlow",
+        "Otto",
+        "Pip",
+        "Quartermaster of the Family Calendar and Errands",
+      ]);
     await sort(page).click();
     const menu = page.getByRole("menu", { name: "Sort bots" });
     await expect(menu.getByRole("menuitemradio", { name: "Your order" })).toBeVisible();
     await page.getByRole("menuitemradio", { name: "Your order" }).click();
-    await expect(listOrder(page)).resolves.toEqual([
-      "Otto",
-      "Pip",
-      "Juniper",
-      "Marlow",
-      "Quartermaster of the Family Calendar and Errands",
-    ]);
+    await expect
+      .poll(() => listOrder(page))
+      .toEqual([
+        "Otto",
+        "Pip",
+        "Juniper",
+        "Marlow",
+        "Quartermaster of the Family Calendar and Errands",
+      ]);
     await sort(page).click();
     await expect(menu.getByRole("menuitemradio", { name: "Your order" })).toHaveAttribute(
       "aria-checked",
@@ -131,15 +144,12 @@ test.describe("your order, desktop", () => {
   test("F-624: Escape while dragging puts the row back, and nothing moves", async ({ page }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
     await dragTo(page, bot(page, "Marlow"), bot(page, "Otto"), "top", false);
-    await expect(page.locator(".bot-group", { has: bot(page, "Otto") })).toHaveAttribute(
-      "data-drop",
-      "before",
-    );
+    await expect(item(page, "Otto")).toHaveAttribute("data-drop", "before");
     await page.keyboard.press("Escape");
     await expect(page.locator("[data-drop]")).toHaveCount(0);
     await expect(page.locator("[data-dragged]")).toHaveCount(0);
     await page.mouse.up();
-    await expect(listOrder(page)).resolves.toEqual(LIST);
+    await expect.poll(() => listOrder(page)).toEqual(LIST);
     await expect(sort(page)).toHaveAccessibleName("Sort bots: Recent activity");
     expect(await kept(page)).toBeNull();
   });
@@ -155,36 +165,40 @@ test.describe("your order, desktop", () => {
     await settle(page);
     await expect(page).toHaveScreenshot("rail-order-menu-dark-1440.png");
     await menu.getByRole("menuitem", { name: "Move up" }).click();
-    await expect(listOrder(page)).resolves.toEqual([
-      "Otto",
-      "Marlow",
-      "Juniper",
-      "Pip",
-      "Quartermaster of the Family Calendar and Errands",
-    ]);
+    await expect
+      .poll(() => listOrder(page))
+      .toEqual([
+        "Otto",
+        "Marlow",
+        "Juniper",
+        "Pip",
+        "Quartermaster of the Family Calendar and Errands",
+      ]);
     await expect(said(page)).toHaveText("Marlow, 2 of 5");
     await expect(bot(page, "Marlow")).toBeFocused();
     await expect(sort(page)).toHaveAccessibleName("Sort bots: Your order, this device only");
     // From the keyboard: the menu with Shift+F10, then Move down.
     await page.keyboard.press("Shift+F10");
     await page.getByRole("menuitem", { name: "Move down" }).press("Enter");
-    await expect(listOrder(page)).resolves.toEqual(LIST);
+    await expect.poll(() => listOrder(page)).toEqual(LIST);
     await expect(said(page)).toHaveText("Marlow, 3 of 5");
     // At the top, Move up does nothing and says so.
     await bot(page, "Otto").click({ button: "right" });
     await page.getByRole("menuitem", { name: "Move up" }).click();
-    await expect(listOrder(page)).resolves.toEqual(LIST);
+    await expect.poll(() => listOrder(page)).toEqual(LIST);
     await expect(said(page)).toHaveText("Otto is already first");
     // Alt+Shift+Down moves the focused bot too.
     await bot(page, "Otto").focus();
     await page.keyboard.press("Alt+Shift+ArrowDown");
-    await expect(listOrder(page)).resolves.toEqual([
-      "Juniper",
-      "Otto",
-      "Marlow",
-      "Pip",
-      "Quartermaster of the Family Calendar and Errands",
-    ]);
+    await expect
+      .poll(() => listOrder(page))
+      .toEqual([
+        "Juniper",
+        "Otto",
+        "Marlow",
+        "Pip",
+        "Quartermaster of the Family Calendar and Errands",
+      ]);
     await expect(said(page)).toHaveText("Otto, 2 of 5");
   });
 
@@ -193,31 +207,26 @@ test.describe("your order, desktop", () => {
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}&pins=otto,pip,marlow`);
     const pin = (name: string) => page.locator(".pin-grid .pin", { hasText: name });
-    await expect(pinOrder(page)).resolves.toEqual(["Otto", "Pip", "Marlow"]);
+    await expect.poll(() => pinOrder(page)).toEqual(["Otto", "Pip", "Marlow"]);
     await dragTo(page, pin("Marlow"), pin("Otto"), "left", false);
-    await expect(page.locator(".pin-grid > li", { has: pin("Otto") })).toHaveAttribute(
-      "data-drop",
-      "before",
-    );
+    await expect(item(page, "Otto")).toHaveAttribute("data-drop", "before");
     await page.mouse.up();
-    await expect(pinOrder(page)).resolves.toEqual(["Marlow", "Otto", "Pip"]);
+    await expect.poll(() => pinOrder(page)).toEqual(["Marlow", "Otto", "Pip"]);
     await expect(said(page)).toHaveText("Marlow, 1 of 3");
     // The list below is untouched, and its sort is still its own.
-    await expect(listOrder(page)).resolves.toEqual([
-      "Juniper",
-      "Quartermaster of the Family Calendar and Errands",
-    ]);
+    await expect
+      .poll(() => listOrder(page))
+      .toEqual(["Juniper", "Quartermaster of the Family Calendar and Errands"]);
     await expect(sort(page)).toHaveAccessibleName("Sort bots: Recent activity");
     await pin("Pip").click({ button: "right" });
     await page.getByRole("menuitem", { name: "Move down" }).click();
-    await expect(pinOrder(page)).resolves.toEqual(["Marlow", "Otto", "Pip"]);
+    await expect.poll(() => pinOrder(page)).toEqual(["Marlow", "Otto", "Pip"]);
     await expect(said(page)).toHaveText("Pip is already last");
     await pin("Pip").click({ button: "right" });
     await page.getByRole("menuitem", { name: "Move up" }).click();
-    await expect(pinOrder(page)).resolves.toEqual(["Marlow", "Pip", "Otto"]);
-    await page.reload();
-    await page.locator(".app").waitFor();
-    await expect(pinOrder(page)).resolves.toEqual(["Marlow", "Pip", "Otto"]);
+    await expect.poll(() => pinOrder(page)).toEqual(["Marlow", "Pip", "Otto"]);
+    // Kept with the pins (the fixture seeds its pins again on a reload, so the store is read).
+    expect(await kept(page)).toMatchObject({ pinned: ["marlow", "pip", "otto"] });
   });
 
   test("F-624: in the rail of pictures a picture drags the same, with the line between pictures", async ({
@@ -225,21 +234,20 @@ test.describe("your order, desktop", () => {
   }) => {
     await page.addInitScript(() => localStorage.setItem("clawtrate.railWidth", "72"));
     await openFixture(page, `scene=main&${OTTO_DISK}`);
-    await dragTo(page, bot(page, "Pip"), bot(page, "Otto"), "top", false);
-    await expect(page.locator(".bot-group", { has: bot(page, "Otto") })).toHaveAttribute(
-      "data-drop",
-      "before",
-    );
+    await dragTo(page, bot(page, "Pip"), bot(page, "Juniper"), "top", false);
+    await expect(item(page, "Juniper")).toHaveAttribute("data-drop", "before");
     await settle(page);
     await expect(page).toHaveScreenshot("rail-order-drag-pictures-dark-1440.png");
     await page.mouse.up();
-    await expect(listOrder(page)).resolves.toEqual([
-      "Pip",
-      "Otto",
-      "Juniper",
-      "Marlow",
-      "Quartermaster of the Family Calendar and Errands",
-    ]);
+    await expect
+      .poll(() => listOrder(page))
+      .toEqual([
+        "Otto",
+        "Pip",
+        "Juniper",
+        "Marlow",
+        "Quartermaster of the Family Calendar and Errands",
+      ]);
   });
 
   test("F-624: on a gateway that keeps the arrangement, the order goes there with the arrangement's own change", async ({
@@ -252,13 +260,15 @@ test.describe("your order, desktop", () => {
           .length,
     );
     await dragTo(page, bot(page, "Pip"), bot(page, "Otto"), "top");
-    await expect(listOrder(page)).resolves.toEqual([
-      "Pip",
-      "Otto",
-      "Juniper",
-      "Marlow",
-      "Quartermaster of the Family Calendar and Errands",
-    ]);
+    await expect
+      .poll(() => listOrder(page))
+      .toEqual([
+        "Pip",
+        "Otto",
+        "Juniper",
+        "Marlow",
+        "Quartermaster of the Family Calendar and Errands",
+      ]);
     const sent = await page.evaluate(
       (from) =>
         (
@@ -285,20 +295,19 @@ test.describe("your order, phone", () => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
     await showList(page);
     await dragTo(page, bot(page, "Pip"), bot(page, "Juniper"), "top", false);
-    await expect(page.locator(".bot-group", { has: bot(page, "Juniper") })).toHaveAttribute(
-      "data-drop",
-      "before",
-    );
+    await expect(item(page, "Juniper")).toHaveAttribute("data-drop", "before");
     await settle(page);
     await expect(page).toHaveScreenshot("rail-order-drag-dark-phone.png");
     await page.mouse.up();
-    await expect(listOrder(page)).resolves.toEqual([
-      "Otto",
-      "Pip",
-      "Juniper",
-      "Marlow",
-      "Quartermaster of the Family Calendar and Errands",
-    ]);
+    await expect
+      .poll(() => listOrder(page))
+      .toEqual([
+        "Otto",
+        "Pip",
+        "Juniper",
+        "Marlow",
+        "Quartermaster of the Family Calendar and Errands",
+      ]);
     await page.getByRole("button", { name: "More for Marlow" }).click();
     await expect(page.getByRole("menuitem", { name: "Move up" })).toBeVisible();
     await expect(page.getByRole("menuitem", { name: "Move down" })).toBeVisible();

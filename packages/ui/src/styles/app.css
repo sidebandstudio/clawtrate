@@ -2389,6 +2389,8 @@ textarea {
 .pin-grid > li[data-drop]::before {
   content: "";
   position: absolute;
+  /* Over the row being dragged (z-index 2), which can cover the place it will land. */
+  z-index: 3;
   right: 12px;
   left: 12px;
   height: 2px;

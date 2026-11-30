@@ -48,7 +48,7 @@ test.describe("back and forward, desktop", () => {
   test("F-625: in a text field that holds text, the keys move in the text and go nowhere", async ({
     page,
   }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await openFixture(page, `scene=composer&${OTTO_DISK}`);
     await bot(page, "Pip").click();
     const field = page.locator(".composer-input");
     await field.click();

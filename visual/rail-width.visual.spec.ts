@@ -392,7 +392,7 @@ test.describe("⌘B folds the sidebar, desktop", () => {
   test("F-626: ⌘B (Ctrl+B) in the message field folds the sidebar to its pictures and types nothing; again, it brings back the width it had; the folded state is kept as the width is", async ({
     page,
   }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await openFixture(page, `scene=composer&${OTTO_DISK}`);
     await drag(page, 344);
     expect(await railWidth(page)).toBe(344);
     const field = page.locator(".composer-input");

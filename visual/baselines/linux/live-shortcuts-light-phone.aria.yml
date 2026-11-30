@@ -104,6 +104,10 @@
   - definition: The bot above or below
   - term: ⌃Tab
   - definition: The next bot; ⇧⌃Tab, the one before
+  - term: ⌘[ ⌘]
+  - definition: Back and forward, or swipe with two fingers; Alt+← Alt+→ on Windows and Linux
+  - term: ⌘B
+  - definition: Fold the sidebar to its pictures, and back
   - term: ⌘\
   - definition: Show or hide the work panel
   - term: ⌘N
