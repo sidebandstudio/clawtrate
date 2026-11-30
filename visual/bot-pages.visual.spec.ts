@@ -56,11 +56,11 @@ for (const size of [WIDE, PHONE]) {
       await expect(
         page.frameLocator('iframe[title="Page: ridge-loop.html"]').getByRole("heading"),
       ).toHaveText("Ridge loop");
-      await ridgeLoop(page).evaluate((element) => element.scrollIntoView({ block: "start" }));
+      await ridgeLoop(page).evaluate((element) => element.scrollIntoView({ block: "center" }));
       await still(page);
       await expect(page).toHaveScreenshot(`bot-pages-page-dark-${size.name}.png`);
       const code = page.getByTestId("handed-code");
-      await code.evaluate((element) => element.scrollIntoView({ block: "start" }));
+      await code.evaluate((element) => element.scrollIntoView({ block: "center" }));
       await expect(code.locator(".hljs-attr").first()).toBeVisible();
       await still(page);
       await expect(page).toHaveScreenshot(`bot-pages-code-dark-${size.name}.png`);
@@ -86,7 +86,7 @@ for (const size of [WIDE, PHONE]) {
       await first.scrollIntoViewIfNeeded();
       await expect(first).toHaveAttribute("data-state", "loading");
       await expect(first).toHaveAttribute("aria-busy", "true");
-      await first.evaluate((element) => element.scrollIntoView({ block: "start" }));
+      await first.evaluate((element) => element.scrollIntoView({ block: "center" }));
       await still(page);
       await expect(page).toHaveScreenshot(`bot-pages-loading-dark-${size.name}.png`);
       await release(page);

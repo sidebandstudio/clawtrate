@@ -2053,17 +2053,17 @@ button.reaction {
   background: var(--bg-bubble);
 }
 
-/* Code with its highlighting (`CodeBlock`), in the conversation: the pane's code view, with its
+/* Code with its highlighting (`CodeBlock`, `.code-card`), in the conversation: the pane's code view, with its
    colours, and its numbers only past a few lines. */
-.code-block .code-view {
+.code-card .code-view {
   max-height: none;
 }
 
-.code-block .code-view[data-numbered="false"] .code-line {
+.code-card .code-view[data-numbered="false"] .code-line {
   padding-left: 12px;
 }
 
-.code-block-foot,
+.code-card-foot,
 .handed-foot {
   display: flex;
   flex-wrap: wrap;
@@ -2077,6 +2077,6 @@ button.reaction {
   display: none;
 }
 
-.code-block-said {
+.code-card-said {
   color: var(--text-muted);
 }

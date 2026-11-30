@@ -103,13 +103,13 @@ export function CodeBlock({
     }
   };
   return (
-    <div className="code-block" data-testid="code-block">
+    <div className="code-card" data-testid="code-block">
       <pre ref={pre} className="code-view" data-numbered={numbered} tabIndex={0}>
         {shown.map((tokens, index) => (
           <CodeLine key={index} line={tokens} number={numbered ? index + 1 : null} />
         ))}
       </pre>
-      <div className="code-block-foot">
+      <div className="code-card-foot">
         {cut && (
           <button
             type="button"
@@ -132,7 +132,7 @@ export function CodeBlock({
         </button>
         {children}
         {said !== null && (
-          <span className="code-block-said" role="status">
+          <span className="code-card-said" role="status">
             {said}
           </span>
         )}
