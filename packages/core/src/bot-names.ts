@@ -914,6 +914,7 @@ export class BotNames {
     epoch = this.epoch,
     seen?: string,
     byHand = false,
+    pressed?: string,
   ): Promise<void> {
     const bot = this.ctx.bots().find((each) => each.id === botId);
     if (!bot) {
@@ -948,7 +949,14 @@ export class BotNames {
         ...patch,
       });
     };
-    let op: RecordOp = { stamp, generation: this.ctx.generation() };
+    // A rename typed by hand belongs to the connection it was pressed on (`pressed`): every step
+    // is held to it, and once it has changed nothing more is sent, by this press or on its own.
+    const generation = () => (byHand && pressed !== undefined ? pressed : this.ctx.generation());
+    let op: RecordOp = { stamp, generation: generation() };
+    const stillPressed = () => {
+      if (byHand && !this.current(op)) throw new Error(NOTHING_SENT);
+    };
+    stillPressed();
     await this.flushDeclines(op);
     const read = await this.readRecord(op);
     if (epoch !== this.epoch) {
@@ -998,7 +1006,8 @@ export class BotNames {
       // The claim held now and when it was taken, for the attempts running out unsent.
       let heldAt: number | null = null;
       for (let attempt = 0; attempt < CLAIM_ATTEMPTS && !sent; attempt += 1) {
-        op = { stamp, generation: this.ctx.generation() };
+        op = { stamp, generation: generation() };
+        stillPressed();
         let claimedAt = this.ctx.now();
         const claimed = await this.writeRecord(op, (record) => {
           const now = this.ctx.now();
@@ -1054,6 +1063,7 @@ export class BotNames {
         heldAt = claimedAt;
         // Holding the claim: the bot as the gateway lists it now, on the gateway the read was for.
         // A read refused sent nothing: the claim goes before the error is said.
+        stillPressed();
         const listed = await this.ctx.refreshBots().catch(async (error: unknown) => {
           await this.release(op, opId, botId, origin.run, claimedAt);
           throw error;
@@ -1104,6 +1114,8 @@ export class BotNames {
         }
         // Sent only on the connection that holds the claim, while the claim is young enough to
         // outlast the request; otherwise the claim is taken again.
+        // Typed by hand: held to the connection it was pressed on, checked as the request leaves.
+        stillPressed();
         if (!this.current(op) || this.ctx.now() - claimedAt >= CLAIM_SEND_MS) continue;
         try {
           await this.ctx.request("agents.update", { agentId: botId, name });
@@ -1192,7 +1204,7 @@ export class BotNames {
     if (name === seen) return;
     const run = runTag(`hand\n${botId}\n${this.ctx.now()}\n${Math.random()}`);
     const origin: RenameOrigin = { whose: "person", source: null, run, file: runTag(seen) };
-    await this.apply(botId, name, origin, stamp, this.epoch, seen, true);
+    await this.apply(botId, name, origin, stamp, this.epoch, seen, true, this.ctx.generation());
   }
 
   /**

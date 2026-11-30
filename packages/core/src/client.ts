@@ -9157,7 +9157,15 @@ export class ClawtrateClient {
     if (!this.state.connection.canAdmin)
       throw new Error("Changing a bot's label needs admin access.");
     await this.requireSameGateway(stamp);
-    const sameConnection = this.sameConnection(stamp);
+    // Each request goes only while the connection is the one the field's bot list was read on:
+    // the same target, socket and gateway; an answer after a change is not taken as this one's.
+    const generation = this.generation;
+    const same = this.sameConnection(stamp);
+    const sameConnection = (sent: boolean) => {
+      same(sent);
+      if (this.generation !== generation || !sameStamp(gatewayStamp(this.state.connection), stamp))
+        throw new Error(sent ? CONNECTION_CHANGED_AFTER_SEND : CONNECTION_CHANGED);
+    };
     return saveBotLabel(
       {
         request: (method, params) => this.request(method, params),

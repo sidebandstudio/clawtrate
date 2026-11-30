@@ -64,7 +64,9 @@ function entryOf(answer: unknown, botId: string) {
   return {
     hash,
     key,
-    label: typeof theme === "string" ? plainLabel(theme) : null,
+    // Exactly as the configuration has it, as the bot list shows it (a blank one is none): a label
+    // that differs by anything at all, a space included, was changed elsewhere.
+    label: typeof theme === "string" && theme.trim() !== "" ? theme : null,
   };
 }
 
@@ -104,6 +106,8 @@ export async function saveBotLabel(
     }
     if (label === seen) return { label, confirmed: true };
     try {
+      // Held to the connection the field was read on, checked as the request leaves.
+      ctx.sameConnection(false);
       await ctx.request("config.patch", {
         raw: JSON.stringify({
           agents: { entries: { [read.key]: { identity: { theme: label } } } },
