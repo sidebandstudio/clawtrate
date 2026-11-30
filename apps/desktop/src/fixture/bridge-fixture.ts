@@ -79,6 +79,7 @@ import {
 } from "./accounts.ts";
 import { machineCommands, NO_MACHINE_PARAMS, type MachineParams } from "./machines.ts";
 import { botDeleteCommands, NO_BOT_DELETE_PARAMS, type BotDeleteParams } from "./bot-delete.ts";
+import { botCopyCommands, NO_BOT_COPY_PARAMS, type BotCopyParams } from "./bot-copy.ts";
 import {
   FAILED_EVENT,
   LIVE_SCENES,
@@ -126,6 +127,11 @@ import { memoryCommands } from "./memory.ts";
 import { voiceCommands, type VoiceParams } from "./voice.ts";
 import { guidesCommands } from "./guides.ts";
 import { fixtureUsage, NO_USAGE_PARAMS, usageCommand, type UsageParams } from "./usage.ts";
+import {
+  fixtureGatewaySettings,
+  gatewaySettingsCommand,
+  type SettingsParam,
+} from "./gateway-settings.ts";
 import {
   NO_SEARCH_PARAMS,
   searchCommands,
@@ -235,8 +241,13 @@ function loaded(now: number): ClawtrateState {
       error: null,
       detail: null,
       partial: false,
-      // The task list was read on this connection, as the host stamps it.
+      // The task list and the bot list were read on this connection, as the host stamps them.
       tasksRead: {
+        gatewayId: connected.gatewayId,
+        target: connected.target,
+        connectedAt: now - 1000,
+      },
+      botsRead: {
         gatewayId: connected.gatewayId,
         target: connected.target,
         connectedAt: now - 1000,
@@ -361,6 +372,11 @@ const discovered = (state: ClawtrateState): ClawtrateState => ({
     detail: null,
     partial: false,
     tasksRead: {
+      gatewayId: state.connection.gatewayId,
+      target: state.connection.target,
+      connectedAt: state.connection.connectedAt,
+    },
+    botsRead: {
       gatewayId: state.connection.gatewayId,
       target: state.connection.target,
       connectedAt: state.connection.connectedAt,
@@ -633,6 +649,7 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
               "Could not load bots: agents.list unavailable during gateway startup; tasks: sessions.subscribe unavailable during gateway startup",
             partial: false,
             tasksRead: base.discovery.tasksRead,
+            botsRead: base.discovery.botsRead ?? null,
           },
         },
         steps: [],
@@ -783,8 +800,11 @@ export function createFixtureBridge(
     setup?: string | null;
     routines?: RoutineParams;
     usage?: UsageParams;
+    /** OpenClaw's settings waiting in Settings › OpenClaw's foot (`gateway-settings.ts`). */
+    settings?: SettingsParam;
     machines?: MachineParams;
     botDelete?: BotDeleteParams;
+    botCopy?: BotCopyParams;
     computer?: ComputerParams;
     checkIns?: CheckInParams;
     search?: SearchParams;
@@ -970,6 +990,12 @@ export function createFixtureBridge(
   // And the usage the gateway reports, with this person's budgets.
   const usageParams = options.usage ?? NO_USAGE_PARAMS;
   if (state.bots.length > 0) state = { ...state, usage: fixtureUsage(now, usageParams) };
+  const gatewaySettings = fixtureGatewaySettings(
+    options.settings ?? null,
+    now,
+    state.connection.gatewayId,
+  );
+  if (gatewaySettings) state = { ...state, gatewaySettings };
   if (options.gatewayName && state.connection.gatewayUrl)
     state = withConnection(state, { gatewayName: cleanGatewayName(options.gatewayName) || null });
   // The Computer scenes: a connection that may send and answer (unless read-only is asked for),
@@ -1099,6 +1125,7 @@ export function createFixtureBridge(
   const railCommand = railCommands(now, railRefused, railRace);
   const machineCommand = machineCommands(now, options.machines ?? NO_MACHINE_PARAMS);
   const botDeleteCommand = botDeleteCommands(options.botDelete ?? NO_BOT_DELETE_PARAMS);
+  const botCopyCommand = botCopyCommands(options.botCopy ?? NO_BOT_COPY_PARAMS);
   const memory = memoryCommands(now);
   const voice = voiceCommands(
     options.voice ?? { voice: null, save: null },
@@ -1158,6 +1185,11 @@ export function createFixtureBridge(
       sent.push(command);
       return usage;
     }
+    const settings = gatewaySettingsCommand(command, () => state, set, options.settings ?? null);
+    if (settings) {
+      sent.push(command);
+      return settings;
+    }
     // Every access tier shares one upgrade. A delayed answer belongs to the request that started it.
     let setAnswer = set;
     if (command.type === "requestAccess") {
@@ -1170,6 +1202,11 @@ export function createFixtureBridge(
     if (botDelete) {
       sent.push(command);
       return botDelete;
+    }
+    const botCopy = botCopyCommand(command, () => state, set, deferred);
+    if (botCopy) {
+      sent.push(command);
+      return botCopy;
     }
     const machine = machineCommand(command, () => state, setAnswer, deferred);
     if (machine) {

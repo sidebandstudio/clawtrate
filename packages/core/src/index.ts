@@ -27,6 +27,7 @@ export * from "./files.ts";
 export * from "./pictures.ts";
 export * from "./chat-files.ts";
 export * from "./bot-names.ts";
+export * from "./bot-label.ts";
 export * from "./gateway-bot.ts";
 export * from "./computer.ts";
 export * from "./machine.ts";
@@ -43,6 +44,7 @@ export {
 export * from "./sidebar.ts";
 export * from "./main-conversation.ts";
 export * from "./usage.ts";
+export * from "./gateway-settings.ts";
 export {
   COUNT_AFTER_RUN_MS,
   COUNT_COUNTING_MS,
@@ -59,6 +61,7 @@ export * from "./waiting.ts";
 export * from "./machines.ts";
 export * from "./phone-code.ts";
 export * from "./device-approval.ts";
+export * from "./bot-copy.ts";
 export * from "./bot-delete.ts";
 export * from "./file-paths.ts";
 export * from "./check-ins.ts";
@@ -95,6 +98,7 @@ export {
   WHOLE_READ_TASK_CHANGED,
   ADMIN_NEEDS_PROTECTED,
   ADMIN_NEEDS_WRITE,
+  CONNECTION_CHANGED,
   LOCAL_ROUTE_ONLY,
   SendTooLargeError,
   SETUP_ENDPOINT_CHANGED,

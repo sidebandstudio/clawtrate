@@ -11,6 +11,7 @@ import {
   ACTIVE_RUN_MESSAGE,
   avatarFor,
   gatewayAddress,
+  MAX_BOT_NAME_CHARS,
   MAX_GATEWAY_NAME_CHARS,
   tasksUnderBot,
 } from "@clawtrate/core";
@@ -30,7 +31,7 @@ import {
 } from "react";
 import { Avatar, type FaceState } from "./Avatar.tsx";
 import { useBridge, useCommand } from "./bridge.tsx";
-import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
+import { botListStamp, editStamp, screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { copyText } from "./clipboard.ts";
 import { gatewayLabel, rowTime } from "./format.ts";
 import { forgetFailure } from "./forget.ts";
@@ -81,6 +82,7 @@ import {
 } from "./selection.ts";
 import type { SettingsSection } from "./Settings.tsx";
 import { updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
+import { InPlaceField, NEEDS_A_NAME } from "./bots/InPlace.tsx";
 import {
   ARCHIVED_WORDS,
   archivedMenuItems,
@@ -566,6 +568,8 @@ export function Rail({
   onOpenSettings,
   settingsKeys = "⌘,",
   onNewBot,
+  onDuplicateBot = null,
+  duplicateReason = () => null,
   inert,
   interactive = false,
   sidebar,
@@ -616,6 +620,10 @@ export function Rail({
    * 3); absent, with the "+" itself, when the connection may not write.
    */
   onNewBot: (() => void) | null;
+  /** "Duplicate…" in a bot's menu (bots.md section 24); absent where the host offers no copy. */
+  onDuplicateBot?: ((bot: Bot) => void) | null;
+  /** Why Duplicate… isn't offered on this connection, for a bot of this name; null when it is. */
+  duplicateReason?: (name: string) => string | null;
   inert: boolean;
   /** The connection writes: the rail offers New task and every task and arrangement action. */
   interactive?: boolean;
@@ -812,6 +820,23 @@ export function Rail({
    * sends that, since the field stays open while the list is read again, even on another gateway.
    */
   const [renaming, setRenaming] = useState<{ key: string; shown: ShownStamp } | null>(null);
+  /**
+   * The bot whose name is a field in its row (F-026): where its row was listed and the name it
+   * showed when the field opened, which the rename is held to. A refusal that says the bot was
+   * renamed elsewhere moves `seen` on, so Enter again sends the person's name over the new one.
+   */
+  const [botRenaming, setBotRenaming] = useState<{
+    botId: string;
+    shown: ShownStamp;
+    seen: string;
+  } | null>(null);
+  // A bot that leaves the list, or a connection that may no longer rename, ends its field.
+  const mayRename = interactive && connection.status === "connected" && connection.canAdmin;
+  // Offered only on the bot list's own read of the live connection (`botListStamp`); a field
+  // already open stays, and sends nothing once that read is no longer the live one.
+  const botsShown = botListStamp(connection, discovery);
+  if (botRenaming && (!mayRename || !bots.some((each) => each.id === botRenaming.botId)))
+    setBotRenaming(null);
   /** Bots whose Archived group is open. */
   const [archivedOpen, setArchivedOpen] = useState<Set<string>>(() => new Set());
   /** Bots whose New task is on its way; held across renders, read and written by events only. */
@@ -1058,6 +1083,48 @@ export function Rail({
   const clickBot = (bot: Bot) => {
     selection.selectBot(bot.id);
     onOpen();
+  };
+
+  /**
+   * A double-click on a bot's row makes its name a field (F-026). The first click opens the bot,
+   * which draws its row anew, so the second lands elsewhere and the double-click reaches the list:
+   * the row is the one under the pointer now. Not in search, whose rows are another list's, and
+   * not in a sidebar of pictures, which shows no name to edit: the Work pane's is the way there.
+   */
+  const onListDoubleClick = (event: MouseEvent<HTMLUListElement>) => {
+    if (!mayRename || !botsShown || query !== null || pictures) return;
+    const under = document
+      .elementFromPoint(event.clientX, event.clientY)
+      ?.closest<HTMLElement>('button.bot[data-testid="bot"]');
+    const bot = bots.find((each) => each.id === under?.dataset.bot);
+    if (!bot) return;
+    setTip(null);
+    setBotRenaming({ botId: bot.id, shown: botsShown, seen: bot.name });
+  };
+
+  /** Rename a bot in its row: the one rename path, held to the name the field opened on. */
+  const renameBot = async (bot: Bot, name: string) => {
+    const open = botRenaming;
+    if (!open || open.botId !== bot.id) return;
+    try {
+      await bridge.invoke({
+        type: "renameBot",
+        botId: bot.id,
+        name,
+        seen: open.seen,
+        stamp: editStamp(bridge.getState(), open.shown),
+      });
+    } catch (failure) {
+      // What the bot is called now, as the list read for the rename shows it: Enter sends over it.
+      const now = bridge.getState().bots.find((each) => each.id === bot.id)?.name;
+      if (now !== undefined)
+        setBotRenaming((current) =>
+          current?.botId === bot.id ? { ...current, seen: now } : current,
+        );
+      setAnnouncement("Couldn't rename");
+      throw failure;
+    }
+    setAnnouncement(`Renamed to ${name}`);
   };
 
   // A pinned tile, the same. The grid has one task block, with one owner at a time: the bot opened.
@@ -1680,6 +1747,25 @@ export function Rail({
                 setAnnouncement(`${bot.name} is hidden. Hidden bots keep working.`);
               }),
             },
+      ...(onDuplicateBot
+        ? [
+            { kind: "rule" as const },
+            {
+              kind: "item" as const,
+              label: "Duplicate…",
+              icon: <CopyIcon />,
+              // Shown, and not offered, with why, on a connection that can't make the copy.
+              ...(duplicateReason(bot.name)
+                ? { disabled: true, note: duplicateReason(bot.name)! }
+                : {}),
+              onSelect: () => {
+                // Focus goes back to the bot's row first, so the dialog returns it there.
+                closeMenu(true);
+                onDuplicateBot(bot);
+              },
+            },
+          ]
+        : []),
       ...(interactive && only && !only.isMain
         ? [
             { kind: "rule" as const },
@@ -1988,41 +2074,62 @@ export function Rail({
         }
         {...dragProps(bot, place === "list")}
       >
-        <button
-          type="button"
-          className="bot"
-          data-testid="bot"
-          data-bot={bot.id}
-          data-state={summary.state ?? undefined}
-          draggable={draggable && place === "list" ? true : undefined}
-          onDragStart={(event) => {
-            event.dataTransfer.setData("text/plain", bot.id);
-            event.dataTransfer.effectAllowed = "move";
-            setTip(null);
-            setDrag({ id: bot.id, over: null, before: true });
-          }}
-          onDragEnd={() => setDrag(null)}
-          aria-current={selected && (selection.task?.isMain === true || !open) ? "true" : undefined}
-          aria-expanded={several && place !== "search" ? open : undefined}
-          aria-label={botRowLabel(bot, tasks, summary, {
-            primary: bot.isDefault,
-            label: bot.theme,
-            loading: discovery.status === "loading",
-          })}
-          title={pictures ? bot.name : undefined}
-          onClick={() => clickBot(bot)}
-          onContextMenu={onContextMenu(bot)}
-        >
-          <Presence bot={bot} state={summary.state} primary={bot.isDefault} />
-          {pictures && summary.unread && <span className="unread-dot rail-unread" />}
-          {/* The name and a larger picture: no preview and no time (#790). The picture carries
+        {botRenaming?.botId === bot.id && place !== "search" ? (
+          <div className="bot bot-renaming" data-bot={bot.id}>
+            <Presence bot={bot} state={summary.state} primary={bot.isDefault} />
+            <InPlaceField
+              value={botRenaming.seen}
+              label={`Rename ${bot.name}`}
+              maxLength={MAX_BOT_NAME_CHARS}
+              emptyWords={NEEDS_A_NAME}
+              className="bot-rename"
+              testId="bot-rename"
+              onSave={(name) => renameBot(bot, name)}
+              onDone={() => {
+                setBotRenaming(null);
+                setFocusTask({ key: null, bot: bot.id });
+              }}
+            />
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="bot"
+            data-testid="bot"
+            data-bot={bot.id}
+            data-state={summary.state ?? undefined}
+            draggable={draggable && place === "list" ? true : undefined}
+            onDragStart={(event) => {
+              event.dataTransfer.setData("text/plain", bot.id);
+              event.dataTransfer.effectAllowed = "move";
+              setTip(null);
+              setDrag({ id: bot.id, over: null, before: true });
+            }}
+            onDragEnd={() => setDrag(null)}
+            aria-current={
+              selected && (selection.task?.isMain === true || !open) ? "true" : undefined
+            }
+            aria-expanded={several && place !== "search" ? open : undefined}
+            aria-label={botRowLabel(bot, tasks, summary, {
+              primary: bot.isDefault,
+              label: bot.theme,
+              loading: discovery.status === "loading",
+            })}
+            title={pictures ? bot.name : undefined}
+            onClick={() => clickBot(bot)}
+            onContextMenu={onContextMenu(bot)}
+          >
+            <Presence bot={bot} state={summary.state} primary={bot.isDefault} />
+            {pictures && summary.unread && <span className="unread-dot rail-unread" />}
+            {/* The name and a larger picture: no preview and no time (#790). The picture carries
               the state; the dot says something is unread. */}
-          <span className="bot-line">
-            <bdi className="bot-name">{bot.name}</bdi>
-            {bot.theme && <span className="bot-label">{bot.theme}</span>}
-            {summary.unread && <span className="unread-dot" />}
-          </span>
-        </button>
+            <span className="bot-line">
+              <bdi className="bot-name">{bot.name}</bdi>
+              {bot.theme && <span className="bot-label">{bot.theme}</span>}
+              {summary.unread && <span className="unread-dot" />}
+            </span>
+          </button>
+        )}
         {several && place !== "search" && (
           <button
             type="button"
@@ -2211,6 +2318,7 @@ export function Rail({
           data-dragging={drag ? "true" : undefined}
           ref={listRef}
           onKeyDown={onListKey}
+          onDoubleClick={onListDoubleClick}
           onScroll={() => setTip(null)}
           aria-busy={discovery.status === "loading" && bots.length === 0 ? true : undefined}
         >
@@ -2397,7 +2505,8 @@ export function Rail({
           className="rail-menu"
           style={{
             left: Math.max(8, Math.min(menu.x, window.innerWidth - 244)),
-            top: Math.max(8, Math.min(menu.y, window.innerHeight - 280)),
+            // Room for its longest list, Duplicate… included.
+            top: Math.max(8, Math.min(menu.y, window.innerHeight - 360)),
           }}
           entries={botEntries(menuBot)}
           onClose={closeMenu}

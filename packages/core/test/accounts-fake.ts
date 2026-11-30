@@ -681,6 +681,8 @@ export async function accountsClient(
     guides?: boolean;
     /** The first wait before a read is asked again (`FAST`'s unless set). */
     readAgainMs?: number;
+    /** OpenClaw's settings' read-back waits (`gateway-settings.ts`), shortened. */
+    settingsWaits?: { restartMs: number; pauseMs: number };
   } = {},
 ) {
   const fake = options.gateway ?? new AccountsGateway();
@@ -698,6 +700,7 @@ export async function accountsClient(
   const client = new ClawtrateClient(testHost(fake.gateway, storage), {
     ...FAST,
     ...(options.readAgainMs === undefined ? {} : { readAgainMs: options.readAgainMs }),
+    ...(options.settingsWaits ? { settingsWaits: options.settingsWaits } : {}),
     ...(options.setupTokenSignIn === undefined
       ? {}
       : { setupTokenSignIn: options.setupTokenSignIn }),
