@@ -53,7 +53,8 @@ async function frameIn(
         body: `<!doctype html><body><iframe id="page" ${sandbox === null ? "" : `sandbox="${sandbox}"`}
           style="width:600px;height:400px"></iframe></body>`,
       });
-    // Not a real address: answered here, and counted.
+    // Not a real address: answered here, and counted. A `blob:` address is the browser's own,
+    // made in memory: WebKit draws a scriptless frame's media controls with them.
     if (!url.startsWith("blob:")) seen.requests.push(url.replace(OUTSIDE, "outside:"));
     return route.fulfill({ contentType: "text/html", body: "<p>reached</p>" });
   });
@@ -161,7 +162,8 @@ test.describe("a bot's page in the app", () => {
     await page.context().route("**/*", (route) => {
       const url = route.request().url();
       if (url.startsWith("http://127.0.0.1:")) return route.continue();
-      requests.push(url);
+      // WebKit draws a scriptless frame's media controls from pictures it makes in memory.
+      if (!url.startsWith("blob:")) requests.push(url);
       return route.fulfill({ contentType: "text/html", body: "<p>reached</p>" });
     });
     await openFixture(page, `scene=page-fence&${OTTO_DISK}&panel=closed`);

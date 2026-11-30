@@ -560,6 +560,34 @@ foot           Raw
 
 **"Sent in chat"** in the Files tab (section 3) lists the task's artifacts newest first, as file rows: the kind's icon (or a 32 px thumbnail for a picture whose preview was fetched), the title, and "Sent 5:37 PM · 37 KB". A page is listed with its type, "Page"; an item at another address with "from help.library.example". They come from the same one query as the cards (section 11), so the list and the cards always agree.
 
+### Drawing a bot's HTML
+
+A page a bot hands over (an HTML file) is drawn, in the pane and under its message in the conversation. Its HTML is untrusted: a bot wrote it, from whatever it read. So it is drawn inside a fence of five locks, and each lock is checked alone. Every fact below was established in the test browser (`visual/page-fence.visual.spec.ts`, in Chromium, and once by hand in WebKit with the same results), never guessed. WebKit's only other loads are the pictures of its own media controls, which it makes in memory as `blob:` addresses for a frame with no scripts; they reach nothing.
+
+**The frame.** An `iframe` with `sandbox=""`: no permission at all, so no `allow-same-origin`, `allow-scripts`, `allow-forms`, `allow-popups`, `allow-top-navigation`, `allow-downloads` or `allow-modals`. It is fed with `srcdoc` from the bytes the app already read, so its origin is opaque: it shares nothing with the app's origin, its storage, its cookies, the gateway connection, the desktop app's bridge or another frame. It is given that one file and nothing else: a page that refers to other handed-over files does not get them.
+
+**The five locks.**
+
+1. **The empty sandbox** (`PageFrame.tsx`): nothing in the page runs, and it cannot open a window, move the whole window, submit a form, start a download or refresh itself. It does not stop loading from outside, nor a link that moves its own frame.
+2. **The frame's own policy**, first in its head: `default-src 'none'; img-src data:; media-src data:; font-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'`. Nothing is loaded from anywhere: only what the document holds (its inline styles, and pictures, media and fonts as `data:` addresses). A page that wants the network shows as it does without it.
+3. **The app page's own policy**, `frame-src 'none'` added to the page the desktop app and the web host both serve (`apps/desktop/src/renderer/index.html`) and to the fixture's. A `srcdoc` frame is still drawn, but no frame can go to any address: a link, a form or a refresh that would move the page's frame leaves the browser's own error page in it, and asks nothing of anyone.
+4. **The cleaning** (`page.ts`): the page is parsed with `DOMParser`, whose document has no window, runs nothing and loads nothing. Then scripts, `<base>`, `<meta http-equiv>`, `<link>`, frames, objects and SVG animations are taken out; forms become plain boxes; every `on…` attribute goes; a link keeps its words and loses its address; any other address is kept only as `data:` or a fragment; `srcset`, `ping`, `download` and `target` go; a style's `@import` and `url()` that isn't `data:` go. Escaped forms in a style are lock 2's (and lock 5's), not the cleaning's: the cleaning is never the only lock.
+5. **The desktop app's request filter** (`apps/desktop/src/main/framed.ts`): the window has no frames of its own, so the session refuses a frame's document and every request made from inside a frame, whatever its address. The web host has no such filter; there locks 1 to 4 hold alone.
+
+| What the page tries                                                   | Stopped by                                          | Shown by                                                                                                               |
+| --------------------------------------------------------------------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Loading from outside: pictures, styles, fonts, media, frames, objects | 2, 4, 5 (1 does not)                                | "loading from outside": each lock alone, and a control with none that loads                                            |
+| Moving its own frame: a link, a form, a refresh                       | 3, 4, 5; 1 stops the form and the refresh           | "leaving the frame": each lock alone, and a control where every way out works                                          |
+| A new window, the whole window, a download                            | 1, 4                                                | the same                                                                                                               |
+| Reaching the app: its storage, its document, the bridge, the client   | 1, 2, 4, and the opaque origin even with scripts on | "reaching the app": each lock alone, and a control with the same origin that reaches all four                          |
+| Every one of these at once, in the app                                | all five                                            | "is drawn with every lock in place, and nothing it tries reaches anything"; lock 5: `apps/desktop/test/framed.test.ts` |
+
+**Scripts stay off.** A page's own scripts could run only if, in both the desktop app and the web host, the frame ran in a process of its own (or a hung frame could be ended with one press), had no network, could not navigate or open anything, and could reach nothing outside itself. The first does not hold: in the test browser a framed page shares the app's thread, so a script that spins for 1.5 s stops the app for 1.5 s ("a page's script, were it run, would stop the app while it runs"; WebKit does the same), and the press that would end it waits with everything else. The web host runs in whatever browser the person uses, so no process of its own can be promised there. So the page is drawn without its scripts, and the pane says so once, behind its "i". Running a page's scripts is a later step of its own.
+
+**Links.** A link is drawn with its words. With no script in the frame, nothing can tell the app which link was chosen, so choosing one does nothing: it never opens in the frame, and never opens without the person's choice. Its address is in Source. Opening a page's links by the rule for outside addresses (the person chooses, the address shown) comes with running scripts, as one later step.
+
+**Bounds.** A page over 1 MB (`MAX_DRAWN_PAGE_BYTES`) is not drawn: it shows its facts and the one sentence that names the limit. At most three frames are alive at once in a conversation (`MAX_LIVE_PAGE_FRAMES`); a frame is alive only while it is on screen, and one past the three keeps its place, with "Open in the pane". Both are lines in `docs/decisions.md`.
+
 ## 14. The media viewer
 
 Pictures, video, PDF pages and pages open in one viewer that fills the window (F-117).
