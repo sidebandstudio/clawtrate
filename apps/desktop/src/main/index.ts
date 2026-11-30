@@ -36,6 +36,7 @@ import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { windowsAppUserModelId } from "./identity.ts";
 import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
 import {
+  followEngine,
   notificationFileAt,
   serveNotifications,
   startNotifications,
@@ -767,6 +768,7 @@ async function main(): Promise<void> {
     platform: process.platform,
     focused: () => !!window && !window.isDestroyed() && window.isFocused(),
     current: () => client.state,
+    settling: (key) => client.outcomePending(key),
     setTimer: (run, ms) => setTimeout(run, ms),
     clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
     changed(snapshot) {
@@ -782,7 +784,7 @@ async function main(): Promise<void> {
   });
   // Every state, not a batch of them: a run that starts and ends within one batch still notifies.
   // Only a state a gateway event made notifies; what a read brought is taken in silently.
-  client.store.subscribe((state) => notifications.update(state, client.handlingEvent()));
+  followEngine(notifications, client);
   app.on("quit", () => notifications.stop());
   serveNotifications(notifications, fromAppPage, {
     handle: (channel, answer) => ipcMain.handle(channel, answer),

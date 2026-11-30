@@ -2624,6 +2624,19 @@ export class ClawtrateClient {
     return this.applyingEvent;
   }
 
+  /**
+   * Whether the task's end is still being checked: its row reports a failure the gateway marked
+   * not to show, and its history is being read to tell a quiet answer from a failure
+   * (`quietAnswer`). Until it is known, the task shows done.
+   */
+  outcomePending(key: string): boolean {
+    const row = this.rows.get(key);
+    const runId = row?.suppressErrorNotice === true ? row.lastRunId : null;
+    return (
+      typeof runId === "string" && this.quietChecks.verdict(key, runId, this.epoch) === "pending"
+    );
+  }
+
   /** The gateway saved from an earlier run, if any. */
   async savedSettings(): Promise<ConnectionSettings | null> {
     const raw = await this.host.storage.get(SETTINGS_KEY);
@@ -12862,7 +12875,8 @@ export class ClawtrateClient {
     if (verdict !== undefined) return verdict === "pending" || verdict === "quiet";
     const check = this.quietChecks.begin(key, runId, this.epoch);
     if (check === null) return false;
-    void this.checkQuiet(key, runId, check);
+    // Begun by a gateway event as it happened: its outcome is that event's news too.
+    void this.checkQuiet(key, runId, check, this.applyingEvent);
     return true;
   }
 
@@ -12880,7 +12894,12 @@ export class ClawtrateClient {
   }
 
   /** Read the task's history for the run its row names, and say what it showed (`quietAnswer`). */
-  private async checkQuiet(key: string, runId: string, check: number): Promise<void> {
+  private async checkQuiet(
+    key: string,
+    runId: string,
+    check: number,
+    live: boolean,
+  ): Promise<void> {
     const epoch = this.epoch;
     // Unread: the failure stays, and a later connection reads again.
     // The row's start is its latest run's: the gateway writes the two together.
@@ -12888,7 +12907,19 @@ export class ClawtrateClient {
     const quiet = await this.readQuiet(key, new Set([runId]), {}, () => started);
     const verdict = quiet === null ? "unread" : quiet.has(runId) ? "quiet" : "failed";
     this.quietChecks.settle(key, check, verdict);
-    if (verdict !== "quiet" && epoch === this.epoch) this.publishTasks();
+    if (epoch !== this.epoch) return;
+    // A check a gateway event began publishes what it found as that event's news, on the same
+    // connection and only while it is still that run's check: a quiet answer too, so the task's
+    // end can be said once it is known.
+    const ours = live && this.quietChecks.verdict(key, runId, epoch) === verdict;
+    if (verdict === "quiet" && !ours) return;
+    const outer = this.applyingEvent;
+    this.applyingEvent = outer || ours;
+    try {
+      this.publishTasks();
+    } finally {
+      this.applyingEvent = outer;
+    }
   }
 
   /** The session a message entering `key`'s outbox belongs to: the row's, else its current read's. */

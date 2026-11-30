@@ -227,6 +227,11 @@ export function noticesBetween(
 
 export type NotifierOptions = {
   view(): NoticeView;
+  /**
+   * Whether the task's end is still being checked: a failure the gateway marked not to show, whose
+   * history is being read to tell a quiet answer from a failure (`ClawtrateClient.outcomePending`).
+   */
+  settling?(taskKey: string): boolean;
   show(notice: TaskNotice): void;
   setTimer(run: () => void, ms: number): unknown;
   clearTimer(handle: unknown): void;
@@ -243,12 +248,17 @@ export function createNotifier(options: NotifierOptions) {
   let before: NoticeState | null = null;
   // The gateway the states are of: its address and, once known, its identity.
   let gateway: { url: string | null; id: string | null } | null = null;
-  // At most `MAX_NOTICES_HELD`, each until its wait ends or its task's status changes.
-  const held = new Map<string, { timer: unknown; notice: TaskNotice }>();
+  // At most `MAX_NOTICES_HELD`, each until its wait ends or its task's status changes. One whose
+  // task's end is still being checked has no timer: it waits for the check (`settling`), on the
+  // connection its rows were read on (`read`).
+  const held = new Map<
+    string,
+    { timer: unknown; notice: TaskNotice; read?: NoticeState["discovery"]["tasksRead"] }
+  >();
   const release = (key: string) => {
     const entry = held.get(key);
     if (entry === undefined) return;
-    options.clearTimer(entry.timer);
+    if (entry.timer !== null) options.clearTimer(entry.timer);
     held.delete(key);
   };
   // Looked at again when its wait ends: the bot switched off or brought on screen meanwhile, or
@@ -277,15 +287,38 @@ export function createNotifier(options: NotifierOptions) {
       }
       gateway = { url: gatewayUrl, id: gatewayId ?? (moved ? null : (gateway?.id ?? null)) };
       // A held "Finished." goes the moment its task's status changes at all, whether or not
-      // that change notifies and whoever is looking.
-      for (const [key, { notice }] of [...held]) {
+      // that change notifies and whoever is looking. One whose end was being checked goes with
+      // the connection its rows were read on; when the check finds a quiet answer, as the news
+      // of the event that ended the run, it is "Finished." now. A failure is a status change: it
+      // goes, and the failure makes its own notice below.
+      const settled: TaskNotice[] = [];
+      const readNow = state.discovery.tasksRead;
+      for (const [key, { notice, timer, read }] of [...held]) {
         const now = state.tasksByBot[notice.botId]?.find((each) => each.key === key);
         if (now?.status !== "done" || now.sessionId !== notice.sessionId) release(key);
+        else if (timer === null) {
+          const sameRead =
+            readNow?.gatewayId === read?.gatewayId &&
+            readNow?.target === read?.target &&
+            readNow?.connectedAt === read?.connectedAt;
+          if (!sameRead) release(key);
+          else if (!options.settling?.(key)) {
+            release(key);
+            if (live) settled.push(notice);
+          }
+        }
       }
       const notices = before && live ? noticesBetween(before, state, options.view()) : [];
       before = state;
+      for (const notice of settled) if (stillDue(notice)) notices.push(notice);
       for (const notice of notices) {
         release(notice.taskKey);
+        // A run whose end is still being checked may yet have failed: nothing until it is known.
+        if (notice.event === "finished" && options.settling?.(notice.taskKey)) {
+          if (held.size < MAX_NOTICES_HELD)
+            held.set(notice.taskKey, { timer: null, notice, read: state.discovery.tasksRead });
+          continue;
+        }
         if (notice.event !== "finished" || held.size >= MAX_NOTICES_HELD) {
           options.show(notice);
           continue;

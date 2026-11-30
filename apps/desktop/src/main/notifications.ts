@@ -85,6 +85,8 @@ export function startNotifications(options: {
   focused(): boolean;
   /** The engine's state as it is now. */
   current(): NoticeState;
+  /** Whether a task's end is still being checked (`ClawtrateClient.outcomePending`). */
+  settling?(taskKey: string): boolean;
   setTimer(run: () => void, ms: number): unknown;
   clearTimer(handle: unknown): void;
   /** The switches or the system's answer changed. */
@@ -150,6 +152,7 @@ export function startNotifications(options: {
 
   const notifier = createNotifier({
     view: () => ({ onScreenBot: showing, focused: options.focused(), off }),
+    settling: (key) => options.settling?.(key) ?? false,
     show,
     setTimer: options.setTimer,
     clearTimer: options.clearTimer,
@@ -171,11 +174,26 @@ export function startNotifications(options: {
     loadedNow();
   };
   const deadline = options.setTimer(() => load(null), MAX_NOTIFICATION_READ_MS);
-  options.file.read().then(load, () => load(null));
+  // The read's end, however late: the switches it found are taken then. A switch change waits for
+  // it, so a press never writes over saved choices it hasn't read; after a failed read it is refused.
+  let unread = false;
+  const read = options.file.read().then(
+    (text) => {
+      if (!loaded) {
+        load(text);
+        return;
+      }
+      off = readOff(text);
+      options.changed(snapshot());
+    },
+    () => {
+      unread = true;
+      load(null);
+    },
+  );
 
-  // The switch change under way; the next one starts after it. The first waits for the read: a
-  // press never writes from an empty list over the choices saved.
-  let switching: Promise<unknown> = ready;
+  // The switch change under way; the next one starts after it. The first waits for the read.
+  let switching: Promise<unknown> = read;
 
   return {
     ready,
@@ -196,6 +214,8 @@ export function startNotifications(options: {
       // One change at a time, each from the one before it: two quick presses keep both, and
       // their writes never share the file aside. A failed one doesn't stop the next.
       const change = switching.then(async () => {
+        if (unread)
+          throw new Error("The notification settings saved on this device couldn't be read.");
         const next = rawOn
           ? off.filter((each) => each !== id)
           : off.includes(id)
@@ -232,6 +252,22 @@ export function startNotifications(options: {
 }
 
 export type DesktopNotifier = ReturnType<typeof startNotifications>;
+
+/**
+ * Follow the engine: its state as it is now first, taken in silently (a subscription doesn't
+ * replay it), then each new state, live when a gateway event made it.
+ */
+export function followEngine<State extends NoticeState>(
+  notifications: Pick<DesktopNotifier, "update">,
+  engine: {
+    readonly state: State;
+    store: { subscribe(listener: (state: State) => void): () => void };
+    handlingEvent(): boolean;
+  },
+): () => void {
+  notifications.update(engine.state, false);
+  return engine.store.subscribe((state) => notifications.update(state, engine.handlingEvent()));
+}
 
 /**
  * The four channels the window uses. Each answers only the app's own page (`fromAppPage`):

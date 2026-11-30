@@ -16,6 +16,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
+  followEngine,
   NO_SYSTEM_NOTIFICATIONS,
   notificationFileAt,
   readOff,
@@ -473,7 +474,7 @@ describe("the desktop host's notifications", () => {
     expect(await notificationFileAt(join(dir, "plain.json")).read()).toBe('{"off":["pip"]}');
   });
 
-  it("F-202 a read of the switches that doesn't end within MAX_NOTIFICATION_READ_MS leaves every bot on, and nothing waits on it", async () => {
+  it("F-202 a read of the switches that doesn't end within MAX_NOTIFICATION_READ_MS leaves every bot on, and reads of them still answer", async () => {
     const timers: { run: () => void; ms: number; cleared: boolean }[] = [];
     const shown: string[] = [];
     const writes: string[] = [];
@@ -498,12 +499,16 @@ describe("the desktop host's notifications", () => {
       chosen: () => {},
     });
     const read = notifications.get();
-    const pressed = notifications.setBot("pip", false);
+    let pressed = false;
+    void notifications.setBot("pip", false).then(() => (pressed = true));
     expect(timers.map((each) => each.ms)).toEqual([MAX_NOTIFICATION_READ_MS]);
     timers[0]!.run();
     expect((await read).off).toEqual([]);
-    expect((await pressed).off).toEqual(["pip"]);
-    expect(writes).toEqual([JSON.stringify({ off: ["pip"] })]);
+    expect((await notifications.get()).off).toEqual([]);
+    // A press waits for the read itself: it never writes over switches it hasn't read.
+    await Promise.resolve();
+    expect(pressed).toBe(false);
+    expect(writes).toEqual([]);
     now = state([task("agent:marlow:a")]);
     notifications.update(now, true);
     now = state([asking("agent:marlow:a")]);
@@ -535,5 +540,72 @@ describe("the desktop host's notifications", () => {
     // was already there, Marlow's is new.
     notifications.update(state([asking("agent:marlow:a"), asking("agent:pip:b")]), true);
     expect(shown).toEqual(["Tidy the notes\nNeeds your approval."]);
+  });
+
+  it("F-202 a press after the deadline waits for the read, however late, and never replaces switches it hasn't read", async () => {
+    for (const ending of ["read", "failed"] as const) {
+      const timers: (() => void)[] = [];
+      const writes: string[] = [];
+      let end: (text: string) => void = () => {};
+      let fail: (error: Error) => void = () => {};
+      const notifications = startNotifications({
+        system: NO_SYSTEM_NOTIFICATIONS,
+        // A read that ends only after the deadline.
+        file: {
+          read: () =>
+            new Promise<string>((done, refuse) => {
+              end = done;
+              fail = refuse;
+            }),
+          write: async (text) => void writes.push(text),
+        },
+        platform: "darwin",
+        focused: () => false,
+        current: () => state([]),
+        setTimer: (run) => timers.push(run),
+        clearTimer: () => {},
+        changed: () => {},
+        chosen: () => {},
+      });
+      timers[0]!();
+      expect((await notifications.get()).off).toEqual([]);
+      const pressed = notifications.setBot("pip", false);
+      if (ending === "read") {
+        end(JSON.stringify({ off: ["marlow"] }));
+        // The bot the file kept switched off stays off after another bot's press.
+        expect((await pressed).off).toEqual(["marlow", "pip"]);
+        expect(writes).toEqual([JSON.stringify({ off: ["marlow", "pip"] })]);
+      } else {
+        fail(new Error("unreadable"));
+        await expect(pressed).rejects.toThrow(
+          "The notification settings saved on this device couldn't be read.",
+        );
+        expect(writes).toEqual([]);
+        expect((await notifications.get()).off).toEqual([]);
+      }
+    }
+  });
+
+  it("F-204 the engine's state as it is when the host starts following it is the baseline: the first change after it notifies", async () => {
+    const run = await host();
+    const listeners: ((state: NoticeState) => void)[] = [];
+    let live = false;
+    const engine = {
+      state: state([task("agent:marlow:a")]),
+      store: {
+        subscribe(listener: (state: NoticeState) => void) {
+          listeners.push(listener);
+          return () => {};
+        },
+      },
+      handlingEvent: () => live,
+    };
+    followEngine(run.notifications, engine);
+    // A subscription doesn't replay: the first state it brings is already the change.
+    live = true;
+    listeners[0]!(state([asking("agent:marlow:a")]));
+    expect(run.shown.map((each) => each.text.body)).toEqual([
+      "Tidy the notes\nNeeds your approval.",
+    ]);
   });
 });
