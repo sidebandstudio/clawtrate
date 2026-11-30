@@ -96,7 +96,12 @@ export async function saveBotLabel(
       throw new Error("This bot isn't in the gateway's settings, so its label can't be set here.");
     if (read.hash === null)
       throw new Error("The gateway didn't give its settings' revision, so nothing was sent.");
-    if (read.label !== seen) throw new LabelChangedError(read.label);
+    if (read.label !== seen) {
+      // The list read again, so the screen shows the label it was changed to, and an Enter again
+      // is held to that one.
+      await ctx.refreshBots().catch(() => null);
+      throw new LabelChangedError(read.label);
+    }
     if (label === seen) return { label, confirmed: true };
     try {
       await ctx.request("config.patch", {
