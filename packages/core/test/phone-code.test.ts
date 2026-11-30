@@ -91,7 +91,7 @@ describe("F-506: the gateway's answer, as a code to show", () => {
 
   it("a code Clawtrate's own phone would refuse is never shown: the answer names the address kind", () => {
     // A plain local address, and an address that isn't valid: the phone refuses both.
-    for (const gatewayUrl of ["ws://studio.local:18789", "ws://192.168.1.20:18789", "not a url"])
+    for (const gatewayUrl of ["ws://studio.local:18789", "ws://phone.local", "not a url"])
       expect(phoneCodeOf(answer({ gatewayUrl }), NOW).kind).toBe("unusable-address");
     // The address the gateway names is encrypted, but the code itself leads somewhere plain.
     expect(
