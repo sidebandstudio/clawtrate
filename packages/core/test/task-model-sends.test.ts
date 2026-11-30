@@ -136,7 +136,8 @@ describe("F-045: the change is written at its turn's end, read fresh once, with 
   });
 
   it("a read refused, or not the whole answer, writes nothing and asks no more", async () => {
-    for (const answer of ["refuse", { rows: [], hasMore: true }] as const) {
+    const answers: Array<ReturnType<Active>> = ["refuse", { rows: [], hasMore: true }];
+    for (const answer of answers) {
       const { client, gateway, save, activeReads } = await setup(
         { hasActiveRun: false },
         () => answer,
