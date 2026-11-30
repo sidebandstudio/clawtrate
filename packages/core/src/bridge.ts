@@ -27,6 +27,12 @@ import type { CheckoutDiff, FileRead, TaskFileList, WorkspacePage } from "./file
 import type { ChatPictureRead, SentPictureRead } from "./pictures.ts";
 import type { ChatFileRead } from "./chat-files.ts";
 import { MAX_BOT_LABEL_CHARS } from "./bot-label.ts";
+import { INSTRUCTION_FILES, type InstructionFile } from "./bot-profile.ts";
+import {
+  MAX_INSTRUCTION_EDIT_BYTES,
+  type InstructionRead,
+  type InstructionWrite,
+} from "./instructions.ts";
 import { MAX_BOT_JOB_CHARS } from "./bot-job.ts";
 import { MAX_BOT_NAME_CHARS } from "./bot-names.ts";
 import {
@@ -624,6 +630,19 @@ export type BridgeCommand =
   | { type: "renameBot"; botId: string; name: string; seen: string; stamp: GatewayStamp }
   | { type: "setBotLabel"; botId: string; label: string; seen: string | null; stamp: GatewayStamp }
   /**
+   * A bot's instructions (`instructions.ts`, F-040): both files read now, and one saved, held to the
+   * hash it was read with (null: to its absence), only to the gateway the page was read from.
+   */
+  | { type: "readBotInstructions"; botId: string; stamp: GatewayStamp }
+  | {
+      type: "writeBotInstruction";
+      botId: string;
+      name: InstructionFile;
+      content: string;
+      expectedHash: string | null;
+      stamp: GatewayStamp;
+    }
+  /**
    * Update OpenClaw, after its confirmation (`ClawtrateState.openclawUpdating`): sent only to the
    * gateway the screen showed (`stamp`). Dismiss puts away a finished update's line.
    */
@@ -872,6 +891,8 @@ type BridgeResultByType = {
   changeGatewaySetting: SettingChange;
   listTaskModels: TaskModels;
   setTaskModel: TaskModelReceipt;
+  readBotInstructions: InstructionRead[];
+  writeBotInstruction: InstructionWrite;
 };
 
 export type BridgeResultFor<C extends BridgeCommand> = C extends {
@@ -2051,6 +2072,31 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         seen: shortText(command.seen, MAX_NAME_CHARS, "name"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "readBotInstructions":
+      return {
+        type: "readBotInstructions",
+        botId: botId(command.botId),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "writeBotInstruction": {
+      const name = oneOf(command.name, INSTRUCTION_FILES, "instruction file");
+      const { content, expectedHash } = command;
+      if (typeof content !== "string" || utf8Length(content) > MAX_INSTRUCTION_EDIT_BYTES)
+        throw new Error("The instructions exceed the edit limit.");
+      if (
+        expectedHash !== null &&
+        (typeof expectedHash !== "string" || !/^[a-f0-9]{64}$/i.test(expectedHash))
+      )
+        throw new Error("invalid instruction revision");
+      return {
+        type: "writeBotInstruction",
+        botId: botId(command.botId),
+        name,
+        content,
+        expectedHash,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
     case "setBotLabel":
       return {
         type: "setBotLabel",
@@ -3387,6 +3433,16 @@ class ViewerSession implements BridgeSession {
         return client.renameBot(command.botId, command.name, command.seen, command.stamp);
       case "setBotLabel":
         return client.setBotLabel(command.botId, command.label, command.seen, command.stamp);
+      case "readBotInstructions":
+        return client.readBotInstructions(command.botId, command.stamp);
+      case "writeBotInstruction":
+        return client.writeBotInstruction(
+          command.botId,
+          command.name,
+          command.content,
+          command.expectedHash,
+          command.stamp,
+        );
       case "startOpenClawUpdate":
         return client.startOpenClawUpdate(command.stamp);
       case "dismissOpenClawUpdate":

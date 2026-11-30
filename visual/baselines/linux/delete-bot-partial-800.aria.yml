@@ -51,6 +51,8 @@
     - tab "Computer"
     - tab "Settings" [selected]
   - tabpanel "Settings":
+    - heading "About" [level=3]
+    - button "Instructions How it works, 4 lines · Personality, 1 line"
     - term: What it's for
     - definition:
       - 'button "What it''s for: Helps me find things out and keeps the other bots on track.. Change"': Helps me find things out and keeps the other bots on track.

@@ -72,6 +72,7 @@ import {
 } from "./accounts-engine.ts";
 import { BotNames, CLAIM_DELAY_MS, NAME_RECORD_KEY } from "./bot-names.ts";
 import { saveBotLabel } from "./bot-label.ts";
+import { readInstructions, writeInstruction, type InstructionWrite } from "./instructions.ts";
 import {
   SETUP_AUTH_START,
   SETUP_TOKEN_SIGN_IN_ENABLED,
@@ -10534,6 +10535,47 @@ export class ClawtrateClient {
         botId,
         name,
       ),
+    );
+  }
+
+  /** A bot's instructions and personality for its settings (F-040, `instructions.ts`): reads only. */
+  readBotInstructions(botId: string, stamp: GatewayStamp) {
+    return this.profileRead(botId, stamp, () =>
+      readInstructions((method, params) => this.request(method, params), botId),
+    );
+  }
+
+  /**
+   * Save one of a bot's instruction files (F-040): `content` held to the hash it was read with
+   * (null: to its absence), only to the gateway the page was read from (`stamp`), then read back.
+   */
+  async writeBotInstruction(
+    botId: string,
+    name: InstructionFile,
+    content: string,
+    expectedHash: string | null,
+    stamp: GatewayStamp,
+  ): Promise<InstructionWrite> {
+    if (this.options.readOnly) throw new Error("This host only reads.");
+    if (!this.state.connection.canAdmin)
+      throw new Error("Changing a bot's instructions needs admin access.");
+    await this.requireSameGateway(stamp);
+    // Each request goes only while the connection is the one the page's bot list was read on: the
+    // same target, socket and gateway; an answer after a change is not taken as this one's.
+    const generation = this.generation;
+    const same = this.sameConnection(stamp);
+    const sameConnection = (sent: boolean) => {
+      same(sent);
+      if (this.generation !== generation || !sameStamp(gatewayStamp(this.state.connection), stamp))
+        throw new Error(sent ? CONNECTION_CHANGED_AFTER_SEND : CONNECTION_CHANGED);
+    };
+    return writeInstruction(
+      (method, params) => this.request(method, params),
+      botId,
+      name,
+      content,
+      expectedHash,
+      { certainRefusal: (error) => isCertainRefusal(error), now: () => this.now(), sameConnection },
     );
   }
 
