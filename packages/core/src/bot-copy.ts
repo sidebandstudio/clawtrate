@@ -34,27 +34,180 @@ export const MAX_COPY_SETTING_CHARS = 65_536;
 /** Copies this host made and still answers Check again and Try again for; oldest go first. */
 export const MAX_COPIES_MADE = 8;
 /**
- * The keys of a bot's entry that limit what it may do, as OpenClaw 2026.10.6 and 2026.11.12
- * define an entry (`AgentEntrySchema`): its tool policy (profile, allow and deny lists, per
- * provider and per sender, exec, elevated, file system, messaging, other bots it may message,
- * the sandbox's tools), its sandbox (mode, backend, workspace access, scope, docker, ssh,
- * browser), the bots it may start as helpers, the models it may switch to, and, on 2026.11.12,
- * the permission mode of its new tasks and its workspace's file mode. "Tool permissions and
- * skills" copies them together, with `skills` on its own row.
+ * What of a source's limits is its own and never copied, by kind: its GitHub sign-in
+ * (`tools.github`); its sandbox's own set-up (anything under `docker`, `ssh`, `browser`, `prune`,
+ * its `workspaceRoot`); and its own paths, machines, senders and free text in its tools (an exec
+ * node, `pathPrepend`, trusted folders, binary profiles, the reviewer, apply-patch settings, who
+ * may elevate, per-sender rules, message markers), or any field of the list not of its kind.
  */
-export const LIMIT_KEYS = [
-  "tools",
-  "sandbox",
-  "subagents",
-  "modelPolicy",
-  "newSessionPermissionMode",
-  "workspaceFileMode",
-] as const;
+export type LimitLeftOut = "github" | "sandbox-setup" | "own-setup";
+
+/** A field of the fixed list: a mode, an on/off, a number, a name, a list of names, or more fields. */
+type Plain =
+  | "mode"
+  | "bool"
+  | "number"
+  | "name"
+  | "names"
+  | { [key: string]: Plain }
+  | ["map", Plain]
+  | ["either", Plain[]];
+
+const POLICY: { [key: string]: Plain } = {
+  profile: "mode",
+  allow: "names",
+  alsoAllow: "names",
+  deny: "names",
+};
 /**
- * A limit that is the source's own and can't be the copy's, so it isn't copied: its GitHub
- * sign-in (`tools.github`, a managed identity) and a sandbox folder inside its own folders.
+ * The fields of a bot's entry a copy carries, by name, as OpenClaw 2026.10.6 and 2026.11.12
+ * define them (`AgentEntrySchema`; a field only 2026.11.12 has is absent on 2026.10.6): only
+ * modes, on/offs, numbers and lists of tool, skill, agent or model names. Nothing else is copied.
  */
-export type LimitLeftOut = "github" | "sandbox-folder";
+export const COPIED_LIMITS: { [key: string]: Plain } = {
+  tools: {
+    ...POLICY,
+    byProvider: ["map", POLICY],
+    exec: {
+      host: "mode",
+      mode: "mode",
+      security: "mode",
+      ask: "mode",
+      strictInlineEval: "bool",
+      commandHighlighting: "bool",
+      grantExpiryDays: "number",
+      safeBins: "names",
+      backgroundMs: "number",
+      approvalRunningNoticeMs: "number",
+      timeoutSeconds: "number",
+      cleanupMs: "number",
+      notifyOnExit: "bool",
+      notifyOnExitEmptySuccess: "bool",
+    },
+    elevated: { enabled: "bool" },
+    fs: { workspaceOnly: "bool" },
+    loopDetection: { enabled: "bool" },
+    agentToAgent: { send: "names" },
+    message: {
+      crossContext: {
+        allowWithinProvider: "bool",
+        allowAcrossProviders: "bool",
+        marker: { enabled: "bool" },
+      },
+      actions: { allow: "names" },
+      broadcast: { enabled: "bool" },
+    },
+    sandbox: { tools: { allow: "names", alsoAllow: "names", deny: "names" } },
+    codeMode: [
+      "either",
+      [
+        "bool",
+        "mode",
+        {
+          enabled: ["either", ["bool", "mode"]],
+          executor: "mode",
+          mode: "mode",
+          timeoutMs: "number",
+          memoryLimitBytes: "number",
+          maxOutputBytes: "number",
+          maxSnapshotBytes: "number",
+          maxPendingToolCalls: "number",
+          snapshotTtlSeconds: "number",
+          searchDefaultLimit: "number",
+          maxSearchLimit: "number",
+        },
+      ],
+    ],
+    swarm: [
+      "either",
+      [
+        "bool",
+        {
+          enabled: "bool",
+          maxConcurrent: "number",
+          maxChildrenPerGroup: "number",
+          maxTotalPerGroup: "number",
+          waitTimeoutSecondsMax: "number",
+          defaultAgentId: "name",
+        },
+      ],
+    ],
+    openclaw: { autoApproveChanges: "bool" },
+  },
+  sandbox: {
+    mode: "mode",
+    backend: "mode",
+    workspaceAccess: "mode",
+    sessionToolsVisibility: "mode",
+    scope: "mode",
+  },
+  subagents: {
+    delegationMode: "mode",
+    allowAgents: "names",
+    delegateToolsTo: "names",
+    model: "name",
+    thinking: "mode",
+    requireAgentId: "bool",
+  },
+  modelPolicy: { allow: "names" },
+  newSessionPermissionMode: "mode",
+  workspaceFileMode: "mode",
+};
+
+const MODE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const NAME = /^[A-Za-z0-9*][A-Za-z0-9._:/@*+-]{0,255}$/;
+
+/** What of `value` the fixed list allows, or undefined; `dropped` says whether anything went. */
+function plainPart(value: unknown, spec: Plain): { value: unknown; dropped: boolean } {
+  if (spec === "bool")
+    return typeof value === "boolean"
+      ? { value, dropped: false }
+      : { value: undefined, dropped: true };
+  if (spec === "number")
+    return typeof value === "number" && Number.isFinite(value)
+      ? { value, dropped: false }
+      : { value: undefined, dropped: true };
+  if (spec === "mode")
+    return typeof value === "string" && MODE.test(value)
+      ? { value, dropped: false }
+      : { value: undefined, dropped: true };
+  if (spec === "name")
+    return typeof value === "string" && NAME.test(value)
+      ? { value, dropped: false }
+      : { value: undefined, dropped: true };
+  if (spec === "names")
+    return Array.isArray(value) &&
+      value.every((each) => typeof each === "string" && NAME.test(each))
+      ? { value, dropped: false }
+      : { value: undefined, dropped: true };
+  if (Array.isArray(spec) && spec[0] === "either") {
+    for (const each of spec[1]) {
+      const part = plainPart(value, each);
+      if (part.value !== undefined) return part;
+    }
+    return { value: undefined, dropped: true };
+  }
+  const record = asRecord(value);
+  if (!record) return { value: undefined, dropped: true };
+  const out: RawRecord = {};
+  let dropped = false;
+  for (const [key, field] of Object.entries(record)) {
+    const fieldSpec =
+      Array.isArray(spec) && spec[0] === "map"
+        ? MODE.test(key) || NAME.test(key)
+          ? spec[1]
+          : undefined
+        : (spec as { [key: string]: Plain })[key];
+    if (fieldSpec === undefined || field === undefined) {
+      dropped = dropped || field !== undefined;
+      continue;
+    }
+    const part = plainPart(field, fieldSpec);
+    dropped = dropped || part.dropped;
+    if (part.value !== undefined) out[key] = part.value;
+  }
+  return { value: Object.keys(out).length > 0 ? out : undefined, dropped };
+}
 /** Routines named in the dialog's "Not copied" list; past it, counted. */
 export const MAX_COPY_ROUTINE_NAMES = 8;
 /** A value shown in a row, cut for display: what is compared is the whole value. */
@@ -91,7 +244,14 @@ export type CopyRowKey = (typeof COPY_ROWS)[number];
  * changed. `unchecked`: no read answered. `no-source`: the source has no such file, so the new
  * bot keeps its own.
  */
-export type CopyRowStatus = "written" | "starting" | "changed" | "unchecked" | "no-source";
+export type CopyRowStatus =
+  | "written"
+  | "starting"
+  | "changed"
+  | "unchecked"
+  | "no-source"
+  /** Past what a copy carries: never written, never offered again. */
+  | "too-large";
 
 export type CopyRow = {
   key: CopyRowKey;
@@ -139,7 +299,7 @@ export type BotCopySource = {
   /** What a bot without its own model or effort runs on. */
   defaultModel: string | null;
   defaultEffort: string | null;
-  /** It has a limit of its own (`LIMIT_KEYS`). */
+  /** It has a limit of its own on the fixed list (`COPIED_LIMITS`). */
   tools: boolean;
   skills: boolean;
   /** Its limits or skills are past `MAX_COPY_SETTING_CHARS`: a copy would have the defaults. */
@@ -229,38 +389,31 @@ class AccountChanged extends Error {}
 /** A limit or skills list past `MAX_COPY_SETTING_CHARS`: its row stays at the defaults, unwritten. */
 const TOO_LARGE: RawRecord = Object.freeze({});
 
-/** The source's limits a copy carries, with what is its own and left out; null for none. */
-export function limitsOf(
-  entry: RawRecord,
-  folders: string[],
-): { value: RawRecord | null; leftOut: LimitLeftOut[] } {
+/**
+ * The source's limits a copy carries: the fields of the fixed list (`COPIED_LIMITS`), and by kind
+ * what of its own was left out; null for none. Nothing outside the list is copied, shown or kept.
+ */
+export function limitsOf(entry: RawRecord): { value: RawRecord | null; leftOut: LimitLeftOut[] } {
   const value: RawRecord = {};
-  const leftOut: LimitLeftOut[] = [];
-  const own = (path: unknown) =>
-    typeof path === "string" &&
-    folders.some((folder) => folder !== "" && (path === folder || path.startsWith(`${folder}/`)));
-  for (const key of LIMIT_KEYS) {
-    if (entry[key] === undefined) continue;
+  const leftOut = new Set<LimitLeftOut>();
+  for (const [key, spec] of Object.entries(COPIED_LIMITS)) {
+    let field = entry[key];
+    if (field === undefined) continue;
     if (key === "tools") {
-      const { github, ...rest } = rec(entry.tools);
-      if (github !== undefined) leftOut.push("github");
-      if (Object.keys(rest).length > 0) value.tools = rest;
-    } else if (key === "sandbox") {
-      const { workspaceRoot, ...rest } = rec(entry.sandbox);
-      const kept = workspaceRoot !== undefined && !own(workspaceRoot);
-      if (workspaceRoot !== undefined && !kept) leftOut.push("sandbox-folder");
-      const sandbox = kept ? { ...rest, workspaceRoot } : rest;
-      if (Object.keys(sandbox).length > 0) value.sandbox = sandbox;
-    } else value[key] = entry[key];
+      const { github, ...rest } = rec(field);
+      if (github !== undefined) leftOut.add("github");
+      field = rest;
+    }
+    const part = plainPart(field, spec);
+    if (part.dropped) leftOut.add(key === "sandbox" ? "sandbox-setup" : "own-setup");
+    if (part.value !== undefined) value[key] = part.value;
   }
-  return { value: Object.keys(value).length > 0 ? value : null, leftOut };
+  const order: LimitLeftOut[] = ["github", "sandbox-setup", "own-setup"];
+  return {
+    value: Object.keys(value).length > 0 ? value : null,
+    leftOut: order.filter((each) => leftOut.has(each)),
+  };
 }
-
-/** The folders that are a bot's own: its workspace and its agent folder, as config and list say. */
-const foldersOf = (entry: RawRecord, agent: RawRecord | undefined): string[] =>
-  [entry.workspace, entry.agentDir, agent?.workspace].filter(
-    (each): each is string => typeof each === "string" && each !== "",
-  );
 
 const rec = (value: unknown): RawRecord => asRecord(value) ?? {};
 const str = (value: unknown): string | null =>
@@ -389,7 +542,7 @@ export async function readCopySource(ctx: BotCopyContext, botId: string): Promis
   }
   const bindings = Array.isArray(config.bindings) ? config.bindings.map(rec) : [];
   const own = readModelConfig(entry.model).primary;
-  const limits = limitsOf(entry, foldersOf(entry, agent));
+  const limits = limitsOf(entry);
   const tools = limits.value !== null ? settingJson(limits.value) : "";
   const skills = entry.skills !== undefined ? settingJson(entry.skills) : "";
   return {
@@ -453,12 +606,13 @@ const describe = (key: CopyRowKey, value: unknown, defaults: Defaults): string =
       return typeof value === "string"
         ? value
         : `the gateway's default, ${defaults.effort ?? "none"}`;
+    // Never a value of these as text: what is kept and shown is only a status.
     case "skills":
-      return Array.isArray(value) ? value.join(", ") || "none" : "the gateway's skills";
+      return value === undefined || value === null ? "the gateway's skills" : "a skill list";
     case "tools":
       return value === undefined || value === null
         ? "the gateway's defaults for a new bot"
-        : shown(canonicalJson(value));
+        : "its own permissions";
     default:
       return shown(String(value));
   }
@@ -486,7 +640,7 @@ function configValue(entry: RawRecord, key: CopyRowKey): unknown {
     case "effort":
       return str(entry.thinkingDefault);
     case "tools":
-      return limitsOf(entry, []).value;
+      return limitsOf(entry).value;
     case "skills":
       return entry.skills ?? null;
     default:
@@ -609,7 +763,8 @@ async function readCopy(
 
 /** A row's status from what a read found. A settled row (written, no source) never changes. */
 function settle(row: CopyRow, now: { key: string; shown: string } | null | undefined): CopyRow {
-  if (row.status === "written" || row.status === "no-source") return row;
+  if (row.status === "written" || row.status === "no-source" || row.status === "too-large")
+    return row;
   if (now === undefined) return row;
   if (now === null) return { ...row, status: "unchecked", observed: null };
   if (now.key === row.want) return { ...row, status: "written", observed: null };
@@ -669,7 +824,7 @@ async function sourceValues(
   if (ticked.has("tools")) {
     // Every limit of the source's entry, its own folders and sign-in left out. A limit too large
     // to carry is still a row: it stays at the gateway's defaults, and the result says so first.
-    const limits = limitsOf(entry, foldersOf(entry, agent)).value;
+    const limits = limitsOf(entry).value;
     if (limits !== null) add("tools", settingJson(limits) === null ? TOO_LARGE : limits);
     if (entry.skills !== undefined)
       add("skills", settingJson(entry.skills) === null ? TOO_LARGE : entry.skills);
@@ -859,7 +1014,7 @@ async function writeCopy(
     const start = startEntry ? configValue(startEntry, wanted.key) : undefined;
     return {
       key: wanted.key,
-      status: "unchecked",
+      status: wanted.value === TOO_LARGE ? "too-large" : "unchecked",
       requested: wanted.requested,
       start: startEntry ? describe(wanted.key, start, defaults) : null,
       observed: null,
@@ -1000,7 +1155,9 @@ async function reread(
   config: RawRecord | null,
   refused: Set<CopyRowKey> = new Set(),
 ): Promise<CopyPlan> {
-  const open = made.rows.filter((row) => row.status !== "written" && row.status !== "no-source");
+  const open = made.rows.filter(
+    (row) => row.status !== "written" && row.status !== "no-source" && row.status !== "too-large",
+  );
   const found = await readCopy(
     ctx,
     made,

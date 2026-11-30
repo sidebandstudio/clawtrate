@@ -634,7 +634,7 @@ describe("F-048 a copy can't do more than its source", () => {
     const g = gateway();
     g.setEntry("pip", limits);
     const source = await readCopySource(g.ctx, "pip");
-    expect(source.limitsLeftOut).toEqual(["github", "sandbox-folder"]);
+    expect(source.limitsLeftOut).toEqual(["github", "sandbox-setup"]);
     const plan = await made(g);
     expect(plan.rows.find((row) => row.key === "tools")!.status).toBe("written");
     const patch = g.calls.find((c) => c.method === "config.patch")!.params;
@@ -673,9 +673,11 @@ describe("F-048 a copy can't do more than its source", () => {
     h.setEntry("pip", { tools: { deny: Array.from({ length: 8000 }, (_, n) => `tool-${n}`) } });
     const big = await made(h);
     expect(big.rows.find((each) => each.key === "tools")).toMatchObject({
-      status: "starting",
+      status: "too-large",
       requested: "too large to copy",
     });
+    // Never offered again: it can't be written.
+    expect(retryable(big).map((each) => each.key)).not.toContain("tools");
     const raw = JSON.parse(h.calls.find((c) => c.method === "config.patch")!.params.raw);
     expect(raw.agents.entries["pip-copy"].tools).toBeUndefined();
   });
@@ -788,5 +790,65 @@ describe("F-048 the dialog belongs to one connection", () => {
       retryBotCopy(g.ctx, { ...plan, stamp: { ...STAMP, connectedAt: 4 } }),
     ).rejects.toThrow(/connection to the gateway changed/);
     expect(g.writes().length).toBe(before);
+  });
+});
+
+describe("F-048 nothing that can hold a secret or a place of the source's own is copied, shown or kept", () => {
+  // Made up: three secrets where a sandbox can hold them.
+  const SECRETS = ["made-up-env-secret-1", "made-up-setup-secret-2", "/made/up/identity-file-3"];
+  const sandboxed = {
+    sandbox: {
+      mode: "all",
+      scope: "agent",
+      workspaceAccess: "ro",
+      docker: { env: { TOKEN: SECRETS[0] }, setupCommand: `echo ${SECRETS[1]}` },
+      ssh: { target: "builder@box.invalid", identityFile: SECRETS[2] },
+    },
+    tools: {
+      deny: ["browser"],
+      exec: { mode: "ask", node: "node-of-pip", pathPrepend: ["/srv/pip/bin"] },
+      message: { crossContext: { marker: { enabled: true, prefix: "from Pip:" } } },
+    },
+  };
+  const holds = (value: unknown) =>
+    SECRETS.some((secret) => JSON.stringify(value).includes(secret));
+
+  it("F-048 a sandbox's environment, set-up command and identity file are in no patch, plan, record or row; its mode and scope are copied", async () => {
+    const g = gateway();
+    g.setEntry("pip", sandboxed);
+    const source = await readCopySource(g.ctx, "pip");
+    expect(source.limitsLeftOut).toEqual(["sandbox-setup", "own-setup"]);
+    expect(holds(source)).toBe(false);
+    const plan = await made(g);
+    const patches = g.calls.filter((c) => c.method === "config.patch").map((c) => c.params);
+    expect(holds(patches)).toBe(false);
+    expect(holds(plan)).toBe(false);
+    expect(holds([...g.madeCopies.values()])).toBe(false);
+    const copy = g.entry("pip-copy");
+    expect(copy.sandbox).toEqual({ mode: "all", scope: "agent", workspaceAccess: "ro" });
+    expect(copy.tools).toEqual({
+      deny: ["browser"],
+      exec: { mode: "ask" },
+      message: { crossContext: { marker: { enabled: true } } },
+    });
+    expect(plan.rows.find((row) => row.key === "tools")!.status).toBe("written");
+  });
+
+  it("F-048 the limits' and skills' rows never show a value, only words", async () => {
+    const g = gateway();
+    g.gates.fail.set("config.patch", () =>
+      refusal("config changed since last load; re-run config.get and retry"),
+    );
+    const plan = await made(g);
+    const tools = plan.rows.find((row) => row.key === "tools")!;
+    const skills = plan.rows.find((row) => row.key === "skills")!;
+    expect([tools.requested, tools.start, skills.requested, skills.start]).toEqual([
+      "its own permissions",
+      "the gateway's defaults for a new bot",
+      "a skill list",
+      "the gateway's skills",
+    ]);
+    expect(JSON.stringify(plan).includes("browser")).toBe(false);
+    expect(JSON.stringify(plan).includes("weather")).toBe(false);
   });
 });

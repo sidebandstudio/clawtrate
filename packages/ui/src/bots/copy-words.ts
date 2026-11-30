@@ -117,7 +117,7 @@ export function checklist(
     line: "AGENTS.md and SOUL.md, as they are now. A file the source doesn't have leaves the copy's starting file.",
     more: null,
   });
-  if (source.tools || source.skills)
+  if (source.tools || source.skills || source.limitsLeftOut.length > 0)
     items.push({
       item: "tools",
       label: "Tool permissions and skills",
@@ -129,12 +129,14 @@ export function checklist(
   return items;
 }
 
-/** The source's limits that are its own, named under the box as not copied. */
+/** The source's limits that are its own, named under the box as not copied, one line a kind. */
 export function limitsLeftOutLines(source: BotCopySource): string[] {
   return source.limitsLeftOut.map((each) =>
     each === "github"
-      ? `Not copied: its GitHub sign-in, which is ${source.name}'s own.`
-      : `Not copied: its sandbox folder, which is ${source.name}'s own.`,
+      ? `Not copied: its GitHub sign-in, which is ${source.name}'s own. The copy uses the gateway's defaults for it.`
+      : each === "sandbox-setup"
+        ? "Not copied: its sandbox's own set-up (image, environment, folders, remote host). The copy uses the gateway's defaults for those."
+        : "Not copied: its own paths, machines and senders for commands and messages. The copy uses the gateway's defaults for those.",
   );
 }
 
@@ -211,6 +213,8 @@ export function rowWord(row: CopyRow): string {
       return "Couldn't check";
     case "no-source":
       return "No source file. Left the new bot's starting file";
+    case "too-large":
+      return "Too large to copy";
   }
 }
 
@@ -223,6 +227,10 @@ export const reviewLines = (row: CopyRow): string[] => [
 export const ROWS_LEAD = "Each row is what the gateway returned when Clawtrate read it back.";
 
 /** Rows that don't read back as chosen: every row but those written or left as the source has. */
+/** Whether a row's values may be shown in "Review change": never the limits' or the skills'. */
+export const reviewable = (row: Pick<CopyRow, "key" | "status">): boolean =>
+  row.status === "changed" && row.key !== "made" && row.key !== "tools" && row.key !== "skills";
+
 export const unsettled = (plan: CopyPlan): CopyRow[] =>
   plan.rows.filter(
     (row) => row.key !== "made" && row.status !== "written" && row.status !== "no-source",
@@ -247,15 +255,23 @@ export function copyEnding(plan: CopyPlan, sourceName: string): CopyEnding {
   const listed = made?.status === "written";
   const left = unsettled(plan);
   const limits = plan.rows.find((row) => row.key === "tools");
-  const warning =
-    limits && limits.status !== "written"
-      ? `${plan.name} has the gateway's default permissions, not ${sourceName}'s, until that row is written.`
-      : null;
+  const skills = plan.rows.find((row) => row.key === "skills");
+  const warnings = [
+    ...(limits && limits.status !== "written"
+      ? [
+          `${plan.name} has the gateway's default permissions, not ${sourceName}'s, until that row is written.`,
+        ]
+      : []),
+    ...(skills && skills.status !== "written"
+      ? [`${plan.name} may use more skills than ${sourceName} until that row is written.`]
+      : []),
+  ];
+  const warning = warnings.length > 0 ? warnings.join(" ") : null;
   if (listed && left.length === 0)
     return {
       title: "New bot with the selected settings",
       warning,
-      line: `${plan.name} is listed, with each setting below read back.`,
+      line: `${plan.name} is listed. The settings you selected were written and read back.`,
       after: `What its tools, skills and models do can still differ from ${sourceName}: the gateway decides, with its own defaults.`,
       open: true,
       check: false,
