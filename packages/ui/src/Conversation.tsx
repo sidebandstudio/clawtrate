@@ -57,6 +57,7 @@ import {
   TrailingCards,
 } from "./cards/index.ts";
 import { Composer, reachable, type NeedsYou, type Notice } from "./Composer.tsx";
+import { takeCardArrival } from "./notify.ts";
 import {
   currentRun,
   cutRow,
@@ -1163,6 +1164,25 @@ export function Conversation({
     const oldest = transcript ? oldestPending(transcript, { canApprove, canAnswer }) : null;
     if (oldest) focusPending(oldest);
   }, [transcript, canApprove, canAnswer]);
+  // A chosen notification's card (notifications.md, section 4): once the task holds a card that
+  // waits, it comes into view and takes focus, as Review does. The wait ends with another task,
+  // or once the task is read and no longer waits.
+  const cardArrival = useRef<string | null>(null);
+  const arrivalKey = task?.key ?? null;
+  const taskWaits = task?.status === "waiting";
+  useEffect(() => {
+    if (arrivalKey !== null && takeCardArrival(arrivalKey)) cardArrival.current = arrivalKey;
+    if (cardArrival.current === null) return;
+    if (cardArrival.current !== arrivalKey) {
+      cardArrival.current = null;
+      return;
+    }
+    const oldest = transcript ? oldestPending(transcript, { canApprove, canAnswer }) : null;
+    if (oldest) {
+      cardArrival.current = null;
+      requestAnimationFrame(() => focusPending(oldest));
+    } else if (transcript?.status === "ready" && !taskWaits) cardArrival.current = null;
+  });
   // The status line brings the running action's card into view and focuses its line (7.8).
   const onShowAction = useCallback(
     (callId: string) => showAction(callId, sectionRef.current ?? document),
