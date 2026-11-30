@@ -33,9 +33,13 @@ import {
   DROP_LIMIT,
   DROP_LINE,
   fileRows,
+  HIDE,
   IMPORT_FROM,
   IMPORT_INTRO,
   IMPORT_TITLE,
+  INSTRUCTION_NAMES,
+  instructionFileLine,
+  MODELS_UNREAD_LINE,
   NEVER_LINES,
   NO_ACCOUNT_LINE,
   NOT_CREATED_TITLE,
@@ -48,8 +52,11 @@ import {
   reviewLine,
   reviewTitle,
   settingsRow,
+  SHOW,
   sizeRefusal,
+  WITHOUT_MODEL,
 } from "./file-words.ts";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AdminBar, Note, Wait } from "./parts.tsx";
 
 type Chosen = { fileName: string; bytes: Uint8Array; file: BotFile };
@@ -107,6 +114,10 @@ export function ImportBot({
   const [name, setName] = useState("");
   const [said, setSaid] = useState("");
   const [over, setOver] = useState(false);
+  // The person chose to go on without the file's model, the gateway's models unread.
+  const [withoutModel, setWithoutModel] = useState(false);
+  // The instruction texts the person opened with Show.
+  const [shown, setShown] = useState<Set<string>>(() => new Set());
   const input = useRef<HTMLInputElement>(null);
   // The review's model check, kept for a review shown again after Add Bot was refused.
   const checked = useRef<ImportModelCheck | null>(null);
@@ -161,32 +172,39 @@ export function ImportBot({
     if (!live.current) return;
     const chosen = { fileName: picked.name, bytes, file: read.file };
     setName(read.file.name);
-    checked.current = null;
-    setPhase({ at: "review", chosen, check: null, note: null });
+    setShown(new Set());
     setSaid("Showing what the file would create");
-    bridge
-      .invoke({ type: "checkBotImport", model: read.file.model, effort: read.file.effort })
-      .then(
-        (check) => {
-          checked.current = check;
-          if (live.current)
-            setPhase((was) =>
-              was.at === "review" && was.chosen === chosen ? { ...was, check } : was,
-            );
-        },
-        () => {
-          const check: ImportModelCheck = {
-            model: read.file.model === null ? "none" : "unknown",
-            effort: read.file.effort ? "unknown" : "none",
-            defaultModel: null,
-          };
-          checked.current = check;
-          if (live.current)
-            setPhase((was) =>
-              was.at === "review" && was.chosen === chosen ? { ...was, check } : was,
-            );
-        },
-      );
+    checkModel(chosen);
+  };
+
+  // The review's model check: the host reads the gateway's models first when they aren't yet.
+  // Shown as reading until it answers; Try again asks it again.
+  const checkModel = (chosen: Chosen) => {
+    const file = chosen.file;
+    checked.current = null;
+    setWithoutModel(false);
+    setPhase({ at: "review", chosen, check: null, note: null });
+    bridge.invoke({ type: "checkBotImport", model: file.model, effort: file.effort }).then(
+      (check) => {
+        checked.current = check;
+        if (live.current)
+          setPhase((was) =>
+            was.at === "review" && was.chosen === chosen ? { ...was, check } : was,
+          );
+      },
+      () => {
+        const check: ImportModelCheck = {
+          model: file.model === null ? "none" : "unknown",
+          effort: file.effort ? "unknown" : "none",
+          defaultModel: null,
+        };
+        checked.current = check;
+        if (live.current)
+          setPhase((was) =>
+            was.at === "review" && was.chosen === chosen ? { ...was, check } : was,
+          );
+      },
+    );
   };
 
   const ended = (chosen: Chosen, outcome: BotCopyOutcome) => {
@@ -233,6 +251,7 @@ export function ImportBot({
         attachmentId: attached.id,
         stamp,
         name: named,
+        ...(checked.current?.model === "unknown" && withoutModel ? { withoutModel: true } : {}),
       });
       ended(chosen, outcome);
     } catch {
@@ -424,6 +443,7 @@ export function ImportBot({
       offer === "ready" &&
       named !== null &&
       check !== null &&
+      (check.model !== "unknown" || withoutModel) &&
       sameStamp(gatewayStamp(connection), stamp);
     title = reviewTitle(file.name);
     body = (
@@ -453,13 +473,60 @@ export function ImportBot({
         <Note>
           <p>{REVIEW_NOTE}</p>
         </Note>
+        {check?.model === "unknown" && (
+          <Note tone="warn" testId="import-models-unread">
+            <p>{MODELS_UNREAD_LINE}</p>
+            <label className="b-delete-check">
+              <input
+                type="checkbox"
+                checked={withoutModel}
+                disabled={adding}
+                onChange={(event) => setWithoutModel(event.target.checked)}
+                data-testid="import-without-model"
+              />
+              <span>{WITHOUT_MODEL}</span>
+            </label>
+            <button
+              type="button"
+              className="button"
+              disabled={adding}
+              onClick={() => checkModel(chosen)}
+            >
+              Try again
+            </button>
+          </Note>
+        )}
         <div className="b-import-rows" data-testid="import-rows">
-          {fileRows(file).map((row) => (
-            <details key={row.name} className="b-import-row">
-              <summary>{row.title}</summary>
-              {row.text !== null && <pre className="b-export-text">{row.text}</pre>}
-            </details>
-          ))}
+          {fileRows(file).map((row) => {
+            const open = shown.has(row.name);
+            const info = `b-import-file-${row.name === "AGENTS.md" ? "agents" : "soul"}`;
+            return (
+              <div key={row.name} className="b-import-row" data-testid={`import-file-${row.name}`}>
+                <p className="b-import-file">
+                  <span>{row.title}</span> <InfoTip id={info} about={INSTRUCTION_NAMES[row.name]} />
+                  {row.text !== null && (
+                    <button
+                      type="button"
+                      className="link-button"
+                      aria-expanded={open}
+                      onClick={() =>
+                        setShown((was) => {
+                          const next = new Set(was);
+                          if (open) next.delete(row.name);
+                          else next.add(row.name);
+                          return next;
+                        })
+                      }
+                    >
+                      {open ? HIDE : SHOW}
+                    </button>
+                  )}
+                </p>
+                <InfoCard id={info}>{instructionFileLine(row.name)}</InfoCard>
+                {open && row.text !== null && <pre className="b-export-text">{row.text}</pre>}
+              </div>
+            );
+          })}
           <details className="b-import-row">
             <summary>{settings.title}</summary>
             <ul className="b-list">

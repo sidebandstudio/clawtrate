@@ -180,8 +180,8 @@ test("F-049: a read-only page exports a bot to a file holding exactly what it sh
   await expect(dialog.getByTestId("export-facts")).toContainText("scripted/dev-1", {
     timeout: 30_000,
   });
-  await dialog.getByRole("checkbox", { name: /AGENTS\.md/ }).check();
-  await dialog.getByRole("checkbox", { name: /SOUL\.md/ }).check();
+  await dialog.getByRole("checkbox", { name: /How it works/ }).check();
+  await dialog.getByRole("checkbox", { name: /Personality/ }).check();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     dialog.getByTestId("export-save").click(),

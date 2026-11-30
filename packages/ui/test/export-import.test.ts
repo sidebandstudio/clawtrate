@@ -15,6 +15,8 @@ import {
   shownBytesKey,
   sizeRefusal,
   importUnavailable,
+  instructionFileLine,
+  MODELS_UNREAD_LINE,
 } from "../src/bots/file-words.ts";
 
 const read = (over: Partial<BotExportRead> = {}): BotExportRead => ({
@@ -63,11 +65,16 @@ describe("F-049 what the file will hold", () => {
   });
 
   it("F-049 each instruction file says what it is, and only one there can be chosen", () => {
-    expect(exportFileLine("AGENTS.md", read().files["AGENTS.md"])).toBe("AGENTS.md · 3 lines");
-    expect(exportFileLine("SOUL.md", { state: "missing" })).toBe("SOUL.md · not on the gateway");
-    expect(exportFileLine("AGENTS.md", { state: "unshown", lines: 9000 })).toBe(
-      "AGENTS.md · too large to show in this window",
+    expect(exportFileLine("AGENTS.md", read().files["AGENTS.md"])).toBe("How it works · 3 lines");
+    expect(exportFileLine("SOUL.md", { state: "missing" })).toBe(
+      "Personality · not on the gateway",
     );
+    expect(exportFileLine("AGENTS.md", { state: "unshown", lines: 9000 })).toBe(
+      "How it works · too large to show in this window",
+    );
+    // The file's name only behind the "i".
+    expect(instructionFileLine("AGENTS.md")).toBe("Kept in the bot's workspace as AGENTS.md.");
+    expect(instructionFileLine("SOUL.md")).toBe("Kept in the bot's workspace as SOUL.md.");
   });
 
   it("F-049 never in a file: tools, memory, tasks, routines, approvals, routes, other files", () => {
@@ -166,13 +173,13 @@ describe("F-265 the review of what Add Bot will create", () => {
     expect(fileRows(file)).toEqual([
       {
         name: "AGENTS.md",
-        title: "Instructions · AGENTS.md · 3 lines, in full",
+        title: "How it works · 3 lines",
         text: "# Wren\n\nShort.\n",
       },
       {
         name: "SOUL.md",
         title:
-          "Personality · SOUL.md · Not in the file. Nothing is written; the new bot keeps its starting file.",
+          "Personality · Not in the file. Nothing is written; the new bot keeps what it starts with.",
         text: null,
       },
     ]);
@@ -226,5 +233,35 @@ describe("F-265 Import a bot… below admin", () => {
       "Not connected to the gateway. Importing a bot needs the connection.",
     );
     expect(importUnavailable("ready")).toBeNull();
+  });
+});
+
+describe("F-265 the review's settings while the models are read, and when the read failed", () => {
+  const wren: BotFile = {
+    writtenBy: null,
+    name: "Wren",
+    label: null,
+    picture: null,
+    model: "openai/gpt-5.5",
+    effort: "medium",
+    instructions: {},
+  };
+  it("F-265 the Settings row is there from the start, reading", () => {
+    expect(settingsRow(wren, null)).toEqual({
+      title: "Settings · Reading this gateway's models…",
+      lines: [
+        { what: "Model: openai/gpt-5.5", word: "Checking…" },
+        { what: "Effort: medium", word: "Checking…" },
+      ],
+      after: null,
+    });
+  });
+  it("F-265 a read that failed is its own state, never said as left out", () => {
+    const row = settingsRow(wren, { model: "unknown", effort: "unknown", defaultModel: null });
+    expect(row.title).toBe("Settings · Couldn't read this gateway's models");
+    expect(row.lines[0]).toEqual({ what: "Model: openai/gpt-5.5", word: "Not checked" });
+    expect(MODELS_UNREAD_LINE).toBe(
+      "Clawtrate couldn't read this gateway's models, so it can't check the file's model.",
+    );
   });
 });

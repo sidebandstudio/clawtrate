@@ -63,7 +63,7 @@ for (const size of SHOWN) {
       await expect(dialog.getByTestId("export-facts")).toContainText(
         "openai/gpt-5.5-mini · its account, Home, left out",
       );
-      await dialog.getByRole("checkbox", { name: /AGENTS\.md/ }).check();
+      await dialog.getByRole("checkbox", { name: /How it works/ }).check();
       await expect(dialog.getByTestId("export-text-AGENTS.md")).toContainText("Plan the week");
       await expect(dialog.getByTestId("export-never")).toContainText("Tool permissions and skills");
       await settle(page);
@@ -115,12 +115,16 @@ for (const size of SHOWN) {
       await expect(dialog.getByRole("heading", { name: "Add Wren?" })).toBeVisible();
       await expect(dialog.getByTestId("import-name")).toHaveValue("Wren");
       const rows = dialog.getByTestId("import-rows");
-      await rows.getByText("Instructions · AGENTS.md · 4 lines, in full").click();
+      const agents = dialog.getByTestId("import-file-AGENTS.md");
+      await expect(agents).toContainText("How it works · 4 lines");
+      await expect(rows).not.toContainText("Water on Tuesdays.");
+      // The whole text, as text, behind Show.
+      await agents.getByRole("button", { name: "Show" }).click();
       await expect(rows).toContainText("Water on Tuesdays.");
       await rows.getByText("Settings · 3 to write").click();
       await expect(rows).toContainText("Effort: low · Will be written");
       await expect(rows).toContainText(
-        "Personality · SOUL.md · Not in the file. Nothing is written; the new bot keeps its starting file.",
+        "Personality · Not in the file. Nothing is written; the new bot keeps what it starts with.",
       );
       const sent = await page.evaluate(() =>
         (

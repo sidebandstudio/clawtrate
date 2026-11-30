@@ -3,6 +3,7 @@
 // refused, and the review of what Add Bot will create. Every sentence a person reads is here.
 
 import {
+  IMPORT_MODELS_UNREAD,
   megabytes,
   type BotExportRead,
   type BotFile,
@@ -73,16 +74,29 @@ export function exportFacts(
 }
 
 /** A file's line under its box. */
-export function exportFileLine(name: string, file: ExportFile): string {
+/** What a person calls each instruction file, as the bot's Instructions page does. */
+export const INSTRUCTION_NAMES = {
+  "AGENTS.md": "How it works",
+  "SOUL.md": "Personality",
+} as const satisfies Record<InstructionName, string>;
+export type InstructionName = "AGENTS.md" | "SOUL.md";
+/** Behind the "i": the file that holds it, by its name, on purpose. */
+export const instructionFileLine = (name: InstructionName) =>
+  `Kept in the bot's workspace as ${name}.`;
+export const SHOW = "Show";
+export const HIDE = "Hide";
+
+export function exportFileLine(name: InstructionName, file: ExportFile): string {
+  const what = INSTRUCTION_NAMES[name];
   switch (file.state) {
     case "present":
-      return `${name} · ${file.lines === 1 ? "1 line" : `${file.lines} lines`}`;
+      return `${what} · ${file.lines === 1 ? "1 line" : `${file.lines} lines`}`;
     case "unshown":
-      return `${name} · too large to show in this window`;
+      return `${what} · too large to show in this window`;
     case "too-large":
-      return `${name} · larger than a Clawtrate file holds`;
+      return `${what} · larger than a Clawtrate file holds`;
     case "missing":
-      return `${name} · not on the gateway`;
+      return `${what} · not on the gateway`;
   }
 }
 
@@ -184,21 +198,17 @@ const lines = (text: string) => {
 /** The two files' rows: in full when the file has them, or what happens without them. */
 export function fileRows(
   file: BotFile,
-): Array<{ name: "AGENTS.md" | "SOUL.md"; title: string; text: string | null }> {
-  return (
-    [
-      ["AGENTS.md", "Instructions"],
-      ["SOUL.md", "Personality"],
-    ] as const
-  ).map(([name, what]) => {
+): Array<{ name: InstructionName; title: string; text: string | null }> {
+  return (["AGENTS.md", "SOUL.md"] as const).map((name) => {
+    const what = INSTRUCTION_NAMES[name];
     const text = file.instructions[name];
     return text === undefined
       ? {
           name,
-          title: `${what} · ${name} · Not in the file. Nothing is written; the new bot keeps its starting file.`,
+          title: `${what} · Not in the file. Nothing is written; the new bot keeps what it starts with.`,
           text: null,
         }
-      : { name, title: `${what} · ${name} · ${lines(text)}, in full`, text };
+      : { name, title: `${what} · ${lines(text)}`, text };
   });
 }
 
@@ -219,10 +229,7 @@ export function settingsRow(
     } else {
       out.push({
         what: `Model: ${model}`,
-        word:
-          check.model === "unknown"
-            ? "Couldn't check this model. Left out."
-            : "Not available here, left out",
+        word: check.model === "unknown" ? "Not checked" : "Not available here, left out",
       });
       after = `With its model left out, ${file.name} uses the gateway's default model, ${check.defaultModel ?? "none"}, until you choose one, and its effort is left out with it.`;
     }
@@ -243,8 +250,20 @@ export function settingsRow(
   if (model !== null && check?.model === "listed")
     out.push({ what: "Fallback list: none", word: "Will be written" });
   const writes = out.filter((line) => line.word === "Will be written").length;
-  return { title: `Settings · ${writes} to write`, lines: out, after };
+  const title =
+    model !== null && check === null
+      ? `Settings · ${MODELS_READING}`
+      : check?.model === "unknown"
+        ? `Settings · ${MODELS_UNREAD_TITLE}`
+        : `Settings · ${writes} to write`;
+  return { title, lines: out, after };
 }
+
+export const MODELS_READING = "Reading this gateway's models…";
+export const MODELS_UNREAD_TITLE = "Couldn't read this gateway's models";
+/** The failed read's one line, as the host says it when Add Bot meets one. */
+export const MODELS_UNREAD_LINE = IMPORT_MODELS_UNREAD;
+export const WITHOUT_MODEL = "Add it without the model";
 
 export const NOT_CREATED_TITLE = "Not created · a Clawtrate file never carries these";
 export const NO_ACCOUNT_LINE =

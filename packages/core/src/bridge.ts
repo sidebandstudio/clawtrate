@@ -882,7 +882,14 @@ export type BridgeCommand =
    * Add Bot: the file the viewer attached (`attach`), read again by the host, made into a bot
    * called `name` on the gateway the review was read on.
    */
-  | { type: "importBot"; attachmentId: string; stamp: ReadStamp; name: string };
+  | {
+      type: "importBot";
+      attachmentId: string;
+      stamp: ReadStamp;
+      name: string;
+      /** The person chose to go on without the file's model, the models unread. */
+      withoutModel?: boolean;
+    };
 
 /** What each command answers with. */
 /** Results looked up by the command's type: one step of the chain below, however many. */
@@ -2852,6 +2859,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         attachmentId: id(command.attachmentId, "attachment id"),
         stamp: readStampOf(command.stamp),
         name: shortText(command.name, MAX_SHOWN_NAME_CHARS, "name"),
+        ...(command.withoutModel === undefined ? {} : { withoutModel: flag(command.withoutModel) }),
       };
     case "duplicateBot": {
       if (!Array.isArray(command.copy) || command.copy.length > COPY_ITEMS.length)
@@ -3815,7 +3823,15 @@ class ViewerSession implements BridgeSession {
             kind: "not-sent",
             message: "The file is no longer here; choose it again. Nothing was made.",
           };
-        return client.importBot(bytes, { stamp: command.stamp, name: command.name }, { owner });
+        return client.importBot(
+          bytes,
+          {
+            stamp: command.stamp,
+            name: command.name,
+            ...(command.withoutModel === true ? { withoutModel: true } : {}),
+          },
+          { owner },
+        );
       }
       case "duplicateBot":
         return client.duplicateBot(

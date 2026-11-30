@@ -10200,6 +10200,26 @@ export class ClawtrateClient {
           keptBy: each.keptBy,
         }));
       },
+      // The models as the account read has them on this very connection, read first when they
+      // aren't: the import's check never asks `models.list` beside that read (section 26).
+      catalog: async () => {
+        const fresh = () => {
+          const read = this.state.accounts;
+          return (
+            read.modelsStatus === "ready" &&
+            read.readOn !== null &&
+            read.readOn.gatewayId === stamp.gatewayId &&
+            read.readOn.target === stamp.target &&
+            read.readOn.connectedAt === stamp.connectedAt
+          );
+        };
+        if (!fresh()) await this.accounts.load();
+        if (!link.alive() || this.state.connection.connectedAt !== stamp.connectedAt)
+          throw new Error("The connection changed while reading. Read again.");
+        if (!fresh()) return null;
+        const read = this.state.accounts;
+        return { models: read.models, cut: read.modelsCut.map((each) => each.provider) };
+      },
       remember: (made) => {
         const at = key(made.botId);
         this.copiesMade.delete(at);
