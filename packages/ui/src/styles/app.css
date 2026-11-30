@@ -3363,6 +3363,62 @@ textarea {
   color: var(--text);
 }
 
+/* Connect a phone (ConnectPhone.tsx): the QR drawn on the device, dark modules on a light
+   square in either theme so a phone's camera reads it. */
+.b-dialog[data-kind="confirm"]:has(.phone-code) {
+  width: min(480px, calc(100vw - 32px));
+}
+
+.phone-code {
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+}
+
+.phone-code h2[tabindex="-1"]:focus {
+  outline: none;
+}
+
+.phone-qr {
+  display: block;
+  width: min(200px, 100%);
+  margin: 0 auto var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--bg-inverse);
+  color: var(--text-inverse);
+}
+
+:root[data-theme="light"] .phone-qr {
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] .phone-qr {
+    background: var(--bg);
+    color: var(--text);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+  }
+}
+
+.phone-code-text .command code {
+  word-break: break-all;
+}
+
+.phone-facts {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.phone-holding {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--warn-soft);
+  font-size: var(--text-sm);
+}
+
 /* Where focus returns when a sheet's own row was decided and left the list: not a control. */
 .device-requests-place:focus {
   outline: none;
@@ -3407,4 +3463,264 @@ textarea {
 
 .settings-full {
   margin-top: var(--space-4);
+}
+
+/* A fenced block in a reply (`ReplyCodeBlock`): the block keeps the reply's margins, and Copy
+   shows over its corner on hover or focus. */
+.md .reply-code {
+  position: relative;
+  margin: 0 0 0.6em;
+}
+
+.md > .reply-code:last-child {
+  margin-bottom: 0;
+}
+
+.md .reply-code > pre {
+  margin: 0;
+}
+
+.md .reply-code .code-line {
+  display: flex;
+  min-width: max-content;
+}
+
+.md .reply-code .ln {
+  flex: none;
+  width: 28px;
+  margin-right: 12px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: none;
+}
+
+.reply-code-copy {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  opacity: 0;
+}
+
+.reply-code:hover .reply-code-copy,
+.reply-code:focus-within .reply-code-copy {
+  opacity: 1;
+}
+
+/* The pane's code colours (`work/files.css`), on a reply's block. */
+.md .reply-code .hljs-comment,
+.md .reply-code .hljs-quote {
+  color: var(--text-faint);
+  font-style: italic;
+}
+
+.md .reply-code .hljs-keyword,
+.md .reply-code .hljs-selector-tag,
+.md .reply-code .hljs-built_in,
+.md .reply-code .hljs-meta,
+.md .reply-code .hljs-section {
+  color: var(--accent);
+}
+
+.md .reply-code .hljs-string,
+.md .reply-code .hljs-regexp,
+.md .reply-code .hljs-symbol,
+.md .reply-code .hljs-template-variable,
+.md .reply-code .hljs-addition {
+  color: var(--warn);
+}
+
+.md .reply-code .hljs-number,
+.md .reply-code .hljs-literal,
+.md .reply-code .hljs-deletion,
+.md .reply-code .hljs-variable {
+  color: var(--danger);
+}
+
+.md .reply-code .hljs-title,
+.md .reply-code .hljs-name,
+.md .reply-code .hljs-attr,
+.md .reply-code .hljs-attribute,
+.md .reply-code .hljs-type,
+.md .reply-code .hljs-property {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+/* The sidebar's width (#792) ------------------------------------------------ */
+
+/* Its edge: 8 px to grab, a 2 px line while hovered, dragged or focused. It sits over the
+   seam, above the title bar's drag region. */
+.rail-edge {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--rail) - 4px);
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+
+.rail-edge::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: transparent;
+  transition: background var(--dur-quick) var(--ease-out);
+}
+
+.rail-edge:hover::after,
+.shell[data-resizing] > .rail-edge::after {
+  background: var(--border-strong);
+}
+
+.rail-edge:focus-visible {
+  outline: none;
+}
+
+.rail-edge:focus-visible::after {
+  background: var(--accent-line);
+}
+
+/* While it is dragged: no text is selected, the cursor stays, and the conversation takes no
+   pointer events (the edge holds the pointer anyway). */
+.shell[data-resizing] {
+  cursor: col-resize;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.shell[data-resizing] > .main-pane {
+  pointer-events: none;
+}
+
+/* Narrower than its default, a bot's name has the room first: its label never shrinks, and one
+   that doesn't fit whole is taken out of view (useNamesFirst, rail-width.ts). */
+.rail[data-names-first] .bot-label {
+  flex: none;
+  min-width: 0;
+  max-width: none;
+}
+
+.rail[data-names-first] .bot-label[data-out] {
+  display: none;
+}
+
+/* The rail of pictures: each bot is its picture, with its state on it and the unread dot at its
+   top left; the buttons stack at the bottom, above the gateway's dot and Settings. */
+.rail[data-width="pictures"] .bot-list {
+  order: 0;
+  padding: 8px 8px 4px;
+}
+
+.rail[data-width="pictures"] .rail-top {
+  order: 1;
+  flex-direction: column;
+  justify-content: flex-start;
+  height: auto;
+  padding: 8px 0;
+  -webkit-app-region: no-drag;
+}
+
+.rail[data-width="pictures"] .rail-footer {
+  order: 2;
+  flex-direction: column;
+  padding: 0 0 12px;
+}
+
+.rail[data-width="pictures"] .bot,
+.rail[data-width="pictures"] .pin {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--avatar-row);
+  justify-content: center;
+  min-height: 56px;
+  padding: 4px;
+}
+
+.rail[data-width="pictures"] .pin .presence {
+  --size: var(--avatar-bot);
+}
+
+.rail[data-width="pictures"] .bot-line,
+.rail[data-width="pictures"] .pin-name,
+.rail[data-width="pictures"] .bot-toggle,
+.rail[data-width="pictures"] .row-more,
+.rail[data-width="pictures"] .gateway-pill-text {
+  display: none;
+}
+
+.rail[data-width="pictures"] .rail-unread {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  box-shadow: 0 0 0 2px var(--bg-rail);
+}
+
+.rail[data-width="pictures"] .pin-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* A section's name stays for screen readers and becomes a hairline between its pictures. */
+.rail[data-width="pictures"] .rail-section {
+  height: 1px;
+  margin: 8px 6px;
+  padding: 0;
+  background: var(--border);
+  color: transparent;
+}
+
+.rail[data-width="pictures"] .hidden-toggle {
+  justify-content: center;
+  padding: 0;
+  font-size: 0;
+}
+
+.rail[data-width="pictures"] .hidden-count {
+  font-size: var(--text-xs);
+}
+
+.rail[data-width="pictures"] .gateway-pill {
+  flex: none;
+  justify-content: center;
+  width: 40px;
+  padding: 0;
+}
+
+/* Words that don't fit 72 px stay for screen readers; the conversation says them too. */
+.rail[data-width="pictures"] .rail-empty,
+.rail[data-width="pictures"] .list-note {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* A notice floats beside the rail, over the conversation's edge: its tone's tint on a solid card. */
+.rail[data-width="pictures"] .rail-notice {
+  --tint: var(--danger-soft);
+  position: absolute;
+  z-index: 4;
+  bottom: 64px;
+  left: calc(100% + 8px);
+  width: 280px;
+  margin: 0;
+  background: linear-gradient(var(--tint), var(--tint)), var(--bg-raised);
+  box-shadow: var(--shadow-pop);
+}
+
+.rail[data-width="pictures"] .rail-notice[data-tone="wait"] {
+  --tint: var(--warn-soft);
+}
+
+.rail[data-width="pictures"] .rail-notice[data-tone="info"] {
+  --tint: var(--bg-hover);
 }

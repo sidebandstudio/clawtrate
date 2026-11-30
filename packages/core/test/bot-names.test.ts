@@ -3154,6 +3154,30 @@ describe("F-026, F-038: a name the person types, through the same rename path", 
     expect(me.lines()).toEqual([]);
   });
 
+  it("F-038: a rename typed by hand belongs to the connection it was pressed on: after a reconnect nothing is sent on the new one", async () => {
+    const gw = gateway();
+    let generation = "1:1";
+    const me = device(gw, { generation: () => generation });
+    // The claim is written on the first connection; then the socket is replaced.
+    gw.state.afterSet = () => (generation = "2:1");
+    await expect(me.engine.rename("pip", "Maple", "Pip", STAMP)).rejects.toThrow(
+      "The connection changed, so nothing was sent.",
+    );
+    expect(gw.state.updates).toEqual([]);
+    expect(me.lines()).toEqual([]);
+  });
+
+  it("F-026: the stamp is checked as each request leaves: a gateway that changed after the claim is sent no rename", async () => {
+    const gw = gateway();
+    let stamp: GatewayStamp = STAMP;
+    const me = device(gw, { stamp: () => stamp });
+    gw.state.afterSet = () => (stamp = { gatewayId: "gw-b", target: 1 });
+    await expect(me.engine.rename("pip", "Maple", "Pip", STAMP)).rejects.toThrow(
+      "The connection changed, so nothing was sent.",
+    );
+    expect(gw.state.updates).toEqual([]);
+  });
+
   it("F-026: the same name, or an empty one, sends nothing", async () => {
     const gw = gateway();
     const me = device(gw);

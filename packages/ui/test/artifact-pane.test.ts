@@ -5,6 +5,7 @@
 import {
   MAX_CANVAS_PIXELS,
   MAX_CANVAS_SIDE,
+  MAX_HIGHLIGHT_NESTING,
   MAX_MARKDOWN_NESTING,
   MAX_PDF_IMAGE_PIXELS,
   MAX_PDF_PAGES,
@@ -31,7 +32,13 @@ import {
   type ArtifactRequest,
 } from "../src/work/ArtifactReader.tsx";
 import { ARTIFACT_WORDS, bodyOf, languageOf, metaLine, typeWords } from "../src/work/artifact.ts";
-import { highlightLines, linesOf, MAX_HIGHLIGHT_CHARS } from "../src/work/highlight.ts";
+import {
+  colourLines,
+  highlightLines,
+  linesOf,
+  MAX_HIGHLIGHT_CHARS,
+  type Node,
+} from "../src/work/highlight.ts";
 import { WorkLinksContext, type WorkLinks } from "../src/work/links.tsx";
 import { shownLevels, type Level } from "../src/work/FilesTab.tsx";
 import { PdfPageList } from "../src/work/PdfPages.tsx";
@@ -58,26 +65,28 @@ const note = file("reviews.txt", "text/plain", 42);
 const SHOWN = { gatewayId: "gateway-a", target: 1, connectedAt: 1 };
 
 function view(phase: ArtifactPhase, f: ChatFile = note, extra: { wide?: boolean } = {}) {
-  return renderToStaticMarkup(
-    createElement(ArtifactView, {
-      file: f,
-      bot: "Pip",
-      sentAt: null,
-      phase,
-      view: "preview",
-      onView: () => {},
-      wide: extra.wide ?? false,
-      backLabel: "Back to files",
-      actionNote: null,
-      onBack: () => {},
-      onWide: () => {},
-      onDownload: () => {},
-      onCopy: () => {},
-      onRetry: () => {},
-      onShowInChat: () => {},
-      onCannotDraw: () => {},
-    }),
-  );
+  return renderToStaticMarkup(createElement(ArtifactView, viewProps(phase, f, extra)));
+}
+
+function viewProps(phase: ArtifactPhase, f: ChatFile = note, extra: { wide?: boolean } = {}) {
+  return {
+    file: f,
+    bot: "Pip",
+    sentAt: null,
+    phase,
+    view: "preview",
+    onView: () => {},
+    wide: extra.wide ?? false,
+    backLabel: "Back to files",
+    actionNote: null,
+    onBack: () => {},
+    onWide: () => {},
+    onDownload: () => {},
+    onCopy: () => {},
+    onRetry: () => {},
+    onShowInChat: () => {},
+    onCannotDraw: () => {},
+  } as const;
 }
 
 /** The text a person reads in `html`, tags gone and entities read. */
@@ -207,16 +216,26 @@ describe("F-307: the pane's words for each state", () => {
     expect(rendered).toMatch(/role="tab" aria-selected="true"[^>]*data-view="preview"/);
     expect(rendered).toMatch(/role="tab" aria-selected="false"[^>]*data-view="source"/);
 
-    // HTML, for now, is its source in the code view, with one line saying so; never drawn.
+    // HTML opens on Preview: drawn only inside its fenced frame (`sandbox=""`), its "i" saying
+    // its scripts aren't run; Source is the code view. Its own markup never joins the pane's.
     const page = file("page.html", "text/html");
     const html = view(
       contentPhase(page, "text/html", bytes("<script>x()</script><b>hi</b>")),
       page,
     );
+    expect(html).toMatch(/role="tab" aria-selected="true"[^>]*data-view="preview"/);
+    expect(html).toMatch(/<iframe [^>]*sandbox=""/);
     expect(words(html)).toContain(ARTIFACT_WORDS.html);
-    expect(html).toContain("&lt;script&gt;x()&lt;/script&gt;");
     expect(html).not.toContain("<script>");
     expect(html).not.toContain("<b>hi</b>");
+    const source = renderToStaticMarkup(
+      createElement(ArtifactView, {
+        ...viewProps(contentPhase(page, "text/html", bytes("<script>x()</script><b>hi</b>")), page),
+        view: "source",
+      }),
+    );
+    expect(source).toContain("&lt;script&gt;x()&lt;/script&gt;");
+    expect(source).not.toContain("<iframe");
   });
 
   it("F-307: a PDF is its pages' list; Copy is only for text", () => {
@@ -250,6 +269,69 @@ describe("F-307: highlighting never changes the text", () => {
         .flat()
         .every((piece) => !piece.classes.length),
     ).toBe(true);
+  });
+
+  /** A made-up tree: `depth` spans, each inside the last, each with a class and one piece of text. */
+  function nested(depth: number): { tree: { children: Node[] }; text: string } {
+    const root: { children: Node[] } = { children: [] };
+    let into = root.children;
+    let text = "";
+    for (let level = 0; level < depth; level += 1) {
+      const span = {
+        type: "element",
+        properties: { className: [`c${level}`] },
+        children: [] as Node[],
+      };
+      const piece = level % 50 === 49 ? `${level}\n` : `${level} `;
+      text += piece;
+      span.children.push({ type: "text", value: piece });
+      into.push(span as Node);
+      into = span.children;
+    }
+    return { tree: root, text };
+  }
+  /** The class entries the walk built: each list once, however many pieces share it. */
+  const copied = (lines: ReturnType<typeof colourLines>) =>
+    [...new Set(lines.flat().map((piece) => piece.classes))].reduce(
+      (sum, classes) => sum + classes.length,
+      0,
+    );
+
+  it("#1370: a tree nested far past the bound comes back whole, in order, its classes carried only to the bound", () => {
+    const { tree, text } = nested(200_000);
+    const lines = colourLines(text, () => tree);
+    expect(lines.map((line) => line.map((piece) => piece.text).join(""))).toEqual(linesOf(text));
+    const deepest = lines.at(-1)!.at(-1)!;
+    expect(deepest.classes).toHaveLength(MAX_HIGHLIGHT_NESTING);
+    expect(deepest.classes.at(-1)).toBe(`c${MAX_HIGHLIGHT_NESTING - 1}`);
+  });
+
+  it("#1370: the walk's work grows in a straight line with the nesting, not with its square", () => {
+    const small = nested(10_000);
+    const large = nested(20_000);
+    const atSmall = copied(colourLines(small.text, () => small.tree));
+    const atLarge = copied(colourLines(large.text, () => large.tree));
+    // Only the levels within the bound build a list: the same work at either size.
+    expect(atSmall).toBe((MAX_HIGHLIGHT_NESTING * (MAX_HIGHLIGHT_NESTING + 1)) / 2);
+    expect(atLarge).toBe(atSmall);
+  });
+
+  it("#1370: anything thrown in colouring, by the highlighter or the walk, gives the plain lines", () => {
+    const text = "a = 1\nb = 2";
+    const plain = [[{ text: "a = 1", classes: [] }], [{ text: "b = 2", classes: [] }]];
+    expect(
+      colourLines(text, () => {
+        throw new RangeError("Maximum call stack size exceeded");
+      }),
+    ).toEqual(plain);
+    const broken = {
+      type: "element",
+      properties: { className: ["hljs-keyword"] },
+      get children(): Node[] {
+        throw new RangeError("Maximum call stack size exceeded");
+      },
+    };
+    expect(colourLines(text, () => ({ children: [broken as Node] }))).toEqual(plain);
   });
 
   it("F-307: Copy and Download take the text and bytes as they came, whatever the colours", () => {

@@ -5,23 +5,44 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   initialState,
+  QUIET_HOURS_DEFAULT,
+  type Bot,
   type ClawtrateBridge,
   type NoticeTarget,
   type NotificationsSnapshot,
   type Task,
 } from "@clawtrate/core";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { NotificationsRow, NotificationsSwitch } from "../src/bots/NotificationsRow.tsx";
+import {
+  NotificationsRow,
+  NotificationsSwitch,
+  QuietHoursRow,
+  TaskNotificationsRow,
+} from "../src/bots/NotificationsRow.tsx";
 import {
   arriveAtCard,
   botOnScreen,
+  clockText,
+  NOT_KEPT,
   noticeOpening,
   notificationsNote,
+  parseClockText,
+  QUIET_HOURS_NOTE,
   takeCardArrival,
+  TASK_CHOICES_FULL,
+  TASK_NOTIFY_NOTE,
+  taskNotifyChoice,
+  taskNotifyTarget,
 } from "../src/notify.ts";
 import { shownConversation } from "../src/selection.ts";
 
-const ON: NotificationsSnapshot = { off: [], system: "on", platform: "darwin" };
+const ON: NotificationsSnapshot = {
+  off: [],
+  system: "on",
+  platform: "darwin",
+  quiet: QUIET_HOURS_DEFAULT,
+  tasks: [],
+};
 
 const row = (snapshot: NotificationsSnapshot, error: string | null = null) =>
   renderToStaticMarkup(
@@ -153,5 +174,87 @@ describe("which bot the host is told is on screen", () => {
     expect(botOnScreen({ ...shown, listShown: true })).toBeNull();
     expect(botOnScreen({ ...shown, covered: true })).toBeNull();
     expect(botOnScreen({ ...shown, conversationVisible: false })).toBeNull();
+  });
+});
+
+describe("quiet hours and a task's own setting, by their exact words", () => {
+  it("F-203 F-367 the words behind their i, a change not kept, and a choice refused at the bound", () => {
+    expect(QUIET_HOURS_NOTE).toBe(
+      "No notifications from the start to the end time, by this device's clock. Kept on this device.",
+    );
+    expect(TASK_NOTIFY_NOTE).toBe(
+      "For this task only. Quiet hours still apply. Kept on this device.",
+    );
+    expect(NOT_KEPT).toBe("Couldn't keep this on this device.");
+    expect(TASK_CHOICES_FULL).toBe(
+      "Only 64 tasks can have their own notification setting on this device.",
+    );
+  });
+
+  it("F-203 a time field's value is a time only when it is whole and in range", () => {
+    expect(clockText({ hour: 8, minute: 0 })).toBe("08:00");
+    expect(clockText({ hour: 22, minute: 5 })).toBe("22:05");
+    expect(parseClockText("22:00")).toEqual({ hour: 22, minute: 0 });
+    expect(parseClockText("07:30:00")).toEqual({ hour: 7, minute: 30 });
+    for (const text of ["", "7:30", "24:00", "07:60", "07:3", "ab:cd"])
+      expect(parseClockText(text)).toBeNull();
+  });
+
+  const connection = {
+    ...initialState.connection,
+    status: "connected" as const,
+    gatewayId: "g1",
+    target: 1,
+    connectedAt: 5,
+  };
+  const read = { gatewayId: "g1", target: 1, connectedAt: 5 };
+  const otto = { key: "agent:otto:disk", sessionId: "s-1" };
+
+  it("F-367 a choice is offered only for a task read from the gateway connected now, by its identity", () => {
+    expect(taskNotifyTarget(otto, read, connection)).toEqual({
+      gatewayId: "g1",
+      taskKey: "agent:otto:disk",
+      sessionId: "s-1",
+    });
+    // Rows kept from an earlier connection, the gateway's identity not known, not connected,
+    // or a task the gateway names no session for: not offered.
+    expect(taskNotifyTarget(otto, { ...read, connectedAt: 4 }, connection)).toBeNull();
+    expect(
+      taskNotifyTarget(otto, { ...read, gatewayId: null }, { ...connection, gatewayId: null }),
+    ).toBeNull();
+    expect(taskNotifyTarget(otto, read, { ...connection, status: "disconnected" })).toBeNull();
+    expect(taskNotifyTarget(otto, null, connection)).toBeNull();
+    expect(taskNotifyTarget({ ...otto, sessionId: null }, read, connection)).toBeNull();
+  });
+
+  it("F-367 the choice drawn is the one kept for that gateway, task and session; else the bot's own", () => {
+    const target = { gatewayId: "g1", taskKey: "agent:otto:disk", sessionId: "s-1" };
+    expect(taskNotifyChoice(ON, target)).toBe("bot");
+    expect(taskNotifyChoice({ tasks: [{ ...target, on: true }] }, target)).toBe("on");
+    expect(taskNotifyChoice({ tasks: [{ ...target, on: false }] }, target)).toBe("off");
+    for (const other of [
+      { ...target, gatewayId: "g2" },
+      { ...target, sessionId: "s-2" },
+      { ...target, taskKey: "agent:otto:other" },
+    ])
+      expect(taskNotifyChoice({ tasks: [{ ...other, on: false }] }, target)).toBe("bot");
+  });
+
+  it("F-203 F-367 where the host shows no notifications (web preview, iPhone), neither row is drawn", () => {
+    const bridge = { getState: () => initialState } as unknown as ClawtrateBridge;
+    const bot = { id: "otto", name: "Otto" } as Bot;
+    const task = { key: "agent:otto:disk", botId: "otto", sessionId: "s-1" } as Task;
+    for (const child of [
+      createElement(QuietHoursRow, { announce: () => {} }),
+      createElement(TaskNotificationsRow, {
+        bot,
+        task,
+        connection,
+        announce: () => {},
+      }),
+    ])
+      expect(renderToStaticMarkup(createElement(BridgeProvider, { bridge, children: child }))).toBe(
+        "",
+      );
   });
 });

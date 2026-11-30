@@ -4,7 +4,8 @@ import type { Bot } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { fieldSends, HeroText, heroAdminWords } from "../src/bots/InPlace.tsx";
+import { fieldSends, HeroText, heroAdminWords, submitsOn } from "../src/bots/InPlace.tsx";
+import { botListStamp, editStamp } from "../src/stamp.ts";
 
 const pip = (theme: string | null = null): Bot => ({
   id: "pip",
@@ -21,7 +22,7 @@ const hero = (props: Partial<Parameters<typeof HeroText>[0]> = {}) =>
     createElement(HeroText, {
       bot: pip(),
       canEdit: true,
-      online: true,
+      explain: false,
       editing: null,
       seen: null,
       onOpen: () => {},
@@ -78,7 +79,7 @@ describe("F-038, F-039: the Work pane hero", () => {
   });
 
   it("F-038: a connection without the admin tier shows the name and label as text, the reason behind an i", () => {
-    const html = hero({ canEdit: false, bot: pip("Research help") });
+    const html = hero({ canEdit: false, explain: true, bot: pip("Research help") });
     expect(html).not.toContain('<button type="button" class="work-name"');
     expect(html).not.toContain("work-label");
     expect(html).toContain("<p>Research help</p>");
@@ -89,9 +90,52 @@ describe("F-038, F-039: the Work pane hero", () => {
     expect(hero({ canEdit: false })).not.toContain("Add a label");
   });
 
-  it("F-038: offline, nothing is offered and no reason is given", () => {
-    const html = hero({ canEdit: false, online: false });
+  it("F-038: offline, or with no bot list read on the live connection, nothing is offered and no reason is given", () => {
+    const html = hero({ canEdit: false, explain: false, bot: pip("Research help") });
+    expect(html).toContain("<p>Research help</p>");
     expect(html).not.toContain("Rename");
     expect(html).not.toContain("admin access");
+  });
+});
+
+describe("F-026, F-038, F-039: where an edit is written", () => {
+  const live = {
+    status: "connected" as const,
+    gatewayId: "gw-a",
+    target: 2,
+    connectedAt: 1_000,
+  };
+  const read = { gatewayId: "gw-a", target: 2, connectedAt: 1_000 };
+
+  it("F-038: the stamp is the bot list's own read, only while it is of the live connection and the gateway named itself", () => {
+    expect(botListStamp(live, { botsRead: read })).toEqual(read);
+    // Another gateway answered at the same address, its bot list not read yet.
+    expect(botListStamp({ ...live, gatewayId: "gw-b" }, { botsRead: read })).toBeNull();
+    expect(botListStamp({ ...live, connectedAt: 2_000 }, { botsRead: read })).toBeNull();
+    expect(botListStamp({ ...live, target: 3 }, { botsRead: read })).toBeNull();
+    expect(botListStamp(live, { botsRead: { ...read, gatewayId: null } })).toBeNull();
+    expect(botListStamp({ ...live, status: "disconnected" }, { botsRead: read })).toBeNull();
+    expect(botListStamp(live, { botsRead: null })).toBeNull();
+  });
+
+  it("F-026: a field opened on one read sends nothing once the bot list shown is another's", () => {
+    const state = (connection: typeof live, botsRead: typeof read) =>
+      ({ connection, discovery: { botsRead } }) as unknown as Parameters<typeof editStamp>[0];
+    expect(editStamp(state(live, read), read)).toEqual({ gatewayId: "gw-a", target: 2 });
+    expect(() =>
+      editStamp(state({ ...live, gatewayId: "gw-b" }, { ...read, gatewayId: "gw-b" }), read),
+    ).toThrow("The connection changed since this screen was read, so nothing was sent.");
+  });
+});
+
+describe("F-026, F-038, F-039: only a real press submits", () => {
+  it("F-038: a held Enter's repeat, and the Enter that ends a text composition, don't submit", () => {
+    expect(submitsOn({ key: "Enter", repeat: false, isComposing: false })).toBe(true);
+    expect(submitsOn({ key: "Enter", repeat: true, isComposing: false })).toBe(false);
+    expect(submitsOn({ key: "Enter", repeat: false, isComposing: true })).toBe(false);
+    expect(submitsOn({ key: "Enter", repeat: false, isComposing: false, keyCode: 229 })).toBe(
+      false,
+    );
+    expect(submitsOn({ key: "a", repeat: false, isComposing: false })).toBe(false);
   });
 });

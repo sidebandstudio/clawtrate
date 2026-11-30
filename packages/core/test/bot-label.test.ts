@@ -115,6 +115,30 @@ describe("F-039: a bot's label", () => {
     expect(gw.state.theme).toBeNull();
   });
 
+  it("F-039: a label changed elsewhere by a single space, met on a stale hash, is said and not written over", async () => {
+    const gw = gateway("Research help");
+    gw.state.meddle = () => {
+      gw.state.theme = "Research  help";
+      gw.state.hash += 1;
+    };
+    await expect(saveBotLabel(gw.ctx, "pip", "Planning", "Research help")).rejects.toThrow(
+      "The label was changed elsewhere to Research  help. Press Enter to use yours.",
+    );
+    expect(gw.state.patches).toHaveLength(1);
+    expect(gw.state.theme).toBe("Research  help");
+  });
+
+  it("F-039: the connection is checked as the patch leaves: changed after the read, nothing is patched", async () => {
+    const gw = gateway();
+    let checks = 0;
+    gw.ctx.sameConnection = () => {
+      checks += 1;
+      if (checks >= 3) throw new Error("changed");
+    };
+    await expect(saveBotLabel(gw.ctx, "pip", "Research help", null)).rejects.toThrow("changed");
+    expect(gw.state.patches).toEqual([]);
+  });
+
   it("F-039: the same label sends nothing", async () => {
     const gw = gateway("Planning");
     expect(await saveBotLabel(gw.ctx, "pip", " Planning ", "Planning")).toEqual({
