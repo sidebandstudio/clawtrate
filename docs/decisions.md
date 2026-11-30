@@ -235,9 +235,11 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_NOTICE_BODY_CHARS` 144: a notification's text, the task's name and its sentence
   - `MAX_NOTICE_LINE_CHARS` 120: a notification's title, and the task's name in its text
   - `MAX_NOTIFICATIONS_OFF` 64: bots whose notifications are off on this device
-  - `MAX_NOTIFICATION_FILE_BYTES` 8400: the file that keeps them, read or written, counted after encoding
+  - `MAX_NOTIFICATION_FILE_BYTES` 52,596: the file that keeps them, quiet hours and the tasks' own settings, read or written, counted after encoding
   - `MAX_NOTIFICATION_READ_MS` 3000: the wait for that file at start, in milliseconds; past it every bot notifies for this launch
   - `MAX_NOTIFY_BOT_ID_CHARS` 128: the id of each of those bots, letters, digits, `_`, `.` and `-` only
+  - `MAX_NOTIFY_GATEWAY_ID_CHARS` 128: the gateway identity each task's own notification setting is kept for, printable characters only
+  - `MAX_NOTIFY_TASK_ID_CHARS` 256: the key, and the session id, of each task with its own notification setting, printable characters only
   - `MAX_OPENED_PICTURE_PIXELS` 67,108,864: pixels, width times height, of a picture the desktop host writes to open in the default app
   - `MAX_OPENED_PICTURE_SIDE` 16,384: the width and the height, each, of a picture the desktop host writes to open in the default app
   - `MAX_OUTCOME_LOOKUPS` 16: outcome lookups in flight
@@ -248,6 +250,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_PREVIEW_CHARS` 262,144: characters of a handed-over text file the Work pane draws, cut before Markdown or lines are built
   - `MAX_PREVIEW_LINES` 5,000: lines of a handed-over text file the Work pane draws
   - `MAX_STREAMS_PER_TASK` 2: streaming runs whose text is kept per task
+  - `MAX_TASK_NOTIFY_CHOICES` 64: tasks with their own notification setting on this device; a new one beyond it is refused
   - `MAX_VIEWER_OPEN_TASKS` 4: open tasks per viewer, also the most a host may set (`BridgePolicy.maxOpenTasks`)
   - `MAX_VIEWER_PENDING_COMMANDS` 16: commands in flight per viewer
 
