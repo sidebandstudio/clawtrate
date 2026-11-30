@@ -2034,78 +2034,30 @@ button.reaction {
   background: var(--bg-bubble);
 }
 
-/* Code with its highlighting (`CodeBlock`), in the conversation. */
+/* Code with its highlighting (`CodeBlock`), in the conversation: the pane's code view, with its
+   colours, and its numbers only past a few lines. */
 .code-block .code-view {
-  margin: 0;
-  padding: 10px 12px;
-  overflow-x: auto;
-  border-radius: var(--radius-md);
-  background: var(--bg-bubble);
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  line-height: 1.55;
+  max-height: none;
 }
 
-.code-block .code-line {
-  display: flex;
-  min-width: max-content;
+.code-block .code-view[data-numbered="false"] .code-line {
+  padding-left: 12px;
 }
 
-.code-block .code-line .ln {
-  flex: none;
-  width: 32px;
-  margin-right: 12px;
-  color: var(--text-faint);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  user-select: none;
-}
-
-.code-block .lc {
-  white-space: pre;
-}
-
-.code-block-foot {
+.code-block-foot,
+.handed-foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 14px;
-  margin-top: 4px;
+  margin: 4px 0 0;
   font-size: var(--text-sm);
+}
+
+.handed-foot:empty {
+  display: none;
 }
 
 .code-block-said {
   color: var(--text-muted);
-}
-
-/* Highlighting, from the theme's own colours: nothing is coloured but by them. */
-.code-block .hljs-keyword,
-.code-block .hljs-built_in,
-.code-block .hljs-selector-tag,
-.code-block .hljs-type {
-  color: var(--accent);
-}
-
-.code-block .hljs-string,
-.code-block .hljs-regexp,
-.code-block .hljs-attr,
-.code-block .hljs-symbol {
-  color: var(--warn);
-}
-
-.code-block .hljs-number,
-.code-block .hljs-literal {
-  color: var(--danger);
-}
-
-.code-block .hljs-comment,
-.code-block .hljs-quote,
-.code-block .hljs-meta {
-  color: var(--text-faint);
-  font-style: italic;
-}
-
-.code-block .hljs-title,
-.code-block .hljs-section {
-  font-weight: 600;
 }
