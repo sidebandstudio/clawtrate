@@ -133,7 +133,7 @@ describe("--install-plugin", () => {
       ["--with-npm", { withNpm: true }],
       ["--install-plugin", { installPlugins: ["clawtrate-voice"] }],
       ["neither", {}],
-    ] as const) {
+    ] as [string, Parameters<typeof npmWanted>[0]][]) {
       const stateDir = realpathSync(tempDir("install-plugin-state-"));
       if (npmWanted(options)) giveNpm(stateDir, join(bin, "node"));
       const npm = join(stateDir, "npm-path");
