@@ -20,6 +20,7 @@ const SCANNED = ["packages/core/src", "apps/desktop/src/web-host", "apps/desktop
 const ALLOWED: Record<string, string> = {
   // Static: built once from constants, never grown.
   "packages/core/src/memory.ts:ROOT_MEMORY": "static, two workspace filenames",
+  "packages/core/src/bot-profile.ts:INSTRUCTION_FILES": "static, two workspace filenames",
   "packages/core/src/bot-names.ts:PLACEHOLDERS": "static, the template's two name placeholders",
   "packages/core/src/bot-names.ts:QUIET_TOOLS":
     "static, the tools whose result is no outside content",
@@ -120,6 +121,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/scopes.ts:IMPLIED_BY_WRITE": "static, the scopes write implies",
   "packages/core/src/state-bounds.ts:SESSION_ROW_FIELDS": "static, the twenty-one fields read",
   "packages/core/src/state-bounds.ts:SESSION_ROW_IDS": "static, five field names",
+  "packages/core/src/state-bounds.ts:TASK_MODEL_ROW_FIELDS": "static, four field names",
   // Static templates: initial or empty values inside plain objects, copied, never grown.
   "packages/core/src/approvals.ts:DEFAULT_DECISIONS.exec": "static, three decisions",
   "packages/core/src/approvals.ts:DEFAULT_DECISIONS.plugin": "static, two decisions",

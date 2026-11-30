@@ -290,6 +290,7 @@ async function draw(
   client: ClawtrateClient,
   screen: {
     openKey?: string;
+    split?: boolean;
     dark?: boolean;
     refuse?: (c: BridgeCommand) => Error | null;
     /** What the app's runtime answers in place of core's, given core's answer. */
@@ -347,7 +348,9 @@ async function draw(
         now: Date.now(),
         openKey: screen.openKey ?? null,
         onBack: () => {},
+        onProfile: () => {},
         onOpenTask: () => {},
+        onOpenMain: screen.split ? () => {} : undefined,
         onTaskGone: (key: string) => void gone.push(key),
       }),
       screen.openKey ? createElement(ChatReads, { state, taskKey: screen.openKey }) : null,
@@ -457,11 +460,12 @@ describe("touching and holding a task on iPhone", () => {
     client.stop();
   });
 
-  it("F-424: a bot's main task offers neither Archive nor Delete, which the gateway refuses", async () => {
+  it("F-424: the bot's own row beside its tasks has no task actions", async () => {
     const { client } = await phone([{ key: MAIN, sessionId: "s-main", updatedAt: 5 }]);
-    const drawn = await draw(client);
-    const sheet = await hold(drawn, MAIN);
-    expect(sheet?.options.options).toEqual(["Rename", "Mark as unread", "Cancel"]);
+    const drawn = await draw(client, { split: true });
+    expect(row(drawn, MAIN).props.accessibilityLabel).toBe("Otto");
+    expect(row(drawn, MAIN).props.accessibilityActions).toBeUndefined();
+    expect(row(drawn, MAIN).props.onLongPress).toBeUndefined();
     client.stop();
   });
 
@@ -881,19 +885,15 @@ describe("Delete (F-278)", () => {
     client.stop();
   });
 
-  it("F-424: the bot's last task deleted or archived, its Main follows, made once on the gateway it was removed from", async () => {
+  it("F-424: deleting the last task keeps the bot's main conversation available outside the task list", async () => {
     const { client, gateway } = await phone([DISK_ROW]);
     const drawn = await draw(client);
     await choose((await hold(drawn, DISK))!, "Delete…");
     await answer("Delete");
-    await settle(() => all(drawn, `task-${MAIN}`).length === 1);
+    await settle(() => client.state.tasksByBot.otto?.some((task) => task.key === MAIN) === true);
     expect(gateway.calls("sessions.create")).toEqual([{ agentId: "otto", key: MAIN }]);
-    // The Main is listed, and neither archived nor deleted from here.
-    expect((await hold(drawn, MAIN))?.options.options).toEqual([
-      "Rename",
-      "Mark as unread",
-      "Cancel",
-    ]);
+    expect(all(drawn, `task-${MAIN}`)).toHaveLength(0);
+    expect(all(drawn, `task-${DISK}`)).toHaveLength(0);
     client.stop();
   });
 });

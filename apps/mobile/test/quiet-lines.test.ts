@@ -32,7 +32,6 @@ import { homeModel, taskRows, unreadSeenOnPhone } from "../src/lists.ts";
 import {
   createReadsForget,
   hasRead,
-  MAX_READ_GATEWAYS,
   READS_KEY,
   readsOn,
   readTask,
@@ -474,17 +473,17 @@ describe("the phone's reads, by gateway", () => {
     client.stop();
   });
 
-  it("keeps the gateways read on last, a read that adds nothing included, and what the lists reach doesn't count as one", () => {
+  it("keeps reads from every gateway, and what the lists reach does not count as a use", () => {
     const task = { key: KEY, updatedAt: T } as Task;
     let reads: Reads = {};
     ["gw-a", "gw-b", "gw-c", "gw-d"].forEach((id, index) => {
       reads = readTask(reads, id, task, index + 1);
     });
-    expect(Object.keys(reads)).toHaveLength(MAX_READ_GATEWAYS);
-    // Read again on the first, with nothing new, then on a fifth: the second goes.
+    expect(Object.keys(reads)).toHaveLength(4);
+    // Read again on the first, with nothing new, then on a fifth.
     reads = readTask(reads, "gw-a", task, 5);
     reads = readTask(reads, "gw-e", task, 6);
-    expect(Object.keys(reads).sort()).toEqual(["gw-a", "gw-c", "gw-d", "gw-e"]);
+    expect(Object.keys(reads).sort()).toEqual(["gw-a", "gw-b", "gw-c", "gw-d", "gw-e"]);
     expect(readsOn(reads, "gw-a")).toEqual({ [KEY]: T });
     // Nothing is kept for a gateway that isn't named.
     expect(readTask(reads, null, task, 7)).toBe(reads);

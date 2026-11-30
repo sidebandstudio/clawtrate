@@ -95,14 +95,14 @@ export type Preview = Exclude<FileRead, Content> | (Content & { data: Uint8Array
 export async function readPreview(
   send: Send,
   file: FileSelection,
-  taskKey: string,
+  taskKey: string | null,
   botId: string,
   current: () => boolean,
 ): Promise<Preview | null> {
-  if (!current()) return null;
+  if (!current() || (file.source === "task" && taskKey === null)) return null;
   const read = await send(
     file.source === "task"
-      ? { type: "readTaskFile", key: taskKey, path: file.path }
+      ? { type: "readTaskFile", key: taskKey!, path: file.path }
       : { type: "readWorkspaceFile", botId, key: taskKey, path: file.path, size: file.size },
   );
   if (read.status !== "content") return current() ? read : null;
