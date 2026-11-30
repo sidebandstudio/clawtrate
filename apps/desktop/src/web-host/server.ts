@@ -36,6 +36,8 @@ import {
 
 /** Why this host refuses the commands of Connect a phone (F-506). */
 export const NO_PHONE_CODES_HERE = "Connecting a phone is done in the desktop app.";
+/** Why this host refuses a pasted setup code's commands (F-508). */
+export const NO_SETUP_CODES_HERE = "A setup code is used in the desktop app.";
 export const ACCESS_COOKIE = "clawtrate_access";
 export const ATTACHMENTS_PATH = "/attachments";
 /** Bridge sockets served at once. */
@@ -763,6 +765,13 @@ export function startWebHost(options: WebHostOptions) {
           command.type === "removePhoneCodeDevice"
         )
           throw new Error(NO_PHONE_CODES_HERE);
+        // A pasted setup code (F-508) is read and held only by the desktop's own host.
+        if (
+          command.type === "setupReadCode" ||
+          command.type === "setupConnectCode" ||
+          command.type === "setupCancelCode"
+        )
+          throw new Error(NO_SETUP_CODES_HERE);
         session.apply(command).then(
           (value) => {
             // Opening a task the host already follows changes no state, so no snapshot would
