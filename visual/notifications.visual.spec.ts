@@ -7,7 +7,6 @@ import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fix
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PANE = `scene=main&${OTTO_DISK}&panel=open&tab=settings`;
-const GATEWAY_ID = "6f3b0d2e9a41c7f58e2d4b1a0c9e7f3d5b8a2c4e6f1d0b9a8c7e5f4d3b2a1c0e";
 const HEAT_PUMP = "agent:clawtrate-main-bot:heat-pump";
 
 type Stand = {
@@ -19,6 +18,17 @@ const stand = (page: Page) =>
     const host = (window as unknown as { clawtrateNotifications?: Stand }).clawtrateNotifications;
     return host ? { shownBot: host.shownBot } : null;
   });
+
+/** The fixture gateway's identity, as its state has it. */
+const gatewayOf = (page: Page) =>
+  page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          clawtrateFixture: { getState(): { connection: { gatewayId: string | null } } };
+        }
+      ).clawtrateFixture.getState().connection.gatewayId,
+  );
 
 test.describe("a bot's Notifications switch", () => {
   test.use(contextFor(WIDE, "dark"));
@@ -97,7 +107,7 @@ test.describe("what the host is told and what a notification opens", () => {
           taskKey: taskKey!,
           card: null,
         }),
-      [GATEWAY_ID, HEAT_PUMP],
+      [await gatewayOf(page), HEAT_PUMP],
     );
     await expect(page.locator(".title-pill").first()).toContainText("Heat pump vs. gas furnace");
     await expect.poll(async () => (await stand(page))?.shownBot).toBe("clawtrate-main-bot");
