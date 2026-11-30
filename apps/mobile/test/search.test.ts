@@ -82,6 +82,29 @@ describe("the message search", () => {
     expect(search.get().messages).toMatchObject({ status: "done", reply: reply("disk") });
   });
 
+  it("F-618: waits for the results screen to return before sending a queued search", async () => {
+    const { search, asked } = searching();
+    search.type("disk");
+    search.cover(true);
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    expect(asked).toHaveLength(0);
+    search.cover(false);
+    await flush();
+    expect(asked).toHaveLength(1);
+    asked[0]!.answer(REPLY);
+    await flush();
+    search.searchEach(Array.from({ length: POOL + 1 }, (_, index) => String(index)));
+    expect(asked).toHaveLength(POOL + 1);
+    search.cover(true);
+    asked[1]!.answer(REPLY);
+    await flush();
+    expect(asked).toHaveLength(POOL + 1);
+    search.cover(false);
+    await flush();
+    expect(asked).toHaveLength(POOL + 2);
+    search.dispose();
+  });
+
   it("asks nothing for an empty field, or one of spaces", async () => {
     const { search, asked } = searching();
     search.type("   ");

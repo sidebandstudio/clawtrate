@@ -44,15 +44,18 @@ import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { S } from "../src/theme/index.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
+import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import { DARK, LIGHT } from "../src/theme/tokens.ts";
 
 const native = vi.hoisted(() => ({
   window: { width: 390, height: 844, fontScale: 1, scale: 3 },
   announced: [] as string[],
   focused: [] as string[],
+  gatewayRead: vi.fn(),
 }));
 
-vi.mock("react-native", () => ({
+vi.mock("react-native", async () => ({
+  ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",
   Text: "Text",
   ScrollView: "ScrollView",
@@ -63,6 +66,8 @@ vi.mock("react-native", () => ({
   Image: "Image",
   useWindowDimensions: () => native.window,
   AccessibilityInfo: {
+    isReduceMotionEnabled: async () => true,
+    addEventListener: () => ({ remove: () => {} }),
     announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
     sendAccessibilityEvent: (node: { id?: string }) => {
       if (node.id) native.focused.push(node.id);
@@ -83,7 +88,8 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
 // The gateway's read mark has tests of its own (access.test.ts).
 vi.mock("../src/gateway-read.ts", async (load) => ({
   ...(await load<typeof GatewayReadModule>()),
-  useGatewayRead: () => {},
+  useGatewayRead: (...args: Parameters<typeof GatewayReadModule.useGatewayRead>) =>
+    native.gatewayRead(...args),
 }));
 vi.mock("../src/host/index.ts", () => ({
   createIosHost: () => {
@@ -254,10 +260,15 @@ const createNodeMock = (element: ReactElement) =>
         ? fieldRow
         : (element.props as { testID?: string }).testID === "title-pill"
           ? { id: "title-pill" }
-          : null;
+          : element.type === "View" &&
+              (element.props as { accessibilityRole?: string }).accessibilityRole === "header"
+            ? { id: "file-heading" }
+            : null;
 
 type Screen = {
   task?: Task;
+  swipe?: boolean;
+  onRead?: () => void;
   dark?: boolean;
   state?: (state: ClawtrateState) => ClawtrateState;
   /** The runtime of a chat drawn before: its drafts are kept. */
@@ -272,7 +283,7 @@ type Drawn = {
 async function draw(client: ClawtrateClient, screen: Screen = {}): Promise<Drawn> {
   const made = screen.runtime ?? runtimeOf(client);
   const { runtime, commands } = made;
-  function Live({ task, state: shape }: Screen) {
+  function Live({ task, state: shape, swipe, onRead }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
     return createElement(Chat, {
       state: shape ? shape(live) : live,
@@ -280,7 +291,8 @@ async function draw(client: ClawtrateClient, screen: Screen = {}): Promise<Drawn
       task: task ?? TASK,
       now: 0,
       onBack: () => {},
-      onRead: () => {},
+      onRead: onRead ?? (() => {}),
+      ...(swipe ? { backSwipe: { page: "chat" } } : {}),
     });
   }
   let renderer!: ReactTestRenderer;
@@ -1426,13 +1438,13 @@ describe("a task's files on iPhone", () => {
     file: { ...note, content: text, previewKind: "text", mimeType: "text/plain" },
   });
 
-  async function setup() {
+  async function setup(screen: Screen = {}) {
     const { gateway, client } = await openTask({ held: [READ_SCOPE] });
     live.clients.push(client);
     await until(() => client.state.discovery.tasksRead?.gatewayId != null);
     gateway.handlers["sessions.files.list"] = () => listed;
     gateway.handlers["sessions.files.get"] = () => answer();
-    const drawn = await draw(client, { dark: true });
+    const drawn = await draw(client, { dark: true, ...screen });
     return { gateway, client, drawn };
   }
   const details = (drawn: Drawn) => one(drawn, "task-info-details");
@@ -1451,6 +1463,58 @@ describe("a task's files on iPhone", () => {
   }
   const open = (drawn: Drawn) => press(one(drawn, "title-pill"));
   const back = (drawn: Drawn, to: string) => press(buttons(drawn, `Back to ${to}`)[0]!);
+
+  it("F-618: swipes from the reader through its folders and info to chat without reading or focusing previews", async () => {
+    const onRead = vi.fn();
+    const { drawn, gateway } = await setup({ swipe: true, onRead });
+    gateway.handlers["agents.workspace.list"] = (params) => ({
+      entries:
+        (params as { path?: string }).path === "notes"
+          ? [{ ...note, path: "notes/trail.txt", name: "trail.txt" }]
+          : [{ name: "notes", path: "notes", kind: "directory" }],
+    });
+    gateway.handlers["agents.workspace.get"] = () => answer();
+    await open(drawn);
+    await rendered(() => !!noteRow(drawn));
+    const workspace = one(drawn, "task-folder-row");
+    await press(workspace);
+    await rendered(() => all(drawn, "task-folder-row").length === 1);
+    await press(one(drawn, "task-folder-row"));
+    await rendered(() => all(drawn, "task-file-row").length === 1);
+    await press(one(drawn, "task-file-row"));
+    await rendered(() => all(drawn, "task-file-text").length === 1);
+
+    const drag = async () => {
+      const commands = drawn.commands.length;
+      const focused = native.focused.length;
+      const read = onRead.mock.calls.length;
+      const swipe = await startSwipe(swipeHandlers(drawn.renderer.root)[0]!);
+      expect(swipe.captured).toBe(true);
+      await swipe.move(240, 300);
+      expect(drawn.commands).toHaveLength(commands);
+      expect(native.focused).toHaveLength(focused);
+      expect(onRead).toHaveBeenCalledTimes(read);
+      expect(native.gatewayRead.mock.lastCall?.[2]).toBe(false);
+      return swipe;
+    };
+
+    const short = await drag();
+    await short.release(35);
+    expect(one(drawn, "task-file-preview")).toBeDefined();
+    const reader = await drag();
+    expect(textOf(drawn.renderer.root)).toContain("trail.txt");
+    await reader.release(240);
+    expect(one(drawn, "task-folder")).toBeDefined();
+    await (await drag()).release(240);
+    expect(textOf(one(drawn, "task-folder"))).toContain("Otto's workspace");
+    await (await drag()).release(240);
+    expect(details(drawn)).toBeDefined();
+    await (await drag()).release(240);
+    expect(all(drawn, "task-info")).toHaveLength(0);
+    expect(one(drawn, "transcript")).toBeDefined();
+    expect(native.focused).toContain("title-pill");
+    expect(native.gatewayRead.mock.lastCall?.[2]).toBe(true);
+  });
 
   it("F-322 F-446: opens task info on a read-only connection, lists both groups, and browses and sorts workspace folders", async () => {
     native.window = { width: 350, height: 640, fontScale: 2, scale: 3 };
@@ -1474,7 +1538,7 @@ describe("a task's files on iPhone", () => {
     await rendered(() => !!noteRow(drawn));
     expect(one(drawn, "task-info").props).toMatchObject({
       accessibilityViewIsModal: true,
-      style: [{ position: "absolute" }, { backgroundColor: DARK.bg }],
+      style: { position: "absolute" },
     });
     expect(textOf(details(drawn))).toContain("Last activity");
     expect(textOf(details(drawn))).toMatch(/Changed.*trail.*Read.*guide/);

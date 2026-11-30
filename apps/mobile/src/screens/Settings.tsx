@@ -30,8 +30,9 @@ import { Cleartext, UseAnotherGateway } from "./Connect.tsx";
 import { Button, Dot, RoundButton, Txt } from "../components/ui.tsx";
 import { DEVICE_NAME } from "../host/index.ts";
 import { useRuntime } from "../runtime.ts";
-import { Usage, USAGE_TITLE } from "./Usage.tsx";
+import { Usage, USAGE_TITLE, type UsageSnapshot } from "./Usage.tsx";
 import type { Panes } from "../presentation/panes.ts";
+import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
 import { useReduceMotion } from "../components/motion.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 
@@ -186,7 +187,12 @@ export function Settings({
   const { send, redact } = useRuntime();
   const { c } = useTheme();
   const [licenses, setLicenses] = useState(false);
-  const [usage, setUsage] = useState<{ botId: string | null; period: UsagePeriod } | null>(null);
+  const [usage, setUsage] = useState<{
+    botId: string | null;
+    period: UsagePeriod;
+    overview?: UsageSnapshot;
+  } | null>(null);
+  const [settingsReveal, setSettingsReveal] = useState<BackReveal | null>(null);
   const reduceMotion = useReduceMotion(true);
   if (!visible && (usage || licenses)) {
     setUsage(null);
@@ -238,226 +244,246 @@ export function Settings({
       )}
     </View>
   );
-  const settingsShown = !usage || split !== null;
+  const settingsShown = (!usage && !licenses) || split !== null;
   const outerEdges = fullScreen
     ? (["top", "bottom", "left", "right"] as const)
     : (["bottom", "left", "right"] as const);
+  const settingsPage = (
+    <SafeAreaView edges={split ? ["top", "bottom", "left"] : outerEdges} style={{ flex: 1 }}>
+      {header(W.title, undefined, !split)}
+      <ScrollView
+        key="settings"
+        testID="settings"
+        contentContainerStyle={{ padding: S["space-4"], gap: S["space-4"] }}
+      >
+        <Pressable
+          testID="usage-open"
+          accessibilityRole="button"
+          accessibilityLabel={USAGE_TITLE}
+          onPress={() => setUsage({ botId: null, period: "week" })}
+          style={({ pressed }) => ({
+            minHeight: TOUCH.taskRow,
+            flexDirection: "row",
+            alignItems: "center",
+            paddingVertical: S["space-2"],
+            paddingHorizontal: S["space-4"],
+            gap: S["space-2"],
+            borderRadius: S["radius-lg"],
+            backgroundColor: pressed ? c["bg-selected"] : c["bg-bubble"],
+          })}
+        >
+          <Txt weight="medium" style={{ flex: 1 }}>
+            {USAGE_TITLE}
+          </Txt>
+          <ChevronIcon color={c["text-faint"]} />
+        </Pressable>
+        <Txt size={S["text-sm"]} color="text-faint">
+          {W.gateway}
+        </Txt>
+        <View
+          style={{
+            backgroundColor: c["bg-bubble"],
+            borderRadius: S["radius-lg"],
+            overflow: "hidden",
+          }}
+        >
+          <Fact label={W.address}>
+            <Txt testID="gateway-address" selectable style={{ flexShrink: 1 }}>
+              {redact(addressWords(connection.gatewayUrl))}
+            </Txt>
+          </Fact>
+          {isCleartext(connection.gatewayUrl) && (
+            <View style={{ padding: S["space-3"] }}>
+              <Cleartext />
+            </View>
+          )}
+          <Fact label={W.state} testID="gateway-state">
+            <Dot tone={dot === "disconnected" ? "off" : dot} />
+            <Txt testID="gateway-state-text">{status}</Txt>
+          </Fact>
+          <Fact label={W.device}>
+            <Txt testID="gateway-device">
+              {DEVICE_NAME}
+              {connection.deviceId ? ` · ${connection.deviceId.slice(0, 8)}` : ""}
+            </Txt>
+          </Fact>
+          <Fact label={W.scopes}>
+            <Txt testID="granted-scopes">{redact(grantedWords(connection))}</Txt>
+          </Fact>
+          {connection.status === "connected" &&
+            connection.scopes.map((scope) => (
+              <Txt
+                key={scope}
+                size={S["text-sm"]}
+                color="text-muted"
+                style={{ paddingHorizontal: S["space-4"], paddingTop: 6 }}
+              >
+                {redact(scopeWords(scope))}
+              </Txt>
+            ))}
+          {server && (
+            <Fact label={W.server}>
+              <Txt testID="gateway-version">{redact(server)}</Txt>
+            </Fact>
+          )}
+        </View>
+        <Access connection={connection} testID="settings-access" cleartextShown />
+        {problem && (
+          <View
+            testID="gateway-problem"
+            accessibilityRole="alert"
+            style={{
+              backgroundColor: c["danger-soft"],
+              borderRadius: S["radius-md"],
+              padding: S["space-4"],
+              gap: S["space-1"],
+            }}
+          >
+            <Txt weight="medium">{problem.title}</Txt>
+            <Txt size={S["text-md"]}>{redact(problem.message)}</Txt>
+          </View>
+        )}
+        <View style={{ gap: S["space-2"] }}>
+          {actions.reconnect && (
+            <Button
+              label={W.reconnect}
+              variant="primary"
+              large
+              onPress={() => void send({ type: "retry" })}
+              testID="reconnect"
+            />
+          )}
+          {actions.disconnect && (
+            <Button
+              label={W.disconnect}
+              large
+              onPress={() => void send({ type: "suspend" })}
+              testID="disconnect"
+            />
+          )}
+          {actions.forget && connection.gatewayUrl !== null && (
+            <UseAnotherGateway
+              gatewayUrl={connection.gatewayUrl}
+              label={W.useAnother}
+              testID="forget"
+              onForgotten={onForget}
+            />
+          )}
+          {actions.forget && (
+            <Txt testID="forget-keeps" size={S["text-sm"]} color="text-faint">
+              {
+                "This device keeps its identity and any saved device token. Pairings are managed on the gateway."
+              }
+            </Txt>
+          )}
+        </View>
+        {pairing && (
+          <Txt size={S["text-sm"]} color="text-faint">
+            {redact(pairing)}
+          </Txt>
+        )}
+        {DEVICE_SWITCHES.map((setting) => (
+          <DeviceSwitchRow
+            key={setting.id}
+            setting={setting}
+            shown={state[setting.stateKey] === true}
+          />
+        ))}
+        <Button
+          label={LICENSES_TITLE}
+          variant="quiet"
+          onPress={() => {
+            setUsage(null);
+            setLicenses(true);
+          }}
+          testID="licenses-open"
+        />
+      </ScrollView>
+    </SafeAreaView>
+  );
+  const usagePage = (selection: NonNullable<typeof usage>, preview?: UsageSnapshot) => (
+    <SafeAreaView edges={split ? ["top", "bottom", "right"] : outerEdges} style={{ flex: 1 }}>
+      {header(USAGE_TITLE, selection.botId === null ? W.title : USAGE_TITLE)}
+      <Usage
+        state={state}
+        now={now}
+        botId={selection.botId}
+        period={selection.period}
+        {...(preview ? { preview } : {})}
+        onPeriod={(period) => setUsage({ ...selection, period })}
+        onBot={(botId, overview) => setUsage({ ...selection, botId, overview })}
+      />
+    </SafeAreaView>
+  );
   return (
     <Modal
       visible={visible}
       animationType={reduceMotion ? "none" : "slide"}
       presentationStyle={fullScreen ? "fullScreen" : "pageSheet"}
+      allowSwipeDismissal={!fullScreen}
       onRequestClose={close}
     >
-      <View style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }]} />
-      <SafeAreaView
-        edges={split ? ["top", "bottom", "left"] : outerEdges}
-        style={
-          split
-            ? [StyleSheet.absoluteFill, { width: split.list.width }]
-            : { flex: 1, display: settingsShown ? "flex" : "none" }
-        }
-        accessibilityElementsHidden={!settingsShown}
-        importantForAccessibility={settingsShown ? "auto" : "no-hide-descendants"}
-      >
-        {header(licenses ? LICENSES_TITLE : W.title, licenses ? W.title : undefined, !usage)}
-        {/* Each page has its own key, so each opens at its start: one scroll view
-            for both would open the licenses as far down as Settings was. */}
-        {licenses ? (
-          <ScrollView
-            key="licenses"
-            testID="licenses"
-            contentContainerStyle={{ padding: S["space-4"], gap: S["space-4"] }}
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }]}>
+        {(!licenses || settingsReveal) && (
+          <BackLayer
+            style={split ? { ...StyleSheet.absoluteFill, width: split.list.width } : undefined}
+            shown={settingsShown}
+            reveal={settingsReveal}
           >
-            {FONT_LICENSES.map((license) => (
-              <View key={license.name} style={{ gap: S["space-2"] }}>
-                <Txt weight="medium" accessibilityRole="header">
-                  {license.name}
-                </Txt>
-                <Txt size={S["text-sm"]} selectable style={{ fontFamily: FONTS.mono }}>
-                  {license.text}
-                </Txt>
-              </View>
-            ))}
-          </ScrollView>
-        ) : (
-          <ScrollView
-            key="settings"
-            testID="settings"
-            contentContainerStyle={{ padding: S["space-4"], gap: S["space-4"] }}
-          >
-            <Pressable
-              testID="usage-open"
-              accessibilityRole="button"
-              accessibilityLabel={USAGE_TITLE}
-              onPress={() => setUsage({ botId: null, period: "week" })}
-              style={({ pressed }) => ({
-                minHeight: TOUCH.taskRow,
-                flexDirection: "row",
-                alignItems: "center",
-                paddingVertical: S["space-2"],
-                paddingHorizontal: S["space-4"],
-                gap: S["space-2"],
-                borderRadius: S["radius-lg"],
-                backgroundColor: pressed ? c["bg-selected"] : c["bg-bubble"],
-              })}
-            >
-              <Txt weight="medium" style={{ flex: 1 }}>
-                {USAGE_TITLE}
-              </Txt>
-              <ChevronIcon color={c["text-faint"]} />
-            </Pressable>
-            <Txt size={S["text-sm"]} color="text-faint">
-              {W.gateway}
-            </Txt>
-            <View
-              style={{
-                backgroundColor: c["bg-bubble"],
-                borderRadius: S["radius-lg"],
-                overflow: "hidden",
-              }}
-            >
-              <Fact label={W.address}>
-                <Txt testID="gateway-address" selectable style={{ flexShrink: 1 }}>
-                  {redact(addressWords(connection.gatewayUrl))}
-                </Txt>
-              </Fact>
-              {isCleartext(connection.gatewayUrl) && (
-                <View style={{ padding: S["space-3"] }}>
-                  <Cleartext />
-                </View>
-              )}
-              <Fact label={W.state} testID="gateway-state">
-                <Dot tone={dot === "disconnected" ? "off" : dot} />
-                <Txt testID="gateway-state-text">{status}</Txt>
-              </Fact>
-              <Fact label={W.device}>
-                <Txt testID="gateway-device">
-                  {DEVICE_NAME}
-                  {connection.deviceId ? ` · ${connection.deviceId.slice(0, 8)}` : ""}
-                </Txt>
-              </Fact>
-              <Fact label={W.scopes}>
-                <Txt testID="granted-scopes">{redact(grantedWords(connection))}</Txt>
-              </Fact>
-              {connection.status === "connected" &&
-                connection.scopes.map((scope) => (
-                  <Txt
-                    key={scope}
-                    size={S["text-sm"]}
-                    color="text-muted"
-                    style={{ paddingHorizontal: S["space-4"], paddingTop: 6 }}
-                  >
-                    {redact(scopeWords(scope))}
-                  </Txt>
-                ))}
-              {server && (
-                <Fact label={W.server}>
-                  <Txt testID="gateway-version">{redact(server)}</Txt>
-                </Fact>
-              )}
-            </View>
-            <Access connection={connection} testID="settings-access" cleartextShown />
-            {problem && (
-              <View
-                testID="gateway-problem"
-                accessibilityRole="alert"
-                style={{
-                  backgroundColor: c["danger-soft"],
-                  borderRadius: S["radius-md"],
-                  padding: S["space-4"],
-                  gap: S["space-1"],
-                }}
-              >
-                <Txt weight="medium">{problem.title}</Txt>
-                <Txt size={S["text-md"]}>{redact(problem.message)}</Txt>
-              </View>
-            )}
-            <View style={{ gap: S["space-2"] }}>
-              {actions.reconnect && (
-                <Button
-                  label={W.reconnect}
-                  variant="primary"
-                  large
-                  onPress={() => void send({ type: "retry" })}
-                  testID="reconnect"
-                />
-              )}
-              {actions.disconnect && (
-                <Button
-                  label={W.disconnect}
-                  large
-                  onPress={() => void send({ type: "suspend" })}
-                  testID="disconnect"
-                />
-              )}
-              {actions.forget && connection.gatewayUrl !== null && (
-                <UseAnotherGateway
-                  gatewayUrl={connection.gatewayUrl}
-                  label={W.useAnother}
-                  testID="forget"
-                  onForgotten={onForget}
-                />
-              )}
-              {actions.forget && (
-                <Txt testID="forget-keeps" size={S["text-sm"]} color="text-faint">
-                  {
-                    "This device keeps its identity and any saved device token. Pairings are managed on the gateway."
-                  }
-                </Txt>
-              )}
-            </View>
-            {pairing && (
-              <Txt size={S["text-sm"]} color="text-faint">
-                {redact(pairing)}
-              </Txt>
-            )}
-            {DEVICE_SWITCHES.map((setting) => (
-              <DeviceSwitchRow
-                key={setting.id}
-                setting={setting}
-                shown={state[setting.stateKey] === true}
-              />
-            ))}
-            <Button
-              label={LICENSES_TITLE}
-              variant="quiet"
-              onPress={() => {
-                setUsage(null);
-                setLicenses(true);
-              }}
-              testID="licenses-open"
-            />
-          </ScrollView>
+            {settingsPage}
+          </BackLayer>
         )}
-      </SafeAreaView>
-      {visible && usage && (
-        <SafeAreaView
-          edges={split ? ["top", "bottom", "right"] : outerEdges}
-          style={
-            split
-              ? [
-                  StyleSheet.absoluteFill,
-                  { left: split.chat.x, width: split.chat.width },
-                  !split.atFold && {
-                    borderLeftWidth: StyleSheet.hairlineWidth,
-                    borderLeftColor: c.border,
-                  },
-                ]
-              : { flex: 1 }
-          }
-        >
-          {header(USAGE_TITLE, usage.botId === null ? W.title : USAGE_TITLE)}
-          <Usage
-            state={state}
-            now={now}
-            botId={usage.botId}
-            period={usage.period}
-            onPeriod={(period) => setUsage({ ...usage, period })}
-            onBot={(botId) => setUsage({ ...usage, botId })}
-          />
-        </SafeAreaView>
-      )}
+        {licenses && (
+          <SwipeBack page="licenses" onBack={back} onPreview={setSettingsReveal}>
+            <SafeAreaView edges={outerEdges} style={{ flex: 1 }}>
+              {header(LICENSES_TITLE, W.title)}
+              <ScrollView
+                key="licenses"
+                testID="licenses"
+                contentContainerStyle={{ padding: S["space-4"], gap: S["space-4"] }}
+              >
+                {FONT_LICENSES.map((license) => (
+                  <View key={license.name} style={{ gap: S["space-2"] }}>
+                    <Txt weight="medium" accessibilityRole="header">
+                      {license.name}
+                    </Txt>
+                    <Txt size={S["text-sm"]} selectable style={{ fontFamily: FONTS.mono }}>
+                      {license.text}
+                    </Txt>
+                  </View>
+                ))}
+              </ScrollView>
+            </SafeAreaView>
+          </SwipeBack>
+        )}
+        {visible && usage && (
+          <View
+            style={[
+              StyleSheet.absoluteFill,
+              split && { left: split.chat.x, width: split.chat.width },
+              split &&
+                !split.atFold && {
+                  borderLeftWidth: StyleSheet.hairlineWidth,
+                  borderLeftColor: c.border,
+                },
+            ]}
+          >
+            <SwipeBack
+              page={usage.botId === null ? "usage" : `bot:${usage.botId}`}
+              left={split?.chat.x ?? 0}
+              onBack={back}
+              onPreview={!split && usage.botId === null ? setSettingsReveal : undefined}
+              preview={
+                usage.botId !== null
+                  ? usagePage({ ...usage, botId: null }, usage.overview ?? { key: "", read: null })
+                  : null
+              }
+            >
+              {usagePage(usage)}
+            </SwipeBack>
+          </View>
+        )}
+      </View>
     </Modal>
   );
 }

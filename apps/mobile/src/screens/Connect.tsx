@@ -51,13 +51,25 @@ import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 
 const HOST = `iPhone ${APP_VERSION}`;
 
-function Column({ children, testID }: { children: ReactNode; testID: string }) {
+function Column({
+  children,
+  testID,
+  onAccessibilityEscape,
+}: {
+  children: ReactNode;
+  testID: string;
+  onAccessibilityEscape?: () => void;
+}) {
   const { c } = useTheme();
   const { height } = useWindowDimensions();
   const ensemble = showEnsemble(height);
   const { bottom } = useSafeAreaInsets();
   return (
-    <SafeAreaView edges={["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
+    <SafeAreaView
+      edges={["top", "left", "right"]}
+      style={{ flex: 1, backgroundColor: c.bg }}
+      onAccessibilityEscape={onAccessibilityEscape}
+    >
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView
           testID={testID}
@@ -418,7 +430,7 @@ export function Address({
       ? errorFor(connection.error, connection.gatewayUrl, redact)
       : null;
   return (
-    <Column testID="address">
+    <Column testID="address" onAccessibilityEscape={onBack}>
       <Brand />
       <Txt accessibilityRole="header" weight="medium" style={{ textAlign: "center" }}>
         {W.connectTitle}

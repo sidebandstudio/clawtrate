@@ -120,6 +120,12 @@ import {
 } from "../presentation/messaged.ts";
 import { elsewhere, refusalWords, sendWait } from "../presentation/composer.ts";
 import { createDrawn, createKept, createLast } from "../presentation/kept.ts";
+import {
+  BackLayer,
+  SwipeBack,
+  type BackReveal,
+  type SwipeBackProps,
+} from "../components/SwipeBack.tsx";
 import { TaskInfo } from "./TaskInfo.tsx";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
@@ -719,6 +725,7 @@ export function Chat({
   onOpenTask,
   arrive = null,
   covered = false,
+  backSwipe,
 }: {
   state: ClawtrateState;
   bot: Bot;
@@ -739,6 +746,7 @@ export function Chat({
   arrive?: { runId: string } | null;
   /** Under the chat it opened, unseen: nothing is marked read. */
   covered?: boolean;
+  backSwipe?: SwipeBackProps;
 }) {
   const { send, redact, redactExcerpt, readOn } = useRuntime();
   const { c } = useTheme();
@@ -808,10 +816,6 @@ export function Chat({
 
   // What is on screen has been read: on the gateway too, once the connection writes (F-022).
   const ready = transcript?.status === "ready";
-  useEffect(() => {
-    if (ready && !covered) onRead(task);
-  }, [ready, task, onRead, covered]);
-  useGatewayRead(state.connection, task, ready && !covered, send);
   // The gateway this chat was opened on: Send, Resend and a question card's press go only to it
   // (`sendWait`).
   const opened = useOpenedOn(state.connection);
@@ -821,6 +825,16 @@ export function Chat({
   const showingInfo = info && canShowInfo;
   if (info && !canShowInfo) setInfo(false);
   const closeInfo = () => setInfo(false);
+  const [infoReveal, setInfoReveal] = useState<BackReveal | null>(null);
+  const obscured = covered || showingInfo;
+  const visible = useRef(!obscured);
+  useLayoutEffect(() => {
+    visible.current = !obscured;
+  }, [obscured]);
+  useEffect(() => {
+    if (ready && !obscured) onRead(task);
+  }, [ready, task, onRead, obscured]);
+  useGatewayRead(state.connection, task, ready && !obscured, send);
   const actions = useMessageActions({
     taskKey: task.key,
     transcript,
@@ -830,7 +844,13 @@ export function Chat({
     opened,
     covered,
   });
-  const cards = useActionCards(task.key, transcript, state.connection, opened, taskOpen);
+  const cards = useActionCards(
+    task.key,
+    transcript,
+    state.connection,
+    opened,
+    taskOpen && !obscured,
+  );
   // The Messaged cards: core's selection, each state only moving forward from the last, and each
   // card's view, kept while it says the same, so only a card that changed is drawn again.
   const [messaged] = useState(() => ({ select: createMessagedCards(), same: createSameView() }));
@@ -1049,7 +1069,7 @@ export function Chat({
    */
   const bringTarget = () => {
     const goal = target.current;
-    if (!goal || extent.current.view === 0 || extent.current.content === 0) return;
+    if (obscured || !goal || extent.current.view === 0 || extent.current.content === 0) return;
     const row = rows.find((each) =>
       "runId" in goal
         ? each.kind === "received" && each.runId === goal.runId
@@ -1065,7 +1085,7 @@ export function Chat({
     const ticket = jump.current;
     requestAnimationFrame(() => {
       const box = boxes.current.get(key);
-      if (!box || drags.current !== dragged || jump.current !== ticket) return;
+      if (!visible.current || !box || drags.current !== dragged || jump.current !== ticket) return;
       const { view, content } = extent.current;
       const y = revealOffset(
         { y: bodyTop.current + box.y, height: box.height },
@@ -1128,6 +1148,7 @@ export function Chat({
   };
   /** Mark the messages with files that are on screen now; a message once seen stays so. */
   const look = () => {
+    if (obscured) return;
     const { view } = extent.current;
     if (view === 0) return;
     const line = boxes.current.get(STATUS_LINE);
@@ -1157,6 +1178,10 @@ export function Chat({
       visible.every((key) => was.has(key)) ? was : new Set([...was, ...visible]),
     );
   };
+
+  useEffect(() => {
+    if (!obscured) look();
+  }, [obscured]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const eventDisclosureChanged = useDisclosureChange({
     openedEvent,
@@ -1210,6 +1235,7 @@ export function Chat({
   const focusOnReveal = useRef(false);
   const focusLine = () => {
     focusOnReveal.current = false;
+    if (!visible.current) return;
     const { cards, first } = shownLine.current;
     const line = first === null ? undefined : cards?.lines.get(first);
     const node = line ? findNodeHandle(line) : null;
@@ -1392,7 +1418,7 @@ export function Chat({
                   [
                     task.key,
                     generation,
-                    onScreen.has(rowKey(row)),
+                    !obscured && onScreen.has(rowKey(row)),
                     files?.drawnOn,
                     files?.canLoad,
                     row.kind === "action" ? cards?.drawn : actions.env?.drawn,
@@ -1676,7 +1702,15 @@ export function Chat({
 
   return (
     <View style={{ flex: 1 }}>
-      {conversation}
+      {backSwipe ? (
+        <BackLayer shown={!showingInfo} reveal={infoReveal}>
+          <SwipeBack {...backSwipe} onBack={obscured ? undefined : onBack}>
+            {conversation}
+          </SwipeBack>
+        </BackLayer>
+      ) : (
+        conversation
+      )}
       {showingInfo && (
         <TaskInfo
           state={state}
@@ -1685,6 +1719,8 @@ export function Chat({
           bot={bot}
           transcript={transcript}
           onClose={closeInfo}
+          left={backSwipe?.left ?? 0}
+          onPreviewChat={backSwipe ? setInfoReveal : undefined}
         />
       )}
     </View>

@@ -261,6 +261,8 @@ function BotList({
   );
 }
 
+export type UsageSnapshot = { key: string; read: UsageRead | null };
+
 export function Usage({
   state,
   now,
@@ -268,23 +270,25 @@ export function Usage({
   period,
   onPeriod,
   onBot,
+  preview,
 }: {
   state: Pick<ClawtrateState, "connection" | "discovery" | "bots">;
   now: number;
   botId: string | null;
   period: UsagePeriod;
   onPeriod: (period: UsagePeriod) => void;
-  onBot: (id: string) => void;
+  onBot: (id: string, overview: UsageSnapshot) => void;
+  preview?: UsageSnapshot;
 }) {
   const { c } = useTheme();
   const { client, send, redact, redactExcerpt } = useRuntime();
   const { connection } = state;
   const opened = useOpenedOn(connection);
-  const foreground = useInFront(true);
+  const foreground = useInFront(preview === undefined);
   const { target, gatewayId, connectedAt, gatewayUrl, status } = connection;
   const [attempt, setAttempt] = useState({ id: 0, pull: false });
   const timeZone = deviceTimeZone();
-  const key = JSON.stringify([
+  const reportKey = JSON.stringify([
     target,
     gatewayId,
     connectedAt,
@@ -294,8 +298,8 @@ export function Usage({
     dateIn(now, timeZone),
     timeZone,
     botId === null ? state.bots.map((bot) => bot.id).sort() : null,
-    attempt.id,
   ]);
+  const key = `${reportKey}:${attempt.id}`;
   const [answer, setAnswer] = useState<{ key: string; read: UsageRead | null }>({
     key,
     read: null,
@@ -342,7 +346,13 @@ export function Usage({
     timeZone,
   ]);
 
-  const fresh = sameGateway && status === "connected" && answered ? answer.read : null;
+  const fresh = preview
+    ? preview.key === reportKey
+      ? preview.read
+      : null
+    : sameGateway && status === "connected" && answered
+      ? answer.read
+      : null;
   const report = fresh?.report.status === "ready" ? fresh.report.value : null;
   const differentGateway = opened.target !== target || (gatewayId !== null && !sameGateway);
   const discoveryFinished =
@@ -448,7 +458,11 @@ export function Usage({
               testID="usage-all-total"
               weight="medium"
             >{`Every bot: ${figureLine(report.figure)}.`}</Txt>
-            <BotList report={report} nameOf={nameOf} open={onBot} />
+            <BotList
+              report={report}
+              nameOf={nameOf}
+              open={(id) => onBot(id, { key: reportKey, read: fresh })}
+            />
           </>
         ) : (
           <BotFigures report={report} />
