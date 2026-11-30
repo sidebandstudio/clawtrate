@@ -8,6 +8,13 @@
 
 import { loopbackHost } from "./gateway-url.ts";
 import { parseSetupCode } from "./setup-code.ts";
+import {
+  MAX_PHONE_CODE_CHARS,
+  MAX_PHONE_CODE_HOST_CHARS,
+  MAX_PHONE_CODE_ID_CHARS,
+  MAX_PHONE_CODE_LIFE_MS,
+  MAX_PHONE_CODE_NAME_CHARS,
+} from "./state-bounds.ts";
 
 /**
  * What holding a code means, said in the host's dialog before it is made and again under it: what
@@ -33,25 +40,6 @@ export function phoneCodeConfirmation(gateway: string): {
 
 /** Why a phone code's command was refused: the connection it was made on is gone. */
 export const PHONE_CODE_CONNECTION_ENDED = "The connection this code was made on has ended.";
-
-/** How long a code may live as the gateway gives it: OpenClaw's codes live 10 minutes. */
-export const MAX_PHONE_CODE_LIFE_MS = 11 * 60_000;
-/**
- * The longest setup code taken from the gateway; OpenClaw's are a few hundred characters. No more
- * than the QR can draw with its envelope (`toqr` draws about 2,900 such characters).
- */
-export const MAX_PHONE_CODE_CHARS = 2048;
-/**
- * Reads of a code's use that may fail in a row before the code is taken off the screen: past
- * them, Clawtrate can no longer tell whether it was used.
- */
-export const MAX_PHONE_CODE_READ_FAILURES = 3;
-/** The longest setup id or device id kept from the gateway. */
-export const MAX_PHONE_CODE_ID_CHARS = 128;
-/** The longest device name shown, after control and format characters are removed. */
-export const MAX_PHONE_CODE_NAME_CHARS = 64;
-/** The longest host name shown for the code's address. */
-export const MAX_PHONE_CODE_HOST_CHARS = 253;
 
 /**
  * What kind of address a code leads to, said without promising the phone can reach it: a

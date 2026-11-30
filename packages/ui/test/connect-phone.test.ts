@@ -6,6 +6,7 @@ import {
   initialDeviceRequests,
   initialState,
   INTERACTIVE_SCOPES,
+  MAX_PHONE_CODE_CHARS,
   MAX_PHONE_CODE_READ_FAILURES,
   PHONE_CODE_HOLDING,
   type ClawtrateBridge,
@@ -17,6 +18,7 @@ import {
 } from "@clawtrate/core";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { toQR } from "toqr";
 import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import {
@@ -218,6 +220,12 @@ describe("F-506: the code", () => {
     );
     expect(buttons(html)).toEqual(["Copy code", "Done"]);
     expect(html).toContain("Waiting for the phone to ask.");
+  });
+
+  it("the longest code taken can be drawn as a QR with its envelope", () => {
+    const longest = "aB0-_".repeat(MAX_PHONE_CODE_CHARS).slice(0, MAX_PHONE_CODE_CHARS);
+    const drawn = toQR(JSON.stringify({ setupCode: longest, access: "limited" }));
+    expect(drawn.length).toBeGreaterThan(0);
   });
 
   it("names each kind of address without promising the phone can reach it", () => {

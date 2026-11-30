@@ -39,7 +39,7 @@ import { parseInput, type ComputerFrame, type ComputerInput } from "./computer.t
 import type { MachineFacts } from "./machine.ts";
 import { FULL_SCOPES } from "./scopes.ts";
 import { type DeviceDecision, type DeviceListRead } from "./device-approval.ts";
-import { MAX_PHONE_CODE_ID_CHARS, type PhoneCodeAnswer, type PhoneCodeUse } from "./phone-code.ts";
+import type { PhoneCodeAnswer, PhoneCodeUse } from "./phone-code.ts";
 import type { QuestionAnswer, RunRawRead, StepRead } from "./runs.ts";
 import {
   MAX_SIDEBAR_BOTS,
@@ -49,7 +49,7 @@ import {
   type SidebarPrefs,
 } from "./sidebar.ts";
 import { MAX_TASK_LABEL_CHARS, type ArchivedList, type ArchiveResult } from "./task-actions.ts";
-import { MAX_MESSAGE_LINE_CHARS } from "./state-bounds.ts";
+import { MAX_MESSAGE_LINE_CHARS, MAX_PHONE_CODE_ID_CHARS } from "./state-bounds.ts";
 import type { ComputerUseChange } from "./not-run.ts";
 import type { ClawtrateState, GatewayStamp, ReadStamp, TranscriptItem } from "./types.ts";
 import type { MissingStep } from "./accounts.ts";

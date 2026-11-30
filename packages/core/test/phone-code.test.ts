@@ -7,8 +7,6 @@ import { ClawtrateClient } from "../src/client.ts";
 import { randomId, toBase64, utf8Bytes } from "../src/index.ts";
 import {
   isLoopbackOnlyRefusal,
-  MAX_PHONE_CODE_CHARS,
-  MAX_PHONE_CODE_NAME_CHARS,
   PHONE_CODE_CONNECTION_ENDED,
   PHONE_CODE_HOLDING,
   phoneCodeAddress,
@@ -18,6 +16,7 @@ import {
   type PhoneCodeAnswer,
 } from "../src/phone-code.ts";
 import { ADMIN_SCOPES, INTERACTIVE_SCOPES } from "../src/scopes.ts";
+import { MAX_PHONE_CODE_CHARS, MAX_PHONE_CODE_NAME_CHARS } from "../src/state-bounds.ts";
 import type { ReadStamp } from "../src/types.ts";
 import { FAST, identifiedGateway, URL_A } from "./client-harness.ts";
 import {
