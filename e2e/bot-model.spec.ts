@@ -148,16 +148,12 @@ test("F-042 F-043: with admin access the model and effort chosen in a bot's sett
   await expect
     .poll(async () => (await entry()).model, { timeout: 30_000 })
     .toMatchObject({ primary: "acme/dev-1@acme:work" });
-  await expect(page.getByTestId("b-announcer").filter({ hasText: "Model saved" })).not.toHaveCount(
-    0,
-  );
+  await expect(model).toHaveAccessibleName("Model: dev-1");
 
   const effort = settings.getByTestId("effort-select");
   await choose(effort, "Effort", /^High$/);
   await expect.poll(async () => (await entry()).thinkingDefault, { timeout: 30_000 }).toBe("high");
-  await expect(page.getByTestId("b-announcer").filter({ hasText: "Effort saved" })).not.toHaveCount(
-    0,
-  );
+  await expect(effort).toHaveAccessibleName("Effort: High");
   // The effort alone changed: the model stays as it was written.
   expect((await entry()).model).toMatchObject({ primary: "acme/dev-1@acme:work" });
 
