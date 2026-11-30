@@ -2,6 +2,7 @@
 // implements the same ClawtrateBridge the desktop and web hosts do, holds
 // everything in memory, and never opens a socket or makes a request.
 
+import { taskModelAnswer, withTaskModels } from "./task-model.ts";
 import { holdableTimers } from "./timers.ts";
 import { fixtureRoutines, routineCommands, type RoutineParams } from "./routines.ts";
 import {
@@ -105,6 +106,7 @@ import {
   isBotFileScene,
   type SavedFile,
 } from "./bot-files.ts";
+import { BOT_PAGE_SCENES, botPageAnswer, botPageScene, isBotPageScene } from "./bot-pages.ts";
 import {
   computerFixture,
   FIXTURE_VIEWER,
@@ -195,6 +197,7 @@ export const SCENES = [
   ...PICTURE_SCENES,
   ...BOT_NAME_SCENES,
   ...BOT_FILE_SCENES,
+  ...BOT_PAGE_SCENES,
 ] as const;
 
 export type SceneName = (typeof SCENES)[number] | CardSceneName;
@@ -712,6 +715,7 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
       if (isActionScene(name)) return actionScene(name, base, now);
       if (isPictureScene(name)) return { initial: pictureScene(base, now, name), steps: [] };
       if (isBotFileScene(name)) return { initial: botFileScene(base, now, name), steps: [] };
+      if (isBotPageScene(name)) return { initial: botPageScene(name, base, now), steps: [] };
       if (isBotNameScene(name)) return { initial: botNameScene(name, base, now), steps: [] };
       return liveScene(name as LiveScene, base, now);
   }
@@ -815,6 +819,8 @@ export function createFixtureBridge(
      * `main` is out of view beside Juniper, the Main Bot; `gatewaybot=on` shows it.
      */
     showGatewayBot?: boolean;
+    /** A task's own model and effort (`?taskmodel=`, `task-model.ts`). */
+    taskModel?: string | null;
     /**
      * `pictures=desktop`: the host saves and opens pictures as the desktop app's does, recording
      * what it was handed (`savedFiles`, `openedPictures`) and opening nothing (#1385).
@@ -934,6 +940,7 @@ export function createFixtureBridge(
       },
       accountParams,
     );
+  if (options.taskModel) state = withTaskModels(state, options.taskModel);
   if (accountParams.openclaw)
     state = {
       ...state,
@@ -1227,7 +1234,7 @@ export function createFixtureBridge(
     if (command.type === "readSentPicture") return sentPictureAnswer(command);
     if (command.type === "readChatFile") {
       // After a deferred step, so a test can hold a file's read and see it loading.
-      const read = botFileAnswer(command);
+      const read = botPageAnswer(command) ?? botFileAnswer(command);
       return new Promise((resolve) => deferred(() => resolve(read), 0));
     }
     if (computer && command.type.startsWith("computer")) {
@@ -1727,6 +1734,14 @@ export function createFixtureBridge(
   }
 
   async function answer<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> {
+    const taskModel = options.taskModel
+      ? taskModelAnswer(command, options.taskModel, () => state, set)
+      : null;
+    if (taskModel) {
+      // Asked of the host like any other command, and recorded with them.
+      sent.push({ ...command });
+      return taskModel;
+    }
     switch (command.type) {
       case "makePhoneCode": {
         sent.push({ ...command });
@@ -1894,7 +1909,7 @@ export function createFixtureBridge(
       await apply(command);
     },
     invoke: answer,
-    ...(isBotFileScene(name) || options.desktopPictures
+    ...(isBotFileScene(name) || isBotPageScene(name) || options.desktopPictures
       ? { save: botFileSave(savedFiles, (run) => timers.deferred(run, 0)) }
       : {}),
     ...(options.desktopPictures

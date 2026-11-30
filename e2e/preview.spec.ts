@@ -995,9 +995,14 @@ test("the drawer is modal, and focus follows it across the docking width", async
   const work = page.getByTestId("work-panel");
   await expect(work).toHaveAttribute("role", "dialog");
   await expect(page.locator(".rail")).toHaveAttribute("inert", "");
-  // Tab from the pane's last control returns to its first.
+  // Tab from the pane's last control returns to its first. The last is whatever the open tab's
+  // panel ends with (a task's Model group, when its row reports one), found as the keyboard does.
   const close = page.getByRole("button", { name: "Close work panel" }).last();
-  await page.getByRole("tabpanel").focus();
+  const last = work
+    .locator('button:not([disabled]), [tabindex]:not([tabindex="-1"])')
+    .filter({ visible: true })
+    .last();
+  await last.focus();
   await page.keyboard.press("Tab");
   await expect(close).toBeFocused();
   await page.keyboard.press("Escape");

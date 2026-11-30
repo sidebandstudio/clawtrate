@@ -6,6 +6,7 @@
 import {
   isDrawnPicture,
   MAX_CHAT_FILE_BYTES,
+  MAX_DRAWN_PAGE_BYTES,
   MAX_MARKDOWN_NESTING,
   MAX_PDF_PAGES,
   MAX_PREVIEW_CHARS,
@@ -307,7 +308,14 @@ export const ARTIFACT_WORDS = {
   /** Over what Clawtrate reads for a viewer: the size the gateway gave, when it gave one. */
   tooLarge: (name: string, size: number | null) =>
     `${name} is ${size === null ? `larger than ${LIMIT}` : formatSize(size)}. Clawtrate opens and saves files a bot hands over up to ${LIMIT}, Clawtrate's limit, so it can't be shown or downloaded here.`,
-  html: "This page is shown as its source.",
+  /** Behind a page's "i" in the pane: what is not done with it, and where its links are. */
+  html: "Clawtrate draws this page without running its scripts, and its links don't open from here. Source shows their addresses.",
+  /** A page whose styles spent the cleaning's work (`MAX_PAGE_CLEAN_WORK`): not drawn. */
+  pageTooMuchWork:
+    "This page's styles are past what Clawtrate cleans before drawing a page, so it isn't drawn here.",
+  /** A page over what a frame draws: Source still shows it. */
+  pageTooLarge: (name: string, size: number) =>
+    `${name} is ${formatSize(size)}. Clawtrate draws pages up to ${formatSize(MAX_DRAWN_PAGE_BYTES)}; Source shows it as code.`,
   /** A text preview cut at its bound: one sentence naming it. */
   textCut: (cut: NonNullable<Preview["cut"]>) =>
     `This preview shows the first ${count(cut.shown)} of ${count(cut.total)} ${cut.by === "lines" ? "lines" : "characters"}, the most it shows; Download and Copy give the whole file.`,

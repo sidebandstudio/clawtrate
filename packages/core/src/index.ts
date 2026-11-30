@@ -98,6 +98,7 @@ export {
   SETUP_ENDPOINT_CHANGED,
   SETUP_PAIRING_APPEARED,
   SETUP_PAIRING_GONE,
+  TASK_TURN_UNREAD,
   validateGatewayUrl,
   hasUnsettledWork,
   type ProvedRoute,
