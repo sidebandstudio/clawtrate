@@ -4,7 +4,8 @@
 // open and goes back to the preview after. The view draws the same bytes the
 // preview drew, with the same text alternative, and fetches nothing.
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { toBase64 } from "@clawtrate/core";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CloseIcon } from "./icons.tsx";
 
@@ -84,6 +85,57 @@ export function OpenablePicture({
           alt={alt}
           onClose={() => {
             setOpen(false);
+            button.current?.focus();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * A picture attached in the composer and not yet sent (#1369): its thumbnail is a button that
+ * opens the picture itself in the same view, read on this device from the file it was attached
+ * from. Nothing is sent or read from the gateway, and the larger picture is let go when it closes.
+ */
+export function OpenableAttachment({
+  name,
+  mimeType,
+  picture,
+  children,
+}: {
+  name: string;
+  mimeType: string;
+  picture: File | null;
+  /** The thumbnail. */
+  children: ReactNode;
+}) {
+  const [url, setUrl] = useState<string | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <button
+        type="button"
+        className="picture-open"
+        ref={button}
+        aria-label={`Open ${name} larger`}
+        aria-haspopup="dialog"
+        onClick={() =>
+          void picture?.arrayBuffer().then(
+            (data) => setUrl(`data:${mimeType};base64,${toBase64(new Uint8Array(data))}`),
+            // A file gone from the disk since it was attached opens nothing.
+            () => {},
+          )
+        }
+      >
+        {children}
+      </button>
+      {url && (
+        <PictureViewer
+          url={url}
+          alt={`Your picture: ${name}`}
+          onClose={() => {
+            setUrl(null);
             button.current?.focus();
           }}
         />
