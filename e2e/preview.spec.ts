@@ -302,6 +302,17 @@ test.beforeEach(() => {
   ownHosts = [];
   madeTasks = [];
 });
+// A device request another check's device left on screen, already settled on the gateway ("This
+// request is no longer pending."), covers the page and takes every click a check makes (#1374).
+// Whenever one is in the way, it is closed first. A request still pending is left to the check.
+test.beforeEach(async ({ page }) => {
+  await page.addLocatorHandler(
+    page.getByTestId("device-request").filter({ hasText: "This request is no longer pending." }),
+    async (dialog) => {
+      await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    },
+  );
+});
 // Playwright reads its fixtures from the first argument's pattern; this hook needs none.
 // eslint-disable-next-line no-empty-pattern
 test.afterEach(async ({}, testInfo) => {
