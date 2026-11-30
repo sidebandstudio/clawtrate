@@ -13,6 +13,7 @@ import { TaskModel, taskModelRef } from "./TaskModel.tsx";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { Avatar } from "./Avatar.tsx";
 import { EditPicture } from "./bots/EditPicture.tsx";
+import { TaskNotificationsRow } from "./bots/NotificationsRow.tsx";
 import { useBridge } from "./bridge.tsx";
 import { stampTime } from "./format.ts";
 import { CloseIcon } from "./icons.tsx";
@@ -77,6 +78,7 @@ export function WorkPanel({
   onRequestAccess,
   onOpenMachines,
   onDeleteBot,
+  onDuplicateBot,
   accounts,
   bots,
   tasks,
@@ -116,6 +118,8 @@ export function WorkPanel({
   onOpenMachines?: (() => void) | undefined;
   /** Delete bot…, from the bot's settings. */
   onDeleteBot?: ((bot: Bot) => void) | undefined;
+  /** Duplicate…, from the bot's settings. */
+  onDuplicateBot?: ((bot: Bot) => void) | undefined;
   accounts: AccountsState;
   bots: readonly Bot[];
   /** The bot's tasks, for a run in progress when its account changes. */
@@ -259,6 +263,14 @@ export function WorkPanel({
                   <dd>{task.updatedAt === null ? "Unknown" : stampTime(task.updatedAt)}</dd>
                 </div>
               </dl>
+              {bot && (
+                <TaskNotificationsRow
+                  bot={bot}
+                  task={task}
+                  connection={connection}
+                  announce={announce}
+                />
+              )}
             </>
           ) : (
             <p className="work-note">
@@ -348,6 +360,7 @@ export function WorkPanel({
               visible={tab === "settings"}
               announce={announce}
               onDeleteBot={onDeleteBot ? () => onDeleteBot(bot) : null}
+              onDuplicateBot={onDuplicateBot ? () => onDuplicateBot(bot) : null}
             />
           ) : (
             <p className="work-note">Pick a bot to see its settings.</p>

@@ -34,7 +34,10 @@ export type DesktopHostApi = {
   openPicture(file: { name: string; data: ArrayBuffer }): Promise<OpenPictureResult>;
   /** Each Clawtrate link the app receives, validated by the main process, once. */
   onChatLink(listener: (link: ChatLinkDelivery) => void): () => void;
-  /** System notifications: each bot's switch, the system's answer, and the one chosen. */
+  /**
+   * System notifications: each bot's switch, quiet hours, the tasks' own settings, the system's
+   * answer, and the one chosen.
+   */
   notifications: DesktopNotifications;
 };
 
@@ -125,6 +128,8 @@ const api: DesktopHostApi = {
   notifications: {
     get: () => ipcRenderer.invoke("clawtrate:notifications:get"),
     setBot: (botId, on) => ipcRenderer.invoke("clawtrate:notifications:set", botId, on),
+    setQuiet: (quiet) => ipcRenderer.invoke("clawtrate:notifications:quiet", quiet),
+    setTask: (task, choice) => ipcRenderer.invoke("clawtrate:notifications:task", task, choice),
     subscribe(listener) {
       const changed = (_event: IpcRendererEvent, snapshot: NotificationsSnapshot) =>
         listener(snapshot);

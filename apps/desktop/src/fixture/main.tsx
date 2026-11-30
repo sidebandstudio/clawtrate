@@ -22,6 +22,7 @@
 //   &usage=…, &budget=…, &plimit=…, &uview=usage     usage and budgets (usage.ts)
 //   &search=on, &src=…, &routinepage=3 …            search (search.ts)
 //   &delshared=1, &delresult=partial …              Delete bot… (bot-delete.ts)
+//   &copyresult=attention, &copykept=1 …            Duplicate <Bot> (bot-copy.ts)
 
 import { App, BridgeProvider, requestUsagePage, rosterKey, rosterScope } from "@clawtrate/ui";
 import { StrictMode } from "react";
@@ -38,8 +39,10 @@ import { accountParams } from "./accounts.ts";
 import { checkInParams } from "./check-ins.ts";
 import { releaseRoutineReads, routineParams } from "./routines.ts";
 import { usageParams } from "./usage.ts";
+import { settingsParam } from "./gateway-settings.ts";
 import { fixtureUpdates } from "./updates.ts";
 import { machineParams } from "./machines.ts";
+import { botCopyParams } from "./bot-copy.ts";
 import { botDeleteParams } from "./bot-delete.ts";
 import { searchParams } from "./search.ts";
 import { fixtureNotifications } from "./notifications.ts";
@@ -116,8 +119,10 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   checkIns: checkInParams(params),
   routines: routineParams(params),
   usage: usageParams(params),
+  settings: settingsParam(params),
   machines: machineParams(params),
   botDelete: botDeleteParams(params),
+  botCopy: botCopyParams(params),
   search: searchParams(params),
   voice: voiceParams(params),
   guides: guidesParam(params),
@@ -131,8 +136,19 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   desktopPictures: params.get("pictures") === "desktop",
 });
 if (params.has("hold")) bridge.hold();
-// System notifications as the desktop host has them (`notify=on`, `system-off`, `bot-off`).
-const notifications = fixtureNotifications(params.get("notify"));
+// System notifications as the desktop host has them (`notify=on`, `system-off`, `bot-off`,
+// `quiet`, `task-on`, `task-off`, `failing`).
+const notifications = fixtureNotifications(params.get("notify"), () => {
+  const state = bridge.getState();
+  const key = params.get("task") ?? OPEN_TASK;
+  const task = Object.values(state.tasksByBot)
+    .flat()
+    .find((each) => each.key === key);
+  const gatewayId = state.connection.gatewayId;
+  return task?.sessionId && gatewayId
+    ? { gatewayId, taskKey: task.key, sessionId: task.sessionId }
+    : null;
+});
 if (notifications) bridge.notifications = notifications;
 // "Show sessions from other tools" on, for checks of what it lists (F-563, F-193).
 if (params.get("others") === "show")

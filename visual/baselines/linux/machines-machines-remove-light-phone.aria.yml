@@ -176,6 +176,7 @@
     - heading "Runs on" [level=3]
     - 'button "Where Otto runs: Command setting: media-box. Open."': "Where Otto runs Command setting: media-box"
     - heading "Manage" [level=3]
+    - button "Duplicate…"
     - button "Delete bot…"
   - status
 - status
