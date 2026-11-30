@@ -245,6 +245,10 @@ test.describe("the sidebar's width, desktop", () => {
       ),
     ).toBe("");
     expect(await kept(page)).toBeNull();
+    // The next move starts from the width shown.
+    await page.keyboard.press("ArrowRight");
+    await expect(edge(page)).toHaveAttribute("aria-valuenow", "288");
+    expect(await railWidth(page)).toBe(288);
   });
 
   test("#792: a drag the window ends by going to one pane keeps nothing and leaves no width behind", async ({
