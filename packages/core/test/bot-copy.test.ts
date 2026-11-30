@@ -1041,3 +1041,55 @@ describe("F-048 a config read the gateway marks invalid is a failed read", () =>
     for (const row of settings) expect(row.status, row.key).toBe("unchecked");
   });
 });
+
+describe("F-049 F-265 export and import take an invalid config read as a failed read", () => {
+  const invalidFrom = (g: ReturnType<typeof gateway>, from: () => boolean) => {
+    const original = g.ctx.request;
+    g.ctx.request = async (method, params) => {
+      if (method === "config.get" && from()) {
+        g.calls.push({ method, params: (params ?? {}) as Json });
+        return { valid: false, config: {}, hash: "invalid-hash" };
+      }
+      return original(method, params);
+    };
+  };
+
+  it("F-049 Export reads nothing into a file from a settings file the gateway can't read", async () => {
+    const g = gateway();
+    invalidFrom(g, () => true);
+    await expect(readBotExport(g.ctx, "pip")).rejects.toThrow(/settings file isn't valid/);
+    expect(g.writes()).toEqual([]);
+  });
+
+  it("F-265 before the create: Add Bot sends nothing and makes nothing, and says why", async () => {
+    const g = gateway();
+    invalidFrom(g, () => true);
+    expect(await importBot(g.ctx, writeBotFile(FILE), { stamp: STAMP, name: "Wren" })).toEqual({
+      kind: "not-sent",
+      message:
+        "The gateway reports that its settings file isn't valid, so it can't be read. Nothing was made.",
+    });
+    expect(g.calls.some((c) => c.method === "agents.create")).toBe(false);
+    expect(g.writes()).toEqual([]);
+  });
+
+  it("F-265 after the create: the bot's id is kept, nothing is patched, and no setting reads as Written", async () => {
+    const g = gateway();
+    let created = false;
+    const original = g.ctx.request;
+    g.ctx.request = async (method, params) => {
+      if (method === "agents.create") created = true;
+      return original(method, params);
+    };
+    invalidFrom(g, () => created);
+    const outcome = await importBot(g.ctx, writeBotFile(FILE), { stamp: STAMP, name: "Wren" });
+    if (outcome.kind !== "made") throw new Error(JSON.stringify(outcome));
+    expect(outcome.plan.botId).toBe("wren");
+    expect(g.calls.some((c) => c.method === "config.patch")).toBe(false);
+    const settings = outcome.plan.rows.filter((row) =>
+      ["label", "model", "fallbacks", "effort"].includes(row.key),
+    );
+    expect(settings.map((row) => row.key)).toEqual(["label", "model", "fallbacks", "effort"]);
+    for (const row of settings) expect(row.status, row.key).toBe("unchecked");
+  });
+});
