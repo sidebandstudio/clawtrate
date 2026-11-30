@@ -13,9 +13,10 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
-import { ClawtrateClient } from "../packages/core/src/client.ts";
-import { createNodeHost } from "../packages/core/src/node/index.ts";
+import type { ClawtrateClient } from "../packages/core/src/client.ts";
+import type { SecretBox } from "../packages/core/src/node/index.ts";
 import { FULL_SCOPES, INTERACTIVE_SCOPES } from "../packages/core/src/scopes.ts";
+import { startHostRuntime } from "../apps/desktop/src/host/runtime.ts";
 import { codeSocket } from "../apps/desktop/src/setup/code-socket.ts";
 import { SetupController } from "../apps/desktop/src/setup/controller.ts";
 import { instancePorts, openInstance, openOperator } from "../tools/dev-gateway/src/cli.ts";
@@ -37,6 +38,14 @@ const record: RunRecord = {
 const CODE = `e2e-${record.run}-code`;
 
 type Json = Record<string, unknown>;
+
+/** The test's own secure-storage box: never the system's. */
+const flip = (bytes: Uint8Array) => Uint8Array.from(bytes, (byte) => byte ^ 0x5a);
+const box: SecretBox = {
+  available: async () => true,
+  encrypt: async (text) => flip(new TextEncoder().encode(text)),
+  decrypt: async (data) => new TextDecoder().decode(flip(data)),
+};
 let admin: OperatorSession;
 let proxy: Awaited<ReturnType<typeof protectedGateway>>;
 let desktop: ClawtrateClient;
@@ -89,13 +98,17 @@ test.beforeAll(async () => {
   const dataDir = mkdtempSync(join(tmpdir(), TEMP_PREFIX));
   record.dirs.push(dataDir);
   saveRecord(RECORDS, record);
-  desktop = new ClawtrateClient(
-    createNodeHost({
-      dataDir,
-      client: { displayName: "Pasted code desk", version: "0.0.0", platform: process.platform },
-    }),
-  );
-  await desktop.start({ resume: false });
+  // The desktop app's own runtime, with secure storage as the packaged app has it (the test's own
+  // box, never the Keychain): a pasted code is opened only by a host that keeps credentials so.
+  const runtime = await startHostRuntime({
+    kind: "desktop",
+    displayName: "Pasted code desk",
+    dataDir,
+    secretBox: box,
+    devGateway: null,
+    resume: false,
+  });
+  desktop = runtime.client;
   setup = new SetupController({
     client: desktop,
     open: () => Promise.reject(new Error("no look in this check")),
@@ -121,7 +134,14 @@ test("F-508: a pasted code leads to the gateway's protected address; its request
   const read = await setup.readCode(value);
   expect(read).toMatchObject({ kind: "ready", host: "gateway.clawtrate.test" });
   const connecting = setup.connectCode();
-  await expect.poll(() => setup.current.code?.phase ?? null, { timeout: 60_000 }).toBe("waiting");
+  // Until it waits, or ends: what it ended in is said (phase, host and failure; never the code).
+  await expect
+    .poll(() => setup.current.code?.phase ?? null, { timeout: 60_000 })
+    .not.toBe("connecting");
+  expect({
+    code: setup.current.code,
+    error: desktop.state.connection.error?.code ?? null,
+  }).toMatchObject({ code: { phase: "waiting" } });
   // The admin sees the request with exactly the four, and approves it.
   const listed = await admin.request<{ pending: Json[] }>("device.pair.list", {});
   const request = listed.pending.find((row) => row.displayName === "Pasted code desk")!;
