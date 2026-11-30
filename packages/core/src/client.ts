@@ -112,6 +112,21 @@ import {
   type PlacementParts,
 } from "./machines.ts";
 import {
+  checkBotCopy,
+  duplicateBot,
+  findCopy,
+  readCopySource,
+  retryBotCopy,
+  type BotCopyContext,
+  type BotCopyOutcome,
+  type BotCopySource,
+  type CopyPlan,
+  type DuplicateRequest,
+  type MadeCopy,
+  CONNECTION_CHANGED_COPY,
+  MAX_COPIES_MADE,
+} from "./bot-copy.ts";
+import {
   deleteBot,
   rosterIds,
   wholeRoster,
@@ -445,6 +460,14 @@ import {
   type SidebarPrefs,
   type SidebarState,
 } from "./sidebar.ts";
+import {
+  GatewaySettingsEngine,
+  initialGatewaySettings,
+  type ReadValue,
+  type SettingChange,
+  type SettingsStamp,
+  type SettingValue,
+} from "./gateway-settings.ts";
 import {
   UsageEngine,
   type UsageBusy,
@@ -788,6 +811,9 @@ export const MAX_OPENED_READS = 16;
 export const MAX_BOT_DELETES = 8;
 /** One bot on one gateway, as the delete's bookkeeping keys it. */
 const deleteKey = (gatewayId: string, botId: string) => `${gatewayId}\u0000${botId}`;
+/** Bot copies under way at once, whichever viewer asks: one per gateway and name. */
+export const MAX_BOT_COPIES = 4;
+export { MAX_COPIES_MADE } from "./bot-copy.ts";
 /**
  * Approval outcomes the gateway reported, kept by id apart from the visible
  * cards so a request or list entry that arrives after its resolution can never
@@ -1024,6 +1050,8 @@ export type ClientOptions = {
   creationCheckMs?: number;
   /** First wait before a read answered as passing is asked again; `READ_AGAIN_MS` unless a test shortens it. */
   readAgainMs?: number;
+  /** OpenClaw's settings' read-back waits (`gateway-settings.ts`), unless a test shortens them. */
+  settingsWaits?: { restartMs: number; pauseMs: number };
   /** How long a device that didn't send a run waits before applying a name its bot wrote (`CLAIM_DELAY_MS`). */
   nameClaimDelayMs?: number;
   /**
@@ -1944,6 +1972,13 @@ export class ClawtrateClient {
   private botsRefresh: { generation: number; again: boolean } | null = null;
   /** Deletes under way, by gateway and bot: a second one waits for no answer, it is refused. */
   private readonly botDeletes = new Set<string>();
+  /** Copies under way, by gateway and the copy's name as its id would be: at most `MAX_BOT_COPIES`. */
+  private readonly botCopies = new Set<string>();
+  /**
+   * The copies this host made, by gateway and id, with what their press chose: the only ones Check
+   * again and Try again reach. At most `MAX_COPIES_MADE`; the oldest goes first.
+   */
+  private readonly copiesMade = new Map<string, MadeCopy>();
   /** Open transcripts, counted, so several viewers can share one. */
   private readonly openSessions = new Map<string, number>();
   /** The streaming reply text of each task's newest `MAX_STREAMS_PER_TASK` runs, only while they stream. */
@@ -2522,6 +2557,28 @@ export class ClawtrateClient {
     connected: () => this.state.connection.status === "connected",
     now: () => this.now(),
     log: (message) => this.logEngine(message),
+  });
+  /** OpenClaw's own settings (`gateway-settings.ts`); its state is `gatewaySettings`. */
+  private readonly gatewaySettings = new GatewaySettingsEngine({
+    request: (method, params) => {
+      if (!this.protocol) return Promise.reject(new NotSentError());
+      return this.protocol.request(method, params);
+    },
+    get: () => this.state.gatewaySettings ?? initialGatewaySettings,
+    update: (change) =>
+      this.store.update((state) => ({
+        ...state,
+        gatewaySettings: change(state.gatewaySettings ?? initialGatewaySettings),
+      })),
+    connected: () => this.state.connection.status === "connected",
+    admin: () => this.holds(ADMIN_SCOPE) && this.state.connection.scopes.includes(ADMIN_SCOPE),
+    gatewayNow: () => this.state.connection.gatewayId,
+    socketEpoch: () => this.epoch,
+    serverVersion: () => this.state.connection.serverVersion,
+    now: () => this.now(),
+    randomId: () => this.randomId(),
+    scrub: (text) => this.scrub(text),
+    waits: () => this.options.settingsWaits,
   });
   /**
    * Where a bot runs and the gateway's machines (`machines.ts`): read when a page
@@ -9094,6 +9151,86 @@ export class ClawtrateClient {
     return this.accounts.setDefaults(values, restart, this.sameConnection(stamp), edit, changeId);
   }
 
+  /**
+   * OpenClaw's settings (gateway-settings.md sections 5 and 7): one edit, made from `shown`, only
+   * to the gateway and on the connection the screen showed. It applies at once, or waits for Save
+   * and restart when it restarts OpenClaw.
+   */
+  async changeGatewaySetting(
+    path: string,
+    value: SettingValue,
+    shown: ReadValue,
+    stamp: SettingsStamp,
+    label?: string | null,
+  ): Promise<SettingChange> {
+    const guard = await this.requireShownConnection(stamp);
+    return this.gatewaySettings.change(path, value, shown, label, guard);
+  }
+
+  /**
+   * Save and restart: every waiting edit in one write, on the gateway and the connection the
+   * screen showed. A press from before a reconnect sends nothing, whichever gateway answers now.
+   */
+  async saveGatewaySettings(stamp: SettingsStamp): Promise<void> {
+    const guard = await this.requireShownConnection(stamp);
+    return this.gatewaySettings.save(guard);
+  }
+
+  /**
+   * Whether the connection open now is the one a settings screen was drawn on: its hello count
+   * (never a clock value), the gateway it named and the host's target.
+   */
+  private shownOn(stamp: SettingsStamp): boolean {
+    const connection = this.state.connection;
+    return (
+      connection.status === "connected" &&
+      connection.hello === stamp.hello &&
+      stamp.gatewayId !== null &&
+      connection.gatewayId === stamp.gatewayId &&
+      this.target === stamp.target
+    );
+  }
+
+  /**
+   * A write from a screen drawn on one connection: refused unless that connection is still the
+   * one open and its gateway the screen's, and each later step (after the fresh read, as the edit
+   * is kept, right before the patch leaves) is taken only on it.
+   */
+  private async requireShownConnection(stamp: SettingsStamp): Promise<(sent: boolean) => void> {
+    if (!this.shownOn(stamp)) throw new Error(CONNECTION_CHANGED);
+    const sameSocket = this.sameConnection(stamp);
+    await this.requireSameGateway(stamp);
+    const guard = (sent: boolean) => {
+      sameSocket(sent);
+      if (!this.shownOn(stamp))
+        throw new Error(sent ? CONNECTION_CHANGED_AFTER_SEND : CONNECTION_CHANGED);
+    };
+    guard(false);
+    return guard;
+  }
+
+  /** Discard every waiting edit; nothing is written. */
+  discardGatewaySettings(): void {
+    this.gatewaySettings.discard();
+  }
+
+  /**
+   * A waiting edit another device changed since: keep this device's value, or theirs. The press
+   * names the conflict it answers (the other device's value and the edit's own) and the
+   * connection its screen was drawn on.
+   */
+  settleGatewaySetting(
+    path: string,
+    keep: "mine" | "theirs",
+    since: ReadValue,
+    value: SettingValue,
+    stamp: SettingsStamp,
+  ): void {
+    this.gatewaySettings.settle(path, keep, since, value, () => {
+      if (!this.shownOn(stamp)) throw new Error(CONNECTION_CHANGED);
+    });
+  }
+
   /** Put back what the last Models change replaced, while its settings still match (section 6). */
   async putBackModelDefaults(
     stamp: GatewayStamp,
@@ -9656,6 +9793,149 @@ export class ClawtrateClient {
     } finally {
       this.botDeletes.delete(key);
     }
+  }
+
+  // Duplicating a bot (`bot-copy.ts`) -----------------------------------------------------
+
+  /** The connection open now and the gateway it names, for a copy; throws when there is none. */
+  private async copyLink(): Promise<{
+    link: ReturnType<ClawtrateClient["deleteLink"]>;
+    stamp: { gatewayId: string; target: number; connectedAt: number | null };
+  }> {
+    const link = this.deleteLink();
+    const target = this.target;
+    const connectedAt = this.state.connection.connectedAt;
+    if (!link.alive()) throw new Error("Not connected to the gateway.");
+    const gatewayId = await this.readGatewayIdentity();
+    this.confirmGatewayIdentity(gatewayId, link.alive);
+    if (!link.alive()) throw new Error("The connection changed while reading. Read again.");
+    if (gatewayId === null)
+      throw new Error(
+        "The gateway hasn't said which gateway it is, so Clawtrate can't copy on it.",
+      );
+    return { link, stamp: { gatewayId, target, connectedAt } };
+  }
+
+  /**
+   * Bound a copy's later command to the connection its dialog read on: a reconnect since, the same
+   * gateway's included, ends it. Then the gateway, as `requireSameGateway` checks it.
+   */
+  private async requireSameCopyConnection(stamp: ReadStamp): Promise<{
+    gatewayId: string;
+    target: number;
+    connectedAt: number | null;
+  }> {
+    if (stamp.connectedAt !== this.state.connection.connectedAt)
+      throw new Error(CONNECTION_CHANGED_COPY);
+    const bound = await this.requireSameGateway(stamp);
+    return { ...bound, connectedAt: stamp.connectedAt };
+  }
+
+  /** What Duplicate lists of a bot, read now from the gateway it was read on. */
+  async readBotCopy(botId: string): Promise<BotCopySource> {
+    const { link, stamp } = await this.copyLink();
+    return readCopySource(this.botCopyContext(link, stamp), botId);
+  }
+
+  /**
+   * Duplicate a bot (admin): sent only to the gateway the dialog read, on the target it was read
+   * on, every read and write over one connection. One copy of a name per gateway at a time,
+   * whichever viewer asks. Every refusal before the create is an outcome, never a rejection.
+   */
+  async duplicateBot(
+    request: DuplicateRequest,
+    options: { owner?: object } = {},
+  ): Promise<BotCopyOutcome> {
+    const notSent = (message: string): BotCopyOutcome => ({ kind: "not-sent", message });
+    if (
+      jsonTextLength(request.botId) > MAX_ID_CHARS ||
+      jsonTextLength(String(request.stamp.gatewayId)) > MAX_ID_CHARS ||
+      jsonTextLength(request.name) > MAX_ID_CHARS
+    )
+      return notSent("This copy names a bot or gateway Clawtrate can't take. Nothing was made.");
+    const key = deleteKey(String(request.stamp.gatewayId), request.name.trim().toLowerCase());
+    if (this.botCopies.has(key))
+      return notSent("This copy is already being made from another window. Nothing more was sent.");
+    if (this.botCopies.size >= MAX_BOT_COPIES)
+      return notSent("Too many copies are under way. Nothing was made; try again in a moment.");
+    this.botCopies.add(key);
+    try {
+      const link = this.deleteLink();
+      let bound: { gatewayId: string; target: number; connectedAt: number | null };
+      try {
+        bound = await this.requireSameCopyConnection(request.stamp);
+      } catch (error) {
+        return notSent(errorMessage(error));
+      }
+      if (!link.alive()) return notSent("The connection changed before anything was sent.");
+      return await duplicateBot(this.botCopyContext(link, bound, options.owner), request);
+    } finally {
+      this.botCopies.delete(key);
+    }
+  }
+
+  /** Check again after a copy: its rows read again on the gateway it was made on. */
+  async checkBotCopy(plan: CopyPlan): Promise<CopyPlan> {
+    const link = this.deleteLink();
+    const bound = await this.requireSameCopyConnection(plan.stamp);
+    return checkBotCopy(this.botCopyContext(link, bound), plan);
+  }
+
+  /** Try again after a copy: the rows still at their starting values, written once more. */
+  async retryBotCopy(plan: CopyPlan, options: { owner?: object } = {}): Promise<CopyPlan> {
+    const link = this.deleteLink();
+    const bound = await this.requireSameCopyConnection(plan.stamp);
+    return retryBotCopy(this.botCopyContext(link, bound, options.owner), plan);
+  }
+
+  /** Check again after a create whose answer didn't come: the bot list, read. */
+  async findBotCopy(name: string, stamp: ReadStamp): Promise<BotCopyOutcome> {
+    const link = this.deleteLink();
+    const bound = await this.requireSameCopyConnection(stamp);
+    return findCopy(this.botCopyContext(link, bound), name);
+  }
+
+  /** One connection's reads and writes for a copy: the delete's, with nothing to drop after. */
+  private botCopyContext(
+    link: ReturnType<ClawtrateClient["deleteLink"]>,
+    stamp: { gatewayId: string; target: number; connectedAt: number | null },
+    owner?: object,
+  ): BotCopyContext {
+    const shared = this.botDeleteContext(link, stamp, owner);
+    const key = (botId: string) => deleteKey(stamp.gatewayId, botId);
+    return {
+      stamp,
+      request: link.request,
+      readBots: shared.readBots,
+      admin: shared.admin,
+      wanted: shared.wanted,
+      // Read now, on this gateway, as the account screens read them: whose store keeps each.
+      accounts: async () => {
+        await this.accounts.load();
+        const read = this.state.accounts;
+        if (
+          !link.alive() ||
+          read.status !== "ready" ||
+          read.readOn === null ||
+          read.readOn.gatewayId !== stamp.gatewayId ||
+          read.readOn.target !== stamp.target
+        )
+          throw new Error("Clawtrate couldn't read the accounts on the gateway.");
+        return read.accounts.map((each) => ({
+          id: each.id,
+          provider: each.provider,
+          keptBy: each.keptBy,
+        }));
+      },
+      remember: (made) => {
+        const at = key(made.botId);
+        this.copiesMade.delete(at);
+        this.copiesMade.set(at, made);
+        while (this.copiesMade.size > MAX_COPIES_MADE)
+          this.copiesMade.delete(this.copiesMade.keys().next().value!);
+      },
+      recall: (botId) => this.copiesMade.get(key(botId)) ?? null,
+    };
   }
 
   /**
@@ -12131,6 +12411,7 @@ export class ClawtrateClient {
   /** What one gateway reported that must never be read against another. */
   private forgetGatewayState(): void {
     this.accounts.reset();
+    this.gatewaySettings.reset();
     this.botNames.reset();
     this.openclawUpdates.reset();
     this.deviceApprovals.reset();
@@ -12546,6 +12827,7 @@ export class ClawtrateClient {
       .then(() => {
         if (generation !== this.generation || epoch !== this.epoch) return;
         this.accounts.onHello();
+        this.gatewaySettings.onHello();
         // Every connect reads the list again: runs that started or ended while away are in it.
         if (this.state.connection.status === "connected") void this.routines.load();
         if (!this.options.usageOnDemand) this.usage.onHello();
@@ -12588,6 +12870,7 @@ export class ClawtrateClient {
         delete kept.epoch;
       }
     this.accounts.onGateway(id);
+    this.gatewaySettings.onGateway(id);
     // Clearing another gateway's creation can notify a host that stops the connection.
     const named = this.state.connection.gatewayId !== id;
     if (current() && named) this.setConnection({ gatewayId: id });

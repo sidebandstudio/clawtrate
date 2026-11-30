@@ -22,6 +22,7 @@
 //   &usage=…, &budget=…, &plimit=…, &uview=usage     usage and budgets (usage.ts)
 //   &search=on, &src=…, &routinepage=3 …            search (search.ts)
 //   &delshared=1, &delresult=partial …              Delete bot… (bot-delete.ts)
+//   &copyresult=attention, &copykept=1 …            Duplicate <Bot> (bot-copy.ts)
 
 import { App, BridgeProvider, requestUsagePage, rosterKey, rosterScope } from "@clawtrate/ui";
 import { StrictMode } from "react";
@@ -38,8 +39,10 @@ import { accountParams } from "./accounts.ts";
 import { checkInParams } from "./check-ins.ts";
 import { releaseRoutineReads, routineParams } from "./routines.ts";
 import { usageParams } from "./usage.ts";
+import { settingsParam } from "./gateway-settings.ts";
 import { fixtureUpdates } from "./updates.ts";
 import { machineParams } from "./machines.ts";
+import { botCopyParams } from "./bot-copy.ts";
 import { botDeleteParams } from "./bot-delete.ts";
 import { searchParams } from "./search.ts";
 import { fixtureNotifications } from "./notifications.ts";
@@ -116,8 +119,10 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   checkIns: checkInParams(params),
   routines: routineParams(params),
   usage: usageParams(params),
+  settings: settingsParam(params),
   machines: machineParams(params),
   botDelete: botDeleteParams(params),
+  botCopy: botCopyParams(params),
   search: searchParams(params),
   voice: voiceParams(params),
   guides: guidesParam(params),
