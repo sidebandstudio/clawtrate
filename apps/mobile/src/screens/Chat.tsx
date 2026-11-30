@@ -1681,7 +1681,7 @@ export function Chat({
           }
           left={
             <BackButton
-              label={backLabel ?? redact(`Back to ${bot.name}'s tasks`)}
+              label={redact(backLabel ?? `Back to ${bot.name}'s tasks`)}
               onPress={onBack}
             />
           }
