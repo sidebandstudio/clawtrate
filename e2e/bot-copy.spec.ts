@@ -309,7 +309,7 @@ test("F-048: a taken name is refused in the gateway's words, and nothing is made
   await dialog.getByRole("button", { name: "Cancel" }).click();
 });
 
-test("F-048: limits too large to carry are said first, and Try again after the copy was deleted elsewhere writes nothing", async () => {
+test("F-048: limits too large to carry are said first, said as too large, and not offered for Try again", async () => {
   const name = `Finch ${STAMP}`;
   names.add(name);
   const { agentId } = await admin.request<{ agentId: string }>("agents.create", {
@@ -337,17 +337,11 @@ test("F-048: limits too large to carry are said first, and Try again after the c
   await expect(dialog.getByTestId("copy-limits")).toHaveText(
     `${copy} has the gateway's default permissions, not ${name}'s, until that row is written.`,
   );
+  await expect(dialog.getByTestId("copy-rows")).toContainText("Too large to copy");
+  // It can never be written, so it is never offered again.
+  await expect(dialog.getByRole("button", { name: "Try again" })).toHaveCount(0);
   const made = (await bots()).find((agent) => agent.name === copy);
   expect(made, "the copy").toBeTruthy();
-  // Deleted elsewhere, then Try again.
-  await admin.request("agents.delete", { agentId: made!.id, deleteFiles: true });
-  await dialog.getByRole("button", { name: "Try again" }).click();
-  await expect(
-    dialog.getByText(`${copy} is no longer on the gateway, so nothing was written.`),
-  ).toBeVisible({
-    timeout: 60_000,
-  });
-  expect((await bots()).some((agent) => agent.id === made!.id)).toBe(false);
-  expect(await entryOf(made!.id)).toEqual({});
-  await dialog.getByRole("button", { name: "Leave it as it is" }).click();
+  expect((await entryOf(made!.id)).tools).toBeUndefined();
+  await dialog.locator(".b-foot").getByRole("button", { name: "Close" }).click();
 });
