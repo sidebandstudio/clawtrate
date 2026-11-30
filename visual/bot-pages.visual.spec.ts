@@ -158,11 +158,12 @@ test.describe("bot pages behaviour", () => {
     await expect(code.locator(".code-line")).toHaveCount(total);
     await expect(code.locator("pre")).toBeFocused();
     await code.getByRole("button", { name: "Copy the text of legs.json" }).click();
-    await expect(code.getByRole("status")).toHaveText("Copied legs.json");
+    // Said in the conversation's one polite live region.
+    await expect(page.getByTestId("announcer")).toHaveText("Copied legs.json");
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(ROUTE_SCRIPT);
   });
 
-  test("a reply's block of a few lines has no numbers; its Copy shows on focus", async ({
+  test("a reply's block past three lines is numbered; its Copy shows on focus", async ({
     page,
   }) => {
     await open(page);
@@ -175,6 +176,7 @@ test.describe("bot pages behaviour", () => {
     await copy.focus();
     await expect(copy).toHaveCSS("opacity", "1");
     await copy.click();
+    await expect(page.getByTestId("announcer")).toHaveText("Copied");
     expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
       "for leg in legs(STOPS, parts=3):",
     );

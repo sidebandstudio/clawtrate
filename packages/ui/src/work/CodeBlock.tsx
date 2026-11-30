@@ -5,6 +5,7 @@
 // and evaluates nothing, and its pieces are drawn as React elements, never as HTML.
 
 import { Fragment, useEffect, useRef, useState } from "react";
+import { useConversationAnnounce } from "../Messages.tsx";
 import { copyText, selectContents } from "../clipboard.ts";
 import { CopyIcon } from "../icons.tsx";
 import type { Line } from "./highlight.ts";
@@ -47,6 +48,16 @@ function Pieces({ line }: { line: Line }) {
   );
 }
 
+/**
+ * What Copy says: in the conversation, through its one polite live region; elsewhere, through a
+ * status of the block's own (`status` is then drawn, and null otherwise).
+ */
+function useSay(): [(text: string) => void, string | null] {
+  const announce = useConversationAnnounce();
+  const [said, setSaid] = useState("");
+  return announce ? [announce, null] : [setSaid, said];
+}
+
 /** One line of code: its number (not selected with the text) when shown, then its pieces. */
 function CodeLine({ line, number }: { line: Line; number: number | null }) {
   return (
@@ -78,17 +89,17 @@ export function CodeBlock({
 }) {
   const lines = useLines(text, language);
   const [all, setAll] = useState(false);
-  const [said, setSaid] = useState("");
+  const [say, said] = useSay();
   const pre = useRef<HTMLPreElement>(null);
   const numbered = lines.length > CODE_NUMBERED_PAST;
   const cut = !all && lines.length > CODE_CUT_LINES;
   const shown = cut ? lines.slice(0, CODE_CUT_LINES) : lines;
   const copy = async () => {
-    if ((await copyText(text)) === "copied") setSaid(`Copied ${name}`);
+    if ((await copyText(text)) === "copied") say(`Copied ${name}`);
     else {
       setAll(true);
       if (pre.current) selectContents(pre.current);
-      setSaid("Couldn't copy. The text is selected.");
+      say("Couldn't copy. The text is selected.");
     }
   };
   return (
@@ -120,9 +131,11 @@ export function CodeBlock({
           Copy
         </button>
         {children}
-        <span className="code-block-said" role="status">
-          {said}
-        </span>
+        {said !== null && (
+          <span className="code-block-said" role="status">
+            {said}
+          </span>
+        )}
       </div>
     </div>
   );
@@ -135,17 +148,17 @@ export function CodeBlock({
 export function ReplyCodeBlock({ text, language }: { text: string; language: string | null }) {
   const lines = useLines(text, language);
   const [all, setAll] = useState(false);
-  const [said, setSaid] = useState("");
+  const [say, said] = useSay();
   const pre = useRef<HTMLPreElement>(null);
   const numbered = lines.length > CODE_NUMBERED_PAST;
   const cut = !all && lines.length > CODE_CUT_LINES;
   const shown = cut ? lines.slice(0, CODE_CUT_LINES) : lines;
   const copy = async () => {
-    if ((await copyText(text)) === "copied") setSaid("Copied");
+    if ((await copyText(text)) === "copied") say("Copied");
     else {
       setAll(true);
       if (pre.current) selectContents(pre.current);
-      setSaid("Couldn't copy. The text is selected.");
+      say("Couldn't copy. The text is selected.");
     }
   };
   return (
@@ -186,9 +199,11 @@ export function ReplyCodeBlock({ text, language }: { text: string; language: str
       >
         <CopyIcon aria-hidden="true" />
       </button>
-      <span className="visually-hidden" role="status">
-        {said}
-      </span>
+      {said !== null && (
+        <span className="visually-hidden" role="status">
+          {said}
+        </span>
+      )}
     </div>
   );
 }
