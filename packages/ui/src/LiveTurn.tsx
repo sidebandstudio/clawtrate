@@ -451,7 +451,9 @@ export function RunEnding({
   const reason = notRun
     ? cause?.kind === "other" && (repeated || !resend) && !run.retryGatewayChanged
       ? "Choose another model for this bot."
-      : notRun.reason
+      : cause?.kind === "still-setting-up" && resend
+        ? `${notRun.reason} Try again.`
+        : notRun.reason
     : ending.kind === "turn-limit"
       ? "Clawtrate stopped it at the Turn time limit in Settings, and the gateway confirmed. Send a message to pick up where it left off."
       : ending.kind === "gateway-timeout"

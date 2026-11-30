@@ -3259,7 +3259,12 @@ describe("F-480: #1314: a task's first message the gateway failed while the task
     expect(notRunCause(`Backend said: ${SAID}`)?.kind).toBe("other");
   });
 
-  it("an unknown model whose name holds the class or the phrase is an unknown model", () => {
+  it("a specific kind's reason that holds the class or the phrase is that kind", () => {
+    // Asked after the specific kinds: one whose words come after the phrase is still that kind.
+    expect(
+      notRunCause('session changed before sessions.create; No API key found for provider "acme".')
+        ?.kind,
+    ).toBe("no-account");
     for (const name of [
       "acme/SessionMutationAuthorizationChangedError",
       "acme/session changed before sessions.create",

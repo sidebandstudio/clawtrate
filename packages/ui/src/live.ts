@@ -489,8 +489,8 @@ export function notRunWords(
     case "still-setting-up":
       return {
         title,
-        reason:
-          "The gateway was still setting up this task, so this message didn't run. Try again.",
+        // "Try again." follows on the card only where Try again is offered (`RunEnding`).
+        reason: "The gateway was still setting up this task, so this message didn't run.",
         ways: [],
       };
     case "other":

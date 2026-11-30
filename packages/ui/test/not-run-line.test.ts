@@ -856,8 +856,9 @@ describe("F-480: #1314: a task's first message the gateway failed while the task
   // live and in the task's row, and what its history keeps of the brief's run.
   const SAID =
     "SessionMutationAuthorizationChangedError: session changed before sessions.create; retry the request";
-  const REASON =
-    "The gateway was still setting up this task, so this message didn't run. Try again.";
+  const REASON = "The gateway was still setting up this task, so this message didn't run.";
+  /** The reason as the card draws it where Try again is offered, for markup. */
+  const OFFERED = `${REASON} Try again.`.replace("didn't", "didn&#x27;t");
   const T0 = 1_795_000_000_000;
   const BRIEF = "Read over the Saturday route and say what you would change. Reply in plain text.";
   const briefRow = (runId: string, seq: number) => ({
@@ -889,7 +890,7 @@ describe("F-480: #1314: a task's first message the gateway failed while the task
       sessionKey: KEY,
       status: "ready",
       items: mapHistory(rows),
-      runs: row ? settingUpByRow(runs, row) : runs,
+      runs: row ? settingUpByRow(runs, null, row) : runs,
       error: null,
       hasMore: false,
     } as Transcript;
@@ -923,6 +924,21 @@ describe("F-480: #1314: a task's first message the gateway failed while the task
     );
   });
 
+  it("the same class for an ordinary send, or in an unknown model's name, keeps today's card", () => {
+    expect(
+      words(
+        failed(
+          "SessionMutationAuthorizationChangedError: session changed before chat.send; retry the request",
+        ),
+      ),
+    ).toBe(
+      "The gateway couldn't run this message | Try again, or choose another model for this bot. | Change model",
+    );
+    expect(words(failed("Unknown model: acme/SessionMutationAuthorizationChangedError"))).toBe(
+      "The gateway couldn't run this message | The gateway doesn't know Otto's model. Choose another model. | Change model",
+    );
+  });
+
   it("after a reload, from the task's row: the reason and Try again, no Change model, none of the gateway's words", () => {
     const transcript = transcriptOf([briefRow("run-a", 1), failedRow("run-a", 2)], {
       lastRunId: "run-a",
@@ -931,12 +947,29 @@ describe("F-480: #1314: a task's first message the gateway failed while the task
     });
     const html = card(transcript, "run-a");
     expect(html).toContain("The gateway couldn&#x27;t run this message");
-    expect(html).toContain(REASON.replace("didn't", "didn&#x27;t"));
+    expect(html).toContain(OFFERED);
     expect(html).toContain(">Try again</button>");
     expect(html).not.toContain("Change model");
     expect(html).not.toContain("choose another model");
     expect(html).not.toContain("SessionMutationAuthorizationChangedError");
     expect(html).not.toContain("session changed before");
+  });
+
+  it("with no Try again on offer, the reason ends without \"Try again.\"", () => {
+    const row = { lastRunId: "run-a", lastRunError: SAID, status: "failed" };
+    // No brief in history, so nothing to send; and a message that went to another gateway.
+    const noBrief = transcriptOf([failedRow("run-a", 2)], row);
+    const withBrief = transcriptOf([briefRow("run-a", 1), failedRow("run-a", 2)], row);
+    const elsewhere = {
+      ...withBrief,
+      runs: withBrief.runs.map((run) => ({ ...run, retryGatewayChanged: true })),
+    } as Transcript;
+    for (const transcript of [noBrief, elsewhere]) {
+      const html = card(transcript, "run-a");
+      expect(html).toContain(`${REASON.replace("didn't", "didn&#x27;t")}<`);
+      expect(html).not.toContain("Try again");
+      expect(html).not.toContain("Change model");
+    }
   });
 
   it("a second such failure says the same, and never that sending again is unlikely to help", () => {
@@ -951,7 +984,7 @@ describe("F-480: #1314: a task's first message the gateway failed while the task
       failedRow("run-b", 4, said),
     ];
     const twice = card(transcriptOf(rows(SAID)), "run-b");
-    expect(twice).toContain(REASON.replace("didn't", "didn&#x27;t"));
+    expect(twice).toContain(OFFERED);
     expect(twice).toContain(">Try again</button>");
     expect(twice).not.toContain("previous attempt");
     expect(twice).not.toContain("Change model");
