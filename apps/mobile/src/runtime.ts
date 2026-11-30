@@ -21,6 +21,7 @@ import { createAttached, type Attached } from "./attached.ts";
 import { historyStamps } from "./bot-files.ts";
 import { PHONE_CLIENT } from "./client-options.ts";
 import { createDrafts, type Drafts } from "./drafts.ts";
+import { manageGateways, type Gateways } from "./gateways.ts";
 import { countedHolds } from "./holds.ts";
 import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
 import { createIosHost } from "./host/index.ts";
@@ -33,6 +34,7 @@ import { createSwitchSaves, type SwitchSaves } from "./switch-saves.ts";
 
 export type Runtime = {
   client: ClawtrateClient;
+  gateways: Gateways;
   session: BridgeSession;
   devGateway: DevGatewayHint | null;
   send: <C extends BridgeCommand>(
@@ -65,6 +67,23 @@ export type Runtime = {
   reads: ReadsForget;
 };
 
+export async function eraseLocalGateway(
+  id: string,
+  local: {
+    drafts: Pick<Drafts, "forgetGateway">;
+    attached: Pick<Attached, "forgetGateway">;
+    questions: Pick<QuestionDrafts, "forgetGateway">;
+    arrangements: Pick<Arrangements, "forget">;
+    reads: Pick<ReadsForget, "forget">;
+  },
+) {
+  await local.drafts.forgetGateway(id);
+  local.attached.forgetGateway(id);
+  local.questions.forgetGateway(id);
+  local.arrangements.forget(id);
+  local.reads.forget(id);
+}
+
 let runtime: Runtime | null = null;
 
 /**
@@ -73,8 +92,16 @@ let runtime: Runtime | null = null;
  */
 export function startRuntime(): Runtime {
   if (runtime) return runtime;
-  const { host, devGateway, secrets, installedBefore, markInstalled, shareFile, pickers } =
-    createIosHost();
+  const {
+    host,
+    gateways: gatewayStore,
+    devGateway,
+    secrets,
+    installedBefore,
+    markInstalled,
+    shareFile,
+    pickers,
+  } = createIosHost();
   // A gateway saved by an earlier install of the app is kept, not reopened: the
   // welcome screen offers it as a choice.
   const client = new ClawtrateClient(host, {
@@ -94,12 +121,24 @@ export function startRuntime(): Runtime {
   ): Promise<BridgeResultFor<C>> => {
     if (command.type === "readUsage" && current)
       return (await client.readUsage(command, command.stamp, current)) as BridgeResultFor<C>;
+    if (command.type === "connect" && gateways.status().busy)
+      throw new Error("Wait for the current gateway change, then try again.");
     const result = await holds.apply(command);
     if (command.type === "connect" || command.type === "retry") markInstalled();
     return result;
   };
+  const drafts = createDrafts(host.storage, client.store);
+  const attached = createAttached(attachments, pickers);
+  const questions = createQuestionDrafts(client.store);
+  const arrangements = createArrangements(READS_STORE);
+  const phoneReads = createReadsForget(READS_STORE);
+  const gateways = manageGateways(gatewayStore, client, installedBefore, markInstalled, (id) =>
+    eraseLocalGateway(id, { drafts, attached, questions, arrangements, reads: phoneReads }),
+  );
+  client.store.subscribe(gateways.observe);
   runtime = {
     client,
+    gateways,
     session,
     devGateway,
     send,
@@ -109,18 +148,14 @@ export function startRuntime(): Runtime {
     readOn: reads.of,
     shareFile,
     saves: createSwitchSaves(send, secrets.redact),
-    drafts: createDrafts(host.storage, client.store),
+    drafts,
     pickers,
-    attached: createAttached(attachments, pickers),
-    questions: createQuestionDrafts(client.store),
-    arrangements: createArrangements(READS_STORE),
-    reads: createReadsForget(READS_STORE),
+    attached,
+    questions,
+    arrangements,
+    reads: phoneReads,
   };
-  void client.start({ resume: installedBefore ? true : "disconnected" }).catch((error: unknown) => {
-    console.error(
-      `[core] could not start: ${secrets.redact(error instanceof Error ? error.message : String(error))}`,
-    );
-  });
+  void gateways.start();
   return runtime;
 }
 

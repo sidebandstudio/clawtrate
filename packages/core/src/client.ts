@@ -907,6 +907,10 @@ export const RESTART_WAIT_MS = 2 * 60_000;
 
 const SETTINGS_KEY = "connection";
 
+function deviceTokenKey(url: string, deviceId: string, role: string): string {
+  return `deviceToken:${encodeURIComponent(url)}:${deviceId}:${role}`;
+}
+
 export type ConnectionSettings = {
   url: string;
   token: string | null;
@@ -3056,6 +3060,35 @@ export class ClawtrateClient {
         asked,
         replacing?.previous && saved?.url === replacing.previous.url ? saved : null,
       );
+    });
+  }
+
+  /** Erase this device's local pairing after the host closes that gateway. */
+  async eraseDevicePairing(url: string, keptUrls: readonly string[]): Promise<void> {
+    await this.connectionCommand(async () => {
+      if (this.settings?.url === url) throw new GatewayChangedError();
+      const { deviceId } = await this.loadIdentity();
+      // Protected connections can have borrowed a token from another spelling. Spare
+      // spellings another saved address can still use, including its own record.
+      const kept = new Set(keptUrls);
+      const endpoint = gatewayEndpoint(url);
+      for (const address of keptUrls) {
+        if (!protectedGatewayUrl(address) || gatewayEndpoint(address) !== endpoint) continue;
+        const spelling = await this.pairingSpelling(address, deviceId);
+        if (spelling !== null) kept.add(spelling);
+      }
+      const spellings = protectedGatewayUrl(url)
+        ? endpointSpellings(url).filter(protectedGatewayUrl)
+        : [];
+      for (const address of [url, ...spellings]) {
+        if (kept.has(address)) continue;
+        const key = deviceTokenKey(address, deviceId, "operator");
+        await this.host.storage.delete(key);
+        this.writes.grants.delete(key);
+        this.writes.rejected.delete(key);
+        this.writes.owners.delete(key);
+      }
+      this.writes.retiredShared.delete(url);
     });
   }
 
@@ -14952,7 +14985,11 @@ export class ClawtrateClient {
    * whose pairing is saved under another spelling of its endpoint uses that record (`tokenAlias`).
    */
   private tokenKey(url: string, deviceId: string, role: string): string {
-    return `deviceToken:${encodeURIComponent(this.tokenAlias?.url === url ? this.tokenAlias.spelling : url)}:${deviceId}:${role}`;
+    return deviceTokenKey(
+      this.tokenAlias?.url === url ? this.tokenAlias.spelling : url,
+      deviceId,
+      role,
+    );
   }
 
   /**
@@ -14960,7 +14997,7 @@ export class ClawtrateClient {
    * the address has none of its own: the first found, in `endpointSpellings`'s order.
    */
   private async pairingSpelling(url: string, deviceId: string): Promise<string | null> {
-    const key = (each: string) => `deviceToken:${encodeURIComponent(each)}:${deviceId}:operator`;
+    const key = (each: string) => deviceTokenKey(each, deviceId, "operator");
     if ((await this.host.storage.get(key(url))) !== null) return null;
     for (const each of endpointSpellings(url))
       // Only a protected spelling: a pairing saved at ws:// sent its token unencrypted, and a
