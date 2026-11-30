@@ -51,6 +51,7 @@ describe("the iOS job lists", () => {
         console.log(`In no list yet, so in the last iOS job: ${left.join("; ")}`);
       const runs = JOBS.flatMap((_, i) => selected(jobPattern(i + 1), titles));
       expect([...runs].sort()).toEqual([...titles].sort());
+      expect(unlisted(titles)).not.toContainEqual(expect.stringMatching(/^F-044 F-045:/));
       // The first two checks set the app up themselves, and the first after them doesn't.
       expect(titles.slice(0, 2).every((title) => startsOnItsOwn(title))).toBe(true);
       expect(startsOnItsOwn(titles[2]!)).toBe(false);

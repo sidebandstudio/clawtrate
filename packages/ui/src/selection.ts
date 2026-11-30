@@ -182,17 +182,20 @@ export function canUnfold(tasks: readonly Task[], hasRoutineRows = false): boole
 
 /**
  * The conversation a bot shows: the one it last had open while its list still holds it (or the
- * linked task its list doesn't), else its main conversation.
+ * linked task its list doesn't), else its main conversation. Opened as one session (a chosen
+ * notification), it is shown only while its key still holds that session: a list a moment behind
+ * never selects the key's newer conversation.
  */
 export function shownConversation(
   tasks: readonly Task[],
   remembered: string | undefined,
   linked: Task | null,
   main: Task,
+  session: string | null = null,
 ): Task {
-  return (
-    tasks.find((t) => t.key === remembered) ?? (linked?.key === remembered ? linked : null) ?? main
-  );
+  const open = tasks.find((t) => t.key === remembered);
+  if (open) return session === null || open.sessionId === session ? open : main;
+  return (linked?.key === remembered ? linked : null) ?? main;
 }
 
 /**
@@ -354,6 +357,12 @@ export function useSelection(
     [bot, state.tasksByBot],
   );
   const [linked, setLinked] = useState<{ task: Task; gatewayId: string | null } | null>(null);
+  /** The task last opened as one session, until another is opened. */
+  const [openedAs, setOpenedAs] = useState<{
+    botId: string;
+    key: string;
+    sessionId: string;
+  } | null>(null);
   const remembered = bot ? taskByBot[bot.id] : undefined;
   if (
     linked?.gatewayId === gatewayId &&
@@ -370,6 +379,9 @@ export function useSelection(
         remembered,
         linked?.gatewayId === gatewayId && linked.task.botId === bot?.id ? linked.task : null,
         main,
+        openedAs && openedAs.botId === bot?.id && openedAs.key === remembered
+          ? openedAs.sessionId
+          : null,
       )
     : null;
 
@@ -478,7 +490,8 @@ export function useSelection(
 
   /** Open a task under any bot: one operation for the bot, the task and what is read. */
   const selectTask = useCallback(
-    (id: string, key: string, linkedTask: Task | null = null) => {
+    (id: string, key: string, linkedTask: Task | null = null, sessionId: string | null = null) => {
+      setOpenedAs(sessionId === null ? null : { botId: id, key, sessionId });
       const linkedTo = linkTarget(state.tasksByBot[id], id, key, linkedTask);
       setLinked(linkedTo && { task: linkedTo, gatewayId });
       keepIfLeftOut(id);

@@ -53,6 +53,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentRef,
   type ReactNode,
 } from "react";
@@ -132,6 +133,7 @@ import {
   type BackReveal,
   type SwipeBackProps,
 } from "../components/SwipeBack.tsx";
+import { changesHere, modelChanges } from "../presentation/task-model.ts";
 import { TaskInfo } from "./TaskInfo.tsx";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
@@ -205,6 +207,7 @@ function redactRow(
       problems: redact(row.problems),
       text: redact(row.text),
       model: row.model && redact(row.model),
+      ...(row.effort ? { effort: redact(row.effort) } : {}),
     };
   return { ...row, text: redact(row.text) };
 }
@@ -506,7 +509,12 @@ function RowView({
       return ending ? <TurnError row={row} env={ending.env} onToggle={toggled} /> : null;
     case "run-line":
       return (
-        <RunLine row={row} taskKey={taskKey} effort={ending?.effort ?? null} onToggle={toggled} />
+        <RunLine
+          row={row}
+          taskKey={taskKey}
+          effort={row.effort === undefined ? (ending?.effort ?? null) : row.effort}
+          onToggle={toggled}
+        />
       );
     case "bot":
       return (
@@ -590,7 +598,9 @@ function RowView({
               ? "earlier-note"
               : row.id.startsWith("incomplete:")
                 ? "incomplete"
-                : "shortened-note"
+                : row.id.startsWith("model-change:")
+                  ? "task-model-change"
+                  : "shortened-note"
           }
           size={S["text-sm"]}
           color="text-faint"
@@ -757,7 +767,8 @@ export function Chat({
   covered?: boolean;
   backSwipe?: SwipeBackProps;
 }) {
-  const { send, redact, redactExcerpt, readOn } = useRuntime();
+  const runtime = useRuntime();
+  const { send, redact, redactExcerpt = redact, readOn } = runtime;
   const { c } = useTheme();
   const transcript = state.transcripts[task.key];
   // Each row scrubbed once for the credentials known now, and each row as last drawn: a draw
@@ -829,6 +840,11 @@ export function Chat({
   // (`sendWait`).
   const opened = useOpenedOn(state.connection);
   const wait = sendWait(opened, state);
+  const modelStore = modelChanges(runtime);
+  const receipts = useSyncExternalStore(modelStore.subscribe, modelStore.get);
+  const visibleChanges = elsewhere(opened, gatewayStamp(state.connection))
+    ? []
+    : changesHere(receipts, task, opened);
   const [info, setInfo] = useState(false);
   const canShowInfo = !covered && !elsewhere(opened, gatewayStamp(state.connection));
   const showingInfo = info && canShowInfo;
@@ -943,6 +959,7 @@ export function Chat({
           chatRows(task, transcript, bot.name, now, fresh, redact, {
             writes: sends,
             bots: state.bots,
+            modelChanges: visibleChanges,
           }),
           transcript,
           online,
@@ -1292,7 +1309,7 @@ export function Chat({
   const [endingEnv] = useState(() => createLast<{ env: EndingEnv; effort: string | null }>());
   const ending = endingEnv([task.key, bot.name, opened, task.effort ?? null], () => ({
     env: { taskKey: task.key, bot: bot.name, opened },
-    effort: task.effort ?? null,
+    effort: task.effort ? redactExcerpt(task.effort) : null,
   }));
 
   // Each draw keeps only the rows it draws: one with none lets go of every row, and of every card's

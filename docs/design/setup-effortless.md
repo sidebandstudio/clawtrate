@@ -348,7 +348,7 @@ More rules for addresses:
 
 - A code's payload doesn't say its profile, and `AUTH_BOOTSTRAP_TOKEN_INVALID` also means expired, used, revoked or malformed. So Clawtrate never takes that error as proof of a limited code.
 - When the issuing Clawtrate knows the profile, it uses that. Otherwise it says "This code didn't work. Ask for a fresh one."
-- A limited code permits four of Clawtrate's six (read, write, approvals, questions), and neither admin nor pairing (`<openclaw>/dist/device-bootstrap-profile-DQKf7Vz1.mjs` lines 3-43). After a known limited code, Clawtrate offers "Connect with limited access".
+- A limited code permits four of Clawtrate's six (read, write, approvals, questions), and neither admin nor pairing (`<openclaw>/dist/device-bootstrap-profile-DQKf7Vz1.mjs` lines 3-43). Its ceiling also holds `operator.talk.secrets` and the node role, and a device that says it is OpenClaw's own phone app is paired by it alone, with no approval (live on 2026.10.6 and 2026.11.12; `setup.md` §12). Clawtrate's apps never ask for those. After a known limited code, Clawtrate offers "Connect with limited access".
 - Only a full code made for loopback was exercised live.
 
 **Waiting for the one approval.** The screen is titled "Approve this Mac" and shows:
@@ -520,7 +520,7 @@ The iPhone app (#14, #52) isn't on `main`.
 - **Its first screen**: "Scan a code from Clawtrate", "Paste a setup code", "Enter an address and token".
 - **Waiting.** Its waiting screen shows its code (§5), to pick in Clawtrate on a device with full control.
 - **"Connect a phone" on the desktop** (F-506) works with no command.
-  - With admin, the desktop calls `device.pair.setupCode` with an address the phone can reach. It shows the QR code and expiry, and keeps the dialog open. The phone's request then opens §5's prompt.
+  - With admin, the desktop calls `device.pair.setupCode` for a limited code, at the address the gateway itself gives. It shows the QR code and expiry, and keeps the dialog open. The phone's request then opens §5's prompt (`setup.md` §12).
   - Live: a full code made this way lived 600 s. A new device redeeming it for six waited; the admin device approved; the device's retry with the same code got all six. A limited code refused six.
   - The request carries no `setupId`, so the picked code is what ties the phone to the sheet.
 - **Addresses.** A loopback-only gateway has no address for a phone. A plain `ws://` LAN address is refused by the transport rule.

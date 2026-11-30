@@ -639,3 +639,31 @@ describe("#1008: what ends a confirmation ends it while its request is silent", 
       expect(sent).toEqual(["main"]);
     });
 });
+
+describe("#1234: a failed confirmation read is said at its newest attempt's number", () => {
+  it("refused on every try: the failure carries the last attempt's number, the one Unlock's guard compares", async () => {
+    const { client, accounts, start } = await confirming(
+      onMain(() => new GatewayError(SUPERSEDED)),
+      { later: true },
+    );
+    // Main's evidence after every update, in order.
+    const seen: Array<{ started: number | null; attempt: number | null; status: string }> = [];
+    const stop = client.store.subscribe((state) => {
+      const e = state.accounts.bindings.find((each) => each.botId === "main")?.evidence;
+      if (e) seen.push({ started: e.startedSeq, attempt: e.attemptSeq, status: e.status });
+    });
+    void start();
+    await until(() => accounts().signIn?.result != null);
+    stop();
+    const failed = seen.findIndex((each) => each.status === "failed");
+    expect(failed).toBeGreaterThan(0);
+    const attempts = [...new Set(seen.slice(0, failed + 1).map((each) => each.started))].filter(
+      (each): each is number => each !== null,
+    );
+    // The five attempts each took a number; the failure is said at the newest of them.
+    expect(attempts.length).toBeGreaterThanOrEqual(1 + READ_AGAIN_TRIES);
+    expect(seen[failed]!.attempt).toBe(Math.max(...attempts));
+    expect(seen[failed]!.attempt).not.toBe(attempts.at(-1 - READ_AGAIN_TRIES));
+    client.stop();
+  });
+});

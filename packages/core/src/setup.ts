@@ -3,6 +3,9 @@
 // interface. The host fills it (apps/desktop/src/setup); nothing in it is a
 // credential, a raw program output or a path the host runs.
 
+import type { PhoneCodeAnswer } from "./phone-code.ts";
+import type { PhoneStamp } from "./types.ts";
+
 /** The OpenClaw version this build is tested against (`docs/decisions.md`). */
 export const TESTED_OPENCLAW_VERSION = "2026.10.6";
 
@@ -373,6 +376,13 @@ export type SetupHost = {
   install(action?: InstallAction): Promise<void>;
   /** Back to the first screen. */
   reset(): void;
+  /**
+   * Connect a phone (F-506): the host's own dialog says what holding a code means; only on yes,
+   * and only while `caller` (the page that asked) is still there, does it ask for a limited code
+   * on the connection `stamp` names. It answers a value, never throws. Absent where the host has
+   * no dialog.
+   */
+  phoneCode?(stamp: PhoneStamp, caller?: () => boolean): Promise<PhoneCodeAnswer>;
 };
 
 /**
@@ -388,4 +398,6 @@ export type SetupOffer = {
   local?: boolean;
   /** A person's packaged app that may set OpenClaw up on this computer (§10). */
   install?: boolean;
+  /** The host makes codes for phones after its own dialog (`SetupHost.phoneCode`, F-506). */
+  phone?: boolean;
 };

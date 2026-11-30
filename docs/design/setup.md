@@ -12,7 +12,7 @@ Four facts from the research shape the design:
 
 - **A first pairing on the gateway's own computer, or through an SSH forward to it, is approved by the gateway without a prompt**, and ends with exactly the scopes the device asks for (research §1, §3).
 - **Clawtrate does not read the gateway's shared token.** OpenClaw's commands refuse to show it to a program. The same user could read OpenClaw's configuration file, and the design deliberately does not. Instead the host makes a one-time setup code on the gateway's computer and redeems it at once, after the person's consent (research §1, §3).
-- **A setup code is a bearer credential with a ceiling, not a read-only credential.** On loopback a `--limited` code was redeemed for read and write when both were asked for. A `--voice-node` code was redeemed for read, or for read and Talk, and refused write; it is meant for voice clients and carries a node role. So Clawtrate uses `--voice-node` only privately in the host, redeemed at once for its own read request, and never hands a code out (research §3.1).
+- **A setup code is a bearer credential with a ceiling, not a read-only credential.** On loopback a `--limited` code was redeemed for read and write when both were asked for. A `--voice-node` code was redeemed for read, or for read and Talk, and refused write; it is meant for voice clients and carries a node role. So Clawtrate uses `--voice-node` only privately in the host, redeemed at once for its own read request (research §3.1). The one code Clawtrate hands out is a limited code for a phone (§12). Its ceiling is the node role and, of the operator scopes, approvals, questions, read, `operator.talk.secrets` (reading Talk settings with their secrets) and write; and a device that says it is OpenClaw's own phone app is paired by the code alone, with no approval (live on 2026.10.6 and 2026.11.12). So whoever holds it can connect without the owner's approval, and the host says so before it is made.
 - **Asking for more than read access through `device.scopes.requestUpgrade` always waits for approval**, even on the gateway's own computer (research §2). In this version the person approves it on the gateway's computer with the command Clawtrate shows, for the named profile.
 
 The prototype walks every path of this version to its outcome: `prototype/setup.html`, with the state in the address (`prototype/README.md`). The styles are in `prototype/css/setup.css`, the behaviour in `prototype/js/setup.js`, and `prototype/tools/checks/setup.mjs` clicks through every walk and asserts where each click leads, as well as the words and structure of every state.
@@ -30,7 +30,7 @@ The prototype walks every path of this version to its outcome: `prototype/setup.
 9. Approving a request
 10. Setting OpenClaw up (macOS and Linux, on this computer)
 11. Removing OpenClaw, or leaving it (not in this version)
-12. Connect a phone (not in this version)
+12. Connect a phone
 13. A setup code on the desktop, and the iPhone's first screen
 14. Private access with Tailscale (read-only in this version)
 15. Several routes to one gateway
@@ -402,15 +402,40 @@ Removing OpenClaw is `todo` (F-514): it waits until each attempt's ownership is 
 
 **Leaving it**: removing the Clawtrate app does not remove OpenClaw. The install's sheet says so once.
 
-## 12. Connect a phone (not in this version)
+## 12. Connect a phone
 
-Clawtrate doesn't hand a code to a phone in this version, and approves nothing for the person (F-506, F-507 and F-500, `todo`). A code Clawtrate makes is a `--voice-node` code meant for voice clients, with a node role and Talk; it is used only privately by the host for its own read request (research §3.1).
+Settings, Gateway, "Connect a phone", on a desktop connected with admin whose host draws its own dialogs (F-506). The gateway makes the code itself (`device.pair.setupCode`, admin), so it works over every route, with no command. Clawtrate makes only limited codes.
 
-Settings, Gateway, "Connect a phone" opens a dialog that says so, and how a phone connects instead:
+**Who may ask, and on which connection.** Only the app's own page asks for a code: the current window's top frame on the app's committed document, checked when the command arrives, at the moment each request leaves for the gateway (after the dialog's yes and after every other wait, with no wait between the check and the send), and again before an answer goes back. A page that went, reloaded or was replaced in between gets nothing, and nothing more is asked of the gateway. The screen reads its connection when it opens: the gateway, the target and the connection's hello count, a number the client raises at every hello and never a clock value, so two connections never share it. Every request goes out only on that very connection, so a reconnect, even to the same gateway, ends the command with nothing made. Reading a code's use and removing the device it let in follow the same rules. The web host has no dialog of its own and refuses all three.
 
-- "Clawtrate doesn't make codes for phones yet."
-- "A phone needs an encrypted address it can reach. Set one up with OpenClaw's network-exposure instructions." with a link to `https://docs.openclaw.ai/gateway/security/network-exposure`.
-- "On the iPhone, scan or paste a setup code, then approve the phone on the gateway's computer. A setup code stays valid until it is used or expires, even after you close where it was shown."
+**Only kinds cross from the host.** Every outcome of the three is a value with a kind (made, cancelled, loopback, refused, an address the phone refuses, a disagreeing code, ended, gone, elsewhere, failed): nothing is thrown out of the host's handler, and no words of the gateway's or the engine's leave the host for this screen by any path.
+
+**Before a code is made**: the title "Connect a phone", "Make a code here, then scan or paste it in Clawtrate on the phone and approve the phone here. It connects to devbox.example.", and "The phone will ask to" with the four Clawtrate's phone asks for with a limited code, in the words of the approve sheet: "Read bots, tasks and conversations", "Send messages and stop runs", "Decide what a bot asks to run", "Answer a bot's questions". "Make a code" is primary.
+
+**The host's dialog**: "Make a code to connect a phone to devbox.example?", with the detail "Anyone who has this code in the next 10 minutes can connect as one of your devices without your approval, read your bots, tasks and conversations, send messages and stop runs, approve what a bot asks to run, answer its questions and read your voice settings with their keys. Show it only to your own phone." and the button "Make Code". The detail says the whole of what the gateway grants anyone who presents the code (OpenClaw 2026.10.6 and 2026.11.12), not only what Clawtrate's phone asks for: a device that says it is OpenClaw's own phone app is paired by the code alone, as a node and an operator with read, write, approvals, questions and `operator.talk.secrets`. Only on its yes is the gateway asked, for `{bootstrapProfile: "limited", includeQr: false}`. A code the gateway answers that isn't `limited`, has expired, lives longer than 11 minutes (`MAX_PHONE_CODE_LIFE_MS`) or is longer than its QR can draw (`MAX_PHONE_CODE_CHARS`) is dropped and never shown; so is one whose connection ended before it came back.
+
+**The code**, drawn on the device: a QR of `{setupCode, access}`, both from the gateway's answer, dark squares on a light ground in either theme; the code in mono with a copy button that copies only on its press; "Expires at 20:41." and "It leads to devbox.tailnet.example, a Tailscale name." (or "an encrypted address"), the address and expiry the phone's parser reads inside the code, which doesn't promise the phone can reach it; the dialog's sentence again; and "A setup code stays valid until it is used or expires, even after you close where it was shown." The code is in the screen's own state only: never in the app's state, storage or a log line, and gone when the screen closes.
+
+**Never a code Clawtrate's phone refuses.** Before a code is shown it goes through the phone's own parser (`parseSetupCode`). A code for a plain `ws://` address, or an address that isn't valid, isn't shown, and no QR: "A phone can reach this gateway only at an encrypted address or a Tailscale name, so no code is shown.", with "Close". A code whose own address or expiry isn't the one the gateway answered beside it isn't shown either: "The gateway's answer didn't agree with its own code, so no code is shown.", with "Close". The code leaves the screen at the earlier of the two expiries.
+
+**Devices asking**, while the code is shown: "Waiting for the phone to ask.", then each waiting device. One that asks for no more than the four opens the approve sheet (`setup-effortless.md` §5), where its code is compared and picked; on this screen the sheet says only fixed sentences, never the gateway's words ("The gateway refused. Nothing was approved.", "Clawtrate couldn't read the request again before approving it. Nothing was approved.", "Clawtrate couldn't send this. Nothing was approved."). One asking for more says "Asks for more than this code allows, so it isn't approved here." and has no button.
+
+**When the code leaves the screen.** It leaves at once, and the screen offers "Make a new code", when:
+
+- a phone is approved from this screen: "The phone is connected." The gateway never reports a code used by a phone it let in through a request, so this is the moment the desktop knows; that approval retires only the code it was shown with;
+- any device is approved on this gateway while the code is shown, anywhere (another screen, another of the person's devices, the gateway's command line), as the client learns by the gateway's event or by a list read that finds a device newly paired: "A device was approved while this code was shown, so the code isn't shown any more." The gateway doesn't say which request used a code, so any approval counts;
+- the gateway reports it used (below);
+- it expires: "This code has expired.";
+- the connection it came from is no longer the live one, compared on the gateway, the target and the connection's hello, not on a disconnected state being drawn: "The connection this code came from has ended, so the code isn't shown any more.";
+- reading its use fails `MAX_PHONE_CODE_READ_FAILURES` (3) times in a row: "Clawtrate can no longer tell whether this code was used, so it isn't shown any more."
+
+**After an approval takes the code off**, here or anywhere, its text, its QR and anything they can be rebuilt from leave the screen and every state at once; only its setup id, which is not a credential, is kept, with the connection it came from and its own expiry. Its use is still read, at the same pace, on the same connection and with the same checks at each request, until the first of: a read names a device that used exactly this code with limited access; the code expires; its use can't be read 3 times in a row; the connection is no longer the live one; the screen closes; a new code is made. A read that names the device makes this the used screen below, with "Remove it", exactly as when the read comes first. That is the ordinary order: a device the code alone let in is announced at once by the gateway's event as approved, before the next read. Until then the screen says what it says ("A device was approved while this code was shown, so the code isn't shown any more." or "The phone is connected."); when the reading ends with no use named, it stays as it is. One code is followed at a time, and a late answer about an earlier code never marks a newer one.
+
+**A code that let a device in by itself.** While the code is shown, and after an approval took it off (above), the screen asks `device.pair.setupStatus` every 2 seconds, on the connection the code came from. An answer is taken only when it names this code's setup id and `limited` access. The gateway reports a code used only when it paired a device by the code alone, so used means a device came in without anyone's approval. The screen then says: "This code let in ‹name› (reported) without your approval." and "If that wasn't your phone, remove it.", with "Remove it", which removes exactly that device on the connection the code came from: the gateway is asked again, on that connection, which device used exactly this code, and only that device is removed (`device.pair.remove`), with the paired list read back on the same connection without it; that ends its tokens ("Removed. That device can no longer connect."; if it fails, "Clawtrate couldn't remove it. Remove it in Settings, Machines."). An answer for an earlier screen never marks a newer one. OpenClaw has no way to withdraw a code, so this is what a person has.
+
+**A gateway that listens only on its own computer** makes no code: the gateway refuses, and the screen says "This gateway listens only on its own computer, so a phone can't reach it. No code was made." and "To reach it from a phone, turn on Tailscale Serve for OpenClaw on the gateway's computer, then make a code again:" over `openclaw config set gateway.tailscale.mode serve && openclaw gateway restart` in the command block, with "Add --profile <name> after openclaw if the gateway doesn't use the default profile." This sentence is used only for loopback.
+
+**A refusal** keeps the screen as it was before the code, with one fixed sentence by the kind of failure, never the gateway's own words: "The gateway didn't make a code." when the gateway refused or answered with no code Clawtrate shows, "Clawtrate couldn't make a code." when the request failed before it answered.
 
 ## 13. A setup code on the desktop, and the iPhone's first screen
 
@@ -502,7 +527,7 @@ One gateway can be reached by several routes: this computer, SSH, an address on 
 
 The rows this design governs are in `docs/parity.md`. Statuses do not change. In this version:
 
-- **F-500, F-506 and F-507** stay `todo`: no code is handed to a phone and nothing is approved for the person. F-500 now carries `setup-effortless.md` §6, whose offer for a remote pairing is built; this Mac's upgrade waits for §3's send gate.
+- **F-500 and F-507** stay `todo`. **F-506** is built (§12): a limited code, after the host's dialog. F-500 now carries `setup-effortless.md` §6, whose offer for a remote pairing is built; this Mac's upgrade waits for §3's send gate.
 - **F-510 to F-512** stay `todo`: the Tailscale row is read-only, with OpenClaw's own instructions.
 - **F-501 to F-505** are on this Mac; remote setup, cancelling (F-502) and removal (F-514) wait for their proofs. **F-517** is for installing on Windows, `todo`.
 - **F-513** keeps ordered failover and failback, with one token per route.
@@ -651,7 +676,7 @@ The packages, in this order, each with checks of its security and failure cases 
 ## 20. Not covered here
 
 - Setting OpenClaw up on Windows (F-517), on musl Linux or FreeBSD, or on another computer over SSH; cancelling a setup; removing OpenClaw (F-514).
-- Handing a code to a phone (F-506), approving for the person (F-500), and the Tailscale switch (F-510 to F-512).
+- Approving for the person (F-500), and the Tailscale switch (F-510 to F-512).
 - SSH through a jump host (`ProxyJump`, `ProxyCommand`), and settings outside the subset of section 5. The person uses a setup code or Advanced.
 - OpenClaw profiles other than the default and `clawtrate`: Advanced reaches them.
 - Updating OpenClaw from Clawtrate, and changing the gateway's bind.

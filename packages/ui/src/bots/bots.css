@@ -2030,3 +2030,20 @@ button.b-open > .icon {
   outline: 2px solid var(--accent-line);
   outline-offset: 2px;
 }
+
+/* A bot's Notifications switch (docs/design/notifications.md, section 5): its name, a mark while
+   the system has notifications off, the "i", and the switch on one row. */
+.b-notify > div {
+  min-height: 48px;
+  color: var(--text);
+}
+
+.b-notify-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.b-notify-warn {
+  color: var(--warn);
+}
