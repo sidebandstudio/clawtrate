@@ -68,6 +68,17 @@ const SCHEMA = {
           header: { type: "string" },
         },
       },
+      plugins: {
+        type: "object",
+        properties: {
+          entries: {
+            type: "object",
+            properties: {
+              "clawtrate-bots": { type: "object", properties: { enabled: { type: "boolean" } } },
+            },
+          },
+        },
+      },
       agents: {
         type: "object",
         properties: {
@@ -116,6 +127,7 @@ describe("#794: All OpenClaw settings: the schema's settings and their kinds", (
       "browser.profile",
       "hooks.mappings",
       "hooks.header",
+      "plugins.entries.clawtrate-bots.enabled",
       "agents.defaults.model",
       "agents.defaults.timeoutSeconds",
     ]);
@@ -170,6 +182,10 @@ describe("#794: All OpenClaw settings: the schema's settings and their kinds", (
   it("a setting another part writes is read-only here, with where it is changed", () => {
     expect(find("agents.defaults.model")).toMatchObject({ owner: "Models" });
     expect(offered(find("agents.defaults.model"))).toBe(false);
+    // A switch another part writes is no more offered than any other of its settings.
+    const plugin = find("plugins.entries.clawtrate-bots.enabled");
+    expect(plugin).toMatchObject({ kind: "switch", owner: "Plugins" });
+    expect(offered(plugin)).toBe(false);
     expect(find("agents.defaults.timeoutSeconds").owner).toBeNull();
   });
 
@@ -181,6 +197,13 @@ describe("#794: All OpenClaw settings: the schema's settings and their kinds", (
     );
     expect(token).toMatchObject({ set: true, secret: true, offered: false });
     expect("value" in token).toBe(false);
+    // A secret OpenClaw holds as plain text is not shown either.
+    const plain = rowOf(
+      find("gateway.auth.token"),
+      { value: "made-up-plain-0000", set: true },
+      null,
+    );
+    expect(JSON.stringify(plain)).not.toContain("made-up-plain-0000");
     const extra = rowOf(
       find("gateway.extra"),
       { value: { key: "made-up-value-0000" }, set: true },
