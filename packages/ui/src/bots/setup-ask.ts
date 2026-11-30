@@ -2,6 +2,7 @@
 // conversation as soon as it is open, on the connection the dialog was read on.
 
 import { cleanJob, setupMessage, type BridgeCommand, type GatewayStamp } from "@clawtrate/core";
+import { useSyncExternalStore } from "react";
 
 export type SetupAsk = {
   botId: string;
@@ -21,6 +22,11 @@ export const CREATE_AND_SET_UP = "Create and set up";
 export const notAskedWords = (bot: string) => `${bot} hasn't been asked to set itself up yet.`;
 /** Its button. */
 export const askWords = (bot: string) => `Ask ${bot} to set up`;
+
+/** A bot's Settings row with no job, and the line its main conversation shows then. */
+export const NOT_SET_YET = "Not set yet";
+export const noJobWords = (bot: string) => `${bot} has no job yet.`;
+export const SET_JOB = "Set what it's for";
 
 /** Whether New bot may go past the job: never without one. */
 export const jobGiven = (job: string) => cleanJob(job) !== "";
@@ -59,4 +65,55 @@ export async function sendSetup(
   } catch {
     return unasked;
   }
+}
+
+// Asking from outside the conversation: Settings' "Ask <Bot> to set up" hands its ask to the
+// shell, which opens the bot's main conversation, where it is sent once. Saving sends nothing.
+let handler: ((ask: SetupAsk) => void) | null = null;
+
+/** How the shell takes an ask made elsewhere; returns the way to forget it. */
+export function setSetupAskHandler(take: (ask: SetupAsk) => void): () => void {
+  handler = take;
+  return () => {
+    if (handler === take) handler = null;
+  };
+}
+
+/** Hand an ask to the shell; false when no shell takes it (nothing is sent then). */
+export function requestSetupAsk(ask: SetupAsk): boolean {
+  if (!handler) return false;
+  handler(ask);
+  return true;
+}
+
+// The job saved last in Settings, by bot: the conversation's line goes as soon as it is saved,
+// without reading the bot's instructions again. One entry, replaced by each save.
+type Saved = { botId: string; job: string; seq: number };
+let saved: Saved | null = null;
+let seq = 0;
+const listeners = new Set<() => void>();
+
+export function noteJobSaved(botId: string, job: string): void {
+  seq += 1;
+  saved = { botId, job, seq };
+  for (const listener of listeners) listener();
+}
+
+export function useSavedJob(): Saved | null {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => saved,
+  );
+}
+
+/**
+ * What the main conversation's line says of a bot's job: nothing until a read or a save says it
+ * has none (a read that failed says nothing), "no job" while it has none, then nothing again.
+ */
+export function jobLineShows(read: string | null | undefined, savedJob: string | null): boolean {
+  if (savedJob !== null) return false;
+  return read === null;
 }

@@ -54,6 +54,10 @@
     - status: Renamed to Johnny
     - 'button "Undo: back to New bot"'
     - button "Close"
+  - region "What Johnny is for":
+    - paragraph: Johnny has no job yet.
+    - button "Set what it's for"
+    - button "Close"
   - button "Attach files"
   - textbox "Message Johnny"
   - button "Send" [disabled]
