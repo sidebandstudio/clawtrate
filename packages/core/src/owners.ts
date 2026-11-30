@@ -64,6 +64,7 @@ import {
   MAX_SAVE_BYTES,
   MAX_TRANSFER_BYTES,
 } from "./files.ts";
+import { MAX_OPENED_PICTURES } from "./pictures.ts";
 import { MAX_ROUTINE_READS, MAX_ROUTINE_UPDATES } from "./routines.ts";
 import { MAX_NOT_RUN_FILE_EVIDENCE, MAX_NOT_RUN_FILE_MESSAGES } from "./not-run.ts";
 import { emptyActivity, MAX_QUEUE_ALIASES } from "./runs.ts";
@@ -658,6 +659,13 @@ export const SSH_TRANSPORT_OWNERS: Record<string, Owner> = {
 export const SSH_PROCESS_OWNERS: Record<string, Owner> = {
   running: { max: MAX_SSH_PROCESSES, each: N, row: null },
 };
+/**
+ * The folders of the pictures the desktop host opened in the default app (`OpenedPictures`,
+ * #1385): each a path under the app's temporary folder; the bytes are on disk, not held.
+ */
+export const OPENED_PICTURE_OWNERS: Record<string, Owner> = {
+  folders: { max: MAX_OPENED_PICTURES, each: 4096, row: null },
+};
 /** A forward's state listeners (`ForwardSupervisor`): functions. */
 export const SSH_FORWARD_OWNERS: Record<string, Owner> = {
   listeners: { max: MAX_FORWARD_LISTENERS, each: N, row: null },
@@ -677,6 +685,7 @@ export function ownerClassFields(): Record<string, string[]> {
     SshTransport: new Set(Object.keys(SSH_TRANSPORT_OWNERS)),
     ProcessTable: new Set(Object.keys(SSH_PROCESS_OWNERS)),
     ForwardSupervisor: new Set(Object.keys(SSH_FORWARD_OWNERS)),
+    OpenedPictures: new Set(Object.keys(OPENED_PICTURE_OWNERS)),
   };
   for (const path of Object.keys(CLIENT_OWNERS)) {
     const parts = path.split(".");

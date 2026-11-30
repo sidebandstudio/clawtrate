@@ -175,6 +175,9 @@ export function pictureTypeOf(bytes: Uint8Array): string | null {
   return Object.keys(SIGNATURES).find((type) => matchesType(type, bytes)) ?? null;
 }
 
+/** The most pictures the desktop host keeps for the default app at once (#1385). */
+export const MAX_OPENED_PICTURES = 20;
+
 /** The file extension for each picture type drawn. */
 export const PICTURE_EXTENSIONS: Readonly<Record<string, string>> = {
   "image/png": "png",

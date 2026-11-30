@@ -7,6 +7,7 @@
 // are kept, each at most `MAX_PICTURE_BYTES`; all of them go when the app starts and quits.
 
 import {
+  MAX_OPENED_PICTURES,
   MAX_PICTURE_BYTES,
   PICTURE_EXTENSIONS,
   pictureTypeOf,
@@ -14,8 +15,7 @@ import {
 } from "@clawtrate/core";
 import { dirname, join } from "node:path";
 
-/** The most pictures kept for the default app at once: an older one's file goes first. */
-export const MAX_OPENED_PICTURES = 20;
+export { MAX_OPENED_PICTURES };
 /** The longest stem a picture's file name keeps, in characters. */
 const MAX_STEM_CHARS = 64;
 

@@ -26,7 +26,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { useBridge } from "./bridge.tsx";
+import { useBridgeIfAny } from "./bridge.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { CloseIcon, MoreIcon } from "./icons.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
@@ -82,7 +82,7 @@ async function asPng(bytes: Uint8Array, type: string): Promise<Blob> {
 
 /** The menu's items for a picture drawn from `url`, each only where it can act. */
 function pictureEntries(
-  bridge: ClawtrateBridge,
+  bridge: ClawtrateBridge | null,
   url: string,
   name: string | null,
   announce: (text: string) => void,
@@ -108,6 +108,7 @@ function pictureEntries(
         );
       },
     });
+  if (!bridge) return entries;
   entries.push({
     kind: "item",
     label: "Save image…",
@@ -283,7 +284,7 @@ export function OpenablePicture({
   name?: string | null;
   onError?: () => void;
 }) {
-  const bridge = useBridge();
+  const bridge = useBridgeIfAny();
   const [open, setOpen] = useState(false);
   const [menu, setMenu] = useState<{
     at: Point;
