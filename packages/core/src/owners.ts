@@ -30,13 +30,17 @@ import {
   MAX_GATEWAY_NAMES,
   MAX_NAMED_ADDRESS_CHARS,
 } from "./gateway-names.ts";
+import { COPY_ROWS, MAX_COPY_SHOWN_CHARS } from "./bot-copy.ts";
+import { MAX_SHOWN_NAME_CHARS } from "./bot-delete.ts";
 import {
   FOREIGN_RUNS_PER_SESSION,
   FOREIGN_SESSIONS,
   MAX_ACCESS_WAITERS,
   MAX_FOREIGN_READ_SESSIONS,
   MAX_OPENED_READS,
+  MAX_BOT_COPIES,
   MAX_BOT_DELETES,
+  MAX_COPIES_MADE,
   MAX_APPROVAL_ATTEMPTS,
   MAX_APPROVAL_OUTCOMES,
   MAX_APPROVAL_READERS,
@@ -243,6 +247,16 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   // Bot deletes under way, by gateway and bot: two ids, each within `ID` as JSON, and the
   // separator between them, which JSON escapes to six characters (`\u0000`).
   botDeletes: { max: MAX_BOT_DELETES, each: 2 * ID + 4, row: "bookkeeping" },
+  // Bot copies under way, by gateway and the copy's name, measured as the delete's key is.
+  botCopies: { max: MAX_BOT_COPIES, each: 2 * ID + 4, row: "bookkeeping" },
+  // The copies this host made, with their key, ids, name, ticks, account and rows: each row's
+  // words are cut for display (`MAX_COPY_SHOWN_CHARS`), its values compared as SHA-256s.
+  copiesMade: {
+    max: MAX_COPIES_MADE,
+    each:
+      6 * ID + COPY_ROWS.length * (2 * MAX_COPY_SHOWN_CHARS + MAX_SHOWN_NAME_CHARS + 512) + 2_048,
+    row: "bookkeeping",
+  },
   "waiting.held": { max: MAX_WAITING_SESSIONS, each: WAITING_HELD_CHARS, row: "bookkeeping" },
   // What history said of a marked failure of a task not followed (#680): its key, run and verdict.
   "quietChecks.checks": { max: MAX_QUIET_CHECKS, each: quietCheckChars(ID), row: "bookkeeping" },
@@ -554,6 +568,8 @@ export const CLIENT_NOT_WALKED: Record<string, string> = {
   "accounts.signInAbort": "a handle that ends the one sign-in request that waits",
   "routines.ctx": "the client's own functions, handed to the routines engine",
   "usage.ctx": "the client's own functions, handed to the usage engine",
+  "gatewaySettings.ctx":
+    "the client's own functions, handed to OpenClaw's settings engine, which keeps its edits in the state",
   "quietTails.ctx":
     "the client's own functions, handed to the reads of tasks' last rows, which keep their results in the state",
   "botNames.ctx": "the client's own functions, handed to the bot names engine",
@@ -579,6 +595,7 @@ export const CLIENT_PARTS: Record<string, string> = {
   accounts: "AccountsEngine",
   routines: "RoutinesEngine",
   usage: "UsageEngine",
+  gatewaySettings: "GatewaySettingsEngine",
   botNames: "BotNames",
   openclawUpdates: "OpenClawUpdates",
   deviceApprovals: "DeviceApprovals",

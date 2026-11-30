@@ -79,6 +79,7 @@ import {
 } from "./accounts.ts";
 import { machineCommands, NO_MACHINE_PARAMS, type MachineParams } from "./machines.ts";
 import { botDeleteCommands, NO_BOT_DELETE_PARAMS, type BotDeleteParams } from "./bot-delete.ts";
+import { botCopyCommands, NO_BOT_COPY_PARAMS, type BotCopyParams } from "./bot-copy.ts";
 import {
   FAILED_EVENT,
   LIVE_SCENES,
@@ -126,6 +127,11 @@ import { memoryCommands } from "./memory.ts";
 import { voiceCommands, type VoiceParams } from "./voice.ts";
 import { guidesCommands } from "./guides.ts";
 import { fixtureUsage, NO_USAGE_PARAMS, usageCommand, type UsageParams } from "./usage.ts";
+import {
+  fixtureGatewaySettings,
+  gatewaySettingsCommand,
+  type SettingsParam,
+} from "./gateway-settings.ts";
 import {
   NO_SEARCH_PARAMS,
   searchCommands,
@@ -188,6 +194,8 @@ export const SCENES = [
   "access-offer",
   "pairing-code",
   "device-request",
+  "device-more",
+  "device-more-settings",
   "phone-code",
   "devices-asking",
   "device-notice",
@@ -235,8 +243,13 @@ function loaded(now: number): ClawtrateState {
       error: null,
       detail: null,
       partial: false,
-      // The task list was read on this connection, as the host stamps it.
+      // The task list and the bot list were read on this connection, as the host stamps them.
       tasksRead: {
+        gatewayId: connected.gatewayId,
+        target: connected.target,
+        connectedAt: now - 1000,
+      },
+      botsRead: {
         gatewayId: connected.gatewayId,
         target: connected.target,
         connectedAt: now - 1000,
@@ -295,15 +308,33 @@ const deviceRequest = (n: number, extra: Partial<DeviceRequest> = {}): DeviceReq
   app: "gateway-client · ui",
   remoteIp: "203.0.113.7",
   origin: null,
+  originDigest: null,
   roles: ["operator"],
   scopes: [...FULL_SCOPES],
   at: 1_000 + n,
+  repair: false,
+  paired: null,
   blocked: null,
   choices: ["4C7R-MZ2D", "9H3K-TQ8B", DEVICE_CODE, "WX5N-0PJ6"],
   spent: false,
   deciding: false,
   ...extra,
 });
+/** What a phone paired to read asks to add (F-621). */
+const MORE_SCOPES = ["operator.read", "operator.write", "operator.approvals", "operator.questions"];
+/** A phone already paired to read, asking for more (F-621). Invented. */
+const moreRequest = (extra: Partial<DeviceRequest> = {}): DeviceRequest =>
+  deviceRequest(1, {
+    name: "Pip's phone",
+    platform: "ios",
+    app: "clawtrate-ios · ui",
+    remoteIp: "192.0.2.41",
+    scopes: [...MORE_SCOPES],
+    repair: true,
+    paired: { name: "Pip's phone", nameReported: true, scopes: ["operator.read"] },
+    choices: [],
+    ...extra,
+  });
 const deviceRequests = (change: Partial<DeviceRequestsState>): DeviceRequestsState => ({
   access: "admin",
   requests: [],
@@ -361,6 +392,11 @@ const discovered = (state: ClawtrateState): ClawtrateState => ({
     detail: null,
     partial: false,
     tasksRead: {
+      gatewayId: state.connection.gatewayId,
+      target: state.connection.target,
+      connectedAt: state.connection.connectedAt,
+    },
+    botsRead: {
       gatewayId: state.connection.gatewayId,
       target: state.connection.target,
       connectedAt: state.connection.connectedAt,
@@ -469,6 +505,31 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
         },
         steps: [],
       };
+    // F-621: a phone paired to read asks for more; `-settings`: it asks for the gateway's settings.
+    case "device-more":
+    case "device-more-settings": {
+      const asked =
+        name === "device-more"
+          ? moreRequest()
+          : moreRequest({
+              scopes: [...MORE_SCOPES, "operator.admin"],
+              blocked: "asks-settings",
+            });
+      return {
+        initial: {
+          ...withConnection(base, {
+            scopes: [...FULL_SCOPES],
+            canWrite: true,
+            canAnswer: true,
+            canApprove: true,
+            canAdmin: true,
+            fullPairing: true,
+          }),
+          deviceRequests: deviceRequests({ requests: [asked], prompt: asked.requestId }),
+        },
+        steps: [],
+      };
+    }
     // Connect a phone (F-506): an admin connection with nothing waiting yet.
     case "phone-code":
       return {
@@ -633,6 +694,7 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
               "Could not load bots: agents.list unavailable during gateway startup; tasks: sessions.subscribe unavailable during gateway startup",
             partial: false,
             tasksRead: base.discovery.tasksRead,
+            botsRead: base.discovery.botsRead ?? null,
           },
         },
         steps: [],
@@ -783,8 +845,11 @@ export function createFixtureBridge(
     setup?: string | null;
     routines?: RoutineParams;
     usage?: UsageParams;
+    /** OpenClaw's settings waiting in Settings › OpenClaw's foot (`gateway-settings.ts`). */
+    settings?: SettingsParam;
     machines?: MachineParams;
     botDelete?: BotDeleteParams;
+    botCopy?: BotCopyParams;
     computer?: ComputerParams;
     checkIns?: CheckInParams;
     search?: SearchParams;
@@ -797,7 +862,8 @@ export function createFixtureBridge(
      * What the right code's approval ends as (`?device=`): approved unless `unknown` (the
      * gateway's answer was lost; a denial too), `undone`, `undo-failed` or `undo-unknown` (the
      * paired device had other access), `lost` (the host's reply was lost with its link) or
-     * `host-error` (the host refused it before sending anything).
+     * `host-error` (the host refused it before sending anything). For a device already paired
+     * asking for more (F-621), `differs`: it holds other access afterwards than shown.
      */
     device?: string | null;
     /** `?deviceread=fail`: a read of the waiting devices fails, and the last list stays. */
@@ -970,6 +1036,12 @@ export function createFixtureBridge(
   // And the usage the gateway reports, with this person's budgets.
   const usageParams = options.usage ?? NO_USAGE_PARAMS;
   if (state.bots.length > 0) state = { ...state, usage: fixtureUsage(now, usageParams) };
+  const gatewaySettings = fixtureGatewaySettings(
+    options.settings ?? null,
+    now,
+    state.connection.gatewayId,
+  );
+  if (gatewaySettings) state = { ...state, gatewaySettings };
   if (options.gatewayName && state.connection.gatewayUrl)
     state = withConnection(state, { gatewayName: cleanGatewayName(options.gatewayName) || null });
   // The Computer scenes: a connection that may send and answer (unless read-only is asked for),
@@ -1099,6 +1171,7 @@ export function createFixtureBridge(
   const railCommand = railCommands(now, railRefused, railRace);
   const machineCommand = machineCommands(now, options.machines ?? NO_MACHINE_PARAMS);
   const botDeleteCommand = botDeleteCommands(options.botDelete ?? NO_BOT_DELETE_PARAMS);
+  const botCopyCommand = botCopyCommands(options.botCopy ?? NO_BOT_COPY_PARAMS);
   const memory = memoryCommands(now);
   const voice = voiceCommands(
     options.voice ?? { voice: null, save: null },
@@ -1158,6 +1231,11 @@ export function createFixtureBridge(
       sent.push(command);
       return usage;
     }
+    const settings = gatewaySettingsCommand(command, () => state, set, options.settings ?? null);
+    if (settings) {
+      sent.push(command);
+      return settings;
+    }
     // Every access tier shares one upgrade. A delayed answer belongs to the request that started it.
     let setAnswer = set;
     if (command.type === "requestAccess") {
@@ -1170,6 +1248,11 @@ export function createFixtureBridge(
     if (botDelete) {
       sent.push(command);
       return botDelete;
+    }
+    const botCopy = botCopyCommand(command, () => state, set, deferred);
+    if (botCopy) {
+      sent.push(command);
+      return botCopy;
     }
     const machine = machineCommand(command, () => state, setAnswer, deferred);
     if (machine) {
@@ -1641,7 +1724,10 @@ export function createFixtureBridge(
    * wrong code spends the request; an approval or a denial ends it.
    */
   function decideDevice(
-    command: Extract<BridgeCommand, { type: "approveDevice" | "refuseDevice" }>,
+    command: Extract<
+      BridgeCommand,
+      { type: "approveDevice" | "approveMoreAccess" | "refuseDevice" }
+    >,
   ): Promise<DeviceDecision> {
     const listed = state.deviceRequests;
     const shown = listed?.requests.find((each) => each.requestId === command.requestId);
@@ -1649,28 +1735,43 @@ export function createFixtureBridge(
       return Promise.resolve({ kind: "not-allowed" });
     if (!shown) return Promise.resolve({ kind: listed.omitted > 0 ? "not-shown" : "gone" });
     if (deciding.has(shown.requestId)) return Promise.resolve({ kind: "not-allowed" });
-    const pick = command.type === "approveDevice" || command.why === "none-match";
+    const pick = command.type !== "refuseDevice" || command.why === "none-match";
     if (pick && (shown.blocked !== null || shown.spent))
       return Promise.resolve({ kind: "not-allowed" });
+    if (pick && (command.type === "approveMoreAccess") !== shown.repair)
+      return Promise.resolve({ kind: "not-allowed" });
     const right = command.type === "approveDevice" && command.code === DEVICE_CODE;
+    // F-621: what the paired device holds afterwards, as the host reads it back.
+    const held = [...MORE_SCOPES].sort();
     const decision: DeviceDecision =
-      command.type === "refuseDevice"
-        ? command.why === "not-mine"
-          ? options.device === "unknown"
-            ? { kind: "unknown" }
-            : { kind: "denied" }
-          : { kind: "none-match" }
-        : !right
-          ? { kind: "wrong-code" }
-          : options.device === "unknown"
-            ? { kind: "unknown" }
-            : options.device === "undone"
-              ? { kind: "undone", what: ["access"] }
-              : options.device === "undo-failed"
-                ? { kind: "undo-failed", what: ["access"], message: "The gateway is busy." }
-                : options.device === "undo-unknown"
-                  ? { kind: "undo-unknown", what: ["access"] }
-                  : { kind: "approved", deviceId: shown.deviceId };
+      command.type === "approveMoreAccess"
+        ? options.device === "unknown"
+          ? { kind: "unknown" }
+          : options.device === "differs"
+            ? {
+                kind: "access-differs",
+                deviceId: shown.deviceId,
+                what: ["access"],
+                holds: [...held, "operator.admin"].sort(),
+              }
+            : { kind: "access-approved", deviceId: shown.deviceId, holds: held }
+        : command.type === "refuseDevice"
+          ? command.why === "not-mine"
+            ? options.device === "unknown"
+              ? { kind: "unknown" }
+              : { kind: "denied" }
+            : { kind: "none-match" }
+          : !right
+            ? { kind: "wrong-code" }
+            : options.device === "unknown"
+              ? { kind: "unknown" }
+              : options.device === "undone"
+                ? { kind: "undone", what: ["access"] }
+                : options.device === "undo-failed"
+                  ? { kind: "undo-failed", what: ["access"], message: "The gateway is busy." }
+                  : options.device === "undo-unknown"
+                    ? { kind: "undo-unknown", what: ["access"] }
+                    : { kind: "approved", deviceId: shown.deviceId };
     if (options.device === "host-error")
       return Promise.reject(new Error("Clawtrate is connected to another gateway now."));
     deciding.add(shown.requestId);
@@ -1690,7 +1791,14 @@ export function createFixtureBridge(
           resolve({ kind: "interrupted" });
           return;
         }
-        const ends = ["approved", "undone", "undo-failed", "denied"].includes(decision.kind);
+        const ends = [
+          "approved",
+          "access-approved",
+          "access-differs",
+          "undone",
+          "undo-failed",
+          "denied",
+        ].includes(decision.kind);
         set({
           ...state,
           deviceRequests: {
@@ -1865,6 +1973,7 @@ export function createFixtureBridge(
         );
       }
       case "approveDevice":
+      case "approveMoreAccess":
       case "refuseDevice": {
         sent.push({ ...command });
         return decideDevice(command) as Promise<BridgeResultFor<C>>;

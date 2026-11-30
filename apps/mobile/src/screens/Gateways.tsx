@@ -56,6 +56,7 @@ export function GatewaysPage({
   onAdd,
   inSettings,
   fullScreen,
+  vertical = false,
 }: {
   connection: ConnectionState;
   onBack: () => void;
@@ -63,6 +64,7 @@ export function GatewaysPage({
   onAdd: () => void;
   inSettings?: boolean;
   fullScreen?: boolean;
+  vertical?: boolean;
 }) {
   const { gateways, redact } = useRuntime();
   const { c, scheme } = useTheme();
@@ -117,13 +119,15 @@ export function GatewaysPage({
           padding: S["space-4"],
         }}
       >
-        <RoundButton
-          label={inSettings ? "Back to Settings" : "Back"}
-          onPress={onBack}
-          testID="gateways-back"
-        >
-          <BackIcon color={c.text} />
-        </RoundButton>
+        {!vertical && (
+          <RoundButton
+            label={inSettings ? "Back to Settings" : "Back"}
+            onPress={onBack}
+            testID="gateways-back"
+          >
+            <BackIcon color={c.text} />
+          </RoundButton>
+        )}
         <Txt accessibilityRole="header" size={22} weight="strong" style={{ flex: 1 }}>
           Gateways
         </Txt>

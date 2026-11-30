@@ -841,6 +841,47 @@ describe("the iOS app", () => {
   // Registered only when `pnpm mobile:check` runs on an iPhone Duo (CLAWTRATE_IOS_DEVICE_TYPE),
   // never on the run's usual iPhone; see docs/development/ios.md.
   if (process.env.CLAWTRATE_IOS_FORM === "duo") {
+    it("F-622: on iPhone Duo folded, Settings, Back and Tasks work from the vertical bar", async () => {
+      await steps("duo-bar-home", [waitFor({ id: "home" }, 30_000)]);
+      const seen = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1);
+      expect(seen?.bar === "left" || seen?.bar === "right").toBe(true);
+      const inBar = async (...ids: string[]) => {
+        const boxes = await layout();
+        for (const id of ids) {
+          expect(boxes.get(id), id).toHaveLength(1);
+          const box = boxes.get(id)![0]!;
+          const center = (box.x1 + box.x2) / 2;
+          if (seen!.bar === "left") expect(center, id).toBeLessThan(seen!.safe.left);
+          else expect(center, id).toBeGreaterThan(seen!.width - seen!.safe.right);
+        }
+      };
+      await inBar("settings-button", "search-button");
+      await shoot("duo-bar-home");
+      await steps("duo-bar-settings", [
+        tap({ id: "settings-button" }),
+        waitFor({ id: "settings" }, 20_000),
+      ]);
+      await inBar("settings-close");
+      await steps("duo-bar-conversation", [
+        tap({ id: "settings-close" }),
+        waitFor({ id: "home" }, 20_000),
+        tap({ id: "bot-otto" }),
+        waitFor({ id: "conversation-tasks" }, 20_000),
+        see({ id: "title-pill", text: "Otto" }),
+        see({ id: "conversation-tasks", text: "Otto's tasks, [1-9]\\d*" }),
+      ]);
+      await inBar("back", "conversation-tasks", "title-pill");
+      await shoot("duo-bar-conversation");
+      await steps("duo-bar-back-and-tasks", [
+        tap({ id: "conversation-tasks" }),
+        waitFor({ id: "bot-tasks-otto" }, 20_000),
+        tap({ id: "back" }),
+        waitFor({ id: "conversation-tasks" }, 20_000),
+        tap({ id: "back" }),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+    });
+
     it("on iPhone Duo folded, the outer display keeps the phone's layout: Home, a bot's tasks and a task's chat each fill the screen inside its safe area, one at a time, clear of the clock and camera at its side, and Back goes from the task through the list and bot conversation to Home", async () => {
       // Folded: the outer display is the one in use, and the inner one is off.
       const [outer, inner] = displays().sort((a, b) => a.width * a.height - b.width * b.height);
@@ -2968,6 +3009,16 @@ describe("the iOS app", () => {
       ]);
       expect(title).toBeGreaterThan(1.8 * (await heightOf(`task-title-${BACKUP}`, "Log")));
       await shoot("long-tasks-largest");
+      await steps("long-read-only-largest", [
+        tap({ id: "back" }),
+        waitFor({ id: "conversation-tasks" }),
+        see({ id: "title-pill", text: lit(LONG_BOT) }),
+        { swipe: { from: { id: "read-only-scroll" }, direction: "UP", duration: 400 } },
+        still,
+        see({ id: "read-only-ask", text: "Request access" }),
+        tap({ id: "conversation-tasks" }),
+        waitFor({ id: "bot-tasks-otto" }),
+      ]);
       await steps("long-home-largest", [
         ...backToBots(),
         waitFor({ id: "home" }, 20_000),
@@ -3372,7 +3423,7 @@ describe("the iOS app", () => {
 
   it("F-040 F-042 F-242: on iPhone, the bot header opens its profile and its instructions", async () => {
     await steps("bot-profile", [
-      tap({ id: "bot-pip" }),
+      ...openBotTasks("pip"),
       tap({ id: "bot-name", text: "Pip" }),
       waitFor({ id: "bot-profile" }),
       see("Model"),
@@ -3384,7 +3435,7 @@ describe("the iOS app", () => {
       tap({ id: "back", text: "Back to profile" }),
       tap({ id: "back", text: lit("Back to Pip's tasks") }),
       waitFor({ id: "bot-tasks-pip" }),
-      tap({ id: "back", text: "Back to bots" }),
+      ...backToBots(),
       waitFor({ id: "home" }),
     ]);
   });
@@ -3660,7 +3711,7 @@ describe("the iOS app", () => {
       devGateway("approve");
       await steps("preview-pdf", [
         waitFor({ id: "bot-pip" }, 120_000),
-        tap({ id: "bot-pip" }),
+        ...openBotTasks("pip"),
         waitFor({ id: `task-${lit(own.key)}` }, 60_000),
         tap({ id: `task-${lit(own.key)}` }),
         waitFor({ id: "composer-field" }, 60_000),
@@ -4547,7 +4598,7 @@ describe("the iOS app", () => {
       const choice = { id: "task-model-choice", text: model };
       await steps("choose-chat-model", [
         waitFor({ id: "bot-otto" }, 120_000),
-        tap({ id: "bot-otto" }),
+        ...openBotTasks("otto"),
         waitFor({ id: `task-${lit(key)}` }),
         tap({ id: `task-${lit(key)}` }),
         waitFor({ id: "title-pill" }),

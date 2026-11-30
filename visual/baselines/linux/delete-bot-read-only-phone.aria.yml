@@ -13,6 +13,7 @@
 - dialog "Work":
   - button "Close work panel"
   - heading "Pip" [level=2]
+  - button "About changing Pip's name"
   - paragraph: planning
   - tablist "Work":
     - tab "Details"
@@ -32,6 +33,8 @@
     - heading "Runs on" [level=3]
     - 'button "Where Pip runs: Command setting: not set. Open."': "Where Pip runs Command setting: not set"
     - heading "Manage" [level=3]
+    - button "Duplicate…" [disabled]
+    - button "About Duplicate"
     - button "Delete bot…"
     - region "Access":
       - text: Read-only. Changing Pip's settings needs admin access.

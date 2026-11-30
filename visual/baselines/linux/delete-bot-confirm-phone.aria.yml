@@ -13,8 +13,9 @@
 - dialog "Work":
   - button "Close work panel"
   - button "Change Pip's picture"
-  - heading "Pip" [level=2]
-  - paragraph: planning
+  - heading "Pip" [level=2]:
+    - button "Pip. Rename": Pip
+  - button "Change Pip's label, planning": planning
   - tablist "Work":
     - tab "Details"
     - tab "Files"
@@ -33,6 +34,7 @@
     - heading "Runs on" [level=3]
     - 'button "Where Pip runs: Command setting: not set. Open."': "Where Pip runs Command setting: not set"
     - heading "Manage" [level=3]
+    - button "Duplicate…"
     - button "Delete bot…"
   - status
 - alertdialog "Delete Pip?":
