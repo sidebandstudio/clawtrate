@@ -41,7 +41,8 @@ import {
   type DeviceRequestsState,
   type HostInfo,
   type PhoneCodeAnswer,
-  type PhoneCodeUse,
+  type PhoneCodeRead,
+  type PhoneCodeRemoval,
   type RunRawRead,
   type TaskActivity,
   type Transcript,
@@ -306,6 +307,7 @@ const deviceRequests = (change: Partial<DeviceRequestsState>): DeviceRequestsSta
   prompt: null,
   error: null,
   listedOn: 1,
+  approvals: 0,
   ...change,
 });
 
@@ -796,10 +798,11 @@ export function createFixtureBridge(
     /**
      * Connect a phone (`?phone=`, F-506): the host offers it, and Make a code answers with a made-up
      * limited code (`made`), the loopback answer (`loopback`), a refusal (`refused`), a code for an
-     * address Clawtrate's phone refuses (`unusable`) or No in the host's dialog (`cancelled`);
-     * `used`: the code, then a device the code let in by itself; `expiring`: a code that expires a
-     * moment after it is shown; `asking`: the phone asks, approved by its code here;
-     * `unreadable`: a code whose use can't be read.
+     * address Clawtrate's phone refuses (`unusable`), an answer that disagrees with its own code
+     * (`mismatch`) or No in the host's dialog (`cancelled`); `used`: the code, then a device the
+     * code let in by itself; `expiring`: a code that expires a moment after it is shown; `asking`:
+     * the phone asks, approved by its code here; `elsewhere`: the code, then a device approved
+     * elsewhere; `unreadable`: a code whose use can't be read.
      */
     phone?: string | null;
     /** A name given to the fixture gateway on this device (`?gatewayName=`). */
@@ -1725,21 +1728,37 @@ export function createFixtureBridge(
               ? { kind: "refused" }
               : phone === "unusable"
                 ? { kind: "unusable-address" }
-                : phone === "cancelled"
-                  ? { kind: "cancelled" }
-                  : {
-                      kind: "made",
-                      code: {
-                        setupId: "fixture-setup",
-                        text: FIXTURE_PHONE_CODE,
-                        qr: JSON.stringify({ setupCode: FIXTURE_PHONE_CODE, access: "limited" }),
-                        expiresAtMs: Date.now() + (phone === "expiring" ? 1500 : 600_000),
-                        address: { kind: "tailscale", host: "studio.tailnet.example" },
-                      },
-                    };
+                : phone === "mismatch"
+                  ? { kind: "mismatch" }
+                  : phone === "cancelled"
+                    ? { kind: "cancelled" }
+                    : {
+                        kind: "made",
+                        code: {
+                          setupId: "fixture-setup",
+                          text: FIXTURE_PHONE_CODE,
+                          qr: JSON.stringify({ setupCode: FIXTURE_PHONE_CODE, access: "limited" }),
+                          expiresAtMs: Date.now() + (phone === "expiring" ? 1500 : 600_000),
+                          address: { kind: "tailscale", host: "studio.tailnet.example" },
+                        },
+                      };
         return new Promise((resolve) =>
           timers.deferred(() => {
             resolve(made as BridgeResultFor<C>);
+            // A device approved elsewhere (another screen, another of the person's devices) while
+            // the code is shown: the client learns of it by the gateway's event.
+            if (phone === "elsewhere")
+              timers.deferred(
+                () =>
+                  set({
+                    ...state,
+                    deviceRequests: {
+                      ...(state.deviceRequests ?? deviceRequests({})),
+                      approvals: (state.deviceRequests?.approvals ?? 0) + 1,
+                    },
+                  }),
+                600,
+              );
             // The phone asks, and so does a device that wants more than the code allows.
             if (phone === "asking")
               set({
@@ -1759,12 +1778,21 @@ export function createFixtureBridge(
         );
       }
       case "readPhoneCodeUse": {
-        if (options.phone === "unreadable") throw new Error("The gateway didn't answer in time.");
-        const use: PhoneCodeUse =
-          options.phone === "used"
-            ? { used: true, deviceId: "fixture-let-in", name: "Spare tablet", uncertain: false }
-            : { used: false };
-        return use as BridgeResultFor<C>;
+        const read: PhoneCodeRead =
+          options.phone === "unreadable"
+            ? { kind: "failed" }
+            : options.phone === "used"
+              ? {
+                  kind: "read",
+                  use: {
+                    used: true,
+                    deviceId: "fixture-let-in",
+                    name: "Spare tablet",
+                    uncertain: false,
+                  },
+                }
+              : { kind: "read", use: { used: false } };
+        return read as unknown as BridgeResultFor<C>;
       }
       case "readApprovalText": {
         const whole = wholeApproval(name, now, command.approvalId);
@@ -1817,7 +1845,8 @@ export function createFixtureBridge(
       }
       case "removePhoneCodeDevice": {
         sent.push({ ...command });
-        return undefined as BridgeResultFor<C>;
+        const removal: PhoneCodeRemoval = { kind: "removed" };
+        return removal as unknown as BridgeResultFor<C>;
       }
       default:
         // The live scenes answer their own commands (takeBackMessage, sendAgain, sendMessage).
