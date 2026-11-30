@@ -9,6 +9,7 @@ import { AccessibilityInfo, Pressable, View, type ViewStyle } from "react-native
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { Avatar } from "./Avatar.tsx";
 import { BackIcon, SearchIcon, SettingsIcon } from "./icons.tsx";
+import { TASK_INFO_HINT } from "../presentation/vertical-bar.ts";
 import { useRuntime } from "../runtime.ts";
 import { StatusStrip, type TaskRetry } from "./Strip.tsx";
 import { Dot, RoundButton, Txt } from "./ui.tsx";
@@ -34,9 +35,11 @@ export function Top({
   onTaskInfo,
   taskInfoOpen = false,
   overlay = false,
+  vertical = false,
 }: {
   state: ClawtrateState;
-  left: ReactNode;
+  left?: ReactNode;
+  vertical?: boolean;
   /** A round control at the top right: Home's Search. */
   right?: ReactNode;
   bot?: Bot;
@@ -55,27 +58,30 @@ export function Top({
   if (overlay) {
     return (
       <View pointerEvents="box-none" style={{ position: "absolute", top: 0, left: 0, right: 0 }}>
-        <View
-          style={{
-            height: HEADER_BAND,
-            paddingHorizontal: S["space-3"],
-            flexDirection: "row",
-            alignItems: "center",
-            gap: right ? S["space-2"] : S["space-3"],
-            backgroundColor: c.bg,
-          }}
-        >
-          {left}
-          {bot && (
-            <TitlePill
-              bot={bot}
-              onPress={onTaskInfo}
-              infoOpen={taskInfoOpen}
-              rightControl={!!right}
-            />
-          )}
-          {right}
-        </View>
+        {(!vertical || bot) && (
+          <View
+            style={{
+              height: HEADER_BAND,
+              paddingHorizontal: S["space-3"],
+              flexDirection: "row",
+              alignItems: "center",
+              gap: right ? S["space-2"] : S["space-3"],
+              backgroundColor: c.bg,
+            }}
+          >
+            {left}
+            {bot && (
+              <TitlePill
+                bot={bot}
+                onPress={onTaskInfo}
+                infoOpen={taskInfoOpen}
+                rightControl={!!right}
+                leading={vertical}
+              />
+            )}
+            {right}
+          </View>
+        )}
         <View pointerEvents="box-none" style={{ paddingHorizontal: S["space-3"], paddingTop: 2 }}>
           <StatusStrip state={state} taskKey={taskKey} retry={retry} />
         </View>
@@ -86,27 +92,30 @@ export function Top({
     <View
       style={{ paddingHorizontal: S["space-3"], gap: S["space-2"], paddingBottom: S["space-2"] }}
     >
-      <View style={{ height: 56, flexDirection: "row", alignItems: "center", gap: S["space-3"] }}>
-        {left}
-        {bot && <TitlePill bot={bot} />}
-        {right && <View style={{ marginLeft: "auto" }}>{right}</View>}
-      </View>
+      {!vertical && (
+        <View style={{ height: 56, flexDirection: "row", alignItems: "center", gap: S["space-3"] }}>
+          {left}
+          {bot && <TitlePill bot={bot} />}
+          {right && <View style={{ marginLeft: "auto" }}>{right}</View>}
+        </View>
+      )}
       <StatusStrip state={state} taskKey={taskKey} retry={retry} />
     </View>
   );
 }
 
+export function settingsButtonLabel(state: ClawtrateState): string {
+  const { label } = GATEWAY_APPEARANCE[gatewayState(state.connection)];
+  return `Settings. Gateway ${label.toLowerCase()}.`;
+}
+
 /** Home's round Settings button, with the gateway's presence on it as the dot. */
 export function SettingsButton({ state, onPress }: { state: ClawtrateState; onPress: () => void }) {
   const { c } = useTheme();
-  const { label, dot } = GATEWAY_APPEARANCE[gatewayState(state.connection)];
+  const { dot } = GATEWAY_APPEARANCE[gatewayState(state.connection)];
   return (
     <View>
-      <RoundButton
-        label={`Settings. Gateway ${label.toLowerCase()}.`}
-        onPress={onPress}
-        testID="settings-button"
-      >
+      <RoundButton label={settingsButtonLabel(state)} onPress={onPress} testID="settings-button">
         <SettingsIcon color={c.text} />
       </RoundButton>
       <View
@@ -152,11 +161,13 @@ function TitlePill({
   onPress,
   infoOpen = false,
   rightControl = false,
+  leading = false,
 }: {
   bot: Bot;
   onPress?: (() => void) | undefined;
   infoOpen?: boolean;
   rightControl?: boolean;
+  leading?: boolean;
 }) {
   const { c, scheme } = useTheme();
   const { redact } = useRuntime();
@@ -181,9 +192,9 @@ function TitlePill({
     borderColor: scheme === "dark" ? "rgba(255, 255, 255, 0.07)" : "rgba(17, 18, 19, 0.06)",
     maxWidth: 240,
     flexShrink: 1,
-    marginLeft: "auto",
+    marginLeft: leading ? 0 : "auto",
     marginRight: "auto",
-    ...(rightControl
+    ...(rightControl || leading
       ? {}
       : { transform: [{ translateX: -(TOUCH.roundButton + S["space-3"]) / 2 }] }),
   };
@@ -207,14 +218,19 @@ function TitlePill({
       testID="title-pill"
       accessibilityRole="button"
       accessibilityLabel={name}
-      accessibilityHint="Opens task info"
+      accessibilityHint={TASK_INFO_HINT}
       onPress={() => onPress()}
       style={style}
     >
       {title}
     </Pressable>
   ) : (
-    <View testID="title-pill" accessible accessibilityLabel={name} style={style}>
+    <View
+      testID={leading ? undefined : "title-pill"}
+      accessible
+      accessibilityLabel={name}
+      style={style}
+    >
       {title}
     </View>
   );

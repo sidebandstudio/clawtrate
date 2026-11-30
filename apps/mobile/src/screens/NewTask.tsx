@@ -20,6 +20,8 @@ import { Avatar } from "../components/Avatar.tsx";
 import { Composer } from "../components/Composer.tsx";
 import { useOutside } from "../components/ComposerMenu.tsx";
 import { Outgoing } from "../components/Outgoing.tsx";
+import { barBack } from "../presentation/vertical-bar.ts";
+import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
@@ -41,7 +43,9 @@ export function NewTask({
   onCreated: (key: string) => void;
 }) {
   const { c } = useTheme();
+  const vertical = useVerticalBar();
   const { send, redact } = useRuntime();
+  const back = redact(`Back to ${bot.name}'s tasks`);
   const writes = canWrite(state.connection);
   const connected = state.connection.status === "connected";
   // The gateway this screen was opened on: its bot's new task goes only there.
@@ -126,12 +130,14 @@ export function NewTask({
             </View>
           )}
         </ScrollView>
+        {vertical && <VerticalBar actions={[barBack(back, onBack)]} />}
         <Top
           overlay
+          vertical={vertical}
           state={state}
           taskKey={null}
           bot={bot}
-          left={<BackButton label={redact(`Back to ${bot.name}'s tasks`)} onPress={onBack} />}
+          left={!vertical && <BackButton label={back} onPress={onBack} />}
         />
       </View>
       <KeyboardAvoidingView behavior="padding">

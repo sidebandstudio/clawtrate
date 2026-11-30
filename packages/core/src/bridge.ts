@@ -40,7 +40,12 @@ import { allowRefProblem, withoutProfile } from "./model-allow.ts";
 import { parseInput, type ComputerFrame, type ComputerInput } from "./computer.ts";
 import type { MachineFacts } from "./machine.ts";
 import { FULL_SCOPES } from "./scopes.ts";
-import { plainDecision, type DeviceDecision, type DeviceListRead } from "./device-approval.ts";
+import {
+  plainDecision,
+  type DeviceDecision,
+  type DeviceListRead,
+  type ShownRequest,
+} from "./device-approval.ts";
 import type { PhoneCodeAnswer, PhoneCodeRead, PhoneCodeRemoval } from "./phone-code.ts";
 import type { QuestionAnswer, RunRawRead, StepRead } from "./runs.ts";
 import {
@@ -753,6 +758,19 @@ export type BridgeCommand =
       /** Answer without the gateway's words (Connect a phone's sheet, F-506). */
       plain?: true;
     }
+  /**
+   * Approve a device already paired that asks for more, whose sheet showed it holding `holds` and
+   * asking to add `adds`. No code: the gateway ties the request to that device.
+   */
+  | {
+      type: "approveMoreAccess";
+      requestId: string;
+      /** The request exactly as the sheet showed it: the press is bound to it. */
+      shown: ShownRequest;
+      listedOn: number;
+      stamp: GatewayStamp;
+      plain?: true;
+    }
   | {
       type: "refuseDevice";
       requestId: string;
@@ -807,7 +825,7 @@ export type BridgeResultFor<C extends BridgeCommand> = C extends { type: "listTa
     : BridgeResultDevices<C>;
 
 type BridgeResultDevices<C extends BridgeCommand> = C extends {
-  type: "approveDevice" | "refuseDevice";
+  type: "approveDevice" | "approveMoreAccess" | "refuseDevice";
 }
   ? DeviceDecision
   : C extends { type: "takeDevicePrompt" }
@@ -2765,6 +2783,32 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...plainOf(command),
       };
     }
+    case "approveMoreAccess": {
+      const listOf = <T extends string>(value: unknown, options: readonly T[], what: string) => {
+        if (!Array.isArray(value) || value.length > options.length)
+          throw new Error(`invalid ${what}`);
+        return value.map((each) => oneOf(each, options, what));
+      };
+      const shown = record(command.shown, "request");
+      const digest = shown.originDigest;
+      if (digest !== null && (typeof digest !== "string" || !/^[0-9a-f]{64}$/.test(digest)))
+        throw new Error("invalid origin");
+      return {
+        type: "approveMoreAccess",
+        requestId: id(command.requestId, "request"),
+        shown: {
+          deviceId: id(shown.deviceId, "device"),
+          publicKey: id(shown.publicKey, "key"),
+          roles: listOf(shown.roles, ["operator"] as const, "role"),
+          scopes: listOf(shown.scopes, FULL_SCOPES, "scope"),
+          originDigest: digest,
+          holds: listOf(shown.holds, FULL_SCOPES, "scope"),
+        },
+        listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "listedOn"),
+        stamp: gatewayStampOf(command.stamp),
+        ...plainOf(command),
+      };
+    }
     case "refuseDevice":
       return {
         type: "refuseDevice",
@@ -3574,6 +3618,16 @@ class ViewerSession implements BridgeSession {
             command.requestId,
             command.code,
             command.scopes,
+            command.listedOn,
+            command.stamp,
+          ),
+        );
+      case "approveMoreAccess":
+        return plainly(
+          command.plain,
+          client.approveMoreAccess(
+            command.requestId,
+            command.shown,
             command.listedOn,
             command.stamp,
           ),
