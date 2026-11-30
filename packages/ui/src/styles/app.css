@@ -3235,6 +3235,62 @@ textarea {
   color: var(--text);
 }
 
+/* Connect a phone (ConnectPhone.tsx): the QR drawn on the device, dark modules on a light
+   square in either theme so a phone's camera reads it. */
+.b-dialog[data-kind="confirm"]:has(.phone-code) {
+  width: min(480px, calc(100vw - 32px));
+}
+
+.phone-code {
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+}
+
+.phone-code h2[tabindex="-1"]:focus {
+  outline: none;
+}
+
+.phone-qr {
+  display: block;
+  width: min(200px, 100%);
+  margin: 0 auto var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--bg-inverse);
+  color: var(--text-inverse);
+}
+
+:root[data-theme="light"] .phone-qr {
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] .phone-qr {
+    background: var(--bg);
+    color: var(--text);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+  }
+}
+
+.phone-code-text .command code {
+  word-break: break-all;
+}
+
+.phone-facts {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.phone-holding {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--warn-soft);
+  font-size: var(--text-sm);
+}
+
 /* Where focus returns when a sheet's own row was decided and left the list: not a control. */
 .device-requests-place:focus {
   outline: none;

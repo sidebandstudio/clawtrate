@@ -26,11 +26,14 @@ import {
   SETUP_PAIRING_APPEARED,
   SETUP_PAIRING_GONE,
   PROOF_REFUSAL_LINES,
+  phoneCodeConfirmation,
   type ClawtrateClient,
   type ClawtrateState,
+  type PhoneStamp,
   type InstallAction,
   type InstallFailure,
   type InstallRecovery,
+  type PhoneCodeAnswer,
   type SetupFailure,
   type SetupHost,
   type SetupInstall,
@@ -695,6 +698,36 @@ export class SetupController implements SetupHost {
             : initialSetupState,
         );
       });
+    }
+  }
+
+  /**
+   * Connect a phone (F-506): the host's own dialog, naming the gateway this device is connected
+   * to and what holding a code means. Only on its yes is the gateway asked for a limited code, by
+   * the client, which checks `caller` (the page that asked) and the connection `stamp` names at the
+   * moment the request leaves and again when the answer comes. Every outcome is a value: nothing
+   * is thrown, and no words of the gateway's come back.
+   */
+  async phoneCode(stamp: PhoneStamp, caller: () => boolean = () => true): Promise<PhoneCodeAnswer> {
+    try {
+      const client = this.options.client;
+      const confirm = this.options.confirm;
+      if (confirm === null) return { kind: "failed" };
+      if (!caller()) return { kind: "gone" };
+      const connection = client.state.connection;
+      const url = connection.gatewayUrl;
+      if (url === null || connection.status !== "connected" || connection.hello !== stamp.hello)
+        return { kind: "ended" };
+      let gateway = url;
+      try {
+        gateway = new URL(url).host;
+      } catch {
+        // The address as saved.
+      }
+      if (!(await confirm(phoneCodeConfirmation(gateway)))) return { kind: "cancelled" };
+      return await client.makePhoneCode(stamp, caller);
+    } catch {
+      return { kind: "failed" };
     }
   }
 
