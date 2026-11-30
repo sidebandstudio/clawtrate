@@ -6,8 +6,11 @@
 //   &settings=since        one of them was changed on another device since
 //   &settings=restarting   OpenClaw is restarting to apply them
 //   &settings=refused      OpenClaw refused one value; it keeps waiting
+//   &settings=unconfirmed  saved, but no read showed it running
+//   &settings=changedsince saved, then changed on another device
 
 import {
+  SETTLE_OUT_OF_DATE,
   SINCE_CHANGED,
   type BridgeCommand,
   type ClawtrateState,
@@ -15,9 +18,16 @@ import {
   type StagedSetting,
 } from "@clawtrate/core";
 
-export type SettingsParam = "pending" | "since" | "restarting" | "refused" | null;
+const SCENES = [
+  "pending",
+  "since",
+  "restarting",
+  "refused",
+  "unconfirmed",
+  "changedsince",
+] as const;
 
-const SCENES = ["pending", "since", "restarting", "refused"] as const;
+export type SettingsParam = (typeof SCENES)[number] | null;
 
 export function settingsParam(params: URLSearchParams): SettingsParam {
   const value = params.get("settings");
@@ -67,6 +77,22 @@ export function fixtureGatewaySettings(
           error: "OpenClaw refused this change. Nothing was changed.",
         },
       };
+    case "unconfirmed":
+      return {
+        gatewayId,
+        staged: [],
+        save: { ...saved(now, gatewayId), status: "savedUnconfirmed" },
+      };
+    case "changedsince":
+      return {
+        gatewayId,
+        staged: [],
+        save: {
+          ...saved(now, gatewayId),
+          status: "changedSince",
+          current: [{ path: PORT.path, label: PORT.label, value: 18810, set: true }],
+        },
+      };
   }
 }
 
@@ -77,6 +103,8 @@ function saved(now: number, gatewayId: string | null): NonNullable<GatewaySettin
     written: [BIND, PORT].map(({ path, label, value }) => ({ path, label, value })),
     restart: true,
     current: [],
+    acknowledged: true,
+    revision: "fixture-revision",
     error: null,
     at: now,
     gatewayId,
@@ -95,7 +123,15 @@ export function gatewaySettingsCommand(
     case "discardGatewaySettings":
       put({ ...current, staged: [] });
       return Promise.resolve();
-    case "settleGatewaySetting":
+    case "settleGatewaySetting": {
+      // As the engine: a press names the conflict its row showed.
+      const edit = current.staged.find((each) => each.path === command.path);
+      if (
+        !edit?.since ||
+        JSON.stringify(edit.since) !== JSON.stringify(command.since) ||
+        JSON.stringify(edit.value) !== JSON.stringify(command.value)
+      )
+        return Promise.reject(new Error(SETTLE_OUT_OF_DATE));
       put({
         ...current,
         staged:
@@ -108,6 +144,7 @@ export function gatewaySettingsCommand(
               }),
       });
       return Promise.resolve();
+    }
     case "saveGatewaySettings": {
       if (current.staged.some((each) => each.since))
         return Promise.reject(new Error(SINCE_CHANGED));

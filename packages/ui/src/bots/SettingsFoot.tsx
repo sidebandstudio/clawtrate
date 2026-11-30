@@ -12,6 +12,7 @@ import {
   type ReadValue,
   type SettingsSave,
   type SettingValue,
+  type StagedSetting,
 } from "@clawtrate/core";
 import { useRef, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -47,11 +48,13 @@ export function saveLine(save: SettingsSave, version: string | null | undefined)
       return save.written
         .map((each) => `${each.label} is now ${settingValueWords(each.value)}.`)
         .join(" ");
+    case "savedUnconfirmed":
+      return "Saved, but Clawtrate can't confirm OpenClaw applied it yet.";
     case "changedSince":
       return save.current
         .map(
           (each) =>
-            `Applied, but ${each.label} is now ${settingValueWords(each.value, each.set)}: it was changed on another device since.`,
+            `Saved, but ${each.label} is now ${settingValueWords(each.value, each.set)}: it was changed on another device since.`,
         )
         .join(" ");
     case "notApplied":
@@ -151,10 +154,12 @@ export function useSettingsFoot({
     requestAnimationFrame(() =>
       (line.current ?? document.getElementById("b-section-title"))?.focus(),
     );
+  // The screen as it was drawn: a press from before a reconnect is refused, not sent on the new one.
+  const shown = shownStamp(connection);
   const saveAll = async () => {
     await run(async () => ({
       type: "saveGatewaySettings",
-      stamp: await screenStamp(bridge, shownStamp(connection)),
+      stamp: { ...(await screenStamp(bridge, shown)), connectedAt: shown.connectedAt },
     }));
     refocus();
   };
@@ -163,8 +168,16 @@ export function useSettingsFoot({
     announce("Not changed");
     refocus();
   };
-  const settle = (path: string, keep: "mine" | "theirs") =>
-    void run(async () => ({ type: "settleGatewaySetting", path, keep }));
+  // Each press names the conflict its row showed: a late one for another changes nothing.
+  const settle = (edit: StagedSetting, keep: "mine" | "theirs") =>
+    edit.since &&
+    void run(async () => ({
+      type: "settleGatewaySetting",
+      path: edit.path,
+      keep,
+      since: edit.since!,
+      value: edit.value,
+    }));
 
   const said = refused ?? (save ? saveLine(save, version) : null);
   return (
@@ -189,7 +202,7 @@ export function useSettingsFoot({
               mine={each.value}
               since={each.since}
               disabled={!admin || busy || underWay}
-              onKeep={(keep) => settle(each.path, keep)}
+              onKeep={(keep) => settle(each, keep)}
             />
           ),
       )}

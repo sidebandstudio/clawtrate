@@ -50,6 +50,8 @@ const save = (over: Partial<SettingsSave>): SettingsSave => ({
   ],
   restart: true,
   current: [],
+  acknowledged: true,
+  revision: "h3",
   error: null,
   at: 1,
   gatewayId: "gateway-a",
@@ -170,7 +172,11 @@ describe("#794: Settings › OpenClaw's foot", () => {
         }),
         version,
       ),
-    ).toBe("Applied, but Port is now 18810: it was changed on another device since.");
+    ).toBe("Saved, but Port is now 18810: it was changed on another device since.");
+    // Saved, but no read showed it running: never "is now".
+    expect(saveLine(save({ status: "savedUnconfirmed" }), version)).toBe(
+      "Saved, but Clawtrate can't confirm OpenClaw applied it yet.",
+    );
     expect(saveLine(save({ status: "notApplied" }), version)).toBe(
       "Saved, but OpenClaw hasn't applied it yet.",
     );

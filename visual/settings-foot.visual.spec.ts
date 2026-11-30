@@ -1,7 +1,7 @@
 // Settings › OpenClaw's foot (docs/design/gateway-settings.md sections 5 and 7): two changes that
 // restart OpenClaw waiting for one Save and restart, in the words of the gateway's version; one of
-// them changed on another device since, with both values; OpenClaw restarting to apply them; and
-// a value OpenClaw refused. Dark, at the widest desktop size and at phone width: light differs only
+// them changed on another device since, with both values; OpenClaw restarting to apply them; a
+// value OpenClaw refused; and the two lines a save leaves when no read shows it running. Dark, at the widest desktop size and at phone width: light differs only
 // in colour.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
@@ -29,6 +29,16 @@ const SCENES = [
     query: `${ADMIN}&settings=restarting&version=2026.11.12`,
   },
   { name: "settings-openclaw-refused", query: `${ADMIN}&settings=refused&version=2026.11.12` },
+  // Saved, but no read showed this write's revision running.
+  {
+    name: "settings-openclaw-unconfirmed",
+    query: `${ADMIN}&settings=unconfirmed&version=2026.11.12`,
+  },
+  // Saved, then changed on another device.
+  {
+    name: "settings-openclaw-changed-since",
+    query: `${ADMIN}&settings=changedsince&version=2026.11.12`,
+  },
 ];
 
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
@@ -66,8 +76,16 @@ test.describe("Settings › OpenClaw's foot in the fixture", () => {
       ).clawtrateFixture.sent.filter((each) => String(each.type).includes("GatewaySetting")),
     );
     expect(sent.map((each) => each.type)).toEqual(["settleGatewaySetting", "saveGatewaySettings"]);
-    expect(sent[0]).toMatchObject({ path: "gateway.port", keep: "mine" });
-    expect(sent[1]).toMatchObject({ stamp: { gatewayId: expect.any(String) } });
+    // Each names what its screen showed: the conflict, and the connection.
+    expect(sent[0]).toMatchObject({
+      path: "gateway.port",
+      keep: "mine",
+      since: { value: 18810, set: true },
+      value: 18800,
+    });
+    expect(sent[1]).toMatchObject({
+      stamp: { gatewayId: expect.any(String), connectedAt: expect.any(Number) },
+    });
   });
 
   test("Discard sets the changes aside, writes nothing, and focus goes to the section's heading", async ({
