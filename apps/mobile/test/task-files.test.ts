@@ -72,3 +72,15 @@ it("releases a late file transfer and reads no further chunks once the reader le
     { type: "releaseFile", id: "file" },
   ]);
 });
+
+it("F-242: a workspace file from the bot profile needs no task", async () => {
+  const commands: BridgeCommand[] = [];
+  const send: Parameters<typeof readPreview>[0] = async <C extends BridgeCommand>(command: C) => {
+    commands.push(command);
+    return { status: "missing", facts: null } satisfies FileRead as BridgeResultFor<C>;
+  };
+  await readPreview(send, file, null, "otto", () => true);
+  expect(commands).toEqual([
+    { type: "readWorkspaceFile", botId: "otto", key: null, path: file.path, size: file.size },
+  ]);
+});

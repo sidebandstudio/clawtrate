@@ -9,6 +9,7 @@ import type { WindowShape } from "../src/presentation/panes.ts";
 import { backOffset, endsBack, isBackSwipe } from "../src/presentation/swipe.ts";
 import type { Chat } from "../src/screens/Chat.tsx";
 import type { Home } from "../src/screens/Home.tsx";
+import type { BotProfile } from "../src/screens/BotProfile.tsx";
 import type { BotTasks } from "../src/screens/BotTasks.tsx";
 import type { Search } from "../src/screens/Search.tsx";
 import type { NewTask } from "../src/screens/NewTask.tsx";
@@ -20,6 +21,7 @@ const native = vi.hoisted(() => ({
   state: null as ClawtrateState | null,
   reduce: true,
   read: vi.fn(),
+  gateways: [],
 }));
 
 vi.mock("react-native", async () => ({
@@ -38,7 +40,9 @@ vi.mock("../src/reads.ts", () => ({ usePhoneReads: () => ({ seen: {}, onRead: na
 vi.mock("../src/runtime.ts", async () => ({
   RuntimeContext: (await import("react")).createContext(null),
   startRuntime: () => ({}),
-  useRuntime: () => ({}),
+  useRuntime: () => ({
+    gateways: { store: { entries: () => native.gateways, subscribe: () => () => {} } },
+  }),
   useClawtrateState: () => native.state,
 }));
 vi.mock("../src/window-shape.tsx", () => ({
@@ -54,12 +58,19 @@ vi.mock("../src/screens/Connect.tsx", () => ({
   Welcome: "Welcome",
 }));
 vi.mock("../src/screens/Settings.tsx", () => ({ Settings: "Settings" }));
+vi.mock("../src/screens/Gateways.tsx", () => ({
+  GatewayFeedback: "GatewayFeedback",
+  GatewaysPage: "GatewaysPage",
+  useGatewayStatus: () => ({ loading: false, problem: null }),
+}));
+vi.mock("../src/components/ui.tsx", () => ({ Button: "Button" }));
 vi.mock("../src/screens/Home.tsx", () => ({
-  Home: ({ onOpenBot, onSearch, onNewTask }: ComponentProps<typeof Home>) =>
+  Home: ({ onOpenBot, onSearch, onNewTask, onProfile }: ComponentProps<typeof Home>) =>
     createElement("Home", {
       onPress: () => onOpenBot("spruce"),
       onSearch,
       onNew: () => onNewTask("spruce"),
+      onProfile: () => onProfile("spruce"),
     }),
 }));
 vi.mock("../src/screens/BotTasks.tsx", () => ({
@@ -68,6 +79,7 @@ vi.mock("../src/screens/BotTasks.tsx", () => ({
     onOpenMain,
     onBack,
     onRoutines,
+    onProfile,
     openKey,
   }: ComponentProps<typeof BotTasks>) =>
     createElement("BotTasks", {
@@ -75,9 +87,28 @@ vi.mock("../src/screens/BotTasks.tsx", () => ({
       onOpenMain,
       onBack,
       onRoutines,
+      onProfile,
       openKey,
     }),
 }));
+vi.mock("../src/screens/BotProfile.tsx", () => ({
+  BotProfile: ({
+    left,
+    visible,
+    preview,
+    onBack,
+    onFiles,
+    onRoutines,
+    onUsage,
+  }: ComponentProps<typeof BotProfile>) =>
+    createElement(
+      SwipeBack,
+      { page: "profile", left, preview, onBack: visible ? onBack : undefined, children: null },
+      createElement("BotProfile", { onBack, onFiles, onRoutines, onUsage }),
+    ),
+  ProfileUsage: "ProfileUsage",
+}));
+vi.mock("../src/screens/TaskInfo.tsx", () => ({ TaskInfo: "TaskInfo" }));
 vi.mock("../src/screens/Chat.tsx", () => ({
   Chat: ({
     task,
@@ -428,4 +459,20 @@ describe("F-618: the left-edge back gesture", () => {
     await goBack(swipeHandlers(root)[1]!, 328);
     expect(host(root, "Home")).toHaveLength(1);
   });
+});
+
+it("F-242: profile swipe returns to the header or the held bot's Home row", async () => {
+  const renderer = await shell();
+  const home = () => host(renderer.root, "Home")[0]!;
+  const list = () => host(renderer.root, "BotTasks")[0]!;
+  await press(home(), "onProfile");
+  expect(host(renderer.root, "BotProfile")).toHaveLength(1);
+  await goBack(swipeHandlers(renderer.root)[0]!);
+  expect(host(renderer.root, "Home")).toHaveLength(1);
+  await press(home());
+  await press(host(renderer.root, "Chat")[0]!, "onTasks");
+  await press(list(), "onProfile");
+  expect(host(renderer.root, "BotProfile")).toHaveLength(1);
+  await goBack(swipeHandlers(renderer.root)[0]!);
+  expect(host(renderer.root, "BotTasks")).toHaveLength(1);
 });

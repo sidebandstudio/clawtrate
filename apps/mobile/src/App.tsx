@@ -9,9 +9,19 @@
 
 import type { ConnectionError } from "@clawtrate/core";
 import { canWrite } from "../../../packages/ui/src/access.ts";
-import { useEffect, useState } from "react";
-import { StatusBar, StyleSheet, useColorScheme, View, type ViewStyle } from "react-native";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import {
+  ActivityIndicator,
+  StatusBar,
+  StyleSheet,
+  useColorScheme,
+  View,
+  type ViewStyle,
+} from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { BotProfile, ProfileUsage } from "./screens/BotProfile.tsx";
+import { TaskInfo } from "./screens/TaskInfo.tsx";
+import { createProfileReader } from "./profile-read.ts";
 import { BotTasks } from "./screens/BotTasks.tsx";
 import { Routines } from "./screens/Routines.tsx";
 import { HISTORY_BACK } from "./presentation/routines.ts";
@@ -20,6 +30,8 @@ import { Address, Pairing, Protocol, Setup, Welcome } from "./screens/Connect.ts
 import { Home } from "./screens/Home.tsx";
 import { NewTask } from "./screens/NewTask.tsx";
 import { Search, type SearchTarget } from "./screens/Search.tsx";
+import { GatewayFeedback, GatewaysPage, useGatewayStatus } from "./screens/Gateways.tsx";
+import { Button } from "./components/ui.tsx";
 import { Settings } from "./screens/Settings.tsx";
 import { BackLayer, SwipeBack, type BackReveal } from "./components/SwipeBack.tsx";
 import type { OpenTarget } from "./components/MessagedCard.tsx";
@@ -54,7 +66,7 @@ import { READS_STORE } from "./reads-store.ts";
 import { usePhoneReads } from "./reads.ts";
 import { RuntimeContext, startRuntime, useClawtrateState, useRuntime } from "./runtime.ts";
 import { useSwitcherProbe } from "./switcher-probe.ts";
-import { ThemeContext, themeFor, useTheme } from "./theme/index.ts";
+import { S, ThemeContext, themeFor, useTheme } from "./theme/index.ts";
 import { useWindowShape, WindowShapeProvider } from "./window-shape.tsx";
 
 /** A clock for the rows' relative times: once a minute is enough. */
@@ -69,15 +81,21 @@ function useMinuteClock(): number {
 
 function Screens() {
   const state = useClawtrateState();
+  const { gateways, reads } = useRuntime();
+  const entries = useSyncExternalStore(gateways.store.subscribe, gateways.store.entries);
+  const gatewayStatus = useGatewayStatus();
+  const [adding, setAdding] = useState(false);
+  const [connectGateways, setConnectGateways] = useState(false);
   const now = useMinuteClock();
   const theme = useTheme();
   const shape = useWindowShape();
   const [route, setRoute] = useState<Route>(HOME);
+  const [readProfile] = useState(createProfileReader);
   const [addressOpen, setAddressOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mismatch, setMismatch] = useState<ConnectionError | null>(null);
   // What this phone has read, by gateway: the gateway's unread marks need write to change.
-  const { seen, onRead } = usePhoneReads(state, READS_STORE, useRuntime().reads);
+  const { seen, onRead } = usePhoneReads(state, READS_STORE, reads);
   // The bot kept on Home: the gateway's own bot, opened while the rule left it out, stays until
   // the person opens another bot, as on the desktop (F-562, `keptAfterOpening`).
   const [keptBot, setKeptBot] = useState<string | null>(null);
@@ -111,19 +129,114 @@ function Screens() {
     setListMain(null);
   };
 
+  const addGateway = () => {
+    another();
+    setAdding(true);
+  };
+  const { connection } = state;
+  if (gatewayStatus.loading || gatewayStatus.problem === "load")
+    return (
+      <View
+        style={{
+          flex: 1,
+          justifyContent: "center",
+          backgroundColor: theme.c.bg,
+          padding: S["space-4"],
+        }}
+      >
+        {gatewayStatus.busy ? (
+          <ActivityIndicator color={theme.c.text} accessibilityLabel="Loading saved gateways" />
+        ) : (
+          <GatewayFeedback />
+        )}
+      </View>
+    );
+  if (adding)
+    return (
+      <Address
+        key="add-gateway"
+        connection={connection}
+        adding
+        onBack={() => {
+          setAdding(false);
+          setAddressOpen(false);
+          setConnectGateways(true);
+        }}
+        onSubmitted={() => {
+          setAddressOpen(false);
+          setAdding(false);
+          setConnectGateways(false);
+        }}
+      />
+    );
+  if (connectGateways)
+    return (
+      <SwipeBack page="connect-gateways" onBack={() => setConnectGateways(false)}>
+        <GatewaysPage
+          connection={connection}
+          onBack={() => setConnectGateways(false)}
+          onSwitch={() => {
+            setConnectGateways(false);
+            setMismatch(null);
+            setAddressOpen(false);
+          }}
+          onAdd={addGateway}
+        />
+      </SwipeBack>
+    );
+
   if (!inShell(state, kept)) {
-    const { connection } = state;
+    const gatewayLink = (
+      <>
+        <GatewayFeedback removal />
+        {entries.length > 0 && (
+          <Button
+            label="Gateways"
+            large
+            onPress={() => setConnectGateways(true)}
+            testID="connect-gateways"
+          />
+        )}
+      </>
+    );
     switch (connectView(state, kept, addressOpen)) {
       case "protocol":
-        return <Protocol connection={connection} error={kept!} onAnother={another} />;
+        return (
+          <Protocol
+            connection={connection}
+            error={kept!}
+            onAnother={another}
+            gatewayLink={gatewayLink}
+          />
+        );
       case "pairing":
-        return <Pairing connection={connection} onAnother={another} />;
+        return <Pairing connection={connection} onAnother={another} gatewayLink={gatewayLink} />;
       case "setup":
-        return <Setup connection={connection} discovery={state.discovery} onAnother={another} />;
+        return (
+          <Setup
+            connection={connection}
+            discovery={state.discovery}
+            onAnother={another}
+            gatewayLink={gatewayLink}
+          />
+        );
       case "address":
-        return <Address connection={connection} onBack={() => setAddressOpen(false)} />;
+        return (
+          <Address
+            connection={connection}
+            onBack={() => setAddressOpen(false)}
+            onSubmitted={() => setAddressOpen(false)}
+            gatewayLink={gatewayLink}
+          />
+        );
       case "welcome":
-        return <Welcome connection={connection} onConnect={() => setAddressOpen(true)} />;
+        return (
+          <Welcome
+            connection={connection}
+            onConnect={() => setAddressOpen(true)}
+            gatewayLink={gatewayLink}
+          />
+        );
     }
   }
 
@@ -171,6 +284,17 @@ function Screens() {
     setArrive(null);
     setRoute(listBack);
   };
+  const openProfile = (botId: string, fromHome?: true) => {
+    setKeptBot(keptAfterOpening(state, keptBot, botId));
+    setRoute({
+      name: "profile",
+      botId,
+      page: "overview",
+      ...(fromHome ? { fromHome } : {}),
+      target: state.connection.target,
+      gatewayId: state.connection.gatewayId,
+    });
+  };
   const botTasks = (
     listedBot: NonNullable<typeof bot>,
     openKey: string | null,
@@ -206,6 +330,7 @@ function Screens() {
         setArrive(null);
         setRoute(conversationRoute(state, { botId: listedBot.id, key }));
       }}
+      onProfile={() => openProfile(listedBot.id)}
       onRoutines={() =>
         setRoute({
           name: "routines",
@@ -235,6 +360,7 @@ function Screens() {
         setKeptBot(keptAfterOpening(state, keptBot, botId));
         setRoute(mainRoute(state, botId));
       }}
+      onProfile={(botId) => openProfile(botId, true)}
       onNewTask={(botId) => {
         setKeptBot(keptAfterOpening(state, keptBot, botId));
         setRoute((now) => newTask(now, botId));
@@ -320,6 +446,10 @@ function Screens() {
           : null;
   const routineBot = routinePlace && state.bots.find((each) => each.id === routinePlace.botId);
   const routinesVisible = show.chat === "routines";
+  const profile = shown.name === "profile" ? shown : (routinePlace?.profile ?? null);
+  const profileBot = profile && state.bots.find((each) => each.id === profile.botId);
+  const profileKey = profile && `profile:${profile.target}:${profile.botId}`;
+  const profileVisible = shown.name === "profile" && shown.page === "overview";
   const beneathBot = beneath && state.bots.find((each) => each.id === beneath.botId);
   const beneathTask = beneath ? routeTask(state, beneath) : undefined;
   const keptChat = beneathTask ?? mainUnder;
@@ -467,6 +597,63 @@ function Screens() {
             {list}
           </View>
         ),
+        profile && profileBot && profileKey && sameRoutineGateway(profile, state.connection) && (
+          <BackLayer
+            key={profileKey}
+            style={chatStyle}
+            shown={profileVisible}
+            reveal={revealOf(profileKey)}
+          >
+            <BotProfile
+              bot={profileBot}
+              state={state}
+              stamp={profile}
+              left={chatLeft}
+              reader={readProfile}
+              visible={profileVisible}
+              preview={split ? <NoChat /> : profile.fromHome ? home : botTasks(profileBot, null)}
+              {...(profile.fromHome ? { backLabel: TASK_WORDS.back } : {})}
+              onBack={() => setRoute(back({ ...profile, page: "overview" }))}
+              onRoutines={() =>
+                setRoute({
+                  name: "routines",
+                  botId: profile.botId,
+                  target: profile.target,
+                  gatewayId: profile.gatewayId,
+                  id: null,
+                  profile,
+                })
+              }
+              onUsage={() => setRoute({ ...profile, page: "usage" })}
+              onFiles={() => setRoute({ ...profile, page: "files" })}
+            />
+          </BackLayer>
+        ),
+        shown.name === "profile" && shown.page === "usage" && bot && profileKey && (
+          <BackLayer key="profile-usage" style={chatStyle} shown>
+            <ProfileUsage
+              bot={bot}
+              state={state}
+              now={now}
+              left={chatLeft}
+              onBack={() => setRoute(back(shown))}
+              onPreview={showPreview(profileKey)}
+            />
+          </BackLayer>
+        ),
+        shown.name === "profile" && shown.page === "files" && bot && profileKey && (
+          <BackLayer key="profile-files" style={chatStyle} shown>
+            <TaskInfo
+              bot={bot}
+              state={state}
+              opened={shown}
+              transcript={undefined}
+              left={chatLeft}
+              onClose={() => setRoute(back(shown))}
+              onPreviewChat={showPreview(profileKey)}
+            />
+          </BackLayer>
+        ),
         routinePlace && routineBot && sameRoutineGateway(routinePlace, state.connection) && (
           <BackLayer
             key={routineKey}
@@ -480,10 +667,18 @@ function Screens() {
               id={routinePlace.id}
               now={now}
               onBack={() => setRoute(back(routinePlace))}
+              {...(routinePlace.profile ? { listBackLabel: "Back to profile" } : {})}
               backSwipe={{
                 page: routinePlace.id ?? "routines",
                 left: chatLeft,
-                preview: split ? <NoChat /> : botTasks(routineBot, null),
+                preview: routinePlace.profile ? null : split ? (
+                  <NoChat />
+                ) : (
+                  botTasks(routineBot, null)
+                ),
+                ...(profileKey && routinePlace.id === null
+                  ? { onPreview: showPreview(profileKey) }
+                  : {}),
               }}
               covered={!routinesVisible}
               onRoutine={(id) => setRoute({ ...routinePlace, id })}
@@ -514,6 +709,7 @@ function Screens() {
           fullScreen={shape?.hasHinge === true}
           onClose={() => setSettingsOpen(false)}
           onForget={another}
+          onAddGateway={addGateway}
         />
       )}
     </View>

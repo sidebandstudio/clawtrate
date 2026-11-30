@@ -36,6 +36,7 @@ export function BotTasks({
   onBack,
   onOpenTask,
   onOpenMain,
+  onProfile,
   onNewTask,
   onRoutines,
   onTaskGone = () => {},
@@ -50,6 +51,7 @@ export function BotTasks({
   onBack: () => void;
   onOpenTask: (key: string) => void;
   onOpenMain?: (() => void) | undefined;
+  onProfile: () => void;
   onRoutines?: () => void;
   /** Open a new task's chat; absent where the connection does not write. */
   onNewTask?: (() => void) | undefined;
@@ -86,15 +88,32 @@ export function BotTasks({
         contentContainerStyle={{ paddingHorizontal: S["space-2"], paddingBottom: S["space-8"] }}
       >
         <View style={{ alignItems: "center", gap: S["space-2"], paddingVertical: S["space-4"] }}>
-          <Avatar bot={bot} size={S["avatar-hero"]} primary={bot.isDefault} />
-          <Txt testID="bot-name" size={TOUCH.bodyText} weight="medium" accessibilityRole="header">
-            {redact(bot.name)}
-          </Txt>
-          {bot.theme && (
-            <Txt size={S["text-sm"]} color="text-faint">
-              {redact(bot.theme)}
+          <Pressable
+            testID="bot-name"
+            accessibilityRole="button"
+            accessibilityLabel={redact(bot.name)}
+            accessibilityHint="Opens profile"
+            onPress={() => onProfile()}
+            style={({ pressed }) => ({
+              alignSelf: "stretch",
+              alignItems: "center",
+              gap: S["space-2"],
+              padding: S["space-2"],
+              minHeight: TOUCH.taskRow,
+              borderRadius: S["radius-md"],
+              backgroundColor: pressed ? c["bg-hover"] : "transparent",
+            })}
+          >
+            <Avatar bot={bot} size={S["avatar-hero"]} primary={bot.isDefault} />
+            <Txt size={TOUCH.bodyText} weight="medium" style={{ textAlign: "center" }}>
+              {redact(bot.name)}
             </Txt>
-          )}
+            {bot.theme && (
+              <Txt size={S["text-sm"]} color="text-faint" style={{ textAlign: "center" }}>
+                {redact(bot.theme)}
+              </Txt>
+            )}
+          </Pressable>
           {onNewTask && (
             <Button
               testID="new-task-button"

@@ -41,11 +41,13 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-063 F-065:", // 26 (17 to 42), waits ten minutes after its first message for a stamp
     "F-020 F-323:", // 16 (9 to 20)
     "F-002:", // new, not timed yet
+    "F-044 F-045:", // pairs with write and runs one turn
   ],
   [
     "on iPhone at the largest text size", // 12 (7 to 15), with the job's pairing
     "F-519:", // 13 (8 to 21)
     "F-014 F-027 F-244 F-399:", // new, not timed yet
+    "F-230 F-389 F-390:",
     "on iPhone, Use another gateway lets go", // new, not timed yet, before Settings forgets it
     "F-131 F-232 F-233 F-235 F-237:", // new, with the job's read-only pairing
     "on iPhone, Settings shows", // 17 (9 to 25)
@@ -57,6 +59,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-017:", // 13 (10 to 21)
     "F-557:", // 12 (8 to 15)
     "F-115:", // 13 (8 to 16)
+    "F-040 F-042 F-242:", // with the job's read pairing
     "F-252: on iPhone, a bot's routines", // with the job's read pairing
     "F-252: on iPhone, Next run",
   ],
@@ -95,6 +98,7 @@ export const OWN_START: readonly string[] = [
   "F-557:", // pairs at a loopback address and at a protected one of its own
   "F-115:", // pairs at a protected address of its own
   "F-002:", // pairs with write at a protected address of its own
+  "F-044 F-045:", // pairs with write at a protected address of its own
   "F-068 F-073 F-097 F-106:", // pairs with write at a protected address of its own
   "F-022 F-056 F-277 F-278:", // pairs with write at a protected address of its own
   "F-112 F-113 F-114 F-292 F-302 F-303:", // pairs with write at a protected address of its own

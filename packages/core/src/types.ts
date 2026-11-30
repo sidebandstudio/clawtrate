@@ -271,6 +271,10 @@ export type Task = {
    * row), as the gateway names it. Absent when the task records none.
    */
   effort?: string;
+  /** The session model override, as distinct from the last run's model. */
+  modelOverride?: string;
+  /** The model the gateway lists for a chat that inherits its model. */
+  inheritedModel?: string;
   /**
    * Another tool opened this session, not the person (`origins.ts`): an API client, a scheduled
    * run, a plugin. Present and true only then; such a task is listed only with

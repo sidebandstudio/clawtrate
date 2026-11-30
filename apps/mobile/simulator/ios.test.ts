@@ -1987,6 +1987,44 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-230 F-389 F-390: on iPhone, add a gateway, switch back, and remove the other address", async () => {
+    const second = new Proxy(Number(new URL(env.gateway).port));
+    const address = await second.start();
+    const openGateways = [
+      tap({ id: "settings-button" }),
+      waitFor({ id: "settings" }, 20_000),
+      scrollTo({ id: "gateways-open" }, "DOWN", SETTINGS_SCROLL_MS),
+      tap({ id: "gateways-open" }),
+      waitFor({ id: "gateways" }, 20_000),
+    ];
+    try {
+      await steps("add-gateway", [
+        ...openGateways,
+        tap({ id: "add-gateway" }),
+        still,
+        ...typeAddress(address, env.token),
+        waitFor({ id: "home" }, 120_000),
+      ]);
+      await steps("switch-gateway", [
+        ...openGateways,
+        see({ id: "saved-gateway-1", text: lit(`${address}. Connected`) }),
+        tap({ id: "saved-gateway-0" }),
+        waitFor({ id: "home" }, 60_000),
+      ]);
+      await steps("remove-gateway", [
+        ...openGateways,
+        see({ id: "saved-gateway-0", text: lit(`${gateway}. Connected`) }),
+        { longPressOn: { id: "saved-gateway-1" } },
+        tap(lit("Remove")),
+        waitGone({ id: "saved-gateway-1" }, 20_000),
+        tap({ id: "gateways-back" }),
+        tap({ id: "settings-close" }),
+      ]);
+    } finally {
+      await second.stop();
+    }
+  });
+
   it("on iPhone, Use another gateway lets go of what this phone read on that gateway: connected to it again, a task read before is unread again (#1200)", async () => {
     const { key, title } = await gatewayTask("pip", "Forget reads");
     await inject(key, "A note to read before forgetting.");
@@ -3161,6 +3199,25 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-040 F-042 F-242: on iPhone, the bot header opens its profile and its instructions", async () => {
+    await steps("bot-profile", [
+      tap({ id: "bot-pip" }),
+      tap({ id: "bot-name", text: "Pip" }),
+      waitFor({ id: "bot-profile" }),
+      see("Model"),
+      scrollTo({ id: "profile-AGENTS.md" }, "DOWN"),
+      tap({ id: "profile-AGENTS.md" }),
+      still,
+      see({ id: "profile-document" }),
+      notSee("This file is empty."),
+      tap({ id: "back", text: "Back to profile" }),
+      tap({ id: "back", text: lit("Back to Pip's tasks") }),
+      waitFor({ id: "bot-tasks-pip" }),
+      tap({ id: "back", text: "Back to bots" }),
+      waitFor({ id: "home" }),
+    ]);
+  });
+
   it("F-252: on iPhone, a bot's routines show the schedule, next run and live run history, with no Active switch on a read connection", async () => {
     const name = "Phone routine check";
     const instruction = "Check the morning notes.";
@@ -4233,6 +4290,85 @@ describe("the iOS app", () => {
             console.error(`Couldn't remove the check's task ${key}:`, cleanup);
           },
         );
+    }
+  });
+
+  it("F-044 F-045: on iPhone, a chat's model change appears once and the next run records the chosen model", async () => {
+    const { key } = await gatewayTask("otto", "Chat model");
+    const model = "dev-2";
+    type Config = {
+      hash: string;
+      config: { models: { providers: { scripted: { models: Record<string, unknown>[] } } } };
+    };
+    const initial = await gatewayCall<Config>("config.get", {});
+    const original = initial.config.models.providers.scripted.models;
+    const setModels = (baseHash: string, models: Record<string, unknown>[]) =>
+      gatewayCall("config.patch", {
+        baseHash,
+        raw: JSON.stringify({ models: { providers: { scripted: { models } } } }),
+        replacePaths: ["models.providers.scripted.models"],
+      });
+    let installed = false;
+    let front: Awaited<ReturnType<typeof protectedFront>> | undefined;
+    try {
+      // This job's gateway normally has one model. The second uses the same scripted server.
+      await setModels(initial.hash, [...original, { ...original[0], id: model, name: model }]);
+      installed = true;
+      await until("the second scripted model", async () => {
+        const result = await gatewayCall<{ models: { id: string; provider: string }[] }>(
+          "models.list",
+          { agentId: "otto" },
+        );
+        return result.models.some((row) => row.provider === "scripted" && row.id === model);
+      });
+      front = await protectedFront(Number(new URL(env.gateway).port));
+      launch({ fresh: true, devGateway: front.url });
+      await steps("model-pair", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      await until("the app's pairing request", async () =>
+        (await devices()).pending.find((request) => request.displayName === "Clawtrate iPhone"),
+      );
+      devGateway("approve");
+      const choice = { id: "task-model-choice", text: model };
+      await steps("choose-chat-model", [
+        waitFor({ id: "bot-otto" }, 120_000),
+        tap({ id: "bot-otto" }),
+        waitFor({ id: `task-${lit(key)}` }),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "title-pill" }),
+        tap({ id: "title-pill" }),
+        waitFor({ id: "task-model-row" }),
+        tap({ id: "task-model-row" }),
+        scrollTo(choice, "DOWN"),
+        still,
+        tap(choice),
+        waitFor({ id: "task-model-row", text: ".*scripted/dev-2.*" }),
+        tap({ id: "back", text: "Back to chat" }),
+        waitFor({ id: "task-model-change", text: "Model changed to scripted/dev-2" }),
+      ]);
+      expect((await layout()).get("task-model-change")).toHaveLength(1);
+      const ask = "#read Check your instructions file.";
+      await answered("run-on-chosen-model", key, [
+        typeInto("composer-field", ask),
+        waitFor({ id: "send" }),
+        tap({ id: "send" }),
+        scrollTo({ id: "run-line" }, "DOWN", 180_000),
+        tap({ id: "run-line" }),
+        scrollTo({ id: "run-record" }, "DOWN"),
+        see(".*dev-2.*(?:requested effort|effort not reported).*"),
+      ]);
+      await shoot("chat-model-record");
+    } finally {
+      await front?.close();
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+      if (installed) {
+        const current = await gatewayCall<Config>("config.get", {});
+        await setModels(current.hash, original);
+      }
     }
   });
 

@@ -36,6 +36,7 @@ import {
 } from "../../../packages/core/test/fake-gateway.ts";
 import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
+import { PHONE_CLIENT } from "../src/client-options.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts } from "../src/drafts.ts";
@@ -59,6 +60,15 @@ vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
   return {
     View: "View",
+    Keyboard: { dismiss: () => {} },
+    StyleSheet: { absoluteFill: {} },
+    Animated: {
+      View: "AnimatedView",
+      Value: class {
+        setValue() {}
+      },
+    },
+    PanResponder: { create: (panHandlers: object) => ({ panHandlers }) },
     Text: "Text",
     ScrollView: "ScrollView",
     Pressable: forwardRef<unknown, object>((props, ref) =>
@@ -603,6 +613,7 @@ const createNodeMock = (element: ReactElement) =>
 async function draw(
   client: ClawtrateClient,
   shape: (state: ClawtrateState) => ClawtrateState = (state) => state,
+  liveTask = false,
 ): Promise<Drawn> {
   const store = new AttachmentStore({ newId: () => "held-file" });
   const session = createBridgeSession(client, { attachments: store });
@@ -627,7 +638,7 @@ async function draw(
     return createElement(Chat, {
       state: shape(live),
       bot: BOT,
-      task: TASK,
+      task: (liveTask && live.tasksByBot.otto?.find((row) => row.key === TASK.key)) || TASK,
       now: 0,
       onBack: () => {},
       onRead: () => {},
@@ -1032,6 +1043,146 @@ describe("#55: the failed turn's card, pressed", () => {
       client.stop();
     }
   });
+});
+
+it("F-045: a confirmed change sits between the preceding message and the next turn", () => {
+  const items: Transcript["items"] = [
+    {
+      id: "before",
+      role: "user",
+      timestamp: 1,
+      model: null,
+      blocks: [{ kind: "text", text: "Before" }],
+    },
+    {
+      id: "next",
+      role: "user",
+      timestamp: 3,
+      model: null,
+      blocks: [{ kind: "text", text: "Next" }],
+    },
+  ];
+  const rows = chatRows(TASK, blank({ items }), BOT.name, 5, LINK, undefined, {
+    modelChanges: [
+      {
+        id: 1,
+        target: TASK,
+        stamp: { target: 1, gatewayId: "gateway" },
+        at: 2,
+        patch: { model: "scripted/dev-2" },
+        previousEffort: null,
+      },
+    ],
+  });
+  expect(
+    rows.flatMap((row) => (row.kind === "user" || row.kind === "note" ? [row.text] : [])),
+  ).toEqual(["Before", "Model changed to scripted/dev-2", "Next"]);
+});
+
+it("F-045: the task model picker filters, marks availability, holds a choice, scrubs a refusal and posts one line after Retry", async () => {
+  const gateway = grantingGateway();
+  const connect = gateway.connectReply;
+  gateway.connectReply = (params, url) => {
+    const reply = connect(params, url);
+    if (!reply.ok) return reply;
+    (reply.payload as { features: { methods: string[] } }).features.methods = [
+      "models.list",
+      "sessions.patch",
+    ];
+    return reply;
+  };
+  let row = {
+    key: KEY,
+    agentId: "otto",
+    sessionId: "disk-task",
+    hasActiveRun: true,
+    model: "first",
+    modelProvider: "scripted",
+    modelOverrideSource: "user",
+    thinkingLevel: "low",
+  };
+  const list = () => ({ sessions: [row], hasMore: false });
+  gateway.handlers["agents.list"] = () => ({ agents: [{ id: "otto" }], defaultId: "otto" });
+  gateway.handlers["sessions.list"] = list;
+  gateway.handlers["sessions.subscribe"] = () => ({ subscribed: true, list: list() });
+  gateway.handlers["sessions.describe"] = () => ({ session: row });
+  const models = () => ({
+    models: [
+      { id: "first", provider: "scripted", thinkingLevels: [{ id: "low" }] },
+      { id: SECRET, provider: "scripted", available: false },
+      { id: "second", provider: "scripted", thinkingLevels: [{ id: "high" }] },
+      ...Array.from({ length: 9 }, (_, i) => ({ id: `other-${i}`, provider: "scripted" })),
+    ],
+  });
+  const catalog = deferred<ReturnType<typeof models>>();
+  gateway.handlers["models.list"] = () => catalog.promise;
+  gateway.handlers["sessions.patch"] = () => {
+    throw new GatewayError({ code: "INVALID_REQUEST", message: `Model refused ${SECRET}` });
+  };
+  const { client } = await openTask({ gateway, client: PHONE_CLIENT });
+  const drawn = await draw(client, (state) => state, true);
+  const choices = () => all(drawn, "task-model-choice");
+  const button = (label: string) =>
+    drawn.renderer.root.findAll(
+      (node) => typeof node.type === "string" && node.props.accessibilityLabel === label,
+    )[0]!;
+  try {
+    await press(one(drawn, "title-pill"));
+    expect(one(drawn, "task-model-row").props.accessibilityLabel).toBe(
+      "Model, scripted/first · Low",
+    );
+    await press(one(drawn, "task-model-row"));
+    expect(textOf(one(drawn, "task-model-page"))).toContain("Loading models…");
+    await act(async () => {
+      catalog.reject(new GatewayError({ code: "UNAVAILABLE", message: `Catalog busy ${SECRET}` }));
+    });
+    await act(() => until(() => textOf(one(drawn, "task-model-page")).includes("Catalog busy")));
+    expect(textOf(one(drawn, "task-model-page"))).toContain(`Catalog busy ${REDACTED}`);
+    gateway.handlers["models.list"] = models;
+    await press(button("Try again"));
+    await act(() => until(() => choices().length === 12));
+    const [first, unavailable] = choices();
+    expect(first!.props.accessibilityRole).toBe("radio");
+    expect(first!.props.accessibilityState).toMatchObject({ checked: true, disabled: false });
+    expect(first!.props.style({ pressed: false }).minHeight).toBeGreaterThanOrEqual(44);
+    expect(unavailable!.props.accessibilityState).toMatchObject({ checked: false, disabled: true });
+    expect(unavailable!.props.accessibilityLabel).toBe(`${REDACTED}, Not available`);
+    expect(one(drawn, "task-effort-choice").props.accessibilityLabel).toBe("Low");
+    await act(async () => one(drawn, "task-model-filter").props.onChangeText("second"));
+    expect(choices()).toHaveLength(1);
+    await press(choices()[0]!);
+    expect(textOf(one(drawn, "task-model-saving"))).toBe("From the next turn");
+    expect(gateway.calls("sessions.patch")).toHaveLength(0);
+    expect(all(drawn, "task-model-change")).toHaveLength(0);
+    await act(async () => {
+      row = { ...row, hasActiveRun: false };
+      gateway.emit("sessions.changed", { session: row });
+    });
+    const alert = () =>
+      drawn.renderer.root
+        .findAll(
+          (node) => typeof node.type === "string" && node.props.accessibilityRole === "alert",
+        )
+        .find((node) => textOf(node).startsWith("Model refused"));
+    await act(() => until(() => alert() !== undefined));
+    expect(textOf(alert()!)).toBe(`Model refused ${REDACTED}`);
+    expect(all(drawn, "task-model-change")).toHaveLength(0);
+    gateway.handlers["sessions.patch"] = () => {
+      row = { ...row, model: "second", thinkingLevel: "high" };
+      return { ok: true };
+    };
+    await press(button("Try again"));
+    await act(() => until(() => all(drawn, "task-model-page").length === 0));
+    expect(one(drawn, "task-model-row").props.accessibilityLabel).toBe(
+      "Model, scripted/second · High",
+    );
+    await press(button("Back to chat"));
+    expect(textOf(one(drawn, "task-model-change"))).toBe("Model changed to scripted/second");
+    expect(of(drawn, "setTaskModel")).toHaveLength(2);
+  } finally {
+    await act(async () => drawn.renderer.unmount());
+    client.stop();
+  }
 });
 
 describe("#56: the notices above the composer", () => {
