@@ -7,13 +7,18 @@ import {
   isDrawnPicture,
   MAX_CHAT_FILE_BYTES,
   MAX_DRAWN_PAGE_BYTES,
+  MAX_JSON_NESTING,
   MAX_MARKDOWN_NESTING,
   MAX_PDF_PAGES,
   MAX_PREVIEW_CHARS,
   MAX_PREVIEW_LINES,
+  MAX_TABLE_COLUMNS,
+  MAX_TABLE_ROWS,
+  toBase64,
   type ChatFile,
 } from "@clawtrate/core";
 import { formatSize } from "./files-format.ts";
+import { tableDelimiter, type Table } from "./table.ts";
 
 /** What the pane draws for a file's bytes. */
 export type ArtifactBody =
@@ -21,6 +26,12 @@ export type ArtifactBody =
   | "markdown"
   | "html"
   | "code"
+  /** A CSV or TSV file: a table, with Source beside it. */
+  | "table"
+  /** JSON that parses: laid out and coloured, with Source beside it. */
+  | "json"
+  /** An SVG: drawn as a picture through an `<img>`, with Source beside it. */
+  | "svg"
   | "picture"
   | "audio"
   | "video"
@@ -110,6 +121,22 @@ const isMarkdownName = (name: string, mimeType: string | null) =>
   mimeType === "text/markdown" || ["md", "markdown", "mdx"].includes(extensionOf(name));
 const isHtmlName = (name: string, mimeType: string | null) =>
   mimeType === "text/html" || ["html", "htm"].includes(extensionOf(name));
+const isJsonName = (name: string, mimeType: string | null) =>
+  mimeType === "application/json" ||
+  (mimeType?.endsWith("+json") ?? false) ||
+  extensionOf(name) === "json";
+const isSvgName = (name: string, mimeType: string | null) =>
+  mimeType === "image/svg+xml" || extensionOf(name) === "svg";
+
+/**
+ * Whether a text is an SVG document: past a byte-order mark, spaces, an XML declaration,
+ * comments and a doctype, its first element is `<svg`.
+ */
+export function looksLikeSvg(text: string): boolean {
+  const head = text.slice(0, 4096).replace(/^\uFEFF/, "");
+  const prolog = /^(?:\s+|<\?xml[^>]*\?>|<!--[\s\S]*?-->|<!DOCTYPE[^>]*>)*/i.exec(head)?.[0] ?? "";
+  return /^<svg[\s/>]/i.test(head.slice(prolog.length));
+}
 
 /** Named as text by its media type or its extension. */
 function namedAsText(name: string, mimeType: string | null): boolean {
@@ -148,6 +175,12 @@ export function bodyOf(name: string, mimeType: string | null, bytes: Uint8Array)
   const type = mimeType?.toLowerCase() ?? null;
   if ((type === "application/pdf" || extensionOf(name) === "pdf") && looksLikePdf(bytes))
     return "pdf";
+  // An SVG is a picture made of text: drawn only when its bytes are an SVG document.
+  if (isSvgName(name, type) && (type === "image/svg+xml" || !type?.startsWith("image/"))) {
+    const text = textOf(bytes);
+    // Not one: an `image/svg+xml` goes on to the picture check below, which draws no SVG.
+    if (text !== null && looksLikeSvg(text)) return "svg";
+  }
   if (type?.startsWith("image/")) return type && isDrawnPicture(type, bytes) ? "picture" : "none";
   if (type?.startsWith("audio/")) return "audio";
   if (type?.startsWith("video/")) return "video";
@@ -156,9 +189,28 @@ export function bodyOf(name: string, mimeType: string | null, bytes: Uint8Array)
   if ((named || unknown) && textOf(bytes) !== null) {
     if (isMarkdownName(name, type)) return "markdown";
     if (isHtmlName(name, type)) return "html";
+    if (tableDelimiter(extensionOf(name), type) !== null) return "table";
+    if (isJsonName(name, type)) return "json";
     return "code";
   }
   return "none";
+}
+
+/** The delimiter of a file the pane draws as a table. */
+export const delimiterOf = (name: string, mimeType: string | null): "," | "\t" =>
+  tableDelimiter(extensionOf(name), mimeType?.toLowerCase() ?? null) ?? ",";
+
+/**
+ * The address a picture, a recording or a video is drawn or played from: a `data:` address made
+ * from bytes this app holds, so nothing is fetched to show it. A type that isn't a plain media
+ * type is never written into it.
+ */
+export function bytesAddress(mimeType: string | null, bytes: Uint8Array): string {
+  const type =
+    mimeType && /^[\w.+-]{1,64}\/[\w.+-]{1,128}$/.test(mimeType)
+      ? mimeType.toLowerCase()
+      : "application/octet-stream";
+  return `data:${type};base64,${toBase64(bytes)}`;
 }
 
 /** The part of a text the pane draws, and what was left out of it. */
@@ -276,8 +328,9 @@ export function typeWords(name: string, mimeType: string | null): string {
   if (isHtmlName(name, type)) return "HTML";
   if (type === "application/zip" || ext === "zip") return "ZIP archive";
   if (type === "text/csv" || ext === "csv") return "CSV";
+  if (type === "text/tab-separated-values" || ext === "tsv") return "TSV";
   if (type === "application/json" || ext === "json") return "JSON";
-  if (type?.startsWith("image/")) return "Picture";
+  if (type?.startsWith("image/") || ext === "svg") return "Picture";
   if (type?.startsWith("audio/")) return "Recording";
   if (type?.startsWith("video/")) return "Video";
   if (type === "text/plain" || PLAIN.has(ext)) return "Text";
@@ -324,6 +377,24 @@ export const ARTIFACT_WORDS = {
     `This preview shows the first ${count(MAX_PDF_PAGES)} of ${count(total)} pages, the most it shows; Download gives the whole file.`,
   /** Markdown nested deeper than the preview renders: shown as its source. */
   markdownNesting: `This file is shown as its source: it nests deeper than ${MAX_MARKDOWN_NESTING} levels, more than the preview draws.`,
+  /** JSON nested deeper than it is laid out: shown as its source. */
+  jsonNesting: `This file is shown as its source: it nests deeper than ${MAX_JSON_NESTING} levels, more than the preview lays out.`,
+  /** A table cut at its bounds, or read from a text cut before it was read. */
+  tableCut: (table: Table, textCut: Preview["cut"]): string | null => {
+    // A text cut before it was read holds more rows than were read, however many those are.
+    const rows =
+      textCut !== null
+        ? `${count(Math.min(table.totalRows, MAX_TABLE_ROWS))} rows`
+        : table.totalRows > MAX_TABLE_ROWS
+          ? `${count(MAX_TABLE_ROWS)} of ${count(table.totalRows)} rows`
+          : null;
+    const columns =
+      table.widest > MAX_TABLE_COLUMNS
+        ? `${count(MAX_TABLE_COLUMNS)} of ${count(table.widest)} columns`
+        : null;
+    if (rows === null && columns === null) return null;
+    return `This preview shows the first ${[rows, columns].filter(Boolean).join(" and ")}, the most it shows; Download and Copy give the whole file.`;
+  },
   /** Markdown the renderer couldn't draw: shown as its source, inside the reader. */
   markdownFailed: "This file is shown as its source: its preview couldn't be drawn.",
   /** An address elsewhere that carries a user name or a password: its host as text, no link. */
