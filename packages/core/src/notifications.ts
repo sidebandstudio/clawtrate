@@ -199,6 +199,17 @@ export function createNotifier(options: NotifierOptions) {
     options.clearTimer(timer);
     held.delete(key);
   };
+  // Looked at again when its wait ends: the bot switched off or brought on screen meanwhile, or
+  // the app on another gateway or not connected, and it isn't shown.
+  const stillDue = (notice: TaskNotice): boolean => {
+    const view = options.view();
+    return (
+      before?.connection.status === "connected" &&
+      before.connection.gatewayId === notice.gatewayId &&
+      !view.off.includes(notice.botId) &&
+      !(view.focused && view.onScreenBot === notice.botId)
+    );
+  };
   return {
     update(state: NoticeState): void {
       const notices = before ? noticesBetween(before, state, options.view()) : [];
@@ -211,7 +222,7 @@ export function createNotifier(options: NotifierOptions) {
         }
         const timer = options.setTimer(() => {
           held.delete(notice.taskKey);
-          options.show(notice);
+          if (stillDue(notice)) options.show(notice);
         }, NOTICE_SETTLE_MS);
         held.set(notice.taskKey, timer);
       }

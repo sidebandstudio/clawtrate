@@ -165,6 +165,38 @@ describe("the desktop host's notifications", () => {
     expect(written.at(-1)).toBe(JSON.stringify({ off: [] }));
   });
 
+  it("F-202 two quick presses keep both switches, each written after the one before", async () => {
+    const writes: string[] = [];
+    let finish: () => void = () => {};
+    const run = await host({
+      write: (text) => {
+        writes.push(text);
+        // The first write waits; the second press comes meanwhile.
+        return writes.length === 1
+          ? new Promise<void>((done) => (finish = done))
+          : Promise.resolve();
+      },
+    });
+    const first = run.notifications.setBot("marlow", false);
+    const second = run.notifications.setBot("pip", false);
+    await Promise.resolve();
+    expect(writes).toEqual([JSON.stringify({ off: ["marlow"] })]);
+    finish();
+    await first;
+    expect((await second).off).toEqual(["marlow", "pip"]);
+    expect(writes.at(-1)).toBe(JSON.stringify({ off: ["marlow", "pip"] }));
+  });
+
+  it("F-202 a switch the file couldn't keep changes nothing, and the next press still works", async () => {
+    let fail = true;
+    const run = await host({
+      write: () => (fail ? Promise.reject(new Error("disk full")) : Promise.resolve()),
+    });
+    await expect(run.notifications.setBot("pip", false)).rejects.toThrow("disk full");
+    fail = false;
+    expect((await run.notifications.setBot("marlow", false)).off).toEqual(["marlow"]);
+  });
+
   it("F-202 a switch the file couldn't keep changes nothing", async () => {
     const { notifications, changes } = await host({
       write: () => Promise.reject(new Error("disk full")),

@@ -48,6 +48,20 @@ export function notificationsNote(snapshot: Pick<NotificationsSnapshot, "system"
     : kept;
 }
 
+/**
+ * The bot whose conversation is on screen, for the host's focus rule: none while Routines or a
+ * failed conversation takes its place, while Settings covers the app, or while the one-pane
+ * layout shows the list.
+ */
+export function botOnScreen(view: {
+  botId: string | null;
+  conversationVisible: boolean;
+  covered: boolean;
+  listShown: boolean;
+}): string | null {
+  return view.conversationVisible && !view.covered && !view.listShown ? view.botId : null;
+}
+
 /** What a chosen notification opens here: its task, only while on the gateway it came from. */
 export function noticeOpening(
   target: NoticeTarget,

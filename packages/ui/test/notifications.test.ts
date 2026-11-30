@@ -11,7 +11,13 @@ import {
 } from "@clawtrate/core";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { NotificationsRow, NotificationsSwitch } from "../src/bots/NotificationsRow.tsx";
-import { arriveAtCard, noticeOpening, notificationsNote, takeCardArrival } from "../src/notify.ts";
+import {
+  arriveAtCard,
+  botOnScreen,
+  noticeOpening,
+  notificationsNote,
+  takeCardArrival,
+} from "../src/notify.ts";
 
 const ON: NotificationsSnapshot = { off: [], system: "on", platform: "darwin" };
 
@@ -106,5 +112,19 @@ describe("what a chosen notification opens", () => {
     expect(takeCardArrival("agent:pip:other")).toBe(false);
     expect(takeCardArrival("agent:otto:disk")).toBe(true);
     expect(takeCardArrival("agent:otto:disk")).toBe(false);
+  });
+});
+
+describe("which bot the host is told is on screen", () => {
+  const shown = { botId: "otto", conversationVisible: true, covered: false, listShown: false };
+
+  it("F-204 the bot whose conversation is on screen", () => {
+    expect(botOnScreen(shown)).toBe("otto");
+  });
+
+  it("F-204 none while the one-pane list, Settings or Routines stands in the conversation's place", () => {
+    expect(botOnScreen({ ...shown, listShown: true })).toBeNull();
+    expect(botOnScreen({ ...shown, covered: true })).toBeNull();
+    expect(botOnScreen({ ...shown, conversationVisible: false })).toBeNull();
   });
 });

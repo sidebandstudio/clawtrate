@@ -93,6 +93,8 @@ export function startNotifications(options: {
   let showing: string | null = null;
   let pending: NoticeTarget | null = null;
   let loaded = false;
+  /** The switch change under way; the next one starts after it. */
+  let switching: Promise<unknown> = Promise.resolve();
   // The notifications shown and not yet chosen, closed or failed: at most `MAX_NOTICES_SHOWN`,
   // the oldest closed first. Kept so each stays alive for its choice.
   const shown: { close(): void }[] = [];
@@ -174,19 +176,25 @@ export function startNotifications(options: {
     async setBot(rawId: unknown, rawOn: unknown): Promise<NotificationsSnapshot> {
       const id = parseBotId(rawId);
       if (id === null || typeof rawOn !== "boolean") throw new Error("invalid notification switch");
-      const next = rawOn
-        ? off.filter((each) => each !== id)
-        : off.includes(id)
-          ? off
-          : [...off, id];
-      if (next.length > MAX_NOTIFICATIONS_OFF)
-        throw new Error("Too many bots have notifications off on this device.");
-      if (next !== off) {
-        await options.file.write(JSON.stringify({ off: next }));
-        off = next;
-        options.changed(snapshot());
-      }
-      return snapshot();
+      // One change at a time, each from the one before it: two quick presses keep both, and
+      // their writes never share the file aside. A failed one doesn't stop the next.
+      const change = switching.then(async () => {
+        const next = rawOn
+          ? off.filter((each) => each !== id)
+          : off.includes(id)
+            ? off
+            : [...off, id];
+        if (next.length > MAX_NOTIFICATIONS_OFF)
+          throw new Error("Too many bots have notifications off on this device.");
+        if (next !== off) {
+          await options.file.write(JSON.stringify({ off: next }));
+          off = next;
+          options.changed(snapshot());
+        }
+        return snapshot();
+      });
+      switching = change.catch(() => {});
+      return change;
     },
     /** The bot whose conversation is on screen, from the window; anything else is none. */
     showing(raw: unknown): void {

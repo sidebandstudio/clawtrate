@@ -332,6 +332,39 @@ describe("one notification per event (section 2)", () => {
     expect(shown).toHaveLength(1);
   });
 
+  it("F-204 a Finished. isn't shown if its bot is brought on screen or switched off while it waits", () => {
+    let view: NoticeView = VIEW;
+    const shown: TaskNotice[] = [];
+    const timers: (() => void)[] = [];
+    const notifier = createNotifier({
+      view: () => view,
+      show: (notice) => shown.push(notice),
+      setTimer: (run) => timers.push(run),
+      clearTimer: () => {},
+    });
+    notifier.update(state({ marlow: [running(A)], pip: [running(B)] }));
+    notifier.update(
+      state({ marlow: [task(A, { status: "done" })], pip: [task(B, { status: "done" })] }),
+    );
+    view = { onScreenBot: "marlow", focused: true, off: ["pip"] };
+    for (const run of timers.splice(0)) run();
+    expect(shown).toEqual([]);
+  });
+
+  it("F-204 a Finished. isn't shown once the app is on another gateway or not connected", () => {
+    for (const next of [
+      state({ marlow: [task(A, { status: "done" })] }, { gatewayId: "b".repeat(64) }),
+      state({ marlow: [task(A, { status: "done" })] }, { status: "disconnected" }),
+    ]) {
+      const { shown, notifier, fire } = harness();
+      notifier.update(state(one(A, running())));
+      notifier.update(state(one(A, task(A, { status: "done" }))));
+      notifier.update(next);
+      fire();
+      expect(shown).toEqual([]);
+    }
+  });
+
   it("F-204 stopping drops the held notices and the state before", () => {
     const { shown, notifier, fire } = harness();
     notifier.update(state(one(A, running())));

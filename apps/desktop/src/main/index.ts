@@ -779,7 +779,8 @@ async function main(): Promise<void> {
       if (!window.isDestroyed()) window.webContents.send("clawtrate:notifications:open");
     },
   });
-  batchSnapshots(client.store.subscribe, (state) => notifications.update(state));
+  // Every state, not a batch of them: a run that starts and ends within one batch still notifies.
+  client.store.subscribe((state) => notifications.update(state));
   app.on("quit", () => notifications.stop());
   ipcMain.handle("clawtrate:notifications:get", () => notifications.get());
   ipcMain.handle("clawtrate:notifications:set", (_event, botId: unknown, on: unknown) =>
