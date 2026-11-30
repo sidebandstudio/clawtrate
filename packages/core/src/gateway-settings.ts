@@ -16,6 +16,17 @@ import { isCertainRefusal } from "./accounts-engine.ts";
 import { openClawAtLeast } from "./gateway-version.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
 import type { GatewayStamp } from "./types.ts";
+import {
+  MAX_INDEXED_SETTINGS,
+  rowOf,
+  searchSettings,
+  settingsOfSchema,
+  type SchemaSetting,
+  type SettingsSearch,
+} from "./gateway-schema.ts";
+
+/** The longest search kept for All OpenClaw settings. */
+export const MAX_SETTINGS_QUERY_CHARS = 80;
 
 /**
  * Where a settings screen was drawn: the gateway, the host's target and the connection's hello
@@ -261,10 +272,18 @@ const NOT_SENSITIVE_SUFFIXES = [
   "passwordfile",
 ];
 
-/** Whether OpenClaw treats the setting at `path` as a secret by its name. */
+/** Whether OpenClaw treats the setting at `path` as a secret by its name, or as a link that can carry one. */
 export function sensitiveSettingPath(path: string): boolean {
   const lower = path.toLowerCase();
   if (lower.includes("localservice.env.")) return true;
+  // Links OpenClaw redacts because they can carry a credential (`isSensitiveUrlConfigPath`, the
+  // same on 2026.10.6 and 2026.11.x).
+  if (
+    /\.(?:baseUrl|httpUrl|cdpUrl)$/.test(path) ||
+    path.endsWith(".request.proxy.url") ||
+    /^(?:nodeHost\.)?mcp\.servers\.(?:\*|[^.]+)\.url$/.test(path)
+  )
+    return true;
   if (NOT_SENSITIVE_SUFFIXES.some((suffix) => lower.endsWith(suffix))) return false;
   return SENSITIVE_KEY_PATTERNS.some((pattern) => pattern.test(path));
 }
@@ -446,6 +465,10 @@ export class GatewaySettingsEngine {
   private resets = 0;
   /** Taken before a save's fresh read, or a change's write, and held to its end: one at a time. */
   private writing = false;
+  /** The gateway's settings from its schema, read once per connection (by its socket number). */
+  private schema: { epoch: number; settings: SchemaSetting[] } | null = null;
+  /** Each listed setting's `reloadKind`, looked up when it is first shown on that connection. */
+  private readonly reloads = new Map<string, string | null>();
 
   private readonly ctx: GatewaySettingsContext;
 
@@ -1054,10 +1077,68 @@ export class GatewaySettingsEngine {
       });
   }
 
+  /**
+   * All OpenClaw settings: the settings that match `query`, each with its value only where it may
+   * be shown (a secret's, never), its reload kind, and whether a control is offered. Reads only.
+   */
+  async search(query: string, beforeSend?: (sent: boolean) => void): Promise<SettingsSearch> {
+    try {
+      return await this.searchNow(query, beforeSend);
+    } catch (error) {
+      throw kept(error, this.ctx.scrub, this.waitingValues());
+    }
+  }
+
+  private async searchNow(
+    query: string,
+    beforeSend?: (sent: boolean) => void,
+  ): Promise<SettingsSearch> {
+    if (!this.ctx.connected()) throw new Error("Not connected to the gateway.");
+    const resets = this.resets;
+    const epoch = this.ctx.socketEpoch();
+    beforeSend?.(false);
+    if (this.schema?.epoch !== epoch) {
+      const answer = await this.ctx.request("config.schema", {});
+      beforeSend?.(false);
+      if (this.resets !== resets || this.ctx.socketEpoch() !== epoch)
+        throw new Error("The connection changed before the settings were read.");
+      this.schema = { epoch, settings: settingsOfSchema(answer) };
+      this.reloads.clear();
+    }
+    const settings = this.schema.settings;
+    const found = searchSettings(settings, cut(query, MAX_SETTINGS_QUERY_CHARS));
+    const read = asRecord(await this.ctx.request("config.get", {}));
+    const config = asRecord(read?.config);
+    if (!read || !config || read.valid === false)
+      throw new Error("OpenClaw didn't provide its settings.");
+    await Promise.all(
+      found.shown
+        .filter((each) => !this.reloads.has(each.path))
+        .map(async (each) => {
+          const hint = await this.lookup(each.path);
+          if (this.reloads.size < MAX_INDEXED_SETTINGS)
+            this.reloads.set(each.path, hint.failed || hint.missing ? null : hint.kind);
+        }),
+    );
+    beforeSend?.(false);
+    if (this.resets !== resets || this.ctx.socketEpoch() !== epoch)
+      throw new Error("The connection changed before the settings were read.");
+    return {
+      rows: found.shown.map((each) =>
+        rowOf(each, valueAt(config, each.path), this.reloads.get(each.path) ?? null),
+      ),
+      groups: found.groups,
+      matched: found.matched,
+      total: settings.length,
+    };
+  }
+
   /** Another gateway is here: nothing staged or under way belongs to it. */
   reset(): void {
     this.resets += 1;
     this.writing = false;
+    this.schema = null;
+    this.reloads.clear();
     this.ctx.update(() => initialGatewaySettings);
   }
 

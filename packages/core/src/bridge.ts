@@ -94,6 +94,7 @@ import {
   MAX_SETTING_LABEL_CHARS,
   MAX_SETTING_VALUE_CHARS,
   settingPathProblem,
+  MAX_SETTINGS_QUERY_CHARS,
   type ReadValue,
   type SettingsStamp,
   type SettingValue,
@@ -490,6 +491,8 @@ export type BridgeCommand =
     }
   /** Save and restart: every waiting edit, in one write, on the connection the screen showed. */
   | { type: "saveGatewaySettings"; stamp: SettingsStamp }
+  /** All OpenClaw settings: the settings matching a search, read on the screen's connection. */
+  | { type: "searchGatewaySettings"; query: string; stamp: SettingsStamp }
   | { type: "discardGatewaySettings" }
   /** Keep one value of the conflict the screen showed: the other device's and the edit's own. */
   | {
@@ -1749,6 +1752,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     }
     case "saveGatewaySettings":
       return { type: "saveGatewaySettings", stamp: phoneStampOf(command.stamp) };
+    case "searchGatewaySettings":
+      if (typeof command.query !== "string" || command.query.length > MAX_SETTINGS_QUERY_CHARS)
+        throw new Error("invalid search");
+      return {
+        type: "searchGatewaySettings",
+        query: command.query,
+        stamp: phoneStampOf(command.stamp),
+      };
     case "discardGatewaySettings":
       return { type: "discardGatewaySettings" };
     case "settleGatewaySetting":
@@ -2948,6 +2959,8 @@ class ViewerSession implements BridgeSession {
         );
       case "saveGatewaySettings":
         return client.saveGatewaySettings(command.stamp);
+      case "searchGatewaySettings":
+        return client.searchGatewaySettings(command.query, command.stamp);
       case "discardGatewaySettings":
         return client.discardGatewaySettings();
       case "settleGatewaySetting":

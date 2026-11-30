@@ -453,6 +453,7 @@ import {
   type SettingsStamp,
   type SettingValue,
 } from "./gateway-settings.ts";
+import type { SettingsSearch } from "./gateway-schema.ts";
 import {
   UsageEngine,
   type UsageBusy,
@@ -9144,6 +9145,15 @@ export class ClawtrateClient {
     };
     guard(false);
     return guard;
+  }
+
+  /**
+   * All OpenClaw settings (gateway-settings.md section 5): the settings matching `query`, read
+   * from the gateway and on the connection the screen showed. A secret's value is never in it.
+   */
+  async searchGatewaySettings(query: string, stamp: SettingsStamp): Promise<SettingsSearch> {
+    const guard = await this.requireShownConnection(stamp);
+    return this.gatewaySettings.search(query, guard);
   }
 
   /** Discard every waiting edit; nothing is written. */
