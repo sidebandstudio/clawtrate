@@ -8,6 +8,7 @@
 //   one that tries to load from outside, one that tries to leave its frame, and one whose
 //   scripts try to reach the app. Their outside addresses are never answered by anything real:
 //   the checks answer every request themselves and count it.
+// - `page-frames`: five small pages in one message, more than are drawn at once.
 
 import {
   mapHistory,
@@ -19,7 +20,7 @@ import {
 } from "@clawtrate/core";
 import { OPEN_TASK } from "./data.ts";
 
-export const BOT_PAGE_SCENES = ["bot-pages", "page-fence"] as const;
+export const BOT_PAGE_SCENES = ["bot-pages", "page-fence", "page-frames"] as const;
 export type BotPageScene = (typeof BOT_PAGE_SCENES)[number];
 
 export const isBotPageScene = (value: string): value is BotPageScene =>
@@ -174,6 +175,16 @@ const FILES: Record<
   [id(11)]: { name: "loads.html", mimeType: "text/html", text: LOADS_PAGE },
   [id(12)]: { name: "moves.html", mimeType: "text/html", text: MOVES_PAGE },
   [id(13)]: { name: "reads.html", mimeType: "text/html", text: READS_PAGE },
+  ...Object.fromEntries(
+    [1, 2, 3, 4, 5].map((leg) => [
+      id(20 + leg),
+      {
+        name: `leg-${leg}.html`,
+        mimeType: "text/html",
+        text: `<!doctype html><title>Leg ${leg}</title><h1 style="font: 20px sans-serif">Leg ${leg}</h1>`,
+      },
+    ]),
+  ),
 };
 
 const attachment = (n: number, sizeBytes?: number) => {
@@ -210,6 +221,14 @@ function rows(scene: BotPageScene, start: number) {
     model: "scripted/dev-1",
     __openclaw: meta(`row-${seq}`, `run-pages-${seq}`, seq),
   });
+  if (scene === "page-frames")
+    return [
+      ask(1, 0, "One page for each leg, please."),
+      answer(2, 2, [
+        { type: "text", text: "One page a leg." },
+        ...[1, 2, 3, 4, 5].map((leg) => attachment(20 + leg)),
+      ]),
+    ];
   if (scene === "page-fence")
     return [
       ask(1, 0, "Make three test pages."),
@@ -233,6 +252,22 @@ function rows(scene: BotPageScene, start: number) {
       attachment(3, 3_355_443),
       attachment(4, 18_204),
       attachment(5, 8),
+    ]),
+    ask(5, 120, "How do I use it for three legs?"),
+    answer(6, 124, [
+      {
+        type: "text",
+        text: [
+          "Import it and ask for three parts:",
+          "",
+          "```python",
+          "from legs import STOPS, legs",
+          "",
+          "for leg in legs(STOPS, parts=3):",
+          '    print(" → ".join(stop.name for stop in leg))',
+          "```",
+        ].join("\n"),
+      },
     ]),
   ];
 }
