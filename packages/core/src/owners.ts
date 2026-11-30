@@ -173,7 +173,6 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   loads: { max: T, each: ID + SHORT, row: "bookkeeping" },
   deliveries: { max: T, each: ID, row: "bookkeeping" },
   historyTimers: { max: T, each: ID, row: "bookkeeping" },
-  resyncReasons: { max: T, each: ID + SHORT, row: "bookkeeping" },
   expiryTimers: { max: T, each: ID, row: "bookkeeping" },
   afterRunning: { max: T, each: ID, row: "bookkeeping" },
   afterAgain: { max: T, each: ID, row: "bookkeeping" },

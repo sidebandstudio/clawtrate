@@ -9,8 +9,7 @@ import { useContext, useEffect, useRef } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { ModelAllowedLine } from "../bots/ModelAllowedLine.tsx";
 import { CardThoughtContext, useCardEnv } from "./context.tsx";
-import { botFor, callRaw } from "./MessagedCard.tsx";
-import { STARTED_STATES } from "./model.ts";
+import { botFor, callRaw, NOT_LISTED_LINE, STARTED_STATES } from "./model.ts";
 import { CardFoot, Glyph, useAnnounce, useRawDisclosure } from "./parts.tsx";
 import { cardDomId } from "./placement.ts";
 import type { StepRawState } from "./useCards.ts";
@@ -94,8 +93,7 @@ export function StartedTaskCardView({ card, read }: { card: StartedTaskCard; rea
   // Made, and its brief never ran (2026.11.10's `sessions_create`): the task opens, and says so.
   if (card.firstRunFailed) note = "The task was made, but its first message didn't run.";
   else if (card.state === "starting") note = `${starter.name} is starting this task.`;
-  else if (card.state === "started")
-    note = "This task is not in the task list here, so it can't be opened from this card.";
+  else if (card.state === "started") note = NOT_LISTED_LINE;
   else if (card.state === "unknown")
     note = "The gateway's record of this call doesn't say whether the task started.";
   // A start the gateway's model allowlist refused, in plain words; its own words stay in Details.

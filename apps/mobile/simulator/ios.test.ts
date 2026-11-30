@@ -61,6 +61,7 @@ import { DETAIL_SHOWN_CHARS, detailText } from "../../../packages/ui/src/strip-d
 import { addressWords, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
 import { WebSocket, WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
+import { scriptedRoutine } from "../../../tools/dev-gateway/src/routines.ts";
 import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
 import { NO_REPLY_WRITTEN } from "../../../tools/dev-gateway/src/scripts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
@@ -1194,6 +1195,7 @@ describe("the iOS app", () => {
       waitFor({ id: "home" }, 20_000),
       tap({ id: "search-button" }),
       waitFor({ id: "search-field" }, 20_000),
+      notSee({ id: "search-field", text: "transcode" }),
       notSee(message),
       still,
       tap({ id: "search-cancel" }),
@@ -1910,6 +1912,46 @@ describe("the iOS app", () => {
       // The gateway's record as it was before (none deletes it), so the next read-only session
       // keeps its arrangement on the phone, as this one did.
       await keep(before, now);
+    }
+  });
+
+  it("on iPhone, Use another gateway lets go of what this phone read on that gateway: connected to it again, a task read before is unread again (#1200)", async () => {
+    const { key, title } = await gatewayTask("pip", "Forget reads");
+    await inject(key, "A note to read before forgetting.");
+    await gatewayCall("sessions.patch", { key, unread: true });
+    const row = (unread: boolean) => ({
+      id: `task-${lit(key)}`,
+      text: `${lit(title)}${unread ? ", unread" : ""}`,
+    });
+    try {
+      // Read on this read-only connection, kept on the phone: the gateway still calls it unread.
+      await steps("forget-reads-read", [
+        tap({ id: "bot-pip" }),
+        waitFor({ id: "bot-tasks-pip" }, 20_000),
+        waitFor(row(true), 60_000),
+        tap(row(true)),
+        waitFor("A note to read before forgetting\\.", 60_000),
+        tap({ id: "back" }),
+        waitFor(row(false), 20_000),
+        tap({ id: "back", text: "Back to bots" }),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+      // Forgotten, and connected again with the device token it kept: unread again.
+      await steps("forget-reads-again", [
+        tap({ id: "settings-button" }),
+        waitFor({ id: "settings" }, 20_000),
+        scrollTo({ id: "forget" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "forget" }),
+        ...typeAddress(gateway, env.token),
+        waitFor({ id: "home" }, 120_000),
+        tap({ id: "bot-pip" }),
+        waitFor({ id: "bot-tasks-pip" }, 20_000),
+        waitFor(row(true), 60_000),
+        tap({ id: "back", text: "Back to bots" }),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+    } finally {
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
     }
   });
 
@@ -2963,6 +3005,46 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-252: on iPhone, a bot's routines show the schedule, next run and live run history, with no Active switch on a read connection", async () => {
+    const name = "Phone routine check";
+    const instruction = "Check the morning notes.";
+    const { id } = await gatewayCall<{ id: string }>(
+      "cron.add",
+      scriptedRoutine(name, "pip", instruction),
+    );
+    const row = { id: `routine-${lit(id)}`, text: `${name}, Every hour, Next run, .+` };
+    try {
+      await steps("routine-detail", [
+        tap({ id: "bot-pip" }),
+        scrollTo({ id: "bot-routines" }, "DOWN"),
+        tap({ id: "bot-routines" }),
+        waitFor(row),
+        tap(row),
+        still,
+        see({ id: "routines-title", text: name }),
+        see("Schedule"),
+        see("Every hour"),
+        see("Next run"),
+        notSee({ id: "routine-active" }),
+        scrollTo({ text: lit(instruction) }, "DOWN"),
+        scrollTo({ text: "Run history" }, "DOWN"),
+        waitFor(lit("No runs yet.")),
+      ]);
+      await gatewayCall("cron.run", { id, mode: "force" });
+      await steps("routine-history", [
+        waitFor({ id: "routine-run-.*", text: ".*Succeeded.*" }, 60_000),
+        tap({ id: "back", text: "Back to routines" }),
+        waitFor(row),
+        tap({ id: "back" }),
+        waitFor({ id: "bot-tasks-pip" }),
+        tap({ id: "back", text: "Back to bots" }),
+        waitFor({ id: "home" }),
+      ]);
+    } finally {
+      await gatewayCall("cron.remove", { id }).catch(() => {});
+    }
+  });
+
   it("F-115: on iPhone, a file a bot attaches shows under its message with a document icon, its name and size, and Save opens the share sheet for it at once, from a file of the app's own that is gone once the sheet closes", async ({
     annotate,
   }) => {
@@ -3454,8 +3536,14 @@ describe("the iOS app", () => {
         },
         120_000,
       );
-      await storedAt(key, "#stream 20");
-      await expect(storedAt(key, queued)).rejects.toThrow();
+      // Read whole: the history that holds the first message has none with the cancelled words.
+      const history = await gatewayCall<{ messages?: unknown[] }>("chat.history", {
+        sessionKey: key,
+        limit: 40,
+      });
+      const held = (history.messages ?? []).map((message) => JSON.stringify(message));
+      expect(held.some((message) => message.includes("#stream 20"))).toBe(true);
+      expect(held.filter((message) => message.includes(queued))).toEqual([]);
     } finally {
       unhold();
       await front?.close();
@@ -4068,10 +4156,12 @@ describe("the iOS app", () => {
       );
       await steps("status-line", run.held["status-line"]);
       await shoot("status-line");
-      // The avatar moves and the light crosses the phrase: frames of the line differ.
+      // The avatar moves: frames of its own place differ, whatever the light across the phrase does.
       const shown = await layout();
-      const look = await moves(shown.get("running")![0]!, shown.get("transcript")![0]!.x2);
-      void annotate(`The status line: ${lookWords(look)}`);
+      const avatar = shown.get("running-avatar-live")?.[0];
+      if (!avatar) throw new Error("The status line shows no working avatar.");
+      const look = await moves(avatar, shown.get("transcript")![0]!.x2);
+      void annotate(`The status line's avatar: ${lookWords(look)}`);
       if (look.answer === "still")
         throw new Error(stillWords(look, (await layout()).has("running-avatar-live")));
       held.release();
@@ -4080,6 +4170,143 @@ describe("the iOS app", () => {
     } finally {
       held.release();
       await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+    }
+  });
+
+  it("F-090 F-102: on iPhone, a turn that fails ends in its card, the triangle, the bot couldn't finish it and the gateway's reason, then its run line with its action; Dismiss folds the card to its line, which opens it again", async () => {
+    const { key } = await gatewayTask("otto", "Endings check");
+    try {
+      // One file read, then the model request fails (the scripted model's `#model-error`).
+      await gatewayCall("chat.send", {
+        sessionKey: key,
+        message: "#read #model-error",
+        idempotencyKey: `ios-endings-${Date.now().toString(36)}`,
+      });
+      await until(
+        "the check's run to end",
+        async () => {
+          const row = (await sessions()).find((each) => each.key === key);
+          return row && !row.hasActiveRun && row.status !== "running" ? row : null;
+        },
+        180_000,
+      );
+      await steps("endings-card", [
+        tap({ id: "bot-otto" }),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        scrollTo({ id: "run-line" }, "DOWN", 120_000),
+        still,
+        see({ id: "turn-error-title", text: "Otto couldn't finish (this|an earlier) turn" }),
+        see({ id: "turn-error-reason", text: ".*scripted model was asked to fail.*" }),
+        see({ id: "run-line", text: "Failed.* · 1 action.*" }),
+      ]);
+      await shoot("turn-error");
+      await steps("endings-dismiss", [
+        tap({ id: "turn-error-dismiss" }),
+        waitFor({ id: "turn-error-line" }, 10_000),
+        notSee({ id: "turn-error" }),
+        tap({ id: "turn-error-line" }),
+        waitFor({ id: "turn-error" }, 10_000),
+        tap({ id: "back" }),
+        waitFor({ id: `task-${lit(key)}` }, 20_000),
+        tap({ id: "back" }),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+    } finally {
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+    }
+  });
+
+  it("F-119 F-121 F-122 F-123 F-124 F-125 F-440: on iPhone, a bot's message to another bot is its Messaged card with the recipient, the message's first line and Replied; touch and hold copies the message, a tap opens it to the message and the reply, and Open in goes to the recipient's Message from card, from where Back returns to the card still open, as the phone does when that task is deleted on the gateway", async ({
+    annotate,
+  }) => {
+    await firstRun("pip", annotate);
+    await firstRun("marlow", annotate);
+    const { key } = await gatewayTask("pip", "Messaged check");
+    // The task of Marlow's the message goes to: one the gateway can delete, as it can't a main task.
+    const there = await gatewayTask("marlow", "Messaged here");
+    // Pip messages it, and Marlow replies in the same call (the scripted model's `#message`).
+    const card = {
+      id: "messaged-toggle",
+      text: "Messaged Marlow: #reply Could you look over the plan\\? Replied\\.",
+    };
+    try {
+      await gatewayCall("chat.send", {
+        sessionKey: key,
+        message: `#message ${there.key}`,
+        idempotencyKey: `ios-messaged-${Date.now().toString(36)}`,
+      });
+      await until(
+        "the check's run to end",
+        async () => {
+          const row = (await sessions()).find((each) => each.key === key);
+          return row && !row.hasActiveRun && row.status !== "running" ? row : null;
+        },
+        // As long as a `#message` run may take: `SAME_CALL_RUN_MS` in tools/dev-gateway's scenarios.
+        300_000,
+      );
+      await steps("messaged-card", [
+        tap({ id: "bot-pip" }),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        scrollTo(card, "DOWN", TRANSCRIPT_SCROLL_MS),
+        still,
+        notSee({ id: "messaged-body" }),
+      ]);
+      await shoot("messaged-closed");
+      // F-440: a placeholder, read back first, makes a Copy that did nothing fail the check.
+      setPasteboard("Clawtrate messaged check: before Copy message");
+      expect(pasteboard()).toBe("Clawtrate messaged check: before Copy message");
+      await steps("messaged-hold", [
+        { longPressOn: card },
+        waitFor("Copy message", 10_000),
+        see("Copy raw"),
+        tap("Copy message"),
+        waitGone("Copy message", 10_000),
+      ]);
+      expect(pasteboard()).toBe("#reply Could you look over the plan?");
+      await steps("messaged-open", [
+        tap(card),
+        waitFor({ id: "messaged-reply" }, 10_000),
+        see({ id: "messaged-sent" }),
+        scrollTo({ id: "messaged-open" }, "DOWN"),
+      ]);
+      await shoot("messaged-open");
+      await steps("messaged-recipient", [
+        tap({ id: "messaged-open" }),
+        // Marlow's task, at the Message from Pip card of the run this message started, open.
+        waitFor({ id: "messaged-toggle", text: "Message from Pip: .*" }, 60_000),
+        still,
+        see({ id: "messaged-sent" }),
+      ]);
+      await shoot("messaged-recipient");
+      await steps("messaged-back", [
+        tap({ id: "back" }),
+        waitFor(card, 20_000),
+        see({ id: "messaged-reply" }),
+        scrollTo({ id: "messaged-open" }, "DOWN"),
+        tap({ id: "messaged-open" }),
+        waitFor({ id: "messaged-toggle", text: "Message from Pip: .*" }, 60_000),
+        still,
+      ]);
+      // Marlow's task deleted on the gateway while it shows: the phone goes back to Pip's chat,
+      // the card still open.
+      await gatewayCall("sessions.delete", { key: there.key, deleteTranscript: true });
+      await steps("messaged-gone", [
+        waitFor(card, 60_000),
+        see({ id: "messaged-reply" }),
+        notSee({ id: "messaged-toggle", text: "Message from Pip: .*" }),
+      ]);
+      await shoot("messaged-gone");
+      await steps("messaged-home", [
+        tap({ id: "back" }),
+        waitFor({ id: "bot-tasks-pip" }, 20_000),
+        tap({ id: "back" }),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+    } finally {
+      for (const each of [key, there.key])
+        await gatewayCall("sessions.delete", { key: each, deleteTranscript: true }).catch(() => {});
     }
   });
 });

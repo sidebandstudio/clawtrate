@@ -87,12 +87,6 @@
   margin: 0;
 }
 
-.computer-plugin-note {
-  max-width: 40ch;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-}
-
 .screen {
   position: relative;
   display: grid;

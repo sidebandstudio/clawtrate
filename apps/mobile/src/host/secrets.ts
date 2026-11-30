@@ -86,11 +86,23 @@ export function createSecrets(): Secrets {
     const lead = LEAD.exec(out)![0];
     const trail = TRAIL.exec(out.slice(lead.length))![0];
     let body = out.slice(lead.length, out.length - trail.length);
-    // The end of a credential where the excerpt starts, and its start where the excerpt ends.
-    const start = piece((form, length) => body.startsWith(form.slice(form.length - length)));
-    if (start) body = REDACTED + body.slice(start);
-    const end = piece((form, length) => body.endsWith(form.slice(0, length)));
-    if (end) body = body.slice(0, body.length - end) + REDACTED;
+    // The end of a credential where the excerpt starts, and its start where the excerpt ends. The
+    // gateway's marker stands apart by a space (" … "), so a piece is looked for past the white
+    // space first, then with it, as a credential with a space in it may have been cut there.
+    for (const space of new Set([/^\s*/u.exec(body)![0], ""])) {
+      const rest = body.slice(space.length);
+      const start = piece((form, length) => rest.startsWith(form.slice(form.length - length)));
+      if (!start) continue;
+      body = space + REDACTED + rest.slice(start);
+      break;
+    }
+    for (const space of new Set([/\s*$/u.exec(body)![0], ""])) {
+      const rest = body.slice(0, body.length - space.length);
+      const end = piece((form, length) => rest.endsWith(form.slice(0, length)));
+      if (!end) continue;
+      body = rest.slice(0, rest.length - end) + REDACTED + space;
+      break;
+    }
     return lead + body + trail;
   };
   generations.set(redact, () => generation);

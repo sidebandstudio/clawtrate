@@ -418,6 +418,48 @@ describe("opening a message result", () => {
     expect(all(renderer, "search-row-note")).toEqual([]);
   });
 
+  it("a second result of a task whose history is still loading keeps the task held for that load, and opens", async () => {
+    const asked = hit({
+      messageId: "u1",
+      role: "user",
+      timestamp: AT,
+      snippet: "Is the disk full?",
+    });
+    const { client, gateway } = await phone([hit(), asked]);
+    const read = gateway.handlers["chat.history"]!;
+    let release = () => {};
+    gateway.handlers["chat.history"] = (params) =>
+      (params as { sessionKey: string }).sessionKey === DISK
+        ? new Promise((resolve) => (release = () => resolve(read(params))))
+        : read(params);
+    const { renderer, opened, bridge } = await searchOn(client);
+    await type(renderer, "cache");
+    await act(() => sleep(PAUSE_MS + 50));
+    await settle(() => all(renderer, `search-option-message:${DISK}:u1`).length === 1);
+    await press(option(renderer, `message:${DISK}:b1`));
+    await settle(() => client.state.transcripts[DISK]?.status === "loading");
+    await press(option(renderer, `message:${DISK}:u1`));
+    expect(bridge).not.toContainEqual({ type: "closeSession", key: DISK });
+    await act(async () => release());
+    await settle(() => opened.length === 1);
+    expect(opened).toMatchObject([{ kind: "message", key: DISK, messageId: "u1" }]);
+  });
+
+  it("a history that loads before Search listens for it still opens the message", async () => {
+    const { client } = await phone([hit()]);
+    const { renderer, opened } = await searchOn(client);
+    await type(renderer, "cache");
+    await act(() => sleep(PAUSE_MS + 50));
+    await settle(() => all(renderer, `search-option-message:${DISK}:b1`).length === 1);
+    // Loaded within the press, before the screen has drawn "Opening…" and listens.
+    await act(async () => {
+      option(renderer, `message:${DISK}:b1`).props.onPress({ nativeEvent: {} });
+      await until(() => client.state.transcripts[DISK]?.status === "ready");
+    });
+    await settle(() => opened.length === 1);
+    expect(opened).toMatchObject([{ kind: "message", key: DISK, messageId: "b1" }]);
+  });
+
   it("in a task the phone already holds, opens at once, without asking for it again", async () => {
     const { client } = await phone([
       hit({ sessionKey: PLAN, sessionId: "s-plan", botId: "pip", messageId: "p1", role: "user" }),
@@ -767,6 +809,15 @@ describe("the chat a message result opened", () => {
   it("drops a jump still queued when another message is opened", async () => {
     const { renderer } = await openedAt("view first", (_, openAt) =>
       openAt({ messageId: "u1", said: "Opened Disk almost full, at the user message" }),
+    );
+    expect(moves()).toEqual([]);
+    expect(all(renderer, "message-ring")).toEqual([]);
+    expect(native.announced).toEqual([]);
+  });
+
+  it("leaves the reader where they are after a drag that came before the content reported", async () => {
+    const { renderer } = await openedAt("content a frame late", (drawn) =>
+      one(drawn, "transcript").props.onScrollBeginDrag(),
     );
     expect(moves()).toEqual([]);
     expect(all(renderer, "message-ring")).toEqual([]);

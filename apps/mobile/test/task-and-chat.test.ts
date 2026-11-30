@@ -361,8 +361,8 @@ const settle = (check: () => boolean) => act(() => until(check));
 /** Touch and hold, as iOS reports it: the press-in, then the long press. */
 const hold = (node: ReactTestInstance) =>
   act(async () => {
-    node.props.onPressIn?.();
-    node.props.onLongPress?.();
+    node.props.onPressIn?.({ nativeEvent: {} });
+    node.props.onLongPress?.({ nativeEvent: {} });
   });
 const choose = (sheet: Sheet, words: string) =>
   act(async () => sheet.choose(sheet.options.options.indexOf(words)));
@@ -432,7 +432,7 @@ describe("a task deleted while its chat is open beside the list", () => {
     await settle(() => all(drawn, "task-notice-text").length === 1);
     expect(entryOf(drawn, client).choices).not.toEqual({});
     refuse = false;
-    await act(async () => one(drawn, "task-notice-dismiss").props.onPress());
+    await act(async () => one(drawn, "task-notice-dismiss").props.onPress({ nativeEvent: {} }));
     await hold(one(drawn, `task-${KEY}`));
     await choose(native.sheets.at(-1)!, "Delete…");
     await answer("Delete");
@@ -499,7 +499,7 @@ const file = (name: string) => ({
 const picked = (name: string): Picked => ({ status: "picked", files: [file(name)] });
 /** "+" in the chat's composer, then Files in its sheet. */
 async function attach(drawn: Drawn) {
-  await act(async () => one(drawn, "attach").props.onPress());
+  await act(async () => one(drawn, "attach").props.onPress({ nativeEvent: {} }));
   const sheet = native.sheets.at(-1)!;
   await act(async () => {
     sheet.choose(2);
@@ -559,7 +559,7 @@ describe("a deleted task's chosen files (#53, #56)", () => {
   it("\"+\"'s sheet shares the one sheet: the list's takes its place, and leaving the chat doesn't close the list's", async () => {
     const { client, gateway } = await phone();
     const drawn = await draw(client);
-    await act(async () => one(drawn, "attach").props.onPress());
+    await act(async () => one(drawn, "attach").props.onPress({ nativeEvent: {} }));
     const plus = native.sheets.at(-1)!;
     await hold(one(drawn, `task-${BACKUPS}`));
     const taskSheet = native.sheets.at(-1)!;

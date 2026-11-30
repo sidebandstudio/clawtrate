@@ -1,0 +1,172 @@
+import {
+  gatewayStamp,
+  type BotRoutines,
+  type BridgeCommand,
+  type BridgeResultFor,
+  type ClawtrateState,
+  type Routine,
+  type RoutineRun,
+  type RoutineWrite,
+} from "@clawtrate/core";
+import type { Read } from "../../../../packages/ui/src/routines/read.ts";
+import {
+  ordered,
+  omittedWords,
+  scheduleLine,
+  nextRunWords,
+} from "../../../../packages/ui/src/routines/words.ts";
+import { shownStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { switchNote } from "../../../../packages/ui/src/routines/refusals.ts";
+
+export const ROUTINES_BACK = "Back to routines";
+export const HISTORY_BACK = "Back to run history";
+
+type Send = <C extends BridgeCommand>(command: C) => Promise<BridgeResultFor<C>>;
+
+export function routineList(
+  state: ClawtrateState["routines"],
+  botId: string,
+  read: Read<BotRoutines>,
+) {
+  const scoped = state.omitted > 0;
+  const all = scoped ? (read.status === "ready" ? read.value.routines : []) : state.routines;
+  const rows = ordered(all.filter((routine) => routine.botId === botId));
+  const omitted = scoped && read.status === "ready" ? read.value.omitted : state.omitted;
+  const loading =
+    state.status === "idle" || state.status === "loading" || (scoped && read.status === "loading");
+  const error =
+    state.status === "error"
+      ? {
+          text: rows.length ? "Couldn't refresh routines." : "Couldn't load routines.",
+          reason: state.error,
+          scoped: false,
+        }
+      : scoped && read.status === "error"
+        ? { text: "Couldn't load this bot's routines.", reason: read.error, scoped: true }
+        : null;
+  return {
+    rows,
+    loading: loading && error === null,
+    error,
+    empty: !loading && error === null && rows.length === 0 && omitted === 0,
+    omitted: omitted > 0 ? omittedWords(omitted) : null,
+  };
+}
+
+export function routineRow(
+  routine: Routine,
+  now: number,
+  redact: (text: string) => string,
+  redactExcerpt: (text: string) => string,
+) {
+  const title = redactExcerpt(routine.name);
+  const schedule = redact(scheduleLine(routine).text);
+  const next = redact(nextRunWords(routine, now));
+  const status = !routine.enabled ? "Paused" : null;
+  return {
+    title,
+    schedule,
+    next,
+    status,
+    spoken: [title, status, schedule, routine.enabled ? `Next run, ${next}` : next]
+      .filter(Boolean)
+      .join(", "),
+  };
+}
+
+export function runTask(state: ClawtrateState, run: RoutineRun) {
+  if (!run.sessionKey || state.discovery.status !== "ready") return undefined;
+  for (const bot of state.bots) {
+    const task = state.tasksByBot[bot.id]?.find((task) => task.key === run.sessionKey);
+    if (task) return task;
+  }
+  return undefined;
+}
+
+/** Include the connection's hello and the live cron changes that affect history. */
+export function runReadKey(connection: ClawtrateState["connection"], routine: Routine) {
+  return JSON.stringify([
+    connection.target,
+    connection.gatewayId,
+    connection.connectedAt,
+    routine.id,
+    routine.lastRunAt,
+    routine.runningAt,
+  ]);
+}
+
+export function sameRoutineConnection(drawn: ShownStamp, state: ClawtrateState) {
+  return (
+    state.connection.status === "connected" &&
+    drawn.target === state.connection.target &&
+    drawn.gatewayId === state.connection.gatewayId &&
+    drawn.connectedAt === state.connection.connectedAt
+  );
+}
+
+/** The scope and list version are checked again by core when the command arrives. */
+export function routineToggle(state: ClawtrateState, routine: Routine) {
+  const stamp = gatewayStamp(state.connection);
+  if (
+    state.connection.status !== "connected" ||
+    !state.connection.canAdmin ||
+    stamp.gatewayId === null ||
+    state.routines.status !== "loaded"
+  )
+    return null;
+  return {
+    id: routine.id,
+    botId: routine.botId,
+    scopedRevision: state.routines.omitted > 0 ? state.routines.revision : null,
+    listedOn: state.routines.listedOn,
+    stamp,
+    drawn: shownStamp(state.connection),
+  };
+}
+
+export async function toggleRoutine(
+  target: NonNullable<ReturnType<typeof routineToggle>>,
+  enabled: boolean,
+  getState: () => ClawtrateState,
+  send: Send,
+  redraw: (enabled: boolean | null, note: string | null) => void,
+  rereadBot: (() => void) | undefined,
+  redact: (text: string) => string,
+) {
+  const here = () => sameRoutineConnection(target.drawn, getState());
+  const state = getState();
+  const { routines } = state;
+  const latest = routines.routines.find((routine) => routine.id === target.id);
+  // Outside the retained list, only the bot's read at the current revision proves ownership.
+  const owned =
+    routines.omitted > 0
+      ? target.scopedRevision === routines.revision && (!latest || latest.botId === target.botId)
+      : latest?.botId === target.botId;
+  if (
+    !sameRoutineConnection(target.drawn, state) ||
+    !state.connection.canAdmin ||
+    routines.listedOn !== target.listedOn ||
+    !owned
+  )
+    return;
+  redraw(enabled, null);
+  let result: RoutineWrite;
+  try {
+    result = await send({
+      type: "setRoutineEnabled",
+      id: target.id,
+      enabled,
+      listedOn: target.listedOn,
+      stamp: target.stamp,
+    });
+  } catch (error) {
+    result = { status: "refused", error: error instanceof Error ? error.message : String(error) };
+  }
+  const note = switchNote(enabled ? "resume" : "pause", result);
+  redraw(null, note === null ? null : redact(note));
+  if (!here()) return;
+  // Core checks a lost cron.update reply against cron.get. Reload the list too, including
+  // if it answered with a job that did not show the change or this bot's list was capped.
+  if (result.status === "unknown") void send({ type: "refreshRoutines" }).catch(() => {});
+  if (result.status === "saved" || result.status === "unknown") rereadBot?.();
+}

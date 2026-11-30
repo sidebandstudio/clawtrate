@@ -26,6 +26,20 @@ export const FileIcon = (props: IconProps) => <Line d={ICON_PATHS.file} {...prop
 export const ArrowUpIcon = (props: IconProps) => <Line d={ICON_PATHS.arrowUp} {...props} />;
 export const PlusIcon = (props: IconProps) => <Line d={ICON_PATHS.plus} {...props} />;
 export const LinkIcon = (props: IconProps) => <Line d={ICON_PATHS.link} {...props} />;
+export const WarnIcon = (props: IconProps) => (
+  <Line d={ICON_PATHS.warn} {...props}>
+    {[ICON_PATHS.warnBar, ICON_PATHS.warnDot].map((d) => (
+      <Path
+        key={d}
+        d={d}
+        stroke={props.color}
+        strokeWidth={1.6}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    ))}
+  </Line>
+);
 
 export const SearchIcon = ({ color, size = 16 }: IconProps) => (
   <Line d={ICON_PATHS.search} color={color} size={size}>

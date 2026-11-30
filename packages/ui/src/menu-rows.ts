@@ -69,7 +69,8 @@ export function chosenText(
   if (row.kind === "bot" || row.kind === "routine") {
     const inserted = `${row.insert} `;
     return {
-      text: text.slice(0, at.start) + inserted + text.slice(caret).replace(/^\s+/, ""),
+      // The spaces after it give way to the one it brings; a line break stays.
+      text: text.slice(0, at.start) + inserted + text.slice(caret).replace(/^[^\S\r\n]+/, ""),
       caret: at.start + inserted.length,
     };
   }

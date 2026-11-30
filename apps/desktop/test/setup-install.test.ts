@@ -9,6 +9,7 @@
 // says what it would catch.
 
 import type { SetupInstall } from "@clawtrate/core";
+import { INSTALL_OPENCLAW_VERSION, INSTALL_OPENCLAW_VERSIONS } from "@clawtrate/core";
 import { spawn as nodeSpawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
@@ -661,7 +662,12 @@ describe("F-502 F-503: each failure, named, with what the attempt left", () => {
       expect(readFileSync(join(location, "Gateway profile", "notes.txt"), "utf8")).toBe("keep me");
       const awake = installer(stand);
       const saved = await awake.recovery();
-      expect(saved).toEqual({ id: original?.id, action: "staged", location: "staging" });
+      expect(saved).toEqual({
+        id: original?.id,
+        action: "staged",
+        location: "staging",
+        version: stand.pins.version,
+      });
       expect(await awake.run(() => {}, "continue", saved?.id)).toMatchObject({
         ok: false,
         failure: { kind: "restore" },
@@ -712,6 +718,8 @@ describe("F-502 F-503: each failure, named, with what the attempt left", () => {
         id: original?.id,
         action: "finish",
         location: "staging",
+        // The version its record names, while the record is there.
+        ...(cleared ? {} : { version: stand.pins.version }),
       });
       expect(await awake.run(() => {}, "continue", original?.id)).toMatchObject({ ok: false });
       expect(await awake.run(() => {}, "replace", original?.id)).toMatchObject({ ok: true });
@@ -3279,5 +3287,238 @@ describe("F-502 F-503: the CodeRabbit round's cases", () => {
     expect(installSupported(...(at("o'neil") as [string, string]))).toBe(false);
     expect(installSupported(...(at("a$b") as [string, string]))).toBe(false);
     expect(installSupported("relative", "/x")).toBe(false);
+  });
+});
+
+/**
+ * Each earlier pin's records under the next pin, set here, and under this build's own, so the
+ * cases hold whichever is current. The stand-in installs and reports the version its pins name.
+ */
+const EARLIER = [
+  { records: "2026.11.11", pin: "2026.11.12" },
+  { records: "2026.11.10", pin: "2026.11.12" },
+  { records: "2026.11.10", pin: INSTALL_OPENCLAW_VERSION },
+  { records: "2026.11.11", pin: INSTALL_OPENCLAW_VERSION },
+].filter(
+  ({ records, pin }, at, all) =>
+    records !== pin &&
+    all.findIndex((other) => other.records === records && other.pin === pin) === at,
+);
+
+/** An installer of the build whose pin is `version`: the stand-in's downloads, named for it. */
+const pinnedAs = (stand: StandIn, version: string, extra: Partial<InstallOptions> = {}) =>
+  installer(stand, { pins: { ...stand.pins, version }, ...extra });
+
+/** An attempt under `version`'s pin that the app quit after onboarding, before the service. */
+async function onboardedUnder(stand: StandIn, version: string) {
+  const stop = new AbortController();
+  const interrupted = pinnedAs(stand, version, {
+    signal: stop.signal,
+    run: async (request, check) => {
+      const result = await runner.run(request, check);
+      if (request.args.includes("onboard")) stop.abort();
+      return result;
+    },
+  });
+  expect((await runAll(interrupted)).outcome).toMatchObject({
+    ok: false,
+    failure: { kind: "service", cleanup: "kept" },
+  });
+}
+
+/** An early attempt's two records, as a build pinned to `own` and `there` would have left them. */
+function earlyLeftover(stand: StandIn, own: string, there = own) {
+  const at = layout(stand.place, stand.pins);
+  mkdirSync(join(stand.place.programDir, "bin"), { recursive: true });
+  writeFileSync(at.openclaw, "#!/bin/sh\n");
+  const id = "0c6b1a52-1111-4222-8333-944455556666";
+  writeFileSync(
+    stand.place.recordFile,
+    JSON.stringify({
+      id,
+      version: own,
+      profile: "clawtrate",
+      programDir: stand.place.programDir,
+      stateDir: stand.place.stateDir,
+      service: stand.place.service,
+      port: null,
+      stage: "installing",
+      lock: 1,
+    }),
+  );
+  writeFileSync(at.record, JSON.stringify({ id, version: there, profile: "clawtrate" }));
+  return { id, program: at.openclaw };
+}
+
+describe("#1343: an OpenClaw Clawtrate set up under an earlier pin is still its own", () => {
+  it("the pin is one of the versions setup installs or has installed, and none of those is taken out", () => {
+    expect(INSTALL_OPENCLAW_VERSIONS).toContain(INSTALL_OPENCLAW_VERSION);
+    expect(INSTALL_OPENCLAW_VERSIONS).toContain(PINS.version);
+    for (const shipped of ["2026.11.10", "2026.11.11", "2026.11.12"])
+      expect(INSTALL_OPENCLAW_VERSIONS).toContain(shipped);
+  });
+
+  describe.each(EARLIER)("records naming $records, under a pin of $pin", ({ records, pin }) => {
+    it.each(["running", "stopped"] as const)(
+      "(a, b) a completed install whose gateway is %s is proved: no card of an earlier setup, and the look's own card is shown",
+      async (state) => {
+        const stand = await make();
+        expect((await runAll(pinnedAs(stand, records))).outcome).toMatchObject({ ok: true });
+        if (state === "stopped") writeFileSync(join(stand.home, "stand-in-stopped"), "");
+        const later = pinnedAs(stand, pin);
+        // Without the rule: "can't tell what an earlier setup left" at the profile.
+        expect(await later.recovery()).toBeNull();
+        expect(await later.leftoverProgram()).toBeNull();
+        expect(json(stand.place.recordFile)).toMatchObject({
+          stage: "installed",
+          version: records,
+        });
+      },
+    );
+
+    it("(c) an early attempt is Clawtrate's own: proved, removed, and a new attempt installs the pin", async () => {
+      const stand = await make();
+      const left = earlyLeftover(stand, records);
+      const later = pinnedAs(stand, pin);
+      // Without the rule: an existing install, which setup won't replace.
+      expect(await later.site()).toBe("leftover");
+      expect(await later.leftoverProgram()).toBe(left.program);
+      expect(await later.recovery()).toBeNull();
+      expect((await runAll(later)).outcome).toMatchObject({ ok: true });
+      expect(json(stand.place.recordFile)).toMatchObject({ stage: "installed", version: pin });
+      expect(json(layout(stand.place, stand.pins).record).version).toBe(pin);
+      expect(json(stand.place.recordFile).id).not.toBe(left.id);
+    });
+
+    it("(d) an onboarded attempt offers Continue and Remove, and Continue finishes it as its own version from the program already there", async () => {
+      const stand = await make();
+      await onboardedUnder(stand, records);
+      const downloads = stand.requests.length;
+      const later = pinnedAs(stand, pin);
+      const found = await later.recovery();
+      // "replace": both Continue and Remove and start again are offered.
+      expect(found).toEqual({ id: expect.any(String), action: "replace", version: records });
+      const seen: SetupInstall[] = [];
+      expect(await later.run((step) => seen.push(step), "continue", found?.id)).toMatchObject({
+        ok: true,
+      });
+      // Nothing was downloaded: the program the earlier attempt installed is the one used.
+      expect(stand.requests).toHaveLength(downloads);
+      expect(seen).toContainEqual(expect.objectContaining({ step: 2, version: records }));
+      expect(seen.every((step) => step.version === undefined || step.version === records)).toBe(
+        true,
+      );
+      // Its gateway answered with the attempt's own version, and the records still name it.
+      expect(json(stand.place.recordFile)).toMatchObject({
+        id: found?.id,
+        stage: "installed",
+        version: records,
+      });
+      expect(json(layout(stand.place, stand.pins).record).version).toBe(records);
+      expect(await later.recovery()).toBeNull();
+    });
+
+    it("(d) Remove and start again on that attempt moves it to the Trash and installs the pin", async () => {
+      const stand = await make();
+      await onboardedUnder(stand, records);
+      const later = pinnedAs(stand, pin);
+      const found = await later.recovery();
+      const seen: SetupInstall[] = [];
+      expect(await later.run((step) => seen.push(step), "replace", found?.id)).toMatchObject({
+        ok: true,
+      });
+      expect(seen).toContainEqual(expect.objectContaining({ foldersTrashed: true }));
+      expect(existsSync(join(stand.root, "Trash", "Unfinished OpenClaw setup", "Program"))).toBe(
+        true,
+      );
+      expect(json(stand.place.recordFile)).toMatchObject({ stage: "installed", version: pin });
+      expect(json(layout(stand.place, stand.pins).record).version).toBe(pin);
+    });
+
+    it("(e) a removal of that attempt stopped part way still proves by its receipt, and Continue puts it back and finishes it", async () => {
+      const stand = await make();
+      await onboardedUnder(stand, records);
+      writeFileSync(join(stand.place.stateDir, "notes.txt"), "keep me");
+      const failing = pinnedAs(stand, records, {
+        trashSetup: async () => {
+          mkdirSync(stand.place.stateDir);
+          throw new Error("Trash unavailable");
+        },
+      });
+      const original = await failing.recovery();
+      expect(await failing.run(() => {}, "replace", original?.id)).toMatchObject({
+        ok: false,
+        failure: { kind: "trash" },
+      });
+      const later = pinnedAs(stand, pin);
+      // Without the rule: "can't tell what an earlier setup left" in the removal folder.
+      expect(await later.recovery()).toEqual({
+        id: original?.id,
+        action: "staged",
+        location: "staging",
+        version: records,
+      });
+      rmdirSync(stand.place.stateDir);
+      expect(await later.run(() => {}, "continue", original?.id)).toMatchObject({ ok: true });
+      expect(readFileSync(join(stand.place.stateDir, "notes.txt"), "utf8")).toBe("keep me");
+      expect(json(stand.place.recordFile)).toMatchObject({ stage: "installed", version: records });
+      expect(await later.recovery()).toBeNull();
+    });
+
+    it("(i) an install updated since it was set up is still proved, though its gateway reports the newer version", async () => {
+      const stand = await make();
+      expect((await runAll(pinnedAs(stand, records))).outcome).toMatchObject({ ok: true });
+      // OpenClaw updated in place: its gateway reports the newer version and its program changed.
+      writeFileSync(join(stand.home, "stand-in-gateway-version"), pin);
+      const entry = layout(stand.place, stand.pins).installedEntry;
+      writeFileSync(entry, readFileSync(entry, "utf8") + "# updated\n");
+      const later = pinnedAs(stand, pin);
+      expect(await later.recovery()).toBeNull();
+      expect(await later.leftoverProgram()).toBeNull();
+      // The records keep the version it was set up with; nothing rewrites them.
+      expect(json(stand.place.recordFile)).toMatchObject({ stage: "installed", version: records });
+    });
+  });
+
+  it.each(["2026.11.9", "2026.10.6"])(
+    "(f) records naming %s, which setup never installed, are refused as before",
+    async (other) => {
+      const stand = await make();
+      // A completed install and an onboarded attempt under that version: an earlier setup's.
+      expect((await runAll(pinnedAs(stand, other))).outcome).toMatchObject({ ok: true });
+      const later = pinnedAs(stand, "2026.11.12");
+      expect(await later.recovery()).toEqual({ action: "inspect", location: "profile" });
+      const onboarded = await make();
+      await onboardedUnder(onboarded, other);
+      expect(await pinnedAs(onboarded, "2026.11.12").recovery()).toEqual({
+        action: "inspect",
+        location: "profile",
+      });
+      const early = await make();
+      earlyLeftover(early, other);
+      const look = pinnedAs(early, "2026.11.12");
+      expect(await look.site()).toBe("exists");
+      expect(await look.leftoverProgram()).toBeNull();
+      expect(await look.discard()).toBe(false);
+      expect(existsSync(early.place.programDir)).toBe(true);
+    },
+  );
+
+  it("(g) records that each name a version setup has installed, but not the same one, are refused as before", async () => {
+    const stand = await make();
+    expect((await runAll(pinnedAs(stand, "2026.11.11"))).outcome).toMatchObject({ ok: true });
+    const marker = layout(stand.place, stand.pins).record;
+    writeFileSync(marker, JSON.stringify({ ...json(marker), version: "2026.11.10" }));
+    expect(await pinnedAs(stand, "2026.11.12").recovery()).toEqual({
+      action: "inspect",
+      location: "profile",
+    });
+    const early = await make();
+    earlyLeftover(early, "2026.11.10", "2026.11.11");
+    const look = pinnedAs(early, "2026.11.12");
+    expect(await look.site()).toBe("exists");
+    expect(await look.leftoverProgram()).toBeNull();
+    expect(await look.discard()).toBe(false);
+    expect(existsSync(early.place.programDir)).toBe(true);
   });
 });

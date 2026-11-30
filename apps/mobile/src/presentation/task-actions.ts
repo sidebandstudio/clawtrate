@@ -157,6 +157,8 @@ export function stillOn(
 /** A rename this phone sent: the row shows the new name at once. */
 export type Renaming = {
   key: string;
+  /** The session renamed: another under the same key keeps its own title. */
+  sessionId: string | null;
   /** The name as the gateway takes it: one line, trimmed. */
   label: string;
   /** The title the list had when the rename was sent. */
@@ -170,11 +172,11 @@ export const asLabel = (value: string) => value.replace(/\s+/g, " ").trim();
 /**
  * The title a row shows: while a rename is on its way, its new name; once the gateway took it,
  * still that name until the list's title moves off the one it had, to that name or to a rename
- * made elsewhere since.
+ * made elsewhere since. Only for the session renamed.
  */
 export function shownTitle(task: Task, renames: readonly Renaming[]): string {
   const renaming = renames.find((each) => each.key === task.key);
-  if (!renaming) return task.title;
+  if (!renaming || renaming.sessionId !== task.sessionId) return task.title;
   if (renaming.status === "sending") return renaming.label;
   return task.title === renaming.from ? renaming.label : task.title;
 }
@@ -203,6 +205,18 @@ export function shownArchived(
   gone: ReadonlyMap<string, number | null>,
 ): ArchivedTask[] {
   return tasks.filter((task) => !gone.has(task.key) || gone.get(task.key) !== task.archivedAt);
+}
+
+/**
+ * What stays gone after an Archived read: a row the read no longer lists has left the group, so a
+ * later archive of its task shows, also one with no time.
+ */
+export function stillGone(
+  gone: ReadonlyMap<string, number | null>,
+  read: readonly ArchivedTask[],
+): ReadonlyMap<string, number | null> {
+  const kept = [...gone].filter(([key]) => read.some((task) => task.key === key));
+  return kept.length === gone.size ? gone : new Map(kept);
 }
 
 /**

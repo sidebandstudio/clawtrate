@@ -69,6 +69,7 @@ import {
   shownArchived,
   shownTitle,
   spokenTaskWords,
+  stillGone,
   stillOn,
   TASK_ACTION_WORDS as W,
   taskSheet,
@@ -547,7 +548,13 @@ export function useTaskActions({
           setNotice(null);
           // This attempt, by itself: a later rename of the task takes its place, and what becomes
           // of this one then changes nothing.
-          const attempt: Renaming = { key: task.key, label, from: task.title, status: "sending" };
+          const attempt: Renaming = {
+            key: task.key,
+            sessionId: task.sessionId,
+            label,
+            from: task.title,
+            status: "sending",
+          };
           setRenames((all) => [...all.filter((each) => each.key !== task.key), attempt]);
           void run(W.renameFailed(task.title), async () => {
             try {
@@ -578,6 +585,7 @@ export function useTaskActions({
         now={now}
         onRead={(read) => {
           archivedRead.current = read;
+          if (read) setGone((all) => stillGone(all, read));
         }}
         onHold={(task, at) => {
           const why = notHere(at);

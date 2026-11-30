@@ -6,7 +6,7 @@
 // the desktop's name (`statusLineName`). While the running action's card can be brought into
 // view, the line is a button that does that without opening the card. At the largest text sizes
 // the phrase wraps. The run's lifecycle is announced as the desktop announces it, in the line's
-// words.
+// words; a run that ends in the failed turn's card is heard once, in the card's words.
 
 import { activeRun, type Bot, type Transcript } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
@@ -23,6 +23,7 @@ import {
   questionPending,
   statusLineName,
 } from "../../../../packages/ui/src/live.ts";
+import { failedSaid } from "../presentation/endings.ts";
 import type { RunningLine } from "../transcript.ts";
 import { S, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
@@ -216,23 +217,31 @@ export function StatusLine({
  * What the chat says of its run's lifecycle, and the run it follows: the one going on, or, once
  * none is, the one it followed last, whose end is said only as the gateway established it. Where
  * this phone can't answer, the line reads "Waiting for an answer" (`statusLineFor`), and so is
- * the wait said.
+ * the wait said. A failed run's card speaks for its end, as the desktop's alert does: its title
+ * and reason (`failedSaid`), in place of "couldn't finish".
  */
 function lifecycleSaid(
   name: string,
   transcript: Transcript,
   followed: string | null,
-): { words: string | null; follows: string | null } {
+): { words: string | null; follows: string | null; ended: boolean; card?: true } {
   const run = activeRun(transcript);
   if (run) {
     const words =
       run.state === "waiting" && !questionPending(transcript, run)
         ? `${name} is waiting for an answer`
         : lifecycleWords({ name }, run, undefined);
-    return { words, follows: run.id };
+    return { words, follows: run.id, ended: false };
   }
   const ended = transcript.runs.find((each) => each.id === followed);
-  return { words: ended ? lifecycleWords({ name }, undefined, ended) : null, follows: followed };
+  const said = ended && lifecycleWords({ name }, undefined, ended);
+  const card = said && ended.state === "failed" ? failedSaid(ended, transcript, name) : null;
+  return {
+    words: card ?? said ?? null,
+    follows: followed,
+    ended: !!said,
+    ...(card ? { card: true as const } : {}),
+  };
 }
 
 /**
@@ -244,20 +253,27 @@ export function useRunAnnouncement(
   name: string,
   transcript: Transcript | undefined,
   redact: (text: string) => string,
+  /** For the failed turn's card's words, whose reason core may have cut (`redactExcerpt`). */
+  excerpt: (text: string) => string = redact,
 ) {
   // What was last said, or shown once the history first loaded; undefined until then.
   const heard = useRef<string | null | undefined>(undefined);
   const followed = useRef<string | null>(null);
-  const loaded = transcript !== undefined && transcript.status !== "loading";
+  // The run whose end was said: it is said once, whatever its words become as history lands.
+  const endHeard = useRef<string | null>(null);
+  // A failed read is no history: the opening stays quiet until one loads.
+  const loaded = transcript !== undefined && transcript.status === "ready";
   useEffect(() => {
     if (!transcript || !loaded) return;
     const said = lifecycleSaid(name, transcript, followed.current);
     followed.current = said.follows;
-    const words = said.words === null ? null : redact(said.words);
+    if (said.ended && endHeard.current === said.follows) return;
+    const words = said.words === null ? null : (said.card ? excerpt : redact)(said.words);
     const opened = heard.current === undefined;
     if (words === heard.current) return;
     heard.current = words;
+    if (said.ended && words) endHeard.current = said.follows;
     if (words && !opened)
       AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
-  }, [name, transcript, loaded, redact]);
+  }, [name, transcript, loaded, redact, excerpt]);
 }

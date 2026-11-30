@@ -70,9 +70,3 @@ export function installTarget(
   if (platform === "linux" && glibc) return `linux-${cpu}`;
   return null;
 }
-
-/** Whether this Node.js runs on glibc: its report names the runtime's glibc version only there. */
-export function runsOnGlibc(): boolean {
-  const report = process.report?.getReport() as { header?: { glibcVersionRuntime?: string } };
-  return typeof report?.header?.glibcVersionRuntime === "string";
-}

@@ -334,8 +334,8 @@ async function hold(drawn: Drawn, id: string): Promise<Sheet | undefined> {
   const before = native.sheets.length;
   await act(async () => {
     const target = one(drawn, id);
-    target.props.onPressIn?.();
-    target.props.onLongPress?.();
+    target.props.onPressIn?.({ nativeEvent: {} });
+    target.props.onLongPress?.({ nativeEvent: {} });
   });
   return native.sheets.length > before ? native.sheets.at(-1) : undefined;
 }
@@ -382,9 +382,18 @@ describe("pinning and hiding a bot on Home, on a connection that writes", () => 
       cancelButtonIndex: 3,
     });
     expect(sheet.options.message).toBeUndefined();
+    // The gateway holds the write until the tile has been looked at.
+    const write = later();
+    const set = made.gateway.handlers["users.prefs.set"]!;
+    made.gateway.handlers["users.prefs.set"] = async (params) => {
+      await write.promise;
+      return set(params);
+    };
     await choose(sheet, "Pin");
     // At once, before the gateway has answered.
     expect(where(drawn)).toEqual({ pinned: ["otto"], rows: ["pip"] });
+    expect(made.kept.prefs).toBeUndefined();
+    write.release();
     await settle(() => made.client.state.sidebar?.prefs?.pins.includes("otto") === true);
     expect(made.kept.prefs).toMatchObject({ pins: ["otto"] });
     expect(drawn.commands.filter((c) => c.type === "changeSidebar")).toEqual([
@@ -442,9 +451,9 @@ describe("pinning and hiding a bot on Home, on a connection that writes", () => 
     const drawn = await draw(made.client);
     await act(async () => {
       const row = one(drawn, "bot-otto");
-      row.props.onPressIn();
+      row.props.onPressIn({ nativeEvent: {} });
       one(drawn, "home").props.onScroll();
-      row.props.onLongPress();
+      row.props.onLongPress({ nativeEvent: {} });
     });
     expect(native.sheets).toEqual([]);
   });
@@ -454,13 +463,13 @@ describe("pinning and hiding a bot on Home, on a connection that writes", () => 
     const drawn = await draw(made.client);
     const sheet = (await hold(drawn, "bot-otto"))!;
     await swipe(drawn, "pip", -120);
-    const pin = one(drawn, "swipe-pin-pip").props.onPress as () => void;
+    const pin = one(drawn, "swipe-pin-pip").props.onPress as (event: unknown) => void;
     made.id.value = "gateway-b";
     made.gateway.dropAll();
     await settle(() => made.client.state.connection.gatewayId === "gateway-b");
     expect(native.dismissed).toBe(1);
     await choose(sheet, "Pin");
-    await act(async () => pin());
+    await act(async () => pin({ nativeEvent: {} }));
     expect(prefsSet(made)).toEqual([]);
     expect(textOf(one(drawn, "task-notice-text"))).toMatch(/^The connection changed/);
     expect(where(drawn)).toEqual({ pinned: [], rows: ["otto", "pip"] });
@@ -488,6 +497,10 @@ describe("hiding a bot", () => {
     await settle(() => !has(drawn, "hidden-toggle"));
     expect(where(drawn)).toEqual({ pinned: [], rows: ["otto", "pip"] });
     expect(made.kept.prefs).toMatchObject({ hidden: [] });
+    // Hidden again, the section comes back folded.
+    await choose((await hold(drawn, "bot-otto"))!, "Hide from sidebar");
+    await settle(() => has(drawn, "hidden-toggle"));
+    expect(one(drawn, "hidden-toggle").props.accessibilityState).toEqual({ expanded: false });
   });
 
   it("F-027: with every bot hidden, Home shows Show hidden bots", async () => {
@@ -693,6 +706,45 @@ describe("a choice, checked again when it is made", () => {
     ).toHaveLength(0);
     made.gateway.handlers["users.prefs.get"] = answer;
     changedElsewhere(made, undefined);
+    await settle(() => client.state.sidebar?.status === "ok");
+    expect((await hold(drawn, "bot-otto"))!.options.options).toEqual([
+      "New task",
+      "Pin",
+      "Hide from sidebar",
+      "Cancel",
+    ]);
+  });
+});
+
+describe("a refresh of Home after the first read of the preferences failed", () => {
+  it("F-014: reads them again, so Pin and Hide are offered once the gateway answers", async () => {
+    const made = prefsGateway();
+    const answer = made.gateway.handlers["users.prefs.get"]!;
+    // A refusal core doesn't ask again by itself.
+    made.gateway.handlers["users.prefs.get"] = () => {
+      throw new GatewayError({ code: "FORBIDDEN", message: "refused" });
+    };
+    const { client } = await openTask({ gateway: made.gateway, key: OTTO_TASK });
+    clients.push(client);
+    await until(
+      () =>
+        client.state.connection.gatewayId === "gateway-a" &&
+        made.gateway.calls("users.prefs.get").length > 0,
+    );
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    expect(client.state.sidebar?.status).toBe("unknown");
+    const drawn = await draw(client);
+    made.gateway.handlers["users.prefs.get"] = answer;
+    // Nothing reads them again by itself.
+    const reads = made.gateway.calls("users.prefs.get").length;
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 100)));
+    expect(made.gateway.calls("users.prefs.get")).toHaveLength(reads);
+    expect(client.state.sidebar?.status).toBe("unknown");
+    // Home pulled down, with no event from the gateway.
+    const home = drawn.renderer.root.find(
+      (node) => (node.type as unknown) === "ScrollView" && node.props.refreshControl,
+    );
+    await act(async () => home.props.refreshControl.props.onRefresh());
     await settle(() => client.state.sidebar?.status === "ok");
     expect((await hold(drawn, "bot-otto"))!.options.options).toEqual([
       "New task",

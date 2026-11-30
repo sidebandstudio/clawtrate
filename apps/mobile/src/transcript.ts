@@ -7,19 +7,24 @@
 // design says; it is not drawn here. A run that is going on shows its streaming
 // text and says what it does in the status line's words, in the past tense
 // while the connection is lost or closed, and the history that lands when it
-// ends replaces both. History's row of its reply, read before then, gives up
+// ends replaces both. A bot's message to another bot is its Messaged card in its call's place,
+// and a message from another bot is its "Message from" card, or line where it started no run here
+// (presentation/messaged.ts). History's row of its reply, read before then, gives up
 // the reply's text where its place ties it to the run (`replyRow`), as on the
 // desktop: the reply is drawn once, as the live text. An ended run's reply stays
 // the live text until history holds a row at its place (`replyAwaited`), so it
 // never leaves the screen between the run's end and that read (#1284).
 // A message the engine cut or the gateway truncated, and
-// earlier messages not loaded, are said. Each item's rows are kept while it and what they're
-// read from stay the same (`itemRows`), so a draw while a reply streams reads only what changed.
-// Pure, so the unit tests cover it.
+// earlier messages not loaded, are said. How a run ended goes under its turn, before your next
+// message, once history holds it (presentation/endings.ts): a failed run's row that only repeats
+// its error is left to its card, and a reply a stop or a failure cut off says "Incomplete". Each
+// item's rows are kept while it and what they're read from stay the same (`itemRows`), so a draw
+// while a reply streams reads only what changed. Pure, so the unit tests cover it.
 
 import {
   activeRun,
   callFromBlock,
+  type Bot,
   foldLineOf,
   groupFeed,
   lineOf,
@@ -29,6 +34,7 @@ import {
   replyRow,
   type ActionCall,
   type FeedEntry,
+  type InterSessionMessage,
   type ReadingContext,
   type ChatFile,
   type ReplyReference,
@@ -41,10 +47,12 @@ import {
 } from "@clawtrate/core";
 import { actionWords, isTerminal } from "@clawtrate/core";
 import { redactCall } from "./presentation/action-details.ts";
+import { ENDING_WORDS, endPlaces, endingRows, type EndingRow } from "./presentation/endings.ts";
 import { CONVERSATION_WORDS, stampBefore } from "./presentation/conversation-words.ts";
 import { createKept } from "./presentation/kept.ts";
+import { isMessagedStep } from "./presentation/messaged.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
-import { statusLineFor, type AvatarState } from "../../../packages/ui/src/live.ts";
+import { replyCutOff, statusLineFor, type AvatarState } from "../../../packages/ui/src/live.ts";
 import { STATE_WORDS } from "./presentation/summary.ts";
 
 export type ChatRow =
@@ -75,6 +83,13 @@ export type ChatRow =
       /** Its call, or a fold's calls in order: what it opens to. */
       calls: readonly ActionCall[];
     }
+  /** A bot's message to another bot: its Messaged card, by the call's id (F-119, F-439). */
+  | { kind: "messaged"; id: string; callId: string }
+  /**
+   * A message from another bot: the "Message from" card of the run it started, by that run's id,
+   * or a line when it started none (F-125).
+   */
+  | { kind: "received"; id: string; itemId: string; runId: string | null }
   | {
       kind: "event";
       id: string;
@@ -88,7 +103,9 @@ export type ChatRow =
   /** A message the engine cut or the gateway truncated, or earlier messages not loaded. */
   | { kind: "note"; id: string; text: string }
   /** A run going on now: the status line (`RunningLine`). */
-  | ({ kind: "running"; id: string } & RunningLine);
+  | ({ kind: "running"; id: string } & RunningLine)
+  /** How a run ended: the stop's note or the failed turn's card, then its run line. */
+  | EndingRow;
 
 /**
  * The status line of a run going on now (conversation.md, section 5): what it is doing, in the
@@ -167,7 +184,10 @@ function entriesOf(
       });
     } else {
       const found = index.get(block.callId);
-      entries.push({ type: "action", call: callFromBlock(block, found?.step, found?.run) });
+      // A message to another bot is its card in the column: it never folds (7.4, section 10).
+      if (isMessagedStep(found?.step))
+        entries.push({ type: "card", id: block.callId, ref: { text: "" } });
+      else entries.push({ type: "action", call: callFromBlock(block, found?.step, found?.run) });
     }
   });
   return entries;
@@ -304,8 +324,15 @@ function rowsOf(
   ctx: ReadingContext,
   link: Link,
   given: number,
+  incoming: Incoming | undefined,
 ): ChatRow[] {
   const rows: ChatRow[] = [];
+  // Another bot's message is drawn as it came, never as yours or the bot's own words.
+  if (incoming) {
+    rows.push({ kind: "received", id: item.id, itemId: item.id, runId: incoming.runId });
+    rows.push(...noteRow(item));
+    return rows;
+  }
   if (item.role === "system") {
     const texts = item.blocks.map((block) => (block.kind === "text" ? block.text : ""));
     const text = (item.gatewayEvent ? (texts[0] ?? "") : texts.join(" ")).trim();
@@ -356,6 +383,8 @@ function rowsOf(
         spoken: line.spoken,
         calls: [call],
       });
+    } else if (group.type === "card") {
+      turn.push({ kind: "messaged", id: group.key, callId: group.key });
     } else if (group.type === "fold") {
       const calls = group.members.map((member) => seen(member.call, link));
       const line = foldLineOf(calls, ctx);
@@ -367,12 +396,21 @@ function rowsOf(
   return rows;
 }
 
+/** A message from another session, and the run it started here, if one did. */
+type Incoming = { message: InterSessionMessage; runId: string | null };
+
 /**
  * Each item's rows, kept while the item and what else they're read from are the same: the reply
  * block the live row draws, the connection, the reading's context, and each call's step, its run
  * and what the run says of it (`callFromBlock`).
  */
 const itemRows = createKept<TranscriptItem, ChatRow[]>();
+
+/**
+ * What the chat's endings read: whether Try again is offered (the connection writes to the
+ * gateway the chat was opened on), and the bots, to name the other bots' runs a stop stopped.
+ */
+export type Ends = { writes?: boolean; bots?: readonly Pick<Bot, "id" | "name">[] };
 
 export function chatRows(
   task: Task,
@@ -381,18 +419,38 @@ export function chatRows(
   now: number,
   link: Link,
   scrub?: Scrub,
+  ends: Ends = {},
 ): ChatRow[] {
   const rows: ChatRow[] = [];
+  const places = endPlaces(transcript);
+  const ended = (runs: readonly Run[] | undefined) =>
+    (runs ?? []).flatMap((run) =>
+      endingRows(run, transcript, botName, ends.writes ?? false, ends.bots),
+    );
   if (transcript.hasMore)
     rows.push({ kind: "note", id: "earlier", text: CONVERSATION_WORDS.earlier });
   const ctx = readingContextOf(transcript);
   const index = stepIndex(transcript.runs);
+  // Messages from other sessions by their item, each with the run it started here (`anchorItemId`).
+  const started = new Map(
+    transcript.runs.flatMap((run) => (run.anchorItemId ? [[run.anchorItemId, run.id]] : [])),
+  );
+  const incoming = new Map(
+    transcript.interSession.map((message) => [
+      message.itemId,
+      { message, runId: started.get(message.itemId) ?? null },
+    ]),
+  );
   const active = activeRun(transcript);
   // History's block of the reply the live row draws, known by where it stands, never by its
   // words: left out, so the reply stays the live row the person was reading.
   const reply = active ? replyRow(active, transcript.items) : null;
   let previous: number | null = null;
   for (const item of transcript.items) {
+    // The runs whose turn this message of yours follows end first.
+    rows.push(...ended(places.before.get(item.id)));
+    // A failed run's row that only repeats its error: its card says it, once.
+    if (places.echoes.has(item.id)) continue;
     const at = item.timestamp;
     if (stampBefore(previous, at))
       rows.push({ kind: "stamp", id: `stamp:${item.id}`, text: stampTime(at!, now) });
@@ -410,16 +468,22 @@ export function chatRows(
         found?.run.origin,
       ];
     });
+    const from = incoming.get(item.id);
     const read = [
       given,
+      from?.message,
+      from?.runId,
       link.connected,
       transcript.mcpTools,
       transcript.builtinTools,
       transcript.workspaceRoot,
       ...steps,
     ];
-    rows.push(...itemRows(item, null, read, () => rowsOf(item, index, ctx, link, given)));
+    rows.push(...itemRows(item, null, read, () => rowsOf(item, index, ctx, link, given, from)));
+    if (places.incomplete.has(item.id))
+      rows.push({ kind: "note", id: `incomplete:${item.id}`, text: ENDING_WORDS.incomplete });
   }
+  rows.push(...ended(places.before.get(null)));
   // What a run has written, before it lands in history: the run going on, and each run that
   // ended whose reply history holds no row for yet (`replyAwaited`), as the desktop holds them
   // (`heldByEngine`). The row keeps its id as the run ends, so it stays where it was.
@@ -433,6 +497,9 @@ export function chatRows(
         id: `shortened:live:${run.id}`,
         text: CONVERSATION_WORDS.shortened,
       });
+    // A reply a stop or a failure cut off keeps its text, and says so (F-433).
+    if (replyCutOff(run))
+      rows.push({ kind: "note", id: `incomplete:live:${run.id}`, text: ENDING_WORDS.incomplete });
   }
   const running = runningWords(task, transcript, botName, link, scrub);
   if (running) rows.push({ kind: "running", id: "running", ...running });

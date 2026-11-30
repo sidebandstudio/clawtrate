@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createBridgeSession } from "../src/bridge.ts";
-import {
-  ClawtrateClient,
-  defaultApprovalInstructions,
-  MAX_SESSION_PAGES,
-  REQUESTED_SCOPES,
-} from "../src/client.ts";
+import { ClawtrateClient, defaultApprovalInstructions, MAX_SESSION_PAGES } from "../src/client.ts";
+import { READ_SCOPES } from "../src/scopes.ts";
 import {
   deferred,
   FakeGateway,
@@ -40,7 +36,7 @@ async function connected(gateway = new FakeGateway(), storage = memoryStorage())
 describe("requested scopes (B1)", () => {
   it("requests exactly operator.read on first pairing", async () => {
     const { gateway } = await connected();
-    expect(connectParams(gateway).scopes).toEqual([...REQUESTED_SCOPES]);
+    expect(connectParams(gateway).scopes).toEqual([...READ_SCOPES]);
     expect(connectParams(gateway).auth?.token).toBe("bootstrap");
   });
 

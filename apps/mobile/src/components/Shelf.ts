@@ -106,6 +106,13 @@ export function useShelf(chat: {
     const copies = await attached.copy(files).catch(() => {
       throw new Error(SHELF_WORDS.notCopied);
     });
+    // The chat may have gone, left the front or moved to another gateway while they were copied:
+    // the message stays held, as a press then would have left it.
+    const moved = elsewhere(now.opened, gatewayStamp(client.store.get().connection));
+    if (!mounted.current || AppState.currentState !== "active" || moved) {
+      copies.discard();
+      return moved ? note(messageId, COMPOSER_WORDS.elsewhere) : undefined;
+    }
     const back = await send({ type: "takeBackMessage", key: now.taskKey, messageId }).catch(
       (error: unknown) => {
         copies.discard();
@@ -123,8 +130,9 @@ export function useShelf(chat: {
     const quote = named
       ? { ...named, sender: scrubText(named.sender, redact), text: scrubText(named.text, redact) }
       : (pressed?.quote ?? null);
-    // All of it at once, so Send never goes with part of it; anything typed meanwhile stays after it.
-    if (mounted.current) latest.current.onEdited(quote);
+    // All of it at once, so Send never goes with part of it; anything typed meanwhile stays after it,
+    // and a reply chosen meanwhile stays the reply.
+    if (mounted.current) latest.current.onEdited(latest.current.replying === null ? quote : null);
     copies.keep(key, back.attachments);
     const put = returnedDraft({ text: drafts.get(key), chip: drafts.chip(key) }, [{ words, chip }]);
     drafts.set(key, put.text, put.chip);

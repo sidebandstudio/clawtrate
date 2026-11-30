@@ -215,10 +215,19 @@ export function Search({
       said: open.said,
     });
   };
-  // While its history loads, each change to what the phone holds is checked.
+  // While its history loads, each change to what the phone holds is checked, and what it holds
+  // once listening: a history that loaded before then says so to no listener.
   useEffect(() => {
     if (opening?.status !== "loading" || opening.reread) return;
-    return client.store.subscribe(() => finishOpening(opening));
+    let listening = true;
+    const stop = client.store.subscribe(() => finishOpening(opening));
+    void Promise.resolve().then(() => {
+      if (listening) finishOpening(opening);
+    });
+    return () => {
+      listening = false;
+      stop();
+    };
   });
 
   const failedOpen = (open: Opening, error: unknown) => {
@@ -267,8 +276,10 @@ export function Search({
         };
         showOpening(next);
         if (gone) return letGo();
-        // The task's history, if the phone doesn't hold it yet; Home stays as it was meanwhile.
-        if (current.transcripts[open.hit.key]) {
+        // The task's history, if the phone doesn't hold it loaded yet; Home stays as it was
+        // meanwhile. One still loading is held, so its load goes on to the end.
+        const transcript = current.transcripts[open.hit.key];
+        if (transcript && transcript.status !== "loading") {
           letGo();
           return finishOpening(next);
         }

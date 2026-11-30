@@ -15,7 +15,6 @@ import {
   type ClawtrateState,
   type ConnectionState,
   type Task,
-  type Transcript,
 } from "@clawtrate/core";
 import { gatewayLabel, rowTime } from "../../../../packages/ui/src/format.ts";
 import { findIn, indexLinks } from "../../../../packages/ui/src/search/match.ts";
@@ -44,13 +43,15 @@ import {
   type MessagesState,
   type OpeningHit,
 } from "../../../../packages/ui/src/search/rules.ts";
+import { withoutSaidErrors } from "../../../../packages/ui/src/live.ts";
 import { asksMessages, sameConnection, switchedGateway, type Scope } from "../search.ts";
+import { scrubText } from "./action-details.ts";
 
 /**
- * What this phone's chat draws of a task's history: all of it, a failed run's error row too, since
- * no card says it here (the desktop's card does, `withoutSaidErrors`).
+ * What this phone's chat draws of a task's history: all of it but a failed run's error row, which
+ * its card says, as the desktop's does (`withoutSaidErrors`).
  */
-export const drawnHere = (transcript: Transcript): Transcript => transcript;
+export const drawnHere = withoutSaidErrors;
 
 /** The phone's own words for its search. */
 export const SEARCH_SCREEN_WORDS = {
@@ -263,7 +264,8 @@ export function searchView(input: SearchInput): SearchView {
     const rows = Object.values(listedTasks(state, kept))
       .flat()
       .flatMap((task): SearchRow[] => {
-        const title = redact(task.title);
+        // Core cuts a title, perhaps through a credential, so its edges are scrubbed too.
+        const title = redactExcerpt(task.title);
         const mark = findIn(title, query);
         if (!mark) return [];
         const when = rowTime(task.updatedAt, now);
@@ -350,14 +352,17 @@ export function searchView(input: SearchInput): SearchView {
 
   if (shows.includes("links")) {
     const rows = indexLinks(state.transcripts, drawnHere).flatMap((link): SearchRow[] => {
-      const address = redact(link.address);
+      // Scrubbed as an action's text is (`scrubText`), so an address that carries a credential
+      // percent-encoded goes whole before it is matched, drawn or said. The key keeps the address
+      // as written, so two such links stay two rows.
+      const address = scrubText(link.address, redact);
       if (!address.toLowerCase().includes(query.toLowerCase())) return [];
       const task = taskByKey.get(link.sessionKey);
       const botId = task?.botId ?? link.sessionKey.split(":")[1] ?? "";
-      const title = redact(task?.title ?? link.sessionKey);
+      const title = redactExcerpt(task?.title ?? link.sessionKey);
       return [
         {
-          key: `link:${link.sessionKey}:${link.messageId}:${link.address}`,
+          key: `link:${link.sessionKey}:${link.messageId}:${redact(link.address)}`,
           kind: "link",
           botId: null,
           first: link.host === null ? address : redact(link.host),

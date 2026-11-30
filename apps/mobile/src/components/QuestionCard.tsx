@@ -437,7 +437,7 @@ function Pending({
             accessibilityLabel={dismissName(name, several)}
             accessibilityState={{ disabled: busy }}
             hitSlop={(TOUCH.taskRow - TOUCH.roundButton) / 2}
-            onPress={dismiss}
+            onPress={() => dismiss()}
             style={({ pressed }) => ({
               width: TOUCH.roundButton,
               height: TOUCH.roundButton,
@@ -562,7 +562,7 @@ function Pending({
                     accessibilityState={{ disabled: !typed || busy }}
                     disabled={!typed}
                     hitSlop={(TOUCH.taskRow - TOUCH.roundButton) / 2}
-                    onPress={answer}
+                    onPress={() => answer()}
                     style={{
                       width: TOUCH.roundButton,
                       height: TOUCH.roundButton,

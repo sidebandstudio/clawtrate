@@ -497,8 +497,6 @@ import {
   type Transcript,
 } from "./types.ts";
 
-/** A read-only connection's scopes. Every connect asks for these until write access is approved. */
-export const REQUESTED_SCOPES = ["operator.read"] as const;
 /** Why forgetting a gateway was refused: another viewer chose a different one meanwhile. */
 export const GATEWAY_CHANGED_MESSAGE = "The selected gateway changed. Choose again.";
 
@@ -1006,6 +1004,12 @@ export type ClientOptions = {
    * person's own Stop (its recipients, the turn the gateway starts after them) stops either way.
    */
   unattendedStops?: boolean;
+  /**
+   * Whether this client's "/" menu offers the person's own library skills a task could attach
+   * (`MenuRow.attach`). On unless false: the iOS app attaches none, so none takes a place among
+   * the rows it is given (`MAX_MENU_ROWS`).
+   */
+  attachesSkills?: boolean;
   /**
    * Set by a host that keeps its own memory of what it read, by gateway: whether it has read this
    * task there. Then a connection that doesn't write reads the last rows of such a task when its
@@ -1855,8 +1859,6 @@ export class ClawtrateClient {
   /** The streaming reply text of each task's newest `MAX_STREAMS_PER_TASK` runs, only while they stream. */
   private readonly streams = new ChatTextBaselines(MAX_STREAMS_PER_TASK, MAX_RUN_TEXT_CHARS);
   private readonly historyTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  /** Why a pending history reload runs, when it is a resync. */
-  private readonly resyncReasons = new Map<string, CaughtUp["reason"]>();
   private readonly raw = new RawTable();
   private readonly turnTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Tasks no viewer has open that still hold unsent words or a run this client started. */
@@ -3543,7 +3545,6 @@ export class ClawtrateClient {
     const timer = this.historyTimers.get(key);
     if (timer) clearTimeout(timer);
     this.historyTimers.delete(key);
-    this.resyncReasons.delete(key);
     this.raw.clearTask(key);
     this.clearTurnTimers(key);
     const expiry = this.expiryTimers.get(key);
@@ -7638,7 +7639,10 @@ export class ClawtrateClient {
     ]);
     if (skills === null && metadata === null && library === null)
       throw new Error("The gateway did not list them.");
-    const canAttach = !this.options.readOnly && this.state.connection.canWrite;
+    const canAttach =
+      !this.options.readOnly &&
+      this.options.attachesSkills !== false &&
+      this.state.connection.canWrite;
     return slashRows(skills, metadata, library, canAttach, (text) => this.scrub(text));
   }
 
@@ -13458,16 +13462,13 @@ export class ClawtrateClient {
     });
   }
 
-  private scheduleHistory(key: string, resync: CaughtUp["reason"] | null = null): void {
-    if (resync) this.resyncReasons.set(key, resync);
+  private scheduleHistory(key: string): void {
     if (this.historyTimers.has(key)) return;
     this.historyTimers.set(
       key,
       setTimeout(() => {
         this.historyTimers.delete(key);
-        const reason = this.resyncReasons.get(key) ?? null;
-        this.resyncReasons.delete(key);
-        void this.loadTranscript(key, false, reason);
+        void this.loadTranscript(key, false, null);
       }, 150),
     );
   }
