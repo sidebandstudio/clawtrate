@@ -15,6 +15,7 @@ import {
   dialog,
   ipcMain,
   type IpcMainInvokeEvent,
+  Notification,
   type WebFrameMain,
   nativeImage,
   safeStorage,
@@ -23,9 +24,29 @@ import {
   type WebContents,
 } from "electron";
 import { execFile } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { STATE_FILE } from "@clawtrate/core/node";
@@ -34,6 +55,14 @@ import { startDesktopUpdates } from "./update/build-info.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { windowsAppUserModelId } from "./identity.ts";
 import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
+import {
+  followEngine,
+  notificationFileAt,
+  serveNotifications,
+  startNotifications,
+  systemNotifierFor,
+} from "./notifications.ts";
+import { OpenedPictures } from "./open-picture.ts";
 import { safeFileName, writeExactly, type SaveResult } from "./save.ts";
 import {
   keychainCheckName,
@@ -169,7 +198,7 @@ function trackPage(contents: WebContents): void {
  * contents, their current top frame, the document that frame committed as the app's page, and
  * that document still at its own address, a fragment aside. Anything else is refused.
  */
-function fromAppPage(event: IpcMainInvokeEvent): boolean {
+function fromAppPage(event: Pick<IpcMainInvokeEvent, "sender" | "senderFrame">): boolean {
   if (!window || window.isDestroyed() || event.sender !== window.webContents) return false;
   const frame = event.senderFrame;
   return (
@@ -720,6 +749,31 @@ async function main(): Promise<void> {
     const ticket = saves.hold(event.sender.id, data);
     return saveHeld(saves, ticket, event.sender, safeFileName(file?.name));
   });
+  // A picture of the conversation, opened in the system's default app for its type (#1385):
+  // a PNG the page drew arrives, never a path; only a whole PNG is written, to a file of this
+  // process's making in a folder of the app's own data, and opened. Gone at start and quit;
+  // clearing never throws, so a file still held open elsewhere never stops the app.
+  const pictures = new OpenedPictures(
+    join(app.getPath("userData"), "opened-pictures"),
+    {
+      lstat,
+      mkdir,
+      mkdtemp,
+      realpath,
+      writeFile,
+      rm,
+      lstatSync,
+      unlinkSync,
+      rmSync,
+      readdirSync: (path) => readdirSync(path),
+    },
+    (path) => shell.openPath(path),
+  );
+  app.on("will-quit", () => pictures.clear());
+  ipcMain.handle("clawtrate:openPicture", (event, raw: unknown) => {
+    if (!fromAppPage(event)) throw new Error("not the app's page");
+    return pictures.open(raw);
+  });
   // Unread activity on the dock (macOS, Linux) or the taskbar button (Windows).
   const dot = nativeImage.createFromBitmap(Buffer.from(dotBitmap(16, [10, 110, 92])), {
     width: 16,
@@ -741,6 +795,47 @@ async function main(): Promise<void> {
       count,
     );
   });
+  // System notifications (docs/design/notifications.md): made here from the engine's state, so
+  // they come with the window closed too. Choosing one brings the window, which takes its task.
+  // Only a person's own packaged app reaches the system: never a development build or a test.
+  const notifications = startNotifications({
+    system: systemNotifierFor(SETUP.kind, () => ({
+      show(text, events) {
+        const shown = new Notification({ title: text.title, body: text.body });
+        shown.on("click", events.chosen);
+        shown.on("show", events.shown);
+        shown.on("failed", events.failed);
+        shown.on("close", events.closed);
+        shown.show();
+        return { close: () => shown.close() };
+      },
+    })),
+    file: notificationFileAt(join(userDir, "notifications.json")),
+    platform: process.platform,
+    focused: () => !!window && !window.isDestroyed() && window.isFocused(),
+    current: () => client.state,
+    settling: (key) => client.outcomePending(key),
+    setTimer: (run, ms) => setTimeout(run, ms),
+    clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+    changed(snapshot) {
+      if (window && !window.isDestroyed())
+        window.webContents.send("clawtrate:notifications:changed", snapshot);
+    },
+    chosen() {
+      if (quitting) return;
+      if (!window) window = createWindow();
+      else bringForward();
+      if (!window.isDestroyed()) window.webContents.send("clawtrate:notifications:open");
+    },
+  });
+  // Every state, not a batch of them: a run that starts and ends within one batch still notifies.
+  // Only a state a gateway event made notifies; what a read brought is taken in silently.
+  followEngine(notifications, client);
+  app.on("quit", () => notifications.stop());
+  serveNotifications(notifications, fromAppPage, {
+    handle: (channel, answer) => ipcMain.handle(channel, answer),
+    on: (channel, listen) => void ipcMain.on(channel, listen),
+  });
   batchSnapshots(client.store.subscribe, (state) => {
     // A snapshot can fire after the window closed, during quit for one.
     if (window && !window.isDestroyed()) window.webContents.send("clawtrate:state", state);
@@ -752,6 +847,8 @@ async function main(): Promise<void> {
 
   started = true;
   window = createWindow();
+  // Pictures opened before go once the window is asked for, so their removal never holds it up.
+  pictures.clear();
   if (process.env.CLAWTRATE_SCREENSHOT)
     void captureAndQuit(window, process.env.CLAWTRATE_SCREENSHOT);
 

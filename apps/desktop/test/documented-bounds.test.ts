@@ -60,6 +60,8 @@ import * as computerLimits from "../../../packages/core/src/computer-limits.ts";
 import * as files from "../../../packages/core/src/files.ts";
 import * as gatewaySettings from "../../../packages/core/src/gateway-settings.ts";
 import * as mapping from "../../../packages/core/src/mapping.ts";
+import * as notifications from "../../../packages/core/src/notifications.ts";
+import * as pictures from "../../../packages/core/src/pictures.ts";
 import * as runs from "../../../packages/core/src/runs.ts";
 import * as search from "../../../packages/core/src/search.ts";
 import * as stateBounds from "../../../packages/core/src/state-bounds.ts";
@@ -374,6 +376,8 @@ const constantModules = {
   files,
   gatewaySettings,
   mapping,
+  notifications,
+  pictures,
   runs,
   search,
   stateBounds,

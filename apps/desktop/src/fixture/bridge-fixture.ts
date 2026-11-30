@@ -689,7 +689,7 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
     default:
       if (isActionScene(name)) return actionScene(name, base, now);
       if (isPictureScene(name)) return { initial: pictureScene(base, now, name), steps: [] };
-      if (isBotFileScene(name)) return { initial: botFileScene(base, now), steps: [] };
+      if (isBotFileScene(name)) return { initial: botFileScene(base, now, name), steps: [] };
       if (isBotNameScene(name)) return { initial: botNameScene(name, base, now), steps: [] };
       return liveScene(name as LiveScene, base, now);
   }
@@ -785,6 +785,11 @@ export function createFixtureBridge(
      * `main` is out of view beside Juniper, the Main Bot; `gatewaybot=on` shows it.
      */
     showGatewayBot?: boolean;
+    /**
+     * `pictures=desktop`: the host saves and opens pictures as the desktop app's does, recording
+     * what it was handed (`savedFiles`, `openedPictures`) and opening nothing (#1385).
+     */
+    desktopPictures?: boolean;
   } = {},
 ): ClawtrateBridge & {
   setState(change: (state: ClawtrateState) => ClawtrateState): void;
@@ -834,6 +839,8 @@ export function createFixtureBridge(
   releaseReads(): number;
   /** What the host's own save wrote, in the scenes that have one (`bot-files`). */
   savedFiles: SavedFile[];
+  /** What the host was asked to open in the default app, with `pictures=desktop`. */
+  openedPictures: SavedFile[];
 } {
   const now = Date.now();
   const setupName = isSetupState(options.setup ?? null) ? options.setup! : null;
@@ -1042,6 +1049,7 @@ export function createFixtureBridge(
   const decisions: DecisionMode = isCardScene(name) ? cardScene(name, now).decisions : "apply";
   const timers = holdableTimers();
   const savedFiles: SavedFile[] = [];
+  const openedPictures: SavedFile[] = [];
   const { deferred } = timers;
   const searchCommand = searchCommands(search, deferred);
   const later = (ms: number, change: (state: ClawtrateState) => ClawtrateState) =>
@@ -1198,7 +1206,11 @@ export function createFixtureBridge(
     if (FILE_COMMANDS.has(command.type)) return fileAnswer(command);
     if (command.type === "readChatPicture") return pictureAnswer();
     if (command.type === "readSentPicture") return sentPictureAnswer(command);
-    if (command.type === "readChatFile") return botFileAnswer(command);
+    if (command.type === "readChatFile") {
+      // After a deferred step, so a test can hold a file's read and see it loading.
+      const read = botFileAnswer(command);
+      return new Promise((resolve) => deferred(() => resolve(read), 0));
+    }
     if (computer && command.type.startsWith("computer")) {
       const e = computer.engine;
       const v = FIXTURE_VIEWER;
@@ -1775,10 +1787,21 @@ export function createFixtureBridge(
       await apply(command);
     },
     invoke: answer,
-    ...(isBotFileScene(name)
+    ...(isBotFileScene(name) || options.desktopPictures
       ? { save: botFileSave(savedFiles, (run) => timers.deferred(run, 0)) }
       : {}),
+    ...(options.desktopPictures
+      ? {
+          openPicture: async (file: { name: string; data: ArrayBuffer }) => {
+            let binary = "";
+            for (const byte of new Uint8Array(file.data)) binary += String.fromCharCode(byte);
+            openedPictures.push({ name: file.name, data: btoa(binary) });
+            return { status: "opened" as const };
+          },
+        }
+      : {}),
     savedFiles,
+    openedPictures,
     attach: async (file) => {
       const info = {
         id: `file-${files.size + 1}`,

@@ -630,6 +630,8 @@ export type DiscoveryState = {
   partial: boolean;
   /** Where the task list shown was read (`ReadStamp`); null before the first list. */
   tasksRead: ReadStamp | null;
+  /** Where the bot list shown was read; null or absent before the first list. */
+  botsRead?: ReadStamp | null;
 };
 
 export type ClawtrateState = {
@@ -900,6 +902,7 @@ export const initialDiscoveryState: DiscoveryState = {
   detail: null,
   partial: false,
   tasksRead: null,
+  botsRead: null,
 };
 
 export const initialState: ClawtrateState = {

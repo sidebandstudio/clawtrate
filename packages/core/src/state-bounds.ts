@@ -921,6 +921,7 @@ const discovery = object<DiscoveryState>()({
   detail: text(MAX_MESSAGE_LINE_CHARS),
   partial: FLAG,
   tasksRead: object<ReadStamp>()({ gatewayId: ID, target: NUMBER, connectedAt: NUMBER }),
+  botsRead: object<ReadStamp>()({ gatewayId: ID, target: NUMBER, connectedAt: NUMBER }),
 });
 const bot = flagged<Bot>()({
   id: ID,
