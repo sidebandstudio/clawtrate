@@ -6,6 +6,7 @@ import {
   type BridgeCommand,
   type ClawtrateState,
   type HostInfo,
+  type NoticeTarget,
   type Transcript,
 } from "@clawtrate/core";
 import { canWrite } from "./access.ts";
@@ -14,6 +15,7 @@ import { cardDomId } from "./cards/placement.ts";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -33,6 +35,7 @@ import { Rail } from "./Rail.tsx";
 import { summarize, useSelection } from "./selection.ts";
 import { useShowCommands } from "./preferences.ts";
 import { unreadCount } from "./unread.ts";
+import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import {
   liveFlags,
   refreshNoteShown,
@@ -612,6 +615,40 @@ export function Shell({
     [onePane],
   );
   const showList = useCallback(() => setView("list"), []);
+
+  // System notifications (docs/design/notifications.md): the host is told which bot is on screen,
+  // so a focused window silences that bot alone, and a chosen notification opens its task here,
+  // on the gateway it came from, with its waiting card brought into view.
+  const notifyHost = useBridge().notifications;
+  const showingBot = botOnScreen({
+    botId: bot?.id ?? null,
+    conversationVisible,
+    covered: inert,
+    listShown: onePane && view === "list",
+  });
+  useEffect(() => {
+    notifyHost?.showing(showingBot);
+  }, [notifyHost, showingBot]);
+  useEffect(() => () => notifyHost?.showing(null), [notifyHost]);
+  const [, setNoticesChosen] = useState(0);
+  const openNotice = useRef<(target: NoticeTarget) => void>(() => {});
+  useLayoutEffect(() => {
+    openNotice.current = (target) => {
+      const opening = noticeOpening(target, state);
+      if (!opening) return;
+      // As a drawer Work closes, so the conversation and its card can take focus.
+      if (drawerOpen) {
+        keepFocus.current = true;
+        setPanel(false);
+      }
+      if (opening.card) arriveAtCard(opening.taskKey);
+      selection.selectTask(opening.botId, opening.taskKey, null, opening.sessionId);
+      openDetail();
+      // Drawn again even when the task is already the one open, so its card is reached now.
+      setNoticesChosen((count) => count + 1);
+    };
+  });
+  useEffect(() => notifyHost?.onOpen((target) => openNotice.current(target)), [notifyHost]);
 
   // Entering Routines closes Work (automation.md section 1); leaving returns focus to what opened it.
   const routinesOpener = useRef<HTMLElement | null>(null);

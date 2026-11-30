@@ -15,6 +15,7 @@ import {
   dialog,
   ipcMain,
   type IpcMainInvokeEvent,
+  Notification,
   type WebFrameMain,
   nativeImage,
   safeStorage,
@@ -55,6 +56,13 @@ import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { windowsAppUserModelId } from "./identity.ts";
 import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
 import { fromFramedPage } from "./framed.ts";
+import {
+  followEngine,
+  notificationFileAt,
+  serveNotifications,
+  startNotifications,
+  systemNotifierFor,
+} from "./notifications.ts";
 import { OpenedPictures } from "./open-picture.ts";
 import { safeFileName, writeExactly, type SaveResult } from "./save.ts";
 import {
@@ -191,7 +199,7 @@ function trackPage(contents: WebContents): void {
  * contents, their current top frame, the document that frame committed as the app's page, and
  * that document still at its own address, a fragment aside. Anything else is refused.
  */
-function fromAppPage(event: IpcMainInvokeEvent): boolean {
+function fromAppPage(event: Pick<IpcMainInvokeEvent, "sender" | "senderFrame">): boolean {
   if (!window || window.isDestroyed() || event.sender !== window.webContents) return false;
   const frame = event.senderFrame;
   return (
@@ -790,6 +798,47 @@ async function main(): Promise<void> {
       },
       count,
     );
+  });
+  // System notifications (docs/design/notifications.md): made here from the engine's state, so
+  // they come with the window closed too. Choosing one brings the window, which takes its task.
+  // Only a person's own packaged app reaches the system: never a development build or a test.
+  const notifications = startNotifications({
+    system: systemNotifierFor(SETUP.kind, () => ({
+      show(text, events) {
+        const shown = new Notification({ title: text.title, body: text.body });
+        shown.on("click", events.chosen);
+        shown.on("show", events.shown);
+        shown.on("failed", events.failed);
+        shown.on("close", events.closed);
+        shown.show();
+        return { close: () => shown.close() };
+      },
+    })),
+    file: notificationFileAt(join(userDir, "notifications.json")),
+    platform: process.platform,
+    focused: () => !!window && !window.isDestroyed() && window.isFocused(),
+    current: () => client.state,
+    settling: (key) => client.outcomePending(key),
+    setTimer: (run, ms) => setTimeout(run, ms),
+    clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+    changed(snapshot) {
+      if (window && !window.isDestroyed())
+        window.webContents.send("clawtrate:notifications:changed", snapshot);
+    },
+    chosen() {
+      if (quitting) return;
+      if (!window) window = createWindow();
+      else bringForward();
+      if (!window.isDestroyed()) window.webContents.send("clawtrate:notifications:open");
+    },
+  });
+  // Every state, not a batch of them: a run that starts and ends within one batch still notifies.
+  // Only a state a gateway event made notifies; what a read brought is taken in silently.
+  followEngine(notifications, client);
+  app.on("quit", () => notifications.stop());
+  serveNotifications(notifications, fromAppPage, {
+    handle: (channel, answer) => ipcMain.handle(channel, answer),
+    on: (channel, listen) => void ipcMain.on(channel, listen),
   });
   batchSnapshots(client.store.subscribe, (state) => {
     // A snapshot can fire after the window closed, during quit for one.
