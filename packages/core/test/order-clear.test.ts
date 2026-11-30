@@ -25,6 +25,7 @@ import {
   type OrderClear,
 } from "../src/accounts.ts";
 import { ADMIN_SCOPES, READ_SCOPES } from "../src/scopes.ts";
+import { MAX_BOTS } from "../src/state-bounds.ts";
 import { gatewayStamp } from "../src/types.ts";
 import { AccountsGateway, accountsClient } from "./accounts-fake.ts";
 import { FAST, URL_A, URL_B } from "./client-harness.ts";
@@ -2583,6 +2584,54 @@ describe("#1234: Unlock waits a moment for a newer read of the bot", () => {
     await pressed;
     expect(sends()).toBe(0);
     expect(accounts().clear).toBeNull();
+    client.stop();
+  });
+
+  it("F-592: the bot dropped from the list during the wait: nothing is sent, and today's words", async () => {
+    const { client, fake, accounts, pressed, check, sends, answer } = await waiting();
+    // Thirty-two bots listed after Otto: Otto falls outside the client's limit, and the accounts
+    // read again without it drops its binding and the stamp of the read Unlock waits on.
+    fake.bots.push(...Array.from({ length: MAX_BOTS }, (_, i) => ({ id: `b${i}`, name: `B${i}` })));
+    await (client as unknown as { refreshBots: () => Promise<unknown> }).refreshBots();
+    expect(client.state.bots.some((bot) => bot.id === "otto")).toBe(false);
+    await client.refreshAccounts();
+    expect(accounts().bindings.some((each) => each.botId === "otto")).toBe(false);
+    await pressed;
+    expect(sends()).toBe(0);
+    expect(accounts().clear).toMatchObject({ status: "unsent", error: unconfirmedOrder("unlock") });
+    answer("as-is");
+    await check.catch(() => {});
+    expect(sends()).toBe(0);
+    client.stop();
+  });
+
+  it("F-592: an answer applied after the bound passed, before the next look: nothing is sent", async () => {
+    const { client, accounts, pressed, check, sends, answer } = await waiting();
+    // As the bound passes, the newer read answers as Unlock read it, and the next look is put
+    // off until that answer is applied.
+    const real = globalThis.setTimeout;
+    let passed = false;
+    const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      run: () => void,
+      ms?: number,
+    ) => {
+      if (ms === UNLOCK_NEWER_READ_WAIT_MS)
+        return real(() => {
+          run();
+          passed = true;
+          answer("as-is");
+        }, ms);
+      return real(run, passed && ms === 20 ? 300 : ms);
+    }) as typeof setTimeout);
+    try {
+      await check;
+      await pressed;
+    } finally {
+      spy.mockRestore();
+    }
+    expect(passed).toBe(true);
+    expect(sends()).toBe(0);
+    expect(accounts().clear).toMatchObject({ status: "unsent", error: unconfirmedOrder("unlock") });
     client.stop();
   });
 

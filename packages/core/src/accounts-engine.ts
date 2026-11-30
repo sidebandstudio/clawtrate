@@ -1343,20 +1343,33 @@ export class AccountsEngine {
    * `UNLOCK_NEWER_READ_WAIT_MS`, or `ended()` says the press no longer belongs here (#1234). A read
    * sent before `after` never delays it. The bound is its own timer, not the clock, so a clock set
    * back can't lengthen it; it looks again every `NEWER_READ_POLL_MS` and leaves no timer behind.
+   * "none": no newer read was out. "answered": the one waited on ended, on a binding still here.
+   * Anything else (the bound passed, the binding or its stamp gone, `ended()`) confirms nothing.
    */
-  private async newerRead(botId: string, after: number, ended: () => boolean): Promise<void> {
+  private async newerRead(
+    botId: string,
+    after: number,
+    ended: () => boolean,
+  ): Promise<"none" | "answered" | "expired" | "gone" | "ended"> {
     const { ctx } = this;
-    const out = () => {
-      const evidence = ctx.get().bindings.find((each) => each.botId === botId)?.evidence;
-      const started = evidence?.startedSeq ?? null;
-      return started !== null && started > after && (evidence!.attemptSeq ?? 0) < started;
-    };
-    if (!out() || ended()) return;
+    const evidence = () => ctx.get().bindings.find((each) => each.botId === botId)?.evidence;
+    const waitedOn = evidence()?.startedSeq ?? null;
+    if (waitedOn === null || waitedOn <= after || (evidence()!.attemptSeq ?? 0) >= waitedOn)
+      return "none";
+    if (ended()) return "ended";
     let expired = false;
     const bound = setTimeout(() => (expired = true), UNLOCK_NEWER_READ_WAIT_MS);
     try {
-      while (!expired && out() && !ended())
+      for (;;) {
+        // The bound first: an answer applied after it passed, before this look, is too late.
+        if (expired) return "expired";
+        if (ended()) return "ended";
+        const now = evidence();
+        // The bot dropped from the list, the accounts read again without it: no answer to wait on.
+        if (now?.startedSeq == null || now.startedSeq < waitedOn) return "gone";
+        if ((now.attemptSeq ?? 0) >= now.startedSeq) return "answered";
         await new Promise<void>((resolve) => setTimeout(resolve, NEWER_READ_POLL_MS));
+      }
     } finally {
       clearTimeout(bound);
     }
@@ -1439,16 +1452,26 @@ export class AccountsEngine {
     }
     // A read of the bot sent after this one and still out: the press waits for it, at most
     // `UNLOCK_NEWER_READ_WAIT_MS`, and then decides on what it answered (#1234). Another gateway
-    // since, or the connection's check failing, ends the wait at once.
-    await this.newerRead(botId, firstSeq, () => {
+    // since, or the connection's check failing, ends the wait at once. Only a newer read that
+    // answered lets the press go on: any other ending sends nothing.
+    let refusedBy: unknown = null;
+    const waited = await this.newerRead(botId, firstSeq, () => {
       if (!live()) return true;
       try {
         check();
         return false;
-      } catch {
+      } catch (error) {
+        refusedBy = error;
         return true;
       }
     });
+    if (waited !== "none" && waited !== "answered") {
+      publish({
+        status: "unsent",
+        error: refusedBy === null ? unconfirmedOrder(kind) : errorText(refusedBy),
+      });
+      return;
+    }
     // A read begun after this one may have been shown meanwhile (Check now, a load, another
     // device's change): the press acts on the newest the page has, never on one it superseded.
     const latest = base.get().bindings.find((each) => each.botId === botId);
