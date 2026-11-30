@@ -797,6 +797,24 @@ describe.each(VERSIONS)("on OpenClaw %s", (version) => {
       expect(g.calls).toEqual([]);
     });
 
+    it("installs on 2026.11.12 only when the pin records that version's source digest", async () => {
+      // The carried list records 2026.11.12 (apps/desktop/packaging/carried-plugins.json).
+      const recorded = {
+        ...PIN,
+        sourceDigests: { ...PIN.sourceDigests, "2026.11.12": PIN_DIGEST },
+      };
+      const g = at(version, "fresh");
+      const ctx = contextFor(g, { serverVersion: "2026.11.12", carried: [recorded] });
+      expect(await new PluginInstaller(ctx).install(recorded)).toEqual({ kind: "enabled" });
+      const without = at(version, "fresh");
+      expect(
+        await new PluginInstaller(contextFor(without, { serverVersion: "2026.11.12" })).install(
+          PIN,
+        ),
+      ).toMatchObject({ stop: "openclaw-version" });
+      expect(without.calls).toEqual([]);
+    });
+
     it("runs over SSH as on this computer", async () => {
       const g = at(version, "fresh");
       expect(await new PluginInstaller(contextFor(g, { route: "ssh" })).install(PIN)).toEqual({
