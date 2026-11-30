@@ -7,20 +7,14 @@
 // the app's page refuses every framed address (`frame-src 'none'`), and the
 // desktop app refuses every request a framed page makes.
 
+import { MAX_PAGE_CLEAN_WORK } from "@clawtrate/core";
+
 /**
  * The framed document's own policy: nothing from anywhere, only what the document
  * holds (its inline styles, and pictures, media and fonts as `data:` addresses).
  */
 export const PAGE_POLICY =
   "default-src 'none'; img-src data:; media-src data:; font-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'";
-
-/**
- * The most work the cleaning of one page's styles may take: characters looked at, over all its
- * `style` attributes and elements (2 MiB of them, twice the most of a page that is drawn). Each
- * character is looked at once, so a page of a size that is drawn stays well inside it; one that
- * spends it is not drawn, and says so.
- */
-export const MAX_PAGE_CLEAN_WORK = 2_097_152;
 
 /** Elements taken out whole: each runs, loads, frames or redirects. */
 const REMOVED = [

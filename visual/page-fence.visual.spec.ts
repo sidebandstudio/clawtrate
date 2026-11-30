@@ -17,6 +17,7 @@ import {
   MOVES_PAGE,
   READS_PAGE,
 } from "../apps/desktop/src/fixture/bot-pages.ts";
+import { MAX_PAGE_CLEAN_WORK } from "../packages/core/src/chat-files.ts";
 import { PAGE_POLICY } from "../packages/ui/src/work/page.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
 
@@ -398,13 +399,18 @@ test("a page's script, were it run, would stop the app while it runs", async ({ 
 });
 
 /**
- * The app's own cleaning (work/page.ts, which imports nothing), put in a blank page of the
- * test browser as `window.pageDocument`, so it can be given what no fixture holds.
+ * The app's own cleaning (work/page.ts, whose one import is its budget), put in a blank page of
+ * the test browser as `window.pageDocument`, so it can be given what no fixture holds.
  */
 async function withCleaning(page: Page) {
   const source = stripTypeScriptTypes(
     readFileSync(new URL("../packages/ui/src/work/page.ts", import.meta.url), "utf8"),
-  ).replaceAll(/^export /gm, "");
+  )
+    .replaceAll(/^export /gm, "")
+    .replace(
+      /^import \{ MAX_PAGE_CLEAN_WORK \} from "@clawtrate\/core";$/m,
+      `const MAX_PAGE_CLEAN_WORK = ${MAX_PAGE_CLEAN_WORK};`,
+    );
   await page.setContent("<!doctype html><body></body>");
   await page.addScriptTag({ content: `${source}\nwindow.pageDocument = pageDocument;` });
 }

@@ -1,8 +1,8 @@
 // The cleaning of a bot's page's styles (`cleanStyle` in work/page.ts): one pass, each
 // character looked at once, within a work budget. The work is counted, not timed.
-import { MAX_DRAWN_PAGE_BYTES } from "@clawtrate/core";
+import { MAX_DRAWN_PAGE_BYTES, MAX_PAGE_CLEAN_WORK } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { cleanStyle, MAX_PAGE_CLEAN_WORK } from "../src/work/page.ts";
+import { cleanStyle } from "../src/work/page.ts";
 
 /** Clean `css` with the whole budget, and say how much work it took. */
 function clean(css: string): { out: string; work: number } {

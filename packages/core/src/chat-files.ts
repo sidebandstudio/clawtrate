@@ -43,6 +43,14 @@ export const MAX_DRAWN_PAGE_BYTES = 1_048_576;
  */
 export const MAX_LIVE_PAGE_FRAMES = 3;
 
+/**
+ * The most work the cleaning of one page's styles may take: characters looked at, over all its
+ * `style` attributes and elements (2 MiB of them, twice the most of a page that is drawn). Each
+ * character is looked at once, so a page of a size that is drawn stays well inside it; one that
+ * spends it is not drawn, and says so.
+ */
+export const MAX_PAGE_CLEAN_WORK = 2_097_152;
+
 /** What a Save says when the gateway lists a file without its content. */
 export const NO_CONTENT = "The gateway lists this file, but not its content.";
 
