@@ -113,6 +113,9 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bot-copy.ts:sourceValues>wanted":
     "one copy's settings to write, at most six, gone when it returns",
   "packages/core/src/bridge.ts:COPY_STATUSES": "static, the five words a copy's row can have",
+  "packages/core/src/bot-copy.ts:LIMIT_KEYS": "static, the six keys of an entry that limit a bot",
+  "packages/core/src/bot-copy.ts:retryBotCopy>values.files":
+    "an import's retry, which writes no file: always empty, gone when it returns",
   "packages/core/src/accounts-engine.ts:complete>missing":
     "one creation's steps that did not land, at most four, gone when it returns",
   "packages/core/src/accounts-engine.ts:complete>errors":

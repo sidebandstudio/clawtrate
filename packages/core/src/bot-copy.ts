@@ -27,7 +27,7 @@ import { MAX_REASON_CHARS } from "./machines.ts";
 import { asRecord, safeAvatarUrl, type RawRecord } from "./mapping.ts";
 import { MAX_PICTURE_CHARS as MAX_AVATAR_CHARS } from "./avatar.ts";
 import { MAX_SHOWN_NAME_CHARS as MAX_NAME_CHARS } from "./bot-delete.ts";
-import { sameStamp, type GatewayStamp, type ReadStamp } from "./types.ts";
+import { sameStamp, type ReadStamp } from "./types.ts";
 
 /** A bot's limits or skills, as JSON, that a copy carries; past it, not written, and said so. */
 export const MAX_COPY_SETTING_CHARS = 65_536;
@@ -1080,6 +1080,7 @@ export async function retryBotCopy(ctx: BotCopyContext, plan: CopyPlan): Promise
       if (error instanceof AccountChanged)
         throw new Error(
           "The accounts on the gateway changed since the copy was made. Nothing was written.",
+          { cause: error },
         );
       throw error;
     }
