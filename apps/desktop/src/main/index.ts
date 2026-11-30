@@ -24,9 +24,29 @@ import {
   type WebContents,
 } from "electron";
 import { execFile } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { STATE_FILE } from "@clawtrate/core/node";
@@ -42,6 +62,7 @@ import {
   startNotifications,
   systemNotifierFor,
 } from "./notifications.ts";
+import { OpenedPictures } from "./open-picture.ts";
 import { safeFileName, writeExactly, type SaveResult } from "./save.ts";
 import {
   keychainCheckName,
@@ -728,6 +749,31 @@ async function main(): Promise<void> {
     const ticket = saves.hold(event.sender.id, data);
     return saveHeld(saves, ticket, event.sender, safeFileName(file?.name));
   });
+  // A picture of the conversation, opened in the system's default app for its type (#1385):
+  // a PNG the page drew arrives, never a path; only a whole PNG is written, to a file of this
+  // process's making in a folder of the app's own data, and opened. Gone at start and quit;
+  // clearing never throws, so a file still held open elsewhere never stops the app.
+  const pictures = new OpenedPictures(
+    join(app.getPath("userData"), "opened-pictures"),
+    {
+      lstat,
+      mkdir,
+      mkdtemp,
+      realpath,
+      writeFile,
+      rm,
+      lstatSync,
+      unlinkSync,
+      rmSync,
+      readdirSync: (path) => readdirSync(path),
+    },
+    (path) => shell.openPath(path),
+  );
+  app.on("will-quit", () => pictures.clear());
+  ipcMain.handle("clawtrate:openPicture", (event, raw: unknown) => {
+    if (!fromAppPage(event)) throw new Error("not the app's page");
+    return pictures.open(raw);
+  });
   // Unread activity on the dock (macOS, Linux) or the taskbar button (Windows).
   const dot = nativeImage.createFromBitmap(Buffer.from(dotBitmap(16, [10, 110, 92])), {
     width: 16,
@@ -801,6 +847,8 @@ async function main(): Promise<void> {
 
   started = true;
   window = createWindow();
+  // Pictures opened before go once the window is asked for, so their removal never holds it up.
+  pictures.clear();
   if (process.env.CLAWTRATE_SCREENSHOT)
     void captureAndQuit(window, process.env.CLAWTRATE_SCREENSHOT);
 

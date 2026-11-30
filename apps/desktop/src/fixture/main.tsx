@@ -126,6 +126,7 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   deviceRead: params.get("deviceread"),
   gatewayName: params.get("gatewayName"),
   showGatewayBot: params.get("gatewaybot") === "on",
+  desktopPictures: params.get("pictures") === "desktop",
 });
 if (params.has("hold")) bridge.hold();
 // System notifications as the desktop host has them (`notify=on`, `system-off`, `bot-off`).
