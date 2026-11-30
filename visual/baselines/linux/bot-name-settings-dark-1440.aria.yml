@@ -60,7 +60,9 @@
 - complementary "Work":
   - button "Close work panel"
   - button "Change Johnny's picture"
-  - heading "Johnny" [level=2]
+  - heading "Johnny" [level=2]:
+    - button "Johnny. Rename": Johnny
+  - button "Add a label to Johnny": Add a label
   - tablist "Work":
     - tab "Details"
     - tab "Files"

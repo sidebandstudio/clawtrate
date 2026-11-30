@@ -44,8 +44,9 @@
 - complementary "Work":
   - button "Close work panel"
   - button "Change Pip's picture"
-  - heading "Pip" [level=2]
-  - paragraph: planning
+  - heading "Pip" [level=2]:
+    - button "Pip. Rename": Pip
+  - button "Change Pip's label, planning": planning
   - tablist "Work":
     - tab "Details"
     - tab "Files"
