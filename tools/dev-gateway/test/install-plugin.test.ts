@@ -184,6 +184,15 @@ describe("--install-plugin", () => {
     // Two Node processes start the tool's CLI, which takes more than Vitest's 5 s under load.
   }, 40_000);
 
+  it("refuses an install on the default instance, which loads no plugins, before start changes anything", async () => {
+    const home = tempDir("install-plugin-default-");
+    const inst = openInstance(null, { home, runRoot: join(home, "run") });
+    await expect(start(inst, { installPlugins: ["clawtrate-voice"] })).rejects.toThrow(
+      "the default instance loads no plugins; use --instance <name>",
+    );
+    expect(existsSync(inst.stateDir)).toBe(false);
+  });
+
   it("refuses a name it doesn't install, or a plugin also loaded from the checkout, before start changes anything", async () => {
     const home = tempDir("install-plugin-home-");
     const inst = () => openInstance("install-check", { home, runRoot: join(home, "run") });

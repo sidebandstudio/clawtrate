@@ -1549,6 +1549,8 @@ export async function start(
   if (options.skillReview && inst.name === null) {
     throw new Error("the default instance never reviews tasks for skills; use --instance <name>");
   }
+  if (options.installPlugins?.length && inst.name === null)
+    throw new Error("the default instance loads no plugins; use --instance <name>");
   if (!renewChoice(options.renewTimeoutMs)) {
     throw new Error(
       `--renew-timeout-ms must be one of ${BOT_BROWSER_CHOICES.renewTimeoutMs.join(", ")}`,
