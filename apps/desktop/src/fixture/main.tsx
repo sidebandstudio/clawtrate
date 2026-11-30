@@ -42,6 +42,7 @@ import { fixtureUpdates } from "./updates.ts";
 import { machineParams } from "./machines.ts";
 import { botDeleteParams } from "./bot-delete.ts";
 import { searchParams } from "./search.ts";
+import { fixtureNotifications } from "./notifications.ts";
 
 const params = new URLSearchParams(location.search);
 
@@ -128,6 +129,9 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   desktopPictures: params.get("pictures") === "desktop",
 });
 if (params.has("hold")) bridge.hold();
+// System notifications as the desktop host has them (`notify=on`, `system-off`, `bot-off`).
+const notifications = fixtureNotifications(params.get("notify"));
+if (notifications) bridge.notifications = notifications;
 // "Show sessions from other tools" on, for checks of what it lists (F-563, F-193).
 if (params.get("others") === "show")
   bridge.setState((state) => ({ ...state, showOtherToolSessions: true }));
@@ -154,7 +158,11 @@ if (startTasks === "yes" || startTasks === "no" || startTasks === "noreason")
 if (params.get("uview") === "usage")
   requestUsagePage(params.get("bot") ?? OPEN_BOT, params.get("budget") === "invalid");
 // For tests and manual checks: change the state from the console.
-Object.assign(window, { clawtrateFixture: bridge, releaseRoutineReads });
+Object.assign(window, {
+  clawtrateFixture: bridge,
+  releaseRoutineReads,
+  clawtrateNotifications: notifications,
+});
 
 // The sheet has no app around it to apply the theme from the address.
 if (params.get("sheet") === "avatars")
