@@ -42,7 +42,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       const dialog = await openPhone(page, "made", "dark", narrow);
       await expect(dialog.getByText("The phone will be able to")).toBeVisible();
       await settle(page);
-      await expect(dialog).toHaveScreenshot(`phone-offer-dark-${size.name}.png`);
+      await expect(page).toHaveScreenshot(`phone-offer-dark-${size.name}.png`);
     });
 
     test("F-506: the code, with when it expires, where it leads and what holding it means", async ({
@@ -52,7 +52,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await make(dialog);
       await expect(dialog.getByText(CODE)).toBeVisible();
       await settle(page);
-      await expect(dialog).toHaveScreenshot(`phone-code-dark-${size.name}.png`);
+      await expect(page).toHaveScreenshot(`phone-code-dark-${size.name}.png`);
     });
 
     test("F-506: the phone asks while the code is shown, and a device asking for more", async ({
@@ -62,7 +62,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await make(dialog);
       await expect(dialog.getByRole("heading", { name: "Devices asking" })).toBeVisible();
       await settle(page);
-      await expect(dialog).toHaveScreenshot(`phone-asking-dark-${size.name}.png`);
+      await expect(page).toHaveScreenshot(`phone-asking-dark-${size.name}.png`);
     });
 
     test("F-506: a gateway that listens only on its own computer", async ({ page }) => {
@@ -70,7 +70,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await make(dialog);
       await expect(dialog.getByTestId("phone-loopback")).toBeVisible();
       await settle(page);
-      await expect(dialog).toHaveScreenshot(`phone-loopback-dark-${size.name}.png`);
+      await expect(page).toHaveScreenshot(`phone-loopback-dark-${size.name}.png`);
     });
 
     test("F-506: the gateway refused to make a code", async ({ page }) => {
@@ -78,7 +78,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await make(dialog);
       await expect(dialog.getByTestId("phone-error")).toBeVisible();
       await settle(page);
-      await expect(dialog).toHaveScreenshot(`phone-refused-dark-${size.name}.png`);
+      await expect(page).toHaveScreenshot(`phone-refused-dark-${size.name}.png`);
     });
 
     test("F-506: a code that let a device in by itself", async ({ page }) => {
@@ -86,7 +86,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await make(dialog);
       await expect(dialog.getByTestId("phone-used")).toBeVisible({ timeout: 15_000 });
       await settle(page);
-      await expect(dialog).toHaveScreenshot(`phone-used-dark-${size.name}.png`);
+      await expect(page).toHaveScreenshot(`phone-used-dark-${size.name}.png`);
     });
 
     test("F-506: a code that expired", async ({ page }) => {
@@ -94,7 +94,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await make(dialog);
       await expect(dialog.getByTestId("phone-expired")).toBeVisible({ timeout: 15_000 });
       await settle(page);
-      await expect(dialog).toHaveScreenshot(`phone-expired-dark-${size.name}.png`);
+      await expect(page).toHaveScreenshot(`phone-expired-dark-${size.name}.png`);
     });
   });
 
@@ -106,7 +106,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await make(dialog);
       await expect(dialog.getByText(CODE)).toBeVisible();
       await settle(page);
-      await expect(dialog).toHaveScreenshot(`phone-code-light-${size.name}.png`);
+      await expect(page).toHaveScreenshot(`phone-code-light-${size.name}.png`);
     });
   });
 }
