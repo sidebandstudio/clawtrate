@@ -1322,6 +1322,28 @@ describe("F-623: All OpenClaw settings: the list and the command", () => {
     viewer.dispose();
   });
 
+  it("B. the bridge's command takes a boolean and nothing else, before anything is read", async () => {
+    const { fake, stamp, viewer } = await walking();
+    const asked = () =>
+      ["config.get", "config.schema", "config.schema.lookup", "config.patch"].map(
+        (method) => fake.gateway.calls(method).length,
+      );
+    const before = asked();
+    // Its fresh lookup would say this setting is a choice of these values.
+    expect(NODES["messages.ackReaction"]!.schema.enum).toContain("✅");
+    await expect(
+      viewer.apply({
+        type: "changeGatewaySetting",
+        path: "messages.ackReaction",
+        value: "✅",
+        shown: { value: "👀", set: true },
+        stamp,
+      }),
+    ).rejects.toThrow(CANT_CHANGE_HERE);
+    expect(asked()).toEqual(before);
+    viewer.dispose();
+  });
+
   it("A. no text of the configuration is in the bridge's answer, and the foot keeps only a switch's or a listed choice's value", async () => {
     const { client, fake, shownStamp, stamp, state, viewer } = await walking();
     const found = await viewer.apply({ type: "searchGatewaySettings", query: "browser", stamp });

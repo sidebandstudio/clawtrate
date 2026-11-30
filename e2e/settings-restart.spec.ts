@@ -1,8 +1,9 @@
 // Settings › OpenClaw's gathered Save and restart (docs/design/gateway-settings.md sections 5, 7
 // and 10 item 2) against the accounts instance's real gateway: a change to
-// `browser.tabCleanup.enabled`, a switch outside the subtrees All OpenClaw settings never changes
-// that OpenClaw 2026.10.6 restarts to apply (no reload rule names `browser`) and that nothing here
-// uses, waits in the section's foot
+// `diagnostics.otel.enabled`, a switch outside the subtrees All OpenClaw settings never changes
+// that OpenClaw restarts to apply on 2026.10.6 and 2026.11.12 (no core rule, plugin or service
+// names `diagnostics.otel`, so both fall back to a restart) and that nothing here uses, waits in
+// the section's foot
 // with the version's words for running work; Save and restart sends it, OpenClaw restarts by
 // itself, and the foot says it is applied once a read shows this write's own revision running
 // with what this device wrote. Two Saves sent together write once, and a Save from before a
@@ -21,7 +22,7 @@ import { devGateway, listInstances, startHost, stopChild } from "./global-setup.
 
 const INSTANCE = ACCOUNTS;
 const STATIC = process.env.CLAWTRATE_E2E_STATIC!;
-const PATH = "browser.tabCleanup.enabled";
+const PATH = "diagnostics.otel.enabled";
 /**
  * From Save and restart to the foot's "is now": OpenClaw restarts in about 8 s on either version
  * (the design's runs), and Clawtrate waits up to 60 s on 2026.11.x and 6 minutes on 2026.10.6,
@@ -40,7 +41,7 @@ type ConfigRead = {
   hash: string;
   configRevisionHash?: string;
   appliedConfigHash?: string;
-  config: { browser?: { tabCleanup?: { enabled?: unknown } } };
+  config: { diagnostics?: { otel?: { enabled?: unknown } } };
 };
 
 async function approve(): Promise<void> {
@@ -135,7 +136,7 @@ async function stage(value: boolean): Promise<Result> {
 async function current(): Promise<{ value: unknown; applied: boolean }> {
   const read = await admin.request<ConfigRead>("config.get", {});
   return {
-    value: read.config.browser?.tabCleanup?.enabled ?? null,
+    value: read.config.diagnostics?.otel?.enabled ?? null,
     applied: read.configRevisionHash === read.appliedConfigHash,
   };
 }
@@ -151,10 +152,10 @@ test.beforeAll(async ({ accountsInstance, browser }) => {
     [...ACCOUNT_CLIENTS.admin.caps],
   );
   const read = await admin.request<ConfigRead>("config.get", {});
-  const tabCleanup = read.config.browser?.tabCleanup;
+  const otel = read.config.diagnostics?.otel;
   initial = {
-    set: tabCleanup !== undefined && Object.hasOwn(tabCleanup, "enabled"),
-    value: tabCleanup?.enabled ?? null,
+    set: otel !== undefined && Object.hasOwn(otel, "enabled"),
+    value: otel?.enabled ?? null,
   };
   const data = mkdtempSync(join(tmpdir(), "clawtrate-restart-"));
   const started = startHost(INSTANCE, STATIC, data);
@@ -185,7 +186,7 @@ test.afterAll(async () => {
         const read = await admin.request<ConfigRead>("config.get", {});
         await admin.request("config.patch", {
           raw: JSON.stringify({
-            browser: { tabCleanup: { enabled: initial.set ? initial.value : null } },
+            diagnostics: { otel: { enabled: initial.set ? initial.value : null } },
           }),
           baseHash: read.hash,
         });
@@ -254,7 +255,7 @@ test("F-620: a Save from before a reconnect sends nothing on the connection that
   const theirs = held;
   const read = await admin.request<ConfigRead>("config.get", {});
   await admin.request("config.patch", {
-    raw: JSON.stringify({ browser: { tabCleanup: { enabled: theirs } } }),
+    raw: JSON.stringify({ diagnostics: { otel: { enabled: theirs } } }),
     baseHash: read.hash,
   });
   await expect

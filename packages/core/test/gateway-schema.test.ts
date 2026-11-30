@@ -18,7 +18,6 @@ import {
   MAX_SETTING_CHOICES,
   MAX_SETTING_HELP_CHARS,
   MAX_SHOWN_SETTINGS,
-  NOT_LISTED,
   offered,
   rowOf,
   searchSettings,

@@ -97,6 +97,7 @@ import type { MenuRow } from "./composer-menus.ts";
 import type { SettingsSearch } from "./gateway-schema.ts";
 import type { UsageBusy, UsageReport } from "./usage-engine.ts";
 import {
+  CANT_CHANGE_HERE,
   holdsSecret,
   MAX_SETTING_LABEL_CHARS,
   settingPathProblem,
@@ -3093,6 +3094,9 @@ class ViewerSession implements BridgeSession {
         // anything is written. The engine doesn't apply it: whoever calls the engine's
         // `changeGatewaySetting` another way applies `changeRefusal` first.
         {
+          // Only a switch is changed here: a value that is not `true` or `false` is refused
+          // before anything is read.
+          if (typeof command.value !== "boolean") throw new Error(CANT_CHANGE_HERE);
           const refused = await client.gatewaySettingRefusal(command.path, command.stamp);
           if (refused) throw new Error(refused);
         }
