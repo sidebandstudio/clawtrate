@@ -17,6 +17,7 @@ import type { CheckInsState } from "./check-ins.ts";
 import type { SidebarState } from "./sidebar.ts";
 import type { ComputerState } from "./computer.ts";
 import { initialUsage, type UsageState } from "./usage.ts";
+import type { GatewaySettingsState } from "./gateway-settings.ts";
 
 export type ConnectionStatus =
   /** No gateway configured yet. */
@@ -720,6 +721,11 @@ export type ClawtrateState = {
    * Absent where a host does not read them.
    */
   usage?: UsageState;
+  /**
+   * OpenClaw's own settings (`gateway-settings.ts`): the edits waiting for one Save and restart,
+   * each with its baseline, and the last write's outcome. Absent until the first edit.
+   */
+  gatewaySettings?: GatewaySettingsState;
   /**
    * Names bots wrote for themselves (`bot-names.ts`): one line each in that bot's conversation,
    * what happened and Undo. Absent until the first.

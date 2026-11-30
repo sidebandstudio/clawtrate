@@ -81,6 +81,13 @@ import {
 import type { MenuRow } from "./composer-menus.ts";
 import type { UsageBusy, UsageReport } from "./usage-engine.ts";
 import {
+  holdsSecret,
+  MAX_SETTING_LABEL_CHARS,
+  MAX_SETTING_VALUE_CHARS,
+  settingPathProblem,
+  type SettingValue,
+} from "./gateway-settings.ts";
+import {
   MAX_ROUTINE_NAME_CHARS,
   validTimeZone,
   type BudgetChange,
@@ -458,6 +465,18 @@ export type BridgeCommand =
       changeId?: string;
     }
   | { type: "putBackModelDefaults"; stamp: GatewayStamp; changeId: string; restart?: boolean }
+  /** Settings › OpenClaw (gateway-settings.md sections 5 and 7): one edit of one setting. */
+  | {
+      type: "changeGatewaySetting";
+      path: string;
+      value: SettingValue;
+      label?: string;
+      stamp: GatewayStamp;
+    }
+  /** Save and restart: every waiting edit, in one write. */
+  | { type: "saveGatewaySettings"; stamp: GatewayStamp }
+  | { type: "discardGatewaySettings" }
+  | { type: "settleGatewaySetting"; path: string; keep: "mine" | "theirs" }
   /**
    * Put back the model a setup sign-in gave a bot (#932): `before` again, only while the bot still
    * has `after`.
@@ -1055,6 +1074,37 @@ function configuredModel(provider: string, value: unknown): string {
   return value;
 }
 
+/** A config key a command names (`settingPathProblem`). */
+function settingPath(value: unknown): string {
+  if (typeof value !== "string" || settingPathProblem(value) !== null)
+    throw new Error("invalid setting");
+  return value;
+}
+
+/** A setting's name as the screen shows it: one line, bounded. */
+function settingLabel(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    value.length > MAX_SETTING_LABEL_CHARS ||
+    [...value].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f)
+  )
+    throw new Error("invalid setting name");
+  return value;
+}
+
+/** A setting's value: JSON of at most `MAX_SETTING_VALUE_CHARS`, never the redaction marker. */
+function settingValueOf(value: unknown): SettingValue {
+  let text: string | undefined;
+  try {
+    text = JSON.stringify(value);
+  } catch {
+    text = undefined;
+  }
+  if (text === undefined || text.length > MAX_SETTING_VALUE_CHARS || holdsSecret(value))
+    throw new Error("invalid setting value");
+  return JSON.parse(text) as SettingValue;
+}
+
 function id(value: unknown, what: string): string {
   if (
     typeof value !== "string" ||
@@ -1565,6 +1615,23 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     }
+    case "changeGatewaySetting": {
+      const value = settingValueOf(command.value);
+      return {
+        type: "changeGatewaySetting",
+        path: settingPath(command.path),
+        value,
+        ...(command.label === undefined ? {} : { label: settingLabel(command.label) }),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
+    case "saveGatewaySettings":
+      return { type: "saveGatewaySettings", stamp: gatewayStampOf(command.stamp) };
+    case "discardGatewaySettings":
+      return { type: "discardGatewaySettings" };
+    case "settleGatewaySetting":
+      if (command.keep !== "mine" && command.keep !== "theirs") throw new Error("invalid choice");
+      return { type: "settleGatewaySetting", path: settingPath(command.path), keep: command.keep };
     case "putBackModelDefaults":
       return {
         type: "putBackModelDefaults",
@@ -2682,6 +2749,19 @@ class ViewerSession implements BridgeSession {
         );
       case "putBackModelDefaults":
         return client.putBackModelDefaults(command.stamp, command.changeId, command.restart);
+      case "changeGatewaySetting":
+        return client.changeGatewaySetting(
+          command.path,
+          command.value,
+          command.stamp,
+          command.label,
+        );
+      case "saveGatewaySettings":
+        return client.saveGatewaySettings(command.stamp);
+      case "discardGatewaySettings":
+        return client.discardGatewaySettings();
+      case "settleGatewaySetting":
+        return client.settleGatewaySetting(command.path, command.keep);
       case "putBackModel":
         return client.putBackModel(command.botId, command.before, command.after, command.stamp);
       case "setBotEffort":

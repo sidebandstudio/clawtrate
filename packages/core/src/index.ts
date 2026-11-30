@@ -42,6 +42,7 @@ export {
 export * from "./sidebar.ts";
 export * from "./main-conversation.ts";
 export * from "./usage.ts";
+export * from "./gateway-settings.ts";
 export {
   COUNT_AFTER_RUN_MS,
   COUNT_COUNTING_MS,
