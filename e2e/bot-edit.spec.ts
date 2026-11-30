@@ -191,13 +191,17 @@ test("F-026: a double-click on the name in the sidebar renames the bot on the ga
 test("F-038: the name is renamed in place in the Work pane, and Escape sends nothing", async () => {
   const next = `Fern Three ${STAMP}`;
   await openBot(fernName);
-  await hero().getByRole("button", { name: `Rename ${fernName}` }).click();
+  await hero()
+    .getByRole("button", { name: `Rename ${fernName}` })
+    .click();
   const field = page.getByRole("textbox", { name: `Rename ${fernName}` });
   await field.fill("Not this one");
   await field.press("Escape");
   await expect(field).toHaveCount(0);
   expect((await listed(fern))?.name).toBe(fernName);
-  await hero().getByRole("button", { name: `Rename ${fernName}` }).click();
+  await hero()
+    .getByRole("button", { name: `Rename ${fernName}` })
+    .click();
   await page.getByRole("textbox", { name: `Rename ${fernName}` }).fill(next);
   await page.getByRole("textbox", { name: `Rename ${fernName}` }).press("Enter");
   await expect.poll(async () => (await listed(fern))?.name, { timeout: 30_000 }).toBe(next);
@@ -208,7 +212,9 @@ test("F-038: the name is renamed in place in the Work pane, and Escape sends not
 test("F-038: a bot renamed elsewhere while the field is open: nothing is sent, and the field says so", async () => {
   const elsewhere = `Fern Elsewhere ${STAMP}`;
   await openBot(fernName);
-  await hero().getByRole("button", { name: `Rename ${fernName}` }).click();
+  await hero()
+    .getByRole("button", { name: `Rename ${fernName}` })
+    .click();
   const field = page.getByTestId("work-name-field").getByRole("textbox");
   await field.fill(`Fern Mine ${STAMP}`);
   await admin.request("agents.update", { agentId: fern, name: elsewhere });
@@ -225,7 +231,9 @@ test("F-038: a bot renamed elsewhere while the field is open: nothing is sent, a
 
 test("F-039: a label is added and taken away in place, read back from the gateway's config", async () => {
   await openBot(fernName);
-  await hero().getByRole("button", { name: `Add a label to ${fernName}` }).click();
+  await hero()
+    .getByRole("button", { name: `Add a label to ${fernName}` })
+    .click();
   const field = page.getByRole("textbox", { name: `${fernName}'s label` });
   await field.fill("Research help");
   await field.press("Enter");
@@ -244,7 +252,9 @@ test("F-039: a label is added and taken away in place, read back from the gatewa
 
 test("F-039: a label changed elsewhere while the field is open is said and not overwritten", async () => {
   await openBot(fernName);
-  await hero().getByRole("button", { name: `Add a label to ${fernName}` }).click();
+  await hero()
+    .getByRole("button", { name: `Add a label to ${fernName}` })
+    .click();
   const field = page.getByRole("textbox", { name: `${fernName}'s label` });
   await field.fill("Planning");
   await setLabelElsewhere(fern, "Writing");

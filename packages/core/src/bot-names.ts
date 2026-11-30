@@ -1173,7 +1173,7 @@ export class BotNames {
           if (before) this.setLine(before);
           else this.drop(botId);
         }
-        throw new Error(said);
+        throw new Error(said, { cause: error });
       }
       line({ status: "failed", error: said });
     }
