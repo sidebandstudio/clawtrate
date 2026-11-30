@@ -34,6 +34,7 @@ The prototype shows all of it: `prototype/bots.html` is the app with these scree
 22. For builders
 23. Not covered here
 24. Duplicate
+25. Export and import
 
 ## 1. How the pieces fit
 
@@ -858,7 +859,7 @@ Then:
 - Editing the name and label in place, the description and the instructions (F-038, F-039, F-040, F-041); section 8 places them.
 - The tool permissions screen, where the rules for an account's tools are chosen (F-481, FC-02); section 14 places those tools.
 - Choosing a bot's machine (F-046) and the list of what a bot can reach (F-047).
-- Export and import (F-049, F-265). Duplicate is section 24; delete is built from the bots' lifecycle design.
+- Duplicate is section 24, export and import section 25; delete is built from the bots' lifecycle design.
 - A plugin that writes the one-account order and guards it (research C.4); with it, Lock would become a button, and "What a lock doesn't cover" would shrink.
 
 ## 24. Duplicate
@@ -922,3 +923,90 @@ The rows, from what each read returned, under "Each row is what the gateway retu
 Anything that stops Duplicate before the create (access, another gateway, a read of the source that failed, the window gone) says why under the name, "Couldn't duplicate <Bot>: <the reason>", and nothing was made.
 
 **Announced** in the dialog's polite live region: "<Copy> is ready", "Some settings still need attention", "The gateway didn't make the copy", "Couldn't confirm creation", "Couldn't duplicate <Bot>".
+
+## 25. Export and import
+
+A bot moves between gateways as a **Clawtrate file**: Duplicate's reading half written to a file, and its writing half read from one (section 24), with a smaller payload and the same strength. The format is Clawtrate's own, and the screen says so. The gateway's own package commands are not offered in the app.
+
+**What the file carries**, and nothing else: the bot's name, its label and its picture; its model by name (`<provider>/<model>`) and its effort; and the text of AGENTS.md and SOUL.md, each only when the person chose it. **What it never carries**, listed on the export screen and in the import review: "Tool permissions and skills", "Memory and About you (MEMORY.md, notes, USER.md)", "Tasks and their transcripts", "Routines", "Approvals and rules", "Channel routes", "Other files in the workspace folder", and no account binding, sign-in store or anything that grants access. Tool settings are left out because they can name paths and settings of the gateway they were made on (`agents.entries.<id>.tools` admits execution settings), and another person's file would carry them into this one.
+
+**The format.** Plain JSON, UTF-8, read and written by `packages/core/src/bot-file.ts` alone:
+
+```json
+{
+  "format": "clawtrate.bot",
+  "formatVersion": 1,
+  "writtenBy": "Clawtrate 0.4.0",
+  "bot": {
+    "name": "Wren",
+    "label": "Garden",
+    "picture": "data:image/png;base64,…",
+    "model": "openai/gpt-5.5",
+    "effort": "medium",
+    "instructions": { "AGENTS.md": "# Wren\n…", "SOUL.md": "Patient and practical.\n" }
+  }
+}
+```
+
+| Field                                      | Type                                                                    | Limit                                         | Where the limit comes from                                                                   |
+| ------------------------------------------ | ----------------------------------------------------------------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| The whole file                             | UTF-8 JSON                                                              | 5 MiB (5,242,880 bytes)                       | The desktop host saves at most `MAX_SAVE_BYTES` (`packages/core/src/files.ts`)               |
+| `format`, `formatVersion`                  | `"clawtrate.bot"`, `1`                                                  | —                                             | Any other value is refused                                                                   |
+| `writtenBy`, `name`, `label`, `effort`     | text; `name` required, the others text or `null`                        | 256 characters each                           | The engine's cap on a name                                                                   |
+| `model`                                    | `<provider>/<model>` or `null`; a reference with `@` is refused         | 256 characters                                | The same cap; an account belongs to the gateway it was signed in on                          |
+| `picture`                                  | a `data:` URL of a PNG, JPEG, WebP or GIF image that decodes, or `null` | 32,768 characters; at most 128 by 128 decoded | What Clawtrate keeps of a picture (`MAX_PICTURE_CHARS`), and the size it sends one at        |
+| `instructions["AGENTS.md"]`, `["SOUL.md"]` | text; each present only when chosen                                     | 2,097,152 bytes each, in UTF-8                | The gateway's bound on a bootstrap file; one byte more is refused (2026.10.6 and 2026.11.12) |
+
+**Reading goes in this order**: the size; then the JSON, in UTF-8; then the format and its version; then every field's name (a field the format doesn't define, at any level, refuses the file); then each field's type and limit; then the picture: its type against the first bytes of its data, then, in the page, decoded and its sides bounded. The first that fails refuses the file with its reason, and nothing in it is used or shown beyond that reason. An outside address is refused without being opened. Text from the file is drawn as text, never run or rendered as markup. Export checks its own file the same way before it is written. At Add Bot the host reads the file again, in the same order, whatever the page made of it: the page hands the file's bytes to the host through the composer's attach path (`ClawtrateBridge.attach`), since a web viewer's command carries at most 64 KB.
+
+### Export
+
+"Export…" is in a bot's menu and its Manage group, at every tier, since it only reads. **Export <Bot>**: "A Clawtrate file: this app's own JSON format, for another Clawtrate to read. The gateway doesn't know it." The dialog opens on "Reading <Bot> from the gateway…" (`agents.list`, `config.get`, `agents.files.get` for AGENTS.md and SOUL.md); a read that fails says "**Couldn't read <Bot>.** <the reason> Try again." Then:
+
+- **The file will hold exactly this**: Name, Label, Picture (a small preview of the inline picture and "PNG, 128 by 128"; "Left out: it's an outside address" for an address; "Left out: it isn't a picture a file can carry" for one that doesn't pass the file's check), Model ("openai/gpt-5.5-mini · its account, Home, left out"), Effort.
+- **Instructions, if you choose them**: a box for AGENTS.md and one for SOUL.md, unticked, each with its line count; a ticked file is shown in full under its box. A file the bot doesn't have, one larger than a file holds, or one too large for the window to receive (a web viewer's answers are bounded) can't be ticked, and says so.
+- On `--warn-soft`: "The file leaves out account bindings and sign-in stores. The fields you export can contain private text, credentials or paths. Review them before saving."
+- **Never in a Clawtrate file**, the list above.
+- "Reload from gateway", which reads afresh and, when the values chosen changed, says "The bot changed on the gateway since this was read. Review the new values before saving."; and "Export file…".
+
+"Export file…" builds the bytes from the values shown and the files ticked and hands them to the host's save dialog ("Waiting for the save dialog…") without reading the bot again; "Try again" after a failed save sends the same bytes. The file is named after the bot, `<name>.clawtrate-bot.json`. Nothing is uploaded or sent anywhere. What the screen says next is what the host reported (`SaveResult`, `packages/core/src/bridge.ts`); only `saved` names a file:
+
+| The host reported                            | Title, and the sentence                                                                            | Then             |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------- | ---------------- |
+| `saved`                                      | "Saved <host name>, <size>"                                                                        | Done             |
+| No save on this host: the browser's download | "Download requested", "Your browser decides where the file goes and whether it keeps it."          | Done             |
+| `cancelled`                                  | "Not saved", "You closed the save dialog. Nothing was written."                                    | Try again, Close |
+| `failed`, `unchanged`                        | "Couldn't save", "<the host's message>. The selected file still contains its previous bytes."      | Try again, Close |
+| `failed`, `absent`                           | "Couldn't save", "<the host's message>. The selected file isn't there."                            | Try again, Close |
+| `failed`, `saved-anyway`                     | "Export saved, <size>", "The save reported an error, but the selected file contains the export."   | Done             |
+| `failed`, `unknown`                          | "Couldn't save", "<the host's message>. Clawtrate couldn't tell what the selected file holds now." | Try again, Close |
+
+### Import
+
+"Import a bot…" is in the gateway menu, which every tier has, and in the "+" menu, which the read tier doesn't: reading a file changes nothing on the gateway, so a read-only connection can review a file in full, and admin is asked for only at Add Bot. **Import a bot**: "Choose a Clawtrate file. Review the settings and instructions the file would add before creating the bot." and a drop area: "Drop a .clawtrate-bot.json file here", "Choose file…", "At most 5 MB. Reading it changes nothing on the gateway." Then "Reading <file>…", and either a refusal or the review.
+
+A refusal, on `--danger-soft`: "**Clawtrate can't read this file.** <reason> Nothing in it was used." and "Choose another file…". The reasons, in the order they are checked:
+
+| Refused for                       | The reason                                                                                                                              |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Too large                         | "It is 6.2 MB, and a Clawtrate bot file holds at most 5 MB."                                                                            |
+| Not JSON in UTF-8                 | "It isn't JSON text."                                                                                                                   |
+| Another format                    | "It isn't a Clawtrate bot file."                                                                                                        |
+| An unknown format version         | "Its format version is 3, and this version of Clawtrate reads version 1."                                                               |
+| A field the format doesn't define | "It has a field Clawtrate doesn't read: “tools”."                                                                                       |
+| A field of the wrong type         | "Its label is a number, not text."; a missing name, "It has no name."                                                                   |
+| A field past its limit            | "Its effort is longer than 256 characters."; "Its AGENTS.md is larger than 2.1 MB."                                                     |
+| A model that names an account     | "Its model names an account, “openai/gpt-5.5@work”. A Clawtrate file names models without accounts."                                    |
+| A model not in that form          | "Its model isn't written as provider/model."                                                                                            |
+| A picture at an outside address   | "This file's picture is at an outside address. A Clawtrate file requires an inline raster picture." The address is not shown or opened. |
+| A picture past its length         | "Its picture is longer than 32,768 characters."                                                                                         |
+| A picture that doesn't decode     | "Its picture isn't a PNG, JPEG, WebP or GIF image that decodes."                                                                        |
+| A picture larger than it is sent  | "Its picture is larger than 128 by 128."                                                                                                |
+
+**The review**, titled "Add <Name>?": the file's picture at 104 px, the name in a field (prefilled, editable), "Label: <label> · <file>. The file says it was written by <writtenBy>.", and a neutral note: "These files will become instructions the new bot may follow when it runs. Read them first: Clawtrate shows them and doesn't run them, and nothing is created until Add Bot." Then four rows, each folded, each opening to exactly what it holds:
+
+- "Instructions · AGENTS.md · 5 lines, in full" and "Personality · SOUL.md · 1 line, in full": the text, as text. A file the file leaves out reads "Personality · SOUL.md · Not in the file. Nothing is written; the new bot keeps its starting file."
+- "Settings · 3 to write": "Model: <model> · Will be written", "Effort: <level> · Will be written", "Fallback list: none · Will be written", from this gateway's `models.list` (`operator.read`). A model it doesn't list is "Not available here, left out", its effort "Left out with the model", no fallback list is written, and the row says "With its model left out, <Name> uses the gateway's default model, <default>, until you choose one, and its effort is left out with it." An effort the model doesn't offer: "This gateway does not list that effort for <Model>. Left out."; one whose choices weren't reported: "Couldn't check this effort. Left out." Nothing is guessed in its place.
+- "Not created · a Clawtrate file never carries these": the list above, and "Nor any account binding or sign-in store: the gateway chooses one of the provider's accounts for each run."
+
+"Add Bot" (admin; below admin, the access bar of section 2: "Adding a bot needs admin access. You can read the whole file here first.", whose request is the only way admin is asked for here) runs Duplicate's create, writes and read-backs on what the review said would be written, with Duplicate's rows ("Made <Name>", "Its name, in IDENTITY.md", "Picture", "Label", "Model", "Fallback list: none", "Effort", "AGENTS.md", "SOUL.md") and the same endings: "New bot with the selected settings" ("What its tools, skills and models do can still differ from the bot the file came from: the gateway decides, with its own defaults."), "Some settings still need attention" with "Check again" and "Try again" (a picture or a file is not written again: the file isn't kept), a lost create's states, and a taken name under the name field, which can be changed and Add Bot pressed again. The model is written without an account: the gateway chooses one for each run, as "Let the gateway choose" does in New bot (section 4). The file is held only while the dialog is open; the host keeps the bytes it was handed until Add Bot takes them, at most as long as an attached file (15 minutes).
