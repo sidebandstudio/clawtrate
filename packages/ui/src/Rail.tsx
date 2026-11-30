@@ -24,7 +24,6 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type DragEvent,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
@@ -71,6 +70,7 @@ import {
 } from "./RailActions.tsx";
 import { useNamesFirst } from "./rail-width.ts";
 import { arrange, rosterScope, SORT_ORDERS, useRoster } from "./roster.ts";
+import { dropIndex, edgeWords, placeWords, useRowDrag, type DragGroup } from "./row-drag.ts";
 import {
   botRowLabel,
   summarize,
@@ -553,6 +553,7 @@ export function Rail({
   pictures = false,
   defaultWidth = null,
   bots,
+  knownBotIds,
   tasksByBot,
   discovery,
   connection,
@@ -597,6 +598,11 @@ export function Rail({
   /** Its default width, under which a bot's name has the room first (#792); null at phone width. */
   defaultWidth?: number | null;
   bots: Bot[];
+  /**
+   * Every bot the gateway lists, those this device leaves out of `bots` included (the gateway's
+   * own bot): a move keeps every one of them in the arrangement it writes.
+   */
+  knownBotIds: readonly string[];
   tasksByBot: Record<string, Task[]>;
   discovery: DiscoveryState;
   connection: ConnectionState;
@@ -686,9 +692,6 @@ export function Rail({
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const [announcement, setAnnouncement] = useState("");
-  const [drag, setDrag] = useState<{ id: string; over: string | null; before: boolean } | null>(
-    null,
-  );
   const listRef = useRef<HTMLUListElement>(null);
   const navRef = useRef<HTMLElement>(null);
   useNamesFirst(navRef, defaultWidth);
@@ -1293,17 +1296,57 @@ export function Rail({
     }
   };
 
-  /** Move a bot within the manual order of the list. */
-  const moveBot = (id: string, toIndex: number) => {
-    const shown = arranged.list.map((bot) => bot.id);
+  /**
+   * Move a bot to a place in its group, the pinned bots or the list, as shown (F-624). Moved in the
+   * list from another sort, the list is in the person's own order from then on, starting from the
+   * order shown. Said to a screen reader: the bot's new place, or that it is already at the end.
+   */
+  const moveBot = (id: string, group: DragGroup, toIndex: number) => {
+    const shown = (group === "pinned" ? arranged.pinned : arranged.list).map((bot) => bot.id);
+    const name = bots.find((bot) => bot.id === id)?.name ?? id;
+    const from = shown.indexOf(id);
+    if (from === -1) return;
+    if (toIndex < 0 || toIndex > shown.length - 1) {
+      setAnnouncement(edgeWords(name, toIndex < 0));
+      return;
+    }
+    setAnnouncement(placeWords(name, toIndex, shown.length));
+    if (toIndex === from) return;
     const without = shown.filter((other) => other !== id);
-    const before = without[Math.max(0, toIndex)] ?? null;
+    const before = without[toIndex] ?? null;
+    const restart = group === "list" && !manual;
+    if (restart) roster.setSort("manual");
     // One bot's move: every other bot keeps the place the arrangement holds, so another
     // device's moves made meanwhile survive.
-    void runner.run(`move ${bots.find((bot) => bot.id === id)?.name ?? id}`, () =>
-      roster.move(id, before, shown),
+    void runner.run(`move ${name}`, () =>
+      roster.move(id, before, shown, {
+        pinned: group === "pinned",
+        restart,
+        known: [...knownBotIds],
+      }),
     );
   };
+  /** The group a bot can be moved in, with its place there, or null: in a section, hidden or searched. */
+  const groupOf = (id: string): { group: DragGroup; index: number; count: number } | null => {
+    if (matches || !roster.editable) return null;
+    const pinned = arranged.pinned.findIndex((bot) => bot.id === id);
+    if (pinned !== -1) return { group: "pinned", index: pinned, count: arranged.pinned.length };
+    const listed = arranged.list.findIndex((bot) => bot.id === id);
+    return listed === -1 ? null : { group: "list", index: listed, count: arranged.list.length };
+  };
+  const { drag, onPointerDown: onDragDown } = useRowDrag({
+    enabled: !matches && roster.editable,
+    root: listRef,
+    axis: (group) => (group === "pinned" && !pictures ? "x" : "y"),
+    onStart: () => {
+      setTip(null);
+      setMenu(null);
+    },
+    onDrop: (id, group, over, before) => {
+      const shown = (group === "pinned" ? arranged.pinned : arranged.list).map((bot) => bot.id);
+      moveBot(id, group, dropIndex(shown, id, over, before));
+    },
+  });
 
   // A second press on the touch control that opened a menu closes it (`toggle`).
   const openBotMenu = (
@@ -1335,7 +1378,7 @@ export function Rail({
 
   // The rail's arrow keys: Up and Down move between rows, Home and End go to
   // the ends, Right unfolds a bot, Left folds it or goes from a task to its bot.
-  // In the manual order, Alt+Shift+Up and Down move the focused bot.
+  // Alt+Shift+Up and Down move the focused bot in its group, as Move up and Move down do.
   const onListKey = (event: KeyboardEvent<HTMLUListElement>) => {
     const row = (event.target as HTMLElement).closest<HTMLElement>(
       ".pin, .bot, .task, .hidden-toggle",
@@ -1352,17 +1395,14 @@ export function Rail({
     if (
       event.altKey &&
       event.shiftKey &&
-      manual &&
-      !matches &&
       botId &&
-      row.classList.contains("bot") &&
-      !row.closest(".hidden-list") &&
+      isBot &&
       (event.key === "ArrowUp" || event.key === "ArrowDown")
     ) {
+      const place = groupOf(botId);
+      if (!place) return;
       event.preventDefault();
-      const at = arranged.list.findIndex((bot) => bot.id === botId);
-      if (at === -1) return;
-      moveBot(botId, at + (event.key === "ArrowDown" ? 1 : -1));
+      moveBot(botId, place.group, place.index + (event.key === "ArrowDown" ? 1 : -1));
       return;
     }
     if (event.altKey || event.metaKey || event.ctrlKey) return;
@@ -1565,8 +1605,8 @@ export function Rail({
       kind: "radio",
       label: order.label,
       checked: roster.prefs.sort === order.id,
-      // The gateway cannot keep a read-only device's order for other clients.
-      ...(order.id === "manual" ? { note: "This device only" } : {}),
+      // Where the gateway keeps no arrangement for this connection, the order is this device's.
+      ...(order.id === "manual" && !roster.synced ? { note: "This device only" } : {}),
       onSelect: () => {
         roster.setSort(order.id);
         closeMenu(true);
@@ -1579,7 +1619,7 @@ export function Rail({
     const tasks = tasksByBot[bot.id] ?? [];
     const hidden = roster.prefs.hidden.includes(bot.id);
     const pinned = pinnedIds.includes(bot.id);
-    const listIndex = arranged.list.findIndex((other) => other.id === bot.id);
+    const place = groupOf(bot.id);
     const task = selection.taskFor(bot.id);
     // The row may move (pinned, unpinned, reordered or shown again), so focus
     // follows the bot to where it is once the rail has rendered.
@@ -1648,27 +1688,20 @@ export function Rail({
             },
           ]
         : []),
-      ...(manual && !matches && listIndex > 0 && roster.editable
+      // Both always, in any sort: at an end the move does nothing and says so (F-624).
+      ...(place && place.count > 1
         ? [
             {
               kind: "item" as const,
               label: "Move up",
               icon: <ArrowUpIcon />,
-              onSelect: after(() => moveBot(bot.id, listIndex - 1)),
+              onSelect: after(() => moveBot(bot.id, place.group, place.index - 1)),
             },
-          ]
-        : []),
-      ...(manual &&
-      !matches &&
-      listIndex !== -1 &&
-      listIndex < arranged.list.length - 1 &&
-      roster.editable
-        ? [
             {
               kind: "item" as const,
               label: "Move down",
               icon: <ArrowDownIcon />,
-              onSelect: after(() => moveBot(bot.id, listIndex + 1)),
+              onSelect: after(() => moveBot(bot.id, place.group, place.index + 1)),
             },
           ]
         : []),
@@ -2055,30 +2088,14 @@ export function Rail({
     openBotMenu(bot.id, event.currentTarget, event.clientX, event.clientY);
   };
 
-  const draggable = manual && !matches && roster.editable;
-  const dragProps = (bot: Bot, inList: boolean) =>
-    draggable && inList
-      ? {
-          onDragOver: (event: DragEvent<HTMLLIElement>) => {
-            if (!drag) return;
-            event.preventDefault();
-            event.dataTransfer.dropEffect = "move";
-            const rect = event.currentTarget.getBoundingClientRect();
-            const before = event.clientY < rect.top + rect.height / 2;
-            if (drag.over !== bot.id || drag.before !== before) {
-              setDrag({ ...drag, over: bot.id, before });
-            }
-          },
-          onDrop: (event: DragEvent<HTMLLIElement>) => {
-            event.preventDefault();
-            if (!drag || drag.id === bot.id) return setDrag(null);
-            const rest = arranged.list.filter((other) => other.id !== drag.id);
-            const at = rest.findIndex((other) => other.id === bot.id);
-            moveBot(drag.id, drag.before ? at : at + 1);
-            setDrag(null);
-          },
-        }
-      : {};
+  const draggable = !matches && roster.editable;
+  /** Where a dragged bot will land: the line before or after this row (F-624). */
+  const dropAt = (bot: Bot) =>
+    drag && drag.over === bot.id && drag.id !== bot.id
+      ? drag.before
+        ? "before"
+        : "after"
+      : undefined;
 
   const runningRoutine = (botId: string) =>
     routines.find((each) => each.botId === botId && each.runningAt !== null) ?? null;
@@ -2104,14 +2121,9 @@ export function Rail({
         key={bot.id}
         className="bot-group"
         data-open={open || undefined}
-        data-drop={
-          drag && drag.over === bot.id && drag.id !== bot.id
-            ? drag.before
-              ? "before"
-              : "after"
-            : undefined
-        }
-        {...dragProps(bot, place === "list")}
+        data-drop={place === "list" ? dropAt(bot) : undefined}
+        data-drag-item={draggable && place === "list" ? "list" : undefined}
+        data-drag-id={draggable && place === "list" ? bot.id : undefined}
       >
         {botRenaming?.botId === bot.id && place !== "search" ? (
           <div className="bot bot-renaming" data-bot={bot.id}>
@@ -2137,14 +2149,12 @@ export function Rail({
             data-testid="bot"
             data-bot={bot.id}
             data-state={summary.state ?? undefined}
-            draggable={draggable && place === "list" ? true : undefined}
-            onDragStart={(event) => {
-              event.dataTransfer.setData("text/plain", bot.id);
-              event.dataTransfer.effectAllowed = "move";
-              setTip(null);
-              setDrag({ id: bot.id, over: null, before: true });
-            }}
-            onDragEnd={() => setDrag(null)}
+            data-draggable={draggable && place === "list" ? "true" : undefined}
+            onPointerDown={
+              draggable && place === "list"
+                ? (event) => onDragDown(event, bot.id, "list")
+                : undefined
+            }
             aria-current={
               selected && (selection.task?.isMain === true || !open) ? "true" : undefined
             }
@@ -2216,10 +2226,17 @@ export function Rail({
     );
     const several = !pictures && (tasksUnderBot(tasks).length > 0 || pinHasRoutines(bot.id));
     return (
-      <li key={bot.id}>
+      <li
+        key={bot.id}
+        data-drop={dropAt(bot)}
+        data-drag-item={draggable ? "pinned" : undefined}
+        data-drag-id={draggable ? bot.id : undefined}
+      >
         <button
           type="button"
           className="pin"
+          data-draggable={draggable ? "true" : undefined}
+          onPointerDown={draggable ? (event) => onDragDown(event, bot.id, "pinned") : undefined}
           data-testid="bot"
           data-bot={bot.id}
           data-state={summary.state ?? undefined}
@@ -2281,8 +2298,8 @@ export function Rail({
               className="icon-button"
               aria-haspopup="menu"
               aria-expanded={menu?.kind === "sort"}
-              aria-label={`Sort bots: ${sortLabel}${manual ? ", this device only" : ""}`}
-              title={`Sort bots: ${sortLabel}${manual ? " (this device only)" : ""}`}
+              aria-label={`Sort bots: ${sortLabel}${manual && !roster.synced ? ", this device only" : ""}`}
+              title={`Sort bots: ${sortLabel}${manual && !roster.synced ? " (this device only)" : ""}`}
               onClick={(event) => {
                 const trigger = event.currentTarget;
                 setMenu((current) => (current?.kind === "sort" ? null : { kind: "sort", trigger }));
@@ -2544,12 +2561,13 @@ export function Rail({
           className="rail-menu"
           style={{
             left: Math.max(8, Math.min(menu.x, window.innerWidth - 244)),
-            // Room for its longest list, Duplicate… and Export… included.
-            top: Math.max(8, Math.min(menu.y, window.innerHeight - 400)),
+            // Room for its longest list, Move up, Move down, Duplicate… and Export… included.
+            top: Math.max(8, Math.min(menu.y, window.innerHeight - 480)),
           }}
           entries={botEntries(menuBot)}
           onClose={closeMenu}
           trigger={menu.trigger}
+          fitWindow
         />
       )}
       {menu?.kind === "plus" && ((interactive && selection.bot) || onNewBot) && (

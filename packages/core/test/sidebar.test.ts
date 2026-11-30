@@ -237,6 +237,67 @@ describe("the rail's arrangement on the gateway", () => {
     expect(moved.order).toEqual(["bree", "cato", "atlas"]);
   });
 
+  it("F-624: a pinned bot moves among the pinned bots, in their own order, and leaves the list's order alone", () => {
+    const from = parseSidebar({ pins: ["atlas", "bree", "cato"], order: ["dax", "eve"] });
+    const moved = applySidebarChange(from, {
+      op: "move",
+      botId: "cato",
+      before: "atlas",
+      shown: ["atlas", "bree", "cato"],
+      pinned: true,
+    });
+    expect(moved.pins).toEqual(["cato", "atlas", "bree"]);
+    expect(moved.order).toEqual(["dax", "eve"]);
+    // A bot that is not pinned is not moved among the pins.
+    expect(
+      applySidebarChange(from, { op: "move", botId: "dax", before: null, shown: [], pinned: true }),
+    ).toEqual(from);
+  });
+
+  it("F-624: a move from another sort starts the order again from the order shown", () => {
+    const from = parseSidebar({ order: ["atlas", "bree", "cato"] });
+    // Shown by recent activity as Cato, Atlas, Bree; Bree is dragged to the top.
+    const moved = applySidebarChange(from, {
+      op: "move",
+      botId: "bree",
+      before: "cato",
+      shown: ["cato", "atlas", "bree"],
+      restart: true,
+    });
+    expect(moved.order).toEqual(["bree", "cato", "atlas"]);
+    // Without restart, the stored order is where it moves.
+    expect(
+      applySidebarChange(from, {
+        op: "move",
+        botId: "bree",
+        before: "cato",
+        shown: ["cato", "atlas", "bree"],
+      }).order,
+    ).toEqual(["atlas", "bree", "cato"]);
+  });
+
+  it("F-624: a bot that is gone leaves the order on the next move; a bot made later is not in it, so it goes last", () => {
+    const from = parseSidebar({ order: ["atlas", "gone", "bree"], pins: ["cato", "lost"] });
+    const moved = applySidebarChange(from, {
+      op: "move",
+      botId: "bree",
+      before: "atlas",
+      shown: ["atlas", "bree"],
+      known: ["atlas", "bree", "cato", "dax"],
+    });
+    expect(moved.order).toEqual(["bree", "atlas"]);
+    expect(moved.pins).toEqual(["cato", "lost"]);
+    const pins = applySidebarChange(from, {
+      op: "move",
+      botId: "cato",
+      before: null,
+      shown: ["cato"],
+      pinned: true,
+      known: ["atlas", "bree", "cato"],
+    });
+    expect(pins.pins).toEqual(["cato"]);
+  });
+
   it("gives up after a bounded number of conflicts", async () => {
     const store = prefsStore({}, { meddle: SIDEBAR_WRITE_ATTEMPTS });
     await expect(

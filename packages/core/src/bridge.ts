@@ -1508,12 +1508,18 @@ function sidebarChange(value: unknown): SidebarChange {
     case "move": {
       if (!Array.isArray(change.shown) || change.shown.length > MAX_SIDEBAR_BOTS)
         throw new Error("invalid order");
+      const known = change.known;
+      if (known !== undefined && (!Array.isArray(known) || known.length > MAX_SIDEBAR_BOTS))
+        throw new Error("invalid order");
       const before = change.before;
       return {
         op: "move",
         botId: botId(change.botId),
         before: before === null ? null : botId(before),
         shown: change.shown.map(botId),
+        ...(change.pinned === undefined ? {} : { pinned: flag(change.pinned) }),
+        ...(change.restart === undefined ? {} : { restart: flag(change.restart) }),
+        ...(known === undefined ? {} : { known: known.map(botId) }),
       };
     }
     case "section": {
