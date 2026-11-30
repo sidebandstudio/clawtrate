@@ -3554,7 +3554,8 @@ describe("the iOS app", () => {
       const admin = await until("the iPhone's admin request", async () =>
         (await devices()).pending.find((r) => r.deviceId === request.deviceId),
       );
-      expect(admin.scopes).toEqual(ADMIN_SCOPES);
+      // The gateway lists a request's scopes in its own order: compare the set asked for.
+      expect([...admin.scopes].sort()).toEqual([...ADMIN_SCOPES].sort());
       devGateway("approve");
       await steps("new-bot-create", [
         waitFor({ id: "new-bot-create" }, 120_000),
