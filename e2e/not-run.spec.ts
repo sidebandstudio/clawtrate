@@ -169,6 +169,8 @@ test("F-480 #663 #664: a message the gateway couldn't run says why, after a relo
   await botRow().click();
   await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
   await page.getByRole("menuitem", { name: "New task for Wren" }).click();
+  // The new task is the one open, not the bot's main conversation, before anything is typed (#1376).
+  await expect(page.locator(".title-pill-task")).toHaveText("New task", { timeout: 20_000 });
   const composer = page.getByTestId("composer-input");
   await expect(composer).toBeFocused({ timeout: 20_000 });
   await composer.fill("hello");
