@@ -1,3 +1,12 @@
+import { FAST, openTask } from "../../../packages/core/test/client-harness.ts";
+import { until } from "../../../packages/core/test/fake-gateway.ts";
+import {
+  CONNECTION_CHANGED_AFTER_SEND,
+  gatewayStamp,
+  INTERACTIVE_SCOPES,
+  READ_SCOPES,
+} from "@clawtrate/core";
+import { forgetGateway } from "../src/gateway-actions.ts";
 // What a bot offers on Home on iPhone, apart from how it is drawn: where the arrangement lives,
 // the sheet and its words, a change shown while it goes to the gateway, this phone's own
 // arrangement per gateway, and when a touch is a swipe. held-bots.test.ts draws them over the
@@ -13,7 +22,7 @@ import {
   type SidebarState,
 } from "@clawtrate/core";
 import { initialState } from "../../../packages/core/src/types.ts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ARRANGEMENTS_KEY, createArrangements } from "../src/arrangements.ts";
 import { homeModel } from "../src/lists.ts";
 import {
@@ -82,14 +91,21 @@ describe("where the arrangement lives, as the desktop's rail decides it", () => 
 describe("a held bot's choices and the sheet", () => {
   it("F-014 F-027: New task where the connection writes, Pin or Unpin, then Hide from sidebar, in the desktop's order and words; a hidden bot has Unhide and no Pin", () => {
     const shown = { pinned: false, hidden: false };
-    expect(botActions({ writes: true, editable: true, ...shown })).toEqual(["new", "pin", "hide"]);
+    expect(botActions({ writes: true, editable: true, ...shown })).toEqual([
+      "new",
+      "profile",
+      "pin",
+      "hide",
+    ]);
     expect(botActions({ writes: true, editable: true, pinned: true, hidden: false })).toEqual([
       "new",
+      "profile",
       "unpin",
       "hide",
     ]);
     expect(botActions({ writes: true, editable: true, pinned: false, hidden: true })).toEqual([
       "new",
+      "profile",
       "unhide",
     ]);
     const place = { synced: true, editable: true };
@@ -110,11 +126,20 @@ describe("a held bot's choices and the sheet", () => {
     ]);
   });
 
-  it("F-014: where the arrangement can't change, only New task, and on a read-only connection nothing", () => {
+  it("F-014: where the arrangement can't change, Profile remains available", () => {
     expect(botActions({ writes: true, editable: false, pinned: true, hidden: false })).toEqual([
       "new",
+      "profile",
     ]);
-    expect(botActions({ writes: false, editable: false, pinned: false, hidden: true })).toEqual([]);
+    const choices = botActions({ writes: false, editable: false, pinned: false, hidden: true });
+    expect(choices).toEqual(["profile"]);
+    const place = { synced: false, editable: false };
+    expect(botSheet("Otto", choices, place)).toEqual({
+      title: "Otto",
+      options: ["Profile", "Cancel"],
+      cancelButtonIndex: 1,
+    });
+    expect(spokenBotWords("profile", place)).toBe("Profile");
   });
 
   it("F-266 F-014: kept on this phone, the sheet says This device only, and so do VoiceOver's actions; New task alone says nothing of it", () => {
@@ -134,7 +159,7 @@ describe("a held bot's choices and the sheet", () => {
   it("F-244 F-399: a swiped row has Pin or Unpin, and Hide", () => {
     expect(swipeActions(["new", "pin", "hide"])).toEqual(["pin", "hide"]);
     expect(swipeActions(["new", "unpin", "hide"])).toEqual(["unpin", "hide"]);
-    expect(swipeActions(["new"])).toEqual([]);
+    expect(swipeActions(["new", "profile"])).toEqual([]);
   });
 
   it("each choice is core's change", () => {
@@ -233,6 +258,27 @@ describe("this phone's own arrangement, per gateway", () => {
   });
 });
 
+it("F-014: Forget fails visibly if the kept arrangement can't be erased", async () => {
+  const store = settings();
+  const kept = createArrangements(store);
+  kept.change("gw", { op: "pin", botId: "otto", pinned: true });
+  const send = vi.fn(async () => {});
+  const onForgotten = vi.fn();
+  const erase = { forget: async () => kept.forget() };
+  const denied = vi.spyOn(store, "set").mockImplementationOnce(() => {
+    throw new Error("Storage unavailable");
+  });
+  await expect(forgetGateway(send, "wss://gateway.example", onForgotten, erase)).resolves.toBe(
+    false,
+  );
+  expect(onForgotten).not.toHaveBeenCalled();
+  expect(kept.get("gw")?.pins).toEqual(["otto"]);
+  await expect(forgetGateway(send, null, onForgotten, erase)).resolves.toBe(true);
+  expect(onForgotten).toHaveBeenCalledOnce();
+  expect(kept.get("gw")).toBeNull();
+  denied.mockRestore();
+});
+
 describe("Home's arrangement", () => {
   const bot = (id: string, name: string): Bot => ({
     id,
@@ -289,4 +335,46 @@ describe("when a touch on a row is a swipe", () => {
     expect(endsOpen(30, 0, true, 168)).toBe(true);
     expect(endsOpen(100, 0, true, 168)).toBe(false);
   });
+});
+
+it("F-014: a sent pin with a lost answer is unconfirmed on the same connection", async () => {
+  const { client, gateway } = await openTask({ client: { ...FAST, requestTimeoutMs: 120 } });
+  gateway.handlers["users.prefs.get"] = () => ({ status: "ok", entries: {} });
+  gateway.handlers["users.prefs.set"] = () => new Promise(() => {});
+  try {
+    await until(() => client.state.connection.gatewayId !== null);
+    const stamp = gatewayStamp(client.state.connection);
+    await expect(
+      client.changeSidebar({ op: "pin", botId: "pip", pinned: true }, null, { stamp }),
+    ).rejects.toThrow(CONNECTION_CHANGED_AFTER_SEND);
+    expect(gateway.calls("users.prefs.set")).toHaveLength(1);
+    expect(gatewayStamp(client.state.connection)).toEqual(stamp);
+  } finally {
+    client.stop();
+  }
+});
+
+it("F-014: a pin is shown when getting write access first reconnects to the same gateway", async () => {
+  const { client, gateway } = await openTask({ held: READ_SCOPES });
+  gateway.handlers["users.prefs.get"] = () => ({ status: "ok", entries: {} });
+  gateway.handlers["users.prefs.set"] = () => ({ status: "ok" });
+  gateway.handlers["device.scopes.requestUpgrade"] = () => ({
+    requestId: "pin-upgrade",
+    status: "pending",
+  });
+  gateway.handlers["device.scopes.waitUpgrade"] = () => ({
+    requestId: "pin-upgrade",
+    status: "approved",
+    deviceToken: "token-W",
+    scopes: [...INTERACTIVE_SCOPES],
+  });
+  try {
+    await until(() => client.state.connection.gatewayId !== null);
+    const stamp = gatewayStamp(client.state.connection);
+    await client.changeSidebar({ op: "pin", botId: "pip", pinned: true }, null, { stamp });
+    expect(gateway.connects).toHaveLength(2);
+    expect(client.state.sidebar?.prefs?.pins).toEqual(["pip"]);
+  } finally {
+    client.stop();
+  }
 });

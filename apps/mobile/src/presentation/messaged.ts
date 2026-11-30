@@ -183,6 +183,7 @@ export type MessagedEnv = {
   lost: boolean;
   /** Whether this phone's task list holds a task. */
   listed: (botId: string, key: string) => boolean;
+  mainKey?: (botId: string) => string | null;
   approvals: ApprovalCard[];
   questions: QuestionCard[];
   redact: Redact;
@@ -203,10 +204,11 @@ function openIn(
   env: MessagedEnv,
 ): OpenIn | null {
   if (!target) return null;
-  if (!env.listed(target.botId, target.key)) return { line: NOT_LISTED_LINE };
+  const main = env.mainKey?.(target.botId) === target.key;
+  if (!main && !env.listed(target.botId, target.key)) return { line: NOT_LISTED_LINE };
   return {
     label: `Open in ${name}`,
-    spoken: `Open this message in ${name}'s task`,
+    spoken: `Open this message in ${name}'s ${main ? "conversation" : "task"}`,
     ...target,
     runId,
   };
@@ -220,6 +222,13 @@ export function messagedView(
   env: MessagedEnv,
 ): MessagedView {
   const key = botMessageKey(card);
+  const recipientId = card.recipient.agentId;
+  const mainKey =
+    recipientId && card.recipient.sessionKey === null && card.recipient.label === null
+      ? env.mainKey?.(recipientId)
+      : null;
+  const target =
+    recipientTask(card) ?? (recipientId && mainKey ? { botId: recipientId, key: mainKey } : null);
   const recipient = recipientName(card, env.bots);
   const recipientBot = named(botFor(env.bots, recipient.id, recipient.name), env);
   const sender = named(env.bot ?? botFor(env.bots, null, "The bot"), env);
@@ -264,7 +273,7 @@ export function messagedView(
     spoken: `Messaged ${recipientBot.name}: ${first} ${shown}.`,
     sent: { who: sender, verb: sentVerb(key), at: clockOf(card.requestedAt), text },
     back,
-    open: openIn(recipientTask(card), recipientBot.name, card.recipientRunId, env),
+    open: openIn(target, recipientBot.name, mainKey ? null : card.recipientRunId, env),
     message: text,
     raw: {
       kind: "call",

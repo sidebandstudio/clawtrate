@@ -224,7 +224,7 @@ function lifecycleSaid(
   name: string,
   transcript: Transcript,
   followed: string | null,
-): { words: string | null; follows: string | null; ended: boolean; card?: true } {
+): { words: string | null; follows: string | null; ended: boolean; failed?: boolean; card?: true } {
   const run = activeRun(transcript);
   if (run) {
     const words =
@@ -240,6 +240,7 @@ function lifecycleSaid(
     words: card ?? said ?? null,
     follows: followed,
     ended: !!said,
+    failed: ended?.state === "failed",
     ...(card ? { card: true as const } : {}),
   };
 }
@@ -255,25 +256,31 @@ export function useRunAnnouncement(
   redact: (text: string) => string,
   /** For the failed turn's card's words, whose reason core may have cut (`redactExcerpt`). */
   excerpt: (text: string) => string = redact,
+  covered = false,
 ) {
   // What was last said, or shown once the history first loaded; undefined until then.
   const heard = useRef<string | null | undefined>(undefined);
   const followed = useRef<string | null>(null);
-  // The run whose end was said: it is said once, whatever its words become as history lands.
-  const endHeard = useRef<string | null>(null);
+  // History can establish a failure after the first end. Its reason may then change.
+  const endHeard = useRef<{ id: string | null; failed: boolean } | null>(null);
   // A failed read is no history: the opening stays quiet until one loads.
   const loaded = transcript !== undefined && transcript.status === "ready";
   useEffect(() => {
     if (!transcript || !loaded) return;
     const said = lifecycleSaid(name, transcript, followed.current);
     followed.current = said.follows;
-    if (said.ended && endHeard.current === said.follows) return;
+    if (
+      said.ended &&
+      endHeard.current?.id === said.follows &&
+      (endHeard.current.failed || !said.failed)
+    )
+      return;
     const words = said.words === null ? null : (said.card ? excerpt : redact)(said.words);
     const opened = heard.current === undefined;
     if (words === heard.current) return;
     heard.current = words;
-    if (said.ended && words) endHeard.current = said.follows;
-    if (words && !opened)
+    if (said.ended && words) endHeard.current = { id: said.follows, failed: said.failed === true };
+    if (words && !opened && !covered)
       AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
-  }, [name, transcript, loaded, redact, excerpt]);
+  }, [name, transcript, loaded, redact, excerpt, covered]);
 }

@@ -2,9 +2,11 @@
 // Pure, so the unit tests cover it.
 
 import {
+  botMainConversation,
   gatewayBotHidden,
   listedBots,
   listedTasks,
+  tasksUnderBot,
   taskWithoutQuietLines,
   updateNoticeScope,
   type Bot,
@@ -100,7 +102,12 @@ export function botRow(
   const scope = updateNoticeScope(state);
   const tasks = (known ?? []).map((task) =>
     rowTask(
-      taskWithoutQuietLines(task, state.transcripts[task.key], scope, state.quietTails?.[task.key]),
+      taskWithoutQuietLines(
+        task.isMain ? { ...task, title: bot.name } : task,
+        state.transcripts[task.key],
+        scope,
+        state.quietTails?.[task.key],
+      ),
       current,
     ),
   );
@@ -124,7 +131,10 @@ export function botRow(
     state: summary.state,
     spoken: unknown
       ? bot.name
-      : botLabel(bot, tasks.length, summary, { primary: bot.isDefault, label: bot.theme }),
+      : botLabel(bot, tasksUnderBot(tasks).length, summary, {
+          primary: bot.isDefault,
+          label: bot.theme,
+        }),
   };
 }
 
@@ -175,6 +185,14 @@ export function keptAfterOpening(
   const leftOut =
     opened !== undefined && gatewayBotHidden(opened, state.bots, state.showGatewayBot === true);
   return kept === botId || leftOut ? botId : null;
+}
+
+/** On the unfolded Duo the bot's own row comes before its tasks. */
+export function tasksForBotList(bot: Bot, tasks: readonly Task[], includeMain: boolean): Task[] {
+  const listed = tasksUnderBot(tasks);
+  return includeMain
+    ? [{ ...botMainConversation(bot.id, tasks), title: bot.name, pinned: false }, ...listed]
+    : listed;
 }
 
 export type TaskRow = {

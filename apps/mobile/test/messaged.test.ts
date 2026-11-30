@@ -44,6 +44,7 @@ import {
   dropped,
   opened as openedFrom,
   panesFor,
+  settledUnder,
   type Route,
 } from "../src/navigation.ts";
 import { rawShown } from "../src/presentation/action-details.ts";
@@ -164,7 +165,7 @@ const OTTO = bot("otto", "Otto");
 const MARLOW = bot("marlow", "Marlow");
 const PIP = bot("pip", "Pip");
 const BOTS = [OTTO, MARLOW, PIP];
-const MARLOW_KEY = "agent:marlow:main";
+const MARLOW_KEY = "agent:marlow:route";
 const PIP_KEY = "agent:pip:main";
 const task = (botId: string, key: string, title: string): Task => ({
   key,
@@ -387,6 +388,35 @@ describe("a message between bots, as its card says it on iPhone (#58)", () => {
     expect(viewOf(sent(null)).open).toBeNull();
   });
 
+  it("F-427: a card naming only a known bot opens its main conversation", () => {
+    const key = "agent:marlow:main";
+    const env = {
+      listed: () => false,
+      mainKey: (id: string) => (id === "marlow" ? key : null),
+    };
+    const named = sent(
+      { status: "ok", runId: "unnamed-run" },
+      { agentId: "marlow", sessionKey: null },
+    );
+    expect(viewOf(named, {}, env).open).toEqual({
+      label: "Open in Marlow",
+      spoken: "Open this message in Marlow's conversation",
+      botId: "marlow",
+      key,
+      runId: null,
+    });
+    expect(
+      viewOf(sent({ status: "ok" }, { agentId: "missing", sessionKey: null }), {}, env).open,
+    ).toBeNull();
+    expect(
+      viewOf(
+        sent({ status: "ok" }, { agentId: "marlow", label: "A task", sessionKey: null }),
+        {},
+        env,
+      ).open,
+    ).toBeNull();
+  });
+
   it("F-125 F-437 F-469: a message that started a run here is its Message from card with that run's state; one that started none is a line", () => {
     const message: InterSessionMessage = {
       itemId: "i1:0",
@@ -444,7 +474,7 @@ describe("a message between bots, as its card says it on iPhone (#58)", () => {
     expect(text).toContain("Tool: sessions_send");
     expect(text).toContain("Arguments\n{");
     expect(text).toContain("Could you look over the plan?");
-    expect(text).toContain("Recipient session: agent:marlow:main");
+    expect(text).toContain(`Recipient session: ${MARLOW_KEY}`);
     expect(text).toContain("Tool call: c1");
     expect(text).not.toContain(SECRET);
     expect(rawToCopy({ state: "loading", text: "Loading" })).toBeNull();
@@ -567,6 +597,20 @@ describe("a message between bots, as its card says it on iPhone (#58)", () => {
     expect(openedFrom(empty, null, { botId: "marlow", key: MARLOW_KEY }).route).toBe(empty);
   });
 
+  it("F-124: a new chat kept under another is settled once listed, then stays gone after removal", () => {
+    const newChat: Route = { name: "new", botId: "marlow", key: MARLOW_KEY };
+    const state = {
+      bots: BOTS,
+      discovery: { status: "ready" },
+      tasksByBot: { marlow: [MARLOW_TASK] },
+    } as unknown as ClawtrateState;
+    const underneath = settledUnder(newChat, state);
+    expect(underneath).toEqual({ name: "task", botId: "marlow", key: MARLOW_KEY });
+    const backTo = settledUnder(underneath, { ...state, tasksByBot: {} });
+    expect(backTo).toEqual({ name: "bot", botId: "marlow" });
+    expect(settledUnder(backTo, state)).toBe(backTo);
+  });
+
   it("F-124: a task opened over another chat that goes, from the list or archived here, goes back to that chat and lets its own route go", () => {
     const sender: Route = { name: "task", botId: "otto", key: "agent:otto:plans" };
     const there: Route = { name: "task", botId: "marlow", key: MARLOW_KEY, from: "message" };
@@ -578,6 +622,8 @@ describe("a message between bots, as its card says it on iPhone (#58)", () => {
       }) as unknown as ClawtrateState;
     expect(dropped(there, sender, state([MARLOW_TASK]))).toBeNull();
     expect(dropped(there, sender, state([]))).toEqual(sender);
+    const { marlow: _marlow, ...otherBots } = state([]).tasksByBot;
+    expect(dropped(there, sender, { ...state([]), tasksByBot: otherBots })).toEqual(sender);
     // Opened any other way, a gone task's chat isn't this rule's: its bot's tasks show, as before.
     expect(dropped({ ...there, from: "search" }, sender, state([]))).toBeNull();
     expect(afterGone(there, sender)).toEqual(sender);
@@ -697,6 +743,8 @@ const createNodeMock = (element: ReactElement) => (element.type === "ScrollView"
 type Screen = {
   listed?: Task[];
   dark?: boolean;
+  onTasks?: () => void;
+  backLabel?: string;
   covered?: boolean;
   arrive?: { runId: string } | null;
 };
@@ -732,7 +780,7 @@ async function draw(
     for (const each of listed) tasksByBot[each.botId] = [...(tasksByBot[each.botId] ?? []), each];
     return { ...state, bots: BOTS, tasksByBot };
   };
-  function Live({ listed = [], covered = false, arrive = null }: Screen) {
+  function Live({ listed = [], covered = false, arrive = null, onTasks, backLabel }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
     return createElement(Chat, {
       state: shape(live, listed),
@@ -744,6 +792,8 @@ async function draw(
       onOpenTask: (target: OpenTarget) => void drawn.opens.push(target),
       covered,
       arrive,
+      onTasks,
+      ...(backLabel ? { backLabel } : {}),
     });
   }
   const tree = (each: Screen) =>
@@ -834,7 +884,7 @@ async function grows(drawn: Drawn, content: number) {
     await sleep(5);
   });
 }
-const MARLOW_TASK = task("marlow", MARLOW_KEY, "Main");
+const MARLOW_TASK = task("marlow", MARLOW_KEY, "Route");
 
 describe("a message between bots in a task's chat on iPhone (#58)", () => {
   it("F-119 F-122 F-439: in the sender's chat each message to another bot is its Messaged card in its call's place, in the column of action cards, and nowhere else", async () => {
@@ -893,7 +943,7 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     await choose("Copy raw");
     expect(native.copied[0]).toBe(`Could you look over the plan?\nMy token is ${REDACTED}`);
     expect(native.copied[1]).toContain("Tool: sessions_send");
-    expect(native.copied[1]).toContain("Recipient session: agent:marlow:main");
+    expect(native.copied[1]).toContain(`Recipient session: ${MARLOW_KEY}`);
     for (const copied of native.copied) expect(copied).not.toContain(SECRET);
     // VoiceOver's actions copy the same.
     expect(
@@ -934,6 +984,29 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     await choose("Copy message");
     expect(native.copied).toEqual([`Read ${REDACTED} first\nthen the rest`]);
     expect(shownWords(drawn)).not.toContain(encoded(SECRET));
+    client.stop();
+  });
+
+  it("F-427: the main chat names the bot and follows the latest message on its first layout", async () => {
+    const { client, task: shown } = await chatOn(SENT);
+    const main = { ...shown, title: "Main", isMain: true };
+    const drawn = await draw(client, main, OTTO, {
+      listed: [task("otto", "agent:otto:one", "One")],
+      onTasks: () => {},
+      backLabel: `Back to ${SECRET}`,
+    });
+    expect(textOf(one(drawn, "task-line"))).toBe("Otto");
+    // Back's label names a bot, whose name is scrubbed before it is said.
+    const back = drawn.renderer.root.findAll((node) => node.props.accessibilityLabel);
+    const said = back.map((node) => node.props.accessibilityLabel as string);
+    expect(said).toContain(`Back to ${REDACTED}`);
+    expect(said.join(" ")).not.toContain(SECRET);
+    const tasks = one(drawn, "conversation-tasks");
+    expect(tasks.props.accessibilityLabel).toBe("Otto's tasks, 1");
+    expect(styleOf(tasks).minHeight).toBeGreaterThanOrEqual(44);
+    scroll.scrollToEnd.mockClear();
+    await grows(drawn, 1500);
+    expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: false });
     client.stop();
   });
 

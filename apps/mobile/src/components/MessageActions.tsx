@@ -128,6 +128,8 @@ type MessageRead = {
 };
 type Selection = {
   draft: string;
+  messageId: string;
+  bubbleKey?: string | undefined;
   result: ReadResult | null;
   whole?: MessageRead;
 };
@@ -239,19 +241,39 @@ export function useMessageActions({
     setQuoted(new Map([...quoted].filter(([id]) => wanted(id))));
   // The composer's draft, where the chat is now; asked only while a reply or the sheet is open.
   const here = (at = { connection, taskKey }) => drafts.place(at.connection, at.taskKey).key;
-  const staleSelection = selecting?.whole !== undefined && selecting.whole.visit !== visit;
+  const staleSelection =
+    selecting !== null &&
+    (!transcript ||
+      !messageOf(transcript, selecting.messageId, selecting.bubbleKey) ||
+      (selecting.whole !== undefined && selecting.whole.visit !== visit));
   if (staleSelection) setSelecting(null);
   const open = selecting && !staleSelection && selecting.draft === here() ? selecting : null;
   const retry = open?.whole;
+
+  const messageAtPress = (messageId: string, bubbleKey: string | undefined) => {
+    const at = latest.current;
+    const state = client.store.get();
+    const live = state.transcripts[at.taskKey];
+    if (
+      !at.transcript ||
+      !live ||
+      live.sessionId !== at.transcript.sessionId ||
+      elsewhere(at.opened, gatewayStamp(state.connection)) ||
+      !messageOf(live, messageId, bubbleKey)
+    )
+      return null;
+    return messageOf(at.transcript, messageId, bubbleKey);
+  };
 
   const prepareRead = (
     messageId: string,
     bubbleText: string,
     bubbleKey: string | undefined,
-  ): MessageRead | null => {
+  ): MessageRead | { text: string } | null => {
     const at = latest.current;
-    const message = at.transcript && messageOf(at.transcript, messageId, bubbleKey);
-    if (!message?.cut) return null;
+    const message = messageAtPress(messageId, bubbleKey);
+    if (!message) return null;
+    if (!message.cut) return { text: shownSource(bubbleText, redact) };
     const cut = message.cut;
     const shownStart = () => {
       const marker = cut.clipped && bubbleText.endsWith(GATEWAY_CUT_NOTE) ? GATEWAY_CUT_NOTE : "";
@@ -307,7 +329,8 @@ export function useMessageActions({
 
   const copy = async (messageId: string, text: string, bubbleKey?: string) => {
     const whole = prepareRead(messageId, text, bubbleKey);
-    if (!whole) return copyAndSay(shownSource(text, redact));
+    if (!whole) return;
+    if ("text" in whole) return copyAndSay(whole.text);
     if (copyInFlight.current === whole.visit) return;
     if (!whole.current()) {
       if (connection.gatewayId === null && !left && !covered) say(GATEWAY_APPEARANCE.idle.label);
@@ -353,11 +376,10 @@ export function useMessageActions({
   const select = (messageId: string, text: string, bubbleKey?: string) => {
     const draft = here(latest.current);
     const whole = prepareRead(messageId, text, bubbleKey);
-    if (whole) {
-      if (whole.current()) readSelection({ draft, result: null }, whole);
-    } else {
-      setSelecting({ draft, result: { text: shownSource(text, redact) } });
-    }
+    if (!whole) return;
+    const selection = { draft, messageId, bubbleKey, result: null };
+    if ("text" in whole) setSelecting({ ...selection, result: whole });
+    else if (whole.current()) readSelection(selection, whole);
   };
   const [last] = useState(() => createLast<object>());
   const drawn = last([botName, writes, transcript?.reactions, quoted], () => ({}));
@@ -400,7 +422,7 @@ export function useMessageActions({
       <SelectText
         result={open.result}
         whole={open.whole !== undefined}
-        canUse={open.whole?.current}
+        canUse={open.whole?.current ?? (() => !!messageAtPress(open.messageId, open.bubbleKey))}
         onRetry={retry && (() => readSelection(open, retry))}
         onAddToChat={
           writes

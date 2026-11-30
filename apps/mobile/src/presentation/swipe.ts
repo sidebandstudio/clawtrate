@@ -24,3 +24,16 @@ export function endsOpen(dx: number, vx: number, open: boolean, width: number): 
   if (vx > 0.5) return false;
   return swipeOffset(dx, open, width) < -width / 2;
 }
+
+/** The back gesture uses the left edge of the pane that owns Back. */
+export function isBackSwipe(x: number, dx: number, dy: number): boolean {
+  return x >= 0 && x <= 24 && dx > 0 && isSwipe(dx, dy);
+}
+
+export function backOffset(dx: number, width: number): number {
+  return Math.min(width, Math.max(0, dx));
+}
+
+export function endsBack(dx: number, vx: number, width: number): boolean {
+  return backOffset(dx, width) > width / 2 || (dx > SWIPE_SLOP && vx > 0.5);
+}

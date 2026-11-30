@@ -360,7 +360,7 @@ test.describe("behaviour", () => {
     expect(await sentDeletes(page)).toEqual([]);
   });
 
-  test("F-050: closing a delete lands on a Main Bot with no tasks at its heading", async ({
+  test("F-050: closing a delete lands in the composer of a Main Bot with no tasks, its main conversation", async ({
     page,
   }) => {
     // The app lands on the gateway's default bot when the rail lists it.
@@ -381,7 +381,9 @@ test.describe("behaviour", () => {
     await dialog.getByRole("button", { name: "Delete Pip" }).click();
     await dialog.getByRole("button", { name: "Close" }).last().click();
     await expect(dialog).toHaveCount(0);
-    await expect(page.locator(".conversation h1")).toBeFocused();
+    // Its main conversation opens, empty, and is somewhere to write (docs/design/bot-opens-main.md).
+    await expect(page.locator(".title-pill")).toHaveAccessibleName("main. Show details.");
+    await expect(page.getByTestId("composer-input")).toBeFocused();
   });
 
   test("F-050: when the connection drops, focus moves to Close as the field goes", async ({

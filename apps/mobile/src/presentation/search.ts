@@ -10,8 +10,10 @@
 // has started again for it.
 
 import {
+  botMainConversationKey,
   listedBots,
   listedTasks,
+  tasksUnderBot,
   type ClawtrateState,
   type ConnectionState,
   type Task,
@@ -209,6 +211,7 @@ export function searchView(input: SearchInput): SearchView {
   const taskByKey = new Map<string, Task>(
     Object.values(state.tasksByBot).flatMap((list) => list.map((task) => [task.key, task])),
   );
+  const mainKey = (botId: string) => botMainConversationKey(botId, state.tasksByBot[botId]);
   const listed = listedBots(state, kept);
   const discoveryFailed = state.discovery.status === "error";
   const shows = SCOPE_GROUPS[scope];
@@ -262,7 +265,7 @@ export function searchView(input: SearchInput): SearchView {
 
   if (shows.includes("tasks")) {
     const rows = Object.values(listedTasks(state, kept))
-      .flat()
+      .flatMap(tasksUnderBot)
       .flatMap((task): SearchRow[] => {
         // Core cuts a title, perhaps through a credential, so its edges are scrubbed too.
         const title = redactExcerpt(task.title);
@@ -311,10 +314,13 @@ export function searchView(input: SearchInput): SearchView {
           line: section.line === null ? null : redact(section.line),
           ...(section.tone ? { tone: section.tone } : {}),
           rows: newestFirst(section.hits).map((hit): SearchRow => {
-            const title = redactExcerpt(
-              hitTitle(taskByKey.get(hit.sessionKey), section.reply, hit.sessionKey),
-            );
             const bot = botName(hit.botId);
+            const title =
+              hit.sessionKey === mainKey(hit.botId)
+                ? bot
+                : redactExcerpt(
+                    hitTitle(taskByKey.get(hit.sessionKey), section.reply, hit.sessionKey),
+                  );
             const when = rowTime(hit.timestamp, now);
             // Scrubbed as the gateway sent it, before its white space is made one.
             const snippet = snippetText(redactExcerpt(hit.snippet));
@@ -351,18 +357,24 @@ export function searchView(input: SearchInput): SearchView {
   }
 
   if (shows.includes("links")) {
+    const ordinals = new Map<string, number>();
     const rows = indexLinks(state.transcripts, drawnHere).flatMap((link): SearchRow[] => {
+      const messageKey = `link:${link.sessionKey}:${link.messageId}`;
+      const ordinal = ordinals.get(messageKey) ?? 0;
+      ordinals.set(messageKey, ordinal + 1);
       // Scrubbed as an action's text is (`scrubText`), so an address that carries a credential
-      // percent-encoded goes whole before it is matched, drawn or said. The key keeps the address
-      // as written, so two such links stay two rows.
+      // percent-encoded goes whole before it is matched, drawn or said.
       const address = scrubText(link.address, redact);
       if (!address.toLowerCase().includes(query.toLowerCase())) return [];
       const task = taskByKey.get(link.sessionKey);
       const botId = task?.botId ?? link.sessionKey.split(":")[1] ?? "";
-      const title = redactExcerpt(task?.title ?? link.sessionKey);
+      const title =
+        link.sessionKey === mainKey(botId)
+          ? botName(botId)
+          : redactExcerpt(task?.title ?? link.sessionKey);
       return [
         {
-          key: `link:${link.sessionKey}:${link.messageId}:${redact(link.address)}`,
+          key: `${messageKey}:${ordinal}`,
           kind: "link",
           botId: null,
           first: link.host === null ? address : redact(link.host),
@@ -432,6 +444,7 @@ export function placeLine(
   const gone = goneLine(state, botName, hit.botId, hit.key, hit.sessionId);
   if (gone) return gone;
   const tasks = Object.hasOwn(state.tasksByBot, hit.botId) ? state.tasksByBot[hit.botId]! : [];
+  if (!hit.wasListed && hit.key === botMainConversationKey(hit.botId, tasks)) return null;
   return unheldLine({ tasksByBot: { [hit.botId]: tasks } }, hit.key, hit.wasListed);
 }
 

@@ -47,8 +47,8 @@ export type SearchDeps = {
 export type Search = ReturnType<typeof createSearch>;
 
 /** What a search's answers belong to: an answer from before a change of it is dropped. */
-const connectionKey = ({ status, gatewayUrl, scopes }: ConnectionState) =>
-  `${status}\n${gatewayUrl}\n${scopes.join(",")}`;
+const connectionKey = ({ status, gatewayUrl, scopes, connectedAt }: ConnectionState) =>
+  `${status}\n${gatewayUrl}\n${scopes.join(",")}\n${connectedAt}`;
 
 /** The same connection: the same gateway, in the same state, with the same access. */
 export const sameConnection = (a: ConnectionState, b: ConnectionState) =>
@@ -76,6 +76,13 @@ export function createSearch({ ask, read }: SearchDeps) {
   };
   const listeners = new Set<() => void>();
   let connection = read().connection;
+  let covered = false;
+  const waiting = new Set<() => void>();
+  const wake = () => {
+    for (const resume of waiting) resume();
+    waiting.clear();
+  };
+  const untilVisible = () => new Promise<void>((resume) => waiting.add(resume));
   let timer: ReturnType<typeof setTimeout> | null = null;
   // One message search in flight: the next waits for it, or for its 8 seconds.
   let lane: Promise<void> = Promise.resolve();
@@ -97,10 +104,11 @@ export function createSearch({ ask, read }: SearchDeps) {
   const connected = () => read().connection.status === "connected";
 
   async function searchMessages(gen: number, q: string) {
+    const on = state.on;
     setMessages(gen, () => ({ status: "searching" }));
     await lane;
-    if (gen !== state.generation) return;
-    const on = read().connection;
+    while (covered && gen === state.generation) await untilVisible();
+    if (gen !== state.generation || !sameConnection(on, read().connection)) return;
     const asked = withDeadline(ask(q, null));
     lane = asked.then(
       () => {},
@@ -140,6 +148,7 @@ export function createSearch({ ask, read }: SearchDeps) {
       messages: { status: !asks ? "idle" : connected() ? "searching" : "offline" },
       on: read().connection,
     });
+    wake();
     return state.generation;
   }
 
@@ -162,7 +171,9 @@ export function createSearch({ ask, read }: SearchDeps) {
   }
 
   async function searchBot(gen: number, q: string, botId: string) {
+    while (covered && gen === state.generation) await untilVisible();
     const on = state.on;
+    if (gen !== state.generation || !sameConnection(on, read().connection)) return;
     botState(gen, botId, { state: "pending" }, on);
     try {
       const reply = await withDeadline(ask(q, botId));
@@ -248,12 +259,18 @@ export function createSearch({ ask, read }: SearchDeps) {
       askNow(restart());
     },
 
+    cover(hidden: boolean) {
+      covered = hidden;
+      if (!hidden) wake();
+    },
+
     /** Search left the navigation stack: nothing still out changes it. */
     dispose() {
       if (timer !== null) clearTimeout(timer);
       timer = null;
       set({ generation: state.generation + 1 });
       listeners.clear();
+      wake();
     },
   };
 }

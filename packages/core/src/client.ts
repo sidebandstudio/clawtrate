@@ -9,6 +9,15 @@ import {
   type DeviceDecision,
   type DeviceListRead,
 } from "./device-approval.ts";
+import {
+  INSTRUCTION_FILES,
+  profileInstruction,
+  profileSettings,
+  profileSkills,
+  profileSkillCard,
+  profileSkillFile,
+  type InstructionFile,
+} from "./bot-profile.ts";
 import { listMemory, readMemory, writeMemory } from "./memory.ts";
 import { startTasksFrom } from "./start-tasks.ts";
 import {
@@ -364,6 +373,7 @@ import {
   INTERACTIVE_SCOPES,
   normalizeHeldScopes,
   QUESTIONS_SCOPE,
+  READ_SCOPE,
   READ_SCOPES,
   scopeSatisfied,
   WRITE_SCOPE,
@@ -9570,6 +9580,67 @@ export class ClawtrateClient {
     }
   }
 
+  /** Read-only profile answers, held to the socket and bot the screen opened on. */
+  private async profileRead<T>(
+    botId: string,
+    stamp: GatewayStamp,
+    read: () => Promise<T>,
+  ): Promise<T> {
+    const generation = this.generation;
+    const current = () =>
+      this.generation === generation &&
+      sameStamp(stamp, gatewayStamp(this.state.connection)) &&
+      this.holds(READ_SCOPE) &&
+      this.state.bots.some((bot) => bot.id === botId);
+    if (!current()) throw new Error("The bot profile is unavailable on this connection.");
+    const answer = await read();
+    if (!current()) throw new Error("The bot profile's connection changed.");
+    return answer;
+  }
+
+  async refreshProfileBot(botId: string, stamp: GatewayStamp): Promise<void> {
+    await this.profileRead(botId, stamp, () => this.refreshBots());
+  }
+
+  readProfileSettings(botId: string, stamp: GatewayStamp) {
+    return this.profileRead(botId, stamp, async () =>
+      profileSettings(await this.request("config.get", {}), botId),
+    );
+  }
+
+  readProfileInstruction(botId: string, stamp: GatewayStamp, name: InstructionFile) {
+    if (!INSTRUCTION_FILES.includes(name))
+      return Promise.reject(new Error("Unknown instruction file."));
+    return this.profileRead(botId, stamp, async () =>
+      profileInstruction(
+        await this.request("agents.files.get", { agentId: botId, name }),
+        botId,
+        name,
+      ),
+    );
+  }
+
+  readProfileSkills(botId: string, stamp: GatewayStamp) {
+    return this.profileRead(botId, stamp, async () =>
+      profileSkills(await this.request("skills.status", { agentId: botId }), botId),
+    );
+  }
+
+  readProfileSkillFile(botId: string, stamp: GatewayStamp, path: string) {
+    return this.profileRead(botId, stamp, async () =>
+      profileSkillFile(await this.request("skills.files.get", { agentId: botId, path }), path),
+    );
+  }
+
+  readProfileSkillCard(botId: string, stamp: GatewayStamp, key: string) {
+    return this.profileRead(botId, stamp, async () =>
+      profileSkillCard(
+        await this.request("skills.skillCard", { agentId: botId, skillKey: key }),
+        key,
+      ),
+    );
+  }
+
   listMemory(botId: string) {
     return this.wholeRead(() =>
       listMemory((method, params) => this.request(method, params), botId),
@@ -14382,7 +14453,7 @@ export class ClawtrateClient {
    * Change the rail's arrangement on the gateway; `base` is this device's, for the first change.
    * With `stamp` (where the arrangement was read), as for a task's action: a gateway the screen
    * wasn't read on is never asked, not even for access, and every request goes on one connection.
-   * A write that connection lost the answer to is unconfirmed (`CONNECTION_CHANGED_AFTER_SEND`),
+   * A sent write that timed out or lost its connection is unconfirmed (`CONNECTION_CHANGED_AFTER_SEND`),
    * not refused: the next read shows what the gateway kept.
    */
   async changeSidebar(
@@ -14390,7 +14461,6 @@ export class ClawtrateClient {
     base: SidebarPrefs | null,
     options: { owner?: object; stamp?: GatewayStamp } = {},
   ): Promise<void> {
-    const generation = this.generation;
     // Asked now: a read asked after this write began outranks its answer when they tie.
     const issued = ++this.sidebarIssued;
     const owner = options.owner ?? null;
@@ -14404,11 +14474,12 @@ export class ClawtrateClient {
           try {
             return await bound.request(method, params);
           } catch (error) {
-            // Sent, and its connection closed before the gateway answered.
+            // A timed-out request may have gone out even when the connection stays open.
             if (
               method === "users.prefs.set" &&
-              this.epoch !== on &&
-              !(error instanceof GatewayProtocolRequestError)
+              (error instanceof GatewayProtocolRequestTimeoutError
+                ? error.requestSent
+                : this.epoch !== on && !(error instanceof GatewayProtocolRequestError))
             )
               throw new Error(CONNECTION_CHANGED_AFTER_SEND, { cause: error });
             throw error;
@@ -14416,6 +14487,7 @@ export class ClawtrateClient {
         },
       };
     }
+    const generation = this.generation;
     const next = await changeSidebar(ctx, change, base);
     // Shown only if nothing newer, by the arrangement's own revision, is shown already.
     if (generation === this.generation) this.setSidebar(next, issued);
@@ -14427,12 +14499,16 @@ export class ClawtrateClient {
   async readUsage(
     request: Omit<UsageReportRequest, "bots">,
     stamp?: GatewayStamp,
+    current?: () => boolean,
   ): Promise<UsageReport | UsageBusy> {
     if (this.state.connection.status !== "connected")
       throw new Error("Not connected to the gateway.");
     if (stamp && !sameStamp(stamp, gatewayStamp(this.state.connection)))
       throw new Error(CONNECTION_CHANGED);
-    return this.usage.readReport({ ...request, bots: this.state.bots.map((bot) => bot.id) });
+    return this.usage.readReport(
+      { ...request, bots: this.state.bots.map((bot) => bot.id) },
+      current,
+    );
   }
 
   /** Read the provider limits for this screen without starting the desktop's poll or keeping the answer. */

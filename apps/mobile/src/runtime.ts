@@ -35,7 +35,10 @@ export type Runtime = {
   client: ClawtrateClient;
   session: BridgeSession;
   devGateway: DevGatewayHint | null;
-  send: <C extends BridgeCommand>(command: C) => Promise<BridgeResultFor<C>>;
+  send: <C extends BridgeCommand>(
+    command: C,
+    current?: () => boolean,
+  ) => Promise<BridgeResultFor<C>>;
   /** Give a screen's hold on a task to the next screen that opens it (`holds.ts`). */
   handOver: (key: string) => () => void;
   /** Any credential this host holds, scrubbed from a string about to be shown. */
@@ -85,7 +88,12 @@ export function startRuntime(): Runtime {
   const reads = historyStamps({ getState: client.store.get, subscribe: client.store.subscribe });
   // A chat and Search can hold one task at once (`holds.ts`).
   const holds = countedHolds((command) => session.apply(command));
-  const send: Runtime["send"] = async (command) => {
+  const send: Runtime["send"] = async <C extends BridgeCommand>(
+    command: C,
+    current?: () => boolean,
+  ): Promise<BridgeResultFor<C>> => {
+    if (command.type === "readUsage" && current)
+      return (await client.readUsage(command, command.stamp, current)) as BridgeResultFor<C>;
     const result = await holds.apply(command);
     if (command.type === "connect" || command.type === "retry") markInstalled();
     return result;

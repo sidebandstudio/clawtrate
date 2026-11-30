@@ -33,6 +33,7 @@ import { folderOf, formatSize } from "../../../../packages/ui/src/work/files-for
 import { FileIcon, FolderIcon } from "../components/icons.tsx";
 import { useReduceMotion } from "../components/motion.ts";
 import { Markdown } from "../components/Markdown.tsx";
+import { SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
 import { Button, Txt } from "../components/ui.tsx";
 import { createViewer } from "../host/share.ts";
@@ -143,11 +144,12 @@ const announce = (text: string) =>
   AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
 const target = { minHeight: TOUCH.taskRow };
 
-function LevelTitle({ text }: { text: string }) {
+function LevelTitle({ text, active }: { text: string; active: boolean }) {
   const heading = useRef<ComponentRef<typeof View>>(null);
   useEffect(() => {
-    if (heading.current) AccessibilityInfo.sendAccessibilityEvent(heading.current, "focus");
-  }, []);
+    if (active && heading.current)
+      AccessibilityInfo.sendAccessibilityEvent(heading.current, "focus");
+  }, [active]);
   return (
     <View ref={heading} accessible accessibilityRole="header" accessibilityLabel={text}>
       <Txt size={S["text-lg"]} weight="strong">
@@ -157,8 +159,12 @@ function LevelTitle({ text }: { text: string }) {
   );
 }
 
+function fileName(name: string): string {
+  return name.replace(/\p{Bidi_Control}/gu, "");
+}
+
 function FileRow({
-  name,
+  name: rawName,
   detail,
   folder = false,
   onPress,
@@ -169,6 +175,7 @@ function FileRow({
   onPress: () => void;
 }) {
   const { c } = useTheme();
+  const name = fileName(rawName);
   const Icon = folder ? FolderIcon : FileIcon;
   return (
     <Pressable
@@ -197,10 +204,20 @@ function FileRow({
   );
 }
 
-function Trouble({ text, retry, online }: { text: string; retry: () => void; online: boolean }) {
+function Trouble({
+  text,
+  retry,
+  online,
+  preview = false,
+}: {
+  text: string;
+  retry: () => void;
+  online: boolean;
+  preview?: boolean;
+}) {
   useEffect(() => {
-    announce(text);
-  }, [text]);
+    if (!preview) announce(text);
+  }, [preview, text]);
   return (
     <View testID="task-files-error" style={{ gap: S["space-2"], alignItems: "flex-start" }}>
       <Txt>{text}</Txt>
@@ -268,6 +285,8 @@ function Folder({
   version,
   onOpen,
   onFolder,
+  pages,
+  preview,
 }: {
   scope: Scope;
   path: string;
@@ -277,6 +296,8 @@ function Folder({
   version: number;
   onOpen: (file: FileSelection) => void;
   onFolder: (path: string, name: string) => void;
+  pages: Map<string, { connectedAt: number; page: WorkspacePage }>;
+  preview: boolean;
 }) {
   const { send, redact } = useRuntime();
   const [sort, setSort] = useState<Sort>("name");
@@ -284,8 +305,17 @@ function Folder({
     () => send({ type: "listWorkspace", botId: bot.id, path, offset: 0 }),
     [send, bot.id, path],
   );
-  const folder = useFileRead<WorkspacePage>(scope, load, version);
-  const page = folder.value;
+  const folder = useFileRead<WorkspacePage>(
+    preview ? { ...scope, connectedAt: null } : scope,
+    load,
+    version,
+  );
+  const cached = pages.get(path);
+  const page = preview && cached?.connectedAt === scope.connectedAt ? cached.page : folder.value;
+  useLayoutEffect(() => {
+    if (!preview && folder.value && folder.readOn !== null)
+      pages.set(path, { connectedAt: folder.readOn, page: folder.value });
+  }, [folder.readOn, folder.value, pages, path, preview]);
   const online = scope.connectedAt !== null;
   const marks = workspaceMarks(list, changeMarks(transcript));
   return (
@@ -308,7 +338,12 @@ function Folder({
         />
       )}
       {page?.missing && (
-        <Trouble text="This folder is missing." retry={() => folder.refresh()} online={online} />
+        <Trouble
+          text="This folder is missing."
+          retry={() => folder.refresh()}
+          online={online}
+          preview={preview}
+        />
       )}
       {page && !page.missing && page.entries.length === 0 && <Txt>This folder is empty.</Txt>}
       {page &&
@@ -378,7 +413,7 @@ function Reader({
   subscribe: Runtime["client"]["store"]["subscribe"];
   file: FileSelection;
   bot: Bot;
-  taskKey: string;
+  taskKey: string | null;
   list: TaskFileList | null;
   transcript: Transcript | undefined;
 }) {
@@ -404,7 +439,7 @@ function Reader({
   );
 
   const facts = value && "facts" in value ? value.facts : null;
-  const name = redact(facts?.name ?? file.name);
+  const name = fileName(redact(facts?.name ?? file.name));
   const size = facts?.size ?? file.size;
   const modified = facts?.updatedAt ?? file.updatedAt;
   const mimeType = facts?.mimeType ?? (value?.status === "content" ? value.mimeType : null);
@@ -466,7 +501,7 @@ function Reader({
   };
   return (
     <>
-      <Txt color="text-muted">{redact(facts?.path ?? file.path)}</Txt>
+      <Txt color="text-muted">{fileName(redact(facts?.path ?? file.path))}</Txt>
       {size !== null && <Txt color="text-muted">{formatSize(size)}</Txt>}
       {modified !== null && <Txt color="text-muted">Modified {stampTime(modified)}</Txt>}
       {mimeType && <Txt color="text-muted">{redact(mimeType)}</Txt>}
@@ -536,24 +571,40 @@ export function TaskInfo({
   bot,
   transcript,
   onClose,
+  left,
+  onPreviewChat,
 }: {
   state: ClawtrateState;
   opened: GatewayStamp;
-  task: Task;
+  task?: Task;
   bot: Bot;
   transcript: Transcript | undefined;
   onClose: () => void;
+  left: number;
+  onPreviewChat: ((reveal: BackReveal | null) => void) | undefined;
 }) {
   const { c } = useTheme();
   const { send, client, redact } = useRuntime();
   const current = useCallback(() => fileConnection(client.store.get(), opened), [client, opened]);
   const scope = { connectedAt: fileConnection(state, opened), current };
   const [sort, setSort] = useState<Sort>("modified");
-  const [folders, setFolders] = useState<{ path: string; name: string }[]>([]);
+  const [folders, setFolders] = useState<{ path: string; name: string }[]>(() =>
+    task ? [] : [{ path: "", name: "Files" }],
+  );
+  const [pages] = useState(() => new Map<string, { connectedAt: number; page: WorkspacePage }>());
   const [file, setFile] = useState<FileSelection | null>(null);
   const version = transcript ? finishedChanges(transcript) : 0;
-  const load = useCallback(() => send({ type: "listTaskFiles", key: task.key }), [send, task.key]);
-  const listing = useFileRead<TaskFileList>(scope, load, version);
+  const taskKey = task?.key ?? null;
+  const load = useCallback(
+    () =>
+      taskKey === null ? Promise.resolve(null) : send({ type: "listTaskFiles", key: taskKey }),
+    [send, taskKey],
+  );
+  const listing = useFileRead<TaskFileList>(
+    task ? scope : { ...scope, connectedAt: null },
+    load,
+    version,
+  );
   const list = listing.value;
   const loadedAt = transcript?.loadedAt;
   const seenHistory = useRef(loadedAt);
@@ -569,45 +620,58 @@ export function TaskInfo({
   const online = scope.connectedAt !== null;
   const workspace = `${bot.name}'s workspace`;
   const folder = folders.at(-1);
-  const upFrom = folders.at(-2)?.name ?? "this task's files";
-  const title = file?.name ?? folder?.name ?? task.title;
-  const back = file
-    ? `Back to ${folder?.name ?? "this task's files"}`
-    : folder
-      ? `Back to ${upFrom}`
-      : "Back to chat";
+  const parent = file ? folder : folders.at(-2);
+  const start = task === undefined ? folder?.path === "" && !file : !file && !folder;
+  const returnTo = task === undefined ? "Back to profile" : "Back to chat";
+  const rootTitle = task === undefined ? "Files" : "this task's files";
+  const back = start ? returnTo : `Back to ${parent?.name ?? rootTitle}`;
+  const parentBack = (file ? folders.at(-2) : folders.at(-3))?.name ?? rootTitle;
   const goBack = () => {
     if (file) setFile(null);
-    else if (folder) setFolders((previous) => previous.slice(0, -1));
-    else onClose();
+    else if (folder && !start) {
+      pages.delete(folder.path);
+      setFolders((previous) => previous.slice(0, -1));
+    } else onClose();
   };
   const openFolder = (path: string, name: string) =>
     setFolders((previous) => [...previous, { path, name }]);
   const marks = changeMarks(transcript);
   const sorted = sortFiles(list?.files ?? [], sort);
 
-  return (
-    <SafeAreaView
-      testID="task-info"
-      accessibilityViewIsModal
-      style={[styles.overlay, { backgroundColor: c.bg }]}
-    >
+  const page = (
+    folder: { path: string; name: string } | undefined,
+    file: FileSelection | null,
+    backLabel: string,
+    preview = false,
+  ) => (
+    <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
       <View style={styles.header}>
-        <BackButton label={redact(back)} onPress={goBack} />
+        <BackButton label={redact(backLabel)} onPress={goBack} />
       </View>
       <ScrollView
         key={JSON.stringify([folder?.path, file?.source, file?.path])}
         contentContainerStyle={styles.content}
-        testID={file ? "task-file-preview" : folder ? "task-folder" : "task-info-details"}
+        testID={
+          preview
+            ? undefined
+            : file
+              ? "task-file-preview"
+              : folder
+                ? "task-folder"
+                : "task-info-details"
+        }
       >
-        <LevelTitle text={redact(title)} />
+        <LevelTitle
+          text={fileName(redact(file?.name ?? folder?.name ?? task?.title ?? "Files"))}
+          active={!preview}
+        />
         {file ? (
           <Reader
             scope={scope}
             subscribe={client.store.subscribe}
             file={file}
             bot={bot}
-            taskKey={task.key}
+            taskKey={taskKey}
             list={list}
             transcript={transcript}
           />
@@ -621,8 +685,10 @@ export function TaskInfo({
             version={version}
             onOpen={setFile}
             onFolder={openFolder}
+            pages={pages}
+            preview={preview}
           />
-        ) : (
+        ) : task ? (
           <>
             <Txt>{redact(bot.name)}</Txt>
             {bot.model && <Txt color="text-muted">Model · {redact(bot.model)}</Txt>}
@@ -644,6 +710,7 @@ export function TaskInfo({
             {listing.error !== null && (
               <Trouble
                 text={redact(`Couldn't load this task's files. ${listing.error}`)}
+                preview={preview}
                 retry={listing.retry}
                 online={online}
               />
@@ -690,9 +757,32 @@ export function TaskInfo({
               onPress={() => openFolder("", workspace)}
             />
           </>
-        )}
+        ) : null}
       </ScrollView>
     </SafeAreaView>
+  );
+  return (
+    <View testID={task ? "task-info" : "bot-files"} accessibilityViewIsModal style={styles.overlay}>
+      <SwipeBack
+        page={JSON.stringify([folder?.path, file?.source, file?.path])}
+        left={left}
+        onBack={goBack}
+        onPreview={start ? onPreviewChat : undefined}
+        preview={
+          !start
+            ? () =>
+                page(
+                  parent,
+                  null,
+                  parent && (task || parent.path !== "") ? `Back to ${parentBack}` : returnTo,
+                  true,
+                )
+            : null
+        }
+      >
+        {page(folder, file, back)}
+      </SwipeBack>
+    </View>
   );
 }
 
