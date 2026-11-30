@@ -16,21 +16,11 @@
           - listitem:
             - text: Who can reach OpenClaw
             - button "About Who can reach OpenClaw"
-            - text: Restarts OpenClaw
-            - combobox "Who can reach OpenClaw":
-              - option "loopback" [selected]
-              - option "lan"
-              - option "tailnet"
-              - option "auto"
-              - option "custom"
+            - text: Restarts OpenClaw loopback
           - listitem:
             - text: Show OpenClaw to nearby devices
             - button "About Show OpenClaw to nearby devices"
-            - text: Restarts OpenClaw
-            - combobox "Show OpenClaw to nearby devices":
-              - option "off" [selected]
-              - option "minimal"
-              - option "full"
+            - text: Restarts OpenClaw off
   - status
 - region "Conversation":
   - button "Back to bots"

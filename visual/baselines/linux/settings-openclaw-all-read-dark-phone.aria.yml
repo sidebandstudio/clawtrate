@@ -17,13 +17,7 @@
           - listitem:
             - text: Who can reach OpenClaw
             - button "About Who can reach OpenClaw"
-            - text: Restarts OpenClaw
-            - combobox "Who can reach OpenClaw" [disabled]:
-              - option "loopback" [selected]
-              - option "lan"
-              - option "tailnet"
-              - option "auto"
-              - option "custom"
+            - text: Restarts OpenClaw loopback
           - listitem:
             - text: Port
             - button "About Port"
@@ -35,27 +29,38 @@
           - listitem:
             - text: Use TLS
             - button "About Use TLS"
-            - text: Restarts OpenClaw
-            - switch "Use TLS" [disabled]
+            - text: Restarts OpenClaw Off
           - listitem:
             - text: Show OpenClaw to nearby devices
             - button "About Show OpenClaw to nearby devices"
-            - text: Restarts OpenClaw
-            - combobox "Show OpenClaw to nearby devices" [disabled]:
-              - option "off" [selected]
-              - option "minimal"
-              - option "full"
+            - text: Restarts OpenClaw off
           - listitem:
             - text: gateway.projects.nativeGitHubSearch
             - button "About gateway.projects.nativeGitHubSearch"
-            - switch "gateway.projects.nativeGitHubSearch" [disabled]
+            - text: Not set
+      - region "Browser":
+        - heading "Browser · 1 of 14 settings" [level=4]
+        - list:
+          - listitem:
+            - text: Close the browser's idle tabs
+            - button "About Close the browser's idle tabs"
+            - text: Restarts OpenClaw
+            - switch "Close the browser's idle tabs" [checked] [disabled]
+      - region "Memory":
+        - heading "Memory · 1 of 40 settings" [level=4]
+        - list:
+          - listitem:
+            - text: Keep memory search's cache
+            - button "About Keep memory search's cache"
+            - text: Restarts OpenClaw
+            - switch "Keep memory search's cache" [disabled]
       - region "Messages":
         - heading "Messages · 2 of 31 settings" [level=4]
         - list:
           - listitem:
             - text: Reaction when a message arrives
             - button "About Reaction when a message arrives"
-            - text: 👀
+            - text: Set
           - listitem:
             - text: Answer in groups only when mentioned
             - button "About Answer in groups only when mentioned"
@@ -66,7 +71,7 @@
           - listitem:
             - text: Default model
             - button "About Default model"
-            - text: Changed in Models openai/gpt-5.5
+            - text: Changed in Models Set
     - region "Access":
       - text: Read-only. Changing OpenClaw's settings needs admin access.
       - button "Request admin access"

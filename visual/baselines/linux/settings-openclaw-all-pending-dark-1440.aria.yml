@@ -27,13 +27,7 @@
           - listitem:
             - text: Who can reach OpenClaw
             - button "About Who can reach OpenClaw"
-            - text: Restarts OpenClaw Waiting to be saved
-            - combobox "Who can reach OpenClaw":
-              - option "loopback"
-              - option "lan"
-              - option "tailnet" [selected]
-              - option "auto"
-              - option "custom"
+            - text: Restarts OpenClaw loopback
           - listitem:
             - text: Port
             - button "About Port"
@@ -45,27 +39,38 @@
           - listitem:
             - text: Use TLS
             - button "About Use TLS"
-            - text: Restarts OpenClaw Waiting to be saved
-            - switch "Use TLS" [checked]
+            - text: Restarts OpenClaw Off
           - listitem:
             - text: Show OpenClaw to nearby devices
             - button "About Show OpenClaw to nearby devices"
-            - text: Restarts OpenClaw
-            - combobox "Show OpenClaw to nearby devices":
-              - option "off" [selected]
-              - option "minimal"
-              - option "full"
+            - text: Restarts OpenClaw off
           - listitem:
             - text: gateway.projects.nativeGitHubSearch
             - button "About gateway.projects.nativeGitHubSearch"
-            - switch "gateway.projects.nativeGitHubSearch"
+            - text: Not set
+      - region "Browser":
+        - heading "Browser · 1 of 14 settings" [level=4]
+        - list:
+          - listitem:
+            - text: Close the browser's idle tabs
+            - button "About Close the browser's idle tabs"
+            - text: Restarts OpenClaw Waiting to be saved
+            - switch "Close the browser's idle tabs"
+      - region "Memory":
+        - heading "Memory · 1 of 40 settings" [level=4]
+        - list:
+          - listitem:
+            - text: Keep memory search's cache
+            - button "About Keep memory search's cache"
+            - text: Restarts OpenClaw Waiting to be saved
+            - switch "Keep memory search's cache" [checked]
       - region "Messages":
         - heading "Messages · 2 of 31 settings" [level=4]
         - list:
           - listitem:
             - text: Reaction when a message arrives
             - button "About Reaction when a message arrives"
-            - text: 👀
+            - text: Set
           - listitem:
             - text: Answer in groups only when mentioned
             - button "About Answer in groups only when mentioned"
@@ -76,11 +81,11 @@
           - listitem:
             - text: Default model
             - button "About Default model"
-            - text: Changed in Models openai/gpt-5.5
+            - text: Changed in Models Set
     - text: 2 changes · Saving restarts OpenClaw. Conversations pick up where they left off; tasks a bot started stop and may need starting again.
     - button "Discard"
     - button "Save and restart"
-  - status: "Use TLS: On, waiting to be saved"
+  - status: "Keep memory search's cache: On, waiting to be saved"
 - navigation "Bots":
   - button "Routines"
   - 'button "Sort bots: Recent activity"'
