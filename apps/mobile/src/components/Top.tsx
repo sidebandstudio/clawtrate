@@ -59,12 +59,20 @@ export function Top({
             paddingHorizontal: S["space-3"],
             flexDirection: "row",
             alignItems: "center",
-            gap: S["space-3"],
+            gap: right ? S["space-2"] : S["space-3"],
             backgroundColor: c.bg,
           }}
         >
           {left}
-          {bot && <TitlePill bot={bot} onPress={onTaskInfo} infoOpen={taskInfoOpen} />}
+          {bot && (
+            <TitlePill
+              bot={bot}
+              onPress={onTaskInfo}
+              infoOpen={taskInfoOpen}
+              rightControl={!!right}
+            />
+          )}
+          {right}
         </View>
         <View pointerEvents="box-none" style={{ paddingHorizontal: S["space-3"], paddingTop: 2 }}>
           <StatusStrip state={state} taskKey={taskKey} retry={retry} />
@@ -141,10 +149,12 @@ function TitlePill({
   bot,
   onPress,
   infoOpen = false,
+  rightControl = false,
 }: {
   bot: Bot;
   onPress?: (() => void) | undefined;
   infoOpen?: boolean;
+  rightControl?: boolean;
 }) {
   const { c, scheme } = useTheme();
   const { redact } = useRuntime();
@@ -171,7 +181,9 @@ function TitlePill({
     flexShrink: 1,
     marginLeft: "auto",
     marginRight: "auto",
-    transform: [{ translateX: -(TOUCH.roundButton + S["space-3"]) / 2 }],
+    ...(rightControl
+      ? {}
+      : { transform: [{ translateX: -(TOUCH.roundButton + S["space-3"]) / 2 }] }),
   };
   const title = (
     <>
