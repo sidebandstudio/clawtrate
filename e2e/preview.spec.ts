@@ -823,6 +823,26 @@ test("the conversation keeps its width and the work panel becomes a drawer", asy
   await expect(ottoTasks).toBeHidden();
 });
 
+/**
+ * Escape from what holds focus in the Work drawer: once for an "i" whose card focus opened (it puts
+ * the card away and the drawer stays), then once more for the drawer.
+ */
+async function escapeFromFocus(page: Page): Promise<string> {
+  const active = page.locator(":focus");
+  const name =
+    (await active.getAttribute("aria-label")) ?? (await active.getAttribute("role")) ?? "?";
+  if ((await active.getAttribute("aria-expanded")) === "true" && name.startsWith("About ")) {
+    await page.keyboard.press("Escape");
+    await expect(active, `the card of ${name}`).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator(".shell"), `the drawer, after the card of ${name}`).toHaveAttribute(
+      "data-panel",
+      "open",
+    );
+  }
+  await page.keyboard.press("Escape");
+  return name;
+}
+
 test("the overlay drawer takes keyboard focus and gives it back", async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 700 });
   await openShell(page);
@@ -856,8 +876,9 @@ test("the overlay drawer takes keyboard focus and gives it back", async ({ page 
     });
   }
 
-  // Escape closes it and focus returns to the toggle.
-  await page.keyboard.press("Escape");
+  // Escape closes the nearest thing open: an "i" Tab rests on has opened its card (F-613), which
+  // the first Escape puts away; then Escape closes the drawer, and focus returns to the toggle.
+  await escapeFromFocus(page);
   await expect(page.locator(".shell")).toHaveAttribute("data-panel", "closed");
   await expect(page.getByRole("button", { name: "Show work panel" })).toBeFocused();
 
@@ -868,6 +889,34 @@ test("the overlay drawer takes keyboard focus and gives it back", async ({ page 
   await expect(page.getByRole("button", { name: "Hide work panel" })).toBeFocused();
   // Docked, Escape does not close Work; tidy up with the toggle.
   await page.getByRole("button", { name: "Hide work panel" }).click();
+});
+
+test("in the overlay drawer, Escape from each control of its top and Details closes the drawer, after an i's card", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1100, height: 700 });
+  await openShell(page);
+  await openTask(page, "Otto", "Disk almost full on the media box");
+  const shell = page.locator(".shell");
+  if ((await shell.getAttribute("data-panel")) === "open") await page.keyboard.press("Escape");
+  const toggle = page.getByRole("button", { name: "Show work panel" });
+  const reached: string[] = [];
+  // Every stop Tab reaches in the drawer (the name, the label, the tabs, each select and "i"),
+  // until it comes round to Close again.
+  for (let stops = 1; stops < 24; stops += 1) {
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: "Close work panel" }).last()).toBeFocused();
+    for (let i = 0; i < stops; i += 1) await page.keyboard.press("Tab");
+    if ((await page.locator(":focus").getAttribute("aria-label")) === "Close work panel") break;
+    const name = await escapeFromFocus(page);
+    reached.push(name);
+    await expect(shell, `Escape from ${name}`).toHaveAttribute("data-panel", "closed");
+    await expect(toggle).toBeFocused();
+  }
+  expect(reached).toEqual(
+    expect.arrayContaining(["Change Otto's label, operations", "tab", "About this task's model"]),
+  );
 });
 
 test("the rail names every bot", async ({ page }) => {

@@ -72,6 +72,9 @@ import {
   INTERACTIVE_SCOPES,
   gatewayStamp,
   initialAccountsState,
+  labelChangedElsewhere,
+  renamedElsewhere,
+  runTag,
   type DefaultsValues,
   sameStamp,
   type AccountsState,
@@ -116,6 +119,12 @@ export type AccountParams = {
    * answered when the page calls `releasePictureSave()`.
    */
   picturesave: "hold" | "refused" | "unconfirmed" | "release" | null;
+  /**
+   * How a name or label typed where a bot is shown is answered (bots.md section 25): never, refused
+   * by the gateway, or changed elsewhere first (the bot is then called "Juniper Two", or labelled
+   * "Writing").
+   */
+  botedit: "hold" | "refused" | "elsewhere" | null;
   /** New bot's Finish answered, or refused, when the page calls `releaseFinish()`. */
   finish: "release" | "release-failed" | null;
   /** How "View more" and the picker load. */
@@ -182,6 +191,12 @@ export function accountParams(params: URLSearchParams): AccountParams {
       params.get("picturesave") === "release"
         ? (params.get("picturesave") as "hold" | "refused" | "unconfirmed" | "release")
         : null,
+    botedit:
+      params.get("botedit") === "hold" ||
+      params.get("botedit") === "refused" ||
+      params.get("botedit") === "elsewhere"
+        ? (params.get("botedit") as "hold" | "refused" | "elsewhere")
+        : null,
     finish:
       params.get("finish") === "release" || params.get("finish") === "release-failed"
         ? (params.get("finish") as "release" | "release-failed")
@@ -241,6 +256,7 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   plan: SETUP_TOKEN_SIGN_IN_ENABLED,
   keyread: false,
   picturesave: null,
+  botedit: null,
   finish: null,
   catalog: null,
   model: null,
@@ -2006,6 +2022,92 @@ export function accountCommand(
             resolve(save());
         });
       return Promise.resolve(save());
+    }
+    case "renameBot":
+    case "setBotLabel": {
+      // As the host does: nothing is sent for a gateway other than the one connected.
+      if (!sameStamp(command.stamp, gatewayStamp(get().connection)))
+        return Promise.reject(
+          new Error("This bot was read on another gateway, so nothing was sent."),
+        );
+      if (params.botedit === "hold") return new Promise(() => {});
+      const state = get();
+      const bot = state.bots.find((each) => each.id === command.botId);
+      if (!bot) return Promise.reject(new Error("This bot is no longer on the gateway."));
+      if (params.botedit === "refused")
+        return Promise.reject(
+          new Error(
+            `${command.type === "renameBot" ? "agents.update" : "config.patch"}: INVALID_REQUEST (a gateway's own words)`,
+          ),
+        );
+      if (command.type === "renameBot") {
+        const name = command.name.replace(/\s+/g, " ").trim();
+        if (params.botedit === "elsewhere" && command.seen !== "Juniper Two") {
+          set({
+            ...state,
+            bots: state.bots.map((each) =>
+              each.id === bot.id ? { ...each, name: "Juniper Two" } : each,
+            ),
+          });
+          return Promise.reject(new Error(renamedElsewhere(command.seen, "Juniper Two")));
+        }
+        const run = runTag(`fixture\n${bot.id}\n${name}`);
+        const at = Date.now();
+        set({
+          ...state,
+          bots: state.bots.map((each) => (each.id === bot.id ? { ...each, name } : each)),
+          botNames: [
+            ...(state.botNames ?? []).filter((each) => each.botId !== bot.id),
+            {
+              botId: bot.id,
+              from: bot.name,
+              to: name,
+              stamp: command.stamp,
+              run,
+              whose: "person",
+              source: null,
+              status: "renamed",
+              reason: null,
+              after: null,
+              error: null,
+            },
+          ],
+          botNameRecord: {
+            stamp: command.stamp,
+            changes: [
+              ...(state.botNameRecord?.changes ?? []),
+              {
+                bot: bot.id,
+                field: "name",
+                from: bot.name,
+                to: name,
+                at,
+                run,
+                whose: "person",
+                source: null,
+                file: runTag(bot.name),
+                done: at,
+              },
+            ],
+          },
+        });
+        return Promise.resolve();
+      }
+      const label = command.label.replace(/\s+/g, " ").trim() || null;
+      if (params.botedit === "elsewhere" && command.seen !== "Writing") {
+        set({
+          ...state,
+          bots: state.bots.map((each) =>
+            each.id === bot.id ? { ...each, theme: "Writing" } : each,
+          ),
+        });
+        return Promise.reject(new Error(labelChangedElsewhere("Writing")));
+      }
+      set({
+        ...state,
+        bots: state.bots.map((each) => (each.id === bot.id ? { ...each, theme: label } : each)),
+      });
+      return Promise.resolve({ label, confirmed: true });
     }
     case "clearBotOrder": {
       // As the engine ends a press (`clearOrder`): the state from the read after it.
