@@ -3555,7 +3555,7 @@ describe("the iOS app", () => {
         (await devices()).pending.find((r) => r.deviceId === request.deviceId),
       );
       // The gateway lists a request's scopes in its own order: compare the set asked for.
-      expect([...admin.scopes].sort()).toEqual([...ADMIN_SCOPES].sort());
+      expect([...(admin.scopes ?? [])].sort()).toEqual([...ADMIN_SCOPES].sort());
       devGateway("approve");
       await steps("new-bot-create", [
         waitFor({ id: "new-bot-create" }, 120_000),
