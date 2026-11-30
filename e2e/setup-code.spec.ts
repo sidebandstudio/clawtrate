@@ -9,8 +9,9 @@
 // code again is not sent; on another desktop the gateway refuses it as used. A code marked for full
 // access, or naming a second gateway, is refused before anything is sent; a Connect naming an
 // earlier read sends nothing; a code whose own expiry passes while its request waits ends as
-// expired; and Cancel while the request waits keeps nothing, whichever comes first, it or the
-// approval's retry. Each desktop takes codes by the app's own wiring (`takesSetupCodes`): one
+// expired; Cancel while the request waits keeps nothing, whichever comes first, it or the
+// approval's retry; and once paired, a dropped connection reconnects though the page that asked
+// was replaced. Each desktop takes codes by the app's own wiring (`takesSetupCodes`): one
 // without secure storage takes none. Nothing here drives the interface, and no code is printed or
 // written anywhere: a code is compared only as a boolean computed here.
 import { expect, test } from "@playwright/test";
@@ -99,8 +100,11 @@ const holdsCode = (value: unknown, pasted: string) =>
 const shown = new Map<SetupController, string>();
 
 /** One of the three, as the desktop's own page asks it of its host. */
+/** Whether the page that asked is still the app's own; a case may replace it. */
+let pageHere = true;
+
 async function ask<C extends SetupCodeCommand>(command: C, host = setup) {
-  const answer = await answerSetupCodeCommand(command, host, () => true);
+  const answer = await answerSetupCodeCommand(command, host, () => pageHere);
   if (answer.kind === "ready" && "readId" in answer) shown.set(host, answer.readId);
   return answer;
 }
@@ -310,6 +314,20 @@ test("F-508: a pasted code leads to the gateway's protected address; its request
   expect([...desktop.state.connection.scopes].sort()).toEqual([...INTERACTIVE_SCOPES].sort());
   expect(setup.current.code).toBeNull();
   expect(holdsCode(desktop.state, value)).toBe(false);
+
+  // The page that asked is replaced, then the connection drops: once paired, it reconnects as any
+  // gateway does, asking no page.
+  pageHere = false;
+  const hello = desktop.state.connection.hello;
+  proxy.drop();
+  await expect
+    .poll(
+      () =>
+        desktop.state.connection.status === "connected" && desktop.state.connection.hello > hello,
+      { timeout: 60_000 },
+    )
+    .toBe(true);
+  pageHere = true;
 
   // The same code, pasted again in this run: not sent again.
   await ask({ type: "setupReadCode", text: value });
