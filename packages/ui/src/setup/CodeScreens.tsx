@@ -2,12 +2,12 @@
 // found in it before anything is sent, Connect, and how a connect ended. The text goes to the
 // host, which reads it and holds the code; the host answers where it leads and when it expires,
 // never its token. While the gateway's owner approves, the pairing screen shows, as for any
-// pairing that waits.
+// pairing that waits. Every sentence here is fixed: the host answers kinds, never words.
 
 import type { SetupCodeFailure, SetupCodeRead, SetupCodeUse } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import logoUrl from "../assets/logo-mark.png";
-import { useBridge, useCommand } from "../bridge.tsx";
+import { useBridge } from "../bridge.tsx";
 import { BackIcon } from "../icons.tsx";
 
 /** Back and the mark, as every setup screen has them (Setup.tsx). */
@@ -37,6 +37,14 @@ export const READ_AFTER_MS = 300;
 const clock = (ms: number) =>
   new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
+/** A code that says it gives full access: Clawtrate takes only a limited one. */
+export const FULL_ACCESS_LINE =
+  "This code gives full access, which Clawtrate doesn't take. Ask for a limited code.";
+/** The host couldn't read what was pasted. */
+export const UNREAD_LINE = "Clawtrate couldn't read this code.";
+/** Connect wasn't done: no code held, one already connecting, or the host failed. */
+export const NOT_CONNECTED_LINE = "Clawtrate couldn't connect with this code.";
+
 /** What the host found, as the line under the field (§13's table). */
 export function readLine(read: SetupCodeRead): string {
   switch (read.kind) {
@@ -49,6 +57,12 @@ export function readLine(read: SetupCodeRead): string {
       return "This code has expired. Make a new one on the gateway's computer.";
     case "invalid":
       return "That isn't a setup code Clawtrate can use.";
+    case "full-access":
+      return FULL_ACCESS_LINE;
+    case "elsewhere":
+    case "gone":
+    case "failed":
+      return UNREAD_LINE;
   }
 }
 
@@ -75,10 +89,9 @@ export function failureLine(failure: SetupCodeFailure, host: string): string {
 /** The field: Back, the title, the code, the line, and Connect. */
 export function PasteCode({ onBack }: { onBack: () => void }) {
   const bridge = useBridge();
-  const send = useCommand();
   const [text, setText] = useState("");
   const [read, setRead] = useState<SetupCodeRead | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState(false);
   // Only the newest read's answer is shown.
   const asked = useRef(0);
   useEffect(() => {
@@ -91,7 +104,7 @@ export function PasteCode({ onBack }: { onBack: () => void }) {
           if (ask === asked.current) setRead(answer);
         },
         () => {
-          if (ask === asked.current) setRead({ kind: "invalid" });
+          if (ask === asked.current) setRead({ kind: "failed" });
         },
       );
     }, READ_AFTER_MS);
@@ -102,9 +115,14 @@ export function PasteCode({ onBack }: { onBack: () => void }) {
   const ready = shown?.kind === "ready";
   const connect = () => {
     if (!ready) return;
-    setProblem(null);
-    send({ type: "setupConnectCode" }).catch((error: unknown) =>
-      setProblem(error instanceof Error ? error.message : String(error)),
+    setProblem(false);
+    // The screen follows the host's state; an answer that did nothing says one fixed sentence.
+    bridge.invoke({ type: "setupConnectCode" }).then(
+      (answer) =>
+        setProblem(
+          answer?.kind === "no-code" || answer?.kind === "busy" || answer?.kind === "failed",
+        ),
+      () => setProblem(true),
     );
   };
   return (
@@ -143,8 +161,8 @@ export function PasteCode({ onBack }: { onBack: () => void }) {
           {shown ? readLine(shown) : ""}
         </p>
         {problem && (
-          <p className="form-error" role="alert">
-            {problem}
+          <p className="form-error" role="alert" data-testid="setup-code-problem">
+            {NOT_CONNECTED_LINE}
           </p>
         )}
         <div className="s-actions">

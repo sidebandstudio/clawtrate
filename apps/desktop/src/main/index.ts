@@ -65,6 +65,7 @@ import {
 } from "./notifications.ts";
 import { OpenedPictures } from "./open-picture.ts";
 import { answerPhoneCommand, isPhoneCommand } from "./phone-commands.ts";
+import { answerSetupCodeCommand, isSetupCodeCommand } from "./setup-code-commands.ts";
 import { safeFileName, writeExactly, type SaveResult } from "./save.ts";
 import {
   keychainCheckName,
@@ -751,6 +752,9 @@ async function main(): Promise<void> {
     // with a kind, never a rejection (F-506).
     if (isPhoneCommand(command))
       return answerPhoneCommand(command, { client, setup }, stillAppPage(event));
+    // A pasted setup code is a credential too: the same guard, and only kinds come back (F-508).
+    if (isSetupCodeCommand(command))
+      return answerSetupCodeCommand(command, setup, stillAppPage(event));
     // Only the command's plain-data answer crosses back to the renderer.
     return session.apply(command);
   });

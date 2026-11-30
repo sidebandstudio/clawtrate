@@ -89,9 +89,14 @@ describe("external setup codes", () => {
 
   it("refuses an unsupported access declaration before creating an attempt", () => {
     expect(ready(encoded({}, null).value).access).toBe("unknown");
-    expect(parseSetupCode(encoded({}, "full").value)).toEqual({ kind: "invalid" });
+    // The gateway's own word for a code that isn't limited has its kind; any other is invalid.
+    expect(parseSetupCode(encoded({}, "full").value)).toEqual({ kind: "full-access" });
+    expect(parseSetupCode(encoded({ access: "full" }).value)).toEqual({ kind: "full-access" });
+    expect(parseSetupCode(encoded({ access: "full" }, "limited").value)).toEqual({
+      kind: "full-access",
+    });
     expect(parseSetupCode(encoded({}, "node").value)).toEqual({ kind: "invalid" });
-    expect(parseSetupCode(encoded({ access: "full" }).value)).toEqual({ kind: "invalid" });
+    expect(parseSetupCode(encoded({ access: "node" }, "full").value)).toEqual({ kind: "invalid" });
     expect(parseSetupCode("ordinary text")).toEqual({ kind: "invalid" });
     expect(parseSetupCode(encoded({ expiresAtMs: Date.now() - 1 }).value)).toEqual({
       kind: "expired",

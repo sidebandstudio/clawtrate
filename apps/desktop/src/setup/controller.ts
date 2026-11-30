@@ -38,6 +38,7 @@ import {
   type PhoneCodeAnswer,
   type SetupCode,
   type SetupCodeAttempt,
+  type SetupCodeAnswer,
   type SetupCodeFailure,
   type SetupCodeRead,
   type SetupCodeUse,
@@ -242,8 +243,15 @@ export class SetupController implements SetupHost {
   private unasked = false;
   /** The connection this setup attempt opened, by attempt and address: the only one Back closes. */
   private owned: Owned | null = null;
-  /** The pasted code read last: in memory only, until its Connect, another read, or Back. */
-  private heldCode: { code: SetupCode; host: string } | null = null;
+  /**
+   * The pasted code read last: in memory only, until its Connect, another read, Cancel, Back or
+   * its own expiry (`expiry`, the timer that drops it then).
+   */
+  private heldCode: {
+    code: SetupCode;
+    host: string;
+    expiry: ReturnType<typeof setTimeout>;
+  } | null = null;
   /**
    * Digests of codes this run of the app has started a connect with, each until the code
    * expires: one attempt per code across screens. At most `MAX_TRIED_CODES`; nothing of it
@@ -774,66 +782,134 @@ export class SetupController implements SetupHost {
   }
 
   /**
-   * A pasted setup code (§13): read and checked here, held in memory for one Connect. The
-   * answer names where it leads and when it expires, never its token.
+   * A pasted setup code (§13): read and checked here, held in memory for one Connect until it is
+   * used, cancelled, replaced by another read, or expires. The answer names where it leads and
+   * when it expires, as the code itself says them, never its token. Never throws.
    */
-  async readCode(text: string): Promise<SetupCodeRead> {
-    if (!this.options.codeSocket) throw new Error("This host doesn't take setup codes.");
-    this.heldCode?.code.discard();
-    this.heldCode = null;
-    const parsed = parsePastedCode(text, this.now());
-    if (parsed.kind !== "ready") return { kind: parsed.kind };
-    const host = new URL(parsed.code.urls[0]!).hostname;
-    this.heldCode = { code: parsed.code, host };
-    return { kind: "ready", host, expiresAtMs: parsed.code.expiresAtMs };
+  async readCode(text: string, caller: () => boolean = () => true): Promise<SetupCodeRead> {
+    try {
+      this.dropHeldCode();
+      if (!this.options.codeSocket) return { kind: "failed" };
+      if (!caller()) return { kind: "gone" };
+      const parsed = parsePastedCode(text, this.now());
+      if (parsed.kind !== "ready") return { kind: parsed.kind };
+      const host = new URL(parsed.code.urls[0]!).hostname;
+      const code = parsed.code;
+      // Gone at its own expiry, read or not.
+      const expiry = setTimeout(
+        () => {
+          if (this.heldCode?.code === code) this.dropHeldCode();
+        },
+        Math.max(0, code.expiresAtMs - this.now()),
+      );
+      this.heldCode = { code, host, expiry };
+      return { kind: "ready", host, expiresAtMs: code.expiresAtMs };
+    } catch {
+      this.dropHeldCode();
+      return { kind: "failed" };
+    }
   }
 
   /**
    * Connect with the code read last. Its request waits for the gateway's owner; the screen
-   * follows `SetupState.code`. A code this run has already tried isn't sent again.
+   * follows `SetupState.code`. A code this run has already tried isn't sent again, and a socket
+   * of it opens only while `caller`, the page that asked, is still the app's own: checked as the
+   * code is claimed and at the moment each socket opens, with no wait between. Never throws.
    */
-  async connectCode(): Promise<void> {
-    const createSocket = this.options.codeSocket;
-    if (!createSocket) throw new Error("This host doesn't take setup codes.");
-    if (this.codeAttempt) throw new Error("A setup code is already connecting.");
-    const held = this.heldCode;
-    if (!held) throw new Error("Paste a setup code first.");
-    this.heldCode = null;
-    const { host } = held;
-    let triedHere = false;
-    this.publishCode({ phase: "connecting", host, failure: null });
-    const attempt = openSetupCode(this.options.client, held.code, {
-      createSocket,
-      claim: async (digest, expiresAtMs) => {
-        const claimed = this.claimCode(digest, expiresAtMs);
-        triedHere = !claimed;
-        return claimed;
-      },
-      onWaiting: () => {
-        if (this.codeAttempt === attempt)
-          this.publishCode({ phase: "waiting", host, failure: null });
-      },
-      now: this.now,
-    });
-    this.codeAttempt = attempt;
-    const result = await attempt.result;
-    if (this.codeAttempt !== attempt) return;
-    this.codeAttempt = null;
-    if (result.kind === "paired" || result.kind === "cancelled") {
-      this.publishCode(null);
-      return;
+  async connectCode(caller: () => boolean = () => true): Promise<SetupCodeAnswer> {
+    let attempt: SetupCodeAttempt | null = null;
+    let host: string | null = null;
+    try {
+      const codeSocket = this.options.codeSocket;
+      if (!codeSocket) return { kind: "failed" };
+      if (this.codeAttempt) return { kind: "busy" };
+      const held = this.heldCode;
+      if (!held) return { kind: "no-code" };
+      clearTimeout(held.expiry);
+      this.heldCode = null;
+      host = held.host;
+      if (!caller()) {
+        held.code.discard();
+        return { kind: "gone" };
+      }
+      let triedHere = false;
+      let left = false;
+      // Every socket of this connect, its retries included, opens only for the app's own page.
+      const createSocket: WebSocketFactory = (url) => {
+        if (!caller()) {
+          left = true;
+          // The attempt ends with nothing kept, rather than trying again.
+          queueMicrotask(() => void attempt?.cancel().catch(() => {}));
+          throw new Error("The page that asked has gone.");
+        }
+        return codeSocket(url);
+      };
+      this.publishCode({ phase: "connecting", host, failure: null });
+      const shown = host;
+      attempt = openSetupCode(this.options.client, held.code, {
+        createSocket,
+        claim: async (digest, expiresAtMs) => {
+          if (!caller()) {
+            left = true;
+            return false;
+          }
+          const claimed = this.claimCode(digest, expiresAtMs);
+          triedHere = !claimed;
+          return claimed;
+        },
+        onWaiting: () => {
+          if (this.codeAttempt === attempt)
+            this.publishCode({ phase: "waiting", host: shown, failure: null });
+        },
+        now: this.now,
+      });
+      this.codeAttempt = attempt;
+      const result = await attempt.result;
+      if (this.codeAttempt !== attempt) return { kind: "cancelled" };
+      this.codeAttempt = null;
+      if (left) {
+        await attempt.cancel();
+        this.publishCode(null);
+        return { kind: "gone" };
+      }
+      if (result.kind === "paired" || result.kind === "cancelled") {
+        this.publishCode(null);
+        return { kind: result.kind === "paired" ? "connected" : "cancelled" };
+      }
+      this.publishCode({ phase: "failed", host, failure: codeFailure(result.kind, triedHere) });
+      return { kind: "ended" };
+    } catch {
+      if (attempt && this.codeAttempt === attempt) {
+        this.codeAttempt = null;
+        await attempt.cancel().catch(() => {});
+      }
+      if (host !== null) this.publishCode({ phase: "failed", host, failure: "failed" });
+      return { kind: "failed" };
     }
-    this.publishCode({ phase: "failed", host, failure: codeFailure(result.kind, triedHere) });
   }
 
-  /** Stop the code's connect under way: what it began is undone, and nothing is kept. */
-  async cancelCode(): Promise<void> {
-    this.heldCode?.code.discard();
+  /** Stop the code's connect under way and drop the code held: nothing it began is kept. */
+  async cancelCode(): Promise<SetupCodeAnswer> {
+    try {
+      this.dropHeldCode();
+      const attempt = this.codeAttempt;
+      this.codeAttempt = null;
+      if (attempt) await attempt.cancel();
+      this.publishCode(null);
+      return { kind: "cancelled" };
+    } catch {
+      this.publishCode(null);
+      return { kind: "failed" };
+    }
+  }
+
+  /** The code held for Connect, if any, is gone: its token with it. */
+  private dropHeldCode(): void {
+    const held = this.heldCode;
     this.heldCode = null;
-    const attempt = this.codeAttempt;
-    this.codeAttempt = null;
-    if (attempt) await attempt.cancel();
-    this.publishCode(null);
+    if (!held) return;
+    clearTimeout(held.expiry);
+    held.code.discard();
   }
 
   /** One attempt per code in this run: false if it was tried and hasn't expired. */
@@ -850,8 +926,7 @@ export class SetupController implements SetupHost {
   }
 
   reset(): void {
-    this.heldCode?.code.discard();
-    this.heldCode = null;
+    this.dropHeldCode();
     if (this.installing) return;
     this.attempt += 1;
     this.clearSlow();

@@ -815,7 +815,7 @@ export function createFixtureBridge(
     phone?: string | null;
     /**
      * A pasted setup code (`?code=`, F-508): what the host finds in whatever is pasted (`ready`
-     * unless `cleartext`, `unsafe-address`, `expired` or `invalid`), and with `refused`, a ready
+     * unless `cleartext`, `unsafe-address`, `expired`, `invalid` or `full-access`), and with `refused`, a ready
      * code whose Connect the gateway refuses.
      */
     code?: string | null;
@@ -1836,7 +1836,8 @@ export function createFixtureBridge(
           kind === "cleartext" ||
           kind === "unsafe-address" ||
           kind === "expired" ||
-          kind === "invalid"
+          kind === "invalid" ||
+          kind === "full-access"
             ? { kind }
             : { kind: "ready", host: "gateway.example", expiresAtMs: Date.now() + 600_000 };
         return read as BridgeResultFor<C>;

@@ -342,11 +342,29 @@ export type SetupState = {
 };
 
 /**
+ * Why the host didn't do a pasted code's command, without a word of anyone's: `elsewhere`, it
+ * didn't come from the app's own page; `gone`, that page went before the answer; `failed`,
+ * anything else, this host taking no codes included.
+ */
+export type SetupCodeRefusal = "elsewhere" | "gone" | "failed";
+
+/**
  * What the host found in a pasted setup code (§13), before anything is sent: the address it
- * leads to and when it expires, or why it can't be used. Never the code or its token.
+ * leads to and when it expires, as the code itself says them, or why it can't be used. Never the
+ * code or its token.
  */
 export type SetupCodeRead =
-  { kind: "ready"; host: string; expiresAtMs: number } | { kind: SetupCodeProblem };
+  | { kind: "ready"; host: string; expiresAtMs: number }
+  | { kind: SetupCodeProblem }
+  | { kind: SetupCodeRefusal };
+
+/**
+ * What a pasted code's Connect or Cancel came to; the screen follows `SetupState.code`.
+ * `connected`, `cancelled`, `ended` (it ended without a pairing, as `SetupState.code` says);
+ * `no-code`, no code is held to connect with; `busy`, a code is already connecting.
+ */
+export type SetupCodeAnswer =
+  { kind: "connected" | "cancelled" | "ended" | "no-code" | "busy" } | { kind: SetupCodeRefusal };
 
 /** Why a pasted code's connect ended without a pairing, each said in fixed copy. */
 export type SetupCodeFailure =
@@ -421,13 +439,18 @@ export type SetupHost = {
   phoneCode?(stamp: PhoneStamp, caller?: () => boolean): Promise<PhoneCodeAnswer>;
   /**
    * A pasted setup code (§13): read and checked in the host, and held there, in memory only,
-   * for one Connect; the answer says where it leads, never its token.
+   * for one Connect, until it is used, cancelled, replaced or expires; the answer says where it
+   * leads and when it expires, never its token. Every one of the three answers a value and never
+   * throws; `caller` is whether the page that asked is still the app's own.
    */
-  readCode?(text: string): Promise<SetupCodeRead>;
-  /** Connect with the code read last: its request waits for the gateway's owner. */
-  connectCode?(): Promise<void>;
-  /** Stop that connect: nothing it began is kept. */
-  cancelCode?(): Promise<void>;
+  readCode?(text: string, caller?: () => boolean): Promise<SetupCodeRead>;
+  /**
+   * Connect with the code read last, checking `caller` at the moment each socket of it opens:
+   * its request waits for the gateway's owner.
+   */
+  connectCode?(caller?: () => boolean): Promise<SetupCodeAnswer>;
+  /** Stop that connect and drop the code held: nothing it began is kept. */
+  cancelCode?(): Promise<SetupCodeAnswer>;
 };
 
 /**

@@ -4,7 +4,13 @@ import { loopbackHost } from "./gateway-url.ts";
 import type { WebSocketFactory } from "./host.ts";
 import type { ConnectionState } from "./types.ts";
 
-export type SetupCodeProblem = "invalid" | "expired" | "cleartext" | "unsafe-address";
+export type SetupCodeProblem =
+  | "invalid"
+  | "expired"
+  | "cleartext"
+  | "unsafe-address"
+  /** The code says it gives full access (`access: "full"`): Clawtrate takes only a limited one. */
+  | "full-access";
 
 export type SetupCodeOutcome =
   | { kind: "waiting"; url: string; deviceCode: string | null }
@@ -102,7 +108,8 @@ function route(raw: unknown): URL | null {
 /**
  * A bare OpenClaw code has an unknown ceiling. A share can preserve the gateway's
  * access declaration with a JSON object containing setupCode and access. An explicit
- * declaration other than limited is refused before a socket is opened.
+ * declaration other than limited is refused before a socket is opened: `full-access` for the
+ * gateway's own word for a code that isn't limited (`"full"`), `invalid` for any other.
  */
 export function parseSetupCode(value: string, now = Date.now()): SetupCodeParseResult {
   if (value.length > MAX_CODE_CHARS) return { kind: "invalid" };
@@ -126,11 +133,14 @@ export function parseSetupCode(value: string, now = Date.now()): SetupCodeParseR
     ) {
       return { kind: "invalid" };
     }
-    if (
-      (envelope && "access" in envelope && envelope.access !== "limited") ||
-      ("access" in payload && payload.access !== "limited")
-    ) {
-      return { kind: "invalid" };
+    const declared = [
+      ...(envelope && "access" in envelope ? [envelope.access] : []),
+      ...("access" in payload ? [payload.access] : []),
+    ];
+    if (declared.some((access) => access !== "limited")) {
+      return declared.every((access) => access === "full" || access === "limited")
+        ? { kind: "full-access" }
+        : { kind: "invalid" };
     }
     const access =
       envelope?.access === "limited" || payload.access === "limited" ? "limited" : "unknown";

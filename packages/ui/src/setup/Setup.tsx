@@ -1277,11 +1277,6 @@ export function SetupFlow({
         <Actions>
           <Primary onClick={advanced}>Use Advanced</Primary>
         </Actions>
-        {offer.code && (
-          <p className="s-links">
-            <SmallLink onClick={pasteCode}>Have a setup code instead?</SmallLink>
-          </p>
-        )}
       </>
     );
   } else if (setup.phase === "installing" || setup.phase === "install-failed") {

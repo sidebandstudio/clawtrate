@@ -57,6 +57,7 @@ import type { MissingStep } from "./accounts.ts";
 import {
   MAX_SETUP_CODE_TEXT_CHARS,
   type InstallAction,
+  type SetupCodeAnswer,
   type SetupCodeRead,
   type SetupHost,
   type SetupOffer,
@@ -752,7 +753,9 @@ type BridgeResultDevices<C extends BridgeCommand> = C extends {
             ? PhoneCodeRemoval
             : C extends { type: "setupReadCode" }
               ? SetupCodeRead
-              : BridgeResultStart<C>;
+              : C extends { type: "setupConnectCode" | "setupCancelCode" }
+                ? SetupCodeAnswer
+                : BridgeResultStart<C>;
 
 type BridgeResultStart<C extends BridgeCommand> = C extends { type: "changeNotRunComputerUse" }
   ? ComputerUseChange
