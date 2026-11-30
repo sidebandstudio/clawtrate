@@ -34,12 +34,7 @@ import {
   verifySession,
 } from "./access.ts";
 
-/** The commands of Connect a phone, which this host refuses (F-506). */
-const PHONE_COMMANDS: ReadonlySet<string> = new Set([
-  "makePhoneCode",
-  "readPhoneCodeUse",
-  "removePhoneCodeDevice",
-]);
+/** Why this host refuses the commands of Connect a phone (F-506). */
 export const NO_PHONE_CODES_HERE = "Connecting a phone is done in the desktop app.";
 export const ACCESS_COOKIE = "clawtrate_access";
 export const ATTACHMENTS_PATH = "/attachments";
@@ -762,7 +757,12 @@ export function startWebHost(options: WebHostOptions) {
         const command = parseBridgeCommand(message.command);
         // Connect a phone (F-506) needs the desktop's own dialog: a browser neither makes a code
         // nor follows one nor removes the device it let in.
-        if (PHONE_COMMANDS.has(command.type)) throw new Error(NO_PHONE_CODES_HERE);
+        if (
+          command.type === "makePhoneCode" ||
+          command.type === "readPhoneCodeUse" ||
+          command.type === "removePhoneCodeDevice"
+        )
+          throw new Error(NO_PHONE_CODES_HERE);
         session.apply(command).then(
           (value) => {
             // Opening a task the host already follows changes no state, so no snapshot would
