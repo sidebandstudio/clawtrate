@@ -795,3 +795,194 @@
 [data-input="touch"] .file-row {
   min-height: 56px;
 }
+
+/* A file a bot handed over, open in the pane (section 13) -------------------- */
+
+/* The row in the conversation is one button that opens it; Save stays beside it. */
+.bot-file-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin: -4px 0 -4px -6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.bot-file-open:hover {
+  background: var(--bg-hover);
+}
+
+.bot-file-open > svg {
+  flex: none;
+  color: var(--text-muted);
+}
+
+/* The whole window: the pane covers the bots and the conversation, which keep their place. */
+.shell[data-wide="true"] {
+  grid-template-columns: 0 minmax(0, 1fr);
+}
+
+.shell[data-wide="true"] > .rail {
+  visibility: hidden;
+  overflow: hidden;
+}
+
+.shell[data-wide="true"] .work-panel {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  width: auto;
+  border-left: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.shell[data-wide="true"] .drawer-scrim {
+  display: none;
+}
+
+.artifact-reader .reader-body:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+  border-radius: var(--radius-md);
+}
+
+.artifact-loading {
+  margin: 8px 4px;
+  font-size: var(--text-md);
+  color: var(--text-muted);
+}
+
+.reader-cannot .reader-why .button {
+  text-decoration: none;
+}
+
+/* A page in the pane: its "i", then its frame, tall, with its own scroll (#1370). */
+.artifact-page-about {
+  display: flex;
+  justify-content: flex-end;
+  margin: 0 0 6px;
+}
+
+.artifact-page-stage {
+  height: min(70vh, 760px);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: #ffffff;
+}
+
+.shell[data-wide="true"] .artifact-page-stage {
+  height: calc(100vh - 220px);
+}
+
+.reader-audio,
+.reader-video {
+  display: block;
+  width: 100%;
+}
+
+/* A PDF's pages, one under another at the pane's width. */
+.pdf-pages {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pdf-page-label {
+  margin: 0 4px 6px;
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.pdf-page-open {
+  display: block;
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: #ffffff;
+  cursor: zoom-in;
+}
+
+.pdf-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.pdf-skeleton {
+  height: 240px;
+}
+
+/* Code colours, by the highlighter's classes; the text is the same either way. */
+.code-view .hljs-comment,
+.code-view .hljs-quote {
+  color: var(--text-faint);
+  font-style: italic;
+}
+
+.code-view .hljs-keyword,
+.code-view .hljs-selector-tag,
+.code-view .hljs-built_in,
+.code-view .hljs-meta,
+.code-view .hljs-section {
+  color: var(--accent);
+}
+
+.code-view .hljs-string,
+.code-view .hljs-regexp,
+.code-view .hljs-symbol,
+.code-view .hljs-template-variable,
+.code-view .hljs-addition {
+  color: var(--warn);
+}
+
+.code-view .hljs-number,
+.code-view .hljs-literal,
+.code-view .hljs-deletion,
+.code-view .hljs-variable {
+  color: var(--danger);
+}
+
+.code-view .hljs-title,
+.code-view .hljs-name,
+.code-view .hljs-attr,
+.code-view .hljs-attribute,
+.code-view .hljs-type,
+.code-view .hljs-property {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+.code-view .hljs-emphasis {
+  font-style: italic;
+}
+
+.code-view .hljs-strong {
+  font-weight: var(--weight-strong);
+}
+
+/* In the whole window a page keeps a readable width, centred. */
+.shell[data-wide="true"] .pdf-pages {
+  max-width: 960px;
+  margin: 0 auto;
+}
+
+/* What a preview leaves out: one line over the part it shows. */
+.artifact-cut {
+  margin: 0 4px 12px;
+}

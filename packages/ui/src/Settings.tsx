@@ -36,6 +36,7 @@ import { useOpenClawSection } from "./bots/OpenClawSection.tsx";
 import { useCheckInsSection } from "./check-ins/CheckIns.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
 import { useMachinesSection } from "./machines/Machines.tsx";
+import { ConnectPhoneButton } from "./ConnectPhone.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
 import { recall, remember } from "./bots/memory.ts";
 import { useAnnouncer } from "./bots/parts.tsx";
@@ -1159,6 +1160,8 @@ export function Settings({
         </div>
       )}
       <div className="settings-actions">
+        {/* Connect a phone (F-506): only on a host that makes codes, for a device with admin. */}
+        <ConnectPhoneButton />
         {canReconnect && <GatewayConnectionButton key={`retry:${gatewayUrl}`} action="retry" />}
         {canDisconnect && (
           <GatewayConnectionButton key={`suspend:${gatewayUrl}`} action="suspend" />

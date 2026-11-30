@@ -410,6 +410,8 @@ test("F-054: a small model names a new task, the same name on every device (#750
     await botRow(page, "Pip").first().click();
     await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
     await page.getByRole("menuitem", { name: "New task for Pip" }).click();
+    // The new task is the one open, not the bot's main conversation, before anything is typed (#1376).
+    await expect(page.locator(".title-pill-task")).toHaveText("New task", { timeout: 20_000 });
     await expect(page.getByTestId("composer-input")).toBeFocused({ timeout: 20_000 });
     const words = `Plan the spring garden beds ${STAMP}`;
     await page.getByTestId("composer-input").fill(words);
@@ -479,6 +481,8 @@ test("F-054: a new task's first message titles it, never the name the gateway gi
   await botRow(page, "Pip").first().click();
   await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
   await page.getByRole("menuitem", { name: "New task for Pip" }).click();
+  // The new task is the one open, not the bot's main conversation, before anything is typed (#1376).
+  await expect(page.locator(".title-pill-task")).toHaveText("New task", { timeout: 20_000 });
   await expect(page.getByTestId("composer-input")).toBeFocused({ timeout: 20_000 });
   // The scripted model answers this only with reasoning, so the gateway's model makes the task no
   // title and the gateway names it one of its own: an adjective and a crustacean.

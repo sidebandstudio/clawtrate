@@ -54,8 +54,10 @@ export {
 } from "./usage-engine.ts";
 export { READ_AGAIN_TRIES } from "./read-again.ts";
 export * from "./task-actions.ts";
+export * from "./task-model.ts";
 export * from "./waiting.ts";
 export * from "./machines.ts";
+export * from "./phone-code.ts";
 export * from "./device-approval.ts";
 export * from "./bot-delete.ts";
 export * from "./file-paths.ts";
@@ -73,6 +75,7 @@ export * from "./remote-bridge.ts";
 export * from "./scopes.ts";
 export { loopbackHost, plainRemoteGatewayUrl, protectedGatewayUrl } from "./gateway-url.ts";
 export * from "./setup.ts";
+export * from "./setup-code.ts";
 export * from "./bridge.ts";
 export * from "./connect-errors.ts";
 export {
@@ -86,6 +89,7 @@ export {
   MAX_MESSAGE_CHARS,
   DISCOVERY_NOT_READY,
   GATEWAY_CHANGED_MESSAGE,
+  GATEWAY_SWITCH_WAITING,
   GatewayChangedError,
   LIVE_UPDATES_NOT_STARTED,
   WHOLE_READ_TASK_CHANGED,
@@ -94,6 +98,7 @@ export {
   SETUP_ENDPOINT_CHANGED,
   SETUP_PAIRING_APPEARED,
   SETUP_PAIRING_GONE,
+  TASK_TURN_UNREAD,
   validateGatewayUrl,
   hasUnsettledWork,
   type ProvedRoute,
@@ -121,3 +126,4 @@ export * from "./start-tasks.ts";
 export * from "./guides.ts";
 export * from "./guide-text.ts";
 export * from "./gateway-version.ts";
+export * from "./notifications.ts";

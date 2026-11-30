@@ -39,7 +39,7 @@ export type Pickers = {
   /** Keep a file given back to be edited, from its base64, as a new copy; the copy's address. */
   write(content: string): Promise<string>;
   /** Let go of a copy: only the app's own, in its cache, is ever deleted. */
-  remove(uri: string): void;
+  remove(uri: string, strict?: boolean): void;
   /** Delete the copies an earlier launch left: no file chosen then is kept for this one. */
   sweep(): void;
 };
@@ -134,12 +134,13 @@ export function createPickers(device: CameraCheck): Pickers {
       await copy.write(bytes);
       return copy.uri;
     },
-    remove: (uri) => {
+    remove: (uri, strict) => {
       if (!uri.startsWith(Paths.cache.uri)) return;
       try {
         const copy = new File(uri);
         if (copy.exists) copy.delete();
-      } catch {
+      } catch (error) {
+        if (strict) throw error;
         // A copy that can't be deleted now is iOS's to clear with the rest of the cache.
       }
     },

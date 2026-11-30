@@ -426,6 +426,16 @@ import {
 import type { SetupState } from "./setup.ts";
 import { createStore, type Store } from "./store.ts";
 import {
+  isTaskModelRow,
+  missingTaskModelMethod,
+  readTaskModels,
+  writeTaskModel,
+  type TaskModelPatch,
+  type TaskModelReceipt,
+  type TaskModels,
+  type TaskModelTarget,
+} from "./task-model.ts";
+import {
   changeSidebar,
   readSidebar,
   sidebarRev,
@@ -494,6 +504,16 @@ import {
 } from "./computer.ts";
 import { readMachine, type MachineFacts } from "./machine.ts";
 import {
+  isLoopbackOnlyRefusal,
+  phoneCodeOf,
+  phoneCodeUseOf,
+  type PhoneCodeAnswer,
+  type PhoneCodeFailure,
+  type PhoneCodeRead,
+  type PhoneCodeRemoval,
+  type PhoneCodeUse,
+} from "./phone-code.ts";
+import {
   CONNECTION_CHANGED_AFTER_SEND,
   gatewayStamp,
   initialConnectionState,
@@ -503,6 +523,7 @@ import {
   type ClawtrateState,
   type ConnectionState,
   type GatewayStamp,
+  type PhoneStamp,
   type ReadStamp,
   type DiscoveryState,
   type MessageReaction,
@@ -542,6 +563,9 @@ export const LIVE_UPDATES_NOT_STARTED = "Live updates for this task couldn't be 
 const IDENTITY_RETRIES = 4;
 const IDENTITY_RETRY_MS = 500;
 
+/** A task's model change whose fresh read couldn't tell whether a turn runs: nothing was written. */
+export const TASK_TURN_UNREAD =
+  "Couldn't read whether this task's turn has ended. Nothing was changed.";
 /** Why a write stamped on an earlier connection target is not sent (`requireSameGateway`). */
 export const CONNECTION_CHANGED =
   "The connection changed since this screen was read, so nothing was sent. Look again, then try again.";
@@ -838,11 +862,12 @@ const isElsewhere = (row: RawRecord) => externalChannelOf(row) !== null || isOth
 function newestRows(
   rows: RawRecord[],
   keeps: (key: string) => boolean = () => false,
+  taskModelSettings = false,
 ): Map<string, RawRecord> {
   const kept = new Map<string, RawRecord>();
   for (const row of rows) {
     if (!isTaskSession(row)) continue;
-    const bounded = SESSION_ROW(row);
+    const bounded = SESSION_ROW(row, taskModelSettings);
     const key = sessionRowKey(bounded);
     if (key !== null) kept.set(key, bounded);
   }
@@ -917,6 +942,10 @@ export const RESTART_WAIT_MS = 2 * 60_000;
 
 const SETTINGS_KEY = "connection";
 
+function deviceTokenKey(url: string, deviceId: string, role: string): string {
+  return `deviceToken:${encodeURIComponent(url)}:${deviceId}:${role}`;
+}
+
 export type ConnectionSettings = {
   url: string;
   token: string | null;
@@ -961,6 +990,9 @@ export type ProvedRoute = {
 export const LOCAL_ROUTE_ONLY = "LOCAL_ROUTE_ONLY";
 /** The way on from a refused proof, said with its words. */
 const LOCAL_WAY_ON = "Choose This computer to connect to it again, or use Advanced.";
+
+export const GATEWAY_SWITCH_WAITING =
+  "Messages are still waiting on this gateway. Finish sending or remove them before switching.";
 
 export type ConnectOptions = { url: string; token?: string | null };
 
@@ -1014,8 +1046,18 @@ export type ClientOptions = {
    * sends, stops and answers, and changes nothing at the admin tier.
    */
   interactiveOnly?: boolean;
+  /** Keep session model overrides for the phone's picker and run records. */
+  taskModelSettings?: boolean;
+  /**
+   * Whether a task's model change waiting for its turn holds this client's own sends to the task
+   * until it is written. On unless false; the desktop sets it off, so its messages go as they
+   * would with no change waiting.
+   */
+  taskModelHoldsSends?: boolean;
   /** Read usage only on request. The desktop watches limits and warning budgets by default. */
   usageOnDemand?: boolean;
+  /** Keep the selected gateway's outbox while it has messages the person can still act on. */
+  blockSwitchWhileMessagesWait?: boolean;
   /**
    * Whether this client stops a run nobody asked it to stop: one whose tool calls keep timing out
    * (F-101), or one it started that reached the turn limit. On unless false. What follows the
@@ -1311,6 +1353,12 @@ function setupCheckFor(url: string, setup: SetupEndpointCheck) {
 function setupSettings(url: string, setup: SetupEndpointCheck): ConnectionSettings {
   return { url, token: null, ...(setup.route !== undefined ? { route: setup.route } : {}) };
 }
+
+type ExternalSetupCode = {
+  signal: AbortSignal;
+  onCredential: () => void;
+  committed?: boolean;
+};
 
 /** A setup connection's first device token, held in memory until its grant is checked. */
 type StagedDeviceToken = { deviceId: string; role: string; token: string; scopes: string[] };
@@ -1674,6 +1722,7 @@ export class ClawtrateClient {
   private setupIntent: {
     url: string;
     reuse: boolean;
+    external?: ExternalSetupCode;
     /** A rejected code can recheck for a saved pairing. A changed pairing needs fresh consent. */
     refusal?: "invalid-code" | "pairing-changed";
   } | null = null;
@@ -1862,6 +1911,8 @@ export class ClawtrateClient {
   });
   /** Tasks whose read on opening is on its way: one per task at a time, however often it is asked. */
   private readonly openedReads = new Set<string>();
+  private readonly taskModelWrites = new Set<string>();
+  private taskModelsAdvertised: boolean | null = null;
   /** Reads and writes of the rail's arrangement in the order they were asked, and the latest shown. */
   private sidebarIssued = 0;
   private sidebarShown = 0;
@@ -1954,6 +2005,8 @@ export class ClawtrateClient {
    * or has ended by the time its gateway sends an event.
    */
   private discoveryAgain = false;
+  /** True while a gateway event is being applied (`handlingEvent`). */
+  private applyingEvent = false;
   /**
    * Settles when the current connection ends (another hello, a drop, a close): a read waiting
    * to be asked again (`readAgain`) stops waiting then, and makes no try on the next connection.
@@ -2209,6 +2262,8 @@ export class ClawtrateClient {
   private searches = 0;
   /** Changes with every hello and every close, so work started on one connection never runs on the next. */
   private epoch = 0;
+  /** Hellos this client has had (`ConnectionState.hello`): a count, never a clock value. */
+  private hellos = 0;
   /**
    * The host's target (`ConnectionState.target`): raised when the host is pointed at a gateway
    * anew, kept across reconnects to the same one. Never lowered, so no earlier screen matches.
@@ -2583,6 +2638,27 @@ export class ClawtrateClient {
     return this.store.get();
   }
 
+  /**
+   * Whether a gateway event is being applied now: a state published meanwhile is that event's
+   * news as it happens, not what a read (on connecting, or to catch up) brought.
+   */
+  handlingEvent(): boolean {
+    return this.applyingEvent;
+  }
+
+  /**
+   * Whether the task's end is still being checked: its row reports a failure the gateway marked
+   * not to show, and its history is being read to tell a quiet answer from a failure
+   * (`quietAnswer`). Until it is known, the task shows done.
+   */
+  outcomePending(key: string): boolean {
+    const row = this.rows.get(key);
+    const runId = row?.suppressErrorNotice === true ? row.lastRunId : null;
+    return (
+      typeof runId === "string" && this.quietChecks.verdict(key, runId, this.epoch) === "pending"
+    );
+  }
+
   /** The gateway saved from an earlier run, if any. */
   async savedSettings(): Promise<ConnectionSettings | null> {
     const raw = await this.host.storage.get(SETTINGS_KEY);
@@ -2858,6 +2934,20 @@ export class ClawtrateClient {
     if (settings) await this.open();
   }
 
+  /** A host that keeps waiting messages can check before leaving the selected gateway. */
+  requireNoPendingGatewayMessages(): void {
+    if (
+      this.options.blockSwitchWhileMessagesWait &&
+      (Object.values(this.state.transcripts).some((task) =>
+        task.outbox.some(
+          ({ status }) => status !== "sent" && status !== "cancelled" && status !== "handled",
+        ),
+      ) ||
+        this.state.creations.some(({ status }) => status !== "created"))
+    )
+      throw new Error(GATEWAY_SWITCH_WAITING);
+  }
+
   /**
    * Connect to a gateway. A token is only needed until this device is paired. `setup` is for a
    * host's own setup only: the address form passes none. With local connect's proved sockets
@@ -2879,6 +2969,7 @@ export class ClawtrateClient {
       if (!this.isAllowed(url)) throw new GatewayNotAllowedError(url);
       const token = options.token?.trim() || null;
       const switched = this.settings?.url !== url;
+      if (switched) this.requireNoPendingGatewayMessages();
       const routed = setup.createSocket !== undefined && setup.route !== undefined;
       // Over a proved route, the gateway is saved with that route, and so is its token. It is
       // saved only once this device is paired there (its first hello): until then the saved
@@ -2927,6 +3018,7 @@ export class ClawtrateClient {
   async connectWithSetupCode(
     options: { url: string; bootstrapToken: string; expiresAtMs: number },
     setup: SetupEndpointCheck = {},
+    external?: ExternalSetupCode,
   ): Promise<void> {
     const stops = this.stops;
     const selection = ++this.selectionAsked;
@@ -2938,6 +3030,7 @@ export class ClawtrateClient {
     };
     this.waitingConnects = waiting;
     return this.settleConnect(waiting, async () => {
+      if (external?.signal.aborted || (external && stops !== this.stops)) return;
       const url = validateGatewayUrl(options.url);
       if (!this.isAllowed(url)) throw new GatewayNotAllowedError(url);
       if (!options.bootstrapToken) throw new Error("A setup code needs its token.");
@@ -2948,11 +3041,18 @@ export class ClawtrateClient {
       this.planHadToken = false;
       this.typedAttempt = null;
       if (this.settings?.url !== url) this.abandonAccessRequest("Switched to another gateway.");
+      if (external) {
+        if (!setup.createSocket) throw new Error("A setup code needs a verified socket.");
+        this.replacing = {
+          url,
+          previous: this.replacing ? this.replacing.previous : this.settings,
+        };
+      }
       this.settings = setupSettings(url, setup);
       this.setupChosen = { url, choice: ++this.writes.choices };
       this.pairingSeen = null;
       this.setupCheck = setupCheckFor(url, setup);
-      this.setupIntent = { url, reuse: false };
+      this.setupIntent = { url, reuse: false, ...(external ? { external } : {}) };
       this.setupCode = {
         url,
         bootstrapToken: options.bootstrapToken,
@@ -2960,6 +3060,22 @@ export class ClawtrateClient {
       };
       if (stops === this.stops) await this.open({ newTarget: true });
     });
+  }
+
+  /** Scope cancellation to the code attempt, even if a later Connect chose the same URL. */
+  async cancelExternalSetupCode(signal: AbortSignal): Promise<void> {
+    await this.connectionCommand(async () => {
+      const external = this.setupIntent?.external;
+      if (external?.signal !== signal || external.committed) return;
+      this.dropSetupCredentials();
+      const previous = this.replacing?.previous ?? null;
+      this.replacing = null;
+      this.selectAgain(++this.selectionAsked, previous);
+    });
+  }
+
+  ownsExternalSetupCode(signal: AbortSignal): boolean {
+    return this.setupIntent?.external?.signal === signal;
   }
 
   /**
@@ -3069,6 +3185,35 @@ export class ClawtrateClient {
     });
   }
 
+  /** Erase this device's local pairing after the host closes that gateway. */
+  async eraseDevicePairing(url: string, keptUrls: readonly string[]): Promise<void> {
+    await this.connectionCommand(async () => {
+      if (this.settings?.url === url) throw new GatewayChangedError();
+      const { deviceId } = await this.loadIdentity();
+      // Protected connections can have borrowed a token from another spelling. Spare
+      // spellings another saved address can still use, including its own record.
+      const kept = new Set(keptUrls);
+      const endpoint = gatewayEndpoint(url);
+      for (const address of keptUrls) {
+        if (!protectedGatewayUrl(address) || gatewayEndpoint(address) !== endpoint) continue;
+        const spelling = await this.pairingSpelling(address, deviceId);
+        if (spelling !== null) kept.add(spelling);
+      }
+      const spellings = protectedGatewayUrl(url)
+        ? endpointSpellings(url).filter(protectedGatewayUrl)
+        : [];
+      for (const address of [url, ...spellings]) {
+        if (kept.has(address)) continue;
+        const key = deviceTokenKey(address, deviceId, "operator");
+        await this.host.storage.delete(key);
+        this.writes.grants.delete(key);
+        this.writes.rejected.delete(key);
+        this.writes.owners.delete(key);
+      }
+      this.writes.retiredShared.delete(url);
+    });
+  }
+
   /**
    * Ends the connection and everything of its gateway's here, and selects `previous` again (a
    * saved gateway, as the record holds it: disconnected, for Reconnect to open), or nothing.
@@ -3115,6 +3260,8 @@ export class ClawtrateClient {
     await this.connectionCommand(async (stops) => {
       if (!this.settings) return;
       if (this.setupIntent?.refusal === "pairing-changed") return;
+      if (this.setupIntent?.external && !this.setupCode && !this.setupIntent.external.committed)
+        return;
       if (this.protocol?.connected && this.state.connection.status === "connected") {
         reload = this.generation;
         return;
@@ -3329,6 +3476,10 @@ export class ClawtrateClient {
     this.startReads.clear();
     this.restoring = null;
     for (const stop of this.stopWaiters) stop();
+    if (this.setupIntent?.external) {
+      this.dropSetupCredentials();
+      this.setupIntent = null;
+    }
     this.close();
     this.target += 1;
     this.setConnection({ target: this.target });
@@ -4295,6 +4446,15 @@ export class ClawtrateClient {
     return this.queueMessage(key, text, options);
   }
 
+  /** A message still reading its files cannot enter the outbox behind a saved-gateway switch. */
+  private requireStableSendSelection(): void {
+    if (!this.options.blockSwitchWhileMessagesWait) return;
+    const { gatewayUrl } = this.state.connection;
+    for (let pending = this.waitingConnects; pending; pending = pending.older)
+      if (!pending.cancelled && pending.url && pending.url !== gatewayUrl)
+        throw new Error("Wait for the current gateway change, then try again.");
+  }
+
   private queueMessage(
     key: string,
     text: string,
@@ -4304,6 +4464,7 @@ export class ClawtrateClient {
     // The gateway an earlier message was written for: its new attempt is for that one alone.
     writtenFor?: string,
   ): string {
+    this.requireStableSendSelection();
     const transcript = this.state.transcripts[key];
     if (!transcript) throw new Error("Open the task before sending to it.");
     const body = text.trim();
@@ -4335,7 +4496,9 @@ export class ClawtrateClient {
     }
     const active = activeRun(transcript);
     const resolved = !active
-      ? "new"
+      ? this.taskModelHolds(key)
+        ? "queue"
+        : "new"
       : active.state === "stopping" || options.mode === "queue"
         ? "queue"
         : "steer";
@@ -5295,6 +5458,7 @@ export class ClawtrateClient {
     text: string,
     options: { label?: string; owner?: object; retryUnknown?: boolean } = {},
   ): Promise<string> {
+    this.requireStableSendSelection();
     const body = text.trim();
     if (!body) throw new Error("The message is empty.");
     if (body.length > MAX_MESSAGE_CHARS || jsonTextLength(body) > MAX_MESSAGE_JSON_CHARS)
@@ -5803,7 +5967,7 @@ export class ClawtrateClient {
     // The active run may have changed while access was pending.
     if (message.mode === "steer") {
       const active = activeRun(this.state.transcripts[key]!);
-      if (!active) {
+      if (!active && !this.taskModelHolds(key)) {
         this.updateActivity(key, (activity) => {
           const next = updateMessage(activity, messageId, { mode: "new", runId: null });
           return startLocalRun(
@@ -5812,7 +5976,7 @@ export class ClawtrateClient {
             this.now(),
           );
         });
-      } else if (active.state === "stopping") {
+      } else if (!active || active.state === "stopping") {
         this.updateActivity(key, (activity) => {
           const next = updateMessage(activity, messageId, {
             mode: "queue",
@@ -9245,6 +9409,156 @@ export class ClawtrateClient {
     return this.machines.removeDevice(deviceId);
   }
 
+  // Connect a phone (`phone-code.ts`, F-506) ---------------------------------------------
+  //
+  // Each of the three answers a value and never throws: no words of the gateway's or the engine's
+  // leave here. Each sends only on the connection `stamp` names (its hello count) and only while
+  // `caller` (the page that asked) is still there, both checked with no wait between the check and
+  // the send, and again before the answer goes back.
+
+  /**
+   * A limited setup code for a phone, made by the gateway (`device.pair.setupCode`). The host asks
+   * only after its own dialog. The code is the answer alone: it is not put in state, storage or a
+   * log line here.
+   */
+  async makePhoneCode(
+    stamp: PhoneStamp,
+    caller: () => boolean = () => true,
+  ): Promise<PhoneCodeAnswer> {
+    const here = await this.phoneCodeReady(stamp, caller);
+    if (typeof here === "string") return { kind: here };
+    let result: unknown;
+    try {
+      const lost = this.phoneCodeLost(here, caller);
+      if (lost) return { kind: lost };
+      const sent = this.request("device.pair.setupCode", {
+        bootstrapProfile: "limited",
+        includeQr: false,
+      });
+      result = await sent;
+    } catch (error) {
+      const lost = this.phoneCodeLost(here, caller);
+      if (lost) return { kind: lost };
+      return isLoopbackOnlyRefusal(error) ? { kind: "loopback" } : { kind: "refused" };
+    }
+    const lost = this.phoneCodeLost(here, caller);
+    if (lost) return { kind: lost };
+    return phoneCodeOf(result, this.now());
+  }
+
+  /** What became of the code `setupId` (`device.pair.setupStatus`). */
+  async readPhoneCodeUse(
+    setupId: string,
+    stamp: PhoneStamp,
+    caller: () => boolean = () => true,
+  ): Promise<PhoneCodeRead> {
+    const here = await this.phoneCodeReady(stamp, caller);
+    if (typeof here === "string") return { kind: here };
+    const use = await this.phoneCodeUse(setupId, here, caller);
+    return typeof use === "string" ? { kind: use } : { kind: "read", use };
+  }
+
+  /**
+   * Remove the device the code `setupId` let in: only once the gateway, read on this same
+   * connection, names `deviceId` as the device that used exactly this code; then
+   * `device.pair.remove`, and the paired list read back on the same connection without it.
+   */
+  async removePhoneCodeDevice(
+    setupId: string,
+    deviceId: string,
+    stamp: PhoneStamp,
+    caller: () => boolean = () => true,
+  ): Promise<PhoneCodeRemoval> {
+    const here = await this.phoneCodeReady(stamp, caller);
+    if (typeof here === "string") return { kind: here };
+    const use = await this.phoneCodeUse(setupId, here, caller);
+    if (typeof use === "string") return { kind: use };
+    if (!use.used || use.deviceId !== deviceId || deviceId === this.state.connection.deviceId)
+      return { kind: "failed" };
+    try {
+      const lost = this.phoneCodeLost(here, caller);
+      if (lost) return { kind: lost };
+      const sent = this.request("device.pair.remove", { deviceId });
+      await sent;
+    } catch {
+      // Refused, or its answer lost: the read back below says whether it is gone.
+    }
+    let listed: unknown;
+    try {
+      const lost = this.phoneCodeLost(here, caller);
+      if (lost) return { kind: lost };
+      const sent = this.deviceApprovals.listDevices();
+      listed = await sent;
+    } catch {
+      const lost = this.phoneCodeLost(here, caller);
+      return { kind: lost ?? "failed" };
+    }
+    const lost = this.phoneCodeLost(here, caller);
+    if (lost) return { kind: lost };
+    const paired = asRecord(listed)?.paired;
+    if (!Array.isArray(paired)) return { kind: "failed" };
+    return paired.some((row) => asRecord(row)?.deviceId === deviceId)
+      ? { kind: "failed" }
+      : { kind: "removed" };
+  }
+
+  /** `device.pair.setupStatus` for `setupId`, sent and answered on the connection `here` names. */
+  private async phoneCodeUse(
+    setupId: string,
+    here: () => boolean,
+    caller: () => boolean,
+  ): Promise<PhoneCodeUse | PhoneCodeFailure> {
+    let result: unknown;
+    try {
+      const lost = this.phoneCodeLost(here, caller);
+      if (lost) return lost;
+      const sent = this.request("device.pair.setupStatus", { setupId });
+      result = await sent;
+    } catch {
+      return this.phoneCodeLost(here, caller) ?? "failed";
+    }
+    return this.phoneCodeLost(here, caller) ?? phoneCodeUseOf(result, setupId);
+  }
+
+  /**
+   * The connection a phone code belongs to, after the one wait before any send (the gateway's
+   * identity): admin on a host that writes, the gateway `stamp` names, and the very connection
+   * (its hello count) it was read on. A check of it, or why there is none.
+   */
+  private async phoneCodeReady(
+    stamp: PhoneStamp,
+    caller: () => boolean,
+  ): Promise<(() => boolean) | PhoneCodeFailure> {
+    const epoch = this.epoch;
+    const here = () =>
+      this.epoch === epoch &&
+      this.state.connection.status === "connected" &&
+      this.state.connection.hello === stamp.hello;
+    try {
+      this.requirePhoneCodeAccess();
+      const lost = this.phoneCodeLost(here, caller);
+      if (lost) return lost;
+      await this.requireSameGateway(stamp);
+    } catch {
+      return this.phoneCodeLost(here, caller) ?? "failed";
+    }
+    return this.phoneCodeLost(here, caller) ?? here;
+  }
+
+  /** Why nothing may be sent or handed back now: the page left, or the connection is another. */
+  private phoneCodeLost(here: () => boolean, caller: () => boolean): PhoneCodeFailure | null {
+    if (!caller()) return "gone";
+    if (!here()) return "ended";
+    return null;
+  }
+
+  /** Making and following a code needs admin on a host that writes (the gateway's own rule). */
+  private requirePhoneCodeAccess(): void {
+    if (this.options.readOnly) throw new Error("This host only reads; it makes no codes.");
+    if (!this.holds(ADMIN_SCOPE) || !this.state.connection.scopes.includes(ADMIN_SCOPE))
+      throw new Error("Making a code for a phone needs admin access.");
+  }
+
   // Deleting a bot (`bot-delete.ts`) ------------------------------------------------------
 
   /**
@@ -9462,7 +9776,20 @@ export class ClawtrateClient {
    */
   private applyBots(result: unknown): void {
     const shownBefore = this.state.bots;
-    this.store.update((state) => ({ ...state, bots: mapAgents(result) }));
+    // Where the list was read, as `tasksRead` says of the tasks: a notification names a bot only
+    // from a list read on the connection its task was read on.
+    this.store.update((state) => ({
+      ...state,
+      bots: mapAgents(result),
+      discovery: {
+        ...state.discovery,
+        botsRead: {
+          gatewayId: state.connection.gatewayId,
+          target: this.target,
+          connectedAt: state.connection.connectedAt,
+        },
+      },
+    }));
     this.botNames.onBots(this.state.bots);
     // Every id the gateway lists, system agents and bots past the display cap included.
     const listed = rosterIds(result);
@@ -10472,6 +10799,8 @@ export class ClawtrateClient {
       }
     }
     const active = activeRun(transcript);
+    // A model change takes its place between this run and the next local send.
+    if (this.taskModelHolds(key)) return;
     const held = transcript.outbox
       .filter((message) => message.status === "held")
       .map((message) => message.id);
@@ -10763,7 +11092,7 @@ export class ClawtrateClient {
       // A subscriber told of the new target may stop the client: then this open ends here.
       const before = this.generation;
       this.target += 1;
-      this.setConnection({ target: this.target });
+      this.setConnection({ target: this.target, gatewayId: null });
       if (this.generation !== before) return;
     }
     const settings = this.settings;
@@ -10833,6 +11162,21 @@ export class ClawtrateClient {
     const secure = routed ? await this.secureCredentials() : false;
     if (generation !== this.generation) return;
     this.fullAccess = routed && secure;
+    const external = this.setupIntent?.external;
+    if (external && (!this.fullAccess || external.signal.aborted)) {
+      this.dropSetupCredentials();
+      this.setConnection({
+        status: "error",
+        gatewayUrl: settings.url,
+        error: {
+          code: SETUP_CONNECT_REFUSED,
+          message: "This host cannot open the setup code.",
+          hint: null,
+        },
+      });
+      return;
+    }
+
     // The same device at another spelling of this address is the same pairing (§6): a protected
     // address with no record of its own uses the one saved at another wss:// spelling of its
     // endpoint.
@@ -11009,6 +11353,18 @@ export class ClawtrateClient {
         } catch (error) {
           // A setup socket that couldn't start is a terminal path: its code goes.
           if (this.isSetup(settings.url)) this.dropSetupCredentials();
+          if (external) {
+            this.setConnection({
+              status: "error",
+              retryAt: null,
+              pairing: null,
+              error: {
+                code: "UNREACHABLE",
+                message: "Could not open this setup address.",
+                hint: null,
+              },
+            });
+          }
           throw error;
         }
         let end = () => {};
@@ -11271,6 +11627,12 @@ export class ClawtrateClient {
         // may name this token, so none goes, and the next attempt plans again.
         if (plan.selectedAuth.usingStoredDeviceToken && this.writes.refusals !== refusalsAtRead)
           throw new Error("a device token was refused since the plan's last read");
+        if (external?.signal.aborted) {
+          this.dropSetupCredentials();
+          this.close();
+          throw new Error("The setup code was cancelled.");
+        }
+        if (plan.auth?.bootstrapToken) external?.onCredential();
         return {
           minProtocol: PROTOCOL_VERSION,
           maxProtocol: PROTOCOL_VERSION,
@@ -11385,14 +11747,21 @@ export class ClawtrateClient {
         if (this.setupCheck?.url === settings.url) delete this.setupCheck.consent;
         const gate = this.tokenGate;
         if (gate?.generation === generation) {
+          const staged = gate.staged;
+          const echoedBootstrap =
+            staged !== null && staged.token === this.setupCode?.bootstrapToken;
           // The code is used: it is forgotten whatever the grant.
           this.tokenGate = null;
           this.setupCode = null;
           // Another protocol: nothing is written, and the protocol notice says so (onHello).
           if (hello.protocol !== PROTOCOL_VERSION) return;
-          const staged = gate.staged;
           const grant = setupGrant(hello, context.plan.scopes);
-          if (grant === "other" || staged === null || staged.role !== "operator") {
+          if (
+            echoedBootstrap ||
+            grant === "other" ||
+            staged === null ||
+            staged.role !== "operator"
+          ) {
             this.refuseSetupGrant();
             return;
           }
@@ -11406,27 +11775,42 @@ export class ClawtrateClient {
           // A record saved meanwhile keeps what it holds, as a replacement token does. Queued
           // with every other token change, so a late rejection cannot remove it.
           const written = await this.changeConnection(async () => {
+            const previous = external ? await this.savedSettings() : null;
             const existing = await this.loadToken(settings.url, staged.deviceId, staged.role);
+            if (external?.signal.aborted) return false;
             if (!live() || generation !== this.generation || this.settings?.url !== settings.url)
               return false;
             if (
               !tokenStore.ownsToken(staged.deviceId, staged.role) ||
               (this.writes.rotations.get(key) ?? 0) !== rotationsAtPlan
             ) {
-              // Another connection on this store opened since, or an approved access request
-              // rotated this token, which the setup's token mustn't replace. So the pairing isn't
-              // saved and the one-time code is used. Setup ends here and asks for a new consent, as
-              // when the saved pairing changes: no retry sends a token the person didn't agree to.
-              this.endChangedPairing();
-              this.setConnection({
-                status: "error",
-                retryAt: null,
-                error: {
-                  code: SETUP_PAIRING_UNSAVED,
-                  message:
-                    "Another connection from this device started while the pairing was being saved, so it wasn't saved.",
-                  hint: null,
-                },
+              this.pairingUnsaved();
+              return false;
+            }
+            if (external) {
+              if (existing) {
+                this.pairingAppeared();
+                return false;
+              }
+              const current = () =>
+                !external.signal.aborted &&
+                live() &&
+                generation === this.generation &&
+                this.settings?.url === settings.url &&
+                tokenStore.ownsToken(staged.deviceId, staged.role);
+              const choice = this.setupMaySave(settings.url);
+              if (choice === null) {
+                this.pairingUnsaved();
+                return false;
+              }
+              await this.commitExternalPairing({
+                settings,
+                staged,
+                previous,
+                choice,
+                current,
+                external,
+                record: fullRecord(staged.token, staged.scopes, context.plan.scopes),
               });
               return false;
             }
@@ -11535,6 +11919,7 @@ export class ClawtrateClient {
       onHello: (hello) => {
         if (generation !== this.generation) return;
         this.epoch += 1;
+        this.hellos += 1;
         this.endConnection();
         this.attemptGreeted = true;
         if (hello.protocol !== PROTOCOL_VERSION) {
@@ -11682,7 +12067,14 @@ export class ClawtrateClient {
         this.pendingResync = "gap";
       },
       onEvent: (event) => {
-        if (generation === this.generation) this.handleEvent(event, generation);
+        if (generation !== this.generation) return;
+        const outer = this.applyingEvent;
+        this.applyingEvent = true;
+        try {
+          this.handleEvent(event, generation);
+        } finally {
+          this.applyingEvent = outer;
+        }
       },
       onCallbackError: (label, error) => this.log("error", `${label}: ${String(error)}`),
       handshake: { mode: "require-challenge", timeoutMs: DEFAULT_PREAUTH_HANDSHAKE_TIMEOUT_MS },
@@ -12059,6 +12451,7 @@ export class ClawtrateClient {
       error: null,
       retryAt: null,
       connectedAt: this.now(),
+      hello: this.hellos,
       restart: null,
       paired: true,
       sendLimits: this.sendLimits(),
@@ -12094,6 +12487,8 @@ export class ClawtrateClient {
       ? methods.filter((m): m is string => typeof m === "string")
       : null;
     this.voiceAdvertised = listed === null ? null : listed.includes(VOICE_GET);
+    this.taskModelsAdvertised =
+      listed === null ? null : listed.includes("models.list") && listed.includes("sessions.patch");
     this.setupAuthAdvertised = listed?.includes(SETUP_AUTH_START) ?? false;
     // A hello without a method list says nothing about the plugin: unknown, never absent.
     this.computer.hello(listed);
@@ -12367,12 +12762,19 @@ export class ClawtrateClient {
       read.target === this.target &&
       read.connectedAt === this.state.connection.connectedAt;
     const { discovery, accounts } = this.state;
-    if (!here(discovery.tasksRead) && !here(accounts.readOn)) return;
+    const botsHere = here(discovery.botsRead ?? null);
+    if (!here(discovery.tasksRead) && !botsHere && !here(accounts.readOn)) return;
     this.store.update((state) => ({
       ...state,
-      discovery: here(state.discovery.tasksRead)
-        ? { ...state.discovery, tasksRead: { ...state.discovery.tasksRead!, gatewayId: id } }
-        : state.discovery,
+      discovery: {
+        ...state.discovery,
+        ...(here(state.discovery.tasksRead)
+          ? { tasksRead: { ...state.discovery.tasksRead!, gatewayId: id } }
+          : {}),
+        ...(here(state.discovery.botsRead ?? null)
+          ? { botsRead: { ...state.discovery.botsRead!, gatewayId: id } }
+          : {}),
+      },
       accounts: here(state.accounts.readOn)
         ? { ...state.accounts, readOn: { ...state.accounts.readOn!, gatewayId: id } }
         : state.accounts,
@@ -12584,7 +12986,11 @@ export class ClawtrateClient {
     this.listings.add(rows);
     try {
       for (let pages = 1; ; pages += 1) {
-        const next = newestRows([...rows.values(), ...sessionRowsFromList(page)], this.keeps);
+        const next = newestRows(
+          [...rows.values(), ...sessionRowsFromList(page)],
+          this.keeps,
+          this.options.taskModelSettings,
+        );
         rows.clear();
         for (const [key, row] of next) rows.set(key, row);
         const nextOffset = page?.nextOffset;
@@ -12643,7 +13049,8 @@ export class ClawtrateClient {
     if (verdict !== undefined) return verdict === "pending" || verdict === "quiet";
     const check = this.quietChecks.begin(key, runId, this.epoch);
     if (check === null) return false;
-    void this.checkQuiet(key, runId, check);
+    // Begun by a gateway event as it happened: its outcome is that event's news too.
+    void this.checkQuiet(key, runId, check, this.applyingEvent);
     return true;
   }
 
@@ -12661,7 +13068,12 @@ export class ClawtrateClient {
   }
 
   /** Read the task's history for the run its row names, and say what it showed (`quietAnswer`). */
-  private async checkQuiet(key: string, runId: string, check: number): Promise<void> {
+  private async checkQuiet(
+    key: string,
+    runId: string,
+    check: number,
+    live: boolean,
+  ): Promise<void> {
     const epoch = this.epoch;
     // Unread: the failure stays, and a later connection reads again.
     // The row's start is its latest run's: the gateway writes the two together.
@@ -12669,7 +13081,19 @@ export class ClawtrateClient {
     const quiet = await this.readQuiet(key, new Set([runId]), {}, () => started);
     const verdict = quiet === null ? "unread" : quiet.has(runId) ? "quiet" : "failed";
     this.quietChecks.settle(key, check, verdict);
-    if (verdict !== "quiet" && epoch === this.epoch) this.publishTasks();
+    if (epoch !== this.epoch) return;
+    // A check a gateway event began publishes what it found as that event's news, on the same
+    // connection and only while it is still that run's check: a quiet answer too, so the task's
+    // end can be said once it is known.
+    const ours = live && this.quietChecks.verdict(key, runId, epoch) === verdict;
+    if (verdict === "quiet" && !ours) return;
+    const outer = this.applyingEvent;
+    this.applyingEvent = outer || ours;
+    try {
+      this.publishTasks();
+    } finally {
+      this.applyingEvent = outer;
+    }
   }
 
   /** The session a message entering `key`'s outbox belongs to: the row's, else its current read's. */
@@ -13012,7 +13436,15 @@ export class ClawtrateClient {
       return;
     }
     const merged = mergeSessionRow(cached, row);
-    if (isTaskSession(merged)) this.rows.set(key, SESSION_ROW(merged));
+    if (this.options.taskModelSettings && asRecord(asRecord(payload)?.session)) {
+      // A full event row omits session settings that were cleared.
+      merged.model = row.model;
+      merged.modelProvider = row.modelProvider;
+      merged.modelOverrideSource = row.modelOverrideSource;
+      merged.thinkingLevel = row.thinkingLevel;
+    }
+    if (isTaskSession(merged))
+      this.rows.set(key, SESSION_ROW(merged, this.options.taskModelSettings));
     else this.rows.delete(key);
     this.publishTasks();
   }
@@ -14098,7 +14530,11 @@ export class ClawtrateClient {
     const key = capId(created.key, MAX_ID_CHARS);
     if (!this.rows.has(key) && isTaskSession(created.row)) {
       // Within the same bound as a list read: the newest `MAX_LISTED_TASKS`, the oldest giving way.
-      this.rows = newestRows([...this.rows.values(), created.row], this.keeps);
+      this.rows = newestRows(
+        [...this.rows.values(), created.row],
+        this.keeps,
+        this.options.taskModelSettings,
+      );
       this.publishTasks();
     }
     // Made while the rows shown were read on an earlier connection: the list is read again, so
@@ -14300,6 +14736,183 @@ export class ClawtrateClient {
     const epoch = this.epoch;
     await this.requireSameGateway(stamp);
     return this.actionContext(owner, epoch, stamp.gatewayId);
+  }
+
+  private taskModelRow(target: TaskModelTarget): RawRecord {
+    const row = this.rows.get(target.key);
+    if (!row || !isTaskModelRow(row, target))
+      throw new Error("This chat has changed. Open it again.");
+    return row;
+  }
+
+  async listTaskModels(target: TaskModelTarget, stamp: GatewayStamp): Promise<TaskModels> {
+    const sameConnection = this.sameConnection(stamp);
+    await this.requireSameGateway(stamp);
+    sameConnection(false);
+    this.taskModelRow(target);
+    if (this.taskModelsAdvertised === false) return { status: "unsupported" };
+    const answer = await readTaskModels(
+      (method, params) => this.request(method, params),
+      target.botId,
+    );
+    sameConnection(false);
+    this.taskModelRow(target);
+    return answer;
+  }
+
+  private taskModelRunActive(target: TaskModelTarget): boolean {
+    const row = this.taskModelRow(target);
+    return (
+      row.hasActiveRun === true ||
+      row.status === "running" ||
+      this.state.transcripts[target.key]?.runs.some((run) => isActive(run.state)) === true
+    );
+  }
+
+  private waitForTaskModelTurn(target: TaskModelTarget, check: () => void): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const settled = () => {
+        try {
+          check();
+          if (this.taskModelRunActive(target)) return;
+          unsubscribe();
+          resolve();
+        } catch (error) {
+          unsubscribe();
+          reject(error);
+        }
+      };
+      const unsubscribe = this.store.subscribe(settled);
+      settled();
+    });
+  }
+
+  /** Whether a waiting model change holds the task's local sends (`taskModelHoldsSends`). */
+  private taskModelHolds(key: string): boolean {
+    return this.options.taskModelHoldsSends !== false && this.taskModelWrites.has(key);
+  }
+
+  /**
+   * Whether a turn of the task runs, read once, fresh: the bot's sessions with running or queued
+   * work (`sessions.list {activeOnly}`). Unknown when the read fails or is not the whole answer.
+   * A row there of another session under the task's key means the task has changed.
+   */
+  private async readTaskModelTurn(
+    target: TaskModelTarget,
+    sameConnection: (sent: boolean) => void,
+  ): Promise<"active" | "idle" | "unknown"> {
+    let answer: RawRecord | null;
+    try {
+      answer = asRecord(
+        await this.request("sessions.list", {
+          agentId: target.botId,
+          activeOnly: true,
+          limit: MAX_LISTED_TASKS,
+        }),
+      );
+    } catch {
+      sameConnection(false);
+      return "unknown";
+    }
+    sameConnection(false);
+    if (!Array.isArray(answer?.sessions) || answer.hasMore === true) return "unknown";
+    const row = sessionRowsFromList(answer).find((each) => sessionRowKey(each) === target.key);
+    if (!row) return "idle";
+    if (!isTaskModelRow(row, target)) throw new Error("This chat has changed. Open it again.");
+    if (isTaskModelRow(this.rows.get(target.key), target)) {
+      this.rows.set(target.key, SESSION_ROW(row, this.options.taskModelSettings));
+      this.publishTasks();
+    }
+    return "active";
+  }
+
+  /**
+   * Change a chat's model between turns, with the write grant the device already holds. With
+   * `seen`, the hello of the connection its screen was read on: refused on any other connection,
+   * and the task is read fresh once first. A read that shows no turn running lets the change be
+   * written then; one that shows a turn waits for that turn's end, from events or a later read of
+   * the task list; one that can't be read refuses with `TASK_TURN_UNREAD`, and nothing is written.
+   */
+  async setTaskModel(
+    target: TaskModelTarget,
+    stamp: GatewayStamp,
+    patch: TaskModelPatch,
+    owner: object | null,
+    seen?: { connectedAt: number | null },
+  ): Promise<TaskModelReceipt> {
+    const { key } = target;
+    if (this.taskModelWrites.has(key)) throw new Error("A model change is already waiting.");
+    if (this.taskModelWrites.size >= MAX_OPENED_READS)
+      throw new Error("Other model changes are still waiting. Try again.");
+    this.taskModelWrites.add(key);
+    try {
+      const sameConnection = this.sameConnection(stamp);
+      await this.requireSameGateway(stamp);
+      const check = () => {
+        sameConnection(false);
+        this.checkNotWithdrawn(owner);
+        if (
+          this.state.connection.status !== "connected" ||
+          this.options.readOnly ||
+          !this.holds(WRITE_SCOPE) ||
+          (seen !== undefined && this.state.connection.connectedAt !== seen.connectedAt)
+        )
+          throw new Error(CONNECTION_CHANGED);
+      };
+      if (this.taskModelsAdvertised === false)
+        throw new Error("This gateway is too old to change a chat's model.");
+      check();
+      const fresh = seen ? await this.readTaskModelTurn(target, sameConnection) : null;
+      if (fresh === "unknown") throw new Error(TASK_TURN_UNREAD);
+      check();
+      if (fresh !== "idle")
+        while (this.taskModelRunActive(target)) {
+          await this.waitForTaskModelTurn(target, check);
+          check();
+        }
+      const row = this.taskModelRow(target);
+      const previousEffort = typeof row.thinkingLevel === "string" ? row.thinkingLevel : null;
+      const result = await writeTaskModel(
+        (method, params) => this.request(method, params),
+        target,
+        patch,
+      ).catch((error: unknown) => {
+        if (missingTaskModelMethod(error))
+          throw new Error("This gateway is too old to change a chat's model.");
+        throw error;
+      });
+      const at = this.now();
+      let described: RawRecord | null = null;
+      try {
+        sameConnection(true);
+        const answer = await this.request("sessions.describe", { key });
+        sameConnection(true);
+        described = asRecord(asRecord(answer)?.session);
+      } catch {
+        // A reconnect reads the list on its own. On this connection try the list again.
+        if (this.state.connection.status === "connected" && this.target === stamp.target)
+          this.scheduleRefresh(this.generation);
+      }
+      if (
+        described &&
+        isTaskModelRow(described, target) &&
+        isTaskModelRow(this.rows.get(key), target)
+      ) {
+        // The read is a whole row. An omitted override clears the cached one.
+        this.rows.set(key, SESSION_ROW(described, this.options.taskModelSettings));
+        this.publishTasks();
+      }
+      if (result === "unconfirmed")
+        throw new OutcomeUnknownError("The gateway didn't confirm the model change.");
+      sameConnection(true);
+      if (described && !isTaskModelRow(described, target))
+        throw new Error("This chat has changed. Open it again.");
+      this.taskModelRow(target);
+      return { at, patch, previousEffort };
+    } finally {
+      this.taskModelWrites.delete(key);
+      this.afterActivity(key);
+    }
   }
 
   /** With `stamp`, as for `archiveTask`. */
@@ -14809,6 +15422,78 @@ export class ClawtrateClient {
     });
   }
 
+  /** A different connection took this pairing's place before it could be saved. */
+  private pairingUnsaved(): void {
+    this.endChangedPairing();
+    this.setConnection({
+      status: "error",
+      retryAt: null,
+      error: {
+        code: SETUP_PAIRING_UNSAVED,
+        message:
+          "Another connection from this device started while the pairing was being saved, so it wasn't saved.",
+        hint: null,
+      },
+    });
+  }
+
+  /** Within the connection queue, keep both records or undo the writes this attempt made. */
+  private async commitExternalPairing({
+    settings,
+    staged,
+    previous,
+    choice,
+    current,
+    external,
+    record,
+  }: {
+    settings: ConnectionSettings;
+    staged: StagedDeviceToken;
+    previous: ConnectionSettings | null;
+    choice: number;
+    current: () => boolean;
+    external: ExternalSetupCode;
+    record: StoredDeviceToken;
+  }): Promise<void> {
+    const key = this.tokenKey(settings.url, staged.deviceId, staged.role);
+    let wroteToken = false;
+    let wroteSettings = false;
+    try {
+      await this.writeToken(settings.url, staged.deviceId, staged.role, record);
+      wroteToken = true;
+      if (current()) {
+        await this.writeRecord(settings);
+        wroteSettings = true;
+        if (current()) {
+          this.settings = settings;
+          this.writes.chosen = choice;
+          this.replacing = null;
+          this.planHadToken = true;
+          external.committed = true;
+          return;
+        }
+      }
+    } catch {
+      // Settings or token storage failed. The same rollback applies.
+    }
+
+    // No other core write on this store can start until the rollback finishes.
+    try {
+      if (wroteSettings) {
+        if (previous) await this.writeRecord(previous);
+        else await this.forgetRecord();
+      }
+    } finally {
+      if (wroteToken) {
+        await this.host.storage.delete(key);
+        this.writes.grants.delete(key);
+      }
+    }
+    if (!external.signal.aborted && this.setupIntent?.external === external) {
+      this.pairingUnsaved();
+    }
+  }
+
   /** A setup reuse found no saved token for its gateway: nothing is sent, the person consents again. */
   private pairingGone(): void {
     this.endChangedPairing();
@@ -14930,6 +15615,8 @@ export class ClawtrateClient {
    */
   private scopesToAsk(url: string, token: StoredDeviceToken | null): string[] {
     if (this.options.readOnly) return [...READ_SCOPES];
+    if (this.setupIntent?.url === url && this.setupIntent.external)
+      return token ? this.withinCap(token.heldScopes) : [...INTERACTIVE_SCOPES];
     if (!token)
       return this.fullAccess && this.fullEligible && this.firstPairingMayAskFull(url)
         ? [...(this.options.interactiveOnly ? INTERACTIVE_SCOPES : FULL_SCOPES)]
@@ -15023,7 +15710,11 @@ export class ClawtrateClient {
    * whose pairing is saved under another spelling of its endpoint uses that record (`tokenAlias`).
    */
   private tokenKey(url: string, deviceId: string, role: string): string {
-    return `deviceToken:${encodeURIComponent(this.tokenAlias?.url === url ? this.tokenAlias.spelling : url)}:${deviceId}:${role}`;
+    return deviceTokenKey(
+      this.tokenAlias?.url === url ? this.tokenAlias.spelling : url,
+      deviceId,
+      role,
+    );
   }
 
   /**
@@ -15031,7 +15722,7 @@ export class ClawtrateClient {
    * the address has none of its own: the first found, in `endpointSpellings`'s order.
    */
   private async pairingSpelling(url: string, deviceId: string): Promise<string | null> {
-    const key = (each: string) => `deviceToken:${encodeURIComponent(each)}:${deviceId}:operator`;
+    const key = (each: string) => deviceTokenKey(each, deviceId, "operator");
     if ((await this.host.storage.get(key(url))) !== null) return null;
     for (const each of endpointSpellings(url))
       // Only a protected spelling: a pairing saved at ws:// sent its token unencrypted, and a

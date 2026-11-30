@@ -122,6 +122,7 @@ function settings(
         visible,
         onClose: () => {},
         onForget: () => {},
+        onAddGateway: () => {},
       }),
     );
   let renderer!: ReactTestRenderer;
@@ -483,6 +484,7 @@ async function usageSettings(
           fullScreen: layout.kind === "split",
           onClose: () => {},
           onForget: () => {},
+          onAddGateway: () => {},
         }),
       ),
     );
