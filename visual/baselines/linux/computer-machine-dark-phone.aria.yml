@@ -73,6 +73,7 @@
 - dialog "Work":
   - button "Close work panel"
   - heading "Otto" [level=2]
+  - button "About changing Otto's name"
   - paragraph: home server operations
   - tablist "Work":
     - tab "Details"

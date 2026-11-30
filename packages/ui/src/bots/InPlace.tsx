@@ -1,0 +1,251 @@
+// A bot's name or label edited where it is shown (bots.md section 25): the text becomes a field
+// in its place. Enter or a click away saves, Escape leaves the value as it was, an unchanged value
+// sends nothing. A save that doesn't land keeps the text in the field with the reason under it.
+// What a save is held to (the value the field started from) is the caller's.
+
+import { MAX_BOT_LABEL_CHARS, MAX_BOT_NAME_CHARS, type Bot } from "@clawtrate/core";
+import { useEffect, useId, useRef, useState } from "react";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
+
+/** Text as a save compares it: spaces collapsed and the ends trimmed. */
+const plain = (text: string) => text.replace(/\s+/g, " ").trim();
+
+/**
+ * What a field's Enter or a click away sends: the text made plain, or null for nothing (the value
+ * unchanged, or emptied where empty doesn't save).
+ */
+export function fieldSends(text: string, initial: string, allowEmpty: boolean): string | null {
+  const next = plain(text);
+  if ((!next && !allowEmpty) || next === plain(initial)) return null;
+  return next;
+}
+
+/**
+ * Whether a key press submits a field: Enter pressed, not held (a repeat) and not the Enter that
+ * ends a text composition. "Press Enter to use yours" is always a second press of its own.
+ */
+export const submitsOn = (event: {
+  key: string;
+  repeat: boolean;
+  isComposing: boolean;
+  keyCode?: number;
+}) => event.key === "Enter" && !event.repeat && !event.isComposing && event.keyCode !== 229;
+
+/** What an emptied field that can't be empty says, instead of sending (a name). */
+export const NEEDS_A_NAME = "A bot needs a name.";
+
+/** What the hero's "i" says on a connection that can't change a bot (bots.md section 2). */
+export const heroAdminWords = (bot: string) =>
+  `Changing ${bot}'s name and label needs admin access.`;
+
+export function InPlaceField({
+  value,
+  label,
+  maxLength,
+  allowEmpty = false,
+  emptyWords,
+  placeholder,
+  className,
+  testId,
+  onSave,
+  onDone,
+}: {
+  /** The value shown when the field opened. */
+  value: string;
+  /** The field's accessible name. */
+  label: string;
+  maxLength: number;
+  /** An emptied field saves too (a label taken away); otherwise it leaves the value as it was. */
+  allowEmpty?: boolean;
+  /** Said under an emptied field that can't be empty, which then stays open; absent, it closes. */
+  emptyWords?: string;
+  placeholder?: string;
+  className: string;
+  testId: string;
+  /** Throws to keep the field open with the error's words under it. */
+  onSave: (text: string) => Promise<void>;
+  /** `saved` is false when nothing was sent. */
+  onDone: (saved: boolean) => void;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  const [text, setText] = useState(value);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const settled = useRef(false);
+  const errorId = useId();
+
+  useEffect(() => {
+    ref.current?.focus();
+    ref.current?.select();
+  }, []);
+
+  const commit = async () => {
+    if (busy || settled.current) return;
+    if (!allowEmpty && emptyWords && !plain(text)) {
+      setError(emptyWords);
+      ref.current?.focus();
+      return;
+    }
+    const next = fieldSends(text, value, allowEmpty);
+    if (next === null) {
+      settled.current = true;
+      onDone(false);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await onSave(next);
+      settled.current = true;
+      onDone(true);
+    } catch (failure) {
+      setBusy(false);
+      setError(failure instanceof Error ? failure.message : String(failure));
+      ref.current?.focus();
+    }
+  };
+
+  return (
+    <div className={`in-place ${className}`} data-testid={testId}>
+      <input
+        ref={ref}
+        type="text"
+        className="in-place-input"
+        value={text}
+        maxLength={maxLength}
+        placeholder={placeholder}
+        aria-label={label}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? errorId : undefined}
+        aria-busy={busy || undefined}
+        readOnly={busy}
+        spellCheck={false}
+        autoComplete="off"
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            const { repeat, isComposing, keyCode } = event.nativeEvent;
+            if (submitsOn({ key: event.key, repeat, isComposing, keyCode })) void commit();
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            settled.current = true;
+            onDone(false);
+          }
+          // The rail's and the pane's own keys belong to their rows, not the field.
+          event.stopPropagation();
+        }}
+        onBlur={() => {
+          if (!error) void commit();
+        }}
+      />
+      {busy && (
+        <p className="in-place-note" role="status">
+          Saving…
+        </p>
+      )}
+      {error && (
+        <p className="in-place-error" id={errorId} role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The Work pane hero's name and label (F-038, F-039): on a live admin connection each is a button
+ * that turns into a field in its place, the label's empty state "Add a label" in grey; below admin
+ * they are text, with the reason behind an "i".
+ */
+export function HeroText({
+  bot,
+  canEdit,
+  explain,
+  editing,
+  seen,
+  onOpen,
+  onSave,
+  onDone,
+}: {
+  bot: Bot;
+  /** A live admin connection on a host that writes, on the bot list's own read of it. */
+  canEdit: boolean;
+  /** Not offered for a reason the "i" gives (below admin); false when nothing is said. */
+  explain: boolean;
+  /** Which of the two is a field now. */
+  editing: "name" | "label" | null;
+  /** The value the open field started from. */
+  seen: string | null;
+  onOpen: (field: "name" | "label") => void;
+  onSave: (text: string) => Promise<void>;
+  onDone: (field: "name" | "label") => void;
+}) {
+  return (
+    <>
+      {editing === "name" ? (
+        <InPlaceField
+          value={seen ?? ""}
+          label={`Rename ${bot.name}`}
+          maxLength={MAX_BOT_NAME_CHARS}
+          emptyWords={NEEDS_A_NAME}
+          className="work-name-field"
+          testId="work-name-field"
+          onSave={(text) => onSave(text)}
+          onDone={() => onDone("name")}
+        />
+      ) : canEdit ? (
+        // The heading keeps the bot's name as its own: the button's name is the heading's content.
+        <h2 aria-label={bot.name}>
+          <button
+            type="button"
+            className="work-name"
+            data-hero="name"
+            aria-label={`${bot.name}. Rename`}
+            title="Rename"
+            onClick={() => onOpen("name")}
+          >
+            {bot.name}
+          </button>
+        </h2>
+      ) : explain ? (
+        <div className="work-name-row">
+          <h2>{bot.name}</h2>
+          <InfoTip id="work-hero-admin" about={`changing ${bot.name}'s name`} />
+        </div>
+      ) : (
+        <h2>{bot.name}</h2>
+      )}
+      {!canEdit && explain && <InfoCard id="work-hero-admin">{heroAdminWords(bot.name)}</InfoCard>}
+      {editing === "label" ? (
+        <InPlaceField
+          value={seen ?? ""}
+          label={`${bot.name}'s label`}
+          maxLength={MAX_BOT_LABEL_CHARS}
+          allowEmpty
+          placeholder="Add a label"
+          className="work-label-field"
+          testId="work-label-field"
+          onSave={(text) => onSave(text)}
+          onDone={() => onDone("label")}
+        />
+      ) : canEdit ? (
+        <button
+          type="button"
+          className="work-label"
+          data-hero="label"
+          data-empty={bot.theme ? undefined : true}
+          aria-label={
+            bot.theme ? `Change ${bot.name}'s label, ${bot.theme}` : `Add a label to ${bot.name}`
+          }
+          onClick={() => onOpen("label")}
+        >
+          {bot.theme ?? "Add a label"}
+        </button>
+      ) : (
+        bot.theme && <p>{bot.theme}</p>
+      )}
+    </>
+  );
+}
