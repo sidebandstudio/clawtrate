@@ -268,6 +268,7 @@ export function TaskNotificationsRow({
           ]}
           disabled={target === null}
           testId="task-notify-select"
+          labelShown={false}
           onChoose={(value) => {
             if (target) choose(target, value as TaskNotify);
           }}

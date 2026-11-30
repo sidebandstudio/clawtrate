@@ -648,6 +648,11 @@ button.b-choice:hover {
   color: var(--text-faint);
 }
 
+/* A select whose name a heading above gives shows its value alone, in the middle of its height. */
+.b-select[data-label="hidden"] {
+  align-content: center;
+}
+
 .b-select span {
   overflow: hidden;
   font-size: var(--text-md);
