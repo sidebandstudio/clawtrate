@@ -106,6 +106,8 @@ export type Shape = {
   hiddenSpawnLabel: boolean;
   /** A routine as the automations tool returns it names its `ownerProfileId`. */
   routineOwnerProfile: boolean;
+  /** A send under the id of an input stopped before it ran is refused (`chat-input-cancelled`). */
+  resendStoppedRefused: boolean;
 };
 
 const SHAPE_2026_11_10: Omit<Shape, "version"> = {
@@ -156,6 +158,7 @@ const SHAPE_2026_11_10: Omit<Shape, "version"> = {
   briefFromTask: true,
   hiddenSpawnLabel: true,
   routineOwnerProfile: true,
+  resendStoppedRefused: false,
 };
 
 const SHAPES: Record<OpenclawVersion, Shape> = {
@@ -196,10 +199,11 @@ const SHAPES: Record<OpenclawVersion, Shape> = {
     briefFromTask: false,
     hiddenSpawnLabel: false,
     routineOwnerProfile: false,
+    resendStoppedRefused: false,
   },
   "2026.11.10": { ...SHAPE_2026_11_10, version: "2026.11.10" },
   "2026.11.11": { ...SHAPE_2026_11_10, version: "2026.11.11" },
-  "2026.11.12": { ...SHAPE_2026_11_10, version: "2026.11.12" },
+  "2026.11.12": { ...SHAPE_2026_11_10, version: "2026.11.12", resendStoppedRefused: true },
 };
 
 /** The form of a listed version; throws for any other. */
