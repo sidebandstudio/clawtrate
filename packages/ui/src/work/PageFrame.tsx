@@ -43,10 +43,10 @@ export function useLiveFrame(onScreen: boolean): boolean {
 /** Whether an element is on screen, any part of it; false until it has been seen. */
 export function useOnScreen<T extends Element>(): [boolean, (element: T | null) => void] {
   const [element, setElement] = useState<T | null>(null);
-  const [onScreen, setOnScreen] = useState(false);
+  // Where nothing can tell, it counts as on screen.
+  const [onScreen, setOnScreen] = useState(() => typeof IntersectionObserver === "undefined");
   useEffect(() => {
-    if (!element) return;
-    if (typeof IntersectionObserver === "undefined") return setOnScreen(true);
+    if (!element || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver((entries) =>
       setOnScreen(entries.some((entry) => entry.isIntersecting)),
     );
