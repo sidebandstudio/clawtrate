@@ -177,6 +177,8 @@ export function pictureTypeOf(bytes: Uint8Array): string | null {
 
 /** The most pictures the desktop host keeps for the default app at once (#1385). */
 export const MAX_OPENED_PICTURES = 20;
+/** The most requests to open a picture in the default app that may wait at once; one more is refused. */
+export const MAX_WAITING_PICTURE_OPENS = 2;
 
 /** The file extension for each picture type drawn. */
 export const PICTURE_EXTENSIONS: Readonly<Record<string, string>> = {

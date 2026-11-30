@@ -232,7 +232,7 @@ test.describe("a picture's menu", () => {
     ]);
   });
 
-  test("#1385: Open in default app hands the host the picture's own bytes and name; the web host has no such item and saves as a download", async ({
+  test("#1385: Open in default app hands the host a PNG the page drew of the picture on screen, never the file as it came; the web host has no such item and saves as a download", async ({
     page,
   }) => {
     await open(page, "pictures-sent");
@@ -240,9 +240,15 @@ test.describe("a picture's menu", () => {
     await picture(page, MINE).click({ button: "right" });
     await item(page, MINE, "Open in default app").click();
     await expect.poll(async () => (await host(page)).opened.length).toBe(1);
-    expect((await host(page)).opened).toEqual([
-      { name: "calendar.png", data: await drawnBytes(page, MINE) },
-    ]);
+    const [opened] = (await host(page)).opened;
+    const original = await drawnBytes(page, MINE);
+    expect(opened!.name).toBe("calendar.png");
+    expect(opened!.data).not.toBe(original);
+    const bytes = Buffer.from(opened!.data, "base64");
+    // A whole PNG: its signature first and its IEND chunk last.
+    expect([...bytes.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    expect(bytes.subarray(-12).toString("hex")).toBe("0000000049454e44ae426082");
+    expect(await pixelsOf(page, opened!.data)).toEqual(await pixelsOf(page, original));
     await expect(menu(page, MINE)).toHaveCount(0);
     await expect(picture(page, MINE)).toBeFocused();
 
@@ -271,6 +277,52 @@ test.describe("a picture's menu", () => {
     await expect.poll(async () => (await host(page)).opened.length).toBe(1);
     expect((await host(page)).reads).toBe(before);
     expect(requests.filter((url) => !url.startsWith("data:"))).toEqual([]);
+  });
+
+  test("#1385: More and the menu come once the picture has loaded, not before", async ({
+    page,
+  }) => {
+    // The page's pictures are held back from loading until the test lets them go.
+    await page.addInitScript(() => {
+      const held: Array<[HTMLImageElement, string]> = [];
+      const scope = window as unknown as { holding: boolean; letGo: () => void };
+      scope.holding = true;
+      const source = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src")!;
+      const setAttribute = Element.prototype.setAttribute;
+      const hold = (image: HTMLImageElement, value: string) => {
+        if (!scope.holding || !value.startsWith("data:")) return false;
+        held.push([image, value]);
+        return true;
+      };
+      Object.defineProperty(HTMLImageElement.prototype, "src", {
+        ...source,
+        set(value: string) {
+          if (!hold(this, String(value))) source.set!.call(this, value);
+        },
+      });
+      Element.prototype.setAttribute = function (name: string, value: string) {
+        if (!(this instanceof HTMLImageElement && name === "src" && hold(this, String(value))))
+          setAttribute.call(this, name, value);
+      };
+      scope.letGo = () => {
+        scope.holding = false;
+        for (const [image, value] of held.splice(0)) source.set!.call(image, value);
+      };
+    });
+    await open(page, "pictures-sent");
+    const shown = page.locator(".sent-picture");
+    await expect(picture(page, MINE)).toBeVisible();
+    await expect(shown.getByRole("button", { name: "More" })).toHaveCount(0);
+    await picture(page, MINE).click({ button: "right" });
+    await picture(page, MINE).focus();
+    await page.keyboard.press("Shift+F10");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+
+    await page.evaluate(() => (window as unknown as { letGo: () => void }).letGo());
+    await drawn(page, MINE);
+    await expect(shown.getByRole("button", { name: "More" })).toHaveCount(1);
+    await picture(page, MINE).click({ button: "right" });
+    await expect(items(page, MINE)).toHaveText(ALL);
   });
 
   test("#1385: a picture that failed to load, or that the gateway no longer keeps, has no menu", async ({

@@ -23,9 +23,29 @@ import {
   type WebContents,
 } from "electron";
 import { execFile } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { STATE_FILE } from "@clawtrate/core/node";
@@ -722,11 +742,23 @@ async function main(): Promise<void> {
     return saveHeld(saves, ticket, event.sender, safeFileName(file?.name));
   });
   // A picture of the conversation, opened in the system's default app for its type (#1385):
-  // its bytes arrive, never a path; only a picture type a conversation draws, checked from
-  // the bytes, is written, to a file of this process's making, and opened. Gone at start and quit.
+  // a PNG the page drew arrives, never a path; only a whole PNG is written, to a file of this
+  // process's making in a folder of the app's own data, and opened. Gone at start and quit;
+  // clearing never throws, so a file still held open elsewhere never stops the app.
   const pictures = new OpenedPictures(
-    join(app.getPath("temp"), "clawtrate-opened-pictures"),
-    { mkdir, mkdtemp, writeFile, rm, rmSync },
+    join(app.getPath("userData"), "opened-pictures"),
+    {
+      lstat,
+      mkdir,
+      mkdtemp,
+      realpath,
+      writeFile,
+      rm,
+      lstatSync,
+      unlinkSync,
+      rmSync,
+      readdirSync: (path) => readdirSync(path),
+    },
     (path) => shell.openPath(path),
   );
   pictures.clear();

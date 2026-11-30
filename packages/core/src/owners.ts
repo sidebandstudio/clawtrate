@@ -64,7 +64,7 @@ import {
   MAX_SAVE_BYTES,
   MAX_TRANSFER_BYTES,
 } from "./files.ts";
-import { MAX_OPENED_PICTURES } from "./pictures.ts";
+import { MAX_OPENED_PICTURES, MAX_PICTURE_BYTES, MAX_WAITING_PICTURE_OPENS } from "./pictures.ts";
 import { MAX_ROUTINE_READS, MAX_ROUTINE_UPDATES } from "./routines.ts";
 import { MAX_NOT_RUN_FILE_EVIDENCE, MAX_NOT_RUN_FILE_MESSAGES } from "./not-run.ts";
 import { emptyActivity, MAX_QUEUE_ALIASES } from "./runs.ts";
@@ -661,11 +661,18 @@ export const SSH_PROCESS_OWNERS: Record<string, Owner> = {
   running: { max: MAX_SSH_PROCESSES, each: N, row: null },
 };
 /**
- * The folders of the pictures the desktop host opened in the default app (`OpenedPictures`,
- * #1385): each a path under the app's temporary folder; the bytes are on disk, not held.
+ * The pictures the desktop host opens in the default app (`OpenedPictures`, #1385): the folders
+ * of those it opened, each a path in the app's own data folder whose bytes are on disk, not
+ * held; and the requests waiting their turn, each a PNG the page drew, kept as bytes.
  */
 export const OPENED_PICTURE_OWNERS: Record<string, Owner> = {
   folders: { max: MAX_OPENED_PICTURES, each: 4096, row: null },
+  waiting: {
+    max: MAX_WAITING_PICTURE_OPENS,
+    each: N + MAX_PICTURE_BYTES,
+    row: "openingPictures",
+    opaque: "PNG bytes, at most `MAX_PICTURE_BYTES` each",
+  },
 };
 /** A forward's state listeners (`ForwardSupervisor`): functions. */
 export const SSH_FORWARD_OWNERS: Record<string, Owner> = {

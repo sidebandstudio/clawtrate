@@ -81,10 +81,28 @@ async function asPng(bytes: Uint8Array, type: string): Promise<Blob> {
   }
 }
 
-/** The menu's items for a picture drawn from `url`, each only where it can act. */
+/**
+ * A PNG of the picture as it is decoded on screen, drawn here: what the desktop host opens in the
+ * default app, so what reaches its disk is a picture this page drew, never the file as it came.
+ */
+function drawnPng(image: HTMLImageElement): Promise<Blob> {
+  const canvas = document.createElement("canvas");
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  canvas.getContext("2d")!.drawImage(image, 0, 0);
+  return new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob(
+      (png) => (png ? resolve(png) : reject(new Error("The picture couldn't be drawn."))),
+      "image/png",
+    ),
+  );
+}
+
+/** The menu's items for a picture drawn from `url` into `image`, each only where it can act. */
 function pictureEntries(
   bridge: ClawtrateBridge | null,
   url: string,
+  image: HTMLImageElement | null,
   name: string | null,
   announce: (text: string) => void,
   done: () => void,
@@ -123,25 +141,27 @@ function pictureEntries(
       });
     },
   });
-  if (bridge.openPicture) {
+  if (bridge.openPicture && image) {
     const openPicture = bridge.openPicture.bind(bridge);
+    const pngName = pictureFileName(name, "image/png");
     entries.push({
       kind: "item",
       label: "Open in default app",
       onSelect: () => {
         done();
-        const data = new ArrayBuffer(bytes.length);
-        new Uint8Array(data).set(bytes);
-        openPicture({ name: fileName, data }).then(
-          (result) => {
-            if (result.status === "failed")
-              announce(`Couldn't open ${fileName}. ${result.message}`);
-          },
-          (error: unknown) =>
-            announce(
-              `Couldn't open ${fileName}. ${error instanceof Error ? error.message : String(error)}`,
-            ),
-        );
+        drawnPng(image)
+          .then((png) => png.arrayBuffer())
+          .then((data) => openPicture({ name: pngName, data }))
+          .then(
+            (result) => {
+              if (result.status === "failed")
+                announce(`Couldn't open ${pngName}. ${result.message}`);
+            },
+            (error: unknown) =>
+              announce(
+                `Couldn't open ${pngName}. ${error instanceof Error ? error.message : String(error)}`,
+              ),
+          );
       },
     });
   }
@@ -200,7 +220,7 @@ function PictureViewer({
   alt: string;
   onClose: () => void;
   /** Open the picture's menu at a point, from `trigger`; absent where the picture has none. */
-  onMenu?: (at: Point, trigger: HTMLElement | null) => void;
+  onMenu?: ((at: Point, trigger: HTMLElement | null) => void) | undefined;
   /** The menu while it is open, and the line that says what an item did. */
   menu?: ReactNode;
   announcer?: ReactNode;
@@ -299,6 +319,10 @@ export function OpenablePicture({
   } | null>(null);
   const [announcer, announce] = useAnnouncer();
   const button = useRef<HTMLButtonElement>(null);
+  const image = useRef<HTMLImageElement>(null);
+  // The menu and More only once the picture has decoded: its items draw from what is shown.
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
+  const loaded = loadedUrl === url;
   const closeMenu = useCallback(
     (refocus: boolean) => {
       setMenu(null);
@@ -319,6 +343,7 @@ export function OpenablePicture({
       entries: pictureEntries(
         bridge,
         url,
+        image.current,
         name,
         announce,
         () => closeMenu(true),
@@ -350,35 +375,37 @@ export function OpenablePicture({
         onClick={() => setOpen(true)}
         onContextMenu={(event) => {
           event.preventDefault();
-          openMenu({ x: event.clientX, y: event.clientY }, null);
+          if (loaded) openMenu({ x: event.clientX, y: event.clientY }, null);
         }}
         onKeyDown={(event) => {
-          if (!asksForMenu(event)) return;
+          if (!loaded || !asksForMenu(event)) return;
           event.preventDefault();
           openMenu(under(event.currentTarget), null);
         }}
       >
-        <img src={url} alt={alt} onError={onError} />
+        <img ref={image} src={url} alt={alt} onLoad={() => setLoadedUrl(url)} onError={onError} />
       </button>
       {/* For a pointer and touch; a keyboard has Shift+F10 or the Menu key on the picture. */}
-      <button
-        type="button"
-        className="picture-more"
-        aria-label="More"
-        title="More"
-        aria-haspopup="menu"
-        tabIndex={-1}
-        onClick={(event) => openMenu(under(event.currentTarget), event.currentTarget)}
-      >
-        <MoreIcon />
-      </button>
+      {loaded && (
+        <button
+          type="button"
+          className="picture-more"
+          aria-label="More"
+          title="More"
+          aria-haspopup="menu"
+          tabIndex={-1}
+          onClick={(event) => openMenu(under(event.currentTarget), event.currentTarget)}
+        >
+          <MoreIcon />
+        </button>
+      )}
       {!open && shownMenu}
       {!open && announcer}
       {open && (
         <PictureViewer
           url={url}
           alt={alt}
-          onMenu={openMenu}
+          onMenu={loaded ? openMenu : undefined}
           menu={shownMenu}
           announcer={announcer}
           onClose={() => {
