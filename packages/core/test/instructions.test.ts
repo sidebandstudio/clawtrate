@@ -27,11 +27,15 @@ function gateway(files: Record<string, string | null>) {
     next: "ok" as "ok" | "scope" | "lost" | "dropped",
     /** Runs before the next set compares: another writer, say. */
     meddle: null as null | (() => void),
+    /** The connection is no longer the one the page's bot list was read on. */
+    moved: false,
+    gets: 0,
   };
   const request = async (method: string, raw: unknown) => {
     const params = raw as Record<string, unknown>;
     const name = String(params.name);
     if (method === "agents.files.get") {
+      state.gets += 1;
       const content = state.files[name] ?? null;
       return {
         agentId: params.agentId,
@@ -71,6 +75,9 @@ function gateway(files: Record<string, string | null>) {
   const options = {
     certainRefusal: (error: unknown) => (error as { certain?: boolean }).certain === true,
     now: () => 1_795_000_100_000,
+    sameConnection: (sent: boolean) => {
+      if (state.moved) throw new Error(sent ? "changed after it was sent" : "nothing was sent");
+    },
   };
   return { state, request, options };
 }
@@ -104,6 +111,29 @@ describe("F-040: a bot's instructions", () => {
     ]);
     expect(saved).toMatchObject({ outcome: "written", at: 1_795_000_100_000 });
     expect(saved.outcome === "written" && saved.file.text).toBe(text);
+  });
+
+  it("F-040: the connection is checked as the save leaves: changed since the page's read, nothing is sent", async () => {
+    const gw = gateway({ "AGENTS.md": RULES, "SOUL.md": "Calm.\n" });
+    const soul = (await readInstructions(gw.request, "pip"))[1]!;
+    gw.state.moved = true;
+    await expect(
+      writeInstruction(gw.request, "pip", "SOUL.md", "Gentle.\n", soul.hash, gw.options),
+    ).rejects.toThrow("nothing was sent");
+    expect(gw.state.sets).toEqual([]);
+    expect(gw.state.files["SOUL.md"]).toBe("Calm.\n");
+  });
+
+  it("F-040: a save's answer that comes after a change of connection isn't taken: nothing is read back or said written", async () => {
+    const gw = gateway({ "AGENTS.md": RULES, "SOUL.md": "Calm.\n" });
+    const soul = (await readInstructions(gw.request, "pip"))[1]!;
+    const reads = gw.state.gets;
+    gw.state.meddle = () => (gw.state.moved = true);
+    await expect(
+      writeInstruction(gw.request, "pip", "SOUL.md", "Gentle.\n", soul.hash, gw.options),
+    ).rejects.toThrow("changed after it was sent");
+    expect(gw.state.sets).toHaveLength(1);
+    expect(gw.state.gets).toBe(reads);
   });
 
   it("F-040: a file that doesn't exist yet is saved held to its absence", async () => {

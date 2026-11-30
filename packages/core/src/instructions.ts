@@ -126,6 +126,9 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
  * Save one file: `content` held to `expectedHash` (null: to the file's absence), then read back.
  * A refusal for a changed file answers what the gateway has now; any other refusal throws in the
  * gateway's words, with nothing written; a lost answer reads the file to see which it was.
+ * `sameConnection` is checked as each request leaves and as each answer comes: it throws once the
+ * connection is not the one the page's bot list was read on (`sent` once the save went), so
+ * nothing more is sent and no answer after a change is taken as this one's.
  */
 export async function writeInstruction(
   request: Request,
@@ -133,14 +136,23 @@ export async function writeInstruction(
   name: InstructionFile,
   content: string,
   expectedHash: string | null,
-  options: { certainRefusal: (error: unknown) => boolean; now: () => number },
+  options: {
+    certainRefusal: (error: unknown) => boolean;
+    now: () => number;
+    sameConnection: (sent: boolean) => void;
+  },
 ): Promise<InstructionWrite> {
   if (!INSTRUCTION_FILES.includes(name)) throw new Error("Unknown instruction file.");
   if (utf8Length(content) > MAX_INSTRUCTION_BYTES)
     throw new Error(`${name} is too long to save from here.`);
   const sent = sha256Hex(utf8Bytes(content));
-  const readNow = async () =>
-    instructionOf(await request("agents.files.get", { agentId: botId, name }), botId, name);
+  const readNow = async () => {
+    options.sameConnection(true);
+    const answer = await request("agents.files.get", { agentId: botId, name });
+    options.sameConnection(true);
+    return instructionOf(answer, botId, name);
+  };
+  options.sameConnection(false);
   try {
     await request("agents.files.set", {
       agentId: botId,
@@ -159,6 +171,9 @@ export async function writeInstruction(
     if (options.certainRefusal(error)) throw error;
     // The answer was lost: the file as it is now says whether the save landed.
   }
+  // An answer that came after a change of connection isn't this save's: it isn't known whether it
+  // landed, and nothing more is sent.
+  options.sameConnection(true);
   try {
     const file = await readNow();
     if (file.hash === sent) return { outcome: "written", file, at: options.now() };
