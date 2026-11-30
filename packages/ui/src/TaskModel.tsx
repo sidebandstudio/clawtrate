@@ -36,7 +36,9 @@ const running = (transcript: Transcript | undefined) =>
   transcript?.runs.some((run) => run.state === "running" || run.state === "stopping") ?? false;
 
 type Status =
-  { kind: "idle" } | { kind: "saving"; held: boolean } | { kind: "failed"; text: string };
+  | { kind: "idle" }
+  | { kind: "saving"; held: boolean; patch: TaskModelPatch }
+  | { kind: "failed"; text: string };
 
 /** The words of a change that failed: the gateway's reason, or that its answer didn't come. */
 export function failedWords(error: unknown): string {
@@ -192,7 +194,7 @@ export function TaskModel({
   const busy = status.kind === "saving";
   const save = async (patch: TaskModelPatch) => {
     const held = running(transcript);
-    setStatus({ kind: "saving", held });
+    setStatus({ kind: "saving", held, patch });
     if (held) announce(`Held until ${bot.name}'s turn ends`);
     const stamp = await screenStamp(bridge, shownStamp(connection));
     try {
@@ -230,6 +232,16 @@ export function TaskModel({
     })),
   ];
   const levels = row?.levels ?? [];
+  // While a change waits or goes, the selects show what was chosen; then what the gateway has.
+  const chosen: TaskModelPatch = status.kind === "saving" ? status.patch : {};
+  const shownModel =
+    chosen.model === undefined
+      ? ref.model
+      : chosen.model === null
+        ? (parseModelRef(task.inheritedModel ?? null)?.model ?? ref.model)
+        : (parseModelRef(chosen.model)?.model ?? ref.model);
+  const shownEffort =
+    chosen.thinkingLevel === undefined ? task.effort : (chosen.thinkingLevel ?? undefined);
   return (
     <>
       {head}
@@ -237,7 +249,7 @@ export function TaskModel({
       <div className="b-pair" data-testid="task-model" aria-busy={busy || undefined}>
         <Select
           label="Model"
-          value={ref.model}
+          value={shownModel}
           choices={modelChoices}
           rows={
             own
@@ -259,7 +271,7 @@ export function TaskModel({
         />
         <Select
           label="Effort"
-          value={task.effort ?? `${bot.name}'s own`}
+          value={shownEffort ?? `${bot.name}'s own`}
           choices={levels.map((level) => ({ value: level, label: levelWord(level) }))}
           disabled={busy || levels.length === 0}
           testId="task-effort-select"

@@ -5,8 +5,9 @@
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
-const DETAILS = `scene=main&${OTTO_DISK}&panel=open&tab=details`;
-const RUNNING = "scene=main&bot=otto&task=agent:otto:rotate-logs&panel=open&tab=details";
+const DETAILS = `scene=main&${OTTO_DISK}&panel=open&tab=details&access=write`;
+const RUNNING =
+  "scene=main&bot=otto&task=agent:otto:rotate-logs&panel=open&tab=details&access=write";
 
 async function chooseEffort(page: Page, level: string): Promise<void> {
   const effort = page.getByTestId("task-effort-select");
@@ -37,7 +38,10 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
       await chooseEffort(page, "High");
       await expect(page.getByTestId("task-effort-select")).toHaveAccessibleName("Effort: High");
       // On a phone the pane covers the conversation: close it to see the line.
-      if (size.phone) await page.getByRole("button", { name: "Close work panel" }).click();
+      if (size.phone) {
+        await page.keyboard.press("Escape");
+        await expect(page.getByTestId("work-panel")).toBeHidden();
+      }
       const line = page.getByTestId("model-change");
       await expect(line).toHaveText("Effort changed to High · from the next turn");
       await line.scrollIntoViewIfNeeded();
@@ -50,6 +54,8 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
       await chooseEffort(page, "High");
       await expect(page.getByTestId("task-model-line")).toHaveText("Held until Otto's turn ends.");
       await expect(page.getByTestId("task-model-select")).toBeDisabled();
+      // What was chosen shows while it waits; the gateway still has Medium.
+      await expect(page.getByTestId("task-effort-select")).toHaveAccessibleName("Effort: High");
       await settle(page);
       await expect(page).toHaveScreenshot(`task-model-held-dark-${size.name}.png`);
     });
@@ -70,7 +76,10 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
     test(`F-045: a read-only connection sees the values and nothing to change, ${size.name}`, async ({
       page,
     }) => {
-      await openFixture(page, `${DETAILS}&taskmodel=set&access=read`);
+      await openFixture(
+        page,
+        `scene=main&${OTTO_DISK}&panel=open&tab=details&taskmodel=set&access=read`,
+      );
       const facts = page.getByTestId("task-model");
       await expect(facts).toContainText("scripted/dev-1");
       await expect(facts).toContainText("Medium");
