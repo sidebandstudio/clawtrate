@@ -7,7 +7,6 @@
 // a bot and a person wrote: it is only drawn as text.
 
 import {
-  gatewayStamp,
   type ConnectionState,
   type GatewayStamp,
   type HostInfo,
@@ -15,10 +14,11 @@ import {
   type InstructionRead,
   type InstructionWrite,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState } from "react";
-import { useBridge } from "../bridge.tsx";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
+import { botListStamp, editStamp, type ShownStamp } from "../stamp.ts";
 import { AdminBar, GrantedBar, Note, useGranted } from "./parts.tsx";
 import { clock } from "./words.ts";
 
@@ -75,21 +75,27 @@ export function InstructionsRow({
   onOpen: () => void;
 }) {
   const bridge = useBridge();
+  const { discovery } = useClawtrateState();
   const [reads, setReads] = useState<{ for: string; files: InstructionRead[] } | null>(null);
-  const online = connection.status === "connected";
+  // Read where the bot list shown was read, and only while that read is of the live connection.
+  const listed = botListStamp(connection, discovery);
   const key = draftKey(connection.gatewayId, botId);
   useEffect(() => {
-    if (!visible || !online) return;
+    if (!visible || !listed || listed.gatewayId === null) return;
     let live = true;
     bridge
-      .invoke({ type: "readBotInstructions", botId, stamp: gatewayStamp(connection) })
+      .invoke({
+        type: "readBotInstructions",
+        botId,
+        stamp: { gatewayId: listed.gatewayId, target: listed.target },
+      })
       .then((files) => live && setReads({ for: key, files }))
       .catch(() => live && setReads(null));
     return () => {
       live = false;
     };
-    // The connection's own identity and time, so another gateway's or socket's read is dropped.
-  }, [bridge, botId, visible, online, key, connection.connectedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+    // The read's own gateway, target and connection, so another gateway's or socket's is dropped.
+  }, [bridge, botId, visible, key, listed?.gatewayId, listed?.target, listed?.connectedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   const value = hasUnsaved(connection.gatewayId, botId)
     ? "Not saved"
     : reads?.for === key
@@ -143,12 +149,26 @@ export function BotInstructions({
 }) {
   const bridge = useBridge();
   const title = useRef<HTMLHeadingElement>(null);
+  const state = useClawtrateState();
   const online = connection.status === "connected";
-  const canEdit = online && connection.canAdmin && !info.readOnly;
+  // Where the page was read: the bot list's own read when the page opened (or its first, once the
+  // live connection's arrives). Every read and save goes there only, and a save checks at its press
+  // that the bot list shown is still that read (`editStamp`). With none, nothing is offered.
+  const listed = botListStamp(connection, state.discovery);
+  const [opened, setOpened] = useState<ShownStamp | null>(() => listed);
+  const stamp = useMemo<GatewayStamp | null>(
+    () =>
+      opened && opened.gatewayId !== null
+        ? { gatewayId: opened.gatewayId, target: opened.target }
+        : null,
+    [opened],
+  );
+  const admin = connection.canAdmin && !info.readOnly;
+  const canEdit = online && admin && stamp !== null;
+  // Below admin the reason is given; with no read of the live connection's bot list, none is.
+  const needsAdmin = online && !admin && stamp !== null;
   const granted = useGranted(connection);
-  // Where the page was read: every save goes there only. The page is keyed by bot and gateway.
-  const [stamp] = useState<GatewayStamp>(() => gatewayStamp(connection));
-  const key = draftKey(stamp.gatewayId, botId);
+  const key = draftKey(opened?.gatewayId ?? null, botId);
   const [reads, setReads] = useState<InstructionRead[] | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
@@ -157,6 +177,11 @@ export function BotInstructions({
   );
   const [outcomes, setOutcomes] = useState<Partial<Record<InstructionFile, Outcome>>>({});
   const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (opened !== null || listed === null) return;
+    setOpened(listed);
+    setDrafts(kept.get(draftKey(listed.gatewayId, botId)) ?? {});
+  }, [opened, listed, botId]);
   // An answer counts only while this page stands.
   const live = useRef(true);
   useEffect(() => {
@@ -168,7 +193,7 @@ export function BotInstructions({
   useEffect(() => title.current?.focus(), []);
 
   useEffect(() => {
-    if (!online || !visible) return;
+    if (!online || !visible || !stamp) return;
     let active = true;
     bridge
       .invoke({ type: "readBotInstructions", botId, stamp })
@@ -203,13 +228,15 @@ export function BotInstructions({
   ) => {
     let result: InstructionWrite;
     try {
+      // Sent nothing unless the bot list shown is still the read the page opened on.
+      const at = editStamp(state, opened!);
       result = await bridge.invoke({
         type: "writeBotInstruction",
         botId,
         name: file,
         content: base.guide + text,
         expectedHash: base.hash,
-        stamp,
+        stamp: at,
       });
     } catch (error) {
       if (!live.current) return false;
@@ -256,6 +283,7 @@ export function BotInstructions({
 
   /** Check again: only reads. The file holds the person's text, is as before, or is another's. */
   const checkAgain = async (file: InstructionFile) => {
+    if (!stamp) return;
     try {
       const files = await bridge.invoke({ type: "readBotInstructions", botId, stamp });
       if (!live.current) return;
@@ -408,9 +436,9 @@ export function BotInstructions({
       </div>
       <InfoCard id="instructions-about">
         {instructionsAbout(name)}
-        {!canEdit && online ? ` Changing ${name}'s instructions needs admin access.` : ""}
+        {needsAdmin ? ` Changing ${name}'s instructions needs admin access.` : ""}
       </InfoCard>
-      {!canEdit && online && !granted && (
+      {needsAdmin && !granted && (
         <AdminBar
           connection={connection}
           info={info}

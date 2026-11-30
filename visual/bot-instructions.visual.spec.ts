@@ -11,7 +11,25 @@ const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
 const SETTINGS = `scene=main&${OTTO_DISK}&panel=open&tab=settings`;
 const ADMIN = `${SETTINGS}&access=admin`;
-type Fixture = { clawtrateFixture: { sent: Array<Record<string, unknown>> } };
+type Fixture = {
+  clawtrateFixture: {
+    sent: Array<Record<string, unknown>>;
+    setState(
+      change: (state: { discovery: { botsRead: { gatewayId: string | null } | null } }) => unknown,
+    ): void;
+  };
+};
+/** The bot list shown is no longer the live connection's read (another gateway at the address). */
+const staleList = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+      ...state,
+      discovery: {
+        ...state.discovery,
+        botsRead: { ...state.discovery.botsRead!, gatewayId: "another-gateway" },
+      },
+    })),
+  );
 const writes = (page: Page) =>
   page.evaluate(() =>
     (window as unknown as Fixture).clawtrateFixture.sent
@@ -183,6 +201,35 @@ test.describe("bot instructions behaviour", () => {
       "agents.files.set: INVALID_REQUEST (a gateway's own words)",
     );
     await expect(soul(page)).toHaveValue("Brisk and exact.\n");
+  });
+
+  test("F-040: with no bot list read on the live connection, nothing is offered and no reason is given", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN, "dark");
+    await staleList(page);
+    await row(page).click();
+    await expect(page.getByTestId("instructions-page")).toBeVisible();
+    await expect(agents(page)).toHaveCount(0);
+    await expect(soul(page)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "About Otto's instructions" }).click();
+    await expect(page.getByRole("note")).not.toContainText("needs admin access");
+    expect(await writes(page)).toEqual([]);
+  });
+
+  test("F-040: a page open when the bot list's read stops being the live one sends nothing, keeps the text and says the connection changed", async ({
+    page,
+  }) => {
+    await open(page, ADMIN);
+    await soul(page).fill("Brisk and exact.\n");
+    await staleList(page);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByTestId("instructions-SOUL.md").getByRole("alert")).toHaveText(
+      "The connection changed since this screen was read, so nothing was sent. Look again, then try again.",
+    );
+    await expect(soul(page)).toHaveValue("Brisk and exact.\n");
+    expect(await writes(page)).toEqual([]);
   });
 
   test("F-040: below admin nothing is offered for editing, and the reason is behind the i", async ({
