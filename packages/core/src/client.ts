@@ -1046,6 +1046,8 @@ export type ClientOptions = {
    * sends, stops and answers, and changes nothing at the admin tier.
    */
   interactiveOnly?: boolean;
+  /** Keep first pairings interactive. Allow a person who can write to explicitly ask for admin. */
+  adminOnRequest?: boolean;
   /** Keep session model overrides for the phone's picker and run records. */
   taskModelSettings?: boolean;
   /**
@@ -3796,9 +3798,14 @@ export class ClawtrateClient {
       throw new Error("This host only reads; it does not ask for more access.");
     if (this.options.interactiveOnly && tier !== "interactive")
       throw new Error("This host asks for no admin or device access.");
+    if (this.options.adminOnRequest && tier === "pairing")
+      throw new Error("This host asks for no device access.");
+    if (this.options.adminOnRequest && tier === "admin" && !this.holds(WRITE_SCOPE))
+      throw new Error("Connect with write access before asking for admin access.");
     // A full pairing's grant is the gateway's limit, a narrower one too: nothing asks again,
     // whatever calls this (setup-effortless.md §2).
-    if (this.holdsFullPairing()) throw new Error(FULL_PAIRING_LIMIT);
+    if (this.holdsFullPairing() && !this.canStepUpToAdmin(tier))
+      throw new Error(FULL_PAIRING_LIMIT);
     // The six asked for already cover any tier: a smaller ask never replaces that request.
     if (this.upgradeWanted && this.upgradeTier === "full") return;
     // A request for admin is never narrowed by a later one for less, and device access
@@ -3865,6 +3872,7 @@ export class ClawtrateClient {
       throw new Error("This host only reads; it does not ask for more access.");
     if (this.options.interactiveOnly)
       throw new Error("This host asks for no admin or device access.");
+    if (this.options.adminOnRequest) throw new Error("This host does not ask for full control.");
     if (!sameStamp(binding.stamp, gatewayStamp(this.state.connection)))
       throw new Error(CONNECTION_CHANGED);
     const generation = this.generation;
@@ -3974,7 +3982,13 @@ export class ClawtrateClient {
    */
   private offerFor(scopes: readonly string[]): "offer" | "settings" | null {
     const url = this.settings?.url;
-    if (!url || !this.fullAccess || this.options.interactiveOnly || !protectedGatewayUrl(url))
+    if (
+      !url ||
+      !this.fullAccess ||
+      this.options.interactiveOnly ||
+      this.options.adminOnRequest ||
+      !protectedGatewayUrl(url)
+    )
       return null;
     if (this.holdsFullPairing() || this.isSetup(url)) return null;
     // Only a device the gateway paired: a hello that left no saved token offers nothing.
@@ -4014,7 +4028,9 @@ export class ClawtrateClient {
   private withinCap(scopes: readonly string[]): string[] {
     return this.options.interactiveOnly
       ? scopes.filter((scope) => INTERACTIVE_SCOPES.includes(scope))
-      : [...scopes];
+      : this.options.adminOnRequest
+        ? scopes.filter((scope) => ADMIN_SCOPES.includes(scope))
+        : [...scopes];
   }
 
   private setUpgrade(patch: Partial<ScopeUpgradeState>): void {
@@ -4025,9 +4041,13 @@ export class ClawtrateClient {
     }));
   }
 
+  private canStepUpToAdmin(tier: string): boolean {
+    return this.options.adminOnRequest === true && tier === "admin" && this.holds(WRITE_SCOPE);
+  }
+
   private startUpgrade(): void {
     // A full pairing asks for nothing more, a request queued before its grant was known too.
-    if (this.holdsFullPairing()) {
+    if (this.holdsFullPairing() && !this.canStepUpToAdmin(this.upgradeTier)) {
       if (!this.upgradeWanted) return;
       this.upgradeWanted = false;
       this.pairingWanted = false;
@@ -15619,7 +15639,11 @@ export class ClawtrateClient {
       return token ? this.withinCap(token.heldScopes) : [...INTERACTIVE_SCOPES];
     if (!token)
       return this.fullAccess && this.fullEligible && this.firstPairingMayAskFull(url)
-        ? [...(this.options.interactiveOnly ? INTERACTIVE_SCOPES : FULL_SCOPES)]
+        ? [
+            ...(this.options.interactiveOnly || this.options.adminOnRequest
+              ? INTERACTIVE_SCOPES
+              : FULL_SCOPES),
+          ]
         : [...READ_SCOPES];
     // A full pairing's token is used for more than read only while full access holds.
     if (token.fullGrant && !this.fullAccess) return [...READ_SCOPES];

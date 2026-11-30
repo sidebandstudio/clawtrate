@@ -284,6 +284,7 @@ async function draw(
       now: Date.now(),
       kept: null,
       onOpenBot: () => {},
+      onNewBot: () => {},
       onProfile: (botId: string) => void profiles.push(botId),
       onNewTask: (botId: string) => void newTasks.push(botId),
       onSettings: () => {},
@@ -374,6 +375,13 @@ const prefsSet = (drawn: { gateway: ReturnType<typeof grantingGateway> }) =>
   drawn.gateway.calls("users.prefs.set") as Array<{ entries: Record<string, unknown> }>;
 
 describe("pinning and hiding a bot on Home, on a connection that writes", () => {
+  it("F-034: Home shows New bot only on a connection that writes", async () => {
+    const writable = await phone();
+    const readOnly = await phone({ read: true });
+    expect(has(await draw(writable.client), "new-bot-open")).toBe(true);
+    expect(has(await draw(readOnly.client), "new-bot-open")).toBe(false);
+  });
+
   it("F-014: touching and holding a row opens the sheet with New task, Pin and Hide from sidebar; Pin puts it among the tiles at once and keeps it on the gateway", async () => {
     const made = await phone();
     const drawn = await draw(made.client);

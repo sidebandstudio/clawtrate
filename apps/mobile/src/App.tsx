@@ -28,6 +28,8 @@ import { HISTORY_BACK } from "./presentation/routines.ts";
 import { Chat, NoChat } from "./screens/Chat.tsx";
 import { Address, Pairing, Protocol, Setup, Welcome } from "./screens/Connect.tsx";
 import { Home } from "./screens/Home.tsx";
+import { NewBotSheet } from "./screens/NewBot.tsx";
+import { useNewBotDraft } from "./presentation/new-bot.ts";
 import { NewTask } from "./screens/NewTask.tsx";
 import { Search, type SearchTarget } from "./screens/Search.tsx";
 import { GatewayFeedback, GatewaysPage, useGatewayStatus } from "./screens/Gateways.tsx";
@@ -93,6 +95,8 @@ function Screens() {
   const [readProfile] = useState(createProfileReader);
   const [addressOpen, setAddressOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [newBotOpen, setNewBotOpen] = useState(false);
+  const botDraft = useNewBotDraft(state.connection.gatewayId);
   const [mismatch, setMismatch] = useState<ConnectionError | null>(null);
   // What this phone has read, by gateway: the gateway's unread marks need write to change.
   const { seen, onRead } = usePhoneReads(state, READS_STORE, reads);
@@ -122,6 +126,7 @@ function Screens() {
     setMismatch(null);
     setAddressOpen(true);
     setSettingsOpen(false);
+    setNewBotOpen(false);
     setRoute(HOME);
     setKeptBot(null);
     setSearching(false);
@@ -350,16 +355,18 @@ function Screens() {
       }
     />
   );
+  const openBot = (botId: string) => {
+    setKeptBot(keptAfterOpening(state, keptBot, botId));
+    setRoute(mainRoute(state, botId));
+  };
   const home = (
     <Home
       state={state}
       seen={seen}
       now={now}
       kept={keptBot}
-      onOpenBot={(botId) => {
-        setKeptBot(keptAfterOpening(state, keptBot, botId));
-        setRoute(mainRoute(state, botId));
-      }}
+      onOpenBot={openBot}
+      onNewBot={() => setNewBotOpen(true)}
       onProfile={(botId) => openProfile(botId, true)}
       onNewTask={(botId) => {
         setKeptBot(keptAfterOpening(state, keptBot, botId));
@@ -700,6 +707,17 @@ function Screens() {
           </BackLayer>
         ),
       ]}
+      {newBotOpen && (
+        <NewBotSheet
+          state={state}
+          draftState={botDraft}
+          onClose={() => setNewBotOpen(false)}
+          onCreated={(botId) => {
+            setNewBotOpen(false);
+            openBot(botId);
+          }}
+        />
+      )}
       {show.list === "home" && (
         <Settings
           state={state}

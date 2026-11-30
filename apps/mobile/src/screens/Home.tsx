@@ -18,6 +18,9 @@ import { useBotActions } from "../components/BotActions.tsx";
 import { ChevronIcon } from "../components/icons.tsx";
 import { SwipeRow } from "../components/SwipeRow.tsx";
 import type { HeldRow } from "../components/TaskActions.tsx";
+import { canWrite } from "../../../../packages/ui/src/access.ts";
+import { PlusIcon } from "../components/icons.tsx";
+import { RoundButton } from "../components/ui.tsx";
 import { SearchButton, SettingsButton, Top } from "../components/Top.tsx";
 import { Button, Txt, UnreadDot } from "../components/ui.tsx";
 import { StateMark } from "../components/StateMark.tsx";
@@ -203,6 +206,7 @@ export function Home({
   now,
   kept,
   onOpenBot,
+  onNewBot,
   onProfile,
   onNewTask,
   onSettings,
@@ -214,6 +218,7 @@ export function Home({
   /** The bot the person keeps open, listed even when F-562 would leave it out. */
   kept: string | null;
   onOpenBot: (botId: string) => void;
+  onNewBot?: () => void;
   onProfile: (botId: string) => void;
   /** A held bot's New task: its new task's chat. */
   onNewTask: (botId: string) => void;
@@ -287,7 +292,16 @@ export function Home({
         state={state}
         taskKey={null}
         left={<SettingsButton state={state} onPress={onSettings} />}
-        right={<SearchButton onPress={onSearch} />}
+        right={
+          <View style={{ flexDirection: "row", gap: 12 }}>
+            {onNewBot && canWrite(state.connection) && (
+              <RoundButton label="New bot" testID="new-bot-open" onPress={onNewBot}>
+                <PlusIcon color={c.text} />
+              </RoundButton>
+            )}
+            <SearchButton onPress={onSearch} />
+          </View>
+        }
       />
       {/* A refused change, where it is seen however far Home is scrolled. */}
       {actions.notice && <View style={{ paddingHorizontal: S["space-2"] }}>{actions.notice}</View>}

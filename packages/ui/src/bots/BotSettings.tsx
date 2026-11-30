@@ -31,7 +31,8 @@ import {
   ShieldIcon,
   WarnIcon,
 } from "../icons.tsx";
-import { AccountChoices, GATEWAY_CHOICE, gatewayLine } from "./AccountChoices.tsx";
+import { AccountChoices, GATEWAY_CHOICE } from "./AccountChoices.tsx";
+import { gatewayLine } from "./words.ts";
 import { ClearOrderConfirm, ClearOutcome, type ClearAsk } from "./ClearOrder.tsx";
 import { settleBotSettingsRequest, settlement, useBotSettingsRequest } from "./settings-request.ts";
 import { Connect } from "./Connect.tsx";

@@ -1,11 +1,12 @@
 // Write access on iPhone (#54): a first pairing at a protected address asks once for the
 // interactive tier, any other address pairs to read, and a phone that reads asks for more only on
 // a person's tap, through core's `requestAccess`, with each state of the request said in the
-// desktop's words. Nothing at the admin tier is ever asked for or done, no run is stopped but by
+// desktop's words. Admin needs a separate request from New bot. No run is stopped but by
 // the person's Stop, a task is read on the gateway only once the connection writes, and no
 // credential shows.
 
 import {
+  ADMIN_SCOPES,
   ClawtrateClient,
   createBridgeSession,
   FULL_SCOPES,
@@ -440,8 +441,8 @@ describe("the access line's states", () => {
   });
 });
 
-describe("nothing at the admin tier", () => {
-  it("is ever asked for: admin, device access and full control are refused before anything is sent", async () => {
+describe("admin on request", () => {
+  it("F-034: admin requires a writing connection, and the phone never asks for device access or full control", async () => {
     const { gateway } = pairingGateway({ approved: true });
     const storage = await pairedToRead(gateway);
     gateway.handlers["device.scopes.requestUpgrade"] = () => ({ requestId: "up-1" });
@@ -454,10 +455,11 @@ describe("nothing at the admin tier", () => {
         client.state.connection.status === "connected" &&
         client.state.connection.gatewayId !== null,
     );
-    const NO_MORE = "This host asks for no admin or device access.";
-    await expect(session.apply({ type: "requestAccess", tier: "admin" })).rejects.toThrow(NO_MORE);
+    await expect(session.apply({ type: "requestAccess", tier: "admin" })).rejects.toThrow(
+      "Connect with write access",
+    );
     await expect(session.apply({ type: "requestAccess", tier: "pairing" })).rejects.toThrow(
-      NO_MORE,
+      "This host asks for no device access.",
     );
     // Bound to this very connection, so only the phone's own rule can refuse it.
     await expect(
@@ -466,9 +468,35 @@ describe("nothing at the admin tier", () => {
         deviceId: client.state.connection.deviceId!,
         stamp: gatewayStamp(client.state.connection),
       }),
-    ).rejects.toThrow(NO_MORE);
+    ).rejects.toThrow("This host does not ask for full control.");
     expect(gateway.calls("device.scopes.requestUpgrade")).toEqual([]);
     client.stop();
+  });
+
+  it("F-034: a protected pairing can explicitly step up to admin and reconnect with the confirmed grant", async () => {
+    const { gateway } = pairingGateway({ approved: true });
+    const { client, session, storage } = phone(gateway);
+    onTestFinished(() => client.stop());
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-1" });
+    gateway.handlers["device.scopes.requestUpgrade"] = () => ({ requestId: "up-1" });
+    gateway.handlers["device.scopes.waitUpgrade"] = () => ({
+      status: "approved",
+      requestId: "up-1",
+      deviceToken: ROTATED,
+      scopes: FULL_SCOPES,
+    });
+    await client.start();
+    await client.connect({ url: PROTECTED, token: SHARED });
+    await until(() => client.state.connection.fullPairing);
+    expect(client.state.connection.scopes).toEqual(INTERACTIVE);
+    expect(gateway.calls("device.scopes.requestUpgrade")).toHaveLength(0);
+    await session.apply({ type: "requestAccess", tier: "admin" });
+    await until(() => client.state.connection.canAdmin);
+    expect(gateway.calls("device.scopes.requestUpgrade")).toEqual([
+      expect.objectContaining({ scopes: ADMIN_SCOPES }),
+    ]);
+    expect(held(storage, PROTECTED)).toEqual(ADMIN_SCOPES);
+    expect(client.state.connection.scopes).toEqual(ADMIN_SCOPES);
   });
 
   it("is done, by a phone whose gateway grants it everything: it sends only what reading, sending, stopping and reading a task use, and stops a run only on the person's Stop", async () => {

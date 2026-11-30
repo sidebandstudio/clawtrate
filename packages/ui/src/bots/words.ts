@@ -430,3 +430,34 @@ export function levelWord(level: string | null): string {
 }
 
 export { retainedOrder };
+
+/** The one line of "Let the gateway choose" (section 4). */
+export function gatewayLine(
+  accounts: AccountsState,
+  provider: string | null,
+  model: string | null,
+  own: { bot: string } | null,
+): string {
+  if (!provider || !model)
+    return "No fixed account. The gateway picks an account for each run, as its account order allows.";
+  const who = providerName(provider);
+  const which = own ? `${own.bot}'s own model, ${model}` : `its default model, ${model}`;
+  const any = accounts.accounts.some((a) => a.provider === provider && a.keptBy === null);
+  return any
+    ? `No fixed account. The gateway picks one of ${who}'s accounts for each run, as its account order allows, with ${which}.`
+    : `No fixed account. The gateway uses what it has for ${who}, with ${which}.`;
+}
+
+export const GATEWAY_CHOICE = "__gateway";
+
+export function sharedAccounts(accounts: AccountsState): GatewayAccount[] {
+  return accounts.accounts.filter((account) => account.keptBy === null);
+}
+
+export function firstNewBotAccount(
+  accounts: AccountsState,
+  shared: readonly GatewayAccount[],
+): string | null {
+  const named = defaultAccount(accounts);
+  return named && shared.some((account) => account.id === named) ? named : null;
+}
