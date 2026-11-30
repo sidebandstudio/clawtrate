@@ -285,7 +285,11 @@ export function OpenablePicture({
 }) {
   const bridge = useBridge();
   const [open, setOpen] = useState(false);
-  const [menu, setMenu] = useState<{ at: Point; trigger: HTMLElement | null } | null>(null);
+  const [menu, setMenu] = useState<{
+    at: Point;
+    trigger: HTMLElement | null;
+    entries: MenuEntry[];
+  } | null>(null);
   const [announcer, announce] = useAnnouncer();
   const button = useRef<HTMLButtonElement>(null);
   const closeMenu = useCallback(
@@ -300,12 +304,12 @@ export function OpenablePicture({
     },
     [open],
   );
-  const openMenu = (at: Point, trigger: HTMLElement | null) => setMenu({ at, trigger });
-  const shownMenu = menu && (
-    <PictureMenu
-      at={menu.at}
-      label={alt}
-      entries={pictureEntries(
+  // The items are read as the menu opens: what the picture holds and what the host offers then.
+  const openMenu = (at: Point, trigger: HTMLElement | null) =>
+    setMenu({
+      at,
+      trigger,
+      entries: pictureEntries(
         bridge,
         url,
         name,
@@ -317,7 +321,13 @@ export function OpenablePicture({
               setMenu(null);
               setOpen(true);
             },
-      )}
+      ),
+    });
+  const shownMenu = menu && (
+    <PictureMenu
+      at={menu.at}
+      label={alt}
+      entries={menu.entries}
       trigger={menu.trigger}
       onClose={closeMenu}
     />

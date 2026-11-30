@@ -58,12 +58,15 @@ export function pictureFileName(title: unknown, type: string): string {
 export class OpenedPictures {
   private readonly folders: string[] = [];
   private last: Promise<unknown> = Promise.resolve();
+  private readonly root: string;
+  private readonly fs: OpenedPictureFs;
+  private readonly openWith: SystemOpener;
 
-  constructor(
-    private readonly root: string,
-    private readonly fs: OpenedPictureFs,
-    private readonly openWith: SystemOpener,
-  ) {}
+  constructor(root: string, fs: OpenedPictureFs, openWith: SystemOpener) {
+    this.root = root;
+    this.fs = fs;
+    this.openWith = openWith;
+  }
 
   /** Open what the page handed over, one at a time, so the bound holds. */
   open(raw: unknown): Promise<OpenPictureResult> {
