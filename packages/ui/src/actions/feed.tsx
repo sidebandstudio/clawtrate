@@ -1100,7 +1100,7 @@ export function TurnPictures({ taskKey, item }: { taskKey: string; item: Transcr
   return (
     <>
       <Pictures taskKey={taskKey} pictures={rest} />
-      <BotFiles taskKey={taskKey} files={files} />
+      <BotFiles taskKey={taskKey} files={files} sentAt={item.timestamp} />
     </>
   );
 }

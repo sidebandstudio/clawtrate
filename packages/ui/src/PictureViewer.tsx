@@ -8,7 +8,15 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { CloseIcon } from "./icons.tsx";
 
-function PictureViewer({ url, alt, onClose }: { url: string; alt: string; onClose: () => void }) {
+export function PictureViewer({
+  url,
+  alt,
+  onClose,
+}: {
+  url: string;
+  alt: string;
+  onClose: () => void;
+}) {
   const close = useRef<HTMLButtonElement>(null);
   useEffect(() => close.current?.focus(), []);
   const onKey = (event: KeyboardEvent<HTMLElement>) => {

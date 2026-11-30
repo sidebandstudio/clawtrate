@@ -1,0 +1,610 @@
+// A file a bot handed over, open in the Work pane (work-pane.md, section 13;
+// #1370): its head and facts at once, "Sent by … · Show in chat", then a body
+// made on this device from the bytes the gateway sent, or one sentence saying
+// why there is none. The bytes are read through the host, from the gateway
+// that drew the file's row and the task it belongs to; an answer that comes
+// after the pane moved on is dropped. Download saves the bytes as they came,
+// and Copy copies the text as it came, whatever the body draws.
+
+import { isTooLargeToSave, toBase64, type ChatFile, type ClawtrateBridge } from "@clawtrate/core";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { copyText, selectContents } from "../clipboard.ts";
+import { clockTime, stampTime } from "../format.ts";
+import { OpenablePicture } from "../PictureViewer.tsx";
+import { BackIcon, CollapseIcon, CopyIcon, DownloadIcon, ExpandIcon } from "../icons.tsx";
+import { Markdown } from "../Markdown.tsx";
+import { screenStamp, type ShownStamp } from "../stamp.ts";
+import { ARTIFACT_WORDS, bodyOf, languageOf, metaLine, textOf, typeWords } from "./artifact.ts";
+import type { ArtifactBody } from "./artifact.ts";
+import { collectBytes } from "./content.ts";
+import { downloadBytes } from "./download.ts";
+import { formatSize } from "./files-format.ts";
+import type { Line } from "./highlight.ts";
+import { PdfPages } from "./PdfPages.tsx";
+import { CodeView } from "./Reader.tsx";
+
+/** What "Open in the Work pane" on a handed-over file asks the pane to show. */
+export type ArtifactRequest = {
+  /** The task whose conversation drew the file: the pane opens it only for that task. */
+  taskKey: string;
+  file: ChatFile;
+  /** When its message was sent, when the conversation knows. */
+  sentAt: number | null;
+  /** The gateway that drew the row: the file is read only while the host still has it. */
+  shown: ShownStamp;
+  /** The row's element, for "Show in chat". */
+  rowId: string;
+  /** Grows with every request, so the same file asked twice opens twice. */
+  nonce: number;
+};
+
+/** Where an opened file is: what the pane shows for it. */
+export type ArtifactPhase =
+  | { status: "loading" }
+  | { status: "failed"; message: string }
+  | { status: "unsupported" }
+  | { status: "not-handed-over" }
+  | { status: "elsewhere"; url: string; host: string }
+  | { status: "too-large"; size: number | null }
+  | {
+      status: "content";
+      mimeType: string | null;
+      data: Uint8Array;
+      body: ArtifactBody;
+      /** The text, for a body that shows text; null otherwise. */
+      text: string | null;
+    };
+
+/** What the pane shows before anything is read: some files are known not to open. */
+export function firstPhase(file: ChatFile): ArtifactPhase {
+  if (file.artifactId === null) return { status: "not-handed-over" };
+  if (isTooLargeToSave(file.sizeBytes)) return { status: "too-large", size: file.sizeBytes };
+  return { status: "loading" };
+}
+
+const TEXT_BODIES = new Set<ArtifactBody>(["markdown", "html", "code"]);
+
+/** The phase a read's bytes give: the body they make, and their text when it is shown. */
+export function contentPhase(
+  file: ChatFile,
+  mimeType: string | null,
+  data: Uint8Array,
+): ArtifactPhase {
+  const type = mimeType || file.mimeType;
+  const body = bodyOf(file.name, type, data);
+  return {
+    status: "content",
+    mimeType: type,
+    data,
+    body,
+    text: TEXT_BODIES.has(body) ? textOf(data) : null,
+  };
+}
+
+/**
+ * Read the file through the host, with the stamp of the gateway that drew its row: the host
+ * refuses it once that gateway is gone, and drops an answer a reconnect or a switch crossed.
+ */
+async function readArtifact(
+  bridge: ClawtrateBridge,
+  request: ArtifactRequest,
+): Promise<ArtifactPhase> {
+  const { file } = request;
+  if (file.artifactId === null) return { status: "not-handed-over" };
+  try {
+    const stamp = await screenStamp(bridge, request.shown);
+    const read = await bridge.invoke({
+      type: "readChatFile",
+      key: request.taskKey,
+      artifactId: file.artifactId,
+      stamp,
+    });
+    switch (read.status) {
+      case "too-large":
+        return { status: "too-large", size: file.sizeBytes };
+      case "unsupported":
+        return { status: "unsupported" };
+      case "elsewhere":
+        return { status: "elsewhere", url: read.url, host: read.host };
+      case "failed":
+        return { status: "failed", message: read.message };
+    }
+    const data = await collectBytes(bridge, read.transfer, read.bytes);
+    if (!(data instanceof Uint8Array)) return { status: "failed", message: data.message };
+    return contentPhase(file, read.mimeType || null, data);
+  } catch (error) {
+    return { status: "failed", message: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+export function ArtifactReader({
+  bridge,
+  request,
+  bot,
+  backLabel,
+  onBack,
+  onShowInChat,
+  announce,
+  headingRef,
+  wide,
+  onWide,
+}: {
+  bridge: ClawtrateBridge;
+  request: ArtifactRequest;
+  bot: string;
+  backLabel: string;
+  onBack: () => void;
+  onShowInChat: (rowId: string) => void;
+  announce: (text: string) => void;
+  headingRef: React.RefObject<HTMLHeadingElement | null>;
+  wide: boolean;
+  onWide: (wide: boolean) => void;
+}) {
+  const { file } = request;
+  const [phase, setPhase] = useState<ArtifactPhase>(() => firstPhase(file));
+  const generation = useRef(0);
+  const requestRef = useRef(request);
+  const load = useCallback(() => {
+    const request = requestRef.current;
+    if (firstPhase(request.file).status !== "loading") return;
+    generation.current += 1;
+    const mine = generation.current;
+    setPhase({ status: "loading" });
+    void readArtifact(bridge, request).then((next) => {
+      if (mine === generation.current) setPhase(next);
+    });
+  }, [bridge]);
+  // The reader is keyed by its request: it reads once mounted, and nothing after it leaves.
+  useEffect(() => {
+    let live = true;
+    queueMicrotask(() => {
+      if (live) load();
+    });
+    return () => {
+      live = false;
+      generation.current += 1;
+    };
+  }, [load]);
+  // The whole window ends when the file is closed.
+  useEffect(() => () => onWide(false), [onWide]);
+
+  const [actionNote, setActionNote] = useState<string | null>(null);
+  const [view, setView] = useState<"preview" | "source">("preview");
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const content = phase.status === "content" ? phase : null;
+
+  const copy = async () => {
+    if (content?.text == null) return;
+    const result = await copyText(content.text);
+    if (result === "copied") {
+      setActionNote(null);
+      announce(`Copied ${file.name}`);
+    } else {
+      const body = bodyRef.current?.querySelector(".code-view, .reader-preview");
+      if (body) selectContents(body);
+      setActionNote("Couldn't copy. The text is selected.");
+      announce("Couldn't copy. The text is selected.");
+    }
+  };
+  const download = async () => {
+    if (!content) return;
+    const result = await downloadBytes(bridge, file.name, content.data);
+    if (!result) return;
+    setActionNote(
+      result.ok
+        ? null
+        : `${result.announcement} ${"detail" in result ? (result.detail ?? "") : ""}`,
+    );
+    announce(result.announcement);
+  };
+
+  return (
+    <div
+      className="reader artifact-reader"
+      data-testid="artifact-reader"
+      data-state={phase.status}
+      data-body={content?.body}
+      onKeyDown={(event) => {
+        // Escape gives the window back first; Back is the next Escape.
+        if (event.key === "Escape" && wide) {
+          event.preventDefault();
+          event.stopPropagation();
+          onWide(false);
+        }
+      }}
+    >
+      <ArtifactView
+        file={file}
+        bot={bot}
+        sentAt={request.sentAt}
+        phase={phase}
+        view={view}
+        onView={setView}
+        wide={wide}
+        backLabel={backLabel}
+        actionNote={actionNote}
+        headingRef={headingRef}
+        bodyRef={bodyRef}
+        onBack={onBack}
+        onWide={onWide}
+        onDownload={() => void download()}
+        onCopy={() => void copy()}
+        onRetry={load}
+        onShowInChat={() => onShowInChat(request.rowId)}
+        onCannotDraw={() =>
+          setPhase((now) => (now.status === "content" ? { ...now, body: "none", text: null } : now))
+        }
+      />
+    </div>
+  );
+}
+
+/** The pane's view of a handed-over file in one phase: drawn from its props alone. */
+export function ArtifactView({
+  file,
+  bot,
+  sentAt,
+  phase,
+  view,
+  onView,
+  wide,
+  backLabel,
+  actionNote,
+  headingRef,
+  bodyRef,
+  onBack,
+  onWide,
+  onDownload,
+  onCopy,
+  onRetry,
+  onShowInChat,
+  onCannotDraw,
+}: {
+  file: ChatFile;
+  bot: string;
+  sentAt: number | null;
+  phase: ArtifactPhase;
+  view: "preview" | "source";
+  onView: (view: "preview" | "source") => void;
+  wide: boolean;
+  backLabel: string;
+  actionNote: string | null;
+  headingRef?: React.RefObject<HTMLHeadingElement | null>;
+  bodyRef?: React.RefObject<HTMLDivElement | null>;
+  onBack: () => void;
+  onWide: (wide: boolean) => void;
+  onDownload: () => void;
+  onCopy: () => void;
+  onRetry: () => void;
+  onShowInChat: () => void;
+  onCannotDraw: () => void;
+}) {
+  const name = file.name;
+  const content = phase.status === "content" ? phase : null;
+  const wideName = wide ? "Show beside the conversation" : "Show in the whole window";
+  return (
+    <>
+      <div className="files-head">
+        <button
+          type="button"
+          className="icon-button"
+          data-variant="quiet"
+          aria-label={backLabel}
+          title={`${backLabel} (⌘[)`}
+          onClick={onBack}
+        >
+          <BackIcon />
+        </button>
+        <h3 tabIndex={-1} ref={headingRef} title={name}>
+          {name}
+        </h3>
+        {content && (
+          <button
+            type="button"
+            className="icon-button"
+            data-variant="quiet"
+            aria-label={`Download ${name}`}
+            title="Download"
+            onClick={onDownload}
+          >
+            <DownloadIcon />
+          </button>
+        )}
+        {content?.text != null && (
+          <button
+            type="button"
+            className="icon-button"
+            data-variant="quiet"
+            aria-label={`Copy the text of ${name}`}
+            title="Copy"
+            onClick={onCopy}
+          >
+            <CopyIcon />
+          </button>
+        )}
+        <button
+          type="button"
+          className="icon-button"
+          data-variant="quiet"
+          aria-label={wideName}
+          aria-pressed={wide}
+          title={wide ? `${wideName} (Esc)` : wideName}
+          onClick={() => onWide(!wide)}
+          data-testid="artifact-wide"
+        >
+          {wide ? <CollapseIcon /> : <ExpandIcon />}
+        </button>
+      </div>
+      <p className="reader-meta">{metaLine(file)}</p>
+      <p className="reader-source">
+        <span>
+          Sent by {bot}
+          {sentAt !== null ? ` at ${clockTime(sentAt)}` : ""}
+        </span>
+        <button type="button" className="link-button" onClick={onShowInChat}>
+          Show in chat
+        </button>
+      </p>
+      {actionNote && (
+        <p className="files-alert" role="status">
+          {actionNote}
+        </p>
+      )}
+      {content?.body === "markdown" && (
+        <div className="seg reader-views" role="tablist" aria-label="View">
+          {(["preview", "source"] as const).map((each) => (
+            <button
+              key={each}
+              type="button"
+              role="tab"
+              aria-selected={view === each}
+              tabIndex={view === each ? 0 : -1}
+              data-view={each}
+              onClick={() => onView(each)}
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+                event.preventDefault();
+                const next = each === "preview" ? "source" : "preview";
+                onView(next);
+                (
+                  event.currentTarget.parentElement?.querySelector(
+                    `[data-view="${next}"]`,
+                  ) as HTMLElement | null
+                )?.focus();
+              }}
+            >
+              {each === "preview" ? "Preview" : "Source"}
+            </button>
+          ))}
+        </div>
+      )}
+      <ArtifactState
+        file={file}
+        sentAt={sentAt}
+        phase={phase}
+        onRetry={onRetry}
+        onDownload={onDownload}
+      />
+      {content && content.body !== "none" && (
+        <div
+          className="reader-body"
+          ref={bodyRef}
+          tabIndex={0}
+          aria-label={`${name}, ${content.body === "markdown" && view === "preview" ? "preview" : "content"}`}
+        >
+          <ArtifactBodyView phase={content} name={name} view={view} onCannotDraw={onCannotDraw} />
+        </div>
+      )}
+    </>
+  );
+}
+
+/** The line or block for every phase that has no body to show. */
+function ArtifactState({
+  file,
+  sentAt,
+  phase,
+  onRetry,
+  onDownload,
+}: {
+  file: ChatFile;
+  sentAt: number | null;
+  phase: ArtifactPhase;
+  onRetry: () => void;
+  onDownload: () => void;
+}) {
+  const name = file.name;
+  const facts = <ArtifactFacts file={file} sentAt={sentAt} />;
+  switch (phase.status) {
+    case "loading":
+      return (
+        <p className="files-loading artifact-loading" aria-busy="true" role="status">
+          {ARTIFACT_WORDS.loading(name)}
+        </p>
+      );
+    case "failed":
+      return (
+        <div className="files-alert" role="alert" data-testid="artifact-failed">
+          <span>
+            {ARTIFACT_WORDS.failed(name)} {phase.message}
+          </span>
+          <button type="button" className="button" onClick={onRetry}>
+            Try again
+          </button>
+        </div>
+      );
+    case "unsupported":
+    case "not-handed-over":
+    case "too-large":
+      return (
+        <div className="reader-cannot" data-testid="artifact-cannot">
+          {facts}
+          <p className="reader-why">
+            {phase.status === "unsupported"
+              ? ARTIFACT_WORDS.unsupported
+              : phase.status === "not-handed-over"
+                ? ARTIFACT_WORDS.notHandedOver
+                : ARTIFACT_WORDS.tooLarge(name, phase.size)}
+          </p>
+        </div>
+      );
+    case "elsewhere":
+      return (
+        <div className="reader-cannot" data-testid="artifact-cannot">
+          <ArtifactFacts file={file} sentAt={sentAt} from={phase.host} />
+          <p className="reader-why">{ARTIFACT_WORDS.elsewhere(phase.host)}</p>
+          {/* The person chooses: the system browser opens it; the full address is its tooltip. */}
+          <p className="reader-why">
+            <a
+              className="button"
+              data-variant="default"
+              href={phase.url}
+              target="_blank"
+              rel="noreferrer noopener"
+              title={phase.url}
+            >
+              Open in your browser
+            </a>
+          </p>
+        </div>
+      );
+    case "content":
+      if (phase.body !== "none") return null;
+      return (
+        <div className="reader-cannot" data-testid="artifact-cannot">
+          {facts}
+          <p className="reader-why">{ARTIFACT_WORDS.noPreview}</p>
+          <p className="reader-why">
+            <button type="button" className="button" data-variant="default" onClick={onDownload}>
+              Download
+            </button>
+          </p>
+        </div>
+      );
+  }
+}
+
+/** Name, Type, Size and Sent, as the facts block of Details draws them. */
+function ArtifactFacts({
+  file,
+  sentAt,
+  from,
+}: {
+  file: ChatFile;
+  sentAt: number | null;
+  from?: string;
+}) {
+  const rows: Array<[string, ReactNode]> = [
+    ["Name", file.name],
+    [
+      "Type",
+      from
+        ? `${typeWords(file.name, file.mimeType)} · from ${from}`
+        : typeWords(file.name, file.mimeType),
+    ],
+    ["Size", file.sizeBytes === null ? "Not reported" : formatSize(file.sizeBytes)],
+  ];
+  if (sentAt !== null) rows.push(["Sent", stampTime(sentAt)]);
+  return (
+    <dl className="facts reader-facts">
+      {rows.map(([label, value]) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd title={typeof value === "string" ? value : undefined}>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function ArtifactBodyView({
+  phase,
+  name,
+  view,
+  onCannotDraw,
+}: {
+  phase: Extract<ArtifactPhase, { status: "content" }>;
+  name: string;
+  view: "preview" | "source";
+  onCannotDraw: () => void;
+}) {
+  const { body, text, data, mimeType } = phase;
+  const language = body === "markdown" ? "markdown" : languageOf(name, mimeType);
+  // The highlighter and its grammars load with the first file shown as code; plain until then.
+  const [coloured, setColoured] = useState<{ text: string; lines: Line[] } | null>(null);
+  useEffect(() => {
+    if (text === null) return;
+    let live = true;
+    void import("./highlight.ts").then(({ highlightLines }) => {
+      if (live) setColoured({ text, lines: highlightLines(text, language) });
+    });
+    return () => {
+      live = false;
+    };
+  }, [text, language]);
+  const lines = coloured?.text === text ? coloured.lines : undefined;
+  const url = useMemo(
+    () =>
+      body === "picture" || body === "audio" || body === "video"
+        ? `data:${mimeType};base64,${toBase64(data)}`
+        : null,
+    [body, mimeType, data],
+  );
+  switch (body) {
+    case "pdf":
+      return <PdfPages data={data} name={name} onFail={onCannotDraw} />;
+    case "markdown":
+      return view === "preview" ? (
+        <div className="reader-preview">
+          <Markdown text={text ?? ""} />
+        </div>
+      ) : (
+        <CodeView text={text ?? ""} wrap={false} lines={lines} />
+      );
+    case "html":
+      return (
+        <>
+          <p className="reader-why artifact-html-note">{ARTIFACT_WORDS.html}</p>
+          <ArtifactHtml text={text ?? ""} lines={lines} />
+        </>
+      );
+    case "code":
+      return <CodeView text={text ?? ""} wrap={false} lines={lines} />;
+    case "picture":
+      return (
+        <div className="reader-image">
+          <OpenablePicture url={url!} alt={name} onError={onCannotDraw} />
+        </div>
+      );
+    case "audio":
+      return (
+        <audio
+          className="reader-audio"
+          controls
+          src={url!}
+          aria-label={name}
+          onError={onCannotDraw}
+        />
+      );
+    case "video":
+      return (
+        <video
+          className="reader-video"
+          controls
+          src={url!}
+          aria-label={name}
+          onError={onCannotDraw}
+        />
+      );
+    case "none":
+      return null;
+  }
+}
+
+/**
+ * HTML a bot handed over. The seam for drawing it (#1370's second slice): this slice shows its
+ * source in the code view and never parses or draws it.
+ */
+export function ArtifactHtml({ text, lines }: { text: string; lines: Line[] | undefined }) {
+  return <CodeView text={text} wrap={false} lines={lines} />;
+}

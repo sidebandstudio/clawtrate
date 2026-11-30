@@ -26,6 +26,7 @@ import { readPreference, writePreference } from "../preferences.ts";
 import { FileRow, onRowKeys } from "./FileRow.tsx";
 import { folderOf } from "./files-format.ts";
 import type { FileRequest } from "./links.tsx";
+import { ArtifactReader, type ArtifactRequest } from "./ArtifactReader.tsx";
 import { Reader, type View } from "./Reader.tsx";
 import { useTaskFiles, useWorkspaceFolder } from "./useFiles.ts";
 
@@ -40,7 +41,8 @@ export type Level =
       view: View | null;
       stepId: string | null;
       from: string | null;
-    };
+    }
+  | { kind: "artifact"; request: ArtifactRequest; from: string | null };
 
 /** Where Files was for a task, kept while the app runs (section 1): at most this many tasks. */
 const MAX_PLACES = 16;
@@ -55,7 +57,9 @@ function rememberPlace(key: string, place: Place) {
 const levelKey = (level: Level) =>
   level.kind === "task"
     ? "task"
-    : `${level.kind}:${level.kind === "file" ? level.source : ""}:${level.path}`;
+    : level.kind === "artifact"
+      ? `artifact:${level.request.rowId}`
+      : `${level.kind}:${level.kind === "file" ? level.source : ""}:${level.path}`;
 
 /** Markers show in the workspace only when the task's folder is established as it. */
 const NO_MARKS = new Map<string, FileMark>();
@@ -73,11 +77,15 @@ export function FilesTab({
   online,
   connectedAt,
   request,
+  artifactRequest = null,
   drawer,
   now,
   announce,
   onShowInChat,
+  onShowArtifact = () => {},
   onPathChange,
+  wide = false,
+  onWide = () => {},
 }: {
   bridge: ClawtrateBridge;
   botId: string;
@@ -88,12 +96,19 @@ export function FilesTab({
   online: boolean;
   connectedAt: number | null;
   request: FileRequest | null;
+  /** A file a bot handed over in this task, to open (section 13). */
+  artifactRequest?: ArtifactRequest | null | undefined;
   drawer: boolean;
   now: number;
   announce: (text: string) => void;
   onShowInChat: (stepId: string, from: { path: string }) => void;
+  /** "Show in chat" on a handed-over file: its row in the conversation. */
+  onShowArtifact?: ((rowId: string) => void) | undefined;
   /** The file open in the reader, or null: so a step's "Back to <file>" knows. */
   onPathChange: (path: string | null) => void;
+  /** The pane has the whole window (a handed-over file's view asks for it). */
+  wide?: boolean | undefined;
+  onWide?: ((wide: boolean) => void) | undefined;
 }) {
   const [stack, setStack] = useState<Level[]>(
     () => places.get(taskKey)?.stack ?? [{ kind: "task" }],
@@ -145,6 +160,17 @@ export function FilesTab({
       },
     ]);
   }, [request]);
+
+  // "Open in the Work pane" on a file the bot handed over in this task: Files with it open.
+  const handledArtifact = useRef<number | null>(null);
+  useEffect(() => {
+    if (!artifactRequest || handledArtifact.current === artifactRequest.nonce) return;
+    handledArtifact.current = artifactRequest.nonce;
+    // The pane reads only from the task the conversation belongs to.
+    if (artifactRequest.taskKey !== taskKey) return;
+    focusNext.current = "heading";
+    setStack([{ kind: "task" }, { kind: "artifact", request: artifactRequest, from: null }]);
+  }, [artifactRequest, taskKey]);
 
   // After a level changes: its scroll back, and focus where it belongs. A
   // folder's rows arrive after it mounts, so it asks again once they render.
@@ -265,6 +291,21 @@ export function FilesTab({
           onShowInChat={(stepId) => onShowInChat(stepId, { path: level.path })}
           announce={announce}
           headingRef={headingRef}
+        />
+      )}
+      {level.kind === "artifact" && (
+        <ArtifactReader
+          key={`${level.request.rowId}:${level.request.nonce}`}
+          bridge={bridge}
+          request={level.request}
+          bot={bot}
+          backLabel={backLabel(stack)}
+          onBack={back}
+          onShowInChat={onShowArtifact}
+          announce={announce}
+          headingRef={headingRef}
+          wide={wide}
+          onWide={onWide}
         />
       )}
     </div>

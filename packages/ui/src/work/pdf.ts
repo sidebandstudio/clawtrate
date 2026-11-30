@@ -1,0 +1,88 @@
+// A PDF a bot handed over, drawn on this device (#1370) with pdf.js
+// (`pdfjs-dist` 6.5.438, Apache-2.0), which ships inside the app: its parser
+// runs in a worker made from the app's own copy, and nothing is fetched. No
+// character maps, standard fonts, colour profiles or image decoders are given
+// an address, so none is loaded: a PDF that needs one draws without it. Its
+// scripts never run (pdf.js runs them only for a viewer that turns scripting
+// on, and this one draws pages only), no annotation layer is drawn, so its
+// links are only the text on the page, and no form or XFA is drawn.
+
+import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
+import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+
+/** The options every PDF is opened with: nothing at any address, nothing that runs. */
+export const PDF_OPTIONS = {
+  cMapUrl: undefined,
+  standardFontDataUrl: undefined,
+  iccUrl: undefined,
+  wasmUrl: undefined,
+  useWorkerFetch: false,
+  enableXfa: false,
+  disableAutoFetch: true,
+  disableStream: true,
+  disableRange: true,
+  docBaseUrl: undefined,
+  // A broken part of a page is left out rather than stopping the page.
+  stopAtErrors: false,
+} as const;
+
+/** An open PDF: how many pages, one page, and closing it, which ends its worker. */
+export type PdfFile = {
+  pages: number;
+  page: (number: number) => Promise<PDFPageProxy>;
+  close: () => void;
+};
+
+type PdfJs = typeof import("pdfjs-dist");
+
+/**
+ * Open a PDF from its bytes with `PDF_OPTIONS`, in `worker` when one is given (the app's), or in
+ * pdf.js's own stand-in where there is none (a test under Node). The bytes are copied: pdf.js
+ * takes the buffer it is given.
+ */
+export async function loadPdf(
+  pdfjs: PdfJs,
+  bytes: Uint8Array,
+  worker: Worker | null,
+): Promise<{ doc: PDFDocumentProxy; close: () => void }> {
+  const port = worker ? pdfjs.PDFWorker.create({ port: worker }) : null;
+  const task = pdfjs.getDocument({
+    data: bytes.slice(),
+    ...(port ? { worker: port } : {}),
+    ...PDF_OPTIONS,
+  });
+  const close = () => {
+    void task.destroy().catch(() => {});
+    port?.destroy();
+    worker?.terminate();
+  };
+  try {
+    return { doc: await task.promise, close };
+  } catch (error) {
+    close();
+    throw error;
+  }
+}
+
+/** Open a PDF in a worker of its own, from the app's bundled copy of pdf.js. */
+export async function openPdf(bytes: Uint8Array): Promise<PdfFile> {
+  const pdfjs = await import("pdfjs-dist");
+  const worker = new Worker(workerUrl, { type: "module", name: "pdf" });
+  const { doc, close } = await loadPdf(pdfjs, bytes, worker);
+  return { pages: doc.numPages, page: (number) => doc.getPage(number), close };
+}
+
+/** Draw one page into a canvas `width` CSS pixels wide, sharp on this screen. */
+export async function drawPage(
+  page: PDFPageProxy,
+  canvas: HTMLCanvasElement,
+  width: number,
+): Promise<void> {
+  const base = page.getViewport({ scale: 1 });
+  const ratio = Math.min(globalThis.devicePixelRatio || 1, 2);
+  const viewport = page.getViewport({ scale: (width / base.width) * ratio });
+  canvas.width = Math.floor(viewport.width);
+  canvas.height = Math.floor(viewport.height);
+  canvas.style.aspectRatio = `${base.width} / ${base.height}`;
+  await page.render({ canvas, viewport, annotationMode: 0 }).promise;
+}

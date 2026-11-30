@@ -298,7 +298,7 @@ export async function readIssued(
   read: IssuedRead,
 ): Promise<IssuedBytes> {
   const { noun } = read;
-  const failed = (message: string, tooLarge = false): IssuedBytes => ({
+  const failed = (message: string, tooLarge = false): Extract<IssuedBytes, { ok: false }> => ({
     ok: false,
     tooLarge,
     message,
