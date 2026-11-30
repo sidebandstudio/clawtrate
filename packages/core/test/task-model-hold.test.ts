@@ -103,7 +103,7 @@ describe("F-045: the change is written only after a fresh read shows no turn", (
     try {
       const changed = save();
       await until(() => gateway.calls("sessions.list").some((call) => isActiveRead(call)));
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await new Promise<void>((resolve) => setTimeout(resolve, 300));
       expect(gateway.calls("sessions.patch")).toHaveLength(0);
       elsewhere = false;
       await until(() => gateway.calls("sessions.patch").length === 1, TASK_MODEL_READ_MS + 2_000);

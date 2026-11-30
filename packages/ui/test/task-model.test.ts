@@ -213,7 +213,6 @@ function bridgeOver(state: ClawtrateState) {
     },
   };
 }
-let bridge = bridgeOver(stateOn(LIVE)) as unknown as ClawtrateBridge;
 
 // The select reads the window's size as it draws.
 vi.stubGlobal("innerHeight", 900);
@@ -222,7 +221,7 @@ vi.stubGlobal("innerWidth", 1440);
 const render = (interactive: boolean, task: Task = TASK, state = stateOn(LIVE)) =>
   renderToStaticMarkup(
     createElement(BridgeProvider, {
-      bridge: (bridge = bridgeOver(state) as unknown as ClawtrateBridge),
+      bridge: bridgeOver(state) as unknown as ClawtrateBridge,
       children: createElement(TaskModel, {
         bot: OTTO,
         task,
