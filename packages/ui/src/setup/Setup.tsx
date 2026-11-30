@@ -1235,7 +1235,7 @@ export function SetupFlow({
   };
 
   let body: ReactNode;
-  if (setup.code && setup.code.phase !== "waiting") {
+  if (setup.code) {
     body = <CodeProgress code={setup.code} onBack={leaveCode} onAnother={anotherCode} />;
   } else if (view === "code") {
     body = <PasteCode onBack={leaveCode} />;
