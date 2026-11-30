@@ -253,6 +253,7 @@ test("F-034 F-472: New bot asks for admin access, then creates a bot on the seco
   await create.getByRole("radio", { name: "Shellfolk" }).click();
   await create.getByRole("radio", { name: "Turret" }).click();
   await create.getByRole("radio", { name: "Sky" }).click();
+  await create.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await create.getByRole("button", { name: "Next" }).click();
   const account = dialog("Account");
   await expect(account.getByText("Choose the account Second runs on.")).toBeVisible();
@@ -333,6 +334,7 @@ test("F-472: a bot created with Let the gateway choose is stored with no account
   await page.keyboard.press("ControlOrMeta+n");
   const create = dialog("New bot");
   await create.getByRole("textbox", { name: "Name" }).fill("Chooser");
+  await create.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await create.getByRole("button", { name: "Next" }).click();
   const account = dialog("Account");
   const choose = account.getByRole("radio", { name: /^Let the gateway choose/ });
@@ -416,6 +418,7 @@ test("F-520: a bot made in New bot starts as itself: no first-run sequence, its 
   await create.getByRole("radio", { name: "Shellfolk" }).click();
   await create.getByRole("radio", { name: "Turret" }).click();
   await create.getByRole("radio", { name: "Sky" }).click();
+  await create.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await create.getByRole("button", { name: "Next" }).click();
   const account = dialog("Account");
   await account.getByRole("radio", { name: /^Let the gateway choose/ }).click();
@@ -502,6 +505,7 @@ test("F-552: a bot made in New bot takes a name in the chat and is renamed at on
   await create.getByRole("radio", { name: "Shellfolk" }).click();
   await create.getByRole("radio", { name: "Turret" }).click();
   await create.getByRole("radio", { name: "Sky" }).click();
+  await create.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await create.getByRole("button", { name: "Next" }).click();
   const account = dialog("Account");
   await account.getByRole("radio", { name: /^Let the gateway choose/ }).click();

@@ -1,5 +1,6 @@
 // A bot's job in its Settings (#1444): what it is for, read now from its instructions, as plain
 // text a person can change in place. Saved by the writer New bot uses, held to where it was read.
+// Shown for a bot that has one (every bot New bot makes): nothing until the read says so.
 
 import {
   MAX_BOT_JOB_CHARS,
@@ -13,9 +14,8 @@ import { useEffect, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { InPlaceField } from "./InPlace.tsx";
 
-/** The row's name, and what it says with no job. */
+/** The row's name. */
 export const JOB_ROW = "What it's for";
-export const NO_JOB = "Not said yet";
 
 type Read = { botId: string; at: number | null; job: string | null; stamp: GatewayStamp };
 
@@ -35,7 +35,6 @@ export function JobRow({
   const bridge = useBridge();
   const online = connection.status === "connected";
   const [read, setRead] = useState<Read | null>(null);
-  const [failed, setFailed] = useState(false);
   const [editing, setEditing] = useState(false);
   const at = connection.connectedAt;
   useEffect(() => {
@@ -45,9 +44,8 @@ export function JobRow({
       ({ job, stamp }) => {
         if (!live) return;
         setRead({ botId: bot.id, at, job, stamp });
-        setFailed(false);
       },
-      () => live && setFailed(true),
+      () => {},
     );
     return () => {
       live = false;
@@ -57,6 +55,7 @@ export function JobRow({
   const shown = read?.botId === bot.id && read.at === at ? read : null;
   const canEdit = connection.canAdmin && online && !info.readOnly && shown !== null;
   const value = shown?.job ?? null;
+  if (value === null) return null;
   return (
     <dl className="facts b-job-fact" data-testid="bot-job">
       <div>
@@ -64,7 +63,7 @@ export function JobRow({
         <dd>
           {editing && shown ? (
             <InPlaceField
-              value={value ?? ""}
+              value={value}
               label={`What ${bot.name} is for`}
               maxLength={MAX_BOT_JOB_CHARS}
               emptyWords={NEEDS_A_JOB}
@@ -86,16 +85,13 @@ export function JobRow({
             <button
               type="button"
               className="b-job-text"
-              data-empty={value === null || undefined}
-              aria-label={`${JOB_ROW}: ${value ?? NO_JOB}. Change`}
+              aria-label={`${JOB_ROW}: ${value}. Change`}
               onClick={() => setEditing(true)}
             >
-              {value ?? NO_JOB}
+              {value}
             </button>
           ) : (
-            <span className="b-job-text" data-empty={value === null || undefined}>
-              {shown ? (value ?? NO_JOB) : failed ? "Couldn't read it" : "…"}
-            </span>
+            <span className="b-job-text">{value}</span>
           )}
         </dd>
       </div>

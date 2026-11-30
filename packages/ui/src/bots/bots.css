@@ -238,10 +238,6 @@ button.b-job-text {
   cursor: text;
 }
 
-.b-job-text[data-empty] {
-  color: var(--text-faint);
-}
-
 /* new: what the bot is for, in a sentence or two, under its name. */
 .b-job {
   display: block;

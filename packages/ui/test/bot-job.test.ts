@@ -95,7 +95,7 @@ describe("F-627: the new bot's first message", () => {
 });
 
 describe("F-627: the job in Settings", () => {
-  it("F-627: is one row, named for what it is", () => {
+  it("F-627: shows nothing until the bot's instructions are read and hold a job", () => {
     const bridge = { invoke: () => new Promise(() => {}) } as unknown as ClawtrateBridge;
     const html = renderToStaticMarkup(
       createElement(
@@ -119,7 +119,6 @@ describe("F-627: the job in Settings", () => {
       ),
     );
     expect(JOB_ROW).toBe("What it's for");
-    expect(html).toContain(`<dt>What it&#x27;s for</dt>`);
-    expect(html.match(/<dt>/g)).toHaveLength(1);
+    expect(html).toBe("");
   });
 });
