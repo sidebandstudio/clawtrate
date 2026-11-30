@@ -1623,9 +1623,20 @@ textarea {
 }
 
 .work-hero .info-tip-card {
-  margin: 6px auto 0;
+  margin: 6px auto 6px;
   max-width: 320px;
   text-align: left;
+}
+
+/* The hero's own text rule is for its label line: a field's lines keep their own colour, centred
+   under the centred field. */
+.work-hero .in-place-error {
+  color: var(--danger);
+  text-align: center;
+}
+
+.work-hero .in-place-note {
+  text-align: center;
 }
 
 /* new: tabs are plain words; the chosen one gets a soft pill. */
