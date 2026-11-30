@@ -28,7 +28,8 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-002 F-003 F-009:", // 17 (12 to 22), waits for a pairing request to expire
     "on iPhone, the app switcher shows the privacy cover", // 2 (1 to 4)
     "on iPhone, the app switcher covers Settings", // 4 (3 to 6)
-    "F-427:", // 5 (3 to 8)
+    "F-427:",
+    "on iPhone, a bot's Tasks list", // 5 (3 to 8)
     "on iPhone, a dropped connection", // 6 (3 to 14)
     "F-068 F-073 F-097 F-106:", // 16, on one run
   ],
@@ -45,6 +46,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "on iPhone at the largest text size", // 12 (7 to 15), with the job's pairing
     "F-519:", // 13 (8 to 21)
     "F-014 F-027 F-244 F-399:", // new, not timed yet
+    "F-230 F-389 F-390:",
     "on iPhone, Use another gateway lets go", // new, not timed yet, before Settings forgets it
     "F-131 F-232 F-233 F-235 F-237:", // new, with the job's read-only pairing
     "on iPhone, Settings shows", // 17 (9 to 25)
@@ -56,7 +58,9 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-017:", // 13 (10 to 21)
     "F-557:", // 12 (8 to 15)
     "F-115:", // 13 (8 to 16)
-    "F-252:", // new, not timed yet, with the job's read pairing
+    "F-040 F-042 F-242:", // with the job's read pairing
+    "F-252: on iPhone, a bot's routines", // with the job's read pairing
+    "F-252: on iPhone, Next run",
   ],
   [
     "F-618:", // with the job's read-only pairing

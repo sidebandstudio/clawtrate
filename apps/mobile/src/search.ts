@@ -47,8 +47,8 @@ export type SearchDeps = {
 export type Search = ReturnType<typeof createSearch>;
 
 /** What a search's answers belong to: an answer from before a change of it is dropped. */
-const connectionKey = ({ status, gatewayUrl, scopes }: ConnectionState) =>
-  `${status}\n${gatewayUrl}\n${scopes.join(",")}`;
+const connectionKey = ({ status, gatewayUrl, scopes, connectedAt }: ConnectionState) =>
+  `${status}\n${gatewayUrl}\n${scopes.join(",")}\n${connectedAt}`;
 
 /** The same connection: the same gateway, in the same state, with the same access. */
 export const sameConnection = (a: ConnectionState, b: ConnectionState) =>
@@ -104,11 +104,11 @@ export function createSearch({ ask, read }: SearchDeps) {
   const connected = () => read().connection.status === "connected";
 
   async function searchMessages(gen: number, q: string) {
+    const on = state.on;
     setMessages(gen, () => ({ status: "searching" }));
     await lane;
     while (covered && gen === state.generation) await untilVisible();
-    if (gen !== state.generation) return;
-    const on = read().connection;
+    if (gen !== state.generation || !sameConnection(on, read().connection)) return;
     const asked = withDeadline(ask(q, null));
     lane = asked.then(
       () => {},
@@ -172,8 +172,8 @@ export function createSearch({ ask, read }: SearchDeps) {
 
   async function searchBot(gen: number, q: string, botId: string) {
     while (covered && gen === state.generation) await untilVisible();
-    if (gen !== state.generation) return;
     const on = state.on;
+    if (gen !== state.generation || !sameConnection(on, read().connection)) return;
     botState(gen, botId, { state: "pending" }, on);
     try {
       const reply = await withDeadline(ask(q, botId));

@@ -7,6 +7,7 @@
 // at the foot. Every word comes from `@clawtrate/ui/connect-words`, as on the
 // desktop, and nothing the gateway sent back shows a credential.
 
+import { GATEWAY_SWITCH_WAITING, validateGatewayUrl } from "@clawtrate/core";
 import type { ConnectionError, ConnectionState, DiscoveryState } from "@clawtrate/core";
 import { ENSEMBLE, showEnsemble } from "../presentation/ensemble.ts";
 import {
@@ -43,7 +44,8 @@ import { addressAttemptInProgress, addressSubmission } from "../address.ts";
 import { Creature } from "../components/Creature.tsx";
 import { EyeIcon } from "../components/icons.tsx";
 import { Button, Dot, Txt } from "../components/ui.tsx";
-import { checkPairing, forgetGateway } from "../gateway-actions.ts";
+import { savedConnectAddress } from "../host/gateways.ts";
+import { checkPairing } from "../gateway-actions.ts";
 import { APP_VERSION } from "../host/index.ts";
 import { localNetworkHint } from "../local-network.ts";
 import { useRuntime } from "../runtime.ts";
@@ -246,31 +248,28 @@ export function UseAnotherGateway({
   label?: string;
   testID?: string;
 }) {
-  const { client, send, drafts, attached, arrangements, reads } = useRuntime();
-  const [status, setStatus] = useState<"idle" | "forgetting" | "failed">("idle");
+  const { gateways } = useRuntime();
+  const [status, setStatus] = useState<"idle" | "forgetting" | "failed" | "waiting">("idle");
   const pending = useRef(false);
   const forget = async () => {
     if (pending.current) return;
     pending.current = true;
     setStatus("forgetting");
-    // Who the gateway is, as it was before the disconnect forgets it.
-    const gatewayId = client.state.connection.gatewayId;
-    const forgotten = await forgetGateway(send, gatewayUrl, onForgotten, {
-      // The words and the files written for it, how this phone arranged its bots, and what it
-      // read there.
-      forget: () => {
-        attached.forget();
-        arrangements.forget();
-        if (gatewayId !== null) reads.forget(gatewayId);
-        return drafts.forget();
-      },
-    });
+    const forgotten = gatewayUrl === null || (await gateways.remove(gatewayUrl, false));
+    if (forgotten) onForgotten();
     pending.current = false;
-    setStatus(forgotten ? "idle" : "failed");
+    setStatus(forgotten ? "idle" : gateways.status().problem === "waiting" ? "waiting" : "failed");
   };
   const forgetting = status === "forgetting";
   return (
     <View style={{ gap: S["space-2"] }}>
+      {status === "waiting" && (
+        <Failure
+          testID="forget-error"
+          title="Couldn't switch gateways"
+          message={GATEWAY_SWITCH_WAITING}
+        />
+      )}
       {status === "failed" && (
         <Failure testID="forget-error" title={W.forgetFailed} message={W.forgetAgain(label)} />
       )}
@@ -304,8 +303,10 @@ function errorFor(error: ConnectionError, url: string | null, redact: (text: str
 export function Welcome({
   onConnect,
   connection,
+  gatewayLink,
 }: {
   onConnect: () => void;
+  gatewayLink?: ReactNode;
   connection: ConnectionState;
 }) {
   const { send, redact } = useRuntime();
@@ -332,6 +333,7 @@ export function Welcome({
       <Txt size={S["text-sm"]} color="text-faint" style={{ textAlign: "center" }}>
         {W.hint}
       </Txt>
+      {gatewayLink}
       <Foot>{footWords("connect", connection, HOST)}</Foot>
     </Column>
   );
@@ -390,20 +392,28 @@ function Field({
 export function Address({
   connection,
   onBack,
+  gatewayLink,
+  adding = false,
+  onSubmitted,
 }: {
   connection: ConnectionState;
   onBack: () => void;
+  gatewayLink?: ReactNode;
+  adding?: boolean;
+  onSubmitted?: () => void;
 }) {
-  const { client, send, redact } = useRuntime();
+  const { client, send, redact, gateways } = useRuntime();
   const [editedUrl, setEditedUrl] = useState<string | null>(null);
-  const url = editedUrl ?? (connection.gatewayUrl ? addressWords(connection.gatewayUrl) : "");
+  const savedUrl = adding ? null : connection.gatewayUrl;
+  const url = editedUrl ?? (savedUrl ? addressWords(savedUrl) : "");
   const [token, setToken] = useState("");
   const [submitError, setSubmitError] = useState<{ title: string; message: string } | null>(null);
   const submitting = useRef(false);
-  const busy = addressAttemptInProgress(connection);
+  const busy = !adding && addressAttemptInProgress(connection);
   const submit = async () => {
-    if (submitting.current || addressAttemptInProgress(client.state.connection)) return;
-    const command = addressSubmission(connection.gatewayUrl, editedUrl, token);
+    if (submitting.current || (!adding && addressAttemptInProgress(client.state.connection)))
+      return;
+    const command = addressSubmission(savedUrl, editedUrl, token);
     if (!command) {
       setSubmitError(W.missingAddress);
       return;
@@ -414,7 +424,18 @@ export function Address({
     // secure field holds when it goes, and this token is not one to keep there.
     setToken("");
     try {
-      await send(command);
+      if (
+        adding &&
+        command.type === "connect" &&
+        gateways.store.settings(validateGatewayUrl(command.url))
+      )
+        throw new Error("This gateway is already saved. Choose it in Gateways.");
+      await send(
+        command.type === "connect" && command.url === savedUrl
+          ? { ...command, url: savedConnectAddress(savedUrl) }
+          : command,
+      );
+      onSubmitted?.();
     } catch (error) {
       setSubmitError({
         title: failureTitle(null),
@@ -426,7 +447,7 @@ export function Address({
   };
   const error = submitError
     ? { ...submitError, code: null }
-    : connection.error
+    : !adding && connection.error
       ? errorFor(connection.error, connection.gatewayUrl, redact)
       : null;
   return (
@@ -469,9 +490,10 @@ export function Address({
         onPress={submit}
         testID="connect-button"
       />
-      {!connection.gatewayUrl && (
+      {(adding || !connection.gatewayUrl) && (
         <Button label="Back" variant="quiet" large onPress={onBack} testID="address-back" />
       )}
+      {gatewayLink}
       <Txt size={S["text-sm"]} color="text-faint" style={{ textAlign: "center" }}>
         {W.hint}
       </Txt>
@@ -564,10 +586,12 @@ export function Setup({
   connection,
   discovery,
   onAnother,
+  gatewayLink,
 }: {
   connection: ConnectionState;
   discovery: DiscoveryState;
   onAnother: () => void;
+  gatewayLink?: ReactNode;
 }) {
   const { send, redact } = useRuntime();
   const loadingBots = connection.status === "connected" && discovery.status === "loading";
@@ -583,6 +607,7 @@ export function Setup({
         />
       )}
       <UseAnotherGateway gatewayUrl={connection.gatewayUrl} onForgotten={onAnother} />
+      {gatewayLink}
       <Foot>{footWords("connect", connection, HOST)}</Foot>
     </Column>
   );
@@ -591,9 +616,11 @@ export function Setup({
 export function Pairing({
   connection,
   onAnother,
+  gatewayLink,
 }: {
   connection: ConnectionState;
   onAnother: () => void;
+  gatewayLink?: ReactNode;
 }) {
   const { send, redact } = useRuntime();
   const { c } = useTheme();
@@ -716,6 +743,7 @@ export function Pairing({
         testID="check-now"
       />
       <UseAnotherGateway gatewayUrl={connection.gatewayUrl} onForgotten={onAnother} />
+      {gatewayLink}
       <Foot>{redact(footWords("pairing", connection, HOST))}</Foot>
     </Column>
   );
@@ -725,10 +753,12 @@ export function Protocol({
   connection,
   error,
   onAnother,
+  gatewayLink,
 }: {
   connection: ConnectionState;
   error: ConnectionError;
   onAnother: () => void;
+  gatewayLink?: ReactNode;
 }) {
   const { send, redact } = useRuntime();
   const retrying = connection.status === "connecting" || connection.status === "reconnecting";
@@ -761,6 +791,7 @@ export function Protocol({
         onForgotten={onAnother}
         testID="choose-another"
       />
+      {gatewayLink}
       <Foot>{redact(footWords("protocol", connection, HOST))}</Foot>
     </Column>
   );

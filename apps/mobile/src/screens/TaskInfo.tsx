@@ -159,8 +159,12 @@ function LevelTitle({ text, active }: { text: string; active: boolean }) {
   );
 }
 
+function fileName(name: string): string {
+  return name.replace(/\p{Bidi_Control}/gu, "");
+}
+
 function FileRow({
-  name,
+  name: rawName,
   detail,
   folder = false,
   onPress,
@@ -171,6 +175,7 @@ function FileRow({
   onPress: () => void;
 }) {
   const { c } = useTheme();
+  const name = fileName(rawName);
   const Icon = folder ? FolderIcon : FileIcon;
   return (
     <Pressable
@@ -408,7 +413,7 @@ function Reader({
   subscribe: Runtime["client"]["store"]["subscribe"];
   file: FileSelection;
   bot: Bot;
-  taskKey: string;
+  taskKey: string | null;
   list: TaskFileList | null;
   transcript: Transcript | undefined;
 }) {
@@ -434,7 +439,7 @@ function Reader({
   );
 
   const facts = value && "facts" in value ? value.facts : null;
-  const name = redact(facts?.name ?? file.name);
+  const name = fileName(redact(facts?.name ?? file.name));
   const size = facts?.size ?? file.size;
   const modified = facts?.updatedAt ?? file.updatedAt;
   const mimeType = facts?.mimeType ?? (value?.status === "content" ? value.mimeType : null);
@@ -496,7 +501,7 @@ function Reader({
   };
   return (
     <>
-      <Txt color="text-muted">{redact(facts?.path ?? file.path)}</Txt>
+      <Txt color="text-muted">{fileName(redact(facts?.path ?? file.path))}</Txt>
       {size !== null && <Txt color="text-muted">{formatSize(size)}</Txt>}
       {modified !== null && <Txt color="text-muted">Modified {stampTime(modified)}</Txt>}
       {mimeType && <Txt color="text-muted">{redact(mimeType)}</Txt>}
@@ -571,7 +576,7 @@ export function TaskInfo({
 }: {
   state: ClawtrateState;
   opened: GatewayStamp;
-  task: Task;
+  task?: Task;
   bot: Bot;
   transcript: Transcript | undefined;
   onClose: () => void;
@@ -583,12 +588,23 @@ export function TaskInfo({
   const current = useCallback(() => fileConnection(client.store.get(), opened), [client, opened]);
   const scope = { connectedAt: fileConnection(state, opened), current };
   const [sort, setSort] = useState<Sort>("modified");
-  const [folders, setFolders] = useState<{ path: string; name: string }[]>([]);
+  const [folders, setFolders] = useState<{ path: string; name: string }[]>(() =>
+    task ? [] : [{ path: "", name: "Files" }],
+  );
   const [pages] = useState(() => new Map<string, { connectedAt: number; page: WorkspacePage }>());
   const [file, setFile] = useState<FileSelection | null>(null);
   const version = transcript ? finishedChanges(transcript) : 0;
-  const load = useCallback(() => send({ type: "listTaskFiles", key: task.key }), [send, task.key]);
-  const listing = useFileRead<TaskFileList>(scope, load, version);
+  const taskKey = task?.key ?? null;
+  const load = useCallback(
+    () =>
+      taskKey === null ? Promise.resolve(null) : send({ type: "listTaskFiles", key: taskKey }),
+    [send, taskKey],
+  );
+  const listing = useFileRead<TaskFileList>(
+    task ? scope : { ...scope, connectedAt: null },
+    load,
+    version,
+  );
   const list = listing.value;
   const loadedAt = transcript?.loadedAt;
   const seenHistory = useRef(loadedAt);
@@ -605,11 +621,14 @@ export function TaskInfo({
   const workspace = `${bot.name}'s workspace`;
   const folder = folders.at(-1);
   const parent = file ? folder : folders.at(-2);
-  const back = file || folder ? `Back to ${parent?.name ?? "this task's files"}` : "Back to chat";
-  const parentBack = (file ? folders.at(-2) : folders.at(-3))?.name ?? "this task's files";
+  const start = task === undefined ? folder?.path === "" && !file : !file && !folder;
+  const returnTo = task === undefined ? "Back to profile" : "Back to chat";
+  const rootTitle = task === undefined ? "Files" : "this task's files";
+  const back = start ? returnTo : `Back to ${parent?.name ?? rootTitle}`;
+  const parentBack = (file ? folders.at(-2) : folders.at(-3))?.name ?? rootTitle;
   const goBack = () => {
     if (file) setFile(null);
-    else if (folder) {
+    else if (folder && !start) {
       pages.delete(folder.path);
       setFolders((previous) => previous.slice(0, -1));
     } else onClose();
@@ -642,14 +661,17 @@ export function TaskInfo({
                 : "task-info-details"
         }
       >
-        <LevelTitle text={redact(file?.name ?? folder?.name ?? task.title)} active={!preview} />
+        <LevelTitle
+          text={fileName(redact(file?.name ?? folder?.name ?? task?.title ?? "Files"))}
+          active={!preview}
+        />
         {file ? (
           <Reader
             scope={scope}
             subscribe={client.store.subscribe}
             file={file}
             bot={bot}
-            taskKey={task.key}
+            taskKey={taskKey}
             list={list}
             transcript={transcript}
           />
@@ -666,7 +688,7 @@ export function TaskInfo({
             pages={pages}
             preview={preview}
           />
-        ) : (
+        ) : task ? (
           <>
             <Txt>{redact(bot.name)}</Txt>
             {bot.model && <Txt color="text-muted">Model · {redact(bot.model)}</Txt>}
@@ -735,20 +757,26 @@ export function TaskInfo({
               onPress={() => openFolder("", workspace)}
             />
           </>
-        )}
+        ) : null}
       </ScrollView>
     </SafeAreaView>
   );
   return (
-    <View testID="task-info" accessibilityViewIsModal style={styles.overlay}>
+    <View testID={task ? "task-info" : "bot-files"} accessibilityViewIsModal style={styles.overlay}>
       <SwipeBack
         page={JSON.stringify([folder?.path, file?.source, file?.path])}
         left={left}
         onBack={goBack}
-        onPreview={file || folder ? undefined : onPreviewChat}
+        onPreview={start ? onPreviewChat : undefined}
         preview={
-          file || folder
-            ? () => page(parent, null, parent ? `Back to ${parentBack}` : "Back to chat", true)
+          !start
+            ? () =>
+                page(
+                  parent,
+                  null,
+                  parent && (task || parent.path !== "") ? `Back to ${parentBack}` : returnTo,
+                  true,
+                )
             : null
         }
       >

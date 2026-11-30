@@ -1,4 +1,4 @@
-// One usage read at a time for the app's one bridge session. A screen owns only its current answer.
+// One report at a time for the open Usage screen. The screen owns only its current answer.
 import {
   type BridgeCommand,
   type BridgeResultFor,
@@ -8,7 +8,10 @@ import {
   type UsageReport,
 } from "@clawtrate/core";
 
-type Send = <C extends BridgeCommand>(command: C) => Promise<BridgeResultFor<C>>;
+type Send = <C extends BridgeCommand>(
+  command: C,
+  current?: () => boolean,
+) => Promise<BridgeResultFor<C>>;
 type Request = { stamp: GatewayStamp; botId: string | null; period: UsagePeriod; timeZone: string };
 export type UsageResult<T> =
   | { status: "ready"; value: T }
@@ -64,21 +67,31 @@ async function result<T>(
 
 export function createUsageReader() {
   let pending = Promise.resolve();
+  // Provider limits belong to the connection and the last explicit refresh, independent of period.
+  let keptLimits: { key: string; result: UsageResult<ProviderLimits> } | undefined;
   return (
     send: Send,
     { stamp, botId, period, timeZone }: Request,
     current: () => boolean,
     safeError: (error: unknown) => string,
+    limitsKey?: string,
   ): Promise<UsageRead | null> => {
     const read = pending.then(async (): Promise<UsageRead | null> => {
       if (!current()) return null;
       const limits =
         botId === null
-          ? await result(() => send({ type: "readUsageLimits", stamp }), safeError)
+          ? keptLimits && keptLimits.key === limitsKey
+            ? keptLimits.result
+            : await result(() => send({ type: "readUsageLimits", stamp }), safeError)
           : null;
+      if (limits && limitsKey !== undefined) keptLimits = { key: limitsKey, result: limits };
       if (!current()) return null;
       const report = await result(
-        () => send({ type: "readUsage", stamp, botId, period, timeZone, detail: botId !== null }),
+        () =>
+          send(
+            { type: "readUsage", stamp, botId, period, timeZone, detail: botId !== null },
+            current,
+          ),
         safeError,
       );
       if (!current()) return null;
@@ -102,5 +115,3 @@ export function createUsageReader() {
     return read;
   };
 }
-
-export const readUsage = createUsageReader();

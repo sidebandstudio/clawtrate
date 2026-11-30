@@ -4,8 +4,7 @@
 // under the gateway's identity, so one gateway's never shows on another, and nothing is kept before
 // the gateway has named itself. A change is made as the desktop's own store makes it, and kept
 // before it shows, so one this phone couldn't keep says so. It is no credential, so it is kept in
-// the phone's settings beside what it read (`reads.ts`), for as many gateways; Use another gateway
-// forgets them, as it forgets the drafts.
+// the phone's settings beside what it read (`reads.ts`). Removing a gateway forgets its own.
 
 import {
   applySidebarChange,
@@ -15,7 +14,7 @@ import {
   type SidebarChange,
   type SidebarPrefs,
 } from "@clawtrate/core";
-import { MAX_READ_GATEWAYS, MAX_READ_KEY_CHARS, type ReadsStore } from "./reads.ts";
+import { MAX_READ_KEY_CHARS, withoutGateway, type ReadsStore } from "./reads.ts";
 
 /** Where the arrangements are kept on this device. */
 export const ARRANGEMENTS_KEY = "clawtrate.arrangements";
@@ -48,8 +47,8 @@ export type Arrangements = {
   get(gatewayId: string | null): SidebarPrefs | null;
   /** Apply a change to a gateway's arrangement; throws, changing nothing, if refused or not kept. */
   change(gatewayId: string, change: SidebarChange): void;
-  /** Forget every gateway's arrangement. */
-  forget(): void;
+  /** Forget this gateway's arrangement. With no id, clear the whole store. */
+  forget(gatewayId?: string): void;
   /** Called after each change to what `get` gives. */
   subscribe(listener: () => void): () => void;
 };
@@ -57,11 +56,12 @@ export type Arrangements = {
 const fits = (key: string) => key.length > 0 && key.length <= MAX_READ_KEY_CHARS;
 
 /** The arrangements kept on this device, read field by field, each as core reads the gateway's. */
-export function loadArrangements(store: ReadsStore): Kept {
+export function loadArrangements(store: ReadsStore, strict = false): Kept {
   let parsed: unknown;
   try {
     parsed = JSON.parse(store.get(ARRANGEMENTS_KEY) ?? "{}");
-  } catch {
+  } catch (error) {
+    if (strict) throw error;
     return {};
   }
   if (!parsed || typeof parsed !== "object") return {};
@@ -71,15 +71,7 @@ export function loadArrangements(store: ReadsStore): Kept {
     if (!fits(gatewayId) || typeof usedAt !== "number" || !Number.isFinite(usedAt)) continue;
     kept[gatewayId] = { usedAt, prefs: parseSidebar(prefs) };
   }
-  return newest(kept);
-}
-
-/** At most `MAX_READ_GATEWAYS`, the most recently changed kept. */
-function newest(kept: Kept): Kept {
-  const gateways = Object.entries(kept);
-  if (gateways.length <= MAX_READ_GATEWAYS) return kept;
-  gateways.sort((a, b) => b[1].usedAt - a[1].usedAt);
-  return Object.fromEntries(gateways.slice(0, MAX_READ_GATEWAYS));
+  return kept;
 }
 
 export function createArrangements(store: ReadsStore, clock = Date.now): Arrangements {
@@ -94,7 +86,7 @@ export function createArrangements(store: ReadsStore, clock = Date.now): Arrange
     change: (gatewayId, change) => {
       if (!fits(gatewayId)) return;
       const prefs = applyOwnChange(kept[gatewayId]?.prefs ?? parseSidebar({}), change);
-      const next = newest({ ...kept, [gatewayId]: { usedAt: clock(), prefs } });
+      const next = { ...kept, [gatewayId]: { usedAt: clock(), prefs } };
       try {
         store.set(ARRANGEMENTS_KEY, JSON.stringify(next));
       } catch {
@@ -102,13 +94,11 @@ export function createArrangements(store: ReadsStore, clock = Date.now): Arrange
       }
       show(next);
     },
-    forget: () => {
-      try {
-        store.set(ARRANGEMENTS_KEY, "{}");
-      } catch {
-        // Gone from this launch; the next forget or change writes over it.
-      }
-      show({});
+    forget: (gatewayId) => {
+      const next =
+        gatewayId === undefined ? {} : withoutGateway(loadArrangements(store, true), gatewayId);
+      store.set(ARRANGEMENTS_KEY, JSON.stringify(next));
+      show(next);
     },
     subscribe: (listener) => {
       listeners.add(listener);
