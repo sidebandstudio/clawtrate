@@ -302,6 +302,17 @@ test.beforeEach(() => {
   ownHosts = [];
   madeTasks = [];
 });
+// A device request another check's device left on screen, already settled on the gateway ("This
+// request is no longer pending."), covers the page and takes every click a check makes (#1374).
+// Whenever one is in the way, it is closed first. A request still pending is left to the check.
+test.beforeEach(async ({ page }) => {
+  await page.addLocatorHandler(
+    page.getByTestId("device-request").filter({ hasText: "This request is no longer pending." }),
+    async (dialog) => {
+      await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    },
+  );
+});
 // Playwright reads its fixtures from the first argument's pattern; this hook needs none.
 // eslint-disable-next-line no-empty-pattern
 test.afterEach(async ({}, testInfo) => {
@@ -984,9 +995,14 @@ test("the drawer is modal, and focus follows it across the docking width", async
   const work = page.getByTestId("work-panel");
   await expect(work).toHaveAttribute("role", "dialog");
   await expect(page.locator(".rail")).toHaveAttribute("inert", "");
-  // Tab from the pane's last control returns to its first.
+  // Tab from the pane's last control returns to its first. The last is whatever the open tab's
+  // panel ends with (a task's Model group, when its row reports one), found as the keyboard does.
   const close = page.getByRole("button", { name: "Close work panel" }).last();
-  await page.getByRole("tabpanel").focus();
+  const last = work
+    .locator('button:not([disabled]), [tabindex]:not([tabindex="-1"])')
+    .filter({ visible: true })
+    .last();
+  await last.focus();
   await page.keyboard.press("Tab");
   await expect(close).toBeFocused();
   await page.keyboard.press("Escape");

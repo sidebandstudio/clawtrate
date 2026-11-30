@@ -11,6 +11,8 @@ import type {
 } from "@clawtrate/core";
 import {
   browserUse,
+  gatewayStamp,
+  isActive,
   isSteerRow,
   isTerminal,
   lastSaidItem,
@@ -21,6 +23,15 @@ import {
   updateNoticeScope,
 } from "@clawtrate/core";
 import { refreshNoteWords } from "./StatusStrip.tsx";
+import {
+  changesHere,
+  recordedRunEffort,
+  recordRunEffort,
+  runEffortKey,
+  useModelChanges,
+  useRunEffortsVersion,
+} from "./task-model.ts";
+import { liveRead } from "./TaskModel.tsx";
 import {
   Fragment,
   useCallback,
@@ -46,6 +57,7 @@ import {
   TrailingCards,
 } from "./cards/index.ts";
 import { Composer, reachable, type NeedsYou, type Notice } from "./Composer.tsx";
+import { takeCardArrival } from "./notify.ts";
 import {
   currentRun,
   cutRow,
@@ -328,7 +340,7 @@ function TranscriptView({
   onAnnounce: (text: string) => void;
 }) {
   const reading = useReading();
-  const { bots, tasksByBot, connection, openclawUpdating } = useClawtrateState();
+  const { bots, tasksByBot, connection, openclawUpdating, discovery } = useClawtrateState();
   const starter = useMemo(() => starterOf(task, bots, tasksByBot), [task, bots, tasksByBot]);
   // The gateway's update notice is drawn as a line only in the main bot's main conversation (F-590).
   const noticeScope = useMemo(
@@ -342,6 +354,40 @@ function TranscriptView({
     [bots, tasksByBot, connection, openclawUpdating],
   );
   const openTask = useContext(OpenTaskContext);
+  // This device's changes to the task's model and effort (F-045): a grey line each, where the
+  // gateway took it, and the effort each turn asked for (F-044).
+  const allChanges = useModelChanges();
+  const changes = useMemo(
+    () =>
+      changesHere(
+        allChanges,
+        { key: task.key, botId: task.botId, sessionId: task.sessionId ?? null },
+        gatewayStamp(connection),
+      ),
+    [allChanges, task.key, task.botId, task.sessionId, connection],
+  );
+  // Each turn's effort, as recorded when this app first saw it under way, from a row read on the
+  // live connection: a turn it never saw running has none, and nothing relabels one later.
+  const read = liveRead(discovery.tasksRead, connection);
+  const taskEffort = task.effort ?? null;
+  useEffect(() => {
+    if (!read) return;
+    const where = { key: task.key, botId: task.botId, sessionId: task.sessionId ?? null };
+    for (const run of transcript.runs)
+      if (isActive(run.state)) recordRunEffort(runEffortKey(where, read, run.id), taskEffort);
+  }, [read, transcript.runs, task.key, task.botId, task.sessionId, taskEffort]);
+  const recorded = useRunEffortsVersion();
+  const runEfforts = useMemo(() => {
+    void recorded;
+    const where = { key: task.key, botId: task.botId, sessionId: task.sessionId ?? null };
+    const stamp = gatewayStamp(connection);
+    return new Map(
+      transcript.runs.map((run) => [
+        run.id,
+        recordedRunEffort(runEffortKey(where, stamp, run.id)) ?? null,
+      ]),
+    );
+  }, [recorded, transcript.runs, task.key, task.botId, task.sessionId, connection]);
   // The thread open over the transcript, and what opened it, for focus to go back to.
   const [thread, setThread] = useState<{ messageId: string; from: HTMLElement | null } | null>(
     null,
@@ -498,6 +544,22 @@ function TranscriptView({
   const rows: ReactNode[] = [];
   let previous: number | null = null;
   const endingsBefore = live.endingsBefore;
+  let changeAt = 0;
+  const changeLines = (until: number) => {
+    while (changeAt < changes.length && changes[changeAt]!.at <= until) {
+      const change = changes[changeAt++]!;
+      rows.push(
+        <p
+          className="event-line"
+          data-side="center"
+          data-testid="model-change"
+          key={`model-change-${change.id}`}
+        >
+          {change.text}
+        </p>,
+      );
+    }
+  };
   for (const item of items) {
     // A skill note folded into its run's line is drawn there (F-560).
     if (live.folded.has(item.id)) continue;
@@ -508,6 +570,7 @@ function TranscriptView({
       if (before) rows.push(...before);
     }
     const at = item.timestamp;
+    if (at !== null) changeLines(at);
     if (
       at !== null &&
       (previous === null || at - previous > STAMP_GAP_MS || daysAgo(previous, at) !== 0)
@@ -545,6 +608,7 @@ function TranscriptView({
   }
   const trailing = endingsBefore.get(null);
   if (trailing) rows.push(...trailing);
+  changeLines(Infinity);
 
   return (
     <div className="transcript-wrap">
@@ -567,6 +631,7 @@ function TranscriptView({
               lost={!liveOptions.current}
               readOnly={!liveOptions.interactive}
               effort={task.effort ?? null}
+              runEfforts={runEfforts}
               ctx={reading}
             >
               <WholeReadsProvider reads={wholeReads}>
@@ -1099,6 +1164,25 @@ export function Conversation({
     const oldest = transcript ? oldestPending(transcript, { canApprove, canAnswer }) : null;
     if (oldest) focusPending(oldest);
   }, [transcript, canApprove, canAnswer]);
+  // A chosen notification's card (notifications.md, section 4): once the task holds a card that
+  // waits, it comes into view and takes focus, as Review does. The wait ends with another task,
+  // or once the task is read and no longer waits.
+  const cardArrival = useRef<string | null>(null);
+  const arrivalKey = task?.key ?? null;
+  const taskWaits = task?.status === "waiting";
+  useEffect(() => {
+    if (arrivalKey !== null && takeCardArrival(arrivalKey)) cardArrival.current = arrivalKey;
+    if (cardArrival.current === null) return;
+    if (cardArrival.current !== arrivalKey) {
+      cardArrival.current = null;
+      return;
+    }
+    const oldest = transcript ? oldestPending(transcript, { canApprove, canAnswer }) : null;
+    if (oldest) {
+      cardArrival.current = null;
+      requestAnimationFrame(() => focusPending(oldest));
+    } else if (transcript?.status === "ready" && !taskWaits) cardArrival.current = null;
+  });
   // The status line brings the running action's card into view and focuses its line (7.8).
   const onShowAction = useCallback(
     (callId: string) => showAction(callId, sectionRef.current ?? document),

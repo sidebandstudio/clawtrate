@@ -152,6 +152,12 @@ const ALLOWED: Record<string, string> = {
     "the empty list while the stop is sent; the answer replaces it, never grows it",
   "packages/core/src/computer.ts:stopTask>stop.runIds":
     "one answer; the runs it names, cut to `MAX_STOPPED_RUNS` before they are kept in the pane",
+  "packages/core/src/notifications.ts:createNotifier>held":
+    "at most `MAX_NOTICES_HELD` task keys with a timer and their notice each, until the timer fires or the task's status changes",
+  "apps/desktop/src/main/notifications.ts:startNotifications>off":
+    "at most `MAX_NOTIFICATIONS_OFF` bot ids of at most `MAX_NOTIFY_BOT_ID_CHARS`; a switch beyond it is refused",
+  "apps/desktop/src/main/notifications.ts:startNotifications>shown":
+    "at most `MAX_NOTICES_SHOWN` notifications, the oldest closed first; each goes when chosen, closed or failed",
   "packages/core/src/routines.ts:initialRoutinesState.routines":
     "the empty list before the first read; the state replaces it, never grows it",
   "packages/core/src/accounts.ts:initialAccountsState.accounts":

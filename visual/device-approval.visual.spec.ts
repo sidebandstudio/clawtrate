@@ -622,6 +622,7 @@ const offerRequest = (page: Page) =>
         prompt: id,
         error: null,
         listedOn: 1,
+        approvals: s.deviceRequests?.approvals ?? 0,
       },
     }));
   });

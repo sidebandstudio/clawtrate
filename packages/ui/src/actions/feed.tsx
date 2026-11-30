@@ -95,6 +95,8 @@ export type FeedRef =
       pictures?: ChatPicture[];
       /** The other files it carried, drawn under them (F-115). */
       files?: ChatFile[];
+      /** When the message that carried the files was sent, for the pane's "Sent by … at". */
+      sentAt?: number | null;
     }
   | { t: "preamble"; preamble: Preamble }
   | { t: "reply"; run: Run }
@@ -313,7 +315,10 @@ export function placeFiles(
     const at = bubbleOf(entries, file.messageId);
     const entry = entries[at];
     if (entry?.type !== "bubble" || entry.ref.t !== "text") continue;
-    entries[at] = { ...entry, ref: { ...entry.ref, files: [...(entry.ref.files ?? []), file] } };
+    entries[at] = {
+      ...entry,
+      ref: { ...entry.ref, files: [...(entry.ref.files ?? []), file], sentAt: item.timestamp },
+    };
     placed.add(file);
   }
   return placed;
@@ -630,6 +635,7 @@ export function ActionScope({
   lost,
   readOnly,
   effort = null,
+  runEfforts,
   ctx: given,
   children,
 }: {
@@ -640,6 +646,8 @@ export function ActionScope({
   readOnly: boolean;
   /** The reasoning effort the task asks for, for the run line's record. */
   effort?: string | null;
+  /** The effort each run asked for, by run id, as recorded when it was first seen under way (F-044). */
+  runEfforts?: ReadonlyMap<string, string | null>;
   ctx: ReadingContext;
   children: ReactNode;
 }) {
@@ -874,9 +882,20 @@ export function ActionScope({
       lost,
       readOnly,
       effort,
+      ...(runEfforts ? { runEfforts } : {}),
       arriving: () => drawn.current,
     };
-  }, [taskKey, transcript.runs, transcript.sessionKey, ctx, rawState, lost, readOnly, effort]);
+  }, [
+    taskKey,
+    transcript.runs,
+    transcript.sessionKey,
+    ctx,
+    rawState,
+    lost,
+    readOnly,
+    effort,
+    runEfforts,
+  ]);
 
   useKeepFocus(env.stepOf);
   // Cards drawn with the feed's first drawing are not arrivals; later ones are.
@@ -1026,7 +1045,7 @@ function GroupView({
               </Bubble>
               <CutNotice text={ref.text} cut={ref.cut} />
               {ref.pictures && <BubblePictures pictures={ref.pictures} />}
-              {ref.files && <BubbleFiles files={ref.files} />}
+              {ref.files && <BubbleFiles files={ref.files} sentAt={ref.sentAt ?? null} />}
             </MessageUnit>
           );
         case "preamble":
@@ -1087,9 +1106,9 @@ function BubblePictures({ pictures }: { pictures: ChatPicture[] }) {
   return env ? <Pictures taskKey={env.taskKey} pictures={pictures} /> : null;
 }
 
-function BubbleFiles({ files }: { files: ChatFile[] }) {
+function BubbleFiles({ files, sentAt }: { files: ChatFile[]; sentAt: number | null }) {
   const env = useContext(ActionEnvContext);
-  return env ? <BotFiles taskKey={env.taskKey} files={files} /> : null;
+  return env ? <BotFiles taskKey={env.taskKey} files={files} sentAt={sentAt} /> : null;
 }
 
 /** The pictures and files of an item that no bubble of it draws: under the turn, in their order. */
@@ -1100,7 +1119,7 @@ export function TurnPictures({ taskKey, item }: { taskKey: string; item: Transcr
   return (
     <>
       <Pictures taskKey={taskKey} pictures={rest} />
-      <BotFiles taskKey={taskKey} files={files} />
+      <BotFiles taskKey={taskKey} files={files} sentAt={item.timestamp} />
     </>
   );
 }

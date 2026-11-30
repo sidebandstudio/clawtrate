@@ -278,6 +278,28 @@ export const MAX_TASK_LINE_CHARS = 1_024;
 /** Connection and discovery messages, and the approve commands shown. */
 export const MAX_MESSAGE_LINE_CHARS = 2_048;
 
+// Connect a phone (`phone-code.ts`, F-506): a code is never in state; these bound what the
+// screen is given and keeps while it is open.
+
+/** How long a code may live as the gateway gives it: OpenClaw's codes live 10 minutes. */
+export const MAX_PHONE_CODE_LIFE_MS = 11 * 60_000;
+/**
+ * The longest setup code taken from the gateway; OpenClaw's are a few hundred characters. No more
+ * than the QR can draw with its envelope (`toqr` draws about 2,900 such characters).
+ */
+export const MAX_PHONE_CODE_CHARS = 2048;
+/**
+ * Reads of a code's use that may fail in a row before the code is taken off the screen: past
+ * them, Clawtrate can no longer tell whether it was used.
+ */
+export const MAX_PHONE_CODE_READ_FAILURES = 3;
+/** The longest setup id or device id kept from the gateway. */
+export const MAX_PHONE_CODE_ID_CHARS = 128;
+/** The longest device name shown, after control and format characters are removed. */
+export const MAX_PHONE_CODE_NAME_CHARS = 64;
+/** The longest host name shown for the code's address. */
+export const MAX_PHONE_CODE_HOST_CHARS = 253;
+
 // Counts ---------------------------------------------------------------------------
 
 /**
@@ -894,6 +916,7 @@ const connection = object<ConnectionState>()({
   error: connectionError,
   retryAt: NUMBER,
   connectedAt: NUMBER,
+  hello: NUMBER,
   restart: ENUM,
   target: NUMBER,
   paired: FLAG,
@@ -910,6 +933,7 @@ const discovery = object<DiscoveryState>()({
   detail: text(MAX_MESSAGE_LINE_CHARS),
   partial: FLAG,
   tasksRead: object<ReadStamp>()({ gatewayId: ID, target: NUMBER, connectedAt: NUMBER }),
+  botsRead: object<ReadStamp>()({ gatewayId: ID, target: NUMBER, connectedAt: NUMBER }),
 });
 const bot = flagged<Bot>()({
   id: ID,
@@ -1005,6 +1029,7 @@ export const DEVICE_REQUESTS: Bound = object<DeviceRequestsState>()({
   prompt: ID,
   error: text(MAX_MESSAGE_LINE_CHARS),
   listedOn: NUMBER,
+  approvals: NUMBER,
 });
 const task = flagged<Task>()({
   key: ID,

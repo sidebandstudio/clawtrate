@@ -61,7 +61,12 @@ import {
 import { NO_REPLY_WRITTEN, startedTaskReply } from "./scripts.ts";
 import { FILES_BOT, PICTURE_PATH, trailMap } from "./seed-files.ts";
 import {
+  ATTACH_CODE,
+  ATTACH_CODE_PATH,
   ATTACH_NOTE,
+  ATTACH_PAGE,
+  ATTACH_PAGE_PATH,
+  ATTACH_PAGE_TEXT,
   ATTACH_PDF_PATH,
   ATTACH_TEXT,
   ATTACH_TEXT_PATH,
@@ -4631,6 +4636,56 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
           `^/api/chat/media/outgoing/${encodeURIComponent(key)}/${String(files[0]!.artifactId).slice(-36)}/full\\?mediaTicket=${shape().mediaTicket}$`,
         ).test(String(download.url)),
         `the download's path: ${String(download.url)}`,
+      );
+    },
+  },
+  {
+    name: "a page and the loop's legs a bot attaches with MEDIA: lines",
+    covers: ["#attach-page"],
+    run: async (h) => {
+      const key = await h.session(FILES_BOT, "attach-page");
+      const view = await h.run("plain", key, "#attach-page");
+      const write = (path: string, content: string) => ({
+        name: "write",
+        args: { path, content },
+        isError: false,
+        content: (texts: string[], where: string) =>
+          expect(
+            texts.length === 1 &&
+              texts[0]!.startsWith(`Successfully wrote ${content.length} bytes`),
+            `${where} text: ${texts.join(" ")}`,
+          ),
+        details: (details: JsonRecord | undefined, where: string) =>
+          same(typeof details?.changed, "boolean", `${where} changed`),
+        title: `Write to ${path} (${content.length} chars)`,
+      });
+      view.expectCalls([
+        write(ATTACH_PAGE_PATH, ATTACH_PAGE),
+        write(ATTACH_CODE_PATH, ATTACH_CODE),
+      ]);
+      view.expectEnd("final", ATTACH_PAGE_TEXT);
+      // As for #attach: the blocks are written into the row just after the run ends.
+      let content: JsonRecord[] = [];
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        const history = await h
+          .op("plain")
+          .request<{ messages: JsonRecord[] }>("chat.history", { sessionKey: key });
+        const last = history.messages.at(-1);
+        content = Array.isArray(last?.content) ? (last.content as JsonRecord[]) : [];
+        if (content.some((part) => part.type === "attachment")) break;
+        await sleep(500);
+      }
+      same(content[0], { type: "text", text: ATTACH_PAGE_TEXT }, "the answer's text");
+      same(
+        content
+          .slice(1)
+          .map((block) => rec(block.attachment))
+          .map((file) => [file.kind, file.label, file.mimeType, file.sizeBytes]),
+        [
+          ["document", "ridge-loop.html", "text/html", ATTACH_PAGE.length],
+          ["document", "legs.json", "application/json", ATTACH_CODE.length],
+        ],
+        "the answer's files",
       );
     },
   },

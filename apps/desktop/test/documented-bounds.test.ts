@@ -47,16 +47,20 @@ import {
   ACCOUNT_STATUS_WAIT_MS,
   FIRST_BOT_ACCOUNT_CHECK_MS,
   FIRST_BOT_PROBE_MS,
+  UNLOCK_NEWER_READ_WAIT_MS,
 } from "../../../packages/core/src/accounts.ts";
 import * as actions from "../../../packages/core/src/actions.ts";
 import * as attachments from "../../../packages/core/src/attachments.ts";
 import * as bounds from "../../../packages/core/src/bounds.ts";
 import * as bridge from "../../../packages/core/src/bridge.ts";
+import * as chatFiles from "../../../packages/core/src/chat-files.ts";
 import * as client from "../../../packages/core/src/client.ts";
 import * as computer from "../../../packages/core/src/computer.ts";
 import * as computerLimits from "../../../packages/core/src/computer-limits.ts";
 import * as files from "../../../packages/core/src/files.ts";
 import * as mapping from "../../../packages/core/src/mapping.ts";
+import * as notifications from "../../../packages/core/src/notifications.ts";
+import * as pictures from "../../../packages/core/src/pictures.ts";
 import * as runs from "../../../packages/core/src/runs.ts";
 import * as search from "../../../packages/core/src/search.ts";
 import * as stateBounds from "../../../packages/core/src/state-bounds.ts";
@@ -121,6 +125,7 @@ it("F-504: the first bot's setup documents its waiting limits", () => {
 it("#1008: a sign-in's confirmation documents its wait", () => {
   expect(lastCell("Sign-in confirmation")).toBe(written(ACCOUNT_STATUS_WAIT_MS));
   expect(lastCell("Where a sign-in landed")).toBe(written(ACCOUNT_LANDED_WAIT_MS));
+  expect(lastCell("Unlock's newer read")).toBe(written(UNLOCK_NEWER_READ_WAIT_MS));
 });
 
 /** The bound at `path` beneath `bound`: field names, `item` for a list's item, `value` for a map's. */
@@ -359,11 +364,14 @@ const constantModules = {
   attachments,
   bounds,
   bridge,
+  chatFiles,
   client,
   computer,
   computerLimits,
   files,
   mapping,
+  notifications,
+  pictures,
   runs,
   search,
   stateBounds,
