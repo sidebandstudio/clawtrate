@@ -18,7 +18,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
-import { botListStamp, editStamp, type ShownStamp } from "../stamp.ts";
+import { botListStamp, editStamp, sameShown, type ShownStamp } from "../stamp.ts";
 import { AdminBar, GrantedBar, Note, useGranted } from "./parts.tsx";
 import { clock } from "./words.ts";
 
@@ -151,9 +151,9 @@ export function BotInstructions({
   const title = useRef<HTMLHeadingElement>(null);
   const state = useClawtrateState();
   const online = connection.status === "connected";
-  // Where the page was read: the bot list's own read when the page opened (or its first, once the
-  // live connection's arrives). Every read and save goes there only, and a save checks at its press
-  // that the bot list shown is still that read (`editStamp`). With none, nothing is offered.
+  // Where the page was read: the bot list's own read (below, which one). Every read and save goes
+  // there only, and a save checks at its press that the bot list shown is still that read
+  // (`editStamp`). With none, nothing is offered.
   const listed = botListStamp(connection, state.discovery);
   const [opened, setOpened] = useState<ShownStamp | null>(() => listed);
   const stamp = useMemo<GatewayStamp | null>(
@@ -177,11 +177,6 @@ export function BotInstructions({
   );
   const [outcomes, setOutcomes] = useState<Partial<Record<InstructionFile, Outcome>>>({});
   const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    if (opened !== null || listed === null) return;
-    setOpened(listed);
-    setDrafts(kept.get(draftKey(listed.gatewayId, botId)) ?? {});
-  }, [opened, listed, botId]);
   // An answer counts only while this page stands.
   const live = useRef(true);
   useEffect(() => {
@@ -218,6 +213,17 @@ export function BotInstructions({
     const draft = draftOf(read);
     return !draft.base.tooLong && draft.text !== draft.base.text;
   });
+  // The page takes the live connection's bot list read when it has none, and a newer one (after
+  // admin access was granted, say) while nothing typed waits to be saved; text typed on one read
+  // is only ever sent on that read.
+  const unsaved = changed.length > 0;
+  useEffect(() => {
+    if (listed === null || saving) return;
+    if (opened !== null && (sameShown(opened, listed) || unsaved)) return;
+    setOpened(listed);
+    if (opened?.gatewayId !== listed.gatewayId)
+      setDrafts(kept.get(draftKey(listed.gatewayId, botId)) ?? {});
+  }, [opened, listed, botId, saving, unsaved]);
 
   /** Save one file over `base`, and say what its read-back showed. */
   const saveFile = async (

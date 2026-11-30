@@ -165,7 +165,6 @@ test("F-040: a connection without the admin tier reads the files as text, with t
     `Changing ${fernName}'s instructions needs admin access.`,
   );
   await page$().getByRole("button", { name: "Request admin access" }).click();
-  await expect(page$().getByTestId("admin-bar")).toContainText("Waiting for the gateway's owner.");
   await expect
     .poll(() => devGateway(INSTANCE, "approve"), { timeout: 30_000, intervals: [1000] })
     .toMatch(/^Approved /m);

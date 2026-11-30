@@ -15,7 +15,10 @@ type Fixture = {
   clawtrateFixture: {
     sent: Array<Record<string, unknown>>;
     setState(
-      change: (state: { discovery: { botsRead: { gatewayId: string | null } | null } }) => unknown,
+      change: (state: {
+        connection: { connectedAt: number | null };
+        discovery: { botsRead: { gatewayId: string | null; connectedAt: number | null } | null };
+      }) => unknown,
     ): void;
   };
 };
@@ -35,6 +38,21 @@ const writes = (page: Page) =>
     (window as unknown as Fixture).clawtrateFixture.sent
       .filter((each) => each.type === "writeBotInstruction")
       .map((each) => ({ ...each })),
+  );
+/** A new connection to the same gateway, and its bot list read (admin granted, say). */
+const newRead = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as Fixture).clawtrateFixture.setState((state) => {
+      const at = (state.connection.connectedAt ?? 0) + 1;
+      return {
+        ...state,
+        connection: { ...state.connection, connectedAt: at },
+        discovery: {
+          ...state.discovery,
+          botsRead: { ...state.discovery.botsRead!, connectedAt: at },
+        },
+      };
+    }),
   );
 const row = (page: Page) => page.locator("[data-bs='instructions']");
 const open = async (page: Page, query: string) => {
@@ -230,6 +248,19 @@ test.describe("bot instructions behaviour", () => {
     );
     await expect(soul(page)).toHaveValue("Brisk and exact.\n");
     expect(await writes(page)).toEqual([]);
+  });
+
+  test("F-040: a page with nothing typed takes a newer read of the bot list, and saves on it", async ({
+    page,
+  }) => {
+    await open(page, ADMIN);
+    await newRead(page);
+    await soul(page).fill("Brisk and exact.\n");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByTestId("instructions-SOUL.md").getByRole("status")).toContainText(
+      "SOUL.md: Written",
+    );
+    expect(await writes(page)).toHaveLength(1);
   });
 
   test("F-040: below admin nothing is offered for editing, and the reason is behind the i", async ({
