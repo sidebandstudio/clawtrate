@@ -2384,8 +2384,9 @@ textarea {
   list-style: none;
 }
 
-/* Manual order: where a dragged bot will land. */
-.bot-group[data-drop]::before {
+/* Your order (F-624): where a dragged bot will land. */
+.bot-group[data-drop]::before,
+.pin-grid > li[data-drop]::before {
   content: "";
   position: absolute;
   right: 12px;
@@ -2403,8 +2404,57 @@ textarea {
   bottom: -2px;
 }
 
-.bot[draggable="true"] {
-  cursor: grab;
+/* Beside a pinned picture in the grid; between the pictures in the rail of pictures. */
+.pin-grid > li {
+  position: relative;
+}
+
+.pin-grid > li[data-drop]::before {
+  top: 8px;
+  right: auto;
+  bottom: 8px;
+  left: auto;
+  width: 2px;
+  height: auto;
+}
+
+.pin-grid > li[data-drop="before"]::before {
+  left: -2px;
+}
+
+.pin-grid > li[data-drop="after"]::before {
+  right: -2px;
+}
+
+.rail[data-width="pictures"] .pin-grid > li[data-drop]::before {
+  top: auto;
+  right: 12px;
+  bottom: auto;
+  left: 12px;
+  width: auto;
+  height: 2px;
+}
+
+.rail[data-width="pictures"] .pin-grid > li[data-drop="before"]::before {
+  top: -2px;
+}
+
+.rail[data-width="pictures"] .pin-grid > li[data-drop="after"]::before {
+  bottom: -2px;
+}
+
+/* The row being dragged follows the pointer, raised over the others. */
+[data-drag-item][data-dragged] {
+  z-index: 2;
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-raised);
+  pointer-events: none;
+}
+
+.bot-list[data-dragging] {
+  cursor: grabbing;
+  user-select: none;
 }
 
 .menu-item-text {

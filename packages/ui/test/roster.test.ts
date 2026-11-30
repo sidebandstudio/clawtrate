@@ -1,6 +1,13 @@
 import type { Bot, Task } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { arrange, readRoster, rosterKey, rosterScope, type RosterPrefs } from "../src/roster.ts";
+import {
+  arrange,
+  readRoster,
+  rosterKey,
+  rosterScope,
+  SORT_ORDERS,
+  type RosterPrefs,
+} from "../src/roster.ts";
 
 const bot = (id: string, name: string, isDefault = false): Bot => ({
   id,
@@ -64,6 +71,39 @@ describe("F-031 F-266: the rail's order", () => {
   it("F-266: the manual order holds, and bots it does not know follow in the gateway's order", () => {
     const arranged = arrange(BOTS, TASKS, prefs({ sort: "manual", manual: ["pip", "otto"] }));
     expect(names(arranged.list)).toEqual(["Pip", "Otto", "juniper", "Marlow"]);
+  });
+
+  it("F-624: the sort offers Your order; another sort keeps the order, and Your order brings it back", () => {
+    expect(SORT_ORDERS.map((order) => order.label)).toEqual([
+      "Recent activity",
+      "Name",
+      "Your order",
+    ]);
+    const mine = ["pip", "main", "otto", "marlow"];
+    expect(names(arrange(BOTS, TASKS, prefs({ sort: "name", manual: mine })).list)).toEqual([
+      "juniper",
+      "Marlow",
+      "Otto",
+      "Pip",
+    ]);
+    expect(names(arrange(BOTS, TASKS, prefs({ sort: "manual", manual: mine })).list)).toEqual([
+      "Pip",
+      "juniper",
+      "Otto",
+      "Marlow",
+    ]);
+  });
+
+  it("F-624: in your order a bot made later goes last, and a bot that is gone leaves no gap", () => {
+    const later = [...BOTS, bot("quill", "Quill")];
+    const order = ["pip", "gone", "main", "otto", "marlow"];
+    expect(names(arrange(later, TASKS, prefs({ sort: "manual", manual: order })).list)).toEqual([
+      "Pip",
+      "juniper",
+      "Otto",
+      "Marlow",
+      "Quill",
+    ]);
   });
 
   it("F-027: hidden bots leave the list and the pins, and are kept apart", () => {

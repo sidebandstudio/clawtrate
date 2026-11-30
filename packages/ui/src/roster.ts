@@ -13,13 +13,14 @@
 // moves to the identity. An arrangement saved before it was kept per gateway
 // names no gateway, so it is ignored and left where it is.
 
-import type {
-  Bot,
-  ConnectionState,
-  SidebarChange,
-  SidebarPrefs,
-  SidebarState,
-  Task,
+import {
+  movedIn,
+  type Bot,
+  type ConnectionState,
+  type SidebarChange,
+  type SidebarPrefs,
+  type SidebarState,
+  type Task,
 } from "@clawtrate/core";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { readPreference, writePreference } from "./preferences.ts";
@@ -29,7 +30,7 @@ export type SortOrder = "recent" | "name" | "manual";
 export const SORT_ORDERS: Array<{ id: SortOrder; label: string }> = [
   { id: "recent", label: "Recent activity" },
   { id: "name", label: "Name" },
-  { id: "manual", label: "Manual" },
+  { id: "manual", label: "Your order" },
 ];
 
 export type RosterPrefs = {
@@ -142,14 +143,12 @@ function applyLocal(prefs: RosterPrefs, change: SidebarChange): RosterPrefs {
           ? [...new Set([...prefs.hidden, change.botId])]
           : prefs.hidden.filter((x) => x !== change.botId),
       };
-    case "move": {
-      const order = [...prefs.manual];
-      for (const id of change.shown) if (!order.includes(id)) order.push(id);
-      const without = order.filter((id) => id !== change.botId);
-      const at = change.before === null ? -1 : without.indexOf(change.before);
-      without.splice(at === -1 ? without.length : at, 0, change.botId);
-      return { ...prefs, manual: without };
-    }
+    case "move":
+      // As the gateway applies it (`applySidebarChange`): pinned bots among themselves.
+      if (!change.pinned) return { ...prefs, manual: movedIn(prefs.manual, change) };
+      return prefs.pinned.includes(change.botId)
+        ? { ...prefs, pinned: movedIn(prefs.pinned, change) }
+        : prefs;
     case "section": {
       const sections = prefs.sections
         .map((section) => ({ ...section, bots: section.bots.filter((x) => x !== change.botId) }))
@@ -297,10 +296,17 @@ export function useRoster(
       (id: string, hide: boolean) => apply({ op: "hide", botId: id, hidden: hide }),
       [apply],
     ),
-    /** Move a bot before another in the manual order (null: to the end); `shown` is the list as shown. */
+    /**
+     * Move a bot before another in the manual order (null: to the end); `shown` is the list as
+     * shown. `how`: among the pinned bots, from another sort's order, and the gateway's bots now.
+     */
     move: useCallback(
-      (id: string, before: string | null, shown: string[]) =>
-        apply({ op: "move", botId: id, before, shown }),
+      (
+        id: string,
+        before: string | null,
+        shown: string[],
+        how: { pinned?: boolean; restart?: boolean; known?: string[] } = {},
+      ) => apply({ op: "move", botId: id, before, shown, ...how }),
       [apply],
     ),
     moveToSection: useCallback(
