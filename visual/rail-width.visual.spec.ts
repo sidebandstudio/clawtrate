@@ -224,6 +224,48 @@ test.describe("the sidebar's width, desktop", () => {
     expect(await kept(page)).toBeNull();
   });
 
+  test("#792: a drag that crosses the rail of pictures and ends where it began leaves the width as it was", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    const box = (await edge(page).boundingBox())!;
+    const start = box.x + box.width / 2;
+    await drag(page, 100, { release: false });
+    await expect.poll(() => railWidth(page)).toBe(72);
+    await page.mouse.move(start - 72, 400, { steps: 4 });
+    await expect.poll(() => railWidth(page)).toBe(208);
+    await page.mouse.move(start, 400, { steps: 4 });
+    await page.mouse.up();
+    await expect(page.locator(".shell")).not.toHaveAttribute("data-resizing");
+    await expect.poll(() => railWidth(page)).toBe(280);
+    await expect(edge(page)).toHaveAttribute("aria-valuenow", "280");
+    expect(
+      await page.evaluate(() =>
+        (document.querySelector(".shell") as HTMLElement).style.getPropertyValue("--rail"),
+      ),
+    ).toBe("");
+    expect(await kept(page)).toBeNull();
+  });
+
+  test("#792: a drag the window ends by going to one pane keeps nothing and leaves no width behind", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await drag(page, 100, { release: false });
+    await expect.poll(() => railWidth(page)).toBe(72);
+    await page.mouse.move(400, 400, { steps: 8 });
+    await expect.poll(() => railWidth(page)).toBe(400);
+    // The window narrows to one pane before the pointer is let go: the edge is gone.
+    await page.setViewportSize({ width: 600, height: 700 });
+    await expect(edge(page)).toHaveCount(0);
+    await page.mouse.up();
+    await expect(page.locator(".shell")).not.toHaveAttribute("data-resizing");
+    await page.setViewportSize({ width: 800, height: 700 });
+    await expect.poll(() => railWidth(page)).toBe(248);
+    await expect(edge(page)).toHaveAttribute("aria-valuenow", "248");
+    expect(await kept(page)).toBeNull();
+  });
+
   test("#792: a kept width leaves the conversation its room in a smaller window", async ({
     page,
   }) => {
