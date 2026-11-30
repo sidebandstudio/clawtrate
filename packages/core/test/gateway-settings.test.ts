@@ -142,6 +142,18 @@ describe("#794: OpenClaw's settings: changes that restart wait for one Save and 
     expect(state()?.staged).toEqual([]);
   });
 
+  it("a second edit after another device's change keeps the first baseline, so Save still sees it", async () => {
+    const { client, fake, stamp, state } = await settings();
+    await client.changeGatewaySetting("gateway.port", 18800, stamp);
+    otherDeviceWrites(fake, (config) => {
+      (config.gateway as Config).port = 18810;
+    });
+    await client.changeGatewaySetting("gateway.port", 18801, stamp);
+    expect(state()?.staged[0]?.baseline).toEqual({ value: 18790, set: true });
+    await expect(client.saveGatewaySettings(stamp)).rejects.toThrow(SINCE_CHANGED);
+    expect(fake.gateway.calls("config.patch")).toHaveLength(0);
+  });
+
   it("two restart changes go in one write with a fresh hash, and read back applied after the restart", async () => {
     const { client, fake, stamp, state } = await settings();
     await client.changeGatewaySetting("gateway.controlUi.basePath", "/c794", stamp);
