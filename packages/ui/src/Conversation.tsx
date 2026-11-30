@@ -4,6 +4,7 @@ import type {
   ConnectionState,
   DiscoveryState,
   HostInfo,
+  OutgoingMessage,
   Run,
   Task,
   Transcript,
@@ -11,15 +12,19 @@ import type {
 } from "@clawtrate/core";
 import {
   browserUse,
+  isSteerRow,
   isTerminal,
   lastSaidItem,
   LIVE_UPDATES_NOT_STARTED,
+  noReplyWords,
   replyAwaited,
+  unansweredMessage,
   updateNoticeLine,
   updateNoticeScope,
 } from "@clawtrate/core";
 import { refreshNoteWords } from "./StatusStrip.tsx";
 import {
+  Fragment,
   useCallback,
   useContext,
   useEffect,
@@ -45,9 +50,11 @@ import {
 import { Composer, reachable, type NeedsYou, type Notice } from "./Composer.tsx";
 import {
   currentRun,
+  endingPlace,
   outgoingBubbles,
   saidErrorRow,
   statusLineFor,
+  steersOutside,
   userMessageAfter,
   type StatusLineView,
 } from "./live.ts";
@@ -68,8 +75,15 @@ import { ArrowDownIcon, BackIcon, PanelIcon, ScreenIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
 import { UpdateLine } from "./UpdateLine.tsx";
 import { SkillNoteLine, type SkillNoteItem } from "./SkillNotes.tsx";
-import { Markdown } from "./Markdown.tsx";
-import { itemText, MessageProvider, MessageUnit, ReplyQuote, ThreadView } from "./Messages.tsx";
+import {
+  itemText,
+  MessageProvider,
+  MessageUnit,
+  ReplyQuote,
+  ThreadView,
+  userCut,
+} from "./Messages.tsx";
+import { CutMarkdown, CutNotice, cutOf, useWholeReads, WholeReadsProvider } from "./whole-text.tsx";
 import { SentFiles } from "./SentFiles.tsx";
 import { TEXT_BLOCKS } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
@@ -82,11 +96,14 @@ import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx
 function Turn({
   taskKey,
   item,
+  steered = item.steered === true,
   incomplete = false,
   starter = null,
 }: {
   taskKey: string;
   item: TranscriptItem;
+  /** The gateway took this message of the person's into a run (`isSteerRow`). */
+  steered?: boolean;
   incomplete?: boolean;
   /** Who started the task, for the brief it wrote (F-565). */
   starter?: Starter | null;
@@ -106,19 +123,29 @@ function Turn({
         <MessageUnit
           message={
             item.messageId
-              ? { messageId: item.messageId, role: "user", text: itemText(item) }
+              ? {
+                  messageId: item.messageId,
+                  role: "user",
+                  text: itemText(item),
+                  cut: userCut(item),
+                }
               : null
           }
         >
-          {item.blocks.map((block, i) =>
-            block.kind === "text" && block.text.trim() ? (
-              <div className="msg" data-role={role} key={i}>
-                <div className="bubble" title={time}>
-                  <Markdown text={block.text} />
+          {item.blocks.map((block, i) => {
+            if (block.kind !== "text" || !block.text.trim()) return null;
+            const cut = cutOf(item, i);
+            return (
+              <Fragment key={i}>
+                <div className="msg" data-role={role}>
+                  <div className="bubble" title={time}>
+                    <CutMarkdown text={block.text} cut={cut} />
+                  </div>
                 </div>
-              </div>
-            ) : null,
-          )}
+                <CutNotice text={block.text} cut={cut} />
+              </Fragment>
+            );
+          })}
           <SentFiles
             taskKey={taskKey}
             messageKey={item.idempotencyKey ?? item.messageId ?? null}
@@ -126,7 +153,7 @@ function Turn({
           />
         </MessageUnit>
       )}
-      {item.steered && (
+      {steered && role === "user" && (
         <div className="msg-caption">
           <span>Steer</span>
         </div>
@@ -134,6 +161,50 @@ function Turn({
       {incomplete && <IncompleteCaption />}
     </div>
   );
+}
+
+/**
+ * Where a finished run that history holds draws its ending (#1244): before the item `at` (null:
+ * last), or in the foot under the steers of it history doesn't hold yet (`foot`, non-empty); and,
+ * either way, the row of it the ending speaks for (`cutRow`).
+ */
+export function historyEnding(
+  run: Run,
+  transcript: Transcript,
+): { at: string | null; foot: OutgoingMessage[]; cut: ReturnType<typeof cutRow> } {
+  const at = endingPlace(run, transcript);
+  return { at, foot: steersOutside(run, transcript), cut: cutRow(run, transcript.items, at) };
+}
+
+/**
+ * The row of a stopped or failed run that history holds, between its message and `at`, that its
+ * ending speaks for: its last text, when the gateway wrote the failure as that row (`echo`, the
+ * card says it once), or a reply the gateway had not reported complete (`incomplete`).
+ */
+export function cutRow(
+  run: Run,
+  items: readonly TranscriptItem[],
+  at: string | null,
+): { kind: "echo" | "incomplete"; itemId: string } | null {
+  if (run.state !== "stopped" && run.state !== "failed") return null;
+  const group = items.slice(
+    items.findIndex((item) => item.id === run.anchorItemId) + 1,
+    at === null ? undefined : items.findIndex((item) => item.id === at),
+  );
+  const last = [...group]
+    .reverse()
+    .find(
+      (item) =>
+        item.role === "assistant" &&
+        item.runless !== true &&
+        item.blocks.some((block) => block.kind === "text" && block.text.trim()),
+    );
+  if (!last) return null;
+  if (run.state === "failed" && echoesError(last, run))
+    return last.blocks.every((block) => block.kind === "text")
+      ? { kind: "echo", itemId: last.id }
+      : null;
+  return run.textComplete ? null : { kind: "incomplete", itemId: last.id };
 }
 
 /** A history item whose visible text is exactly a failed run's error: the gateway's own row of it. */
@@ -432,6 +503,14 @@ function TranscriptView({
     if (near) setSeenActivity(activity);
   }, [activity, toEnd, pinAt]);
 
+  // Show all draws a message's rest below where the reader is: their place stays (#1257).
+  const holdPlace = useCallback(() => {
+    pinAt(null);
+    following.current = false;
+    setAtEnd(false);
+  }, [pinAt]);
+  const wholeReads = useWholeReads(task.key, transcript.sessionId, holdPlace);
+
   const jumpToLatest = useCallback(() => {
     following.current = true;
     toEnd();
@@ -488,6 +567,7 @@ function TranscriptView({
           <Turn
             taskKey={task.key}
             item={item}
+            steered={isSteerRow(item, transcript)}
             incomplete={live.incomplete.has(item.id)}
             starter={starter}
           />
@@ -521,33 +601,37 @@ function TranscriptView({
               effort={task.effort ?? null}
               ctx={reading}
             >
-              <MessageProvider env={messageEnv}>
-                <h1 className="task-line" tabIndex={-1}>
-                  {task.title}
-                </h1>
-                {starter && <StartedLine starter={starter} onOpen={openTask} />}
-                <TaskContext task={task} />
-                {note}
-                {rows}
-                <BudgetLine bot={bot} />
-                <TrailingCards except={live.drawsCards} />
-                {live.foot}
-              </MessageProvider>
+              <WholeReadsProvider reads={wholeReads}>
+                <MessageProvider env={messageEnv}>
+                  <h1 className="task-line" tabIndex={-1}>
+                    {task.title}
+                  </h1>
+                  {starter && <StartedLine starter={starter} onOpen={openTask} />}
+                  <TaskContext task={task} />
+                  {note}
+                  {rows}
+                  <BudgetLine bot={bot} />
+                  <TrailingCards except={live.drawsCards} />
+                  {live.foot}
+                </MessageProvider>
+              </WholeReadsProvider>
             </ActionScope>
           </CardScope>
         </div>
       </div>
       {thread && (
-        <MessageProvider env={messageEnv}>
-          <ThreadView
-            messageId={thread.messageId}
-            onClose={() => {
-              const from = thread.from;
-              setThread(null);
-              requestAnimationFrame(() => from?.focus());
-            }}
-          />
-        </MessageProvider>
+        <WholeReadsProvider reads={wholeReads}>
+          <MessageProvider env={messageEnv}>
+            <ThreadView
+              messageId={thread.messageId}
+              onClose={() => {
+                const from = thread.from;
+                setThread(null);
+                requestAnimationFrame(() => from?.focus());
+              }}
+            />
+          </MessageProvider>
+        </WholeReadsProvider>
       )}
       {live.needsYou && !atEnd ? (
         <button
@@ -624,6 +708,15 @@ function EmptyState({
 /** A history item's identity across reads: its id without its place on the page the read gave it. */
 function itemIdentity(itemId: string | undefined): string {
   return itemId?.replace(/:\d+$/, "") ?? "";
+}
+
+/** Under the person's message a run took and never answered: one quiet line (#1244). */
+function NoReplyLine({ bot }: { bot: Bot }) {
+  return (
+    <div className="event-line" data-testid="no-reply">
+      {noReplyWords(bot.name)}
+    </div>
+  );
 }
 
 /** What the engine holds beyond history, laid out for the transcript. */
@@ -724,13 +817,22 @@ export function buildLive(
       run.state !== "cancelled" &&
       (run === active || heldByEngine(run, transcript) || run.anchorItemId === null),
   );
+  // A finished run with a steer history doesn't hold yet draws its ending in the foot, under it.
+  const afterSteers: Run[] = [];
   for (const run of transcript.runs) {
     // Wherever the run's card is drawn, so search, which leaves out the same rows, agrees (#723).
     const said = saidErrorRow(run);
     if (said) echoes.add(said);
     if (footRuns.includes(run) || run.anchorItemId === null) continue;
-    // A finished run that history holds: its ending sits under its turn.
-    const at = nextUser(run.anchorItemId);
+    // A finished run that history holds: its ending sits under its turn, after every message
+    // sent into it (#1244).
+    const { at, foot: outside, cut } = historyEnding(run, transcript);
+    if (cut?.kind === "echo") echoes.add(cut.itemId);
+    else if (cut?.kind === "incomplete") incomplete.add(cut.itemId);
+    if (outside.length > 0) {
+      afterSteers.push(run);
+      continue;
+    }
     const list = endingsBefore.get(at) ?? [];
     list.push(
       <RunEnding
@@ -740,6 +842,9 @@ export function buildLive(
         transcript={transcript}
         taskKey={task.key}
       />,
+      ...(unansweredMessage(run, transcript) !== null
+        ? [<NoReplyLine key={`no-reply-${run.id}`} bot={bot} />]
+        : []),
       <RunLine
         key={`line-${run.id}`}
         run={run}
@@ -748,25 +853,6 @@ export function buildLive(
       />,
     );
     endingsBefore.set(at, list);
-    if (run.state === "stopped" || run.state === "failed") {
-      const group = transcript.items.slice(
-        transcript.items.findIndex((item) => item.id === run.anchorItemId) + 1,
-        at === null ? undefined : transcript.items.findIndex((item) => item.id === at),
-      );
-      const last = [...group]
-        .reverse()
-        .find(
-          (item) =>
-            item.role === "assistant" &&
-            item.runless !== true &&
-            item.blocks.some((block) => block.kind === "text" && block.text.trim()),
-        );
-      // The gateway writes a failure as the run's last row, its text the error itself: the
-      // card says it, once. Otherwise only a reply the gateway had not reported complete was cut.
-      if (last && run.state === "failed" && echoesError(last, run)) {
-        if (last.blocks.every((block) => block.kind === "text")) echoes.add(last.id);
-      } else if (last && !run.textComplete) incomplete.add(last.id);
-    }
   }
 
   const bubble = (id: string) => {
@@ -784,6 +870,29 @@ export function buildLive(
       />,
     );
   };
+
+  for (const run of afterSteers) {
+    for (const message of steersOutside(run, transcript)) bubble(message.id);
+    signature.push(`${run.id}:${run.state}`);
+    const anchor = run.anchorItemId!;
+    foot.push(
+      <RunEnding
+        key={`end-${run.id}`}
+        run={run}
+        bot={bot}
+        transcript={transcript}
+        taskKey={task.key}
+      />,
+      <RunLine
+        key={`line-${run.id}`}
+        run={run}
+        notes={
+          shown.has(anchor) && isTerminal(run.state) ? notesAfter(anchor, nextUser(anchor)) : []
+        }
+        botName={bot.name}
+      />,
+    );
+  }
 
   const engineRuns: Run[] = [];
   for (const run of footRuns) {

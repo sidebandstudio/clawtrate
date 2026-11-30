@@ -11,7 +11,8 @@ export * from "./gateway-update.ts";
 export * from "./openclaw-update.ts";
 export * from "./runs.ts";
 export * from "./not-run.ts";
-export { failedByRow } from "./quiet-end.ts";
+export * from "./no-reply.ts";
+export { failedByRow, OVERSIZED_PLACEHOLDER } from "./quiet-end.ts";
 export { MAX_QUIET_TAIL_READS, QUIET_TAIL_CHARS, QUIET_TAIL_ROWS } from "./quiet-tails.ts";
 export * from "./approvals.ts";
 export * from "./approval-refusals.ts";
@@ -100,6 +101,7 @@ export {
   GatewayChangedError,
   LIVE_UPDATES_NOT_STARTED,
   MAX_SESSION_PAGES,
+  MAX_HISTORY_READ_CHARS,
   LOCAL_ROUTE_ONLY,
   REQUESTED_SCOPES,
   ROUTE_IDENTITY_CHANGED,

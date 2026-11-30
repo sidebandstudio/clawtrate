@@ -9,6 +9,7 @@
 import { openClawAtLeast } from "./gateway-version.ts";
 import {
   ACCOUNT_READ_CONCURRENCY,
+  ACCOUNT_LANDED_WAIT_MS,
   ACCOUNT_STATUS_WAIT_MS,
   accountProvider,
   catalogModel,
@@ -131,6 +132,8 @@ import { sameStamp, type GatewayStamp, type ReadStamp } from "./types.ts";
 /** What the engine needs from the client. */
 /** Why the accounts read shows no answer: its connection ended before it finished. */
 export const ACCOUNTS_READ_CUT_OFF = "The connection ended before the accounts were read.";
+export const ACCOUNTS_CONFIG_CHANGED =
+  "OpenClaw's settings changed while the accounts were read. Try again.";
 
 export type AccountsContext = {
   request(
@@ -252,6 +255,14 @@ class ConfirmationEnded extends Error {
   constructor() {
     super("The sign-in's confirmation ended.");
     this.name = "ConfirmationEnded";
+  }
+}
+
+/** The other bot's read still out when `ACCOUNT_LANDED_WAIT_MS` ended: let go, not failed. */
+class LandedLetGo extends Error {
+  constructor() {
+    super("The read that says where the account landed was let go.");
+    this.name = "LandedLetGo";
   }
 }
 
@@ -540,49 +551,47 @@ export class AccountsEngine {
           failure ??= { error };
           return null;
         });
-      const configRead = settle(
-        ctx
-          .readAgain(() => {
-            configSeq = this.nextDefaultsRead();
-            return ctx.request("config.get", {});
-          }, current)
-          .then(asRecord, (error) => {
-            configFailed = true;
-            throw error;
-          }),
-      );
+      // Each config read beside a chunk's statuses, numbered as it is sent; a failure here, not a
+      // status's, leaves every bot's order unread.
+      const readConfig = () => {
+        configSeq = this.nextDefaultsRead();
+        configFailed = false;
+        return ctx.request("config.get", {}).then(asRecord, (error) => {
+          configFailed = true;
+          throw error;
+        });
+      };
       // Each bot's reading is shown as it arrives, whatever becomes of the others': a press on the
       // bot is held back only by a read of its own still out or failed.
-      const arrived = async (botId: string, view: BotView, own: number) => {
-        const config = await configRead;
-        if (config === null || resets !== this.resets) return;
-        const entry = asRecord(asRecord(asRecord(config.config)?.agents)?.entries)?.[botId];
+      const arrived = (botId: string, view: BotView, own: number, entry: RawRecord | null) => {
+        if (resets !== this.resets) return;
         const gateway = answeredBy(readOn, ctx.readStamp());
         ctx.update((a) =>
           settleClear(
             this.patchBinding(a, botId, (b) =>
               b.evidence.attemptSeq !== null && b.evidence.attemptSeq > own
                 ? b
-                : this.binding(botId, asRecord(entry), view, b, startedAt, own, gateway),
+                : this.binding(botId, entry, view, b, startedAt, own, gateway),
             ),
           ),
         );
       };
-      const [config, views, prefs] = await Promise.all([
-        configRead,
+      const [result, prefs] = await Promise.all([
         settle(
           this.readViews(
             bots.length > 0 ? bots.map((bot) => bot.id) : [""],
             failed,
             sent,
-            configRead,
+            readConfig,
+            current,
             arrived,
           ),
         ),
         ctx.request("users.prefs.get", {}).then(asRecord, () => null),
       ]);
       if (failure) throw (failure as { error: unknown }).error;
-      if (views === null) return;
+      if (result === null) return;
+      const { views, config } = result;
       // Checked before the preferences are read: another gateway's must never refill the maps
       // the reset cleared.
       if (resets !== this.resets) return;
@@ -897,37 +906,53 @@ export class AccountsEngine {
    * Every bot's view, in chunks; each one read goes to `arrived` as it answers, and each bot whose
    * read fails or is unavailable goes in `failed`. Each chunk takes its number as it is sent, and
    * stamps its bots with it (`sent`): a later chunk goes out after the earlier ones settle, maybe
-   * after a press's read before its send.
+   * after a press's read before its send. Each chunk reads the config beside its statuses, and a
+   * config read asked again sends them again with it, so a binding never pairs one revision's
+   * model with another's order (#944). Returns the views and the config they were all read beside.
    */
   private async readViews(
     botIds: string[],
-    failed: BotReadFailure[] = [],
-    sent: Map<string, number> = new Map(),
-    config: Promise<RawRecord | null>,
-    arrived: (botId: string, view: BotView, seq: number) => Promise<void>,
-  ): Promise<Map<string, BotView>> {
+    failed: BotReadFailure[],
+    sent: Map<string, number>,
+    readConfig: () => Promise<RawRecord | null>,
+    current: () => boolean,
+    arrived: (botId: string, view: BotView, seq: number, entry: RawRecord | null) => void,
+  ): Promise<{ views: Map<string, BotView>; config: RawRecord | null }> {
     const views = new Map<string, BotView>();
-    // A few bots at a time. Sharing is decided only from refreshed answers (row 33).
-    for (let i = 0; i < botIds.length; i += ACCOUNT_READ_CONCURRENCY) {
-      const chunk = botIds.slice(i, i + ACCOUNT_READ_CONCURRENCY);
-      // Every request of the chunk is answered before a failure ends the read, so nothing of it
-      // is still out when a Refresh that waits for the read asks (#565); no later chunk starts.
-      const { seq, out } = this.statusRead(this.ctx, chunk, () =>
-        Promise.allSettled(
-          chunk.map((agentId) =>
-            this.ctx
-              .request("models.authStatus", { ...(agentId ? { agentId } : {}), refresh: true })
-              .then(async (answer) => {
-                // The bot's own provider first, so its account stays within the caps (#823).
-                const view = readBotView(answer, providerOf(entryOf(await config, agentId)));
-                if (agentId && !view.unavailable) await arrived(agentId, view, seq);
-                return view;
-              }),
-          ),
-        ),
-      );
-      for (const botId of chunk) sent.set(botId, seq);
-      const settled = await out;
+    let config: RawRecord | null = null;
+    // Every request of the chunk is answered before a failure ends the read, so nothing of it is
+    // still out when a Refresh that waits for the read asks (#565); no later chunk starts.
+    const readChunk = async (chunk: string[]) => {
+      const { seq, settled, read } = await this.ctx.readAgain<{
+        seq: number;
+        settled: PromiseSettledResult<BotView>[];
+        read: RawRecord | null;
+      }>(() => {
+        const { seq, out } = this.statusRead(this.ctx, chunk, () => {
+          const settings = readConfig();
+          // Awaited only once a status answers: a refusal before then would go unhandled. The
+          // awaits below still see it.
+          settings.catch(() => {});
+          return Promise.allSettled(
+            chunk.map((agentId) =>
+              this.ctx
+                .request("models.authStatus", { ...(agentId ? { agentId } : {}), refresh: true })
+                .then(async (answer) => {
+                  const read = await settings;
+                  const entry = entryOf(read, agentId);
+                  // The bot's own provider first, so its account stays within the caps (#823).
+                  const view = readBotView(answer, providerOf(entry));
+                  if (read !== null && agentId && !view.unavailable)
+                    arrived(agentId, view, seq, entry);
+                  return view;
+                }),
+            ),
+          ).then(async (settled) => ({ settled, read: await settings }));
+        });
+        for (const botId of chunk) sent.set(botId, seq);
+        return out.then((each) => ({ ...each, seq }));
+      }, current);
+      config = read;
       let first: unknown = null;
       for (let j = 0; j < chunk.length; j += 1) {
         const botId = chunk[j]!;
@@ -952,8 +977,22 @@ export class AccountsEngine {
         views.set(botId, view);
       }
       if (first !== null) throw first;
+      return read?.hash;
+    };
+    // A few bots at a time. Sharing is decided only from refreshed answers (row 33).
+    const chunks: { bots: string[]; hash: unknown }[] = [];
+    for (let i = 0; i < botIds.length; i += ACCOUNT_READ_CONCURRENCY) {
+      const bots = botIds.slice(i, i + ACCOUNT_READ_CONCURRENCY);
+      chunks.push({ bots, hash: await readChunk(bots) });
     }
-    return views;
+    // The page's default, refusals and limits come from one revision, so every bot's row must too:
+    // a chunk that read another revision than the last is read again, once.
+    const newest = chunks.at(-1)!.hash;
+    for (const { bots, hash } of chunks) {
+      if (hash !== newest && (await readChunk(bots)) !== newest)
+        throw new Error(ACCOUNTS_CONFIG_CHANGED);
+    }
+    return { views, config };
   }
 
   private readPrefs(prefs: RawRecord | null): void {
@@ -2125,6 +2164,54 @@ export class AccountsEngine {
     };
   }
 
+  /**
+   * The other bot's read's bound once the target has shown the new account (#1008):
+   * `ACCOUNT_LANDED_WAIT_MS` from now, or what is left of the confirmation's if that is sooner.
+   * Its waits end with the confirmation's too. `end()` leaves no timer or listener.
+   */
+  private landedBound(
+    outer: AbortSignal,
+    outerLeft: () => number,
+  ): {
+    left: () => number;
+    waits: AbortSignal;
+    cut: <T>(read: Promise<T>) => Promise<T>;
+    end: () => void;
+  } {
+    const { ctx } = this;
+    const deadline = ctx.now() + Math.min(ACCOUNT_LANDED_WAIT_MS, Math.max(0, outerLeft()));
+    const waits = new AbortController();
+    const endWaits = () => waits.abort();
+    const timer = setTimeout(endWaits, Math.max(0, deadline - ctx.now()));
+    if (outer.aborted) endWaits();
+    else outer.addEventListener("abort", endWaits, { once: true });
+    return {
+      left: () => deadline - ctx.now(),
+      waits: waits.signal,
+      // A read still out when the bound ends is let go: whatever it answers later reaches nothing.
+      cut: <T>(read: Promise<T>) =>
+        new Promise<T>((resolve, reject) => {
+          const letGo = () => reject(new LandedLetGo());
+          read.then(
+            (value) => {
+              waits.signal.removeEventListener("abort", letGo);
+              resolve(value);
+            },
+            (error: unknown) => {
+              waits.signal.removeEventListener("abort", letGo);
+              reject(error);
+            },
+          );
+          if (waits.signal.aborted) letGo();
+          else waits.signal.addEventListener("abort", letGo, { once: true });
+        }),
+      end: () => {
+        clearTimeout(timer);
+        outer.removeEventListener("abort", endWaits);
+      },
+    };
+  }
+
   /** The confirmation under way no longer belongs to its sign-in: it stops and sends nothing more. */
   private endConfirmation(): void {
     this.confirming?.stop(false);
@@ -2164,7 +2251,10 @@ export class AccountsEngine {
       const other = ctx.bots().find((bot) => bot.id !== signIn.forBot)?.id ?? null;
       // Neither read is shown as the bot's order, but one that fails is its newest attempt, as
       // a failed Check now: a press begun before it sends nothing after it.
-      const read = async (agentId: string) => {
+      // A read's own bound: the confirmation's, or a shorter one inside it (`ACCOUNT_LANDED_WAIT_MS`).
+      type Bound = { left: () => number; waits: AbortSignal };
+      const whole: Bound = { left: confirmation.left, waits: confirmation.waits };
+      const read = async (agentId: string, bound: Bound = whole) => {
         if (!owned()) throw new ConfirmationEnded();
         // Each attempt is its own read, numbered and stamped as it is sent: a press begun before
         // an attempt sends nothing after it (Unlock's guard), and a failure is said at the newest.
@@ -2179,10 +2269,10 @@ export class AccountsEngine {
                 .request(
                   "models.authStatus",
                   { ...(ctx.bots().length > 0 ? { agentId } : {}), refresh: true },
-                  { timeoutMs: Math.max(1, confirmation.left()) },
+                  { timeoutMs: Math.max(1, bound.left()) },
                 )
                 .catch((error: unknown) => {
-                  if (owned() && confirmation.left() <= 0) return noAnswerInTime();
+                  if (owned() && bound.left() <= 0) return noAnswerInTime();
                   throw error;
                 }),
             );
@@ -2192,7 +2282,7 @@ export class AccountsEngine {
           owned,
           {
             notReady: (answer) => unavailableReason(answer) !== null,
-            stop: confirmation.waits,
+            stop: bound.waits,
           },
         );
         let view: BotView;
@@ -2206,21 +2296,46 @@ export class AccountsEngine {
         if (view.unavailable) this.readFailed(ctx, agentId, seq, "unavailable", view.unavailable);
         return view;
       };
+      const unavailable = () => new Error("The gateway says its account status is unavailable.");
       const target = await read(signIn.forBot);
-      const second = other && !target.unavailable ? await read(other) : null;
-      if (target.unavailable || second?.unavailable)
-        throw new Error("The gateway says its account status is unavailable.");
+      if (target.unavailable) throw unavailable();
       const known = new Set(before);
       result.added = target.profiles
         .filter((p) => p.provider === signIn.provider && !known.has(p.id))
         .map((p) => p.id);
+      // The target's own read, sent after the gateway answered the save, confirms it when it shows
+      // an account that wasn't there before. The other bot's read only says where it landed: one
+      // that can't be had to the end of its tries leaves that unsaid (#1008). Without a new account
+      // in the target's read, the other bot's read failing still fails the confirmation.
+      // Once the target has shown it, that read gets `ACCOUNT_LANDED_WAIT_MS` in all, inside the
+      // confirmation's bound: the sheet doesn't wait out the whole bound for one line.
+      let second: BotView | null = null;
+      let unread = false;
+      if (other) {
+        const landed =
+          result.added.length > 0 ? this.landedBound(confirmation.waits, confirmation.left) : null;
+        try {
+          const out = read(other, landed ?? whole);
+          second = await (landed ? landed.cut(out) : out);
+          if (second.unavailable) throw unavailable();
+        } catch (error) {
+          if (error instanceof ConfirmationEnded || result.added.length === 0) throw error;
+          // Let go because the confirmation itself stopped: it ends as a stopped one does.
+          if (!owned()) throw new ConfirmationEnded();
+          second = null;
+          unread = true;
+        } finally {
+          landed?.end();
+        }
+      }
       const first = result.added.length === 1 ? result.added[0] : undefined;
       if (first) {
-        const shared =
-          second?.profiles.some((p) => p.id === first && p.source !== "saved") ??
-          (signIn.forBot === "main" && !signIn.keptOnly && ctx.get().mainShared);
-        result.landed = shared ? "shared" : "kept";
-        result.keptBy = shared ? null : signIn.forBot;
+        const shared = unread
+          ? null
+          : (second?.profiles.some((p) => p.id === first && p.source !== "saved") ??
+            (signIn.forBot === "main" && !signIn.keptOnly && ctx.get().mainShared));
+        result.landed = shared === null ? "unknown" : shared ? "shared" : "kept";
+        result.keptBy = shared === false ? signIn.forBot : null;
         if (signIn.stage === "checking" || signIn.stage === "unconfirmed") {
           if (!owned()) throw new ConfirmationEnded();
           await race(this.recordKind(first, kindOf(signIn)));

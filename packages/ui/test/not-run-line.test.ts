@@ -5,6 +5,7 @@ import {
   attachmentsCut,
   emptyActivity,
   enforceState,
+  MAX_TEXT_BLOCK_CHARS,
   historyQueuePairs,
   initialState,
   mapHistory,
@@ -473,7 +474,7 @@ describe("#686: a not-run line sits only under the message its run is known to h
   });
 
   it("words go again only when they are known whole (#726)", () => {
-    const long = "Back up the photos. ".repeat(150);
+    const long = "Back up the photos. ".repeat(Math.ceil(MAX_TEXT_BLOCK_CHARS / 20) + 1);
     const { transcript } = reloaded([userRow("run-a", long, 1), failedRow("run-a", 2)]);
     const failed = transcript.runs.find((each) => each.id === "run-a")!;
     const anchorOf = (t: Transcript) => t.items.find((item) => item.id === failed.anchorItemId)!;

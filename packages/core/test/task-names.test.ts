@@ -581,6 +581,54 @@ describe("the device that sends the first message", () => {
     }
   });
 
+  it("#1299: names a task when a picture alone the gateway stopped before it ran went again under a new id", async () => {
+    // A refused; picture B accepted with no run, Unconfirmed; B's Resend stopped before it ran,
+    // then sent again under a new id that history holds; A deleted. B's new id is still this
+    // client's own, so C, with text, names the task.
+    const picture = { type: "image", fileName: "dot.png", mimeType: "image/png", content: PNG };
+    const { gateway } = creatingGateway(["Garden plan"]);
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway" });
+    const { client } = await openTask({ gateway });
+    try {
+      const accept = gateway.handlers["chat.send"]!;
+      let sends = 0;
+      gateway.handlers["chat.send"] = async (params) => {
+        sends += 1;
+        if (sends === 1)
+          throw new GatewayError({ code: "UNAVAILABLE", message: "the bot is busy" });
+        if (sends === 2) return { status: "accepted" };
+        if (sends === 3)
+          throw new GatewayError({
+            code: "INVALID_REQUEST",
+            message: "Chat input was stopped before it ran. Use a new message ID to send again.",
+            details: { reason: "chat-input-cancelled" },
+          });
+        return accept(params);
+      };
+      gateway.handlers["chat.history"] = () => ({ messages: [], hasMore: false });
+      await client.createTask("main", "Plan the spring beds");
+      const outbox = () => client.state.transcripts[KEY]?.outbox ?? [];
+      await until(() => outbox().some((each) => each.status === "failed"));
+      const first = outbox().find((each) => each.status === "failed")!.id;
+      const pictureId = client.sendMessage(KEY, "", { attachments: [picture] });
+      await until(() => outbox().find((each) => each.id === pictureId)?.status === "unconfirmed");
+      client.retryMessage(KEY, pictureId);
+      await until(() => outbox().find((each) => each.id === pictureId)?.status === "not-sent");
+      client.retryMessage(KEY, pictureId);
+      await until(() => sends === 4);
+      const again = (gateway.calls("chat.send")[3] as { idempotencyKey: string }).idempotencyKey;
+      expect(again).not.toBe(pictureId);
+      gateway.handlers["chat.history"] = () => ({ messages: [ownPicture(again)], hasMore: false });
+      await until(() => outbox().find((each) => each.id === again)?.status !== "sending");
+      client.deleteMessage(KEY, first);
+      client.sendMessage(KEY, MESSAGE);
+      await until(() => patches(gateway).length === 1);
+      expect(titleCalls(gateway)).toEqual([{ agentId: "main", message: MESSAGE }]);
+    } finally {
+      client.stop();
+    }
+  });
+
   it("names a task from the next message history holds when its refused first message is deleted", async () => {
     // A refused, B sent; history holds B, so it leaves the outbox; then A deleted. B's answer
     // comes before the delete, or after it: named from B either way.

@@ -55,6 +55,12 @@ export const LIVE_VIEWS: Array<{
     ready: (page) => expect(page.getByTestId("status-strip")).toContainText("Access granted"),
   },
   {
+    scene: "steer-no-reply",
+    rows: "F-616",
+    ready: (page) =>
+      expect(page.getByTestId("no-reply")).toHaveText("Otto finished without replying."),
+  },
+  {
     scene: "read-wait",
     rows: "F-086",
     ready: (page) => expect(page.getByTestId("status-line")).toContainText("Waiting for an answer"),
@@ -254,6 +260,12 @@ export const LIVE_VIEWS: Array<{
     scene: "stopped-not-sent",
     rows: "F-468",
     ready: (page) => expect(page.getByTestId("shelf-row")).toContainText("Not sent"),
+  },
+  {
+    scene: "not-sent-stopped-before-it-ran",
+    rows: "F-468",
+    ready: (page) =>
+      expect(page.getByTestId("shelf-row")).toContainText("Stopped before it reached the bot."),
   },
   {
     scene: "not-sent-another-gateway",

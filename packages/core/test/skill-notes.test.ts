@@ -8,6 +8,7 @@
 import { describe, expect, it } from "vitest";
 import {
   mapHistory,
+  reviewNotes,
   seenThroughSkillNote,
   seenThroughUpdateNotice,
   skillNoteChanges,
@@ -17,8 +18,11 @@ import {
   type Transcript,
 } from "../src/index.ts";
 import { jsonTextLength } from "../src/bounds.ts";
+import { SKILL_REVIEWS_WAIT_MS } from "../src/client.ts";
 import { MAX_SKILL_NOTE_CHARS } from "../src/skill-notes.ts";
-import { enforceState, MAX_BLOCK_CHARS } from "../src/state-bounds.ts";
+import { enforceState, MAX_TEXT_BLOCK_CHARS } from "../src/state-bounds.ts";
+import { grantingGateway, KEY, openTask } from "./client-harness.ts";
+import { deferred, GatewayError, type helloOk, sleep, until } from "./fake-gateway.ts";
 
 const NOTE_KEY = "skill-workshop-notice:skill-workshop-review:0357efcc-6ce0-4f3f-9f39-c9cd6905189a";
 const NOTE_TEXT =
@@ -193,6 +197,8 @@ const NOTE_1110 = {
   },
 };
 
+/** Every note-shaped row confirmed, as if the gateway's list showed its review wrote it: the form decides. */
+const ANY = { skillNoteConfirmed: () => true };
 /** The item of a row that has the note's fields and key and is drawn as the message it is. */
 const shown = (id: string, place: number, text: string, timestamp: number) => ({
   id: `${id}:${place}`,
@@ -213,7 +219,7 @@ const channelCopy = { ...forged[2]!, __openclaw: copyMeta };
 
 describe("F-560: the gateway's skill note, on each version", () => {
   it("2026.10.6: the note after the reply it follows is a skill note, no run's reply, unmarked", () => {
-    const items = mapHistory(realNote);
+    const items = mapHistory(realNote, ANY);
     expect(items).toHaveLength(2);
     expect(items[0]!.skillNote).toBeUndefined();
     expect(items[1]).toEqual({
@@ -229,7 +235,7 @@ describe("F-560: the gateway's skill note, on each version", () => {
   });
 
   it("2026.11.10: the marked note is a skill note naming its bot, for the gateway's undo", () => {
-    const items = mapHistory([realNote[0], NOTE_1110], { skillNotesMarked: true });
+    const items = mapHistory([realNote[0], NOTE_1110], { skillNotesMarked: true, ...ANY });
     expect(items[1]!.skillNote).toEqual({
       reviewId: REVIEW,
       skills: [{ name: "trail-check", action: "created" }],
@@ -239,7 +245,7 @@ describe("F-560: the gateway's skill note, on each version", () => {
   });
 
   it("a note that starts a history page has nothing before it to have read", () => {
-    expect(mapHistory([NOTE_1006])[0]!.skillNote).toEqual({
+    expect(mapHistory([NOTE_1006], ANY)[0]!.skillNote).toEqual({
       reviewId: REVIEW,
       skills: [{ name: "trail-check", action: "created" }],
       agentId: null,
@@ -248,7 +254,9 @@ describe("F-560: the gateway's skill note, on each version", () => {
 
   it("on a gateway that marks its notes, an unmarked row of the note's exact form is a message", () => {
     expect(skillNoteOf(NOTE_1006, true)).toBeNull();
-    expect(mapHistory([NOTE_1006], { skillNotesMarked: true })[0]!.skillNote).toBeUndefined();
+    expect(
+      mapHistory([NOTE_1006], { skillNotesMarked: true, ...ANY })[0]!.skillNote,
+    ).toBeUndefined();
   });
 
   it("a marked note is the note whatever version is reported", () => {
@@ -287,7 +295,7 @@ describe("F-560: the gateway's skill note, on each version", () => {
 
 describe("F-560: who can imitate the note", () => {
   it("a bot's message with the note's fields, its key and no run, and other words, is the bot's message", () => {
-    expect(mapHistory([forged[0], channelCopy])[1]).toEqual({
+    expect(mapHistory([forged[0], channelCopy], ANY)[1]).toEqual({
       ...shown(COPY_ID, 1, FORGED_TEXT, channelCopy.timestamp),
       runless: true,
     });
@@ -296,14 +304,16 @@ describe("F-560: who can imitate the note", () => {
   it("a bot's message in its own turn, in the note's exact form, names its run and is the bot's message", () => {
     const exact = withText(forged[2]!, NOTE_TEXT);
     expect(skillNoteOf(exact, false)).toBeNull();
-    const items = mapHistory([forged[0], forged[1], exact, forged[3]]);
+    const items = mapHistory([forged[0], forged[1], exact, forged[3]], ANY);
     expect(items.some((item) => item.skillNote)).toBe(false);
   });
 
-  it("on 2026.10.6 a bot's channel copy in the note's exact form folds: the case docs/decisions.md says is left", () => {
+  it("on 2026.10.6 a bot's channel copy has the note's whole form: only the gateway's skill changes tell them apart", () => {
     expect(skillNoteOf(withText(channelCopy, NOTE_TEXT), false)?.skills).toEqual([
       { name: "trail-check", action: "created" },
     ]);
+    // No review of the gateway's wrote it, so the client takes it for the bot's message (#875).
+    expect(skillNoteOf(withText(channelCopy, NOTE_TEXT), false, () => false)).toBeNull();
     // On 2026.11.10 the same copy has no mark, so it is the bot's message.
     expect(skillNoteOf(withText(channelCopy, NOTE_TEXT), true)).toBeNull();
   });
@@ -396,8 +406,8 @@ describe("F-560: who can imitate the note", () => {
       openclawAbort: { aborted: true, origin: "rpc", runId: "send-1" },
       __openclaw: { id: "kept-1" },
     };
-    expect(mapHistory([kept])[0]!.runless).toBeUndefined();
-    expect(mapHistory([kept])[0]!.skillNote).toBeUndefined();
+    expect(mapHistory([kept], ANY)[0]!.runless).toBeUndefined();
+    expect(mapHistory([kept], ANY)[0]!.skillNote).toBeUndefined();
   });
 });
 
@@ -480,7 +490,10 @@ const task = (preview: string | null, updatedAt: number | null): Task =>
   ({ key: "agent:main:t", botId: "main", title: "T", preview, updatedAt }) as unknown as Task;
 /** `marked`: the client expects the gateway's mark, as it does on OpenClaw 2026.11.10. */
 const loaded = (rows: unknown[], hasMore = false, marked = false): Transcript =>
-  ({ items: mapHistory(rows, { skillNotesMarked: marked }), hasMore }) as unknown as Transcript;
+  ({
+    items: mapHistory(rows, { skillNotesMarked: marked, ...ANY }),
+    hasMore,
+  }) as unknown as Transcript;
 const LISTED_NOTE =
   '💾 Learned: created trail-check (check the trail before a hike). Say "undo" to revert this skill change.';
 /** No update this device followed: no update line anywhere. */
@@ -528,7 +541,7 @@ describe("F-560: the note's mark is kept whole in the state", () => {
         },
       },
     };
-    const items = mapHistory([row], { skillNotesMarked: true });
+    const items = mapHistory([row], { skillNotesMarked: true, ...ANY });
     expect(items[0]!.skillNote).toEqual({
       reviewId: REVIEW,
       skills: [{ name, action: "updated" }],
@@ -550,7 +563,7 @@ describe("F-560: a folded note's words are never cut", () => {
     return `${head}${"x".repeat(chars - base)}${tail}`;
   };
   const kept = (text: string) => {
-    const items = mapHistory([withText(NOTE_1006, text)]);
+    const items = mapHistory([withText(NOTE_1006, text)], ANY);
     const state = enforceState({
       transcripts: { t: { items } as unknown as Transcript },
     } as never) as unknown as { transcripts: Record<string, Transcript> };
@@ -558,19 +571,21 @@ describe("F-560: a folded note's words are never cut", () => {
   };
 
   it("folds a note only as long as the state keeps a text block whole", () => {
-    expect(MAX_SKILL_NOTE_CHARS).toBe(MAX_BLOCK_CHARS);
-    const longest = sized(MAX_BLOCK_CHARS);
-    expect(jsonTextLength(longest)).toBe(MAX_BLOCK_CHARS);
+    expect(MAX_SKILL_NOTE_CHARS).toBeLessThanOrEqual(MAX_TEXT_BLOCK_CHARS);
+    const longest = sized(MAX_SKILL_NOTE_CHARS);
+    expect(jsonTextLength(longest)).toBe(MAX_SKILL_NOTE_CHARS);
     const { item, kept: inState } = kept(longest);
     expect(item.skillNote).toBeDefined();
     expect(inState.cut).toBeUndefined();
     expect(inState.blocks[0]).toMatchObject({ kind: "text", text: longest });
   });
 
-  it("a note one character longer, which the state would cut, is the message it is", () => {
-    const { item, kept: inState } = kept(sized(MAX_BLOCK_CHARS + 1));
+  it("a note one character longer is the message it is, kept whole", () => {
+    const longer = sized(MAX_SKILL_NOTE_CHARS + 1);
+    const { item, kept: inState } = kept(longer);
     expect(item.skillNote).toBeUndefined();
-    expect(inState.cut).toBeDefined();
+    expect(inState.cut).toBeUndefined();
+    expect(inState.blocks[0]).toMatchObject({ kind: "text", text: longer });
   });
 });
 
@@ -677,7 +692,7 @@ describe("F-560 F-590: a read-only viewer's read goes past any run of quiet line
     ).toBe(T + 100);
   });
 
-  it("2026.10.6: a bot's copy in the note's exact form, which folds there, is still to read, in either order", () => {
+  it("2026.10.6: a bot's copy in the note's exact form is still to read, in either order", () => {
     // On a client that takes the unmarked form for the note, the copy is a skill note item, but
     // nothing vouches for it: it stops the walk.
     const old = (rows: unknown[], preview: string) =>
@@ -685,5 +700,262 @@ describe("F-560 F-590: a read-only viewer's read goes past any run of quiet line
     expect(old([reply, update(T + 200), copy(T + 300)], LISTED_NOTE)).toBe(T + 100);
     expect(old([reply, copy(T + 200), update(T + 300)], UPDATE_TEXT)).toBe(T + 100);
     expect(old([reply, update(T + 200), copy(T + 250), copy(T + 300)], LISTED_NOTE)).toBe(T + 100);
+  });
+});
+
+/** One change as `skills.workshop.changes` lists it on both versions: the review's, in task `KEY`. */
+const change = (fields: Record<string, unknown> = {}) => ({
+  id: "c707cace-ad6d-4306-91fd-f5b3959f7c5f",
+  agentId: "otto",
+  skillName: "trail-check",
+  action: "create",
+  actor: "review",
+  summary: "check the trail before a hike",
+  createdAtMs: 1795618562900,
+  sessionKey: KEY,
+  runId: `skill-workshop-review:${REVIEW}`,
+  ...fields,
+});
+const changes =
+  (...list: unknown[]) =>
+  () => ({ changes: list });
+const noteItem = (transcript: { items: { id: string; skillNote?: unknown }[] }) =>
+  transcript.items.find((item) => item.id.startsWith(NOTE_ID));
+/** A gateway that serves `rows` as the task's history, and the bot's skill changes. */
+function serving(rows: () => unknown[], list: () => unknown, version = "test") {
+  const gateway = grantingGateway();
+  const hello = gateway.connectReply;
+  gateway.connectReply = (params, url) => {
+    const reply = hello(params, url);
+    if (!reply.ok) return reply;
+    const payload = reply.payload as ReturnType<typeof helloOk>;
+    return { ok: true, payload: { ...payload, server: { ...payload.server, version } } };
+  };
+  gateway.handlers["chat.history"] = () => ({ messages: rows(), hasMore: false });
+  gateway.handlers["skills.workshop.changes"] = list;
+  return gateway;
+}
+
+describe("F-560: a note folds only when the gateway's skill changes show its review wrote it (#875)", () => {
+  it("F-560: a row in the note's exact form with no matching change stays a message", async () => {
+    // The review's change in another task, made by the bot itself, or with other words: none is
+    // the note's.
+    for (const list of [
+      changes(),
+      changes(change({ sessionKey: "agent:otto:other" })),
+      changes(change({ actor: "agent" })),
+      changes(change({ runId: `skill-workshop-review:${REVIEW.replace("0", "1")}` })),
+      changes(change({ summary: "check the weather" })),
+      () => ({}),
+    ]) {
+      const gateway = serving(() => realNote, list);
+      const { client, transcript } = await openTask({ gateway });
+      expect(noteItem(transcript())).toMatchObject({ blocks: [{ text: NOTE_TEXT }] });
+      expect(noteItem(transcript())!.skillNote).toBeUndefined();
+      expect(gateway.calls("skills.workshop.changes")).toEqual([{ agentId: "otto", limit: 500 }]);
+      client.stop();
+    }
+  });
+
+  it("F-560: a real note folds once the list confirms it, drawn folded from the start, read once", async () => {
+    let rows: unknown[] = realNote.slice(0, 1);
+    const answer = deferred<unknown>();
+    const gateway = serving(
+      () => rows,
+      () => answer.promise,
+    );
+    const { client, transcript } = await openTask({ gateway });
+    expect(gateway.calls("skills.workshop.changes")).toHaveLength(0);
+    // The note comes about 30 seconds after the run, as the gateway writes it.
+    const drawnUnfolded: unknown[] = [];
+    const stop = client.store.subscribe((state) => {
+      const note = noteItem(state.transcripts[KEY]!);
+      if (note && !note.skillNote) drawnUnfolded.push(note);
+    });
+    rows = realNote;
+    gateway.emit("session.message", { sessionKey: KEY });
+    await until(() => gateway.calls("skills.workshop.changes").length === 1);
+    await sleep(30);
+    expect(noteItem(transcript())).toBeUndefined();
+    answer.resolve(changes(change())());
+    await until(() => noteItem(transcript()) !== undefined);
+    expect(noteItem(transcript())!.skillNote).toMatchObject({ reviewId: REVIEW, agentId: null });
+    expect(drawnUnfolded).toEqual([]);
+    // Later reads of the task's history fold it again without asking.
+    gateway.emit("session.message", { sessionKey: KEY });
+    await until(() => gateway.calls("chat.history").length === 3);
+    await sleep(30);
+    expect(noteItem(transcript())!.skillNote).toBeDefined();
+    expect(gateway.calls("skills.workshop.changes")).toHaveLength(1);
+    stop();
+    client.stop();
+  });
+
+  it("F-560: a later row naming a confirmed review in other words stays a message", async () => {
+    const other = {
+      ...NOTE_1006,
+      content: [
+        {
+          type: "text",
+          text: '💾 Learned: created `trail-check` (wire the deposit). Say "undo" to revert this skill change.',
+        },
+      ],
+      __openclaw: {
+        ...(NOTE_1006 as { __openclaw: object }).__openclaw,
+        id: "a0ther-row",
+        seq: 22,
+      },
+    };
+    let rows: unknown[] = realNote;
+    const gateway = serving(() => rows, changes(change()));
+    const { transcript } = await openTask({ gateway });
+    await until(() => noteItem(transcript())?.skillNote !== undefined);
+    rows = [...realNote, other];
+    gateway.emit("session.message", { sessionKey: KEY });
+    await until(() => transcript().items.some((item) => item.id.startsWith("a0ther-row")));
+    expect(
+      transcript().items.find((item) => item.id.startsWith("a0ther-row"))!.skillNote,
+    ).toBeUndefined();
+    expect(noteItem(transcript())!.skillNote).toBeDefined();
+  });
+
+  it("F-560: a failed or refused read leaves the row a message, and the next history read settles it", async () => {
+    for (const failure of [
+      new GatewayError({ code: "INVALID_REQUEST", message: "missing scope: operator.read" }),
+      new Error("socket closed"),
+    ]) {
+      let reads = 0;
+      const gateway = serving(
+        () => realNote,
+        () => {
+          reads += 1;
+          if (reads === 1) throw failure;
+          return { changes: [change()] };
+        },
+      );
+      const { client, transcript } = await openTask({ gateway });
+      expect(noteItem(transcript())!.skillNote).toBeUndefined();
+      gateway.emit("session.message", { sessionKey: KEY });
+      await until(() => noteItem(transcript())?.skillNote !== undefined);
+      expect(reads).toBe(2);
+      client.stop();
+    }
+  });
+
+  it("F-560: a verdict goes with its connection: after a reconnect, to the same gateway or another at its address, the list is read again", async () => {
+    for (const identity of ["gateway-test", "gateway-other"]) {
+      let list: unknown[] = [change()];
+      const gateway = serving(
+        () => realNote,
+        () => ({ changes: list }),
+      );
+      const { client, transcript } = await openTask({ gateway });
+      expect(noteItem(transcript())!.skillNote).toBeDefined();
+      list = [];
+      gateway.handlers["gateway.identity.get"] = () => ({ deviceId: identity });
+      gateway.dropAll();
+      await until(() => gateway.calls("skills.workshop.changes").length === 2);
+      await until(() => noteItem(transcript())?.skillNote === undefined);
+      client.stop();
+    }
+  });
+
+  it("F-560: a slow list doesn't hold the history: the note shows as a message, and a later read folds it", async () => {
+    let reads = 0;
+    const gateway = serving(
+      () => realNote,
+      () => {
+        reads += 1;
+        return reads === 1 ? new Promise(() => {}) : { changes: [change()] };
+      },
+    );
+    const asked = Date.now();
+    const { client, transcript } = await openTask({ gateway });
+    expect(Date.now() - asked).toBeLessThan(SKILL_REVIEWS_WAIT_MS + 1_000);
+    expect(noteItem(transcript())).toMatchObject({ blocks: [{ text: NOTE_TEXT }] });
+    expect(noteItem(transcript())!.skillNote).toBeUndefined();
+    gateway.emit("session.message", { sessionKey: KEY });
+    await until(() => noteItem(transcript())?.skillNote !== undefined);
+    expect(reads).toBe(2);
+    client.stop();
+  });
+
+  it("F-560: two rows of the same review, bot and text both fold, on one read", async () => {
+    const again = {
+      ...NOTE_1006,
+      __openclaw: { ...(NOTE_1006 as { __openclaw: object }).__openclaw, id: "n0te-again" },
+    };
+    const gateway = serving(() => [...realNote, again], changes(change()));
+    const { client, transcript } = await openTask({ gateway });
+    const notes = transcript().items.filter((item) => item.skillNote);
+    expect(notes.map((item) => item.id.split(":")[0])).toEqual([NOTE_ID, "n0te-again"]);
+    expect(gateway.calls("skills.workshop.changes")).toHaveLength(1);
+    client.stop();
+  });
+
+  it("F-560: a history mapped without the list's confirmation folds no note", () => {
+    expect(mapHistory(realNote)[1]!.skillNote).toBeUndefined();
+    expect(mapHistory([realNote[0], NOTE_1110], { skillNotesMarked: true })[1]!.skillNote).toBe(
+      undefined,
+    );
+  });
+
+  it("F-560: 2026.11.10's marked note folds when confirmed, and not with a mark naming another bot", async () => {
+    const marked = (agentId: string) => ({
+      ...NOTE_1110,
+      openclawDeliveryMirror: {
+        ...NOTE_1110.openclawDeliveryMirror,
+        data: { ...NOTE_1110.openclawDeliveryMirror.data, agentId },
+      },
+    });
+    for (const [agentId, folds] of [
+      ["otto", true],
+      ["main", false],
+    ] as const) {
+      const gateway = serving(
+        () => [realNote[0], marked(agentId)],
+        changes(change()),
+        "2026.11.10",
+      );
+      const { client, transcript } = await openTask({ gateway });
+      const note = transcript().items.at(-1)!;
+      expect(note.skillNote?.agentId).toBe(folds ? "otto" : undefined);
+      client.stop();
+    }
+  });
+
+  it("rebuilds each review's note as the gateway writes it, from its own changes oldest first", () => {
+    const at = (createdAtMs: number, fields: Record<string, unknown>) =>
+      change({ createdAtMs, ...fields });
+    // Newest first, as listed: a creation then an edit of the same skill keeps the creation; two
+    // edits keep the latest; an empty reason is left out.
+    const notes = reviewNotes(
+      {
+        changes: [
+          at(5, { skillName: "packing-list", action: "patch", summary: "second" }),
+          at(4, { skillName: "trail-check", action: "patch", summary: "tightened" }),
+          at(3, { skillName: "packing-list", action: "write_file", summary: "first" }),
+          at(2, { skillName: "old-route", action: "archive", summary: "  " }),
+          at(1, { skillName: "trail-check", action: "create", summary: " check the trail " }),
+          at(0, { runId: "skill-workshop-review:other", action: "restore" }),
+          { ...change(), action: "rename" },
+          null,
+        ],
+      },
+      KEY,
+    );
+    expect(notes).toEqual(
+      new Map([
+        [
+          REVIEW,
+          '💾 Learned: created `trail-check` (check the trail); archived `old-route`; updated `packing-list` (second). Say "undo" to revert this skill change.',
+        ],
+        [
+          "other",
+          '💾 Learned: restored `trail-check` (check the trail before a hike). Say "undo" to revert this skill change.',
+        ],
+      ]),
+    );
+    expect(reviewNotes({ changes: [change()] }, KEY).get(REVIEW)).toBe(NOTE_TEXT);
   });
 });

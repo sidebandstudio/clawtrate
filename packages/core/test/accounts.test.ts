@@ -2585,8 +2585,7 @@ describe("sign-ins, through the gateway's own methods", () => {
     };
     const before = binding(accounts(), "otto").evidence;
     fake.answerDevice();
-    await until(() => accounts().signIn?.result != null);
-    expect(accounts().signIn?.result?.readFailed).toBe(true);
+    await until(() => binding(accounts(), "otto").evidence.status === "failed");
     expect(binding(accounts(), "otto").evidence).toMatchObject({
       status: "failed",
       error: "otto's status down",
@@ -2594,6 +2593,12 @@ describe("sign-ins, through the gateway's own methods", () => {
     });
     expect(binding(accounts(), "otto").evidence.attemptSeq).toBeGreaterThan(before.readSeq!);
     held.resolve();
+    // Main's own read showed the new account: confirmed, with where it landed unsaid (#1008).
+    await until(() => accounts().signIn?.result != null);
+    expect(accounts().signIn).toMatchObject({
+      stage: "connected",
+      result: { readFailed: false, added: ["acme:travel"], landed: "unknown" },
+    });
     client.stop();
   });
 
