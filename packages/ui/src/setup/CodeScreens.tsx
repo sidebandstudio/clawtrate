@@ -84,10 +84,7 @@ export function PasteCode({ onBack }: { onBack: () => void }) {
   useEffect(() => {
     const value = text.trim();
     const ask = ++asked.current;
-    if (!value) {
-      setRead(null);
-      return;
-    }
+    if (!value) return;
     const timer = setTimeout(() => {
       bridge.invoke({ type: "setupReadCode", text: value }).then(
         (answer) => {
@@ -100,7 +97,9 @@ export function PasteCode({ onBack }: { onBack: () => void }) {
     }, READ_AFTER_MS);
     return () => clearTimeout(timer);
   }, [text, bridge]);
-  const ready = read?.kind === "ready";
+  // An empty field says nothing, whatever an earlier read said.
+  const shown = text.trim() ? read : null;
+  const ready = shown?.kind === "ready";
   const connect = () => {
     if (!ready) return;
     setProblem(null);
@@ -141,7 +140,7 @@ export function PasteCode({ onBack }: { onBack: () => void }) {
           data-ready={ready || undefined}
           data-testid="setup-code-line"
         >
-          {read ? readLine(read) : ""}
+          {shown ? readLine(shown) : ""}
         </p>
         {problem && (
           <p className="form-error" role="alert">

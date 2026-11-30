@@ -39,6 +39,7 @@ import {
   type DeviceRequest,
   type DeviceRequestsState,
   type HostInfo,
+  type SetupCodeRead,
   type RunRawRead,
   type TaskActivity,
   type Transcript,
@@ -771,6 +772,12 @@ export function createFixtureBridge(
     device?: string | null;
     /** `?deviceread=fail`: a read of the waiting devices fails, and the last list stays. */
     deviceRead?: string | null;
+    /**
+     * A pasted setup code (`?code=`, F-508): what the host finds in whatever is pasted (`ready`
+     * unless `cleartext`, `unsafe-address`, `expired` or `invalid`), and with `refused`, a ready
+     * code whose Connect the gateway refuses.
+     */
+    code?: string | null;
     /** A name given to the fixture gateway on this device (`?gatewayName=`). */
     gatewayName?: string | null;
     /**
@@ -1264,6 +1271,7 @@ export function createFixtureBridge(
         },
         (ms, run) => deferred(run, ms),
         setupName === "found-protocol" ? "protocol" : refusedToken ? "token-refused" : "connected",
+        options.code === "refused" ? "refused" : "connected",
       )
     )
       return;
@@ -1679,6 +1687,19 @@ export function createFixtureBridge(
 
   async function answer<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> {
     switch (command.type) {
+      case "setupReadCode": {
+        // Recorded without its text: what was pasted is kept nowhere.
+        sent.push({ type: "setupReadCode", text: "" });
+        const kind = options.code;
+        const read: SetupCodeRead =
+          kind === "cleartext" ||
+          kind === "unsafe-address" ||
+          kind === "expired" ||
+          kind === "invalid"
+            ? { kind }
+            : { kind: "ready", host: "gateway.example", expiresAtMs: Date.now() + 600_000 };
+        return read as BridgeResultFor<C>;
+      }
       case "readApprovalText": {
         const whole = wholeApproval(name, now, command.approvalId);
         if (!whole) throw new Error("That approval is no longer open.");
