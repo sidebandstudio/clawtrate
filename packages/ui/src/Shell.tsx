@@ -51,7 +51,8 @@ import { FullControlOffer } from "./FullControl.tsx";
 import { DeleteBot } from "./bots/DeleteBot.tsx";
 import "./bots/bots.css";
 import { RoutinesView, ROUTINES_HOME, type RoutinesNav } from "./routines/RoutinesView.tsx";
-import type { ArtifactRequest } from "./work/ArtifactReader.tsx";
+import { shownStamp } from "./stamp.ts";
+import { artifactBelongs, type ArtifactRequest } from "./work/ArtifactReader.tsx";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
 import { PlacementSavesProvider } from "./machines/RunsOn.tsx";
@@ -925,12 +926,14 @@ export function Shell({
       goBack: goBackToFile,
       openArtifact: (request) => {
         artifactNonce.current += 1;
-        setArtifactRequest({ ...request, nonce: artifactNonce.current });
+        // Stamped with the connection live at the press: the file stays only on that one.
+        const openedOn = shownStamp(bridge.getState().connection);
+        setArtifactRequest({ ...request, openedOn, nonce: artifactNonce.current });
         setWorkTab("files");
         setPanel(true);
       },
     }),
-    [runs, backShown, goBackToFile, setPanel, setWorkTab],
+    [runs, backShown, goBackToFile, setPanel, setWorkTab, bridge],
   );
   const phase = useSyncPhase(state, taskKey);
   // Connected is not caught up: until the open task has loaded again after a
@@ -1011,6 +1014,12 @@ export function Shell({
           reloading.current = null;
       });
   }, [taskKey, open, send]);
+
+  // A handed-over file belongs to the gateway and the task it was opened from: once either
+  // changes, the request is cleared, and nothing of the file is drawn under another bot.
+  const artifactHere =
+    artifactRequest !== null && artifactBelongs(artifactRequest, state.connection, taskKey);
+  if (artifactRequest !== null && !artifactHere) setArtifactRequest(null);
 
   // The whole window is the pane's only while it shows a handed-over file in Files.
   const wideShown = workWide && panelOpen && !routines && workTab === "files";
@@ -1167,7 +1176,7 @@ export function Shell({
                 online={state.connection.status === "connected"}
                 connectedAt={state.connection.connectedAt}
                 fileRequest={fileRequest}
-                artifactRequest={artifactRequest}
+                artifactRequest={artifactHere ? artifactRequest : null}
                 onShowInChat={showInChat}
                 onShowArtifact={showArtifact}
                 wide={wideShown}

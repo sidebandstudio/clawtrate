@@ -2,14 +2,28 @@
 // what body its bytes get, the words for each state, the head's actions, highlighting that
 // never changes the text, the read through the host, and a PDF whose script and link do nothing.
 
-import type { ChatFile, ChatFileRead, ClawtrateBridge } from "@clawtrate/core";
+import {
+  MAX_CANVAS_PIXELS,
+  MAX_CANVAS_SIDE,
+  MAX_MARKDOWN_NESTING,
+  MAX_PDF_IMAGE_PIXELS,
+  MAX_PDF_PAGES,
+  MAX_PREVIEW_CHARS,
+  MAX_PREVIEW_LINES,
+  type ChatFile,
+  type ChatFileRead,
+  type ClawtrateBridge,
+} from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { deflateSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BotFiles, openName } from "../src/BotFiles.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import {
+  artifactBelongs,
   ArtifactView,
+  MarkdownBoundary,
   contentPhase,
   firstPhase,
   readArtifact,
@@ -19,7 +33,16 @@ import {
 import { ARTIFACT_WORDS, bodyOf, languageOf, metaLine, typeWords } from "../src/work/artifact.ts";
 import { highlightLines, linesOf, MAX_HIGHLIGHT_CHARS } from "../src/work/highlight.ts";
 import { WorkLinksContext, type WorkLinks } from "../src/work/links.tsx";
-import { drawPage, loadPdf, PDF_OPTIONS } from "../src/work/pdf.ts";
+import { shownLevels, type Level } from "../src/work/FilesTab.tsx";
+import { PdfPageList } from "../src/work/PdfPages.tsx";
+import {
+  canvasSize,
+  CLOSED,
+  drawPage,
+  loadPdf,
+  PDF_OPTIONS,
+  type PdfFile,
+} from "../src/work/pdf.ts";
 
 const KEY = "agent:pip:reports";
 const bytes = (text: string) => new TextEncoder().encode(text);
@@ -288,6 +311,7 @@ describe("F-307: the read, through the host", () => {
     sentAt: null,
     shown: SHOWN,
     rowId: "row",
+    openedOn: SHOWN,
     nonce: 1,
   });
   const host = (read: ChatFileRead | Error) => {
@@ -439,3 +463,358 @@ describe("F-307: a PDF's content is untrusted", () => {
     expect(canvas.style.aspectRatio).toBe("200 / 100");
   });
 });
+
+describe("F-307: a handed-over file belongs to its gateway and its task", () => {
+  const request: ArtifactRequest = {
+    taskKey: KEY,
+    file: pdf,
+    sentAt: null,
+    shown: SHOWN,
+    rowId: "row",
+    openedOn: SHOWN,
+    nonce: 3,
+  };
+
+  it("F-307: another gateway's bot whose task has the same key, or another task, is not where it belongs", () => {
+    const live = { gatewayId: "gateway-a", target: 1, connectedAt: 1 };
+    expect(artifactBelongs(request, live, KEY)).toBe(true);
+    // The same task key on another gateway, or the host pointed at a gateway anew.
+    expect(artifactBelongs(request, { ...live, gatewayId: "gateway-b" }, KEY)).toBe(false);
+    expect(artifactBelongs(request, { ...live, target: 2 }, KEY)).toBe(false);
+    expect(artifactBelongs(request, live, "agent:pip:other")).toBe(false);
+    expect(artifactBelongs(request, live, null)).toBe(false);
+  });
+
+  it("F-307: a new connection, or a gateway whose name isn't known, is not where it belongs: another gateway at the same address with the same task key shows nothing", () => {
+    // The case: another gateway answers at the same address (the host's target unchanged) and
+    // lists a bot and a task with the same key before its name is known.
+    expect(artifactBelongs(request, { gatewayId: null, target: 1, connectedAt: 2 }, KEY)).toBe(
+      false,
+    );
+    expect(artifactBelongs(request, { gatewayId: null, target: 1, connectedAt: 1 }, KEY)).toBe(
+      false,
+    );
+    // A reconnect to the same gateway is a new connection too: opened again with one press.
+    expect(
+      artifactBelongs(request, { gatewayId: "gateway-a", target: 1, connectedAt: 2 }, KEY),
+    ).toBe(false);
+    // A file pressed open before the gateway named itself never stands.
+    const unnamed = { ...request, openedOn: { gatewayId: null, target: 1, connectedAt: 1 } };
+    expect(artifactBelongs(unnamed, { gatewayId: null, target: 1, connectedAt: 1 }, KEY)).toBe(
+      false,
+    );
+  });
+
+  it("F-307: Files draws a handed-over file's level only while it is the request held now", () => {
+    const stack: Level[] = [{ kind: "task" }, { kind: "artifact", request, from: null }];
+    expect(shownLevels(stack, request)).toEqual(stack);
+    // Cleared (another gateway, another task): nothing of the file stands.
+    expect(shownLevels(stack, null)).toEqual([{ kind: "task" }]);
+    expect(shownLevels(stack, { ...request, nonce: 4 })).toEqual([{ kind: "task" }]);
+    expect(shownLevels([{ kind: "artifact", request, from: null }], null)).toEqual([
+      { kind: "task" },
+    ]);
+  });
+});
+
+describe("F-307: what a PDF may make the app hold", () => {
+  const fakeFile = (pages: number): PdfFile => ({
+    pages,
+    page: () => new Promise(() => {}),
+    close: () => {},
+  });
+
+  it("F-307: a PDF that says it has very many pages lists and draws at most the bound, and says how many of how many", async () => {
+    // A made-up PDF whose page tree declares a million pages over one real one.
+    (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker =
+      // @ts-expect-error pdf.js ships no types for its worker's module.
+      await import("pdfjs-dist/build/pdf.worker.mjs");
+    const pdfjs = await import("pdfjs-dist");
+    const declared = madePdf("/Kids [3 0 R] /Count 1000000", "[0 0 200 200]");
+    const { doc, close } = await loadPdf(pdfjs, declared, null);
+    const pages = doc.numPages;
+    close();
+    delete (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker;
+    for (const total of [pages, 1_000_000]) {
+      const html = renderToStaticMarkup(
+        createElement(PdfPageList, { file: fakeFile(total), name: "scans.pdf", width: 400 }),
+      );
+      const items = html.match(/<li /g)?.length ?? 0;
+      expect(items).toBe(Math.min(total, MAX_PDF_PAGES));
+      if (total > MAX_PDF_PAGES)
+        expect(words(html)).toContain(
+          `This preview shows the first ${MAX_PDF_PAGES} of ${total.toLocaleString("en-US")} pages, the most it shows; Download gives the whole file.`,
+        );
+    }
+  });
+
+  it("F-307: a page the PDF declares huge is drawn smaller, within the side and pixel bounds, never refused", async () => {
+    (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker =
+      // @ts-expect-error pdf.js ships no types for its worker's module.
+      await import("pdfjs-dist/build/pdf.worker.mjs");
+    const pdfjs = await import("pdfjs-dist");
+    const { doc, close } = await loadPdf(
+      pdfjs,
+      madePdf("/Kids [3 0 R] /Count 1", "[0 0 14400 14400]"),
+      null,
+    );
+    const page = await doc.getPage(1);
+    const base = page.getViewport({ scale: 1 });
+    close();
+    delete (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker;
+    for (const [shape, width, ratio] of [
+      [{ width: base.width, height: base.height }, 1_600, 2],
+      [{ width: 1, height: 1_000_000 }, 400, 2],
+      [{ width: 1_000_000, height: 1_000_000 }, 1_000_000, 2],
+      [{ width: 300, height: 200 }, 400, 2],
+    ] as const) {
+      const size = canvasSize(shape, width, ratio)!;
+      expect(size.width).toBeGreaterThanOrEqual(1);
+      expect(size.width).toBeLessThanOrEqual(MAX_CANVAS_SIDE);
+      expect(size.height).toBeLessThanOrEqual(MAX_CANVAS_SIDE);
+      expect(size.width * size.height).toBeLessThanOrEqual(MAX_CANVAS_PIXELS);
+    }
+    // A small page is drawn at its full sharpness.
+    expect(canvasSize({ width: 300, height: 200 }, 400, 2)).toMatchObject({
+      width: 800,
+      height: 533,
+    });
+    expect(canvasSize({ width: 0, height: 200 }, 400, 2)).toBeNull();
+    // drawPage sizes its canvas by the same bound.
+    const huge = {
+      getViewport: ({ scale }: { scale: number }) => ({ width: 1e6 * scale, height: 1e6 * scale }),
+      render: () => ({ promise: Promise.resolve(), cancel: () => {} }),
+    };
+    const canvas = { width: 0, height: 0, style: {} as Record<string, string> };
+    await drawPage(huge as never, canvas as never, 400).done;
+    expect(canvas.width * canvas.height).toBeLessThanOrEqual(MAX_CANVAS_PIXELS);
+  });
+
+  it("F-307: closing a PDF while it is still being read ends its reader and its worker at once", async () => {
+    const ended: string[] = [];
+    const pdfjs = {
+      PDFWorker: { create: () => ({ destroy: () => ended.push("port") }) },
+      getDocument: () => ({
+        promise: new Promise(() => {}),
+        destroy: async () => {
+          ended.push("task");
+        },
+      }),
+    };
+    const worker = { terminate: () => ended.push("worker") };
+    const ending = new AbortController();
+    const opening = loadPdf(pdfjs as never, bytes("%PDF-1.4"), worker as never, ending.signal);
+    ending.abort();
+    await expect(opening).rejects.toThrow(CLOSED);
+    expect(ended.sort()).toEqual(["port", "task", "worker"]);
+    // Closed before it started: no reader is made at all.
+    const before: string[] = [];
+    await expect(
+      loadPdf(
+        pdfjs as never,
+        bytes("%PDF-1.4"),
+        { terminate: () => before.push("worker") } as never,
+        AbortSignal.abort(),
+      ),
+    ).rejects.toThrow(CLOSED);
+    expect(before).toEqual(["worker"]);
+  });
+});
+
+describe("F-307: what a text file may make the app hold", () => {
+  it("F-307: a file of the size limit made of line breaks builds no more lines than the bound, says so, and Copy and Download keep it whole", () => {
+    const whole = "\n".repeat(5_242_880);
+    const data = bytes(whole);
+    const phase = contentPhase(note, "text/plain", data);
+    if (phase.status !== "content") throw new Error("not content");
+    expect(phase.text!.length).toBe(5_242_880);
+    expect(phase.data).toBe(data);
+    expect(phase.preview!.cut).toEqual({ by: "lines", shown: MAX_PREVIEW_LINES, total: 5_242_880 });
+    const html = view(phase);
+    expect(html.match(/class="code-line"/g)?.length).toBe(MAX_PREVIEW_LINES);
+    expect(words(html)).toContain(
+      `This preview shows the first 5,000 of 5,242,880 lines, the most it shows; Download and Copy give the whole file.`,
+    );
+  });
+
+  it("F-307: one very long line is cut at the character bound, before Markdown is parsed, never inside a character", () => {
+    const md = file("notes.md", "text/markdown");
+    const long = `${"a".repeat(MAX_PREVIEW_CHARS - 1)}\u{1F600}tail`;
+    const phase = contentPhase(md, "text/markdown", bytes(long));
+    if (phase.status !== "content") throw new Error("not content");
+    expect(phase.preview!.text.length).toBe(MAX_PREVIEW_CHARS - 1);
+    expect(phase.preview!.cut).toEqual({
+      by: "chars",
+      shown: MAX_PREVIEW_CHARS - 1,
+      total: long.length,
+    });
+    expect(phase.text).toBe(long);
+    const html = view(phase, md);
+    expect(html).not.toContain("tail");
+    expect(words(html)).toContain(
+      `This preview shows the first 262,143 of ${long.length.toLocaleString("en-US")} characters, the most it shows; Download and Copy give the whole file.`,
+    );
+    // Within both bounds, nothing is said and the preview is the whole text.
+    const small = contentPhase(note, "text/plain", bytes("one\ntwo\n"));
+    expect(small.status === "content" && small.preview).toEqual({ text: "one\ntwo\n", cut: null });
+  });
+});
+
+describe("F-307: an outside address never carries a sign-in", () => {
+  it("F-307: an address with a sign-in is not a link, and a link's title names the host, never the address", () => {
+    const signed = view({ status: "elsewhere", url: null, host: "help.library.example" });
+    expect(signed).not.toContain("<a ");
+    expect(words(signed)).toContain("This file is at help.library.example, outside the gateway.");
+    expect(words(signed)).not.toContain("Open in your browser");
+    const plain = view({
+      status: "elsewhere",
+      url: "https://help.library.example/files/lending-faq.pdf?token=x",
+      host: "help.library.example",
+    });
+    expect(plain).toContain('title="Opens help.library.example in your browser"');
+    expect(plain.match(/title="[^"]*"/g)!.join(" ")).not.toContain("token=x");
+  });
+});
+
+/** A made-up one-page PDF whose page tree and page box are as given. */
+function madePdf(pages: string, box: string): Uint8Array {
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    `<< /Type /Pages ${pages} >>`,
+    `<< /Type /Page /Parent 2 0 R /MediaBox ${box} >>`,
+  ];
+  let out = "%PDF-1.7\n";
+  const offsets: number[] = [];
+  objects.forEach((body, index) => {
+    offsets.push(out.length);
+    out += `${index + 1} 0 obj\n${body}\nendobj\n`;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) out += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return bytes(out);
+}
+
+describe("F-307: the last limits on what a handed-over file may make the app do", () => {
+  it("F-307: a picture inside a PDF over the bound is never decoded: the page is drawn without it", async () => {
+    (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker =
+      // @ts-expect-error pdf.js ships no types for its worker's module.
+      await import("pdfjs-dist/build/pdf.worker.mjs");
+    const pdfjs = await import("pdfjs-dist");
+    const side = 2_500;
+    expect(side * side).toBeGreaterThan(MAX_PDF_IMAGE_PIXELS);
+    // A made-up PDF of a few kilobytes whose one picture is 2,500 by 2,500, all grey.
+    const { doc, close } = await loadPdf(pdfjs, pictureOnlyPdf(side), null);
+    try {
+      const page = await doc.getPage(1);
+      const ops = await page.getOperatorList();
+      const asked = ops.fnArray.filter((fn) => fn === pdfjs.OPS.paintImageXObject).length;
+      expect(asked).toBe(0);
+    } finally {
+      close();
+      delete (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker;
+    }
+    expect(PDF_OPTIONS.maxImageSize).toBe(MAX_PDF_IMAGE_PIXELS);
+    expect(MAX_PDF_IMAGE_PIXELS).toBeLessThanOrEqual(MAX_CANVAS_PIXELS);
+  });
+
+  it("F-307: a line ends at \\r\\n, \\r or \\n: 6,000 lines ended by \\r alone show 5,000 and the sentence", () => {
+    const lines = Array.from({ length: 6_000 }, (_, index) => `line ${index + 1}`);
+    for (const end of ["\r", "\r\n"]) {
+      const phase = contentPhase(note, "text/plain", bytes(lines.join(end) + end));
+      if (phase.status !== "content") throw new Error("not content");
+      expect(phase.preview!.cut).toEqual({ by: "lines", shown: MAX_PREVIEW_LINES, total: 6_000 });
+      const html = view(phase);
+      expect(html.match(/class="code-line"/g)?.length).toBe(MAX_PREVIEW_LINES);
+      expect(words(html)).toContain(
+        "This preview shows the first 5,000 of 6,000 lines, the most it shows; Download and Copy give the whole file.",
+      );
+      // Copy keeps the file's own line ends.
+      expect(phase.text).toBe(lines.join(end) + end);
+    }
+  });
+
+  it("F-307: Markdown nested past the bound shows its source at once, with its sentence, and Download still works", () => {
+    const md = file("quotes.md", "text/markdown");
+    // A 32 KB line of nested quotation markers.
+    const deep = "> ".repeat(16_384);
+    const phase = contentPhase(md, "text/markdown", bytes(deep));
+    if (phase.status !== "content") throw new Error("not content");
+    expect(phase.sourceOnly).toBe(true);
+    const html = view(phase, md);
+    expect(words(html)).toContain(
+      `This file is shown as its source: it nests deeper than ${MAX_MARKDOWN_NESTING} levels, more than the preview draws.`,
+    );
+    expect(html).toContain('class="code-view"');
+    expect(html).not.toContain("<blockquote");
+    expect(html).not.toContain('role="tab"');
+    expect(html).toContain('aria-label="Download quotes.md"');
+    // At the bound, and lists by their markers and indent, the count is right.
+    const at = contentPhase(md, "text/markdown", bytes("> ".repeat(MAX_MARKDOWN_NESTING) + "x"));
+    expect(at.status === "content" && at.sourceOnly).toBe(false);
+    const listed = Array.from(
+      { length: 40 },
+      (_, depth) => `${"  ".repeat(depth)}- level ${depth}`,
+    );
+    const lists = contentPhase(md, "text/markdown", bytes(listed.join("\n")));
+    expect(lists.status === "content" && lists.sourceOnly).toBe(true);
+  });
+
+  it("F-307: whatever the Markdown renderer throws ends inside the reader, with the source shown", () => {
+    expect(MarkdownBoundary.getDerivedStateFromError()).toEqual({ failed: true });
+    const boundary = new MarkdownBoundary({
+      children: createElement("p", null, "rendered"),
+      source: createElement("pre", null, "# the source"),
+    });
+    boundary.state = { failed: true };
+    const html = renderToStaticMarkup(createElement("div", null, boundary.render()));
+    expect(words(html)).toBe(
+      "This file is shown as its source: its preview couldn't be drawn. # the source",
+    );
+  });
+});
+
+/** A made-up one-page PDF drawing one grey picture `side` by `side`, compressed to a few KB. */
+function pictureOnlyPdf(side: number): Uint8Array {
+  const pixels = deflateSync(Buffer.alloc(side * side, 0x80));
+  const content = `q ${side / 10} 0 0 ${side / 10} 0 0 cm /Im1 Do Q`;
+  const parts: Array<string | Buffer> = [];
+  const offsets: number[] = [];
+  let length = 0;
+  const push = (part: string | Buffer) => {
+    parts.push(part);
+    length += typeof part === "string" ? Buffer.byteLength(part, "latin1") : part.length;
+  };
+  push("%PDF-1.7\n");
+  const object = (id: number, body: string | [string, Buffer, string]) => {
+    offsets[id - 1] = length;
+    if (typeof body === "string") push(`${id} 0 obj\n${body}\nendobj\n`);
+    else {
+      push(`${id} 0 obj\n${body[0]}`);
+      push(body[1]);
+      push(`${body[2]}\nendobj\n`);
+    }
+  };
+  object(1, "<< /Type /Catalog /Pages 2 0 R >>");
+  object(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+  object(
+    3,
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${side / 10} ${side / 10}] /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>`,
+  );
+  object(4, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+  object(5, [
+    `<< /Type /XObject /Subtype /Image /Width ${side} /Height ${side} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length ${pixels.length} >>\nstream\n`,
+    pixels,
+    "\nendstream",
+  ]);
+  const xref = length;
+  push(`xref\n0 6\n0000000000 65535 f \n`);
+  for (const offset of offsets) push(`${String(offset).padStart(10, "0")} 00000 n \n`);
+  push(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Uint8Array(
+    Buffer.concat(
+      parts.map((part) => (typeof part === "string" ? Buffer.from(part, "latin1") : part)),
+    ),
+  );
+}

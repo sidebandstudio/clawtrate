@@ -9,11 +9,20 @@
 import {
   isTooLargeToSave,
   MAX_DRAWN_PAGE_BYTES,
+  MAX_MARKDOWN_NESTING,
   toBase64,
   type ChatFile,
   type ClawtrateBridge,
 } from "@clawtrate/core";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  Component,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { copyText, selectContents } from "../clipboard.ts";
 import { clockTime, stampTime } from "../format.ts";
 import { OpenablePicture } from "../PictureViewer.tsx";
@@ -21,8 +30,17 @@ import { BackIcon, CollapseIcon, CopyIcon, DownloadIcon, ExpandIcon } from "../i
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { screenStamp, type ShownStamp } from "../stamp.ts";
-import { ARTIFACT_WORDS, bodyOf, languageOf, metaLine, textOf, typeWords } from "./artifact.ts";
-import type { ArtifactBody } from "./artifact.ts";
+import {
+  ARTIFACT_WORDS,
+  bodyOf,
+  languageOf,
+  metaLine,
+  nestingOf,
+  previewOf,
+  textOf,
+  typeWords,
+} from "./artifact.ts";
+import type { ArtifactBody, Preview } from "./artifact.ts";
 import { collectBytes } from "./content.ts";
 import { downloadBytes } from "./download.ts";
 import { formatSize } from "./files-format.ts";
@@ -42,9 +60,34 @@ export type ArtifactRequest = {
   shown: ShownStamp;
   /** The row's element, for "Show in chat". */
   rowId: string;
+  /** The connection the file was opened on, when it was pressed: it is kept only on that one. */
+  openedOn: ShownStamp;
   /** Grows with every request, so the same file asked twice opens twice. */
   nonce: number;
 };
+
+/**
+ * Whether `request` belongs to the connection live now and the task open now: the same task, on
+ * the very connection it was opened on (the host's target, the connection's start and the
+ * gateway's name, each the same). A new connection of any kind, a reconnect included, or a gateway
+ * whose name isn't known, is not where it belongs: the file is cleared and opened again with one
+ * press. So another gateway at the same address never shows it, even with the same task key.
+ */
+export function artifactBelongs(
+  request: Pick<ArtifactRequest, "taskKey" | "openedOn">,
+  connection: { gatewayId: string | null; target: number; connectedAt: number | null },
+  taskKey: string | null,
+): boolean {
+  const opened = request.openedOn;
+  return (
+    request.taskKey === taskKey &&
+    opened.gatewayId !== null &&
+    opened.gatewayId === connection.gatewayId &&
+    opened.target === connection.target &&
+    opened.connectedAt !== null &&
+    opened.connectedAt === connection.connectedAt
+  );
+}
 
 /** Where an opened file is: what the pane shows for it. */
 export type ArtifactPhase =
@@ -52,15 +95,20 @@ export type ArtifactPhase =
   | { status: "failed"; message: string }
   | { status: "unsupported" }
   | { status: "not-handed-over" }
-  | { status: "elsewhere"; url: string; host: string }
+  /** `url` is null when the address carries a sign-in: then it is never a link. */
+  | { status: "elsewhere"; url: string | null; host: string }
   | { status: "too-large"; size: number | null }
   | {
       status: "content";
       mimeType: string | null;
       data: Uint8Array;
       body: ArtifactBody;
-      /** The text, for a body that shows text; null otherwise. */
+      /** The whole text, for a body that shows text (what Copy gives); null otherwise. */
       text: string | null;
+      /** The part of the text the pane draws, and what it leaves out; null with no text. */
+      preview: Preview | null;
+      /** Markdown nested deeper than `MAX_MARKDOWN_NESTING`: shown as its source, never rendered. */
+      sourceOnly: boolean;
     };
 
 /** What the pane shows before anything is read: some files are known not to open. */
@@ -80,12 +128,18 @@ export function contentPhase(
 ): ArtifactPhase {
   const type = mimeType || file.mimeType;
   const body = bodyOf(file.name, type, data);
+  const text = TEXT_BODIES.has(body) ? textOf(data) : null;
+  const preview = text === null ? null : previewOf(text);
   return {
     status: "content",
     mimeType: type,
     data,
     body,
-    text: TEXT_BODIES.has(body) ? textOf(data) : null,
+    text,
+    preview,
+    // Counted before anything is rendered: past the bound, the renderer never sees the text.
+    sourceOnly:
+      body === "markdown" && preview !== null && nestingOf(preview.text) > MAX_MARKDOWN_NESTING,
   };
 }
 
@@ -240,7 +294,11 @@ export function ArtifactReader({
         onRetry={load}
         onShowInChat={() => onShowInChat(request.rowId)}
         onCannotDraw={() =>
-          setPhase((now) => (now.status === "content" ? { ...now, body: "none", text: null } : now))
+          setPhase((now) =>
+            now.status === "content"
+              ? { ...now, body: "none", text: null, preview: null, sourceOnly: false }
+              : now,
+          )
         }
       />
     </div>
@@ -358,7 +416,7 @@ export function ArtifactView({
           {actionNote}
         </p>
       )}
-      {(content?.body === "markdown" || content?.body === "html") && (
+      {((content?.body === "markdown" && !content.sourceOnly) || content?.body === "html") && (
         <div className="seg reader-views" role="tablist" aria-label="View">
           {(["preview", "source"] as const).map((each) => (
             <button
@@ -460,20 +518,27 @@ function ArtifactState({
       return (
         <div className="reader-cannot" data-testid="artifact-cannot">
           <ArtifactFacts file={file} sentAt={sentAt} from={phase.host} />
-          <p className="reader-why">{ARTIFACT_WORDS.elsewhere(phase.host)}</p>
-          {/* The person chooses: the system browser opens it; the full address is its tooltip. */}
-          <p className="reader-why">
-            <a
-              className="button"
-              data-variant="default"
-              href={phase.url}
-              target="_blank"
-              rel="noreferrer noopener"
-              title={phase.url}
-            >
-              Open in your browser
-            </a>
-          </p>
+          {phase.url === null ? (
+            // A sign-in in the address: its host as text, never a link.
+            <p className="reader-why">{ARTIFACT_WORDS.elsewhereNoLink(phase.host)}</p>
+          ) : (
+            <>
+              <p className="reader-why">{ARTIFACT_WORDS.elsewhere(phase.host)}</p>
+              {/* The person chooses: the system browser opens it. Its title names the host only. */}
+              <p className="reader-why">
+                <a
+                  className="button"
+                  data-variant="default"
+                  href={phase.url}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  title={`Opens ${phase.host} in your browser`}
+                >
+                  Open in your browser
+                </a>
+              </p>
+            </>
+          )}
         </div>
       );
     case "content":
@@ -536,7 +601,10 @@ function ArtifactBodyView({
   view: "preview" | "source";
   onCannotDraw: () => void;
 }) {
-  const { body, text, data, mimeType } = phase;
+  const { body, data, mimeType } = phase;
+  // Only the preview is drawn; the whole text stays for Copy and the bytes for Download.
+  const text = phase.preview?.text ?? null;
+  const cut = phase.preview?.cut ?? null;
   const language = body === "markdown" ? "markdown" : languageOf(name, mimeType);
   // The highlighter and its grammars load with the first file shown as code; plain until then.
   const [coloured, setColoured] = useState<{ text: string; lines: Line[] } | null>(null);
@@ -558,25 +626,54 @@ function ArtifactBodyView({
         : null,
     [body, mimeType, data],
   );
+  const note = cut && (
+    <p className="reader-why artifact-cut" data-testid="artifact-cut">
+      {ARTIFACT_WORDS.textCut(cut)}
+    </p>
+  );
   switch (body) {
     case "pdf":
       return <PdfPages data={data} name={name} onFail={onCannotDraw} />;
     case "markdown":
-      return view === "preview" ? (
-        <div className="reader-preview">
-          <Markdown text={text ?? ""} />
-        </div>
-      ) : (
-        <CodeView text={text ?? ""} wrap={false} lines={lines} />
+      return (
+        <>
+          {note}
+          {phase.sourceOnly ? (
+            <>
+              <p className="reader-why artifact-cut" data-testid="artifact-source-only">
+                {ARTIFACT_WORDS.markdownNesting}
+              </p>
+              <CodeView text={text ?? ""} wrap={false} lines={lines} />
+            </>
+          ) : view === "preview" ? (
+            // Whatever the renderer throws ends here, with the source shown.
+            <MarkdownBoundary source={<CodeView text={text ?? ""} wrap={false} lines={lines} />}>
+              <div className="reader-preview">
+                <Markdown text={text ?? ""} />
+              </div>
+            </MarkdownBoundary>
+          ) : (
+            <CodeView text={text ?? ""} wrap={false} lines={lines} />
+          )}
+        </>
       );
     case "html":
       return view === "preview" ? (
-        <ArtifactPage text={text ?? ""} name={name} bytes={data.length} />
+        // The whole page, not the cut preview: a page over what a frame draws isn't drawn.
+        <ArtifactPage text={phase.text ?? ""} name={name} bytes={data.length} />
       ) : (
-        <CodeView text={text ?? ""} wrap={false} lines={lines} />
+        <>
+          {note}
+          <CodeView text={text ?? ""} wrap={false} lines={lines} />
+        </>
       );
     case "code":
-      return <CodeView text={text ?? ""} wrap={false} lines={lines} />;
+      return (
+        <>
+          {note}
+          <CodeView text={text ?? ""} wrap={false} lines={lines} />
+        </>
+      );
     case "picture":
       return (
         <div className="reader-image">
@@ -638,4 +735,28 @@ export function ArtifactPage({ text, name, bytes }: { text: string; name: string
       </div>
     </div>
   );
+}
+
+/** A handed-over Markdown file's preview: if the renderer throws, its source, inside the reader. */
+export class MarkdownBoundary extends Component<
+  { children: ReactNode; source: ReactNode },
+  { failed: boolean }
+> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  override render(): ReactNode {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <>
+        <p className="reader-why artifact-cut" data-testid="artifact-source-only">
+          {ARTIFACT_WORDS.markdownFailed}
+        </p>
+        {this.props.source}
+      </>
+    );
+  }
 }

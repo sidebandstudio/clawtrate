@@ -5,8 +5,10 @@
 // pages' worth of drawing, not all of them. Nothing here is kept in the app's
 // state: the open file and its drawings live while the pages are shown.
 
-import { useEffect, useRef, useState } from "react";
+import { MAX_PDF_PAGES } from "@clawtrate/core";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { PictureViewer } from "../PictureViewer.tsx";
+import { ARTIFACT_WORDS } from "./artifact.ts";
 import { drawPage, openPdf, type PdfFile } from "./pdf.ts";
 
 /** How far beyond the view a page is drawn ahead, and kept once drawn. */
@@ -31,7 +33,7 @@ export function PdfPages({
   name: string;
   /** pdf.js couldn't read the file: the pane says there's no preview, with Download. */
   onFail: () => void;
-  open?: (bytes: Uint8Array) => Promise<PdfFile>;
+  open?: (bytes: Uint8Array, signal: AbortSignal) => Promise<PdfFile>;
 }) {
   const [file, setFile] = useState<PdfFile | null>(null);
   const failRef = useRef(onFail);
@@ -41,7 +43,9 @@ export function PdfPages({
   useEffect(() => {
     let live = true;
     let opened: PdfFile | null = null;
-    open(data).then(
+    // Closing or changing the file ends its reader at once, while it is still parsing too.
+    const ending = new AbortController();
+    open(data, ending.signal).then(
       (pdf) => {
         if (!live) return pdf.close();
         opened = pdf;
@@ -53,6 +57,7 @@ export function PdfPages({
     );
     return () => {
       live = false;
+      ending.abort();
       opened?.close();
     };
   }, [data, open]);
@@ -76,19 +81,46 @@ export function PdfPages({
         <div className="skeleton-row pdf-skeleton" />
       </div>
     );
+  return <PdfPageList file={file} name={name} width={width} listRef={listRef} />;
+}
+
+/**
+ * The pages, at most `MAX_PDF_PAGES` of them, whatever the file says it has: past that, one
+ * sentence above them says how many of how many are shown.
+ */
+export function PdfPageList({
+  file,
+  name,
+  width,
+  listRef,
+}: {
+  file: PdfFile;
+  name: string;
+  width: number;
+  listRef?: RefObject<HTMLOListElement | null>;
+}) {
+  const total = Math.max(0, Math.floor(file.pages));
+  const shown = Math.min(total, MAX_PDF_PAGES);
   return (
-    <ol className="pdf-pages" ref={listRef} aria-label={`${name}, ${file.pages} pages`}>
-      {Array.from({ length: file.pages }, (_, index) => (
-        <PdfPage
-          key={index}
-          file={file}
-          number={index + 1}
-          total={file.pages}
-          name={name}
-          width={width}
-        />
-      ))}
-    </ol>
+    <>
+      {total > shown && (
+        <p className="reader-why artifact-cut" data-testid="artifact-cut">
+          {ARTIFACT_WORDS.pagesCut(total)}
+        </p>
+      )}
+      <ol className="pdf-pages" ref={listRef} aria-label={`${name}, ${total} pages`}>
+        {Array.from({ length: shown }, (_, index) => (
+          <PdfPage
+            key={index}
+            file={file}
+            number={index + 1}
+            total={total}
+            name={name}
+            width={width}
+          />
+        ))}
+      </ol>
+    </>
   );
 }
 

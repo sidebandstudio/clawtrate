@@ -54,6 +54,14 @@ function rememberPlace(key: string, place: Place) {
   while (places.size > MAX_PLACES) places.delete(places.keys().next().value!);
 }
 
+/** The levels of `stack` that stand: a handed-over file's only while it is `current`. */
+export function shownLevels(stack: Level[], current: ArtifactRequest | null): Level[] {
+  const kept = stack.filter(
+    (level) => level.kind !== "artifact" || level.request.nonce === current?.nonce,
+  );
+  return kept.length > 0 ? kept : [{ kind: "task" }];
+}
+
 const levelKey = (level: Level) =>
   level.kind === "task"
     ? "task"
@@ -110,9 +118,12 @@ export function FilesTab({
   wide?: boolean | undefined;
   onWide?: ((wide: boolean) => void) | undefined;
 }) {
-  const [stack, setStack] = useState<Level[]>(
+  const [rawStack, setStack] = useState<Level[]>(
     () => places.get(taskKey)?.stack ?? [{ kind: "task" }],
   );
+  // A handed-over file's level stands only while it is the request the pane holds now: one
+  // cleared because the gateway or the task changed is never drawn, name and facts included.
+  const stack = useMemo(() => shownLevels(rawStack, artifactRequest), [rawStack, artifactRequest]);
   const scrolls = useRef<Record<string, number>>(places.get(taskKey)?.scroll ?? {});
   const level = stack.at(-1)!;
   const rootRef = useRef<HTMLDivElement>(null);
@@ -121,7 +132,11 @@ export function FilesTab({
 
   // Remember the place for the task, and the open file for the conversation's links.
   useEffect(() => {
-    rememberPlace(taskKey, { stack, scroll: scrolls.current });
+    // A handed-over file is never part of the remembered place: it belongs to one gateway.
+    rememberPlace(taskKey, {
+      stack: stack.filter((each) => each.kind !== "artifact"),
+      scroll: scrolls.current,
+    });
     onPathChange(level.kind === "file" && level.source === "task" ? level.path : null);
   }, [stack, taskKey, level, onPathChange]);
 
@@ -133,13 +148,14 @@ export function FilesTab({
     setStack((previous) => [...previous, { ...next, from } as Level]);
   };
   const back = useCallback(() => {
-    setStack((previous) => {
+    setStack((raw) => {
+      const previous = shownLevels(raw, artifactRequest);
       if (previous.length <= 1) return previous;
       const leaving = previous.at(-1)!;
       focusNext.current = "from" in leaving && leaving.from ? { row: leaving.from } : null;
       return previous.slice(0, -1);
     });
-  }, []);
+  }, [artifactRequest]);
 
   // "Open file" from a step: Files with that file in the reader.
   const handled = useRef<number | null>(null);

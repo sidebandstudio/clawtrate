@@ -7,6 +7,10 @@ import {
   isDrawnPicture,
   MAX_CHAT_FILE_BYTES,
   MAX_DRAWN_PAGE_BYTES,
+  MAX_MARKDOWN_NESTING,
+  MAX_PDF_PAGES,
+  MAX_PREVIEW_CHARS,
+  MAX_PREVIEW_LINES,
   type ChatFile,
 } from "@clawtrate/core";
 import { formatSize } from "./files-format.ts";
@@ -157,6 +161,88 @@ export function bodyOf(name: string, mimeType: string | null, bytes: Uint8Array)
   return "none";
 }
 
+/** The part of a text the pane draws, and what was left out of it. */
+export type Preview = {
+  text: string;
+  /** Null when the preview is the whole text. */
+  cut: { by: "lines" | "chars"; shown: number; total: number } | null;
+};
+
+/**
+ * The first part of `text` the pane may draw: at most `MAX_PREVIEW_LINES` lines and
+ * `MAX_PREVIEW_CHARS` characters, cut before any Markdown is parsed or any line is built. A line
+ * ends at `\r\n`, `\r` or `\n`, and a last line end ends the last line; the part drawn has its
+ * line ends as `\n`, so the code view numbers the lines the file has.
+ */
+export function previewOf(text: string): Preview {
+  let lines = 0;
+  let lineCut: number | null = null;
+  const ends = /\r\n|\r|\n/g;
+  for (let end = ends.exec(text); end !== null; end = ends.exec(text)) {
+    const after = end.index + end[0].length;
+    if (after === text.length) break;
+    lines += 1;
+    if (lines === MAX_PREVIEW_LINES) lineCut = after;
+  }
+  lines += 1;
+  let end = text.length;
+  let cut: Preview["cut"] = null;
+  if (lineCut !== null && lines > MAX_PREVIEW_LINES) {
+    end = lineCut;
+    cut = { by: "lines", shown: MAX_PREVIEW_LINES, total: lines };
+  }
+  if (end > MAX_PREVIEW_CHARS) {
+    end = MAX_PREVIEW_CHARS;
+    // Never half a character: a pair of UTF-16 units stays whole or goes whole.
+    const code = text.charCodeAt(end - 1);
+    if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+    cut = { by: "chars", shown: end, total: text.length };
+  }
+  return { text: (cut ? text.slice(0, end) : text).replace(/\r\n?/g, "\n"), cut };
+}
+
+/**
+ * How deep a Markdown text nests at its deepest line: the quotation and list markers at a line's
+ * start, one level each, and its indent before the first of them, a level for every two columns. Counted only
+ * up to just past `MAX_MARKDOWN_NESTING`, so a line of thousands of markers costs no more.
+ */
+export function nestingOf(text: string): number {
+  let deepest = 0;
+  let at = 0;
+  const ends = /\r\n|\r|\n/g;
+  while (at <= text.length && deepest <= MAX_MARKDOWN_NESTING) {
+    let columns = 0;
+    let markers = 0;
+    let index = at;
+    for (;;) {
+      const char = text[index];
+      // Only the indent before the first marker is a level; spaces between markers are not.
+      if (char === " ") columns += markers === 0 ? 1 : 0;
+      else if (char === "\t") columns += markers === 0 ? 4 : 0;
+      else if (char === ">") markers += 1;
+      else if (
+        (char === "-" || char === "*" || char === "+") &&
+        /[ \t]/.test(text[index + 1] ?? "")
+      )
+        markers += 1;
+      else if (char !== undefined && char >= "0" && char <= "9") {
+        const number = /^\d{1,9}[.)][ \t]/.exec(text.slice(index, index + 12));
+        if (!number) break;
+        markers += 1;
+        index += number[0].length - 2;
+      } else break;
+      if (markers + Math.floor(columns / 2) > MAX_MARKDOWN_NESTING) break;
+      index += 1;
+    }
+    deepest = Math.max(deepest, markers + Math.floor(columns / 2));
+    ends.lastIndex = at;
+    const end = ends.exec(text);
+    if (end === null) break;
+    at = end.index + end[0].length;
+  }
+  return deepest;
+}
+
 /** The highlighter's language for a file shown as code, or null for plain text. */
 export function languageOf(name: string, mimeType: string | null): string | null {
   const ext = extensionOf(name);
@@ -230,4 +316,18 @@ export const ARTIFACT_WORDS = {
   /** A page over what a frame draws: Source still shows it. */
   pageTooLarge: (name: string, size: number) =>
     `${name} is ${formatSize(size)}. Clawtrate draws pages up to ${formatSize(MAX_DRAWN_PAGE_BYTES)}; Source shows it as code.`,
+  /** A text preview cut at its bound: one sentence naming it. */
+  textCut: (cut: NonNullable<Preview["cut"]>) =>
+    `This preview shows the first ${count(cut.shown)} of ${count(cut.total)} ${cut.by === "lines" ? "lines" : "characters"}, the most it shows; Download and Copy give the whole file.`,
+  /** A PDF with more pages than the pane draws. */
+  pagesCut: (total: number) =>
+    `This preview shows the first ${count(MAX_PDF_PAGES)} of ${count(total)} pages, the most it shows; Download gives the whole file.`,
+  /** Markdown nested deeper than the preview renders: shown as its source. */
+  markdownNesting: `This file is shown as its source: it nests deeper than ${MAX_MARKDOWN_NESTING} levels, more than the preview draws.`,
+  /** Markdown the renderer couldn't draw: shown as its source, inside the reader. */
+  markdownFailed: "This file is shown as its source: its preview couldn't be drawn.",
+  /** An address elsewhere that carries a user name or a password: its host as text, no link. */
+  elsewhereNoLink: (host: string) => `This file is at ${host}, outside the gateway.`,
 } as const;
+
+const count = (value: number) => value.toLocaleString("en-US");

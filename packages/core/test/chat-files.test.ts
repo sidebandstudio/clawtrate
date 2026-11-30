@@ -512,6 +512,31 @@ describe("F-115: a file a bot attaches, read", () => {
     expect(fetched).toEqual([]);
   });
 
+  it("F-307: an address elsewhere that carries a user name or a password is never passed on: only its host is", async () => {
+    const fetched: string[] = [];
+    const fetch: HttpFetch = async (url) => {
+      fetched.push(url);
+      return response(200, {}, BYTES);
+    };
+    // The sign-in and the host joined here, so no line of this file reads as an address of mail.
+    const at = (signIn: string) =>
+      `https://${signIn}${"@"}help.library.example/files/lending-faq.pdf`;
+    for (const away of [at("reader:s3cret"), at("reader"), at(":s3cret")]) {
+      const elsewhere = await open(fetch, () => ({ url: away }));
+      const read = await elsewhere.client.readChatFile(KEY, PDF);
+      expect(read).toEqual({
+        status: "elsewhere",
+        url: null,
+        host: "help.library.example",
+        message: "This file is at help.library.example, outside the gateway.",
+      });
+      expect(JSON.stringify(read)).not.toContain("s3cret");
+      expect(JSON.stringify(read)).not.toContain("reader");
+      elsewhere.client.stop();
+    }
+    expect(fetched).toEqual([]);
+  });
+
   it("F-115: the bridge takes a file read only with a task key, an id and the stamp of the gateway that drew it", () => {
     const stamp = { gatewayId: "gateway-a", target: 3 };
     expect(parseBridgeCommand({ type: "readChatFile", key: KEY, artifactId: PDF, stamp })).toEqual({

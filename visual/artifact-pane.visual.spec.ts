@@ -115,6 +115,41 @@ for (const size of [WIDE, PHONE]) {
   });
 }
 
+test.describe("artifact pane limits 1440", () => {
+  test.use(contextFor(WIDE, "dark"));
+  const limits = (page: Page) =>
+    openFixture(page, `scene=artifact-limits&${OTTO_DISK}&panel=closed`, "dark");
+
+  test("F-307: a PDF with more pages than the pane draws says how many of how many, and matches its baseline", async ({
+    page,
+  }) => {
+    await limits(page);
+    await show(page, "survey-scans.pdf", "content", "pdf");
+    await expect(reader(page).getByTestId("artifact-cut")).toHaveText(
+      "This preview shows the first 100 of 120 pages, the most it shows; Download gives the whole file.",
+    );
+    await expect(reader(page).locator(".pdf-page")).toHaveCount(100);
+    await expect(reader(page).locator(".pdf-page[data-drawn]").first()).toBeVisible({
+      timeout: 20_000,
+    });
+    await settle(page);
+    await expect(page).toHaveScreenshot("artifact-pages-cut-dark-1440.png");
+  });
+
+  test("F-307: a text with more lines than the pane draws shows the first part, says so, and matches its baseline", async ({
+    page,
+  }) => {
+    await limits(page);
+    await show(page, "field-log.txt", "content", "code");
+    await expect(reader(page).getByTestId("artifact-cut")).toHaveText(
+      "This preview shows the first 5,000 of 6,000 lines, the most it shows; Download and Copy give the whole file.",
+    );
+    await expect(reader(page).locator(".code-line")).toHaveCount(5_000);
+    await settle(page);
+    await expect(page).toHaveScreenshot("artifact-text-cut-dark-1440.png");
+  });
+});
+
 test.describe("artifact pane behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
 
@@ -167,6 +202,37 @@ test.describe("artifact pane behaviour", () => {
     await expect(page.getByTestId("file-reader")).toBeVisible();
     await opener(page, "disk-report.md").click();
     await expect(reader(page).getByRole("heading", { name: "disk-report.md" })).toBeVisible();
+  });
+
+  test("F-307: a file opened on one gateway shows nothing under another gateway's bot whose task has the same key, nor when the first gateway is back", async ({
+    page,
+  }) => {
+    type Connection = { gatewayId: string | null };
+    type Fixture = {
+      clawtrateFixture: {
+        getState(): { connection: Connection };
+        setState(change: (state: { connection: Connection }) => { connection: Connection }): void;
+      };
+    };
+    const gateway = (id: string | null) =>
+      page.evaluate((next) => {
+        (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, gatewayId: next },
+        }));
+      }, id);
+    await open(page);
+    await show(page, "disk-report.md", "content", "markdown");
+    const drawn = await page.evaluate(
+      () => (window as unknown as Fixture).clawtrateFixture.getState().connection.gatewayId,
+    );
+    await gateway("another-gateway");
+    await expect(reader(page)).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "disk-report.md" })).toHaveCount(0);
+    await expect(page.getByTestId("work-panel")).not.toContainText("Sent by Otto");
+    // The request was cleared, not hidden: the first gateway back brings nothing of it back.
+    await gateway(drawn);
+    await expect(reader(page)).toHaveCount(0);
   });
 
   test("F-307: Show in chat brings the file's row into view, focused, and fills it", async ({

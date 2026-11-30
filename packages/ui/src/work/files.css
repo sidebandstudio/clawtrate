@@ -981,3 +981,8 @@
   max-width: 960px;
   margin: 0 auto;
 }
+
+/* What a preview leaves out: one line over the part it shows. */
+.artifact-cut {
+  margin: 0 4px 12px;
+}

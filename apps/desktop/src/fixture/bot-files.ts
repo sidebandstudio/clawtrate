@@ -22,7 +22,9 @@ import { OPEN_TASK } from "./data.ts";
 // `artifact-pane` adds a later answer with a Markdown report, a script, a file kept at an
 // address outside the gateway and one the gateway lists without its content, for the Work
 // pane's view of each (work-pane.md, section 13).
-export const BOT_FILE_SCENES = ["bot-files", "artifact-pane"] as const;
+// `artifact-limits` instead adds an answer with a PDF of more pages, and a text of more lines,
+// than the pane draws, for the sentence that says what it shows of each.
+export const BOT_FILE_SCENES = ["bot-files", "artifact-pane", "artifact-limits"] as const;
 export type BotFileScene = (typeof BOT_FILE_SCENES)[number];
 
 export const isBotFileScene = (value: string): value is BotFileScene =>
@@ -38,6 +40,48 @@ const REPORT = "artifact_managed_media_2f6c1d0a-7b3e-4c59-8e21-5a9d0b7c3e14";
 const SCRIPT = "artifact_managed_media_c41e8b27-93d6-4f0a-b5a8-1d2e3f4a5b6c";
 const FAQ = "artifact_managed_media_7d9e0f1a-2b3c-4d5e-8f60-718293a4b5c6";
 const LOG = "artifact_managed_media_0a1b2c3d-4e5f-4a6b-9c7d-8e9f0a1b2c3d";
+const SCANS = "artifact_managed_media_5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f7a8b9";
+const NOTES_LONG = "artifact_managed_media_6f7a8b9c-0d1e-4f2a-b3c4-d5e6f7a8b9c0";
+
+/** A made-up PDF of `count` small pages, each with one line naming it. */
+export function manyPagesPdf(count: number): string {
+  // 1 the catalog, 2 the page tree, 3 the font; then each page and its content, from 4.
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  const kids: string[] = [];
+  for (let page = 1; page <= count; page += 1) {
+    const id = objects.length + 1;
+    const body = `BT /F1 14 Tf 24 120 Td (Survey sheet ${page}) Tj ET`;
+    objects.push(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Resources << /Font << /F1 3 0 R >> >> /Contents ${id + 1} 0 R >>`,
+      `<< /Length ${body.length} >>\nstream\n${body}\nendstream`,
+    );
+    kids.push(`${id} 0 R`);
+  }
+  objects[1] = `<< /Type /Pages /Kids [${kids.join(" ")}] /Count ${count} >>`;
+  let out = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  objects.forEach((body, index) => {
+    offsets.push(out.length);
+    out += `${index + 1} 0 obj\n${body}\nendobj\n`;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) out += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return out;
+}
+
+/** The pane scene's long PDF and long text: more than the pane draws of each. */
+export const LIMITS_PDF_PAGES = 120;
+export const LIMITS_NOTES = Array.from(
+  { length: 6_000 },
+  (_, index) =>
+    `${String(index + 1).padStart(4, "0")} lake loop: water level ${(index % 9) + 1} cm`,
+).join("\n");
 
 /** The made-up report and script the pane scene's bot hands over. */
 export const PANE_REPORT =
@@ -169,13 +213,45 @@ function paneRows(start: number) {
   ];
 }
 
+/** The limits scene's later answer: a PDF of 120 pages and a text of 6,000 lines. */
+function limitRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "Attach the survey scans and the field log.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here are the scans and the log." },
+        attachment(
+          SCANS,
+          "survey-scans.pdf",
+          "application/pdf",
+          manyPagesPdf(LIMITS_PDF_PAGES).length,
+        ),
+        attachment(NOTES_LONG, "field-log.txt", "text/plain", LIMITS_NOTES.length),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
 export function botFileScene(
   base: ClawtrateState,
   now: number,
   scene: BotFileScene = "bot-files",
 ): ClawtrateState {
   const start = now - 20 * 60 * SECOND;
-  const history = [...rows(start), ...(scene === "artifact-pane" ? paneRows(start) : [])];
+  const history = [
+    ...rows(start),
+    ...(scene === "artifact-pane" ? paneRows(start) : []),
+    ...(scene === "artifact-limits" ? limitRows(start) : []),
+  ];
   const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
   const transcript = base.transcripts[OPEN_TASK]!;
   return {
@@ -214,11 +290,15 @@ export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
   if (command.artifactId === LOG)
     return { status: "unsupported", message: "The gateway lists this file, but not its content." };
   const pane =
-    command.artifactId === REPORT
-      ? { text: PANE_REPORT, mimeType: "text/markdown" }
-      : command.artifactId === SCRIPT
-        ? { text: PANE_SCRIPT, mimeType: "text/x-python" }
-        : null;
+    command.artifactId === SCANS
+      ? { text: manyPagesPdf(LIMITS_PDF_PAGES), mimeType: "application/pdf" }
+      : command.artifactId === NOTES_LONG
+        ? { text: LIMITS_NOTES, mimeType: "text/plain" }
+        : command.artifactId === REPORT
+          ? { text: PANE_REPORT, mimeType: "text/markdown" }
+          : command.artifactId === SCRIPT
+            ? { text: PANE_SCRIPT, mimeType: "text/x-python" }
+            : null;
   if (pane)
     return {
       status: "content",
