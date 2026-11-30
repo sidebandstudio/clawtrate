@@ -51,6 +51,8 @@ import { FullControlOffer } from "./FullControl.tsx";
 import { DeleteBot } from "./bots/DeleteBot.tsx";
 import "./bots/bots.css";
 import { RoutinesView, ROUTINES_HOME, type RoutinesNav } from "./routines/RoutinesView.tsx";
+import { shownStamp } from "./stamp.ts";
+import { artifactBelongs, type ArtifactRequest } from "./work/ArtifactReader.tsx";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
 import { PlacementSavesProvider } from "./machines/RunsOn.tsx";
@@ -179,6 +181,8 @@ export function Shell({
   const selection = useSelection(state, interactive, conversationVisible);
   const { bot, task } = selection;
   const [panelOpen, setPanelOpen] = useState(() => readPreference("panel") === "open");
+  // Whether the pane has the whole window (a handed-over file's view asks for it).
+  const [workWide, setWorkWide] = useState(false);
   // In the one-pane layout the rail and the conversation take turns.
   const [view, setView] = useState<"list" | "detail">("detail");
   const shellRef = useRef<HTMLDivElement>(null);
@@ -207,6 +211,8 @@ export function Shell({
       openerRef.current = canFocus(active) ? active : null;
     }
     setPanelOpen(open);
+    // Closing the pane gives the window back: it opens beside the conversation next time.
+    if (!open) setWorkWide(false);
     writePreference("panel", open ? "open" : "closed");
   }, []);
   const togglePanel = useCallback(() => setPanel(!panelOpen), [panelOpen, setPanel]);
@@ -240,6 +246,11 @@ export function Shell({
   );
   // "Open file" on a step, the file the reader shows, and the way back after "Show in chat".
   const [fileRequest, setFileRequest] = useState<FileRequest | null>(null);
+  // A file a bot handed over, opened in the pane.
+  const [artifactRequest, setArtifactRequest] = useState<ArtifactRequest | null>(null);
+  // Its nonce only grows, across a file open that clears the request: a mounted Files tab skips
+  // a nonce it has handled, so a reused one would never open.
+  const artifactNonce = useRef(0);
   const [openFilePath, setOpenFilePath] = useState<string | null>(null);
   const [backTo, setBackTo] = useState<{ path: string; stepId: string } | null>(null);
   const [chatNote, setChatNote] = useState("");
@@ -811,6 +822,41 @@ export function Shell({
     },
     [drawerOpen, setPanel, taskKey, notInChat],
   );
+  // "Show in chat" on a handed-over file in the pane: its row, scrolled to and filled for 1.6 s.
+  const showArtifact = useCallback(
+    (rowId: string) => {
+      const fromDrawer = drawerOpen;
+      const reveal = () => {
+        const row = document.getElementById(rowId);
+        const found = row !== null && row.closest(".transcript") !== null;
+        if (found) {
+          row.scrollIntoView({ block: "center" });
+          row.dataset.flash = "true";
+          const clear = () => delete row.dataset.flash;
+          row.addEventListener("animationend", clear, { once: true });
+          row.addEventListener("focusout", clear, { once: true });
+          (row.querySelector<HTMLElement>(".bot-file-open") ?? row).focus({ preventScroll: true });
+        } else if (fromDrawer) focusOpener();
+        setChatNote("");
+        requestAnimationFrame(() =>
+          setChatNote(
+            found
+              ? "Showing the file in the chat"
+              : "This file isn't in the chat: it is not loaded here, or not kept.",
+          ),
+        );
+      };
+      if (drawerOpen) {
+        keepFocus.current = true;
+        setPanel(false);
+        requestAnimationFrame(() => requestAnimationFrame(reveal));
+      } else {
+        setWorkWide(false);
+        requestAnimationFrame(reveal);
+      }
+    },
+    [drawerOpen, setPanel],
+  );
   /** Bring a question's card into view and focus it: that question's own, when it is named. */
   const showQuestion = useCallback(
     (questionId?: string) => {
@@ -870,13 +916,24 @@ export function Shell({
           view: from.change ? "changes" : "source",
           nonce: (previous?.nonce ?? 0) + 1,
         }));
+        // The file is the newest ask: a handed-over file asked for earlier is not opened over it
+        // when the pane mounts again.
+        setArtifactRequest(null);
         setWorkTab("files");
         setPanel(true);
       },
       back: backShown,
       goBack: goBackToFile,
+      openArtifact: (request) => {
+        artifactNonce.current += 1;
+        // Stamped with the connection live at the press: the file stays only on that one.
+        const openedOn = shownStamp(bridge.getState().connection);
+        setArtifactRequest({ ...request, openedOn, nonce: artifactNonce.current });
+        setWorkTab("files");
+        setPanel(true);
+      },
     }),
-    [runs, backShown, goBackToFile, setPanel, setWorkTab],
+    [runs, backShown, goBackToFile, setPanel, setWorkTab, bridge],
   );
   const phase = useSyncPhase(state, taskKey);
   // Connected is not caught up: until the open task has loaded again after a
@@ -958,6 +1015,26 @@ export function Shell({
       });
   }, [taskKey, open, send]);
 
+  // A handed-over file belongs to the gateway and the task it was opened from: once either
+  // changes, the request is cleared, and nothing of the file is drawn under another bot.
+  const artifactHere =
+    artifactRequest !== null && artifactBelongs(artifactRequest, state.connection, taskKey);
+  if (artifactRequest !== null && !artifactHere) setArtifactRequest(null);
+
+  // The whole window is the pane's only while it shows a handed-over file in Files.
+  const wideShown = workWide && panelOpen && !routines && workTab === "files";
+  // Escape anywhere gives the window back (the reader's own Escape comes first, and stops there).
+  useEffect(() => {
+    if (!wideShown) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      setWorkWide(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [wideShown]);
+
   return (
     <PlacementSavesProvider connection={state.connection}>
       <div
@@ -965,6 +1042,7 @@ export function Shell({
         ref={shellRef}
         data-panel={panelOpen && !routines ? "open" : "closed"}
         data-view={view}
+        data-wide={wideShown || undefined}
         inert={inert}
       >
         <Rail
@@ -996,7 +1074,7 @@ export function Shell({
           }
           onOpenPalette={openPalette}
           paletteKeys={mac ? "⌘K" : "Ctrl+K"}
-          inert={drawerOpen || inert || searchOpen}
+          inert={drawerOpen || inert || searchOpen || wideShown}
           interactive={interactive}
           sidebar={state.sidebar}
           newTaskHint={info.kind === "desktop" ? "⌘T" : "⌥T"}
@@ -1060,7 +1138,7 @@ export function Shell({
                     online={online}
                     current={current}
                     toggleRef={toggleRef}
-                    inert={drawerOpen || inert}
+                    inert={drawerOpen || inert || wideShown}
                     onShowComputer={showComputer}
                     updatingWords={updating ? updatingStripWords(updating).text : null}
                     onFirstBot={firstBotSetup ? openNewBot : null}
@@ -1098,7 +1176,11 @@ export function Shell({
                 online={state.connection.status === "connected"}
                 connectedAt={state.connection.connectedAt}
                 fileRequest={fileRequest}
+                artifactRequest={artifactHere ? artifactRequest : null}
                 onShowInChat={showInChat}
+                onShowArtifact={showArtifact}
+                wide={wideShown}
+                onWide={setWorkWide}
                 onFilePath={setOpenFilePath}
                 computer={state.computer}
                 connection={state.connection}

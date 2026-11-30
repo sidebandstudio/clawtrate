@@ -684,7 +684,7 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
     default:
       if (isActionScene(name)) return actionScene(name, base, now);
       if (isPictureScene(name)) return { initial: pictureScene(base, now, name), steps: [] };
-      if (isBotFileScene(name)) return { initial: botFileScene(base, now), steps: [] };
+      if (isBotFileScene(name)) return { initial: botFileScene(base, now, name), steps: [] };
       if (isBotNameScene(name)) return { initial: botNameScene(name, base, now), steps: [] };
       return liveScene(name as LiveScene, base, now);
   }
@@ -1180,7 +1180,11 @@ export function createFixtureBridge(
     if (FILE_COMMANDS.has(command.type)) return fileAnswer(command);
     if (command.type === "readChatPicture") return pictureAnswer();
     if (command.type === "readSentPicture") return sentPictureAnswer(command);
-    if (command.type === "readChatFile") return botFileAnswer(command);
+    if (command.type === "readChatFile") {
+      // After a deferred step, so a test can hold a file's read and see it loading.
+      const read = botFileAnswer(command);
+      return new Promise((resolve) => deferred(() => resolve(read), 0));
+    }
     if (computer && command.type.startsWith("computer")) {
       const e = computer.engine;
       const v = FIXTURE_VIEWER;
