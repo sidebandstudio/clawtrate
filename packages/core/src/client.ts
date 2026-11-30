@@ -68,6 +68,7 @@ import {
   isCertainRefusal,
 } from "./accounts-engine.ts";
 import { BotNames, CLAIM_DELAY_MS, NAME_RECORD_KEY } from "./bot-names.ts";
+import { saveBotLabel } from "./bot-label.ts";
 import {
   SETUP_AUTH_START,
   SETUP_TOKEN_SIGN_IN_ENABLED,
@@ -9289,6 +9290,51 @@ export class ClawtrateClient {
   undoBotName(botId: string, run: string, from: string, stamp: GatewayStamp): Promise<void> {
     if (this.options.readOnly) return Promise.reject(new Error("This host only reads."));
     return this.botNames.undo(botId, run, from, stamp);
+  }
+
+  /**
+   * A name the person typed for a bot where its name is shown (F-026, F-038): the one rename path
+   * (`bot-names.ts`), with its record and Undo, only while the bot is still called `seen` on the
+   * gateway its field was read from (`stamp`).
+   */
+  renameBot(botId: string, name: string, seen: string, stamp: GatewayStamp): Promise<void> {
+    if (this.options.readOnly) return Promise.reject(new Error("This host only reads."));
+    return this.botNames.rename(botId, name, seen, stamp);
+  }
+
+  /**
+   * A bot's label, the line under its name (F-039, `bot-label.ts`): saved while the gateway's
+   * label is still `seen`, held to the config read, only on the gateway the field was read from.
+   */
+  async setBotLabel(
+    botId: string,
+    label: string,
+    seen: string | null,
+    stamp: GatewayStamp,
+  ): Promise<{ label: string | null; confirmed: boolean }> {
+    if (this.options.readOnly) throw new Error("This host only reads.");
+    if (!this.state.connection.canAdmin)
+      throw new Error("Changing a bot's label needs admin access.");
+    await this.requireSameGateway(stamp);
+    // Each request goes only while the connection is the one the field's bot list was read on:
+    // the same target, socket and gateway; an answer after a change is not taken as this one's.
+    const generation = this.generation;
+    const same = this.sameConnection(stamp);
+    const sameConnection = (sent: boolean) => {
+      same(sent);
+      if (this.generation !== generation || !sameStamp(gatewayStamp(this.state.connection), stamp))
+        throw new Error(sent ? CONNECTION_CHANGED_AFTER_SEND : CONNECTION_CHANGED);
+    };
+    return saveBotLabel(
+      {
+        request: (method, params) => this.request(method, params),
+        sameConnection,
+        refreshBots: () => this.refreshBots(),
+      },
+      botId,
+      label,
+      seen,
+    );
   }
 
   /**
