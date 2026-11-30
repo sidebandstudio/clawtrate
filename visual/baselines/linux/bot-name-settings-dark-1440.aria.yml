@@ -70,6 +70,8 @@
     - tab "Computer"
     - tab "Settings" [selected]
   - tabpanel "Settings":
+    - heading "About" [level=3]
+    - button "Instructions AGENTS.md, 4 lines · SOUL.md, 1 line"
     - heading "Memory" [level=3]
     - button "Memory"
     - heading "Usage" [level=3]

@@ -80,6 +80,8 @@
     - tab "Computer"
     - tab "Settings" [selected]
   - tabpanel "Settings":
+    - heading "About" [level=3]
+    - button "Instructions AGENTS.md, 4 lines · SOUL.md, 1 line"
     - heading "Model" [level=3]
     - 'button "Account: OpenAI openai:work, Locked. Open."': Account OpenAI openai:work Locked
     - 'button "Model: gpt-5.5" [disabled]': Model gpt-5.5
