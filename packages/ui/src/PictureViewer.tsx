@@ -3,22 +3,235 @@
 // the Close button or the backdrop closes it; focus stays inside while it is
 // open and goes back to the preview after. The view draws the same bytes the
 // preview drew, with the same text alternative, and fetches nothing.
+//
+// Its menu (#1385; work-pane.md, "The card's menu", F-305, F-306): on the picture and in the
+// view, by right-click, Shift+F10 or the Menu key, or the More button that shows on hover or
+// focus (always on touch). Open; Copy image; Save image…; Open in default app, each only where
+// it can act. All of them use the bytes the picture was drawn from, its `data:` address, so
+// nothing is fetched again.
 
-import { toBase64 } from "@clawtrate/core";
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  fromBase64,
+  PICTURE_EXTENSIONS,
+  pictureTypeOf,
+  toBase64,
+  type ClawtrateBridge,
+} from "@clawtrate/core";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
-import { CloseIcon } from "./icons.tsx";
+import { useBridgeIfAny } from "./bridge.tsx";
+import { useAnnouncer } from "./bots/parts.tsx";
+import { CloseIcon, MoreIcon } from "./icons.tsx";
+import { Menu, type MenuEntry } from "./Menu.tsx";
+import { downloadBytes } from "./work/download.ts";
+
+/** Where a menu opens: at the pointer, or under the control that opened it. */
+type Point = { x: number; y: number };
+
+/** The menu's width (`.menu`), to keep it inside the window. */
+const MENU_WIDTH = 232;
+
+/** The picture's own bytes and the type they really are, from the `data:` address it was drawn from. */
+export function pictureBytes(url: string): { bytes: Uint8Array; type: string } | null {
+  const match = /^data:[^,;]*;base64,(.*)$/s.exec(url);
+  const bytes = match ? fromBase64(match[1]!) : null;
+  const type = bytes ? pictureTypeOf(bytes) : null;
+  return bytes && type ? { bytes, type } : null;
+}
+
+/** The name it is saved or opened under: its own, or "picture", with the extension of its real type. */
+export function pictureFileName(name: string | null, type: string): string {
+  const stem = (name ?? "").replace(/\.[^.]*$/, "").trim();
+  return `${stem || "picture"}.${PICTURE_EXTENSIONS[type]}`;
+}
+
+/** Whether this page can put an image on the clipboard. */
+const canCopyImage = () =>
+  typeof ClipboardItem === "function" && typeof navigator.clipboard?.write === "function";
+
+/**
+ * The clipboard takes an image as PNG: a PNG goes as its own bytes, any other type drawn is
+ * decoded here and drawn once into a PNG of the same pixels.
+ */
+async function asPng(bytes: Uint8Array, type: string): Promise<Blob> {
+  const blob = new Blob([new Uint8Array(bytes)], { type });
+  if (type === "image/png") return blob;
+  const bitmap = await createImageBitmap(blob);
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    canvas.getContext("2d")!.drawImage(bitmap, 0, 0);
+    return await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob(
+        (png) => (png ? resolve(png) : reject(new Error("The picture couldn't be copied."))),
+        "image/png",
+      ),
+    );
+  } finally {
+    bitmap.close();
+  }
+}
+
+/**
+ * A PNG of the picture as it is decoded on screen, drawn here: what the desktop host opens in the
+ * default app, so what reaches its disk is a picture this page drew, never the file as it came.
+ * Any failure to draw it, a canvas without a context included, rejects with one sentence.
+ */
+async function drawnPng(image: HTMLImageElement): Promise<Blob> {
+  const failed = new Error("The picture couldn't be drawn.");
+  const canvas = document.createElement("canvas");
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  try {
+    const context = canvas.getContext("2d");
+    if (!context) throw failed;
+    context.drawImage(image, 0, 0);
+  } catch {
+    throw failed;
+  }
+  return new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob((png) => (png ? resolve(png) : reject(failed)), "image/png"),
+  );
+}
+
+/** The menu's items for a picture drawn from `url` into `image`, each only where it can act. */
+function pictureEntries(
+  bridge: ClawtrateBridge | null,
+  url: string,
+  image: HTMLImageElement | null,
+  name: string | null,
+  announce: (text: string) => void,
+  done: () => void,
+  open: (() => void) | null,
+): MenuEntry[] {
+  const entries: MenuEntry[] = [];
+  if (open) entries.push({ kind: "item", label: "Open", onSelect: open });
+  const picture = pictureBytes(url);
+  if (!picture) return entries;
+  const { bytes, type } = picture;
+  const fileName = pictureFileName(name, type);
+  if (canCopyImage())
+    entries.push({
+      kind: "item",
+      label: "Copy image",
+      onSelect: () => {
+        done();
+        // The item's promise goes to the clipboard at once, while the press still counts.
+        navigator.clipboard.write([new ClipboardItem({ "image/png": asPng(bytes, type) })]).then(
+          () => announce("Copied the image"),
+          () => announce("Couldn't copy the image."),
+        );
+      },
+    });
+  if (!bridge) return entries;
+  entries.push({
+    kind: "item",
+    label: "Save image…",
+    onSelect: () => {
+      done();
+      void downloadBytes(bridge, fileName, bytes).then((outcome) => {
+        if (outcome)
+          announce(
+            outcome.ok ? outcome.announcement : `${outcome.announcement} ${outcome.detail ?? ""}`,
+          );
+      });
+    },
+  });
+  if (bridge.openPicture && image) {
+    const openPicture = bridge.openPicture.bind(bridge);
+    const pngName = pictureFileName(name, "image/png");
+    entries.push({
+      kind: "item",
+      label: "Open in default app",
+      onSelect: () => {
+        done();
+        drawnPng(image)
+          .then((png) => png.arrayBuffer())
+          .then((data) => openPicture({ name: pngName, data }))
+          .then(
+            (result) => {
+              if (result.status === "failed")
+                announce(`Couldn't open ${pngName}. ${result.message}`);
+            },
+            (error: unknown) =>
+              announce(
+                `Couldn't open ${pngName}. ${error instanceof Error ? error.message : String(error)}`,
+              ),
+          );
+      },
+    });
+  }
+  return entries;
+}
+
+/** Shift+F10 or the Menu key: the keyboard's way to a menu. */
+const asksForMenu = (event: KeyboardEvent) =>
+  event.key === "ContextMenu" || (event.shiftKey && event.key === "F10");
+
+/** Under `element`'s bottom right corner, the menu's right edge on it. */
+const under = (element: HTMLElement | null): Point => {
+  const rect = element?.getBoundingClientRect();
+  return rect ? { x: rect.right - MENU_WIDTH, y: rect.bottom + 4 } : { x: 8, y: 8 };
+};
+
+/** The picture's menu, at `at`, kept inside the window, over everything (the view included). */
+function PictureMenu({
+  at,
+  label,
+  entries,
+  trigger,
+  onClose,
+}: {
+  at: Point;
+  label: string;
+  entries: MenuEntry[];
+  trigger: HTMLElement | null;
+  onClose: (refocus: boolean) => void;
+}) {
+  return createPortal(
+    <Menu
+      label={label}
+      className="rail-menu picture-menu"
+      style={{
+        left: Math.max(8, Math.min(at.x, innerWidth - MENU_WIDTH - 8)),
+        top: Math.max(8, Math.min(at.y, innerHeight - 8 - 40 * entries.length)),
+      }}
+      entries={entries}
+      trigger={trigger}
+      onClose={onClose}
+    />,
+    document.querySelector(".app") ?? document.body,
+  );
+}
 
 export function PictureViewer({
   url,
   alt,
   onClose,
+  onMenu,
+  menu,
+  announcer,
 }: {
   url: string;
   alt: string;
   onClose: () => void;
+  /** Open the picture's menu at a point, from `trigger`; absent where the picture has none. */
+  onMenu?: ((at: Point, trigger: HTMLElement | null) => void) | undefined;
+  /** The menu while it is open, and the line that says what an item did. */
+  menu?: ReactNode;
+  announcer?: ReactNode;
 }) {
   const close = useRef<HTMLButtonElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
   useEffect(() => close.current?.focus(), []);
   const onKey = (event: KeyboardEvent<HTMLElement>) => {
     // No key reaches the app's shortcuts behind the view while it is open.
@@ -27,9 +240,12 @@ export function PictureViewer({
       event.preventDefault();
       onClose();
     } else if (event.key === "Tab") {
-      // Close is the one control: focus stays on it.
+      // Close is the one control in the order: focus stays on it.
       event.preventDefault();
       close.current?.focus();
+    } else if (onMenu && asksForMenu(event)) {
+      event.preventDefault();
+      onMenu(under(more.current), more.current);
     }
   };
   return createPortal(
@@ -45,28 +261,114 @@ export function PictureViewer({
     >
       {/* The backdrop is for a pointer; Close is the named way out. */}
       <div className="picture-viewer-scrim" aria-hidden="true" onClick={onClose} />
-      <img src={url} alt={alt} />
-      <button type="button" className="picture-viewer-close" ref={close} onClick={onClose}>
-        <CloseIcon />
-        <span>Close</span>
-      </button>
+      <img
+        src={url}
+        alt={alt}
+        onContextMenu={
+          onMenu &&
+          ((event: MouseEvent) => {
+            event.preventDefault();
+            onMenu({ x: event.clientX, y: event.clientY }, null);
+          })
+        }
+      />
+      <div className="picture-viewer-controls">
+        {/* For a pointer and touch; a keyboard has Shift+F10 or the Menu key. */}
+        {onMenu && (
+          <button
+            type="button"
+            className="picture-viewer-more"
+            ref={more}
+            aria-label="More"
+            title="More"
+            aria-haspopup="menu"
+            tabIndex={-1}
+            onClick={(event) => onMenu(under(event.currentTarget), event.currentTarget)}
+          >
+            <MoreIcon />
+          </button>
+        )}
+        <button type="button" className="picture-viewer-close" ref={close} onClick={onClose}>
+          <CloseIcon />
+          <span>Close</span>
+        </button>
+      </div>
+      {menu}
+      {announcer}
     </div>,
     document.querySelector(".app") ?? document.body,
   );
 }
 
-/** A drawn picture that opens larger: its name is its text alternative. */
+/**
+ * A drawn picture that opens larger: its name is its text alternative. `name` is the file's own
+ * name, which Save image… and Open in default app use; null for a picture a bot made.
+ */
 export function OpenablePicture({
   url,
   alt,
+  name = null,
   onError,
 }: {
   url: string;
   alt: string;
+  name?: string | null;
   onError?: () => void;
 }) {
+  const bridge = useBridgeIfAny();
   const [open, setOpen] = useState(false);
+  const [menu, setMenu] = useState<{
+    at: Point;
+    trigger: HTMLElement | null;
+    entries: MenuEntry[];
+  } | null>(null);
+  const [announcer, announce] = useAnnouncer();
   const button = useRef<HTMLButtonElement>(null);
+  const image = useRef<HTMLImageElement>(null);
+  // The menu and More only once the picture has decoded: its items draw from what is shown.
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
+  const loaded = loadedUrl === url;
+  const closeMenu = useCallback(
+    (refocus: boolean) => {
+      setMenu(null);
+      // Back to the picture; in the view, to its Close, which takes the focus it had.
+      if (refocus)
+        (open
+          ? document.querySelector<HTMLElement>(".picture-viewer-close")
+          : button.current
+        )?.focus();
+    },
+    [open],
+  );
+  // The items are read as the menu opens: what the picture holds and what the host offers then.
+  const openMenu = (at: Point, trigger: HTMLElement | null) =>
+    setMenu({
+      at,
+      trigger,
+      entries: pictureEntries(
+        bridge,
+        url,
+        image.current,
+        name,
+        announce,
+        () => closeMenu(true),
+        open
+          ? null
+          : () => {
+              setMenu(null);
+              setOpen(true);
+            },
+      ),
+    });
+  const shownMenu = menu && (
+    <PictureMenu
+      at={menu.at}
+      label={alt}
+      entries={menu.entries}
+      trigger={menu.trigger}
+      onClose={closeMenu}
+    />
+  );
   return (
     <>
       <button
@@ -76,14 +378,43 @@ export function OpenablePicture({
         aria-haspopup="dialog"
         title="Open larger"
         onClick={() => setOpen(true)}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          if (loaded) openMenu({ x: event.clientX, y: event.clientY }, null);
+        }}
+        onKeyDown={(event) => {
+          if (!loaded || !asksForMenu(event)) return;
+          event.preventDefault();
+          openMenu(under(event.currentTarget), null);
+        }}
       >
-        <img src={url} alt={alt} onError={onError} />
+        <img ref={image} src={url} alt={alt} onLoad={() => setLoadedUrl(url)} onError={onError} />
       </button>
+      {/* For a pointer and touch; a keyboard has Shift+F10 or the Menu key on the picture. */}
+      {loaded && (
+        <button
+          type="button"
+          className="picture-more"
+          aria-label="More"
+          title="More"
+          aria-haspopup="menu"
+          tabIndex={-1}
+          onClick={(event) => openMenu(under(event.currentTarget), event.currentTarget)}
+        >
+          <MoreIcon />
+        </button>
+      )}
+      {!open && shownMenu}
+      {!open && announcer}
       {open && (
         <PictureViewer
           url={url}
           alt={alt}
+          onMenu={loaded ? openMenu : undefined}
+          menu={shownMenu}
+          announcer={announcer}
           onClose={() => {
+            setMenu(null);
             setOpen(false);
             button.current?.focus();
           }}

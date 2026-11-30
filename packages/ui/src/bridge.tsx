@@ -25,6 +25,11 @@ export function useBridge(): ClawtrateBridge {
   return bridge;
 }
 
+/** The host's bridge, or null where a view is drawn without one (markup alone). */
+export function useBridgeIfAny(): ClawtrateBridge | null {
+  return useContext(BridgeContext);
+}
+
 /** The latest state snapshot from the host. */
 export function useClawtrateState(): ClawtrateState {
   const bridge = useBridge();
