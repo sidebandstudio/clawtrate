@@ -34,7 +34,9 @@ export type HandedRead =
   /** Over what is drawn: its size when known; null when only the host's refusal says so. */
   | { status: "too-large"; bytes: number | null }
   | { status: "not-text" }
-  | { status: "failed"; message: string };
+  | { status: "failed"; message: string }
+  /** The row's gateway isn't the one connected: nothing of it is read or drawn, as for a row with no file. */
+  | { status: "unreadable" };
 
 /** The words a handed-over page or code shows in place of itself, by why; null when it shows. */
 export function handedNote(name: string, read: HandedRead, kind: "page" | "code"): string | null {
@@ -88,11 +90,68 @@ const connectionOf = (connection: {
     ? null
     : `${connection.gatewayId}\n${connection.target}\n${connection.connectedAt}`;
 
+type Live = Pick<ShownStamp, "gatewayId" | "target" | "connectedAt">;
+
 /**
- * A handed-over file's text, read once it is on screen; `retry` reads it again. What was read
- * belongs to the connection it was read on, as a file in the pane does (`artifactBelongs`): a new
- * connection of any kind, or a gateway whose name isn't known, drops it, frame and all, and it is
- * read again on the connection live now once it is on screen.
+ * The stamp a row took when it was first drawn, with its gateway's name once that gateway names
+ * itself on the connection the row was drawn on. Later connections never give it a name.
+ */
+export function rowStamp(drawn: ShownStamp, connection: Live): ShownStamp {
+  return drawn.gatewayId === null &&
+    connection.gatewayId !== null &&
+    connection.target === drawn.target &&
+    connection.connectedAt === drawn.connectedAt
+    ? { ...drawn, gatewayId: connection.gatewayId }
+    : drawn;
+}
+
+/**
+ * Whether a row's preview may be read from the connection as it is now, for the page, the code
+ * and anything else under a row alike. Only from the gateway the row was drawn from: "read",
+ * with the row's own stamp, once that gateway is confirmed on the connection live now, the one
+ * the row was drawn on or a later one; "wait" while the live gateway hasn't named itself; and
+ * "elsewhere" under a different gateway or target, or for a row whose gateway never named itself
+ * on the connection it was drawn on. Then nothing is read, and nothing read before is drawn.
+ */
+export function previewFrom(
+  drawn: ShownStamp,
+  connection: Live,
+): { status: "read"; stamp: ShownStamp } | { status: "wait" } | { status: "elsewhere" } {
+  const row = rowStamp(drawn, connection);
+  if (connection.target !== row.target) return { status: "elsewhere" };
+  if (row.gatewayId === null)
+    return connection.connectedAt === row.connectedAt && connection.connectedAt !== null
+      ? { status: "wait" }
+      : { status: "elsewhere" };
+  if (connection.gatewayId === null || connection.connectedAt === null) return { status: "wait" };
+  return connection.gatewayId === row.gatewayId
+    ? { status: "read", stamp: row }
+    : { status: "elsewhere" };
+}
+
+/**
+ * A handed-over file's text for a row drawn at `drawn`, read from the gateway the row was drawn
+ * from or not at all (`previewFrom`): under any other gateway it is never asked for.
+ */
+export async function readHanded(
+  bridge: ClawtrateBridge,
+  taskKey: string,
+  artifactId: string,
+  drawn: ShownStamp,
+): Promise<HandedRead> {
+  const from = previewFrom(drawn, bridge.getState().connection);
+  if (from.status === "elsewhere") return { status: "unreadable" };
+  if (from.status === "wait") return { status: "waiting" };
+  return readText(bridge, taskKey, artifactId, from.stamp);
+}
+
+/**
+ * A handed-over file's text, read once it is on screen; `retry` reads it again. The row takes
+ * its stamp once, when it is first drawn, as its Save button does, and its preview is only ever
+ * read from that gateway (`previewFrom`). What was read belongs to the connection it was read
+ * on, as a file in the pane does (`artifactBelongs`): a new connection of any kind, or a gateway
+ * whose name isn't known, drops it, frame and all; it is read again once on screen only when the
+ * gateway confirmed on the new connection is the row's own.
  */
 export function useHandedText(
   taskKey: string,
@@ -101,7 +160,12 @@ export function useHandedText(
 ): [HandedRead, () => void, ShownStamp] {
   const bridge = useBridge();
   const { connection } = useClawtrateState();
-  const on = connectionOf(connection);
+  const [drawn, setDrawn] = useState(() => shownStamp(bridge.getState().connection));
+  const row = rowStamp(drawn, connection);
+  // The gateway named itself on the connection the row was drawn on: the row keeps that name.
+  if (row !== drawn) setDrawn(row);
+  const from = previewFrom(row, connection).status;
+  const on = from === "read" ? connectionOf(connection) : null;
   const tooLarge = file.sizeBytes !== null && file.sizeBytes > MAX_DRAWN_PAGE_BYTES;
   const [held, setHeld] = useState<{ on: string; read: HandedRead } | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -119,24 +183,25 @@ export function useHandedText(
       setHeld({ on, read: next });
     };
     setHeld({ on, read: { status: "loading" } });
-    readText(bridge, taskKey, artifactId, shownStamp(bridge.getState().connection)).then(
-      settle,
-      (error: unknown) =>
-        settle({
-          status: "failed",
-          message: error instanceof Error ? error.message : String(error),
-        }),
+    readHanded(bridge, taskKey, artifactId, row).then(settle, (error: unknown) =>
+      settle({
+        status: "failed",
+        message: error instanceof Error ? error.message : String(error),
+      }),
     );
     // Left before the answer came: the answer is dropped, and it is read again once back.
     return () => {
       current = false;
     };
-  }, [bridge, taskKey, artifactId, tooLarge, onScreen, attempt, on]);
-  const read: HandedRead = tooLarge
-    ? { status: "too-large", bytes: file.sizeBytes! }
-    : held !== null && held.on === on
-      ? held.read
-      : { status: "waiting" };
+  }, [bridge, taskKey, artifactId, tooLarge, onScreen, attempt, on, row]);
+  const read: HandedRead =
+    from === "elsewhere"
+      ? { status: "unreadable" }
+      : tooLarge
+        ? { status: "too-large", bytes: file.sizeBytes! }
+        : held !== null && held.on === on
+          ? held.read
+          : { status: "waiting" };
   return [read, () => setAttempt((n) => n + 1), shownStamp(connection)];
 }
 
@@ -217,6 +282,18 @@ export function HandedPage({
   const drawn =
     !notDrawn &&
     (read.status === "shown" || read.status === "loading" || read.status === "waiting");
+  // Under another gateway the row stands alone, as a row with no file does.
+  if (read.status === "unreadable")
+    return (
+      <div
+        ref={watch}
+        id={blockId}
+        className="handed"
+        data-testid="handed-page"
+        data-state="unreadable"
+        hidden
+      />
+    );
   return (
     <div
       ref={watch}
@@ -278,6 +355,18 @@ export function HandedCode({
     <OpenInPane taskKey={taskKey} file={file} sentAt={sentAt} shown={shown} blockId={blockId} />
   );
   const waiting = read.status === "loading" || read.status === "waiting";
+  // Under another gateway the row stands alone, as a row with no file does.
+  if (read.status === "unreadable")
+    return (
+      <div
+        ref={watch}
+        id={blockId}
+        className="handed"
+        data-testid="handed-code"
+        data-state="unreadable"
+        hidden
+      />
+    );
   return (
     <div
       ref={watch}

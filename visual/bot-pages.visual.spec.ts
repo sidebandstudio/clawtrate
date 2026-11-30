@@ -219,37 +219,53 @@ test.describe("bot pages behaviour", () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(LONG_CODE);
   });
 
-  test("a page read on one connection is dropped on a new one, and read again on the live one", async ({
+  test("a page and code under a row are only read from the gateway the row was drawn from", async ({
     page,
   }) => {
     await open(page);
     const block = ridgeLoop(page);
+    const code = page.getByTestId("handed-code");
     await block.scrollIntoViewIfNeeded();
     await expect(block).toHaveAttribute("data-state", "drawn");
-    const before = await reads(page);
     type Connection = { gatewayId: string | null; connectedAt: number | null };
+    type Handle = {
+      clawtrateFixture: {
+        getState(): { connection: Connection };
+        setState(change: (state: { connection: Connection }) => { connection: Connection }): void;
+      };
+    };
+    const drawnFrom = await page.evaluate(
+      () => (window as unknown as Handle).clawtrateFixture.getState().connection.gatewayId,
+    );
     const reconnect = (change: Partial<Connection>) =>
       page.evaluate((change) => {
-        const fixture = (
-          window as unknown as {
-            clawtrateFixture: {
-              setState(
-                change: (state: { connection: Connection }) => { connection: Connection },
-              ): void;
-            };
-          }
-        ).clawtrateFixture;
-        fixture.setState((state) => ({ ...state, connection: { ...state.connection, ...change } }));
+        (window as unknown as Handle).clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, ...change },
+        }));
       }, change);
+    const before = await reads(page);
     // The gateway's name not known yet: nothing of the earlier read is drawn, and nothing is read.
     await reconnect({ gatewayId: null, connectedAt: 2_000_000_000_000 });
     await expect(block).toHaveAttribute("data-state", "waiting");
     await expect(block.locator("iframe")).toHaveCount(0);
     expect(await reads(page)).toBe(before);
-    // Named: read again on this connection (the code on screen too), and drawn.
+    // Another gateway named on it: the rows stand alone, and nothing is read from it.
     await reconnect({ gatewayId: "gateway-after" });
+    await expect(block).toHaveAttribute("data-state", "unreadable");
+    await expect(code).toHaveAttribute("data-state", "unreadable");
+    await expect(block).toBeHidden();
+    await expect(
+      page.getByTestId("bot-file").filter({ hasText: "ridge-loop.html" }).first(),
+    ).toBeVisible();
+    await expect(page.locator("iframe.page-frame")).toHaveCount(0);
+    expect(await reads(page)).toBe(before);
+    // The rows' own gateway on a new connection: read again from it, and drawn.
+    await reconnect({ gatewayId: drawnFrom, connectedAt: 2_000_000_100_000 });
     await expect.poll(() => reads(page)).toBeGreaterThan(before);
     await expect(block).toHaveAttribute("data-state", "drawn");
+    await code.scrollIntoViewIfNeeded();
+    await expect(code).toHaveAttribute("data-state", "shown");
   });
 
   test("at most three frames are alive at once; one that leaves gives its room", async ({
