@@ -18,7 +18,6 @@ import {
   SCENARIOS,
   selectScenarios,
   SHELL_COMMANDS,
-  SHELL_SCENARIOS,
   type PlanContext,
 } from "../src/scenarios.ts";
 import {
@@ -195,6 +194,17 @@ describe("scenario selection", () => {
 });
 
 describe("shell commands", () => {
+  /** The scenarios that emit a shell command. They are meant for the shell bot only. */
+  const SHELL_SCENARIOS = SCENARIOS.filter((scenario) =>
+    scenario.steps(scenario.defaultArg ?? 1).some(
+      (step) =>
+        typeof step !== "function" &&
+        step.kind === "tool" &&
+        step.name === "exec" &&
+        // A Code Mode cell is `exec` with JavaScript, not a command.
+        "command" in step.arguments,
+    ),
+  ).map((scenario) => scenario.name);
   const shellSteps = (name: string): ReplyStep[] =>
     scenarioRounds(selectScenarios(`#${name}`)).flatMap((round) =>
       resolveRound(round, ctx("otto"), "x"),

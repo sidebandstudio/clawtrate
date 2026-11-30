@@ -120,18 +120,20 @@ export function SwipeBack({
   // PanResponder.create registers callbacks. It does not run them while rendering.
   // eslint-disable-next-line react-hooks/refs
   const [pan] = useState(() => {
+    const settle = (complete: boolean) => {
+      drag.current = null;
+      start.current = null;
+      if (complete) actions.current.onBack?.();
+      actions.current.onPreview?.(null);
+      setReveal(null);
+      offset.setValue(0);
+    };
     const finish = (complete: boolean) => {
       const active = drag.current;
       if (!active || active.settling) return;
       active.settling = true;
       const done = () => {
-        if (drag.current !== active) return;
-        drag.current = null;
-        start.current = null;
-        if (complete) actions.current.onBack?.();
-        actions.current.onPreview?.(null);
-        setReveal(null);
-        offset.setValue(0);
+        if (drag.current === active) settle(complete);
       };
       if (active.reduce) done();
       else if (complete)
@@ -185,6 +187,13 @@ export function SwipeBack({
         setReveal({ identity, layer: next });
         onPreview?.(next);
         offset.setValue(backOffset(dx, width));
+      },
+      onPanResponderReject: () => {
+        // Grant runs before the current responder decides whether to hand over.
+        if (drag.current) settle(false);
+      },
+      onPanResponderStart: (_event, { numberActiveTouches }) => {
+        if (numberActiveTouches > 1) finish(false);
       },
       onPanResponderMove: ({ nativeEvent }, movement) => {
         const from = start.current;

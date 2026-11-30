@@ -229,13 +229,6 @@ export function arrange(
   };
 }
 
-/** Move one bot to a new place in the manual order of the list it is shown in. */
-export function moveInOrder(shown: string[], id: string, toIndex: number): string[] {
-  const without = shown.filter((other) => other !== id);
-  const at = Math.max(0, Math.min(without.length, toIndex));
-  return [...without.slice(0, at), id, ...without.slice(at)];
-}
-
 /** How the rail reaches the gateway's arrangement. */
 export type RosterSync = {
   sidebar: SidebarState | undefined;
@@ -316,5 +309,3 @@ export function useRoster(
     ),
   };
 }
-
-export type RosterModel = ReturnType<typeof useRoster>;

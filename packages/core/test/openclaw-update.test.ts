@@ -28,7 +28,6 @@ import {
   UPDATE_NOTICE_READ_AFTER_MS,
   UPDATE_NOTICE_READ_LAST_MS,
   UPDATED_RUNS_KEY,
-  holdsUpdate,
   updateText,
   type OpenClawUpdatesContext,
   type OpenClawUpdateState,
@@ -1420,29 +1419,28 @@ describe("F-589: Update is held until what this device keeps is read", () => {
     t.world.handlers["update.runs.get"] = () => ({ run: record({ phase: "staging" }) });
     // The connection is there, with an offer and admin, from the hello on.
     t.engine.onConnected();
-    expect(holdsUpdate(t.state())).toBe(true);
+    expect(t.state().checkingKept).toBe(true);
     const hello = t.engine.onHello();
     await Promise.resolve();
-    expect(holdsUpdate(t.state())).toBe(true);
+    expect(t.state().checkingKept).toBe(true);
     gate.resolve();
     await hello;
     // Read: the kept run holds it, in words true of it, and the unknown is over.
     expect(t.state().checkingKept).toBeUndefined();
     expect(t.state()).toMatchObject({ looking: false });
-    expect(t.run()).toMatchObject({ runId: RUN, mine: true });
-    expect(holdsUpdate(t.state())).toBe(true);
+    expect(t.run()).toMatchObject({ runId: RUN, mine: true, outcome: "running" });
   });
 
   it("F-589: with nothing kept, Update is offered once the record is read; without admin, at once", async () => {
     const t = rig();
     t.engine.onConnected();
-    expect(holdsUpdate(t.state())).toBe(true);
+    expect(t.state().checkingKept).toBe(true);
     await t.engine.onHello();
-    expect(holdsUpdate(t.state())).toBe(false);
+    expect(t.state()).toEqual(initialOpenClawUpdate);
     const viewer = rig({ admin: false });
     viewer.engine.onConnected();
     await viewer.engine.onHello();
-    expect(holdsUpdate(viewer.state())).toBe(false);
+    expect(viewer.state()).toEqual(initialOpenClawUpdate);
   });
 });
 

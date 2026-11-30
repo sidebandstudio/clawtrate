@@ -1065,10 +1065,11 @@ describe("#56: the notices above the composer", () => {
       await act(async () => frames(gateway, "run-2", start, 1));
       await act(() => until(() => all(drawn, "stop").length === 1));
       await press(one(drawn, "stop"));
-      await act(() => until(() => transcript().runs.at(-1)?.stopError !== null));
+      const second = () => transcript().runs.find((run) => run.id === "run-2");
+      await act(() => until(() => !!second()?.stopError));
       await act(async () => frames(gateway, "run-2", endedAt(6_000), 2));
       // Ended, its notice stays, with no Try again: core would drop the press.
-      expect(all(drawn, "stop-notice")).toHaveLength(1);
+      await act(() => until(() => all(drawn, "stop-notice").length === 1));
       expect(all(drawn, "stop-notice-retry")).toHaveLength(0);
       await act(async () => frames(gateway, "run-3", start, 1));
       await act(() => until(() => all(drawn, "stop").length === 1));

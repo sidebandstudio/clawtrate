@@ -60,8 +60,6 @@ export const ACCOUNT_CLIENTS = {
   admin: { scopes: ["operator.admin", "operator.read", "operator.write"], caps: ["tool-events"] },
   reader: { scopes: ["operator.read"], caps: [] as string[] },
 } as const;
-export type AccountClientName = keyof typeof ACCOUNT_CLIENTS;
-
 /** The sign-in methods the development sign-in plugin offers, as `models.authLogin` names them. */
 export const SIGNIN_CHOICES = {
   deviceCode: "clawtrate-dev-signin/acme-device-code",

@@ -8,7 +8,6 @@ import {
   AttachmentStore,
   createBridgeSession,
   GATEWAY_CUT_NOTE,
-  MAX_HISTORY_READ_CHARS,
   MAX_TEXT_BLOCK_CHARS,
   type BridgeCommand,
   type ClawtrateClient,
@@ -18,6 +17,7 @@ import {
 import { createElement, useLayoutEffect, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_HISTORY_READ_CHARS } from "../../../packages/core/src/client.ts";
 import {
   grantingGateway,
   KEY,

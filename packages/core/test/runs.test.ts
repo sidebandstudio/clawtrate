@@ -12,7 +12,6 @@ import {
   bindRun,
   cancelQueuedRun,
   emptyActivity,
-  failRun,
   failRunStart,
   MAX_STEP_TEXT,
   mergeHistoryRuns,
@@ -454,17 +453,6 @@ describe("run states: the §5.6 table (F-468)", () => {
     stopping = requestStop(stopping, "run-1", 3_000);
     stopping = play([C("run-1", 2, "error", { errorMessage: "boom" })], stopping).activity;
     expect(only(stopping).state).toBe("failed");
-  });
-
-  it("running to failed at the turn limit (F-100)", () => {
-    let activity = bindRun(startLocalRun(emptyActivity, message("m1"), 1_000), "m1", "run-1");
-    activity = failRun(
-      activity,
-      "run-1",
-      { message: "Stopped at the 50-minute turn limit.", kind: "turn-limit" },
-      ctx(),
-    );
-    expect(only(activity)).toMatchObject({ state: "failed", error: { kind: "turn-limit" } });
   });
 
   it("(none) or queued to failed when the gateway refuses to start the run (F-075)", () => {

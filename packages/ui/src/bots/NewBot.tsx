@@ -1372,8 +1372,3 @@ export function NewBot({
     </Dialog>
   );
 }
-
-/** Forget what New bot kept, for a test that starts afresh. */
-export function forgetNewBotDraft(): void {
-  remember(KEPT, null);
-}

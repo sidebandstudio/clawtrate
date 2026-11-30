@@ -260,6 +260,15 @@ function runLine(run: Run, transcript: Transcript): RunLineRow | null {
   };
 }
 
+// The placement helpers read run ids and anchors, and no-reply also checks whether another
+// run took this run's id as a steer. A streaming text update changes none of these.
+const keptRunShape = createKept<Transcript["runs"], { placement: string; steers: Set<string> }>();
+const runShape = (runs: Transcript["runs"]) =>
+  keptRunShape(runs, null, [], () => ({
+    placement: JSON.stringify(runs.map(({ id, anchorItemId }) => [id, anchorItemId])),
+    steers: new Set(runs.flatMap((run) => run.steers ?? [])),
+  }));
+
 /** Each ended run's rows, kept while the run and what they're read from stay the same. */
 const keptRows = createKept<Run, EndingRow[]>();
 const NO_BOTS: readonly Pick<Bot, "id" | "name">[] = [];
@@ -280,6 +289,7 @@ export function endingRows(
   const ending = endingOf(run, transcript);
   // A message the gateway couldn't run reads what the task's other runs said (`repeatedNotRun`).
   const notRun = ending?.kind === "not-run";
+  const shape = run.endReadWhole ? runShape(transcript.runs) : null;
   const deps = [
     bot,
     writes,
@@ -290,7 +300,9 @@ export function endingRows(
     transcript.steerAliases,
     transcript.queueAliases,
     transcript.interSession,
-    notRun || run.endReadWhole ? transcript.runs : null,
+    notRun ? transcript.runs : null,
+    shape?.placement,
+    shape?.steers.has(run.id),
     transcript.mcpTools,
     transcript.builtinTools,
     transcript.workspaceRoot,
@@ -332,8 +344,17 @@ const keptPlaces = createKept<
   { foot: boolean; next: string | null; cut: ReturnType<typeof historyEnding>["cut"] } | null
 >();
 
+// The transcript and outbox read the same places from this snapshot.
+const keptEndPlaces = createKept<Transcript, EndPlaces>();
+
 /** Where each run ends, with another bot's message treated as the start of a turn on iPhone. */
 export function endPlaces(transcript: Transcript): EndPlaces {
+  return keptEndPlaces(transcript, null, [], () => placeRuns(transcript));
+}
+
+const keptTurns = createKept<Transcript["items"], Transcript["items"]>();
+
+function placeRuns(transcript: Transcript): EndPlaces {
   const active = activeRun(transcript);
   const places: EndPlaces = {
     foot: [],
@@ -342,10 +363,13 @@ export function endPlaces(transcript: Transcript): EndPlaces {
     incomplete: new Set(),
   };
   // Some gateways keep a message that started a run from another bot as an assistant row.
-  const anchors = new Set(transcript.runs.map((run) => run.anchorItemId));
-  const turns = transcript.items.map((item) =>
-    item.role !== "user" && anchors.has(item.id) ? { ...item, role: "user" as const } : item,
-  );
+  const { placement } = runShape(transcript.runs);
+  const turns = keptTurns(transcript.items, null, [placement], () => {
+    const anchors = new Set(transcript.runs.map((run) => run.anchorItemId));
+    return transcript.items.map((item) =>
+      item.role !== "user" && anchors.has(item.id) ? { ...item, role: "user" as const } : item,
+    );
+  });
   const history = { ...transcript, items: turns };
   for (const run of transcript.runs) {
     // Wherever the run's card is drawn, as the desktop's `buildLive` leaves it (#818).
@@ -358,7 +382,7 @@ export function endPlaces(transcript: Transcript): EndPlaces {
         run === active,
         transcript.items,
         transcript.outbox,
-        transcript.runs,
+        placement,
         transcript.steerAliases,
         transcript.queueAliases,
       ],
