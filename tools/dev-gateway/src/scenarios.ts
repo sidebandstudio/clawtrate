@@ -17,6 +17,11 @@ import { PICTURE_PATH } from "./seed-files.ts";
 import {
   ATTACH_CODE,
   ATTACH_CODE_PATH,
+  ATTACH_SVG,
+  ATTACH_SVG_PATH,
+  ATTACH_TABLE,
+  ATTACH_TABLE_PATH,
+  ATTACH_TABLE_TEXT,
   ATTACH_NOTE,
   ATTACH_PAGE,
   ATTACH_PAGE_PATH,
@@ -825,6 +830,16 @@ export const SCENARIOS: Scenario[] = [
       tool("write", { path: ATTACH_PAGE_PATH, content: ATTACH_PAGE }),
       tool("write", { path: ATTACH_CODE_PATH, content: ATTACH_CODE }),
       say(`${ATTACH_PAGE_TEXT}\nMEDIA:./${ATTACH_PAGE_PATH}\nMEDIA:./${ATTACH_CODE_PATH}`),
+    ],
+  },
+  {
+    name: "attach-table",
+    phrase: "attach the stops table",
+    summary: `Writes a table (${ATTACH_TABLE_PATH}, with quoted fields) and a map (${ATTACH_SVG_PATH}, an SVG with a script) in the bot's workspace, then ends its answer with a \`MEDIA:\` line for each: the gateway hands the table over as a file and refuses the SVG.`,
+    steps: () => [
+      tool("write", { path: ATTACH_TABLE_PATH, content: ATTACH_TABLE }),
+      tool("write", { path: ATTACH_SVG_PATH, content: ATTACH_SVG }),
+      say(`${ATTACH_TABLE_TEXT}\nMEDIA:./${ATTACH_TABLE_PATH}\nMEDIA:./${ATTACH_SVG_PATH}`),
     ],
   },
   {
