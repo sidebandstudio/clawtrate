@@ -89,3 +89,56 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
     });
   });
 }
+
+test.describe("task model keyboard", () => {
+  test.use(contextFor(SIZES[0]!));
+
+  test("F-045: the pane's Tab order is its head, its tabs, then the Model group in reading order, and nothing of it takes focus by itself", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&access=write&taskmodel=set`);
+    await page.getByRole("button", { name: "Show work panel" }).click();
+    const work = page.getByTestId("work-panel");
+    await work.getByRole("tab", { name: "Details" }).click();
+    const model = page.getByTestId("task-model-select");
+    // The models have loaded: the select is offered.
+    await expect(model).toBeEnabled();
+    const inGroup = () =>
+      page.evaluate(() => {
+        const active = document.activeElement;
+        return (
+          !!active?.closest(".b-pair") ||
+          !!active?.closest(".info-tip, [aria-describedby='task-model-info']")
+        );
+      });
+    expect(await inGroup()).toBe(false);
+    // From the pane's first control: Close, then the tabs, then the panel and its controls.
+    const close = page.getByRole("button", { name: "Close work panel" }).last();
+    await close.focus();
+    const order: string[] = [];
+    for (let n = 0; n < 8; n += 1) {
+      await page.keyboard.press("Tab");
+      order.push(
+        await page.evaluate(() => {
+          const active = document.activeElement as HTMLElement | null;
+          return (
+            active?.getAttribute("aria-label") ??
+            active?.getAttribute("role") ??
+            active?.tagName ??
+            ""
+          );
+        }),
+      );
+    }
+    const at = (name: string | RegExp) =>
+      order.findIndex((each) => (typeof name === "string" ? each === name : name.test(each)));
+    const tab = at("tab");
+    const info = at("About this task's model");
+    const pick = at(/^Model: /);
+    const effort = at(/^Effort: /);
+    expect(tab).toBeGreaterThanOrEqual(0);
+    expect(info).toBeGreaterThan(tab);
+    expect(pick).toBeGreaterThan(info);
+    expect(effort).toBe(pick + 1);
+  });
+});

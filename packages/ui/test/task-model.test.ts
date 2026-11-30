@@ -7,7 +7,9 @@ import {
   type Bot,
   type ClawtrateBridge,
   type ConnectionState,
+  type ClawtrateState,
   type GatewayStamp,
+  type ReadStamp,
   type Task,
   type TaskModelTarget,
 } from "@clawtrate/core";
@@ -15,14 +17,27 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { failedWords, shows, TaskModel, taskModelRef } from "../src/TaskModel.tsx";
+import {
+  failedWords,
+  liveRead,
+  rowAfter,
+  scopeOf,
+  shows,
+  TaskModel,
+  taskModelRef,
+  UNCONFIRMED,
+} from "../src/TaskModel.tsx";
 import {
   changesHere,
   keptModelChanges,
   MAX_MODEL_CHANGES,
+  MAX_RUN_EFFORTS,
   modelChangeWords,
+  nextMade,
+  recordedRunEffort,
+  recordRunEffort,
   rememberModelChange,
-  requestedEffort,
+  runEffortKey,
   type ModelChange,
 } from "../src/task-model.ts";
 
@@ -31,12 +46,11 @@ const STAMP: GatewayStamp = { gatewayId: "gw", target: 2 };
 
 const change = (over: Partial<ModelChange>): ModelChange => ({
   id: 1,
+  made: 1,
   target: TARGET,
   stamp: STAMP,
   at: 1_000,
   text: "",
-  previousEffort: "low",
-  effort: "high",
   ...over,
 });
 
@@ -88,7 +102,7 @@ describe("F-045: a change belongs to the task, session and gateway it was made o
 
   it(`keeps at most ${MAX_MODEL_CHANGES}, the oldest giving way`, () => {
     for (let n = 0; n < MAX_MODEL_CHANGES + 5; n += 1)
-      rememberModelChange({ ...change({}), at: n, text: `change ${n}` });
+      rememberModelChange({ ...change({}), made: nextMade(), at: n, text: `change ${n}` });
     const kept = keptModelChanges();
     expect(kept).toHaveLength(MAX_MODEL_CHANGES);
     expect(kept[0]!.text).toBe("change 5");
@@ -96,22 +110,42 @@ describe("F-045: a change belongs to the task, session and gateway it was made o
   });
 });
 
-describe("F-044: each turn records the effort it asked for", () => {
-  const changes = [
-    change({ id: 1, at: 1_000, previousEffort: "low", effort: "high" }),
-    change({ id: 2, at: 2_000, previousEffort: "high", effort: null }),
-  ];
+describe("F-044: a turn's record says only what was recorded for that turn", () => {
+  const key = (run: string, stamp = STAMP) => runEffortKey(TARGET, stamp, run);
 
-  it("gives a turn the task's level when it started, not the level now", () => {
-    expect(requestedEffort(changes, 500, null)).toBe("low");
-    expect(requestedEffort(changes, 1_500, null)).toBe("high");
-    // After the last change: the level it left, here none of the task's own.
-    expect(requestedEffort(changes, 2_500, "medium")).toBeNull();
+  it("records a turn's effort once, so a later change from anywhere never relabels it", () => {
+    recordRunEffort(key("run-a"), "low");
+    // The task's level changes later (on this device or another): the turn keeps what it asked.
+    recordRunEffort(key("run-a"), "high");
+    expect(recordedRunEffort(key("run-a"))).toBe("low");
   });
 
-  it("with no change made here, is the task's level now; with no start, claims none", () => {
-    expect(requestedEffort([], 500, "medium")).toBe("medium");
-    expect(requestedEffort(changes, null, "medium")).toBeNull();
+  it("gives a turn never seen under way no effort at all, not the task's level now", () => {
+    expect(recordedRunEffort(key("run-never-seen"))).toBeUndefined();
+  });
+
+  it("records a turn that asked for none of the task's own as none, not the level before", () => {
+    recordRunEffort(key("run-cleared"), null);
+    expect(recordedRunEffort(key("run-cleared"))).toBeNull();
+  });
+
+  it("keeps a record to its gateway and connection, and at most the bound", () => {
+    recordRunEffort(key("run-b"), "medium");
+    expect(recordedRunEffort(key("run-b", { gatewayId: "other", target: 2 }))).toBeUndefined();
+    for (let n = 0; n < MAX_RUN_EFFORTS + 3; n += 1) recordRunEffort(key(`bulk-${n}`), "off");
+    expect(recordedRunEffort(key("run-b"))).toBeUndefined();
+    expect(recordedRunEffort(key(`bulk-${MAX_RUN_EFFORTS + 2}`))).toBe("off");
+  });
+});
+
+describe("F-045: changes are kept in the order they were made", () => {
+  it("keeps a change made first before one whose read came back first", () => {
+    const first = nextMade();
+    const second = nextMade();
+    rememberModelChange({ ...change({}), made: second, at: 2_000, text: "second" });
+    rememberModelChange({ ...change({}), made: first, at: 2_500, text: "first" });
+    const texts = keptModelChanges().map((each) => each.text);
+    expect(texts.indexOf("first")).toBeLessThan(texts.indexOf("second"));
   });
 });
 
@@ -148,21 +182,47 @@ const CONNECTION: ConnectionState = {
   gatewayId: "gw",
   target: 2,
 };
-const bridge = {
-  getState: () => initialState,
-  subscribe: () => () => {},
-  send: () => Promise.resolve(),
-  invoke: () => new Promise(() => {}),
-} as unknown as ClawtrateBridge;
+/** A state whose task rows were read on `read`, with `connection` live. */
+const stateOn = (
+  read: ReadStamp | null,
+  connection: ConnectionState = CONNECTION,
+  tasks: Task[] = [TASK],
+): ClawtrateState => ({
+  ...initialState,
+  connection,
+  discovery: { ...initialState.discovery, tasksRead: read },
+  tasksByBot: { otto: tasks },
+});
+const LIVE: ReadStamp = { gatewayId: "gw", target: 2, connectedAt: CONNECTION.connectedAt };
+
+/** A bridge over a state a test changes, telling its listeners. */
+function bridgeOver(state: ClawtrateState) {
+  let now = state;
+  const listeners = new Set<(state: ClawtrateState) => void>();
+  return {
+    getState: () => now,
+    subscribe: (listener: (state: ClawtrateState) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    send: () => Promise.resolve(),
+    invoke: () => new Promise(() => {}),
+    set(next: ClawtrateState) {
+      now = next;
+      for (const listener of listeners) listener(next);
+    },
+  };
+}
+let bridge = bridgeOver(stateOn(LIVE)) as unknown as ClawtrateBridge;
 
 // The select reads the window's size as it draws.
 vi.stubGlobal("innerHeight", 900);
 vi.stubGlobal("innerWidth", 1440);
 
-const render = (interactive: boolean, task: Task = TASK) =>
+const render = (interactive: boolean, task: Task = TASK, state = stateOn(LIVE)) =>
   renderToStaticMarkup(
     createElement(BridgeProvider, {
-      bridge,
+      bridge: (bridge = bridgeOver(state) as unknown as ClawtrateBridge),
       children: createElement(TaskModel, {
         bot: OTTO,
         task,
@@ -219,5 +279,80 @@ describe("F-045: the line follows the row core read back, not the one shown befo
     expect(shows(TASK, { model: null, thinkingLevel: null })).toBe(false);
     expect(shows(without("effort"), { model: null, thinkingLevel: null })).toBe(true);
     expect(shows(undefined, { thinkingLevel: "high" })).toBe(false);
+  });
+});
+
+describe("F-045: a change goes only to the gateway, connection and session its row was read from", () => {
+  it("is offered only while the row on screen was read on the live connection", () => {
+    expect(liveRead(LIVE, CONNECTION)).toEqual({ gatewayId: "gw", target: 2 });
+    // A row kept from the gateway before a reconnect, while the new list hasn't come.
+    expect(liveRead({ ...LIVE, gatewayId: "old" }, { ...CONNECTION, gatewayId: "new" })).toBeNull();
+    expect(liveRead({ ...LIVE, gatewayId: "gw" }, { ...CONNECTION, gatewayId: "new" })).toBeNull();
+    expect(liveRead({ ...LIVE, target: 1 }, CONNECTION)).toBeNull();
+    expect(liveRead({ ...LIVE, connectedAt: 5 }, { ...CONNECTION, connectedAt: 9 })).toBeNull();
+    expect(liveRead({ ...LIVE, gatewayId: null }, { ...CONNECTION, gatewayId: null })).toBeNull();
+    expect(liveRead(null, CONNECTION)).toBeNull();
+    expect(liveRead(LIVE, { ...CONNECTION, status: "reconnecting" })).toBeNull();
+  });
+
+  it("shows the values and offers nothing while the row is from the connection before", () => {
+    const stale = stateOn({ ...LIVE, gatewayId: "old" }, { ...CONNECTION, gatewayId: "new" });
+    const html = render(true, TASK, stale);
+    expect(html).toContain('aria-label="Model: dev-1"');
+    expect(html).toMatch(
+      /<button[^>]*class="b-select"[^>]*disabled=""[^>]*data-testid="task-model-select"/,
+    );
+    expect(html).toMatch(
+      /<button[^>]*class="b-select"[^>]*disabled=""[^>]*data-testid="task-effort-select"/,
+    );
+  });
+});
+
+describe("F-045: the line says only what a read established", () => {
+  const patch = { thinkingLevel: "high" };
+  const changed = { ...TASK, effort: "high" } as Task;
+
+  it("finds the change in a row of the same task and session read on the same connection", async () => {
+    const over = bridgeOver(stateOn(LIVE));
+    const found = rowAfter(over, TARGET, patch, { gatewayId: "gw", target: 2 }, 500);
+    over.set(stateOn(LIVE, CONNECTION, [changed]));
+    await expect(found).resolves.toMatchObject({ effort: "high" });
+  });
+
+  it("with no such row, confirms nothing: no line, and the pane says so", async () => {
+    const over = bridgeOver(stateOn(LIVE));
+    await expect(
+      rowAfter(over, TARGET, patch, { gatewayId: "gw", target: 2 }, 50),
+    ).resolves.toBeUndefined();
+    expect(UNCONFIRMED).toBe("Couldn't confirm the change. Showing what the gateway has.");
+  });
+
+  it("never counts a row of another session or another gateway", async () => {
+    const otherSession = bridgeOver(
+      stateOn(LIVE, CONNECTION, [{ ...changed, sessionId: "s2" } as Task]),
+    );
+    await expect(
+      rowAfter(otherSession, TARGET, patch, { gatewayId: "gw", target: 2 }, 50),
+    ).resolves.toBeUndefined();
+    const otherGateway = bridgeOver(
+      stateOn({ ...LIVE, gatewayId: "new" }, { ...CONNECTION, gatewayId: "new" }, [changed]),
+    );
+    await expect(
+      rowAfter(otherGateway, TARGET, patch, { gatewayId: "gw", target: 2 }, 50),
+    ).resolves.toBeUndefined();
+  });
+});
+
+describe("F-045: a pending choice belongs to its task, session and connection", () => {
+  it("is a different scope for another gateway, connection, session or task", () => {
+    const here = scopeOf(TARGET, { gatewayId: "gw", target: 2 });
+    expect(scopeOf(TARGET, { gatewayId: "gw", target: 2 })).toBe(here);
+    expect(scopeOf(TARGET, { gatewayId: "new", target: 2 })).not.toBe(here);
+    expect(scopeOf(TARGET, { gatewayId: "gw", target: 3 })).not.toBe(here);
+    expect(scopeOf({ ...TARGET, sessionId: "s2" }, { gatewayId: "gw", target: 2 })).not.toBe(here);
+    expect(
+      scopeOf({ ...TARGET, key: "agent:otto:other" }, { gatewayId: "gw", target: 2 }),
+    ).not.toBe(here);
+    expect(scopeOf(TARGET, null)).not.toBe(here);
   });
 });

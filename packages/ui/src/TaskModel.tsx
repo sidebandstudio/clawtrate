@@ -5,13 +5,14 @@
 // values are facts and nothing is offered. A bot's own model and effort stay in its settings.
 
 import {
-  gatewayStamp,
   parseModelRef,
   type Bot,
   type CatalogModel,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
+  type GatewayStamp,
+  type ReadStamp,
   type Task,
   type TaskModelPatch,
   type TaskModelTarget,
@@ -19,12 +20,11 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
-import { useBridge } from "./bridge.tsx";
+import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { Select } from "./bots/parts.tsx";
 import { levelWord } from "./bots/words.ts";
-import { screenStamp, shownStamp } from "./stamp.ts";
-import { modelChangeWords, rememberModelChange } from "./task-model.ts";
+import { modelChangeWords, nextMade, rememberModelChange } from "./task-model.ts";
 
 /** The task's model as its session row reports it: its own, else the one it inherits. */
 export function taskModelRef(task: Pick<Task, "modelOverride" | "inheritedModel">) {
@@ -40,6 +40,38 @@ type Status =
   | { kind: "saving"; held: boolean; patch: TaskModelPatch }
   | { kind: "failed"; text: string };
 
+/** The words when the gateway's answer, or a read after it, doesn't show the change. */
+export const UNCONFIRMED = "Couldn't confirm the change. Showing what the gateway has.";
+
+/**
+ * Where the task's row on screen was read, when that is the live connection: the gateway that
+ * named itself, the connection's target and its hello. Null while the rows on screen are kept
+ * from before (after a reconnect, until the new list arrives), so nothing is offered then.
+ */
+export function liveRead(
+  read: ReadStamp | null,
+  connection: Pick<ConnectionState, "status" | "gatewayId" | "target" | "connectedAt">,
+): GatewayStamp | null {
+  if (connection.status !== "connected" || read === null || read.gatewayId === null) return null;
+  if (
+    read.gatewayId !== connection.gatewayId ||
+    read.target !== connection.target ||
+    read.connectedAt !== connection.connectedAt
+  )
+    return null;
+  return { gatewayId: read.gatewayId, target: read.target };
+}
+
+/** What a pending choice and its status belong to: the task, its session and the connection. */
+export function scopeOf(target: TaskModelTarget, read: GatewayStamp | null): string {
+  return JSON.stringify([
+    read?.gatewayId ?? null,
+    read?.target ?? null,
+    target.key,
+    target.sessionId,
+  ]);
+}
+
 /** The words of a change that failed: the gateway's reason, or that its answer didn't come. */
 export function failedWords(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
@@ -47,16 +79,22 @@ export function failedWords(error: unknown): string {
     (error instanceof Error && error.name === "OutcomeUnknownError") ||
     /didn't confirm/.test(message)
   )
-    return "Couldn't confirm the change. Showing what the gateway has.";
+    return UNCONFIRMED;
   return `Couldn't change the model: ${message}`;
 }
 
-/** How long a save waits for the snapshot that shows its change, after the gateway took it. */
+/** How long a save waits for a read of the row that shows its change, after the gateway took it. */
 const SNAPSHOT_WAIT_MS = 3_000;
 
-/** Whether a row shows what a patch set. */
-export function shows(row: Task | undefined, patch: TaskModelPatch): boolean {
+/** Whether a row, of the change's own task and session, shows what a patch set. */
+export function shows(
+  row: Task | undefined,
+  patch: TaskModelPatch,
+  target?: TaskModelTarget,
+): boolean {
   if (!row) return false;
+  if (target && (row.key !== target.key || (row.sessionId ?? null) !== target.sessionId))
+    return false;
   if (patch.model !== undefined && (row.modelOverride ?? null) !== patch.model) return false;
   if (patch.thinkingLevel !== undefined && (row.effort ?? null) !== patch.thinkingLevel)
     return false;
@@ -64,17 +102,24 @@ export function shows(row: Task | undefined, patch: TaskModelPatch): boolean {
 }
 
 /**
- * The task's row once a snapshot shows the change (the answer to the command can come before
- * the snapshot that follows it), or as it is after a short wait: the line then says no more than
- * the patch itself.
+ * The task's row once a read shows the change (the answer to the command can come before the
+ * snapshot that follows it): a row of the same task and session, in rows read on the connection
+ * the change was made on. Undefined when none comes within the wait: the change is then not
+ * confirmed, and nothing is said of it.
  */
-function rowAfter(
+export function rowAfter(
   bridge: Pick<ClawtrateBridge, "getState" | "subscribe">,
   target: TaskModelTarget,
   patch: TaskModelPatch,
+  read: GatewayStamp,
+  waitMs = SNAPSHOT_WAIT_MS,
 ): Promise<Task | undefined> {
-  const find = (state: ClawtrateState) =>
-    state.tasksByBot[target.botId]?.find((each) => each.key === target.key);
+  const find = (state: ClawtrateState) => {
+    const here = liveRead(state.discovery.tasksRead, state.connection);
+    if (here?.gatewayId !== read.gatewayId || here.target !== read.target) return undefined;
+    const row = state.tasksByBot[target.botId]?.find((each) => each.key === target.key);
+    return shows(row, patch, target) ? row : undefined;
+  };
   return new Promise((resolve) => {
     let done = false;
     let unsubscribe = () => {};
@@ -85,12 +130,12 @@ function rowAfter(
       unsubscribe();
       resolve(row);
     };
-    const timer = setTimeout(() => finish(undefined), SNAPSHOT_WAIT_MS);
+    const timer = setTimeout(() => finish(undefined), waitMs);
     const now = find(bridge.getState());
-    if (shows(now, patch)) return finish(now);
+    if (now) return finish(now);
     unsubscribe = bridge.subscribe((state) => {
       const row = find(state);
-      if (shows(row, patch)) finish(row);
+      if (row) finish(row);
     });
   });
 }
@@ -115,6 +160,7 @@ export function TaskModel({
   announce: (text: string) => void;
 }) {
   const bridge = useBridge();
+  const { discovery } = useClawtrateState();
   const ref = taskModelRef(task);
   // The models read for this task on this connection, by the key they were read under: an answer
   // under another key is not this one's, and reads as loading.
@@ -122,23 +168,31 @@ export function TaskModel({
     key: string;
     answer: TaskModels | { status: "error" };
   } | null>(null);
-  const [status, setStatus] = useState<Status>({ kind: "idle" });
   const target: TaskModelTarget = {
     key: task.key,
     botId: task.botId,
     sessionId: task.sessionId ?? null,
   };
-  const readKey = [connection.gatewayId, connection.target, connection.connectedAt, task.key].join(
-    " ",
-  );
+  // The row on screen, where it was read: the stamp every read and change from here carries.
+  const read = liveRead(discovery.tasksRead, connection);
+  const scope = scopeOf(target, read);
+  // A pending choice and its status belong to their scope: drawn only there, and an answer that
+  // comes back after it changed marks nothing.
+  const [kept, setStatusIn] = useState<{ scope: string; status: Status } | null>(null);
+  const status: Status = kept?.scope === scope ? kept.status : { kind: "idle" };
+  const scopeNow = useRef(scope);
+  useEffect(() => {
+    scopeNow.current = scope;
+  }, [scope]);
+  const readKey = [scope, connection.connectedAt].join(" ");
   const models = held?.key === readKey ? held.answer : { status: "loading" as const };
   // Only the newest read's answer is taken, and none after the task or connection changed.
   const reads = useRef(0);
   useEffect(() => {
-    if (!visible || !interactive || connection.status !== "connected") return;
+    if (!visible || !interactive || read === null) return;
     const n = ++reads.current;
     const key = readKey;
-    bridge.invoke({ type: "listTaskModels", task: target, stamp: gatewayStamp(connection) }).then(
+    bridge.invoke({ type: "listTaskModels", task: target, stamp: read }).then(
       (answer) => n === reads.current && setHeld({ key, answer }),
       () => n === reads.current && setHeld({ key, answer: { status: "error" } }),
     );
@@ -147,13 +201,7 @@ export function TaskModel({
     };
     // The target is read from the task; the key names everything it depends on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [readKey, visible, interactive, connection.status, bridge]);
-  // A status belongs to the task it was set on.
-  const [statusFor, setStatusFor] = useState(task.key);
-  if (statusFor !== task.key) {
-    setStatusFor(task.key);
-    setStatus({ kind: "idle" });
-  }
+  }, [readKey, visible, interactive, read === null, bridge]);
 
   if (!ref) return null;
   const effortWord = task.effort ? levelWord(task.effort) : `${bot.name}'s own`;
@@ -193,25 +241,32 @@ export function TaskModel({
   const row = list.find((m) => m.id === ref.model);
   const busy = status.kind === "saving";
   const save = async (patch: TaskModelPatch) => {
+    if (read === null) return;
+    const stamp = read;
+    const mine = scope;
+    const order = nextMade();
+    const setStatus = (next: Status) => {
+      // Only while the pane still shows the task, session and connection the choice was made in.
+      if (scopeNow.current === mine) setStatusIn({ scope: mine, status: next });
+    };
     const held = running(transcript);
     setStatus({ kind: "saving", held, patch });
     if (held) announce(`Held until ${bot.name}'s turn ends`);
-    const stamp = await screenStamp(bridge, shownStamp(connection));
     try {
       const receipt = await bridge.invoke({ type: "setTaskModel", task: target, stamp, patch });
-      // The row as core read it back after the change, once its snapshot has arrived here.
-      const now = await rowAfter(bridge, target, patch);
-      const effort =
-        patch.thinkingLevel !== undefined
-          ? patch.thinkingLevel
-          : (now?.effort ?? receipt.previousEffort);
+      // The row as core read it back after the change, on the same connection, task and session.
+      const now = await rowAfter(bridge, target, patch, stamp);
+      if (scopeNow.current !== mine) return;
+      if (!now) {
+        setStatus({ kind: "failed", text: UNCONFIRMED });
+        return;
+      }
       rememberModelChange({
+        made: order,
         target,
         stamp,
         at: receipt.at,
-        text: modelChangeWords(patch, bot.name, receipt.previousEffort, effort),
-        previousEffort: receipt.previousEffort,
-        effort,
+        text: modelChangeWords(patch, bot.name, receipt.previousEffort, now.effort ?? null),
       });
       setStatus({ kind: "idle" });
       announce(
@@ -262,7 +317,7 @@ export function TaskModel({
                   },
                 ]
           }
-          disabled={busy || models.status !== "ready"}
+          disabled={busy || read === null || models.status !== "ready"}
           testId="task-model-select"
           onChoose={(value) => {
             if (value === ref.model) return;
@@ -273,7 +328,7 @@ export function TaskModel({
           label="Effort"
           value={shownEffort ?? `${bot.name}'s own`}
           choices={levels.map((level) => ({ value: level, label: levelWord(level) }))}
-          disabled={busy || levels.length === 0}
+          disabled={busy || read === null || levels.length === 0}
           testId="task-effort-select"
           onChoose={(level) => {
             if (level !== task.effort) void save({ thinkingLevel: level });

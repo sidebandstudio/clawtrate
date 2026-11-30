@@ -641,7 +641,7 @@ export function ActionScope({
   readOnly: boolean;
   /** The reasoning effort the task asks for, for the run line's record. */
   effort?: string | null;
-  /** The effort each run asked for, by run id, where it differs from the task's now (F-044). */
+  /** The effort each run asked for, by run id, as recorded when it was first seen under way (F-044). */
   runEfforts?: ReadonlyMap<string, string | null>;
   ctx: ReadingContext;
   children: ReactNode;

@@ -12,6 +12,7 @@ import type {
 import {
   browserUse,
   gatewayStamp,
+  isActive,
   isSteerRow,
   isTerminal,
   lastSaidItem,
@@ -22,7 +23,15 @@ import {
   updateNoticeScope,
 } from "@clawtrate/core";
 import { refreshNoteWords } from "./StatusStrip.tsx";
-import { changesHere, requestedEffort, useModelChanges } from "./task-model.ts";
+import {
+  changesHere,
+  recordedRunEffort,
+  recordRunEffort,
+  runEffortKey,
+  useModelChanges,
+  useRunEffortsVersion,
+} from "./task-model.ts";
+import { liveRead } from "./TaskModel.tsx";
 import {
   Fragment,
   useCallback,
@@ -330,7 +339,7 @@ function TranscriptView({
   onAnnounce: (text: string) => void;
 }) {
   const reading = useReading();
-  const { bots, tasksByBot, connection, openclawUpdating } = useClawtrateState();
+  const { bots, tasksByBot, connection, openclawUpdating, discovery } = useClawtrateState();
   const starter = useMemo(() => starterOf(task, bots, tasksByBot), [task, bots, tasksByBot]);
   // The gateway's update notice is drawn as a line only in the main bot's main conversation (F-590).
   const noticeScope = useMemo(
@@ -356,18 +365,28 @@ function TranscriptView({
       ),
     [allChanges, task.key, task.botId, task.sessionId, connection],
   );
-  const runEfforts = useMemo(
-    () =>
-      changes.length === 0
-        ? undefined
-        : new Map(
-            transcript.runs.map((run) => [
-              run.id,
-              requestedEffort(changes, run.startedAt, task.effort ?? null),
-            ]),
-          ),
-    [changes, transcript.runs, task.effort],
-  );
+  // Each turn's effort, as recorded when this app first saw it under way, from a row read on the
+  // live connection: a turn it never saw running has none, and nothing relabels one later.
+  const read = liveRead(discovery.tasksRead, connection);
+  const taskEffort = task.effort ?? null;
+  useEffect(() => {
+    if (!read) return;
+    const where = { key: task.key, botId: task.botId, sessionId: task.sessionId ?? null };
+    for (const run of transcript.runs)
+      if (isActive(run.state)) recordRunEffort(runEffortKey(where, read, run.id), taskEffort);
+  }, [read, transcript.runs, task.key, task.botId, task.sessionId, taskEffort]);
+  const recorded = useRunEffortsVersion();
+  const runEfforts = useMemo(() => {
+    void recorded;
+    const where = { key: task.key, botId: task.botId, sessionId: task.sessionId ?? null };
+    const stamp = gatewayStamp(connection);
+    return new Map(
+      transcript.runs.map((run) => [
+        run.id,
+        recordedRunEffort(runEffortKey(where, stamp, run.id)) ?? null,
+      ]),
+    );
+  }, [recorded, transcript.runs, task.key, task.botId, task.sessionId, connection]);
   // The thread open over the transcript, and what opened it, for focus to go back to.
   const [thread, setThread] = useState<{ messageId: string; from: HTMLElement | null } | null>(
     null,
@@ -611,7 +630,7 @@ function TranscriptView({
               lost={!liveOptions.current}
               readOnly={!liveOptions.interactive}
               effort={task.effort ?? null}
-              {...(runEfforts ? { runEfforts } : {})}
+              runEfforts={runEfforts}
               ctx={reading}
             >
               <WholeReadsProvider reads={wholeReads}>
