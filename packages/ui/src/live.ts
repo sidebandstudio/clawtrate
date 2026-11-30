@@ -29,6 +29,7 @@ import {
   type ReadingContext,
   activeRun,
   isActive,
+  isTerminal,
   runningRunId,
   questionPending,
   steersInto,
@@ -598,6 +599,43 @@ export function endingPlace(
 }
 
 /**
+ * A finished run history rebuilt without its message, because the loaded page starts inside it:
+ * no failure (its card is for an earlier message, at the end, #686) and nothing still going.
+ */
+function cutByPage(run: Run): boolean {
+  return (
+    run.anchorItemId === null &&
+    run.ranInHistory === true &&
+    isTerminal(run.state) &&
+    run.state !== "failed" &&
+    run.state !== "cancelled"
+  );
+}
+
+/**
+ * Where such a run stands among the rows (#1373): the first item holding one of its calls, so its
+ * ending and line go with its rows, before the next message, never at the foot under a later
+ * run's. Null for any other run, or when the page holds none of its calls.
+ */
+export function pageAnchor(run: Run, items: readonly TranscriptItem[]): string | null {
+  if (!cutByPage(run)) return null;
+  const calls = new Set(run.steps.flatMap((step) => (step.toolCallId ? [step.toolCallId] : [])));
+  return (
+    items.find((item) =>
+      item.blocks.some((block) => block.kind === "tool-call" && calls.has(block.callId)),
+    )?.id ?? null
+  );
+}
+
+/**
+ * Such a run whose rows the page no longer holds: an earlier page's. Nothing of it is drawn at the
+ * foot; its line comes back with its rows (#1373).
+ */
+export function offPage(run: Run, items: readonly TranscriptItem[]): boolean {
+  return cutByPage(run) && pageAnchor(run, items) === null;
+}
+
+/**
  * Steers the gateway accepted into `run` that history does not hold yet, drawn as bubbles: the
  * run's ending is drawn under them, in the foot, until history holds them (#1244). A steer is the
  * run's while it is an alias of the run (through a rename, `queueAliases`), or once the gateway
@@ -682,7 +720,9 @@ export function historyEnding(
   run: Run,
   transcript: Transcript,
 ): { at: string | null; foot: OutgoingMessage[]; cut: ReturnType<typeof cutRow> } {
-  const at = endingPlace(run, transcript);
+  // A run the page starts inside stands at its first call there (`pageAnchor`, #1373).
+  const anchor = run.anchorItemId ?? pageAnchor(run, transcript.items);
+  const at = endingPlace({ ...run, anchorItemId: anchor }, transcript);
   return { at, foot: steersOutside(run, transcript), cut: cutRow(run, transcript.items, at) };
 }
 

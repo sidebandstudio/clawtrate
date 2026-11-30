@@ -53,7 +53,9 @@ import {
   heldByEngine,
   historyEnding,
   lifecycleWords,
+  offPage,
   outgoingBubbles,
+  pageAnchor,
   saidErrorRow,
   statusLineFor,
   steersOutside,
@@ -766,11 +768,16 @@ export function buildLive(
   // Which user message comes after a run's anchor, to place an ending under its turn.
   const nextUser = (anchor: string): string | null => userMessageAfter(transcript.items, anchor);
 
+  // A finished run the page starts inside goes with its rows, and one of an earlier page is not
+  // drawn: neither is the foot's (#1373).
+  const anchorOf = (run: Run) => run.anchorItemId ?? pageAnchor(run, transcript.items);
   const footRuns = transcript.runs.filter(
     (run) =>
       run.state !== "queued" &&
       run.state !== "cancelled" &&
-      (run === active || heldByEngine(run, transcript) || run.anchorItemId === null),
+      (run === active ||
+        heldByEngine(run, transcript) ||
+        (anchorOf(run) === null && !offPage(run, transcript.items))),
   );
   // A finished run with a steer history doesn't hold yet draws its ending in the foot, under it.
   const afterSteers: Run[] = [];
@@ -778,7 +785,8 @@ export function buildLive(
     // Wherever the run's card is drawn, so search, which leaves out the same rows, agrees (#723).
     const said = saidErrorRow(run);
     if (said) echoes.add(said);
-    if (footRuns.includes(run) || run.anchorItemId === null) continue;
+    const anchor = anchorOf(run);
+    if (footRuns.includes(run) || anchor === null) continue;
     // A finished run that history holds: its ending sits under its turn, after every message
     // sent into it (#1244).
     const { at, foot: outside, cut } = historyEnding(run, transcript);
@@ -803,7 +811,7 @@ export function buildLive(
       <RunLine
         key={`line-${run.id}`}
         run={run}
-        notes={isTerminal(run.state) ? notesAfter(run.anchorItemId, at) : []}
+        notes={isTerminal(run.state) ? notesAfter(anchor, at) : []}
         botName={bot.name}
       />,
     );
