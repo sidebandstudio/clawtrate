@@ -66,6 +66,7 @@ import {
   useActionRunner,
   type DialogSpec,
 } from "./RailActions.tsx";
+import { useNamesFirst } from "./rail-width.ts";
 import { arrange, rosterScope, SORT_ORDERS, useRoster } from "./roster.ts";
 import {
   botRowLabel,
@@ -546,6 +547,7 @@ function tidy(entries: MenuEntry[]): MenuEntry[] {
 export function Rail({
   id,
   pictures = false,
+  defaultWidth = null,
   bots,
   tasksByBot,
   discovery,
@@ -583,6 +585,8 @@ export function Rail({
    * accessible name; no task is listed under a bot, and the buttons stack at the bottom.
    */
   pictures?: boolean;
+  /** Its default width, under which a bot's name has the room first (#792); null at phone width. */
+  defaultWidth?: number | null;
   bots: Bot[];
   tasksByBot: Record<string, Task[]>;
   discovery: DiscoveryState;
@@ -667,6 +671,8 @@ export function Rail({
     null,
   );
   const listRef = useRef<HTMLUListElement>(null);
+  const navRef = useRef<HTMLElement>(null);
+  useNamesFirst(navRef, defaultWidth);
   // One observer for every presence in the list: only those in view move. Presences register
   // before the observer exists (their effects run first), so the set is observed when it starts.
   const watched = useRef(new Set<Element>());
@@ -2095,6 +2101,7 @@ export function Rail({
 
   return (
     <nav
+      ref={navRef}
       id={id}
       className="rail"
       aria-label="Bots"

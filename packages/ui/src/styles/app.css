@@ -3334,6 +3334,18 @@ textarea {
   pointer-events: none;
 }
 
+/* Narrower than its default, a bot's name has the room first: its label never shrinks, and one
+   that doesn't fit whole is taken out of view (useNamesFirst, rail-width.ts). */
+.rail[data-names-first] .bot-label {
+  flex: none;
+  min-width: 0;
+  max-width: none;
+}
+
+.rail[data-names-first] .bot-label[data-out] {
+  display: none;
+}
+
 /* The rail of pictures: each bot is its picture, with its state on it and the unread dot at its
    top left; the buttons stack at the bottom, above the gateway's dot and Settings. */
 .rail[data-width="pictures"] .bot-list {
