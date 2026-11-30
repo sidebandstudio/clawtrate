@@ -208,7 +208,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
 
-  # The suite runs one test at a time against one gateway, so it is split by file across three
+  # The suite runs one test at a time against one gateway, so it is split by file across six
   # runners, each with a gateway of its own. The lists in e2e/shards/ split the files by how long
   # each takes, so the runners finish together (#485).
   e2e:
@@ -219,7 +219,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
