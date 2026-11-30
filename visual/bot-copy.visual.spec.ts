@@ -50,6 +50,22 @@ for (const size of SHOWN) {
       await expect(page).toHaveScreenshot(`copy-bot-form-${size.name}.png`);
     });
 
+    test("F-048: what of Pip's limits is its own is named under the box as not copied", async ({
+      page,
+    }) => {
+      const dialog = await openCopy(page, "copyleft=1");
+      await expect(
+        dialog.getByText(
+          "Not copied: its sandbox's own set-up (image, environment, folders, remote host). The copy uses the gateway's defaults for those.",
+        ),
+      ).toBeVisible();
+      await dialog
+        .getByText("Not copied: its GitHub sign-in", { exact: false })
+        .scrollIntoViewIfNeeded();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`copy-bot-leftout-${size.name}.png`);
+    });
+
     test("F-048: unticked, Tool permissions and skills says the copy gets the gateway's defaults", async ({
       page,
     }) => {
@@ -73,7 +89,9 @@ for (const size of SHOWN) {
         dialog.getByRole("heading", { name: "New bot with the selected settings" }),
       ).toBeVisible();
       await expect(
-        dialog.getByText("Pip copy is listed, with each setting below read back."),
+        dialog.getByText(
+          "Pip copy is listed. The settings you selected were written and read back.",
+        ),
       ).toBeVisible();
       await expect(dialog.getByTestId("copy-rows")).toContainText("Made Pip copyListed");
       expect(await sentCopies(page)).toHaveLength(1);

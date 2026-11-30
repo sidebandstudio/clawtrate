@@ -83,7 +83,13 @@ async function sourceBot(name: string): Promise<string> {
             identity: { theme: "Garden" },
             thinkingDefault: "high",
             tools: { deny: ["browser"], fs: { workspaceOnly: true } },
-            sandbox: { mode: "off", workspaceAccess: "ro" },
+            // Made up: a sandbox set-up a copy must never carry.
+            sandbox: {
+              mode: "off",
+              workspaceAccess: "ro",
+              scope: "agent",
+              docker: { env: { TOKEN: "made-up-e2e-secret" }, setupCommand: "echo made-up-e2e" },
+            },
             subagents: { allowAgents: [] },
             skills: [],
           },
@@ -249,8 +255,11 @@ test("F-048: with every box ticked, the copy has each setting, read back from th
   expect(entry.model).toEqual({ primary: "scripted/dev-1", fallbacks: [] });
   // Every limit of the source's entry reads back equal, key by key.
   const sourceEntry = await entryOf(sourceId);
-  for (const key of ["tools", "sandbox", "subagents", "skills"])
+  for (const key of ["tools", "subagents", "skills"])
     expect(entry[key], key).toEqual(sourceEntry[key]);
+  // The sandbox's plain choices, and nothing of its set-up.
+  expect(entry.sandbox).toEqual({ mode: "off", workspaceAccess: "ro", scope: "agent" });
+  expect(JSON.stringify(entry).includes("made-up-e2e")).toBe(false);
   expect(entry.tools).toEqual({ deny: ["browser"], fs: { workspaceOnly: true } });
   // AGENTS.md as the source has it, Clawtrate's own guide section included; SOUL.md as written.
   const source = await fileOf(sourceId, "AGENTS.md");

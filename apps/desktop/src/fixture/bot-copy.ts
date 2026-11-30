@@ -6,6 +6,7 @@
 // Address parameters:
 //   copyread=loading|failed   the dialog's read never answers, or fails
 //   copykept=1                Pip's model is on an account Pip keeps alone ("Pip's key")
+//   copyleft=1                Pip has a GitHub sign-in, a sandbox set-up and command paths of its own
 //   copyresult=attention|refused|unconfirmed|unlisted|unknown|failed   how the copy goes:
 //            attention: the effort still has the new bot's starting value, SOUL.md was changed
 //            by another writer and the tool permissions couldn't be checked; Check again then
@@ -23,13 +24,20 @@ import {
   type CopyRow,
 } from "@clawtrate/core";
 
-export type BotCopyParams = { read: string | null; kept: boolean; result: string | null };
+export type BotCopyParams = {
+  read: string | null;
+  kept: boolean;
+  result: string | null;
+  /** `copyleft=1`: Pip has a GitHub sign-in, a sandbox set-up and command paths of its own. */
+  leftOut?: boolean;
+};
 
 export function botCopyParams(params: URLSearchParams): BotCopyParams {
   return {
     read: params.get("copyread"),
     kept: params.get("copykept") === "1",
     result: params.get("copyresult"),
+    leftOut: params.get("copyleft") === "1",
   };
 }
 
@@ -70,7 +78,8 @@ export function botCopyCommands(params: BotCopyParams) {
       tools: true,
       skills: botId === "pip",
       toolsTooLarge: false,
-      limitsLeftOut: [],
+      limitsLeftOut:
+        params.leftOut && botId === "pip" ? ["github", "sandbox-setup", "own-setup"] : [],
       files: {
         "AGENTS.md": { state: "present", lines: 12 },
         "SOUL.md": { state: "present", lines: 3 },
