@@ -195,6 +195,32 @@ test.describe("the sidebar's width, desktop", () => {
     expect(box.y + box.height).toBeLessThanOrEqual(WIDE.height);
   });
 
+  test("#792: in the rail of pictures nothing folds: the bot search closes, no menu shows or hides tasks, and no pinned picture says it expands", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=rail-synced&${OTTO_DISK}`);
+    // The bot search is open when the sidebar becomes the rail of pictures: it closes.
+    await page.keyboard.press("ControlOrMeta+Shift+F");
+    await expect(rail(page).getByRole("textbox", { name: "Search bots" })).toBeVisible();
+    await edge(page).focus();
+    await page.keyboard.press("Home");
+    await expect(rail(page)).toHaveAttribute("data-width", "pictures");
+    await expect(rail(page).getByRole("textbox", { name: "Search bots" })).toHaveCount(0);
+    await expect(rail(page).getByTestId("bot").first()).toBeVisible();
+    // No pinned picture says it can be expanded.
+    const pins = rail(page).locator(".pin");
+    expect(await pins.count()).toBeGreaterThan(0);
+    for (const pin of await pins.all()) await expect(pin).not.toHaveAttribute("aria-expanded");
+    // Otto has fourteen tasks; its menu offers no fold there's no room to show.
+    await rail(page)
+      .getByTestId("bot")
+      .filter({ hasText: "Otto" })
+      .first()
+      .click({ button: "right" });
+    await expect(page.getByRole("menu")).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: /^(Show|Hide) tasks$/ })).toHaveCount(0);
+  });
+
   test("#792: with no width kept, the default is the stylesheet's, so it follows the window in the same frame", async ({
     page,
   }) => {
