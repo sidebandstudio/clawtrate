@@ -30,7 +30,7 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, working, 1 task, editing": Marlow editing
+      - button "Marlow, working, editing": Marlow editing
       - list "Marlow's tasks":
         - listitem:
           - button "Morning digest, routine run, running": Morning digest
