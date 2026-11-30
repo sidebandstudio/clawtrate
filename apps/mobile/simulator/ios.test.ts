@@ -18,6 +18,9 @@ import {
   avatarVariation,
   defaultAvatar,
   firstChoice,
+  figureOf,
+  rangeFor,
+  rangeParams,
   INBOUND_MEDIA_ROUTE,
   INTERACTIVE_SCOPES,
   pictureWithChoice,
@@ -56,6 +59,7 @@ import { SENT_PICTURE_LINES, sentPictureAlt } from "../src/presentation/sent-fil
 import { BOT_FILE_WORDS } from "../src/presentation/bot-files.ts";
 import { ATTACH_TEXT, reviewsDraftPdf } from "../../../tools/dev-gateway/src/scripted-files.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
+import { costValue, deviceTimeZone, full } from "../../../packages/ui/src/usage/words.ts";
 import { reactionName } from "../../../packages/ui/src/message-words.ts";
 import { DETAIL_SHOWN_CHARS, detailText } from "../../../packages/ui/src/strip-detail.ts";
 import { addressWords, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
@@ -1948,6 +1952,90 @@ describe("the iOS app", () => {
         waitFor(row(true), 60_000),
         tap({ id: "back", text: "Back to bots" }),
         waitFor({ id: "home" }, 20_000),
+      ]);
+    } finally {
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+    }
+  });
+
+  it("F-131 F-232 F-233 F-235 F-237: on iPhone, Settings reads provider limits and usage and opens a bot's figures for the chosen period", async () => {
+    const botId = "otto";
+    const { key } = await gatewayTask(botId, "Usage check");
+    const params = {
+      agentId: botId,
+      ...rangeParams(rangeFor("month", Date.now(), deviceTimeZone())),
+    };
+    try {
+      // The app starts paired read-only. The scripted model gives each answer 120 input
+      // and 80 output tokens at the gateway's configured zero price.
+      await gatewayCall("chat.send", {
+        sessionKey: key,
+        message: "Hello",
+        idempotencyKey: key,
+      });
+      const figure = await until(
+        "the scripted run's usage in the gateway's totals",
+        async () => {
+          const listed = await gatewayCall<{
+            sessions?: Array<{ key: string; usage?: { totalTokens: number } }>;
+            totals?: { totalTokens: number };
+          }>("sessions.usage", params);
+          if (
+            !listed.sessions?.some(
+              (task) => task.key === key && (task.usage?.totalTokens ?? 0) >= 200,
+            )
+          )
+            return null;
+          const figure = figureOf(await gatewayCall("usage.cost", params));
+          return !figure.counting && listed.totals?.totalTokens === figure.tokens.total
+            ? figure
+            : null;
+        },
+        120_000,
+      );
+
+      const limits = { id: "usage-limits-none", text: "No limits reported.*" };
+      const bot = {
+        id: `usage-bot-${botId}`,
+        text: `Otto, ${lit(full(figure.tokens.total))} tokens.*`,
+      };
+      await steps("usage-overview", [
+        tap({ id: "settings-button" }),
+        waitFor({ id: "usage-open" }, 20_000),
+        tap({ id: "usage-open" }),
+        waitFor(limits, 60_000),
+        tap({ id: "usage-period-month" }),
+        waitFor({ id: "usage-all-total", text: "Every bot: .*tokens.*" }, 60_000),
+        scrollTo(bot, "DOWN", SETTINGS_SCROLL_MS),
+        still,
+      ]);
+      await shoot("usage-overview");
+      await steps("usage-bot", [
+        tap(bot),
+        waitFor({ id: "usage-input", text: lit(`${full(figure.tokens.input)} tokens`) }, 60_000),
+        see({ id: "usage-output", text: lit(`${full(figure.tokens.output)} tokens`) }),
+        see({ id: "usage-cacheRead", text: lit(`${full(figure.tokens.cacheRead)} tokens`) }),
+        see({ id: "usage-cacheWrite", text: lit(`${full(figure.tokens.cacheWrite)} tokens`) }),
+        scrollTo(
+          { id: "usage-cost", text: lit(costValue(figure.cost)) },
+          "DOWN",
+          SETTINGS_SCROLL_MS,
+        ),
+        scrollTo(
+          { id: "usage-breakdown", text: "Breakdown unavailable.*" },
+          "DOWN",
+          SETTINGS_SCROLL_MS,
+        ),
+        scrollTo({ id: "usage-source-bots", text: "[0-9,]+ tokens" }, "DOWN", SETTINGS_SCROLL_MS),
+        see("Messages from other bots"),
+        still,
+      ]);
+      await shoot("usage-bot");
+      await steps("usage-back", [
+        tap({ id: "usage-back" }),
+        waitFor(limits, 60_000),
+        tap({ id: "settings-close" }),
+        waitFor({ id: "home" }),
       ]);
     } finally {
       await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});

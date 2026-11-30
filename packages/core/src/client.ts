@@ -410,7 +410,13 @@ import {
   type UsageReport,
   type UsageReportRequest,
 } from "./usage-engine.ts";
-import { initialUsage, type BudgetChange, type BudgetRoutine } from "./usage.ts";
+import {
+  initialUsage,
+  parseLimits,
+  type BudgetChange,
+  type BudgetRoutine,
+  type ProviderLimits,
+} from "./usage.ts";
 import {
   archiveTask,
   deleteTask,
@@ -967,6 +973,8 @@ export type ClientOptions = {
    * sends, stops and answers, and changes nothing at the admin tier.
    */
   interactiveOnly?: boolean;
+  /** Read usage only on request. The desktop watches limits and warning budgets by default. */
+  usageOnDemand?: boolean;
   /**
    * Whether this client stops a run nobody asked it to stop: one whose tool calls keep timing out
    * (F-101), or one it started that reached the turn limit. On unless false. What follows the
@@ -11726,7 +11734,7 @@ export class ClawtrateClient {
         this.accounts.onHello();
         // Every connect reads the list again: runs that started or ended while away are in it.
         if (this.state.connection.status === "connected") void this.routines.load();
-        this.usage.onHello();
+        if (!this.options.usageOnDemand) this.usage.onHello();
         if (!this.isSetup(this.settings?.url)) void this.openclawUpdates.onHello();
         void this.keepGuides(generation, epoch);
       })
@@ -13337,7 +13345,7 @@ export class ClawtrateClient {
           void this.loadSidebar(this.generation);
         if (Array.isArray(keys) && keys.includes(NAME_RECORD_KEY))
           void this.botNames.onPrefsChanged(keys);
-        this.usage.onPrefsChanged(keys);
+        if (!this.options.usageOnDemand) this.usage.onPrefsChanged(keys);
         return;
       }
       case "question.requested": {
@@ -14066,10 +14074,28 @@ export class ClawtrateClient {
   // Usage and warning budgets (`usage.ts`, `usage-engine.ts`; controls.md sections 16, 17) ------
 
   /** A page's usage figures, read now and not kept; `busy` while the host reads as many as it reads at once. */
-  readUsage(request: Omit<UsageReportRequest, "bots">): Promise<UsageReport | UsageBusy> {
+  async readUsage(
+    request: Omit<UsageReportRequest, "bots">,
+    stamp?: GatewayStamp,
+  ): Promise<UsageReport | UsageBusy> {
     if (this.state.connection.status !== "connected")
-      return Promise.reject(new Error("Not connected to the gateway."));
+      throw new Error("Not connected to the gateway.");
+    if (stamp && !sameStamp(stamp, gatewayStamp(this.state.connection)))
+      throw new Error(CONNECTION_CHANGED);
     return this.usage.readReport({ ...request, bots: this.state.bots.map((bot) => bot.id) });
+  }
+
+  /** Read the provider limits for this screen without starting the desktop's poll or keeping the answer. */
+  async readUsageLimits(stamp: GatewayStamp): Promise<ProviderLimits> {
+    if (
+      this.state.connection.status !== "connected" ||
+      !sameStamp(stamp, gatewayStamp(this.state.connection))
+    )
+      throw new Error(CONNECTION_CHANGED);
+    const current = this.sameConnection(stamp);
+    const answer = await this.request("usage.status", {});
+    current(false);
+    return parseLimits(answer);
   }
 
   /** Set or remove a warning budget, kept with the gateway as this person's preference. */

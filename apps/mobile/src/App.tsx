@@ -341,6 +341,8 @@ function Screens() {
         <Settings
           state={state}
           visible={settingsOpen}
+          layout={layout}
+          fullScreen={shape?.hasHinge === true}
           onClose={() => setSettingsOpen(false)}
           onForget={another}
         />

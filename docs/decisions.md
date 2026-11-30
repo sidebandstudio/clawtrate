@@ -923,6 +923,8 @@ Where the build departs from the specification, and why:
 
 Built from `docs/design/controls.md` sections 16 to 19 (`packages/core/src/usage.ts`, `usage-engine.ts`; `packages/ui/src/usage/`).
 
+**Usage on iPhone.** Settings opens the provider limits and a By bot list. A bot row opens its figures for the selected period. The phone reads on opening, on a period change or on pull to refresh. It uses a stamped on-demand read of `usage.status` and the same `readUsage` reports as the desktop, with the desktop's timer and budget counts off. The answers belong to the open page and are discarded when its selection or connection changes. Provider windows are covered with iPhone unit fixtures, since the scripted provider reports none.
+
 **What the gateway returned**, on a named development instance with the scripted model (OpenClaw 2026.10.6, read with `operator.read`):
 
 | Method                                                                                      | Returned                                                                                                                                                                                                                                                                                                                                                                   | Not returned, or different from the design                                                                                                                                                                                                                                                                                                                                     |

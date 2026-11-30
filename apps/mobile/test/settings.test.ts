@@ -3,7 +3,14 @@
 // role and Modal renders nothing while hidden, as React Native's do. The tests find a switch as
 // VoiceOver does, by its role and name.
 
-import { initialState, type BridgeCommand } from "@clawtrate/core";
+import {
+  figureOf,
+  initialState,
+  parseLimits,
+  type BridgeCommand,
+  type ClawtrateState,
+  type UsageReport,
+} from "@clawtrate/core";
 import { createElement, type ReactNode } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it, vi } from "vitest";
@@ -17,6 +24,16 @@ import { Settings } from "../src/screens/Settings.tsx";
 import { Access } from "../src/components/Access.tsx";
 import { CLEARTEXT_WORDS } from "../src/presentation/connect-words.ts";
 import { createSwitchSaves } from "../src/switch-saves.ts";
+import { themeFor, ThemeContext } from "../src/theme/index.ts";
+import { DARK, TOUCH } from "../src/theme/tokens.ts";
+import type { Panes } from "../src/presentation/panes.ts";
+
+const native = vi.hoisted(() => ({
+  app: {
+    currentState: "active",
+    addEventListener: vi.fn(() => ({ remove: () => {} })),
+  },
+}));
 
 vi.mock("react-native", async () => {
   const { createElement } = await import("react");
@@ -25,6 +42,16 @@ vi.mock("react-native", async () => {
     Text: "Text",
     ScrollView: "ScrollView",
     Pressable: "Pressable",
+    RefreshControl: "RefreshControl",
+    StyleSheet: {
+      absoluteFill: { position: "absolute", top: 0, bottom: 0, right: 0, left: 0 },
+      hairlineWidth: 1,
+    },
+    AccessibilityInfo: {
+      addEventListener: () => ({ remove: () => {} }),
+      isReduceMotionEnabled: async () => true,
+    },
+    AppState: native.app,
     Switch: ({
       accessibilityRole,
       onValueChange,
@@ -39,8 +66,15 @@ vi.mock("react-native", async () => {
         onChange: (event: { nativeEvent: { value: boolean } }) =>
           onValueChange?.(event.nativeEvent.value),
       }),
-    Modal: ({ visible, children }: { visible?: boolean; children?: ReactNode }) =>
-      visible === false ? null : createElement("Modal", null, children),
+    Modal: ({
+      visible,
+      children,
+      animationType,
+    }: {
+      visible?: boolean;
+      children?: ReactNode;
+      animationType?: string;
+    }) => (visible === false ? null : createElement("Modal", { animationType }, children)),
   };
 });
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
@@ -79,7 +113,7 @@ function settings(
       RuntimeContext.Provider,
       { value: runtime },
       createElement(Settings, {
-        state: { connection, ...shown },
+        state: { ...initialState, connection, ...shown },
         visible,
         onClose: () => {},
         onForget: () => {},
@@ -348,5 +382,303 @@ describe("the access line, rendered", () => {
     expect(line(reads("wss://gateway.example"))).toEqual([]);
     // Offline there is nothing to ask, so nothing to warn about.
     expect(line(reads("ws://gateway.local:18789", "reconnecting"))).toEqual([]);
+  });
+});
+
+/** The figures the usage list and Pip's detail get on a read-only connection. */
+function readUsage(command: BridgeCommand): unknown {
+  if (command.type === "readUsageLimits")
+    return parseLimits({
+      updatedAt: 1000,
+      providers: [
+        {
+          provider: "example",
+          displayName: "Example provider",
+          windows: [
+            { label: "Weekly", usedPercent: 79.7, resetAt: new Date(2026, 10, 20, 12).getTime() },
+          ],
+        },
+      ],
+    });
+  if (command.type !== "readUsage") throw new Error("unexpected command");
+  const figure = figureOf({
+    totals: command.botId
+      ? { totalTokens: 200, input: 120, output: 80, cacheRead: 0, missingCostEntries: 1 }
+      : { totalTokens: 1000, totalCost: 2 },
+    cacheStatus: { status: command.period === "today" ? "refreshing" : "fresh" },
+  });
+  return {
+    botId: command.botId,
+    period: command.period,
+    range: { startDate: "2026-11-01", endDate: "2026-11-29", timeZone: command.timeZone },
+    figure,
+    bots: command.botId
+      ? null
+      : [
+          {
+            botId: "pip",
+            figure: { ...figure, tokens: { ...figure.tokens, total: 200 } },
+            error: null,
+          },
+          { botId: "other", figure, error: null },
+          { botId: "unavailable", figure: null, error: "missing" },
+        ],
+    tasks: null,
+    tasksOmitted: 0,
+    tasksCapped: false,
+    detailCounting: false,
+    detailError: null,
+    sources: command.botId
+      ? { people: 120, bots: 80, routines: 0, unattributed: 0, partial: false }
+      : null,
+  } satisfies UsageReport;
+}
+
+async function usageSettings(handle = async (command: BridgeCommand) => readUsage(command)) {
+  const send = vi.fn(handle);
+  let state: ClawtrateState = {
+    ...initialState,
+    discovery: { ...initialState.discovery, status: "ready" },
+    connection: {
+      ...initialState.connection,
+      status: "connected",
+      gatewayId: "fixture",
+      target: 1,
+      connectedAt: 1,
+      gatewayUrl: "wss://gateway.example.test:3333/ws",
+    },
+  };
+  let layout: Panes = { kind: "stack" };
+  let visible = true;
+  const redact = (text: string) => text.replaceAll("fixture-secret", "•••");
+  const runtime = {
+    send,
+    redact,
+    client: { store: { get: () => state } },
+    saves: createSwitchSaves(send, redact),
+  } as unknown as Runtime;
+  const tree = () =>
+    createElement(
+      RuntimeContext.Provider,
+      { value: runtime },
+      createElement(
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
+        createElement(Settings, {
+          state,
+          layout,
+          visible,
+          fullScreen: layout.kind === "split",
+          onClose: () => {},
+          onForget: () => {},
+        }),
+      ),
+    );
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(tree());
+  });
+  const byId = (id: string) =>
+    renderer.root.find((node) => typeof node.type === "string" && node.props.testID === id);
+  const button = async (id: string) => {
+    await act(async () => byId(id).props.onPress({ nativeEvent: {} }));
+  };
+  return {
+    renderer,
+    send,
+    byId,
+    button,
+    text: () => textOf(renderer.root),
+    async render(next: {
+      layout?: Panes;
+      visible?: boolean;
+      connection?: Partial<ClawtrateState["connection"]>;
+    }) {
+      if (next.layout) layout = next.layout;
+      visible = next.visible ?? visible;
+      state = { ...state, connection: { ...state.connection, ...next.connection } };
+      await act(async () => renderer.update(tree()));
+    },
+    dispose: () => act(() => renderer.unmount()),
+  };
+}
+
+describe("Usage in iPhone Settings", () => {
+  it("F-131 F-232 F-233 F-235 F-237: shows accessible limits and bot bars, bot facts, and rereads on selection or pull", async () => {
+    const screen = await usageSettings();
+    const { renderer, send, text, byId, button } = screen;
+    try {
+      expect(send).not.toHaveBeenCalled();
+      expect(byId("usage-open").props.style({ pressed: false }).minHeight).toBeGreaterThanOrEqual(
+        TOUCH.taskRow,
+      );
+      expect(renderer.root.findByType("Modal" as never).props.animationType).toBe("none");
+      await button("usage-open");
+      expect(send.mock.calls.map(([call]) => call.type)).toEqual(["readUsageLimits", "readUsage"]);
+      expect(send.mock.calls[1]?.[0]).toMatchObject({ botId: null, period: "week", detail: false });
+      const limit = renderer.root.find((node) =>
+        node.props.accessibilityLabel?.startsWith("Example provider's Weekly limit"),
+      );
+      expect(limit.props.accessible).toBe(true);
+      expect(limit.props.accessibilityLabel).toMatch(/80% used, as of .+, resets Nov 20\./);
+      const bar = (inRow: ReactTestInstance, width: string) =>
+        inRow.find(
+          (node) => node.props.style?.width === width && node.props.style?.height === "100%",
+        );
+      const limitFill = bar(limit, "79.7%");
+      expect(limitFill.props.style.backgroundColor).toBe(DARK.warn);
+      expect(limitFill.parent?.props.style.height).toBe(10);
+      expect(hidden(limitFill)).toBe(true);
+      const limitFigures = limit.children[1] as ReactTestInstance;
+      expect(limitFigures.props.style.flexWrap).toBe("wrap");
+      expect(
+        limitFigures
+          .findAllByType("Text" as never)
+          .every(
+            (node) =>
+              node.props.numberOfLines === undefined &&
+              node.props.maxFontSizeMultiplier === undefined,
+          ),
+      ).toBe(true);
+      const pip = byId("usage-bot-pip");
+      expect(pip.props.accessibilityLabel).toBe(
+        "pip, 200 tokens, at a time the gateway didn't give.",
+      );
+      expect(pip.props.style({ pressed: false }).minHeight).toBeGreaterThanOrEqual(TOUCH.taskRow);
+      expect(hidden(bar(pip, "20%"))).toBe(true);
+      expect(byId("usage-bot-unavailable").props.accessibilityLabel).toBe(
+        "unavailable, Unavailable.",
+      );
+      expect(textOf(byId("usage-all-total"))).toContain("Every bot: 1,000 tokens");
+
+      expect(byId("usage-period-today").props.style.minHeight).toBeGreaterThanOrEqual(
+        TOUCH.taskRow,
+      );
+      await button("usage-period-today");
+      expect(send.mock.calls[3]?.[0]).toMatchObject({ botId: null, period: "today" });
+      expect(textOf(byId("usage-counting"))).toContain("still being counted");
+      await button("usage-bot-pip");
+      expect(send.mock.calls[4]?.[0]).toMatchObject({
+        botId: "pip",
+        period: "today",
+        detail: true,
+      });
+      expect(textOf(byId("usage-input"))).toBe("120 tokens");
+      expect(textOf(byId("usage-output"))).toBe("80 tokens");
+      expect(textOf(byId("usage-cacheRead"))).toBe("0 tokens");
+      expect(textOf(byId("usage-cacheWrite"))).toBe("Unavailable");
+      expect(textOf(byId("usage-cost"))).toBe("Unavailable");
+      expect(textOf(byId("usage-breakdown"))).toMatch(/^Breakdown unavailable/);
+      expect(textOf(byId("usage-source-bots"))).toBe("80 tokens");
+      expect(text()).toContain("Messages from other bots");
+      await act(async () => byId("usage-screen").props.refreshControl.props.onRefresh());
+      expect(send.mock.calls[5]?.[0]).toMatchObject({
+        botId: "pip",
+        period: "today",
+        detail: true,
+      });
+      await button("usage-back");
+      expect(send.mock.calls[7]?.[0]).toMatchObject({ botId: null, period: "today" });
+      await button("usage-back");
+      expect(() => byId("usage-screen")).toThrow();
+      await button("usage-open");
+      expect(send.mock.calls[9]?.[0]).toMatchObject({ botId: null, period: "week" });
+    } finally {
+      screen.dispose();
+    }
+  });
+
+  it("shows a scrubbed failure with Try again and says when an older gateway reports no usage", async () => {
+    let older = false;
+    const screen = await usageSettings(async (command) => {
+      if (command.type === "readUsageLimits") return parseLimits({ providers: [] });
+      throw new Error(
+        older
+          ? "unknown method: usage.cost"
+          : "Timed out on wss://gateway.example.test:3333/ws using fixture-secret.",
+      );
+    });
+    try {
+      await screen.button("usage-open");
+      expect(screen.text()).toContain("No limits reported.");
+      expect(screen.text()).toContain("Couldn't load usage: Timed out on the gateway using •••.");
+      expect(textOf(screen.byId("usage-screen"))).not.toContain("gateway.example.test");
+      older = true;
+      await screen.button("usage-retry");
+      expect(screen.text()).toContain("This gateway doesn't report usage.");
+    } finally {
+      screen.dispose();
+    }
+  });
+
+  it("drops an answer on a gateway change and keeps the selected page across the Duo's panes", async () => {
+    const wait = Promise.withResolvers<unknown>();
+    const screen = await usageSettings(async (command) => {
+      if (command.type === "readUsage" && command.botId) return wait.promise;
+      return readUsage(command);
+    });
+    try {
+      await screen.button("usage-open");
+      await screen.button("usage-bot-pip");
+      await screen.render({
+        layout: {
+          kind: "split",
+          atFold: true,
+          list: { x: 0, width: 375 },
+          chat: { x: 400, width: 375 },
+        },
+      });
+      expect(screen.byId("usage-screen")).toBeDefined();
+      expect(screen.byId("settings")).toBeDefined();
+      const side = screen.renderer.root
+        .findAll((node) => node.type === ("SafeAreaView" as never))
+        .find((node) => Array.isArray(node.props.style) && node.props.style[1]?.left === 400);
+      expect(side?.props.style[1].width).toBe(375);
+      expect(screen.send).toHaveBeenCalledTimes(3);
+      await screen.render({
+        connection: { gatewayId: "other-gateway", target: 2, connectedAt: 2 },
+      });
+      await act(async () => wait.resolve(readUsage(screen.send.mock.calls[2]![0])));
+      expect(screen.text()).not.toContain("120 tokens");
+      expect(screen.text()).toContain("The connection to the gateway changed.");
+      expect(screen.send).toHaveBeenCalledTimes(3);
+      await screen.render({ visible: false });
+      expect(() => screen.byId("usage-screen")).toThrow();
+    } finally {
+      screen.dispose();
+    }
+  });
+
+  it("rereads the overview when Back outruns a bot's report", async () => {
+    const wait = Promise.withResolvers<unknown>();
+    const screen = await usageSettings(async (command) => {
+      if (command.type === "readUsage" && command.botId) return wait.promise;
+      return readUsage(command);
+    });
+    try {
+      await screen.button("usage-open");
+      await screen.button("usage-bot-pip");
+      expect(screen.text()).toContain("Loading pip's usage");
+      await screen.button("usage-back");
+      expect(screen.text()).not.toContain("Every bot:");
+      expect(screen.send).toHaveBeenCalledTimes(3);
+      await act(async () => wait.resolve(readUsage(screen.send.mock.calls[2]![0])));
+      expect(screen.send.mock.calls[4]![0]).toMatchObject({ botId: null, period: "week" });
+      expect(screen.text()).toContain("Every bot:");
+    } finally {
+      screen.dispose();
+    }
+  });
+
+  it("makes no request in the background", async () => {
+    native.app.currentState = "background";
+    const screen = await usageSettings();
+    try {
+      await screen.button("usage-open");
+      expect(screen.send).not.toHaveBeenCalled();
+    } finally {
+      screen.dispose();
+      native.app.currentState = "active";
+    }
   });
 });
