@@ -124,7 +124,9 @@ the mark goes.
   `packages/core/test/notifications.test.ts`.
 - `apps/desktop/src/main/notifications.ts`: the switch kept in `notifications.json` in the app's
   settings folder, the system's answer, the pending choice; the system's notification behind
-  `SystemNotifier`, so tests use a stand-in. `index.ts` wires Electron's `Notification` to it.
+  `SystemNotifier`, so tests use a stand-in. `index.ts` wires Electron's `Notification` to it, and
+  only for a person's own packaged app: a development build and every automated run show none
+  (`systemNotifierFor`).
 - The bridge gains `notifications` (`DesktopNotifications`), present only on the desktop; the fixture
   has a stand-in whose state the pictures choose.
 - `packages/ui/src/bots/NotificationsRow.tsx`: the row. `Shell.tsx` reports the bot on screen and
