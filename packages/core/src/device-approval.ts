@@ -7,11 +7,30 @@
 // has the key, roles and scopes shown. Afterwards the paired device is read back; anything other
 // than the key and access shown is removed at once and said. Nothing here is inferred from what
 // a device reports about itself: its name, platform and app are shown as reported.
+//
+// A device already paired that asks for more (`isRepair`) offers no code: the gateway ties its
+// request to a device it already knows. It is shown with what it holds now, read from the same
+// list, beside what it asks to add, and approved only while the result stays within the four
+// scopes below. Afterwards the paired device must hold exactly both; if it doesn't, the sheet says
+// what differs and the person may remove it. Nothing of a device already paired is removed here
+// without that press.
 
 import { fromBase64, sha256Hex, utf8Bytes } from "./bytes.ts";
 import { cleanLine } from "./gateway-names.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
 import { FULL_SCOPES } from "./scopes.ts";
+
+/**
+ * What a device already paired may hold after an approval here: read, send and stop, decide what
+ * a bot asks to run, and answer its questions. Not the gateway's settings (`operator.admin`) nor
+ * approving other devices (`operator.pairing`).
+ */
+export const MORE_ACCESS_SCOPES: readonly string[] = [
+  "operator.read",
+  "operator.write",
+  "operator.approvals",
+  "operator.questions",
+];
 
 /** Requests kept and shown, newest first; past it, `omitted` counts the rest. */
 export const MAX_DEVICE_REQUESTS = 16;
@@ -120,8 +139,19 @@ export function codeChoices(
 export type DeviceRequestBlock =
   /** It asks for a role other than `operator` (a machine): Machines handles those. */
   | "not-operator"
-  /** The device is already paired and asks for more. */
+  /**
+   * The device is already paired and asks for more, but what it holds now can't be told: the list
+   * doesn't name it among the paired devices, or its token and its pairing hold different access.
+   */
   | "repair"
+  /** Already paired as more than an operator device, or holding access Clawtrate can't name. */
+  | "paired-beyond"
+  /** Already paired, and with this it could change the gateway's settings (`operator.admin`). */
+  | "asks-settings"
+  /** Already paired, and with this it could approve other devices (`operator.pairing`). */
+  | "asks-pairing"
+  /** Already paired, and it asks for nothing it doesn't hold. */
+  | "nothing-new"
   /** It asks for a scope outside the six Clawtrate can name. */
   | "unknown-scope"
   /** Its key isn't a raw Ed25519 key, or its device id isn't that key's hash. */
@@ -130,6 +160,15 @@ export type DeviceRequestBlock =
   | "same-code"
   /** More requests wait than are shown: none is picked until the hidden ones are cleared. */
   | "too-many";
+
+/** What a device already paired holds now, read from the same list as its request for more. */
+export type DeviceHolding = {
+  /** The name the gateway keeps for it: one given it (`operatorLabel`), else its own report. */
+  name: string | null;
+  /** `name` is what the device reported (`displayName`), not a name given it. */
+  nameReported: boolean;
+  scopes: string[];
+};
 
 /** A pending request as the gateway listed it, cleaned and bounded. */
 export type DeviceRequest = {
@@ -145,9 +184,14 @@ export type DeviceRequest = {
   /** The web page it says it came from (`browserOrigin`), when it sent one. */
   origin: string | null;
   roles: string[];
+  /** Everything it asks for; for a device already paired, what it holds as well. */
   scopes: string[];
   /** When the gateway filed it (`ts`). */
   at: number;
+  /** The device is already paired and asks for more (`isRepair`): it takes no code. */
+  repair: boolean;
+  /** For a device already paired: what it holds now, when the same list says. */
+  paired: DeviceHolding | null;
   blocked: DeviceRequestBlock | null;
   /** The codes to pick from, its own among them. Empty when it is blocked. */
   choices: string[];
@@ -220,6 +264,13 @@ export type DeviceDecision =
   | { kind: "not-shown" }
   /** The request read again has another key, roles or scopes than shown: nothing approved. */
   | { kind: "changed"; what: string[] }
+  /** A device already paired was given exactly what it held and what it asked to add. */
+  | { kind: "access-approved"; deviceId: string; holds: string[] }
+  /**
+   * A device already paired was approved, then holds other than shown (`what`), as read now
+   * (`holds`). It stays paired: removing it is the person's press.
+   */
+  | { kind: "access-differs"; deviceId: string; what: string[]; holds: string[] }
   /** Approved, then the paired device had other access than shown: its pairing was removed. */
   | { kind: "undone"; what: string[] }
   /** As `undone`, but removing it failed, as the gateway said or before it was sent. */
@@ -281,9 +332,72 @@ const rolesOf = (r: RawRecord) => {
 };
 const errorText = (error: unknown) =>
   cleanLine(error instanceof Error ? error.message : String(error), 240);
+/** A paired row's tokens that aren't revoked. */
+const liveTokens = (device: RawRecord) =>
+  (Array.isArray(device.tokens) ? device.tokens.map((t) => asRecord(t) ?? {}) : []).filter(
+    (t) => t.revokedAtMs === undefined || t.revokedAtMs === null,
+  );
+const scopeSet = (value: unknown) => [...new Set(strings(value))].sort();
+const shownScopes = (scopes: string[]) =>
+  scopes.slice(0, 16).map((scope) => cleanLine(scope, MAX_REPORTED_CHARS));
 
-/** One `device.pair.list` pending row as a request, or null when it names no id or key. */
-export function readDeviceRequest(row: unknown): DeviceRequest | null {
+/** What a request from a device already paired would add to what it holds. */
+export function addedScopes(request: Pick<DeviceRequest, "scopes" | "paired">): string[] {
+  const held = request.paired?.scopes ?? [];
+  return request.scopes.filter((scope) => !held.includes(scope));
+}
+
+/**
+ * A device already paired, from the same list's `paired` rows: what it holds, and why its
+ * request for `scopes` isn't approved here, if it isn't.
+ */
+function readHolding(
+  deviceId: string,
+  publicKey: string,
+  scopes: string[],
+  paired: unknown[] | null,
+): { holding: DeviceHolding | null; blocked: DeviceRequestBlock | null } {
+  const device = (paired ?? [])
+    .map((row) => asRecord(row) ?? {})
+    .find((each) => each.deviceId === deviceId);
+  if (!device) return { holding: null, blocked: "repair" };
+  const label = reported(device.operatorLabel);
+  const held = scopeSet(device.scopes);
+  const holding: DeviceHolding = {
+    name: label ?? reported(device.displayName),
+    nameReported: label === null,
+    scopes: shownScopes(held),
+  };
+  const live = liveTokens(device);
+  const operator = live.filter((t) => t.role === "operator");
+  const after = new Set([...held, ...scopes]);
+  const blocked: DeviceRequestBlock | null =
+    device.publicKey !== publicKey
+      ? "bad-key"
+      : !sameSet(rolesOf(device), ["operator"]) ||
+          live.some((t) => t.role !== "operator") ||
+          held.some((scope) => !FULL_SCOPES.includes(scope))
+        ? "paired-beyond"
+        : operator.length !== 1 || !sameSet(scopeSet(operator[0]!.scopes), held)
+          ? "repair"
+          : after.has("operator.admin")
+            ? "asks-settings"
+            : after.has("operator.pairing")
+              ? "asks-pairing"
+              : scopes.every((scope) => held.includes(scope))
+                ? "nothing-new"
+                : null;
+  return { holding, blocked };
+}
+
+/**
+ * One `device.pair.list` pending row as a request, or null when it names no id or key. `paired`
+ * is the same reply's paired rows (null when it had none): a device already paired is read there.
+ */
+export function readDeviceRequest(
+  row: unknown,
+  paired: unknown[] | null = null,
+): DeviceRequest | null {
   const r = asRecord(row) ?? {};
   const requestId = str(r.requestId);
   const deviceId = str(r.deviceId);
@@ -291,17 +405,19 @@ export function readDeviceRequest(row: unknown): DeviceRequest | null {
   if (!requestId || !deviceId || !publicKey || requestId.length > 128 || deviceId.length > 128)
     return null;
   const roles = rolesOf(r);
-  const scopes = [...new Set(strings(r.scopes))].sort();
+  const scopes = scopeSet(r.scopes);
   const raw = rawPublicKey(publicKey);
+  const repair = r.isRepair === true;
+  const more = repair && raw ? readHolding(deviceId, publicKey, scopes, paired) : null;
   const blocked: DeviceRequestBlock | null =
     !raw || sha256Hex(raw) !== deviceId.trim().toLowerCase()
       ? "bad-key"
       : roles.length !== 1 || roles[0] !== "operator"
         ? "not-operator"
-        : r.isRepair === true
-          ? "repair"
-          : scopes.some((scope) => !FULL_SCOPES.includes(scope))
-            ? "unknown-scope"
+        : scopes.some((scope) => !FULL_SCOPES.includes(scope))
+          ? "unknown-scope"
+          : repair
+            ? (more?.blocked ?? null)
             : null;
   return {
     requestId,
@@ -313,8 +429,10 @@ export function readDeviceRequest(row: unknown): DeviceRequest | null {
     remoteIp: reported(r.remoteIp),
     origin: reported(r.browserOrigin),
     roles: roles.slice(0, 8).map((role) => cleanLine(role, MAX_REPORTED_CHARS)),
-    scopes: scopes.slice(0, 16).map((scope) => cleanLine(scope, MAX_REPORTED_CHARS)),
+    scopes: shownScopes(scopes),
     at: typeof r.ts === "number" && Number.isFinite(r.ts) ? r.ts : 0,
+    repair,
+    paired: more?.holding ?? null,
     blocked,
     choices: [],
     spent: false,
@@ -322,34 +440,49 @@ export function readDeviceRequest(row: unknown): DeviceRequest | null {
   };
 }
 
-/** What differs between a request as shown and a row read again, in words. */
-function differences(shown: DeviceRequest, row: RawRecord): string[] {
+/**
+ * What differs between a request as shown and a row read again, with the same reply's paired
+ * rows, in words.
+ */
+function differences(shown: DeviceRequest, row: RawRecord, paired: unknown[] | null): string[] {
   const what: string[] = [];
   if (row.publicKey !== shown.publicKey || row.deviceId !== shown.deviceId) what.push("key");
   if (!sameSet(rolesOf(row), shown.roles)) what.push("role");
   if (!sameSet([...new Set(strings(row.scopes))], shown.scopes)) what.push("access");
   if (reported(row.browserOrigin) !== shown.origin) what.push("origin");
-  if (row.isRepair === true) what.push("already paired");
+  if (row.isRepair === true && !shown.repair) what.push("already paired");
+  if (shown.repair) {
+    const now = readDeviceRequest(row, paired)?.paired ?? null;
+    if (!now || !shown.paired || !sameSet(now.scopes, shown.paired.scopes))
+      what.push("current access");
+  }
   return what;
 }
 
-/** What differs between the device paired and the request shown: key, roles, scopes, tokens. */
-function pairedDifferences(shown: DeviceRequest, device: RawRecord): string[] {
+/**
+ * What differs between the device paired and the key and `scopes` expected: key, roles, scopes,
+ * tokens.
+ */
+function pairedDifferences(shown: DeviceRequest, device: RawRecord, scopes: string[]): string[] {
   const what: string[] = [];
   if (device.publicKey !== shown.publicKey) what.push("key");
-  const tokens = Array.isArray(device.tokens) ? device.tokens.map((t) => asRecord(t) ?? {}) : [];
-  const live = tokens.filter((t) => t.revokedAtMs === undefined || t.revokedAtMs === null);
+  const live = liveTokens(device);
   if (!sameSet(rolesOf(device), ["operator"]) || live.some((t) => t.role !== "operator"))
     what.push("role");
   const operator = live.find((t) => t.role === "operator");
   if (
-    !sameSet([...new Set(strings(device.scopes))], shown.scopes) ||
+    !sameSet([...new Set(strings(device.scopes))], scopes) ||
     !operator ||
-    !sameSet([...new Set(strings(operator.scopes))], shown.scopes)
+    !sameSet([...new Set(strings(operator.scopes))], scopes)
   )
     what.push("access");
   return what;
 }
+
+/** What a device already paired is expected to hold after its approval: both lists shown. */
+const expectedAfter = (shown: DeviceRequest) => [
+  ...new Set([...(shown.paired?.scopes ?? []), ...shown.scopes]),
+];
 
 /** The gateway's own "unknown requestId": the request isn't pending (any more). */
 const unknownRequest = (error: unknown) =>
@@ -614,18 +747,14 @@ export class DeviceApprovals {
     const reply = await this.ctx.request("device.pair.list", {});
     const answer = asRecord(reply) ?? {};
     const pending = Array.isArray(answer.pending) ? answer.pending : null;
-    if (epoch === this.epoch && Array.isArray(answer.paired)) this.notePaired(answer.paired);
+    const paired = Array.isArray(answer.paired) ? answer.paired : null;
+    if (epoch === this.epoch && paired) this.notePaired(paired);
     const applied =
       epoch === this.epoch &&
       pending !== null &&
       this.ctx.admin() &&
-      this.applyNewest(seq, pending);
-    return {
-      applied,
-      pending: pending ?? [],
-      paired: Array.isArray(answer.paired) ? answer.paired : null,
-      reply,
-    };
+      this.applyNewest(seq, pending, paired);
+    return { applied, pending: pending ?? [], paired, reply };
   }
 
   /** A device paired since the last list read on this connection was approved. */
@@ -652,12 +781,12 @@ export class DeviceApprovals {
    * Apply a pending list if no newer one was applied on this connection; false when it is older
    * and changed nothing.
    */
-  private applyNewest(seq: number, rows: unknown[]): boolean {
+  private applyNewest(seq: number, rows: unknown[], paired: unknown[] | null): boolean {
     if (seq < this.applied) return false;
     this.applied = seq;
     // Any list applied, whoever read it, ends a run of failed reads.
     this.failures = 0;
-    this.apply(rows);
+    this.apply(rows, paired);
     // The re-read follows the list applied last, whichever path read it.
     if (this.state.requests.length > 0) this.arm(REREAD_MS);
     else if (this.rereadOnly) this.clearTimer();
@@ -714,11 +843,15 @@ export class DeviceApprovals {
    * What one list read says, with the same rules for the list shown and for a decision: every
    * valid request newest first, a code two share (the rows past the sixteen included, and any
    * this host saw collide before) blocking each, and while more wait than are shown, none
-   * offering a pick. Choices are made only for the requests shown that offer codes.
+   * offering a pick. Choices are made only for the requests shown that offer codes: none for a
+   * device already paired, which the gateway ties to its request itself.
    */
-  private snapshot(rows: unknown[]): { all: DeviceRequest[]; requests: DeviceRequest[] } {
+  private snapshot(
+    rows: unknown[],
+    paired: unknown[] | null,
+  ): { all: DeviceRequest[]; requests: DeviceRequest[] } {
     const parsed = rows
-      .map((row) => readDeviceRequest(row))
+      .map((row) => readDeviceRequest(row, paired))
       .filter((request): request is DeviceRequest => request !== null);
     const codeFor = this.ctx.code ?? pairCode;
     const codeOf = (request: DeviceRequest) =>
@@ -754,16 +887,17 @@ export class DeviceApprovals {
       return {
         ...request,
         blocked,
-        choices: blocked
-          ? []
-          : (codeChoices(request.publicKey, request.requestId, this.secret) ?? []),
+        choices:
+          blocked || request.repair
+            ? []
+            : (codeChoices(request.publicKey, request.requestId, this.secret) ?? []),
       };
     });
     return { all, requests };
   }
 
-  private apply(rows: unknown[]): void {
-    const { all, requests } = this.snapshot(rows);
+  private apply(rows: unknown[], paired: unknown[] | null): void {
+    const { all, requests } = this.snapshot(rows, paired);
     // Every request still pending, shown or past the bound: a spent pick stays spent.
     const ids = new Set(all.map((request) => request.requestId));
     for (const id of this.spent) if (!ids.has(id)) this.spent.delete(id);
@@ -790,10 +924,14 @@ export class DeviceApprovals {
     return this.state.requests.find((request) => request.requestId === requestId) ?? null;
   }
 
-  /** The whole pending list read again from the gateway, for a decision. */
-  private async readAgain(): Promise<{ applied: boolean; rows: unknown[] }> {
-    const { applied, pending } = await this.list();
-    return { applied, rows: pending };
+  /** The whole pending list read again from the gateway, for a decision, with its paired rows. */
+  private async readAgain(): Promise<{
+    applied: boolean;
+    rows: unknown[];
+    paired: unknown[] | null;
+  }> {
+    const { applied, pending, paired } = await this.list();
+    return { applied, rows: pending, paired };
   }
 
   private spend(requestId: string): void {
@@ -818,11 +956,37 @@ export class DeviceApprovals {
    * The person picked `code` for `requestId`, whose sheet showed `scopes`. The request's own
    * code approves it, after it is read again; any other approves nothing.
    */
-  async approve(
+  approve(
     requestId: string,
     code: string,
     scopes: readonly string[],
     listedOn: number,
+  ): Promise<DeviceDecision> {
+    return this.decideApproval(requestId, listedOn, (shown) =>
+      this.approveReserved(shown, code, scopes),
+    );
+  }
+
+  /**
+   * The person pressed Approve for a device already paired, whose sheet showed it holding `holds`
+   * and asking to add `adds`. No code: the gateway ties the request to a device it knows.
+   */
+  approveMore(
+    requestId: string,
+    holds: readonly string[],
+    adds: readonly string[],
+    listedOn: number,
+  ): Promise<DeviceDecision> {
+    return this.decideApproval(requestId, listedOn, (shown) =>
+      this.approveMoreReserved(shown, holds, adds),
+    );
+  }
+
+  /** An approval on the list `listedOn` read, holding its request for the whole decision. */
+  private async decideApproval(
+    requestId: string,
+    listedOn: number,
+    decide: (shown: DeviceRequest) => Promise<DeviceDecision>,
   ): Promise<DeviceDecision> {
     const shown = this.shown(requestId);
     if (!this.ctx.admin()) return { kind: "not-allowed" };
@@ -831,7 +995,7 @@ export class DeviceApprovals {
     if (!shown) return this.unlisted();
     const token = this.reserve(requestId);
     if (token === null) return { kind: "not-allowed" };
-    const decision = await this.approveReserved(shown, code, scopes);
+    const decision = await decide(shown);
     this.settle(requestId, token, decision);
     return decision;
   }
@@ -857,6 +1021,8 @@ export class DeviceApprovals {
   private settle(requestId: string, token: number, decision: DeviceDecision): void {
     const acted = [
       "approved",
+      "access-approved",
+      "access-differs",
       "undone",
       "undo-failed",
       "undo-unknown",
@@ -875,7 +1041,7 @@ export class DeviceApprovals {
     scopes: readonly string[],
   ): Promise<DeviceDecision> {
     const requestId = shown.requestId;
-    if (shown.blocked || shown.spent || !shown.choices.includes(code))
+    if (shown.blocked || shown.repair || shown.spent || !shown.choices.includes(code))
       return { kind: "not-allowed" };
     if (code !== pairCode(shown.publicKey, shown.requestId)) {
       this.quiet();
@@ -883,10 +1049,34 @@ export class DeviceApprovals {
       return { kind: "wrong-code" };
     }
     if (!sameSet(scopes, shown.scopes)) return { kind: "changed", what: ["access"] };
+    return this.readThenApprove(shown);
+  }
+
+  private async approveMoreReserved(
+    shown: DeviceRequest,
+    holds: readonly string[],
+    adds: readonly string[],
+  ): Promise<DeviceDecision> {
+    if (shown.blocked || !shown.repair || !shown.paired) return { kind: "not-allowed" };
+    // What the sheet showed is what this host published: anything else approves nothing.
+    const what = [
+      ...(sameSet(adds, addedScopes(shown)) ? [] : ["access"]),
+      ...(sameSet(holds, shown.paired.scopes) ? [] : ["current access"]),
+    ];
+    if (what.length > 0) return { kind: "changed", what };
+    return this.readThenApprove(shown);
+  }
+
+  /**
+   * The request read again on the sheet's connection, approved by id only if it and, for a device
+   * already paired, what it holds are as shown; then the paired device is checked.
+   */
+  private async readThenApprove(shown: DeviceRequest): Promise<DeviceDecision> {
+    const requestId = shown.requestId;
     // Each step goes on the connection the sheet was read on, or not at all.
     const same = this.here();
     try {
-      const { applied, rows } = await this.readAgain();
+      const { applied, rows, paired } = await this.readAgain();
       if (!same()) return { kind: "interrupted" };
       // A newer reply, from any read, was applied before this one: decide nothing on it. One
       // applied since is in the published list the decision checks below.
@@ -896,7 +1086,7 @@ export class DeviceApprovals {
       }
       const row = rows.map((each) => asRecord(each) ?? {}).find((r) => r.requestId === requestId);
       if (!row) return this.gone(same);
-      const what = differences(shown, row);
+      const what = differences(shown, row, paired);
       if (what.length > 0) return { kind: "changed", what };
       // The list as now published, from this read, by the rules it is shown by: a request not
       // in it (hidden past the sixteen), or blocked in it, takes no approval.
@@ -913,19 +1103,25 @@ export class DeviceApprovals {
       // The answer was lost: the gateway may have approved. The paired device, read once, is
       // compared and removed exactly as after an answer; not listed or not readable is unknown,
       // and the request stays taken, so no second approval goes from here.
-      if (!this.ctx.answered(error)) return this.check(shown, same);
+      if (!this.ctx.answered(error)) return this.check(shown, same, true);
       if (unknownRequest(error)) return this.gone(same);
       this.refreshOn(same);
       return { kind: "refused", message: errorText(error) };
     }
-    return this.check(shown, same);
+    return this.check(shown, same, false);
   }
 
   /**
-   * After the approval's answer: the paired device is exactly what was shown, or it is removed.
-   * On another connection than the approval's, nothing is read or removed: unknown.
+   * After the approval's answer (or its loss, `lost`): the paired device is exactly what was
+   * shown, or a first pairing is removed. A device already paired must hold what it held and
+   * what it asked to add; if it doesn't, it stays paired and the sheet says what differs. On
+   * another connection than the approval's, nothing is read or removed: unknown.
    */
-  private async check(shown: DeviceRequest, same: () => boolean): Promise<DeviceDecision> {
+  private async check(
+    shown: DeviceRequest,
+    same: () => boolean,
+    lost: boolean,
+  ): Promise<DeviceDecision> {
     let read: { device: RawRecord | null } | null;
     try {
       read = await this.readPairedOn(shown.deviceId, same);
@@ -937,7 +1133,17 @@ export class DeviceApprovals {
     // Another connection, or approved but not listed as paired: what the gateway holds isn't known.
     const device = read?.device;
     if (!device) return { kind: "unknown" };
-    const what = pairedDifferences(shown, device);
+    if (shown.repair) {
+      const expected = expectedAfter(shown);
+      const differs = pairedDifferences(shown, device, expected);
+      const holds = shownScopes(scopeSet(device.scopes));
+      if (differs.length === 0) return { kind: "access-approved", deviceId: shown.deviceId, holds };
+      // A lost answer and a device still exactly as it was: the approval may not have been made.
+      if (lost && pairedDifferences(shown, device, shown.paired?.scopes ?? []).length === 0)
+        return { kind: "unknown" };
+      return { kind: "access-differs", deviceId: shown.deviceId, what: differs, holds };
+    }
+    const what = pairedDifferences(shown, device, shown.scopes);
     if (what.length === 0) return { kind: "approved", deviceId: shown.deviceId };
     if (!same())
       return {
@@ -1028,7 +1234,7 @@ export class DeviceApprovals {
       // reason of its own) is denied or left, so spent picks stay within the requests shown.
       // One pick per request: a request already picked for (a wrong code, or this) takes no
       // other; "I didn't start this" still denies it.
-      if (shown.blocked !== null || shown.spent) return { kind: "not-allowed" };
+      if (shown.blocked !== null || shown.repair || shown.spent) return { kind: "not-allowed" };
       this.quiet();
       this.spend(requestId);
       return { kind: "none-match" };

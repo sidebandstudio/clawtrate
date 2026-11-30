@@ -17,6 +17,7 @@ import {
   MAX_DEVICE_REQUESTS,
   MAX_REPORTED_JSON_CHARS,
   PAIR_CODE_CHOICES,
+  type DeviceHolding,
   type DeviceRequest,
   type DeviceRequestsState,
 } from "./device-approval.ts";
@@ -1018,6 +1019,12 @@ export const DEVICE_REQUESTS: Bound = object<DeviceRequestsState>()({
       roles: list(8, reported),
       scopes: list(16, reported),
       at: NUMBER,
+      repair: FLAG,
+      paired: object<DeviceHolding>()({
+        name: reported,
+        nameReported: FLAG,
+        scopes: list(16, reported),
+      }),
       blocked: ENUM,
       choices: list(PAIR_CODE_CHOICES, ENUM),
       spent: FLAG,

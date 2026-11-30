@@ -9208,6 +9208,21 @@ export class ClawtrateClient {
     return this.deviceApprovals.approve(requestId, code, scopes, listedOn);
   }
 
+  /**
+   * The person pressed Approve for a device already paired, on the sheet that showed it holding
+   * `holds` and asking to add `adds`, read on connection `listedOn` of the gateway of `stamp`.
+   */
+  async approveMoreAccess(
+    requestId: string,
+    holds: readonly string[],
+    adds: readonly string[],
+    listedOn: number,
+    stamp: GatewayStamp,
+  ): Promise<DeviceDecision> {
+    await this.requireSameGateway(stamp);
+    return this.deviceApprovals.approveMore(requestId, holds, adds, listedOn);
+  }
+
   /** "I didn't start this" denies the request; "None of these match" sends nothing. */
   async refuseDevice(
     requestId: string,

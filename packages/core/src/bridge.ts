@@ -695,6 +695,19 @@ export type BridgeCommand =
       /** Answer without the gateway's words (Connect a phone's sheet, F-506). */
       plain?: true;
     }
+  /**
+   * Approve a device already paired that asks for more, whose sheet showed it holding `holds` and
+   * asking to add `adds`. No code: the gateway ties the request to that device.
+   */
+  | {
+      type: "approveMoreAccess";
+      requestId: string;
+      holds: string[];
+      adds: string[];
+      listedOn: number;
+      stamp: GatewayStamp;
+      plain?: true;
+    }
   | {
       type: "refuseDevice";
       requestId: string;
@@ -727,7 +740,7 @@ export type BridgeResultFor<C extends BridgeCommand> = C extends { type: "listTa
     : BridgeResultDevices<C>;
 
 type BridgeResultDevices<C extends BridgeCommand> = C extends {
-  type: "approveDevice" | "refuseDevice";
+  type: "approveDevice" | "approveMoreAccess" | "refuseDevice";
 }
   ? DeviceDecision
   : C extends { type: "takeDevicePrompt" }
@@ -2507,6 +2520,22 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...plainOf(command),
       };
     }
+    case "approveMoreAccess": {
+      const scopes = (value: unknown, what: string) => {
+        if (!Array.isArray(value) || value.length > FULL_SCOPES.length)
+          throw new Error(`invalid ${what}`);
+        return value.map((scope) => oneOf(scope, FULL_SCOPES, "scope"));
+      };
+      return {
+        type: "approveMoreAccess",
+        requestId: id(command.requestId, "request"),
+        holds: scopes(command.holds, "scopes"),
+        adds: scopes(command.adds, "scopes"),
+        listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "listedOn"),
+        stamp: gatewayStampOf(command.stamp),
+        ...plainOf(command),
+      };
+    }
     case "refuseDevice":
       return {
         type: "refuseDevice",
@@ -3273,6 +3302,17 @@ class ViewerSession implements BridgeSession {
             command.requestId,
             command.code,
             command.scopes,
+            command.listedOn,
+            command.stamp,
+          ),
+        );
+      case "approveMoreAccess":
+        return plainly(
+          command.plain,
+          client.approveMoreAccess(
+            command.requestId,
+            command.holds,
+            command.adds,
             command.listedOn,
             command.stamp,
           ),
