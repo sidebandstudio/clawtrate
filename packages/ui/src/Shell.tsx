@@ -1112,7 +1112,8 @@ export function Shell({
           sidebar={state.sidebar}
           newTaskHint={info.kind === "desktop" ? "⌘T" : "⌥T"}
         />
-        {railWidth !== null && (
+        {/* Under the whole window the sidebar is covered and inert: so is its edge, by not being there. */}
+        {railWidth !== null && !wideShown && (
           <RailEdge
             width={railWidth}
             kept={railKept !== null}
