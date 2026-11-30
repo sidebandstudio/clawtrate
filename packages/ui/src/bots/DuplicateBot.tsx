@@ -34,6 +34,7 @@ import {
   gatewayChoosesLine,
   keptAlone,
   limitsLeftOutLines,
+  reviewable,
   NAME_LABEL,
   NOT_COPIED_HEADING,
   notCopied,
@@ -347,7 +348,7 @@ export function DuplicateBot({
             <li key={row.key} data-status={row.status}>
               <span className="b-copy-row-label">{rowLabel(row, phase.plan.name)}</span>
               <span className="b-copy-row-word">{rowWord(row)}</span>
-              {row.status === "changed" && row.key !== "made" && (
+              {reviewable(row) && (
                 <>
                   <button
                     type="button"
@@ -497,7 +498,6 @@ export function DuplicateBot({
                 </span>
               </label>
               {each.item === "tools" &&
-                ticked.has("tools") &&
                 limitsLeftOutLines(source).map((line) => (
                   <p key={line} className="b-hint b-copy-leftout">
                     {line}

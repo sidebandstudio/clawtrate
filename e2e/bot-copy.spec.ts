@@ -83,7 +83,13 @@ async function sourceBot(name: string): Promise<string> {
             identity: { theme: "Garden" },
             thinkingDefault: "high",
             tools: { deny: ["browser"], fs: { workspaceOnly: true } },
-            sandbox: { mode: "off", workspaceAccess: "ro" },
+            // Made up: a sandbox set-up a copy must never carry.
+            sandbox: {
+              mode: "off",
+              workspaceAccess: "ro",
+              scope: "agent",
+              docker: { env: { TOKEN: "made-up-e2e-secret" }, setupCommand: "echo made-up-e2e" },
+            },
             subagents: { allowAgents: [] },
             skills: [],
           },
@@ -232,6 +238,11 @@ test("F-048: with every box ticked, the copy has each setting, read back from th
   const copy = `${SOURCE} copy`;
   names.add(copy);
   await expect(dialog.getByTestId("copy-name")).toHaveValue(copy);
+  // Clawtrate's own guide writer adds its section to the newly listed source; the press reads
+  // the source again, so it waits for that section to land rather than race it.
+  await expect
+    .poll(async () => (await fileOf(sourceId, "AGENTS.md")).hash, { timeout: 60_000 })
+    .not.toBe(sha(AGENTS));
   await dialog.getByTestId("copy-send").click();
   await expect(
     dialog.getByRole("heading", { name: "New bot with the selected settings" }),
@@ -249,8 +260,11 @@ test("F-048: with every box ticked, the copy has each setting, read back from th
   expect(entry.model).toEqual({ primary: "scripted/dev-1", fallbacks: [] });
   // Every limit of the source's entry reads back equal, key by key.
   const sourceEntry = await entryOf(sourceId);
-  for (const key of ["tools", "sandbox", "subagents", "skills"])
+  for (const key of ["tools", "subagents", "skills"])
     expect(entry[key], key).toEqual(sourceEntry[key]);
+  // The sandbox's plain choices, and nothing of its set-up.
+  expect(entry.sandbox).toEqual({ mode: "off", workspaceAccess: "ro", scope: "agent" });
+  expect(JSON.stringify(entry).includes("made-up-e2e")).toBe(false);
   expect(entry.tools).toEqual({ deny: ["browser"], fs: { workspaceOnly: true } });
   // AGENTS.md as the source has it, Clawtrate's own guide section included; SOUL.md as written.
   const source = await fileOf(sourceId, "AGENTS.md");
@@ -300,7 +314,7 @@ test("F-048: a taken name is refused in the gateway's words, and nothing is made
   await dialog.getByRole("button", { name: "Cancel" }).click();
 });
 
-test("F-048: limits too large to carry are said first, and Try again after the copy was deleted elsewhere writes nothing", async () => {
+test("F-048: limits too large to carry are said first, said as too large, and not offered for Try again", async () => {
   const name = `Finch ${STAMP}`;
   names.add(name);
   const { agentId } = await admin.request<{ agentId: string }>("agents.create", {
@@ -328,17 +342,11 @@ test("F-048: limits too large to carry are said first, and Try again after the c
   await expect(dialog.getByTestId("copy-limits")).toHaveText(
     `${copy} has the gateway's default permissions, not ${name}'s, until that row is written.`,
   );
+  await expect(dialog.getByTestId("copy-rows")).toContainText("Too large to copy");
+  // It can never be written, so it is never offered again.
+  await expect(dialog.getByRole("button", { name: "Try again" })).toHaveCount(0);
   const made = (await bots()).find((agent) => agent.name === copy);
   expect(made, "the copy").toBeTruthy();
-  // Deleted elsewhere, then Try again.
-  await admin.request("agents.delete", { agentId: made!.id, deleteFiles: true });
-  await dialog.getByRole("button", { name: "Try again" }).click();
-  await expect(
-    dialog.getByText(`${copy} is no longer on the gateway, so nothing was written.`),
-  ).toBeVisible({
-    timeout: 60_000,
-  });
-  expect((await bots()).some((agent) => agent.id === made!.id)).toBe(false);
-  expect(await entryOf(made!.id)).toEqual({});
-  await dialog.getByRole("button", { name: "Leave it as it is" }).click();
+  expect((await entryOf(made!.id)).tools).toBeUndefined();
+  await dialog.locator(".b-foot").getByRole("button", { name: "Close" }).click();
 });

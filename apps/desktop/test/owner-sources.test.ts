@@ -119,7 +119,12 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bot-file.ts:TOP_FIELDS": "static, a Clawtrate file's four fields",
   "packages/core/src/bot-file.ts:BOT_FIELDS": "static, the six fields of a file's bot",
   "packages/core/src/bot-file.ts:FILE_FIELDS": "static, the two instruction files a file can hold",
-  "packages/core/src/bot-copy.ts:LIMIT_KEYS": "static, the six keys of an entry that limit a bot",
+  "packages/core/src/bot-copy.ts:COPIED_LIMITS.tools.byProvider":
+    "static, the fixed list's shape for a tool policy by provider",
+  "packages/core/src/bot-copy.ts:COPIED_LIMITS.tools.codeMode":
+    "static, the fixed list's three shapes of code mode",
+  "packages/core/src/bot-copy.ts:COPIED_LIMITS.tools.swarm":
+    "static, the fixed list's two shapes of swarm",
   "packages/core/src/bot-copy.ts:retryBotCopy>values.files":
     "an import's retry, which writes no file: always empty, gone when it returns",
   "packages/core/src/accounts-engine.ts:complete>missing":

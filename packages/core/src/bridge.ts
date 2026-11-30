@@ -1263,6 +1263,7 @@ const COPY_STATUSES: readonly CopyRowStatus[] = [
   "changed",
   "unchecked",
   "no-source",
+  "too-large",
 ];
 
 /** A copy's plan as the dialog sends it back, field by field. */

@@ -75,7 +75,7 @@
   - banner:
     - heading "New bot with the selected settings" [level=2]
     - button "Close"
-  - paragraph: Pip copy is listed, with each setting below read back.
+  - paragraph: Pip copy is listed. The settings you selected were written and read back.
   - paragraph: Each row is what the gateway returned when Clawtrate read it back.
   - list:
     - listitem: Made Pip copy Listed

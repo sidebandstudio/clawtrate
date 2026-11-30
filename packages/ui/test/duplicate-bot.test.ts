@@ -5,6 +5,7 @@ import type { BotCopySource, CopyPlan, CopyRow, GatewayAccount } from "@clawtrat
 import { describe, expect, it } from "vitest";
 import {
   limitsLeftOutLines,
+  reviewable,
   checklist,
   copyEnding,
   copyOffer,
@@ -203,7 +204,7 @@ describe("F-048 how it ends", () => {
     );
     expect(ending).toMatchObject({
       title: "New bot with the selected settings",
-      line: "Pip copy is listed, with each setting below read back.",
+      line: "Pip copy is listed. The settings you selected were written and read back.",
       after:
         "What its tools, skills and models do can still differ from Pip: the gateway decides, with its own defaults.",
       open: true,
@@ -261,10 +262,21 @@ describe("F-048 what the copy may do, said plainly", () => {
   });
 
   it("F-048 limits that are the source's own are named as not copied", () => {
-    expect(limitsLeftOutLines(source({ limitsLeftOut: ["github", "sandbox-folder"] }))).toEqual([
-      "Not copied: its GitHub sign-in, which is Pip's own.",
-      "Not copied: its sandbox folder, which is Pip's own.",
+    expect(
+      limitsLeftOutLines(source({ limitsLeftOut: ["github", "sandbox-setup", "own-setup"] })),
+    ).toEqual([
+      "Not copied: its GitHub sign-in, which is Pip's own. The copy uses the gateway's defaults for it.",
+      "Not copied: its sandbox's own set-up (image, environment, folders, remote host). The copy uses the gateway's defaults for those.",
+      "Not copied: its own paths, machines and senders for commands and messages. The copy uses the gateway's defaults for those.",
     ]);
+    // Named whenever the source has them, a skill list or not.
+    expect(
+      checklist(
+        source({ tools: false, skills: false, limitsLeftOut: ["github"] }),
+        ACCOUNTS,
+        ALL,
+      ).map((each) => each.item),
+    ).toContain("tools");
     // Too large to carry is still offered: the result says when it wasn't written.
     expect(
       checklist(source({ toolsTooLarge: true }), ACCOUNTS, ALL).map((each) => each.item),
@@ -287,5 +299,22 @@ describe("F-048 what the copy may do, said plainly", () => {
     expect(
       copyEnding(plan([row({ key: "made" }), row({ key: "tools" })]), "Pip").warning,
     ).toBeNull();
+  });
+});
+
+describe("F-048 skills and sizes, said plainly", () => {
+  it("F-048 a skills row not written is said first, as permissions are", () => {
+    const ending = copyEnding(
+      plan([row({ key: "made" }), row({ key: "skills", status: "unchecked" })]),
+      "Pip",
+    );
+    expect(ending.warning).toBe("Pip copy may use more skills than Pip until that row is written.");
+  });
+
+  it("F-048 a row past the size limit says so, and never shows a value of the limits or skills", () => {
+    expect(rowWord(row({ key: "tools", status: "too-large" }))).toBe("Too large to copy");
+    expect(reviewable(row({ key: "tools", status: "changed" }))).toBe(false);
+    expect(reviewable(row({ key: "skills", status: "changed" }))).toBe(false);
+    expect(reviewable(row({ key: "effort", status: "changed" }))).toBe(true);
   });
 });
