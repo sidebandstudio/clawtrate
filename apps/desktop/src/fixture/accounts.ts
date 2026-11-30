@@ -5,7 +5,8 @@
 //
 // Address parameters:
 //   access=read|write|admin   what the connection may do (default: the scene's)
-//   accounts=none|loading|error   no account yet, still loading, or a failed read
+//   accounts=none|loading|error|partial   no account yet, still loading, a failed read, or
+//                             Marlow's and Pip's reads failed while the others answered
 //   lock=locked|bound|stale|gone|failed|multi|old|gateway|retained|none|watching|differs|lost|unwritten
 //        |configured|unavailable|elsewhere
 //                             the open bot's binding and evidence
@@ -55,8 +56,9 @@
 //                             that waits for Save and restart, with the gateway's reload off) or
 //                             since (the read-back found another device's value), or refused
 //                             (a change is refused before it is sent, as for another gateway),
-//                             long (17 backups) or cut (a saved change whose earlier value was
-//                             too long to keep)
+//                             long (17 backups), cut (a saved change whose earlier value was
+//                             too long to keep) or indirect (the backups come from a file the
+//                             config includes; indirectlong: one with an 80-character name)
 //   modelsave=hold            a Models save is never answered, as while OpenClaw restarts;
 //                             fail: it fails before it is sent, and the change stays held
 //   clear=<status>            how Unlock or Clear order ends (default cleared): refused, unanswered,
@@ -89,7 +91,7 @@ import {
 
 export type AccountParams = {
   access: "read" | "write" | "admin" | null;
-  accounts: "ready" | "none" | "loading" | "error";
+  accounts: "ready" | "none" | "loading" | "error" | "partial";
   lock: string | null;
   signin: string | null;
   saved: boolean;
@@ -135,7 +137,7 @@ export type AccountParams = {
   /** How Unlock or Clear order ends, when the address names it. */
   clear: string | null;
   /** Settings › Models' last change, when the address names one: held or since. */
-  models: "held" | "since" | "refused" | "long" | "cut" | null;
+  models: "held" | "since" | "refused" | "long" | "cut" | "indirect" | "indirectlong" | null;
   /** A Models save is never answered. */
   modelsHold: boolean;
   /** A Models save fails before it is sent, as when the connection changes. */
@@ -155,7 +157,12 @@ export function accountParams(params: URLSearchParams): AccountParams {
   return {
     access: access === "read" || access === "write" || access === "admin" ? access : null,
     accounts:
-      accounts === "none" || accounts === "loading" || accounts === "error" ? accounts : "ready",
+      accounts === "none" ||
+      accounts === "loading" ||
+      accounts === "error" ||
+      accounts === "partial"
+        ? accounts
+        : "ready",
     lock: params.get("lock"),
     signin: params.get("signin"),
     saved: params.get("saved") === "1",
@@ -207,8 +214,10 @@ export function accountParams(params: URLSearchParams): AccountParams {
       ? params.get("version")
       : null,
     clear: params.get("clear"),
-    models: ["held", "since", "refused", "long", "cut"].includes(params.get("models") ?? "")
-      ? (params.get("models") as "held" | "since" | "refused" | "long" | "cut")
+    models: ["held", "since", "refused", "long", "cut", "indirect", "indirectlong"].includes(
+      params.get("models") ?? "",
+    )
+      ? (params.get("models") as AccountParams["models"])
       : null,
     modelsHold: params.get("modelsave") === "hold",
     modelsFail: params.get("modelsave") === "fail",
@@ -393,9 +402,21 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         bound("pip", "openai/gpt-5.5-mini@openai:home", "low", now),
         binding("quartermaster", {}),
       ];
+  // Two bots' reads refused as the gateway words it, with its state path (#1292); the others answered.
+  const partial = params.accounts === "partial";
+  const refused = (botId: string) =>
+    `Error: prepared model runtime publication was superseded for /made-up/state/agents/${botId}/agent`;
+  if (partial)
+    for (const [at, each] of bindings.entries())
+      if (each.botId === "marlow" || each.botId === "pip")
+        bindings[at] = {
+          ...each,
+          evidence: { ...each.evidence, status: "failed", error: refused(each.botId) },
+        };
   const state: AccountsState = {
     ...initialAccountsState,
-    status: "ready",
+    status: partial ? "error" : "ready",
+    ...(partial ? { error: refused("marlow") } : {}),
     readAt: now - READ_AGO,
     labels: params.access === "admin",
     defaultModel: params.defacct ? "openai/gpt-5.5@openai:work" : "openai/gpt-5.5",
@@ -408,9 +429,18 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
           : ["openai/gpt-5.5-mini@openai:home"],
       thinking: null,
       reloadOff: params.models === "held",
+      ...(params.models === "indirect"
+        ? { backupsFrom: { kind: "file" as const, from: "backups.json5" } }
+        : params.models === "indirectlong"
+          ? { backupsFrom: { kind: "file" as const, from: `${"b".repeat(74)}.json5` } }
+          : {}),
     },
     defaultsChange:
-      params.models === null || params.models === "refused" || params.models === "long"
+      params.models === null ||
+      params.models === "refused" ||
+      params.models === "long" ||
+      params.models === "indirect" ||
+      params.models === "indirectlong"
         ? null
         : {
             id: "fixture-models-change",

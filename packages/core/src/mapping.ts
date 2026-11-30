@@ -7,7 +7,7 @@ import { utf8Length } from "./encoding.ts";
 import { channelChatTitle, externalChannelOf, stripChannelMetadata } from "./channels.ts";
 import { isOtherToolSession } from "./origins.ts";
 import { previewWithoutMarker, titleWithoutMarker } from "./send-marker.ts";
-import { skillNoteOf } from "./skill-notes.ts";
+import { skillNoteOf, type SkillNote } from "./skill-notes.ts";
 import {
   gatewayPreviewOf,
   LIST_PREVIEW_MAX_CHARS,
@@ -741,6 +741,25 @@ const SYSTEM_ROW_TEXT: Record<string, string> = {
   reset: "Session was reset",
 };
 
+/**
+ * The system item of a compaction: the gateway compacts a session's earlier messages when its
+ * context fills, during a run as well as between runs, so it starts no turn of its own. A reset's
+ * item and a turn the gateway started itself do.
+ */
+export function compactionItem(item: TranscriptItem): boolean {
+  if (item.role !== "system") return false;
+  const first = item.blocks[0];
+  return first?.kind === "text" && first.text === SYSTEM_ROW_TEXT.compaction;
+}
+
+/**
+ * The `customType` of the row the gateway keeps in history for a message it failed before any run
+ * of it started (OpenClaw 2026.10.6 and 2026.11.10): `content` says so, with the reason on
+ * 2026.10.6; 2026.11.10 also sends it as `openclawRunError.summary`, often without the reason.
+ * 2026.11.10 also writes it for a run that failed after a steer joined it (#1244).
+ */
+export const RUN_FAILED_BEFORE_REPLY = "run-failed-before-reply";
+
 /** The system line and disclosure copy for a turn the gateway started. */
 export const GATEWAY_EVENT_WORDS = {
   started: "The gateway started a turn by itself",
@@ -859,6 +878,11 @@ export function mapHistory(
      * by its reported version): a row without the mark is then never the note (`skillNoteOf`).
      */
     skillNotesMarked?: boolean;
+    /**
+     * Whether the gateway's list of skill changes confirms a skill note (`skillNoteOf`'s
+     * `confirmed`). Left out, none is confirmed: a row in the note's form is a message.
+     */
+    skillNoteConfirmed?: (note: SkillNote, text: string) => boolean;
   } = {},
 ): TranscriptItem[] {
   const items: TranscriptItem[] = [];
@@ -1001,7 +1025,11 @@ export function mapHistory(
             item.runless = true;
           }
           // Perhaps the gateway's skill note, folded into the line of the run it follows.
-          const skillNote = skillNoteOf(message, options.skillNotesMarked === true);
+          const skillNote = skillNoteOf(
+            message,
+            options.skillNotesMarked === true,
+            options.skillNoteConfirmed ?? (() => false),
+          );
           if (skillNote)
             item.skillNote = before !== null ? { ...skillNote, after: before } : skillNote;
           // Perhaps the gateway's update notice: the first row with its key, never a later one.
@@ -1087,8 +1115,20 @@ export function mapHistory(
         if (cutByGateway && holder) holder.truncated = true;
         return;
       }
-      default:
+      default: {
+        // The gateway's record of the run's failure is the run's too: the person's rows before it
+        // joined that run (#1244). Only that record: no other row is known to be written there.
+        const runId = str(info.runId);
+        if (
+          message.role === "custom" &&
+          message.customType === RUN_FAILED_BEFORE_REPLY &&
+          runId !== null &&
+          runId === precedingRun
+        ) {
+          for (const user of pendingUsers) user.steered = true;
+        }
         return;
+      }
     }
   });
   return items;
@@ -1120,8 +1160,8 @@ export function liveTextFromChatMessage(message: unknown): string {
 
 /**
  * The detail keys of a history row the reading reads: those the gateway's
- * chat display projection keeps that say how a call ended, and a diff's line
- * counts (the diff itself is in the step's raw payload).
+ * chat display projection keeps that say how a call ended, a diff's line
+ * counts (the diff itself is in the step's raw payload), and the MCP App it names.
  */
 function historyFacts(details: unknown): Record<string, unknown> | null {
   const d = asRecord(details);
@@ -1137,7 +1177,39 @@ function historyFacts(details: unknown): Record<string, unknown> | null {
       removed: rows.filter((l) => l.startsWith("-") && !l.startsWith("---")).length,
     };
   }
+  const app = mcpAppOf(d);
+  if (app) out.mcpApp = app;
   return Object.keys(out).length ? out : null;
+}
+
+/** An MCP App's server and tool names, and its view id, in JSON characters. */
+export const MAX_MCP_APP_NAME_CHARS = 64;
+export const MAX_MCP_APP_VIEW_ID_CHARS = 130;
+
+/**
+ * The MCP App a tool result's `details` name (`mcpAppPreview.mcpApp`, OpenClaw 2026.10.6), as its
+ * server, its tool and its view, each cut to its bound (a cut name ends in "…"). A view id past its
+ * bound is left out, since cut it would name another view; the gateway's own limit (128
+ * characters) keeps it within.
+ */
+export function mcpAppOf(
+  details: unknown,
+): { serverName: string; toolName: string; viewId?: string } | null {
+  const app = asRecord(asRecord(asRecord(details)?.mcpAppPreview)?.mcpApp);
+  const serverName = str(app?.serverName);
+  const toolName = str(app?.toolName);
+  if (!serverName || !toolName) return null;
+  const viewId = str(app?.viewId);
+  // A name cut to its bound ends in "…", so it doesn't read as the whole name.
+  const name = (whole: string) =>
+    cutText(whole, MAX_MCP_APP_NAME_CHARS) === whole
+      ? whole
+      : `${cutText(whole, MAX_MCP_APP_NAME_CHARS - 1)}…`;
+  return {
+    serverName: name(serverName),
+    toolName: name(toolName),
+    ...(viewId && jsonTextLength(viewId) <= MAX_MCP_APP_VIEW_ID_CHARS ? { viewId } : {}),
+  };
 }
 
 /**
