@@ -18,6 +18,7 @@ import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import {
   ALLOWED_WORDS,
+  ALREADY_PAIRED_WORDS,
   DECIDING_WORDS,
   decisionWords,
   DeviceRequestBody,
@@ -26,6 +27,9 @@ import {
   DevicesAsking,
   NOTICE_WITHOUT_ADMIN,
   CHECKING_WORDS,
+  NOT_FULL_CONTROL_WORDS,
+  REMOVED_WORDS,
+  removeFailedWords,
   REREAD_WORDS,
   REREADING_WORDS,
   rereadFailedWords,
@@ -43,9 +47,12 @@ const request = (extra: Partial<DeviceRequest> = {}): DeviceRequest => ({
   app: "gateway-client · ui",
   remoteIp: "203.0.113.7",
   origin: null,
+  originDigest: null,
   roles: ["operator"],
   scopes: [...FULL_SCOPES],
   at: 1,
+  repair: false,
+  paired: null,
   blocked: null,
   choices: CODES,
   spent: false,
@@ -53,10 +60,14 @@ const request = (extra: Partial<DeviceRequest> = {}): DeviceRequest => ({
   ...extra,
 });
 
-function render(element: ReactElement, deviceRequests: Partial<DeviceRequestsState>): string {
+function render(
+  element: ReactElement,
+  deviceRequests: Partial<DeviceRequestsState>,
+  scopes: string[] = [...FULL_SCOPES],
+): string {
   const state: ClawtrateState = {
     ...initialState,
-    connection: { ...initialState.connection, gatewayUrl: "wss://gateway.example" },
+    connection: { ...initialState.connection, gatewayUrl: "wss://gateway.example", scopes },
     deviceRequests: { ...initialDeviceRequests, access: "admin", ...deviceRequests },
   };
   const bridge = {
@@ -422,5 +433,244 @@ describe("where waiting requests show", () => {
     expect(html).toContain("Work laptop (reported)");
     expect(html).toContain("Address not reported");
     expect(html).toContain("4 more are waiting. Clawtrate shows the newest 2.");
+  });
+});
+
+describe("a paired device asking for more (F-621)", () => {
+  const READ = ["operator.read"];
+  const FOUR = ["operator.read", "operator.write", "operator.approvals", "operator.questions"];
+  const more = (extra: Partial<DeviceRequest> = {}) =>
+    request({
+      name: "Pip's phone",
+      platform: "ios",
+      app: "clawtrate-ios · ui",
+      scopes: FOUR,
+      repair: true,
+      paired: { name: "Pip's phone", nameReported: true, scopes: READ },
+      choices: [],
+      ...extra,
+    });
+  /** The list labelled by the element with `id`, as its items' text. */
+  const listed = (html: string, id: string) =>
+    [
+      ...(
+        new RegExp(`<ul[^>]*aria-labelledby="${id}"[^>]*>(.*?)</ul>`).exec(html)?.[1] ?? ""
+      ).matchAll(/<li>(.*?)<\/li>/g),
+    ].map(([, text]) => text);
+  const body = (props: Partial<Parameters<typeof DeviceRequestBody>[0]>) =>
+    render(
+      createElement(DeviceRequestBody, {
+        gateway: "gateway.example",
+        request: more(),
+        result: null,
+        pending: null,
+        onDecide: () => {},
+        onRemove: () => {},
+        fullControl: true,
+        onClose: () => {},
+        ...props,
+      }),
+      {},
+    );
+
+  it("F-621: says which paired device asks, that it is paired, and what it has beside what it asks to add", () => {
+    const html = sheet(more());
+    expect(html).toContain(ALREADY_PAIRED_WORDS);
+    expect(html).toContain("<dt>Paired as</dt><dd>Pip's phone (reported)</dd>");
+    expect(html).toContain("<dt>It says it is</dt><dd>Pip's phone (reported)</dd>");
+    expect(html).toContain("ios · clawtrate-ios · ui (reported)");
+    expect(html).toContain("From 203.0.113.7");
+    expect(html).toContain('id="device-has">Has now</p>');
+    expect(html).toContain('id="device-adds">Asks to add</p>');
+    expect(listed(html, "device-has")).toEqual([ALLOWED_WORDS["operator.read"]]);
+    expect(listed(html, "device-adds")).toEqual(
+      ["operator.write", "operator.approvals", "operator.questions"].map((s) => ALLOWED_WORDS[s]),
+    );
+    expect(html).not.toContain("It would be allowed to");
+  });
+
+  it("F-621: shows a name given on the gateway as it is, not as reported", () => {
+    const html = sheet(
+      more({ paired: { name: "Kitchen iPad", nameReported: false, scopes: READ } }),
+    );
+    expect(html).toContain("<dt>Paired as</dt><dd>Kitchen iPad</dd>");
+  });
+
+  it("F-621: offers I didn't start this, Approve and Not now, no code, and starts on the title", () => {
+    const html = sheet(more());
+    expect(buttons(html)).toEqual(["I didn't start this", "Approve", "Not now"]);
+    expect(html).not.toContain("Which code does the waiting device show?");
+    expect(html).toContain("Approve it only if you started it on a device you can see.");
+    expect(html).toContain('<h2 id="device-ask-title" tabindex="-1">');
+    expect(html).not.toContain("data-b-focus");
+  });
+
+  it.each([
+    [
+      "asks-settings",
+      "With this it could change the gateway's settings, bots and accounts, so Clawtrate doesn't approve it here.",
+    ],
+    [
+      "asks-pairing",
+      "With this it could approve and remove other devices, so Clawtrate doesn't approve it here.",
+    ],
+    ["nothing-new", "It asks for nothing it doesn't already have, so there is nothing to approve."],
+    [
+      "paired-beyond",
+      "This device is paired for more than Clawtrate can describe, so Clawtrate doesn't approve more for it here.",
+    ],
+    [
+      "repair",
+      "Clawtrate can't tell what this device holds now, so it doesn't approve more for it here.",
+    ],
+    [
+      "unknown-scope",
+      "It asks for access Clawtrate can't describe, so Clawtrate doesn't approve it here.",
+    ],
+  ] as const)(
+    "F-621: says in one sentence why a %s request isn't approved here, and offers no Approve",
+    (blocked, sentence) => {
+      const html = sheet(more({ blocked }));
+      expect(html).toContain(`data-testid="device-blocked">${sentence}</p>`);
+      expect(buttons(html)).toEqual(["I didn't start this", "Not now"]);
+    },
+  );
+
+  it("F-621: a request for settings shows what it would add, settings among it", () => {
+    const html = sheet(more({ scopes: [...FOUR, "operator.admin"], blocked: "asks-settings" }));
+    expect(listed(html, "device-adds")).toContain(ALLOWED_WORDS["operator.admin"]);
+  });
+
+  it("F-621: a request asking for nothing new shows what it has and no list of what it adds", () => {
+    const html = sheet(
+      more({
+        scopes: READ,
+        paired: { name: null, nameReported: true, scopes: FOUR },
+        blocked: "nothing-new",
+      }),
+    );
+    expect(listed(html, "device-has")).toHaveLength(4);
+    expect(html).not.toContain("Asks to add");
+    expect(html).toContain("<dt>Paired as</dt><dd>No name given</dd>");
+  });
+
+  it("F-621: without what it holds, lists what it asks for, and offers no Approve", () => {
+    const html = sheet(more({ paired: null, blocked: "repair" }));
+    expect(html).toContain(ALREADY_PAIRED_WORDS);
+    expect(html).toContain('id="device-allowed">It asks for</p>');
+    expect(html).not.toContain("Paired as");
+    expect(buttons(html)).toEqual(["I didn't start this", "Not now"]);
+  });
+
+  it("F-621: holds every decision while an approval is under way, and says so", () => {
+    const html = body({ pending: { type: "approveMoreAccess" } });
+    expect(html).toContain(DECIDING_WORDS);
+    expect(html).toMatch(/aria-disabled="true"[^>]*>I didn't start this</);
+    expect(html).toMatch(/aria-disabled="true" aria-pressed="true"[^>]*>Approve</);
+  });
+
+  it("F-621: says it is approved and what the device can do now", () => {
+    const html = body({
+      result: { kind: "access-approved", deviceId: "d", holds: [...FOUR].sort() },
+    });
+    expect(html).toContain('id="device-result">Approved. The device can now:</p>');
+    expect(listed(html, "device-result")).toEqual(
+      [...FOUR].sort().map((scope) => ALLOWED_WORDS[scope]),
+    );
+    expect(buttons(html)).toEqual(["Close"]);
+  });
+
+  it("F-621: says exactly what differs after the approval, and offers Remove this device", () => {
+    const html = body({
+      result: {
+        kind: "access-differs",
+        deviceId: "d",
+        what: ["access"],
+        holds: [...FOUR, "operator.admin"].sort(),
+      },
+    });
+    expect(html).toContain(
+      "The gateway gave the device another access than shown. It stays paired until you remove it. It can now:",
+    );
+    expect(listed(html, "device-result")).toContain(ALLOWED_WORDS["operator.admin"]);
+    expect(buttons(html)).toEqual(["Remove this device", "Close"]);
+    expect(html).not.toContain("Approved.");
+  });
+
+  it("F-621: removes only on the press, says when it is removed, and says when it couldn't", () => {
+    const differs: SheetOutcome = {
+      kind: "access-differs",
+      deviceId: "d",
+      what: ["key"],
+      holds: FOUR,
+    };
+    const removing = body({ result: differs, removal: { state: "removing" } });
+    expect(removing).toContain("Removing the device.");
+    expect(removing).toMatch(/aria-disabled="true"[^>]*>Remove this device</);
+    const removed = body({ result: differs, removal: { state: "removed" } });
+    expect(removed).toContain(REMOVED_WORDS);
+    expect(buttons(removed)).toEqual(["Close"]);
+    const failed = body({
+      result: differs,
+      removal: { state: "failed", error: "The gateway still lists this device." },
+    });
+    expect(failed).toContain(
+      "Clawtrate couldn't remove it: The gateway still lists this device. Look in Settings, Machines.",
+    );
+    expect(buttons(failed)).toEqual(["Remove this device", "Close"]);
+    expect(removeFailedWords(null)).toBe(
+      "Clawtrate couldn't remove it. Look in Settings, Machines.",
+    );
+  });
+
+  it("F-621: an admin connection without all six offers no Approve, and says why", () => {
+    const admin = FULL_SCOPES.filter((scope) => scope !== "operator.pairing");
+    const html = render(
+      createElement(DeviceRequestView, { requestId: "req-1", onClose: () => {} }),
+      { requests: [more()] },
+      admin,
+    );
+    expect(buttons(html)).toEqual(["I didn't start this", "Not now"]);
+    expect(html).toContain(`data-testid="device-blocked">${NOT_FULL_CONTROL_WORDS}</p>`);
+    expect(NOT_FULL_CONTROL_WORDS).toBe(
+      "This connection doesn't have full control of the gateway, so Clawtrate doesn't approve more access here.",
+    );
+    // A first pairing on the same connection is as before: it offers its codes.
+    const first = render(
+      createElement(DeviceRequestView, { requestId: "req-1", onClose: () => {} }),
+      { requests: [request()] },
+      admin,
+    );
+    expect(buttons(first)).toContain("Code K 7 Q F, 2 M X A");
+  });
+
+  it("F-621: when the device hasn't exactly one live token, lists nothing it can do", () => {
+    const html = body({
+      result: { kind: "access-differs", deviceId: "d", what: ["token"], holds: null },
+    });
+    expect(html).toContain(
+      "The gateway gave the device another token than shown. It stays paired until you remove it.</p>",
+    );
+    expect(html).not.toContain("It can now:");
+    expect(listed(html, "device-result")).toEqual([]);
+    expect(buttons(html)).toEqual(["Remove this device", "Close"]);
+  });
+
+  it("F-621: a connection without full control shows only the notice, as before", () => {
+    const html = render(createElement(DevicesAsking, { onReview: () => {} }), {
+      access: "notice",
+      noticed: 1,
+      requests: [more()],
+    });
+    expect(html).toContain(NOTICE_WITHOUT_ADMIN);
+    expect(buttons(html)).toEqual([]);
+    const gone = render(
+      createElement(DeviceRequestView, { requestId: "req-1", onClose: () => {} }),
+      {
+        access: "notice",
+      },
+    );
+    expect(buttons(gone)).toEqual(["Close"]);
+    expect(gone).toContain("This request can't be approved here.");
   });
 });
