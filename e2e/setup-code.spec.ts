@@ -230,16 +230,15 @@ test("F-508: a Connect naming an earlier read, after a newer one, sends nothing"
 for (const order of ["Cancel, then the approval's retry", "the approval's retry, then Cancel"])
   test(`F-508: Cancel while the request waits keeps nothing (${order})`, async () => {
     test.setTimeout(120_000);
-    const leaving = await aDesktop(`Leaving desk ${order.length}`);
+    const name = order.startsWith("Cancel") ? "Leaving desk one" : "Leaving desk two";
+    const leaving = await aDesktop(name);
     await ask({ type: "setupReadCode", text: await limitedCode() }, leaving.setup);
     const connecting = connect(leaving.setup);
     await expect
       .poll(() => leaving.setup.current.code?.phase ?? null, { timeout: 60_000 })
       .toBe("waiting");
     const listed = await admin.request<{ pending: Json[] }>("device.pair.list", {});
-    const request = listed.pending.find(
-      (row) => row.displayName === `Leaving desk ${order.length}`,
-    )!;
+    const request = listed.pending.find((row) => row.displayName === name)!;
     await admin.request("device.pair.approve", { requestId: request.requestId });
     if (order.startsWith("Cancel")) {
       const cancelled = ask({ type: "setupCancelCode" }, leaving.setup);
