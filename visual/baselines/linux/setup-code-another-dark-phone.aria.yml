@@ -1,9 +1,0 @@
-- status
-- main:
-  - button "Back"
-  - heading "Another computer" [level=2]
-  - paragraph: Reaching another computer with SSH isn't in this version of Clawtrate yet. Use Advanced with that gateway's address and a token.
-  - button "Use Advanced"
-  - paragraph:
-    - button "Have a setup code instead?"
-  - paragraph: Another computer
