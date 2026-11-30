@@ -58,7 +58,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-115:", // 13 (8 to 16)
     "F-252: on iPhone, a bot's routines", // with the job's read pairing
     "F-252: on iPhone, Next run",
-    "F-252: on iPhone, a deleted routine",
   ],
   [
     "F-618:", // with the job's read-only pairing
