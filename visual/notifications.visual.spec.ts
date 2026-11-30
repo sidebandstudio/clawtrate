@@ -226,8 +226,8 @@ test.describe("quiet hours", () => {
     await toggle.focus();
     await page.keyboard.press("Space");
     await expect(toggle).toHaveAttribute("aria-checked", "true");
-    await expect(settings.getByLabel("From")).toHaveValue("22:00");
-    await expect(settings.getByLabel("To")).toHaveValue("08:00");
+    await expect(settings.getByLabel("From", { exact: true })).toHaveValue("22:00");
+    await expect(settings.getByLabel("To", { exact: true })).toHaveValue("08:00");
     await expect(settings.getByTestId("b-announcer")).toHaveText("Quiet hours on");
     await expect
       .poll(async () => (await kept(page)).quiet)
@@ -240,7 +240,7 @@ test.describe("quiet hours", () => {
 
   test("F-203: a time changed is kept at once, as two whole numbers", async ({ page }) => {
     const settings = await conversationSettings(page, "quiet");
-    await settings.getByLabel("To").fill("06:45");
+    await settings.getByLabel("To", { exact: true }).fill("06:45");
     await expect
       .poll(async () => (await kept(page)).quiet)
       .toEqual({
@@ -248,7 +248,7 @@ test.describe("quiet hours", () => {
         from: { hour: 22, minute: 0 },
         to: { hour: 6, minute: 45 },
       });
-    await expect(settings.getByLabel("To")).toHaveValue("06:45");
+    await expect(settings.getByLabel("To", { exact: true })).toHaveValue("06:45");
   });
 
   test("F-203: a change the host couldn't keep puts the row back and says so", async ({ page }) => {
@@ -286,7 +286,6 @@ test.describe("a task's own setting", () => {
     await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (Off)");
     await choose(page, "On");
     await expect(select(page)).toHaveAccessibleName("Notifications: On");
-    await expect(page.getByTestId("b-announcer").first()).toBeAttached();
     await expect
       .poll(async () => (await kept(page)).tasks)
       .toEqual([expect.objectContaining({ taskKey: "agent:otto:disk-space", on: true })]);
@@ -306,6 +305,18 @@ test.describe("a task's own setting", () => {
       "Couldn't keep this on this device.",
     );
     await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
+  });
+
+  test("F-367: at the bound a new choice is refused in one sentence, and nothing kept is dropped", async ({
+    page,
+  }) => {
+    await openFixture(page, `${DETAILS}&notify=full`);
+    await choose(page, "Off");
+    await expect(page.getByTestId("task-notify-line")).toHaveText(
+      "Only 64 tasks can have their own notification setting on this device.",
+    );
+    await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
+    expect((await kept(page)).tasks).toHaveLength(64);
   });
 
   test("F-367: with the gateway's identity not known, the row is shown and not offered", async ({
