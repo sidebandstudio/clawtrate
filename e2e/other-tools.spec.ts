@@ -228,6 +228,7 @@ test.beforeAll(async ({ browser }) => {
 
 test.afterAll(async () => {
   await approver?.close();
+  await page?.context().close();
   if (host) await stopChild(host.child);
   // This file's host, folder and instance, stopped by their recorded processes and removed.
   const problems = cleanUp(RECORDS, record, (name, runId) =>

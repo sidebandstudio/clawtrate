@@ -274,6 +274,8 @@ test.afterEach(async ({}, testInfo) => {
 test.afterAll(async () => {
   for (const op of Object.values(clients ?? {})) await op.close();
   await admin?.close();
+  await page?.context().close();
+  await reader?.context().close();
   for (const host of hosts) {
     await stopChild(host.child);
     rmSync(host.data, { recursive: true, force: true });

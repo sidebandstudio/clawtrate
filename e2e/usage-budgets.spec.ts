@@ -362,6 +362,8 @@ test.afterAll(async () => {
   if (routineId) await attempt(() => openclaw(["cron", "rm", routineId!]));
   if (sharedRoutineId) await attempt(() => openclaw(["cron", "rm", sharedRoutineId!]));
   await attempt(async () => gateway?.close());
+  await page?.context().close();
+  await reader?.context().close();
   for (const host of hosts.splice(0))
     await attempt(async () => {
       await stopChild(host.child);
