@@ -986,6 +986,13 @@ export type ClawtrateBridge = {
    */
   save?(file: { name: string; data: ArrayBuffer }): Promise<SaveResult>;
   /**
+   * Open a picture the viewer holds in the system's default app for its type (#1385): the
+   * desktop host writes its bytes to a file of its own in the app's temporary folder and asks
+   * the system to open it. Only the picture types a conversation draws, checked from the bytes.
+   * Absent where the host has no system to ask: the web preview.
+   */
+  openPicture?(file: { name: string; data: ArrayBuffer }): Promise<OpenPictureResult>;
+  /**
    * Hear of a task this view had open that the host refused to open again after the
    * bridge reconnected on its own: the view no longer holds it, and `error` says why.
    * Absent where a bridge never reopens tasks itself (the desktop's IPC).
@@ -1013,6 +1020,9 @@ export type SaveResult =
       message: string;
       target: "unchanged" | "absent" | "saved-anyway" | "unknown";
     };
+
+/** How opening a picture in the default app ended: opened, or refused with the reason. */
+export type OpenPictureResult = { status: "opened" } | { status: "failed"; message: string };
 
 /** Messages a web host sends over its bridge socket. */
 export type BridgeServerMessage =

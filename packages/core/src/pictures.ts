@@ -170,6 +170,28 @@ export function issuedPath(key: string, artifactId: string, url: unknown): strin
   return SIGNED_TICKET.test(ticket) || GRANT_TICKET.test(ticket) ? url : null;
 }
 
+/** The picture type the bytes really are, from how they begin; null when they are none drawn. */
+export function pictureTypeOf(bytes: Uint8Array): string | null {
+  return Object.keys(SIGNATURES).find((type) => matchesType(type, bytes)) ?? null;
+}
+
+/** The most pictures the desktop host keeps for the default app at once (#1385). */
+export const MAX_OPENED_PICTURES = 20;
+/** The most requests to open a picture in the default app that may wait at once; one more is refused. */
+export const MAX_WAITING_PICTURE_OPENS = 2;
+/** The widest or tallest picture, in pixels, the desktop host writes for the default app. */
+export const MAX_OPENED_PICTURE_SIDE = 16_384;
+/** The most pixels, width times height, of a picture the desktop host writes for the default app. */
+export const MAX_OPENED_PICTURE_PIXELS = 67_108_864;
+
+/** The file extension for each picture type drawn. */
+export const PICTURE_EXTENSIONS: Readonly<Record<string, string>> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/gif": "gif",
+  "image/webp": "webp",
+};
+
 /** The bytes start as their declared type's do. */
 export function matchesType(mimeType: string, bytes: Uint8Array): boolean {
   return (SIGNATURES[mimeType] ?? []).some(

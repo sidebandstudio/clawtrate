@@ -59,7 +59,12 @@ export function SentPictureView({
   if (shown.status === "shown")
     return (
       <figure className="picture sent-picture" data-testid="sent-picture" data-state="shown">
-        <OpenablePicture url={shown.url} alt={sentPictureAlt(file)} onError={onDrawError} />
+        <OpenablePicture
+          url={shown.url}
+          alt={sentPictureAlt(file)}
+          name={file.fileName}
+          onError={onDrawError}
+        />
       </figure>
     );
   if (shown.status === "loading")
