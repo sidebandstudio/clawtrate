@@ -10,7 +10,6 @@ import {
   isTooLargeToSave,
   MAX_DRAWN_PAGE_BYTES,
   MAX_MARKDOWN_NESTING,
-  toBase64,
   type ChatFile,
   type ClawtrateBridge,
 } from "@clawtrate/core";
@@ -33,6 +32,8 @@ import { screenStamp, type ShownStamp } from "../stamp.ts";
 import {
   ARTIFACT_WORDS,
   bodyOf,
+  bytesAddress,
+  delimiterOf,
   languageOf,
   metaLine,
   nestingOf,
@@ -45,9 +46,12 @@ import { collectBytes } from "./content.ts";
 import { downloadBytes } from "./download.ts";
 import { formatSize } from "./files-format.ts";
 import type { Line } from "./highlight.ts";
+import { formatJson } from "./json.ts";
+import { MediaPlayer } from "./MediaPlayer.tsx";
 import { PageFrame, usePreparedPage } from "./PageFrame.tsx";
 import { PdfPages } from "./PdfPages.tsx";
 import { CodeView } from "./Reader.tsx";
+import { tableOf, type Table } from "./table.ts";
 
 /** What "Open in the Work pane" on a handed-over file asks the pane to show. */
 export type ArtifactRequest = {
@@ -107,8 +111,15 @@ export type ArtifactPhase =
       text: string | null;
       /** The part of the text the pane draws, and what it leaves out; null with no text. */
       preview: Preview | null;
-      /** Markdown nested deeper than `MAX_MARKDOWN_NESTING`: shown as its source, never rendered. */
+      /**
+       * Markdown nested deeper than `MAX_MARKDOWN_NESTING`, or JSON deeper than `MAX_JSON_NESTING`:
+       * shown as its source, never rendered or laid out.
+       */
       sourceOnly: boolean;
+      /** A table file's rows, read from the preview's text; null for any other body. */
+      table: Table | null;
+      /** JSON laid out from the preview's text, cut at the same bounds; null for any other body. */
+      layout: Preview | null;
     };
 
 /** What the pane shows before anything is read: some files are known not to open. */
@@ -118,7 +129,14 @@ export function firstPhase(file: ChatFile): ArtifactPhase {
   return { status: "loading" };
 }
 
-const TEXT_BODIES = new Set<ArtifactBody>(["markdown", "html", "code"]);
+const TEXT_BODIES = new Set<ArtifactBody>(["markdown", "html", "code", "table", "json", "svg"]);
+
+/** Bodies with a preview and, beside it, Source: the text as it came. */
+const VIEWED_BODIES = new Set<ArtifactBody>(["markdown", "html", "table", "json", "svg"]);
+
+/** Whether the pane offers Preview and Source for this content. */
+export const hasViews = (content: Extract<ArtifactPhase, { status: "content" }>): boolean =>
+  VIEWED_BODIES.has(content.body) && !content.sourceOnly;
 
 /** The phase a read's bytes give: the body they make, and their text when it is shown. */
 export function contentPhase(
@@ -127,9 +145,17 @@ export function contentPhase(
   data: Uint8Array,
 ): ArtifactPhase {
   const type = mimeType || file.mimeType;
-  const body = bodyOf(file.name, type, data);
+  let body = bodyOf(file.name, type, data);
   const text = TEXT_BODIES.has(body) ? textOf(data) : null;
   const preview = text === null ? null : previewOf(text);
+  // Read from the preview's text alone: what was cut before is never parsed.
+  const table =
+    body === "table" && preview ? tableOf(preview.text, delimiterOf(file.name, type)) : null;
+  // An empty table has nothing to draw: its text shows.
+  if (table?.rows.length === 0) body = "code";
+  const json = body === "json" && preview ? formatJson(preview) : null;
+  // JSON that doesn't parse shows as text, and nothing says it is broken.
+  if (body === "json" && json === null) body = "code";
   return {
     status: "content",
     mimeType: type,
@@ -139,7 +165,10 @@ export function contentPhase(
     preview,
     // Counted before anything is rendered: past the bound, the renderer never sees the text.
     sourceOnly:
-      body === "markdown" && preview !== null && nestingOf(preview.text) > MAX_MARKDOWN_NESTING,
+      (body === "markdown" && preview !== null && nestingOf(preview.text) > MAX_MARKDOWN_NESTING) ||
+      json?.status === "too-deep",
+    table: body === "table" ? table : null,
+    layout: json?.status === "formatted" ? json.preview : null,
   };
 }
 
@@ -296,7 +325,15 @@ export function ArtifactReader({
         onCannotDraw={() =>
           setPhase((now) =>
             now.status === "content"
-              ? { ...now, body: "none", text: null, preview: null, sourceOnly: false }
+              ? {
+                  ...now,
+                  body: "none",
+                  text: null,
+                  preview: null,
+                  sourceOnly: false,
+                  table: null,
+                  layout: null,
+                }
               : now,
           )
         }
@@ -416,7 +453,7 @@ export function ArtifactView({
           {actionNote}
         </p>
       )}
-      {((content?.body === "markdown" && !content.sourceOnly) || content?.body === "html") && (
+      {content && hasViews(content) && (
         <div className="seg reader-views" role="tablist" aria-label="View">
           {(["preview", "source"] as const).map((each) => (
             <button
@@ -456,7 +493,7 @@ export function ArtifactView({
           className="reader-body"
           ref={bodyRef}
           tabIndex={0}
-          aria-label={`${name}, ${(content.body === "markdown" || content.body === "html") && view === "preview" ? "preview" : "content"}`}
+          aria-label={`${name}, ${hasViews(content) && view === "preview" ? "preview" : "content"}`}
         >
           <ArtifactBodyView phase={content} name={name} view={view} onCannotDraw={onCannotDraw} />
         </div>
@@ -602,14 +639,28 @@ function ArtifactBodyView({
   onCannotDraw: () => void;
 }) {
   const { body, data, mimeType } = phase;
+  // JSON's preview is its layout; every other text shows the preview of the text as it came.
+  const laidOut = body === "json" && view === "preview" && phase.layout !== null;
   // Only the preview is drawn; the whole text stays for Copy and the bytes for Download.
-  const text = phase.preview?.text ?? null;
-  const cut = phase.preview?.cut ?? null;
-  const language = body === "markdown" ? "markdown" : languageOf(name, mimeType);
+  const text = (laidOut ? phase.layout?.text : phase.preview?.text) ?? null;
+  const cut = (laidOut ? phase.layout?.cut : phase.preview?.cut) ?? null;
+  const language =
+    body === "markdown"
+      ? "markdown"
+      : body === "json"
+        ? "json"
+        : body === "svg"
+          ? "xml"
+          : body === "table"
+            ? null
+            : languageOf(name, mimeType);
   // The highlighter and its grammars load with the first file shown as code; plain until then.
   const [coloured, setColoured] = useState<{ text: string; lines: Line[] } | null>(null);
+  // A table's and an SVG's preview draw no code: nothing to colour for them.
+  const shownAsCode =
+    text !== null && !((body === "table" || body === "svg") && view === "preview");
   useEffect(() => {
-    if (text === null) return;
+    if (!shownAsCode || text === null) return;
     let live = true;
     void import("./highlight.ts").then(({ highlightLines }) => {
       if (live) setColoured({ text, lines: highlightLines(text, language) });
@@ -617,19 +668,27 @@ function ArtifactBodyView({
     return () => {
       live = false;
     };
-  }, [text, language]);
+  }, [shownAsCode, text, language]);
   const lines = coloured?.text === text ? coloured.lines : undefined;
   const url = useMemo(
     () =>
       body === "picture" || body === "audio" || body === "video"
-        ? `data:${mimeType};base64,${toBase64(data)}`
-        : null,
+        ? bytesAddress(mimeType, data)
+        : body === "svg"
+          ? bytesAddress("image/svg+xml", data)
+          : null,
     [body, mimeType, data],
   );
   const note = cut && (
     <p className="reader-why artifact-cut" data-testid="artifact-cut">
       {ARTIFACT_WORDS.textCut(cut)}
     </p>
+  );
+  const source = (
+    <>
+      {note}
+      <CodeView text={text ?? ""} wrap={false} lines={lines} />
+    </>
   );
   switch (body) {
     case "pdf":
@@ -662,18 +721,44 @@ function ArtifactBodyView({
         // The whole page, not the cut preview: a page over what a frame draws isn't drawn.
         <ArtifactPage text={phase.text ?? ""} name={name} bytes={data.length} />
       ) : (
+        source
+      );
+    case "json":
+      return phase.sourceOnly ? (
         <>
           {note}
+          <p className="reader-why artifact-cut" data-testid="artifact-source-only">
+            {ARTIFACT_WORDS.jsonNesting}
+          </p>
           <CodeView text={text ?? ""} wrap={false} lines={lines} />
         </>
+      ) : (
+        source
+      );
+    case "table":
+      return view === "preview" && phase.table ? (
+        <>
+          {ARTIFACT_WORDS.tableCut(phase.table, phase.preview?.cut ?? null) !== null && (
+            <p className="reader-why artifact-cut" data-testid="artifact-cut">
+              {ARTIFACT_WORDS.tableCut(phase.table, phase.preview?.cut ?? null)}
+            </p>
+          )}
+          <TableView table={phase.table} name={name} />
+        </>
+      ) : (
+        source
+      );
+    case "svg":
+      // Drawn only as a picture from the bytes held here: its scripts never run and it loads nothing.
+      return view === "preview" ? (
+        <div className="reader-image reader-svg">
+          <OpenablePicture url={url!} alt={name} onError={onCannotDraw} />
+        </div>
+      ) : (
+        source
       );
     case "code":
-      return (
-        <>
-          {note}
-          <CodeView text={text ?? ""} wrap={false} lines={lines} />
-        </>
-      );
+      return source;
     case "picture":
       return (
         <div className="reader-image">
@@ -681,28 +766,40 @@ function ArtifactBodyView({
         </div>
       );
     case "audio":
-      return (
-        <audio
-          className="reader-audio"
-          controls
-          src={url!}
-          aria-label={name}
-          onError={onCannotDraw}
-        />
-      );
     case "video":
-      return (
-        <video
-          className="reader-video"
-          controls
-          src={url!}
-          aria-label={name}
-          onError={onCannotDraw}
-        />
-      );
+      return <MediaPlayer kind={body} url={url!} name={name} onError={onCannotDraw} />;
     case "none":
       return null;
   }
+}
+
+/** A table file's rows: the first row heads the columns and stays in view while the rest scroll. */
+export function TableView({ table, name }: { table: Table; name: string }) {
+  const [head, ...rest] = table.rows;
+  return (
+    <div className="artifact-table" data-testid="artifact-table">
+      <table aria-label={name}>
+        <thead>
+          <tr>
+            {head!.map((cell, index) => (
+              <th key={index} scope="col">
+                {cell}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rest.map((row, at) => (
+            <tr key={at}>
+              {row.map((cell, index) => (
+                <td key={index}>{cell}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 /**
