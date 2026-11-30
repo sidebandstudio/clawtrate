@@ -12,6 +12,7 @@
 // sent again: one whose answer was lost is read back, and the line says what Clawtrate found.
 
 import { GatewayProtocolRequestError } from "@openclaw/gateway-client/browser";
+import { isCertainRefusal } from "./accounts-engine.ts";
 import { openClawAtLeast } from "./gateway-version.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
 
@@ -261,22 +262,8 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 const cut = (text: string, max: number) =>
   text.length > max ? `${text.slice(0, max - 1)}…` : text;
 
-/** Refusals that establish nothing was written. */
-const CERTAIN = new Set([
-  "INVALID_REQUEST",
-  "INVALID_PARAMS",
-  "BAD_REQUEST",
-  "FORBIDDEN",
-  "UNAUTHORIZED",
-  "NOT_FOUND",
-  "CONFLICT",
-]);
-
 function certainRefusal(error: unknown): boolean {
-  return (
-    (error instanceof GatewayProtocolRequestError && CERTAIN.has(error.code)) ||
-    (error instanceof Error && error.name === "NotSentError")
-  );
+  return isCertainRefusal(error) || (error instanceof Error && error.name === "NotSentError");
 }
 
 /** The gateway's `details.issues[]`, each with the path it names. */
