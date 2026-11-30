@@ -14430,11 +14430,15 @@ export class ClawtrateClient {
     request: Omit<UsageReportRequest, "bots">,
     stamp?: GatewayStamp,
   ): Promise<UsageReport | UsageBusy> {
+    current?: () => boolean,
     if (this.state.connection.status !== "connected")
       throw new Error("Not connected to the gateway.");
     if (stamp && !sameStamp(stamp, gatewayStamp(this.state.connection)))
       throw new Error(CONNECTION_CHANGED);
-    return this.usage.readReport({ ...request, bots: this.state.bots.map((bot) => bot.id) });
+    return this.usage.readReport(
+      { ...request, bots: this.state.bots.map((bot) => bot.id) },
+      current,
+    );
   }
 
   /** Read the provider limits for this screen without starting the desktop's poll or keeping the answer. */
