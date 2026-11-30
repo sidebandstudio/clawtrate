@@ -128,10 +128,13 @@ export function useAllSettingsPart({
   connection,
   info,
   announce,
+  active = true,
 }: {
   connection: ConnectionState;
   info: HostInfo;
   announce: (text: string) => void;
+  /** The part is the one shown: only then is the gateway asked. */
+  active?: boolean;
 }): { body: ReactNode; foot: ReactNode } {
   const bridge = useBridge();
   const settings = useClawtrateState().gatewaySettings;
@@ -164,11 +167,11 @@ export function useAllSettingsPart({
   };
   // Asked again as the person types, on a new connection, and once a write has read back.
   useEffect(() => {
-    if (connection.status !== "connected") return;
+    if (!active || connection.status !== "connected") return;
     const timer = setTimeout(() => void search(query), SEARCH_REST_MS);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, hello, connection.status, saved]);
+  }, [active, query, hello, connection.status, saved]);
 
   const change = async (row: SettingRow, value: SettingValue) => {
     const problem = settingProblem(row, value);

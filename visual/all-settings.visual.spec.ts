@@ -84,7 +84,7 @@ test.describe("All OpenClaw settings in the fixture", () => {
       }),
     ]);
     // Each waiting row says so.
-    await expect(page.getByText("Waiting to be saved")).toHaveCount(2);
+    await expect(page.getByText("Waiting to be saved", { exact: true })).toHaveCount(2);
   });
 
   test("a secret shows only that it is set; every other kind shows its value and offers nothing", async ({
@@ -97,6 +97,28 @@ test.describe("All OpenClaw settings in the fixture", () => {
     await expect(page.getByTestId("all-gateway-port-value")).toHaveText("18790");
     await expect(page.getByTestId("all-gateway-port-control")).toHaveCount(0);
     await expect(page.getByText("Changed in Models")).toBeVisible();
+  });
+
+  test("the gateway's settings are read only once their tab is chosen", async ({ page }) => {
+    await openFixture(page, ADMIN);
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "OpenClaw", exact: true }).click();
+    await expect(settings.getByRole("tab", { name: "Models" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await page.waitForTimeout(500);
+    const searches = () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as { clawtrateFixture: { sent: Array<Record<string, unknown>> } }
+          ).clawtrateFixture.sent.filter((each) => each.type === "searchGatewaySettings").length,
+      );
+    expect(await searches()).toBe(0);
+    await settings.getByRole("tab", { name: "All OpenClaw settings" }).click();
+    await expect.poll(searches).toBe(1);
   });
 
   test("a search that finds nothing says so in one line", async ({ page }) => {
