@@ -707,6 +707,40 @@ export function createSecureCredentials(options: {
         });
         if (shouldRetire) await retireEarlier();
       },
+      // The record and the settings as of one moment, kept in this process only, and a restore
+      // that commits exactly them again: an undo of writes made since, an earlier build's token
+      // they retired included. Nothing of them is logged.
+      savepoint: async () => {
+        let kept: {
+          credentials: Credentials;
+          settings: Record<string, string>;
+          typed: typeof typed;
+        } | null = null;
+        await queued(async () => {
+          const current = await mode();
+          if (current.kind === "locked") throw current.error;
+          kept = {
+            credentials:
+              current.kind === "secure" ? current.sealed.credentials : current.credentials,
+            settings,
+            typed,
+          };
+        });
+        const point = kept!;
+        return () =>
+          queued(async () => {
+            const current = await mode();
+            if (current.kind === "locked") throw current.error;
+            if (current.kind === "session") current.credentials = point.credentials;
+            else if (current.sealed.credentials !== point.credentials) {
+              const sealed = { ...current.sealed, credentials: point.credentials };
+              await commit(sealed);
+              current.sealed = sealed;
+            }
+            if (settings !== point.settings) await keepSettings(point.settings, point.typed);
+            else typed = point.typed;
+          });
+      },
       delete: async (key) => {
         if (isCredentialKey(key))
           return change((current) =>

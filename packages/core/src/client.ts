@@ -1366,9 +1366,13 @@ type ExternalSetupCode = {
   stop?: () => void;
 };
 
-/** Whether a code attempt has ended or may no longer go on; a no from its guard stops it. */
+/**
+ * Whether a code attempt has ended or may no longer go on; a no from its guard stops it. A
+ * committed attempt is over: the connection is an ordinary one, and nothing of the attempt is
+ * consulted any more.
+ */
 function externalHalted(external: ExternalSetupCode | undefined): boolean {
-  if (!external) return false;
+  if (!external || external.committed) return false;
   if (external.signal.aborted) return true;
   if (external.allowed && !external.allowed()) {
     external.stop?.();
@@ -3170,25 +3174,30 @@ export class ClawtrateClient {
   async disconnect(gatewayUrl?: string, selection?: number): Promise<void> {
     const asked = ++this.selectionAsked;
     // Leaving a code attempt that hasn't committed ends it now, before this waits its turn: a
-    // pairing being written meanwhile sees it at its next write and removes what it stored.
+    // pairing being written meanwhile sees it at its next write and removes what it stored. Only a
+    // Disconnect of that attempt's own address and selection: one meant for another leaves it alone.
     const attempt = this.setupIntent?.external;
-    if (attempt && !attempt.committed) attempt.stop?.();
+    const ours = () =>
+      (gatewayUrl === undefined || this.settings?.url === gatewayUrl) &&
+      (selection === undefined || this.selectionApplied === selection);
+    if (attempt && !attempt.committed && ours()) attempt.stop?.();
     return this.connectionCommand(async (stops) => {
       if (!this.settings) return;
-      // That attempt's own undo, as Cancel's: nothing of it is kept, the earlier gateway selected.
-      if (attempt && !attempt.committed && this.setupIntent?.external === attempt) {
-        this.dropSetupCredentials();
-        const previous = this.replacing?.previous ?? null;
-        this.replacing = null;
-        this.selectAgain(asked, previous);
-        return;
-      }
       if (gatewayUrl !== undefined && this.settings.url !== gatewayUrl) {
         throw new GatewayChangedError();
       }
       // A cleanup for one selection never ends a later one, even of the same address.
       if (selection !== undefined && this.selectionApplied !== selection) {
         throw new GatewayChangedError();
+      }
+      // That attempt's own undo, as Cancel's: nothing of it is kept, the earlier gateway selected.
+      if (attempt && !attempt.committed && this.setupIntent?.external === attempt) {
+        attempt.stop?.();
+        this.dropSetupCredentials();
+        const previous = this.replacing?.previous ?? null;
+        this.replacing = null;
+        this.selectAgain(asked, previous);
+        return;
       }
       // Forgotten first: a gateway the host could not forget stays connected, as it stays saved,
       // and stays the selection it was. A record another client on this store saved or changed
@@ -15472,6 +15481,26 @@ export class ClawtrateClient {
     });
   }
 
+  /**
+   * The store as it is now, with a restore that puts it back exactly: the store's own savepoint,
+   * or else `keys`' values, each set back or removed as it was.
+   */
+  private async storeSavepoint(keys: readonly string[]): Promise<() => Promise<void>> {
+    const storage = this.host.storage;
+    if (storage.savepoint) return storage.savepoint();
+    const before = await Promise.all(
+      keys.map(async (key) => [key, await storage.get(key)] as const),
+    );
+    return async () => {
+      for (const [key, value] of before) {
+        const now = await storage.get(key);
+        if (now === value) continue;
+        if (value === null) await storage.delete(key);
+        else await storage.set(key, value);
+      }
+    };
+  }
+
   /** Within the connection queue, keep both records or undo the writes this attempt made. */
   private async commitExternalPairing({
     settings,
@@ -15493,7 +15522,11 @@ export class ClawtrateClient {
     const key = this.tokenKey(settings.url, staged.deviceId, staged.role);
     let wroteToken = false;
     let wroteSettings = false;
+    // What the store holds before this attempt's first write, for an undo that leaves it exactly
+    // so (in this process only, never logged).
+    let restore: (() => Promise<void>) | null = null;
     try {
+      restore = await this.storeSavepoint([key, SETTINGS_KEY]);
       // Each write is asked for with no wait between the attempt's guard and the write.
       if (!current()) throw new Error("The setup code was cancelled.");
       await this.writeToken(settings.url, staged.deviceId, staged.role, record);
@@ -15525,6 +15558,8 @@ export class ClawtrateClient {
         await this.host.storage.delete(key);
         this.writes.grants.delete(key);
       }
+      // Then exactly what was there before, whatever those writes changed besides.
+      if (restore) await restore();
     }
     if (!external.signal.aborted && this.setupIntent?.external === external) {
       this.pairingUnsaved();

@@ -515,3 +515,63 @@ describe("external setup codes: the attempt's guard and leaving it", () => {
       expect(client.state.connection.status === "connected").toBe(false);
     });
 });
+
+describe("external setup codes: the guard ends with the attempt, and Disconnect's scope", () => {
+  it("once paired, a dropped connection reconnects though the page that asked has gone", async () => {
+    const { client, gateway } = setup();
+    gateway.connectReply = () => ({
+      ok: true,
+      payload: helloOk([...INTERACTIVE_SCOPES], "paired-token"),
+    });
+    let here = true;
+    const routes: string[] = [];
+    const attempt = openSetupCode(client, ready(encoded().value), {
+      createSocket: (url) => (routes.push(url), gateway.createWebSocket(url)),
+      allowed: () => here,
+    });
+    expect((await attempt.result).kind).toBe("paired");
+    await until(() => client.state.connection.status === "connected");
+    await new Promise<void>((done) => setTimeout(done, 50));
+    // The page is replaced, then the socket drops: an ordinary reconnect, which asks no page.
+    here = false;
+    const opened = gateway.sockets.length;
+    gateway.dropAll();
+    await until(() => gateway.sockets.length > opened);
+    await until(() => client.state.connection.status === "connected");
+  });
+
+  it("an attempt not yet committed, the page gone, opens no socket on its retry", async () => {
+    const { client, gateway } = setup();
+    gateway.connectReply = () => refusal("PAIRING_REQUIRED", { requestId: "request-example" });
+    let here = true;
+    const attempt = openSetupCode(client, ready(encoded().value), {
+      createSocket: gateway.createWebSocket,
+      allowed: () => here,
+    });
+    await until(() => client.state.connection.status === "pairing");
+    const opened = gateway.sockets.length;
+    here = false;
+    await client.retryNow();
+    expect(await attempt.result).toEqual({ kind: "cancelled" });
+    await new Promise<void>((done) => setTimeout(done, 50));
+    expect(gateway.sockets.length).toBe(opened);
+  });
+
+  it("a Disconnect meant for another gateway leaves a code's attempt alone", async () => {
+    const { client, gateway } = setup();
+    gateway.connectReply = () => refusal("PAIRING_REQUIRED", { requestId: "request-example" });
+    const attempt = openSetupCode(client, ready(encoded().value), {
+      createSocket: gateway.createWebSocket,
+    });
+    await until(() => client.state.connection.status === "pairing");
+    await expect(client.disconnect(SECOND)).rejects.toThrow();
+    // Still waiting: neither ended nor undone.
+    let ended = false;
+    void attempt.result.then(() => (ended = true));
+    await new Promise<void>((done) => setTimeout(done, 50));
+    expect(ended).toBe(false);
+    expect(client.state.connection.status).toBe("pairing");
+    await attempt.cancel();
+    expect(await attempt.result).toEqual({ kind: "cancelled" });
+  });
+});

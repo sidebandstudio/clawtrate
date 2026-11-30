@@ -10,6 +10,13 @@ export type KeyValueStore = {
   get(key: string): Promise<string | null>;
   set(key: string, value: string): Promise<void>;
   delete(key: string): Promise<void>;
+  /**
+   * What the store holds now, kept in this process only, with a restore that puts exactly that
+   * back, side effects of later writes included (a store whose writes change other records, as
+   * the secure store's device token retires an earlier build's gateway token). Absent: the store's
+   * records are only what `set` and `delete` name, and are restored key by key.
+   */
+  savepoint?(): Promise<() => Promise<void>>;
 };
 
 /**
