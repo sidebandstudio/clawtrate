@@ -2,9 +2,11 @@
 // gateway's own schema (`config.schema`, read once per connection) as a bounded list of settings,
 // each with its label, help, group and kind, and the check a value meets before it is sent.
 //
-// A control is offered only for a switch that can hold no secret, that no other part of Clawtrate
-// writes, and that is outside the subtrees this part never changes (`closedHere`); the bridge's
-// command refuses every other change by the same function (`changeRefusal`). A row carries a value
+// A control is offered only for a switch or a closed choice that can hold no secret, that no other
+// part of Clawtrate writes, and that is outside the subtrees this part never changes
+// (`closedHere`); the bridge's command refuses every other change by the same function
+// (`changeRefusal`). A choice one of whose options looks like a link carrying a credential is
+// read-only, its options never shown. A row carries a value
 // only when it is a boolean, a number, or a closed choice's own listed value: every text, list, map
 // and object is only "set" or "not set". Whether a setting can hold a secret is decided by the
 // schema's `sensitive` mark or `url-secret` tag at the setting, above it or below it, and the key
@@ -33,8 +35,12 @@ export const MAX_INDEXED_SETTINGS = 8_000;
 export const MAX_SHOWN_SETTINGS = 40;
 /** The longest help text kept for one setting. */
 export const MAX_SETTING_HELP_CHARS = 400;
-/** The most choices kept for one setting; a setting with more is not offered. */
-export const MAX_SETTING_CHOICES = 32;
+/**
+ * The most choices kept for one setting, as many as the engine takes (`MAX_CHOICES`, a test holds
+ * them equal); a setting with more is listed with no control. A number, so it is whole whichever
+ * module loads first.
+ */
+export const MAX_SETTING_CHOICES = 64;
 /** The longest text a text control takes, whatever the schema allows. */
 export const MAX_SETTING_TEXT_CHARS = 200;
 /** Said for a change to a setting the schema read on this connection doesn't list. */
@@ -48,7 +54,7 @@ const MAX_PATTERN_CHARS = 200;
  * its pattern, and room for its field names, bounds and flags. A number, not a sum of the imported
  * bounds, so it is whole whichever module loads first; a test holds it above that sum.
  */
-export const MAX_SCHEMA_SETTING_CHARS = 4_400;
+export const MAX_SCHEMA_SETTING_CHARS = 7_000;
 /** The deepest a setting's key goes in the walk. */
 const MAX_DEPTH = 12;
 
@@ -201,6 +207,37 @@ function scalarOf(
   return null;
 }
 
+/**
+ * Whether a text looks like a link carrying a credential: a user part before its host, or a
+ * token, key, secret, password, signature or auth in its query.
+ */
+export function credentialShaped(text: string): boolean {
+  return (
+    /^[a-z][a-z0-9+.-]*:\/\/[^/?#\s]*@/i.test(text) ||
+    /^[a-z][a-z0-9+.-]*:\/\/[^?#]*\?(?:[^#]*[&;])?[^=&;#]*(?:token|key|secret|password|passwd|sig|signature|auth|credential)[^=&;#]*=/i.test(
+      text,
+    )
+  );
+}
+
+/** Whether a character is a control or a direction mark, which a choice's words never show. */
+function unshown(code: number): boolean {
+  return (
+    code <= 0x1f ||
+    (code >= 0x7f && code <= 0x9f) ||
+    code === 0x61c ||
+    code === 0x200e ||
+    code === 0x200f ||
+    (code >= 0x202a && code <= 0x202e) ||
+    (code >= 0x2066 && code <= 0x2069)
+  );
+}
+
+/** A choice's words: the schema's own value as text, without control or direction characters. */
+export function choiceWords(choice: string | number): string {
+  return [...String(choice)].filter((each) => !unshown(each.codePointAt(0)!)).join("");
+}
+
 /** A link can carry a credential in it, whatever its name: a text that is one is not offered. */
 const linkLike = (path: string, node: Record<string, unknown>) =>
   node.format === "uri" || node.format === "url" || /(?:url|uri|endpoint|webhook)$/i.test(path);
@@ -325,10 +362,13 @@ export function indexSchema(answer: unknown): { settings: SchemaSetting[]; more:
       linkLike(path, node) && (found.kind === "text" || found.kind === "list")
         ? { kind: "listed" as SettingKind, check: {} }
         : found;
+    // A choice with an option that looks like a link carrying a credential is read-only, its
+    // options never kept.
     const secret =
       sensitiveSettingPath(path) ||
       sensitiveHints.some((each) => hintCovers(each, path)) ||
-      secretNameBelow(node, path);
+      secretNameBelow(node, path) ||
+      (check.choices ?? []).some((each) => typeof each === "string" && credentialShaped(each));
     const owner = ownedElsewhere(path);
     out.push({
       path,
@@ -351,16 +391,20 @@ export function indexSchema(answer: unknown): { settings: SchemaSetting[]; more:
 
 /**
  * Why a setting gets no control here, or null when it gets one: the one rule the list and the
- * bridge's command share. Only a switch, holding no secret, that no other part of Clawtrate writes,
- * spelled as a key Clawtrate writes, outside `gateway`, `hooks`, `plugins` and the settings that
- * decide who can reach OpenClaw (`closedHere`). A setting the schema doesn't list (null) is refused.
- * Choices, numbers, texts and lists are shown and come in a later step.
+ * bridge's command share. Only a switch or a closed choice, holding no secret, that no other part
+ * of Clawtrate writes, spelled as a key Clawtrate writes, outside `gateway`, `hooks`, `plugins` and
+ * the settings that decide who can reach OpenClaw (`closedHere`). A setting the schema doesn't
+ * list (null) is refused. Numbers, texts and lists are shown and come in a later step.
  */
 export function changeRefusal(setting: SchemaSetting | null | undefined): string | null {
   if (!setting) return NOT_LISTED;
   if (setting.secret) return SECRET_REFUSED;
   if (setting.owner !== null) return `This setting is changed in ${setting.owner}.`;
-  if (settingPathProblem(setting.path) || closedHere(setting.path) || setting.kind !== "switch")
+  if (
+    settingPathProblem(setting.path) ||
+    closedHere(setting.path) ||
+    (setting.kind !== "switch" && setting.kind !== "choice")
+  )
     return CANT_CHANGE_HERE;
   return null;
 }
@@ -442,5 +486,9 @@ const NOTHING = " Nothing was changed.";
 /** What is wrong with a value for a setting, in a person's words; null when it may be sent. */
 export function settingProblem(setting: SchemaSetting, value: SettingValue): string | null {
   if (!offered(setting)) return "This setting can't be changed here." + NOTHING;
-  return fitsControl({ kind: "switch" }, value) ? null : "Choose on or off." + NOTHING;
+  if (setting.kind === "switch")
+    return fitsControl({ kind: "switch" }, value) ? null : "Choose on or off." + NOTHING;
+  return fitsControl({ kind: "choice", choices: setting.check.choices ?? [] }, value)
+    ? null
+    : "Choose one of the offered values." + NOTHING;
 }

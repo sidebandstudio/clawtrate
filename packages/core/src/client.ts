@@ -471,6 +471,8 @@ import {
   type SidebarState,
 } from "./sidebar.ts";
 import {
+  CANT_CHANGE_HERE,
+  fitsControl,
   GatewaySettingsEngine,
   initialGatewaySettings,
   type ReadValue,
@@ -9347,9 +9349,24 @@ export class ClawtrateClient {
    * Why All OpenClaw settings may not change `path`, by the rule its rows were offered by
    * (`changeRefusal`) and the schema read on the connection the screen showed; null when it may.
    */
-  async gatewaySettingRefusal(path: string, stamp: SettingsStamp): Promise<string | null> {
+  async gatewaySettingRefusal(
+    path: string,
+    stamp: SettingsStamp,
+    value?: SettingValue,
+  ): Promise<string | null> {
     const guard = await this.requireShownConnection(stamp);
-    return changeRefusal(await this.gatewaySettings.listed(path, guard));
+    const setting = await this.gatewaySettings.listed(path, guard);
+    const refused = changeRefusal(setting);
+    if (refused || value === undefined) return refused;
+    // A switch takes `true` or `false`, a choice one of its listed values; nothing else.
+    return fitsControl(
+      setting!.kind === "switch"
+        ? { kind: "switch" }
+        : { kind: "choice", choices: setting!.check.choices ?? [] },
+      value,
+    )
+      ? null
+      : CANT_CHANGE_HERE;
   }
 
   /** Discard every waiting edit; nothing is written. */

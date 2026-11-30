@@ -680,7 +680,10 @@ export class GatewaySettingsEngine {
       typeof each === "boolean" ||
       (typeof each === "number" && Number.isFinite(each)) ||
       (typeof each === "string" && each.length <= MAX_SETTING_LABEL_CHARS);
-    if (!plain(value) || (shown.set && !plain(shown.value))) throw new Error(CANT_CHANGE_HERE);
+    // "Holds something else" (`OTHER_VALUE`) is what a row shows of a value that is neither: a
+    // choice made from it replaces it.
+    if (!plain(value) || (shown.set && !shown.other && !plain(shown.value)))
+      throw new Error(CANT_CHANGE_HERE);
     // A setting the schema or OpenClaw's key-name rules mark a secret: refused on the setting.
     if (sensitiveSettingPath(path)) throw new Error(SECRET_REFUSED);
     if (this.writing || this.saveUnderWay()) throw new Error(SAVE_UNDER_WAY);
@@ -698,16 +701,17 @@ export class GatewaySettingsEngine {
     if (hint.path !== path) throw new Error(CANT_CHANGE_HERE);
     if (hint.sensitive) throw new Error(SECRET_REFUSED);
     const current = valueAt(read.config, path);
-    // A switch or a choice, by its own schema node, and every value of it here one it takes: what
-    // the screen showed, what is sent and what OpenClaw holds now.
+    // A switch or a choice, by its own schema node, and what is sent one of the values it takes,
+    // by this fresh lookup's own list. What the screen showed is one of them or "something else";
+    // what OpenClaw holds now is compared as the foot keeps it (`keptValue`).
     const control = hint.control;
     if (
       !control ||
       !fitsControl(control, value) ||
-      (shown.set && !fitsControl(control, shown.value)) ||
-      (current.set && !fitsControl(control, current.value))
+      (shown.set && !shown.other && !fitsControl(control, shown.value))
     )
       throw new Error(CANT_CHANGE_HERE);
+    const kept = keptValue(current, control);
     beforeSend?.(false);
     if (this.resets !== resets) throw new Error("The connection changed before saving.");
     // A newer edit of this setting arrived while this one looked it up: it has the say.
@@ -721,7 +725,7 @@ export class GatewaySettingsEngine {
     const restart = reloadOff || (hint.kind !== "hot" && hint.kind !== "none");
     if (!restart) {
       // Written at once, so only from what the screen showed: another device's value isn't lost.
-      if (!sameValue(current, shown)) throw new Error(CHANGED_SINCE_SHOWN);
+      if (!sameValue(kept, shown)) throw new Error(CHANGED_SINCE_SHOWN);
       if (this.writing || this.saveUnderWay()) throw new Error(SAVE_UNDER_WAY);
       this.writing = true;
       let id: string | null;
@@ -748,8 +752,7 @@ export class GatewaySettingsEngine {
     // The baseline is what the person saw: the gateway's value now never takes its place.
     const baseline = earlier?.baseline ?? shown;
     // What another device holds there now is kept only as a switch's or a listed choice's value.
-    const since =
-      earlier?.since ?? (sameValue(current, baseline) ? undefined : keptValue(current, control));
+    const since = earlier?.since ?? (sameValue(kept, baseline) ? undefined : kept);
     const back = sameValue({ value, set: value !== null }, baseline);
     if (!earlier && back) return "unstaged";
     if (!earlier && staged.length >= MAX_STAGED_SETTINGS)
