@@ -6,6 +6,8 @@
 // credential shows.
 
 import {
+  ADMIN_NEEDS_PROTECTED,
+  ADMIN_NEEDS_WRITE,
   ADMIN_SCOPES,
   ClawtrateClient,
   createBridgeSession,
@@ -523,6 +525,42 @@ describe("admin on request", () => {
     await sleep(150);
     expect(gateway.calls("device.scopes.requestUpgrade")).toHaveLength(2);
     expect(client.state.connection.canAdmin).toBe(false);
+    // The request ends as a failure that says why, not as one still waiting.
+    expect(client.state.connection.upgrade).toMatchObject({
+      status: "error",
+      error: ADMIN_NEEDS_WRITE,
+    });
+    expect(phoneAccess(client.state.connection, "admin")).toBe("failed");
+  });
+
+  it("F-034: at an unencrypted address a phone that writes asks for no admin, and the bar says why", async () => {
+    const { gateway } = pairingGateway({ approved: true });
+    const { client, session } = phone(gateway);
+    onTestFinished(() => client.stop());
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-1" });
+    gateway.handlers["device.scopes.requestUpgrade"] = () => ({ requestId: "up-1" });
+    gateway.handlers["device.scopes.waitUpgrade"] = () => ({
+      status: "approved",
+      requestId: "up-1",
+      deviceToken: ROTATED,
+      scopes: INTERACTIVE,
+    });
+    await client.start();
+    await client.connect({ url: PLAIN, token: SHARED });
+    await connected(client);
+    await session.apply({ type: "requestAccess" });
+    await until(
+      () => client.state.connection.canWrite && client.state.connection.status === "connected",
+    );
+    expect(accessWords(client.state.connection, undefined, "admin")).toEqual({
+      lead: "Admin access needed.",
+      rest: ` Creating a bot changes the gateway's settings, which needs admin access. ${ADMIN_NEEDS_PROTECTED}`,
+      action: null,
+    });
+    await expect(session.apply({ type: "requestAccess", tier: "admin" })).rejects.toThrow(
+      ADMIN_NEEDS_PROTECTED,
+    );
+    expect(gateway.calls("device.scopes.requestUpgrade")).toHaveLength(1);
   });
 
   it("F-034: a protected pairing can explicitly step up to admin and reconnect with the confirmed grant", async () => {

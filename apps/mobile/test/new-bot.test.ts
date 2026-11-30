@@ -98,6 +98,8 @@ async function sheet(defaultModel: string, admin = true) {
       ...initialState.connection,
       ...stamp,
       status: "connected",
+      // A protected address: the only kind at which the phone asks for admin.
+      gatewayUrl: "wss://gateway.example",
       canWrite: true,
       canAdmin: admin,
     },

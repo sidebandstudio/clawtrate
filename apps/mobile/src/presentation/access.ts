@@ -5,8 +5,10 @@
 // answering (`need: "answer"`), in the desktop card's words.
 
 import {
+  ADMIN_NEEDS_PROTECTED,
   ADMIN_SCOPE,
   INTERACTIVE_SCOPES,
+  protectedGatewayUrl,
   QUESTIONS_SCOPE,
   scopeSatisfied,
   WRITE_SCOPE,
@@ -157,12 +159,17 @@ function wordsFor(connection: ConnectionState, work: string, need: Need): Access
     case "writes":
       return null;
     case "reads":
-      if (need === "admin")
+      if (need === "admin") {
+        // Core asks for admin only at a protected address (its approval carries the credential).
+        const encrypted = protectedGatewayUrl(connection.gatewayUrl ?? "");
         return {
           lead: canWrite(connection) ? "Admin access needed." : "Read-only.",
-          rest: " Creating a bot changes the gateway's settings, which needs admin access. What you chose stays here while you ask.",
-          action: canWrite(connection) ? "Request admin access" : null,
+          rest: encrypted
+            ? " Creating a bot changes the gateway's settings, which needs admin access. What you chose stays here while you ask."
+            : ` Creating a bot changes the gateway's settings, which needs admin access. ${ADMIN_NEEDS_PROTECTED}`,
+          action: canWrite(connection) && encrypted ? "Request admin access" : null,
         };
+      }
       return {
         lead: "Read-only.",
         rest: ` You can follow ${work} here.`,

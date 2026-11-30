@@ -777,7 +777,10 @@ export const FULL_PAIRING_LIMIT =
   "This device's full pairing holds what the gateway granted; it asks for no more.";
 
 /** Why a client with `adminOnRequest` asks for admin only while its connection writes. */
-const ADMIN_NEEDS_WRITE = "Connect with write access before asking for admin access.";
+export const ADMIN_NEEDS_WRITE = "Connect with write access before asking for admin access.";
+
+/** Why a client with `adminOnRequest` asks for admin only at a protected address. */
+export const ADMIN_NEEDS_PROTECTED = "Admin access needs an encrypted address.";
 
 /**
  * The person's answer to the offer of full control, per device and gateway endpoint: asked
@@ -3803,8 +3806,8 @@ export class ClawtrateClient {
       throw new Error("This host asks for no admin or device access.");
     if (this.options.adminOnRequest && tier === "pairing")
       throw new Error("This host asks for no device access.");
-    if (this.options.adminOnRequest && tier === "admin" && !this.holds(WRITE_SCOPE))
-      throw new Error(ADMIN_NEEDS_WRITE);
+    const adminRefusal = this.adminRefusal(tier);
+    if (adminRefusal) throw new Error(adminRefusal);
     // A full pairing's grant is the gateway's limit, a narrower one too: nothing asks again,
     // whatever calls this (setup-effortless.md §2).
     if (this.holdsFullPairing() && !this.canStepUpToAdmin(tier))
@@ -4044,6 +4047,18 @@ export class ClawtrateClient {
     }));
   }
 
+  /**
+   * Why a client with `adminOnRequest` can't ask for admin on this connection now, or null: it
+   * asks only while it writes, and only at a protected address, since an approval sends the
+   * admin credential back over this connection.
+   */
+  private adminRefusal(tier: string): string | null {
+    if (!this.options.adminOnRequest || tier !== "admin") return null;
+    if (!this.holds(WRITE_SCOPE)) return ADMIN_NEEDS_WRITE;
+    if (!protectedGatewayUrl(this.settings?.url ?? "")) return ADMIN_NEEDS_PROTECTED;
+    return null;
+  }
+
   private canStepUpToAdmin(tier: string): boolean {
     return this.options.adminOnRequest === true && tier === "admin" && this.holds(WRITE_SCOPE);
   }
@@ -4059,15 +4074,12 @@ export class ClawtrateClient {
       for (const waiter of waiters) waiter.reject(new Error(FULL_PAIRING_LIMIT));
       return;
     }
-    // Admin is asked for only while the connection writes (`adminOnRequest`): a request resumed
-    // on a connection that came back without write ends here and asks for nothing.
-    if (this.options.adminOnRequest && this.upgradeTier === "admin" && !this.holds(WRITE_SCOPE)) {
+    // Admin is asked for only while the connection writes, at a protected address
+    // (`adminOnRequest`): a request resumed without either ends here, says why, and asks for nothing.
+    const adminRefusal = this.adminRefusal(this.upgradeTier);
+    if (adminRefusal) {
       if (!this.upgradeWanted) return;
-      this.upgradeWanted = false;
-      this.pairingWanted = false;
-      const waiters = this.accessWaiters;
-      this.accessWaiters = [];
-      for (const waiter of waiters) waiter.reject(new Error(ADMIN_NEEDS_WRITE));
+      this.failAccess(new AccessRequestError("error", adminRefusal), adminRefusal);
       return;
     }
     const protocol = this.protocol;
@@ -4294,10 +4306,10 @@ export class ClawtrateClient {
     this.setUpgrade(initialScopeUpgrade);
   }
 
-  private failAccess(error: AccessRequestError): void {
+  private failAccess(error: AccessRequestError, shown = error.message): void {
     this.upgradeWanted = false;
     this.pairingWanted = false;
-    this.setUpgrade({ status: error.status, error: error.message });
+    this.setUpgrade({ status: error.status, error: shown });
     const waiters = this.accessWaiters;
     this.accessWaiters = [];
     for (const waiter of waiters) waiter.reject(error);
