@@ -1,8 +1,10 @@
 // A bot's task list (visual-language.md, section 12): the bot's avatar and name,
 // then its task rows at touch size with the title, the time and at most one
-// mark. Back returns to Home. "New task" needs a connection that writes, which
-// this build does not ask for, so it is not shown. Beside the chat (iPhone Duo
-// unfolded), the open task's row is marked as the selected one.
+// mark. Back returns to Home. "New task", shown only where the connection
+// writes, opens the bot's empty chat. Beside the chat (iPhone Duo unfolded),
+// the open task's row is marked as the selected one. Touching and holding a
+// task offers its actions, and the bot's archived tasks are under the list,
+// where the connection writes (components/TaskActions.tsx).
 
 import type { Bot, ClawtrateState } from "@clawtrate/core";
 import { noTasksBody, TASK_WORDS } from "../presentation/summary.ts";
@@ -11,9 +13,11 @@ import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Avatar } from "../components/Avatar.tsx";
 import { StateMark } from "../components/StateMark.tsx";
+import { useTaskActions } from "../components/TaskActions.tsx";
 import { BackButton, Top } from "../components/Top.tsx";
-import { Txt, UnreadDot } from "../components/ui.tsx";
-import { TASKS_FAILED, taskRows } from "../lists.ts";
+import { Button, Txt, UnreadDot } from "../components/ui.tsx";
+import { COMPOSER_WORDS } from "../presentation/composer.ts";
+import { TASKS_FAILED, taskRows, unreadSeenOnPhone, type TaskRow } from "../lists.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 
@@ -25,6 +29,8 @@ export function BotTasks({
   openKey = null,
   onBack,
   onOpenTask,
+  onNewTask,
+  onTaskGone = () => {},
 }: {
   state: ClawtrateState;
   bot: Bot;
@@ -34,12 +40,23 @@ export function BotTasks({
   openKey?: string | null;
   onBack: () => void;
   onOpenTask: (key: string) => void;
+  /** Open a new task's chat; absent where the connection does not write. */
+  onNewTask?: (() => void) | undefined;
+  /** This phone archived or deleted the task whose chat is open: back to the list. */
+  onTaskGone?: (key: string) => void;
 }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
   const current = state.connection.status === "connected" && state.discovery.status === "ready";
-  const rows = taskRows(state.tasksByBot[bot.id] ?? [], seen, now, current);
+  const rows = taskRows(
+    state.tasksByBot[bot.id] ?? [],
+    seen,
+    now,
+    current,
+    unreadSeenOnPhone(state, seen),
+  );
   const stack = stacked(useWindowDimensions().fontScale);
+  const actions = useTaskActions({ state, bot, now, openKey, onTaskGone });
   return (
     <SafeAreaView edges={["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
       <Top
@@ -50,6 +67,8 @@ export function BotTasks({
       <ScrollView
         testID={`bot-tasks-${redact(bot.id)}`}
         accessibilityLabel={redact(`${bot.name}'s tasks`)}
+        onScroll={actions.scrolled}
+        scrollEventThrottle={100}
         contentContainerStyle={{ paddingHorizontal: S["space-2"], paddingBottom: S["space-8"] }}
       >
         <View style={{ alignItems: "center", gap: S["space-2"], paddingVertical: S["space-4"] }}>
@@ -62,14 +81,27 @@ export function BotTasks({
               {redact(bot.theme)}
             </Txt>
           )}
+          {onNewTask && (
+            <Button
+              testID="new-task-button"
+              label={COMPOSER_WORDS.newTask}
+              variant="primary"
+              style={{ alignSelf: "center", minHeight: TOUCH.taskRow }}
+              onPress={onNewTask}
+            />
+          )}
         </View>
         {rows.map((row) => (
           <Pressable
             key={row.task.key}
             testID={`task-${redact(row.task.key)}`}
             accessibilityRole="button"
-            accessibilityLabel={redact(row.spoken)}
-            accessibilityState={{ selected: row.task.key === openKey }}
+            accessibilityLabel={redact(spokenWith(row, actions.title(row.task)))}
+            accessibilityState={{
+              selected: row.task.key === openKey,
+              busy: actions.busy(row.task.key),
+            }}
+            {...actions.row(row.task, row.unread)}
             onPress={() => onOpenTask(row.task.key)}
             style={({ pressed }) => ({
               minHeight: TOUCH.taskRow,
@@ -93,7 +125,7 @@ export function BotTasks({
                 color={row.unread || row.state === "working" ? "text" : "text-muted"}
                 numberOfLines={stack ? undefined : 1}
               >
-                {redact(row.title)}
+                {redact(actions.title(row.task))}
               </Txt>
               {stack && row.time !== "" && (
                 <Txt
@@ -138,7 +170,15 @@ export function BotTasks({
               {TASK_WORDS.loading}
             </Txt>
           ))}
+        {actions.notice}
+        {actions.archived}
       </ScrollView>
+      {actions.sheet}
     </SafeAreaView>
   );
+}
+
+/** A row's accessible name with the title it shows: a rename sent from here, at once. */
+function spokenWith(row: TaskRow, title: string): string {
+  return title === row.title ? row.spoken : title + row.spoken.slice(row.title.length);
 }

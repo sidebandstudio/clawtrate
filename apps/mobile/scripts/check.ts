@@ -14,6 +14,7 @@
 // Arguments after the command go to Vitest (`pnpm mobile:check --bail=1`).
 // CLAWTRATE_IOS_DEVICE_TYPE and CLAWTRATE_IOS_RUNTIME choose another device;
 // on an iPhone Duo the checks written for it run too (docs/development/ios.md).
+// The checks and the device run in one time zone and locale, whatever the shell's (pin.ts).
 
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, readdirSync, rmSync } from "node:fs";
@@ -21,6 +22,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readDevConnection } from "../../desktop/src/host/runtime.ts";
+import { bootDevice, installApp, type SimctlRun } from "./boot.ts";
 import { APP_PATH, BUILD_DIR, BUNDLE_ID } from "./build.ts";
 import {
   deviceName,
@@ -34,6 +36,14 @@ import {
   writeRecord,
   type CheckRecord,
 } from "./check-run.ts";
+import {
+  CHECKS_ENV,
+  checksSetting,
+  deviceSetting,
+  pinDiffers,
+  pinLocale,
+  SIMULATOR_ENV,
+} from "./pin.ts";
 import { findDeveloperDir } from "./xcode.ts";
 
 const REPO = join(import.meta.dirname, "../../..");
@@ -103,14 +113,19 @@ function chooseDevice(env: NodeJS.ProcessEnv): { runtime: string; type: string; 
 }
 
 function devGateway(...args: string[]): number {
-  return (
-    spawnSync(process.execPath, [join(REPO, "tools/dev-gateway/src/cli.ts"), ...args], {
+  const result = spawnSync(
+    process.execPath,
+    [join(REPO, "tools/dev-gateway/src/cli.ts"), ...args],
+    {
       cwd: REPO,
       // The approved workspace listing in the seed fixture uses byte order.
       env: { ...process.env, LC_ALL: "C" },
       stdio: "inherit",
-    }).status ?? 1
+    },
   );
+  // A tool that never started printed nothing of its own, so say why here.
+  if (result.error) console.error(`pnpm dev-gateway ${args[0]}: ${result.error.message}`);
+  return result.status ?? 1;
 }
 
 /** A loopback port nothing listens on, for what must not reach the network. */
@@ -121,6 +136,12 @@ async function closedPort(): Promise<number> {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   return port;
 }
+
+/**
+ * A cleanup command's limit, after which it is killed outright, so that a hung CoreSimulator can't
+ * hold the job in its cleanup. The shutdown and the delete took up to 3 min 37 s together on CI.
+ */
+const CLEANUP = { timeout: 6 * 60_000, killSignal: "SIGKILL" } as const;
 
 /**
  * Remove what a record names, each only once it is proven the run's own: the
@@ -157,15 +178,24 @@ function clean(record: CheckRecord, env: NodeJS.ProcessEnv): boolean {
         const shut = spawnSync("xcrun", ["simctl", "shutdown", found.udid], {
           env,
           encoding: "utf8",
+          ...CLEANUP,
         });
         if (shut.status !== 0) {
-          console.error(`Could not shut down ${found.name}: ${shut.stderr.trim()}`);
+          console.error(
+            `Could not shut down ${found.name}: ${shut.error?.message ?? shut.stderr.trim()}`,
+          );
           ok = false;
         }
       }
-      const gone = spawnSync("xcrun", ["simctl", "delete", found.udid], { env, encoding: "utf8" });
+      const gone = spawnSync("xcrun", ["simctl", "delete", found.udid], {
+        env,
+        encoding: "utf8",
+        ...CLEANUP,
+      });
       if (gone.status !== 0) {
-        console.error(`Could not delete ${found.name} (${found.udid}): ${gone.stderr.trim()}`);
+        console.error(
+          `Could not delete ${found.name} (${found.udid}): ${gone.error?.message ?? gone.stderr.trim()}`,
+        );
         ok = false;
       } else console.log(`Removed the Simulator device ${found.name}.`);
     }
@@ -185,7 +215,7 @@ export async function main(): Promise<number> {
   if (!existsSync(APP_PATH))
     throw new Error(`There is no build at ${APP_PATH}. Run pnpm mobile:build first.`);
   const developerDir = findDeveloperDir();
-  const env: NodeJS.ProcessEnv = { ...process.env, DEVELOPER_DIR: developerDir };
+  const env: NodeJS.ProcessEnv = { ...process.env, DEVELOPER_DIR: developerDir, ...SIMULATOR_ENV };
   const { maestro, javaHome } = tools(env);
 
   const previous = readRecord(RECORD);
@@ -233,20 +263,33 @@ export async function main(): Promise<number> {
     record.device = simctl(env, "create", name, choice.type, choice.runtime).trim();
     writeRecord(RECORD, record);
     console.log(`Device: ${name} (${choice.label}), ${record.device}`);
-    simctl(env, "boot", record.device);
-    execFileSync("xcrun", ["simctl", "bootstatus", record.device, "-b"], {
-      env,
-      stdio: "inherit",
-    });
-    simctl(env, "ui", record.device, "appearance", "light");
-    simctl(env, "install", record.device, APP_PATH);
+    // Killed outright at its limit: a hung simctl may ignore SIGTERM, and spawnSync would wait.
+    const within: SimctlRun = (args, limitMs) =>
+      spawnSync("xcrun", ["simctl", ...args], {
+        env,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: limitMs,
+        killSignal: "SIGKILL",
+      });
+    bootDevice(record.device, ["ui", record.device, "appearance", "light"], within);
+    // Before the app is installed: the device's locale, then both sides' zone and locale compared.
+    pinLocale(record.device, within);
+    const checks = checksSetting({ ...env, ...CHECKS_ENV });
+    const differs = pinDiffers(checks, deviceSetting(record.device, within));
+    if (differs) throw new Error(differs);
+    console.log(
+      `Time zone and locale, on the checks and the Simulator: ${checks.zone}, ${checks.locale}`,
+    );
+    // Timed apart from the appearance command, which `bootDevice` times, so CI shows each.
+    installApp(record.device, APP_PATH, within);
     if (stopping) return 130;
 
     console.log(
       `Starting the development gateway instance ${record.instance} (it seeds its bots; a few minutes)…`,
     );
     if (devGateway("start", "--instance", record.instance, "--run-id", run) !== 0)
-      throw new Error("The development gateway did not start.");
+      throw new Error("pnpm dev-gateway start failed; its output above says which step.");
     const gateway = readDevConnection(REPO, { instance: record.instance });
     if (!gateway) throw new Error(`The instance ${record.instance} is not running.`);
     const driverEnv = maestroEnv(await closedPort());
@@ -262,6 +305,7 @@ export async function main(): Promise<number> {
         detached: true,
         env: {
           ...env,
+          ...CHECKS_ENV,
           ...driverEnv,
           JAVA_HOME: javaHome,
           CLAWTRATE_IOS_MAESTRO: maestro,

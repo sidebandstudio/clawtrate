@@ -21,6 +21,15 @@ const ALLOWED: Record<string, string> = {
   // Static: built once from constants, never grown.
   "packages/core/src/memory.ts:ROOT_MEMORY": "static, two workspace filenames",
   "packages/core/src/bot-names.ts:PLACEHOLDERS": "static, the template's two name placeholders",
+  "packages/core/src/bot-names.ts:QUIET_TOOLS":
+    "static, the tools whose result is no outside content",
+  "packages/core/src/bot-names.ts:FILE_TOOLS": "static, the file tools a source is named for",
+  "packages/core/src/bot-names.ts:CONVERSATION_TOOLS":
+    "static, the tools that return another conversation's history or results",
+  "packages/core/src/bot-names.ts:NAME_WRITES": "static, the tools that write the name line",
+  "packages/core/src/bot-names.ts:SOURCES": "static, the five sources a record entry may name",
+  "packages/core/src/bot-names.ts:WHOSE":
+    "static, the three classifications a record entry may hold",
   "packages/core/src/send-marker.ts:ABORT_WORDS": "static, the gateway's 43 stop words",
   "packages/core/src/send-marker.ts:MARKER_SENTENCES": "static, the marker's two sentences",
   "packages/core/src/task-names.ts:NAMING_MODELS":
@@ -103,6 +112,10 @@ const ALLOWED: Record<string, string> = {
     "the words for those steps, one each, gone when it returns",
   "packages/core/src/accounts-engine.ts:readAll>sent":
     "one accounts read's number per listed bot, as its request was sent, at most `MAX_BOTS`, gone when it returns",
+  "packages/core/src/accounts-engine.ts:readViews>views":
+    "one accounts read's view per listed bot, at most `MAX_BOTS`, gone when it returns",
+  "packages/core/src/accounts-engine.ts:writeModel>paths":
+    "one model write's replaced paths, one, gone when it returns",
   "packages/core/src/scopes.ts:IMPLIED_BY_WRITE": "static, the scopes write implies",
   "packages/core/src/state-bounds.ts:SESSION_ROW_FIELDS": "static, the twenty-one fields read",
   "packages/core/src/state-bounds.ts:SESSION_ROW_IDS": "static, five field names",
@@ -149,6 +162,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/accounts.ts:initialAccountsState.modelsCut":
     "static, an empty list copied on write",
   "packages/core/src/accounts.ts:initialAccountsState.bindings":
+    "static, an empty list copied on write",
+  "packages/core/src/accounts.ts:initialAccountsState.modelsRefused":
     "static, an empty list copied on write",
   "packages/core/src/usage.ts:initialUsage.budgets": "static, an empty list copied on write",
   "packages/core/src/usage.ts:initialUsage.counts": "static, an empty list copied on write",
@@ -200,6 +215,8 @@ const ALLOWED: Record<string, string> = {
     "one hello; the gateways named by the access waiters it grants, at most `MAX_ACCESS_WAITERS`, dropped once its identity answers",
   "packages/core/src/client.ts:botDeleteContext>listedUnder":
     "one delete; the bot each listed task is under as the delete is sent, at most `MAX_LISTED_TASKS`, dropped with the context",
+  "packages/core/src/client.ts:readTranscript>settled":
+    "one history read; its skill notes' verdicts, at most `MAX_SKILL_VERDICTS`, then the task's `skillVerdicts` value, counted there",
   "packages/core/src/client.ts:readRecipientRuns>inferred":
     "one history read; the run ids whose end that read does not establish, at most 40 messages' runs, dropped when it returns",
   // The renderer's side of the web bridge, in a browser tab, not the host.
@@ -216,6 +233,8 @@ const ALLOWED: Record<string, string> = {
     "one bridge session per open window, removed when it closes",
   "apps/desktop/src/web-host/server.ts:<anonymous>>chunks":
     "one upload's body while it arrives, within its declared length, dropped at the deadline",
+  "apps/desktop/src/web-host/server.ts:startWebHost>ownOrigins":
+    "a private host's own origins, set once when it listens: at most three",
   // The SSH transport of "Another computer".
   "apps/desktop/src/main/ssh/forward.ts:BACKOFF_MS": "static, five delays",
   "apps/desktop/src/main/update/feed.ts:FILE_KEYS": "static, the three artifacts a feed names",

@@ -714,6 +714,8 @@ test.describe("question cards", () => {
         key: "agent:otto:transcode-cache",
         questionId: QUESTION_ID,
         answers: { keep_cache: [{ option: 0 }] },
+        // Where the card was drawn (#1255).
+        stamp: { gatewayId: expect.any(String), target: 0 },
       },
     ]);
   });
@@ -839,6 +841,7 @@ test.describe("question cards", () => {
       type: "dismissQuestion",
       key: "agent:otto:transcode-cache",
       questionId: QUESTION_ID,
+      stamp: { gatewayId: expect.any(String), target: 0 },
     });
     expect((await transcript(page)).runs[0]!.state).toBe("running");
   });
@@ -1259,7 +1262,7 @@ test.describe("Messaged cards", () => {
     };
     expect(await word("messaged-recipient-stopped")).toBe("Recipient stopped");
     expect(await word("messaged-recipient-waiting")).toBe("Recipient waiting");
-    expect(await word("messaged-no-reply")).toBe("No reply yet");
+    expect(await word("messaged-no-reply")).toBe("Finished");
     expect(await word("messaged-recipient-failed")).toBe("Recipient failed");
   });
 

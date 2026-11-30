@@ -83,6 +83,16 @@ export type ArchivedList = { tasks: ArchivedTask[]; more: boolean };
 /** What an archive refused because the task is working says; it crosses the bridge as a message. */
 export const ACTIVE_RUN_MESSAGE = "This task is still working. Stop it first.";
 
+/**
+ * What a Delete refused after its archive step went through says first, once the gateway's own
+ * row shows the same session archived: the task is archived now, and where to try again. It
+ * crosses the bridge as a message.
+ */
+export const ARCHIVED_NOT_DELETED = "It is archived now: delete it from Archived to try again.";
+/** What it says when the gateway's row shows neither: its answer lost, or another session there. */
+export const DELETE_NOT_CONFIRMED =
+  "The gateway didn't confirm the delete. Look under Archived before you try again.";
+
 export class ActiveRunError extends Error {
   constructor() {
     super(ACTIVE_RUN_MESSAGE);
@@ -167,7 +177,7 @@ export function archivedListParams(botId: string): Record<string, unknown> {
 export function mapArchivedRow(
   row: RawRecord,
   botId: string,
-  firstMessageTitle?: (key: string) => string | null,
+  firstMessageTitle?: (key: string, row: RawRecord) => string | null,
 ): ArchivedTask | null {
   if (row.archived !== true) return null;
   // The task list's own mapping refuses archived rows; read the rest the same way.
@@ -175,7 +185,7 @@ export function mapArchivedRow(
   const key = sessionRowKey(row);
   const task = mapSessionRow(
     { ...row, archived: false },
-    { firstMessage: key ? (firstMessageTitle?.(key) ?? null) : null },
+    { firstMessage: key ? (firstMessageTitle?.(key, row) ?? null) : null },
   );
   if (!task || task.botId !== botId) return null;
   const archivedAt = typeof row.archivedAt === "number" ? row.archivedAt : null;
@@ -202,8 +212,11 @@ export async function listArchived(
   options: {
     showChannelChats?: boolean;
     showOtherToolSessions?: boolean;
-    /** The title a task's first message makes, as the task list has it (`taskTitle`). */
-    firstMessageTitle?: (key: string) => string | null;
+    /**
+     * The title a task's first message makes, as the task list has it (`taskTitle`), for the row's
+     * session: none for another session under the key.
+     */
+    firstMessageTitle?: (key: string, row: RawRecord) => string | null;
   } = {},
 ): Promise<ArchivedList> {
   const tasks: ArchivedTask[] = [];
@@ -445,6 +458,19 @@ export async function deleteTask(ctx: TaskActionContext, key: string): Promise<v
   if (!row) return;
   if (isActive(row)) row = await stopAndSettle(ctx, key);
   const sessionId = sessionIdOf(row, key);
-  if (row.archived !== true) await call(ctx, "sessions.patch", archiveParams(key, sessionId, true));
-  await call(ctx, "sessions.delete", deleteParams(key, sessionId));
+  if (row.archived === true)
+    return void (await call(ctx, "sessions.delete", deleteParams(key, sessionId)));
+  await call(ctx, "sessions.patch", archiveParams(key, sessionId, true));
+  try {
+    await call(ctx, "sessions.delete", deleteParams(key, sessionId));
+  } catch (error) {
+    // What happened, as the gateway's own row says now: gone, it was deleted and its answer lost.
+    const now = await describe(ctx, key).catch(() => undefined);
+    if (now === null) return;
+    const archived = now?.archived === true && now.sessionId === sessionId;
+    const words = archived ? ARCHIVED_NOT_DELETED : DELETE_NOT_CONFIRMED;
+    throw new Error(`${words} ${error instanceof Error ? error.message : String(error)}`, {
+      cause: error,
+    });
+  }
 }

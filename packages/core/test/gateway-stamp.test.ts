@@ -565,6 +565,40 @@ describe("a removal, a task, a bot's model and account, a routine's switch from 
     client.stop();
   });
 
+  it("Tasks: a Restore listed on one gateway reaches neither after a switch to another with the same id, nor one behind a plain reconnect; with no stamp, as the desktop sends it, it goes", async () => {
+    // The task is archived on both, so a Restore would unarchive it on either.
+    const archived = (fake: AccountsGateway) => {
+      tasks(fake);
+      fake.gateway.handlers["sessions.describe"] = () => ({
+        session: { key: KEY, sessionId: "s-logs", status: "done", archived: true },
+      });
+    };
+    const switched = await twoGateways();
+    archived(switched.a);
+    archived(switched.b);
+    const stamp = gatewayStamp(switched.client.state.connection);
+    await switched.switchToB();
+    const viewer = createBridgeSession(switched.client);
+    await expect(viewer.apply({ type: "restoreTask", key: KEY, stamp })).rejects.toThrow(
+      CONNECTION_CHANGED,
+    );
+    expect(sentOf(switched.a, TASK_WRITES)).toEqual([]);
+    expect(sentOf(switched.b, TASK_WRITES)).toEqual([]);
+    await viewer.apply({ type: "restoreTask", key: KEY });
+    expect(sentOf(switched.b, TASK_WRITES)).toHaveLength(1);
+    switched.client.stop();
+
+    const { client, a } = await twoGateways();
+    archived(a);
+    const read = gatewayStamp(client.state.connection);
+    await replacedBehindReconnect(client, a);
+    await expect(
+      createBridgeSession(client).apply({ type: "restoreTask", key: KEY, stamp: read }),
+    ).rejects.toThrow("This change was made for another gateway, so nothing was sent.");
+    expect(sentOf(a, TASK_WRITES)).toEqual([]);
+    client.stop();
+  });
+
   it("Tasks: an archive and a delete go with no switch, and after a dropped connection's reconnect", async () => {
     const { client, a } = await twoGateways();
     tasks(a);

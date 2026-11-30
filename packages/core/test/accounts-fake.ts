@@ -674,10 +674,13 @@ export async function accountsClient(
     scopes?: readonly string[];
     gateway?: AccountsGateway;
     adminHeld?: boolean;
+    setupTokenSignIn?: boolean;
     /** Read the accounts before returning (the default). */
     read?: boolean;
     /** Leave the bots' guides on, as a new device has them (`guidesOff`). */
     guides?: boolean;
+    /** The first wait before a read is asked again (`FAST`'s unless set). */
+    readAgainMs?: number;
   } = {},
 ) {
   const fake = options.gateway ?? new AccountsGateway();
@@ -694,6 +697,10 @@ export async function accountsClient(
   const storage = options.guides ? stored : guidesOff(stored);
   const client = new ClawtrateClient(testHost(fake.gateway, storage), {
     ...FAST,
+    ...(options.readAgainMs === undefined ? {} : { readAgainMs: options.readAgainMs }),
+    ...(options.setupTokenSignIn === undefined
+      ? {}
+      : { setupTokenSignIn: options.setupTokenSignIn }),
     ...guidesOptions(storage),
   });
   await client.start();

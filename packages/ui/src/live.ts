@@ -23,6 +23,7 @@ import {
   isActive,
   runningRunId,
   questionPending,
+  steersInto,
   type OutgoingMessage,
   type Run,
   type Transcript,
@@ -471,7 +472,7 @@ export function notRunWords(
     case "model-unknown":
       return {
         title,
-        reason: `The gateway doesn't know ${bot}'s model. Choose another model.${cause.words ? ` The gateway said: ${cause.words}` : ""}`,
+        reason: `The gateway doesn't know ${bot}'s model. Choose another model.`,
         ways: ["model"],
       };
     case "no-account":
@@ -480,8 +481,18 @@ export function notRunWords(
         reason: `The gateway found no account it can use for the provider of ${bot}'s model. Add an account, or choose another model.`,
         ways: ["account", "model"],
       };
+    case "computer-use-timeout":
+      return {
+        title,
+        reason: "Codex couldn't finish checking Computer Use, so your message didn't run.",
+        ways: [],
+      };
     case "other":
-      return { title, reason: `The gateway said: ${cause.words ?? ""}`, ways: [] };
+      return {
+        title,
+        reason: "Try again, or choose another model for this bot.",
+        ways: ["model"],
+      };
     default:
       return { title, reason: "The gateway didn't say why.", ways: [] };
   }
@@ -522,6 +533,38 @@ export function userMessageAfter(
 }
 
 /**
+ * Where a finished run that history holds draws its ending and its line: before the person's
+ * next message after every message sent into it, its steers included (#1244), or last (null).
+ */
+export function endingPlace(
+  run: Run,
+  transcript: Pick<Transcript, "items" | "runs" | "steerAliases" | "queueAliases">,
+): string | null {
+  const last = steersInto(run, transcript).at(-1)?.id ?? run.anchorItemId;
+  return last === null ? null : userMessageAfter(transcript.items, last);
+}
+
+/**
+ * Steers the gateway accepted into `run` that history does not hold yet, drawn as bubbles: the
+ * run's ending is drawn under them, in the foot, until history holds them (#1244). A steer is the
+ * run's while it is an alias of the run (through a rename, `queueAliases`), or once the gateway
+ * said it joined it; one that became a run of its own is not.
+ */
+export function steersOutside(run: Run, transcript: Transcript): OutgoingMessage[] {
+  const alias = (id: string) => {
+    const target = transcript.steerAliases[id];
+    return target === undefined ? null : (transcript.queueAliases[target] ?? target);
+  };
+  return outgoingBubbles(transcript).filter(
+    (message) =>
+      message.mode === "steer" &&
+      message.status === "sent" &&
+      !transcript.runs.some((each) => each.id === message.id) &&
+      (alias(message.id) === run.id || (message.steer === "joined" && message.runId === run.id)),
+  );
+}
+
+/**
  * How a finished run ended, when the transcript says more than its text. A stop is this
  * client's only when its own Stop of that run stands (`stopRequestedAt`, cleared when the gateway
  * refused it; a typed `/stop` marks the exact runs its answer names).
@@ -543,10 +586,27 @@ export function endingOf(run: Run, _transcript?: Transcript): RunEnding | null {
     };
   }
   if (run.state === "failed") {
-    if (run.ending?.timeoutPhase)
+    const beforeRun = neverRan(run);
+    const cause = beforeRun ? notRunCause(run.error?.message) : null;
+    if (run.ending?.timeoutPhase && cause?.kind !== "computer-use-timeout")
       return { kind: "gateway-timeout", reason: run.error?.message ?? null };
-    if (neverRan(run)) return { kind: "not-run", cause: notRunCause(run.error?.message) };
+    if (beforeRun) return { kind: "not-run", cause };
     return { kind: "failed", reason: run.error?.message || "The gateway gave no reason." };
   }
   return null;
+}
+
+/**
+ * The history row a failed run's card says word for word (#723): the card stands in for it, so
+ * the conversation leaves the row out and search never lands on it. A card with words of its
+ * own, such as the gateway's time limit, leaves its row drawn.
+ */
+export function saidErrorRow(run: Run): string | undefined {
+  return endingOf(run)?.kind === "failed" ? run.errorItemId : undefined;
+}
+
+/** The transcript without the rows its failed runs' cards say (`saidErrorRow`), for search. */
+export function withoutSaidErrors(transcript: Transcript): Transcript {
+  const said = new Set(transcript.runs.map(saidErrorRow));
+  return { ...transcript, items: transcript.items.filter((item) => !said.has(item.id)) };
 }

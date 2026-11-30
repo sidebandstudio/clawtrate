@@ -9,9 +9,11 @@ import { useEffect, useRef, useState } from "react";
 import { Image, Modal, Pressable, StyleSheet, View, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRuntime } from "../runtime.ts";
+import { useHeldPress, useHeldText } from "./MessageActions.tsx";
 import {
   drawsAsPicture,
   fileSize,
+  pictureLogLine,
   pictureRatio,
   SENT_PICTURE_LINES,
   sentPictureAlt,
@@ -49,6 +51,7 @@ function FileLine({
   onRetry?: (() => void) | undefined;
 }) {
   const { c } = useTheme();
+  const held = useHeldText();
   const size = file.sizeBytes === null ? "" : fileSize(file.sizeBytes);
   return (
     <View
@@ -66,6 +69,7 @@ function FileLine({
       <View
         testID={testID}
         accessible
+        {...held}
         accessibilityLabel={[[file.fileName, size].filter(Boolean).join(", "), line]
           .filter(Boolean)
           .join(". ")}
@@ -199,6 +203,11 @@ function SentPicture({
   const [shown, setShown] = useState<SentPictureShown>(
     messageKey ? { status: "loading" } : { status: "cannot-load" },
   );
+  // Why it didn't load goes to the app's log, by its fixed reason: the line on screen says only
+  // that it didn't.
+  useEffect(() => {
+    if (shown.status === "failed") console.error(pictureLogLine(shown));
+  }, [shown]);
   const [attempt, setAttempt] = useState(0);
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const [open, setOpen] = useState(false);
@@ -220,11 +229,15 @@ function SentPicture({
   }, [send, client, taskKey, messageKey, index, onScreen, attempt]);
 
   const alt = sentPictureAlt(file);
+  // In a message that can be held: its actions for VoiceOver, and the hold over its own press.
+  const held = useHeldText();
+  const press = useHeldPress();
   if (shown.status === "loading")
     return (
       <View
         testID="sent-picture"
         accessible
+        {...held}
         accessibilityLabel={`Loading ${alt}`}
         accessibilityState={{ busy: true }}
         style={frame(c, 4 / 3)}
@@ -238,6 +251,8 @@ function SentPicture({
           accessibilityRole="imagebutton"
           accessibilityLabel={alt}
           accessibilityHint="Opens it larger"
+          {...held}
+          {...press}
           onPress={() => setOpen(true)}
           style={frame(c, size ? pictureRatio(size.width, size.height) : 4 / 3)}
         >
@@ -248,7 +263,7 @@ function SentPicture({
             onLoad={({ nativeEvent }) =>
               setSize({ width: nativeEvent.source.width, height: nativeEvent.source.height })
             }
-            onError={() => setShown({ status: "failed" })}
+            onError={() => setShown({ status: "failed", reason: "not-drawn" })}
           />
         </Pressable>
         {open && (

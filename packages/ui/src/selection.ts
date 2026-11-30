@@ -4,16 +4,15 @@ import {
   botMainConversation,
   tasksUnderBot,
   mapSessionRow,
-  seenThroughSkillNote,
-  seenThroughUpdateNotice,
-  updateNoticeScope,
   type Bot,
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
 import { useCallback, useMemo, useState } from "react";
 import { readIdSet, readPreference, writeIdSet, writePreference } from "./preferences.ts";
-import { isUnread, markSeen, type SeenMap } from "./unread.ts";
+import { isUnread, markSeen, unreadSeenOf, type SeenMap } from "./unread.ts";
+
+export { unreadSeenOf };
 
 /**
  * The task a link opens beside the bot's list: the one given, or, for a key the list doesn't
@@ -231,45 +230,12 @@ const SEEN_KEY = "seen";
  * unfolded. A bot with a task listed under it unfolds while it is open, unless it
  * was folded by hand; a bot unfolded by hand stays unfolded until it is folded.
  */
-/** No local reads: unread is the gateway's alone. */
-const NOTHING_SEEN: SeenMap = Object.freeze({}) as SeenMap;
-
 /**
  * A bot of one gateway: its id, and the host's target and the gateway it was seen on. The target
  * holds across reconnects to one gateway, while its name is still unknown; it rises only when the
  * host is pointed somewhere else.
  */
 type OnGateway = { id: string; gatewayId: string | null; target: number };
-
-/**
- * What this viewer read, for unread. On a connection that writes, nothing: the gateway's word
- * alone. On a read-only one, its own memory, past the gateway's update line where that is all that
- * came since (F-590): the notice alone doesn't make a task unread.
- */
-export function unreadSeenOf(
-  seen: SeenMap,
-  gatewayOwnsUnread: boolean,
-  state: Pick<
-    ClawtrateState,
-    "bots" | "tasksByBot" | "transcripts" | "connection" | "openclawUpdating"
-  >,
-): SeenMap {
-  if (gatewayOwnsUnread) return NOTHING_SEEN;
-  const scope = updateNoticeScope(state);
-  const updates = Boolean(scope.updated?.length) && scope.mainKey !== null;
-  let next: SeenMap | null = null;
-  for (const each of Object.values(state.tasksByBot).flat()) {
-    // A skill note by itself doesn't mark a task unread (F-560), nor does an update line (F-590).
-    const transcript = state.transcripts[each.key];
-    const pastNotes = seenThroughSkillNote(each, seen[each.key], transcript, scope);
-    const through = updates
-      ? seenThroughUpdateNotice(each, pastNotes, transcript, scope)
-      : pastNotes;
-    if (through !== undefined && through !== seen[each.key])
-      (next ??= { ...seen })[each.key] = through;
-  }
-  return next ?? seen;
-}
 
 /**
  * `gatewayOwnsUnread`: the connection writes, so reading a task is a change the
@@ -361,17 +327,27 @@ export function useSelection(
     },
     [state.bots, showGatewayBot, gatewayId, target, here],
   );
-  const { openclawUpdating, tasksByBot, transcripts, bots, connection } = state;
+  const { openclawUpdating, quietTails, tasksByBot, transcripts, bots, connection } = state;
   const unreadSeen = useMemo(
     () =>
       unreadSeenOf(seen, gatewayOwnsUnread, {
         ...(openclawUpdating ? { openclawUpdating } : {}),
+        ...(quietTails ? { quietTails } : {}),
         tasksByBot,
         transcripts,
         bots,
         connection,
       }),
-    [seen, gatewayOwnsUnread, openclawUpdating, tasksByBot, transcripts, bots, connection],
+    [
+      seen,
+      gatewayOwnsUnread,
+      openclawUpdating,
+      quietTails,
+      tasksByBot,
+      transcripts,
+      bots,
+      connection,
+    ],
   );
   const tasks = useMemo(
     () => (bot ? (state.tasksByBot[bot.id] ?? []) : []),

@@ -1,0 +1,572 @@
+// The composer at the foot of a chat (visual-language.md, sections 8 and 12; conversation.md,
+// section 15): one rounded bar with the field, "Ask <Bot>", that grows to a limit, Stop beside
+// Send while a run this device can stop goes on, "Stopping…" once it is asked, and the Send
+// arrow once there is text. Send is the one send operation, as the desktop's: it takes the words
+// at once and leaves the field to the next ones; if core refuses them, they come back, ahead of
+// anything typed since, with why. Return adds a line. The draft is kept per task on each gateway
+// (`drafts.ts`), and the field shows the draft of where it is in the same render; words sent
+// stay kept until the gateway accepts them, and words iOS ended the app on come back marked as
+// maybe sent. Focus stays in the field after a send, for VoiceOver too, and VoiceOver hears each
+// message's own state as it changes: Sending, Sends when reconnected, Sent. A new task's first
+// message, once core keeps a record of its creation, says what became of it in the new task's
+// chat (`NewTask`). Send goes only to the gateway the screen was opened on, once its list came
+// from it (`sendWait`); pressed before then, it says it waits, and sends the words and files it
+// was pressed for once it may, or nothing if they have changed. A reply carries the id of the
+// message it answers, as the desktop's does, and choosing Reply puts the focus in the field; a
+// waiting Send keeps the reply it was pressed with too, and "Stop now" written as a reply is sent
+// as one, as in the desktop's thread. In a task, "+" adds files (`Attach.tsx`) once the gateway
+// has named itself; they go with the words, and Send stays disabled, saying why, while one
+// can't go. "/" at the start of a task's message and "@" anywhere open the desktop's menus on the
+// composer (`ComposerMenu`), once the gateway has named itself; a new task, not made yet, has "@"
+// only, since what "/" lists is a task's. A skill or command chosen becomes the draft's chip,
+// drawn above the field, which stays the system's own, so the caret, a keyboard's marked text and
+// dictation are its as ever; it is kept with the words (`drafts.ts`) and sent in front of them.
+// What the chip shows and says is scrubbed of any credential this device holds (`scrubbedRow`).
+// The menu closes on choosing, once the trigger is gone, on a tap outside the composer
+// (`outside`), on "+", on sending, with the chat, and while the connection is on another gateway
+// than the one the chat was opened on. Dictation and the send menu are not here yet.
+
+import {
+  isStopNow,
+  sameStamp,
+  type Bot,
+  type ConnectionState,
+  type GatewayStamp,
+  type MenuRow,
+  type Run,
+  type Transcript,
+} from "@clawtrate/core";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentRef,
+  type ReactNode,
+} from "react";
+import { AccessibilityInfo, Pressable, TextInput, useWindowDimensions, View } from "react-native";
+import { currentRun, sendName } from "../../../../packages/ui/src/live.ts";
+import { chosenText, MENU_WORDS, menuAt } from "../../../../packages/ui/src/menu-rows.ts";
+import {
+  COMPOSER_WORDS as W,
+  composerView,
+  fieldMaxHeight,
+  refusalWords,
+  sendWait,
+  type SendWait,
+} from "../presentation/composer.ts";
+import { ATTACH_WORDS } from "../presentation/attachments.ts";
+import { scrubbedRow } from "../presentation/composer-menus.ts";
+import { OUTBOX_WORDS, spokenState } from "../presentation/outbox.ts";
+import { useRuntime } from "../runtime.ts";
+import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import type { ColorToken } from "../theme/tokens.ts";
+import { Forgotten, type Chip } from "../attached.ts";
+import { bodyOf, named } from "../drafts.ts";
+import type { ReplyTarget } from "../presentation/message-actions.ts";
+import { AttachButton, AttachedFiles, useAttach } from "./Attach.tsx";
+import { ComposerMenu, TokenChip, useMenuRead, type Outside } from "./ComposerMenu.tsx";
+import { ArrowUpIcon } from "./icons.tsx";
+import { Button, Txt } from "./ui.tsx";
+
+/** A round control in the bar: 40 points, its hit area 44. */
+function Round({
+  label,
+  fill,
+  testID,
+  onPress,
+  disabled = null,
+  children,
+}: {
+  label: string;
+  fill: ColorToken;
+  testID: string;
+  onPress: () => void;
+  /** Why it can't be pressed now, said as its hint; grey then. */
+  disabled?: string | null;
+  children: ReactNode;
+}) {
+  const { c } = useTheme();
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={disabled === null ? undefined : { disabled: true }}
+      accessibilityHint={disabled ?? undefined}
+      disabled={disabled !== null}
+      hitSlop={(TOUCH.taskRow - TOUCH.roundButton) / 2}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        width: TOUCH.roundButton,
+        height: TOUCH.roundButton,
+        borderRadius: TOUCH.roundButton / 2,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: c[disabled === null ? fill : "bg-bubble"],
+        opacity: pressed ? 0.7 : 1,
+      })}
+    >
+      {children}
+    </Pressable>
+  );
+}
+
+const say = (words: string) =>
+  AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
+
+export function Composer({
+  bot,
+  taskKey,
+  transcript,
+  connected,
+  connection,
+  opened,
+  wait,
+  draft,
+  answersHere = false,
+  autoFocus = false,
+  replyToId = null,
+  quote = null,
+  outside,
+  onSent,
+  onCreated,
+}: {
+  bot: Bot;
+  /** The task it sends to; null for a new task, which the first message creates. */
+  taskKey: string | null;
+  transcript: Transcript | undefined;
+  connected: boolean;
+  /** The connection: whose gateway its draft belongs to (`Drafts.place`), and what it may send. */
+  connection: Pick<ConnectionState, "gatewayId" | "target" | "sendLimits">;
+  /** The gateway the screen was opened on (`useOpenedOn`): the one its messages go to. */
+  opened: GatewayStamp;
+  /** Why Send waits, or null when it goes (`sendWait`). */
+  wait: SendWait | null;
+  /** The task its draft is kept for, or `new:<bot>`. */
+  draft: string;
+  /** The chat draws a question this phone can answer: a held message says to answer it there. */
+  answersHere?: boolean;
+  autoFocus?: boolean;
+  /** The message the next one sent replies to (`MessageActions`); the field takes the focus. */
+  replyToId?: string | null;
+  /** A message went into the task's outbox, replying to this message or to none. */
+  onSent?: (replyToId: string | null, messageId: string, quote: ReplyTarget | null) => void;
+  /** What a reply's line in the outbox says it answers, kept from the press (`MessageActions`). */
+  quote?: ReplyTarget | null;
+  /** The first message created this task. */
+  onCreated?: (key: string) => void;
+  /** Taps on the screen outside the composer: an open "/" or "@" menu closes on one. */
+  outside?: Outside;
+}) {
+  const { client, send, redact, readOn, drafts, attached } = useRuntime();
+  const { c, scheme } = useTheme();
+  const { fontScale, height } = useWindowDimensions();
+  const field = useRef<ComponentRef<typeof TextInput>>(null);
+  // Where its draft is (`Drafts.place`).
+  const { key: draftKey } = drafts.place(connection, draft);
+  // The draft of where the composer is, read in the render that draws it (`drafts.ts`).
+  const text = useSyncExternalStore(drafts.subscribe, () => drafts.get(draftKey));
+  const returned = useSyncExternalStore(drafts.subscribe, () => drafts.returned(draftKey));
+  const lost = useSyncExternalStore(drafts.subscribe, () => drafts.lostFiles(draftKey));
+  // The skill or command chosen from "/", kept with the words (`drafts.ts`).
+  const chip = useSyncExternalStore(drafts.subscribe, () => drafts.chip(draftKey));
+  // As the screen and VoiceOver have it (`scrubbedRow`).
+  const chipShown = chip && scrubbedRow(chip, redact);
+  const setText = (next: string) => drafts.set(draftKey, next);
+  const [focused, setFocused] = useState(false);
+  const [notice, setNotice] = useState<{ title: string; reason: string } | null>(null);
+  // One send at a time: while one is handed over, another press does nothing.
+  const sending = useRef(false);
+  // A Send pressed while it waits (`wait`): where, and the words and files it was pressed for.
+  // Once the wait ends the tap is released, while rendering, and sent from an effect (`sentFor`).
+  // The reply it was pressed with goes with them; a press that was Stop stays Stop.
+  type Pressed = {
+    key: string;
+    text: string;
+    replyTo: string | null;
+    quote: ReplyTarget | null;
+    files: readonly Chip[];
+    chip: MenuRow | null;
+    stopNow: boolean;
+  };
+  const [asked, setAsked] = useState<Pressed | null>(null);
+  const [released, setReleased] = useState<Pressed | null>(null);
+  if (asked !== null && wait === null) {
+    setAsked(null);
+    setReleased(asked);
+    setNotice(null);
+  }
+  const sentFor = useRef<Pressed | null>(null);
+  const replyTo = taskKey ? replyToId : null;
+  const view = composerView(transcript, bot.name, connected, answersHere);
+  // The task's history, as shown, was read from the gateway its messages go to.
+  const historyRead =
+    transcript?.status === "ready" &&
+    opened.gatewayId !== null &&
+    readOn(transcript.items).gatewayId === opened.gatewayId;
+  // The files chosen for this draft, against the gateway's limits; a new task takes none.
+  const attach = useAttach(
+    draftKey,
+    { taskKey, text: bodyOf(chip, text), steer: view.mode === "steer", replyToId: replyTo },
+    connection.sendLimits,
+  );
+  const hasContent = text.trim() !== "" || attach.count > 0 || chip !== null;
+  // Files go only into a named gateway's draft: one named later doesn't take them along.
+  const attaches = taskKey !== null && named(draftKey);
+  // What VoiceOver last said of each message sent from here, until it is Sent or taken away. A
+  // task just created follows its first message.
+  const told = useRef<Map<string, string> | null>(null);
+  told.current ??= new Map(
+    autoFocus
+      ? (transcript?.outbox ?? []).map((m) => [
+          m.id,
+          spokenState(m, connected, null, false, answersHere)!,
+        ])
+      : [],
+  );
+  useEffect(() => {
+    for (const [id, said] of told.current!) {
+      const now = spokenState(
+        transcript?.outbox.find((m) => m.id === id),
+        connected,
+        said,
+        historyRead,
+        answersHere,
+      );
+      if (now !== null && now !== said) say(now);
+      if (now === null || now === OUTBOX_WORDS.sent) told.current!.delete(id);
+      else told.current!.set(id, now);
+    }
+  });
+
+  // Reply was chosen: the field takes the focus, VoiceOver's too.
+  useEffect(() => {
+    if (!replyToId) return;
+    field.current?.focus();
+    if (field.current) AccessibilityInfo.sendAccessibilityEvent(field.current, "focus");
+  }, [replyToId]);
+
+  // The "/" and "@" menus (F-071, F-070): what the words before the caret open (`menuAt`), only
+  // for a gateway that has named itself, so a list or a chip never lands under a name it may not
+  // keep, and only while it is the one the chat was opened on. A tap outside, "+" or Send closes
+  // the menu until the next typing, as the desktop's Escape.
+  const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
+  const [closed, setClosed] = useState(false);
+  const caret =
+    selection !== null && selection.start === selection.end
+      ? Math.min(selection.end, text.length)
+      : null;
+  const typed =
+    focused && !closed && caret !== null && named(draftKey) && sameStamp(opened, connection)
+      ? menuAt(text.slice(0, caret), chip !== null)
+      : null;
+  const at = typed && (typed.trigger === "@" || taskKey !== null) ? typed : null;
+  const menu = useMenuRead(taskKey, draftKey, at?.trigger ?? null);
+  useEffect(() => outside?.subscribe(() => setClosed(true)), [outside]);
+  // Where the caret goes once the field shows the text a choice set.
+  const caretAt = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (caretAt.current === null) return;
+    field.current?.setSelection(caretAt.current, caretAt.current);
+    caretAt.current = null;
+  });
+  const choose = (row: MenuRow) => {
+    if (at === null || caret === null) return;
+    const chosen = chosenText(text, at, caret, row);
+    const next = chosen.caret ?? 0;
+    // The words and the chip in one store change.
+    drafts.set(draftKey, chosen.text, chosen.caret === null ? row : undefined);
+    setSelection({ start: next, end: next });
+    caretAt.current = next;
+    say(MENU_WORDS.added(row));
+    field.current?.focus();
+  };
+  const removeChip = () => {
+    if (!chipShown) return;
+    drafts.setChip(draftKey, null);
+    say(MENU_WORDS.removed(chipShown));
+    field.current?.focus();
+  };
+
+  const stop = (run: Run) => {
+    if (taskKey) void send({ type: "stopRun", key: taskKey, runId: run.id }).catch(() => {});
+    say(W.stopSaid);
+  };
+
+  // "Stop now" typed during a run is Stop, as the button is: it is not sent as words. Written as
+  // a reply, or with files, it is a message.
+  const stopNow =
+    taskKey !== null &&
+    !replyTo &&
+    attach.count === 0 &&
+    !!currentRun(transcript) &&
+    isStopNow(text);
+  const submit = () => {
+    if (!hasContent || sending.current || attach.view.sendReason !== null) return;
+    setClosed(true);
+    if (wait !== null) {
+      setAsked({ key: draftKey, text, replyTo, quote, files: attach.chips, chip, stopNow });
+      return;
+    }
+    setNotice(null);
+    if (stopNow) {
+      if (!view.stoppable) {
+        setNotice({ title: W.stopNow, reason: W.stopNowWhy });
+        return;
+      }
+      setText("");
+      stop(view.stoppable);
+      return;
+    }
+    void deliver(text, chip, replyTo, quote);
+  };
+
+  /**
+   * Hand the words to core, their chip's text in front, as the reply they were pressed as or
+   * none: nothing else on screen changes until core answers.
+   */
+  const deliver = async (
+    words: string,
+    token: MenuRow | null,
+    replyTo: string | null,
+    chosen: ReplyTarget | null,
+  ) => {
+    sending.current = true;
+    const where = draftKey;
+    const body = bodyOf(token, words);
+    // Kept until the gateway accepts what they become, so iOS ending the app loses none; the
+    // field and the chip empty, and how many files went with them is kept, in the same change.
+    const held = drafts.hold(where, words, taskKey ? undefined : bot.id, attach.count, token);
+    const pressedOn = opened;
+    const O = OUTBOX_WORDS;
+    const first = !connected ? O.reconnect : O.sending;
+    try {
+      if (taskKey) {
+        // The files leave the draft with the words, and come back with them if refused.
+        const { messageId } = await attached.send(where, (attachmentIds) => {
+          // Files take a moment to read: they go only if core says Send still goes now, to the
+          // gateway it was pressed on, whether or not this chat is still on screen.
+          const waits = sendWait(pressedOn, client.store.get());
+          if (waits !== null) throw new Error(W[waits]);
+          return send({
+            type: "sendMessage",
+            key: taskKey,
+            text: body,
+            mode: "auto",
+            attachmentIds,
+            ...(replyTo ? { replyToId: replyTo } : {}),
+          });
+        });
+        held.sent(taskKey, messageId);
+        const said =
+          view.mode === "hold"
+            ? `${O.held}. ${answersHere ? O.answerAbove : O.answerElsewhere}`
+            : view.stopping
+              ? O.queued
+              : first;
+        say(said);
+        told.current!.set(messageId, said);
+        onSent?.(replyTo, messageId, replyTo ? chosen : null);
+      } else {
+        say(first);
+        const { key } = await send({ type: "createTask", botId: bot.id, text: body, label: null });
+        onCreated?.(key);
+      }
+    } catch (error) {
+      // A creation core keeps says itself what became of it, with its ways on (`NewTask`); one
+      // that Use another gateway overtook brings nothing back.
+      if (!held.tracked() && !(error instanceof Forgotten)) {
+        // The words come back first in the field, with their chip, in the same store change.
+        held.back();
+        setNotice({
+          title: taskKey ? W.notSent : W.notStarted,
+          reason: refusalWords(error, redact),
+        });
+      }
+    } finally {
+      sending.current = false;
+    }
+    // Send goes with the words: the focus, VoiceOver's too, stays in the field.
+    field.current?.focus();
+    if (field.current) AccessibilityInfo.sendAccessibilityEvent(field.current, "focus");
+  };
+
+  // A Send pressed while it waited: once Send goes, the words it was pressed for go, where they
+  // were pressed, as the reply they were pressed as; words, reply or gateway changed meanwhile,
+  // nothing goes and Send is pressed again. A waiting "Stop now", pressed as Stop or Stop now,
+  // is not sent as words, nor taken as Stop: it is pressed again, even once the run has ended.
+  // Written as a reply, it goes as one. Files the Send refuses now don't go, nor start reading.
+  useEffect(() => {
+    if (released === null || sentFor.current === released) return;
+    sentFor.current = released;
+    if (
+      released.key === draftKey &&
+      released.text === text &&
+      released.replyTo === replyTo &&
+      released.quote === quote &&
+      released.files === attach.chips &&
+      released.chip === chip &&
+      attach.view.sendReason === null &&
+      !sending.current &&
+      !released.stopNow &&
+      !stopNow
+    )
+      void deliver(text, chip, replyTo, quote);
+  });
+
+  return (
+    <View
+      style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-2"], gap: S["space-2"] }}
+    >
+      {asked && wait && (
+        <View testID="composer-waits" style={{ gap: S["space-2"] }}>
+          <Txt size={S["text-sm"]} color="text-muted">
+            {W[wait]}
+          </Txt>
+          {wait === "naming" && (
+            <Button
+              testID="composer-retry"
+              label={W.retry}
+              onPress={() => void send({ type: "retry" }).catch(() => {})}
+            />
+          )}
+        </View>
+      )}
+      {returned && (
+        <Txt testID="composer-returned" size={S["text-sm"]} color="text-muted">
+          {W.returned}
+        </Txt>
+      )}
+      {lost && (
+        <Txt testID="composer-files-lost" size={S["text-sm"]} color="text-muted">
+          {ATTACH_WORDS.filesNotKept}
+        </Txt>
+      )}
+      {notice && (
+        <View
+          testID="composer-notice"
+          accessibilityRole="alert"
+          style={{
+            backgroundColor: c["danger-soft"],
+            borderRadius: S["radius-md"],
+            padding: S["space-3"],
+          }}
+        >
+          <Txt size={S["text-sm"]} weight="medium">
+            {notice.title}
+          </Txt>
+          <Txt size={S["text-sm"]} color="text-muted">
+            {notice.reason}
+          </Txt>
+        </View>
+      )}
+      {at && (
+        <ComposerMenu
+          trigger={at.trigger}
+          query={at.query}
+          rows={menu.rows}
+          error={menu.error}
+          onChoose={choose}
+          onRetry={menu.retry}
+        />
+      )}
+      <AttachedFiles view={attach.view} line={attach.line} onRemove={attach.remove} />
+      {chipShown && <TokenChip chip={chipShown} onRemove={removeChip} />}
+      <View
+        testID="composer"
+        style={{
+          flexDirection: "row",
+          alignItems: "flex-end",
+          minHeight: 48,
+          borderRadius: 24,
+          borderWidth: 1,
+          borderColor: focused ? c["accent-line"] : c["border-strong"],
+          backgroundColor: c["bg-raised"],
+          paddingLeft: attaches ? 3 : S["space-4"],
+          paddingRight: 3,
+          paddingVertical: 3,
+          gap: S["space-1"],
+        }}
+      >
+        {attaches && (
+          <AttachButton
+            onPress={() => {
+              setClosed(true);
+              attach.open();
+            }}
+          />
+        )}
+        <TextInput
+          ref={field}
+          testID="composer-field"
+          // VoiceOver names the empty field by its placeholder; a label too would say it twice.
+          placeholder={redact(view.placeholder)}
+          placeholderTextColor={c["text-faint"]}
+          value={text}
+          onChangeText={(next) => {
+            setClosed(false);
+            setText(next);
+          }}
+          onSelectionChange={({ nativeEvent }) => setSelection(nativeEvent.selection)}
+          // Backspace at the start of the words takes the chip away, as on the desktop.
+          onKeyPress={({ nativeEvent }) => {
+            if (nativeEvent.key === "Backspace" && selection?.start === 0 && selection.end === 0)
+              removeChip();
+          }}
+          multiline
+          // Return, on the screen's keyboard or a hardware one, adds a line.
+          submitBehavior="newline"
+          autoFocus={autoFocus}
+          keyboardAppearance={scheme}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          style={{
+            flex: 1,
+            minHeight: TOUCH.roundButton,
+            maxHeight: fieldMaxHeight(fontScale, height),
+            paddingTop: 10,
+            paddingBottom: 10,
+            fontFamily: FONTS.regular,
+            fontSize: TOUCH.bodyText,
+            color: c.text,
+          }}
+        />
+        {view.stopping && (
+          <Txt
+            testID="stopping"
+            size={S["text-sm"]}
+            color="text-muted"
+            style={{ alignSelf: "center", paddingHorizontal: S["space-1"] }}
+          >
+            {W.stopping}
+          </Txt>
+        )}
+        {view.stoppable && (
+          <Round
+            testID="stop"
+            label={redact(`Stop ${bot.name}`)}
+            fill="bg-bubble"
+            onPress={() => stop(view.stoppable!)}
+          >
+            <View style={{ width: 10, height: 10, borderRadius: 2.5, backgroundColor: c.text }} />
+          </Round>
+        )}
+        {hasContent && (
+          <Round
+            testID="send"
+            label={sendName(view.mode)}
+            fill="bg-inverse"
+            disabled={attach.view.sendReason}
+            onPress={submit}
+          >
+            <ArrowUpIcon
+              color={c[attach.view.sendReason === null ? "text-inverse" : "text-faint"]}
+            />
+          </Round>
+        )}
+      </View>
+    </View>
+  );
+}

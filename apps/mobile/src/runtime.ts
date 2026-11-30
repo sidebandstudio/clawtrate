@@ -4,6 +4,7 @@
 // hosts do, and act only through the session's validated commands.
 
 import {
+  AttachmentStore,
   batchSnapshots,
   ClawtrateClient,
   createBridgeSession,
@@ -11,10 +12,22 @@ import {
   type BridgeResultFor,
   type BridgeSession,
   type ClawtrateState,
+  type TranscriptItem,
 } from "@clawtrate/core";
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
+import type { ShownStamp } from "../../../packages/ui/src/stamp.ts";
+import { createAttached, type Attached } from "./attached.ts";
+import { historyStamps } from "./bot-files.ts";
+import { PHONE_CLIENT } from "./client-options.ts";
+import { createDrafts, type Drafts } from "./drafts.ts";
+import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
 import { createIosHost } from "./host/index.ts";
 import type { DevGatewayHint } from "./host/dev-gateway.ts";
+import type { Pickers } from "./host/pickers.ts";
+import type { ShareFile } from "./host/share.ts";
+import { READS_STORE } from "./reads-store.ts";
+import { hasRead } from "./reads.ts";
+import { createSwitchSaves, type SwitchSaves } from "./switch-saves.ts";
 
 export type Runtime = {
   client: ClawtrateClient;
@@ -23,32 +36,61 @@ export type Runtime = {
   send: <C extends BridgeCommand>(command: C) => Promise<BridgeResultFor<C>>;
   /** Any credential this host holds, scrubbed from a string about to be shown. */
   redact: (text: string) => string;
+  /** Where a task's history shown now was read (`historyStamps`): its rows' writes carry it. */
+  readOn: (items: readonly TranscriptItem[]) => ShownStamp;
+  /** Offer a file in the system's share sheet (`host/share.ts`). */
+  shareFile: ShareFile;
+  /** The device switches' saves, kept while the app runs (`switch-saves.ts`). */
+  saves: SwitchSaves;
+  /** Unsent drafts, per task on each gateway, kept across launches (`drafts.ts`). */
+  drafts: Drafts;
+  /** The system's pickers for "+" (`host/pickers.ts`). */
+  pickers: Pickers;
+  /** Files chosen for each draft and not sent yet, kept while the app runs (`attached.ts`). */
+  attached: Attached;
+  /** Question cards' answers so far, kept while the app runs (`question-drafts.ts`). */
+  questions: QuestionDrafts;
 };
 
 let runtime: Runtime | null = null;
 
 /**
- * The app's one client. The connection is read-only: this build has no
- * command that writes, so it pins the client to `operator.read` and never
- * asks for more (`readOnly`).
+ * The app's one client, with the phone's options (`PHONE_CLIENT`): it asks for the
+ * interactive tier at most, at a first pairing or when the person asks for it.
  */
 export function startRuntime(): Runtime {
   if (runtime) return runtime;
-  const { host, devGateway, secrets, installedBefore, markInstalled } = createIosHost();
+  const { host, devGateway, secrets, installedBefore, markInstalled, shareFile, pickers } =
+    createIosHost();
   // A gateway saved by an earlier install of the app is kept, not reopened: the
   // welcome screen offers it as a choice.
-  const client = new ClawtrateClient(host, { readOnly: true });
-  const session = createBridgeSession(client);
+  const client = new ClawtrateClient(host, {
+    ...PHONE_CLIENT,
+    readQuietTail: (gatewayId, key) => hasRead(READS_STORE, gatewayId, key),
+  });
+  // Files a message is about to take, read into core's store as it is sent (`attached.ts`).
+  const attachments = new AttachmentStore({ newId: host.randomId! });
+  const session = createBridgeSession(client, { attachments });
+  // From before the first connect, so every read of a task's history is stamped.
+  const reads = historyStamps({ getState: client.store.get, subscribe: client.store.subscribe });
+  const send: Runtime["send"] = async (command) => {
+    const result = await session.apply(command);
+    if (command.type === "connect" || command.type === "retry") markInstalled();
+    return result;
+  };
   runtime = {
     client,
     session,
     devGateway,
-    send: async (command) => {
-      const result = await session.apply(command);
-      if (command.type === "connect" || command.type === "retry") markInstalled();
-      return result;
-    },
+    send,
     redact: secrets.redact,
+    readOn: reads.of,
+    shareFile,
+    saves: createSwitchSaves(send, secrets.redact),
+    drafts: createDrafts(host.storage, client.store),
+    pickers,
+    attached: createAttached(attachments, pickers),
+    questions: createQuestionDrafts(client.store),
   };
   void client.start({ resume: installedBefore ? true : "disconnected" }).catch((error: unknown) => {
     console.error(

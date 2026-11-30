@@ -26,7 +26,7 @@ pnpm dev-gateway start                  # a fresh development gateway with four 
 pnpm preview:web
 ```
 
-This builds the interface and serves it on `0.0.0.0:5310`. It prints a link with an access token, for example `http://localhost:5310/?token=…`, plus one per network address. Open that link from any machine that can reach this one. The token is generated at each start and printed once. Nothing is served without it.
+This builds the interface and serves it on `0.0.0.0:5310`. It prints a link with an access token, for example `http://localhost:5310/?token=…`, plus one per network address. Open that link from any machine that can reach this one. The network links are plain HTTP, so the token and the page cross the network unencrypted; use them only on a network you trust, or reach `localhost` through an SSH tunnel. A browser on plain HTTP has no `crypto.randomUUID`, so ids come from `crypto.getRandomValues` there (`randomId` in `packages/core/src/bytes.ts`), and copying falls back to a selection copy (`packages/ui/src/clipboard.ts`). A browser test creates a routine and saves check-ins that way. The token is generated at each start and printed once. Nothing is served without it.
 
 In the browser, choose **Use the development gateway**. The gateway has not seen this device before, so Clawtrate shows a pairing request. Approve it:
 
@@ -43,6 +43,23 @@ The gateway connection, the device key and pairing all live in the preview host 
 - `pnpm preview:web --instance <name>` (or `CLAWTRATE_DEV_INSTANCE`) makes both of the above use that instance's gateway instead of the default instance's, but only while this checkout's `pnpm dev-gateway start --instance <name>` is provably the instance's current run and its gateway is running. That proof is read again from the instance's marker, this checkout's run file and the live process before every connection: the first one, a reconnect the user asks for, and every automatic retry. If it no longer holds, or cannot be determined, no socket is opened; the host shows that the gateway is not allowed and stops retrying it. The desktop app reads `CLAWTRATE_DEV_INSTANCE` the same way and applies the same proof to its development gateway.
 - `pnpm preview:web --read-only` pins the connection to the read tier. The host asks the gateway for `operator.read` alone, even when its device was granted more, and never asks for more access; the interface shows the read-only conversation without "Request access", and every send, stop or answer is refused. Use it to show a gateway you only want watched.
 - `--port`, `--host` and `--data-dir` change where it listens and where it keeps the device identity.
+
+### A private web client
+
+The access token above changes at every start, so a bookmark stops working when the host restarts. To keep one browser client for your own gateway, start the host in private mode:
+
+```bash
+pnpm preview:web --private
+```
+
+It listens on `127.0.0.1:5310` only and keeps the device identity and one access secret in `--data-dir` (by default `~/.local/state/clawtrate/web-host`). The first start prints the secret once; it is kept in `<data-dir>/access-secret` if you need it again. Bookmark `http://127.0.0.1:5310/`, sign in with the secret, and the browser stays signed in for 30 days, across host and browser restarts. The paired device is reused, so the gateway doesn't ask to pair again.
+
+The host speaks plain HTTP, so it refuses to listen on anything but loopback in private mode. From another machine, use one of these:
+
+- An SSH tunnel: `ssh -L 5310:127.0.0.1:5310 <host>`, then open `http://localhost:5310/` on your machine. Keep the same port on both ends: the host answers only to its own address or `localhost` at its own port.
+- An HTTPS proxy on the same machine that forwards to `127.0.0.1:5310`, WebSocket upgrades included. Tell the host its public address, so it accepts that origin and marks its cookie `Secure`: `pnpm preview:web --private --public-origin https://clawtrate.example`.
+
+To sign every browser out, stop the host and start it again with `--private --rotate-access-secret`. It prints the new secret once; the paired device stays. A page can sign its own browser out with a same-origin `POST /logout`. To remove the device itself, revoke it on the gateway. `--private` can't be combined with `--dev-gateway`, `--no-access-token` or `--setup-look`. It isn't available on Windows yet.
 
 ## The desktop app
 

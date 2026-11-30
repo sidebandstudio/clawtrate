@@ -17,6 +17,10 @@ import type { ColorToken } from "../theme/tokens.ts";
 
 type Weight = "regular" | "medium" | "strong";
 
+/** The design's line heights: 1.5 for reading text, 20 px for list lines. */
+export const lineHeight = (size: number) =>
+  Math.round(size * (size >= TOUCH.bodyText ? 1.4 : 1.45));
+
 export function Txt({
   size = S["text-base"],
   weight = "regular",
@@ -38,8 +42,7 @@ export function Txt({
           fontFamily: FONTS[weight],
           fontSize: size,
           color: c[color],
-          // The design's line heights: 1.5 for reading text, 20 px for list lines.
-          lineHeight: Math.round(size * (size >= TOUCH.bodyText ? 1.4 : 1.45)),
+          lineHeight: lineHeight(size),
         },
         style,
       ]}
@@ -57,6 +60,8 @@ export function Button({
   disabled = false,
   busy = false,
   large = false,
+  spoken = label,
+  hint,
   testID,
   style,
 }: {
@@ -67,6 +72,9 @@ export function Button({
   /** Working on it: the label says so, and assistive technology hears it is busy. */
   busy?: boolean;
   large?: boolean;
+  /** The accessible name, when the label alone doesn't say what it acts on. */
+  spoken?: string;
+  hint?: string;
   testID?: string;
   style?: StyleProp<ViewStyle>;
 }) {
@@ -88,7 +96,8 @@ export function Button({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={spoken}
+      accessibilityHint={hint}
       accessibilityState={{ disabled, busy }}
       disabled={disabled}
       testID={testID}
