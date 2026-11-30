@@ -1,4 +1,5 @@
 import {
+  gatewayStamp,
   isActive,
   listedTasks as listedTasksOf,
   mapSessionRow,
@@ -58,6 +59,7 @@ import { isWorkTab, WorkPanel, type WorkTab } from "./WorkPanel.tsx";
 import { setUsageOpener } from "./usage/navigation.ts";
 import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { NewBot } from "./bots/NewBot.tsx";
+import { sendSetup, type SetupAsk } from "./bots/setup-ask.ts";
 import { firstBotModel } from "./bots/words.ts";
 import { FullControlOffer } from "./FullControl.tsx";
 import { DeleteBot } from "./bots/DeleteBot.tsx";
@@ -320,6 +322,21 @@ export function Shell({
     botId: string;
     target: number;
   } | null>(null);
+  // New bot's first message for the bot it made (#1444): sent once, as soon as that bot's main
+  // conversation is open, on the connection New bot was read on; or the line that it wasn't.
+  const [setupAsk, setSetupAsk] = useState<SetupAsk | null>(null);
+  const setupTaken = useRef<SetupAsk | null>(null);
+  const setupBridge = useBridge();
+  const askSetup = (key: string, ask: SetupAsk) => {
+    // Once per ask: a second call for the same one, or one already going, sends nothing.
+    if (setupTaken.current === ask || ask.state === "sending") return;
+    setupTaken.current = ask;
+    const sending: SetupAsk = { ...ask, state: "sending" };
+    setSetupAsk(sending);
+    void sendSetup(ask, key, gatewayStamp(state.connection), (command) =>
+      setupBridge.invoke(command),
+    ).then((next) => setSetupAsk((now) => (now === sending ? next : now)));
+  };
   const {
     target: firstTarget,
     connectedAt: firstHello,
@@ -1255,6 +1272,11 @@ export function Shell({
                       firstConversation?.botId === bot?.id &&
                       firstConversation?.target === firstTarget
                     }
+                    setupAsk={
+                      setupAsk && task && bot?.id === setupAsk.botId && task.isMain === true
+                        ? { state: setupAsk.state, ask: () => askSetup(task.key, setupAsk) }
+                        : null
+                    }
                   />
                 </WorkLinksContext.Provider>
               </OpenTaskContext.Provider>
@@ -1351,8 +1373,9 @@ export function Shell({
             info={info}
             first={newBot === "first"}
             onClose={() => setNewBot(null)}
-            onCreated={(id, key) => {
+            onCreated={(id, key, setup) => {
               if (newBot === "first") setFirstConversation({ botId: id, target: firstTarget });
+              setSetupAsk(setup ?? null);
               focusCreatedComposer.current = { botId: id, target: firstTarget };
               setNewBot(null);
               if (key) selection.selectTask(id, key);

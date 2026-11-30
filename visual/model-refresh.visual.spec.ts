@@ -411,6 +411,7 @@ test.describe("F-588: Refresh in the Model menu", () => {
   test("F-588: New bot's Model menu has the same Refresh", async ({ page }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&refresh=new`, "light");
     await page.keyboard.press("ControlOrMeta+n");
+    await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
     await page.getByRole("button", { name: "Next" }).click();
     await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
     await page.getByTestId("model-select").click();

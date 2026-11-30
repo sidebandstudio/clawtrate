@@ -47,6 +47,7 @@ import { BotMemory, MemoryRow } from "../memory/BotMemory.tsx";
 import { StartTasksRow } from "./StartTasks.tsx";
 import { NotificationsRow } from "./NotificationsRow.tsx";
 import { NameChanges } from "./NameLine.tsx";
+import { JobRow } from "./JobRow.tsx";
 import { AdminBar, CommandBlock, GrantedBar, Note, useGranted, Wait } from "./parts.tsx";
 import {
   accountName,
@@ -596,6 +597,13 @@ export function BotSettings({
     };
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
+        <JobRow
+          bot={bot}
+          connection={connection}
+          info={info}
+          visible={onScreen}
+          announce={announce}
+        />
         <h3 className="b-tabgroup">Model</h3>
         <dl className="facts">
           <div>

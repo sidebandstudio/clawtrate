@@ -6,6 +6,7 @@
 // one request and is kept nowhere: not in the state, not in a field here, not
 // in an error. `withoutSecret` takes it out of anything the gateway answers.
 
+import { cleanJob, NEEDS_A_JOB, writeJob } from "./bot-job.ts";
 import { openClawAtLeast } from "./gateway-version.ts";
 import {
   ACCOUNT_READ_CONCURRENCY,
@@ -300,7 +301,7 @@ type Confirmation = {
 };
 
 /** A creation's steps after the bot is made, in the order they are written: one string, not a collection kept. */
-const STEP_ORDER = "identity preference fallbacks listed task account-model";
+const STEP_ORDER = "identity job preference fallbacks listed task account-model";
 
 /** A write needs admin; the access bar asks for it (bots.md section 2). */
 export class AdminNeededError extends Error {
@@ -321,6 +322,8 @@ export type CreateBotInput = {
   effort: string | null;
   /** First setup confirms a model against the new task's selected shared account. */
   verifyAccountModel?: boolean;
+  /** What the person said the bot is for (New bot): written into its instructions (`bot-job.ts`). */
+  job?: string;
 };
 
 /** Why a Refresh's answer is not given: it would be another gateway's, or another connection's. */
@@ -390,6 +393,8 @@ export class AccountsEngine {
     intent: BindingIntent;
     /** A picture was chosen in New bot, and the gateway keeps it with the bot. */
     picture: boolean;
+    /** The job New bot was given, cleaned: written into the bot's instructions. */
+    job?: string;
   } | null = null;
   private readonly ctx: AccountsContext;
   /**
@@ -3110,6 +3115,9 @@ export class AccountsEngine {
   ): Promise<CreatedBot> {
     this.requireAdmin("Creating a bot");
     const name = input.name.trim() || "New bot";
+    // A job given is kept as the person's text, cleaned; one that cleans to nothing makes no bot.
+    const job = input.job === undefined ? undefined : cleanJob(input.job);
+    if (job === "") throw new Error(NEEDS_A_JOB);
     const previous = ctx.get().creation;
     if (previous?.status === "creating" || previous?.status === "checking")
       throw new Error("A bot is already being created.");
@@ -3146,6 +3154,7 @@ export class AccountsEngine {
       ...(input.verifyAccountModel ? { verifyAccountModel: true } : {}),
       intent: input.account ? { mode: "account", account: input.account } : { mode: "gateway" },
       picture: avatar !== null,
+      ...(job ? { job } : {}),
     };
     this.creating = mark;
     this.creationGateway = mark.gatewayId;
@@ -3250,6 +3259,7 @@ export class AccountsEngine {
       botId,
       [
         "identity",
+        ...(this.planned.job ? ["job" as const] : []),
         "preference",
         "fallbacks",
         "listed",
@@ -3382,6 +3392,14 @@ export class AccountsEngine {
       } catch (error) {
         if (error instanceof WriteRetired) throw cut(error, "identity");
         failed("identity", "OpenClaw's first-run questions were not turned off", error);
+      }
+    }
+    if (steps.includes("job") && plan?.job) {
+      try {
+        await writeJob((method, params) => ctx.request(method, params), botId, plan.job);
+      } catch (error) {
+        if (error instanceof WriteRetired) throw cut(error, "job");
+        failed("job", "its job was not saved", error);
       }
     }
     if (steps.includes("preference") && plan) {

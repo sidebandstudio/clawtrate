@@ -46,6 +46,7 @@ import {
 } from "react";
 import { AccessBar } from "./AccessBar.tsx";
 import { NameLine } from "./bots/NameLine.tsx";
+import { askWords, notAskedWords, type SetupAsk } from "./bots/setup-ask.ts";
 import { useClawtrateState, useCommand } from "./bridge.tsx";
 import { Avatar, Presence } from "./Avatar.tsx";
 import {
@@ -1076,6 +1077,7 @@ export function Conversation({
   updatingWords = null,
   onFirstBot,
   firstConversation = false,
+  setupAsk = null,
 }: {
   task: Task | null;
   bot: Bot | undefined;
@@ -1083,6 +1085,11 @@ export function Conversation({
   discovery: DiscoveryState;
   onFirstBot?: (() => void) | null;
   firstConversation?: boolean;
+  /**
+   * A bot made with New bot, in its main conversation: its first message to send once the
+   * conversation is open (`send`), or, not sent, the line with a button that asks it (#1444).
+   */
+  setupAsk?: { state: SetupAsk["state"]; ask: () => void } | null;
   transcript: Transcript | undefined;
   /** Why the host refused to open this task, while this view doesn't hold it. */
   openError: string | null;
@@ -1119,6 +1126,13 @@ export function Conversation({
 }) {
   const itemCount = transcript?.items.length ?? 0;
   const send = useCommand();
+  // New bot's first message goes once the conversation it belongs to has loaded.
+  const setupReady = setupAsk?.state === "send" && transcript?.status === "ready";
+  useEffect(() => {
+    if (setupReady) setupAsk?.ask();
+    // Once per readiness: the ask itself moves the state on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [setupReady]);
   // The computer button: once the task used the browser tool; its dot while a call runs (F-139).
   const computerUse = browserUse(transcript);
   const sectionRef = useRef<HTMLElement>(null);
@@ -1400,6 +1414,20 @@ export function Conversation({
       >
         <button type="button" className="button" onClick={onReload}>
           Try again
+        </button>
+      </EmptyState>
+    );
+  } else if (itemCount === 0 && !hasLive && setupAsk?.state === "unasked") {
+    body = (
+      <EmptyState bot={bot} title={notAskedWords(bot.name)} body={null}>
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          disabled={!interactive}
+          onClick={setupAsk.ask}
+        >
+          {askWords(bot.name)}
         </button>
       </EmptyState>
     );
