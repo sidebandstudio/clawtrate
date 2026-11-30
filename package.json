@@ -11,6 +11,7 @@
     "format": "prettier --write .",
     "typecheck": "pnpm -r --parallel typecheck && tsc -p tsconfig.json",
     "test": "vitest run",
+    "bounds": "vitest run apps/desktop/test/documented-bounds.test.ts",
     "e2e": "playwright test",
     "scenarios": "node e2e/scenario-check.ts",
     "fixture": "pnpm --filter @clawtrate/desktop fixture",

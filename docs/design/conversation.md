@@ -265,7 +265,7 @@ Phrases are in the user's language, have no bot name in front and no trailing el
 ## 6. Streaming text and message captions
 
 - Reply text streams into its bubble as the gateway emits it. A caret follows the last character: 2 px wide, the height of the text, `--accent-line`, breathing between 100% and 35% over 1.2 s (steady under reduced motion). The bubble has `aria-busy="true"` until the message is complete. Text is never revealed more slowly than it arrives. (F-095, F-433)
-- The gateway writes a message's row into history when the message ends, before the run ends. While the run is still drawn live, that row's text is the reply already on screen: it is drawn once, as the reply, where it was read. That row is known by where it stands, as the first text of the message after the call the reply came after, or after the person's message, never by its words. History gives up a row only then, so no words leave the screen. Where it can't be known so (after a reconnect, in a task opened while the run went on, with a steer in between, text after the call in the call's own message, a row the gateway cut), the reply is shown twice until the run ends, never left out (decisions.md, "Text beside a tool call").
+- The gateway writes a message's row into history when the message ends, before the run ends. While the run is still drawn live, that row's text is the reply already on screen: it is drawn once, as the reply, where it was read. That row is known by where it stands, as the first text of the message after the call the reply came after, or after the person's message, never by its words. History gives up a row only then, so no words leave the screen. Where it can't be known so (after a reconnect, in a task opened while the run went on, with a steer in between, text after the call in the call's own message, a row the gateway cut), the reply is shown twice until the run ends, never left out. When the run ends, whether it completed, stopped or failed, the reply stays on screen until history is read again, a moment of up to 150 ms, unless history already holds a row where the reply's comes in (decisions.md, "Text beside a tool call").
 - Progress messages the bot writes mid-run are ordinary bubbles, and so is the text it writes beside a tool call (section 7.6). (F-088)
 
 A caption is a 12 px line under a bubble, on the bubble's side:
@@ -760,7 +760,8 @@ One card for each message a bot sends to another bot: the action card for `sessi
 | Sent                 | check               | The call returned and its result says the recipient accepted the message                                                                                                                                                                      |
 | Working              | working, `--accent` | The result named the recipient's run, and that run's own events show it active                                                                                                                                                                |
 | Recipient waiting    | waiting, `--warn`   | That run is waiting on its user: it asked a question, or it needs an approval                                                                                                                                                                 |
-| No reply yet         | hollow ring         | That run finished, or the call returned, without a reply. This includes a result that reports a timeout and says the message was sent before the error: the message went, and a reply may still come.                                         |
+| Finished             | check               | The call didn't wait (`accepted`), and that run's own events show it completed; where that run produced a readable answer, the card says where it is                                                                                          |
+| No reply yet         | hollow ring         | That run finished after a call that waited, or the call returned, without a reply. This includes a result that reports a timeout and says the message was sent before the error: the message went, and a reply may still come.                |
 | Replied              | check, `--accent`   | A reply arrived that an identifier ties to this message                                                                                                                                                                                       |
 | Recipient stopped    | stopped             | That run ended as stopped or cancelled without a reply (F-434)                                                                                                                                                                                |
 | Recipient failed     | failed, `--danger`  | That run ended as failed. The message was delivered; the failure is the recipient's.                                                                                                                                                          |
@@ -778,12 +779,13 @@ Call started ─► Waiting for approval ─► Call started     (allowed: the s
      ├─► Not sent                       (skipped before it ran)
      ├─► Sent ─► Working ⇄ Recipient waiting
      │     │        │
-     │     └────────┴─► Replied | No reply yet | Recipient stopped | Recipient failed
+     │     └────────┴─► Replied | Finished | No reply yet | Recipient stopped | Recipient failed
      ├─► No reply yet                   (a timeout that says the message was sent)
      ├─► Failed                         (an error, with nothing to say it was sent)
      └─► Unknown | Not sent             (the sender was stopped)
 
 No reply yet ─► Replied          only on a reply an identifier ties to this message
+Finished     ─► Replied          likewise
 Unknown      ─► whatever a later event that names this message establishes
 ```
 
@@ -805,6 +807,7 @@ Unknown      ─► whatever a later event that names this message establishes
 | Sent                 | "Marlow received it. No reply yet."                                                                                                                                                                                    |
 | Working              | The recipient's state avatar at 22 px, its name and its current phrase on one row, updating as its actions change: "Marlow · Reading the house log". Nothing else: the folded line already says Working. (F-438)       |
 | Recipient waiting    | "Marlow asked a question in its own task and is waiting for the answer.", or "Marlow needs your approval in its own task." Either has "Open in Marlow", which goes to that card.                                       |
+| Finished             | "Finished. The answer is in Marlow's task.", naming the task's title on a "Sent to <task>" card, when that run produced a readable answer; otherwise "Finished."                                                       |
 | No reply yet         | "Marlow's run finished without a reply." or, after a timeout, "The message was sent, and no reply came in time." Then: "A reply that names this message appears here; any other arrives as a message from Marlow."     |
 | Replied              | "Marlow replied" and the time, then the reply on an inset                                                                                                                                                              |
 | Recipient stopped    | "Marlow's run for this message was stopped before it replied."                                                                                                                                                         |
@@ -1114,6 +1117,8 @@ Any other question record is shown readable and not answerable: a card titled "O
 
 Pending or resolved, the card ends with "Raw": the question event, and the answer event once there is one.
 
+**An answer goes only to the gateway the card was drawn on.** An answer or a dismissal carries that gateway's stamp. After a reconnect to another gateway at the same address nothing is sent, and the card says "**Couldn't send.** This change was made for another gateway, so nothing was sent." Pressed again after a send failed, it first reads the gateway's open questions: one no longer listed closes and nothing more is sent, so nothing is answered twice.
+
 **A message typed in the composer while a question is pending is not the answer.** It is held and sent into the run once the question is answered or dismissed (section 15).
 
 **Keyboard.**
@@ -1181,7 +1186,7 @@ The pill from `visual-language.md`, with what a run adds. Send stays; Stop appea
 
 **The menu.** During a run it opens from the mode word. With no run it opens from Send: by right-click, by touch and hold, and from the keyboard with Shift+F10 or the Menu key while Send has focus. Items: "Steer this turn ↵" (or "Hold until you answer ↵"), "Queue after this turn ⌥↵", "Start as new task ⇧⌘↵"; with no run, "Send ↵" and "Start as new task ⇧⌘↵". It is a `menu`; the current mode is a checked `menuitemradio`. It opens with focus on the checked item, Up and Down move, Enter chooses, and Escape closes it and returns focus to what opened it. (F-061, F-096)
 
-**Keys.** Enter sends as the mode word says. Shift+Enter adds a line. ⌥Enter queues. ⇧⌘Enter starts a new task. ⌘. stops. ⌘J goes to what needs you. ⌘I focuses the composer. ⌘Enter sends from anywhere in the window except inside a pending card, where it answers the card (section 12). (F-072)
+**Keys.** Enter sends as the mode word says. Shift+Enter adds a line. ⌥Enter queues. ⇧⌘Enter starts a new task. ⌘. stops, and so does Escape in the composer while a run is active; an open "/" or "@" menu, or any other menu still open, takes Escape first, and a held Escape's repeats stop nothing. ⌘J goes to what needs you. ⌘I focuses the composer. Up in an empty composer brings back the person's latest message in the task, to edit and send again (after a Stop, say); in a draft it moves the caret, and in an open menu it moves through the rows. ⌘Enter sends from anywhere in the window except inside a pending card, where it answers the card (section 12). (F-072)
 
 **The shelf** is a stack of rows above the pill, each 40 px on `--bg-bubble`, newest at the bottom. A row rises 4 px over 200 ms.
 
@@ -1222,7 +1227,7 @@ While any refusal shows, Send is disabled and its tooltip and description give t
 
 ## 16. Stop
 
-1. Pressing Stop, or ⌘., asks the gateway to stop the run and moves it to stopping. The phrase reads "Stopping…", Stop leaves the composer, and a message sent now is queued. (F-097, F-421)
+1. Pressing Stop, ⌘., or Escape in the composer, asks the gateway to stop the run and moves it to stopping. The phrase reads "Stopping…", Stop leaves the composer, and a message sent now is queued. (F-097, F-421)
 2. When the gateway confirms, pending approvals and questions close as "Cancelled", including those raised by the run's helpers and by bots it messaged, the status line leaves and a note takes its place. Nothing Clawtrate still holds starts by itself after a stop: messages that were held or queued, or released and not yet sent, stay on the shelf, marked "Not sent", until the user sends or removes each one (section 15). A message already on its way to the gateway is not touched; it settles as the gateway answers it, and one the gateway already accepted settles as the gateway runs it, which can be after the stop.
 
 The note is 13 px `--text-muted`, led by the stopped mark:
@@ -1246,7 +1251,7 @@ It lists every helper run, bot run and process the gateway reports as stopped, a
 **A failed turn** ends with a card on `--danger-soft`: a triangle, a semibold title ("Otto couldn't finish this turn"), the reason in one or two sentences, and actions: "Try again", "Copy request ID", "Raw", and a round Dismiss. It is `role="alert"`. (F-102, F-301)
 
 - "Try again" sends the same message as a new run.
-- "Copy request ID" copies the id and reports it as any copy does (section 9). "Raw" is the error event as received. Dismiss, named "Dismiss this error", folds the card to an event line, "Otto couldn't finish this turn", which opens it again.
+- "Copy request ID" copies the id and reports it as any copy does (section 9). "Raw" is the error event, with any credential in it replaced. Dismiss, named "Dismiss this error", folds the card to an event line, "Otto couldn't finish this turn", which opens it again.
 - The reason says what is known and what was not undone: "The model provider is overloaded. Nothing ran after the 4th action, and actions already completed are not undone."
 - A reply that was reasoning only also ends here: the gateway asks the model again twice, then ends the run as an error ("Agent couldn't generate a response"). The run's "Thought" line stands above the card (7.5).
 - A turn no person asked for (a wake, an automation, another bot's message) that the bot answers quietly is no failure, on either OpenClaw version: no card, no failed mark on the task or its bot. On 2026.11.10 the gateway ends it with an error it marks not to show; it is the quiet answer it says only once a read of the gateway's history that holds the whole run shows no reply of it that answered nothing. The same marked end after a reply of reasoning only (2026.11.10's "No answer was returned. Ask again if you still need one."), or one whose history couldn't be read whole, is this card, for an earlier turn, while the app follows the run. After a reload the conversation is rebuilt from history, which keeps neither the end nor the card; the task's row still names that run as failed with the mark, so it is this card again, as long as it is the task's latest run and its rows are in the page of history the conversation loaded; a run the page doesn't reach isn't drawn, and has no card (#680, #766). A row the gateway left out for its size (its placeholder, "[chat.history omitted: message too large]") is no answer here: a run of it and reasoning only is this card too.

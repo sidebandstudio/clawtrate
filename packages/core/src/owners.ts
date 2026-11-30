@@ -41,15 +41,16 @@ import {
   MAX_APPROVAL_OUTCOMES,
   MAX_APPROVAL_READERS,
   MAX_DEFERRED_STOPS,
+  MAX_ENDS_SEEN,
   MAX_NAMED_TASKS,
   MAX_TEXTLESS_SENDS,
   MAX_FIRST_MESSAGE_TITLES,
   MAX_FOLLOW_UPS,
   MAX_OUTCOME_LOOKUPS,
-  MAX_FILE_READS,
   MAX_PICTURE_READS,
   MAX_READ_BACK_PICTURES,
   MAX_SENT_PICTURE_MESSAGES,
+  MAX_SKILL_VERDICTS,
   MAX_SPAWN_LINKS,
   MAX_STREAMS_PER_TASK,
 } from "./client.ts";
@@ -64,6 +65,7 @@ import {
   MAX_TRANSFER_BYTES,
 } from "./files.ts";
 import { MAX_ROUTINE_READS, MAX_ROUTINE_UPDATES } from "./routines.ts";
+import { MAX_NOT_RUN_FILE_EVIDENCE, MAX_NOT_RUN_FILE_MESSAGES } from "./not-run.ts";
 import { emptyActivity, MAX_QUEUE_ALIASES } from "./runs.ts";
 import {
   MAX_COMPUTER_PANES,
@@ -72,7 +74,16 @@ import {
   MAX_QUEUED_INPUTS,
 } from "./computer.ts";
 import { MAX_STORE_LISTENERS } from "./store.ts";
-import { MAX_CHECKED_RUN_CHARS, MAX_CHECKED_RUNS, MAX_NAME_ERROR_CHARS } from "./bot-names.ts";
+import {
+  MAX_CHECKED_RUN_CHARS,
+  MAX_CHECKED_RUNS,
+  MAX_LEGACY_DECLINES,
+  MAX_LEGACY_KEY_CHARS,
+  MAX_NAME_CARDS,
+  MAX_NAME_ERROR_CHARS,
+  MAX_SENT_RUNS,
+  MAX_SENT_TEXT_CHARS,
+} from "./bot-names.ts";
 import {
   MAX_WAITING_ID_CHARS,
   MAX_WAITING_MARKERS,
@@ -96,11 +107,13 @@ import {
   MAX_PENDING_APPROVAL_COUNT,
   MAX_RUN_LIST,
   MAX_RUN_TEXT_CHARS,
+  MAX_STEERS_PER_RUN,
   MAX_STEPS_PER_TASK,
   MAX_TITLE_CHARS,
   MAX_TRACKED_TASKS,
   MAX_UNROUTED,
   RUN,
+  OUTGOING,
   WORST_ROW_CHARS,
 } from "./state-bounds.ts";
 
@@ -129,6 +142,8 @@ const ID = MAX_ID_CHARS;
 const N = 24;
 /** A scope name, a resync reason, a list kind. */
 const SHORT = 32;
+/** A skill note's verdict key: a SHA-256 in hex. */
+const VERDICT_KEY = 64;
 /** A digest key (`digestKey`): three base-36 numbers. */
 const DIGEST = 32;
 const runWithoutSteps = worstCase(RUN, new Map([["steps", 0]]));
@@ -165,6 +180,19 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   // A task's `agent.wait` check in flight, and the ids of the active runs it last checked.
   endChecking: { max: T, each: ID, row: "bookkeeping" },
   endChecked: { max: T, each: ID + MAX_RUN_LIST * (ID + 1), row: "bookkeeping" },
+  // Runs of tasks let go whose completion or steers this client saw: task and run ids, the flag,
+  // the gateway's id, the run's end, and the steers' ids (#1244).
+  endsSeen: {
+    max: MAX_ENDS_SEEN,
+    each: 3 * ID + 2 * N + MAX_STEERS_PER_RUN * (ID + 1),
+    row: "bookkeeping",
+  },
+  "endsSeen.*.steers": {
+    max: MAX_STEERS_PER_RUN,
+    each: ID + 1,
+    row: null,
+    opaque: "counted in `endsSeen`",
+  },
   // Computer Stops whose first abort waits for the gateway to name the run: task and run ids, and
   // the task's opening that asked (an empty object); gone once sent, settled or withdrawn.
   unsentStops: { max: T * MAX_RUN_LIST, each: 2 * ID + 1, row: "bookkeeping" },
@@ -286,10 +314,14 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
     each: MAX_NAMED_ADDRESS_CHARS + 2 * MAX_GATEWAY_NAME_CHARS + N,
     row: "bookkeeping",
   },
+  // Outgoing messages written on a connection that hadn't named its gateway yet: by id, their task
+  // key and that connection's number. Only messages still in an outbox stay.
+  unnamedSends: { max: T * MAX_OUTBOX, each: 2 * ID + N, row: "bookkeeping" },
   // Files of outgoing messages: their content is `outboxFiles`; these are the names kept beside it.
   attachmentContent: {
     max: T * MAX_OUTBOX,
-    each: 3 * ID + MAX_ATTACHMENTS_PER_MESSAGE * 3 * MAX_FILE_NAME_CHARS,
+    // Its ids and, until its gateway is known, the connection it was sent on.
+    each: 4 * ID + N + MAX_ATTACHMENTS_PER_MESSAGE * 3 * MAX_FILE_NAME_CHARS,
     row: "outboxFiles",
   },
   "attachmentContent.*.files": {
@@ -297,6 +329,22 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
     each: 3 * MAX_FILE_NAME_CHARS,
     row: null,
     opaque: "file content, counted in `outboxFiles`",
+  },
+  "notRunFiles.entries": {
+    max: MAX_NOT_RUN_FILE_MESSAGES,
+    each:
+      7 * ID +
+      2 * N +
+      worstCase(OUTGOING) +
+      MAX_ATTACHMENTS_PER_MESSAGE * (3 * MAX_FILE_NAME_CHARS + 4),
+    row: "notRunFiles",
+    opaque: "the original message and files; file content shares MAX_NOT_RUN_FILE_BYTES",
+  },
+  // That a run's message had files, kept without them: its key, task, bot and run.
+  "notRunFiles.hadFiles": {
+    max: MAX_NOT_RUN_FILE_EVIDENCE,
+    each: 6 * ID + SHORT,
+    row: "notRunFiles",
   },
   // Pictures of messages history holds, kept to show: their content is in `outboxFiles`'s budget.
   sentPictures: {
@@ -326,6 +374,19 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
     row: "bookkeeping",
   },
   "sentSources.*": { max: MAX_SENT_SOURCES, each: 2 * MAX_INBOUND_REF_CHARS + N, row: null },
+  // Each followed task's skill notes, by review id, and whether the gateway's skill changes confirm it.
+  skillVerdicts: {
+    max: T,
+    each: ID + MAX_SKILL_VERDICTS * (VERDICT_KEY + N),
+    row: "bookkeeping",
+  },
+  "skillVerdicts.*": { max: MAX_SKILL_VERDICTS, each: VERDICT_KEY + N, row: null },
+  // Each followed task's last history read, by key: the session it was read in, the connection's
+  // count, the gateway that connection named and whether a title asked for it again, with the
+  // names and marks of its fields and its place in the map.
+  historyReads: { max: T, each: 3 * ID + SHORT + 4 * N, row: "bookkeeping" },
+  // Each outgoing message's session and connection when it entered the outbox, by message id.
+  outboxOrigins: { max: T * MAX_OUTBOX, each: 2 * ID + SHORT + 2 * N, row: "bookkeeping" },
   // Tasks this client names, or waits to name from their first message with text, by key: the stage,
   // the session the task was created as, the gateway it was made on, the message it is named from
   // once the gateway accepts it, the ids of this client's messages there with no text, and of its
@@ -348,10 +409,11 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
     opaque: "counted in `taskNames`",
   },
   // The title each task's first message makes, by task key, with the outgoing message it was
-  // made from until history holds it.
+  // made from until history holds it, the session it was made in and the connection's count: two
+  // Ns for the names and marks of its four fields and its place in the map.
   firstMessageTitles: {
     max: MAX_FIRST_MESSAGE_TITLES,
-    each: 2 * ID + 2 * MAX_TITLE_CHARS + N,
+    each: 3 * ID + 2 * MAX_TITLE_CHARS + SHORT + 2 * N,
     row: "bookkeeping",
   },
   // The store's listeners: a host's windows and web viewers.
@@ -379,20 +441,64 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   // What the person typed into the one sign-in under way, in the forms it may come back in, while
   // that sign-in lasts, to scrub the gateway's answers: never in the state, forgotten at its end.
   "accounts.secrets": { max: MAX_SIGNIN_SECRETS, each: MAX_SECRET_JSON_CHARS, row: "bookkeeping" },
-  // Names bots wrote for themselves (`bot-names.ts`): one card per listed bot, the reads under
-  // way (one per bot, within the file reads), and the bots whose file is too long to read.
-  "botNames.proposals": {
+  // Names bots wrote for themselves (`bot-names.ts`): one line per listed bot, the reads under
+  // way (one per bot, within the file reads), the bots whose file is too long to read, and the
+  // runs this device started with the first characters of what it sent, to judge whose ask a
+  // rename was.
+  "botNames.lines": {
     max: MAX_BOTS,
-    each: 2 * ID + 2 * MAX_NAME_CHARS + MAX_NAME_ERROR_CHARS + SHORT,
+    // The error as JSON writes it: up to six characters (`\uXXXX`) for each one kept.
+    each: 3 * ID + 3 * MAX_NAME_CHARS + 6 * MAX_NAME_ERROR_CHARS + 4 * SHORT + 2 * N,
     row: "bookkeeping",
   },
-  "botNames.reading": { max: MAX_FILE_READS, each: ID, row: "bookkeeping" },
+  // Undos whose decline couldn't be written to the gateway yet: a key, a stamp, a bot, a name,
+  // and the tags of a run, a file and a claim each, one per listed bot.
+  "botNames.unrecorded": {
+    max: MAX_BOTS,
+    each: 6 * ID + MAX_NAME_CHARS + N,
+    row: "bookkeeping",
+  },
+  // Renames this device applied, for its own Undo: a key, a gateway, a bot, the name before and
+  // after, and the tags of the run and the file, one per listed bot.
+  "botNames.applied": {
+    max: MAX_BOTS,
+    each: 6 * ID + 2 * MAX_NAME_CHARS,
+    row: "bookkeeping",
+  },
+  // Changes whose line was closed on this device: their run's tag, one per listed bot.
+  "botNames.dismissed": { max: MAX_BOTS, each: ID, row: "bookkeeping" },
+  "botNames.sentRuns": {
+    max: MAX_SENT_RUNS,
+    // The run id and the text as JSON writes them: up to six characters (`\uXXXX`) for each
+    // one kept, and their quotes.
+    each: 6 * MAX_CHECKED_RUN_CHARS + ID + 6 * MAX_SENT_TEXT_CHARS + 6 + 2 * SHORT,
+    row: "bookkeeping",
+  },
+  // The checks under way, one per bot, bounded on their own: an entry outlives its file read's
+  // slot and its bot leaving the roster.
+  "botNames.reading": { max: MAX_NAME_CARDS, each: ID, row: "bookkeeping" },
+  // The name each run found in IDENTITY.md as it started: its run id, its bot and the name.
+  "botNames.starts": {
+    max: MAX_CHECKED_RUNS,
+    each: 6 * MAX_CHECKED_RUN_CHARS + 2 + ID + MAX_NAME_CHARS,
+    row: "bookkeeping",
+  },
+  // An earlier build's "Not now" answers, as kept on this device: a gateway and bot key, a name.
+  "botNames.legacy": {
+    max: MAX_LEGACY_DECLINES,
+    each: MAX_LEGACY_KEY_CHARS + MAX_NAME_CHARS,
+    row: "bookkeeping",
+  },
+  // This device's Undo claims left standing when their outcome couldn't be read: a gateway and
+  // change key, and the claim's tag.
+  "botNames.heldUndos": { max: MAX_NAME_CARDS, each: 3 * ID, row: "bookkeeping" },
   "botNames.skipped": { max: MAX_BOTS, each: ID, row: "bookkeeping" },
   "botNames.checkedRuns": {
     max: MAX_CHECKED_RUNS,
     each: MAX_CHECKED_RUN_CHARS,
     row: "bookkeeping",
   },
+
   // Waiting devices (`device-approval.ts`): requests a pick here approved nothing for, requests
   // this host opened by itself, and requests seen without admin with when each notice ends. Each
   // is pruned to the listed requests, or by the time.
@@ -401,7 +507,7 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   // Requests seen sharing a code, kept while each waits; past the bound every request is blocked.
   "deviceApprovals.collided": { max: MAX_COLLIDED, each: ID, row: "bookkeeping" },
   // Requests a decision is under way for, or the gateway may have acted on, until they leave,
-  // each with the token of the decision that holds it.
+  // each with the token of the decision under way, or 0.
   "deviceApprovals.deciding": { max: MAX_DEVICE_REQUESTS, each: ID + N, row: "bookkeeping" },
   "deviceApprovals.noticed": { max: MAX_DEVICE_REQUESTS, each: ID + N, row: "bookkeeping" },
   "routines.updates": { max: MAX_ROUTINE_UPDATES, each: ID + N, row: "bookkeeping" },
@@ -447,9 +553,11 @@ export const CLIENT_NOT_WALKED: Record<string, string> = {
   "accounts.signInAbort": "a handle that ends the one sign-in request that waits",
   "routines.ctx": "the client's own functions, handed to the routines engine",
   "usage.ctx": "the client's own functions, handed to the usage engine",
+  "quietTails.ctx":
+    "the client's own functions, handed to the reads of tasks' last rows, which keep their results in the state",
   "botNames.ctx": "the client's own functions, handed to the bot names engine",
-  "botNames.declines":
-    "Not now as read from the host's storage, at most `MAX_NAME_DECLINES` names, each bounded when read",
+  "botNames.published":
+    "the record of changes as last published, the same object the state holds (`botNameRecord`)",
   "machines.ctx": "the client's own functions, handed to the machines engine, which keeps nothing",
   "openclawUpdates.ctx": "the client's own functions, handed to the OpenClaw update engine",
   "deviceApprovals.ctx": "the client's own functions, handed to the device approval engine",
@@ -476,6 +584,8 @@ export const CLIENT_PARTS: Record<string, string> = {
   machines: "MachinesEngine",
   waiting: "WaitingIndex",
   quietChecks: "QuietChecks",
+  quietTails: "QuietTailReads",
+  notRunFiles: "NotRunFiles",
   computer: "ComputerViews",
 };
 

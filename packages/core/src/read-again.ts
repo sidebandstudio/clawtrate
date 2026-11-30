@@ -59,13 +59,25 @@ export function askedAgain(error: unknown): boolean {
   return answerKind(error) !== "lasting";
 }
 
+/** What else `readAgain` asks again, and what else ends its waits (#1008). */
+export type ReadAgainOptions<T> = {
+  /**
+   * An answer that says it isn't ready yet (`models.authStatus` while OpenClaw rebuilds its
+   * account catalogue): asked again with the same waits as an answer that may pass. The last one,
+   * when the tries are spent, is returned as it came.
+   */
+  notReady?: ((answer: T) => boolean) | undefined;
+  /** Also ends a wait, as the connection's end does, and no try is made after it. */
+  stop?: AbortSignal | undefined;
+};
+
 /**
- * Read, and while the answer may pass (`askedAgain`) and `current()` holds (the same
- * connection, the same gateway), read again after a growing wait, at most `tries` more times.
- * Anything else, or the last answer, is thrown as it came. A wait ends early when `ended` is
- * aborted (the connection it belongs to has ended), and a try whose connection ended is never
- * made. Each wait takes its listener off `ended` when it ends, either way, so nothing builds up
- * on a connection that lasts.
+ * Read, and while the answer may pass (`askedAgain`, or `notReady`) and `current()` holds (the
+ * same connection, the same gateway), read again after a growing wait, at most `tries` more
+ * times. Anything else, or the last answer, is thrown or returned as it came. A wait ends early
+ * when `ended` or `stop` is aborted (the connection it belongs to has ended, or what waited has
+ * gone), and no try is made after it. Each wait takes its listeners off when it ends, either way,
+ * so nothing builds up on a connection that lasts.
  */
 export async function readAgain<T>(
   read: () => Promise<T>,
@@ -74,29 +86,36 @@ export async function readAgain<T>(
     tries?: number | undefined;
     firstMs?: number | undefined;
     ended?: AbortSignal | undefined;
-  } = {},
+  } & ReadAgainOptions<T> = {},
 ): Promise<T> {
   const tries = options.tries ?? READ_AGAIN_TRIES;
   const firstMs = options.firstMs ?? READ_AGAIN_MS;
+  const signals = [options.ended, options.stop].filter((each) => each !== undefined);
+  const stopped = () => signals.some((each) => each.aborted);
+  const wait = (ms: number) =>
+    new Promise<void>((resolve) => {
+      if (stopped()) return resolve();
+      const done = () => {
+        clearTimeout(timer);
+        for (const each of signals) each.removeEventListener("abort", done);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      for (const each of signals) each.addEventListener("abort", done, { once: true });
+    });
   for (let attempt = 0; ; attempt += 1) {
+    let answer: T;
     try {
-      return await read();
+      answer = await read();
     } catch (error) {
-      if (attempt >= tries || !askedAgain(error) || !current()) throw error;
+      if (attempt >= tries || !askedAgain(error) || !current() || stopped()) throw error;
       const asked = (error as GatewayProtocolRequestError).retryAfterMs ?? 0;
-      const wait = Math.min(Math.max(firstMs * 2 ** attempt, asked), READ_AGAIN_MAX_MS);
-      const ended = options.ended;
-      await new Promise<void>((resolve) => {
-        if (ended?.aborted) return resolve();
-        const done = () => {
-          clearTimeout(timer);
-          ended?.removeEventListener("abort", done);
-          resolve();
-        };
-        const timer = setTimeout(done, wait);
-        ended?.addEventListener("abort", done, { once: true });
-      });
-      if (!current()) throw error;
+      await wait(Math.min(Math.max(firstMs * 2 ** attempt, asked), READ_AGAIN_MAX_MS));
+      if (!current() || stopped()) throw error;
+      continue;
     }
+    if (attempt >= tries || !options.notReady?.(answer) || !current() || stopped()) return answer;
+    await wait(Math.min(firstMs * 2 ** attempt, READ_AGAIN_MAX_MS));
+    if (!current() || stopped()) return answer;
   }
 }

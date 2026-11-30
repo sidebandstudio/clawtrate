@@ -15,7 +15,7 @@ import {
   type AvatarVariation,
 } from "@clawtrate/core";
 import { memo, useEffect, useId, useMemo, useState, type ReactNode } from "react";
-import { AccessibilityInfo, Easing } from "react-native";
+import { Easing } from "react-native";
 import Svg, { Circle, ClipPath, Defs, Ellipse, G, Path, Rect } from "react-native-svg";
 import {
   avatarElement,
@@ -25,31 +25,7 @@ import {
   type AvatarFrame,
   type AvatarSvgOptions,
 } from "../presentation/avatar.ts";
-
-/** Whether iOS's Reduce Motion is on. A creature starts still until iOS has answered. */
-function useReduceMotion(animate: boolean): boolean {
-  const [reduce, setReduce] = useState(true);
-  useEffect(() => {
-    if (!animate) return;
-    let live = true;
-    let changed = false;
-    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", (value) => {
-      changed = true;
-      setReduce(value);
-    });
-    void AccessibilityInfo.isReduceMotionEnabled().then(
-      (value) => {
-        if (live && !changed) setReduce(value);
-      },
-      () => {},
-    );
-    return () => {
-      live = false;
-      subscription.remove();
-    };
-  }, [animate]);
-  return reduce;
-}
+import { useReduceMotion } from "./motion.ts";
 
 type ShapeProps = { shape: AvatarShape; options: AvatarSvgOptions };
 

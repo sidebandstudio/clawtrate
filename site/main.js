@@ -1,5 +1,6 @@
-// The home page's script: the install commands, the film, the questions,
-// and the entrances. theme.js is the theme switch; claws.js adds the Claws and the logo row.
+// The home page's script: the install commands, the questions, and the entrances.
+// theme.js is the theme switch; claws.js adds the Claws and the logo row; clips.js plays
+// the film and the tiles; live.js the name's entrance and the Claws that watch.
 // The page reads fully without either, in dark.
 // Screens follow the theme through CSS, so the first paint is already right.
 
@@ -71,25 +72,8 @@
   });
   choose("brew");
 
-  // The film: a play button over the poster. The video is fetched when it is pressed.
-  // Without script the video keeps its own controls.
-  const film = document.querySelector("[data-film]");
-  const video = film.querySelector("video");
-  const play = film.querySelector("[data-film-play]");
-  video.controls = false;
-  play.hidden = false;
-  play.addEventListener("click", () => {
-    play.hidden = true;
-    video.controls = true;
-    video.focus();
-    // A refused play leaves the video's own controls to start it.
-    video.play().catch(() => {});
-  });
-  video.addEventListener("play", () => (film.dataset.state = "playing"));
-  video.addEventListener("pause", () => (film.dataset.state = video.ended ? "ended" : "idle"));
-
-  // Questions: one open at a time, chosen by click or arrow keys. On phones a
-  // second click closes it.
+  // Questions: one open at a time, under its question. A second click closes it; the arrow
+  // keys move between questions.
   const faq = document.querySelector("[data-faq]");
   const questions = [...faq.querySelectorAll(".faq-q h3")].map((heading) => {
     const button = document.createElement("button");
@@ -100,7 +84,6 @@
     heading.replaceWith(button);
     return button;
   });
-  const wide = window.matchMedia("(min-width: 761px)");
   const answerOf = (button) => document.getElementById(button.getAttribute("aria-controls"));
   function open(button) {
     questions.forEach((each) => {
@@ -111,7 +94,7 @@
   }
   questions.forEach((button, index) => {
     button.addEventListener("click", () => {
-      if (button.getAttribute("aria-expanded") === "true" && !wide.matches) {
+      if (button.getAttribute("aria-expanded") === "true") {
         button.setAttribute("aria-expanded", "false");
         answerOf(button).hidden = true;
       } else open(button);
@@ -120,9 +103,7 @@
       const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
       if (!step) return;
       event.preventDefault();
-      const next = questions[(index + step + questions.length) % questions.length];
-      next.focus();
-      if (wide.matches) open(next);
+      questions[(index + step + questions.length) % questions.length].focus();
     });
   });
 

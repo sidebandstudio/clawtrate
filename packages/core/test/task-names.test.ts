@@ -182,6 +182,57 @@ describe("making a name", () => {
     }
   });
 
+  it("keeps no title from a provider the bot moved away from while the call was out", async () => {
+    // From Anthropic while OpenAI's call is out: OpenAI's title is dropped, and the bot's own call
+    // goes to its new provider. From OpenAI during its own call: dropped, Anthropic is not asked.
+    for (const [from, answers, kept, models] of [
+      [
+        "anthropic/claude-sonnet-5-5",
+        [{ title: "From OpenAI" }, { title: "From Ollama" }],
+        "From Ollama",
+        ["openai/gpt-6-sol", null],
+      ],
+      ["openai/gpt-6-sol", [{ title: "From OpenAI" }, { title: "z" }], null, [null]],
+    ] as const) {
+      const g = namingGateway([...answers]);
+      g.state.botModel = from;
+      let sent = 0;
+      const ctx = {
+        ...g.ctx,
+        request: async (method: string, params: unknown) => {
+          const answer = await g.ctx.request(method, params);
+          if (method === "sessions.title.prepare" && sent++ === 0)
+            g.state.botModel = "ollama/llama-4";
+          return answer;
+        },
+      };
+      expect(await nameTask(ctx, TASK)).toBe(kept);
+      expect(g.titleCalls().map((each) => each.model ?? null)).toEqual(models);
+      expect(g.patches().map((each) => each.autoLabel)).toEqual(kept ? [kept] : []);
+    }
+  });
+
+  it("keeps a title whose provider may still name the bot's tasks when it arrives", async () => {
+    // Unchanged, or moved between the providers that name each other's tasks.
+    for (const to of [
+      "anthropic/claude-sonnet-5-5",
+      "anthropic/claude-opus-5-5",
+      "openai/gpt-6-sol",
+    ]) {
+      const g = namingGateway([{ title: "Lisbon" }]);
+      const ctx = {
+        ...g.ctx,
+        request: async (method: string, params: unknown) => {
+          const answer = await g.ctx.request(method, params);
+          if (method === "sessions.title.prepare") g.state.botModel = to;
+          return answer;
+        },
+      };
+      expect(await nameTask(ctx, TASK)).toBe("Lisbon");
+      expect(g.patches().map((each) => each.autoLabel)).toEqual(["Lisbon"]);
+    }
+  });
+
   it("keeps no name for a task whose session changed while the name was made", async () => {
     // A reset, or a delete and a new task under the same key, during the title call: the key's
     // new session S2 is not the task the first message was sent to (S1).
@@ -493,6 +544,7 @@ describe("the device that sends the first message", () => {
     // names nothing and is one of this client's own, so C, with text, names the task.
     const picture = { type: "image", fileName: "dot.png", mimeType: "image/png", content: PNG };
     const { gateway } = creatingGateway(["Garden plan"]);
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway" });
     const { client } = await openTask({ gateway });
     try {
       const accept = gateway.handlers["chat.send"]!;
@@ -521,6 +573,54 @@ describe("the device that sends the first message", () => {
       const sent = () =>
         client.state.transcripts[KEY]?.outbox.find((each) => each.id === pictureId);
       await until(() => sent()?.status !== "sending");
+      client.sendMessage(KEY, MESSAGE);
+      await until(() => patches(gateway).length === 1);
+      expect(titleCalls(gateway)).toEqual([{ agentId: "main", message: MESSAGE }]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("#1299: names a task when a picture alone the gateway stopped before it ran went again under a new id", async () => {
+    // A refused; picture B accepted with no run, Unconfirmed; B's Resend stopped before it ran,
+    // then sent again under a new id that history holds; A deleted. B's new id is still this
+    // client's own, so C, with text, names the task.
+    const picture = { type: "image", fileName: "dot.png", mimeType: "image/png", content: PNG };
+    const { gateway } = creatingGateway(["Garden plan"]);
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway" });
+    const { client } = await openTask({ gateway });
+    try {
+      const accept = gateway.handlers["chat.send"]!;
+      let sends = 0;
+      gateway.handlers["chat.send"] = async (params) => {
+        sends += 1;
+        if (sends === 1)
+          throw new GatewayError({ code: "UNAVAILABLE", message: "the bot is busy" });
+        if (sends === 2) return { status: "accepted" };
+        if (sends === 3)
+          throw new GatewayError({
+            code: "INVALID_REQUEST",
+            message: "Chat input was stopped before it ran. Use a new message ID to send again.",
+            details: { reason: "chat-input-cancelled" },
+          });
+        return accept(params);
+      };
+      gateway.handlers["chat.history"] = () => ({ messages: [], hasMore: false });
+      await client.createTask("main", "Plan the spring beds");
+      const outbox = () => client.state.transcripts[KEY]?.outbox ?? [];
+      await until(() => outbox().some((each) => each.status === "failed"));
+      const first = outbox().find((each) => each.status === "failed")!.id;
+      const pictureId = client.sendMessage(KEY, "", { attachments: [picture] });
+      await until(() => outbox().find((each) => each.id === pictureId)?.status === "unconfirmed");
+      client.retryMessage(KEY, pictureId);
+      await until(() => outbox().find((each) => each.id === pictureId)?.status === "not-sent");
+      client.retryMessage(KEY, pictureId);
+      await until(() => sends === 4);
+      const again = (gateway.calls("chat.send")[3] as { idempotencyKey: string }).idempotencyKey;
+      expect(again).not.toBe(pictureId);
+      gateway.handlers["chat.history"] = () => ({ messages: [ownPicture(again)], hasMore: false });
+      await until(() => outbox().find((each) => each.id === again)?.status !== "sending");
+      client.deleteMessage(KEY, first);
       client.sendMessage(KEY, MESSAGE);
       await until(() => patches(gateway).length === 1);
       expect(titleCalls(gateway)).toEqual([{ agentId: "main", message: MESSAGE }]);

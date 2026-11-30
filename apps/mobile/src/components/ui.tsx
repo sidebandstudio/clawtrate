@@ -17,6 +17,10 @@ import type { ColorToken } from "../theme/tokens.ts";
 
 type Weight = "regular" | "medium" | "strong";
 
+/** The design's line heights: 1.5 for reading text, 20 px for list lines. */
+export const lineHeight = (size: number) =>
+  Math.round(size * (size >= TOUCH.bodyText ? 1.4 : 1.45));
+
 export function Txt({
   size = S["text-base"],
   weight = "regular",
@@ -38,8 +42,7 @@ export function Txt({
           fontFamily: FONTS[weight],
           fontSize: size,
           color: c[color],
-          // The design's line heights: 1.5 for reading text, 20 px for list lines.
-          lineHeight: Math.round(size * (size >= TOUCH.bodyText ? 1.4 : 1.45)),
+          lineHeight: lineHeight(size),
         },
         style,
       ]}
@@ -98,7 +101,7 @@ export function Button({
       accessibilityState={{ disabled, busy }}
       disabled={disabled}
       testID={testID}
-      onPress={onPress}
+      onPress={() => onPress()}
       style={({ pressed }) => [
         {
           minHeight: large ? TOUCH.large : TOUCH.roundButton,
@@ -137,7 +140,7 @@ export function RoundButton({
       accessibilityRole="button"
       accessibilityLabel={label}
       testID={testID}
-      onPress={onPress}
+      onPress={() => onPress()}
       hitSlop={(TOUCH.taskRow - TOUCH.roundButton) / 2}
       style={({ pressed }) => ({
         width: TOUCH.roundButton,

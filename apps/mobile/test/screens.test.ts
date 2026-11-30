@@ -6,6 +6,7 @@ import {
   foldLineOf,
   initialState,
   lineOf,
+  MAX_TEXT_BLOCK_CHARS,
   type Bot,
   type ClawtrateState,
   type Task,
@@ -15,7 +16,7 @@ import {
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { addressAttemptInProgress, addressSubmission } from "../src/address.ts";
-import { homeModel, taskRows } from "../src/lists.ts";
+import { homeModel, keptAfterOpening, taskRows } from "../src/lists.ts";
 import { back, connectView, current, HOME, inShell, keptMismatch } from "../src/navigation.ts";
 import { gatewayActions, gatewayState, pairingNote } from "../src/presentation/gateway-state.ts";
 import { chatRows, runningWords } from "../src/transcript.ts";
@@ -288,6 +289,41 @@ describe("the iPhone app's screens", () => {
     expect(alone.rows[0]!.spoken).toBe("Main, 1 task, primary bot");
   });
 
+  it("F-562: turning the switch off takes the gateway's own bot off Home after the person opened it; one opened while it waited stays until another bot is opened, as on the desktop", () => {
+    const own = bot("main", { isDefault: true });
+    const juniper = bot("clawtrate-main-bot", { name: "Juniper" });
+    const ownTask = task("agent:main:main", NOW - 60_000);
+    const off = state({
+      bots: [own, juniper],
+      tasksByBot: {
+        main: [ownTask],
+        "clawtrate-main-bot": [task("agent:clawtrate-main-bot:a", NOW - 120_000)],
+      },
+    });
+    const on = { ...off, showGatewayBot: true };
+    const ids = (s: ClawtrateState, kept: string | null) =>
+      homeModel(s, {}, NOW, kept).rows.map((row) => row.bot.id);
+
+    // Opened while the switch lists it, then the switch turned off: it leaves Home.
+    const opened = keptAfterOpening(on, null, "main");
+    expect(ids(on, opened)).toEqual(["main", "clawtrate-main-bot"]);
+    expect(ids(off, opened)).toEqual(["clawtrate-main-bot"]);
+    // Waiting on the person, or the only bot, it stays listed with the switch off.
+    const waiting = { ...ownTask, status: "waiting" as const, waitingFor: "approval" as const };
+    const waits = { ...off, tasksByBot: { ...off.tasksByBot, main: [waiting] } };
+    expect(ids(waits, opened)).toEqual(["main", "clawtrate-main-bot"]);
+    expect(ids({ ...off, bots: [own] }, opened)).toEqual(["main"]);
+
+    // Opened while it waited with the switch off: kept after the wait ends, through the switch
+    // going on and off and through opening it again, until another bot is opened.
+    const kept = keptAfterOpening(waits, null, "main");
+    expect(ids(off, kept)).toEqual(["main", "clawtrate-main-bot"]);
+    expect(ids(off, keptAfterOpening(on, kept, "main"))).toEqual(["main", "clawtrate-main-bot"]);
+    expect(ids(off, keptAfterOpening(off, kept, "clawtrate-main-bot"))).toEqual([
+      "clawtrate-main-bot",
+    ]);
+  });
+
   it("gives each task row its title, time and one mark, newest first as the engine orders them", () => {
     const rows = taskRows(
       [
@@ -471,7 +507,12 @@ describe("the iPhone chat's rows", () => {
       kind: "running",
       id: "running",
       text: "The gateway reports a run for Otto.",
+      name: "Otto",
       tone: "live",
+      state: "working",
+      badge: null,
+      shimmer: true,
+      callId: null,
     });
     const done = chatRows(
       task("agent:otto:disk", at, { status: "done" }),
@@ -485,22 +526,33 @@ describe("the iPhone chat's rows", () => {
 
   it("never says a cached task is working while the connection is lost or closed, and says which", () => {
     const cached = task("agent:otto:disk", at, { status: "running" });
+    // Blocked, as the desktop's line is while the connection is lost, and still.
+    const lastSeen = {
+      name: "Otto",
+      state: "blocked",
+      badge: "blocked",
+      shimmer: false,
+      callId: null,
+    };
     expect(
       runningWords(cached, transcript([]), "Otto", { connected: false, closed: false }),
     ).toEqual({
       text: "Reconnecting. Last seen working",
       tone: "lost",
+      ...lastSeen,
     });
     expect(
       runningWords(cached, transcript([]), "Otto", { connected: false, closed: true }),
     ).toEqual({
       text: "Disconnected. Last seen working",
       tone: "off",
+      ...lastSeen,
     });
     // A task opened while offline has no transcript: the gateway's row says what was last seen.
     expect(runningWords(cached, undefined, "Otto", { connected: false, closed: true })).toEqual({
       text: "Disconnected. Last seen working",
       tone: "off",
+      ...lastSeen,
     });
     // With a run loaded, the status line's words, closed or dropped.
     const live = {
@@ -526,7 +578,17 @@ describe("the iPhone chat's rows", () => {
     );
     expect(rows.slice(-2)).toEqual([
       { kind: "bot", id: "live:run-1", text: "Half a reply" },
-      { kind: "running", id: "running", text: "Writing", tone: "live" },
+      {
+        kind: "running",
+        id: "running",
+        text: "Writing",
+        name: "Otto",
+        tone: "live",
+        state: "thinking",
+        badge: null,
+        shimmer: true,
+        callId: null,
+      },
     ]);
   });
 
@@ -559,7 +621,12 @@ describe("the iPhone chat's rows", () => {
       role: "assistant",
       timestamp: at,
       model: null,
-      blocks: [{ kind: "text", text: `${"word ".repeat(500)}Last sentence.` }],
+      blocks: [
+        {
+          kind: "text",
+          text: `${"word ".repeat(Math.ceil(MAX_TEXT_BLOCK_CHARS / 5) + 1)}Last sentence.`,
+        },
+      ],
     };
     const bounded = enforceState({
       ...initialState,
@@ -600,7 +667,10 @@ describe("the iPhone chat's rows", () => {
       timestamp: at,
       model: null,
       blocks: [
-        { kind: "text", text: `${"word ".repeat(500)}Missing tail of first block.` },
+        {
+          kind: "text",
+          text: `${"word ".repeat(Math.ceil(MAX_TEXT_BLOCK_CHARS / 5) + 1)}Missing tail of first block.`,
+        },
         { kind: "text", text: "Final block is whole." },
       ],
     };

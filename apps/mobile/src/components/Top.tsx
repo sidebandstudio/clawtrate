@@ -8,9 +8,9 @@ import type { ReactNode } from "react";
 import { View } from "react-native";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { Avatar } from "./Avatar.tsx";
-import { BackIcon, SettingsIcon } from "./icons.tsx";
+import { BackIcon, SearchIcon, SettingsIcon } from "./icons.tsx";
 import { useRuntime } from "../runtime.ts";
-import { StatusStrip } from "./Strip.tsx";
+import { StatusStrip, type TaskRetry } from "./Strip.tsx";
 import { Dot, RoundButton, Txt } from "./ui.tsx";
 
 /**
@@ -25,14 +25,20 @@ export const PROTECTED_BAND = HEADER_BAND + STRIP_BAND;
 export function Top({
   state,
   left,
+  right,
   bot,
   taskKey,
+  retry,
   overlay = false,
 }: {
   state: ClawtrateState;
   left: ReactNode;
+  /** A round control at the top right: Home's Search. */
+  right?: ReactNode;
   bot?: Bot;
   taskKey: string | null;
+  /** The open task's Try again, shared with the chat: the strip offers it after a drop. */
+  retry?: TaskRetry;
   /**
    * Float over the content below (the chat): the controls sit in the header
    * band, and the strip overlays the transcript under them without moving it.
@@ -57,7 +63,7 @@ export function Top({
           {bot && <TitlePill bot={bot} />}
         </View>
         <View pointerEvents="box-none" style={{ paddingHorizontal: S["space-3"], paddingTop: 2 }}>
-          <StatusStrip state={state} taskKey={taskKey} />
+          <StatusStrip state={state} taskKey={taskKey} retry={retry} />
         </View>
       </View>
     );
@@ -69,8 +75,9 @@ export function Top({
       <View style={{ height: 56, flexDirection: "row", alignItems: "center", gap: S["space-3"] }}>
         {left}
         {bot && <TitlePill bot={bot} />}
+        {right && <View style={{ marginLeft: "auto" }}>{right}</View>}
       </View>
-      <StatusStrip state={state} taskKey={taskKey} />
+      <StatusStrip state={state} taskKey={taskKey} retry={retry} />
     </View>
   );
 }
@@ -103,6 +110,16 @@ export function SettingsButton({ state, onPress }: { state: ClawtrateState; onPr
         <Dot tone={dot === "disconnected" ? "off" : dot} />
       </View>
     </View>
+  );
+}
+
+/** Home's round Search button, at its top right (search.md §11). */
+export function SearchButton({ onPress }: { onPress: () => void }) {
+  const { c } = useTheme();
+  return (
+    <RoundButton label="Search" onPress={onPress} testID="search-button">
+      <SearchIcon color={c.text} />
+    </RoundButton>
   );
 }
 
