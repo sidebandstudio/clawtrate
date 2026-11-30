@@ -33,10 +33,11 @@ export type ChatFileRead =
   | { status: "failed"; message: string };
 
 /**
- * The most of a page a bot handed over that is drawn in a frame (1 MiB), in the conversation or
- * the Work pane. A larger page shows its facts and this limit; it can still be saved.
+ * The most of a page a bot handed over that is drawn in a frame (256 KiB), in the conversation or
+ * the Work pane, and of code shown under its message: at most the Work pane's text preview
+ * (`MAX_PREVIEW_CHARS`). A larger page shows its facts and this limit; it can still be saved.
  */
-export const MAX_DRAWN_PAGE_BYTES = 1_048_576;
+export const MAX_DRAWN_PAGE_BYTES = 262_144;
 
 /**
  * Frames drawing a bot's pages alive at once in one conversation. A frame lives only while it is
@@ -46,11 +47,11 @@ export const MAX_LIVE_PAGE_FRAMES = 3;
 
 /**
  * The most work the cleaning of one page's styles may take: characters looked at, over all its
- * `style` attributes and elements (2 MiB of them, twice the most of a page that is drawn). Each
+ * `style` attributes and elements (512 KiB of them, twice the most of a page that is drawn). Each
  * character is looked at once, so a page of a size that is drawn stays well inside it; one that
  * spends it is not drawn, and says so.
  */
-export const MAX_PAGE_CLEAN_WORK = 2_097_152;
+export const MAX_PAGE_CLEAN_WORK = 524_288;
 
 /** What a Save says when the gateway lists a file without its content. */
 export const NO_CONTENT = "The gateway lists this file, but not its content.";

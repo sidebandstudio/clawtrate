@@ -11,12 +11,7 @@
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { test, type Browser, type Page } from "@playwright/test";
-import {
-  LOADS_PAGE,
-  MANY_CHILDREN_PAGE,
-  MOVES_PAGE,
-  READS_PAGE,
-} from "../apps/desktop/src/fixture/bot-pages.ts";
+import { fill, LOADS_PAGE, MOVES_PAGE, READS_PAGE } from "../apps/desktop/src/fixture/bot-pages.ts";
 import { MAX_PAGE_CLEAN_WORK } from "../packages/core/src/chat-files.ts";
 import { PAGE_POLICY } from "../packages/ui/src/work/page.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
@@ -446,11 +441,13 @@ test.describe("preparing a page", () => {
     await expect(page.getByText("Couldn't show this part")).toHaveCount(0);
   });
 
-  test("the cleaning moves a form's children one at a time: a page with as many as fit is ready", async ({
+  test("the cleaning moves a form's children one at a time: a form of 1 MiB of children is ready", async ({
     page,
   }) => {
     await withCleaning(page);
-    const prepared = await prepare(page, MANY_CHILDREN_PAGE);
+    // Four times the most that is drawn: more children than one call can take.
+    const many = fill(1_048_576, "<!doctype html><p>Many</p><form>", "<br>", "</form>");
+    const prepared = await prepare(page, many);
     expect(prepared.status).toBe("ready");
     expect(prepared.srcdoc).not.toContain("<form");
   });

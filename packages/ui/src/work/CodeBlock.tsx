@@ -78,9 +78,13 @@ export function CodeBlock({
   text,
   language,
   name,
+  whole = text,
   children,
 }: {
+  /** What is shown: the file's preview (`previewOf`), cut before any line is built. */
   text: string;
+  /** What Copy gives: the whole file. */
+  whole?: string;
   language: string | null;
   /** The file's name, for Copy's name and what it says. */
   name: string;
@@ -95,7 +99,7 @@ export function CodeBlock({
   const cut = !all && lines.length > CODE_CUT_LINES;
   const shown = cut ? lines.slice(0, CODE_CUT_LINES) : lines;
   const copy = async () => {
-    if ((await copyText(text)) === "copied") say(`Copied ${name}`);
+    if ((await copyText(whole)) === "copied") say(`Copied ${name}`);
     else {
       setAll(true);
       if (pre.current) selectContents(pre.current);

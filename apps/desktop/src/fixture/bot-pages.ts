@@ -9,10 +9,11 @@
 //   scripts try to reach the app. Their outside addresses are never answered by anything real:
 //   the checks answer every request themselves and count it.
 // - `page-frames`: five small pages in one message, more than are drawn at once.
-// - `page-heavy`: two pages of the most that is drawn (1 MiB): a form with as many children as
+// - `page-heavy`: two pages of the most that is drawn (256 KiB): a form with as many children as
 //   fit, and styles that open an address and never close it, over and over.
 
 import {
+  MAX_DRAWN_PAGE_BYTES,
   mapHistory,
   RawTable,
   runsFromHistory,
@@ -89,15 +90,28 @@ export const READS_PAGE = `<!doctype html><html><head>
 <img src="data:," onerror="top.document.body.dataset.pageHandler = 'yes'">
 </body></html>`;
 
-/** A page of exactly `MAX_DRAWN_PAGE_BYTES` (1 MiB): `start`, `unit` as often as fits, `end`. */
-const fill = (start: string, unit: string, end: string) => {
-  const room = 1_048_576 - start.length - end.length;
+/** A page of exactly `size` bytes: `start`, `unit` as often as fits, `end`. */
+export const fill = (size: number, start: string, unit: string, end: string) => {
+  const room = size - start.length - end.length;
   return start + unit.repeat(Math.floor(room / unit.length)) + " ".repeat(room % unit.length) + end;
 };
-/** A form with as many children as a page of the size limit holds (about 262,000). */
-export const MANY_CHILDREN_PAGE = fill("<!doctype html><p>Many</p><form>", "<br>", "</form>");
+/** A form with as many children as a page of the size limit holds (about 65,000). */
+export const MANY_CHILDREN_PAGE = fill(
+  MAX_DRAWN_PAGE_BYTES,
+  "<!doctype html><p>Many</p><form>",
+  "<br>",
+  "</form>",
+);
 /** Styles that open an address again and again and never close one. */
-export const OPEN_STYLES_PAGE = fill("<!doctype html><p>Styles</p><style>p{b:", "url(", "</style>");
+export const OPEN_STYLES_PAGE = fill(
+  MAX_DRAWN_PAGE_BYTES,
+  "<!doctype html><p>Styles</p><style>p{b:",
+  "url(",
+  "</style>",
+);
+
+/** JSON of 6,003 lines: longer than the code under a message shows (`MAX_PREVIEW_LINES`, 5,000). */
+export const LONG_CODE = `[\n${Array.from({ length: 6000 }, (_, n) => `  ${n},`).join("\n")}\n  6000\n]\n`;
 
 /** What the bot's message shows a page or script as, and the bytes the host reads back. */
 const FILES: Record<
@@ -121,6 +135,7 @@ const FILES: Record<
   [id(13)]: { name: "reads.html", mimeType: "text/html", text: READS_PAGE },
   [id(31)]: { name: "many.html", mimeType: "text/html", text: MANY_CHILDREN_PAGE },
   [id(32)]: { name: "styles.html", mimeType: "text/html", text: OPEN_STYLES_PAGE },
+  [id(33)]: { name: "long.json", mimeType: "application/json", text: LONG_CODE },
   ...Object.fromEntries(
     [1, 2, 3, 4, 5].map((leg) => [
       id(20 + leg),
@@ -170,7 +185,12 @@ function rows(scene: BotPageScene, start: number) {
   if (scene === "page-heavy")
     return [
       ask(1, 0, "Make two heavy pages."),
-      answer(2, 2, [{ type: "text", text: "Two heavy pages." }, attachment(31), attachment(32)]),
+      answer(2, 2, [
+        { type: "text", text: "Two heavy pages." },
+        attachment(31),
+        attachment(32),
+        attachment(33),
+      ]),
     ];
   if (scene === "page-frames")
     return [

@@ -220,12 +220,12 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_APPROVAL_READERS` 8: viewers remembered as having read one approval's whole text
   - `MAX_CANVAS_PIXELS` 8,388,608: pixels of one drawn page of a PDF a bot handed over; a larger page is drawn smaller
   - `MAX_CANVAS_SIDE` 4,096: the longest side, in pixels, of one drawn page of a PDF a bot handed over
-  - `MAX_DRAWN_PAGE_BYTES` 1,048,576: the bytes of a page a bot handed over that a frame draws (a larger page shows its facts and the limit)
+  - `MAX_DRAWN_PAGE_BYTES` 262,144: the bytes of a page a bot handed over that a frame draws, and of code shown under its message (a larger one shows its facts and the limit)
   - `MAX_FULL_READS` 4: whole reads from history in flight
   - `MAX_LIVE_PAGE_FRAMES` 3: frames drawing a bot's pages alive at once in one conversation (one far from the view is not alive)
   - `MAX_MARKDOWN_NESTING` 32: levels of nesting (quotation and list markers, and indent) of a handed-over Markdown file the Work pane renders; deeper, it shows the source
   - `MAX_OUTCOME_LOOKUPS` 16: outcome lookups in flight
-  - `MAX_PAGE_CLEAN_WORK` 2,097,152: characters the cleaning of one handed-over page's styles may look at, each once (a page that spends it is not drawn, and says so)
+  - `MAX_PAGE_CLEAN_WORK` 524,288: characters the cleaning of one handed-over page's styles may look at, each once (a page that spends it is not drawn, and says so)
   - `MAX_PDF_IMAGE_PIXELS` 4,194,304: pixels of one picture inside a handed-over PDF that pdf.js decodes; a larger one is left out of the page
   - `MAX_PDF_PAGES` 100: pages of a PDF a bot handed over that the Work pane lists and draws
   - `MAX_PREVIEW_CHARS` 262,144: characters of a handed-over text file the Work pane draws, cut before Markdown or lines are built

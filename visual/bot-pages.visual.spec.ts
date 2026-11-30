@@ -5,7 +5,7 @@
 // (apps/desktop/src/fixture/bot-pages.ts); the fence itself is visual/page-fence.visual.spec.ts.
 import { test, type Page } from "@playwright/test";
 import { ARTIFACT_WORDS } from "../packages/ui/src/work/artifact.ts";
-import { ROUTE_SCRIPT } from "../apps/desktop/src/fixture/bot-pages.ts";
+import { LONG_CODE, ROUTE_SCRIPT } from "../apps/desktop/src/fixture/bot-pages.ts";
 import {
   contextFor,
   expect,
@@ -131,7 +131,7 @@ test.describe("bot pages behaviour", () => {
     await open(page);
     await note(page, "not-text").scrollIntoViewIfNeeded();
     await expect(note(page, "too-large")).toHaveText(
-      "trail-atlas.html is 3.2 MB. Clawtrate draws pages here up to 1 MB.",
+      "trail-atlas.html is 3.2 MB. Clawtrate draws pages here up to 256 KB.",
     );
     await expect(note(page, "not-text")).toHaveText("There's no preview for this kind of file.");
     const failed = note(page, "failed");
@@ -201,6 +201,55 @@ test.describe("bot pages behaviour", () => {
       .locator("body")
       .getAttribute("data-ran");
     expect(ran).toBeNull();
+  });
+
+  test("code longer than the preview is cut at 5,000 lines, says so, and Copy gives it whole", async ({
+    page,
+  }) => {
+    await open(page, "page-heavy");
+    const code = page.getByTestId("handed-code");
+    await code.scrollIntoViewIfNeeded();
+    await expect(code).toHaveAttribute("data-state", "shown", { timeout: 30_000 });
+    await expect(code.getByTestId("handed-cut")).toHaveText(
+      "This shows the first 5,000 of 6,003 lines, the most it shows; Copy and Save give the whole file.",
+    );
+    await code.getByRole("button", { name: "Show all 5000 lines" }).click();
+    await expect(code.locator(".code-line")).toHaveCount(5_000);
+    await code.getByRole("button", { name: "Copy the text of long.json" }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(LONG_CODE);
+  });
+
+  test("a page read on one connection is dropped on a new one, and read again on the live one", async ({
+    page,
+  }) => {
+    await open(page);
+    const block = ridgeLoop(page);
+    await block.scrollIntoViewIfNeeded();
+    await expect(block).toHaveAttribute("data-state", "drawn");
+    const before = await reads(page);
+    type Connection = { gatewayId: string | null; connectedAt: number | null };
+    const reconnect = (change: Partial<Connection>) =>
+      page.evaluate((change) => {
+        const fixture = (
+          window as unknown as {
+            clawtrateFixture: {
+              setState(
+                change: (state: { connection: Connection }) => { connection: Connection },
+              ): void;
+            };
+          }
+        ).clawtrateFixture;
+        fixture.setState((state) => ({ ...state, connection: { ...state.connection, ...change } }));
+      }, change);
+    // The gateway's name not known yet: nothing of the earlier read is drawn, and nothing is read.
+    await reconnect({ gatewayId: null, connectedAt: 2_000_000_000_000 });
+    await expect(block).toHaveAttribute("data-state", "waiting");
+    await expect(block.locator("iframe")).toHaveCount(0);
+    expect(await reads(page)).toBe(before);
+    // Named: read again on this connection (the code on screen too), and drawn.
+    await reconnect({ gatewayId: "gateway-after" });
+    await expect.poll(() => reads(page)).toBeGreaterThan(before);
+    await expect(block).toHaveAttribute("data-state", "drawn");
   });
 
   test("at most three frames are alive at once; one that leaves gives its room", async ({
