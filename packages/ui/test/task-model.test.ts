@@ -12,6 +12,7 @@ import {
   type ReadStamp,
   type Task,
   type TaskModelTarget,
+  type Transcript,
 } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -20,7 +21,9 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import {
   failedWords,
   liveRead,
+  paneRead,
   rowAfter,
+  running,
   scopeOf,
   shows,
   TaskModel,
@@ -194,6 +197,8 @@ const stateOn = (
   tasksByBot: { otto: tasks },
 });
 const LIVE: ReadStamp = { gatewayId: "gw", target: 2, connectedAt: CONNECTION.connectedAt };
+/** The pane's read on the live connection. */
+const HERE = { gatewayId: "gw", target: 2, connectedAt: CONNECTION.connectedAt };
 
 /** A bridge over a state a test changes, telling its listeners. */
 function bridgeOver(state: ClawtrateState) {
@@ -283,7 +288,7 @@ describe("F-045: the line follows the row core read back, not the one shown befo
 
 describe("F-045: a change goes only to the gateway, connection and session its row was read from", () => {
   it("is offered only while the row on screen was read on the live connection", () => {
-    expect(liveRead(LIVE, CONNECTION)).toEqual({ gatewayId: "gw", target: 2 });
+    expect(liveRead(LIVE, CONNECTION)).toEqual(HERE);
     // A row kept from the gateway before a reconnect, while the new list hasn't come.
     expect(liveRead({ ...LIVE, gatewayId: "old" }, { ...CONNECTION, gatewayId: "new" })).toBeNull();
     expect(liveRead({ ...LIVE, gatewayId: "gw" }, { ...CONNECTION, gatewayId: "new" })).toBeNull();
@@ -313,45 +318,68 @@ describe("F-045: the line says only what a read established", () => {
 
   it("finds the change in a row of the same task and session read on the same connection", async () => {
     const over = bridgeOver(stateOn(LIVE));
-    const found = rowAfter(over, TARGET, patch, { gatewayId: "gw", target: 2 }, 500);
+    const found = rowAfter(over, TARGET, patch, HERE, 500);
     over.set(stateOn(LIVE, CONNECTION, [changed]));
     await expect(found).resolves.toMatchObject({ effort: "high" });
   });
 
   it("with no such row, confirms nothing: no line, and the pane says so", async () => {
     const over = bridgeOver(stateOn(LIVE));
-    await expect(
-      rowAfter(over, TARGET, patch, { gatewayId: "gw", target: 2 }, 50),
-    ).resolves.toBeUndefined();
+    await expect(rowAfter(over, TARGET, patch, HERE, 50)).resolves.toBeUndefined();
     expect(UNCONFIRMED).toBe("Couldn't confirm the change. Showing what the gateway has.");
+  });
+
+  it("never counts a row first read on a later connection to the same gateway", async () => {
+    const later = { ...CONNECTION, connectedAt: 99 };
+    const over = bridgeOver(stateOn({ ...LIVE, connectedAt: 99 }, later, [changed]));
+    await expect(rowAfter(over, TARGET, patch, HERE, 50)).resolves.toBeUndefined();
   });
 
   it("never counts a row of another session or another gateway", async () => {
     const otherSession = bridgeOver(
       stateOn(LIVE, CONNECTION, [{ ...changed, sessionId: "s2" } as Task]),
     );
-    await expect(
-      rowAfter(otherSession, TARGET, patch, { gatewayId: "gw", target: 2 }, 50),
-    ).resolves.toBeUndefined();
+    await expect(rowAfter(otherSession, TARGET, patch, HERE, 50)).resolves.toBeUndefined();
     const otherGateway = bridgeOver(
       stateOn({ ...LIVE, gatewayId: "new" }, { ...CONNECTION, gatewayId: "new" }, [changed]),
     );
-    await expect(
-      rowAfter(otherGateway, TARGET, patch, { gatewayId: "gw", target: 2 }, 50),
-    ).resolves.toBeUndefined();
+    await expect(rowAfter(otherGateway, TARGET, patch, HERE, 50)).resolves.toBeUndefined();
   });
 });
 
 describe("F-045: a pending choice belongs to its task, session and connection", () => {
   it("is a different scope for another gateway, connection, session or task", () => {
-    const here = scopeOf(TARGET, { gatewayId: "gw", target: 2 });
-    expect(scopeOf(TARGET, { gatewayId: "gw", target: 2 })).toBe(here);
-    expect(scopeOf(TARGET, { gatewayId: "new", target: 2 })).not.toBe(here);
-    expect(scopeOf(TARGET, { gatewayId: "gw", target: 3 })).not.toBe(here);
-    expect(scopeOf({ ...TARGET, sessionId: "s2" }, { gatewayId: "gw", target: 2 })).not.toBe(here);
-    expect(
-      scopeOf({ ...TARGET, key: "agent:otto:other" }, { gatewayId: "gw", target: 2 }),
-    ).not.toBe(here);
+    const here = scopeOf(TARGET, HERE);
+    expect(scopeOf(TARGET, HERE)).toBe(here);
+    expect(scopeOf(TARGET, { ...HERE, gatewayId: "new" })).not.toBe(here);
+    expect(scopeOf(TARGET, { ...HERE, target: 3 })).not.toBe(here);
+    expect(scopeOf({ ...TARGET, sessionId: "s2" }, HERE)).not.toBe(here);
+    expect(scopeOf({ ...TARGET, key: "agent:otto:other" }, HERE)).not.toBe(here);
     expect(scopeOf(TARGET, null)).not.toBe(here);
+    // A reconnect to the same gateway is a new connection: its scope is another.
+    expect(scopeOf(TARGET, { ...HERE, connectedAt: 99 })).not.toBe(here);
+  });
+});
+
+describe("F-045: the words say what happened", () => {
+  it("says when a message already waiting started the next turn before the change was written", () => {
+    expect(modelChangeWords({ model: "acme/dev-2" }, "Otto", "low", "low", true)).toBe(
+      "Model changed to acme/dev-2 · a message already waiting ran first, so from the turn after it",
+    );
+    expect(modelChangeWords({ thinkingLevel: "high" }, "Otto", "low", "high", true)).toBe(
+      "Effort changed to High · a message already waiting ran first, so from the turn after it",
+    );
+  });
+
+  it("holds a change while a turn waits on the person, as while it runs", () => {
+    const run = (state: string) => ({ runs: [{ state }] }) as unknown as Pick<Transcript, "runs">;
+    expect(running(run("waiting"))).toBe(true);
+    expect(running(run("running"))).toBe(true);
+    expect(running(run("completed"))).toBe(false);
+  });
+
+  it("offers nothing for a row with no session id", () => {
+    expect(paneRead({ ...TARGET, sessionId: null }, LIVE, CONNECTION)).toBeNull();
+    expect(paneRead(TARGET, LIVE, CONNECTION)).toEqual(HERE);
   });
 });

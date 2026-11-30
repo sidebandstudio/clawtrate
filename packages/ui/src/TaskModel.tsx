@@ -69,6 +69,15 @@ export function liveRead(
   return { gatewayId: read.gatewayId, target: read.target, connectedAt: read.connectedAt };
 }
 
+/** The pane's read for a task: none for a row with no session id, which the write's guard needs. */
+export function paneRead(
+  target: TaskModelTarget,
+  read: ReadStamp | null,
+  connection: Pick<ConnectionState, "status" | "gatewayId" | "target" | "connectedAt">,
+): PaneRead | null {
+  return target.sessionId === null ? null : liveRead(read, connection);
+}
+
 /**
  * What a pending choice and its status belong to: the task, its session and the connection, a
  * reconnect to the same gateway being a new one.
@@ -192,7 +201,7 @@ export function TaskModel({
   };
   // The row on screen, where it was read: the stamp every read and change from here carries. A
   // row with no session id can't be written with its session's guard, so it is not offered.
-  const read = target.sessionId === null ? null : liveRead(discovery.tasksRead, connection);
+  const read = paneRead(target, discovery.tasksRead, connection);
   const scope = scopeOf(target, read);
   // A pending choice and its status belong to their scope: drawn only there, and an answer that
   // comes back after it changed marks nothing.

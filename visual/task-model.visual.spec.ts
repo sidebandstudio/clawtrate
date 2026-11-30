@@ -44,6 +44,16 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
       }
       const line = page.getByTestId("model-change");
       await expect(line).toHaveText("Effort changed to High · from the next turn");
+      // The host was asked, with the hello the pane's row was read on, and recorded it.
+      const sent = await page.evaluate(() =>
+        (
+          window as unknown as {
+            clawtrateFixture: { sent: Array<{ type: string; connectedAt?: unknown }> };
+          }
+        ).clawtrateFixture.sent.filter((each) => each.type === "setTaskModel"),
+      );
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toHaveProperty("connectedAt");
       await line.scrollIntoViewIfNeeded();
       await settle(page);
       await expect(page).toHaveScreenshot(`task-model-line-dark-${size.name}.png`);
