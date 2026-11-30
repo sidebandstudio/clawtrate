@@ -11,7 +11,7 @@
 
 import type { ConnectionState, QuestionAnswer } from "@clawtrate/core";
 import type { Drafts as Choices } from "../../../packages/ui/src/cards/question-draft.ts";
-import { draftKey } from "./drafts.ts";
+import { draftKey, gatewayOf } from "./drafts.ts";
 
 /** What a press sends, which Try again sends once more, as it was. */
 export type QuestionAttempt =
@@ -50,6 +50,7 @@ export type QuestionDrafts = {
   clear(key: string): void;
   /** Every entry of a deleted task where its draft was (`place`) goes, and isn't made again. */
   drop(place: string): void;
+  forgetGateway(gatewayId: string): void;
   subscribe(listener: () => void): () => void;
 };
 
@@ -108,21 +109,24 @@ export function createQuestionDrafts(state?: QuestionDraftsState): QuestionDraft
     clear: (key) => {
       if (entries.delete(key)) notify();
     },
-    drop: (place) => {
-      let changed = false;
-      for (const key of [...entries.keys()]) {
-        if ((JSON.parse(key) as [string, string])[0] !== place) continue;
-        entries.delete(key);
-        dropped.delete(key);
-        dropped.add(key);
-        changed = true;
-      }
-      while (dropped.size > MAX_QUESTION_DRAFTS) dropped.delete(dropped.values().next().value!);
-      if (changed) notify();
-    },
-    subscribe: (listener) => {
+    drop: (place) => forget((each) => each === place),
+    forgetGateway: (gatewayId) => forget((place) => gatewayOf(place) === gatewayId),
+    subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
   };
+
+  function forget(matches: (place: string) => boolean) {
+    let changed = false;
+    for (const key of [...entries.keys()]) {
+      if (!matches((JSON.parse(key) as [string, string])[0])) continue;
+      entries.delete(key);
+      dropped.delete(key);
+      dropped.add(key);
+      changed = true;
+    }
+    while (dropped.size > MAX_QUESTION_DRAFTS) dropped.delete(dropped.values().next().value!);
+    if (changed) notify();
+  }
 }

@@ -42,11 +42,13 @@ describe("the iOS job lists", () => {
       expect(titles.length).toBeGreaterThan(10);
       expect(jobProblems(titles)).toEqual([]);
       const left = unlisted(titles);
+      expect(left.some((title) => title.startsWith("F-230 F-389 F-390:"))).toBe(false);
       // Not a failure: it runs in the last job until someone places it.
       if (left.length > 0)
         console.log(`In no list yet, so in the last iOS job: ${left.join("; ")}`);
       const runs = JOBS.flatMap((_, i) => selected(jobPattern(i + 1), titles));
       expect([...runs].sort()).toEqual([...titles].sort());
+      expect(unlisted(titles)).not.toContainEqual(expect.stringMatching(/^F-044 F-045:/));
       // The first two checks set the app up themselves, and the first after them doesn't.
       expect(titles.slice(0, 2).every((title) => startsOnItsOwn(title))).toBe(true);
       expect(startsOnItsOwn(titles[2]!)).toBe(false);

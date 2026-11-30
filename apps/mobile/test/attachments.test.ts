@@ -37,12 +37,13 @@ import { createAttached, type Attached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
+import { createQuestionDrafts } from "../src/question-drafts.ts";
 import { createPickers, type Picked, type PickedFile, type Pickers } from "../src/host/pickers.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { ATTACH_WORDS, attachedView } from "../src/presentation/attachments.ts";
 import { COMPOSER_WORDS } from "../src/presentation/composer.ts";
 import { createReadsForget, READS_KEY } from "../src/reads.ts";
-import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import { eraseLocalGateway, RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { UseAnotherGateway } from "../src/screens/Connect.tsx";
 import { NewTask } from "../src/screens/NewTask.tsx";
@@ -1270,7 +1271,7 @@ describe("files follow their draft", () => {
     const pickers = fakePickers();
     const attached = createAttached(new AttachmentStore({ newId: () => "x" }), pickers);
     attached.add("gw|a", [chosen(pickers, "a.txt", "text/plain", 1)]);
-    const drafts = { forget: vi.fn() };
+    const drafts = { forgetGateway: vi.fn() };
     const kept = new Map<string, string>();
     const arrangements = createArrangements({
       get: (key) => kept.get(key) ?? null,
@@ -1279,21 +1280,21 @@ describe("files follow their draft", () => {
     arrangements.change("gw", { op: "pin", botId: "otto", pinned: true });
     const read = { usedAt: 1, seen: { "agent:otto:main": 1 } };
     kept.set(READS_KEY, JSON.stringify({ gw: read, "gw-other": read }));
-    const connection: { gatewayId: string | null } = { gatewayId: "gw" };
-    const runtime = {
-      client: { state: { connection } },
-      // The disconnect forgets who the gateway is.
-      send: async () => {
-        connection.gatewayId = null;
-      },
-      drafts,
-      attached,
-      arrangements,
-      reads: createReadsForget({
-        get: (key) => kept.get(key) ?? null,
-        set: (key, value) => void kept.set(key, value),
-      }),
-    } as unknown as Runtime;
+    const reads = createReadsForget({
+      get: (key) => kept.get(key) ?? null,
+      set: (key, value) => void kept.set(key, value),
+    });
+    const remove = vi.fn(async () => {
+      await eraseLocalGateway("gw", {
+        attached,
+        arrangements,
+        drafts,
+        reads,
+        questions: createQuestionDrafts(),
+      });
+      return true;
+    });
+    const runtime = { gateways: { remove } } as unknown as Runtime;
     let renderer!: ReactTestRenderer;
     await act(async () => {
       renderer = create(
@@ -1315,7 +1316,8 @@ describe("files follow their draft", () => {
       (node) => typeof node.type === "string" && node.props.testID === "use-another",
     )[0]!;
     await act(async () => button.props.onPress({ nativeEvent: {} }));
-    expect(drafts.forget).toHaveBeenCalledTimes(1);
+    expect(remove).toHaveBeenCalledWith("ws://127.0.0.1:1", false);
+    expect(drafts.forgetGateway).toHaveBeenCalledWith("gw");
     expect(attached.get("gw|a")).toEqual([]);
     expect(pickers.removed).toEqual(["file:///cache/DocumentPicker/a.txt"]);
     expect(arrangements.get("gw")).toBeNull();

@@ -54,6 +54,7 @@ export {
 } from "./usage-engine.ts";
 export { READ_AGAIN_TRIES } from "./read-again.ts";
 export * from "./task-actions.ts";
+export * from "./task-model.ts";
 export * from "./waiting.ts";
 export * from "./machines.ts";
 export * from "./device-approval.ts";
@@ -73,6 +74,7 @@ export * from "./remote-bridge.ts";
 export * from "./scopes.ts";
 export { loopbackHost, plainRemoteGatewayUrl, protectedGatewayUrl } from "./gateway-url.ts";
 export * from "./setup.ts";
+export * from "./setup-code.ts";
 export * from "./bridge.ts";
 export * from "./connect-errors.ts";
 export {
@@ -86,6 +88,7 @@ export {
   MAX_MESSAGE_CHARS,
   DISCOVERY_NOT_READY,
   GATEWAY_CHANGED_MESSAGE,
+  GATEWAY_SWITCH_WAITING,
   GatewayChangedError,
   LIVE_UPDATES_NOT_STARTED,
   WHOLE_READ_TASK_CHANGED,

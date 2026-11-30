@@ -367,6 +367,9 @@ export function mapSessionRow(row: RawRecord, names: TaskTitleNames = {}): Task 
   const botId = rowBotOf(key, row);
   if (!botId) return null;
   const channel = externalChannelOf(row);
+  const model = str(row.model);
+  const provider = str(row.modelProvider);
+  const modelRef = model && provider ? `${provider}/${model}` : null;
   return {
     key,
     botId,
@@ -383,6 +386,11 @@ export function mapSessionRow(row: RawRecord, names: TaskTitleNames = {}): Task 
     ...(row.pinned === true ? { pinned: true } : {}),
     ...(row.markedUnreadAt !== undefined ? { unreadMarker: num(row.markedUnreadAt) } : {}),
     ...contextOf(row),
+    ...(modelRef
+      ? str(row.modelOverrideSource)
+        ? { modelOverride: modelRef }
+        : { inheritedModel: modelRef }
+      : {}),
     ...(str(row.thinkingLevel) ? { effort: str(row.thinkingLevel)! } : {}),
     ...(isOtherToolSession(row) ? { otherTool: true as const } : {}),
     ...(channel ? { channel } : {}),
