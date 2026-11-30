@@ -113,15 +113,21 @@ import {
 } from "./machines.ts";
 import {
   checkBotCopy,
+  checkImportModel,
   duplicateBot,
   findCopy,
+  importBot,
+  readBotExport,
   readCopySource,
   retryBotCopy,
   type BotCopyContext,
   type BotCopyOutcome,
   type BotCopySource,
+  type BotExportRead,
   type CopyPlan,
   type DuplicateRequest,
+  type ImportModelCheck,
+  type ImportRequest,
 } from "./bot-copy.ts";
 import {
   deleteBot,
@@ -9546,6 +9552,55 @@ export class ClawtrateClient {
     const link = this.deleteLink();
     const bound = await this.requireSameGateway(stamp);
     return findCopy(this.botCopyContext(link, bound), name);
+  }
+
+  /** What a Clawtrate file of this bot would hold, read now (`operator.read`). */
+  async readBotExport(botId: string): Promise<BotExportRead> {
+    const { link, stamp } = await this.copyLink();
+    return readBotExport(this.botCopyContext(link, stamp), botId);
+  }
+
+  /** Whether this gateway lists a file's model and offers its effort (`operator.read`). */
+  async checkBotImport(model: string | null, effort: string | null): Promise<ImportModelCheck> {
+    const { link, stamp } = await this.copyLink();
+    return checkImportModel(this.botCopyContext(link, stamp), model, effort);
+  }
+
+  /**
+   * Add Bot from a Clawtrate file (admin): the file read again, then the same create, writes and
+   * read-backs as a copy, on the gateway the review was read on. One import of a name per gateway
+   * at a time, counted with the copies.
+   */
+  async importBot(
+    bytes: Uint8Array,
+    request: ImportRequest,
+    options: { owner?: object } = {},
+  ): Promise<BotCopyOutcome> {
+    const notSent = (message: string): BotCopyOutcome => ({ kind: "not-sent", message });
+    if (
+      jsonTextLength(String(request.stamp.gatewayId)) > MAX_ID_CHARS ||
+      jsonTextLength(request.name) > MAX_ID_CHARS
+    )
+      return notSent("This names a bot or gateway Clawtrate can't take. Nothing was made.");
+    const key = deleteKey(String(request.stamp.gatewayId), request.name.trim().toLowerCase());
+    if (this.botCopies.has(key))
+      return notSent("This bot is already being made from another window. Nothing more was sent.");
+    if (this.botCopies.size >= MAX_BOT_COPIES)
+      return notSent("Too many bots are being made. Nothing was made; try again in a moment.");
+    this.botCopies.add(key);
+    try {
+      const link = this.deleteLink();
+      let bound: { gatewayId: string; target: number };
+      try {
+        bound = await this.requireSameGateway(request.stamp);
+      } catch (error) {
+        return notSent(errorMessage(error));
+      }
+      if (!link.alive()) return notSent("The connection changed before anything was sent.");
+      return await importBot(this.botCopyContext(link, bound, options.owner), bytes, request);
+    } finally {
+      this.botCopies.delete(key);
+    }
   }
 
   /** One connection's reads and writes for a copy: the delete's, with nothing to drop after. */
