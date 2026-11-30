@@ -852,3 +852,50 @@ describe("F-048 nothing that can hold a secret or a place of the source's own is
     expect(JSON.stringify(plan).includes("weather")).toBe(false);
   });
 });
+
+describe("F-048 a config read the gateway marks invalid is a failed read", () => {
+  /** The gateway's answer for a settings file it can't read: `valid: false`, an empty config. */
+  const invalidFrom = (g: ReturnType<typeof gateway>, from: () => boolean) => {
+    const original = g.ctx.request;
+    g.ctx.request = async (method, params) => {
+      if (method === "config.get" && from()) {
+        g.calls.push({ method, params: (params ?? {}) as Json });
+        return { valid: false, config: {}, hash: "invalid-hash" };
+      }
+      return original(method, params);
+    };
+  };
+
+  it("F-048 before the create: nothing is sent, nothing made, and the reason is said", async () => {
+    const g = gateway();
+    invalidFrom(g, () => true);
+    await expect(readCopySource(g.ctx, "pip")).rejects.toThrow(/settings file isn't valid/);
+    const outcome = await duplicateBot(g.ctx, ask());
+    expect(outcome).toEqual({
+      kind: "not-sent",
+      message:
+        "The gateway reports that its settings file isn't valid, so it can't be read. Nothing was made.",
+    });
+    expect(g.calls.some((c) => c.method === "agents.create")).toBe(false);
+    expect(g.writes()).toEqual([]);
+  });
+
+  it("F-048 after the create: the bot's id is kept, nothing is patched, and no setting reads as Written", async () => {
+    const g = gateway();
+    let created = false;
+    const original = g.ctx.request;
+    g.ctx.request = async (method, params) => {
+      if (method === "agents.create") created = true;
+      return original(method, params);
+    };
+    invalidFrom(g, () => created);
+    const plan = await made(g);
+    expect(plan.botId).toBe("pip-copy");
+    expect(g.calls.some((c) => c.method === "config.patch")).toBe(false);
+    const settings = plan.rows.filter((row) =>
+      ["label", "model", "fallbacks", "effort", "tools", "skills"].includes(row.key),
+    );
+    expect(settings.length).toBeGreaterThan(0);
+    for (const row of settings) expect(row.status, row.key).toBe("unchecked");
+  });
+});
