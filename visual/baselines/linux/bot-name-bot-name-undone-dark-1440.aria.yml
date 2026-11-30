@@ -21,6 +21,7 @@
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
   - button "New bot. Show details.": New bot
   - button "Show work panel"
