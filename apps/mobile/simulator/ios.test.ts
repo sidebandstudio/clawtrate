@@ -61,6 +61,7 @@ import { DETAIL_SHOWN_CHARS, detailText } from "../../../packages/ui/src/strip-d
 import { addressWords, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
 import { WebSocket, WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
+import { scriptedRoutine } from "../../../tools/dev-gateway/src/routines.ts";
 import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
 import { NO_REPLY_WRITTEN } from "../../../tools/dev-gateway/src/scripts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
@@ -3023,6 +3024,46 @@ describe("the iOS app", () => {
       await gatewayCall("sessions.delete", { key: own.key, deleteTranscript: true }).catch(
         () => {},
       );
+    }
+  });
+
+  it("F-252: on iPhone, a bot's routines show the schedule, next run and live run history, with no Active switch on a read connection", async () => {
+    const name = "Phone routine check";
+    const instruction = "Check the morning notes.";
+    const { id } = await gatewayCall<{ id: string }>(
+      "cron.add",
+      scriptedRoutine(name, "pip", instruction),
+    );
+    const row = { id: `routine-${lit(id)}`, text: `${name}, Every hour, Next run, .+` };
+    try {
+      await steps("routine-detail", [
+        tap({ id: "bot-pip" }),
+        scrollTo({ id: "bot-routines" }, "DOWN"),
+        tap({ id: "bot-routines" }),
+        waitFor(row),
+        tap(row),
+        still,
+        see({ id: "routines-title", text: name }),
+        see("Schedule"),
+        see("Every hour"),
+        see("Next run"),
+        notSee({ id: "routine-active" }),
+        scrollTo({ text: lit(instruction) }, "DOWN"),
+        scrollTo({ text: "Run history" }, "DOWN"),
+        waitFor(lit("No runs yet.")),
+      ]);
+      await gatewayCall("cron.run", { id, mode: "force" });
+      await steps("routine-history", [
+        waitFor({ id: "routine-run-.*", text: ".*Succeeded.*" }, 60_000),
+        tap({ id: "back", text: "Back to routines" }),
+        waitFor(row),
+        tap({ id: "back" }),
+        waitFor({ id: "bot-tasks-pip" }),
+        tap({ id: "back", text: "Back to bots" }),
+        waitFor({ id: "home" }),
+      ]);
+    } finally {
+      await gatewayCall("cron.remove", { id }).catch(() => {});
     }
   });
 
