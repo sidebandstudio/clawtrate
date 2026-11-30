@@ -1674,11 +1674,14 @@ test("F-097 F-071: Stop now typed behind a chosen skill is that skill's message,
   const rows = page.getByRole("listbox", { name: "Skills and commands" }).getByRole("option");
   await expect(rows).toHaveCount(1, { timeout: 30_000 });
   await page.keyboard.press("Enter");
-  await expect(page.getByTestId("token-chip")).toContainText("/weather");
+  // A skill whose command the gateway's list was too late to name goes as "/skill weather".
+  const chip = page.getByTestId("token-chip");
+  await expect(chip).toContainText(/\/(?:skill )?weather/);
+  const command = (await chip.innerText()).includes("/skill ") ? "/skill weather" : "/weather";
   await page.keyboard.type("Stop now");
   await page.keyboard.press("Enter");
   await expect
-    .poll(() => gatewayHasMessage(key, "/weather Stop now"), { timeout: 30_000 })
+    .poll(() => gatewayHasMessage(key, `${command} Stop now`), { timeout: 30_000 })
     .toBe(true);
   // Not a Stop: no note says so, and the run ends as it would have.
   await expect(stopNote(page, runId)).toHaveCount(0);
