@@ -3,7 +3,7 @@
 // JSON nested too deep, and an SVG drawn as a picture that runs and loads nothing. Dark, at 1440
 // and phone width.
 // The scene is apps/desktop/src/fixture/bot-kinds.ts, all of it made up.
-import { test, type Page } from "@playwright/test";
+import { expect as pictureOnly, test, type Page } from "@playwright/test";
 import { KINDS_SVG } from "../apps/desktop/src/fixture/bot-kinds.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
@@ -88,7 +88,12 @@ test.describe("artifact kinds states 1440", () => {
     );
     await expect(reader(page).locator("tr")).toHaveCount(500);
     await expect(reader(page).locator("thead th")).toHaveCount(50);
-    await expect(page).toHaveScreenshot("artifact-table-cut-dark-1440.png");
+    await expect(reader(page).locator("thead th").first()).toHaveText("reading 1");
+    await expect(reader(page).locator("thead th").last()).toHaveText("reading 50");
+    await expect(reader(page).locator("tbody tr").first().locator("td")).toHaveCount(50);
+    // The picture alone: the text of 500 rows of 50 cells would be a snapshot of 25,000 lines.
+    // What it says is held above, by the sentence and the counts.
+    await pictureOnly(page).toHaveScreenshot("artifact-table-cut-dark-1440.png");
   });
 
   test("#1370: JSON that doesn't parse shows as text with no word about it, and matches its baseline", async ({
