@@ -53,9 +53,9 @@ import {
   heldByEngine,
   historyEnding,
   lifecycleWords,
-  offPage,
   outgoingBubbles,
   pagePlace,
+  plainLineOffPage,
   saidErrorRow,
   statusLineFor,
   steersOutside,
@@ -767,16 +767,13 @@ export function buildLive(
   // Which user message comes after a run's anchor, to place an ending under its turn.
   const nextUser = (anchor: string): string | null => userMessageAfter(transcript.items, anchor);
 
-  // A finished run the page starts inside goes with its rows, and one of an earlier page is not
-  // drawn: neither is the foot's (#1373).
+  // An earlier run the page starts inside goes with its own rows (`pagePlace`, #1373).
   const anchorOf = (run: Run) => run.anchorItemId ?? pagePlace(run, transcript)?.item ?? null;
   const footRuns = transcript.runs.filter(
     (run) =>
       run.state !== "queued" &&
       run.state !== "cancelled" &&
-      (run === active ||
-        heldByEngine(run, transcript) ||
-        (anchorOf(run) === null && !offPage(run, transcript))),
+      (run === active || heldByEngine(run, transcript) || anchorOf(run) === null),
   );
   // A finished run with a steer history doesn't hold yet draws its ending in the foot, under it.
   const afterSteers: Run[] = [];
@@ -894,16 +891,19 @@ export function buildLive(
           transcript={transcript}
           taskKey={task.key}
         />,
-        <RunLine
-          key={`line-${run.id}`}
-          run={run}
-          notes={
-            anchor && shown.has(anchor) && isTerminal(run.state)
-              ? notesAfter(anchor, nextUser(anchor))
-              : []
-          }
-          botName={bot.name}
-        />,
+        // A plain line of an earlier page's run has nothing of its own here to sit with (#1373).
+        plainLineOffPage(run, transcript) ? null : (
+          <RunLine
+            key={`line-${run.id}`}
+            run={run}
+            notes={
+              anchor && shown.has(anchor) && isTerminal(run.state)
+                ? notesAfter(anchor, nextUser(anchor))
+                : []
+            }
+            botName={bot.name}
+          />
+        ),
       );
     }
   }

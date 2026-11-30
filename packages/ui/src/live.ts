@@ -33,6 +33,8 @@ import {
   runningRunId,
   questionPending,
   steersInto,
+  compactionItem,
+  isSteerRow,
   type OutgoingMessage,
   type Run,
   type Transcript,
@@ -599,94 +601,81 @@ export function endingPlace(
 }
 
 /**
- * A run earlier than another of the task: one that started later. The latest run is never one, so
- * whatever of it the page holds shows as it always has, at the foot (#1373).
+ * A finished run history rebuilt with no message of its own, because the loaded page starts
+ * inside it or the bot started it: no failure (its card is for an earlier message, at the end,
+ * #686) and nothing still going.
  */
-function earlierRun(run: Run, runs: readonly Run[]): boolean {
-  const at = run.startedAt;
-  return (
-    at !== null &&
-    runs.some(
-      (other) =>
-        other !== run &&
-        other.state !== "queued" &&
-        other.state !== "cancelled" &&
-        other.startedAt !== null &&
-        other.startedAt > at,
-    )
-  );
-}
-
-/**
- * An earlier finished run history rebuilt without its message, because the loaded page starts
- * inside it or the bot started it before the page's first message: no failure (its card is for an
- * earlier message, at the end, #686) and nothing still going.
- */
-function cutByPage(run: Run, runs: readonly Run[]): boolean {
+function unanchored(run: Run): boolean {
   return (
     run.anchorItemId === null &&
     run.ranInHistory === true &&
     isTerminal(run.state) &&
     run.state !== "failed" &&
-    run.state !== "cancelled" &&
-    earlierRun(run, runs)
+    run.state !== "cancelled"
+  );
+}
+
+/** A run's calls, by their ids. */
+function callIds(run: Run): Set<string> {
+  return new Set(run.steps.flatMap((step) => (step.toolCallId ? [step.toolCallId] : [])));
+}
+
+function holdsCall(item: TranscriptItem, calls: ReadonlySet<string>): boolean {
+  return item.blocks.some((block) => block.kind === "tool-call" && calls.has(block.callId));
+}
+
+/** The item is another run's than `run`: that run's message, or one of its calls. */
+function otherRunsItem(run: Run, item: TranscriptItem, runs: readonly Run[]): boolean {
+  return runs.some(
+    (other) => other !== run && (other.anchorItemId === item.id || holdsCall(item, callIds(other))),
   );
 }
 
 /**
- * The turns before the page's first message or system line: each bot item that starts one (a run's
- * rows make one item; a row naming no run and a skill note follow the turn before them), with the
- * item that starts the next turn of any kind (null: the end).
- */
-function leadTurns(
-  items: readonly TranscriptItem[],
-): { item: TranscriptItem; next: string | null }[] {
-  const stop = items.findIndex((item) => item.role !== "assistant");
-  const lead = stop < 0 ? items : items.slice(0, stop);
-  const turns = lead.filter((item) => item.runless !== true && item.skillNote === undefined);
-  const after = stop < 0 ? null : items[stop]!.id;
-  return turns.map((item, i) => ({ item, next: turns[i + 1]?.id ?? after }));
-}
-
-/** The item holds the run's rows: one of its calls, or a row written while it ran. */
-function holds(run: Run, item: TranscriptItem, by: "calls" | "time"): boolean {
-  if (by === "calls") {
-    const calls = new Set(run.steps.flatMap((step) => (step.toolCallId ? [step.toolCallId] : [])));
-    return item.blocks.some((block) => block.kind === "tool-call" && calls.has(block.callId));
-  }
-  const at = item.timestamp;
-  return (
-    at !== null &&
-    run.startedAt !== null &&
-    run.endedAt !== null &&
-    run.startedAt <= at &&
-    at <= run.endedAt
-  );
-}
-
-/**
- * Where such a run's rows stand on the page (#1373): its own item, so its ending and line go under
- * it, before the next turn of any kind (`next`), never at the foot under a later run's line. Null
- * for any other run, or when the page holds nothing of it.
+ * Where such a run's rows stand on the page (#1373), by the order of the rows and the ids of its
+ * calls alone: the first item holding one of its calls (`item`), and the row after its own that
+ * starts another turn (`next`): a person's message, a line that starts a turn, or another run's
+ * message or call. A steer it took, a compaction, a row naming no run and a skill note are not
+ * one. Null when the page holds none of its calls, when its rows are the page's last (it may be
+ * the latest), or when a bot's row no id ties to a run comes first (its own or another turn's, not
+ * known): then it is drawn where it always was.
  */
 export function pagePlace(
   run: Run,
   transcript: Pick<Transcript, "items" | "runs">,
-): { item: string; next: string | null } | null {
-  if (!cutByPage(run, transcript.runs)) return null;
-  const turns = leadTurns(transcript.items);
-  const turn =
-    turns.find((each) => holds(run, each.item, "calls")) ??
-    turns.find((each) => holds(run, each.item, "time"));
-  return turn ? { item: turn.item.id, next: turn.next } : null;
+): { item: string; next: string } | null {
+  if (!unanchored(run)) return null;
+  const calls = callIds(run);
+  const items = transcript.items;
+  const first = items.findIndex((item) => holdsCall(item, calls));
+  if (first < 0) return null;
+  for (const item of items.slice(first + 1)) {
+    if (holdsCall(item, calls) || item.runless === true || item.skillNote !== undefined) continue;
+    if (compactionItem(item) || (item.role === "user" && isSteerRow(item, transcript))) continue;
+    if (item.role !== "assistant" || otherRunsItem(run, item, transcript.runs))
+      return { item: items[first]!.id, next: item.id };
+    return null;
+  }
+  return null;
 }
 
 /**
- * Such a run whose rows the page no longer holds: an earlier page's. Nothing of it is drawn at the
- * foot; its line comes back with its rows (#1373).
+ * Such a run that only ever draws a plain "Worked" line, with none of its calls on the page while
+ * another run's message or call is: its rows are before the page's, so that line has nothing of
+ * its own to sit with and is left out (#1373). A run with a failed action, an ending of its own,
+ * or no call at all is drawn where it always was.
  */
-export function offPage(run: Run, transcript: Pick<Transcript, "items" | "runs">): boolean {
-  return cutByPage(run, transcript.runs) && pagePlace(run, transcript) === null;
+export function plainLineOffPage(
+  run: Run,
+  transcript: Pick<Transcript, "items" | "runs">,
+): boolean {
+  if (!unanchored(run) || run.state !== "completed" || endingOf(run) !== null) return false;
+  const calls = callIds(run);
+  if (calls.size === 0 || run.steps.some((step) => step.status === "failed")) return false;
+  return (
+    !transcript.items.some((item) => holdsCall(item, calls)) &&
+    transcript.items.some((item) => otherRunsItem(run, item, transcript.runs))
+  );
 }
 
 /**
