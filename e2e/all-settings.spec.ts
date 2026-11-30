@@ -23,6 +23,12 @@ const STATIC = process.env.CLAWTRATE_E2E_STATIC!;
  * once (its reload rules name it hot) and that nothing here uses.
  */
 const SWITCH = "diagnostics.enabled";
+/**
+ * A closed choice outside those subtrees, so offered, that OpenClaw 2026.10.6 applies at once (its
+ * reload rules name `discovery.mdns.mode` hot) and that nothing here uses: how much OpenClaw tells
+ * nearby devices about itself.
+ */
+const CHOICE = "discovery.mdns.mode";
 
 test.describe.configure({ mode: "serial" });
 
@@ -30,10 +36,11 @@ let host: { child: ChildProcess; url: string; data: string } | null = null;
 let page: Page;
 let admin: OperatorSession;
 let initial: { set: boolean; value: unknown } | null = null;
+let initialChoice: { set: boolean; value: unknown } | null = null;
 
 type ConfigRead = {
   hash: string;
-  config: { diagnostics?: { enabled?: unknown } };
+  config: { diagnostics?: { enabled?: unknown }; discovery?: { mdns?: { mode?: unknown } } };
 };
 
 async function approve(): Promise<void> {
@@ -68,6 +75,11 @@ async function current(): Promise<unknown> {
   return read.config.diagnostics?.enabled ?? null;
 }
 
+async function currentChoice(): Promise<unknown> {
+  const read = await admin.request<ConfigRead>("config.get", {});
+  return read.config.discovery?.mdns?.mode ?? null;
+}
+
 test.beforeAll(async ({ accountsInstance, browser }) => {
   expect(accountsInstance).toBe(INSTANCE);
   test.setTimeout(240_000);
@@ -83,6 +95,11 @@ test.beforeAll(async ({ accountsInstance, browser }) => {
   initial = {
     set: diagnostics !== undefined && Object.hasOwn(diagnostics, "enabled"),
     value: diagnostics?.enabled ?? null,
+  };
+  const mdns = read.config.discovery?.mdns;
+  initialChoice = {
+    set: mdns !== undefined && Object.hasOwn(mdns, "mode"),
+    value: mdns?.mode ?? null,
   };
   const data = mkdtempSync(join(tmpdir(), "clawtrate-all-settings-"));
   const started = startHost(INSTANCE, STATIC, data);
@@ -115,6 +132,16 @@ test.afterAll(async () => {
         baseHash: read.hash,
       });
     }
+    // And so does the choice.
+    if (admin && initialChoice && (await currentChoice()) !== initialChoice.value) {
+      const read = await admin.request<ConfigRead>("config.get", {});
+      await admin.request("config.patch", {
+        raw: JSON.stringify({
+          discovery: { mdns: { mode: initialChoice.set ? initialChoice.value : null } },
+        }),
+        baseHash: read.hash,
+      });
+    }
   } finally {
     await admin?.close();
     await page?.context().close();
@@ -141,7 +168,7 @@ test("F-623: the gateway's whole schema is listed, and only a switch or a choice
   expect(shown.length).toBeGreaterThan(50);
   expect(shown.map((each) => each.path)).toContain(SWITCH);
   for (const each of shown) {
-    expect(each.kind, each.path).toBe("switch");
+    expect(["switch", "choice"], each.path).toContain(each.kind);
     expect(each.secret || each.owner !== null || sensitiveSettingPath(each.path), each.path).toBe(
       false,
     );
@@ -185,4 +212,27 @@ test("F-623: a switch that applies at once is changed from the part and read bac
     { timeout: 30_000 },
   );
   await expect(control).toHaveAttribute("aria-checked", String(!before), { timeout: 30_000 });
+});
+
+test("F-623: an option of a choice that applies at once is chosen from the part and read back", async () => {
+  test.setTimeout(120_000);
+  const before = await currentChoice();
+  const next = before === "minimal" ? "off" : "minimal";
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  // Settings may still be open from the check before.
+  if (!(await settings.isVisible())) await page.keyboard.press("ControlOrMeta+,");
+  await settings.getByRole("button", { name: "OpenClaw", exact: true }).click();
+  await settings.getByRole("tab", { name: "All OpenClaw settings" }).click();
+  await settings.getByRole("searchbox", { name: "Search OpenClaw's settings" }).fill(CHOICE);
+  const control = settings.getByTestId(`all-${CHOICE.replace(/\./g, "-")}-control`);
+  await expect(control).toBeVisible({ timeout: 30_000 });
+  await control.click();
+  await page.getByRole("menuitemradio", { name: next, exact: true }).click();
+  await expect.poll(currentChoice, { timeout: 30_000 }).toBe(next);
+  await expect(settings.getByTestId("settings-foot").getByRole("status")).toContainText(
+    ` is now ${next}.`,
+    { timeout: 30_000 },
+  );
+  await expect(control).toContainText(next, { timeout: 30_000 });
+  await page.keyboard.press("Escape");
 });

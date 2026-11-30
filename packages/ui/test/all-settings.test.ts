@@ -1,6 +1,6 @@
 // Settings › OpenClaw › All OpenClaw settings (docs/design/gateway-settings.md section 5): a row's
-// words and control. Only a switch is offered; a choice and a number show their value; a text, a
-// list, a map and a secret show only "Set" or "Not set"; a setting another part writes says where;
+// words and control. A switch and a choice are offered, a choice as a button that opens its
+// options; a number shows its value; a text, a list, a map and a secret show only "Set" or "Not set"; a setting another part writes says where;
 // the help and the key sit behind an "i". Every value is made up.
 import {
   initialAccountsState,
@@ -12,11 +12,15 @@ import {
 } from "@clawtrate/core";
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { ALL_SETTINGS_NAME, rowValueWords, SettingRowView } from "../src/bots/AllSettings.tsx";
 import { readValueWords } from "../src/bots/SettingsFoot.tsx";
 import { useOpenClawSection } from "../src/bots/OpenClawSection.tsx";
+
+// A choice's button measures the window as it draws, which a static render has none of.
+vi.stubGlobal("innerHeight", 900);
+vi.stubGlobal("innerWidth", 1440);
 
 const info: HostInfo = { kind: "desktop", version: "test", devGateway: null, fullControl: true };
 const connection: ConnectionState = {
@@ -46,7 +50,7 @@ const choice: Partial<SettingRow> = {
   kind: "choice",
   check: { choices: ["off", "minimal", "full"] },
   value: "off",
-  offered: false,
+  offered: true,
 };
 
 const render = (node: ReactNode) =>
@@ -90,11 +94,24 @@ describe("F-623: All OpenClaw settings: a row", () => {
     );
   });
 
-  it("a choice shows its value and offers nothing", () => {
+  it("a choice is a button that shows its option and opens the others; no native select", () => {
     const html = row(choice);
-    expect(html).toContain('data-testid="all-discovery-mdns-mode-value">off</span>');
+    expect(html).toMatch(
+      /<button[^>]*aria-haspopup="menu"[^>]*aria-expanded="false"[^>]*aria-label="Show OpenClaw to nearby devices: off"[^>]*data-testid="all-discovery-mdns-mode-control"/,
+    );
     expect(html).not.toContain("<select");
-    expect(html).not.toContain('role="switch"');
+    // A value that is none of its options shows Set; without admin access it can't be opened.
+    const { value: _, ...other } = { ...base, ...choice };
+    const set = render(
+      createElement(SettingRowView, {
+        row: other,
+        admin: false,
+        waiting: null,
+        problem: null,
+        onChange: () => {},
+      }),
+    );
+    expect(set).toMatch(/aria-label="Show OpenClaw to nearby devices: Set"[^>]*disabled=""/);
   });
 
   it("a number shows its value and offers nothing", () => {

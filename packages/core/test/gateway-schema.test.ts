@@ -12,6 +12,8 @@ import { gatewayStamp } from "../src/types.ts";
 import { parseBridgeCommand } from "../src/bridge.ts";
 import {
   changeRefusal,
+  choiceWords,
+  credentialShaped,
   indexSchema,
   MAX_INDEXED_SETTINGS,
   MAX_SCHEMA_SETTING_CHARS,
@@ -28,6 +30,7 @@ import {
 import {
   CANT_CHANGE_HERE,
   closedHere,
+  MAX_CHOICES,
   MAX_SETTING_LABEL_CHARS,
   MAX_SETTING_PATH_CHARS,
   REDACTED_SECRET,
@@ -164,7 +167,7 @@ describe("F-623: All OpenClaw settings: the schema's settings and their kinds", 
     expect(find("browser.profile").group).toBe("browser");
   });
 
-  it("offers a control only for a switch that holds no secret and no other part writes", () => {
+  it("offers a control only for a switch or a choice that holds no secret and no other part writes", () => {
     const offeredPaths = settings.filter(offered).map((each) => each.path);
     expect(offeredPaths).toEqual(["browser.profile"]);
     // A number, a text and a list are shown, not offered.
@@ -172,31 +175,73 @@ describe("F-623: All OpenClaw settings: the schema's settings and their kinds", 
       expect(offered(find(path)), path).toBe(false);
   });
 
-  it("B. a closed choice shows its value and offers nothing", () => {
-    // `browser.mode` sits outside every closed subtree: only its kind keeps its control away.
+  it("a closed choice outside the subtrees is offered, takes only its own values, and shows the schema's words without control or direction characters", () => {
+    // `browser.mode` sits outside every closed subtree: the same rule that offers a switch offers it.
     const choice = { ...find("gateway.bind"), path: "browser.mode" };
     expect(choice).toMatchObject({ kind: "choice", secret: false, owner: null });
-    expect(closedHere(choice.path)).toBe(false);
-    expect(offered(choice)).toBe(false);
-    expect(changeRefusal(choice)).toBe(CANT_CHANGE_HERE);
+    expect(offered(choice)).toBe(true);
+    expect(changeRefusal(choice)).toBeNull();
+    expect(settingProblem(choice, "lan")).toBeNull();
+    expect(settingProblem(choice, "everywhere")).toBe(
+      "Choose one of the offered values. Nothing was changed.",
+    );
+    expect(settingProblem(choice, true)).toBe(
+      "Choose one of the offered values. Nothing was changed.",
+    );
     expect(rowOf(choice, { value: "lan", set: true }, "restart")).toMatchObject({
       value: "lan",
-      offered: false,
+      offered: true,
     });
+    // A value that isn't one of its options is only set: the row offers the options to replace it.
+    const other = rowOf(choice, { value: "made-up-other-0000", set: true }, "restart");
+    expect(other).toMatchObject({ set: true, offered: true });
+    expect("value" in other).toBe(false);
+    expect(choiceWords("lo\u202eop\u0007back\u200f")).toBe("loopback");
+    expect(choiceWords(18790)).toBe("18790");
   });
 
-  it("C. a made-up switch under gateway, hooks or plugins, on no list, is offered nothing", () => {
+  it("an option that looks like a link carrying a credential makes the whole choice read-only, its options never kept", () => {
+    const read = settingsOfSchema({
+      schema: {
+        type: "object",
+        properties: {
+          relay: {
+            type: "object",
+            properties: {
+              user: { enum: ["off", "https://made-up-user:made-up-pass@relay/"] },
+              query: { enum: ["off", "https://relay/feed?access_token=made-up-0000"] },
+              plain: { enum: ["off", "https://relay/feed?page=2"] },
+            },
+          },
+        },
+      },
+    });
+    expect(read.map((each) => [each.path, each.kind, each.secret, offered(each)])).toEqual([
+      ["relay.user", "listed", true, false],
+      ["relay.query", "listed", true, false],
+      ["relay.plain", "choice", false, true],
+    ]);
+    expect(JSON.stringify(read)).not.toContain("made-up");
+    expect(credentialShaped("https://relay/?sig=x")).toBe(true);
+    expect(credentialShaped("https://relay/?page=2")).toBe(false);
+    expect(credentialShaped("minimal")).toBe(false);
+  });
+
+  it("C. a made-up switch or choice under gateway, hooks or plugins, on no list, is offered nothing", () => {
     for (const path of [
       "gateway.futureListener.enabled",
       "hooks.futureRelay.enabled",
       "plugins.entries.acme.config.futureSwitch",
-    ]) {
-      const made = { ...find("browser.profile"), path };
-      expect(made, path).toMatchObject({ kind: "switch", secret: false, owner: null });
-      expect(closedHere(path), path).toBe(true);
-      expect(offered(made), path).toBe(false);
-      expect(changeRefusal(made), path).toBe(CANT_CHANGE_HERE);
-    }
+    ])
+      for (const made of [
+        { ...find("browser.profile"), path },
+        { ...find("gateway.bind"), path: `${path}Mode` },
+      ]) {
+        expect(made, made.path).toMatchObject({ secret: false, owner: null });
+        expect(closedHere(made.path), made.path).toBe(true);
+        expect(offered(made), made.path).toBe(false);
+        expect(changeRefusal(made), made.path).toBe(CANT_CHANGE_HERE);
+      }
     // The subtrees whole, what holds them, and a setting outside them that decides who can reach
     // OpenClaw; nothing that only shares a prefix.
     for (const path of ["gateway", "hooks", "plugins", "gateway.bind", "mcp.apps.enabled"])
@@ -341,8 +386,10 @@ describe("F-623: All OpenClaw settings: the schema's settings and their kinds", 
 
   it("refuses a value that isn't one the setting takes, in a person's words", () => {
     expect(settingProblem(find("browser.profile"), true)).toBeNull();
-    expect(settingProblem({ ...find("gateway.bind"), path: "discovery.mdns.mode" }, "lan")).toBe(
-      "This setting can't be changed here. Nothing was changed.",
+    const choice = { ...find("gateway.bind"), path: "discovery.mdns.mode" };
+    expect(settingProblem(choice, "lan")).toBeNull();
+    expect(settingProblem(choice, "everywhere")).toBe(
+      "Choose one of the offered values. Nothing was changed.",
     );
     expect(settingProblem(find("browser.profile"), "yes")).toBe(
       "Choose on or off. Nothing was changed.",
@@ -387,7 +434,7 @@ describe("#794: All OpenClaw settings: bounds", () => {
             type: "object",
             properties: {
               b: {
-                anyOf: Array.from({ length: 32 }, (_, i) => ({
+                anyOf: Array.from({ length: MAX_SETTING_CHOICES }, (_, i) => ({
                   type: "string",
                   const: `${"x".repeat(78)}${String(i).padStart(2, "0")}`,
                 })),
@@ -401,6 +448,19 @@ describe("#794: All OpenClaw settings: bounds", () => {
       uiHints: { a: { group: "g".repeat(200) } },
     })[0]!;
     expect(JSON.stringify(widest).length).toBeLessThanOrEqual(MAX_SCHEMA_SETTING_CHARS);
+    expect(widest).toMatchObject({ kind: "choice" });
+    // As many options as the engine takes; one more and the setting is listed with no control.
+    expect(MAX_SETTING_CHOICES).toBe(MAX_CHOICES);
+    const past = settingsOfSchema({
+      schema: {
+        type: "object",
+        properties: {
+          a: { enum: Array.from({ length: MAX_SETTING_CHOICES + 1 }, (_, i) => `v${i}`) },
+        },
+      },
+    })[0]!;
+    expect(past).toMatchObject({ kind: "listed", check: {} });
+    expect(offered(past)).toBe(false);
   });
 });
 
