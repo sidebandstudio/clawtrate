@@ -61,18 +61,14 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "lake-and-ridge-field-guide.pdf" [level=3]
+    - button "About lake-and-ridge-field-guide.pdf"
     - button "Download lake-and-ridge-field-guide.pdf"
     - group "Zoom":
       - button "Zoom out" [disabled]
       - 'button "Zoom: fit width"': Fit
       - button "Zoom in"
     - button "Show in the whole window"
-    - paragraph: PDF · 98 KB
-    - button "Previous file"
-    - text: 7 of 7
-    - button "Next file" [disabled]
     - paragraph:
-      - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
     - list:
       - listitem "Page 1 of 40": "Lake and Ridge Loops: a field guide 1. Before you set out Carry more water than the map suggests; the springs run low in late summer. Blazes are painted at eye height on the uphill side of the path. A double blaze marks a turn: look for the next one before you walk on. Wind picks up after midday on the open ridge, so start early. Granite slabs are slick when wet; keep your weight over your feet. Pitch tents on the gravel pads, never on the meadow grass. Pack out everything you carried in, food scraps included. The descent takes longer than you think; leave light to spare. Tell someone your route and the time you expect to be back. Check the forecast the evening before and again at the trailhead. Carry more water than the map suggests; the springs run low in late summer. Blazes are painted at eye height on the uphill side of the path. A double blaze marks a turn: look for the next one before you walk on. Wind picks up after midday on the open ridge, so start early. Granite slabs are slick when wet; keep your weight over your feet. Pitch tents on the gravel pads, never on the meadow grass. Pack out everything you carried in, food scraps included. The descent takes longer than you think; leave light to spare. Tell someone your route and the time you expect to be back. Check the forecast the evening before and again at the trailhead. Carry more water than the map suggests; the springs run low in late summer. Blazes are painted at eye height on the uphill side of the path. 1"

@@ -73,13 +73,9 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "lending-faq.pdf" [level=3]
+    - button "About lending-faq.pdf"
     - button "Show in the whole window"
-    - paragraph: PDF · 47 KB
-    - button "Previous file"
-    - text: 9 of 10
-    - button "Next file"
     - paragraph:
-      - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
     - term: Name
     - definition: lending-faq.pdf

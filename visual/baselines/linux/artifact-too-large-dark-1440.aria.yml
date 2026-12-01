@@ -107,13 +107,9 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "trail-photos.zip" [level=3]
+    - button "About trail-photos.zip"
     - button "Show in the whole window"
-    - paragraph: ZIP archive · 6 MB
-    - button "Previous file"
-    - text: 3 of 10
-    - button "Next file"
     - paragraph:
-      - text: Sent by Otto at 5:20 PM
       - button "Show in chat"
     - term: Name
     - definition: trail-photos.zip

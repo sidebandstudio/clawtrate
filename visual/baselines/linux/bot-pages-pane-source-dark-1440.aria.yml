@@ -113,16 +113,12 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "ridge-loop.html" [level=3]
+    - button "About ridge-loop.html"
     - button "Find in this file"
     - button "Download ridge-loop.html"
     - button "Copy the text of ridge-loop.html"
     - button "Show in the whole window"
-    - paragraph: HTML · 1.2 KB
-    - button "Previous file" [disabled]
-    - text: 1 of 5
-    - button "Next file"
     - paragraph:
-      - text: Sent by Otto at 5:20 PM
       - button "Show in chat"
     - tablist "View":
       - tab "Preview"

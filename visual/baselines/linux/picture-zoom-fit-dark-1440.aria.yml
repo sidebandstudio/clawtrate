@@ -95,19 +95,15 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "cache-report.png" [level=3]
+    - button "About cache-report.png"
     - button "Download cache-report.png"
     - button "Show in the whole window"
-    - paragraph: Picture · 134 KB
-    - button "Previous file"
-    - text: 7 of 7
-    - button "Next file" [disabled]
     - paragraph:
-      - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
     - group "cache-report.png":
       - img "cache-report.png"
       - group "Zoom":
-        - status: 20%
+        - status: 34%
         - button "Fit" [pressed]
         - button "Actual size"
         - button "Open larger"

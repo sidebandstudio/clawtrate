@@ -128,14 +128,10 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "ridge-clip.webm" [level=3]
+    - button "About ridge-clip.webm"
     - button "Download ridge-clip.webm"
     - button "Show in the whole window"
-    - paragraph: Video · 2.1 KB
-    - button "Previous file"
-    - text: 13 of 14
-    - button "Next file"
     - paragraph:
-      - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
     - button "Playback speed, 1×": 1×
   - status

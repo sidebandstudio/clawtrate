@@ -94,16 +94,12 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "plan.json" [level=3]
+    - button "About plan.json"
     - button "Find in this file"
     - button "Download plan.json"
     - button "Copy the text of plan.json"
     - button "Show in the whole window"
-    - paragraph: JSON · 315 B
-    - button "Previous file"
-    - text: 8 of 14
-    - button "Next file"
     - paragraph:
-      - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
     - tablist "View":
       - tab "Preview" [selected]

@@ -313,6 +313,7 @@
 /* The level head: Back, a title, actions. */
 .files-head {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
   min-height: 40px;
@@ -333,16 +334,6 @@
 
 .files-head h3:focus {
   outline: none;
-}
-
-/* A PDF's name is whole, on up to two lines: the viewer below it has no other place for it. */
-.artifact-reader[data-body="pdf"] .files-head h3 {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-height: 1.3;
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
 
 .files-head h3:focus-visible {
@@ -968,6 +959,16 @@
   min-width: 120px;
 }
 
+/* A handed-over file's head (#1370): one row that never wraps, its name cut with "…" to fit, the
+   whole name in its tooltip and behind its "i". Narrower, the controls sit closer. */
+.artifact-reader .files-head {
+  gap: 2px;
+}
+
+.artifact-reader .files-head h3 {
+  margin-right: 2px;
+}
+
 /* A PDF's viewer (#1370): one scroll of the pages, filling the pane's height, with the page you
    are on in a small pill over its foot. */
 .pdf-viewer {
@@ -980,22 +981,29 @@
   background: var(--bg-bubble);
 }
 
+/* The page you are on: in the head when it has room, else a slim row under the pages. Never over
+   a page. */
 .pdf-where {
-  position: absolute;
-  bottom: 12px;
-  left: 50%;
-  z-index: 2;
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 6px;
-  padding: 4px 12px 4px 4px;
-  border-radius: 999px;
-  background: var(--bg-raised);
-  box-shadow: var(--shadow-pop);
   font-size: var(--text-sm);
   color: var(--text-muted);
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
-  transform: translateX(-50%);
+}
+
+.pdf-where-slot {
+  display: contents;
+}
+
+.pdf-where-row {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  padding: 6px;
+  border-top: 1px solid var(--border);
 }
 
 .pdf-page-input {
@@ -1004,8 +1012,8 @@
   height: 26px;
   padding: 0 8px;
   border: 0;
-  border-radius: 999px;
-  background: var(--bg-pane);
+  border-radius: 8px;
+  background: var(--bg-bubble);
   color: var(--text);
   font: inherit;
   font-variant-numeric: tabular-nums;
@@ -1074,7 +1082,7 @@
   width: max-content;
   min-width: 100%;
   margin: 0;
-  padding: 12px 12px 64px;
+  padding: 12px;
   list-style: none;
 }
 

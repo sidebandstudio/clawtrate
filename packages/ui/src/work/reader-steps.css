@@ -1,15 +1,9 @@
-/* Previous and Next in a handed-over file's head, the place between them (F-633). They sit at
-   the end of the line of the file's kind and size, so the name above keeps the head's width. */
+/* Previous and Next in a handed-over file's head, the place between them (F-633). They sit in
+   the row under the head, so the head keeps its one row. */
 
-.reader-meta-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.reader-meta-row .reader-meta {
-  flex: 1;
-  min-width: 0;
+/* At the right of the row under the head, beside "Show in chat". */
+.reader-source .reader-steps {
+  margin-left: auto;
 }
 
 .reader-steps {

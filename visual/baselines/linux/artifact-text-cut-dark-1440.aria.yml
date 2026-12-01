@@ -98,16 +98,12 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "field-log.txt" [level=3]
+    - button "About field-log.txt"
     - button "Find in this file"
     - button "Download field-log.txt"
     - button "Copy the text of field-log.txt"
     - button "Show in the whole window"
-    - paragraph: Text · 193 KB
-    - button "Previous file"
-    - text: 8 of 8
-    - button "Next file" [disabled]
     - paragraph:
-      - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
     - button "Wrap lines"
     - paragraph: This preview shows the first 5,000 of 6,000 lines, the most it shows; Download and Copy give the whole file.

@@ -401,6 +401,8 @@ test.describe("reader find behaviour", () => {
   test("F-630: Wrap lines is kept on this device for code and for plain text, each starting as before, with line numbers beside their lines", async ({
     page,
   }) => {
+    // The pane at 360 px, as one dragged narrow: there the script's long line wraps to several rows.
+    await page.addInitScript(() => localStorage.setItem("clawtrate.readingWidth", "360"));
     await open(page);
     await show(page, "trail_stats.py", "code", true);
     const lc = reader(page).locator(".code-line .lc").first();
