@@ -947,7 +947,7 @@ test("opens with the same pairing and tasks after a newer build takes its place"
           );
     const outcome = quit ? "exited" : "running";
     if (outcome === "running") {
-      // Ended by its PID, and its helpers by theirs: nothing outlives the test.
+      // Only the newer build, through the handle Node holds for it alone, never a PID from a list.
       next.kill("SIGKILL");
       await exited;
     }
@@ -955,19 +955,11 @@ test("opens with the same pairing and tasks after a newer build takes its place"
     // first app; a crash on the way out (SIGSEGV, another code) does not.
     const status = { code: next.exitCode, signal: next.signalCode };
     let left: number[];
-    const unsignalled: string[] = [];
     try {
+      // Its helpers end by themselves once it has. Any left fail the test, listed but not
+      // ended: a command line says only how a process was started, and a PID can be reused.
       for (let i = 0; i < 50 && processesUsing(USER_DATA).length > 0; i += 1) await sleep(200);
       left = processesUsing(USER_DATA);
-      for (const pid of left) {
-        try {
-          process.kill(pid, "SIGKILL");
-        } catch (error) {
-          // Gone since the listing: nothing to end.
-          const code = (error as NodeJS.ErrnoException).code;
-          if (code !== "ESRCH") unsignalled.push(`${pid}: ${code ?? String(error)}`);
-        }
-      }
     } finally {
       closeSync(logFd);
     }
@@ -976,8 +968,6 @@ test("opens with the same pairing and tasks after a newer build takes its place"
       status.code === 0,
       `the newer build quits cleanly, not with ${JSON.stringify(status)}`,
     ).toBe(true);
-    // First, so a helper that could not be ended names why it is still listed.
-    expect(unsignalled, "every helper left could be ended").toEqual([]);
     expect(left, "the newer build's helpers end within 10 seconds of it").toEqual([]);
   }
 });
