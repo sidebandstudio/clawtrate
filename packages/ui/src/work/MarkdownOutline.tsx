@@ -1,0 +1,230 @@
+// A handed-over Markdown file's preview with its outline (F-632): one control, "Outline", over
+// the rendered text, that lists the headings as the reader drew them and jumps to one. It shows
+// only when the preview has two or more headings. The list is a menu: arrows move, Enter or Space
+// chooses, Escape or a press outside closes it with focus back on the control. Choosing a heading
+// scrolls it to the top of the reader and gives it focus. What is listed is in `outline.ts`.
+
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Markdown } from "../Markdown.tsx";
+import {
+  currentEntry,
+  entryName,
+  moveFocus,
+  outlineCut,
+  outlineOf,
+  type Outline,
+} from "./outline.ts";
+import "./outline.css";
+
+const HEADINGS = "h1, h2, h3, h4, h5, h6";
+
+/** The element that scrolls the reader: the nearest one above `from` that scrolls up and down. */
+function scrollerOf(from: HTMLElement): HTMLElement {
+  for (let at = from.parentElement; at; at = at.parentElement) {
+    const { overflowY } = getComputedStyle(at);
+    if (overflowY === "auto" || overflowY === "scroll") return at;
+  }
+  return (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
+}
+
+const reducedMotion = () =>
+  globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+
+/** The rendered Markdown, with Outline over it when it has two or more headings. */
+export function OutlinedPreview({ text }: { text: string }) {
+  const previewRef = useRef<HTMLDivElement>(null);
+  const [drawn, setDrawn] = useState<{ outline: Outline; elements: HTMLElement[] } | null>(null);
+  // Read from what the reader drew, once it is drawn: the headings it drew, as text.
+  useLayoutEffect(() => {
+    const preview = previewRef.current;
+    const elements = preview ? [...preview.querySelectorAll<HTMLElement>(HEADINGS)] : [];
+    const outline = outlineOf(
+      elements.map((element) => ({
+        level: Number(element.tagName.slice(1)),
+        text: element.textContent ?? "",
+      })),
+    );
+    setDrawn(outline ? { outline, elements } : null);
+  }, [text]);
+  return (
+    <div className="reader-outlined">
+      {drawn && (
+        <OutlineControl outline={drawn.outline} elements={drawn.elements} previewRef={previewRef} />
+      )}
+      <div className="reader-preview" ref={previewRef}>
+        <Markdown text={text} />
+      </div>
+    </div>
+  );
+}
+
+function OutlineControl({
+  outline,
+  elements,
+  previewRef,
+}: {
+  outline: Outline;
+  elements: HTMLElement[];
+  previewRef: React.RefObject<HTMLDivElement | null>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [current, setCurrent] = useState<number | null>(null);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const noteId = useId();
+  const cut = outlineCut(outline);
+
+  /** The listed headings' elements, and where the reader scrolls; null before it is drawn. */
+  const placed = () => {
+    const preview = previewRef.current;
+    if (!preview) return null;
+    const scroller = scrollerOf(preview);
+    // The view begins under the control's row, which stays at the top of the reader.
+    const top = Math.max(
+      scroller.getBoundingClientRect().top,
+      rowRef.current?.getBoundingClientRect().bottom ?? -Infinity,
+    );
+    return { scroller, top, listed: outline.entries.map((entry) => elements[entry.at]) };
+  };
+  /** Which listed heading begins the section at the top of the view now. */
+  const sectionNow = () => {
+    const now = placed();
+    return now
+      ? currentEntry(
+          now.listed.map((element) => element?.getBoundingClientRect().top ?? Infinity),
+          now.top,
+        )
+      : null;
+  };
+  const sectionRef = useRef(sectionNow);
+  sectionRef.current = sectionNow;
+
+  // While the list is open it keeps marking the section at the top, as the view moves.
+  useEffect(() => {
+    const preview = previewRef.current;
+    if (!open || !preview) return;
+    const scroller = scrollerOf(preview);
+    const mark = () => setCurrent(sectionRef.current());
+    scroller.addEventListener("scroll", mark, { passive: true });
+    return () => scroller.removeEventListener("scroll", mark);
+  }, [open, previewRef]);
+
+  // Opened, focus goes to the section marked, or else the first heading.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const list = listRef.current;
+    (
+      list?.querySelector<HTMLElement>('[aria-current="location"]') ??
+      list?.querySelector<HTMLElement>(".menu-item")
+    )?.focus();
+  }, [open]);
+
+  // A press outside the list and the control closes it, with nothing changed.
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (listRef.current?.contains(target) || buttonRef.current?.contains(target)) return;
+      setOpen(false);
+      buttonRef.current?.focus();
+    };
+    document.addEventListener("pointerdown", onPointer, true);
+    return () => document.removeEventListener("pointerdown", onPointer, true);
+  }, [open]);
+
+  const toggle = () => {
+    if (!open) setCurrent(sectionNow());
+    setOpen(!open);
+  };
+
+  const close = () => {
+    setOpen(false);
+    buttonRef.current?.focus();
+  };
+
+  const choose = (index: number) => {
+    setOpen(false);
+    const now = placed();
+    const heading = now?.listed[index];
+    if (!now || !heading) return;
+    const gap = 4;
+    now.scroller.scrollTo({
+      top: now.scroller.scrollTop + heading.getBoundingClientRect().top - now.top - gap,
+      behavior: reducedMotion() ? "instant" : "smooth",
+    });
+    // Reading, and a screen reader, go on from the heading.
+    if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
+    heading.focus({ preventScroll: true });
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
+    if (event.key === "Escape" || event.key === "Tab") {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      return;
+    }
+    const items = [...(listRef.current?.querySelectorAll<HTMLElement>(".menu-item") ?? [])];
+    const next = moveFocus(
+      event.key,
+      items.indexOf(document.activeElement as HTMLElement),
+      items.length,
+    );
+    if (next === null) return;
+    // Only focus moves: the view and the mark stay as they are.
+    event.preventDefault();
+    event.stopPropagation();
+    items[next]?.focus();
+  };
+
+  return (
+    <div className="reader-outline" ref={rowRef}>
+      <button
+        ref={buttonRef}
+        type="button"
+        className="button reader-outline-button"
+        data-size="sm"
+        data-variant="quiet"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        data-testid="reader-outline"
+        onClick={toggle}
+      >
+        Outline
+      </button>
+      {open && (
+        <ul
+          ref={listRef}
+          className="menu reader-outline-list"
+          role="menu"
+          aria-label="Outline"
+          aria-describedby={cut ? noteId : undefined}
+          onKeyDown={onKeyDown}
+        >
+          {outline.entries.map((entry, index) => (
+            <li key={entry.at} role="none">
+              <button
+                type="button"
+                className="menu-item reader-outline-item"
+                role="menuitem"
+                tabIndex={-1}
+                aria-label={entryName(entry)}
+                aria-current={current === index ? "location" : undefined}
+                style={{ paddingLeft: 10 + entry.indent * 14 }}
+                onClick={() => choose(index)}
+              >
+                <span className="reader-outline-text">{entry.text}</span>
+              </button>
+            </li>
+          ))}
+          {cut && (
+            <li id={noteId} className="menu-label reader-outline-cut" role="none">
+              {cut}
+            </li>
+          )}
+        </ul>
+      )}
+    </div>
+  );
+}
