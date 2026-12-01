@@ -123,7 +123,8 @@
       - tab "Source"
     - textbox "Filter rows"
     - status: 5 rows
-    - table "disk-by-folder.csv":
+    - button "Copy table"
+    - grid "disk-by-folder.csv":
       - rowgroup:
         - row "folder before_gb after_gb note":
           - columnheader "folder":
@@ -136,29 +137,30 @@
             - button "note"
       - rowgroup:
         - row "transcode cache 180 0 Moved to transcode-cache.old":
-          - cell "transcode cache"
-          - cell "180"
-          - cell "0"
-          - cell "Moved to transcode-cache.old"
+          - gridcell "transcode cache"
+          - gridcell "180"
+          - gridcell "0"
+          - gridcell "Moved to transcode-cache.old"
         - row "container images 40 40 In use, kept":
-          - cell "container images"
-          - cell "40"
-          - cell "40"
-          - cell "In use, kept"
+          - gridcell "container images"
+          - gridcell "40"
+          - gridcell "40"
+          - gridcell "In use, kept"
         - row "rotated logs 6 6 Weekly, \"keep 4\"":
-          - cell "rotated logs"
-          - cell "6"
-          - cell "6"
-          - cell "Weekly, \"keep 4\""
+          - gridcell "rotated logs"
+          - gridcell "6"
+          - gridcell "6"
+          - gridcell "Weekly, \"keep 4\""
         - row "media library 1210 1210":
-          - cell "media library"
-          - cell "1210"
-          - cell "1210"
-          - cell
+          - gridcell "media library"
+          - gridcell "1210"
+          - gridcell "1210"
+          - gridcell
         - row "backups 24 24 Two copies; one on rack-1":
-          - cell "backups"
-          - cell "24"
-          - cell "24"
-          - cell "Two copies; one on rack-1"
+          - gridcell "backups"
+          - gridcell "24"
+          - gridcell "24"
+          - gridcell "Two copies; one on rack-1"
+    - status
   - status
 - status
