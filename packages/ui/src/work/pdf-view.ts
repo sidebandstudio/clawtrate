@@ -199,11 +199,14 @@ export function drawBudget(
   current: number,
   asks: (index: number) => number,
   budget: number,
+  /** Whether a page is at least partly in view: of two equally near, it comes first. */
+  visible: (index: number) => boolean = () => false,
 ): Map<number, number> {
   const order = [...near].sort(
     (a, b) =>
       (a === current ? -1 : 0) - (b === current ? -1 : 0) ||
       Math.abs(a - current) - Math.abs(b - current) ||
+      Number(visible(b)) - Number(visible(a)) ||
       a - b,
   );
   const plan = new Map<number, number>();
@@ -255,3 +258,12 @@ export function drawAfter(
   if (!drawn.measured) return 0;
   return drawn.layout === layout ? null : settle;
 }
+
+/**
+ * When a page given `next` pixels (it had `previous`) starts drawing: at once when it draws with
+ * fewer or as many, on the next frame when it draws with more, so every page that shrinks or is
+ * let go in the same change has given its pixels back before any grows, and all of them together
+ * never pass the budget, not even for a moment.
+ */
+export const drawStart = (previous: number, next: number): "now" | "next-frame" =>
+  next > previous ? "next-frame" : "now";

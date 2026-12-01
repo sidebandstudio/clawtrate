@@ -74,6 +74,9 @@
     - button "lake-and-ridge-field-guide.pdf, PDF, 98 KB. Open in the Work pane.": lake-and-ridge-field-guide.pdf PDF · 98 KB
     - button "Save lake-and-ridge-field-guide.pdf": Save
     - status
+    - button "loop-sketch.pdf, PDF, 534 B. Open in the Work pane.": loop-sketch.pdf PDF · 534 B
+    - button "Save loop-sketch.pdf": Save
+    - status
     - toolbar "Message actions":
       - button "More"
     - status
@@ -99,6 +102,7 @@
     - text: Page
     - textbox "Page of 40": "1"
     - text: of 40
+    - button "Find in this file"
     - button "Download lake-and-ridge-field-guide.pdf"
     - group "Zoom":
       - button "Zoom out"
@@ -108,8 +112,8 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 7 of 7
-    - button "Next file" [disabled]
+    - text: 7 of 8
+    - button "Next file"
     - list:
       - listitem "Page 1 of 40": "Lake and Ridge Loops: a field guide 1. Before you set out Carry more water than the map suggests; the springs run low in late summer. Blazes are painted at eye height on the uphill side of the path. A double blaze marks a turn: look for the next one before you walk on. Wind picks up after midday on the open ridge, so start early. Granite slabs are slick when wet; keep your weight over your feet. Pitch tents on the gravel pads, never on the meadow grass. Pack out everything you carried in, food scraps included. The descent takes longer than you think; leave light to spare. Tell someone your route and the time you expect to be back. Check the forecast the evening before and again at the trailhead. Carry more water than the map suggests; the springs run low in late summer. Blazes are painted at eye height on the uphill side of the path. A double blaze marks a turn: look for the next one before you walk on. Wind picks up after midday on the open ridge, so start early. Granite slabs are slick when wet; keep your weight over your feet. Pitch tents on the gravel pads, never on the meadow grass. Pack out everything you carried in, food scraps included. The descent takes longer than you think; leave light to spare. Tell someone your route and the time you expect to be back. Check the forecast the evening before and again at the trailhead. Carry more water than the map suggests; the springs run low in late summer. Blazes are painted at eye height on the uphill side of the path. 1"
       - listitem "Page 2 of 40": "Lake and Ridge Loops: a field guide 2. Reading the trail markers Blazes are painted at eye height on the uphill side of the path. A double blaze marks a turn: look for the next one before you walk on. Wind picks up after midday on the open ridge, so start early. Granite slabs are slick when wet; keep your weight over your feet. Pitch tents on the gravel pads, never on the meadow grass. Pack out everything you carried in, food scraps included. The descent takes longer than you think; leave light to spare. Tell someone your route and the time you expect to be back. Check the forecast the evening before and again at the trailhead. Carry more water than the map suggests; the springs run low in late summer. Blazes are painted at eye height on the uphill side of the path. A double blaze marks a turn: look for the next one before you walk on. Wind picks up after midday on the open ridge, so start early. Granite slabs are slick when wet; keep your weight over your feet. Pitch tents on the gravel pads, never on the meadow grass. Pack out everything you carried in, food scraps included. The descent takes longer than you think; leave light to spare. Tell someone your route and the time you expect to be back. Check the forecast the evening before and again at the trailhead. Carry more water than the map suggests; the springs run low in late summer. Blazes are painted at eye height on the uphill side of the path. A double blaze marks a turn: look for the next one before you walk on. 2"

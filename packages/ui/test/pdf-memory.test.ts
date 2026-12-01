@@ -9,9 +9,9 @@ import {
   MAX_PDF_TEXT_ITEMS,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { ARTIFACT_WORDS } from "../src/work/artifact.ts";
+import { ARTIFACT_WORDS, contentDigest } from "../src/work/artifact.ts";
 import { canvasSize, readText, releasePage } from "../src/work/pdf.ts";
-import { drawAfter, drawBudget, pageLayout } from "../src/work/pdf-view.ts";
+import { drawAfter, drawBudget, drawStart, pageLayout } from "../src/work/pdf-view.ts";
 import { keepPage, keepPlace, keptPage } from "../src/work/read-places.ts";
 
 /** A made-up page's text stream: `chunks` of items, recording what it was asked and if it was cancelled. */
@@ -198,5 +198,48 @@ describe("#1370 F-307: the pages draw at the zoom chosen while they were loading
     const other = pageLayout([{ width: 612, height: 792 }], 2);
     expect(drawAfter({ layout, measured: true }, other, 580, 120)).toBe(120);
     expect(drawAfter({ layout, measured: true }, layout, 580, 120)).toBeNull();
+  });
+});
+
+describe("#1370 F-307: what the follow-ups of #1523 asked", () => {
+  it("F-307: a release whose page came back to be drawn again never calls cleanup", async () => {
+    let cleaned = 0;
+    const page = { cleanup: () => ((cleaned += 1), true) };
+    expect(await releasePage(page, [], () => false)).toBe(false);
+    expect(cleaned).toBe(0);
+    expect(await releasePage(page, [], () => true)).toBe(true);
+    expect(cleaned).toBe(1);
+  });
+
+  it("F-307: a page that grows starts drawing a frame after those that shrink, so the budget is never passed in between", () => {
+    expect(drawStart(4_000_000, 1_000_000)).toBe("now");
+    expect(drawStart(4_000_000, 0)).toBe("now");
+    expect(drawStart(1_000_000, 1_000_000)).toBe("now");
+    expect(drawStart(1_000_000, 4_000_000)).toBe("next-frame");
+  });
+
+  it("F-307: of two pages as near as each other, the one partly in view is drawn first", () => {
+    const plan = drawBudget(
+      [4, 5, 6],
+      5,
+      () => MAX_PDF_DRAWN_PIXELS / 2,
+      MAX_PDF_DRAWN_PIXELS,
+      (index) => index === 6,
+    );
+    expect([plan.get(5), plan.get(6), plan.get(4)]).toEqual([
+      MAX_PDF_DRAWN_PIXELS / 2,
+      MAX_PDF_DRAWN_PIXELS / 2,
+      0,
+    ]);
+  });
+
+  it("F-307: a changed file of the same length is another content: its place isn't reused", () => {
+    const a = new Uint8Array([1, 2, 3, 4]);
+    const b = new Uint8Array([1, 2, 3, 5]);
+    expect(contentDigest(a)).not.toBe(contentDigest(b));
+    expect(contentDigest(a)).toBe(contentDigest(new Uint8Array([1, 2, 3, 4])));
+    expect(contentDigest(a).startsWith("4:")).toBe(true);
+    // The same bytes in another order are another file too.
+    expect(contentDigest(new Uint8Array([4, 3, 2, 1]))).not.toBe(contentDigest(a));
   });
 });
