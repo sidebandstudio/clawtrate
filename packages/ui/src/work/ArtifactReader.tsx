@@ -54,7 +54,7 @@ import {
   textOf,
   typeWords,
 } from "./artifact.ts";
-import type { ArtifactBody, Preview } from "./artifact.ts";
+import type { ArtifactBody, Kind, Preview } from "./artifact.ts";
 import { collectBytes } from "./content.ts";
 import { downloadBytes } from "./download.ts";
 import { formatSize } from "./files-format.ts";
@@ -65,6 +65,7 @@ import { readXlsxOffThread, readXlsxPhase, XlsxBody } from "./xlsx/XlsxBody.tsx"
 import type { Workbook } from "./xlsx/xlsx.ts";
 import type { DocxDocument } from "./docx/docx.ts";
 import { DOCX_WORDS } from "./docx/words.ts";
+import { XLSX_WORDS } from "./xlsx/words.ts";
 import { foldHead } from "./head-fold.ts";
 import { MediaPlayer } from "./MediaPlayer.tsx";
 import { PageFrame, usePreparedPage } from "./PageFrame.tsx";
@@ -202,11 +203,17 @@ export function contentPhase(
       json?.status === "too-deep",
     table: body === "table" ? table : null,
     layout: json?.status === "formatted" ? json.preview : null,
-    // A Word document whose bytes are no zip says so in its own words, as one that can't be read.
-    ...(body === "none" && kindOf(file.name, type) === "word"
-      ? { why: DOCX_WORDS.unreadable }
-      : {}),
+    // A Word document or a spreadsheet whose bytes are no zip says so in its own words, as one
+    // that can't be read.
+    ...(body === "none" ? unreadableWhy(kindOf(file.name, type)) : {}),
   };
+}
+
+/** The sentence an Office file that can't be read gives, by its kind; none for another kind. */
+function unreadableWhy(kind: Kind): { why: string } | Record<string, never> {
+  if (kind === "word") return { why: DOCX_WORDS.unreadable };
+  if (kind === "sheet") return { why: XLSX_WORDS.unreadable };
+  return {};
 }
 
 /**
