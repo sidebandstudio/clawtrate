@@ -7,6 +7,7 @@ import {
   PdfSearch,
   searchCount,
   searchedText,
+  searchedQuery,
   searchNote,
   stepMatch,
   type PageRead,
@@ -84,17 +85,17 @@ export function PdfFind({
 
   const matches = useMemo(() => state?.matches ?? [], [state]);
   const match = matches[current];
-  // Each step takes the view to the match's page; the mark and its scroll follow once it is drawn.
-  const jumped = useRef<number | null>(null);
-  // The view moves to a match only when the person asks (a new query's first match, a step),
-  // never because more pages were read: each ask is brought into view once.
-  const asked = useRef(0);
+  // The view moves to a match only when the person asks (a new query's first match, a step, a
+  // step that wraps round to the same one included), never because more pages were read: each
+  // ask takes the view to the match's page once, and brings its mark into view once it is drawn.
+  const [ask, setAsk] = useState(0);
+  const went = useRef(0);
   const shownFor = useRef(0);
   useEffect(() => {
-    if (!open || !match || jumped.current === current) return;
-    jumped.current = current;
+    if (!open || !match || went.current === ask) return;
+    went.current = ask;
     onGo(match.page);
-  }, [open, match, current, onGo]);
+  }, [open, match, ask, onGo]);
 
   // Mark the matches in the text drawn now, again whenever a page writes or lets go of its text.
   useLayoutEffect(() => {
@@ -112,7 +113,7 @@ export function PdfFind({
       for (const item of scroller.querySelectorAll<HTMLElement>(".pdf-page")) {
         const text = item.querySelector(".pdf-text");
         if (!text || !text.firstChild) continue;
-        const ranges = findMatches(text, query.trim()).ranges;
+        const ranges = findMatches(text, searchedQuery(query)).ranges;
         all.push(...ranges);
         const page = Number(item.dataset.page);
         if (match && page === match.page) {
@@ -125,8 +126,8 @@ export function PdfFind({
       registry.set(MARKS, new HighlightClass!(...all));
       if (currentRange) registry.set(CURRENT_MARK, new HighlightClass!(currentRange));
       else registry.delete(CURRENT_MARK);
-      if (currentRange && shownFor.current !== asked.current) {
-        shownFor.current = asked.current;
+      if (currentRange && shownFor.current !== ask) {
+        shownFor.current = ask;
         bringIntoView(currentRange, 0);
       }
     };
@@ -134,7 +135,7 @@ export function PdfFind({
     const observer = new MutationObserver(mark);
     observer.observe(scroller, { childList: true, subtree: true });
     return () => observer.disconnect();
-  }, [open, query, matches, match, current, scrollerRef]);
+  }, [open, query, matches, match, current, ask, scrollerRef]);
 
   useEffect(
     () => () => {
@@ -157,14 +158,12 @@ export function PdfFind({
       onQuery={(words) => {
         setQuery(words);
         setCurrent(0);
-        jumped.current = null;
-        asked.current += 1;
+        setAsk((now) => now + 1);
         search.run(words, setState);
       }}
       onStep={(by) => {
         if (total === 0) return;
-        jumped.current = null;
-        asked.current += 1;
+        setAsk((now) => now + 1);
         setCurrent((now) => stepMatch(now, by, total));
       }}
       onClose={onClose}
