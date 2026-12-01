@@ -2438,6 +2438,24 @@ button.b-open > .icon {
   max-width: 100%;
 }
 
+.b-all-number {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.b-all-number .input {
+  width: 9em;
+  text-align: right;
+}
+
+.b-all-range {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
 .b-all-problem {
   margin: 0;
   color: var(--danger);
