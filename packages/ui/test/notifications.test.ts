@@ -332,14 +332,12 @@ describe("quiet hours and a task's own setting, by their exact words", () => {
     const bridge = { getState: () => initialState } as unknown as ClawtrateBridge;
     const bot = { id: "otto", name: "Otto" } as Bot;
     const task = { key: "agent:otto:disk", botId: "otto", sessionId: "s-1" } as Task;
+    // A task read from the gateway connected now, so offered a choice; still not drawn.
+    const target = taskNotifyTarget(task, read, connection);
+    expect(target).not.toBeNull();
     for (const child of [
       createElement(QuietHoursRow, { announce: () => {} }),
-      createElement(TaskNotificationsRow, {
-        bot,
-        task,
-        connection,
-        announce: () => {},
-      }),
+      createElement(TaskNotificationsRow, { bot, target, announce: () => {} }),
     ])
       expect(renderToStaticMarkup(createElement(BridgeProvider, { bridge, children: child }))).toBe(
         "",
