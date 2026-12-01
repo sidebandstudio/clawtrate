@@ -126,6 +126,17 @@ function same(actual: unknown, expected: unknown, what: string): void {
 }
 
 /** What a tool result says about itself, for a failure message: its status and error, or its text. */
+/**
+ * Whether a write's answer says the file now holds `content` at `path`: it wrote it, or, as both
+ * pinned OpenClaw versions answer a write of the content already there (a repeated run, or another
+ * check that wrote the same file first), it made no change. Neither proves what is on disk.
+ */
+export function writeAnswered(text: string, content: string, path: string): boolean {
+  if (text.startsWith(`Successfully wrote ${content.length} bytes`)) return true;
+  const same = /^No changes made to (\S+)\. The file already has identical content\.$/.exec(text);
+  return same !== null && (same[1] === path || same[1]!.endsWith(`/${path}`));
+}
+
 export function resultSays(result: JsonRecord): string {
   const details = rec(result.details);
   if (details.status !== undefined || details.error !== undefined) {
@@ -4663,8 +4674,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
         isError: false,
         content: (texts: string[], where: string) =>
           expect(
-            texts.length === 1 &&
-              texts[0]!.startsWith(`Successfully wrote ${content.length} bytes`),
+            texts.length === 1 && writeAnswered(texts[0]!, content, path),
             `${where} text: ${texts.join(" ")}`,
           ),
         // A repeated run finds the file already there, so only that a change was reported is checked.
@@ -4735,8 +4745,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
         isError: false,
         content: (texts: string[], where: string) =>
           expect(
-            texts.length === 1 &&
-              texts[0]!.startsWith(`Successfully wrote ${content.length} bytes`),
+            texts.length === 1 && writeAnswered(texts[0]!, content, path),
             `${where} text: ${texts.join(" ")}`,
           ),
         details: (details: JsonRecord | undefined, where: string) =>
@@ -4789,8 +4798,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
           isError: false,
           content: (texts: string[], where: string) =>
             expect(
-              texts.length === 1 &&
-                texts[0]!.startsWith(`Successfully wrote ${content!.length} bytes`),
+              texts.length === 1 && writeAnswered(texts[0]!, content!, path!),
               `${where} text: ${texts.join(" ")}`,
             ),
           details: (details: JsonRecord | undefined, where: string) =>
