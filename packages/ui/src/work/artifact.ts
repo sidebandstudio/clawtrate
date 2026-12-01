@@ -319,7 +319,11 @@ export function languageOf(name: string, mimeType: string | null): string | null
   }
 }
 
-/** The type in words, as a file card and the pane's meta line say it: "PDF", "Markdown", "File". */
+/**
+ * The type in words, as a file's row, the pane's meta line and its facts say it: "PDF",
+ * "Markdown", "Picture"…; a kind with no word of its own is its extension in capitals with "file"
+ * ("BIN file"), and with none, "File". A media type is never shown as it is.
+ */
 export function typeWords(name: string, mimeType: string | null): string {
   const type = mimeType?.toLowerCase() ?? null;
   const ext = extensionOf(name);
@@ -335,7 +339,7 @@ export function typeWords(name: string, mimeType: string | null): string {
   if (type?.startsWith("video/")) return "Video";
   if (type === "text/plain" || PLAIN.has(ext)) return "Text";
   if (ext in CODE || (type !== null && TEXT_TYPES.has(type))) return "Code";
-  return "File";
+  return /^[a-z0-9]{1,8}$/.test(ext) ? `${ext.toUpperCase()} file` : "File";
 }
 
 /** "PDF · 412 KB": the type in words and the size, when the gateway gave one. */

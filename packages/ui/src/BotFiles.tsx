@@ -15,7 +15,6 @@ import {
 } from "@clawtrate/core";
 import { Fragment, useContext, useId, useRef, useState } from "react";
 import { useBridge } from "./bridge.tsx";
-import { size } from "./Composer.tsx";
 import { HandedCode, HandedPage, isCodeFile, isPageFile } from "./HandedPreview.tsx";
 import { FileIcon } from "./icons.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
@@ -86,6 +85,10 @@ export async function saveChatFile(
   }
 }
 
+/** The row's second line: its kind in the reader's own words, then its size; never its media type. */
+export const fileDetails = (file: Pick<ChatFile, "name" | "mimeType" | "sizeBytes">) =>
+  metaLine(file);
+
 /** The row's name for its open button: "reviews-draft.pdf, PDF, 861 B. Open in the Work pane." */
 export const openName = (file: ChatFile) =>
   `${[file.name, ...metaLine(file).split(" · ")].join(", ")}. Open in the Work pane.`;
@@ -134,9 +137,7 @@ function BotFile({
   };
 
   const note = fileNote(file, phase);
-  const details = [file.sizeBytes === null ? null : size(file.sizeBytes), file.mimeType]
-    .filter(Boolean)
-    .join(" · ");
+  const details = fileDetails(file);
   const text = (
     <>
       <FileIcon aria-hidden="true" />
