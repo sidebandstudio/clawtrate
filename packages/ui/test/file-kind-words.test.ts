@@ -50,7 +50,7 @@ describe("a file's kind, in words", () => {
       "Text",
       "Code",
       "BIN file",
-      "XLSX file",
+      "Spreadsheet",
       "GZ file",
       "File",
       "File",
