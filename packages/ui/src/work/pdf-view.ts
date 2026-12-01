@@ -1,0 +1,137 @@
+// How a PDF reads in the Work pane's viewer (#1370): its zoom, where each page sits in one
+// continuous scroll, which page the view is on, and which pages are drawn. Plain arithmetic over
+// the pages' own sizes, so a test can hold every rule without a browser.
+
+/** The zoom's steps, as a share of the page's own size: 50% to 300%. */
+export const ZOOM_STEPS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3] as const;
+export const ZOOM_MIN = ZOOM_STEPS[0];
+export const ZOOM_MAX = ZOOM_STEPS[ZOOM_STEPS.length - 1];
+
+/** CSS pixels for one PDF point at 100%: a point is 1/72 inch, a CSS pixel 1/96. */
+export const CSS_PER_POINT = 96 / 72;
+
+/** Space around the pages and between two of them, in CSS pixels. */
+export const PAGE_GAP = 12;
+
+/** "Fit width" never draws a page wider than this: in the whole window a page stays readable. */
+export const FIT_WIDEST = 960;
+
+/** Fit width, the default, or a zoom the person chose. */
+export type Zoom = "fit" | number;
+
+/** A page's size in points, as the PDF gives it (its rotation applied). */
+export type PageSize = { width: number; height: number };
+
+/** The zoom that fits the widest page to `available` CSS pixels, never wider than `FIT_WIDEST`. */
+export function fitScale(sizes: readonly PageSize[], available: number): number {
+  const widest = Math.max(0, ...sizes.map((size) => size.width));
+  if (!(widest > 0) || !(available > 0)) return 1;
+  return Math.min(available, FIT_WIDEST) / (widest * CSS_PER_POINT);
+}
+
+/** The scale drawn for a zoom: fit width's own, or the step chosen. */
+export const scaleOf = (zoom: Zoom, fit: number): number => (zoom === "fit" ? fit : zoom);
+
+const EPSILON = 0.005;
+
+/** The next step in from `scale`, or null at 300%. */
+export function zoomIn(scale: number): number | null {
+  return ZOOM_STEPS.find((step) => step > scale + EPSILON) ?? null;
+}
+
+/** The next step out from `scale`, or null at 50%. */
+export function zoomOut(scale: number): number | null {
+  return [...ZOOM_STEPS].reverse().find((step) => step < scale - EPSILON) ?? null;
+}
+
+/** What the zoom's button says: "Fit width", or the share drawn. */
+export const zoomWords = (zoom: Zoom, scale: number): string =>
+  zoom === "fit" ? "Fit width" : `${Math.round(scale * 100)}%`;
+
+/**
+ * The key for the zoom, while the viewer has focus: ⌘ or Ctrl with `+` (or `=`), `-` and `0`.
+ * Null for any other key.
+ */
+export function zoomKey(
+  event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey">,
+): "in" | "out" | "fit" | null {
+  if (!(event.metaKey || event.ctrlKey) || event.altKey) return null;
+  if (event.key === "+" || event.key === "=") return "in";
+  if (event.key === "-" || event.key === "_") return "out";
+  if (event.key === "0") return "fit";
+  return null;
+}
+
+/** Where each page sits at a scale, in CSS pixels, and the size of all of them together. */
+export type Layout = {
+  tops: number[];
+  widths: number[];
+  heights: number[];
+  /** From the top of the first page's gap to the bottom of the last one's. */
+  height: number;
+  /** The widest page, with the gap at each side. */
+  width: number;
+};
+
+export function pageLayout(sizes: readonly PageSize[], scale: number): Layout {
+  const tops: number[] = [];
+  const widths: number[] = [];
+  const heights: number[] = [];
+  let at = PAGE_GAP;
+  let widest = 0;
+  for (const size of sizes) {
+    const width = Math.max(1, Math.round(size.width * CSS_PER_POINT * scale));
+    const height = Math.max(1, Math.round(size.height * CSS_PER_POINT * scale));
+    tops.push(at);
+    widths.push(width);
+    heights.push(height);
+    widest = Math.max(widest, width);
+    at += height + PAGE_GAP;
+  }
+  return { tops, widths, heights, height: at, width: widest + 2 * PAGE_GAP };
+}
+
+/**
+ * The page the view is on, from 0: the one under the line a third of the way down the view, so
+ * a page counts once it fills most of what is shown.
+ */
+export function pageAt(layout: Layout, scrollTop: number, viewHeight: number): number {
+  const line = scrollTop + viewHeight / 3;
+  for (let index = 0; index < layout.tops.length; index += 1)
+    if (layout.tops[index]! + layout.heights[index]! + PAGE_GAP / 2 > line) return index;
+  return Math.max(0, layout.tops.length - 1);
+}
+
+/**
+ * The pages to draw, from 0: those within one view's height above and below what is shown. Every
+ * other page gives its pixels back and keeps only its box.
+ */
+export function pagesNear(
+  layout: Layout,
+  scrollTop: number,
+  viewHeight: number,
+): { from: number; to: number } | null {
+  const top = scrollTop - viewHeight;
+  const bottom = scrollTop + 2 * viewHeight;
+  let from = -1;
+  let to = -1;
+  for (let index = 0; index < layout.tops.length; index += 1) {
+    const start = layout.tops[index]!;
+    const end = start + layout.heights[index]!;
+    if (end < top || start > bottom) continue;
+    if (from === -1) from = index;
+    to = index;
+  }
+  return from === -1 ? null : { from, to };
+}
+
+/** Where the view scrolls to show a page from its top, from 0. */
+export const pageTop = (layout: Layout, index: number): number =>
+  Math.max(0, (layout.tops[index] ?? 0) - PAGE_GAP);
+
+/** The page a typed number names, from 1, kept to the pages there are; null for no number. */
+export function pageFromInput(text: string, total: number): number | null {
+  const match = /^\s*(\d{1,6})\s*$/.exec(text);
+  if (!match || total < 1) return null;
+  return Math.min(total, Math.max(1, Number(match[1])));
+}

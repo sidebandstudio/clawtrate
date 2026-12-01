@@ -958,38 +958,121 @@
   min-width: 120px;
 }
 
-/* A PDF's pages, one under another at the pane's width. */
-.pdf-pages {
+/* A PDF's viewer (#1370): its bar, then one scroll of the pages, filling the pane's height. */
+.pdf-viewer {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  min-height: 320px;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--bg-bubble);
 }
 
-.pdf-page-label {
-  margin: 0 4px 6px;
-  font-size: var(--text-xs);
-  color: var(--text-faint);
+.pdf-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 6px 4px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.pdf-where {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-variant-numeric: tabular-nums;
 }
 
-.pdf-page-open {
-  display: block;
-  width: 100%;
-  padding: 0;
-  overflow: hidden;
+.pdf-page-input {
+  box-sizing: content-box;
+  min-width: 2ch;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-pane);
+  color: var(--text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.pdf-page-input:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 1px;
+}
+
+.pdf-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pdf-zoom-level {
+  min-width: 76px;
+  height: 30px;
+  padding: 0 8px;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.pdf-zoom-level:hover {
+  background: var(--bg-selected);
+}
+
+.pdf-zoom-level:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -2px;
+}
+
+/* The pages: one scroll both ways, wider than the pane only inside it. */
+.pdf-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.pdf-scroll:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -2px;
+}
+
+.pdf-pages {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px; /* PAGE_GAP in pdf-view.ts */
+  width: max-content;
+  min-width: 100%;
+  margin: 0;
+  padding: 12px;
+  list-style: none;
+}
+
+.pdf-page {
+  flex: none;
+  overflow: hidden;
+  border-radius: 4px;
   background: #ffffff;
-  cursor: zoom-in;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
 }
 
 .pdf-canvas {
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
 }
 
 .pdf-skeleton {

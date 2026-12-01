@@ -153,8 +153,8 @@ export function canvasSize(
 }
 
 /**
- * Draw one page into a canvas `width` CSS pixels wide, sharp on this screen within the canvas
- * bounds. `cancel` stops a drawing still under way, so a newer one may use the same canvas.
+ * Draw one page into a canvas `width` CSS pixels wide, at the screen's pixel ratio within the
+ * canvas bounds. `cancel` stops a drawing still under way, so a newer one may use the same canvas.
  */
 export function drawPage(
   page: PDFPageProxy,
@@ -162,7 +162,8 @@ export function drawPage(
   width: number,
 ): { done: Promise<void>; cancel: () => void } {
   const base = page.getViewport({ scale: 1 });
-  const ratio = Math.min(globalThis.devicePixelRatio || 1, 2);
+  // The screen's own ratio, so a page is as sharp as the screen; the canvas bounds still hold.
+  const ratio = Math.min(Math.max(globalThis.devicePixelRatio || 1, 1), 4);
   const size = canvasSize(base, width, ratio);
   if (!size) return { done: Promise.reject(new Error("This page has no size.")), cancel: () => {} };
   const viewport = page.getViewport({ scale: size.scale });
