@@ -989,7 +989,7 @@ describe("where a bot runs: the engine", () => {
       "\\Users\\sentinel\\otto",
       "C:\\Users\\sentinel\\otto",
       "~/otto",
-      "/home/sentinel/otto",
+      "/var/sentinel/otto",
     ]) {
       expect(await refusedWith(now, "workspaces/otto-2")).toBe(
         `${refused} The gateway now lists the workspace as a path other than the one you entered.`,
@@ -1022,7 +1022,7 @@ describe("where a bot runs: the engine", () => {
       "\\\\?\\C:\\Users\\sentinel\\resolved\\child",
       "\\Users\\sentinel\\resolved\\child",
       "C:\\Users\\sentinel\\resolved\\child",
-      "/home/sentinel/resolved/child",
+      "/var/sentinel/resolved/child",
       "~/resolved/child",
     ]) {
       const said = await refusedWith(`ENOTDIR: not a directory, mkdir '${resolved}'`);
@@ -1030,14 +1030,12 @@ describe("where a bot runs: the engine", () => {
       expect(said).not.toMatch(/sentinel|resolved/);
     }
     expect(
-      await refusedWith(
-        'EACCES: permission denied, rename "/home/sentinel/a" -> "/home/sentinel/b"',
-      ),
+      await refusedWith('EACCES: permission denied, rename "/var/sentinel/a" -> "/var/sentinel/b"'),
     ).toBe(`The gateway answered: EACCES: permission denied, rename, ${hidden}${after}`);
-    expect(await refusedWith("cannot create /home/sentinel/resolved: busy")).toBe(
+    expect(await refusedWith("cannot create /var/sentinel/resolved: busy")).toBe(
       `The gateway answered: cannot create, ${hidden}${after}`,
     );
-    expect(await refusedWith("/home/sentinel/resolved is not a folder")).toBe(
+    expect(await refusedWith("/var/sentinel/resolved is not a folder")).toBe(
       `The gateway answered with a path on its machine that isn't shown here.${after}`,
     );
     // A typed path from a root stays in the field, not in the refusal.

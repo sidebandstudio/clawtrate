@@ -458,10 +458,10 @@ export function machineCommands(now: number, params: MachineParams) {
       case "setBotWorkspace":
         return later(300, () => {
           if (params.write === "refused")
-            // A file error as the gateway gives it, naming the folder it resolved, here in a home.
+            // A file error as the gateway gives it, naming the folder it resolved, outside Otto's.
             throw new Error(
               workspaceRefusal(
-                "ENOTDIR: not a directory, mkdir '/home/sentinel/.openclaw/workspaces/otto/child'",
+                "ENOTDIR: not a directory, mkdir '/var/sentinel/.openclaw/workspaces/otto/child'",
                 command.path,
                 w.workspaces[command.botId] ?? null,
               ),

@@ -13,7 +13,7 @@ const ROOTED = [
   "\\\\?\\C:\\Users\\sentinel\\otto",
   "\\Users\\sentinel\\otto",
   "C:\\Users\\sentinel\\otto",
-  "/home/sentinel/otto",
+  "/var/sentinel/otto",
   "~/otto",
 ];
 

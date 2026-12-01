@@ -612,7 +612,7 @@ test("F-274: a refused workspace says the gateway's reason without the path its 
   const field = page.getByRole("textbox", { name: /path on the gateway's machine/ });
   await field.fill("workspaces/otto-2/child");
   await page.getByRole("button", { name: "Save folder" }).click();
-  // The fixture's file error names /home/sentinel/…, neither the path typed nor Otto's folder.
+  // The fixture's file error names /var/sentinel/…, neither the path typed nor Otto's folder.
   const refusal =
     "The gateway answered: ENOTDIR: not a directory, mkdir, naming a path on its machine that isn't shown here. It may have created the folder or files before answering. The gateway now lists the workspace as a path other than the one you entered.";
   await expect(page.locator("#m-workspace-error")).toHaveText(refusal);
