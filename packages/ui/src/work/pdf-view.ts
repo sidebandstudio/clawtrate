@@ -2,10 +2,12 @@
 // continuous scroll, which page the view is on, and which pages are drawn. Plain arithmetic over
 // the pages' own sizes, so a test can hold every rule without a browser.
 
-/** The zoom's steps, as a share of the page's own size: 50% to 300%. */
-export const ZOOM_STEPS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3] as const;
-export const ZOOM_MIN = ZOOM_STEPS[0];
-export const ZOOM_MAX = ZOOM_STEPS[ZOOM_STEPS.length - 1];
+/** The zoom's steps, as a share of the page's own size: 50% to 400%. */
+export const ZOOM_STEPS = [
+  0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4,
+] as const;
+export const ZOOM_MIN = 0.5;
+export const ZOOM_MAX = 4;
 
 /** CSS pixels for one PDF point at 100%: a point is 1/72 inch, a CSS pixel 1/96. */
 export const CSS_PER_POINT = 96 / 72;
@@ -34,7 +36,7 @@ export const scaleOf = (zoom: Zoom, fit: number): number => (zoom === "fit" ? fi
 
 const EPSILON = 0.005;
 
-/** The next step in from `scale`, or null at 300%. */
+/** The next step in from `scale`, or null at 400%. */
 export function zoomIn(scale: number): number | null {
   return ZOOM_STEPS.find((step) => step > scale + EPSILON) ?? null;
 }
@@ -44,9 +46,48 @@ export function zoomOut(scale: number): number | null {
   return [...ZOOM_STEPS].reverse().find((step) => step < scale - EPSILON) ?? null;
 }
 
-/** What the zoom's button says: "Fit width", or the share drawn. */
+/**
+ * The zoom a pinch on a trackpad reaches (a wheel event with Ctrl, as browsers send a pinch):
+ * smooth, not by steps, and kept from 50% to 400%.
+ */
+export function pinchScale(scale: number, deltaY: number): number {
+  const next = scale * Math.exp(-deltaY / 100);
+  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Number.isFinite(next) ? next : scale));
+}
+
+/**
+ * Where the view scrolls when the layout changes from `before` to `after` (a new zoom or width) so
+ * that the point `at` of the view (from its top left) shows the same place of the same page. The
+ * pages are centred across a scroll at least as wide as the view.
+ */
+export function scrollKeeping(
+  before: Layout,
+  after: Layout,
+  viewWidth: number,
+  scroll: { left: number; top: number },
+  at: { x: number; y: number },
+): { left: number; top: number } {
+  const y = scroll.top + at.y;
+  let page = before.tops.length - 1;
+  for (let index = 0; index < before.tops.length; index += 1)
+    if (before.tops[index]! + before.heights[index]! + PAGE_GAP / 2 > y) {
+      page = index;
+      break;
+    }
+  if (page < 0 || after.tops[page] === undefined) return { left: 0, top: 0 };
+  const down = (y - before.tops[page]!) / before.heights[page]!;
+  const leftBefore = (Math.max(viewWidth, before.width) - before.widths[page]!) / 2;
+  const across = (scroll.left + at.x - leftBefore) / before.widths[page]!;
+  const leftAfter = (Math.max(viewWidth, after.width) - after.widths[page]!) / 2;
+  return {
+    left: Math.max(0, Math.round(leftAfter + across * after.widths[page]! - at.x)),
+    top: Math.max(0, Math.round(after.tops[page]! + down * after.heights[page]! - at.y)),
+  };
+}
+
+/** What the zoom's button says: "Fit" (fit width), or the share drawn. */
 export const zoomWords = (zoom: Zoom, scale: number): string =>
-  zoom === "fit" ? "Fit width" : `${Math.round(scale * 100)}%`;
+  zoom === "fit" ? "Fit" : `${Math.round(scale * 100)}%`;
 
 /**
  * The key for the zoom, while the viewer has focus: ⌘ or Ctrl with `+` (or `=`), `-` and `0`.

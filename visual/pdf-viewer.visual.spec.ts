@@ -1,7 +1,8 @@
 // A PDF in the Work pane's viewer (#1370, F-307): fit width in the pane as it opens, the pane
 // dragged wide, zoomed in and scrolled sideways, the whole window, and a 40-page guide in its
 // middle; and in the browser, that the divider widens the pane, that a page is drawn at its shown
-// width times the screen's pixel ratio, and that the keys move and zoom. Dark, at 1440 and phone
+// width times the screen's pixel ratio, that the keys and a pinch zoom and keep the place, and
+// that a page's text can be selected. Dark, at 1440 and phone
 // width. The guide is made up (apps/desktop/src/fixture/bot-guide.ts).
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
@@ -59,7 +60,7 @@ for (const size of [WIDE, PHONE]) {
 
     test("#1370: fit width in the pane as it opens matches its baseline", async ({ page }) => {
       await openGuide(page);
-      await expect(reader(page).getByTestId("pdf-zoom-level")).toHaveText("Fit width");
+      await expect(reader(page).getByTestId("pdf-zoom-level")).toHaveText("Fit");
       await expect(indicator(page)).toHaveValue("1");
       await expect(reader(page).locator(".pdf-page")).toHaveCount(40);
       await rest(page);
@@ -123,7 +124,7 @@ test.describe("pdf viewer 1440", () => {
     await openGuide(page);
     await reader(page).getByRole("button", { name: "Show in the whole window" }).click();
     await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
-    await expect(reader(page).getByTestId("pdf-zoom-level")).toHaveText("Fit width");
+    await expect(reader(page).getByTestId("pdf-zoom-level")).toHaveText("Fit");
     await rest(page);
     const width = await reader(page)
       .locator(".pdf-page")
@@ -206,9 +207,9 @@ test.describe("pdf viewer behaviour", () => {
     await scroll.focus();
     const mod = process.platform === "darwin" ? "Meta" : "Control";
     await page.keyboard.press(`${mod}+=`);
-    await expect(reader(page).getByTestId("pdf-zoom-level")).not.toHaveText("Fit width");
+    await expect(reader(page).getByTestId("pdf-zoom-level")).not.toHaveText("Fit");
     await page.keyboard.press(`${mod}+0`);
-    await expect(reader(page).getByTestId("pdf-zoom-level")).toHaveText("Fit width");
+    await expect(reader(page).getByTestId("pdf-zoom-level")).toHaveText("Fit");
     await page.keyboard.press("PageDown");
     await expect(indicator(page)).toHaveValue("2");
     await page.keyboard.press("End");
@@ -217,5 +218,63 @@ test.describe("pdf viewer behaviour", () => {
     await expect(indicator(page)).toHaveValue("1");
     // The app's own zoom is untouched.
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(WIDE.width);
+  });
+
+  test("#1370: a pinch zooms around the pointer and keeps the place under it", async ({ page }) => {
+    await openGuide(page);
+    const scroll = reader(page).getByTestId("pdf-scroll");
+    await rest(page);
+    const box = (await scroll.boundingBox())!;
+    const at = { x: box.x + box.width / 2, y: box.y + 260 };
+    // The text under the pointer before the pinch.
+    const under = () =>
+      page.evaluate(({ x, y }) => {
+        const span = document
+          .elementsFromPoint(x, y)
+          .find((element) => element.closest(".pdf-text") && element.tagName === "SPAN");
+        return span?.textContent ?? null;
+      }, at);
+    await expect.poll(under, { timeout: 20_000 }).not.toBeNull();
+    const before = await under();
+    await page.mouse.move(at.x, at.y);
+    // A trackpad's pinch comes as a wheel with Ctrl.
+    await page.keyboard.down("Control");
+    for (let step = 0; step < 6; step += 1) await page.mouse.wheel(0, -20);
+    await page.keyboard.up("Control");
+    await expect(reader(page).getByTestId("pdf-zoom-level")).not.toHaveText("Fit");
+    await rest(page);
+    expect(await under()).toBe(before);
+    // The window itself never zoomed.
+    expect(await page.evaluate(() => window.visualViewport?.scale ?? 1)).toBe(1);
+  });
+
+  test("#1370: a page's text is there to select and copy, as text only, near the view alone", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    const first = reader(page).locator(".pdf-page").first();
+    await expect(first.locator(".pdf-text")).toContainText("Before you set out", {
+      timeout: 20_000,
+    });
+    // Text only: spans of plain text, no link, no form field, no id from the file.
+    const kinds = await first
+      .locator(".pdf-text")
+      .evaluate((layer) => [
+        ...new Set([...layer.querySelectorAll("*")].map((each) => each.tagName)),
+      ]);
+    expect(kinds.every((tag) => tag === "SPAN" || tag === "BR" || tag === "DIV")).toBe(true);
+    expect(await first.locator(".pdf-text a, .pdf-text input, .pdf-text [id]").count()).toBe(0);
+    // Selected with the pointer, it is the page's own words.
+    const heading = first.locator(".pdf-text span", { hasText: "Before you set out" });
+    const line = (await heading.boundingBox())!;
+    await page.mouse.move(line.x + 2, line.y + line.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(line.x + line.width + 6, line.y + line.height / 2, { steps: 6 });
+    await page.mouse.up();
+    expect(await page.evaluate(() => getSelection()?.toString() ?? "")).toContain("set out");
+    // A page far from the view keeps no text.
+    await reader(page).getByTestId("pdf-page-input").fill("30");
+    await reader(page).getByTestId("pdf-page-input").press("Enter");
+    await expect(first.locator(".pdf-text span")).toHaveCount(0);
   });
 });

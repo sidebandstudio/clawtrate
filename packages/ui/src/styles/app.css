@@ -3711,8 +3711,17 @@ textarea {
   background: var(--accent-line);
 }
 
-/* While it is dragged: no text is selected, the cursor stays, and the conversation takes no
-   pointer events (the edge holds the pointer anyway). */
+/* While an edge is dragged: no text is selected, the cursor stays, the conversation and the Work
+   pane take no pointer events, and an overlay over the window keeps a framed page from taking the
+   pointer (the edge holds it anyway). */
+.shell[data-resizing]::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  cursor: col-resize;
+}
+
 .shell[data-resizing] {
   cursor: col-resize;
   -webkit-user-select: none;

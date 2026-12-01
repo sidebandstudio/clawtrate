@@ -173,3 +173,46 @@ export function drawPage(
   const task = page.render({ canvas, viewport, annotationMode: 0 });
   return { done: task.promise, cancel: () => task.cancel() };
 }
+
+/**
+ * Write a page's text over its drawing, `width` CSS pixels wide, with pdf.js's own text layer, so
+ * it can be selected and copied: text only, as plain text in spans (`textContent`, never markup),
+ * transparent over the drawn page. No link, form field or annotation is made, nothing is run or
+ * fetched, and no element keeps an id from the file, so nothing in it can name one of the app's.
+ * `cancel` stops it, and the next write starts from an empty container.
+ */
+export function drawText(
+  page: PDFPageProxy,
+  container: HTMLElement,
+  width: number,
+): { done: Promise<void>; cancel: () => void } {
+  const base = page.getViewport({ scale: 1 });
+  if (!(base.width > 0)) return { done: Promise.resolve(), cancel: () => {} };
+  const scale = width / base.width;
+  const viewport = page.getViewport({ scale });
+  container.replaceChildren();
+  // The variables pdf.js's layer sizes itself and its text by.
+  container.style.setProperty("--total-scale-factor", String(scale));
+  container.style.setProperty("--scale-round-x", "1px");
+  container.style.setProperty("--scale-round-y", "1px");
+  let cancelled = false;
+  let layer: { cancel: () => void } | null = null;
+  const done = (async () => {
+    const [{ TextLayer }, content] = await Promise.all([
+      import("pdfjs-dist"),
+      page.getTextContent({ includeMarkedContent: false }),
+    ]);
+    if (cancelled) return;
+    const text = new TextLayer({ textContentSource: content, container, viewport });
+    layer = text;
+    await text.render();
+    for (const named of container.querySelectorAll("[id]")) named.removeAttribute("id");
+  })();
+  return {
+    done,
+    cancel: () => {
+      cancelled = true;
+      layer?.cancel();
+    },
+  };
+}

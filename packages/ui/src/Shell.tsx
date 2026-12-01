@@ -28,9 +28,8 @@ import {
 import { useBridge, useCommand } from "./bridge.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { DOCK_FROM, ONE_PANE_BELOW, useElementWidth } from "./layout.ts";
-import { PanelEdge } from "./PanelEdge.tsx";
 import { panelWidthShown, PANEL_DEFAULT, readPanelWidth, writePanelWidth } from "./panel-width.ts";
-import { RailEdge } from "./RailEdge.tsx";
+import { PanelEdge, RailEdge } from "./RailEdge.tsx";
 import {
   RAIL_PICTURES,
   railDefault,
@@ -1477,6 +1476,7 @@ export function Shell({
                   !wideShown && (
                     <PanelEdge
                       width={panelWidth}
+                      kept={panelKept !== null}
                       mainWidth={mainWidth}
                       docked={!overlay}
                       shellRef={shellRef}

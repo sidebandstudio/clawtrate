@@ -23,7 +23,9 @@ import {
   pageLayout,
   pagesNear,
   pageTop,
+  pinchScale,
   scaleOf,
+  scrollKeeping,
   ZOOM_MAX,
   ZOOM_MIN,
   zoomIn,
@@ -35,20 +37,22 @@ import {
 const letter = { width: 612, height: 792 };
 
 describe("#1370: the PDF viewer's zoom", () => {
-  it("#1370: steps from 50% to 300%, in and out, and stops at each end", () => {
-    expect([ZOOM_MIN, ZOOM_MAX]).toEqual([0.5, 3]);
+  it("#1370: steps from 50% to 400%, in and out, and stops at each end", () => {
+    expect([ZOOM_MIN, ZOOM_MAX]).toEqual([0.5, 4]);
     expect(zoomIn(1)).toBe(1.1);
     expect(zoomOut(1)).toBe(0.9);
     // From a fit width between two steps, the next step each way.
     expect(zoomIn(0.71)).toBe(0.75);
     expect(zoomOut(0.71)).toBe(0.67);
-    expect(zoomIn(3)).toBeNull();
+    expect(zoomIn(3)).toBe(4);
+    expect(zoomIn(4)).toBeNull();
     expect(zoomOut(0.5)).toBeNull();
     // A fit width under 50% can only go in; one over 300% only out.
     expect(zoomOut(0.39)).toBeNull();
     expect(zoomIn(0.39)).toBe(0.5);
-    expect(zoomIn(3.4)).toBeNull();
-    expect(zoomOut(3.4)).toBe(3);
+    expect(zoomIn(3.4)).toBe(4);
+    expect(zoomIn(4.2)).toBeNull();
+    expect(zoomOut(4.2)).toBe(4);
   });
 
   it("#1370: fit width, the default, fits the widest page to the room, never wider than a readable page", () => {
@@ -62,8 +66,8 @@ describe("#1370: the PDF viewer's zoom", () => {
     expect(fitScale([letter], 0)).toBe(1);
   });
 
-  it("#1370: its button says Fit width, or the share drawn", () => {
-    expect(zoomWords("fit", 0.4)).toBe("Fit width");
+  it("#1370: its button says Fit, or the share drawn", () => {
+    expect(zoomWords("fit", 0.4)).toBe("Fit");
     expect(zoomWords(1.25, 1.25)).toBe("125%");
     expect(zoomWords(0.67, 0.67)).toBe("67%");
   });
@@ -78,6 +82,38 @@ describe("#1370: the PDF viewer's zoom", () => {
     expect(key("+", {})).toBeNull();
     expect(key("0", { metaKey: true, altKey: true })).toBeNull();
     expect(key("p", { metaKey: true })).toBeNull();
+  });
+});
+
+describe("#1370: a pinch, and the place it keeps", () => {
+  it("#1370: a pinch zooms smoothly, out and in, and stays from 50% to 400%", () => {
+    expect(pinchScale(1, -10)).toBeCloseTo(Math.exp(0.1), 6);
+    expect(pinchScale(1, 10)).toBeCloseTo(Math.exp(-0.1), 6);
+    expect(pinchScale(3.9, -500)).toBe(4);
+    expect(pinchScale(0.6, 500)).toBe(0.5);
+    expect(pinchScale(1, Number.NaN)).toBe(1);
+  });
+
+  it("#1370: a new zoom keeps the same place of the same page under the point it zooms around", () => {
+    const sizes = Array.from({ length: 10 }, () => letter);
+    const before = pageLayout(sizes, 1);
+    const after = pageLayout(sizes, 2);
+    const viewWidth = 600;
+    const scroll = { left: 0, top: before.tops[3]! + 100 };
+    const at = { x: 300, y: 200 };
+    const next = scrollKeeping(before, after, viewWidth, scroll, at);
+    // The point under it: page 4, so far down it, so far across it, before and after.
+    const down = (scroll.top + at.y - before.tops[3]!) / before.heights[3]!;
+    expect((next.top + at.y - after.tops[3]!) / after.heights[3]!).toBeCloseTo(down, 2);
+    const leftBefore = (Math.max(viewWidth, before.width) - before.widths[3]!) / 2;
+    const across = (scroll.left + at.x - leftBefore) / before.widths[3]!;
+    const leftAfter = (Math.max(viewWidth, after.width) - after.widths[3]!) / 2;
+    expect((next.left + at.x - leftAfter) / after.widths[3]!).toBeCloseTo(across, 2);
+    // Never a scroll before the start.
+    expect(scrollKeeping(after, before, viewWidth, { left: 0, top: 0 }, at)).toEqual({
+      left: 0,
+      top: 0,
+    });
   });
 });
 

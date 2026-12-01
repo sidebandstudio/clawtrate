@@ -56,6 +56,9 @@ export function panelWidthAfterKey(
   }
 }
 
+/** What a screen reader hears for the edge's value. */
+export const panelWidthWords = (width: number): string => `${width} pixels`;
+
 /** The width this device keeps, or null when none is kept or what is kept isn't a width. */
 export function readPanelWidth(): number | null {
   const stored = readPreference(KEY);

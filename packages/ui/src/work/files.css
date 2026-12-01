@@ -968,8 +968,10 @@
   min-width: 120px;
 }
 
-/* A PDF's viewer (#1370): its bar, then one scroll of the pages, filling the pane's height. */
+/* A PDF's viewer (#1370): one scroll of the pages, filling the pane's height, with the page you
+   are on in a small pill over its foot. */
 .pdf-viewer {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 320px;
@@ -978,33 +980,31 @@
   background: var(--bg-bubble);
 }
 
-.pdf-bar {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 44px;
-  padding: 4px 6px 4px 10px;
-  border-bottom: 1px solid var(--border);
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-}
-
 .pdf-where {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  padding: 4px 12px 4px 4px;
+  border-radius: 999px;
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+  transform: translateX(-50%);
 }
 
 .pdf-page-input {
   box-sizing: content-box;
   min-width: 2ch;
   height: 26px;
-  padding: 0 6px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
   background: var(--bg-pane);
   color: var(--text);
   font: inherit;
@@ -1017,27 +1017,30 @@
   outline-offset: 1px;
 }
 
+/* The zoom in the reader's head: out, the zoom, in. */
 .pdf-zoom {
   display: inline-flex;
+  flex: none;
   align-items: center;
-  gap: 2px;
 }
 
 .pdf-zoom-level {
-  min-width: 76px;
+  min-width: 52px;
   height: 30px;
-  padding: 0 8px;
+  padding: 0 6px;
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: var(--text);
+  color: var(--text-muted);
   font: inherit;
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
 
 .pdf-zoom-level:hover {
   background: var(--bg-selected);
+  color: var(--text);
 }
 
 .pdf-zoom-level:focus-visible {
@@ -1067,11 +1070,12 @@
   width: max-content;
   min-width: 100%;
   margin: 0;
-  padding: 12px;
+  padding: 12px 12px 64px;
   list-style: none;
 }
 
 .pdf-page {
+  position: relative;
   flex: none;
   overflow: hidden;
   border-radius: 4px;
@@ -1083,6 +1087,72 @@
   display: block;
   width: 100%;
   height: 100%;
+}
+
+/* A page's text over its drawing, from pdf.js's own text layer: transparent spans placed where the
+   page draws them, so the text can be selected and copied. Its rules are pdf.js's, flattened. */
+.pdf-text {
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  overflow: clip;
+  color-scheme: only light;
+  line-height: 1;
+  text-align: initial;
+  letter-spacing: normal;
+  word-spacing: normal;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.pdf-text span,
+.pdf-text br {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+
+.pdf-text > :not(.markedContent),
+.pdf-text .markedContent span:not(.markedContent) {
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+  z-index: 1;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.pdf-text .markedContent {
+  display: contents;
+}
+
+.pdf-text ::selection {
+  background: color-mix(in srgb, var(--accent) 34%, transparent);
+  color: transparent;
+}
+
+.pdf-text br::selection {
+  background: transparent;
+}
+
+.pdf-text .endOfContent {
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  display: block;
+  cursor: default;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .pdf-skeleton {
