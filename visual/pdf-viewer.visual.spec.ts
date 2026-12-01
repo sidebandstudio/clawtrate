@@ -50,12 +50,19 @@ async function rest(page: Page) {
 }
 
 const zoomTo = async (page: Page, words: string) => {
-  const level = reader(page).getByTestId("pdf-zoom-level");
-  for (let now = await level.textContent(); now !== words; now = await level.textContent()) {
-    await reader(page).getByRole("button", { name: "Zoom in" }).click();
-    // One step at a time: the next click waits for this one's zoom.
-    await expect(level).not.toHaveText(now ?? "");
+  // The zoom as the reader says it; the keys zoom whether its buttons show or folded into More.
+  const now = () => reader(page).getAttribute("data-zoom");
+  for (let at = await now(); at !== words; at = await now()) {
+    await reader(page).getByTestId("pdf-scroll").focus();
+    await page.keyboard.press("ControlOrMeta+=");
+    await expect(reader(page)).not.toHaveAttribute("data-zoom", at ?? "");
   }
+};
+
+/** Open the head's "More" menu. */
+const more = async (page: Page) => {
+  await reader(page).getByTestId("reader-more").click();
+  return page.getByRole("menu", { name: "More actions" });
 };
 
 for (const size of [WIDE, PHONE]) {
@@ -64,7 +71,7 @@ for (const size of [WIDE, PHONE]) {
 
     test("F-307: fit width in the pane as it opens matches its baseline", async ({ page }) => {
       await openGuide(page);
-      await expect(reader(page).getByTestId("pdf-zoom-level")).toHaveText("Fit");
+      await expect(reader(page)).toHaveAttribute("data-zoom", "Fit");
       await expect(indicator(page)).toHaveValue("1");
       await expect(reader(page).locator(".pdf-page")).toHaveCount(40);
       await rest(page);
@@ -85,7 +92,9 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`pdf-zoomed-dark-${size.name}.png`);
     });
 
-    test('#1370: the head with its "i" open matches its baseline', async ({ page }) => {
+    test('F-307: the head with its "i" open matches its baseline, the page field still in view', async ({
+      page,
+    }) => {
       await openGuide(page);
       await reader(page)
         .getByRole("button", { name: `About ${GUIDE}` })
@@ -99,7 +108,84 @@ for (const size of [WIDE, PHONE]) {
       await expect(reader(page).locator(".info-tip-card")).toBeVisible();
       await page.mouse.move(0, 0);
       await settle(page);
+      // The facts take nothing from the viewer: the page field is still on the screen.
+      await expect(indicator(page)).toBeInViewport();
       await expect(page).toHaveScreenshot(`pdf-facts-dark-${size.name}.png`);
+    });
+
+    test("F-307: Find open with its count and its matches marked matches its baseline", async ({
+      page,
+    }) => {
+      await openGuide(page);
+      await reader(page).getByTestId("pdf-scroll").focus();
+      await page.keyboard.press("ControlOrMeta+f");
+      const field = reader(page).getByRole("textbox", { name: "Find in this file" });
+      await expect(field).toBeFocused();
+      await field.fill("trailhead");
+      await expect(reader(page).locator(".find-count")).toHaveText(/^1 of \d+$/, {
+        timeout: 20_000,
+      });
+      await rest(page);
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () =>
+              (CSS as unknown as { highlights: Map<string, { size: number }> }).highlights.get(
+                "clawtrate-reader-find-current",
+              )?.size ?? 0,
+          ),
+        )
+        .toBe(1);
+      await field.focus();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`pdf-find-dark-${size.name}.png`);
+    });
+
+    test("F-307: a PDF with no text says so, and matches its baseline", async ({ page }) => {
+      await openFixture(page, `scene=artifact-guide&${OTTO_DISK}&panel=closed`, "dark");
+      const opener = page
+        .getByTestId("bot-file")
+        .filter({ has: page.getByText("loop-sketch.pdf", { exact: true }) })
+        .locator(".bot-file-open");
+      await opener.scrollIntoViewIfNeeded();
+      await opener.click();
+      await expect(viewer(page)).toBeVisible({ timeout: 20_000 });
+      await reader(page).getByTestId("pdf-scroll").focus();
+      await page.keyboard.press("ControlOrMeta+f");
+      await reader(page).getByRole("textbox", { name: "Find in this file" }).fill("ridge");
+      await expect(reader(page).locator(".reader-find-part")).toHaveText(
+        "This PDF has no text to search.",
+        { timeout: 20_000 },
+      );
+      await expect(reader(page).locator(".find-count")).toHaveText("No matches");
+      await rest(page);
+      await reader(page).getByRole("textbox", { name: "Find in this file" }).focus();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`pdf-find-none-dark-${size.name}.png`);
+    });
+
+    test("F-307: the head at the pane's narrowest, its actions in More, matches its baseline", async ({
+      page,
+    }) => {
+      await page.addInitScript(() => localStorage.setItem("clawtrate.readingWidth", "360"));
+      await openGuide(page);
+      const menu = await more(page);
+      await expect(menu.getByRole("menuitem")).toHaveText([
+        "Find in this file",
+        "Download",
+        "Zoom out",
+        "Fit width",
+        "Zoom in",
+      ]);
+      // Back, the name, its "i" and the whole window never fold.
+      await expect(reader(page).getByRole("heading", { name: GUIDE })).toBeVisible();
+      await expect(reader(page).getByRole("button", { name: `About ${GUIDE}` })).toBeVisible();
+      await expect(reader(page).getByTestId("artifact-wide")).toBeVisible();
+      const name = await reader(page).getByRole("heading", { name: GUIDE }).boundingBox();
+      expect(name!.width).toBeGreaterThanOrEqual(120);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`pdf-more-dark-${size.name}.png`);
     });
 
     test("F-307: a 40-page guide in its middle matches its baseline", async ({ page }) => {
@@ -335,6 +421,34 @@ test.describe("pdf viewer behaviour", () => {
     expect(sizes.reduce((sum, [width, height]) => sum + width * height, 0)).toBeLessThanOrEqual(
       16_777_216,
     );
+  });
+
+  test("F-307: Find reaches a word that is only on a far page: it is read, found, jumped to and marked", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    await reader(page).getByRole("button", { name: "Find in this file" }).click();
+    const field = reader(page).getByRole("textbox", { name: "Find in this file" });
+    await expect(field).toBeFocused();
+    await field.fill("lantern");
+    await expect(reader(page).locator(".find-count")).toHaveText("1 of 1", { timeout: 20_000 });
+    await expect(indicator(page)).toHaveValue("33");
+    const current = () =>
+      page.evaluate(() => {
+        const range = [
+          ...((CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights.get(
+            "clawtrate-reader-find-current",
+          ) ?? []),
+        ][0];
+        return range?.toString() ?? null;
+      });
+    await expect.poll(current, { timeout: 20_000 }).toBe("lantern");
+    // Enter goes on, wrapping round to the one match; Escape closes and gives focus back.
+    await field.press("Enter");
+    await expect(reader(page).locator(".find-count")).toHaveText("1 of 1");
+    await field.press("Escape");
+    await expect(reader(page).getByTestId("reader-find")).toHaveCount(0);
+    await expect(reader(page).getByRole("button", { name: "Find in this file" })).toBeFocused();
   });
 
   test("F-307: a PDF reopens at the page it was read at", async ({ page }) => {

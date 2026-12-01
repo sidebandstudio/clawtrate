@@ -357,6 +357,7 @@ export function ArtifactReader({
       data-testid="artifact-reader"
       data-state={phase.status}
       data-body={content?.body}
+      data-zoom={content?.body === "pdf" ? zoomWords(zoom, scale) : undefined}
       onKeyDown={(event) => {
         // A PDF's zoom keys, from anywhere in the reader: ⌘ or Ctrl with +, - and 0.
         const key = content?.body === "pdf" ? zoomKey(event) : null;
