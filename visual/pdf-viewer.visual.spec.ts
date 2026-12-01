@@ -483,6 +483,38 @@ test.describe("pdf viewer behaviour", () => {
     await expect(reader(page).getByRole("button", { name: "Find in this file" })).toBeFocused();
   });
 
+  test("F-307: the view stays where it is put while Find is still reading pages; reopened, Find finishes", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    await rest(page);
+    // A slower machine, so the search is still under way when the person scrolls.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 8 });
+    const count = reader(page).locator(".find-count");
+    await page.keyboard.press("ControlOrMeta+f");
+    const field = reader(page).getByRole("textbox", { name: "Find in this file" });
+    await field.fill("blazes");
+    await expect(count).toContainText("1 of", { timeout: 20_000 });
+    // Scrolled on a little, the first match's page still drawn: more pages are read, and the
+    // view stays.
+    const scroll = viewer(page).getByTestId("pdf-scroll");
+    const put = await scroll.evaluate((element) => (element.scrollTop += 300));
+    await expect(count).toContainText("searching");
+    await expect(count).not.toContainText("searching", { timeout: 30_000 });
+    expect(
+      Math.abs((await scroll.evaluate((element) => element.scrollTop)) - put),
+    ).toBeLessThanOrEqual(1);
+    // Closed half way through a search and opened again: it searches on to the end.
+    await field.fill("trailhead");
+    await expect(count).toContainText("searching", { timeout: 20_000 });
+    await field.press("Escape");
+    await expect(reader(page).getByTestId("reader-find")).toHaveCount(0);
+    await reader(page).getByRole("button", { name: "Find in this file" }).click();
+    await expect(count).toHaveText(/^1 of \d+$/, { timeout: 30_000 });
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+  });
+
   test("F-307: a PDF reopens at the page it was read at", async ({ page }) => {
     await openGuide(page);
     await indicator(page).fill("20");

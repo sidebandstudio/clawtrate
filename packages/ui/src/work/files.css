@@ -982,6 +982,12 @@
   z-index: 20;
 }
 
+/* Find over a PDF's pages: inset, so its focus ring shows whole inside the viewer's edge. */
+.pdf-viewer > .reader-find {
+  margin: 0;
+  padding: 6px;
+}
+
 /* The name keeps a readable width however little room the head has (head-fold.ts NAME_MIN). */
 .artifact-reader .files-head h3 {
   min-width: 120px;

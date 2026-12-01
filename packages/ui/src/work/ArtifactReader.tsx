@@ -809,6 +809,9 @@ type HeadItem = { id: string; width: number; node: ReactNode; entries: MenuEntry
  */
 function HeadActions({ actions, width }: { actions: HeadItem[]; width: number | null }) {
   const [open, setOpen] = useState<HTMLButtonElement | null>(null);
+  // The menu opens under the row below the head ("Show in chat" and the file stepper), covering
+  // neither: its top, from the More button's.
+  const [menuTop, setMenuTop] = useState<number | null>(null);
   const fold =
     width === null
       ? { shown: actions.map((each) => each.id), folded: [] as string[] }
@@ -846,6 +849,11 @@ function HeadActions({ actions, width }: { actions: HeadItem[]; width: number | 
             data-testid="reader-more"
             onClick={(event) => {
               const from = event.currentTarget;
+              const row = from
+                .closest(".files-head")
+                ?.parentElement?.querySelector(":scope > .reader-source-row");
+              const start = from.parentElement!.getBoundingClientRect().top;
+              setMenuTop(row ? row.getBoundingClientRect().bottom - start + 4 : null);
               setOpen((now) => (now ? null : from));
             }}
           >
@@ -855,6 +863,7 @@ function HeadActions({ actions, width }: { actions: HeadItem[]; width: number | 
             <Menu
               label="More actions"
               className="reader-more-menu"
+              {...(menuTop === null ? {} : { style: { top: menuTop } })}
               entries={entries.map(choose)}
               trigger={open}
               onClose={(refocus) => {

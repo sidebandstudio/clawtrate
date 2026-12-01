@@ -70,15 +70,26 @@ export function PdfFind({
   const barRef = useRef<HTMLDivElement>(null);
   const { open, fieldRef, onClose } = control;
 
+  // Reopened, Find searches again for what it holds: a search closed half way was stopped. The
+  // pages already read are kept, so this is quick, and the view stays where it is.
+  const queryRef = useRef(query);
+  useLayoutEffect(() => {
+    queryRef.current = query;
+  });
   useEffect(() => {
-    if (open) fieldRef.current?.focus();
-    else search.stop();
+    if (!open) return search.stop();
+    fieldRef.current?.focus();
+    if (queryRef.current.trim()) search.run(queryRef.current, setState);
   }, [open, fieldRef, search]);
 
   const matches = useMemo(() => state?.matches ?? [], [state]);
   const match = matches[current];
   // Each step takes the view to the match's page; the mark and its scroll follow once it is drawn.
   const jumped = useRef<number | null>(null);
+  // The view moves to a match only when the person asks (a new query's first match, a step),
+  // never because more pages were read: each ask is brought into view once.
+  const asked = useRef(0);
+  const shownFor = useRef(0);
   useEffect(() => {
     if (!open || !match || jumped.current === current) return;
     jumped.current = current;
@@ -95,7 +106,6 @@ export function PdfFind({
       registry.delete(CURRENT_MARK);
       return;
     }
-    let shown: Range | null = null;
     const mark = () => {
       const all: Range[] = [];
       let currentRange: Range | null = null;
@@ -115,8 +125,8 @@ export function PdfFind({
       registry.set(MARKS, new HighlightClass!(...all));
       if (currentRange) registry.set(CURRENT_MARK, new HighlightClass!(currentRange));
       else registry.delete(CURRENT_MARK);
-      if (currentRange && shown === null) {
-        shown = currentRange;
+      if (currentRange && shownFor.current !== asked.current) {
+        shownFor.current = asked.current;
         bringIntoView(currentRange, 0);
       }
     };
@@ -148,11 +158,13 @@ export function PdfFind({
         setQuery(words);
         setCurrent(0);
         jumped.current = null;
+        asked.current += 1;
         search.run(words, setState);
       }}
       onStep={(by) => {
         if (total === 0) return;
         jumped.current = null;
+        asked.current += 1;
         setCurrent((now) => stepMatch(now, by, total));
       }}
       onClose={onClose}
