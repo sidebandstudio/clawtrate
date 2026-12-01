@@ -291,6 +291,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_PHONE_CODE_LIFE_MS` 660,000: how far ahead a phone code's expiry may be when it is taken, in milliseconds (OpenClaw's codes live 10 minutes)
   - `MAX_PREVIEW_CHARS` 262,144: characters of a handed-over text file the Work pane draws, cut before Markdown or lines are built
   - `MAX_PREVIEW_LINES` 5,000: lines of a handed-over text file the Work pane draws
+  - `MAX_RAW_FILE_NAME_CHARS` 8,192: characters of a name a gateway gives a file that are read; a longer one is cut first, then read
   - `MAX_READ_PLACE_FILES` 20: files of a task whose place (view and the line at the top) the Work pane keeps for the session, in memory only, the least recently read going first
   - `MAX_READ_PLACE_TASKS` 50: tasks whose files' places, and the handed-over file open when the person left, the Work pane keeps for the session, in memory only, the least recently read going first
   - `MAX_SETUP_CODE_TEXT_CHARS` 8,192: the text pasted as a setup code that the bridge takes to the host, the parser's own limit (refused when longer, never cut)
