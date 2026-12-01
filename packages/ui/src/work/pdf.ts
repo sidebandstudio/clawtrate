@@ -271,9 +271,10 @@ export function drawText(
   page: PDFPageProxy,
   container: HTMLElement,
   width: number,
-): { done: Promise<{ cut: boolean }>; cancel: () => void } {
+): { done: Promise<{ cut: boolean; chars: number }>; cancel: () => void } {
   const base = page.getViewport({ scale: 1 });
-  if (!(base.width > 0)) return { done: Promise.resolve({ cut: false }), cancel: () => {} };
+  if (!(base.width > 0))
+    return { done: Promise.resolve({ cut: false, chars: 0 }), cancel: () => {} };
   const scale = width / base.width;
   const viewport = page.getViewport({ scale });
   container.replaceChildren();
@@ -298,7 +299,11 @@ export function drawText(
     layer = written;
     await written.render();
     for (const named of container.querySelectorAll("[id]")) named.removeAttribute("id");
-    return { cut: text.cut };
+    // Its characters, for the text a selection may hold across pages.
+    let chars = 0;
+    for (const item of text.content.items as Array<{ str?: string }>)
+      chars += item.str?.length ?? 0;
+    return { cut: text.cut, chars };
   })();
   return {
     done,

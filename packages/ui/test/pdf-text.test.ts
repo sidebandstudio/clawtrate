@@ -3,7 +3,9 @@
 // runs over keep their text while it lasts.
 
 import { describe, expect, it } from "vitest";
-import { selectedPages, textGoes } from "../src/work/pdf-selection.ts";
+import { MAX_PDF_HELD_TEXT_CHARS, MAX_PDF_TEXT_CHARS } from "@clawtrate/core";
+import { ARTIFACT_WORDS } from "../src/work/artifact.ts";
+import { heldPages, selectedPages, textGoes } from "../src/work/pdf-selection.ts";
 import { pageTurn, textLayerTransform, textScaleFactor } from "../src/work/pdf-view.ts";
 
 type Point = { x: number; y: number };
@@ -110,8 +112,8 @@ describe("#1370 F-307: a page's text lies over the page drawn", () => {
 describe("#1370 F-307: a selection keeps its pages' text", () => {
   it("F-307: the pages a selection runs over, from either end, keep their text when let go; the others give it back", () => {
     const held = selectedPages(5, 2);
-    expect(held).toEqual({ from: 2, to: 5 });
-    expect(selectedPages(3, null)).toEqual({ from: 3, to: 3 });
+    expect(held).toEqual({ from: 2, to: 5, focus: 2 });
+    expect(selectedPages(3, null)).toEqual({ from: 3, to: 3, focus: 3 });
     expect(selectedPages(null, null)).toBeNull();
     expect([1, 2, 3, 5, 6].map((page) => textGoes(page, held))).toEqual([
       true,
@@ -121,5 +123,33 @@ describe("#1370 F-307: a selection keeps its pages' text", () => {
       true,
     ]);
     expect(textGoes(3, null)).toBe(true);
+  });
+
+  it("F-307: all the pages a selection holds keep at most MAX_PDF_HELD_TEXT_CHARS together; past it the pages furthest from its end give their text back", () => {
+    expect(MAX_PDF_HELD_TEXT_CHARS).toBe(2_097_152);
+    // A selection over all 100 pages, each as full as a page may be, ended on the last page.
+    const full = () => MAX_PDF_TEXT_CHARS;
+    const all = heldPages(selectedPages(0, 99), full, MAX_PDF_HELD_TEXT_CHARS)!;
+    expect(all).toEqual({ from: 92, to: 99, whole: false });
+    expect((all.to - all.from + 1) * MAX_PDF_TEXT_CHARS).toBeLessThanOrEqual(
+      MAX_PDF_HELD_TEXT_CHARS,
+    );
+    // Ended in the middle: nearest it first, either side, the later of two as near.
+    expect(heldPages({ from: 0, to: 9, focus: 5 }, () => 1_000, 2_500)).toEqual({
+      from: 5,
+      to: 6,
+      whole: false,
+    });
+    // Exactly at the budget, all of it; a page with no text there counts nothing.
+    expect(heldPages({ from: 4, to: 6, focus: 5 }, () => 1_000, 3_000)).toEqual({
+      from: 4,
+      to: 6,
+      whole: true,
+    });
+    expect(heldPages(selectedPages(2, 7), () => 0, 1)).toEqual({ from: 2, to: 7, whole: true });
+    expect(heldPages(null, full, 1)).toBeNull();
+    expect(ARTIFACT_WORDS.pdfSelectionCut(93, 100)).toBe(
+      "This selection is too long to keep whole, so copying gives only what is on pages 93 to 100.",
+    );
   });
 });
