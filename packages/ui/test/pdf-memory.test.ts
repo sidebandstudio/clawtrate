@@ -88,6 +88,9 @@ describe("#1370 F-307: the drawn pages share one budget", () => {
     const total = [...plan.values()].reduce((sum, each) => sum + each, 0);
     expect(total).toBeLessThanOrEqual(MAX_PDF_DRAWN_PIXELS);
     expect(plan.get(5)).toBe(MAX_CANVAS_PIXELS);
+    // Never the one being read: it is not drawn smaller even past the budget, the others are let go.
+    const over = drawBudget([4, 5], 5, ask(MAX_PDF_DRAWN_PIXELS * 2), MAX_PDF_DRAWN_PIXELS);
+    expect([over.get(5), over.get(4)]).toEqual([MAX_PDF_DRAWN_PIXELS * 2, 0]);
   });
 
   it("F-307: past it, the pages furthest from the one read are drawn smaller, then let go first", () => {
