@@ -135,6 +135,7 @@
   user-select: none;
 }
 
+.table-area,
 .table-grid {
   position: relative;
   min-width: 0;
