@@ -212,6 +212,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_HISTORY_ITEMS` 200: history items
   - `MAX_INDEXED_SETTINGS` 8,000: OpenClaw's settings kept from one gateway's schema, and their reload kinds
   - `MAX_INTER_SESSION` 64: inter-session messages
+  - `MAX_JUDGED_RUNS` 64: runs whose request for a new bot was judged, by gateway, so none is acted on twice (`bot-requests.ts`)
   - `MAX_LINKED_RUNS` 32: linked runs per task
   - `MAX_LISTED_TASKS` 500: listed tasks
   - `MAX_NEW_BOT_LINES` 4: lines bots' requests for a new bot left, the latest first kept (`bot-requests.ts`)

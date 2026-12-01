@@ -32,6 +32,9 @@ const line = (over: Partial<NewBotLine> = {}): NewBotLine => ({
   createdAt: 1_700,
   reason: null,
   error: null,
+  folderMade: true,
+  stays: false,
+  filesKept: false,
   ...over,
 });
 

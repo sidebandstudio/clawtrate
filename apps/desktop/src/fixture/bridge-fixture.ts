@@ -1067,6 +1067,9 @@ export function createFixtureBridge(
           createdAt: made ? now - 60_000 : null,
           reason: made ? null : "not-asked",
           error: null,
+          folderMade: made,
+          stays: false,
+          filesKept: false,
         },
       ],
     };

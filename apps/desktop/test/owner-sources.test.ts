@@ -26,6 +26,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/memory-items.ts:blocks>found":
     "one call's blocks of one memory file, at most 256 KiB (`MAX_MEMORY_BYTES`), returned",
   "packages/core/src/bot-profile.ts:INSTRUCTION_FILES": "static, two workspace filenames",
+  "packages/core/src/bot-requests.ts:STARTING_FILES":
+    "static, the starting files a new workspace gets",
   "packages/core/src/bot-names.ts:PLACEHOLDERS": "static, the template's two name placeholders",
   "packages/core/src/bot-names.ts:QUIET_TOOLS":
     "static, the tools whose result is no outside content",
