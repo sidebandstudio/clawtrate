@@ -50,8 +50,12 @@ async function rest(page: Page) {
 }
 
 const zoomTo = async (page: Page, words: string) => {
-  while ((await reader(page).getByTestId("pdf-zoom-level").textContent()) !== words)
+  const level = reader(page).getByTestId("pdf-zoom-level");
+  for (let now = await level.textContent(); now !== words; now = await level.textContent()) {
     await reader(page).getByRole("button", { name: "Zoom in" }).click();
+    // One step at a time: the next click waits for this one's zoom.
+    await expect(level).not.toHaveText(now ?? "");
+  }
 };
 
 for (const size of [WIDE, PHONE]) {

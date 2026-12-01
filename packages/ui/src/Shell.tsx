@@ -280,12 +280,12 @@ export function Shell({
   // The Routines view takes the main pane, Work included: no drawer, scrim or inert rail behind it.
   const drawerOpen = panelOpen && overlay && !routines;
   // The Work pane's width (#1370): the one this device keeps, else the default, fitted to the main
-  // pane. At phone width and in the whole window the pane has no width of its own.
+  // pane. Only docked: as a drawer, at phone width and in the whole window it has no width of its own.
   const [panelKept, setPanelKept] = useState(readPanelWidth);
   const panelWidth =
-    mainWidth === null || onePane
+    mainWidth === null || onePane || overlay
       ? null
-      : panelWidthShown(panelKept ?? PANEL_DEFAULT, mainWidth, !overlay);
+      : panelWidthShown(panelKept ?? PANEL_DEFAULT, mainWidth, true);
   const keepPanelWidth = useCallback((width: number | null) => {
     setPanelKept(width);
     writePanelWidth(width);
@@ -1478,7 +1478,7 @@ export function Shell({
                       width={panelWidth}
                       kept={panelKept !== null}
                       mainWidth={mainWidth}
-                      docked={!overlay}
+                      docked
                       shellRef={shellRef}
                       controls="work-panel"
                       onChange={keepPanelWidth}

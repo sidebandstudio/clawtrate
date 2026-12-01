@@ -45,6 +45,7 @@
   - button "Send" [disabled]
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - button "Change Pip's picture"
   - heading "Pip" [level=2]:
