@@ -213,6 +213,7 @@ export const INSTALL_OPENCLAW_VERSIONS: readonly string[] = [
   "2026.11.10",
   "2026.11.11",
   "2026.11.12",
+  "2026.11.13",
 ];
 
 /** The pinned Node.js that setup installs beside OpenClaw. */
