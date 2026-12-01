@@ -119,6 +119,7 @@ test.describe("sent in chat behaviour", () => {
     const names = await group(page).locator(".file-name").allTextContents();
     const opens = names.filter((name) => !["gps-track.bin", "trail-photos.zip"].includes(name));
     await row(page, opens[0]!).click();
+    await expect(reader(page).getByRole("heading", { level: 3 })).toHaveText(opens[0]!);
     await expect(reader(page).locator(".reader-place")).toHaveText(`1 of ${opens.length}`);
     for (let at = 1; at < opens.length; at++) {
       await reader(page).getByRole("button", { name: "Next file" }).click();
