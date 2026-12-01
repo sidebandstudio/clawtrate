@@ -992,7 +992,6 @@ const newBotLine = object<NewBotLine>()({
   createdAt: NUMBER,
   reason: ENUM,
   error: text(MAX_MESSAGE_LINE_CHARS),
-  folderMade: FLAG,
   stays: FLAG,
   filesKept: FLAG,
 });

@@ -6,8 +6,8 @@ import { describe, expect, it } from "vitest";
 import { AccountsGateway, accountsClient } from "./accounts-fake.ts";
 import type { BotDeleteRead } from "../src/bot-delete.ts";
 import { judgeAsk, type RunFacts, type RunStepFacts } from "../src/bot-names.ts";
+import { emptyActivity } from "../src/runs.ts";
 import {
-  folderMadeByCreate,
   judgeNewBot,
   MAX_NEW_BOT_REQUEST_CHARS,
   newBotLineWords,
@@ -151,7 +151,6 @@ const line = (over: Partial<NewBotLine> = {}): NewBotLine => ({
   createdAt: 1_700,
   reason: null,
   error: null,
-  folderMade: true,
   stays: false,
   filesKept: false,
   ...over,
@@ -188,7 +187,7 @@ describe("F-628: Made, with Open and Undo", () => {
       request: {
         botId: "wren",
         stamp: { gatewayId: "gateway-a", target: 1 },
-        deleteFiles: true,
+        deleteFiles: false,
         reviewed: {
           nameDigest: "0".repeat(64),
           createdAt: 1_700,
@@ -293,25 +292,13 @@ describe("F-628: the gateway's default model, read when the app hasn't read it y
 });
 
 describe("F-628: Undo never loses what was there before, or written since", () => {
-  it("F-628: only a folder the create made is proved new: the starting files alone, BOOTSTRAP.md among them", () => {
-    const seeded = ["AGENTS.md", "SOUL.md", "TOOLS.md", "IDENTITY.md", "USER.md", "HEARTBEAT.md"];
-    expect(folderMadeByCreate([...seeded, "BOOTSTRAP.md", ".git"])).toBe(true);
-    // A folder kept from an earlier bot: no first-run file, or files of its own.
-    expect(folderMadeByCreate(seeded)).toBe(false);
-    expect(folderMadeByCreate([...seeded, "BOOTSTRAP.md", "memory"])).toBe(false);
-    expect(folderMadeByCreate([...seeded, "BOOTSTRAP.md", "notes.md"])).toBe(false);
-    expect(folderMadeByCreate(null)).toBe(false);
-  });
-
-  it("F-628: Undo asks for the files to go only when the create made the folder, and says when they stay", () => {
-    expect(undoRequest(line(), read(), false)).toMatchObject({ request: { deleteFiles: true } });
-    expect(undoRequest(line({ folderMade: false }), read(), false)).toMatchObject({
-      request: { deleteFiles: false },
-    });
-    // A folder the delete couldn't take whole keeps its files either way.
-    expect(undoRequest(line(), read({ folder: "shared" }), false)).toMatchObject({
-      request: { deleteFiles: false },
-    });
+  it("F-628: Undo's delete never asks for the bot's files to go, whatever its folder holds", () => {
+    // A folder kept from a bot removed earlier, holding only the starting files, BOOTSTRAP.md
+    // among them, and perhaps the person's own words in them: it stays too.
+    for (const folder of ["own", "shared", "unknown"] as const)
+      expect(undoRequest(line(), read({ folder }), false), folder).toMatchObject({
+        request: { deleteFiles: false },
+      });
     expect(newBotLineWords(line({ status: "undone", filesKept: true }))).toBe(
       "Wren was removed. Its files were left where they were.",
     );
@@ -367,8 +354,10 @@ describe("F-628: Undo, against the gateway", () => {
   it("F-628: removes the bot when nothing was written to it, on the line's own connection", async () => {
     const { client, deletes, stamp } = await made();
     await client.undoNewBot("run-1", stamp);
-    expect(deletes).toEqual([expect.objectContaining({ botId: "wren", stamp, deleteFiles: true })]);
-    expect(client.state.botRequests?.[0]).toMatchObject({ status: "undone", filesKept: false });
+    expect(deletes).toEqual([
+      expect.objectContaining({ botId: "wren", stamp, deleteFiles: false }),
+    ]);
+    expect(client.state.botRequests?.[0]).toMatchObject({ status: "undone", filesKept: true });
     client.stop();
   });
 
@@ -376,6 +365,53 @@ describe("F-628: Undo, against the gateway", () => {
     const { client, deletes, stamp } = await made({}, ["agent:wren:main", "agent:wren:hidden"]);
     await client.undoNewBot("run-1", stamp);
     expect(deletes).toEqual([]);
+    expect(client.state.botRequests?.[0]).toMatchObject({
+      status: "made",
+      stays: true,
+      error: "Wren has been written to, so it stays.",
+    });
+    client.stop();
+  });
+
+  it("F-628: a send put on its way during the delete's own reads sends no delete", async () => {
+    const { client, stamp } = await made();
+    const inside = client as unknown as Omit<Inside, "deleteBot"> & {
+      deleteBot: (
+        request: unknown,
+        options?: { refusal?: () => string | null },
+      ) => Promise<unknown>;
+    };
+    const sent: unknown[] = [];
+    inside.deleteBot = async (request, options) => {
+      // Another window of this device sends Wren a message while the delete reads the bot list.
+      inside.store.update(
+        (state: never) =>
+          ({
+            ...(state as object),
+            transcripts: {
+              "agent:wren:main": {
+                ...emptyActivity,
+                sessionKey: "agent:wren:main",
+                status: "ready",
+                items: [],
+                error: null,
+                hasMore: false,
+                live: null,
+                linkedRuns: {},
+                interSession: [],
+                mcpTools: {},
+                outbox: [{ id: "m1", text: "Hello", status: "sending" }],
+              },
+            },
+          }) as never,
+      );
+      const refused = options?.refusal?.() ?? null;
+      if (refused !== null) return { kind: "not-sent", message: refused };
+      sent.push(request);
+      return { kind: "answered", listed: false };
+    };
+    await client.undoNewBot("run-1", stamp);
+    expect(sent).toEqual([]);
     expect(client.state.botRequests?.[0]).toMatchObject({
       status: "made",
       stays: true,

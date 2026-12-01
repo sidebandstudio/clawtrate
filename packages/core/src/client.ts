@@ -72,7 +72,6 @@ import {
 } from "./accounts-engine.ts";
 import { BotNames, CLAIM_DELAY_MS, NAME_RECORD_KEY, type RunStepFacts } from "./bot-names.ts";
 import {
-  folderMadeByCreate,
   judgedRun,
   judgeNewBot,
   MAX_JUDGED_RUNS,
@@ -10042,7 +10041,6 @@ export class ClawtrateClient {
       createdAt: null,
       reason: null,
       error: null,
-      folderMade: false,
       stays: false,
       filesKept: false,
     };
@@ -10073,10 +10071,6 @@ export class ClawtrateClient {
         },
         stamp,
       );
-      // Whether the create made the bot's folder, read at once: only then may Undo remove its files.
-      const folderMade = folderMadeByCreate(
-        await this.folderNames(created.botId).catch(() => null),
-      );
       // The creation record Undo is held to: without it, Undo isn't offered.
       const read = await this.readBotDelete(created.botId).catch(() => null);
       this.putNewBotLine({
@@ -10084,26 +10078,12 @@ export class ClawtrateClient {
         status: "made",
         made: created.botId,
         createdAt: read?.createdAt ?? null,
-        folderMade,
         error: created.missing.length > 0 ? (this.state.accounts.creation?.error ?? null) : null,
       });
       if (created.missing.length === 0) this.dismissBotCreation();
     } catch (error) {
       this.putNewBotLine({ ...line, reason: "refused", error: this.scrub(errorMessage(error)) });
     }
-  }
-
-  /** The names at the top of a bot's folder, all of them, or null when the list isn't whole. */
-  private async folderNames(botId: string): Promise<string[] | null> {
-    const answer = asRecord(
-      await this.request("agents.workspace.list", { agentId: botId, limit: 64 }),
-    );
-    const entries = Array.isArray(answer?.entries) ? answer.entries : null;
-    if (!entries) return null;
-    const total = typeof answer?.totalEntries === "number" ? answer.totalEntries : entries.length;
-    const names = entries.map((entry) => asRecord(entry)?.name);
-    if (total > entries.length || !names.every((name) => typeof name === "string")) return null;
-    return names as string[];
   }
 
   /**
@@ -10166,14 +10146,15 @@ export class ClawtrateClient {
     const plan = undoRequest(line, read, written);
     if ("error" in plan) return fail(plan.error, plan.stays);
     this.putNewBotLine({ ...line, status: "undoing", error: null });
-    const outcome = await this.deleteBot(plan.request);
+    const stays = `${line.name} has been written to, so it stays.`;
+    // Asked once more, with nothing awaited between it and the send: a message another window of
+    // this device put on its way to the bot during the reads above sends no delete.
+    const outcome = await this.deleteBot(plan.request, {
+      refusal: () => (writtenTo(this.state, made) ? stays : null),
+    });
     if (outcome.kind === "answered" && !outcome.listed)
-      return this.putNewBotLine({
-        ...line,
-        status: "undone",
-        error: null,
-        filesKept: !plan.request.deleteFiles,
-      });
+      return this.putNewBotLine({ ...line, status: "undone", error: null, filesKept: true });
+    if (outcome.kind === "not-sent" && outcome.message === stays) return fail(stays, true);
     fail("message" in outcome ? outcome.message : "Clawtrate couldn't confirm it was removed.");
   }
 
@@ -10212,7 +10193,11 @@ export class ClawtrateClient {
    */
   async deleteBot(
     request: DeleteRequest,
-    options: { owner?: object } = {},
+    options: {
+      owner?: object;
+      /** Asked right before `agents.delete` is sent: words that refuse it, or null. */
+      refusal?: () => string | null;
+    } = {},
   ): Promise<BotDeleteOutcome> {
     // Every refusal before the send is an outcome, never a rejection: a viewer that sees a
     // rejection can't tell it from a reply lost on the way, and treats it as unconfirmed.
@@ -10240,7 +10225,10 @@ export class ClawtrateClient {
         return notSent(errorMessage(error));
       }
       if (!link.alive()) return notSent("The connection changed before the delete was sent.");
-      return await deleteBot(this.botDeleteContext(link, bound, options.owner), request);
+      return await deleteBot(
+        { ...this.botDeleteContext(link, bound, options.owner), refusal: options.refusal },
+        request,
+      );
     } finally {
       this.botDeletes.delete(key);
     }

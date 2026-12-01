@@ -11,7 +11,7 @@
 // text. Nothing else is written to the gateway for it, and the file is left as the bot wrote it.
 
 import { cleanJob, MAX_BOT_JOB_CHARS } from "./bot-job.ts";
-import { canRemoveFolder, reviewOf, type BotDeleteRead, type DeleteRequest } from "./bot-delete.ts";
+import { reviewOf, type BotDeleteRead, type DeleteRequest } from "./bot-delete.ts";
 import {
   judgeAsk,
   MAX_BOT_NAME_CHARS,
@@ -125,47 +125,11 @@ export type NewBotLine = {
   reason: NewBotRefusal | null;
   /** Words to say after the line: the gateway's refusal, or why Undo didn't go. */
   error: string | null;
-  /**
-   * The create made the bot's folder: right after it, the folder held only the starting files a
-   * new workspace gets, `BOOTSTRAP.md` among them (`folderMadeByCreate`). Only then does Undo ask
-   * for the folder's files to go; otherwise they stay where they are.
-   */
-  folderMade: boolean;
   /** Undo is no longer offered: the bot was written to, or it isn't the bot made here. */
   stays: boolean;
-  /** After Undo: the folder's files were left where they were. */
+  /** After Undo: the bot's files were left where they were (Undo never asks for them to go). */
   filesKept: boolean;
 };
-
-/**
- * The starting files OpenClaw gives a new workspace (2026.10.6 and 2026.11.12), and what it keeps
- * beside them there (`.git` when git is installed, its own `.openclaw`). `BOOTSTRAP.md` is seeded
- * only into a brand-new workspace (`docs/research/bot-self-management.md`, R13 and R35).
- */
-const STARTING_FILES = [
-  "AGENTS.md",
-  "SOUL.md",
-  "TOOLS.md",
-  "IDENTITY.md",
-  "USER.md",
-  "HEARTBEAT.md",
-  "BOOTSTRAP.md",
-  ".git",
-  ".openclaw",
-];
-
-/**
- * Whether the create made the bot's folder, from the folder's whole listing read right after it:
- * `BOOTSTRAP.md` is there, and nothing but the starting files is. Null (not read, or not whole) is
- * not proof.
- */
-export function folderMadeByCreate(names: readonly string[] | null): boolean {
-  return (
-    names !== null &&
-    names.includes("BOOTSTRAP.md") &&
-    names.every((name) => STARTING_FILES.includes(name))
-  );
-}
 
 /**
  * What a run's request comes to, or null when the run has none (no write of the file, or one
@@ -261,8 +225,8 @@ export const undoOffered = (
 /**
  * The delete Undo sends, or why it sends none: only the bot the line made (its id, and the
  * gateway's creation record as it was when it was made), never the gateway's own bot, only while
- * nobody has written to it, on the connection the line was made on. The folder's files go only
- * when the create made the folder, and the delete would take the folder whole.
+ * nobody has written to it, on the connection the line was made on. It never asks for the bot's
+ * files to go: whatever its folder holds stays where it is.
  */
 export function undoRequest(
   line: NewBotLine,
@@ -278,7 +242,7 @@ export function undoRequest(
     request: {
       botId: line.made,
       stamp: line.stamp,
-      deleteFiles: line.folderMade && canRemoveFolder(read),
+      deleteFiles: false,
       reviewed: reviewOf(read),
       typed: read.confirm.text,
     },
