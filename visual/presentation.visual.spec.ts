@@ -298,6 +298,39 @@ test.describe("presentation behaviour", () => {
     await expect(views).toHaveCount(0);
   });
 
+  test("F-652: zoomed in, a drag on a slide's text selects it; a drag on its blank space pans", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "repairs-report.pptx", "pptx");
+    await card(page, 1).click();
+    const large = page.getByTestId("picture-viewer");
+    await expect(large.getByRole("button", { name: "Fit" })).toBeVisible();
+    for (let press = 0; press < 3; press += 1) await page.keyboard.press("+");
+    await expect(large.locator(".picture-zoom-level")).toHaveText("200%");
+    await page.waitForTimeout(300);
+    const slide = large.locator(".picture-zoom-content");
+    const placed = () => slide.evaluate((element) => (element as HTMLElement).style.transform);
+    const before = await placed();
+    // Across a cost in view, "64.00": its text selected, the slide where it was.
+    const words = (await large.getByText("64.00", { exact: true }).boundingBox())!;
+    await page.mouse.move(words.x + 2, words.y + words.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(words.x + words.width - 2, words.y + words.height / 2, { steps: 6 });
+    await page.mouse.up();
+    expect(await placed()).toBe(before);
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toContain("64");
+    await page.evaluate(() => window.getSelection()?.removeAllRanges());
+    // From the slide's blank space below its table: it pans.
+    const table = (await large.locator(".pptx-table").boundingBox())!;
+    const blank = { x: table.x + table.width / 2, y: table.y + table.height + 120 };
+    await page.mouse.move(blank.x, blank.y);
+    await page.mouse.down();
+    await page.mouse.move(blank.x - 80, blank.y - 60, { steps: 6 });
+    await page.mouse.up();
+    expect(await placed()).not.toBe(before);
+  });
+
   test("F-652: a double click on a slide's word selects it and opens nothing", async ({ page }) => {
     await open(page);
     await show(page, "repairs-report.pptx", "pptx");

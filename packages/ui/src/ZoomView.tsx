@@ -218,6 +218,9 @@ export function useZoom({
   };
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
+    // An element's text is text: a mouse drag that starts on it selects it, and never pans.
+    if (content && event.pointerType === "mouse" && (event.target as Element).closest?.(TEXT))
+      return;
     pointers.current.set(event.pointerId, pointIn(event.clientX, event.clientY));
     begin();
   };
@@ -380,6 +383,9 @@ export function useZoom({
 
   return { picture: element, controls, onKey, frameRef };
 }
+
+/** What holds text in an element that zooms: a drag from it selects instead of panning. */
+const TEXT = ".picture-zoom-content :is(p, li, td, th, h1, h2, h3, h4, h5, h6)";
 
 /** The zoom group's row under the pane's picture, and the gap above it. */
 const CONTROLS_ROOM = 36 + 8;
