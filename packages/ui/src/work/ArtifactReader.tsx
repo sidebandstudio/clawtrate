@@ -36,6 +36,7 @@ import {
   PlusIcon,
 } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { Markdown } from "../Markdown.tsx";
 import { screenStamp, type ShownStamp } from "../stamp.ts";
 import {
   ARTIFACT_WORDS,
@@ -56,13 +57,13 @@ import type { Line } from "./highlight.ts";
 import { formatJson } from "./json.ts";
 import { DocxBody, readDocxOffThread, readDocxPhase } from "./docx/DocxBody.tsx";
 import type { DocxDocument } from "./docx/docx.ts";
-import { MarkdownOutline } from "./MarkdownOutline.tsx";
 import { MediaPlayer } from "./MediaPlayer.tsx";
 import { PageFrame, usePreparedPage } from "./PageFrame.tsx";
 import { PdfPages, type PdfZoom } from "./PdfPages.tsx";
 import { useReading } from "./reading.ts";
 import { zoomAfter, zoomIn, zoomKey, zoomOut, zoomWords, type Zoom } from "./pdf-view.ts";
 import { CodeView } from "./Reader.tsx";
+import { findScope } from "./reader-find.ts";
 import { useReaderTools, type ReaderTools } from "./ReaderFind.tsx";
 import { tableOf, type Table } from "./table.ts";
 import { TableView } from "./TableView.tsx";
@@ -314,7 +315,13 @@ export function ArtifactReader({
     content ? String(content.data.length) : null,
     bodyRef,
   );
-  const tools = useReaderTools({ content, view, name: file.name, bodyRef });
+  const tools = useReaderTools({
+    scope: findScope(content, view, file.name),
+    view,
+    drawn: content,
+    bodyRef,
+    headingRef,
+  });
 
   const copy = async () => {
     if (content?.text == null) return;
@@ -860,7 +867,9 @@ function ArtifactBodyView({
           ) : view === "preview" ? (
             // Whatever the renderer throws ends here, with the source shown.
             <MarkdownBoundary source={<CodeView text={text ?? ""} wrap={wrap} lines={lines} />}>
-              <MarkdownOutline text={text ?? ""} />
+              <div className="reader-preview">
+                <Markdown text={text ?? ""} />
+              </div>
             </MarkdownBoundary>
           ) : (
             <CodeView text={text ?? ""} wrap={wrap} lines={lines} />

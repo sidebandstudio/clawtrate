@@ -3,7 +3,8 @@
 // gateway's limits produce. Everything is invented, and the picture is drawn
 // here. The address picks the state:
 //
-//   &files=loaded|loading|empty|error|stale|writing|commands|many|repo
+//   &files=loaded|loading|empty|error|stale|writing|commands|many|repo|tools
+//                        (tools: a script, notes and a long report too, for the reader's tools)
 //                        (error: the first fetch fails; stale: every fetch after the first)
 //   &checkout=1          the task works in a git checkout
 //   &fileload=failed     the first opening of a file fails; Try again succeeds
@@ -26,6 +27,7 @@ import {
   type WorkspacePage,
 } from "@clawtrate/core";
 import { OPEN_TASK } from "./data.ts";
+import { TOOLS_NOTES, TOOLS_REPORT, TOOLS_SCRIPT } from "./files-tools.ts";
 
 export const FILE_STATES = [
   "loaded",
@@ -37,6 +39,7 @@ export const FILE_STATES = [
   "commands",
   "many",
   "repo",
+  "tools",
 ] as const;
 export type FileState = (typeof FILE_STATES)[number];
 
@@ -314,6 +317,30 @@ function taskFiles(now: number, params: FileParams): FixtureFile[] {
         text: `rotated ${i}\n`,
       });
   }
+  if (params.state === "tools")
+    files.push(
+      {
+        path: "notes/cleanup-report.md",
+        kind: "modified",
+        ago: 2,
+        text: TOOLS_REPORT,
+        mimeType: "text/markdown",
+      },
+      {
+        path: "free_space.py",
+        kind: "read",
+        ago: 5,
+        text: TOOLS_SCRIPT,
+        mimeType: "text/x-python",
+      },
+      {
+        path: "notes/cleanup.txt",
+        kind: "read",
+        ago: 6,
+        text: TOOLS_NOTES,
+        mimeType: "text/plain",
+      },
+    );
   void now;
   return files;
 }
