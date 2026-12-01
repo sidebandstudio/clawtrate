@@ -465,9 +465,6 @@ test.describe("pdf viewer behaviour", () => {
     await reader(page).getByRole("button", { name: "Find in this file" }).click();
     const field = reader(page).getByRole("textbox", { name: "Find in this file" });
     await expect(field).toBeFocused();
-    await field.fill("lantern");
-    await expect(reader(page).locator(".find-count")).toHaveText("1 of 1", { timeout: 20_000 });
-    await expect(indicator(page)).toHaveValue("33");
     const current = () =>
       page.evaluate(() => {
         const range = [
@@ -477,10 +474,22 @@ test.describe("pdf viewer behaviour", () => {
         ][0];
         return range?.toString() ?? null;
       });
+    // Typed with two spaces, found as the search matched it: one space, and marked.
+    await field.fill("the  lantern");
+    await expect(reader(page).locator(".find-count")).toHaveText("1 of 1", { timeout: 20_000 });
+    await expect.poll(current, { timeout: 20_000 }).toBe("the lantern");
+    await field.fill("lantern");
+    await expect(reader(page).locator(".find-count")).toHaveText("1 of 1", { timeout: 20_000 });
+    await expect(indicator(page)).toHaveValue("33");
     await expect.poll(current, { timeout: 20_000 }).toBe("lantern");
-    // Enter goes on, wrapping round to the one match; Escape closes and gives focus back.
+    // Read back at the first page, Enter goes on, wrapping round to the one match, and takes the
+    // view to it again; Escape closes and gives focus back.
+    await indicator(page).fill("1");
+    await indicator(page).press("Enter");
+    await expect(indicator(page)).toHaveValue("1");
     await field.press("Enter");
     await expect(reader(page).locator(".find-count")).toHaveText("1 of 1");
+    await expect(indicator(page)).toHaveValue("33");
     await field.press("Escape");
     await expect(reader(page).getByTestId("reader-find")).toHaveCount(0);
     await expect(reader(page).getByRole("button", { name: "Find in this file" })).toBeFocused();
@@ -562,10 +571,11 @@ test.describe("pdf viewer behaviour", () => {
     await indicator(page).press("Enter");
     await page.waitForTimeout(300);
     await expect(indicator(page)).toHaveValue("2");
-    // The jump's own scroll, short of the page, doesn't keep the first page in its place: it
-    // reopens at the page asked for.
+    // The jump's own scroll, short of the page, doesn't keep the first page in its place: in a
+    // shorter window, where the page can come up to the top, it reopens at the page asked for.
     await reader(page).getByRole("button", { name: /^Back/ }).first().click();
     await expect(reader(page)).toHaveCount(0);
+    await page.setViewportSize({ width: WIDE.width, height: 620 });
     await opener.click();
     await expect(viewer(page)).toBeVisible({ timeout: 20_000 });
     await expect(indicator(page)).toHaveValue("2");
