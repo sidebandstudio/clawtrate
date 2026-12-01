@@ -296,6 +296,26 @@ describe("Ask about this", () => {
     sending.settle(true);
   });
 
+  it("keeps a draft made before its session was confirmed from a replacement with the same key, while its history loads and after (#1574)", () => {
+    // Quoted before A's history arrived: the session isn't known yet.
+    const unknown = { gatewayId: `gateway-${++gateways}`, taskKey: "agent:otto:disk" };
+    addQuote(unknown, passage("A's draft"));
+    // A's history arrives: the message field binds the draft to A (`bindQuotes`, as its effect does).
+    const a = { ...unknown, sessionId: "session-a" };
+    bindQuotes(a);
+    expect(texts(a)).toEqual(["A's draft"]);
+    // Replaced elsewhere by B under the same key, reopened while B's history is on its way.
+    expect(texts(unknown)).toEqual([]);
+    expect(takeQuotes(unknown)!.quotes).toEqual([]);
+    // B's history arrives: still neither shown nor sent.
+    const b = { ...unknown, sessionId: "session-b" };
+    bindQuotes(b);
+    expect(texts(b)).toEqual([]);
+    expect(takeQuotes(b)!.quotes).toEqual([]);
+    // A, opened again, has it back.
+    expect(texts(a)).toEqual(["A's draft"]);
+  });
+
   it("keeps passages with the task and the gateway they were made in", () => {
     const place = placeOf("agent:otto:disk");
     addQuote(place, passage("Photos: 212 GB"));
