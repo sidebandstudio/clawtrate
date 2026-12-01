@@ -11,10 +11,14 @@ const scope = globalThis as unknown as {
 };
 
 const context = new OffscreenCanvas(1, 1).getContext("2d");
+const bold = new OffscreenCanvas(1, 1).getContext("2d");
 if (context) context.font = `${FONT_SIZE}px ${FONT_FAMILY}`;
+if (bold) bold.font = `bold ${FONT_SIZE}px ${FONT_FAMILY}`;
 // Without a canvas, a width from the number of characters: wider than most text, never narrower.
-const measure = (text: string) =>
-  context ? Math.ceil(context.measureText(text).width) : Math.ceil(text.length * FONT_SIZE * 0.62);
+const measure = (text: string, heavy = false) => {
+  const on = heavy ? bold : context;
+  return on ? Math.ceil(on.measureText(text).width) : Math.ceil(text.length * FONT_SIZE * 0.66);
+};
 
 scope.addEventListener("message", (event) => {
   try {

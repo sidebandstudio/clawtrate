@@ -127,4 +127,4 @@ export function picture(
 }
 
 /** How wide a line of text is at the diagram's size: the worker measures, a test stands in. */
-export type Measure = (text: string) => number;
+export type Measure = (text: string, bold?: boolean) => number;

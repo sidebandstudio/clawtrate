@@ -217,7 +217,7 @@ const ACTOR_FIGURE = 30;
 export type SequenceLayout = {
   width: number;
   height: number;
-  title: { x: number; y: number; lines: string[] } | null;
+  title: { x: number; y: number; w: number; lines: string[] } | null;
   boxes: Array<{ x: number; y: number; w: number; h: number; label: string[]; actor: boolean }>;
   lifelines: Array<{ x: number; top: number; bottom: number }>;
   messages: Array<{
@@ -230,8 +230,19 @@ export type SequenceLayout = {
     label: { x: number; y: number; w: number; lines: string[] };
     arrow: Arrow;
     number: number | null;
+    /** The number's badge width, as wide as its digits. */
+    badgeW: number;
+    /** The frames it lies in, by index, outermost first. */
+    within: number[];
   }>;
-  notes: Array<{ x: number; y: number; w: number; h: number; lines: string[] }>;
+  notes: Array<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    lines: string[];
+    within: number[];
+  }>;
   activations: Array<{ x: number; top: number; bottom: number }>;
   frames: Array<{
     x: number;
@@ -244,6 +255,7 @@ export type SequenceLayout = {
     labelW: number;
     label: string[];
     dividers: Array<{ y: number; label: string[]; w: number }>;
+    within: number[];
   }>;
 };
 
@@ -299,8 +311,13 @@ export function layoutSequence(sequence: Sequence, measure: Measure): SequenceLa
     if (at > 0) gaps[at - 1] = Math.max(gaps[at - 1]!, room + boxW[at - 1]! / 2);
     else left = Math.max(left, room);
   };
+  // A number's badge: as wide as its digits at the badge's size, never narrower than round.
+  const badgeOf = (number: number | null) =>
+    number === null
+      ? 0
+      : Math.max(2 * NUMBER_RADIUS, Math.ceil((measure(String(number)) * 11) / 14) + 10);
   const numberRoom = (item: { number: number | null }) =>
-    item.number === null ? 0 : 2 * NUMBER_RADIUS + 4;
+    item.number === null ? 0 : badgeOf(item.number) + 4;
   const walk = (items: Item[]) => {
     for (const item of items) {
       if (item.kind === "message") {
@@ -343,10 +360,20 @@ export function layoutSequence(sequence: Sequence, measure: Measure): SequenceLa
   };
   let y = MARGIN;
   if (sequence.title) {
-    layout.title = { x: width / 2, y: y + LINE_HEIGHT - 4, lines: sequence.title };
+    // Measured in the bold it is drawn in; centred once the picture's width is known.
+    const w = Math.max(...sequence.title.map((each) => measure(each, true)));
+    layout.title = { x: 0, y: y + LINE_HEIGHT - 4, w, lines: sequence.title };
     y += sequence.title.length * LINE_HEIGHT + PAD;
-    width = Math.max(width, widest(sequence.title, measure) + 2 * MARGIN);
   }
+  // The frames open now, innermost last, and how far left and right what they hold reaches.
+  const holding: Array<{ frame: number; lo: number; hi: number }> = [];
+  const within = () => holding.map((each) => each.frame);
+  const holds = (lo: number, hi: number) => {
+    for (const each of holding) {
+      each.lo = Math.min(each.lo, lo);
+      each.hi = Math.max(each.hi, hi);
+    }
+  };
   const top = y;
   y += boxH + GAP;
   // The open activations on each participant: the ys they started at.
@@ -378,6 +405,7 @@ export function layoutSequence(sequence: Sequence, measure: Measure): SequenceLa
         if (item.from === item.to) {
           const x = edge(item.from, Infinity);
           const arrowY = y + textH + 4;
+          const labelX = x + PAD + numberRoom(item);
           layout.messages.push({
             x1: x,
             x2: x,
@@ -385,10 +413,13 @@ export function layoutSequence(sequence: Sequence, measure: Measure): SequenceLa
             self: true,
             from: item.from,
             to: item.to,
-            label: { x: x + PAD + numberRoom(item), y: y + LINE_HEIGHT - 4, w, lines: item.text },
+            label: { x: labelX, y: y + LINE_HEIGHT - 4, w, lines: item.text },
             arrow: item.arrow,
             number: item.number,
+            badgeW: badgeOf(item.number),
+            within: within(),
           });
+          holds(x, Math.max(x + 34, labelX + w));
           y = arrowY + 20 + GAP / 2;
         } else {
           const arrowY = y + textH + 6;
@@ -410,7 +441,11 @@ export function layoutSequence(sequence: Sequence, measure: Measure): SequenceLa
             },
             arrow: item.arrow,
             number: item.number,
+            badgeW: badgeOf(item.number),
+            within: within(),
           });
+          const middle = (xs[item.from]! + xs[item.to]!) / 2;
+          holds(Math.min(x1, x2, middle - w / 2), Math.max(x1, x2, middle + w / 2));
           y = arrowY + GAP / 2;
         }
         if (item.activate) start(item.to);
@@ -425,11 +460,13 @@ export function layoutSequence(sequence: Sequence, measure: Measure): SequenceLa
         else {
           const span = xs[item.to]! - xs[item.from]! + 2 * PAD;
           x = (xs[item.from]! + xs[item.to]!) / 2 - Math.max(w, span) / 2;
-          layout.notes.push({ x, y, w: Math.max(w, span), h, lines: item.text });
+          layout.notes.push({ x, y, w: Math.max(w, span), h, lines: item.text, within: within() });
+          holds(x, x + Math.max(w, span));
           y += h + GAP / 2;
           continue;
         }
-        layout.notes.push({ x, y, w, h, lines: item.text });
+        layout.notes.push({ x, y, w, h, lines: item.text, within: within() });
+        holds(x, x + w);
         y += h + GAP / 2;
       } else if (item.kind === "activate") {
         start(item.who);
@@ -443,7 +480,7 @@ export function layoutSequence(sequence: Sequence, measure: Measure): SequenceLa
         const reach = FRAME_PAD + FRAME_STEP * (depthOf(item) - 1);
         const x = xs[lo]! - Math.max(boxW[lo]! / 2, PAD) - reach;
         // Wide enough for its tag and its label, and each section's label, beside each other.
-        const tagW = measure(item.type) + 3 * PAD;
+        const tagW = measure(item.type, true) + 3 * PAD;
         const bracketed = (lines: string[]) =>
           lines.some(Boolean) ? widest(lines, measure) + measure("[]") : 0;
         const room = Math.max(
@@ -462,8 +499,11 @@ export function layoutSequence(sequence: Sequence, measure: Measure): SequenceLa
           type: item.type,
           label: item.sections[0]!.label,
           dividers: [] as Array<{ y: number; label: string[]; w: number }>,
+          within: within(),
         };
         layout.frames.push(frame);
+        const holder = { frame: layout.frames.length - 1, lo: x + FRAME_PAD, hi: x2 - FRAME_PAD };
+        holding.push(holder);
         y += Math.max(LINE_HEIGHT + PAD, item.sections[0]!.label.length * LINE_HEIGHT + PAD) + PAD;
         item.sections.forEach((section, at) => {
           if (at > 0) {
@@ -475,6 +515,13 @@ export function layoutSequence(sequence: Sequence, measure: Measure): SequenceLa
         y += PAD;
         frame.h = y - frame.y;
         y += PAD;
+        // Around everything it holds: its notes, its labels, its messages to themselves, the frames
+        // inside it; then it counts in the frames around it.
+        holding.pop();
+        frame.x = Math.min(frame.x, holder.lo - FRAME_PAD);
+        const right = Math.max(frame.x + frame.w, holder.hi + FRAME_PAD);
+        frame.w = right - frame.x;
+        holds(frame.x, frame.x + frame.w);
       }
     }
   };
@@ -495,6 +542,22 @@ export function layoutSequence(sequence: Sequence, measure: Measure): SequenceLa
         actor: each.actor,
       });
     layout.lifelines.push({ x: xs[at]!, top: top + boxH, bottom });
+  }
+  // Nothing drawn lies past the picture's right edge: it is as wide as what it draws.
+  const rights = [
+    ...layout.boxes.map((each) => each.x + each.w),
+    ...layout.notes.map((each) => each.x + each.w),
+    ...layout.frames.map((each) => each.x + each.w),
+    ...layout.messages.map((each) =>
+      each.self
+        ? Math.max(each.x1 + 34, each.label.x + each.label.w)
+        : Math.max(each.x1, each.x2, each.label.x + each.label.w / 2),
+    ),
+  ];
+  width = Math.max(width, Math.max(...rights) + MARGIN);
+  if (layout.title) {
+    width = Math.max(width, layout.title.w + 2 * MARGIN);
+    layout.title.x = width / 2;
   }
   layout.width = width;
   layout.height = bottom + boxH + MARGIN;
@@ -657,13 +720,21 @@ export function drawSequence(layout: SequenceLayout, colours: Colours, label: st
       }),
     );
     if (message.number !== null) {
+      // On the arrow, at its start, as wide as its digits: clear of its text above.
+      const half = message.badgeW / 2;
       const cx = message.self
-        ? message.x1 + NUMBER_RADIUS + 2
-        : message.x1 + (message.x2 > message.x1 ? 1 : -1) * (NUMBER_RADIUS + 2);
-      // On the arrow, at its start: clear of its text above.
+        ? message.x1 + half + 2
+        : message.x1 + (message.x2 > message.x1 ? 1 : -1) * (half + 2);
       const cy = message.y;
       parts.push(
-        circle({ cx, cy, r: NUMBER_RADIUS, fill: colours.accent }),
+        rect({
+          x: cx - half,
+          y: cy - NUMBER_RADIUS,
+          width: message.badgeW,
+          height: 2 * NUMBER_RADIUS,
+          rx: NUMBER_RADIUS,
+          fill: colours.accent,
+        }),
         text([String(message.number)], cx, cy + 4, {
           fill: colours.onAccent,
           "font-size": 11,

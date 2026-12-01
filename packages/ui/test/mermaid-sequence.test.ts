@@ -248,6 +248,114 @@ describe("a sequence diagram's layout", () => {
   });
 });
 
+describe("everything a sequence diagram draws", () => {
+  /** A stand-in that measures bold a little wider, as a canvas does. */
+  const heavy = (text: string, bold?: boolean) => text.length * (bold ? 8 : 7);
+  type Bounds = { lo: number; hi: number; top: number; bottom: number };
+  /** Each thing drawn, as far as it reaches, with the frames it lies in. */
+  function drawnOf(layout: SequenceLayout) {
+    const out: Array<{ what: string; at: Bounds; within: number[] }> = [];
+    if (layout.title)
+      out.push({
+        what: "title",
+        at: {
+          lo: layout.title.x - layout.title.w / 2,
+          hi: layout.title.x + layout.title.w / 2,
+          top: 0,
+          bottom: layout.title.y,
+        },
+        within: [],
+      });
+    for (const box of layout.boxes)
+      out.push({
+        what: "box",
+        at: { lo: box.x, hi: box.x + box.w, top: box.y, bottom: box.y + box.h },
+        within: [],
+      });
+    for (const note of layout.notes)
+      out.push({
+        what: `note ${note.lines.join(" ")}`,
+        at: { lo: note.x, hi: note.x + note.w, top: note.y, bottom: note.y + note.h },
+        within: note.within,
+      });
+    for (const message of layout.messages) {
+      const { label } = message;
+      const lo = message.self
+        ? message.x1
+        : Math.min(message.x1, message.x2, label.x - label.w / 2);
+      const hi = message.self
+        ? Math.max(message.x1 + 34, label.x + label.w)
+        : Math.max(message.x1, message.x2, label.x + label.w / 2);
+      out.push({
+        what: `message ${label.lines.join(" ")}`,
+        at: { lo, hi, top: label.y - 14, bottom: message.y + (message.self ? 20 : 0) },
+        within: message.within,
+      });
+      if (message.number !== null)
+        out.push({
+          what: "badge",
+          at: {
+            lo: lo - message.badgeW,
+            hi: lo + message.badgeW,
+            top: message.y - 9,
+            bottom: message.y + 9,
+          },
+          within: message.within,
+        });
+    }
+    layout.frames.forEach((frame, at) =>
+      out.push({
+        what: `frame ${at}`,
+        at: { lo: frame.x, hi: frame.x + frame.w, top: frame.y, bottom: frame.y + frame.h },
+        within: frame.within,
+      }),
+    );
+    return out;
+  }
+  const cases: Record<string, string> = {
+    checkout: CHECKOUT,
+    "a title wider than the diagram":
+      "sequenceDiagram\ntitle Nightly deploy across all production regions\nparticipant A\nA->>A: Check",
+    "a note left of the first participant, in a loop":
+      "sequenceDiagram\nloop Retry\nNote left of A: Wait until the registry is reachable\nA->>A: Poll\nend",
+    "a long message to itself, in a loop":
+      "sequenceDiagram\nloop Retry\nA->>A: Wait until the registry is reachable\nend",
+    "long numbers": "sequenceDiagram\nautonumber 999999\nA->>B: Request\nB-->>A: Reply",
+    "nested blocks around notes":
+      "sequenceDiagram\nparticipant A\nparticipant B\npar North\nloop Every hour\nNote right of B: A long note to the right of B\nA->>B: x\nend\nand South\nB->>B: A long message to itself here\nend",
+    "the sign-in":
+      "sequenceDiagram\nactor P as Person\nparticipant A as App\nparticipant G as Gateway\nP->>A: Open the task\nA->>+G: Ask for the task\nloop Every 30 seconds\nA->>G: Keep the session alive\nend\nalt Signed in\nG-->>A: The task and its files\nelse Signed out\nG--xA: Sign in again\nA-->>P: Ask to sign in\nend\nG-->>-A: Done",
+    "the deploy":
+      "sequenceDiagram\nautonumber\nparticipant CI as Build server\nparticipant R as Registry\nparticipant H as Home server\nCI->>R: Push the image\nR-->>CI: Stored\nCI->>+H: Deploy the new image\nNote right of H: Old one kept<br/>for a rollback\nopt Health check fails\nH->>H: Roll back\nend\nH-->>-CI: Running",
+  };
+
+  for (const [name, source] of Object.entries(cases))
+    it(`F-639: nothing drawn lies outside the picture, and every frame holds what it holds: ${name}`, () => {
+      const layout = layoutSequence(parseSequence(source), heavy);
+      const drawn = drawnOf(layout);
+      for (const each of drawn) {
+        expect(each.at.lo, each.what).toBeGreaterThanOrEqual(0);
+        expect(each.at.hi, each.what).toBeLessThanOrEqual(layout.width);
+        expect(each.at.top, each.what).toBeGreaterThanOrEqual(0);
+        expect(each.at.bottom, each.what).toBeLessThanOrEqual(layout.height);
+        for (const frame of each.within.map((at) => layout.frames[at]!)) {
+          expect(each.at.lo, `${each.what} inside its frame`).toBeGreaterThanOrEqual(frame.x);
+          expect(each.at.hi, `${each.what} inside its frame`).toBeLessThanOrEqual(
+            frame.x + frame.w,
+          );
+        }
+      }
+    });
+
+  it("F-639: a number's badge is as wide as its digits", () => {
+    const layout = layoutSequence(
+      parseSequence("sequenceDiagram\nautonumber 999999\nA->>B: Request"),
+      heavy,
+    );
+    expect(layout.messages[0]!.badgeW).toBeGreaterThanOrEqual((heavy("999999") * 11) / 14 + 8);
+  });
+});
+
 describe("a sequence diagram's bounds", () => {
   const many = (count: number, line: (at: number) => string) =>
     ["sequenceDiagram", ...Array.from({ length: count }, (_, at) => line(at))].join("\n");
