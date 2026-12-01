@@ -4,6 +4,9 @@
 
 /** The guide's pages. */
 export const GUIDE_PAGES = 40;
+/** The one page whose text holds `FAR_WORD`. */
+export const FAR_PAGE = 33;
+export const FAR_WORD = "lantern";
 
 const SECTIONS = [
   "Before you set out",
@@ -39,6 +42,9 @@ function guidePage(page: number): string {
     const words = LINES[(page + line) % LINES.length]!;
     text.push(`BT /F1 11 Tf 72 ${660 - line * 24} Td (${words}) Tj ET`);
   }
+  // One word that is on this page alone, for Find to reach a page far from the view.
+  if (page === FAR_PAGE)
+    text.push("BT /F1 11 Tf 72 100 Td (Hang the lantern at the old shelter.) Tj ET");
   text.push(`BT /F1 10 Tf 290 40 Td (${page}) Tj ET`);
   return text.join("\n");
 }
@@ -68,6 +74,32 @@ export function fieldGuidePdf(): string {
   objects.forEach((body, index) => {
     offsets.push(out.length);
     out += `${index + 1} 0 obj\n${body}\nendobj\n`;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) out += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return out;
+}
+
+/** A made-up sketch of the loop as one page of lines and no text at all: Find has nothing to search. */
+export function sketchPdf(): string {
+  const body = [
+    "0.12 0.31 0.27 rg 0 0 612 792 re f",
+    "0.91 0.85 0.66 RG 6 w",
+    "150 600 m 300 700 l 460 560 l 380 300 l 200 260 l 150 600 l S",
+  ].join("\n");
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
+    `<< /Length ${body.length} >>\nstream\n${body}\nendstream`,
+  ];
+  let out = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  objects.forEach((each, index) => {
+    offsets.push(out.length);
+    out += `${index + 1} 0 obj\n${each}\nendobj\n`;
   });
   const xref = out.length;
   out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;

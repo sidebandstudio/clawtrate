@@ -49,6 +49,17 @@ export type ReaderTools = {
   wrap: boolean;
   /** ⌘F (Ctrl+F) inside the reader: true when Find took it. */
   onKeyDown: (event: KeyboardEvent) => boolean;
+  /** Opens Find, as the button does (the head's "More" menu has it when the button folds). */
+  start: () => void;
+  /** A PDF's Find, whose bar the viewer draws: whether it is open, its field, and closing it. */
+  pdf: PdfFindControl | null;
+};
+
+/** What a PDF viewer needs of the reader's Find to draw its own bar (`PdfPages`). */
+export type PdfFindControl = {
+  open: boolean;
+  fieldRef: RefObject<HTMLInputElement | null>;
+  onClose: () => void;
 };
 
 export function useReaderTools({
@@ -62,7 +73,9 @@ export function useReaderTools({
   name: string;
   bodyRef: RefObject<HTMLDivElement | null>;
 }): ReaderTools {
-  const scope = findScope(content, view, name);
+  // A PDF's text is searched by its viewer, over every page (`pdf-find.ts`).
+  const pdf = content?.body === "pdf";
+  const scope = pdf ? { partial: false, lines: null } : findScope(content, view, name);
   const [wrap, setWrap] = useWrapLines(scope?.lines ?? null);
   const [open, setOpen] = useState(false);
   const finding = open && scope !== null;
@@ -114,7 +127,7 @@ export function useReaderTools({
     </button>
   );
 
-  const bar = scope && (scope.lines !== null || finding) && (
+  const bar = !pdf && scope && (scope.lines !== null || finding) && (
     <>
       {scope.lines !== null && (
         <button
@@ -139,7 +152,14 @@ export function useReaderTools({
     </>
   );
 
-  return { button, bar, wrap, onKeyDown };
+  return {
+    button,
+    bar,
+    wrap,
+    onKeyDown,
+    start,
+    pdf: pdf ? { open: finding, fieldRef, onClose: close } : null,
+  };
 }
 
 /** The text Find searches: the code or the rendered report, never the sentence over it. */
@@ -220,6 +240,52 @@ function ReaderFindBar({
   };
 
   return (
+    <FindBar
+      barRef={barRef}
+      fieldRef={fieldRef}
+      query={query}
+      count={findCount(query, found, current)}
+      total={total}
+      note={partial ? PART_SHOWN : null}
+      onQuery={(words) => {
+        queryRef.current = words;
+        setQuery(words);
+        setCurrent(0);
+        search(words);
+      }}
+      onStep={step}
+      onClose={onClose}
+    />
+  );
+}
+
+/**
+ * The Find bar itself, the same for every file (F-629): the field, the count, Previous, Next and
+ * Close; Enter for the next match, Shift+Enter for the one before, Escape to close. `note` is one
+ * sentence under it, when what is searched isn't all of the file.
+ */
+export function FindBar({
+  barRef,
+  fieldRef,
+  query,
+  count,
+  total,
+  note,
+  onQuery,
+  onStep,
+  onClose,
+}: {
+  barRef?: RefObject<HTMLDivElement | null>;
+  fieldRef: RefObject<HTMLInputElement | null>;
+  query: string;
+  count: string;
+  total: number;
+  note: string | null;
+  onQuery: (query: string) => void;
+  onStep: (by: number) => void;
+  onClose: () => void;
+}) {
+  return (
     <div
       ref={barRef}
       className="reader-find"
@@ -238,26 +304,20 @@ function ReaderFindBar({
           ref={fieldRef}
           type="text"
           value={query}
-          onChange={(event) => {
-            const words = event.target.value;
-            queryRef.current = words;
-            setQuery(words);
-            setCurrent(0);
-            search(words);
-          }}
+          onChange={(event) => onQuery(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key !== "Enter") return;
+            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
             event.preventDefault();
-            step(event.shiftKey ? -1 : 1);
+            onStep(event.shiftKey ? -1 : 1);
           }}
           placeholder="Find in this file"
           aria-label="Find in this file"
-          aria-describedby={partial ? "reader-find-part" : undefined}
+          aria-describedby={note ? "reader-find-part" : undefined}
           autoComplete="off"
           spellCheck={false}
         />
         <span className="find-count" role="status" aria-live="polite">
-          {findCount(query, found, current)}
+          {count}
         </span>
         <button
           type="button"
@@ -266,7 +326,7 @@ function ReaderFindBar({
           aria-label="Previous match"
           title="Previous match (Shift+Enter)"
           disabled={total === 0}
-          onClick={() => step(-1)}
+          onClick={() => onStep(-1)}
         >
           <ArrowUpIcon />
         </button>
@@ -277,7 +337,7 @@ function ReaderFindBar({
           aria-label="Next match"
           title="Next match (Enter)"
           disabled={total === 0}
-          onClick={() => step(1)}
+          onClick={() => onStep(1)}
         >
           <ArrowDownIcon />
         </button>
@@ -292,9 +352,9 @@ function ReaderFindBar({
           <CloseIcon />
         </button>
       </div>
-      {partial && (
+      {note && (
         <p className="reader-find-part" id="reader-find-part">
-          {PART_SHOWN}
+          {note}
         </p>
       )}
     </div>
