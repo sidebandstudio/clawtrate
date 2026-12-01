@@ -139,6 +139,7 @@ for (const size of [WIDE, PHONE]) {
       page,
     }) => {
       await inPane(page);
+      await expect(body(page).getByRole("button", { name: "Fit" })).toBeVisible();
       await body(page).focus();
       for (const name of ["Fit", "Actual size", "Open larger"]) {
         await page.keyboard.press("Tab");
@@ -153,6 +154,7 @@ for (const size of [WIDE, PHONE]) {
       await page.keyboard.press("Enter");
       const close = viewer(page).getByRole("button", { name: "Close" });
       await expect(close).toBeFocused();
+      await expect(viewer(page).getByRole("button", { name: "Fit" })).toBeVisible();
       // From Close, the last control, Tab goes round to Fit, then Actual size; Shift+Tab back.
       await page.keyboard.press("Tab");
       await expect(viewer(page).getByRole("button", { name: "Fit" })).toBeFocused();
@@ -222,6 +224,7 @@ test.describe("picture zoom 320", () => {
     const zoom = viewer(page).getByRole("group", { name: "Zoom" });
     const more = viewer(page).getByRole("button", { name: "More" });
     const close = viewer(page).getByRole("button", { name: "Close" });
+    await expect(zoom).toBeVisible();
     await expect(more).toBeVisible();
     const [a, b, c] = await Promise.all(
       [zoom, more, close].map(async (it) => (await it.boundingBox())!),
