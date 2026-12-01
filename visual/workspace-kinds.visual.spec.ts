@@ -7,7 +7,7 @@
 // of it made up.
 import { test, type Page } from "@playwright/test";
 import { KINDS_DISK_TABLE } from "../apps/desktop/src/fixture/files-kinds.ts";
-import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 import { FILES, filesPanel, listed } from "./files-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -116,6 +116,49 @@ for (const size of [WIDE, PHONE]) {
     });
   });
 }
+
+/** The drawing's More: whole and inside the drawing's own box, not placed against the pane. */
+async function moreInside(page: Page, scope: ReturnType<Page["getByTestId"]>) {
+  const preview = scope.locator(".reader-svg");
+  const more = preview.getByRole("button", { name: "More", exact: true });
+  await expect(more).toBeVisible();
+  const [box, button] = [(await preview.boundingBox())!, (await more.boundingBox())!];
+  expect(button.x).toBeGreaterThanOrEqual(box.x);
+  expect(button.y).toBeGreaterThanOrEqual(box.y);
+  expect(button.x + button.width).toBeLessThanOrEqual(box.x + box.width);
+  expect(button.y + button.height).toBeLessThanOrEqual(box.y + box.height);
+}
+
+test.describe("workspace kinds drawing's More", () => {
+  test.use(contextFor(PHONE, "dark"));
+
+  test("F-637: at phone width a drawing's More sits inside the drawing, from Files and handed over", async ({
+    page,
+  }) => {
+    await openData(page);
+    await show(page, "usage.svg", ".reader-svg img");
+    await drawing(page);
+    await moreInside(page, reader(page));
+    // The same view, for a drawing a bot handed over.
+    await openFixture(page, `scene=artifact-kinds&${OTTO_DISK}&panel=closed`, "dark");
+    const opener = page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText("loop-map.svg", { exact: true }) })
+      .locator(".bot-file-open");
+    await opener.scrollIntoViewIfNeeded();
+    await opener.click();
+    const handed = page.getByTestId("artifact-reader");
+    await expect(handed).toHaveAttribute("data-body", "svg");
+    await expect
+      .poll(() =>
+        handed
+          .locator(".reader-svg img")
+          .evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth),
+      )
+      .toBe(320);
+    await moreInside(page, handed);
+  });
+});
 
 test.describe("workspace kinds light 1440", () => {
   test.use(contextFor(WIDE, "light"));
