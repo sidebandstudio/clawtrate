@@ -282,7 +282,7 @@ const watchTask = () =>
     return key;
   }));
 
-test("F-139 F-142: a bot opens a scripted loopback page in its own browser; the Computer tab shows nothing until Watch, then the page live, full window on Open", async ({
+test("F-139 F-142: a bot opens a scripted loopback page in its own browser; opening the Computer tab shows the page live by itself, full window on Open", async ({
   browser,
 }) => {
   await watchTask();
