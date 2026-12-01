@@ -834,6 +834,8 @@ async function main(): Promise<void> {
   const notifications = startNotifications({
     system: systemNotifierFor(SETUP.kind, () => ({
       show(text, events) {
+        // No notifications on this system: `show` would do nothing and say nothing.
+        if (!Notification.isSupported()) return null;
         const shown = new Notification({ title: text.title, body: text.body });
         shown.on("click", events.chosen);
         shown.on("show", events.shown);

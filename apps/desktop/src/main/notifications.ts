@@ -32,27 +32,21 @@ import {
 } from "@clawtrate/core";
 
 /**
- * One system notification: shown at once; the events say what became of it. `closed` takes
- * Electron's details as they come: on Windows, `reason` is "timedOut" when the banner went to
- * Action Center.
+ * One system notification: shown at once; the events say what became of it. Null when the
+ * system shows nothing and will say nothing of it, so nothing is kept for it.
  */
 export type SystemNotifier = {
   show(
     text: { title: string; body: string },
-    events: {
-      chosen(): void;
-      shown(): void;
-      failed(): void;
-      closed(details?: { reason?: string }): void;
-    },
-  ): { close(): void };
+    events: { chosen(): void; shown(): void; failed(): void; closed(): void },
+  ): { close(): void } | null;
 };
 
 /** A notification kept for its choice; `up` once the system has made it. */
 type Kept = { handle: { close(): void } | null; up: boolean; gone: boolean };
 
 /** Shows nothing and says nothing of the system: every launch but a person's own packaged app. */
-export const NO_SYSTEM_NOTIFICATIONS: SystemNotifier = { show: () => ({ close: () => {} }) };
+export const NO_SYSTEM_NOTIFICATIONS: SystemNotifier = { show: () => null };
 
 /**
  * The system's notifications only for a person's own packaged app (`production`, as setup
@@ -231,14 +225,20 @@ export function startNotifications(options: {
   let showing: string | null = null;
   let pending: NoticeTarget | null = null;
   let loaded = false;
-  // The notifications shown and not yet chosen, closed or failed, the oldest first. Kept so each
-  // stays alive for its choice. Past `MAX_NOTICES_SHOWN` the oldest that is up is closed.
+  // The notifications shown and not yet chosen, closed or failed, the oldest first: at most
+  // `MAX_NOTICES_SHOWN`, the oldest that is up closed first. Kept so each stays alive for its
+  // choice.
   //
   // On Windows (Electron 45) the toast is made after `show` returns, and a close before then
-  // misses it: it still comes up. So one is up only once `shown` says so, and the list holds
-  // more than the bound only while toasts wait to be made. A banner that times out stays in
-  // Action Center, so it stays here too, until it is chosen or closed in its turn.
+  // misses it: it still comes up. So one is up only once `shown` says so, and while every one
+  // kept waits to be made, a new notice waits in `waiting` instead. A banner that goes, timed
+  // out or dismissed, leaves its toast in Action Center, so on Windows a closed one stays here
+  // until it is chosen or closed in its turn.
   const shown: Kept[] = [];
+  // At most `MAX_NOTICES_SHOWN`, the oldest dropped first: a system that never answers holds
+  // that many notices and that many handles, no more.
+  const waiting: TaskNotice[] = [];
+  let stopped = false;
   const platform = platformOf(options.platform);
   const windows = platform === "win32";
   const snapshot = (): NotificationsSnapshot => ({
@@ -257,6 +257,8 @@ export function startNotifications(options: {
     const at = shown.indexOf(kept);
     if (at !== -1) shown.splice(at, 1);
   };
+  // A new one fits once one kept is up: that one is closed for it.
+  const room = () => shown.length < MAX_NOTICES_SHOWN || shown.some((each) => each.up);
   const trim = () => {
     while (shown.length > MAX_NOTICES_SHOWN) {
       const at = shown.findIndex((each) => each.up);
@@ -264,8 +266,17 @@ export function startNotifications(options: {
       shown.splice(at, 1)[0]!.handle!.close();
     }
   };
+  const next = () => {
+    while (waiting.length > 0 && room()) show(waiting.shift()!);
+  };
 
   const show = (notice: TaskNotice) => {
+    if (stopped) return;
+    if (!room()) {
+      waiting.push(notice);
+      if (waiting.length > MAX_NOTICES_SHOWN) waiting.shift();
+      return;
+    }
     const target: NoticeTarget = {
       gatewayId: notice.gatewayId,
       botId: notice.botId,
@@ -284,24 +295,33 @@ export function startNotifications(options: {
       {
         chosen: () => {
           done();
+          if (stopped) return;
           pending = target;
           options.chosen();
         },
         shown: () => {
           kept.up = true;
+          // Made after the host stopped: closed now that a close reaches it.
+          if (stopped) {
+            done();
+            kept.handle?.close();
+            return;
+          }
           setSystem("on");
-          trim();
+          next();
         },
         failed: () => {
           done();
+          if (stopped) return;
           setSystem("off");
+          next();
         },
-        closed: (details) => {
-          if (!windows || details?.reason !== "timedOut") done();
+        closed: () => {
+          if (!windows) done();
         },
       },
     );
-    if (kept.gone) return;
+    if (handle === null || kept.gone) return;
     kept.handle = handle;
     shown.push(kept);
     trim();
@@ -454,9 +474,15 @@ export function startNotifications(options: {
       return target && noticeStillOpens(target, options.current()) ? target : null;
     },
     stop(): void {
+      stopped = true;
       early = null;
+      waiting.splice(0);
       notifier.stop();
-      for (const kept of shown.splice(0)) kept.handle!.close();
+      // One not made yet is closed once it is (`shown`): a close now would miss it.
+      for (const kept of shown.filter((each) => each.up)) {
+        forget(kept);
+        kept.handle!.close();
+      }
     },
   };
 }
