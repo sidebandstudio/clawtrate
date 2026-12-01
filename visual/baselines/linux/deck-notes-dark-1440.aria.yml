@@ -111,6 +111,9 @@
     - button "Back to this task's files"
     - heading "crew-talk.pptx" [level=3]
     - button "About crew-talk.pptx"
+    - text: Slide
+    - textbox "Slide of 3": "2"
+    - text: of 3
     - button "Find in this file"
     - button "Download crew-talk.pptx"
     - button "Show in the whole window"
@@ -143,8 +146,5 @@
         - paragraph: – Two boards of the same width
         - paragraph: • Put up a new sign at the ridge top
         - paragraph: • Walk the loop again in July
-    - text: Slide
-    - textbox "Slide of 3": "2"
-    - text: of 3
   - status
 - status

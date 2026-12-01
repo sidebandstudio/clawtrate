@@ -1,17 +1,30 @@
 // A presentation a bot hands over, in the reader (F-652): read off the page's thread once its bytes
 // are in, then drawn as its slides in one continuous scroll, each a card at the deck's own shape with
-// its text, pictures and tables at their places, its notes under it. The slide you are on shows in
-// the PDF viewer's own indicator, which can be typed to go to another; Page Up, Page Down, Home and
-// End move between slides. The slides sit in `.reader-preview > .md`, as a report's text does, so
-// Find and the place a file reopens at work on them. A read answered after the reader moved on is
-// dropped.
+// its text, pictures and tables at their places, its notes under it. As the PDF viewer does, the
+// slides scroll in a viewer that fills the pane's height, and the slide you are on shows in the PDF
+// viewer's own indicator: in the reader's head when the viewer is at least 440 pixels wide and the
+// head holds it, else in a slim row under the slides, never over them. It can be typed to go to
+// another slide; Page Up, Page Down, Home and End move between slides, and the file reopens at the
+// slide it was read at. The slides sit in `.reader-preview > .md`, as a report's text does, so
+// Find works on them. A read answered after the reader moved on is dropped.
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
 import { OpenablePicture } from "../../PictureViewer.tsx";
 import type { ArtifactPhase } from "../ArtifactReader.tsx";
 import { pictureAddresses } from "../docx/DocxView.tsx";
 import { readInWorker, type OfficeWorker } from "../docx/worker.ts";
-import { PageWhere } from "../PdfPages.tsx";
+import { PageWhere, useFillHeight, type PdfZoom } from "../PdfPages.tsx";
+import { indicatorPlace } from "../pdf-view.ts";
+import { keepPage, keptPage, type Top } from "../read-places.ts";
 import type { Deck, Para, Shape, Slide } from "./pptx.ts";
 import { PPTX_WORDS } from "./words.ts";
 import "./pptx.css";
@@ -185,43 +198,110 @@ function SlideView({
   );
 }
 
-/** The deck: its line of what it leaves out, its slides, and the slide you are on. */
-export function PptxBody({ deck, name }: { deck: Deck; name: string }) {
+/** The slide at the top of `scroller`, and how far down it the top is. */
+function slideAt(scroller: HTMLElement, slides: HTMLElement[]): Top {
+  const edge = scroller.getBoundingClientRect().top + 1;
+  let at = 0;
+  slides.forEach((slide, index) => {
+    if (slide.getBoundingClientRect().top <= edge) at = index;
+  });
+  const box = slides[at]?.getBoundingClientRect();
+  const within =
+    box && box.height > 0 ? Math.min(1, Math.max(0, (edge - box.top) / box.height)) : 0;
+  return { at, within };
+}
+
+/**
+ * The deck: its line of what it leaves out, its slides in a viewer of their own, and the slide you
+ * are on, in the head's `slot` (the PDF's page field's place) when there is room.
+ */
+export function PptxBody({
+  deck,
+  name,
+  slot = null,
+  place = null,
+}: {
+  deck: Deck;
+  name: string;
+  slot?: HTMLElement | null;
+  place?: PdfZoom["place"];
+}) {
   const pictures = useMemo(() => pictureAddresses(deck.pictures), [deck]);
+  const viewerRef = useRef<HTMLDivElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const [current, setCurrent] = useState(0);
+  const [width, setWidth] = useState(0);
   const shown = deck.slides.length;
+  useFillHeight(viewerRef);
 
-  // The slide at the top of the reader's view, as the person scrolls.
-  useEffect(() => {
-    const list = listRef.current;
-    const scroller = list?.closest<HTMLElement>(".work-sections");
-    if (!list || !scroller) return;
-    let frame = 0;
-    const onScroll = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        const edge = scroller.getBoundingClientRect().top + 48;
-        const slides = [...list.querySelectorAll<HTMLElement>(":scope > .pptx-slide")];
-        let at = 0;
-        slides.forEach((slide, index) => {
-          if (slide.getBoundingClientRect().top <= edge) at = index;
-        });
-        setCurrent(at);
-      });
-    };
-    scroller.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      cancelAnimationFrame(frame);
-      scroller.removeEventListener("scroll", onScroll);
-    };
+  const slidesOf = () => [
+    ...(listRef.current?.querySelectorAll<HTMLElement>(":scope > .pptx-slide") ?? []),
+  ];
+
+  // The viewer's width decides where the slide you are on shows, as the PDF viewer's does.
+  useLayoutEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    setWidth(viewer.clientWidth);
+    const observer = new ResizeObserver(([entry]) =>
+      setWidth(Math.round(entry?.contentRect.width ?? viewer.clientWidth)),
+    );
+    observer.observe(viewer);
+    return () => observer.disconnect();
   }, []);
+
+  /** Where the last jump to a slide left the scroll: a scroll event there is the jump's own. */
+  const jumped = useRef<number | null>(null);
+  const keep = (top: Top) => {
+    const at = placeRef.current;
+    if (at) keepPage(at.where, at.version, top);
+  };
+  /** Scroll so slide `to` is at the top, or as near as the scroll goes, and hold it as current. */
+  const scrollTo = (to: number, within = 0) => {
+    const scroller = scrollerRef.current;
+    const slide = slidesOf()[to];
+    if (!scroller || !slide) return;
+    const box = slide.getBoundingClientRect();
+    scroller.scrollTop += box.top - scroller.getBoundingClientRect().top + within * box.height;
+    jumped.current = scroller.scrollTop;
+    setCurrent(to);
+  };
+
+  // Reopened, the deck is at the slide it was read at, for the same content only.
+  const placeRef = useRef(place);
+  const restored = useRef(false);
+  useLayoutEffect(() => {
+    if (restored.current || !scrollerRef.current) return;
+    restored.current = true;
+    const kept = placeRef.current && keptPage(placeRef.current.where, placeRef.current.version);
+    if (kept && kept.at < shown) scrollTo(kept.at, kept.within);
+  });
+
+  // The slide at the top of the viewer as the person scrolls (the last at the scroll's end), kept
+  // as the file's place. A slide asked for holds until the person scrolls on from where it went.
+  const frame = useRef(0);
+  const onScroll = () => {
+    cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => {
+      const scroller = scrollerRef.current;
+      if (!scroller || jumped.current === scroller.scrollTop) return;
+      jumped.current = null;
+      const slides = slidesOf();
+      const end =
+        scroller.scrollHeight > scroller.clientHeight + 1 &&
+        scroller.scrollTop >= scroller.scrollHeight - scroller.clientHeight - 1;
+      const top = end ? { at: slides.length - 1, within: 0 } : slideAt(scroller, slides);
+      setCurrent(top.at);
+      keep(top);
+    });
+  };
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
   const go = (index: number) => {
     const to = Math.max(0, Math.min(shown - 1, index));
-    const slides = listRef.current?.querySelectorAll<HTMLElement>(":scope > .pptx-slide");
-    slides?.[to]?.scrollIntoView({ block: "start" });
-    setCurrent(to);
+    scrollTo(to);
+    keep({ at: to, within: 0 });
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || event.metaKey || event.ctrlKey) return;
@@ -241,6 +321,7 @@ export function PptxBody({ deck, name }: { deck: Deck; name: string }) {
   };
 
   const left = PPTX_WORDS.left(deck.left);
+  const where = <PageWhere current={current} shown={shown} onGo={go} label={PPTX_WORDS.slide} />;
   return (
     <>
       {left && (
@@ -258,32 +339,36 @@ export function PptxBody({ deck, name }: { deck: Deck; name: string }) {
           {PPTX_WORDS.cut}
         </p>
       )}
-      <div className="reader-preview pptx-deck">
-        <div
-          className="md pptx"
-          ref={listRef}
-          role="list"
-          tabIndex={0}
-          aria-label={`${name}, ${deck.totalSlides} slides`}
-          onKeyDown={onKeyDown}
-        >
-          {deck.slides.map((slide, index) => (
-            <SlideView
-              key={index}
-              slide={slide}
-              number={index + 1}
-              total={deck.totalSlides}
-              aspect={deck.aspect}
-              pictures={pictures}
-            />
+      <div className="pdf-viewer pptx-viewer" ref={viewerRef}>
+        <div className="reader-preview pptx-deck" ref={scrollerRef} onScroll={onScroll}>
+          <div
+            className="md pptx"
+            ref={listRef}
+            role="list"
+            tabIndex={0}
+            aria-label={`${name}, ${deck.totalSlides} slides`}
+            onKeyDown={onKeyDown}
+          >
+            {deck.slides.map((slide, index) => (
+              <SlideView
+                key={index}
+                slide={slide}
+                number={index + 1}
+                total={deck.totalSlides}
+                aspect={deck.aspect}
+                pictures={pictures}
+              />
+            ))}
+          </div>
+        </div>
+        {/* The slide you are on never covers a slide: in the head when it has room, else a row here. */}
+        {shown > 1 &&
+          (indicatorPlace(width) === "head" && slot ? (
+            createPortal(where, slot)
+          ) : (
+            <div className="pdf-where-row">{where}</div>
           ))}
-        </div>
       </div>
-      {shown > 1 && (
-        <div className="pdf-where-row pptx-where">
-          <PageWhere current={current} shown={shown} onGo={go} label={PPTX_WORDS.slide} />
-        </div>
-      )}
     </>
   );
 }

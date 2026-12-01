@@ -111,6 +111,9 @@
     - button "Back to this task's files"
     - heading "rota-briefing.pptx" [level=3]
     - button "About rota-briefing.pptx"
+    - text: Slide
+    - textbox "Slide of 3": "1"
+    - text: of 3
     - button "Find in this file"
     - button "Download rota-briefing.pptx"
     - button "Show in the whole window"
@@ -139,8 +142,5 @@
         - paragraph: • Saw and drill
         - paragraph: • Screws
         - paragraph: – Ask for the long ones
-    - text: Slide
-    - textbox "Slide of 3": "1"
-    - text: of 3
   - status
 - status

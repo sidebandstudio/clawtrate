@@ -111,6 +111,9 @@
     - button "Back to this task's files"
     - heading "repairs-report.pptx" [level=3]
     - button "About repairs-report.pptx"
+    - text: Slide
+    - textbox "Slide of 2": "1"
+    - text: of 2
     - button "Find in this file"
     - button "Download repairs-report.pptx"
     - button "Show in the whole window"
@@ -154,8 +157,5 @@
               - cell "38.00"
         - paragraph:
           - strong: Total 111.60
-    - text: Slide
-    - textbox "Slide of 2": "1"
-    - text: of 2
   - status
 - status

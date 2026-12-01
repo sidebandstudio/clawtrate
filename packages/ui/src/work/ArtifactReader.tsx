@@ -501,8 +501,10 @@ export function ArtifactView({
     headObserver.current = observer;
   }, []);
   const pdf = content?.body === "pdf" && pdfZoom ? pdfZoom : null;
+  // A deck's slide field takes the PDF's page field's place in the head, and folds as it does.
+  const paged = pdf || (pdfZoom && (content?.pptx?.slides.length ?? 0) > 1);
   const headActions: HeadItem[] = [];
-  if (pdf)
+  if (paged)
     headActions.push({
       id: "page",
       width: 96,
@@ -1086,7 +1088,16 @@ function ArtifactBodyView({
         </div>
       );
     case "pptx":
-      return phase.pptx ? <PptxBody deck={phase.pptx} name={name} /> : null;
+      return phase.pptx ? (
+        <PptxBody
+          // A deck of its own for each file read: its place and the slide it is on are that file's.
+          key={pdfZoom?.place ? `${pdfZoom.place.where.fileKey}:${pdfZoom.place.version}` : name}
+          deck={phase.pptx}
+          name={name}
+          slot={pdfZoom?.slot ?? null}
+          place={pdfZoom?.place ?? null}
+        />
+      ) : null;
     case "xlsx":
       return phase.xlsx ? <XlsxBody workbook={phase.xlsx} name={name} /> : null;
     case "docx":

@@ -77,8 +77,7 @@
     - button "Back to this task's files"
     - heading "rota-briefing.pptx" [level=3]
     - button "About rota-briefing.pptx"
-    - button "Find in this file"
-    - button "Download rota-briefing.pptx"
+    - button "More actions"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"

@@ -105,13 +105,15 @@ for (const size of [WIDE, PHONE]) {
 test.describe("presentation behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("F-652: the slide you are on is the PDF viewer's indicator; Page Down and a typed number move; Find and the picture work on slides", async ({
+  test("F-652: the slide you are on is the PDF viewer's indicator, in the head; Page Down and a typed number move; Find, the picture and reopening at the slide work", async ({
     page,
   }) => {
     await open(page);
     await show(page, "crew-talk.pptx", "pptx");
     const where = reader(page).getByTestId("pdf-page-input");
     await expect(where).toHaveValue("1");
+    // At the reading width it is in the head, as a PDF's page field is, never over the slides.
+    await expect(reader(page).locator(".files-head").getByTestId("pdf-page-input")).toBeVisible();
     await expect(reader(page).locator(".pdf-of")).toHaveText("of 3");
     // Page Down from the slides moves to the next one.
     await reader(page).getByRole("list", { name: "crew-talk.pptx, 3 slides" }).focus();
@@ -120,6 +122,20 @@ test.describe("presentation behaviour", () => {
     // A typed number goes to that slide.
     await where.fill("3");
     await where.press("Enter");
+    await expect(where).toHaveValue("3");
+    // A picture on a slide, from the bytes inside the file, opens larger.
+    await opener(page, "repairs-report.pptx").scrollIntoViewIfNeeded();
+    await opener(page, "repairs-report.pptx").click();
+    const picture = reader(page).getByRole("img", {
+      name: "The fern gully bridge, with its two cracked boards",
+    });
+    expect(await picture.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
+    await picture.click();
+    await expect(page.getByTestId("picture-viewer")).toBeVisible();
+    await page.keyboard.press("Escape");
+    // Opened again, the talk is at the slide it was left at.
+    await opener(page, "crew-talk.pptx").scrollIntoViewIfNeeded();
+    await opener(page, "crew-talk.pptx").click();
     await expect(where).toHaveValue("3");
     // The "i" names its kind; Find marks the slides' text.
     const about = reader(page).getByRole("button", { name: "About crew-talk.pptx" });
@@ -131,16 +147,6 @@ test.describe("presentation behaviour", () => {
     await page.keyboard.type("bridge");
     // On a slide and in its notes.
     await expect(reader(page).locator(".reader-find")).toContainText("1 of 2");
-    await page.keyboard.press("Escape");
-    // A picture on a slide, from the bytes inside the file, opens larger.
-    await opener(page, "repairs-report.pptx").scrollIntoViewIfNeeded();
-    await opener(page, "repairs-report.pptx").click();
-    const picture = reader(page).getByRole("img", {
-      name: "The fern gully bridge, with its two cracked boards",
-    });
-    expect(await picture.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
-    await picture.click();
-    await expect(page.getByTestId("picture-viewer")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(reader(page).locator("script, iframe, object, embed")).toHaveCount(0);
   });

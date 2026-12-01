@@ -99,12 +99,14 @@
   margin: 6px 0 0;
 }
 
-/* The slide you are on, held under the slides as the reader scrolls. */
-.pptx-where {
-  position: sticky;
-  bottom: 0;
-  z-index: 1;
-  background: var(--bg-pane);
+/* The slides' own scroll, in the PDF viewer's box (.pdf-viewer): it fills the pane's height, and
+   the slide you are on is in the head or in the viewer's row under it, never over a slide. */
+.pptx-deck {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px;
 }
 
 /* A slide's table keeps the slide's colours, not the report's muted headings. */

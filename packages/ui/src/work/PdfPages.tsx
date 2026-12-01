@@ -141,7 +141,7 @@ export function PdfPages({
 }
 
 /** The viewer's height: all that is left of the pane below it, at least `SHORTEST`. */
-function useFillHeight(ref: RefObject<HTMLElement | null>) {
+export function useFillHeight(ref: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
     const element = ref.current;
     const outer = element ? scrollerOf(element) : null;
