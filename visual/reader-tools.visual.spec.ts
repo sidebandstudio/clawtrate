@@ -165,6 +165,28 @@ test.describe("reader tools behaviour", () => {
     await expect(wrapLines(page)).toBeVisible();
   });
 
+  test("F-629 F-632: after a jump, with Find open, a workspace report's Outline opens under Find's bar and Find's field takes a press", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "cleanup-report.md");
+    await outline(page).click();
+    await reader(page).getByRole("menuitem", { name: "What is left, level 2" }).click();
+    await findButton(page).click();
+    await expect(field(page)).toBeFocused();
+    await outline(page).click();
+    const menu = reader(page).getByRole("menu", { name: "Outline" });
+    await expect(menu).toBeVisible();
+    const [bar, opened] = await Promise.all([
+      reader(page).getByTestId("reader-find").boundingBox(),
+      menu.boundingBox(),
+    ]);
+    expect(opened!.y).toBeGreaterThanOrEqual(bar!.y + bar!.height);
+    await field(page).click();
+    await expect(field(page)).toBeFocused();
+    await expect(menu).toBeHidden();
+  });
+
   test("F-630: Wrap's choice made in one reader holds in the other", async ({ page }) => {
     await open(page);
     await show(page, "free_space.py");

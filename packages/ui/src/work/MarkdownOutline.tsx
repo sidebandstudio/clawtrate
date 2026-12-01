@@ -40,6 +40,39 @@ const MAX_LIST = 420;
 const MIN_LIST = 120;
 const EDGE = 8;
 
+/** Room between what is held at the top and the list opened under it, in pixels. */
+const OVER_GAP = 4;
+
+/** How far Find's bar reaches under the held title row while it is open; 0 when it is closed. */
+function findBelow(inside: Element): number {
+  const find = inside.closest(".reader")?.querySelector<HTMLElement>(".reader-find");
+  return find ? find.offsetHeight + parseFloat(getComputedStyle(find).marginBottom || "0") : 0;
+}
+
+/**
+ * Cap `list` at `cap` pixels on a whole row: as tall as its rows that fit whole, with its padding,
+ * so no row is cut at its edge. When rows remain past that, it says so (`data-more`), and its
+ * scrollbar shows.
+ */
+function fitWholeRows(list: HTMLElement, cap: number): void {
+  list.style.maxHeight = "none";
+  const box = list.getBoundingClientRect();
+  const style = getComputedStyle(list);
+  const after = parseFloat(style.paddingBottom || "0") + parseFloat(style.borderBottomWidth || "0");
+  let fit = box.height;
+  if (box.height > cap) {
+    // Its padding and border alone, then each row that fits whole under them.
+    fit = parseFloat(style.paddingTop || "0") + parseFloat(style.borderTopWidth || "0") + after;
+    for (const row of list.children) {
+      const bottom = row.getBoundingClientRect().bottom - box.top + after;
+      if (bottom > cap) break;
+      fit = bottom;
+    }
+  }
+  list.style.maxHeight = `${fit}px`;
+  list.toggleAttribute("data-more", list.scrollHeight > list.clientHeight + 0.5);
+}
+
 const reducedMotion = () =>
   globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
@@ -161,19 +194,21 @@ function OutlineControl({
     const list = listRef.current;
     const body = bodyRef.current;
     if (list && body) {
+      // Under the held title row, it starts under Find's bar too while that is open.
+      if (over) list.style.top = `calc(100% + ${findBelow(body) + OVER_GAP}px)`;
       const top = list.getBoundingClientRect().top;
       const reader = body.closest(".reader")?.getBoundingClientRect().bottom ?? Infinity;
       const view = scrollerOf(body).getBoundingClientRect().bottom;
       // Half the view at most, so the text it moves down still shows under it.
       const half = scrollerOf(body).clientHeight / 2;
       const room = Math.min(reader, view) - top - EDGE;
-      list.style.maxHeight = `${Math.max(MIN_LIST, Math.min(MAX_LIST, half, room))}px`;
+      fitWholeRows(list, Math.max(MIN_LIST, Math.min(MAX_LIST, half, room)));
     }
     (
       list?.querySelector<HTMLElement>('[aria-current="location"]') ??
       list?.querySelector<HTMLElement>(".menu-item")
     )?.focus();
-  }, [open, bodyRef]);
+  }, [open, bodyRef, over]);
 
   // A press outside the list and the control closes it, with nothing changed, once the pointer is
   // released: a selection being made by dragging goes on undisturbed, and is kept.

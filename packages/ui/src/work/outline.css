@@ -79,3 +79,10 @@
   margin: 0;
   box-shadow: var(--shadow-pop);
 }
+
+/* Rows remain past the last whole one shown: the scrollbar shows, so it is seen there is more. */
+.reader .menu.reader-outline-list[data-more] {
+  overflow-y: scroll;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}

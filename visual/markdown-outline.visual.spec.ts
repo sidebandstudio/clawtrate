@@ -253,6 +253,46 @@ test.describe("markdown outline head", () => {
   });
 });
 
+/** The open list's rows: whether it ends on a whole one, and whether it shows there are more. */
+const rows = (page: Page) =>
+  page.evaluate(() => {
+    const list = document.querySelector<HTMLElement>(".reader-outline-list")!;
+    const style = getComputedStyle(list);
+    const row = list.querySelector("li")!.getBoundingClientRect().height;
+    const inner =
+      list.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    const whole = Math.abs(inner / row - Math.round(inner / row)) * row <= 0.5;
+    return {
+      whole,
+      shown: Math.round(inner / row),
+      more: list.scrollHeight > list.clientHeight + 0.5,
+      flagged: list.hasAttribute("data-more"),
+      scrollbar: style.overflowY,
+    };
+  });
+
+for (const size of [SMALL, PHONE, WIDE])
+  test.describe(`markdown outline rows ${size.name}`, () => {
+    test.use({ ...contextFor(size, "dark"), reducedMotion: "reduce" });
+
+    test("F-632: the open list ends on a whole row, and its scrollbar shows when rows remain", async ({
+      page,
+    }) => {
+      for (const name of ["garden-plan.md", "plant-index.md"]) {
+        await open(page);
+        await show(page, name, "markdown");
+        await control(page).click();
+        await expect(list(page)).toBeVisible();
+        const at = await rows(page);
+        expect(at.whole, `${name}: a whole number of rows (${at.shown})`).toBe(true);
+        expect(at.flagged).toBe(at.more);
+        if (at.more) expect(at.scrollbar).toBe("scroll");
+        // 200 headings are always more than fit.
+        if (name === "plant-index.md") expect(at.more).toBe(true);
+      }
+    });
+  });
+
 test.describe("markdown outline light 1440", () => {
   test.use({ ...contextFor(WIDE, "light"), reducedMotion: "reduce" });
 
@@ -569,6 +609,34 @@ test.describe("markdown outline behaviour", () => {
     });
     expect(gap).toBeGreaterThanOrEqual(0);
     expect(gap).toBeLessThanOrEqual(24);
+  });
+
+  test("F-629 F-632: after a jump, with Find open, the Outline opens under Find's bar and Find's field takes a press", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "garden-plan.md", "markdown");
+    await control(page).click();
+    await items(page).filter({ hasText: "Rain barrel" }).click();
+    await reader(page).getByRole("button", { name: "Find in this file" }).click();
+    const field = reader(page).getByRole("textbox", { name: "Find in this file" });
+    await expect(field).toBeFocused();
+    await control(page).click();
+    await expect(list(page)).toBeVisible();
+    const [bar, opened] = await Promise.all([
+      reader(page).getByTestId("reader-find").boundingBox(),
+      list(page).boundingBox(),
+    ]);
+    expect(opened!.y).toBeGreaterThanOrEqual(bar!.y + bar!.height);
+    expect(opened!.y + opened!.height).toBeLessThanOrEqual(
+      (await page.locator(".work-sections").boundingBox())!.y +
+        (await page.locator(".work-sections").boundingBox())!.height,
+    );
+    expect((await rows(page)).whole).toBe(true);
+    // Nothing of the list is over the field: a press there lands in it.
+    await field.click();
+    await expect(field).toBeFocused();
+    await expect(list(page)).toBeHidden();
   });
 
   test("F-632: the copied text of the report is the same with the outline used", async ({
