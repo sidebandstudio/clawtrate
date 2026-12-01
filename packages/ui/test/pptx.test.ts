@@ -3,6 +3,7 @@
 // the slide), within bounds, and nothing in it is fetched or run. The decks are made up
 // (pptx-fixtures.ts).
 import {
+  MAX_PICTURE_BYTES,
   MAX_PPTX_CHARS,
   MAX_PPTX_GROUP_NESTING,
   MAX_PPTX_PICTURES,
@@ -14,7 +15,7 @@ import { deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { bodyOf, typeWords } from "../src/work/artifact.ts";
 import { contentPhase } from "../src/work/ArtifactReader.tsx";
-import { contrast, readPptx, readable, type Shape } from "../src/work/pptx/pptx.ts";
+import { contrast, readPptx, readable, type Deck, type Shape } from "../src/work/pptx/pptx.ts";
 import { readPptxPhase } from "../src/work/pptx/PptxBody.tsx";
 import { PPTX_WORDS } from "../src/work/pptx/words.ts";
 import { zip } from "./docx-fixtures.ts";
@@ -50,6 +51,46 @@ const textOf = (shape: Shape | undefined) =>
     ? shape.paras.map((para) => para.runs.map((run) => run.text).join("")).join(" / ")
     : "";
 const near = (a: number, b: number) => expect(a).toBeCloseTo(b, 2);
+
+/**
+ * What a deck hands the page, counted as the reader charges it: one for each object (a slide, a
+ * shape, a paragraph, a line break, a table row or cell, a note) and one for each character
+ * (runs, bullets, cells, notes, a picture's text). It must stay within `MAX_PPTX_CHARS`.
+ */
+function posted(deck: Deck): number {
+  let n = 0;
+  for (const slide of deck.slides) {
+    n += 1;
+    for (const note of slide.notes) n += 1 + note.length;
+    for (const shape of slide.shapes) {
+      n += 1;
+      if (shape.kind === "text")
+        for (const para of shape.paras) {
+          n += 1 + (para.bullet?.length ?? 0);
+          for (const run of para.runs) n += run.text === "\n" ? 1 : run.text.length;
+        }
+      else if (shape.kind === "table")
+        for (const row of shape.rows) {
+          n += 1;
+          for (const cell of row) n += 1 + cell.length;
+        }
+      else n += shape.alt.length;
+    }
+  }
+  return n;
+}
+/** A text box at the slide's corner whose text body is `body`, as written. */
+const raw = (body: string, lstStyle = "") =>
+  `<p:sp><p:nvSpPr><p:cNvPr id="71" name="raw"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(0, 0, 10, 10)}</p:spPr><p:txBody><a:bodyPr/><a:lstStyle>${lstStyle}</a:lstStyle>${body}</p:txBody></p:sp>`;
+/** A table at the slide's corner whose rows are `rows`, as written. */
+const rawTable = (rows: string) =>
+  `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="72" name="t"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="10" cy="10"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>${rows}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
+const slidesOf = (shapes: string[]) =>
+  readPptx(
+    zip(
+      deckFiles({ slides: shapes.map((each) => ({ layout: 1 as const, shapes: each })), deflate }),
+    ),
+  );
 
 describe("a presentation read into slides", () => {
   it("F-652: a talk gives text placed by its layout, sized by its master, with bullets at their levels, and its notes", async () => {
@@ -151,6 +192,13 @@ describe("a presentation read into slides", () => {
     expect(typeWords("crew-talk.pptx", null)).toBe("Presentation");
   });
 
+  it("F-652: on a middle grey neither the app's black nor white reads on, the better of pure black and white does", () => {
+    expect(contrast("#000000", "#777777")).toBeGreaterThan(contrast("#ffffff", "#777777"));
+    expect(readable(null, "#777777")).toBe("#000000");
+    expect(readable(null, "#ffffff")).toBe("#1a1a1a");
+    expect(readable(null, "#1f3a5f")).toBe("#ffffff");
+  });
+
   it("F-652: text the file colours keeps its colour only where it reads", () => {
     expect(readable("#2f6fb0", "#ffffff")).toBe("#2f6fb0");
     expect(readable("#eeeeee", "#ffffff")).toBe("#1a1a1a");
@@ -178,8 +226,8 @@ describe("a presentation, bounded", () => {
     expect(many.slides[0]!.shapes).toHaveLength(MAX_PPTX_SHAPES);
     expect(many.cut).toBe(true);
     const long = await one(box(xfrm(0, 0, 10, 10), p(r("x".repeat(MAX_PPTX_CHARS + 10)))));
-    // The paragraph counts as one character, its text the rest.
-    expect(textOf(long.slides[0]!.shapes[0])).toHaveLength(MAX_PPTX_CHARS - 1);
+    // The slide, the shape and the paragraph count one each, its text the rest.
+    expect(textOf(long.slides[0]!.shapes[0])).toHaveLength(MAX_PPTX_CHARS - 3);
     expect(long.cut).toBe(true);
     const pictures = await one(
       Array.from({ length: MAX_PPTX_PICTURES + 1 }, () => pic("rP", "p", xfrm(0, 0, 10, 10))).join(
@@ -322,4 +370,94 @@ describe("a presentation in the reader", () => {
     );
     await expect(readPptx(doctype)).rejects.toThrow();
   });
+});
+
+describe("what a presentation's worker hands the page", () => {
+  it("F-652: line breaks cost one each: a deck of nothing but line breaks is cut within the budget", async () => {
+    const breaks = raw(`<a:p>${r("a")}${"<a:br/>".repeat(600_000)}</a:p>`);
+    const deck = await slidesOf([breaks, breaks]);
+    expect(posted(deck)).toBeLessThanOrEqual(MAX_PPTX_CHARS);
+    expect(deck.cut).toBe(true);
+  }, 180_000);
+
+  it("F-652: a bullet's text is charged: numbered paragraphs past the budget are cut", async () => {
+    const numbered = '<a:lvl1pPr><a:buAutoNum type="arabicPeriod"/></a:lvl1pPr>';
+    const deck = await slidesOf([raw(p(r("a")).repeat(150_000), numbered)]);
+    const shape = deck.slides[0]!.shapes[0];
+    expect(shape?.kind === "text" && shape.paras[1]!.bullet).toBe("2.");
+    expect(posted(deck)).toBeLessThanOrEqual(MAX_PPTX_CHARS);
+    expect(deck.cut).toBe(true);
+  }, 180_000);
+
+  it("F-652: a table's rows cost one each, and its cells, empty or not", async () => {
+    const rows = await slidesOf([
+      rawTable("<a:tr/>".repeat(600_000)),
+      rawTable("<a:tr/>".repeat(600_000)),
+    ]);
+    expect(posted(rows)).toBeLessThanOrEqual(MAX_PPTX_CHARS);
+    expect(rows.cut).toBe(true);
+    const cell = `<a:tr>${"<a:tc/>".repeat(600_000)}</a:tr>`;
+    const cells = await slidesOf([rawTable(cell), rawTable(cell)]);
+    expect(posted(cells)).toBeLessThanOrEqual(MAX_PPTX_CHARS);
+    expect(cells.cut).toBe(true);
+  }, 240_000);
+
+  it("F-652: each shape, each slide, each note and a picture's text cost too", async () => {
+    // Text up to near the budget, then shapes that would cost nothing: empty tables and pictures
+    // with long text of their own.
+    const nearly = box(xfrm(0, 0, 10, 10), p(r("x".repeat(MAX_PPTX_CHARS - 2_000))));
+    const shapes =
+      Array.from({ length: 100 }, () => pic("rP", "a".repeat(500), xfrm(0, 0, 10, 10))).join("") +
+      rawTable("").repeat(300);
+    const deck = await readPptx(
+      zip(
+        deckFiles({
+          slides: [
+            { layout: 1, shapes: nearly },
+            { layout: 1, shapes, media: { rP: "p.png" } },
+          ],
+          media: { "p.png": PNG },
+          deflate,
+        }),
+      ),
+    );
+    expect(posted(deck)).toBeLessThanOrEqual(MAX_PPTX_CHARS);
+    expect(deck.cut).toBe(true);
+  }, 60_000);
+
+  it("F-652: each note costs one more than its text: many short notes past the budget are cut", async () => {
+    const deck = await one(box(xfrm(0, 0, 10, 10), p(r("x".repeat(MAX_PPTX_CHARS - 3_000)))), {
+      slides: [{ layout: 1, shapes: "", notes: Array.from({ length: 2_000 }, () => "y") }],
+    });
+    expect(posted(deck)).toBeLessThanOrEqual(MAX_PPTX_CHARS);
+    expect(deck.cut).toBe(true);
+  }, 60_000);
+
+  it("F-652: a picture is drawn only from a picture's bytes, and only within its bound", async () => {
+    const big = new Uint8Array(MAX_PICTURE_BYTES + 1);
+    big.set(PNG);
+    const deck = await readPptx(
+      zip(
+        deckFiles({
+          slides: [
+            {
+              layout: 1,
+              shapes:
+                pic("rA", "fine", xfrm(0, 0, 10, 10)) +
+                pic("rB", "not a picture", xfrm(0, 0, 10, 10)) +
+                pic("rC", "too large", xfrm(0, 0, 10, 10)),
+              media: { rA: "a.png", rB: "b.png", rC: "c.png" },
+            },
+          ],
+          media: {
+            "a.png": PNG,
+            "b.png": new TextEncoder().encode("<svg onload=alert(1)>"),
+            "c.png": big,
+          },
+          deflate,
+        }),
+      ),
+    );
+    expect(deck.pictures.map((each) => each?.type ?? null)).toEqual(["image/png", null, null]);
+  }, 60_000);
 });

@@ -51,7 +51,7 @@ export type Shape =
     })
   | (Place & { kind: "picture"; picture: number; alt: string })
   | (Place & { kind: "table"; rows: string[][]; size: number; color: string });
-export type Slide = { shapes: Shape[]; background: string; notes: string[]; title: string };
+export type Slide = { shapes: Shape[]; background: string; notes: string[] };
 export type PptxLeft =
   "animations" | "charts" | "diagrams" | "media" | "objects" | "fonts" | "macros";
 export type Deck = {
@@ -123,10 +123,17 @@ export function contrast(a: string, b: string): number {
   return (light + 0.05) / (dark + 0.05);
 }
 
-/** The file's colour for text on `background` where it reads, else the one of black or white that does. */
+/**
+ * The file's colour for text on `background` where it reads; else the app's near black or white,
+ * whichever reads; else, on a middle grey neither reaches, pure black or white, whichever reads
+ * better.
+ */
 export function readable(color: string | null, background: string): string {
   if (color && contrast(color, background) >= 4.5) return color;
-  return contrast(BLACK, background) >= contrast(WHITE, background) ? BLACK : WHITE;
+  const reads = [BLACK, WHITE].filter((each) => contrast(each, background) >= 4.5);
+  if (reads.length)
+    return reads.reduce((a, b) => (contrast(b, background) > contrast(a, background) ? b : a));
+  return contrast("#000000", background) >= contrast(WHITE, background) ? "#000000" : WHITE;
 }
 
 type Theme = { colors: Map<string, string>; map: Map<string, string> };
@@ -288,8 +295,12 @@ class Reader {
     return read;
   }
 
-  /** A run's text, counted against the deck's characters. */
-  /** Room for `n` more characters drawn; past the bound, the deck is cut. */
+  /**
+   * Room for `n` more units of what the worker hands the page; past the bound, the deck is cut.
+   * Every object it posts costs one (a slide, a shape, a paragraph, a line break, a table row or
+   * cell, a note), and every character of text one more (runs, bullets, cells, notes, a
+   * picture's text): one budget, `MAX_PPTX_CHARS`, for the whole deck.
+   */
   count(n: number): boolean {
     if (this.cut) return false;
     if (this.chars + n > MAX_PPTX_CHARS) {
@@ -300,6 +311,7 @@ class Reader {
     return true;
   }
 
+  /** `text` counted against the deck's budget: as much of it as there is room for. */
   charge(text: string): string {
     if (this.cut || text === "") return "";
     if (this.chars + text.length > MAX_PPTX_CHARS) {
@@ -359,7 +371,11 @@ class Reader {
       const runs: Run[] = [];
       for (const r of elements(p)) {
         const name = local(r.name);
-        if (name === "br") runs.push({ text: "\n", size: sizeOf(kid(r, "rPr")), color: BLACK });
+        if (name === "br") {
+          // A line break is something drawn: it costs one, as a paragraph does.
+          if (!this.count(1)) break;
+          runs.push({ text: "\n", size: sizeOf(kid(r, "rPr")), color: BLACK });
+        }
         if (name !== "r" && name !== "fld") continue;
         const rPr = kid(r, "rPr");
         const text = this.charge(
@@ -403,6 +419,8 @@ class Reader {
               : (BULLETS[level] ?? "•");
         }
       }
+      // A bullet's text is drawn text too.
+      if (bullet !== null && !this.count(bullet.length)) bullet = null;
       const algn = first((node) => node.attrs.algn);
       out.push({
         runs,
@@ -445,6 +463,8 @@ class Reader {
           const box = own ?? from.boxes.find(Boolean) ?? null;
           const txBody = kid(node, "txBody");
           if (!box || !txBody) break;
+          // The shape costs one, before its text: a shape of nothing still costs.
+          if (!this.count(1)) return;
           // Text reads against its own box's fill where it has one, else the slide's.
           const fill = fillOf(kid(node, "spPr"), this.theme);
           const paras = this.paras(txBody, from, fill ?? context.background);
@@ -483,8 +503,10 @@ class Reader {
             this.cut = true;
             break;
           }
+          if (!this.count(1)) return;
           this.pictureTargets.push(resolveTarget(context.part, rel.target));
-          const alt = (find(node, "cNvPr")?.attrs.descr ?? "").slice(0, 500);
+          // Its text is drawn text too, for a screen reader and the larger view.
+          const alt = this.charge((find(node, "cNvPr")?.attrs.descr ?? "").slice(0, 500));
           out.push({
             kind: "picture",
             ...placeOf(frame(box), this.size),
@@ -507,6 +529,7 @@ class Reader {
           const uri = data?.attrs.uri ?? "";
           const box = boxOf(kid(node, "xfrm"));
           if (uri.endsWith("/table") && box) {
+            if (!this.count(1)) return;
             const cellText = (tc: XmlNode) =>
               kids(kid(tc, "txBody"), "p")
                 .map((p) =>
@@ -515,10 +538,11 @@ class Reader {
                     .join(""),
                 )
                 .join("\n");
-            // Each cell counts as one character, empty or not, then its text; past the bound the
-            // table ends there.
+            // Each row and each cell counts as one, empty or not, then a cell's text; past the
+            // bound the table ends there.
             const rows: string[][] = [];
             for (const tr of kids(find(data, "tbl"), "tr")) {
+              if (!this.count(1)) break;
               const row: string[] = [];
               for (const tc of kids(tr, "tc")) {
                 if (!this.count(1)) break;
@@ -691,6 +715,9 @@ async function read(bytes: Uint8Array): Promise<Deck> {
   const ids = kids(kid(presentation, "sldIdLst"), "sldId");
   const slides: Slide[] = [];
   for (const id of ids.slice(0, MAX_PPTX_SLIDES)) {
+    // The slide itself is something handed over, charged before what it holds; past the deck's
+    // budget no more slides are handed over, empty or not.
+    if (!reader.count(1)) break;
     const rel = rels.get(id.attrs["r:id"] ?? "");
     if (!rel || rel.external || relKind(rel.type) !== "slide") continue;
     const slidePart = resolveTarget(part, rel.target);
@@ -740,22 +767,12 @@ async function read(bytes: Uint8Array): Promise<Deck> {
               .join(""),
           )
           .join("");
-        // Notes are text drawn too: counted against the deck's characters.
+        // Notes are text drawn too: counted against the deck's budget, each note one more.
         const kept = reader.charge(text);
-        if (kept.trim()) notes.push(kept);
+        if (kept.trim() && reader.count(1)) notes.push(kept);
       }
     }
-    const titleShape = shapes.find((shape) => shape.kind === "text");
-    const title =
-      titleShape?.kind === "text"
-        ? titleShape.paras
-            .flatMap((p) => p.runs)
-            .map((r) => r.text)
-            .join("")
-            .trim()
-            .slice(0, 200)
-        : "";
-    slides.push({ shapes, background, notes, title });
+    slides.push({ shapes, background, notes });
   }
 
   // The pictures inside the file, each read once, only as a type a picture is drawn as.
