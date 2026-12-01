@@ -124,6 +124,12 @@ export function DragEdge({
     cancelAnimationFrame(frame.current);
     frame.current = 0;
     shellRef.current?.removeAttribute("data-resizing");
+    // A frame of the drag may have written a width React never rendered, and the window may have
+    // changed the width shown since the drag began, so the edge says again the width React has
+    // now (#1410). A render of a width kept writes over it.
+    const edge = edgeRef.current;
+    edge?.setAttribute("aria-valuenow", String(width));
+    edge?.setAttribute("aria-valuetext", words(width));
     // The width it was let go at becomes the shell's own; the live override goes either way.
     if (keep && current.now !== current.from) onChange(current.now);
     else onLive?.(null);
@@ -140,10 +146,9 @@ export function DragEdge({
   const cancel = () => {
     const current = stop(false);
     const edge = edgeRef.current;
-    if (!current || !edge) return;
-    edge.setAttribute("aria-valuenow", String(current.from));
-    edge.setAttribute("aria-valuetext", words(current.from));
-    if (edge.hasPointerCapture(current.pointer)) edge.releasePointerCapture(current.pointer);
+    if (current && edge?.hasPointerCapture(current.pointer)) {
+      edge.releasePointerCapture(current.pointer);
+    }
   };
 
   // Taken away mid-drag (the pane closed with the keyboard, or turned into a drawer): nothing is

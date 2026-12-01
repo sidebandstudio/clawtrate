@@ -169,6 +169,104 @@ test.describe("the sidebar's edge and the keyboard, desktop", () => {
     expect(await paneWidth()).toBe(360);
     expect(await keptPane()).toBeNull();
   });
+
+  test("#1410: Escape after the window narrowed mid-drag says the width the sidebar has now, keeps the width kept, and lets go of the pointer", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => localStorage.setItem("clawtrate.railWidth", "400"));
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    expect(await railWidth(page)).toBe(400);
+    const y = await press(page, 380);
+    await expect.poll(() => railWidth(page)).toBe(380);
+    // The window narrows with the button still held: the width kept is fitted to it.
+    await page.setViewportSize({ width: 800, height: 700 });
+    await expect(edge(page)).toHaveAttribute("aria-valuemax", "360");
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".shell")).not.toHaveAttribute("data-resizing");
+    expect(await liveRail(page)).toBe("");
+    expect(await railWidth(page)).toBe(360);
+    await expect(edge(page)).toHaveAttribute("aria-valuenow", "360");
+    await expect(edge(page)).toHaveAttribute("aria-valuetext", "360 pixels");
+    expect(await kept(page)).toBe("400");
+    await watchMoves(page);
+    await page.mouse.move(600, y, { steps: 6 });
+    expect(await moves(page)).not.toContain("edge");
+    await page.mouse.up();
+    expect(await railWidth(page)).toBe(360);
+    expect(await kept(page)).toBe("400");
+    // The width kept is the person's: a wider window gives it back.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect.poll(() => railWidth(page)).toBe(400);
+    await expect(edge(page)).toHaveAttribute("aria-valuenow", "400");
+  });
+
+  test("#1410: on the Work pane's edge too, Escape after the window narrowed mid-drag says the width the pane has now", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => localStorage.setItem("clawtrate.panelWidth", "700"));
+    await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`);
+    const divider = page.getByTestId("panel-edge");
+    const paneWidth = async () =>
+      Math.round((await page.getByTestId("work-panel").boundingBox())!.width);
+    await expect(divider).toHaveAttribute("aria-valuenow", "700");
+    const box = (await divider.boundingBox())!;
+    const y = await press(page, box.x + box.width / 2 + 40, divider);
+    await expect.poll(paneWidth).toBe(660);
+    // Still docked at 1300, where the conversation's minimum leaves the pane 580 px.
+    await page.setViewportSize({ width: 1300, height: WIDE.height });
+    await expect(divider).toHaveAttribute("aria-valuemax", "580");
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".shell")).not.toHaveAttribute("data-resizing");
+    expect(await shellWidth(page, "--panel-width-live")).toBe("");
+    expect(await paneWidth()).toBe(580);
+    await expect(divider).toHaveAttribute("aria-valuenow", "580");
+    await expect(divider).toHaveAttribute("aria-valuetext", "580 pixels");
+    expect(await page.evaluate(() => localStorage.getItem("clawtrate.panelWidth"))).toBe("700");
+    await watchMoves(page);
+    await page.mouse.move(box.x - 60, y, { steps: 4 });
+    expect(await moves(page)).not.toContain("edge");
+    await page.mouse.up();
+    expect(await paneWidth()).toBe(580);
+  });
+
+  test("#1410: let go where it began before the drag's last frame is drawn, the edge says the width the sidebar has", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    // Hold the page's frames, so the drag's writes wait until the test runs them.
+    await page.evaluate(() => {
+      const queued = new Map<number, FrameRequestCallback>();
+      let id = 0;
+      window.requestAnimationFrame = (callback) => {
+        queued.set(++id, callback);
+        return id;
+      };
+      window.cancelAnimationFrame = (each) => void queued.delete(each);
+      (window as unknown as { frame: () => void }).frame = () => {
+        const due = [...queued.values()];
+        queued.clear();
+        for (const callback of due) callback(performance.now());
+      };
+    });
+    const frame = () => page.evaluate(() => (window as unknown as { frame: () => void }).frame());
+    const box = (await edge(page).boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 60, y, { steps: 4 });
+    await frame();
+    await expect(edge(page)).toHaveAttribute("aria-valuenow", "340");
+    await page.mouse.move(x, y, { steps: 4 });
+    // Let go before the frame that would draw the drag back where it began.
+    await page.mouse.up();
+    await expect(page.locator(".shell")).not.toHaveAttribute("data-resizing");
+    expect(await liveRail(page)).toBe("");
+    expect(await railWidth(page)).toBe(280);
+    await expect(edge(page)).toHaveAttribute("aria-valuenow", "280");
+    await expect(edge(page)).toHaveAttribute("aria-valuetext", "280 pixels");
+    expect(await kept(page)).toBeNull();
+  });
 });
 
 // A window 800.8 px wide, as a 1001 px window at 125% draws it: the page is zoomed on every load.
