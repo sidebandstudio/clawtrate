@@ -1,0 +1,44 @@
+/* A diagram written in Markdown (F-639): its picture at its own size, never wider than the text
+   beside it, opening larger on a click; its source behind a small "Source" under it. */
+.md-diagram {
+  margin: 8px 0 12px;
+}
+
+.md-diagram-open {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  cursor: zoom-in;
+}
+
+.md-diagram-open:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 3px;
+}
+
+.md-diagram-open img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.md-diagram-source {
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.md-diagram-source summary {
+  width: max-content;
+  cursor: pointer;
+}
+
+.md-diagram-drawing,
+.md-diagram-why {
+  margin: 8px 0 4px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}

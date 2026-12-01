@@ -639,6 +639,23 @@ export const MAX_PPTX_PICTURES = 100;
 /** The deepest groups of shapes nest in what the pane draws of a slide. */
 export const MAX_PPTX_GROUP_NESTING = 8;
 
+// Diagrams written in Markdown (F-639): a fenced `mermaid` block, drawn by the app's own reader in
+// a worker. Past a bound, a block shows its source with one sentence that says so.
+/** The longest a diagram's source may be, in characters. */
+export const MAX_MERMAID_SOURCE_CHARS = 10_000;
+/** The most diagrams drawn in one document or message; later ones show their source. */
+export const MAX_MERMAID_DIAGRAMS = 10;
+/** The most participants a sequence diagram may have. */
+export const MAX_MERMAID_PARTICIPANTS = 30;
+/** The most messages and notes a sequence diagram may have, all its blocks' included. */
+export const MAX_MERMAID_MESSAGES = 300;
+/** The deepest a diagram's blocks may nest (`loop` inside `alt` inside `par`…). */
+export const MAX_MERMAID_NESTING = 8;
+/** The longest picture a diagram's worker may hand the page, in characters of SVG. */
+export const MAX_MERMAID_SVG_CHARS = 1_000_000;
+/** How long a diagram's drawing may take, in milliseconds: past it, it shows its source. */
+export const MAX_MERMAID_READ_MS = 3_000;
+
 /** How long a Word document's read may take, in milliseconds: past it, it shows no preview. */
 export const MAX_DOCX_READ_MS = 20_000;
 /** The most blocks (headings, paragraphs, list items, tables, page breaks) the pane draws of one. */
