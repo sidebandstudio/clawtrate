@@ -131,6 +131,9 @@
     - button "Copy the text of loop-map.svg"
     - button "Show in the whole window"
     - paragraph: Picture · 910 B
+    - button "Previous file"
+    - text: 11 of 14
+    - button "Next file"
     - paragraph:
       - text: Sent by Otto at 5:22 PM
       - button "Show in chat"

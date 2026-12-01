@@ -100,6 +100,9 @@
     - button "Download survey-scans.pdf"
     - button "Show in the whole window"
     - paragraph: PDF · 32 KB
+    - button "Previous file"
+    - text: 7 of 8
+    - button "Next file"
     - paragraph:
       - text: Sent by Otto at 5:22 PM
       - button "Show in chat"

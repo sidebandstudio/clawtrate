@@ -220,6 +220,7 @@ export function ArtifactReader({
   headingRef,
   wide,
   onWide,
+  steps,
 }: {
   bridge: ClawtrateBridge;
   request: ArtifactRequest;
@@ -231,6 +232,7 @@ export function ArtifactReader({
   headingRef: React.RefObject<HTMLHeadingElement | null>;
   wide: boolean;
   onWide: (wide: boolean) => void;
+  steps?: ReactNode;
 }) {
   const { file } = request;
   const [phase, setPhase] = useState<ArtifactPhase>(() => firstPhase(file));
@@ -257,8 +259,6 @@ export function ArtifactReader({
       generation.current += 1;
     };
   }, [load]);
-  // The whole window ends when the file is closed.
-  useEffect(() => () => onWide(false), [onWide]);
 
   const [actionNote, setActionNote] = useState<string | null>(null);
   const [view, setView] = useState<"preview" | "source">("preview");
@@ -326,6 +326,7 @@ export function ArtifactReader({
         onRetry={load}
         onShowInChat={() => onShowInChat(request.rowId)}
         tools={tools}
+        steps={steps}
         onCannotDraw={() =>
           setPhase((now) =>
             now.status === "content"
@@ -367,6 +368,7 @@ export function ArtifactView({
   onShowInChat,
   onCannotDraw,
   tools,
+  steps,
 }: {
   file: ChatFile;
   bot: string;
@@ -388,6 +390,7 @@ export function ArtifactView({
   onCannotDraw: () => void;
   /** Find and Wrap lines, where the file open has text to find (`ReaderFind.tsx`). */
   tools?: ReaderTools;
+  steps?: ReactNode;
 }) {
   const name = file.name;
   const content = phase.status === "content" ? phase : null;
@@ -446,7 +449,10 @@ export function ArtifactView({
           {wide ? <CollapseIcon /> : <ExpandIcon />}
         </button>
       </div>
-      <p className="reader-meta">{metaLine(file)}</p>
+      <div className="reader-meta-row">
+        <p className="reader-meta">{metaLine(file)}</p>
+        {steps}
+      </div>
       <p className="reader-source">
         <span>
           Sent by {bot}

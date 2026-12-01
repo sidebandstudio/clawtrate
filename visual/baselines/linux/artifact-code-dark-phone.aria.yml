@@ -78,6 +78,9 @@
     - button "Copy the text of disk_sizes.py"
     - button "Show in the whole window"
     - paragraph: Code · 475 B
+    - button "Previous file"
+    - text: 8 of 10
+    - button "Next file"
     - paragraph:
       - text: Sent by Otto at 5:22 PM
       - button "Show in chat"

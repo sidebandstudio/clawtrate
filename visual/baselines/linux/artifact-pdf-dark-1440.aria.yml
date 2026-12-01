@@ -109,6 +109,9 @@
     - button "Download reviews-draft.pdf"
     - button "Show in the whole window"
     - paragraph: PDF · 861 B
+    - button "Previous file" [disabled]
+    - text: 1 of 10
+    - button "Next file"
     - paragraph:
       - text: Sent by Otto at 5:20 PM
       - button "Show in chat"

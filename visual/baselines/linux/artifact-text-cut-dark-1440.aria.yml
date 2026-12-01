@@ -102,6 +102,9 @@
     - button "Copy the text of field-log.txt"
     - button "Show in the whole window"
     - paragraph: Text · 193 KB
+    - button "Previous file"
+    - text: 8 of 8
+    - button "Next file" [disabled]
     - paragraph:
       - text: Sent by Otto at 5:22 PM
       - button "Show in chat"

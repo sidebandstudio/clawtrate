@@ -108,6 +108,9 @@
     - heading "cleanup.log" [level=3]
     - button "Show in the whole window"
     - paragraph: Text · 2 KB
+    - button "Previous file"
+    - text: 10 of 10
+    - button "Next file" [disabled]
     - paragraph:
       - text: Sent by Otto at 5:22 PM
       - button "Show in chat"

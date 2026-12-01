@@ -95,6 +95,9 @@
     - button "Download trail-tone.wav"
     - button "Show in the whole window"
     - paragraph: Recording · 12 KB
+    - button "Previous file"
+    - text: 12 of 14
+    - button "Next file"
     - paragraph:
       - text: Sent by Otto at 5:22 PM
       - button "Show in chat"

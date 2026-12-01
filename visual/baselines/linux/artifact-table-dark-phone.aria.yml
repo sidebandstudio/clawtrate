@@ -98,6 +98,9 @@
     - button "Copy the text of loop-stops.csv"
     - button "Show in the whole window"
     - paragraph: CSV · 219 B
+    - button "Previous file"
+    - text: 7 of 14
+    - button "Next file"
     - paragraph:
       - text: Sent by Otto at 5:22 PM
       - button "Show in chat"

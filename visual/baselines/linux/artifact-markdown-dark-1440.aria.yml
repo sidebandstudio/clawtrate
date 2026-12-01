@@ -111,6 +111,9 @@
     - button "Copy the text of disk-report.md"
     - button "Show in the whole window"
     - paragraph: Markdown · 136 B
+    - button "Previous file"
+    - text: 7 of 10
+    - button "Next file"
     - paragraph:
       - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
