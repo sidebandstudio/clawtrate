@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import { TRAIL_LOG } from "../../../apps/desktop/src/fixture/bot-tables.ts";
 import { tableOf } from "../src/work/table.ts";
 import {
+  copyIsPart,
   inRange,
   markdownField,
   markdownTable,
@@ -118,6 +119,22 @@ describe("F-636: the whole table as a Markdown table", () => {
     const lines = markdownTable(first!, part).split("\n");
     expect(lines).toHaveLength(MAX_TABLE_ROWS + 1);
     expect(lines.at(-1)).toBe(`| ${MAX_TABLE_ROWS - 1} | ${MAX_TABLE_ROWS - 2} |`);
+  });
+});
+
+describe("F-636: a copy of part of the file says so", () => {
+  it("F-636: cut by rows or by columns alone, a copy is of part of the file", () => {
+    const wide = tableOf(
+      Array.from({ length: 3 }, () =>
+        Array.from({ length: MAX_TABLE_COLUMNS + 1 }, (_, at) => `c${at}`).join(","),
+      ).join("\n"),
+      ",",
+    );
+    expect(wide.columns).toBe(MAX_TABLE_COLUMNS);
+    expect(copyIsPart(wide, false)).toBe(true);
+    const whole = tableOf(TRAIL_LOG, ",");
+    expect(copyIsPart(whole, false)).toBe(false);
+    expect(copyIsPart(whole, true)).toBe(true);
   });
 });
 

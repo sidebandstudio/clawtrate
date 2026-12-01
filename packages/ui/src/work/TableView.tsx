@@ -21,6 +21,7 @@ import { ArrowDownIcon, ArrowUpIcon, CopyIcon, SearchIcon } from "../icons.tsx";
 import { Menu, type MenuEntry } from "../Menu.tsx";
 import type { Table } from "./table.ts";
 import {
+  copyIsPart,
   inRange,
   markdownTable,
   rangeText,
@@ -36,6 +37,11 @@ import "./table-view.css";
 
 /** Said after the range's size when the reader shows only part of the file. */
 export const PART_SHOWN_WORDS = "in the part shown";
+
+/** The room kept under the table for a range's row ("3 rows, 2 columns", Copy cells). */
+const RANGE_ROOM = 48;
+/** The shortest the table's own scroll is made to fit the pane. */
+const SHORTEST_TABLE = 200;
 
 const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
 
@@ -83,7 +89,9 @@ export function TableView({
     row: Math.min(active.row, shown.length - 1),
     column: Math.min(active.column, width - 1),
   };
-  const sizeWords = range && `${rangeWords(range)}${partial ? ` ${PART_SHOWN_WORDS}` : ""}`;
+  // A copy is of part of the file when the reader drew only some of its rows or of its columns.
+  const cut = copyIsPart(table, partial);
+  const sizeWords = range && `${rangeWords(range)}${cut ? ` ${PART_SHOWN_WORDS}` : ""}`;
 
   /** A new order or filter moves every row: the range goes with them. */
   const reorder = () => setRange(null);
@@ -110,6 +118,25 @@ export function TableView({
     const right = box.scrollLeft + box.clientWidth < box.scrollWidth - 1;
     setMore((now) => (now.left === left && now.right === right ? now : { left, right }));
   };
+  // The table's own scroll ends inside the pane, with room under it for the range's row while
+  // there is one: the row never stands over a cell.
+  const hasRange = range !== null;
+  useLayoutEffect(() => {
+    const box = scrollRef.current;
+    const pane = box?.closest<HTMLElement>(".work-sections");
+    if (!box || !pane || typeof ResizeObserver === "undefined") return;
+    const fit = () => {
+      const view = pane.getBoundingClientRect();
+      const foot = parseFloat(getComputedStyle(pane).paddingBottom) || 0;
+      const above = box.getBoundingClientRect().top - view.top + pane.scrollTop;
+      const room = view.height - foot - above - (hasRange ? RANGE_ROOM : 0);
+      box.style.maxHeight = `${Math.max(SHORTEST_TABLE, Math.floor(room))}px`;
+    };
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(pane);
+    return () => watch.disconnect();
+  }, [hasRange]);
   // The pane's width, a filter and a sort all change what is out of view sideways.
   useLayoutEffect(measure, [shown]);
   useEffect(() => {
@@ -257,7 +284,7 @@ export function TableView({
     );
   };
 
-  const reordered = partial || query !== "" || sort !== null;
+  const reordered = cut || query !== "" || sort !== null;
   /** A choice closes the menu, focus back on Copy table, and then copies. */
   const chosen = (copy: () => void) => () => {
     menu?.focus();
@@ -342,85 +369,86 @@ export function TableView({
           )}
         </div>
       </div>
-      <div
-        className="table-grid"
-        ref={gridRef}
-        data-more-left={more.left || undefined}
-        data-more-right={more.right || undefined}
-      >
+      <div className="table-area" ref={gridRef}>
         <div
-          className="artifact-table"
-          data-testid="artifact-table"
-          ref={scrollRef}
-          onScroll={measure}
+          className="table-grid"
+          data-more-left={more.left || undefined}
+          data-more-right={more.right || undefined}
         >
-          <table
-            role="grid"
-            aria-multiselectable="true"
-            aria-label={name}
-            onKeyDown={onKeyDown}
-            data-selecting={range !== null || undefined}
+          <div
+            className="artifact-table"
+            data-testid="artifact-table"
+            ref={scrollRef}
+            onScroll={measure}
           >
-            <thead>
-              <tr>
-                {head.map((cell, column) => {
-                  const way = sort?.column === column ? sort.direction : undefined;
-                  return (
-                    <th key={column} scope="col" aria-sort={way}>
-                      <button
-                        type="button"
-                        className="table-sort"
-                        data-head={column}
-                        tabIndex={here.row < 0 && here.column === column ? 0 : -1}
-                        aria-label={cell.trim() ? undefined : `Column ${column + 1}`}
-                        onFocus={() => setActive({ row: -1, column })}
-                        onClick={() => {
-                          setSort((now) => nextSort(now, column));
-                          reorder();
-                        }}
-                      >
-                        <span>{cell}</span>
-                        {way === "ascending" ? (
-                          <ArrowUpIcon />
-                        ) : way === "descending" ? (
-                          <ArrowDownIcon />
-                        ) : null}
-                      </button>
-                    </th>
-                  );
-                })}
-              </tr>
-            </thead>
-            <tbody onPointerDown={onPointerDown} onPointerOver={onPointerOver}>
-              {shown.map(({ cells, at }, row) => (
-                <tr key={at}>
-                  {cells.map((cell, column) => {
-                    const selected = inRange(range, row, column);
+            <table
+              role="grid"
+              aria-multiselectable="true"
+              aria-label={name}
+              onKeyDown={onKeyDown}
+              data-selecting={range !== null || undefined}
+            >
+              <thead>
+                <tr>
+                  {head.map((cell, column) => {
+                    const way = sort?.column === column ? sort.direction : undefined;
                     return (
-                      <td
-                        key={column}
-                        role="gridcell"
-                        data-cell={`${row}:${column}`}
-                        aria-selected={selected}
-                        tabIndex={here.row === row && here.column === column ? 0 : -1}
-                        onFocus={() => setActive({ row, column })}
-                      >
-                        {cell}
-                      </td>
+                      <th key={column} scope="col" aria-sort={way}>
+                        <button
+                          type="button"
+                          className="table-sort"
+                          data-head={column}
+                          tabIndex={here.row < 0 && here.column === column ? 0 : -1}
+                          aria-label={cell.trim() ? undefined : `Column ${column + 1}`}
+                          onFocus={() => setActive({ row: -1, column })}
+                          onClick={() => {
+                            setSort((now) => nextSort(now, column));
+                            reorder();
+                          }}
+                        >
+                          <span>{cell}</span>
+                          {way === "ascending" ? (
+                            <ArrowUpIcon />
+                          ) : way === "descending" ? (
+                            <ArrowDownIcon />
+                          ) : null}
+                        </button>
+                      </th>
                     );
                   })}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-          {shown.length === 0 && query !== "" && (
-            <p className="table-none" data-testid="table-none">
-              {NO_ROWS}
-              <button type="button" className="link-button" onClick={clear}>
-                Clear filter
-              </button>
-            </p>
-          )}
+              </thead>
+              <tbody onPointerDown={onPointerDown} onPointerOver={onPointerOver}>
+                {shown.map(({ cells, at }, row) => (
+                  <tr key={at}>
+                    {cells.map((cell, column) => {
+                      const selected = inRange(range, row, column);
+                      return (
+                        <td
+                          key={column}
+                          role="gridcell"
+                          data-cell={`${row}:${column}`}
+                          aria-selected={selected}
+                          tabIndex={here.row === row && here.column === column ? 0 : -1}
+                          onFocus={() => setActive({ row, column })}
+                        >
+                          {cell}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {shown.length === 0 && query !== "" && (
+              <p className="table-none" data-testid="table-none">
+                {NO_ROWS}
+                <button type="button" className="link-button" onClick={clear}>
+                  Clear filter
+                </button>
+              </p>
+            )}
+          </div>
         </div>
         {range && (
           <div className="table-selection" data-testid="table-selection">

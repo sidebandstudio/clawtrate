@@ -140,33 +140,21 @@
   min-width: 0;
 }
 
-/* It stands over the table's foot, or over the foot of the view while the table runs past it. */
+/* A range's row has its own place under the table, never over a cell. */
 .table-selection {
-  position: sticky;
-  bottom: 12px;
-  z-index: 2;
-  box-sizing: border-box;
-  height: 44px;
-  width: fit-content;
-  margin: -54px 10px 10px auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  max-width: calc(100% - 20px);
-  padding: 6px 6px 6px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  background: var(--bg-raised);
-  box-shadow: var(--shadow-pop);
+  justify-content: flex-end;
+  gap: 4px 12px;
+  min-height: 40px;
+  margin-top: 8px;
   font-size: var(--text-sm);
   color: var(--text-muted);
 }
 
 .table-selection span {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .table-selection .button {
@@ -179,10 +167,11 @@
   margin-left: auto;
 }
 
+/* The choices open beside the button, over the filter row and what is above it, never the cells. */
 .table-copy-menu {
   position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
+  bottom: 0;
+  right: calc(100% + 6px);
   z-index: 20;
   min-width: 220px;
 }
@@ -196,7 +185,7 @@
   top: 0;
   bottom: 0;
   z-index: 1;
-  width: 28px;
+  width: 64px;
   pointer-events: none;
   opacity: 0;
 }
@@ -204,13 +193,13 @@
 .table-grid::before {
   left: 0;
   border-radius: var(--radius-md) 0 0 var(--radius-md);
-  background: linear-gradient(to right, var(--bg-bubble), transparent);
+  background: linear-gradient(to right, var(--bg-bubble) 10%, transparent);
 }
 
 .table-grid::after {
   right: 0;
   border-radius: 0 var(--radius-md) var(--radius-md) 0;
-  background: linear-gradient(to left, var(--bg-bubble), transparent);
+  background: linear-gradient(to left, var(--bg-bubble) 10%, transparent);
 }
 
 .table-grid[data-more-left]::before,
@@ -219,5 +208,5 @@
 }
 
 .table-reader .artifact-table {
-  scroll-padding: 48px 32px 0;
+  scroll-padding: 48px 68px 0;
 }

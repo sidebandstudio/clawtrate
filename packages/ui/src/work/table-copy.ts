@@ -4,6 +4,7 @@
 // starts with `=`, `+`, `-` or `@` is copied as it stands: it is the person's own file.
 
 import { MAX_COPY_CELLS } from "@clawtrate/core";
+import type { Table } from "./table.ts";
 
 /** A cell by its place in the rows the table shows now (not the file's), and its column. */
 export type CellAt = { row: number; column: number };
@@ -36,6 +37,13 @@ export function rangeWords(range: CellRange): string {
   const { top, bottom, left, right } = rectOf(range);
   return `${plural(bottom - top + 1, "row")}, ${plural(right - left + 1, "column")}`;
 }
+
+/**
+ * Whether what the table copies is part of the file: the reader drew only its first rows
+ * (`rowsCut`), or only its first columns.
+ */
+export const copyIsPart = (table: Table, rowsCut: boolean) =>
+  rowsCut || table.widest > table.columns;
 
 /** Whether a copy of `rows` by `columns` cells passes `MAX_COPY_CELLS`. */
 export const tooManyCells = (rows: number, columns: number) => rows * columns > MAX_COPY_CELLS;

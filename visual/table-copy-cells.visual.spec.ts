@@ -314,7 +314,7 @@ test.describe("table copy cells behaviour", () => {
     for (let step = 0; step < 4; step += 1) await page.keyboard.press("ArrowRight");
     await expect(cell(page, 0, 4)).toBeFocused();
     const [box, focused] = [await frame(page).boundingBox(), await cell(page, 0, 4).boundingBox()];
-    expect(focused!.x + focused!.width).toBeLessThanOrEqual(box!.x + box!.width - 28);
+    expect(focused!.x + focused!.width).toBeLessThanOrEqual(box!.x + box!.width - 64);
     // A table that fits has no fade.
     await open(page);
     await show(page, "trail-log.csv");
@@ -322,5 +322,19 @@ test.describe("table copy cells behaviour", () => {
     const fits = await scroller(page).evaluate((box) => box.scrollWidth <= box.clientWidth);
     expect(fits).toBe(true);
     await expect.poll(fades).toEqual({ left: "0", right: "0" });
+  });
+
+  test("F-636: the range's row has its own place under the table, in view, and Copy table opens clear of the cells", async ({
+    page,
+  }) => {
+    await open(page, "artifact-kinds");
+    await show(page, "readings.csv");
+    await drag(page, [1, 1], [3, 2]);
+    const [table, bar] = [await scroller(page).boundingBox(), await pill(page).boundingBox()];
+    expect(bar!.y).toBeGreaterThanOrEqual(table!.y + table!.height);
+    expect(bar!.y + bar!.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+    await copyTable(page).click();
+    const menu = await page.getByRole("menu", { name: "Copy table" }).boundingBox();
+    expect(menu!.y + menu!.height).toBeLessThanOrEqual(table!.y);
   });
 });
