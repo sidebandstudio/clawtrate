@@ -58,7 +58,7 @@ import {
   HAND_OFF_HIDDEN,
   HAND_OFF_PARTNER,
 } from "./scenarios.ts";
-import { IMAGE_READY_REPLY, NO_REPLY_WRITTEN, startedTaskReply } from "./scripts.ts";
+import { NO_REPLY_WRITTEN, replyArrived, startedTaskReply, UNKNOWN_SENDER } from "./scripts.ts";
 import { FILES_BOT, PICTURE_PATH, trailMap } from "./seed-files.ts";
 import {
   ATTACH_CODE,
@@ -4470,8 +4470,9 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
         if (shape().pictureSentTurn) {
           // 2026.11.13 then runs one more turn of its own in the task, under the task's
           // completion key alone: the same report with the picture taken out and a note that
-          // the gateway already sent it. The scripted bot answers it as it answers any finished
-          // image task, with no picture to name.
+          // the gateway already sent it. The report comes as data (one JSON string) beside the
+          // header of a message from another session, so the scripted bot reads it as a reply
+          // from a session that is no bot's, not as a finished image task.
           const id = `image_generate:${task}:ok`;
           await h
             .op("plain")
@@ -4488,8 +4489,8 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
           after.expectCalls([]);
           after.expectEnd("final", null);
           same(
-            after.finalText().trim(),
-            IMAGE_READY_REPLY,
+            after.finalText(),
+            replyArrived(UNKNOWN_SENDER),
             "the text of the turn after the picture",
           );
           const history = await h
