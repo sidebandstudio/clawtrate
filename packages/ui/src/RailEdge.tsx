@@ -153,16 +153,24 @@ export function DragEdge({
   // The window or tab changed mid-drag (#1464): the button can then be let go where the edge never
   // hears of it. The drag ends where it is, as though let go there, and the edge lets go of the
   // pointer, so the next press goes where it is pressed and ⌘B folds again.
-  const endDrag = useRef(end);
+  const endDrag = useRef<(pointerId: number) => void>(() => {});
   useLayoutEffect(() => {
-    endDrag.current = end;
+    endDrag.current = (pointerId) => {
+      // A frame of the drag may have written a width React never rendered, and a drag back where
+      // it began renders nothing, so the edge first says again the width React has. A render of
+      // the width the drag ends at writes over it.
+      const edge = edgeRef.current;
+      edge?.setAttribute("aria-valuenow", String(width));
+      edge?.setAttribute("aria-valuetext", words(width));
+      // `end` reads only the pointer's id.
+      end({ pointerId } as PointerEvent<HTMLDivElement>);
+    };
   });
   useEffect(() => {
     const away = () => {
       const current = drag.current;
       if (!current) return;
-      // `end` reads only the pointer's id.
-      endDrag.current({ pointerId: current.pointer } as PointerEvent<HTMLDivElement>);
+      endDrag.current(current.pointer);
       const edge = edgeRef.current;
       if (edge?.hasPointerCapture(current.pointer)) edge.releasePointerCapture(current.pointer);
     };

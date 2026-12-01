@@ -2,7 +2,8 @@
 // outside the window, and the page hears no pointerup, pointercancel or lostpointercapture, so the
 // drag ends as the window loses focus or the page is hidden, where it was. Back in the window, ⌘B
 // folds, the first press lands where it is pressed, and another drag starts from the width the
-// first one left.
+// first one left. The Work pane's edge is the same edge. A step of the drag whose frame isn't drawn
+// yet when the window goes leaves the separator saying the width the pane really has.
 //
 // Native or simulated: the window's focus is the browser's own. Playwright's focus emulation, which
 // keeps every page focused, is turned off, and the window is minimised and restored over CDP, so
@@ -60,6 +61,7 @@ async function nativeWindow(page: Page) {
       await expect(shell(page)).toHaveAttribute("data-resizing", "true");
       return y;
     },
+    press: (x: number, y: number) => mouse("mousePressed", x, y, true),
     move: (x: number, y: number, down: boolean) => mouse("mouseMoved", x, y, down),
     release: (x: number, y: number) => mouse("mouseReleased", x, y, false),
     /** A press and release where nothing moved first. */
@@ -90,6 +92,44 @@ const visibility = (page: Page, hidden: boolean) =>
     else delete (document as { visibilityState?: string }).visibilityState;
     document.dispatchEvent(new Event("visibilitychange"));
   }, hidden);
+
+/**
+ * The page's frames held in a queue, in place of its own requestAnimationFrame, so a step of the
+ * drag can be left undrawn. `run` draws what waits as one frame.
+ */
+async function holdFrames(page: Page) {
+  await page.evaluate(() => {
+    const held = new Map<number, FrameRequestCallback>();
+    let last = 1_000_000;
+    const cancel = window.cancelAnimationFrame.bind(window);
+    window.requestAnimationFrame = (callback) => {
+      held.set(++last, callback);
+      return last;
+    };
+    window.cancelAnimationFrame = (id) => {
+      if (!held.delete(id)) cancel(id);
+    };
+    (window as unknown as { heldFrames: typeof held }).heldFrames = held;
+  });
+  return {
+    waiting: () =>
+      page.evaluate(
+        () => (window as unknown as { heldFrames: Map<number, unknown> }).heldFrames.size,
+      ),
+    run: () =>
+      page.evaluate(() => {
+        const held = (window as unknown as { heldFrames: Map<number, FrameRequestCallback> })
+          .heldFrames;
+        const callbacks = [...held.values()];
+        held.clear();
+        for (const callback of callbacks) callback(performance.now());
+      }),
+  };
+}
+
+/** The shell's live override of a width while its edge is dragged, or "" when there is none. */
+const live = (page: Page, variable: "--rail-live" | "--panel-width-live") =>
+  shell(page).evaluate((element, variable) => element.style.getPropertyValue(variable), variable);
 
 test.describe("the sidebar's edge when the window changes mid-drag, desktop", () => {
   test.use(contextFor(WIDE, "dark"));
@@ -186,5 +226,105 @@ test.describe("the sidebar's edge when the window changes mid-drag, desktop", ()
     const box = (await field.boundingBox())!;
     await native.click(box.x + 20, box.y + box.height / 2);
     await expect(field).toBeFocused();
+  });
+  test("#1464: native blur with the drag's last frame not drawn: back where it began, the sidebar is at 280 and its separator says 280, in number and in words", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    const native = await nativeWindow(page);
+    const frames = await holdFrames(page);
+    const box = (await edge(page).boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await native.press(x, y);
+    await native.move(x + 60, y, true);
+    await frames.run();
+    expect(await railWidth(page)).toBe(340);
+    await expect(edge(page)).toHaveAttribute("aria-valuenow", "340");
+    // Back where it began; that step's frame waits, so the separator still says 340.
+    await native.move(x, y, true);
+    expect(await frames.waiting()).toBeGreaterThan(0);
+    await expect(edge(page)).toHaveAttribute("aria-valuenow", "340");
+    await native.away();
+    expect(await railWidth(page)).toBe(280);
+    await expect(edge(page)).toHaveAttribute("aria-valuenow", "280");
+    await expect(edge(page)).toHaveAttribute("aria-valuetext", "280 pixels");
+    expect(await live(page, "--rail-live")).toBe("");
+    expect(await kept(page)).toBeNull();
+    expect(await edge(page).evaluate((element) => element.hasPointerCapture(1))).toBe(false);
+    // The waiting frame was given up: drawing frames now changes nothing.
+    await frames.run();
+    await expect(edge(page)).toHaveAttribute("aria-valuenow", "280");
+    await native.back();
+    await expect(edge(page)).toBeFocused();
+  });
+});
+
+test.describe("the Work pane's edge when the window changes mid-drag, desktop", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  const divider = (page: Page) => page.getByRole("separator", { name: "Work pane width" });
+  const paneWidth = async (page: Page) =>
+    Math.round((await page.getByTestId("work-panel").boundingBox())!.width);
+  const keptPane = (page: Page) =>
+    page.evaluate(() => localStorage.getItem("clawtrate.panelWidth"));
+
+  /** Open the Work pane, hold the page's frames, and press its edge's middle. */
+  async function pressDivider(page: Page) {
+    await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`);
+    expect(await paneWidth(page)).toBe(360);
+    const native = await nativeWindow(page);
+    const frames = await holdFrames(page);
+    const box = (await divider(page).boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await native.press(x, y);
+    return { native, frames, x, y };
+  }
+
+  test("#1464: simulated hidden page with the drag's last frame not drawn: back where it began, the pane is at 360 and its separator says 360, in number and in words", async ({
+    page,
+  }) => {
+    const { native, frames, x, y } = await pressDivider(page);
+    await native.move(x - 60, y, true);
+    await frames.run();
+    expect(await paneWidth(page)).toBe(420);
+    await expect(divider(page)).toHaveAttribute("aria-valuenow", "420");
+    await native.move(x, y, true);
+    expect(await frames.waiting()).toBeGreaterThan(0);
+    await expect(divider(page)).toHaveAttribute("aria-valuenow", "420");
+    await visibility(page, true);
+    expect(await paneWidth(page)).toBe(360);
+    await expect(divider(page)).toHaveAttribute("aria-valuenow", "360");
+    await expect(divider(page)).toHaveAttribute("aria-valuetext", "360 pixels");
+    expect(await live(page, "--panel-width-live")).toBe("");
+    expect(await keptPane(page)).toBeNull();
+    await expect(shell(page)).not.toHaveAttribute("data-resizing");
+    expect(await divider(page).evaluate((element) => element.hasPointerCapture(1))).toBe(false);
+    await visibility(page, false);
+    await frames.run();
+    await expect(divider(page)).toHaveAttribute("aria-valuenow", "360");
+    await expect(divider(page)).toBeFocused();
+  });
+
+  test("#1464: native blur with the drag's last frame not drawn, at a new width: the pane keeps 440 and its separator says 440, in number and in words", async ({
+    page,
+  }) => {
+    const { native, frames, x, y } = await pressDivider(page);
+    await native.move(x - 60, y, true);
+    await frames.run();
+    await expect(divider(page)).toHaveAttribute("aria-valuenow", "420");
+    await native.move(x - 80, y, true);
+    expect(await frames.waiting()).toBeGreaterThan(0);
+    await native.away();
+    expect(await paneWidth(page)).toBe(440);
+    await expect(divider(page)).toHaveAttribute("aria-valuenow", "440");
+    await expect(divider(page)).toHaveAttribute("aria-valuetext", "440 pixels");
+    expect(await live(page, "--panel-width-live")).toBe("");
+    expect(await keptPane(page)).toBe("440");
+    await frames.run();
+    await expect(divider(page)).toHaveAttribute("aria-valuenow", "440");
+    await native.back();
+    await expect(divider(page)).toBeFocused();
   });
 });
