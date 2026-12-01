@@ -1090,8 +1090,81 @@
 }
 
 /* The pages: one scroll both ways, wider than the pane only inside it. */
+.pdf-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* The strip of pages in the whole window (#1370, PdfStrip.tsx): small pages in a column of their
+   own beside the document, the page being read outlined in the accent. */
+.pdf-strip {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 104px;
+  border-right: 1px solid var(--border);
+}
+
+.pdf-strip-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.pdf-strip-pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 12px 0;
+  list-style: none;
+}
+
+.pdf-thumb {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.pdf-thumb:hover {
+  background: var(--bg-hover);
+}
+
+.pdf-thumb:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -2px;
+}
+
+.pdf-thumb-canvas {
+  display: block;
+  border-radius: 2px;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.pdf-thumb[aria-current="page"] {
+  color: var(--accent);
+}
+
+.pdf-thumb[aria-current="page"] .pdf-thumb-canvas {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
 .pdf-scroll {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;

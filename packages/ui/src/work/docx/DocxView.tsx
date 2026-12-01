@@ -128,13 +128,29 @@ function Blocks({ blocks, pictures }: { blocks: Block[]; pictures: Array<string 
   });
 }
 
+/**
+ * Each picture's address, made once for each picture inside the file however often the document
+ * shows it: the same bytes, shown ten times, are one address, not ten.
+ */
+export function pictureAddresses(
+  pictures: Array<{ type: string; bytes: Uint8Array } | null>,
+  address: (type: string, bytes: Uint8Array) => string = bytesAddress,
+): Array<string | null> {
+  const made = new Map<Uint8Array, string>();
+  return pictures.map((picture) => {
+    if (!picture) return null;
+    let url = made.get(picture.bytes);
+    if (url === undefined) {
+      url = address(picture.type, picture.bytes);
+      made.set(picture.bytes, url);
+    }
+    return url;
+  });
+}
+
 /** The document, drawn; its notes at the end. */
 export function DocxView({ doc }: { doc: DocxDocument }) {
-  // Each picture's address made once from the bytes inside the file.
-  const pictures = useMemo(
-    () => doc.pictures.map((picture) => picture && bytesAddress(picture.type, picture.bytes)),
-    [doc],
-  );
+  const pictures = useMemo(() => pictureAddresses(doc.pictures), [doc]);
   return (
     <div className="md docx">
       <Blocks blocks={doc.blocks} pictures={pictures} />

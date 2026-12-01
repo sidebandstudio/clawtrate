@@ -61,7 +61,8 @@ export class PdfSearch {
   private texts: Array<string | undefined>;
   private cut = new Set<number>();
   private kept = 0;
-  private full = false;
+  /** The first page past the budget, from 0: it and every page after it are not searched. */
+  private cutAt: number | null = null;
   private run_ = 0;
   private reading: PageRead | null = null;
 
@@ -121,9 +122,11 @@ export class PdfSearch {
     };
     const step = async () => {
       for (let page = 0; page < this.pages; page += 1) {
+        // Cut by its page, not by whether the budget was ever reached: a page before the cut that
+        // couldn't be read is read again, and the pages kept before it are searched.
+        if (this.cutAt !== null && page >= this.cutAt) break;
         let text = this.texts[page];
         if (text === undefined) {
-          if (this.full) break;
           const reading = this.read(page);
           this.reading = reading;
           let got: { text: string; cut: boolean } | null;
@@ -144,8 +147,8 @@ export class PdfSearch {
           text = foldCase(got.text);
           if (got.cut) this.cut.add(page);
           if (this.kept + text.length > this.budget) {
-            // Past the budget: this page is not kept, and no page after it is read.
-            this.full = true;
+            // Past the budget: this page is not kept, and no page from it on is searched.
+            this.cutAt = page;
             break;
           }
           this.texts[page] = text;
