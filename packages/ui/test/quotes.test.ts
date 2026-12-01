@@ -160,10 +160,10 @@ describe("Ask about this", () => {
       }),
     );
     expect(html).toBe(
-      '<blockquote class="sent-quote" data-testid="sent-quote">' +
+      '<div class="sent-quotes"><blockquote class="sent-quote" data-testid="sent-quote">' +
         '<p class="sent-quote-from">disk-report.md · lines 3–4 · cut to its first 1,000 characters</p>' +
-        '<p class="sent-quote-text">&lt;b&gt;Photos&lt;/b&gt;: 212 GB\nBackups: 96 GB</p>' +
-        '</blockquote><div class="bubble">Why so large?</div>',
+        '<p class="sent-quote-text" data-code="true">&lt;b&gt;Photos&lt;/b&gt;: 212 GB\nBackups: 96 GB</p>' +
+        '</blockquote></div><div class="bubble">Why so large?</div>',
     );
     // A message of passages alone has no bubble; one with none is its words as ever.
     expect(
@@ -174,5 +174,34 @@ describe("Ask about this", () => {
     expect(renderToStaticMarkup(createElement(QuotedText, { text: "> just a quote", words }))).toBe(
       '<div class="bubble">&gt; just a quote</div>',
     );
+  });
+
+  it("draws a passage from the code view as code, one from rendered Markdown as words, and a message's passages as one group", () => {
+    const words = (rest: string) => createElement("div", { className: "bubble" }, rest);
+    const html = renderToStaticMarkup(
+      createElement(QuotedText, {
+        text: composedText(
+          [],
+          [
+            passage("The volume is 82% full.", null),
+            { ...passage("def sizes(root):\n    out = []", "lines 6–7"), title: "disk_sizes.py" },
+            { ...passage("print(total)", "line 15"), title: "disk_sizes.py" },
+          ],
+          "Which frees the most?",
+        ),
+        words,
+      }),
+    );
+    // One group: every passage starts at its left edge.
+    expect(html.match(/<div class="sent-quotes">/g)).toHaveLength(1);
+    expect(html.indexOf('<div class="sent-quotes">')).toBe(0);
+    const texts = [
+      ...html.matchAll(/<p class="sent-quote-text"( data-code="true")?>([^<]*)<\/p>/g),
+    ];
+    expect(texts.map(([, code, text]) => [code !== undefined, text])).toEqual([
+      [false, "The volume is 82% full."],
+      [true, "def sizes(root):\n    out = []"],
+      [true, "print(total)"],
+    ]);
   });
 });

@@ -46,21 +46,33 @@ export function QuoteChips({
   );
 }
 
-/** A person's text: its passages, then what `words` draws of the rest, if any is left. */
+/** A passage that names its line or lines came from the code view: it is drawn as code. */
+const fromCode = (where: string | null) => where !== null && /^lines? /.test(where);
+
+/**
+ * A person's text: its passages, one group with one left edge, then what `words` draws of the
+ * rest, if any is left.
+ */
 export function QuotedText({ text, words }: { text: string; words: (rest: string) => ReactNode }) {
   const { quotes, words: rest } = splitQuotes(text);
   return (
     <>
-      {quotes.map((quote, index) => (
-        <blockquote className="sent-quote" data-testid="sent-quote" key={index}>
-          <p className="sent-quote-from">
-            {[quote.title, quote.where, quote.cut ? QUOTE_CUT_WORDS : null]
-              .filter(Boolean)
-              .join(" · ")}
-          </p>
-          <p className="sent-quote-text">{quote.text}</p>
-        </blockquote>
-      ))}
+      {quotes.length > 0 && (
+        <div className="sent-quotes">
+          {quotes.map((quote, index) => (
+            <blockquote className="sent-quote" data-testid="sent-quote" key={index}>
+              <p className="sent-quote-from">
+                {[quote.title, quote.where, quote.cut ? QUOTE_CUT_WORDS : null]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+              <p className="sent-quote-text" data-code={fromCode(quote.where) || undefined}>
+                {quote.text}
+              </p>
+            </blockquote>
+          ))}
+        </div>
+      )}
       {rest.trim() ? words(rest) : null}
     </>
   );

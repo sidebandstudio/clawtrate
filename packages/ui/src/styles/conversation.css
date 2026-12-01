@@ -804,11 +804,21 @@ div.status-line:hover {
   color: var(--text-muted);
 }
 
-/* A passage a sent message quoted: a quiet block above the words, on their side. */
-.sent-quote {
+/* The passages a sent message quoted: one group above the words, on their side, as wide as its
+   widest, so every passage starts at one left edge. */
+.sent-quotes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   width: fit-content;
   max-width: min(78%, 560px);
   margin: 4px 0 2px auto;
+}
+
+/* One passage: a quiet block. */
+.sent-quote {
+  min-width: 0;
+  margin: 0;
   padding: 2px 0 2px 10px;
   border-left: 2px solid var(--border-strong);
   font-size: var(--text-sm);
@@ -832,6 +842,12 @@ div.status-line:hover {
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
+}
+
+/* From the code view: the code font, its leading spaces kept; a long line wraps in the block. */
+.sent-quote-text[data-code] {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
 }
 
 .attachments-note {

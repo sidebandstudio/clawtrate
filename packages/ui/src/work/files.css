@@ -1061,11 +1061,15 @@
   position: relative;
 }
 
+/* A ring in the pane's own colour sets it apart from the text it stands over: no letter beneath
+   shows at its rounded edge. */
 .ask-about-this,
 .ask-note {
   position: absolute;
   z-index: 2;
-  box-shadow: var(--shadow-raised);
+  box-shadow:
+    0 0 0 4px var(--bg-pane),
+    var(--shadow-raised);
 }
 
 .ask-note {
