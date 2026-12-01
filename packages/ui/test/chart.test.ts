@@ -265,6 +265,20 @@ describe("#1370 F-640: what the review held", () => {
     });
     expect(finiteGeometry(chartLayout(bars, 600, measure))).toBe(true);
     expect(chartLayout(bars, 600, measure)).not.toBeNull();
+    // Worked divided first: a line from the most negative number a cell holds to the most positive.
+    const ends = [
+      ["-1e308", "1"],
+      ["1e308", "2"],
+    ];
+    const wideLine = chartLayout(
+      chartData(["X", "Y"], ends, columnKinds(ends, 2), { kind: "line", x: 0, values: [1] }),
+      600,
+      measure,
+    );
+    expect(wideLine).not.toBeNull();
+    expect(wideLine!.xs[0]!).toBeLessThan(wideLine!.xs[1]!);
+    // Whatever goes wrong on the way, a drawing with a number that isn't finite isn't drawn.
+    expect(chartLayout(bars, 600, () => Number.NaN)).toBeNull();
     // The rule over the finished drawing.
     expect(finiteGeometry({ bars: [{ x: 1, y: Number.NaN }] })).toBe(false);
     expect(finiteGeometry({ paths: ["M0 0L1 Infinity"] })).toBe(false);
