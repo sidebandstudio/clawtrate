@@ -5,7 +5,8 @@
 import { describe, expect, it } from "vitest";
 import { AccountsGateway, accountsClient } from "./accounts-fake.ts";
 import type { BotDeleteRead } from "../src/bot-delete.ts";
-import type { RunFacts, RunStepFacts } from "../src/bot-names.ts";
+import { judgeAsk, type RunFacts, type RunStepFacts } from "../src/bot-names.ts";
+import { emptyActivity } from "../src/runs.ts";
 import {
   judgeNewBot,
   MAX_NEW_BOT_REQUEST_CHARS,
@@ -150,6 +151,8 @@ const line = (over: Partial<NewBotLine> = {}): NewBotLine => ({
   createdAt: 1_700,
   reason: null,
   error: null,
+  stays: false,
+  filesKept: false,
   ...over,
 });
 const read = (over: Partial<BotDeleteRead> = {}): BotDeleteRead => ({
@@ -184,7 +187,7 @@ describe("F-628: Made, with Open and Undo", () => {
       request: {
         botId: "wren",
         stamp: { gatewayId: "gateway-a", target: 1 },
-        deleteFiles: true,
+        deleteFiles: false,
         reviewed: {
           nameDigest: "0".repeat(64),
           createdAt: 1_700,
@@ -209,12 +212,14 @@ describe("F-628: Made, with Open and Undo", () => {
     expect(undoOffered(line(), tasked)).toBe(false);
     expect(undoRequest(line(), read(), true)).toEqual({
       error: "Wren has been written to, so it stays.",
+      stays: true,
     });
   });
 
   it("F-628: Undo never removes another bot: one made again under the id, or the gateway's own bot", () => {
     expect(undoRequest(line(), read({ createdAt: 1_800 }), false)).toEqual({
       error: "This is no longer the bot made here, so it stays.",
+      stays: true,
     });
     expect(undoRequest(line(), read({ main: true }), false)).toMatchObject({
       error: expect.any(String),
@@ -283,5 +288,227 @@ describe("F-628: the gateway's default model, read when the app hasn't read it y
     );
     expect(fake.gateway.calls("agents.create")).toEqual([]);
     client.stop();
+  });
+});
+
+describe("F-628: Undo never loses what was there before, or written since", () => {
+  it("F-628: Undo's delete never asks for the bot's files to go, whatever its folder holds", () => {
+    // A folder kept from a bot removed earlier, holding only the starting files, BOOTSTRAP.md
+    // among them, and perhaps the person's own words in them: it stays too.
+    for (const folder of ["own", "shared", "unknown"] as const)
+      expect(undoRequest(line(), read({ folder }), false), folder).toMatchObject({
+        request: { deleteFiles: false },
+      });
+    expect(newBotLineWords(line({ status: "undone", filesKept: true }))).toBe(
+      "Wren was removed. Its files were left where they were.",
+    );
+  });
+
+  it("F-628: a send of this device still on its way to the bot, in any of its conversations, counts as written to", () => {
+    const sending = {
+      tasksByBot: {},
+      transcripts: { "agent:wren:reading": { items: [], outbox: [{}] } },
+    } as never;
+    expect(writtenTo(sending, "wren")).toBe(true);
+    expect(undoOffered(line(), sending)).toBe(false);
+  });
+
+  it("F-628: Undo is held to its line's connection, not a fresh one", () => {
+    expect(
+      undoRequest(line({ stamp: { gatewayId: "gateway-a", target: 7 } }), read(), false),
+    ).toMatchObject({
+      request: { stamp: { gatewayId: "gateway-a", target: 7 } },
+    });
+  });
+});
+
+describe("F-628: Undo, against the gateway", () => {
+  type Inside = {
+    readBotDelete: (botId: string) => Promise<BotDeleteRead>;
+    deleteBot: (request: unknown) => Promise<unknown>;
+    store: { update: (change: (state: never) => unknown) => void };
+  };
+  async function made(over: Partial<NewBotLine> = {}, sessions: string[] = ["agent:wren:main"]) {
+    const fake = new AccountsGateway();
+    const { client } = await accountsClient({ gateway: fake });
+    const stamp = {
+      gatewayId: client.state.connection.gatewayId,
+      target: client.state.connection.target,
+    };
+    const inside = client as unknown as Inside;
+    const deletes: unknown[] = [];
+    inside.readBotDelete = async () => read({ stamp });
+    inside.deleteBot = async (request) => {
+      deletes.push(request);
+      return { kind: "answered", listed: false };
+    };
+    fake.gateway.handlers["sessions.list"] = () => ({ sessions: sessions.map((key) => ({ key })) });
+    fake.gateway.handlers["chat.history"] = () => ({ messages: [] });
+    inside.store.update(
+      (state: never) =>
+        ({ ...(state as object), botRequests: [line({ stamp, ...over })] }) as never,
+    );
+    return { client, deletes, stamp };
+  }
+
+  it("F-628: removes the bot when nothing was written to it, on the line's own connection", async () => {
+    const { client, deletes, stamp } = await made();
+    await client.undoNewBot("run-1", stamp);
+    expect(deletes).toEqual([
+      expect.objectContaining({ botId: "wren", stamp, deleteFiles: false }),
+    ]);
+    expect(client.state.botRequests?.[0]).toMatchObject({ status: "undone", filesKept: true });
+    client.stop();
+  });
+
+  it("F-628: a fresh check of every conversation of the bot, just before the delete, refuses it", async () => {
+    const { client, deletes, stamp } = await made({}, ["agent:wren:main", "agent:wren:hidden"]);
+    await client.undoNewBot("run-1", stamp);
+    expect(deletes).toEqual([]);
+    expect(client.state.botRequests?.[0]).toMatchObject({
+      status: "made",
+      stays: true,
+      error: "Wren has been written to, so it stays.",
+    });
+    client.stop();
+  });
+
+  it("F-628: a send put on its way during the delete's own reads sends no delete", async () => {
+    const { client, stamp } = await made();
+    const inside = client as unknown as Omit<Inside, "deleteBot"> & {
+      deleteBot: (
+        request: unknown,
+        options?: { refusal?: () => string | null },
+      ) => Promise<unknown>;
+    };
+    const sent: unknown[] = [];
+    inside.deleteBot = async (request, options) => {
+      // Another window of this device sends Wren a message while the delete reads the bot list.
+      inside.store.update(
+        (state: never) =>
+          ({
+            ...(state as object),
+            transcripts: {
+              "agent:wren:main": {
+                ...emptyActivity,
+                sessionKey: "agent:wren:main",
+                status: "ready",
+                items: [],
+                error: null,
+                hasMore: false,
+                live: null,
+                linkedRuns: {},
+                interSession: [],
+                mcpTools: {},
+                outbox: [{ id: "m1", text: "Hello", status: "sending" }],
+              },
+            },
+          }) as never,
+      );
+      const refused = options?.refusal?.() ?? null;
+      if (refused !== null) return { kind: "not-sent", message: refused };
+      sent.push(request);
+      return { kind: "answered", listed: false };
+    };
+    await client.undoNewBot("run-1", stamp);
+    expect(sent).toEqual([]);
+    expect(client.state.botRequests?.[0]).toMatchObject({
+      status: "made",
+      stays: true,
+      error: "Wren has been written to, so it stays.",
+    });
+    client.stop();
+  });
+
+  it("F-628: another connection or gateway than the line's refuses Undo with the fixed sentence", async () => {
+    const { client, deletes, stamp } = await made();
+    await client.undoNewBot("run-1", { ...stamp, gatewayId: "gateway-other" });
+    expect(client.state.botRequests?.[0]?.error).toBe(
+      "This change was made for another gateway, so nothing was sent.",
+    );
+    // Not for good: on its own connection it can still go.
+    expect(client.state.botRequests?.[0]?.stays).toBe(false);
+    const elsewhere = await made({ stamp: { ...stamp, target: stamp.target + 1 } });
+    await elsewhere.client.undoNewBot("run-1", { ...stamp, target: stamp.target + 1 });
+    expect(elsewhere.client.state.botRequests?.[0]?.error).toBe(
+      "The connection changed since this screen was read, so nothing was sent. Look again, then try again.",
+    );
+    expect([...deletes, ...elsewhere.deletes]).toEqual([]);
+    client.stop();
+    elsewhere.client.stop();
+  });
+});
+
+describe("F-628: a judged run is acted on once, ever", () => {
+  async function runOf(scrubbed = false) {
+    const fake = new AccountsGateway();
+    const { client } = await accountsClient({ gateway: fake });
+    const inside = client as unknown as {
+      runFactsOf: () => { steps: RunStepFacts[]; steered: boolean; owner: boolean };
+      botNames: { factsOf: () => Promise<RunFacts> };
+      judgeNewBotRun: (botId: string, key: string, run: string) => Promise<void>;
+      createBot: (input: unknown) => Promise<unknown>;
+      secrets: () => string[];
+    };
+    inside.runFactsOf = () => ({ steps: STEPS, steered: false, owner: true });
+    inside.botNames.factsOf = async () => mine();
+    const creates: unknown[] = [];
+    inside.createBot = async (input) => {
+      creates.push(input);
+      if (scrubbed) throw new Error("refused for heldtokenforthistest");
+      return { botId: "wren", missing: [] };
+    };
+    inside.secrets = () => ["heldtokenforthistest"];
+    const judge = () => inside.judgeNewBotRun("otto", "agent:otto:main", "run-1");
+    return { client, creates, judge };
+  }
+
+  it("F-628: a repeated end after the line was closed never reaches Create again", async () => {
+    const { client, creates, judge } = await runOf();
+    await judge();
+    expect(creates).toHaveLength(1);
+    client.dismissNewBot("run-1");
+    await judge();
+    expect(creates).toHaveLength(1);
+    expect(client.state.botRequestRuns).toEqual([
+      { gatewayId: client.state.connection.gatewayId, run: "run-1" },
+    ]);
+    client.stop();
+  });
+
+  it("F-628: two ends of one run at once make one bot", async () => {
+    const { client, creates, judge } = await runOf();
+    await Promise.all([judge(), judge()]);
+    expect(creates).toHaveLength(1);
+    client.stop();
+  });
+
+  it("F-628: the gateway's words on the line have every credential taken out", async () => {
+    const { client, judge } = await runOf(true);
+    await judge();
+    expect(client.state.botRequests?.[0]).toMatchObject({
+      status: "refused",
+      reason: "refused",
+      error: "refused for [credential]",
+    });
+    client.stop();
+  });
+});
+
+describe("F-628: judging fails closed", () => {
+  it("F-628: a run whose steps are missing, or that read with Clawtrate's own tools first, isn't the person's ask", () => {
+    expect(judgeAsk({ ...mine(), steps: null }, 0)).toEqual({ asked: false, source: null });
+    for (const read of [
+      "clawtrate_here",
+      "clawtrate_tasks",
+      "clawtrate_bots",
+      "a_tool_nobody_knows",
+    ]) {
+      const steps = [step(read, {}), ...STEPS];
+      expect(judge({ steps, facts: mine(steps) }), read).toMatchObject({
+        kind: "refused",
+        reason: "outside",
+      });
+    }
   });
 });

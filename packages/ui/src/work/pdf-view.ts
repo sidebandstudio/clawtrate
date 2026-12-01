@@ -176,3 +176,192 @@ export function pageFromInput(text: string, total: number): number | null {
   if (!match || total < 1) return null;
   return Math.min(total, Math.max(1, Number(match[1])));
 }
+
+/** The viewer's width from which the head has room for the page indicator, in CSS pixels. */
+export const INDICATOR_HEAD_FROM = 440;
+
+/**
+ * Where the page indicator goes: in the head when the viewer is wide enough for the head to hold
+ * it beside its controls, else in a slim row of its own under the pages. Never over a page.
+ */
+export const indicatorPlace = (viewWidth: number): "head" | "row" =>
+  viewWidth >= INDICATOR_HEAD_FROM ? "head" : "row";
+
+/**
+ * The pixels each page near the view may be drawn with, all of them together within `budget`
+ * (`MAX_PDF_DRAWN_PIXELS`). The page being read comes first and always has what it asks for;
+ * then the others, nearest first, each with what it asks for while that fits. The first that
+ * doesn't fit is drawn smaller with what is left, if that is at least a quarter of what it asks
+ * for; it and every one further away is otherwise let go (0).
+ */
+export function drawBudget(
+  near: readonly number[],
+  current: number,
+  asks: (index: number) => number,
+  budget: number,
+  /** Whether a page is at least partly in view: of two equally near, it comes first. */
+  visible: (index: number) => boolean = () => false,
+): Map<number, number> {
+  const order = [...near].sort(
+    (a, b) =>
+      (a === current ? -1 : 0) - (b === current ? -1 : 0) ||
+      Math.abs(a - current) - Math.abs(b - current) ||
+      Number(visible(b)) - Number(visible(a)) ||
+      a - b,
+  );
+  const plan = new Map<number, number>();
+  let left = budget;
+  let short = false;
+  for (const index of order) {
+    const ask = Math.max(0, asks(index));
+    if (index === current) {
+      plan.set(index, ask);
+      left -= ask;
+    } else if (!short && ask <= left) {
+      plan.set(index, ask);
+      left -= ask;
+    } else if (!short && left >= ask / 4) {
+      short = true;
+      plan.set(index, left);
+      left = 0;
+    } else {
+      short = true;
+      plan.set(index, 0);
+    }
+  }
+  return plan;
+}
+
+/**
+ * The zoom after one of its keys or buttons: Fit for "fit"; else the next step in or out from the
+ * scale drawn. With no step that way (at 400%, or out from a fit below 50%) the zoom stays as it
+ * was, Fit included.
+ */
+export function zoomAfter(zoom: Zoom, scale: number, key: "in" | "out" | "fit"): Zoom {
+  if (key === "fit") return "fit";
+  return (key === "in" ? zoomIn(scale) : zoomOut(scale)) ?? zoom;
+}
+
+/**
+ * How long to wait before the pages are drawn at `layout`, or null when there is nothing to draw
+ * again: none before the view has a width; at once for the first width measured, whatever the
+ * layout (a zoom chosen while the pages' sizes were loading has a layout the width doesn't
+ * change); `settle` milliseconds for a later width or zoom.
+ */
+export function drawAfter(
+  drawn: { layout: Layout; measured: boolean },
+  layout: Layout,
+  viewWidth: number,
+  settle: number,
+): number | null {
+  if (viewWidth <= 0) return null;
+  if (!drawn.measured) return 0;
+  return drawn.layout === layout ? null : settle;
+}
+
+/**
+ * When a page given `next` pixels (it had `previous`) starts drawing: at once when it draws with
+ * fewer or as many, on the next frame when it draws with more, so every page that shrinks or is
+ * let go in the same change has given its pixels back before any grows, and all of them together
+ * never pass the budget, not even for a moment.
+ */
+export const drawStart = (previous: number, next: number): "now" | "next-frame" =>
+  next > previous ? "next-frame" : "now";
+
+/** A page's turn as the PDF gives it (`/Rotate`), clockwise: 0, 90, 180 or 270 degrees. */
+export const pageTurn = (rotation: number): 0 | 90 | 180 | 270 =>
+  ((((Math.round(rotation / 90) % 4) + 4) % 4) * 90) as 0 | 90 | 180 | 270;
+
+/** pdf.js's own turn for a text layer over a turned page, from its top left corner. */
+const TURNED = {
+  0: "",
+  90: " rotate(90deg) translateY(-100%)",
+  180: " rotate(180deg) translate(-100%, -100%)",
+  270: " rotate(270deg) translateX(-100%)",
+} as const;
+
+/**
+ * The transform that lays a page's text over the page drawn: pdf.js writes the text unturned, so
+ * it is turned as the page is (`rotation`), then scaled from the width it was written at to the
+ * width shown (`zoom`). From the layer's top left corner.
+ */
+export const textLayerTransform = (rotation: number, zoom: number): string =>
+  `scale(${zoom})${TURNED[pageTurn(rotation)]}`;
+
+/**
+ * The CSS pixels a page's text layer gives each of the page's own units (pdf.js's
+ * `--total-scale-factor`): the scale the page is drawn at, times its user unit, since a unit of a
+ * page with a user unit of 2 is two points.
+ */
+export const textScaleFactor = (scale: number, userUnit: number): number =>
+  scale * (userUnit > 0 ? userUnit : 1);
+
+/** A page thumbnail's width in the whole window's strip of pages, in CSS pixels. */
+export const THUMB_WIDTH = 72;
+
+/**
+ * The viewer's width from which the whole window shows the strip of pages beside the document:
+ * below it (a phone, a narrow window) the strip is not shown, and the pages have the room.
+ */
+export const STRIP_FROM = 640;
+
+/** Whether the strip of pages shows: in the whole window only, and only with room for it. */
+export const stripShown = (wholeWindow: boolean, viewerWidth: number): boolean =>
+  wholeWindow && viewerWidth >= STRIP_FROM;
+
+/**
+ * The page a key takes the strip to, from 0: the arrows one page on or back, Home and End to the
+ * ends; null for any other key, or with a modifier.
+ */
+export function stripKey(
+  event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
+  current: number,
+  pages: number,
+): number | null {
+  if (pages < 1 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return null;
+  const to =
+    event.key === "ArrowDown" || event.key === "ArrowRight"
+      ? current + 1
+      : event.key === "ArrowUp" || event.key === "ArrowLeft"
+        ? current - 1
+        : event.key === "Home"
+          ? 0
+          : event.key === "End"
+            ? pages - 1
+            : null;
+  return to === null ? null : Math.min(pages - 1, Math.max(0, to));
+}
+
+/** A thumbnail's height for a page of `size`, at `THUMB_WIDTH` wide for the widest page. */
+export function thumbBox(size: PageSize, widest: number): { width: number; height: number } {
+  const scale = widest > 0 ? THUMB_WIDTH / widest : 0;
+  return {
+    width: Math.max(1, Math.round(size.width * scale)),
+    height: Math.max(1, Math.round(size.height * scale)),
+  };
+}
+
+/**
+ * The pixels each thumbnail near the strip's view is drawn with, all of them within `budget`
+ * (`MAX_PDF_THUMB_PIXELS`, the strip's own, apart from the pages'): the page being read first,
+ * then the nearest, each with what its box asks at the screen's `ratio`; the furthest let go (0).
+ */
+export function thumbPlan(
+  near: readonly number[],
+  current: number,
+  boxes: ReadonlyArray<{ width: number; height: number }>,
+  ratio: number,
+  budget: number,
+  maxPixels: number,
+): Map<number, number> {
+  return drawBudget(
+    near,
+    current,
+    (page) =>
+      Math.min(
+        maxPixels,
+        ((boxes[page]?.width ?? 0) + 1) * ((boxes[page]?.height ?? 0) + 1) * ratio * ratio,
+      ),
+    budget,
+  );
+}

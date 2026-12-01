@@ -273,6 +273,13 @@ export const SectionIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** A document's outline: headings set in by their level. */
+export const OutlineIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M2.75 3.75h10.5M5.25 8h8M5.25 12.25h8" />
+  </Icon>
+);
+
 export const MoreIcon = (props: IconProps) => (
   <Icon {...props}>
     <circle cx="3.5" cy="8" r="0.6" fill="currentColor" />

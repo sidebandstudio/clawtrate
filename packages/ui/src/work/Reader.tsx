@@ -1,6 +1,7 @@
 // The reader (work-pane.md, sections 6 to 9): a file's name, its facts, its
 // views, and every state the gateway's limits produce, each with its reason.
 
+import { useReading } from "./reading.ts";
 import {
   toBase64,
   fileChanges,
@@ -25,7 +26,9 @@ import { downloadBytes } from "./download.ts";
 import type { Line } from "./highlight.ts";
 import { formatSize, limitSentence, shownFolder } from "./files-format.ts";
 import { parseNumberedDiff, parsePatch, patchCounts, type Hunk } from "./patch.ts";
+import { useReaderTools } from "./ReaderFind.tsx";
 import { useFileWhere, useReadPlace } from "./useReadPlace.ts";
+import { drawnKind, hasPreview, kindScope, WorkspaceKind } from "./WorkspaceKind.tsx";
 
 /** Where the file is read from. */
 export type ReaderSource =
@@ -36,8 +39,6 @@ export type View = "preview" | "source" | "changes";
 
 const nameOf = (path: string) => path.split("/").pop() ?? path;
 const isMarkdown = (name: string) => /\.(md|markdown|mdx)$/i.test(name);
-/** Prose, for which "Wrap lines" is offered. */
-const isProse = (name: string) => /\.(md|markdown|mdx|txt|log|rst|adoc)$/i.test(name);
 
 /** How long "Updated just now" and a write that didn't finish stay. */
 const NOTE_MS = 4000;
@@ -73,13 +74,14 @@ export function Reader({
   announce: (text: string) => void;
   headingRef: React.RefObject<HTMLHeadingElement | null>;
 }) {
+  // While it is open, the docked pane is at its reading width (#1370).
+  useReading();
   const name = nameOf(source.path);
   const [shown, setShown] = useState<Shown | null>(null);
   const [outcome, setOutcome] = useState<FileRead | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadedAt, setLoadedAt] = useState<number | null>(null);
   const [note, setNote] = useState<Note>(null);
-  const [wrap, setWrap] = useState(false);
   const [actionNote, setActionNote] = useState<string | null>(null);
   const shownRef = useRef<Shown | null>(null);
   useEffect(() => {
@@ -206,9 +208,10 @@ export function Reader({
   const sourceStep = transcript && source.kind === "task" ? fileSource(transcript, path) : null;
 
   const kind = shown?.kind ?? null;
+  const drawn = useMemo(() => drawnKind(name, shown), [name, shown]);
   const views: View[] = [];
   if (kind === "text") {
-    if (isMarkdown(name)) views.push("preview");
+    if (isMarkdown(name) || hasPreview(drawn)) views.push("preview");
     views.push("source");
     if (changes.length > 0 || checkout) views.push("changes");
   }
@@ -221,6 +224,13 @@ export function Reader({
     bodyRef,
   );
   const current: View | null = view && views.includes(view) ? view : (views[0] ?? null);
+  const tools = useReaderTools({
+    scope: kindScope(drawn, shown, current, name),
+    view: current ?? "",
+    drawn: shown,
+    bodyRef,
+    headingRef,
+  });
 
   const facts = shown?.facts ?? (outcome && "facts" in outcome ? outcome.facts : null);
 
@@ -250,7 +260,7 @@ export function Reader({
   };
 
   return (
-    <div className="reader" data-testid="file-reader">
+    <div className="reader" data-testid="file-reader" onKeyDown={(event) => tools.onKeyDown(event)}>
       <div className="files-head">
         <button
           type="button"
@@ -265,6 +275,7 @@ export function Reader({
         <h3 tabIndex={-1} ref={headingRef} title={name}>
           {name}
         </h3>
+        {tools.button}
         {shown && (
           <button
             type="button"
@@ -352,16 +363,7 @@ export function Reader({
           ))}
         </div>
       )}
-      {kind === "text" && isProse(name) && current === "source" && (
-        <button
-          type="button"
-          className="link-button reader-wrap"
-          aria-pressed={wrap}
-          onClick={() => setWrap((on) => !on)}
-        >
-          Wrap lines
-        </button>
-      )}
+      {tools.bar}
       <Outcome
         outcome={outcome}
         name={name}
@@ -400,12 +402,14 @@ export function Reader({
               onShowInChat={onShowInChat}
               now={now}
             />
+          ) : drawn && (current === "preview" || drawn.sourceOnly) ? (
+            <WorkspaceKind phase={drawn} name={name} view={current} wrap={tools.wrap} />
           ) : kind === "text" && current === "preview" ? (
             <div className="reader-preview">
               <Markdown text={shown.text ?? ""} />
             </div>
           ) : kind === "text" ? (
-            <CodeView text={shown.text ?? ""} wrap={wrap} />
+            <CodeView text={shown.text ?? ""} wrap={tools.wrap} />
           ) : (
             <MediaView shown={shown} name={name} />
           )}

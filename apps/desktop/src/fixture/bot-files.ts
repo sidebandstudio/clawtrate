@@ -28,11 +28,15 @@ import {
   RIDGE_CLIP_WEBM,
   toneWav,
 } from "./bot-kinds.ts";
-import { fieldGuidePdf } from "./bot-guide.ts";
+import { fieldGuidePdf, sketchPdf } from "./bot-guide.ts";
+import { turnedPdf } from "./bot-turned.ts";
 import { outlineAnswer, outlineRows } from "./bot-outline.ts";
 import { cacheScreenshot } from "./bot-screenshot.ts";
 import { tableAnswer, tableRows } from "./bot-tables.ts";
+import { reportDocx, reviewedDocx } from "../../../../packages/ui/test/docx-fixtures.ts";
+import { budgetXlsx, longXlsx } from "../../../../packages/ui/test/xlsx-fixtures.ts";
 import { OPEN_TASK } from "./data.ts";
+import { chartPicture } from "./files.ts";
 
 // `artifact-pane` adds a later answer with a Markdown report, a script, a file kept at an
 // address outside the gateway and one the gateway lists without its content, for the Work
@@ -47,6 +51,13 @@ import { OPEN_TASK } from "./data.ts";
 // `artifact-read` instead adds an answer with a long script, a text of long lines, a report, a
 // picture and a page, for Find and Wrap lines in the reader (F-629, F-630).
 // `artifact-outline` instead adds an answer with Markdown reports for the outline (`bot-outline.ts`).
+// `artifact-sheet` instead adds an answer with spreadsheets: a budget of two sheets (and a hidden
+// one) with dates, percentages, formulas and a chart, a log longer than a sheet draws, and one that
+// isn't a workbook (F-651).
+// `artifact-word` instead adds an answer with Word documents: a report, one with tracked changes, a
+// comment, a text box and a chart, and one that isn't a document (F-650).
+// `artifact-turned` instead adds an answer with a PDF of turned pages and a page of two-point
+// units (`bot-turned.ts`), for a page's text laid over the page as it is drawn.
 // `artifact-picture` instead adds an answer with a screenshot whose text is too small to read at
 // fit, for zoom and pan (F-117; `bot-screenshot.ts`).
 export const BOT_FILE_SCENES = [
@@ -58,7 +69,10 @@ export const BOT_FILE_SCENES = [
   "artifact-guide",
   "artifact-read",
   "artifact-outline",
+  "artifact-word",
+  "artifact-sheet",
   "artifact-picture",
+  "artifact-turned",
 ] as const;
 export type BotFileScene = (typeof BOT_FILE_SCENES)[number];
 
@@ -79,6 +93,8 @@ const SCANS = "artifact_managed_media_5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f7a8b9";
 const NOTES_LONG = "artifact_managed_media_6f7a8b9c-0d1e-4f2a-b3c4-d5e6f7a8b9c0";
 const TABLE = "artifact_managed_media_1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
 const GUIDE = "artifact_managed_media_9e0f1a2b-3c4d-4e5f-a6b7-c8d9e0f1a2b3";
+const SKETCH = "artifact_managed_media_0f1a2b3c-4d5e-4f6a-b7c8-d9e0f1a2b3c4";
+const TURNED = "artifact_managed_media_e2f3a4b5-c6d7-4e8f-9a0b-1c2d3e4f5a6b";
 const PLAN = "artifact_managed_media_2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a";
 const BROKEN = "artifact_managed_media_3e4f5a6b-7c8d-4e9f-a0b1-2c3d4e5f6a7b";
 const DEEP = "artifact_managed_media_4f5a6b7c-8d9e-4fa0-b1c2-3d4e5f6a7b8c";
@@ -91,6 +107,36 @@ const TRIP = "artifact_managed_media_0f1a2b3c-4d5e-4f6a-b7c8-9d0e1f2a3b4c";
 const TRIP_REPORT = "artifact_managed_media_1a2b3c4d-5e6f-4a7b-c8d9-0e1f2a3b4c5d";
 const RIDGE_PICTURE = "artifact_managed_media_2b3c4d5e-6f7a-4b8c-d9e0-1f2a3b4c5d6e";
 const RIDGE_PAGE = "artifact_managed_media_3c4d5e6f-7a8b-4c9d-e0f1-2a3b4c5d6e7f";
+const WORD_REPORT = "artifact_managed_media_d0c50a11-1b2c-4d3e-8f40-5a6b7c8d9e01";
+const WORD_ROTA = "artifact_managed_media_d0c50a12-1b2c-4d3e-8f40-5a6b7c8d9e02";
+const WORD_BROKEN = "artifact_managed_media_d0c50a13-1b2c-4d3e-8f40-5a6b7c8d9e03";
+const SHEET_BUDGET = "artifact_managed_media_5eed0a21-1b2c-4d3e-8f40-5a6b7c8d9e11";
+const SHEET_LOG = "artifact_managed_media_5eed0a22-1b2c-4d3e-8f40-5a6b7c8d9e12";
+const SHEET_BROKEN = "artifact_managed_media_5eed0a23-1b2c-4d3e-8f40-5a6b7c8d9e13";
+const XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+/** The spreadsheet scene's workbooks, made once; the third is not a zip at all. */
+let sheetFiles: Record<string, Uint8Array> | null = null;
+const sheetFile = (id: string) => {
+  sheetFiles ??= {
+    [SHEET_BUDGET]: budgetXlsx(),
+    [SHEET_LOG]: longXlsx(640, 5),
+    [SHEET_BROKEN]: new TextEncoder().encode("PK\u0003\u0004 this rota was never saved whole"),
+  };
+  return sheetFiles[id] ?? null;
+};
+const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+/** The Word scene's documents, made once; the third is not a zip at all. */
+let wordFiles: Record<string, Uint8Array> | null = null;
+const wordFile = (id: string) => {
+  wordFiles ??= {
+    [WORD_REPORT]: reportDocx(chartPicture()),
+    [WORD_ROTA]: reviewedDocx(),
+    [WORD_BROKEN]: new TextEncoder().encode("PK\u0003\u0004 these minutes were never saved whole"),
+  };
+  return wordFiles[id] ?? null;
+};
 const SHOT = "artifact_managed_media_c0ffee12-5a7b-4c3d-9e8f-1a2b3c4d5e60";
 
 /** A made-up PDF of `count` small pages, each with one line naming it. */
@@ -404,6 +450,7 @@ function guideRows(start: number) {
           "application/pdf",
           fieldGuidePdf().length,
         ),
+        attachment(SKETCH, "loop-sketch.pdf", "application/pdf", sketchPdf().length),
       ],
       timestamp: start + 122 * SECOND,
       model: "scripted/dev-1",
@@ -463,6 +510,30 @@ function readAnswer(artifactId: string): ChatFileRead | null {
   }
 }
 
+/** The Word scene's later answer: three documents. */
+function wordRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "Send the trail report, the crew rota and last month's minutes.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here they are." },
+        attachment(WORD_REPORT, "trail-report.docx", DOCX_TYPE, wordFile(WORD_REPORT)!.length),
+        attachment(WORD_ROTA, "crew-rota.docx", DOCX_TYPE, wordFile(WORD_ROTA)!.length),
+        attachment(WORD_BROKEN, "old-minutes.docx", DOCX_TYPE, wordFile(WORD_BROKEN)!.length),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
 /** The picture scene's later answer: a screenshot as a file. */
 function pictureRows(start: number) {
   return [
@@ -483,6 +554,78 @@ function pictureRows(start: number) {
       __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
     },
   ];
+}
+
+/** The turned scene's later answer: a PDF of turned pages. */
+function turnedRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "Send the map notes as a PDF.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here they are, laid out as the map is." },
+        attachment(TURNED, "map-notes.pdf", "application/pdf", turnedPdf().length),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
+/** The spreadsheet scene's later answer: three workbooks. */
+function sheetRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "Send the trail budget, the gauge log and the old rota.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here they are." },
+        attachment(SHEET_BUDGET, "trail-budget.xlsx", XLSX_TYPE, sheetFile(SHEET_BUDGET)!.length),
+        attachment(SHEET_LOG, "gauge-log.xlsx", XLSX_TYPE, sheetFile(SHEET_LOG)!.length),
+        attachment(SHEET_BROKEN, "old-rota.xlsx", XLSX_TYPE, sheetFile(SHEET_BROKEN)!.length),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
+/** The spreadsheet scene's reads: each workbook's bytes as the host hands them over. */
+function sheetAnswer(artifactId: string): ChatFileRead | null {
+  const data = sheetFile(artifactId);
+  return data
+    ? {
+        status: "content",
+        mimeType: XLSX_TYPE,
+        bytes: data.length,
+        transfer: { id: null, chunks: 1, data: toBase64(data) },
+      }
+    : null;
+}
+
+/** The Word scene's reads: each document's bytes as the host hands them over. */
+function wordAnswer(artifactId: string): ChatFileRead | null {
+  const data = wordFile(artifactId);
+  return data
+    ? {
+        status: "content",
+        mimeType: DOCX_TYPE,
+        bytes: data.length,
+        transfer: { id: null, chunks: 1, data: toBase64(data) },
+      }
+    : null;
 }
 
 /** The kinds scene's reads: each file's bytes as the host hands them over. */
@@ -521,6 +664,10 @@ function kindAnswer(artifactId: string): ChatFileRead | null {
       return bytes(cacheScreenshot(), "image/png");
     case GUIDE:
       return text(fieldGuidePdf(), "application/pdf");
+    case SKETCH:
+      return text(sketchPdf(), "application/pdf");
+    case TURNED:
+      return text(turnedPdf(), "application/pdf");
     default:
       return null;
   }
@@ -569,7 +716,10 @@ export function botFileScene(
     ...(scene === "artifact-guide" ? guideRows(start) : []),
     ...(scene === "artifact-read" ? readRows(start) : []),
     ...(scene === "artifact-outline" ? outlineRows(start) : []),
+    ...(scene === "artifact-word" ? wordRows(start) : []),
+    ...(scene === "artifact-sheet" ? sheetRows(start) : []),
     ...(scene === "artifact-picture" ? pictureRows(start) : []),
+    ...(scene === "artifact-turned" ? turnedRows(start) : []),
   ];
   const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
   const transcript = base.transcripts[OPEN_TASK]!;
@@ -594,7 +744,9 @@ export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
   const kind =
     kindAnswer(command.artifactId) ??
     readAnswer(command.artifactId) ??
-    outlineAnswer(command.artifactId);
+    outlineAnswer(command.artifactId) ??
+    wordAnswer(command.artifactId) ??
+    sheetAnswer(command.artifactId);
   if (kind) return kind;
   const table = tableAnswer(command.artifactId);
   if (table) return table;

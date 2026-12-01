@@ -11,7 +11,7 @@
 // text. Nothing else is written to the gateway for it, and the file is left as the bot wrote it.
 
 import { cleanJob, MAX_BOT_JOB_CHARS } from "./bot-job.ts";
-import { canRemoveFolder, reviewOf, type BotDeleteRead, type DeleteRequest } from "./bot-delete.ts";
+import { reviewOf, type BotDeleteRead, type DeleteRequest } from "./bot-delete.ts";
 import {
   judgeAsk,
   MAX_BOT_NAME_CHARS,
@@ -29,6 +29,16 @@ export const NEW_BOT_FILE = "NEW-BOT.md";
 export const MAX_NEW_BOT_REQUEST_CHARS = 1_024;
 /** The lines the Made line keeps here: the latest few, one per run. */
 export const MAX_NEW_BOT_LINES = 4;
+/** The runs whose request was judged, kept so none is acted on twice: the latest, by gateway. */
+export const MAX_JUDGED_RUNS = 64;
+
+/** Whether a run of this gateway's was judged already (`ClawtrateState.botRequestRuns`). */
+export const judgedRun = (
+  state: Pick<ClawtrateState, "botRequestRuns">,
+  gatewayId: string | null,
+  run: string,
+): boolean =>
+  (state.botRequestRuns ?? []).some((each) => each.gatewayId === gatewayId && each.run === run);
 
 export type NewBotRequest = { name: string; job: string };
 
@@ -115,6 +125,10 @@ export type NewBotLine = {
   reason: NewBotRefusal | null;
   /** Words to say after the line: the gateway's refusal, or why Undo didn't go. */
   error: string | null;
+  /** Undo is no longer offered: the bot was written to, or it isn't the bot made here. */
+  stays: boolean;
+  /** After Undo: the bot's files were left where they were (Undo never asks for them to go). */
+  filesKept: boolean;
 };
 
 /**
@@ -157,7 +171,9 @@ export function newBotLineWords(line: NewBotLine): string {
     case "undoing":
       return `Removing ${line.name}…`;
     case "undone":
-      return `${line.name} was removed.`;
+      return line.filesKept
+        ? `${line.name} was removed. Its files were left where they were.`
+        : `${line.name} was removed.`;
     default:
       switch (line.reason) {
         case "outside":
@@ -187,8 +203,12 @@ export function writtenTo(
 ): boolean {
   const main = `agent:${botId}:main`;
   if ((state.tasksByBot[botId] ?? []).some((task) => task.key !== main)) return true;
-  const transcript = state.transcripts[main];
-  return (transcript?.items.length ?? 0) > 0 || (transcript?.outbox.length ?? 0) > 0;
+  // Any conversation of the bot this device holds, with a message in it or one still being sent.
+  return Object.entries(state.transcripts).some(
+    ([key, transcript]) =>
+      key.startsWith(`agent:${botId}:`) &&
+      (transcript.items.length > 0 || transcript.outbox.length > 0),
+  );
 }
 
 /** Whether a line offers Undo: a bot made, held to its creation record, nobody's written to it. */
@@ -199,29 +219,30 @@ export const undoOffered = (
   line.status === "made" &&
   line.made !== null &&
   line.createdAt !== null &&
-  line.error === null &&
+  !line.stays &&
   !writtenTo(state, line.made);
 
 /**
  * The delete Undo sends, or why it sends none: only the bot the line made (its id, and the
- * gateway's creation record as it was when it was made), never the gateway's own bot, and only while
- * nobody has written to it. Its folder goes with it when it is its own.
+ * gateway's creation record as it was when it was made), never the gateway's own bot, only while
+ * nobody has written to it, on the connection the line was made on. It never asks for the bot's
+ * files to go: whatever its folder holds stays where it is.
  */
 export function undoRequest(
   line: NewBotLine,
   read: BotDeleteRead,
   written: boolean,
-): { request: DeleteRequest } | { error: string } {
-  if (line.status !== "made" || line.made === null || line.createdAt === null || line.error)
-    return { error: "That can no longer be undone." };
-  if (written) return { error: `${line.name} has been written to, so it stays.` };
+): { request: DeleteRequest } | { error: string; stays: boolean } {
+  if (line.status !== "made" || line.made === null || line.createdAt === null || line.stays)
+    return { error: "That can no longer be undone.", stays: true };
+  if (written) return { error: `${line.name} has been written to, so it stays.`, stays: true };
   if (read.botId !== line.made || read.main || read.createdAt !== line.createdAt)
-    return { error: "This is no longer the bot made here, so it stays." };
+    return { error: "This is no longer the bot made here, so it stays.", stays: true };
   return {
     request: {
       botId: line.made,
-      stamp: read.stamp,
-      deleteFiles: canRemoveFolder(read),
+      stamp: line.stamp,
+      deleteFiles: false,
       reviewed: reviewOf(read),
       typed: read.confirm.text,
     },
