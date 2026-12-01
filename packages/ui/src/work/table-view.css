@@ -8,17 +8,19 @@
 
 .table-filter {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px 10px;
   min-width: 0;
 }
 
 .table-filter-field {
   display: flex;
-  flex: 1;
+  /* Never narrower than its words: where the row has no room, the field takes a row of its own. */
+  flex: 1 1 11em;
   align-items: center;
   gap: 8px;
-  min-width: 0;
+  min-width: min(100%, 11em);
   max-width: 320px;
   height: 34px;
   padding: 0 12px;
@@ -310,6 +312,20 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.chart-legend li span,
+.chart-unit {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chart-legend li svg {
+  flex: none;
 }
 
 .chart-unit {

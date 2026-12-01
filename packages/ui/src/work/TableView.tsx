@@ -70,6 +70,12 @@ export function TableView({
   const [seen, setSeen] = useState<"table" | "chart">("table");
   const kinds = useMemo(() => columnKinds(body, width), [body, width]);
   const [choice, setChoice] = useState<ChartChoice | null>(() => firstChoice(kinds));
+  const tableTabRef = useRef<HTMLButtonElement>(null);
+  // Escape in the chart with nothing to clear: back to the table, focus on its tab.
+  const leaveChart = () => {
+    setSeen("table");
+    queueMicrotask(() => tableTabRef.current?.focus());
+  };
   const [query, setQuery] = useState("");
   /** The cell that holds the table's one tab stop; row -1 is the heading's. */
   const [active, setActive] = useState<CellAt>({ row: -1, column: 0 });
@@ -348,6 +354,7 @@ export function TableView({
           {(["table", "chart"] as const).map((each) => (
             <button
               key={each}
+              ref={each === "table" ? tableTabRef : undefined}
               type="button"
               role="tab"
               aria-selected={seen === each}
@@ -399,6 +406,7 @@ export function TableView({
           choice={choice}
           onChoice={setChoice}
           name={name}
+          onLeave={leaveChart}
         />
       )}
       <div className="table-area" ref={gridRef} hidden={seen === "chart"}>

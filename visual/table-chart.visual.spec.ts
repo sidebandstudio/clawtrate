@@ -148,4 +148,22 @@ test.describe("table chart behaviour", () => {
       "true",
     );
   });
+
+  test("F-640: Escape in the chart with nothing to clear goes back to the table, focus on its tab, and the file stays open", async ({
+    page,
+  }) => {
+    await chartOf(page, "artifact-table", "trail-log.csv", "table");
+    await box(page).focus();
+    await page.keyboard.press("Escape");
+    await expect(chart(page)).toHaveCount(0);
+    await expect(reader(page).getByTestId("table-seen-table")).toBeFocused();
+    await expect(reader(page).getByTestId("artifact-table")).toBeVisible();
+    await expect(reader(page)).toHaveAttribute("data-body", "table");
+    // From the choices too.
+    await reader(page).getByTestId("table-seen-chart").click();
+    await chart(page).getByRole("radio", { name: "Bars" }).focus();
+    await page.keyboard.press("Escape");
+    await expect(chart(page)).toHaveCount(0);
+    await expect(reader(page)).toHaveAttribute("data-body", "table");
+  });
 });

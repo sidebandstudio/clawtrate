@@ -13,7 +13,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
   chartData,
+  chartLayout,
   CHART_WORDS,
+  choiceForKind,
+  finiteGeometry,
+  fitText,
+  ROW_NUMBER,
+  shownText,
   columnKinds,
   dateOf,
   dateTicks,
@@ -48,7 +54,7 @@ describe("#1370 F-640: what a table's columns hold, and the first choices", () =
       columnKinds(
         [
           ["2026-05-14", "1,200", "n/a", ""],
-          ["2026-05-15 08:30", "59.4%", "-", ""],
+          ["2026-05-15 08:30", "+7.5", "-", ""],
           ["", "-3e2", "", ""],
         ],
         4,
@@ -71,7 +77,9 @@ describe("#1370 F-640: what a table's columns hold, and the first choices", () =
     expect(firstChoice(["text", "date"])).toBeNull();
     // Values are numbers alone and never the x; a line's x is a date first, then a number.
     expect(valueColumns(["text", "number", "date", "number"], 3)).toEqual([1]);
-    expect(lineXColumns(["number", "text", "date"])).toEqual([2, 0]);
+    // A line goes along a column only when a column of numbers is left to draw along it.
+    expect(lineXColumns(["number", "text", "date"])).toEqual([2]);
+    expect(lineXColumns(["number"])).toEqual([]);
   });
 });
 
@@ -213,5 +221,150 @@ describe("#1370 F-640: what a chart draws", () => {
     expect(inspectKey("Escape", null, 5)).toBeNull();
     expect(inspectKey("Enter", 2, 5)).toBeNull();
     expect(inspectKey("ArrowRight", null, 0)).toBeNull();
+  });
+});
+
+describe("#1370 F-640: what the review held", () => {
+  const measure = (text: string) => [...text].length * 6.4;
+
+  it("F-640: a column of zeros draws from zero to one; the largest and smallest numbers a cell can hold have finite ticks", () => {
+    const zeros = numberTicks(0, 0, 5, true);
+    expect(zeros.min).toBe(0);
+    expect(zeros.max).toBeGreaterThan(0);
+    expect(zeros.step).toBeGreaterThan(0);
+    for (const [low, high] of [
+      [-1e308, 1e308],
+      [5e-324, 1e-323],
+      [0, 1e308],
+    ] as const) {
+      const ticks = numberTicks(low, high, 5, true);
+      expect(ticks.step, `${low}..${high}`).toBeGreaterThan(0);
+      expect(ticks.ticks.length).toBeGreaterThan(1);
+      expect(finiteGeometry(ticks)).toBe(true);
+    }
+  });
+
+  it("F-640: nothing that isn't finite is ever drawn: a line from 0 to 1e308 is drawn finite, and a drawing with a number that isn't is refused", () => {
+    const rows = [
+      ["0", "2"],
+      ["1e308", "3"],
+    ];
+    const kinds = columnKinds(rows, 2);
+    const line = chartData(["X", "Y"], rows, kinds, { kind: "line", x: 0, values: [1] });
+    const geometry = chartLayout(line, 600, measure);
+    expect(geometry).not.toBeNull();
+    expect(finiteGeometry(geometry)).toBe(true);
+    const zeros = [
+      ["A", "0"],
+      ["B", "0"],
+    ];
+    const bars = chartData(["Label", "Value"], zeros, columnKinds(zeros, 2), {
+      kind: "bars",
+      x: 0,
+      values: [1],
+    });
+    expect(finiteGeometry(chartLayout(bars, 600, measure))).toBe(true);
+    expect(chartLayout(bars, 600, measure)).not.toBeNull();
+    // The rule over the finished drawing.
+    expect(finiteGeometry({ bars: [{ x: 1, y: Number.NaN }] })).toBe(false);
+    expect(finiteGeometry({ paths: ["M0 0L1 Infinity"] })).toBe(false);
+    expect(finiteGeometry({ xs: [1, 2], words: "Infinite trail" })).toBe(true);
+  });
+
+  it("F-640: choosing Line keeps a column of numbers to draw, a one-column table has bars by its rows' numbers, and Line is off where it has nothing to go along", () => {
+    const kinds = columnKinds(
+      [
+        ["a", "10", "3"],
+        ["b", "20", "4"],
+      ],
+      3,
+    );
+    const line = choiceForKind(kinds, { kind: "bars", x: 0, values: [1] }, "line")!;
+    expect(line.kind).toBe("line");
+    expect(line.values.length).toBeGreaterThan(0);
+    expect(line.values).not.toContain(line.x);
+    const one = columnKinds([["10"], ["20"]], 1);
+    expect(firstChoice(one)).toEqual({ kind: "bars", x: ROW_NUMBER, values: [0] });
+    expect(choiceForKind(one, firstChoice(one)!, "line")).toBeNull();
+    const data = chartData(["Value"], [["10"], ["20"]], one, firstChoice(one)!);
+    expect(data.rows.map((row) => row.whole)).toEqual(["1", "2"]);
+    expect(data.xName).toBe("Row");
+  });
+
+  it("F-640: the inspection and the text alternative keep each cell as written; a column of percentages and plain numbers isn't charted; a number too large to hold is a gap; a day not in the calendar isn't a date", () => {
+    const tiny = [
+      ["A", "1e-12"],
+      ["B", "2e-12"],
+    ];
+    const data = chartData(["Label", "Value"], tiny, columnKinds(tiny, 2), {
+      kind: "bars",
+      x: 0,
+      values: [1],
+    });
+    expect(data.rows.map((row) => row.cells[0])).toEqual(["1e-12", "2e-12"]);
+    const html = renderToStaticMarkup(createElement(ChartDrawing, { data, name: "tiny.csv" }));
+    expect(html).toContain("<td>1e-12</td>");
+    expect(columnKinds([["10%"], ["20%"], ["0.3"]], 1)).toEqual(["text"]);
+    expect(columnKinds([["10%"], ["20%"]], 1)).toEqual(["number"]);
+    const huge = [
+      ["A", "10"],
+      ["B", "1e400"],
+      ["C", "20"],
+      ["D", "Infinity"],
+    ];
+    expect(columnKinds(huge, 2)).toEqual(["text", "number"]);
+    expect(
+      chartData(["L", "V"], huge, columnKinds(huge, 2), {
+        kind: "bars",
+        x: 0,
+        values: [1],
+      }).rows.map((row) => row.values[0]),
+    ).toEqual([10, null, 20, null]);
+    expect(dateOf("2026-02-30")).toBeNull();
+    expect(dateOf("2026-02-28 24:00")).toBeNull();
+    expect(dateOf("2024-02-29")).toBe(Date.UTC(2024, 1, 29));
+  });
+
+  it("F-640: a character that turns the text's direction is shown as its code; labels and ticks fit their room by their measured widths", () => {
+    expect(shownText("Report\u202E123")).toBe("Report⟨U+202E⟩123");
+    const rows = [["Report\u202E123", "5"]];
+    const data = chartData(["Label", "Value"], rows, columnKinds(rows, 2), {
+      kind: "bars",
+      x: 0,
+      values: [1],
+    });
+    const html = renderToStaticMarkup(createElement(ChartDrawing, { data, name: "r.csv" }));
+    expect(html).not.toContain("\u202E");
+    expect(html).toContain("⟨U+202E⟩");
+    // Wide characters are measured as wide: each label fits the room its bars give it.
+    const wide = (text: string) => [...text].length * 11;
+    const many = Array.from({ length: 12 }, (_, at) => [`${"界".repeat(64)}${at}`, String(at + 1)]);
+    const chart = chartData(["Label", "Value"], many, columnKinds(many, 2), {
+      kind: "bars",
+      x: 0,
+      values: [1],
+    });
+    const geometry = chartLayout(chart, 350, wide)!;
+    const band = geometry.plotWidth / many.length;
+    const every =
+      geometry.xTicks.length > 1
+        ? (geometry.xTicks[1]!.x - geometry.xTicks[0]!.x) / band
+        : many.length;
+    for (const tick of geometry.xTicks) expect(wide(tick.words)).toBeLessThanOrEqual(band * every);
+    expect(fitText("abcdef", 3 * 6.4 + 6.4, measure)).toBe("abc…");
+    expect(fitText("abc", 100, measure)).toBe("abc");
+  });
+
+  it("F-640: a point alone between gaps keeps its marker on a long line", () => {
+    const rows = Array.from({ length: 61 }, (_, x) => [String(x), x % 2 === 0 ? String(x) : ""]);
+    const data = chartData(["X", "Y"], rows, columnKinds(rows, 2), {
+      kind: "line",
+      x: 0,
+      values: [1],
+    });
+    const geometry = chartLayout(data, 600, measure)!;
+    const points = geometry.lines[0]!.points;
+    expect(points).toHaveLength(31);
+    expect(points.every((point) => point.alone)).toBe(true);
   });
 });
