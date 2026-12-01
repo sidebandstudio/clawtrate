@@ -61,6 +61,8 @@ import { chartPicture } from "./files.ts";
 // `artifact-deck` instead adds an answer with presentations: a talk of bullets with notes, a report
 // with a picture, a two-column slide and a table, a briefing that leans on its layout and master,
 // and one that isn't a deck (F-652).
+// `artifact-diagram` instead adds an answer with a sequence diagram in its text and a deploy report
+// with a sequence diagram, a flowchart (a kind not drawn yet) and one that doesn't read (F-639).
 // `artifact-sheet` instead adds an answer with spreadsheets: a budget of two sheets (and a hidden
 // one) with dates, percentages, formulas and a chart, a log longer than a sheet draws, and one that
 // isn't a workbook (F-651).
@@ -82,6 +84,7 @@ export const BOT_FILE_SCENES = [
   "artifact-word",
   "artifact-sheet",
   "artifact-deck",
+  "artifact-diagram",
   "artifact-picture",
   "artifact-turned",
 ] as const;
@@ -131,6 +134,100 @@ const DECK_BROKEN = "artifact_managed_media_dec0a004-1b2c-4d3e-8f40-5a6b7c8d9e24
 const DECK_LAUNCH = "artifact_managed_media_dec0a005-1b2c-4d3e-8f40-5a6b7c8d9e25";
 const DECK_LONG = "artifact_managed_media_dec0a006-1b2c-4d3e-8f40-5a6b7c8d9e26";
 const PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+const DIAGRAM_REPORT = "artifact_managed_media_d1a90001-1b2c-4d3e-8f40-5a6b7c8d9e31";
+
+/** How a sign-in reaches the gateway: a loop and an alternative, as a bot writes one. */
+const SIGN_IN_DIAGRAM = [
+  "```mermaid",
+  "sequenceDiagram",
+  "    actor P as Person",
+  "    participant A as App",
+  "    participant G as Gateway",
+  "    P->>A: Open the task",
+  "    A->>+G: Ask for the task",
+  "    loop Every 30 seconds",
+  "        A->>G: Keep the session alive",
+  "    end",
+  "    alt Signed in",
+  "        G-->>A: The task and its files",
+  "    else Signed out",
+  "        G--xA: Sign in again",
+  "        A-->>P: Ask to sign in",
+  "    end",
+  "    G-->>-A: Done",
+  "```",
+].join("\n");
+
+/** The deploy report: a drawn diagram, a kind not drawn yet, and one that doesn't read. */
+const DIAGRAM_TEXT = [
+  "# Deploy report",
+  "",
+  "How the nightly deploy runs, step by step.",
+  "",
+  "```mermaid",
+  "sequenceDiagram",
+  "    autonumber",
+  "    participant CI as Build server",
+  "    participant R as Registry",
+  "    participant H as Home server",
+  "    CI->>R: Push the image",
+  "    R-->>CI: Stored",
+  "    CI->>+H: Deploy the new image",
+  "    Note right of H: Old one kept<br/>for a rollback",
+  "    opt Health check fails",
+  "        H->>H: Roll back",
+  "    end",
+  "    H-->>-CI: Running",
+  "```",
+  "",
+  "The services it touches:",
+  "",
+  "```mermaid",
+  "flowchart LR",
+  "    Build --> Registry --> Server",
+  "```",
+  "",
+  "A draft that was never finished:",
+  "",
+  "```mermaid",
+  "sequenceDiagram",
+  "    CI->>R: Push",
+  "    CI=>H: Deploy",
+  "```",
+  "",
+].join("\n");
+
+function diagramRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "How does signing in reach the gateway? And send the deploy report.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: `Like this:\n\n${SIGN_IN_DIAGRAM}\n\nAnd the report:` },
+        attachment(DIAGRAM_REPORT, "deploy-report.md", "text/markdown", DIAGRAM_TEXT.length),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
+/** The diagram scene's read: the deploy report's text. */
+function diagramAnswer(artifactId: string): ChatFileRead | null {
+  if (artifactId !== DIAGRAM_REPORT) return null;
+  return {
+    status: "content",
+    mimeType: "text/markdown",
+    bytes: DIAGRAM_TEXT.length,
+    transfer: { id: null, chunks: 1, data: btoa(DIAGRAM_TEXT) },
+  };
+}
 
 /** The presentation scene's decks, made once; the fourth is not a zip at all. */
 let deckFilesMade: Record<string, Uint8Array> | null = null;
@@ -803,6 +900,7 @@ export function botFileScene(
     ...(scene === "artifact-word" ? wordRows(start) : []),
     ...(scene === "artifact-sheet" ? sheetRows(start) : []),
     ...(scene === "artifact-deck" ? deckRows(start) : []),
+    ...(scene === "artifact-diagram" ? diagramRows(start) : []),
     ...(scene === "artifact-picture" ? pictureRows(start) : []),
     ...(scene === "artifact-turned" ? turnedRows(start) : []),
   ];
@@ -832,7 +930,8 @@ export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
     outlineAnswer(command.artifactId) ??
     wordAnswer(command.artifactId) ??
     sheetAnswer(command.artifactId) ??
-    deckAnswer(command.artifactId);
+    deckAnswer(command.artifactId) ??
+    diagramAnswer(command.artifactId);
   if (kind) return kind;
   const table = tableAnswer(command.artifactId);
   if (table) return table;

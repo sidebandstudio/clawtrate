@@ -1,16 +1,37 @@
-import { memo } from "react";
+import { lazy, memo, Suspense } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ReplyCodeBlock } from "./work/CodeBlock.tsx";
+import { MERMAID_WORDS } from "./work/mermaid/words.ts";
+
+// A diagram's reader, loaded only when a document has one (F-639).
+const MermaidBlock = lazy(() => import("./work/mermaid/MermaidBlock.tsx"));
 
 /** What of a fenced block's node is read: its code element's class and text. */
 type Node = {
   type: string;
   tagName?: string;
   value?: string;
-  properties?: { className?: unknown };
+  properties?: { className?: unknown; dataDiagram?: unknown };
   children?: Node[];
 };
+
+/**
+ * Number a document's `mermaid` blocks in order, so each knows whether it is past the diagrams a
+ * document draws (`MAX_MERMAID_DIAGRAMS`).
+ */
+function numberDiagrams() {
+  return (tree: Node) => {
+    let count = 0;
+    const visit = (node: Node) => {
+      const classes = node.properties?.className;
+      if (node.tagName === "code" && Array.isArray(classes) && classes.includes("language-mermaid"))
+        node.properties = { ...node.properties, dataDiagram: count++ };
+      node.children?.forEach(visit);
+    };
+    visit(tree);
+  };
+}
 const textOf = (node: Node): string =>
   node.type === "text" ? (node.value ?? "") : (node.children ?? []).map(textOf).join("");
 
@@ -41,6 +62,21 @@ const components: Components = {
       : undefined;
     // A block that names no language stays as it always was.
     if (!named) return <pre>{children}</pre>;
+    // A diagram: drawn by the app's own reader, off the page's thread (F-639).
+    if (named === "language-mermaid") {
+      const index = code.properties?.dataDiagram;
+      return (
+        <Suspense
+          fallback={
+            <p className="md-diagram-drawing" role="status">
+              {MERMAID_WORDS.drawing}
+            </p>
+          }
+        >
+          <MermaidBlock source={textOf(code)} index={typeof index === "number" ? index : 0} />
+        </Suspense>
+      );
+    }
     return <ReplyCodeBlock text={textOf(code)} language={named.slice("language-".length)} />;
   },
   // Transcripts are untrusted; never load remote images from them.
@@ -51,7 +87,12 @@ const components: Components = {
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (
     <div className="md">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components} skipHtml>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        rehypePlugins={[numberDiagrams]}
+        components={components}
+        skipHtml
+      >
         {text}
       </ReactMarkdown>
     </div>

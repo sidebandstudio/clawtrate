@@ -1,0 +1,407 @@
+// F-639: a sequence diagram written in Markdown is read and drawn by the app's own code, in a
+// worker: what the parser takes and refuses, the layout's invariants, every bound, the deadline,
+// and hostile sources giving text or the fall-back. The measure is a stand-in (seven pixels a
+// character); the worker's is a canvas.
+import {
+  MAX_MERMAID_MESSAGES,
+  MAX_MERMAID_NESTING,
+  MAX_MERMAID_PARTICIPANTS,
+  MAX_MERMAID_SOURCE_CHARS,
+  MAX_MERMAID_SVG_CHARS,
+} from "@clawtrate/core";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { OfficeWorker } from "../src/work/docx/worker.ts";
+import { drawDiagram, kindOf, type DiagramAnswer } from "../src/work/mermaid/diagram.ts";
+import { drawInWorker } from "../src/work/mermaid/MermaidBlock.tsx";
+import {
+  DiagramRefused,
+  layoutSequence,
+  parseSequence,
+  type SequenceLayout,
+} from "../src/work/mermaid/sequence.ts";
+import { checkedColours, escapeText, FALLBACK_COLOURS } from "../src/work/mermaid/svg.ts";
+import { MERMAID_WORDS } from "../src/work/mermaid/words.ts";
+
+const measure = (text: string) => text.length * 7;
+const refused = (source: string) => {
+  try {
+    parseSequence(source);
+  } catch (error) {
+    if (error instanceof DiagramRefused) return { why: error.why, line: error.line };
+    throw error;
+  }
+  return null;
+};
+
+/** A checkout: a loop, an alternative with an else, a note, activations and autonumber. */
+const CHECKOUT = `sequenceDiagram
+    autonumber
+    actor C as Customer
+    participant S as Shop
+    participant P as Payments
+    C->>+S: Place order
+    loop Every item
+        S->>S: Check stock
+    end
+    S->>P: Charge card
+    alt Card accepted
+        P-->>S: Paid in full, the receipt sent by email
+        S-->>C: Order confirmed
+    else Card declined
+        P--xS: Declined
+        S-->>C: Try another card
+    end
+    Note over S,P: Receipts are kept<br/>for a year
+    S-->>-C: Done`;
+
+describe("a sequence diagram's source", () => {
+  it("F-639: it takes participants and actors with aliases, every common arrow, activations, notes, blocks and numbers", () => {
+    const sequence = parseSequence(CHECKOUT);
+    expect(sequence.participants).toEqual([
+      { id: "C", label: ["Customer"], actor: true },
+      { id: "S", label: ["Shop"], actor: false },
+      { id: "P", label: ["Payments"], actor: false },
+    ]);
+    const kinds = sequence.items.map((item) => item.kind);
+    expect(kinds).toEqual(["message", "block", "message", "block", "note", "message"]);
+    const first = sequence.items[0]!;
+    expect(first.kind === "message" && first).toMatchObject({ number: 1, activate: true });
+    const alt = sequence.items[3]!;
+    expect(alt.kind === "block" && alt.sections.map((each) => each.label)).toEqual([
+      ["Card accepted"],
+      ["Card declined"],
+    ]);
+    const note = sequence.items[4]!;
+    expect(note.kind === "note" && note).toMatchObject({
+      side: "over",
+      from: 1,
+      to: 2,
+      text: ["Receipts are kept", "for a year"],
+    });
+    // Each arrow, and a participant named only by a message.
+    const arrows = parseSequence(
+      [
+        "sequenceDiagram",
+        "A->B: a",
+        "A-->B: b",
+        "A->>B: c",
+        "A-->>B: d",
+        "A-xB: e",
+        "A--xB: f",
+        "A-)B: g",
+        "A--)B: h",
+        "A<<->>B: i",
+        "A->>New: j",
+      ].join("\n"),
+    );
+    expect(arrows.items.map((item) => (item.kind === "message" ? item.arrow : null))).toEqual([
+      { dotted: false, head: "none", both: false },
+      { dotted: true, head: "none", both: false },
+      { dotted: false, head: "arrow", both: false },
+      { dotted: true, head: "arrow", both: false },
+      { dotted: false, head: "cross", both: false },
+      { dotted: true, head: "cross", both: false },
+      { dotted: false, head: "open", both: false },
+      { dotted: true, head: "open", both: false },
+      { dotted: false, head: "arrow", both: true },
+      { dotted: false, head: "arrow", both: false },
+    ]);
+    expect(arrows.participants.map((each) => each.id)).toEqual(["A", "B", "New"]);
+    // `opt`, `par` with `and`, a title, comments and explicit activations.
+    const rest = parseSequence(
+      "sequenceDiagram\n%% a comment\ntitle: Nightly backup\nopt Disk is full\nA->>B: warn\nend\npar North\nA->>B: one\nand South\nA->>C: two\nend\nactivate B\ndeactivate B",
+    );
+    expect(rest.title).toEqual(["Nightly backup"]);
+    expect(rest.items.map((item) => item.kind)).toEqual([
+      "block",
+      "block",
+      "activate",
+      "deactivate",
+    ]);
+  });
+
+  it("F-639: it refuses what it doesn't read, with the line it stopped at", () => {
+    expect(refused("flowchart LR\nA-->B")).toEqual({ why: "parse", line: 1 });
+    expect(refused("sequenceDiagram\nA->>B: hi\nrect rgb(0,0,0)\nend")).toEqual({
+      why: "parse",
+      line: 3,
+    });
+    expect(refused("sequenceDiagram\nA->>B: hi\nelse no")).toEqual({ why: "parse", line: 3 });
+    expect(refused("sequenceDiagram\nloop x\nA->>B: hi\nand y\nend")).toEqual({
+      why: "parse",
+      line: 4,
+    });
+    expect(refused("sequenceDiagram\nA->>B: hi\nend")).toEqual({ why: "parse", line: 3 });
+    expect(refused("sequenceDiagram\nloop x\nA->>B: hi")).toEqual({ why: "parse", line: 3 });
+    expect(refused("sequenceDiagram\nNote right of A,B: two")).toEqual({ why: "parse", line: 2 });
+    expect(refused("sequenceDiagram")).toEqual({ why: "parse", line: 1 });
+  });
+
+  it("F-639: its kind is its first statement, past a front matter block; only sequence diagrams are drawn", () => {
+    expect(kindOf("---\ntitle: x\n---\n\nsequenceDiagram\nA->>B: hi")).toBe("sequenceDiagram");
+    expect(kindOf("%% notes\nflowchart TD\nA-->B")).toBe("flowchart");
+    const front = drawDiagram("---\ntitle: x\n---\nsequenceDiagram\nA->>B: hi", {}, measure);
+    expect(front.drawn).toBe(true);
+    expect(drawDiagram("flowchart TD\nA-->B", {}, measure)).toEqual({
+      drawn: false,
+      why: "kind",
+      line: null,
+    });
+    expect(drawDiagram("sequenceDiagram\nA=>B: hi", {}, measure)).toEqual({
+      drawn: false,
+      why: "parse",
+      line: 2,
+    });
+  });
+});
+
+describe("a sequence diagram's layout", () => {
+  const layout = layoutSequence(parseSequence(CHECKOUT), measure);
+  const top = (each: SequenceLayout["boxes"][number]) => each.y === layout.boxes[0]!.y;
+
+  it("F-639: no two participants' boxes overlap, and every label fits between its lifelines", () => {
+    const boxes = layout.boxes.filter(top);
+    for (let at = 1; at < boxes.length; at += 1)
+      expect(boxes[at]!.x).toBeGreaterThanOrEqual(boxes[at - 1]!.x + boxes[at - 1]!.w);
+    for (const message of layout.messages.filter((each) => !each.self)) {
+      const lo = Math.min(layout.lifelines[message.from]!.x, layout.lifelines[message.to]!.x);
+      const hi = Math.max(layout.lifelines[message.from]!.x, layout.lifelines[message.to]!.x);
+      expect(message.label.w).toBeLessThanOrEqual(hi - lo);
+      expect(message.label.x - message.label.w / 2).toBeGreaterThanOrEqual(lo);
+      expect(message.label.x + message.label.w / 2).toBeLessThanOrEqual(hi);
+    }
+  });
+
+  it("F-639: every message runs between its own lifelines, in the order written, inside the picture", () => {
+    let last = -Infinity;
+    for (const message of layout.messages) {
+      const from = layout.lifelines[message.from]!.x;
+      const to = layout.lifelines[message.to]!.x;
+      // At its lifeline, or at the side of an activation on it (ten pixels wide).
+      expect(Math.abs(message.x1 - from)).toBeLessThanOrEqual(10);
+      expect(Math.abs(message.x2 - to)).toBeLessThanOrEqual(10);
+      expect(message.y).toBeGreaterThan(last);
+      last = message.y;
+      expect(message.y).toBeGreaterThan(layout.lifelines[message.from]!.top);
+      expect(message.y).toBeLessThan(layout.lifelines[message.from]!.bottom);
+      expect(Math.max(message.x1, message.x2, message.label.x)).toBeLessThan(layout.width);
+    }
+  });
+
+  it("F-639: a block's frame holds its messages, a nested frame inside its parent, and its else below its first section", () => {
+    const [loop, alt] = layout.frames;
+    const inside = (frame: NonNullable<typeof loop>, x: number, y: number) =>
+      x >= frame.x && x <= frame.x + frame.w && y >= frame.y && y <= frame.y + frame.h;
+    // The loop holds the stock check, the alternative its four answers.
+    expect(inside(loop!, layout.messages[1]!.x1, layout.messages[1]!.y)).toBe(true);
+    for (const message of layout.messages.slice(3, 7)) {
+      expect(inside(alt!, message.x1, message.y)).toBe(true);
+      expect(inside(alt!, message.x2, message.y)).toBe(true);
+    }
+    expect(alt!.dividers).toHaveLength(1);
+    expect(alt!.dividers[0]!.y).toBeGreaterThan(layout.messages[4]!.y);
+    expect(alt!.dividers[0]!.y).toBeLessThan(layout.messages[5]!.y);
+    // A block over one participant is still as wide as its tag and its label side by side.
+    const narrow = layoutSequence(
+      parseSequence("sequenceDiagram\nopt A health check that fails\nA->>A: roll back\nend"),
+      measure,
+    );
+    const [only] = narrow.frames;
+    expect(only!.w).toBeGreaterThanOrEqual(only!.tagW + measure("[A health check that fails]"));
+    expect(only!.x + only!.w).toBeLessThanOrEqual(narrow.width);
+    // Nested: an inner frame inside its outer one.
+    const nested = layoutSequence(
+      parseSequence("sequenceDiagram\nloop outer\nalt inner\nA->>B: x\nend\nend"),
+      measure,
+    );
+    const [outer, inner] = nested.frames;
+    expect(inner!.x).toBeGreaterThan(outer!.x);
+    expect(inner!.x + inner!.w).toBeLessThan(outer!.x + outer!.w);
+    expect(inner!.y).toBeGreaterThan(outer!.y);
+    expect(inner!.y + inner!.h).toBeLessThan(outer!.y + outer!.h);
+  });
+
+  it("F-639: the same diagram always gives the same picture", () => {
+    const one = drawDiagram(CHECKOUT, FALLBACK_COLOURS, measure);
+    const two = drawDiagram(CHECKOUT, FALLBACK_COLOURS, measure);
+    expect(one).toEqual(two);
+  });
+});
+
+describe("a sequence diagram's bounds", () => {
+  const many = (count: number, line: (at: number) => string) =>
+    ["sequenceDiagram", ...Array.from({ length: count }, (_, at) => line(at))].join("\n");
+
+  it("F-639: past its participants, its messages, its nesting or its length, a diagram shows its source", () => {
+    expect(refused(many(MAX_MERMAID_PARTICIPANTS, (at) => `participant P${at}`))).toBeNull();
+    expect(refused(many(MAX_MERMAID_PARTICIPANTS + 1, (at) => `participant P${at}`))?.why).toBe(
+      "bound",
+    );
+    expect(refused(many(MAX_MERMAID_MESSAGES, () => "A->>B: x"))).toBeNull();
+    expect(refused(many(MAX_MERMAID_MESSAGES + 1, () => "A->>B: x"))?.why).toBe("bound");
+    expect(refused(many(MAX_MERMAID_MESSAGES + 1, () => "Note over A: x"))?.why).toBe("bound");
+    const nest = (depth: number) =>
+      [
+        "sequenceDiagram",
+        ...Array(depth).fill("loop x"),
+        "A->>B: x",
+        ...Array(depth).fill("end"),
+      ].join("\n");
+    expect(refused(nest(MAX_MERMAID_NESTING))).toBeNull();
+    expect(refused(nest(MAX_MERMAID_NESTING + 1))?.why).toBe("bound");
+    const long = `sequenceDiagram\nA->>B: ${"x".repeat(MAX_MERMAID_SOURCE_CHARS)}`;
+    expect(drawDiagram(long, {}, measure)).toEqual({ drawn: false, why: "bound", line: null });
+  });
+});
+
+describe("a hostile sequence diagram", () => {
+  it("F-639: markup, an address or a style in a label is text in the picture, which holds only the app's own elements", () => {
+    const source = [
+      "sequenceDiagram",
+      'participant A as <img src="https://elsewhere.example/x.png" onerror="alert(1)">',
+      'A->>B: <script>alert(1)</script><a href="javascript:alert(1)">x</a>',
+      'Note over A: <style>@import url("https://elsewhere.example/a.css")</style>',
+      'A->>B: <foreignObject><div xmlns="http://www.w3.org/1999/xhtml">x</div></foreignObject>',
+    ].join("\n");
+    const answer = drawDiagram(source, {}, measure);
+    if (!answer.drawn) throw new Error("drawn");
+    expect(answer.svg).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    // Only the app's own elements, and none of them a link, a script, a style or an outside one.
+    const elements = new Set([...answer.svg.matchAll(/<([a-zA-Z]+)/g)].map((match) => match[1]));
+    expect([...elements].sort()).toEqual(
+      ["circle", "line", "polygon", "polyline", "rect", "svg", "text", "title", "tspan"].filter(
+        (name) => elements.has(name),
+      ),
+    );
+    expect(answer.svg).not.toMatch(/<(script|style|a|image|foreignObject|use)\b/i);
+    // Every attribute in every tag is one of the app's own: none is an address, a handler or a style.
+    const names = new Set(
+      [...answer.svg.matchAll(/<[a-zA-Z]+([^>]*)>/g)].flatMap((tag) =>
+        [...tag[1]!.matchAll(/\s([a-zA-Z:-]+)="/g)].map((attr) => attr[1]),
+      ),
+    );
+    const own = [
+      "xmlns",
+      "width",
+      "height",
+      "viewBox",
+      "role",
+      "x",
+      "y",
+      "x1",
+      "y1",
+      "x2",
+      "y2",
+      "cx",
+      "cy",
+      "r",
+      "rx",
+      "points",
+      "fill",
+      "stroke",
+      "stroke-width",
+      "stroke-dasharray",
+      "font-family",
+      "font-size",
+      "font-weight",
+      "text-anchor",
+    ];
+    expect([...names].filter((name) => !own.includes(name!))).toEqual([]);
+    // No attribute value is an address or refers to anything: the only one is the SVG namespace.
+    const values = [...answer.svg.matchAll(/<[a-zA-Z]+([^>]*)>/g)].flatMap((tag) =>
+      [...tag[1]!.matchAll(/="([^"]*)"/g)].map((value) => value[1]!),
+    );
+    expect(values.filter((value) => /url\(|:|#/.test(value))).toEqual([
+      "http://www.w3.org/2000/svg",
+    ]);
+    expect(answer.svg).toMatch(/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" /);
+  });
+
+  it("F-639: control characters are dropped and a colour that isn't an rgb() value is the app's own", () => {
+    expect(escapeText("a\u0000b\u0007c<")).toBe("abc&lt;");
+    expect(
+      checkedColours({ text: 'red" onload="x', line: "rgb(1, 2, 3)", box: "url(#x)" }),
+    ).toMatchObject({
+      text: FALLBACK_COLOURS.text,
+      line: "rgb(1, 2, 3)",
+      box: FALLBACK_COLOURS.box,
+    });
+  });
+});
+
+describe("a diagram drawn in a worker", () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** A stand-in worker that answers `answer`, or never when it is undefined. */
+  const standIn = (answer?: unknown) => {
+    const worker: OfficeWorker<DiagramAnswer> & { ended: boolean } = {
+      onmessage: null,
+      onmessageerror: null,
+      onerror: null,
+      ended: false,
+      postMessage() {
+        if (answer !== undefined)
+          queueMicrotask(() =>
+            worker.onmessage?.({ data: { ok: true, doc: answer } } as MessageEvent<{
+              ok: boolean;
+              doc?: DiagramAnswer;
+            }>),
+          );
+      },
+      terminate() {
+        worker.ended = true;
+      },
+    };
+    return worker;
+  };
+
+  it("F-639: one that never answers is ended at its deadline, and the block shows its source and why", async () => {
+    vi.useFakeTimers();
+    const worker = standIn();
+    const drawing = drawInWorker(
+      "sequenceDiagram\nA->>B: hi",
+      "{}",
+      () => true,
+      () => worker,
+    );
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await drawing).toEqual({ status: "refused", why: MERMAID_WORDS.why.deadline });
+    expect(worker.ended).toBe(true);
+  });
+
+  it("F-639: a picture past the bound is refused on the page too; a refusal says which it was", async () => {
+    const big = `<svg ${"x".repeat(MAX_MERMAID_SVG_CHARS)}`;
+    expect(
+      await drawInWorker(
+        "s",
+        "{}",
+        () => true,
+        () => standIn({ drawn: true, svg: big, width: 1, height: 1, label: "x" }),
+      ),
+    ).toEqual({ status: "refused", why: MERMAID_WORDS.why.bound });
+    expect(
+      await drawInWorker(
+        "s",
+        "{}",
+        () => true,
+        () => standIn({ drawn: true, svg: "<div>", width: 1, height: 1, label: "x" }),
+      ),
+    ).toEqual({ status: "refused", why: MERMAID_WORDS.why.bound });
+    expect(
+      await drawInWorker(
+        "s",
+        "{}",
+        () => true,
+        () => standIn({ drawn: false, why: "parse", line: 4 }),
+      ),
+    ).toEqual({ status: "refused", why: MERMAID_WORDS.why.parse(4) });
+    const drawn = await drawInWorker(
+      "s",
+      "{}",
+      () => true,
+      () => standIn({ drawn: true, svg: "<svg x/>", width: 120, height: 80, label: "A diagram" }),
+    );
+    expect(drawn).toMatchObject({ status: "drawn", width: 120, label: "A diagram" });
+    expect(drawn.status === "drawn" && drawn.url).toMatch(/^data:image\/svg\+xml;base64,/);
+  });
+});

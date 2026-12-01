@@ -1,0 +1,64 @@
+// A diagram written in Markdown (F-639): what the worker makes of a fenced `mermaid` block's
+// source. A kind the app draws becomes a picture (`svg.ts`); every other kind, a source that
+// doesn't read, and one past a bound are refused, and the block shows its source.
+
+import { MAX_MERMAID_SOURCE_CHARS, MAX_MERMAID_SVG_CHARS } from "@clawtrate/core";
+import { DiagramRefused, drawSequence, layoutSequence, parseSequence } from "./sequence.ts";
+import { checkedColours, type Colours, type Measure } from "./svg.ts";
+import { MERMAID_WORDS } from "./words.ts";
+
+export type DiagramAnswer =
+  | { drawn: true; svg: string; width: number; height: number; label: string }
+  | { drawn: false; why: "kind" | "parse" | "bound"; line: number | null };
+
+/** The kinds of diagram the app draws, by their first statement. */
+const DRAWN = new Set(["sequenceDiagram"]);
+
+/**
+ * The source without a leading front matter block (`---` … `---`), its lines kept as blank lines
+ * so a refusal still names the source's own line.
+ */
+function withoutFrontMatter(source: string): string {
+  const lines = source.split(/\r\n|\r|\n/);
+  const first = lines.findIndex((each) => each.trim() !== "");
+  if (first === -1 || lines[first]!.trim() !== "---") return source;
+  const close = lines.findIndex((each, at) => at > first && each.trim() === "---");
+  if (close === -1) return source;
+  return lines.map((each, at) => (at >= first && at <= close ? "" : each)).join("\n");
+}
+
+/** What kind a diagram is: its first statement's first word. */
+export function kindOf(source: string): string | null {
+  for (const each of withoutFrontMatter(source).split(/\r\n|\r|\n/)) {
+    const statement = each.trim();
+    if (statement === "" || statement.startsWith("%%")) continue;
+    return /^[A-Za-z-]+/.exec(statement)?.[0] ?? null;
+  }
+  return null;
+}
+
+/** Draw a diagram's source, or say why it isn't drawn. */
+export function drawDiagram(
+  source: string,
+  colours: Partial<Record<keyof Colours, unknown>>,
+  measure: Measure,
+): DiagramAnswer {
+  if (source.length > MAX_MERMAID_SOURCE_CHARS) return { drawn: false, why: "bound", line: null };
+  const kind = kindOf(source);
+  if (kind === null) return { drawn: false, why: "parse", line: null };
+  if (!DRAWN.has(kind)) return { drawn: false, why: "kind", line: null };
+  try {
+    const sequence = parseSequence(withoutFrontMatter(source));
+    const layout = layoutSequence(sequence, measure);
+    const label = MERMAID_WORDS.sequenceLabel(
+      sequence.title?.join(" ") ?? null,
+      sequence.participants.map((each) => each.label.join(" ")),
+    );
+    const svg = drawSequence(layout, checkedColours(colours), label);
+    if (svg.length > MAX_MERMAID_SVG_CHARS) return { drawn: false, why: "bound", line: null };
+    return { drawn: true, svg, width: layout.width, height: layout.height, label };
+  } catch (error) {
+    if (error instanceof DiagramRefused) return { drawn: false, why: error.why, line: error.line };
+    return { drawn: false, why: "parse", line: null };
+  }
+}
