@@ -23,19 +23,23 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AccessibilityInfo } from "react-native";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { NOTICE_MS } from "../../../../packages/ui/src/task-menu.ts";
+import { homeArrangement } from "../lists.ts";
 import {
   arrangementPlace,
   BOT_ACTION_WORDS as W,
   botActions,
   botActionWords,
+  botMove,
   botSheet,
   changeFor,
+  isMove,
   placeOf,
   shownArrangement,
   spokenBotWords,
   stillPending,
   swipeActions,
   type BotAction,
+  type MoveAction,
   type PendingChange,
 } from "../presentation/bot-actions.ts";
 import { refusalWords } from "../presentation/composer.ts";
@@ -47,9 +51,9 @@ import type { SwipeAction } from "./SwipeRow.tsx";
 import { HOLD_MS, TaskNotice, type HeldRow } from "./TaskActions.tsx";
 
 /** Where a bot is shown on Home. */
-type BotPlace = { pinned: boolean; hidden: boolean };
+type BotPlace = { pinned: boolean; hidden: boolean; moves?: MoveAction[] };
 /** Where a choice was offered: the gateway, and whether its arrangement was the gateway's. */
-type Offer = { at: GatewayStamp; synced: boolean };
+type Offer = { at: GatewayStamp; synced: boolean; pinned?: boolean };
 
 /**
  * The change to the gateway's arrangement going now, per client: the next starts once it settles,
@@ -60,10 +64,12 @@ const saving = new WeakMap<object, Promise<unknown>>();
 
 export function useBotActions({
   state,
+  kept,
   onNewTask,
   onProfile,
 }: {
   state: ClawtrateState;
+  kept: string | null;
   /** Open a new task's chat for the bot. */
   onNewTask: (botId: string) => void;
   onProfile: (botId: string) => void;
@@ -80,9 +86,9 @@ export function useBotActions({
   if (still !== pending) setPending(still);
   const [notice, setNotice] = useState<{ text: string; tone: "danger" } | null>(null);
   // What Home drew last, for a choice made later.
-  const latest = useRef({ onNewTask, onProfile, pending: still });
+  const latest = useRef({ onNewTask, onProfile, pending: still, kept });
   useEffect(() => {
-    latest.current = { onNewTask, onProfile, pending: still };
+    latest.current = { onNewTask, onProfile, pending: still, kept };
   });
   const mounted = useRef(false);
   // The owner of Home's sheets: putting them away never closes another screen's.
@@ -131,15 +137,32 @@ export function useBotActions({
     const where = arrangementPlace(now.sidebar, writes, at.gatewayId);
     const local = arrangements.get(at.gatewayId);
     const shown = shownArrangement(where, now.sidebar, local, latest.current.pending, at);
+    const botPlace = placeOf(shown, bot.id);
+    const move = isMove(action)
+      ? botMove(
+          homeArrangement(now, latest.current.kept, shown),
+          bot.id,
+          botPlace.pinned,
+          action,
+          now.bots.map((each) => each.id),
+        )
+      : null;
     if (
       !now.bots.some((each) => each.id === bot.id) ||
       where.synced !== offer.synced ||
-      !botActions({ writes, editable: where.editable, ...placeOf(shown, bot.id) }).includes(action)
+      (isMove(action) && botPlace.pinned !== offer.pinned) ||
+      !botActions({
+        writes,
+        editable: where.editable,
+        ...botPlace,
+        moves: move && isMove(action) ? [action] : [],
+      }).includes(action)
     )
       return tell(W.changed);
     if (action === "new") return latest.current.onNewTask(bot.id);
     if (action === "profile") return latest.current.onProfile(bot.id);
-    const change = changeFor(action, bot.id);
+    const change = isMove(action) ? move : changeFor(action, bot.id);
+    if (change === null) return;
     const refused = (failure: unknown) =>
       tell(`Couldn't ${W.failed(action, bot.name)}. ${refusalWords(failure, redact)}`);
     const kept = () => {
@@ -191,7 +214,7 @@ export function useBotActions({
   const held = (bot: Bot, shown: BotPlace): HeldRow => {
     const actions = botActions({ writes, editable: place.editable, ...shown });
     if (stamp.gatewayId === null) return {};
-    const offer: Offer = { at: stamp, synced: place.synced };
+    const offer: Offer = { at: stamp, synced: place.synced, pinned: shown.pinned };
     return {
       delayLongPress: HOLD_MS,
       onPressIn: () => {

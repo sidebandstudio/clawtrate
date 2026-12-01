@@ -429,8 +429,8 @@ describe("pinning and hiding a bot on Home, on a connection that writes", () => 
     const sheet = (await hold(drawn, "bot-otto"))!;
     expect(sheet.options).toMatchObject({
       title: "Otto",
-      options: ["New task", "Profile", "Pin", "Hide from sidebar", "Cancel"],
-      cancelButtonIndex: 4,
+      options: ["New task", "Profile", "Pin", "Move down", "Hide from sidebar", "Cancel"],
+      cancelButtonIndex: 5,
     });
     expect(sheet.options.message).toBeUndefined();
     // The gateway holds the write until the tile has been looked at.
@@ -632,10 +632,51 @@ describe("swiping a row", () => {
       { name: "new", label: "New task" },
       { name: "profile", label: "Profile" },
       { name: "pin", label: "Pin" },
+      { name: "move-down", label: "Move down" },
       { name: "hide", label: "Hide from sidebar" },
     ]);
     await act(async () => row.props.onAccessibilityAction({ nativeEvent: { actionName: "pin" } }));
     expect(where(drawn)).toEqual({ pinned: ["otto"], rows: ["pip"] });
+  });
+});
+
+describe("moving bots on Home", () => {
+  it("F-624: a VoiceOver move retries a conflict without losing another device's changes", async () => {
+    const made = await phone({ prefs: { pins: [], sections: [], hidden: [], order: [] } });
+    const set = made.gateway.handlers["users.prefs.set"]!;
+    let conflict = true;
+    made.gateway.handlers["users.prefs.set"] = (params) => {
+      if (conflict) {
+        conflict = false;
+        made.kept.prefs = { pins: [], sections: [], hidden: ["main"], order: [], rev: 1 };
+      }
+      return set(params);
+    };
+    const drawn = await draw(made.client);
+    const row = one(drawn, "bot-pip");
+    expect(row.props.accessibilityActions).toContainEqual({ name: "move-up", label: "Move up" });
+    await act(async () =>
+      row.props.onAccessibilityAction({ nativeEvent: { actionName: "move-up" } }),
+    );
+    await settle(() => made.client.state.sidebar?.prefs?.rev === 2);
+    expect(where(drawn).rows).toEqual(["pip", "otto"]);
+    expect(made.kept.prefs).toMatchObject({ order: ["pip", "otto"], hidden: ["main"], rev: 2 });
+    expect(drawn.commands.filter((command) => command.type === "changeSidebar")).toHaveLength(1);
+    expect(prefsSet(made)).toHaveLength(2);
+    expect(has(drawn, "task-notice-text")).toBe(false);
+  });
+
+  it("F-624: a read-only connection shows the shared order and offers no move actions", async () => {
+    const made = await phone({
+      read: true,
+      prefs: { pins: [], sections: [], hidden: [], order: ["pip", "otto"] },
+    });
+    const drawn = await draw(made.client);
+    expect(where(drawn).rows).toEqual(["pip", "otto"]);
+    expect((await hold(drawn, "bot-pip"))!.options.options).toEqual(["Profile", "Cancel"]);
+    expect(one(drawn, "bot-pip").props.accessibilityActions).toEqual([
+      { name: "profile", label: "Profile" },
+    ]);
   });
 });
 
@@ -647,7 +688,7 @@ describe("where the gateway keeps none", () => {
     expect(sheet.options).toMatchObject({
       title: "Otto",
       message: "This device only",
-      options: ["New task", "Profile", "Pin", "Hide from sidebar", "Cancel"],
+      options: ["New task", "Profile", "Pin", "Move down", "Hide from sidebar", "Cancel"],
     });
     await choose(sheet, "Pin");
     expect(where(drawn)).toEqual({ pinned: ["otto"], rows: ["pip"] });
@@ -783,6 +824,7 @@ describe("a choice, checked again when it is made", () => {
       "New task",
       "Profile",
       "Pin",
+      "Move down",
       "Hide from sidebar",
       "Cancel",
     ]);
@@ -823,6 +865,7 @@ describe("a refresh of Home after the first read of the preferences failed", () 
       "New task",
       "Profile",
       "Pin",
+      "Move down",
       "Hide from sidebar",
       "Cancel",
     ]);
