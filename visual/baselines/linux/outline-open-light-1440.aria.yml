@@ -45,18 +45,18 @@
     - toolbar "Message actions":
       - button "More"
     - paragraph: Both reviews are in this two-page draft.
-    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf 1 KB · application/pdf
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
     - button "Save reviews-draft.pdf": Save
     - status
-    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt 1 KB · text/plain
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
     - button "Save reviews.txt": Save
     - status
-    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip 6.0 MB · application/zip
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
     - status: "Too large to save here: Clawtrate saves files up to 5 MB."
-    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav 178 KB · audio/wav
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
     - button "Save voice-note.wav": Save
     - status
-    - button "gps-track.bin, File. Open in the Work pane.": gps-track.bin application/octet-stream
+    - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
     - status: The gateway didn't hand this file over, so it can't be saved.
     - toolbar "Message actions":
       - button "More"
@@ -64,29 +64,29 @@
     - paragraph: And the route as a spreadsheet?
     - toolbar "Message actions":
       - button "More"
-    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv 1 KB · text/csv
+    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
     - button "Save route.csv": Save
     - status
     - paragraph: Write up the garden plan, with the plant index and the watering note.
     - toolbar "Message actions":
       - button "More"
     - paragraph: Here they are, with the script and a sketch of the beds.
-    - button "garden-plan.md, Markdown, 3.5 KB. Open in the Work pane.": garden-plan.md 4 KB · text/markdown
+    - button "garden-plan.md, Markdown, 3.5 KB. Open in the Work pane.": garden-plan.md Markdown · 3.5 KB
     - button "Save garden-plan.md": Save
     - status
-    - button "plant-index.md, Markdown, 7.2 KB. Open in the Work pane.": plant-index.md 7 KB · text/markdown
+    - button "plant-index.md, Markdown, 7.2 KB. Open in the Work pane.": plant-index.md Markdown · 7.2 KB
     - button "Save plant-index.md": Save
     - status
-    - button "watering-note.md, Markdown, 51 B. Open in the Work pane.": watering-note.md 1 KB · text/markdown
+    - button "watering-note.md, Markdown, 51 B. Open in the Work pane.": watering-note.md Markdown · 51 B
     - button "Save watering-note.md": Save
     - status
-    - button "water_beds.py, Code, 104 B. Open in the Work pane.": water_beds.py 1 KB · text/x-python
+    - button "water_beds.py, Code, 104 B. Open in the Work pane.": water_beds.py Code · 104 B
     - button "Save water_beds.py": Save
     - status
     - text: "# Water each bed # Twice in a dry week BEDS = 4 for bed in range(BEDS): print('water bed', bed + 1)"
     - button "Copy the text of water_beds.py": Copy
     - button "Open water_beds.py in the Work pane": Open in the pane
-    - button "bed-sketch.png, Picture, 127 B. Open in the Work pane.": bed-sketch.png 1 KB · image/png
+    - button "bed-sketch.png, Picture, 127 B. Open in the Work pane.": bed-sketch.png Picture · 127 B
     - button "Save bed-sketch.png": Save
     - status
     - toolbar "Message actions":
