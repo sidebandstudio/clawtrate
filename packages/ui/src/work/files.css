@@ -935,7 +935,12 @@
   border-bottom: 0;
 }
 
-/* An SVG on the picture's ground, never wider than the pane. */
+/* An SVG on the picture's ground, never wider than the pane. Its More sits at the drawing's
+   corner: the preview is the button's positioned parent. */
+.reader-svg {
+  position: relative;
+}
+
 .reader-svg img {
   max-width: 100%;
 }
