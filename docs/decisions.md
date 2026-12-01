@@ -264,6 +264,8 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_OPENED_PICTURE_PIXELS` 67,108,864: pixels, width times height, of a picture the desktop host writes to open in the default app
   - `MAX_OPENED_PICTURE_SIDE` 16,384: the width and the height, each, of a picture the desktop host writes to open in the default app
   - `MAX_OUTCOME_LOOKUPS` 16: outcome lookups in flight
+  - `MAX_OUTLINE_HEADINGS` 200: headings the outline of a handed-over Markdown file open in the Work pane lists; past them it says "First 200 of N headings"
+  - `MAX_OUTLINE_HEADING_CHARS` 120: characters of one heading in that outline; a longer one is cut with an ellipsis
   - `MAX_PAGE_CLEAN_WORK` 524,288: characters the cleaning of one handed-over page's styles may look at, each once (a page that spends it is not drawn, and says so)
   - `MAX_PDF_IMAGE_PIXELS` 4,194,304: pixels of one picture inside a handed-over PDF that pdf.js decodes; a larger one is left out of the page
   - `MAX_PDF_PAGES` 100: pages of a PDF a bot handed over that the Work pane lists and draws
