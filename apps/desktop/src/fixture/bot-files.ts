@@ -32,7 +32,7 @@ import { fieldGuidePdf, sketchPdf } from "./bot-guide.ts";
 import { turnedPdf } from "./bot-turned.ts";
 import { outlineAnswer, outlineRows } from "./bot-outline.ts";
 import { cacheScreenshot } from "./bot-screenshot.ts";
-import { tableAnswer, tableRows } from "./bot-tables.ts";
+import { rotaAnswer, rotaRows, tableAnswer, tableRows } from "./bot-tables.ts";
 import { reportDocx, reviewedDocx } from "../../../../packages/ui/test/docx-fixtures.ts";
 import { budgetXlsx, longXlsx } from "../../../../packages/ui/test/xlsx-fixtures.ts";
 import {
@@ -49,6 +49,8 @@ import { chartPicture } from "./files.ts";
 // address outside the gateway and one the gateway lists without its content, for the Work
 // pane's view of each (work-pane.md, section 13).
 // `artifact-table` instead adds an answer with a table to sort and filter (`bot-tables.ts`).
+// `artifact-chart` instead adds an answer with a table of no numbers, for the chart's "nothing to
+// chart" (`bot-tables.ts`, F-640).
 // `artifact-limits` instead adds an answer with a PDF of more pages, and a text of more lines,
 // than the pane draws, for the sentence that says what it shows of each.
 // `artifact-kinds` instead adds an answer with a table, JSON, an SVG, a recording and a video, and
@@ -73,6 +75,7 @@ import { chartPicture } from "./files.ts";
 export const BOT_FILE_SCENES = [
   "bot-files",
   "artifact-table",
+  "artifact-chart",
   "artifact-pane",
   "artifact-limits",
   "artifact-kinds",
@@ -794,6 +797,7 @@ export function botFileScene(
   const history = [
     ...rows(start),
     ...(scene === "artifact-table" ? tableRows(start, attachment) : []),
+    ...(scene === "artifact-chart" ? rotaRows(start, attachment) : []),
     ...(scene === "artifact-pane" ? paneRows(start) : []),
     ...(scene === "artifact-limits" ? limitRows(start) : []),
     ...(scene === "artifact-kinds" ? kindRows(start) : []),
@@ -834,7 +838,7 @@ export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
     sheetAnswer(command.artifactId) ??
     deckAnswer(command.artifactId);
   if (kind) return kind;
-  const table = tableAnswer(command.artifactId);
+  const table = tableAnswer(command.artifactId) ?? rotaAnswer(command.artifactId);
   if (table) return table;
   if (command.artifactId === FAQ)
     return {
