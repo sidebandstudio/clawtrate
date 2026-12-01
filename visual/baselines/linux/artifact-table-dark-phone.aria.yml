@@ -94,16 +94,15 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "loop-stops.csv" [level=3]
+    - button "About loop-stops.csv"
     - button "Download loop-stops.csv"
     - button "Copy the text of loop-stops.csv"
     - button "Show in the whole window"
-    - paragraph: CSV · 219 B
+    - paragraph:
+      - button "Show in chat"
     - button "Previous file"
     - text: 7 of 14
     - button "Next file"
-    - paragraph:
-      - text: Sent by Otto at 5:22 PM
-      - button "Show in chat"
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"

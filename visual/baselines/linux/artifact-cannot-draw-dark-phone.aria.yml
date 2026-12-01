@@ -73,15 +73,14 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "voice-note.wav" [level=3]
+    - button "About voice-note.wav"
     - button "Download voice-note.wav"
     - button "Show in the whole window"
-    - paragraph: Recording · 178 KB
+    - paragraph:
+      - button "Show in chat"
     - button "Previous file"
     - text: 4 of 10
     - button "Next file"
-    - paragraph:
-      - text: Sent by Otto at 5:20 PM
-      - button "Show in chat"
     - term: Name
     - definition: voice-note.wav
     - term: Type

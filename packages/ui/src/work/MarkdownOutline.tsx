@@ -4,7 +4,15 @@
 // chooses, Escape or a press outside closes it with focus back on the control. Choosing a heading
 // scrolls it to the top of the reader and gives it focus. What is listed is in `outline.ts`.
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { ChevronIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
 import {
@@ -36,8 +44,12 @@ const GAP = 10;
 const reducedMotion = () =>
   globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
-/** The rendered Markdown, with Outline over it when it has two or more headings. */
-export function MarkdownOutline({ text }: { text: string }) {
+/**
+ * The rendered Markdown, with Outline over it when it has two or more headings. `children` draws
+ * something else in the same place instead, such as a Word document (F-650); `text` then names
+ * what is drawn, so the outline is read again when it changes.
+ */
+export function MarkdownOutline({ text, children }: { text: string; children?: ReactNode }) {
   const previewRef = useRef<HTMLDivElement>(null);
   const [drawn, setDrawn] = useState<{ outline: Outline; elements: HTMLElement[] } | null>(null);
   // Read from what the reader drew, once it is drawn: the headings it drew, as text.
@@ -58,7 +70,7 @@ export function MarkdownOutline({ text }: { text: string }) {
         <OutlineControl outline={drawn.outline} elements={drawn.elements} previewRef={previewRef} />
       )}
       <div className="reader-preview" ref={previewRef}>
-        <Markdown text={text} />
+        {children ?? <Markdown text={text} />}
       </div>
     </div>
   );

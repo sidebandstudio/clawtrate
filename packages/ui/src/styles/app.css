@@ -3671,8 +3671,57 @@ textarea {
   background: var(--accent-line);
 }
 
-/* While it is dragged: no text is selected, the cursor stays, and the conversation takes no
-   pointer events (the edge holds the pointer anyway). */
+/* The Work pane's inner edge (#1370), as the sidebar's: a strip over the pane's left side that
+   shows a line on hover, while dragged, and with keyboard focus. It keeps the pointer during a
+   drag even though the main pane takes none then. */
+.panel-edge {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+
+.panel-edge::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  background: transparent;
+  transition: background var(--dur-quick) var(--ease-out);
+}
+
+.panel-edge:hover::after,
+.shell[data-resizing] .panel-edge::after {
+  background: var(--border-strong);
+}
+
+.panel-edge:focus-visible {
+  outline: none;
+}
+
+.panel-edge:focus-visible::after {
+  background: var(--accent-line);
+}
+
+/* While an edge is dragged: no text is selected, the cursor stays, the conversation and the Work
+   pane take no pointer events, and an overlay over the window keeps a framed page from taking the
+   pointer (the edge holds it anyway). */
+.shell[data-resizing]::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  cursor: col-resize;
+}
+
 .shell[data-resizing] {
   cursor: col-resize;
   -webkit-user-select: none;

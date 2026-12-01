@@ -94,6 +94,7 @@
     - button "Request access"
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - heading "Otto" [level=2]
   - button "About changing Otto's name"
@@ -106,14 +107,13 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "gps-track.bin" [level=3]
+    - button "About gps-track.bin"
     - button "Show in the whole window"
-    - paragraph: File
+    - paragraph:
+      - button "Show in chat"
     - button "Previous file"
     - text: 5 of 10
     - button "Next file"
-    - paragraph:
-      - text: Sent by Otto at 5:20 PM
-      - button "Show in chat"
     - term: Name
     - definition: gps-track.bin
     - term: Type

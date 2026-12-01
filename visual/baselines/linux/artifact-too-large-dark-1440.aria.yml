@@ -94,6 +94,7 @@
     - button "Request access"
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - heading "Otto" [level=2]
   - button "About changing Otto's name"
@@ -106,14 +107,13 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "trail-photos.zip" [level=3]
+    - button "About trail-photos.zip"
     - button "Show in the whole window"
-    - paragraph: ZIP archive · 6 MB
+    - paragraph:
+      - button "Show in chat"
     - button "Previous file"
     - text: 3 of 10
     - button "Next file"
-    - paragraph:
-      - text: Sent by Otto at 5:20 PM
-      - button "Show in chat"
     - term: Name
     - definition: trail-photos.zip
     - term: Type

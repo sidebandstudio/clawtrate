@@ -47,10 +47,10 @@ export function ReaderSteps({
     );
   };
   return (
-    <div className="reader-steps" data-testid="reader-steps">
+    <span className="reader-steps" data-testid="reader-steps">
       {button("previous")}
       <span className="reader-place">{placeWords(place)}</span>
       {button("next")}
-    </div>
+    </span>
   );
 }

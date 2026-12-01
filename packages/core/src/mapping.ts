@@ -1109,6 +1109,7 @@ export function mapHistory(
           if (held.has(picture.artifactId)) return false;
           held.add(picture.artifactId);
           if (rowId) picture.messageId = rowId;
+          if (timestamp !== null) picture.sentAt = timestamp;
           return true;
         });
         if (added.length > 0) item.pictures = [...(item.pictures ?? []), ...added];
@@ -1118,6 +1119,7 @@ export function mapHistory(
           if (file.artifactId !== null && handed.has(file.artifactId)) return false;
           handed.add(file.artifactId);
           if (rowId) file.messageId = rowId;
+          if (timestamp !== null) file.sentAt = timestamp;
           return true;
         });
         if (more.length > 0) item.files = [...(item.files ?? []), ...more];
