@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { MAX_PDF_HELD_TEXT_CHARS, MAX_PDF_TEXT_CHARS } from "@clawtrate/core";
 import { ARTIFACT_WORDS } from "../src/work/artifact.ts";
-import { heldPages, selectedPages, textGoes } from "../src/work/pdf-selection.ts";
+import { heldCopy, heldPages, selectedPages, textGoes } from "../src/work/pdf-selection.ts";
 import { pageTurn, textLayerTransform, textScaleFactor } from "../src/work/pdf-view.ts";
 
 type Point = { x: number; y: number };
@@ -148,6 +148,24 @@ describe("#1370 F-307: a selection keeps its pages' text", () => {
     });
     expect(heldPages(selectedPages(2, 7), () => 0, 1)).toEqual({ from: 2, to: 7, whole: true });
     expect(heldPages(null, full, 1)).toBeNull();
+    // Copying it gives the held pages' text alone, never past the budget, however much the
+    // selection shows on pages drawn outside them (scrolled back, or everything selected).
+    const page = "x".repeat(MAX_PDF_TEXT_CHARS);
+    const pieces = Array.from({ length: 100 }, (_, at) => ({ page: at, text: page }));
+    const copied = heldCopy(pieces, all, MAX_PDF_HELD_TEXT_CHARS);
+    expect(copied.length).toBeLessThanOrEqual(MAX_PDF_HELD_TEXT_CHARS);
+    expect(copied.length).toBeGreaterThan(7 * MAX_PDF_TEXT_CHARS);
+    expect(
+      heldCopy(
+        [
+          { page: 0, text: "drawn again" },
+          { page: 1, text: "held one" },
+          { page: 2, text: "held two" },
+        ],
+        { from: 1, to: 2 },
+        100,
+      ),
+    ).toBe("held one\nheld two");
     expect(ARTIFACT_WORDS.pdfSelectionCut(93, 100)).toBe(
       "This selection is too long to keep whole, so copying gives only what is on pages 93 to 100.",
     );

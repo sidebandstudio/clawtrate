@@ -338,8 +338,9 @@ export function ArtifactReader({
         pdfOpen !== null && pdfField && pdfClose
           ? { open: pdfOpen, fieldRef: pdfField, onClose: pdfClose }
           : null,
+      strip: wide,
     }),
-    [zoom, slot, version, request, pdfOpen, pdfField, pdfClose],
+    [zoom, slot, version, request, pdfOpen, pdfField, pdfClose, wide],
   );
 
   const copy = async () => {
