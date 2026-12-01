@@ -26,10 +26,11 @@ import { readPreference, writePreference } from "../preferences.ts";
 import { FileRow, onRowKeys } from "./FileRow.tsx";
 import { shownFolder } from "./files-format.ts";
 import type { FileRequest } from "./links.tsx";
-import { ArtifactReader, type ArtifactRequest } from "./ArtifactReader.tsx";
+import { ArtifactReader, artifactBelongs, type ArtifactRequest } from "./ArtifactReader.tsx";
 import { Reader, type View } from "./Reader.tsx";
 import { placeOf, placeWords, steppedRequest, type ReaderPlace } from "./reader-steps.ts";
 import { ReaderSteps, type Step } from "./ReaderSteps.tsx";
+import { gatewayOf, keepOpen, keptOpen, whenEmptied } from "./read-places.ts";
 import { useTaskFiles, useWorkspaceFolder } from "./useFiles.ts";
 
 export type Level =
@@ -55,14 +56,26 @@ function rememberPlace(key: string, place: Place) {
   places.set(key, place);
   while (places.size > MAX_PLACES) places.delete(places.keys().next().value!);
 }
+// Another gateway's places are never used here (F-634).
+whenEmptied(() => places.clear());
 
 /** The file a request moved to with Previous and Next: Files shows it again when it opens again. */
 const stepped = new WeakMap<ArtifactRequest, ArtifactRequest>();
 
-/** The levels of `stack` that stand: a handed-over file's only while it is `current`. */
-export function shownLevels(stack: Level[], current: ArtifactRequest | null): Level[] {
+/**
+ * The levels of `stack` that stand: a handed-over file's only while it is `current`, or the one
+ * kept open in the task when the person left it (`reopened`, F-634).
+ */
+export function shownLevels(
+  stack: Level[],
+  current: ArtifactRequest | null,
+  reopened: ArtifactRequest | null = null,
+): Level[] {
   const kept = stack.filter(
-    (level) => level.kind !== "artifact" || level.request.nonce === current?.nonce,
+    (level) =>
+      level.kind !== "artifact" ||
+      level.request.nonce === current?.nonce ||
+      level.request === reopened,
   );
   return kept.length > 0 ? kept : [{ kind: "task" }];
 }
@@ -123,12 +136,20 @@ export function FilesTab({
   wide?: boolean | undefined;
   onWide?: ((wide: boolean) => void) | undefined;
 }) {
-  const [rawStack, setStack] = useState<Level[]>(
-    () => places.get(taskKey)?.stack ?? [{ kind: "task" }],
-  );
+  // The handed-over file open when the person left this task, on this very connection (F-634).
+  const connection = bridge.getState().connection;
+  const kept = keptOpen(gatewayOf(connection), taskKey);
+  const reopened = kept && artifactBelongs(kept, connection, taskKey) ? kept : null;
+  const [rawStack, setStack] = useState<Level[]>(() => {
+    const stack = places.get(taskKey)?.stack ?? [{ kind: "task" }];
+    return reopened ? [...stack, { kind: "artifact", request: reopened, from: null }] : stack;
+  });
   // A handed-over file's level stands only while it is the request the pane holds now: one
   // cleared because the gateway or the task changed is never drawn, name and facts included.
-  const stack = useMemo(() => shownLevels(rawStack, artifactRequest), [rawStack, artifactRequest]);
+  const stack = useMemo(
+    () => shownLevels(rawStack, artifactRequest, reopened),
+    [rawStack, artifactRequest, reopened],
+  );
   const scrolls = useRef<Record<string, number>>(places.get(taskKey)?.scroll ?? {});
   const level = stack.at(-1)!;
   const rootRef = useRef<HTMLDivElement>(null);
@@ -143,7 +164,13 @@ export function FilesTab({
       scroll: scrolls.current,
     });
     onPathChange(level.kind === "file" && level.source === "task" ? level.path : null);
-  }, [stack, taskKey, level, onPathChange]);
+    // The handed-over file open now is the one to reopen; none once it is closed (F-634).
+    keepOpen(
+      gatewayOf(bridge.getState().connection),
+      taskKey,
+      level.kind === "artifact" ? level.request : null,
+    );
+  }, [stack, taskKey, level, onPathChange, bridge]);
 
   const scroller = () => rootRef.current?.closest<HTMLElement>(".work-sections") ?? null;
   const push = (next: Level, from: string | null) => {
