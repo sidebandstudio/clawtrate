@@ -183,6 +183,9 @@ for (const size of [WIDE, PHONE]) {
       await expect(reader(page).getByTestId("artifact-wide")).toBeVisible();
       const name = await reader(page).getByRole("heading", { name: GUIDE }).boundingBox();
       expect(name!.width).toBeGreaterThanOrEqual(120);
+      // It opens under the row below the head: "Show in chat" and the file stepper stay clear.
+      const row = (await reader(page).locator(".reader-source-row").boundingBox())!;
+      expect((await menu.boundingBox())!.y).toBeGreaterThanOrEqual(row.y + row.height);
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`pdf-more-dark-${size.name}.png`);
