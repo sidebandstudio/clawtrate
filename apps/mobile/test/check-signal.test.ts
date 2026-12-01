@@ -57,6 +57,7 @@ const io = vi.hoisted(() => {
     })),
     writeFileSync: vi.fn((_path: string, _data: string) => {}),
     rmSync: vi.fn(),
+    saveDevLogs: vi.fn(),
   };
 });
 
@@ -93,6 +94,7 @@ vi.mock("node:net", () => ({
 vi.mock("../../desktop/src/host/runtime.ts", () => ({
   readDevConnection: () => ({ url: "ws://127.0.0.1:47001", token: "check-signal-token" }),
 }));
+vi.mock("../simulator/harness.ts", () => ({ saveDevLogs: io.saveDevLogs }));
 vi.mock("../scripts/build.ts", () => ({
   APP_PATH: "/check-signal/Clawtrate.app",
   BUILD_DIR: "/check-signal/build",
@@ -182,6 +184,10 @@ describe("the Simulator check stopped early", () => {
     expect(logged).toHaveBeenCalledWith(`simctl install ${io.device} took 0 s`);
     logged.mockRestore();
     expect(io.spawn).not.toHaveBeenCalled();
+    expect(io.saveDevLogs).toHaveBeenCalledWith(`ios-${run.slice(0, 12)}`, run);
+    expect(io.saveDevLogs.mock.invocationCallOrder[0]).toBeLessThan(
+      io.spawnSync.mock.invocationCallOrder.at(-1)!,
+    );
     expect(calls()).toEqual([
       ["xcrun", ["simctl", "boot", io.device]],
       ["xcrun", ["simctl", "bootstatus", io.device, "-b"]],

@@ -190,8 +190,8 @@ jobs:
             pattern=$(node apps/mobile/simulator/jobs.ts ${{ matrix.job }})
           fi
           pnpm mobile:check --bail=1 --reporter=verbose --testNamePattern="$pattern"
-      # What a failed check saw: Maestro's screenshots and screen hierarchies, kept for a few
-      # days. Only those: each step's flow, command list and log hold the token it typed.
+      # Keep the screenshots, screen hierarchies and redacted development logs for a few days.
+      # Each Maestro flow, command list and log can hold the token it typed.
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
@@ -199,6 +199,8 @@ jobs:
           path: |
             apps/mobile/build/maestro/**/screenshots/*.png
             apps/mobile/build/maestro/**/screen-hierarchy/*.json
+            apps/mobile/build/maestro/logs/gateway.log
+            apps/mobile/build/maestro/logs/provider.log
           include-hidden-files: true
           retention-days: 3
       # A run started by hand with shots on keeps the checks' pictures for 3 days, also when a

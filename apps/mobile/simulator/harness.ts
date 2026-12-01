@@ -35,7 +35,12 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { WebSocket, WebSocketServer } from "ws";
 import { INBOUND_MEDIA_ROUTE, PICTURE_FETCH_MS } from "@clawtrate/core";
-import { callGateway, openInstance, openOperator } from "../../../tools/dev-gateway/src/cli.ts";
+import {
+  callGateway,
+  openInstance,
+  openOperator,
+  readDevConnection,
+} from "../../../tools/dev-gateway/src/cli.ts";
 import { IOS_STREAM_HOLD_FILE, parseJsonOutput } from "../../../tools/dev-gateway/src/env.ts";
 import type { OperatorSession } from "../../../tools/dev-gateway/src/operator.ts";
 import { decodePng } from "../../../tools/brand/src/png.ts";
@@ -1797,6 +1802,34 @@ export function gatewayLog(path?: string): string | null {
     return existsSync(file) ? readFileSync(file, "utf8") : "";
   } catch {
     return null;
+  }
+}
+
+/** Save the logs of this run before the dev tool removes them. */
+export function saveDevLogs(
+  instance: string,
+  runId: string,
+  { output = join(OUTPUT, "logs"), ...paths }: { output?: string; runRoot?: string } = {},
+): void {
+  try {
+    const { connectionFile, runDir } = openInstance(instance, paths);
+    const connection = readDevConnection(connectionFile);
+    if (!connection?.token || connection.runId !== runId) return;
+    mkdirSync(output, { recursive: true });
+    for (const name of ["gateway.log", "provider.log"]) {
+      try {
+        const log = readFileSync(join(runDir, name), "utf8");
+        // One check puts the gateway token in a scripted conversation.
+        writeFileSync(join(output, name), log.replaceAll(connection.token, "[redacted]"), {
+          mode: 0o600,
+        });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+          console.warn(`Could not save the development gateway's ${name}.`);
+      }
+    }
+  } catch {
+    console.warn("Could not prepare the development gateway's logs for upload.");
   }
 }
 

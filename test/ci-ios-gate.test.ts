@@ -314,4 +314,25 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     expect(body).toContain("mkdirSync(dir, { recursive: true });");
     expect(body).toContain("screenshot(join(dir, `${name}-${appearance}.png`));");
   });
+
+  it("keeps the Maestro screenshots, hierarchies and development logs for 3 days on failure", () => {
+    expect(steps.filter((step) => String(step.with?.path).includes("build/maestro"))).toEqual([
+      {
+        if: "failure()",
+        uses: "actions/upload-artifact@v7",
+        with: {
+          name: "ios-maestro-${{ matrix.job }}",
+          path: [
+            "apps/mobile/build/maestro/**/screenshots/*.png",
+            "apps/mobile/build/maestro/**/screen-hierarchy/*.json",
+            "apps/mobile/build/maestro/logs/gateway.log",
+            "apps/mobile/build/maestro/logs/provider.log",
+            "",
+          ].join("\n"),
+          "include-hidden-files": true,
+          "retention-days": 3,
+        },
+      },
+    ]);
+  });
 });

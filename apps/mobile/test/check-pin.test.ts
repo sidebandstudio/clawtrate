@@ -90,6 +90,7 @@ vi.mock("node:net", () => ({
 vi.mock("../../desktop/src/host/runtime.ts", () => ({
   readDevConnection: () => ({ url: "ws://127.0.0.1:47001", token: "check-pin-token" }),
 }));
+vi.mock("../simulator/harness.ts", () => ({ saveDevLogs: () => {} }));
 vi.mock("../scripts/build.ts", () => ({
   APP_PATH: "/check-pin/Clawtrate.app",
   BUILD_DIR: "/check-pin/build",
