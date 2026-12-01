@@ -545,19 +545,46 @@ function fitBytes(text: string, bytes: number): string {
   return out;
 }
 
+/** Control, format and separator characters and lone surrogates: never part of a name. */
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
+
+/** A name shaped like a link: a scheme and `//` (`https://`, `file://`, any other), or `//` alone. */
+const LINK = /^(?:[a-z][a-z\d+.-]*:)?\/\//i;
+
+/**
+ * The last path segment of a link-shaped name, without its user part, query or fragment, decoded
+ * when the decoded text names no folder; "" when the link has no path. The query and fragment are
+ * cut before anything is decoded, so an encoded `%3F` or `%23` in a file's own name stays its name.
+ */
+function linkSegment(link: string): string {
+  const rest = link.replace(LINK, "");
+  // The authority, the user part with it, ends at the first `/`, `?` or `#`: it is never the name.
+  const path = /[/?#]/.exec(rest);
+  if (!path || path[0] !== "/") return "";
+  const segment = rest.slice(path.index).split(/[?#]/)[0]!.split("/").at(-1) ?? "";
+  try {
+    const decoded = decodeURIComponent(segment);
+    return /[/\\]/.test(decoded) ? segment : decoded;
+  } catch {
+    return segment;
+  }
+}
+
 /**
  * A file name a gateway gave, safe to show and to offer for saving: its last
  * path part only, with control, format (zero-width, direction, soft hyphen,
  * tag) and separator characters and lone surrogates taken out, at most
  * `MAX_FILE_NAME_BYTES` UTF-8 bytes, cut between characters with its extension
- * kept, so the name shown is the name saved. "File" when nothing is left.
+ * kept, so the name shown is the name saved. "File" when nothing is left. A name
+ * shaped like a link gives only its last path segment: its user part, query and
+ * fragment never reach the name, which may carry a sign-in; a plain name keeps any
+ * `?` or `#` of its own.
  */
 export function cleanFileName(raw: unknown): string {
-  const last = (typeof raw === "string" ? raw : "").split(/[/\\]/).at(-1) ?? "";
-  const name = last
-    .replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu, "")
-    .trim()
-    .replace(/^\.+$/, "");
+  // Hidden characters go first, so none can hide a link's start.
+  const text = (typeof raw === "string" ? raw : "").replace(HIDDEN, "").trim();
+  const last = LINK.test(text) ? linkSegment(text) : (text.split(/[/\\]/).at(-1) ?? "");
+  const name = last.replace(HIDDEN, "").trim().replace(/^\.+$/, "");
   if (!name) return "File";
   if (utf8Length(name) <= MAX_FILE_NAME_BYTES) return name;
   const dot = name.lastIndexOf(".");
