@@ -79,47 +79,48 @@
       - tab "Costs"
       - tab "Hours" [selected]
     - paragraph: Formulas are shown as their saved results. This preview leaves out its charts and hidden sheets.
-    - textbox "Filter rows"
-    - status: 4 rows
-    - button "Copy table"
-    - grid "trail-budget.xlsx, Hours":
-      - rowgroup:
-        - row "Day Crew Start Hours Note":
-          - columnheader "Day":
-            - button "Day"
-          - columnheader "Crew":
-            - button "Crew"
-          - columnheader "Start":
-            - button "Start"
-          - columnheader "Hours":
-            - button "Hours"
-          - columnheader "Note":
-            - button "Note"
-      - rowgroup:
-        - row "2026-06-06 North 2026-06-06 07:30 5.5 Bridge work":
-          - gridcell "2026-06-06"
-          - gridcell "North"
-          - gridcell "2026-06-06 07:30"
-          - gridcell "5.5"
-          - gridcell "Bridge work"
-        - row "2026-06-13 South 2026-06-13 08:00 3 Sign post":
-          - gridcell "2026-06-13"
-          - gridcell "South"
-          - gridcell "2026-06-13 08:00"
-          - gridcell "3"
-          - gridcell "Sign post"
-        - row "2026-06-20 North 07:30 4.25 Path clearing":
-          - gridcell "2026-06-20"
-          - gridcell "North"
-          - gridcell "07:30"
-          - gridcell "4.25"
-          - gridcell "Path clearing"
-        - row "Weekend crews only; times are when the crew met.":
-          - gridcell "Weekend crews only; times are when the crew met."
-          - gridcell
-          - gridcell
-          - gridcell
-          - gridcell
-    - status
+    - tabpanel "Hours":
+      - textbox "Filter rows"
+      - status: 4 rows
+      - button "Copy table"
+      - grid "trail-budget.xlsx, Hours":
+        - rowgroup:
+          - row "Day Crew Start Hours Note":
+            - columnheader "Day":
+              - button "Day"
+            - columnheader "Crew":
+              - button "Crew"
+            - columnheader "Start":
+              - button "Start"
+            - columnheader "Hours":
+              - button "Hours"
+            - columnheader "Note":
+              - button "Note"
+        - rowgroup:
+          - row "2026-06-06 North 2026-06-06 07:30 5.5 Bridge work":
+            - gridcell "2026-06-06"
+            - gridcell "North"
+            - gridcell "2026-06-06 07:30"
+            - gridcell "5.5"
+            - gridcell "Bridge work"
+          - row "2026-06-13 South 2026-06-13 08:00 3 Sign post":
+            - gridcell "2026-06-13"
+            - gridcell "South"
+            - gridcell "2026-06-13 08:00"
+            - gridcell "3"
+            - gridcell "Sign post"
+          - row "2026-06-20 North 07:30 4.25 Path clearing":
+            - gridcell "2026-06-20"
+            - gridcell "North"
+            - gridcell "07:30"
+            - gridcell "4.25"
+            - gridcell "Path clearing"
+          - row "Weekend crews only; times are when the crew met.":
+            - gridcell "Weekend crews only; times are when the crew met."
+            - gridcell
+            - gridcell
+            - gridcell
+            - gridcell
+      - status
   - status
 - status

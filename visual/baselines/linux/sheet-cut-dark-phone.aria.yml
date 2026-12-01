@@ -75,7 +75,7 @@
     - button "Previous file"
     - text: File 6 of 7
     - button "Next file"
-    - paragraph: This preview shows the first 499 of 639 rows, the most it shows; Download and Copy give the whole file.
+    - paragraph: This preview shows the first 499 of 639 rows, the most it shows; Download gives the whole file.
     - textbox "Filter rows"
     - status: 499 rows shown
     - button "Copy table"
