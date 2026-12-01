@@ -309,6 +309,166 @@ test.describe("a task's own setting", () => {
     await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
   });
 
+  /**
+   * The host's saves of a task's own setting held in the page: each starts once the one before it
+   * has ended, as the desktop host keeps them, and the first waits for `release`. The saves
+   * numbered in `refused` (from 0) are refused. Gives the choices sent so far.
+   */
+  const holdTaskSaves = async (page: Page, refused: number[] = []) => {
+    await page.evaluate((refused) => {
+      type Host = { setTask(task: unknown, choice: string): Promise<unknown> };
+      const host = (window as unknown as { clawtrateNotifications: Host }).clawtrateNotifications;
+      const setTask = host.setTask.bind(host);
+      const sent: string[] = [];
+      let release: () => void = () => {};
+      let last: Promise<unknown> = new Promise<void>((resolve) => (release = resolve));
+      Object.assign(window, { taskSaves: { sent, release: () => release() } });
+      host.setTask = (task, choice) => {
+        const n = sent.push(choice) - 1;
+        const done = last.then(() =>
+          refused.includes(n) ? Promise.reject(new Error("not kept")) : setTask(task, choice),
+        );
+        last = done.catch(() => {});
+        return done;
+      };
+    }, refused);
+    return {
+      sent: () =>
+        page.evaluate(
+          () => (window as unknown as { taskSaves: { sent: string[] } }).taskSaves.sent,
+        ),
+      release: () =>
+        page.evaluate(() =>
+          (window as unknown as { taskSaves: { release(): void } }).taskSaves.release(),
+        ),
+    };
+  };
+  /** The Work pane closed and opened again: its Details drawn anew from what the host has. */
+  const reopen = async (page: Page) => {
+    await page.getByRole("button", { name: "Hide work panel" }).click();
+    await expect(page.getByTestId("work-panel")).toHaveCount(0);
+    await page.getByRole("button", { name: "Show work panel" }).click();
+  };
+
+  test("F-367: back to the bot's own while On is still being kept: the bot's own is kept, as reopening shows", async ({
+    page,
+  }) => {
+    await openFixture(page, `${DETAILS}&notify=on`);
+    const saves = await holdTaskSaves(page);
+    await choose(page, "On");
+    await expect(select(page)).toHaveAccessibleName("Notifications: On");
+    await choose(page, "Otto's own (On)");
+    await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
+    await saves.release();
+    await expect(page.getByTestId("work-announcer")).toHaveText(
+      "Notifications as Otto's own for this task",
+    );
+    expect(await saves.sent()).toEqual(["on", "bot"]);
+    expect((await kept(page)).tasks).toEqual([]);
+    await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
+    await reopen(page);
+    await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
+    await expect(page.getByTestId("task-notify-line")).toHaveCount(0);
+  });
+
+  test("F-367: Off kept, then On and the bot's own, then Off again before they are kept: Off stays", async ({
+    page,
+  }) => {
+    await openFixture(page, `${DETAILS}&notify=task-off`);
+    const saves = await holdTaskSaves(page);
+    await choose(page, "On");
+    await choose(page, "Otto's own (On)");
+    await choose(page, "Off");
+    await expect(select(page)).toHaveAccessibleName("Notifications: Off");
+    await saves.release();
+    await expect(page.getByTestId("work-announcer")).toHaveText("Notifications off for this task");
+    expect(await saves.sent()).toEqual(["on", "bot", "off"]);
+    expect((await kept(page)).tasks).toEqual([
+      expect.objectContaining({ taskKey: "agent:otto:disk-space", on: false }),
+    ]);
+    await reopen(page);
+    await expect(select(page)).toHaveAccessibleName("Notifications: Off");
+  });
+
+  test("F-367: the later choice not kept: the row shows what the host kept, and says so", async ({
+    page,
+  }) => {
+    await openFixture(page, `${DETAILS}&notify=on`);
+    const saves = await holdTaskSaves(page, [1]);
+    await choose(page, "On");
+    await choose(page, "Otto's own (On)");
+    await saves.release();
+    await expect(page.getByTestId("task-notify-line")).toHaveText(
+      "Couldn't keep this on this device.",
+    );
+    await expect(select(page)).toHaveAccessibleName("Notifications: On");
+    expect((await kept(page)).tasks).toEqual([
+      expect.objectContaining({ taskKey: "agent:otto:disk-space", on: true }),
+    ]);
+    await reopen(page);
+    await expect(select(page)).toHaveAccessibleName("Notifications: On");
+  });
+
+  test("F-367: the earlier choice refused while a later one is kept: no refusal is said over it", async ({
+    page,
+  }) => {
+    await openFixture(page, `${DETAILS}&notify=on`);
+    const saves = await holdTaskSaves(page, [0]);
+    await choose(page, "On");
+    await choose(page, "Otto's own (On)");
+    await saves.release();
+    await expect(page.getByTestId("work-announcer")).toHaveText(
+      "Notifications as Otto's own for this task",
+    );
+    await expect(page.getByTestId("task-notify-line")).toHaveCount(0);
+    await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
+    expect((await kept(page)).tasks).toEqual([]);
+  });
+
+  test("F-367: a choice still being kept belongs to its gateway: on another, the row shows that one's", async ({
+    page,
+  }) => {
+    await openFixture(page, `${DETAILS}&notify=on`);
+    const gateway = (await gatewayOf(page))!;
+    const saves = await holdTaskSaves(page);
+    await choose(page, "On");
+    await expect(select(page)).toHaveAccessibleName("Notifications: On");
+    await page.evaluate(() =>
+      (
+        window as unknown as {
+          clawtrateFixture: {
+            setState(
+              change: (state: {
+                connection: { gatewayId: string | null };
+                discovery: { tasksRead: { gatewayId: string | null } | null };
+              }) => unknown,
+            ): void;
+          };
+        }
+      ).clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, gatewayId: "another-gateway" },
+        discovery: {
+          ...state.discovery,
+          tasksRead: state.discovery.tasksRead && {
+            ...state.discovery.tasksRead,
+            gatewayId: "another-gateway",
+          },
+        },
+      })),
+    );
+    await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
+    await choose(page, "Off");
+    await saves.release();
+    await expect(page.getByTestId("work-announcer")).toHaveText("Notifications off for this task");
+    expect(await saves.sent()).toEqual(["on", "off"]);
+    expect((await kept(page)).tasks).toEqual([
+      expect.objectContaining({ gatewayId: gateway, on: true }),
+      expect.objectContaining({ gatewayId: "another-gateway", on: false }),
+    ]);
+    await expect(select(page)).toHaveAccessibleName("Notifications: Off");
+  });
+
   test("F-367: at the bound a new choice is refused in one sentence, and nothing kept is dropped", async ({
     page,
   }) => {

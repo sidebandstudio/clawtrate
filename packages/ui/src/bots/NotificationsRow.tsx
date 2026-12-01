@@ -225,9 +225,11 @@ export function TaskNotificationsRow({
   const botWord = `${bot.name}'s own (${snapshot.off.includes(bot.id) ? "Off" : "On"})`;
   const choose = (target: NotifyTask, next: TaskNotify) => {
     setError(null);
-    if (next === saved) return;
+    // Compared with what the row shows: a choice back to the saved one while another is still
+    // being kept is sent too, and the host keeps it after that one.
+    if (next === choice) return;
     // At the bound a new choice is refused, and no earlier one is dropped to make room.
-    if (saved === "bot" && snapshot.tasks.length >= MAX_TASK_NOTIFY_CHOICES) {
+    if (saved === "bot" && next !== "bot" && snapshot.tasks.length >= MAX_TASK_NOTIFY_CHOICES) {
       setError({ scope, text: TASK_CHOICES_FULL });
       return;
     }
