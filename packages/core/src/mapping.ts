@@ -633,7 +633,7 @@ function linkFileName(link: string, nested: boolean): string {
  *     parsed.
  * (e) A leading `//` (`//host/a.txt`): parsed.
  * (f) Any other name: its last segment, split on `/` and `\`, as it is (`what? notes.txt`,
- *     `notes: draft.txt`, `a@b.pdf`, `trail%20report.pdf` keep every character).
+ *     `notes: draft.txt`, a name with an at sign, `trail%20report.pdf` keep every character).
  *
  * Parsed, (c) to (e) give an embedded link's own file name, or "File" when it has none;
  * else the path's last segment, decoded unless that makes a `/` or `\` (`Report%3A%20drafts.pdf`
