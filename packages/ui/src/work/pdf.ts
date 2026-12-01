@@ -19,6 +19,7 @@ import {
 import type * as PdfJsModule from "pdfjs-dist";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { textScaleFactor } from "./pdf-view.ts";
 
 /** The options every PDF is opened with: nothing at any address, nothing that runs. */
 export const PDF_OPTIONS = {
@@ -277,7 +278,10 @@ export function drawText(
   const viewport = page.getViewport({ scale });
   container.replaceChildren();
   // The variables pdf.js's layer sizes itself and its text by.
-  container.style.setProperty("--total-scale-factor", String(scale));
+  container.style.setProperty(
+    "--total-scale-factor",
+    String(textScaleFactor(viewport.scale, viewport.userUnit)),
+  );
   container.style.setProperty("--scale-round-x", "1px");
   container.style.setProperty("--scale-round-y", "1px");
   let cancelled = false;
