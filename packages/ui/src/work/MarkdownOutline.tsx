@@ -195,6 +195,17 @@ function sectionAt(placed: ReturnType<typeof placement>): number | null {
   return (tops[0] ?? Infinity) < placed.scroller.getBoundingClientRect().bottom ? 0 : null;
 }
 
+/** Focus back on Outline, or on "More" while Outline has folded into it. */
+function focusBack(
+  buttonRef: RefObject<HTMLButtonElement | null>,
+  bodyRef: RefObject<HTMLDivElement | null>,
+): void {
+  (
+    buttonRef.current ??
+    headOf(bodyRef.current)?.querySelector<HTMLElement>('[data-testid="reader-more"]')
+  )?.focus();
+}
+
 function OutlineControl({
   outline,
   elements,
@@ -225,12 +236,6 @@ function OutlineControl({
   const [over, setOver] = useState<HTMLElement | null>(null);
   const [current, setCurrent] = useState<number | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
-  // Focus goes back to Outline, or to "More" while Outline has folded into it.
-  const focusBack = () =>
-    (
-      buttonRef.current ??
-      headOf(bodyRef.current)?.querySelector<HTMLElement>('[data-testid="reader-more"]')
-    )?.focus();
   const noteId = useId();
   const cut = outlineCut(outline);
 
@@ -290,7 +295,7 @@ function OutlineControl({
         const active = document.activeElement;
         const selected = !(document.getSelection()?.isCollapsed ?? true);
         if (!selected && (!(active instanceof HTMLElement) || !active.matches(INTERACTIVE)))
-          focusBack();
+          focusBack(buttonRef, bodyRef);
       });
     };
     document.addEventListener("pointerdown", onDown, true);
@@ -301,7 +306,7 @@ function OutlineControl({
       document.removeEventListener("pointerup", onUp, true);
       document.removeEventListener("pointercancel", onUp, true);
     };
-  }, [open]);
+  }, [open, setOpen, buttonRef, bodyRef]);
 
   const toggle = () => {
     if (!open) {
@@ -317,11 +322,14 @@ function OutlineControl({
     }
     setOpen(!open);
   };
-  toggleRef.current = toggle;
+  // The button and "More" open and close the list through this, as it is after each render.
+  useLayoutEffect(() => {
+    toggleRef.current = toggle;
+  });
 
   const close = () => {
     setOpen(false);
-    focusBack();
+    focusBack(buttonRef, bodyRef);
   };
 
   const choose = (index: number) => {
