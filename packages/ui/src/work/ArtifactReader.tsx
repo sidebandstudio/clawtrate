@@ -17,13 +17,14 @@ import {
   Component,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
 import { copyText, selectContents } from "../clipboard.ts";
-import { clockTime, stampTime } from "../format.ts";
+import { stampTime } from "../format.ts";
 import { OpenablePicture } from "../PictureViewer.tsx";
 import {
   BackIcon,
@@ -42,7 +43,6 @@ import {
   bytesAddress,
   delimiterOf,
   languageOf,
-  metaLine,
   nestingOf,
   previewOf,
   textOf,
@@ -60,7 +60,8 @@ import { MarkdownOutline } from "./MarkdownOutline.tsx";
 import { MediaPlayer } from "./MediaPlayer.tsx";
 import { PageFrame, usePreparedPage } from "./PageFrame.tsx";
 import { PdfPages, type PdfZoom } from "./PdfPages.tsx";
-import { zoomIn, zoomKey, zoomOut, zoomWords, type Zoom } from "./pdf-view.ts";
+import { useReading } from "./reading.ts";
+import { zoomAfter, zoomIn, zoomKey, zoomOut, zoomWords, type Zoom } from "./pdf-view.ts";
 import { CodeView } from "./Reader.tsx";
 import { useReaderTools, type ReaderTools } from "./ReaderFind.tsx";
 import { tableOf, type Table } from "./table.ts";
@@ -253,6 +254,8 @@ export function ArtifactReader({
   wide: boolean;
   onWide: (wide: boolean) => void;
 }) {
+  // While it is open, the docked pane is at its reading width (#1370).
+  useReading();
   const { file } = request;
   const [phase, setPhase] = useState<ArtifactPhase>(() => firstPhase(file));
   const generation = useRef(0);
@@ -287,7 +290,20 @@ export function ArtifactReader({
   // A PDF's zoom: Fit width until the person chooses another, and the scale it draws at.
   const [zoom, setZoom] = useState<Zoom>("fit");
   const [scale, setScale] = useState(1);
-  const pdfZoom = useMemo<PdfZoom>(() => ({ zoom, onZoom: setZoom, onScale: setScale }), [zoom]);
+  // Where the page indicator goes when the head has room for it (`PdfPages` puts it there).
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const pdfZoom = useMemo<PdfZoom>(
+    () => ({
+      zoom,
+      onZoom: setZoom,
+      onScale: setScale,
+      slot,
+      place: content
+        ? { where: artifactWhere(request), version: String(content.data.length) }
+        : null,
+    }),
+    [zoom, slot, content, request],
+  );
   // Where it was read last in this session, and in which view (F-634).
   const [view, setView] = useReadPlace<"preview" | "source">(
     artifactWhere(request),
@@ -334,9 +350,7 @@ export function ArtifactReader({
         const key = content?.body === "pdf" ? zoomKey(event) : null;
         if (key) {
           event.preventDefault();
-          setZoom(
-            key === "fit" ? "fit" : ((key === "in" ? zoomIn(scale) : zoomOut(scale)) ?? scale),
-          );
+          setZoom((now) => zoomAfter(now, scale, key));
           return;
         }
         if (tools.onKeyDown(event)) return;
@@ -367,6 +381,7 @@ export function ArtifactReader({
         onRetry={load}
         pdfZoom={pdfZoom}
         pdfScale={scale}
+        onPdfSlot={setSlot}
         onShowInChat={() => onShowInChat(request.rowId)}
         tools={tools}
         onCannotDraw={() =>
@@ -411,6 +426,7 @@ export function ArtifactView({
   onCannotDraw,
   pdfZoom,
   pdfScale = 1,
+  onPdfSlot,
   tools,
 }: {
   file: ChatFile;
@@ -435,10 +451,13 @@ export function ArtifactView({
   pdfZoom?: PdfZoom;
   /** The scale a PDF draws at now. */
   pdfScale?: number;
+  /** The head's place for a PDF's page indicator. */
+  onPdfSlot?: (slot: HTMLElement | null) => void;
   /** Find and Wrap lines, where the file open has text to find (`ReaderFind.tsx`). */
   tools?: ReaderTools;
 }) {
   const name = file.name;
+  const factsId = `artifact-facts-${useId()}`;
   const content = phase.status === "content" ? phase : null;
   const wideName = wide ? "Show beside the conversation" : "Show in the whole window";
   return (
@@ -457,6 +476,8 @@ export function ArtifactView({
         <h3 tabIndex={-1} ref={headingRef} title={name}>
           {name}
         </h3>
+        <InfoTip id={factsId} about={name} describes={false} />
+        {content?.body === "pdf" && pdfZoom && <span className="pdf-where-slot" ref={onPdfSlot} />}
         {tools?.button}
         {content && (
           <button
@@ -496,12 +517,11 @@ export function ArtifactView({
           {wide ? <CollapseIcon /> : <ExpandIcon />}
         </button>
       </div>
-      <p className="reader-meta">{metaLine(file)}</p>
+      {/* Its facts, one press away: what it is, its size, who sent it and when. */}
+      <InfoCard id={factsId} block>
+        <ArtifactFacts file={file} sentAt={sentAt} bot={bot} />
+      </InfoCard>
       <p className="reader-source">
-        <span>
-          Sent by {bot}
-          {sentAt !== null ? ` at ${clockTime(sentAt)}` : ""}
-        </span>
         <button type="button" className="link-button" onClick={onShowInChat}>
           Show in chat
         </button>
@@ -665,10 +685,13 @@ function ArtifactFacts({
   file,
   sentAt,
   from,
+  bot,
 }: {
   file: ChatFile;
   sentAt: number | null;
   from?: string;
+  /** Who sent it, beside when: in the head's "i". */
+  bot?: string;
 }) {
   const rows: Array<[string, ReactNode]> = [
     ["Name", file.name],
@@ -680,7 +703,9 @@ function ArtifactFacts({
     ],
     ["Size", file.sizeBytes === null ? "Not reported" : formatSize(file.sizeBytes)],
   ];
-  if (sentAt !== null) rows.push(["Sent", stampTime(sentAt)]);
+  if (bot !== undefined)
+    rows.push(["Sent", sentAt === null ? `By ${bot}` : `By ${bot}, ${stampTime(sentAt)}`]);
+  else if (sentAt !== null) rows.push(["Sent", stampTime(sentAt)]);
   return (
     <dl className="facts reader-facts">
       {rows.map(([label, value]) => (

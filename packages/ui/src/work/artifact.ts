@@ -390,6 +390,11 @@ export const ARTIFACT_WORDS = {
   /** A text preview cut at its bound: one sentence naming it. */
   textCut: (cut: NonNullable<Preview["cut"]>) =>
     `This preview shows the first ${count(cut.shown)} of ${count(cut.total)} ${cut.by === "lines" ? "lines" : "characters"}, the most it shows; Download and Copy give the whole file.`,
+  /** PDF pages whose text was longer than is laid over a page to select. */
+  pdfTextCut: (pages: readonly number[]) =>
+    pages.length === 1
+      ? `Page ${pages[0]} has more text than Clawtrate lays over a page, so only its first part can be selected.`
+      : `Pages ${listed(pages)} have more text than Clawtrate lays over a page, so only the first part of each can be selected.`,
   /** A PDF with more pages than the pane draws. */
   pagesCut: (total: number) =>
     `This preview shows the first ${count(MAX_PDF_PAGES)} of ${count(total)} pages, the most it shows; Download gives the whole file.`,
@@ -422,3 +427,9 @@ export const ARTIFACT_WORDS = {
 } as const;
 
 const count = (value: number) => value.toLocaleString("en-US");
+
+/** "3, 7 and 12". */
+const listed = (pages: readonly number[]) =>
+  pages.length < 2
+    ? String(pages[0] ?? "")
+    : `${pages.slice(0, -1).join(", ")} and ${pages.at(-1)}`;

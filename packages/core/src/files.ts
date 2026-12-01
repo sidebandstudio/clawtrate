@@ -539,6 +539,15 @@ export const MAX_CANVAS_PIXELS = 8_388_608;
 export const MAX_MARKDOWN_NESTING = 32;
 /** The most pixels of one picture inside a PDF that pdf.js decodes: a larger one is left out. */
 export const MAX_PDF_IMAGE_PIXELS = 4_194_304;
+/** The most text items of one PDF page laid over it to select; past them its text is cut. */
+export const MAX_PDF_TEXT_ITEMS = 20_000;
+/** The most characters of one PDF page's text laid over it to select; past them it is cut. */
+export const MAX_PDF_TEXT_CHARS = 262_144;
+/**
+ * The most pixels of all a PDF's drawn pages together. Past it, the pages furthest from the one
+ * being read are drawn smaller, then let go; the one being read never is.
+ */
+export const MAX_PDF_DRAWN_PIXELS = 16_777_216;
 /** The most rows of a table file (CSV, TSV) the pane draws, its first row among them. */
 export const MAX_TABLE_ROWS = 500;
 /** The most columns of a table file the pane draws: past them it says how many of how many. */

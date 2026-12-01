@@ -107,10 +107,9 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "cleanup.log" [level=3]
+    - button "About cleanup.log"
     - button "Show in the whole window"
-    - paragraph: Text · 2 KB
     - paragraph:
-      - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
     - term: Name
     - definition: cleanup.log

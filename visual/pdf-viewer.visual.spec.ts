@@ -62,7 +62,7 @@ for (const size of [WIDE, PHONE]) {
   test.describe(`pdf viewer ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
-    test("#1370: fit width in the pane as it opens matches its baseline", async ({ page }) => {
+    test("F-307: fit width in the pane as it opens matches its baseline", async ({ page }) => {
       await openGuide(page);
       await expect(reader(page).getByTestId("pdf-zoom-level")).toHaveText("Fit");
       await expect(indicator(page)).toHaveValue("1");
@@ -71,7 +71,7 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`pdf-fit-dark-${size.name}.png`);
     });
 
-    test("#1370: zoomed to 200%, scrolled sideways inside the viewer, matches its baseline", async ({
+    test("F-307: zoomed to 200%, scrolled sideways inside the viewer, matches its baseline", async ({
       page,
     }) => {
       await openGuide(page);
@@ -85,7 +85,24 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`pdf-zoomed-dark-${size.name}.png`);
     });
 
-    test("#1370: a 40-page guide in its middle matches its baseline", async ({ page }) => {
+    test('#1370: the head with its "i" open matches its baseline', async ({ page }) => {
+      await openGuide(page);
+      await reader(page)
+        .getByRole("button", { name: `About ${GUIDE}` })
+        .click();
+      await expect(reader(page).locator(".info-tip-card")).toBeVisible();
+      await expect(reader(page).locator(".info-tip-card")).toContainText("By Otto");
+      await rest(page);
+      await reader(page)
+        .getByRole("button", { name: `About ${GUIDE}` })
+        .click();
+      await expect(reader(page).locator(".info-tip-card")).toBeVisible();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`pdf-facts-dark-${size.name}.png`);
+    });
+
+    test("F-307: a 40-page guide in its middle matches its baseline", async ({ page }) => {
       await openGuide(page);
       await indicator(page).fill("20");
       await indicator(page).press("Enter");
@@ -106,23 +123,7 @@ for (const size of [WIDE, PHONE]) {
 test.describe("pdf viewer 1440", () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("#1370: the pane dragged wide matches its baseline", async ({ page }) => {
-    await openGuide(page);
-    const edge = page.getByTestId("panel-edge");
-    const pane = page.getByTestId("work-panel");
-    const before = (await pane.boundingBox())!.width;
-    const box = (await edge.boundingBox())!;
-    await page.mouse.move(box.x + box.width / 2, box.y + 200);
-    await page.mouse.down();
-    await page.mouse.move(box.x - 200, box.y + 200, { steps: 8 });
-    await page.mouse.move(box.x - 320, box.y + 200, { steps: 8 });
-    await page.mouse.up();
-    await expect.poll(async () => (await pane.boundingBox())!.width).toBeGreaterThan(before + 300);
-    await rest(page);
-    await expect(page).toHaveScreenshot("pdf-wide-dark-1440.png");
-  });
-
-  test("#1370: the pane at its widest, the conversation at its own minimum, matches its baseline", async ({
+  test("F-307: the pane at its widest, the conversation at its own minimum, matches its baseline", async ({
     page,
   }) => {
     await openGuide(page);
@@ -134,7 +135,7 @@ test.describe("pdf viewer 1440", () => {
     await expect(page).toHaveScreenshot("pdf-widest-dark-1440.png");
   });
 
-  test("#1370: the whole window, the same viewer at a comfortable width, matches its baseline", async ({
+  test("F-307: the whole window, the same viewer at a comfortable width, matches its baseline", async ({
     page,
   }) => {
     await openGuide(page);
@@ -155,45 +156,64 @@ test.describe("pdf viewer 1440", () => {
 test.describe("pdf viewer behaviour", () => {
   test.use({ ...contextFor(WIDE, "dark"), deviceScaleFactor: 2 });
 
-  test("#1370: dragging the divider widens the pane, keys move it, and the width is kept", async ({
+  test("F-307: a file opens at a reading width with no drag; the list goes back to the pane's own", async ({
     page,
   }) => {
     await openGuide(page);
     const edge = page.getByTestId("panel-edge");
     const pane = page.getByTestId("work-panel");
+    // Half the room beside the sidebar: 1160 / 2.
+    await expect(edge).toHaveAttribute("aria-valuenow", "580");
+    await expect.poll(async () => Math.round((await pane.boundingBox())!.width)).toBe(580);
+    // A page at least 480 px wide, and drawn at that width times the pixel ratio.
+    const first = reader(page).locator(".pdf-page").first();
+    await expect
+      .poll(() => first.evaluate((item) => Math.round(item.getBoundingClientRect().width)))
+      .toBeGreaterThanOrEqual(480);
+    // Back to the list: the pane's own width.
+    await reader(page).getByRole("button", { name: /^Back/ }).first().click();
+    await expect(reader(page)).toHaveCount(0);
+    await expect.poll(async () => Math.round((await pane.boundingBox())!.width)).toBe(360);
     await expect(edge).toHaveAttribute("aria-valuenow", "360");
+  });
+
+  test("F-307: dragging the divider while reading keeps a reading width apart from the pane's own; a double-click resets it", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    const edge = page.getByTestId("panel-edge");
+    const pane = page.getByTestId("work-panel");
     const box = (await edge.boundingBox())!;
     const x = box.x + box.width / 2;
     await page.mouse.move(x, box.y + 200);
     await page.mouse.down();
-    await page.mouse.move(x - 240, box.y + 200, { steps: 10 });
+    await page.mouse.move(x - 100, box.y + 200, { steps: 10 });
     await page.mouse.up();
-    await expect.poll(async () => Math.round((await pane.boundingBox())!.width)).toBe(600);
-    await expect(edge).toHaveAttribute("aria-valuenow", "600");
-    // The keys: Left widens, Right narrows, Home goes back to the narrowest.
+    await expect.poll(async () => Math.round((await pane.boundingBox())!.width)).toBe(680);
+    // The keys: Left widens, Right narrows, Home goes to the narrowest, End to the widest.
     await edge.focus();
     await page.keyboard.press("ArrowLeft");
-    await expect(edge).toHaveAttribute("aria-valuenow", "616");
+    await expect(edge).toHaveAttribute("aria-valuenow", "696");
     await page.keyboard.press("Home");
     await expect(edge).toHaveAttribute("aria-valuenow", "360");
-    // Never past the conversation's own minimum.
     await page.keyboard.press("End");
     const main = (await page.locator(".main-pane").boundingBox())!.width;
-    await expect(edge).toHaveAttribute("aria-valuenow", String(Math.floor(main - 440)));
-    // Kept on this device: back after a reload.
-    await page.reload();
-    await page.locator(".app").waitFor();
-    expect(await page.evaluate(() => localStorage.getItem("clawtrate.panelWidth"))).toBe(
-      String(Math.floor(main - 440)),
-    );
-    // A double-click puts it back.
+    const widest = String(Math.floor(main - 440));
+    await expect(edge).toHaveAttribute("aria-valuenow", widest);
+    // Kept as the reading width, and only that: the pane's own is untouched.
+    expect(await page.evaluate(() => localStorage.getItem("clawtrate.readingWidth"))).toBe(widest);
+    expect(await page.evaluate(() => localStorage.getItem("clawtrate.panelWidth"))).toBeNull();
+    // Kept across a reload.
     await page.goto(page.url());
     await openGuide(page);
+    await expect(page.getByTestId("panel-edge")).toHaveAttribute("aria-valuenow", widest);
+    // A double-click resets the width that shows: back to half the room.
     await page.getByTestId("panel-edge").dblclick();
-    await expect(page.getByTestId("panel-edge")).toHaveAttribute("aria-valuenow", "360");
+    await expect(page.getByTestId("panel-edge")).toHaveAttribute("aria-valuenow", "580");
+    expect(await page.evaluate(() => localStorage.getItem("clawtrate.readingWidth"))).toBeNull();
   });
 
-  test("#1370: a drawn page's canvas is at least its shown width times the pixel ratio, again after a zoom", async ({
+  test("F-307: a drawn page's canvas is at least its shown width times the pixel ratio, again after a zoom", async ({
     page,
   }) => {
     await openGuide(page);
@@ -215,7 +235,7 @@ test.describe("pdf viewer behaviour", () => {
     );
   });
 
-  test("#1370: the keys zoom and move through the document while the viewer has focus", async ({
+  test("F-307: the keys zoom and move through the document while the viewer has focus", async ({
     page,
   }) => {
     await openGuide(page);
@@ -236,7 +256,7 @@ test.describe("pdf viewer behaviour", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(WIDE.width);
   });
 
-  test("#1370: a pinch zooms around the pointer and keeps the place under it", async ({ page }) => {
+  test("F-307: a pinch zooms around the pointer and keeps the place under it", async ({ page }) => {
     await openGuide(page);
     const scroll = reader(page).getByTestId("pdf-scroll");
     await rest(page);
@@ -264,7 +284,94 @@ test.describe("pdf viewer behaviour", () => {
     expect(await page.evaluate(() => window.visualViewport?.scale ?? 1)).toBe(1);
   });
 
-  test("#1370: a page's text is there to select and copy, as text only, near the view alone", async ({
+  test("F-307: through all 40 pages and to the last, only the pages near the view stay drawn, with text", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    const scroll = reader(page).getByTestId("pdf-scroll");
+    for (let step = 0; step < 120; step += 1) {
+      await scroll.evaluate((element) => element.scrollBy(0, element.clientHeight * 0.7));
+      await page.waitForTimeout(30);
+    }
+    await expect(indicator(page)).toHaveValue("40");
+    await rest(page);
+    const live = await reader(page)
+      .locator(".pdf-page")
+      .evaluateAll((items) =>
+        items
+          .map((item, index) => ({
+            index,
+            drawn: (item.querySelector("canvas")?.width ?? 0) > 0,
+            text: item.querySelectorAll(".pdf-text span").length > 0,
+          }))
+          .filter((each) => each.drawn || each.text)
+          .map((each) => each.index),
+      );
+    expect(live.length).toBeGreaterThan(0);
+    expect(live.length).toBeLessThanOrEqual(4);
+    expect(Math.min(...live)).toBeGreaterThanOrEqual(35);
+  });
+
+  test("F-307: at 400% in the widest pane, every canvas and all of them together stay within their bounds", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    await page.getByTestId("panel-edge").focus();
+    await page.keyboard.press("End");
+    await zoomTo(page, "400%");
+    await rest(page);
+    const sizes = await reader(page)
+      .locator(".pdf-canvas")
+      .evaluateAll((canvases) =>
+        (canvases as HTMLCanvasElement[])
+          .filter((canvas) => canvas.width > 0)
+          .map((canvas) => [canvas.width, canvas.height] as const),
+      );
+    expect(sizes.length).toBeGreaterThan(0);
+    for (const [width, height] of sizes) {
+      expect(Math.max(width, height)).toBeLessThanOrEqual(4_096);
+      expect(width * height).toBeLessThanOrEqual(8_388_608);
+    }
+    expect(sizes.reduce((sum, [width, height]) => sum + width * height, 0)).toBeLessThanOrEqual(
+      16_777_216,
+    );
+  });
+
+  test("F-307: a PDF reopens at the page it was read at", async ({ page }) => {
+    await openGuide(page);
+    await indicator(page).fill("20");
+    await indicator(page).press("Enter");
+    await expect(indicator(page)).toHaveValue("20");
+    await page.waitForTimeout(300);
+    await reader(page).getByRole("button", { name: /^Back/ }).first().click();
+    await expect(reader(page)).toHaveCount(0);
+    const opener = page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText(GUIDE, { exact: true }) })
+      .locator(".bot-file-open");
+    await opener.click();
+    await expect(viewer(page)).toBeVisible({ timeout: 20_000 });
+    await expect(indicator(page)).toHaveValue("20");
+  });
+
+  test("F-307: a page asked for by number stays the one shown when two short pages both fit", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed`, "dark");
+    const opener = page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText("reviews-draft.pdf", { exact: true }) })
+      .locator(".bot-file-open");
+    await opener.scrollIntoViewIfNeeded();
+    await opener.click();
+    await expect(viewer(page)).toBeVisible({ timeout: 20_000 });
+    await indicator(page).fill("2");
+    await indicator(page).press("Enter");
+    await page.waitForTimeout(300);
+    await expect(indicator(page)).toHaveValue("2");
+  });
+
+  test("F-307: a page's text is there to select and copy, as text only, near the view alone", async ({
     page,
   }) => {
     await openGuide(page);

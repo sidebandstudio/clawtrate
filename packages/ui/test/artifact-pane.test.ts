@@ -189,9 +189,17 @@ describe("F-307: the pane's words for each state", () => {
     expect(words(none)).toContain("Name trail-photos.zip Type ZIP archive Size 861 B");
   });
 
-  it("F-307: the head names the file, its type and size, who sent it with Show in chat, and the whole-window button", () => {
+  it('F-307 #1370: the head names the file on one line, its facts behind an "i", one Show in chat, and the whole-window button', () => {
     const html = view({ status: "loading" });
-    expect(words(html)).toContain("reviews.txt Text · 42 B Sent by Pip Show in chat");
+    // The head's row: the name, its "i"; under it the one link. The facts are in the "i"'s card.
+    expect(html).toMatch(
+      /<h3[^>]*title="reviews.txt">reviews.txt<\/h3><button[^>]*aria-label="About reviews.txt"/,
+    );
+    expect(html).toMatch(/class="info-tip-card"[^>]*hidden=""/);
+    expect(words(html)).toContain("Name reviews.txt Type Text Size 42 B Sent By Pip");
+    expect(words(html)).toContain("Show in chat");
+    expect(html).not.toContain("reader-meta");
+    expect(words(html)).not.toContain("Sent by Pip");
     expect(html).toContain('aria-label="Show in the whole window"');
     expect(html).toContain('aria-pressed="false"');
     const wide = view({ status: "loading" }, note, { wide: true });

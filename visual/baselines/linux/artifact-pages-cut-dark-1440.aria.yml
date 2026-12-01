@@ -98,23 +98,25 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "survey-scans.pdf" [level=3]
+    - button "About survey-scans.pdf"
+    - text: Page
+    - textbox "Page of 100": "1"
+    - text: of 100
     - button "Download survey-scans.pdf"
     - group "Zoom":
       - button "Zoom out"
       - 'button "Zoom: fit width"': Fit
       - button "Zoom in"
     - button "Show in the whole window"
-    - paragraph: PDF · 32 KB
     - paragraph:
-      - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
     - paragraph: This preview shows the first 100 of 120 pages, the most it shows; Download gives the whole file.
     - list:
       - listitem "Page 1 of 120": Survey sheet 1
       - listitem "Page 2 of 120": Survey sheet 2
       - listitem "Page 3 of 120": Survey sheet 3
-      - listitem "Page 4 of 120": Survey sheet 4
-      - listitem "Page 5 of 120": Survey sheet 5
+      - listitem "Page 4 of 120"
+      - listitem "Page 5 of 120"
       - listitem "Page 6 of 120"
       - listitem "Page 7 of 120"
       - listitem "Page 8 of 120"
@@ -210,8 +212,5 @@
       - listitem "Page 98 of 120"
       - listitem "Page 99 of 120"
       - listitem "Page 100 of 120"
-    - text: Page
-    - textbox "Page of 100": "1"
-    - text: of 100
   - status
 - status
