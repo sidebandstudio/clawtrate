@@ -8,6 +8,7 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   choiceOf,
+  isRootedPath,
   MachinesEngine,
   MAX_MACHINE_NAME_CHARS,
   MAX_NODES,
@@ -941,9 +942,65 @@ describe("where a bot runs: the engine", () => {
     const gw = gateway();
     gw.refuse.set("agents.update", "workspace path is not absolute");
     await expect(engine(gw, { admin: true }).setWorkspace("otto", "relative")).rejects.toThrow(
-      "The gateway answered: workspace path is not absolute. It may have created the folder or files before answering. The gateway now lists the workspace as /srv/claw/workspaces/otto.",
+      "The gateway answered: workspace path is not absolute. It may have created the folder or files before answering. The gateway now lists the workspace as a path other than the one you entered.",
     );
     expect(gw.calls.map(([m]) => m)).toEqual(["agents.update", "agents.list"]);
+  });
+
+  it("#1495: a path from a root, a home, a drive or a share is rooted; one inside a folder isn't", () => {
+    for (const path of [
+      "/srv/claw/otto",
+      "//sentinel-host/share/otto",
+      "~",
+      "~/otto",
+      "C:\\Workspaces\\Otto",
+      "c:/otto",
+      "D:otto",
+      "\\\\sentinel-host\\share\\otto",
+      "\\\\?\\C:\\otto",
+      "\\Users\\sentinel\\otto",
+      " /srv/claw/otto",
+    ])
+      expect(isRootedPath(path), path).toBe(true);
+    for (const path of [
+      "workspaces/otto",
+      "otto",
+      "./otto",
+      "../otto",
+      "workspaces\\otto",
+      "otto~",
+    ])
+      expect(isRootedPath(path), path).toBe(false);
+  });
+
+  it("F-274: a refusal names a workspace from a root, a home, a drive or a share in words, and a relative one as it is (#1495)", async () => {
+    const refusedWith = async (now: string, typed: string) => {
+      const gw = gateway();
+      await engine(gw, { admin: true }).setWorkspace("otto", now);
+      gw.refuse.set("agents.update", "workspace refused");
+      return engine(gw, { admin: true })
+        .setWorkspace("otto", typed)
+        .catch((error: Error) => error.message);
+    };
+    const refused =
+      "The gateway answered: workspace refused. It may have created the folder or files before answering.";
+    for (const now of [
+      "\\\\sentinel-host\\share\\otto",
+      "\\Users\\sentinel\\otto",
+      "C:\\Users\\sentinel\\otto",
+      "~/otto",
+      "/home/sentinel/otto",
+    ]) {
+      expect(await refusedWith(now, "workspaces/otto-2")).toBe(
+        `${refused} The gateway now lists the workspace as a path other than the one you entered.`,
+      );
+      expect(await refusedWith(now, now)).toBe(
+        `${refused} The gateway now lists the workspace as the path you entered.`,
+      );
+    }
+    expect(await refusedWith("workspaces/otto", "workspaces/otto-2")).toBe(
+      `${refused} The gateway now lists the workspace as workspaces/otto.`,
+    );
   });
 
   it("F-274: a workspace the gateway can't be read back for is unconfirmed, never no workspace", async () => {
@@ -1382,13 +1439,13 @@ describe("#848: a machine write whose answer was lost is never said as the gatew
         `${lost} The current workspace could not be confirmed.`,
       );
     expect(await said(cutOff(gateway(), "agents.update", timedOut("agents.update")))).toBe(
-      `${lost} The gateway now lists the workspace as /srv/claw/workspaces/otto.`,
+      `${lost} The gateway now lists the workspace as a path other than the one you entered.`,
     );
     expect(
       await said(cutOff(gateway(), "agents.update", timedOut("agents.update"), { applied: true })),
     ).toEqual({ workspace: "/srv/claw/otto-2", asTyped: true });
     expect(await said(cutOff(gateway(), "agents.update", refused()))).toBe(
-      "The gateway answered: node busy. It may have created the folder or files before answering. The gateway now lists the workspace as /srv/claw/workspaces/otto.",
+      "The gateway answered: node busy. It may have created the folder or files before answering. The gateway now lists the workspace as a path other than the one you entered.",
     );
     expect(await said(cutOff(gateway(), "agents.update", new NotSentError()))).toBe(
       "Clawtrate isn't connected to the gateway, so the workspace wasn't sent. Nothing changed.",

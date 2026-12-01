@@ -558,6 +558,15 @@ export function workspacePath(value: unknown): string | null {
     : null;
 }
 
+/**
+ * Whether a path starts from a root, a home, a drive or a share rather than a folder: `/`, `~`,
+ * `C:`, `\\server\share` and Windows' root-relative `\folder`. Such a path may be in the
+ * person's home, so Clawtrate never writes it out on its own (#1495); a relative one is shown.
+ */
+export function isRootedPath(path: string): boolean {
+  return /^\s*(?:[/\\~]|[A-Za-z]:)/.test(path);
+}
+
 /** `agents.list`: each bot's workspace folder as the gateway reports it. */
 export function readWorkspaces(value: unknown): Map<string, string> {
   const out = new Map<string, string>();
@@ -1113,7 +1122,11 @@ export class MachinesEngine {
           : "Clawtrate didn't get the gateway's answer, so it can't say whether the workspace changed. The gateway may have created the folder or files. ") +
           (now === null
             ? "The current workspace could not be confirmed."
-            : `The gateway now lists the workspace as ${now}.`),
+            : !isRootedPath(now)
+              ? `The gateway now lists the workspace as ${now}.`
+              : now === path
+                ? "The gateway now lists the workspace as the path you entered."
+                : "The gateway now lists the workspace as a path other than the one you entered."),
       );
     }
     const workspace = await reported().catch(() => null);
