@@ -93,12 +93,24 @@ export type Shape =
       seconds: boolean;
       /** Elapsed time counted past a day: `[h]:mm` in hours, `[mm]:ss` in minutes, `[ss]`. */
       elapsed?: "h" | "m" | "s";
+      /** Whether elapsed hours show minutes after them: `[h]:mm` does, `[h]` doesn't. */
+      minutes?: boolean;
     };
 
 /** What a number format makes of a number: plain, a percentage, or a date or time. */
 export function shapeOf(id: number, code: string | undefined): Shape {
   if (id === 9) return { kind: "percent", decimals: 0 };
   if (id === 10) return { kind: "percent", decimals: 2 };
+  // Built-in 46 is `[h]:mm:ss`: elapsed hours.
+  if (code === undefined && id === 46)
+    return {
+      kind: "date",
+      date: false,
+      time: true,
+      seconds: true,
+      elapsed: "h",
+      minutes: true,
+    };
   if (code === undefined)
     return DATE_FORMATS.has(id)
       ? {
@@ -127,7 +139,15 @@ export function shapeOf(id: number, code: string | undefined): Shape {
       : /\[s+\]/i.test(bare)
         ? "s"
         : null;
-  if (elapsed) return { kind: "date", date: false, time: true, seconds: /s/i.test(bare), elapsed };
+  if (elapsed)
+    return {
+      kind: "date",
+      date: false,
+      time: true,
+      seconds: /s/i.test(bare),
+      elapsed,
+      minutes: /m/i.test(bare.replace(/\[[hms]+\]/gi, "")),
+    };
   const time = /[hs]/i.test(bare);
   return {
     kind: "date",
@@ -146,12 +166,13 @@ export function dateText(
   from1904: boolean,
 ): string | null {
   if (!Number.isFinite(serial) || serial < 0) return null;
-  if (shape.elapsed) return elapsedText(serial, shape.elapsed, shape.seconds);
+  if (shape.elapsed) return elapsedText(serial, shape);
   let days = Math.floor(serial);
   let seconds = Math.round((serial - days) * 86_400);
-  // A time that rounds up to midnight is the next day's start.
+  // A time that rounds up to midnight is the next day's start, where the format shows a time; a
+  // date alone is the day the serial is in.
   if (seconds === 86_400) {
-    days += 1;
+    if (shape.time) days += 1;
     seconds = 0;
   }
   if (days > LAST_DAY[from1904 ? 1904 : 1900]) return null;
@@ -175,13 +196,18 @@ export function dateText(
   return shape.time ? `${date} ${clock}` : date;
 }
 
-/** Elapsed time past a day, as `[h]:mm` writes it: `26:30`, or in minutes or seconds. */
-function elapsedText(serial: number, unit: "h" | "m" | "s", showSeconds: boolean): string {
+/**
+ * Elapsed time past a day, as `[h]:mm` writes it: `26:30`, or in minutes or seconds; null for a
+ * number too large to count in seconds, which then shows as stored.
+ */
+function elapsedText(serial: number, shape: Extract<Shape, { kind: "date" }>): string | null {
   const total = Math.round(serial * 86_400);
-  if (unit === "s") return String(total);
-  if (unit === "m") return `${Math.floor(total / 60)}${showSeconds ? `:${two(total % 60)}` : ""}`;
-  const minutes = `${two(Math.floor(total / 60) % 60)}`;
-  return `${Math.floor(total / 3600)}:${minutes}${showSeconds ? `:${two(total % 60)}` : ""}`;
+  if (!Number.isSafeInteger(total)) return null;
+  const seconds = shape.seconds ? `:${two(total % 60)}` : "";
+  if (shape.elapsed === "s") return String(total);
+  if (shape.elapsed === "m") return `${Math.floor(total / 60)}${seconds}`;
+  const minutes = shape.minutes ? `:${two(Math.floor(total / 60) % 60)}` : "";
+  return `${Math.floor(total / 3600)}${minutes}${minutes ? seconds : ""}`;
 }
 
 const NUMBER = /^-?\d{1,20}(\.\d{1,20})?([Ee][+-]?\d{1,3})?$/;

@@ -113,6 +113,24 @@ describe("a spreadsheet read into tables", () => {
     expect(dateText(0.5, stamp, false)).toBe("12:00");
   });
 
+  it("F-651: a date alone just before midnight is that day, under every date format; a date and time rounds to the next day's start", () => {
+    const late = 46_000.9999999;
+    // Every built-in format the reader reads as a date alone, and a custom one.
+    for (const id of [14, 15, 16, 17, 27, 28, 29, 30, 31, 36, 50, 51, 52, 53, 54, 55, 56, 57, 58]) {
+      const shape = shapeOf(id, undefined);
+      if (shape.kind !== "date" || shape.time) continue;
+      expect(dateText(late, shape, false), String(id)).toBe("2025-12-09");
+    }
+    const custom = shapeOf(164, "dd/mm/yyyy");
+    if (custom.kind !== "date") throw new Error("date");
+    expect(dateText(late, custom, false)).toBe("2025-12-09");
+    // A date and time: the rounded midnight is the next day's start; just under it, that day.
+    const stamp = shapeOf(22, undefined);
+    if (stamp.kind !== "date") throw new Error("stamp");
+    expect(dateText(late, stamp, false)).toBe("2025-12-10 00:00");
+    expect(dateText(46_000.999, stamp, false)).toBe("2025-12-09 23:58");
+  });
+
   it("F-651: elapsed time past a day reads as the format counts it: hours, minutes or seconds", () => {
     expect(shapeOf(164, "[h]:mm")).toMatchObject({ kind: "date", elapsed: "h" });
     expect(shapeOf(164, "[mm]:ss")).toMatchObject({ kind: "date", elapsed: "m", seconds: true });
@@ -125,6 +143,14 @@ describe("a spreadsheet read into tables", () => {
     expect(dateText(1.1, hours, false)).toBe("26:24:00");
     expect(dateText(1.1, minutes, false)).toBe("1584:00");
     expect(dateText(1.1, seconds, false)).toBe("95040");
+    // Built-in 46 is `[h]:mm:ss`; `[h]` alone shows the hours alone.
+    const builtIn = shapeOf(46, undefined);
+    const bare = shapeOf(164, "[h]");
+    if (builtIn.kind !== "date" || bare.kind !== "date") throw new Error("dates");
+    expect(dateText(1.1, builtIn, false)).toBe("26:24:00");
+    expect(dateText(1.1, bare, false)).toBe("26");
+    // Too large to count in seconds: shown as stored.
+    expect(dateText(1e308, hours, false)).toBeNull();
     // A clock past a day still reads as a clock in a plain time format.
     const clock = shapeOf(164, "h:mm");
     if (clock.kind !== "date") throw new Error("clock");
