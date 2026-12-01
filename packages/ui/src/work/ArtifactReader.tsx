@@ -52,6 +52,7 @@ import { PageFrame, usePreparedPage } from "./PageFrame.tsx";
 import { PdfPages } from "./PdfPages.tsx";
 import { CodeView } from "./Reader.tsx";
 import { tableOf, type Table } from "./table.ts";
+import { artifactWhere, useReadPlace } from "./useReadPlace.ts";
 
 /** What "Open in the Work pane" on a handed-over file asks the pane to show. */
 export type ArtifactRequest = {
@@ -260,9 +261,16 @@ export function ArtifactReader({
   useEffect(() => () => onWide(false), [onWide]);
 
   const [actionNote, setActionNote] = useState<string | null>(null);
-  const [view, setView] = useState<"preview" | "source">("preview");
   const bodyRef = useRef<HTMLDivElement>(null);
   const content = phase.status === "content" ? phase : null;
+  // Where it was read last in this session, and in which view (F-634).
+  const [view, setView] = useReadPlace<"preview" | "source">(
+    artifactWhere(request),
+    "preview",
+    null,
+    content ? String(content.data.length) : null,
+    bodyRef,
+  );
 
   const copy = async () => {
     if (content?.text == null) return;
