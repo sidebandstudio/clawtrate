@@ -292,7 +292,8 @@ export function kindOf(name: string, mimeType: string | null): Kind {
  * Word document's, a spreadsheet's or a presentation's: one that isn't a zip has no preview.
  */
 export function bodyOf(name: string, mimeType: string | null, bytes: Uint8Array): ArtifactBody {
-  const type = mimeType?.toLowerCase() ?? null;
+  // The same type the words read (`kindOf`): lower case, its parameters aside.
+  const type = mimeType?.toLowerCase().split(";")[0]!.trim() || null;
   const kind = kindOf(name, type);
   const body = bodyAs(kind, type, bytes);
   const named = kindOfName(name);
@@ -317,12 +318,15 @@ function bodyAs(kind: Kind, type: string | null, bytes: Uint8Array): ArtifactBod
     if (type === "image/svg+xml") return "none";
   }
   if (kind === "picture") {
-    // Drawn only as the type its bytes are, whatever type it came as.
-    const drawn = type?.startsWith("image/") ? type : pictureTypeOf(bytes);
+    // Drawn only as the type its bytes are, whatever type it came as: a PNG served as a JPEG is
+    // drawn as the PNG it is.
+    const declared = type?.startsWith("image/") && isDrawnPicture(type, bytes) ? type : null;
+    const drawn = declared ?? pictureTypeOf(bytes);
     return drawn && isDrawnPicture(drawn, bytes) ? "picture" : "none";
   }
-  if (kind === "audio") return "audio";
-  if (kind === "video") return "video";
+  // A recording or a video by its type plays; by its name alone, only when its bytes are one.
+  if (kind === "audio" || kind === "video")
+    return type?.startsWith(`${kind}/`) || looksLikeMedia(bytes) ? kind : "none";
   // Text of any kind, or a file its name and type say nothing of, shown as text when it is text.
   const unknown = kind === "other" && (type === null || GENERIC_TYPES.has(type));
   if ((TEXT_KINDS.has(kind) || unknown) && textOf(bytes) !== null) {
@@ -333,6 +337,20 @@ function bodyAs(kind: Kind, type: string | null, bytes: Uint8Array): ArtifactBod
     return "code";
   }
   return "none";
+}
+
+/**
+ * Whether bytes start as a recording or a video does: an MP3's tag or frame, AAC's frame, a WAV
+ * or AVI, an Ogg, a FLAC, an MP4 or QuickTime box, a Matroska or WebM file.
+ */
+export function looksLikeMedia(bytes: Uint8Array): boolean {
+  const at = (offset: number, text: string) =>
+    [...text].every((char, index) => bytes[offset + index] === char.charCodeAt(0));
+  if (at(0, "ID3") || at(0, "OggS") || at(0, "fLaC") || at(0, "RIFF")) return true;
+  // An MPEG audio frame (MP3, AAC's ADTS): eleven set bits.
+  if (bytes[0] === 0xff && ((bytes[1] ?? 0) & 0xe0) === 0xe0) return true;
+  if (["ftyp", "moov", "mdat", "free", "wide"].some((box) => at(4, box))) return true;
+  return bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3;
 }
 
 /** Kinds whose bytes, when they are text, are shown as text. */
