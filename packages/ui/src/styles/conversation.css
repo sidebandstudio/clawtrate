@@ -838,6 +838,13 @@ div.status-line:hover {
   color: var(--text-faint);
 }
 
+/* A quote whose first line the gateway's shortened copy ends inside: its text as it came. */
+.cut-quote {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .sent-quote-text {
   display: -webkit-box;
   margin: 2px 0 0;
