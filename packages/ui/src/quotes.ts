@@ -58,6 +58,17 @@ export const quotesAt = (place: QuotePlace): readonly HeldQuote[] => {
   return entry.quotes;
 };
 
+/**
+ * The gateway has confirmed the task's session (its history named it): passages kept for the
+ * task's key before then become that session's, so a later session with the same key never
+ * shows or sends them.
+ */
+export function bindQuotes(place: QuotePlace): void {
+  const key = keyOf(place);
+  const entry = key ? held.get(key) : undefined;
+  if (entry && !entry.session && place.sessionId) entry.session = place.sessionId;
+}
+
 /** The task `taskKey` on gateway `gatewayId` was deleted: its passages go with it. */
 export function dropQuotes(gatewayId: string | null, taskKey: string): void {
   const key = keyOf({ gatewayId, taskKey });
@@ -94,6 +105,8 @@ export function removeQuote(place: QuotePlace, id: string): void {
  */
 export function takeQuotes(place: QuotePlace): readonly HeldQuote[] | null {
   const key = keyOf(place);
+  // Bound to the session they go to before they go.
+  bindQuotes(place);
   const now = quotesAt(place);
   if (!key || now.length === 0) return now;
   if (sending.has(key)) return null;
