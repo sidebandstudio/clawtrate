@@ -20,7 +20,7 @@ import {
   MAX_XLSX_SHEETS,
 } from "@clawtrate/core";
 import { intIn, resolveTarget } from "../docx/docx.ts";
-import { child, elements, parseXml, xmlText, type XmlNode } from "../docx/xml.ts";
+import { elements, parseXml, xmlText, type XmlNode } from "../docx/xml.ts";
 import { openZip, type Zip } from "../docx/zip.ts";
 import type { Table } from "../table.ts";
 
