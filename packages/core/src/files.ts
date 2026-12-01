@@ -550,6 +550,11 @@ export const MAX_PDF_SEARCH_CHARS = 2_097_152;
  * text back, and one sentence says which pages copying gives.
  */
 export const MAX_PDF_HELD_TEXT_CHARS = 2_097_152;
+/**
+ * The most pixels of all a PDF's page thumbnails drawn together, in the whole window's strip of
+ * pages: past them the thumbnails furthest from the page being read are let go.
+ */
+export const MAX_PDF_THUMB_PIXELS = 1_048_576;
 /** The most text items of one PDF page laid over it to select; past them its text is cut. */
 export const MAX_PDF_TEXT_ITEMS = 20_000;
 /** The most characters of one PDF page's text laid over it to select; past them it is cut. */

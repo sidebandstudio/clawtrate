@@ -68,3 +68,20 @@ export function pageOfEnd(node: Node | null, viewer: Element, pages: number): nu
   if (where & Node.DOCUMENT_POSITION_FOLLOWING) return pages - 1;
   return null;
 }
+
+/**
+ * What copying a selection gives once it is longer than the text it may hold: the selected text
+ * of the pages held, in order, each page's on lines of its own, and never more than `budget`
+ * characters, however much the selection shows on pages drawn outside them.
+ */
+export function heldCopy(
+  pieces: ReadonlyArray<{ page: number; text: string }>,
+  held: { from: number; to: number },
+  budget: number,
+): string {
+  const text = pieces
+    .filter((piece) => piece.page >= held.from && piece.page <= held.to)
+    .map((piece) => piece.text)
+    .join("\n");
+  return text.length > budget ? text.slice(0, budget) : text;
+}

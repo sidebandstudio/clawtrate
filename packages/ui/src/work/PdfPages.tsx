@@ -18,10 +18,18 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { PdfFind } from "./PdfFind.tsx";
+import { PdfStrip } from "./PdfStrip.tsx";
 import type { PdfFindControl } from "./ReaderFind.tsx";
 import { ARTIFACT_WORDS } from "./artifact.ts";
 import { keepPage, keptPage, type PlaceWhere, type Top } from "./read-places.ts";
-import { heldPages, pageOfEnd, selectedPages, textGoes, type Selected } from "./pdf-selection.ts";
+import {
+  heldCopy,
+  heldPages,
+  pageOfEnd,
+  selectedPages,
+  textGoes,
+  type Selected,
+} from "./pdf-selection.ts";
 import type { PDFPageProxy } from "pdfjs-dist";
 import {
   MAX_CANVAS_PIXELS,
@@ -45,6 +53,7 @@ import {
   pinchScale,
   scaleOf,
   scrollKeeping,
+  stripShown,
   textLayerTransform,
   type Layout,
   type PageSize,
@@ -79,6 +88,8 @@ export type PdfZoom = {
   place?: { where: PlaceWhere; version: string } | null;
   /** The reader's Find, whose bar the viewer draws over its pages. */
   find?: PdfFindControl | null;
+  /** The reader is in the whole window: a strip of the pages shows beside them, room allowing. */
+  strip?: boolean;
 };
 
 export function PdfPages({
@@ -184,7 +195,15 @@ export function PdfPageList({
   file,
   name,
   sizes,
-  zoom: { zoom, onZoom, onScale, slot = null, place = null, find = null } = OWN_ZOOM,
+  zoom: {
+    zoom,
+    onZoom,
+    onScale,
+    slot = null,
+    place = null,
+    find = null,
+    strip: wholeWindow = false,
+  } = OWN_ZOOM,
 }: {
   file: PdfFile;
   name: string;
@@ -201,6 +220,15 @@ export function PdfPageList({
   const viewerRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   useFillHeight(viewerRef);
+  // The viewer's own width, strip and pages together: whether the strip of pages has room.
+  const [viewerWidth, setViewerWidth] = useState(0);
+  useLayoutEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    const observer = new ResizeObserver(() => setViewerWidth(viewer.clientWidth));
+    observer.observe(viewer);
+    return () => observer.disconnect();
+  }, []);
 
   // What the scroll shows: where it is, and how much room the pages have.
   const [view, setView] = useState({ top: 0, height: 0, width: 0, end: false });
@@ -427,6 +455,34 @@ export function PdfPageList({
     document.addEventListener("selectionchange", onChange);
     return () => document.removeEventListener("selectionchange", onChange);
   }, [shown]);
+  // A selection longer than the text it may hold copies the held pages' text alone, within the
+  // budget: pages drawn near the view outside them have their text, and the native copy would
+  // take it too.
+  const heldRef = useRef(held);
+  useLayoutEffect(() => {
+    heldRef.current = held;
+  });
+  useEffect(() => {
+    const onCopy = (event: ClipboardEvent) => {
+      const scroller = scrollerRef.current;
+      const selection = document.getSelection();
+      const now = heldRef.current;
+      if (!scroller || !selection || selection.rangeCount === 0 || !now || now.whole) return;
+      const range = selection.getRangeAt(0);
+      if (!event.clipboardData || !range.intersectsNode(scroller)) return;
+      const pieces: Array<{ page: number; text: string }> = [];
+      for (const item of scroller.querySelectorAll<HTMLElement>(".pdf-page[data-page]")) {
+        const page = Number(item.dataset.page);
+        const layer = item.querySelector(".pdf-text");
+        if (page < now.from || page > now.to || !layer || !range.intersectsNode(layer)) continue;
+        pieces.push({ page, text: selectedIn(range, layer) });
+      }
+      event.clipboardData.setData("text/plain", heldCopy(pieces, now, MAX_PDF_HELD_TEXT_CHARS));
+      event.preventDefault();
+    };
+    document.addEventListener("copy", onCopy);
+    return () => document.removeEventListener("copy", onCopy);
+  }, []);
 
   const go = (index: number) => {
     const scroller = scrollerRef.current;
@@ -480,32 +536,37 @@ export function PdfPageList({
         {find && (
           <PdfFind file={file} pages={shown} control={find} scrollerRef={scrollerRef} onGo={go} />
         )}
-        <div
-          className="pdf-scroll"
-          ref={scrollerRef}
-          tabIndex={0}
-          aria-label={`${name}, ${total} pages`}
-          onScroll={onScroll}
-          onKeyDown={onKeyDown}
-          data-testid="pdf-scroll"
-        >
-          <ol className="pdf-pages" style={{ minWidth: layout.width }}>
-            {pages.map((_, index) => (
-              <PdfPage
-                key={index}
-                file={file}
-                number={index + 1}
-                total={total}
-                width={layout.widths[index]!}
-                height={layout.heights[index]!}
-                drawWidth={drawn.layout.widths[index] ?? 0}
-                pixels={plan.get(index) ?? 0}
-                holdText={!textGoes(index, held)}
-                onTextCut={onTextCut}
-                onTextChars={onTextChars}
-              />
-            ))}
-          </ol>
+        <div className="pdf-body">
+          {stripShown(wholeWindow, viewerWidth) && (
+            <PdfStrip file={file} sizes={pages} current={current} onGo={go} />
+          )}
+          <div
+            className="pdf-scroll"
+            ref={scrollerRef}
+            tabIndex={0}
+            aria-label={`${name}, ${total} pages`}
+            onScroll={onScroll}
+            onKeyDown={onKeyDown}
+            data-testid="pdf-scroll"
+          >
+            <ol className="pdf-pages" style={{ minWidth: layout.width }}>
+              {pages.map((_, index) => (
+                <PdfPage
+                  key={index}
+                  file={file}
+                  number={index + 1}
+                  total={total}
+                  width={layout.widths[index]!}
+                  height={layout.heights[index]!}
+                  drawWidth={drawn.layout.widths[index] ?? 0}
+                  pixels={plan.get(index) ?? 0}
+                  holdText={!textGoes(index, held)}
+                  onTextCut={onTextCut}
+                  onTextChars={onTextChars}
+                />
+              ))}
+            </ol>
+          </div>
         </div>
         {/* The page you are on never covers a page: in the head when it has room, else a row here. */}
         {indicatorPlace(view.width) === "head" && slot ? (
@@ -518,6 +579,24 @@ export function PdfPageList({
       </div>
     </>
   );
+}
+
+/** The part of `range` in one page's text layer, as text: its line ends as line breaks. */
+function selectedIn(range: Range, layer: Element): string {
+  const part = document.createRange();
+  part.selectNodeContents(layer);
+  if (range.compareBoundaryPoints(Range.START_TO_START, part) > 0)
+    part.setStart(range.startContainer, range.startOffset);
+  if (range.compareBoundaryPoints(Range.END_TO_END, part) < 0)
+    part.setEnd(range.endContainer, range.endOffset);
+  let text = "";
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) text += node.nodeValue ?? "";
+    else if (node.nodeName === "BR") text += "\n";
+    node.childNodes.forEach(walk);
+  };
+  walk(part.cloneContents());
+  return text;
 }
 
 /** Whether a scroll that can move is at its end. */

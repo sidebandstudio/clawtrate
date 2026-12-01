@@ -59,6 +59,30 @@ const zoomTo = async (page: Page, words: string) => {
   }
 };
 
+/** Every thumbnail in the strip's view drawn. */
+async function stripRest(page: Page) {
+  await expect
+    .poll(
+      () =>
+        reader(page)
+          .getByTestId("pdf-strip")
+          .evaluate((strip) => {
+            const scroll = strip
+              .querySelector<HTMLElement>(".pdf-strip-scroll")!
+              .getBoundingClientRect();
+            return [...strip.querySelectorAll<HTMLCanvasElement>(".pdf-thumb-canvas")]
+              .filter((canvas) => {
+                const box = canvas.getBoundingClientRect();
+                return box.bottom > scroll.top && box.top < scroll.bottom;
+              })
+              .every((canvas) => canvas.width > 0);
+          }),
+      { timeout: 20_000 },
+    )
+    .toBe(true);
+  await page.waitForTimeout(200);
+}
+
 /** Open the head's "More" menu. */
 const more = async (page: Page) => {
   await reader(page).getByTestId("reader-more").click();
@@ -209,6 +233,20 @@ for (const size of [WIDE, PHONE]) {
   });
 }
 
+test.describe("pdf viewer phone strip", () => {
+  test.use(contextFor(PHONE, "dark"));
+
+  test("F-307: at phone width the whole window has no strip of pages: the pages have the room", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    await reader(page).getByRole("button", { name: "Show in the whole window" }).click();
+    await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
+    await expect(reader(page).locator(".pdf-page").first()).toBeVisible();
+    await expect(reader(page).getByTestId("pdf-strip")).toHaveCount(0);
+  });
+});
+
 test.describe("pdf viewer 1440", () => {
   test.use(contextFor(WIDE, "dark"));
 
@@ -238,7 +276,29 @@ test.describe("pdf viewer 1440", () => {
       .evaluate((item) => item.getBoundingClientRect().width);
     expect(width).toBeLessThanOrEqual(960);
     expect(width).toBeGreaterThan(700);
+    // The strip of pages beside them, page 1 marked.
+    await expect(reader(page).getByRole("button", { name: "Page 1", exact: true })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await stripRest(page);
     await expect(page).toHaveScreenshot("pdf-whole-window-dark-1440.png");
+  });
+
+  test("F-307: the strip of pages scrolled to the middle of the guide matches its baseline", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    await reader(page).getByRole("button", { name: "Show in the whole window" }).click();
+    await indicator(page).fill("20");
+    await indicator(page).press("Enter");
+    await expect(
+      reader(page).getByRole("button", { name: "Page 20", exact: true }),
+    ).toHaveAttribute("aria-current", "page");
+    await rest(page);
+    await stripRest(page);
+    await page.mouse.move(0, 0);
+    await expect(page).toHaveScreenshot("pdf-strip-middle-dark-1440.png");
   });
 });
 
@@ -610,6 +670,49 @@ test.describe("pdf viewer behaviour", () => {
     await reader(page).getByTestId("pdf-page-input").fill("30");
     await reader(page).getByTestId("pdf-page-input").press("Enter");
     await expect(first.locator(".pdf-text span")).toHaveCount(0);
+  });
+
+  test("F-307: the strip of pages: the whole window only, the page read marked, a click and the arrow keys jump, far thumbnails let go within their budget", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    const strip = reader(page).getByTestId("pdf-strip");
+    const thumb = (number: number) =>
+      reader(page).getByRole("button", { name: `Page ${number}`, exact: true });
+    // Beside the conversation, no strip.
+    await expect(strip).toHaveCount(0);
+    await reader(page).getByRole("button", { name: "Show in the whole window" }).click();
+    await expect(strip).toBeVisible();
+    await expect(thumb(1)).toHaveAttribute("aria-current", "page");
+    // A click jumps.
+    await thumb(3).click();
+    await expect(indicator(page)).toHaveValue("3");
+    await expect(thumb(3)).toHaveAttribute("aria-current", "page");
+    await expect(thumb(1)).not.toHaveAttribute("aria-current", "page");
+    // The arrow keys go on and back, focus with them; End to the last page.
+    await page.keyboard.press("ArrowDown");
+    await expect(indicator(page)).toHaveValue("4");
+    await expect(thumb(4)).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(indicator(page)).toHaveValue("3");
+    await page.keyboard.press("End");
+    await expect(indicator(page)).toHaveValue("40");
+    await expect(thumb(40)).toBeFocused();
+    // The strip followed: its first thumbnails are far, and gave their pixels back; all drawn
+    // stay within their own budget.
+    await stripRest(page);
+    await expect(strip.locator(".pdf-thumb-canvas").first()).toHaveJSProperty("width", 0);
+    const pixels = await strip.evaluate((element) =>
+      [...element.querySelectorAll<HTMLCanvasElement>(".pdf-thumb-canvas")].reduce(
+        (sum, canvas) => sum + canvas.width * canvas.height,
+        0,
+      ),
+    );
+    expect(pixels).toBeGreaterThan(0);
+    expect(pixels).toBeLessThanOrEqual(1_048_576);
+    // Back beside the conversation, and no strip again.
+    await reader(page).getByRole("button", { name: "Show beside the conversation" }).click();
+    await expect(strip).toHaveCount(0);
   });
 
   test("F-307: a selection across three pages keeps its text when they are let go, and copies whole", async ({
