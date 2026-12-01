@@ -710,6 +710,19 @@ test.describe("pdf viewer behaviour", () => {
     );
     expect(pixels).toBeGreaterThan(0);
     expect(pixels).toBeLessThanOrEqual(1_048_576);
+    // An arrow at an end changes nothing and leaves nothing waiting: after Tab out of the strip,
+    // the document's own keys keep focus in the document.
+    await thumb(40).focus();
+    await page.keyboard.press("Home");
+    await expect(thumb(1)).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Tab");
+    await expect(reader(page).getByTestId("pdf-scroll")).toBeFocused();
+    await page.keyboard.press("PageDown");
+    await expect(indicator(page)).toHaveValue("2");
+    await page.keyboard.press("Home");
+    await expect(indicator(page)).toHaveValue("1");
+    await expect(reader(page).getByTestId("pdf-scroll")).toBeFocused();
     // Back beside the conversation, and no strip again.
     await reader(page).getByRole("button", { name: "Show beside the conversation" }).click();
     await expect(strip).toHaveCount(0);

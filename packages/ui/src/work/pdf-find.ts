@@ -45,6 +45,11 @@ export type SearchState = {
   pagesCut: number[];
   /** Pages whose text couldn't be read, from 1: not searched, and read again by the next search. */
   unread: number[];
+  /**
+   * Pages before the cut, from 1, read again once they could be read but past the budget by then:
+   * not searched, and said so; the pages kept stay searched.
+   */
+  leftOut: number[];
 };
 
 /** The query as the search matches it, and as its marks are found: trimmed, any run of spaces one. */
@@ -110,15 +115,25 @@ export class PdfSearch {
       covered: null,
       pagesCut: [],
       unread: [],
+      leftOut: [],
     };
     if (!needle) return onUpdate({ ...state, done: true });
     let anyText = false;
     const finish = () => {
       state.done = true;
-      state.noText = !anyText && state.searched === this.pages && state.unread.length === 0;
+      state.noText =
+        !anyText &&
+        state.searched === this.pages &&
+        state.unread.length === 0 &&
+        state.leftOut.length === 0;
       state.pagesCut = [...this.cut].map((page) => page + 1).sort((a, b) => a - b);
       if (state.searched < this.pages || this.cut.size > 0) state.covered = state.searched;
-      onUpdate({ ...state, matches: [...state.matches], unread: [...state.unread] });
+      onUpdate({
+        ...state,
+        matches: [...state.matches],
+        unread: [...state.unread],
+        leftOut: [...state.leftOut],
+      });
     };
     const step = async () => {
       for (let page = 0; page < this.pages; page += 1) {
@@ -141,12 +156,30 @@ export class PdfSearch {
             // Not kept as empty: the page is said to be unread, and the next search tries it again.
             state.unread.push(page + 1);
             state.searched = page + 1;
-            onUpdate({ ...state, matches: [...state.matches], unread: [...state.unread] });
+            onUpdate({
+              ...state,
+              matches: [...state.matches],
+              unread: [...state.unread],
+              leftOut: [...state.leftOut],
+            });
             continue;
           }
           text = foldCase(got.text);
           if (got.cut) this.cut.add(page);
           if (this.kept + text.length > this.budget) {
+            // A page read again before the cut that doesn't fit now is left out alone: the cut
+            // stays where it was, and the pages kept after it are still searched.
+            if (this.cutAt !== null && page < this.cutAt) {
+              state.leftOut.push(page + 1);
+              state.searched = page + 1;
+              onUpdate({
+                ...state,
+                matches: [...state.matches],
+                unread: [...state.unread],
+                leftOut: [...state.leftOut],
+              });
+              continue;
+            }
             // Past the budget: this page is not kept, and no page from it on is searched.
             this.cutAt = page;
             break;
@@ -168,7 +201,12 @@ export class PdfSearch {
             state.matches.push({ page, from, length: needle.length });
           }
         state.searched = page + 1;
-        onUpdate({ ...state, matches: [...state.matches], unread: [...state.unread] });
+        onUpdate({
+          ...state,
+          matches: [...state.matches],
+          unread: [...state.unread],
+          leftOut: [...state.leftOut],
+        });
       }
       finish();
     };
@@ -190,7 +228,9 @@ export function searchCount(state: SearchState | null, current: number): string 
       : `Searching… page ${count(state.searched + 1)} of ${count(state.pages)}`;
   // A page that couldn't be read may hold the words: never "No matches" while one is unread.
   if (state.matches.length === 0)
-    return state.unread.length > 0 ? "No matches in the pages read" : "No matches";
+    return state.unread.length > 0 || state.leftOut.length > 0
+      ? "No matches in the pages read"
+      : "No matches";
   const total = count(state.matches.length);
   return `${count(current + 1)} of ${state.more ? `the first ${total}` : total}`;
 }
@@ -198,14 +238,21 @@ export function searchCount(state: SearchState | null, current: number): string 
 /** The one sentence under the field, when something can't be searched; null when all of it can. */
 export function searchNote(state: SearchState | null): string | null {
   if (!state?.done || !state.query.trim()) return null;
-  const { unread } = state;
-  const limits = limitNote(state);
-  if (unread.length === 0) return limits;
-  const pages =
-    unread.length === 1
-      ? `Page ${unread[0]} couldn't be read, so it isn't searched.`
-      : `Pages ${unread.join(", ")} couldn't be read, so they aren't searched.`;
-  return limits ? `${pages} ${limits}` : pages;
+  const { unread, leftOut } = state;
+  const sentences = [
+    unread.length === 0
+      ? null
+      : unread.length === 1
+        ? `Page ${unread[0]} couldn't be read, so it isn't searched.`
+        : `Pages ${unread.join(", ")} couldn't be read, so they aren't searched.`,
+    leftOut.length === 0
+      ? null
+      : leftOut.length === 1
+        ? `Page ${leftOut[0]} is past the text Clawtrate reads of a document, so it isn't searched.`
+        : `Pages ${leftOut.join(", ")} are past the text Clawtrate reads of a document, so they aren't searched.`,
+    limitNote(state),
+  ].filter((each): each is string => each !== null);
+  return sentences.length > 0 ? sentences.join(" ") : null;
 }
 
 /** The sentence for what Clawtrate's limits leave out of the search, or null. */

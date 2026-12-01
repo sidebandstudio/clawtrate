@@ -38,7 +38,8 @@ export function heldPages(
     const after = to < selected.to ? to + 1 - focus : Infinity;
     if (before === Infinity && after === Infinity) break;
     const next = after <= before ? to + 1 : from - 1;
-    const size = chars(next);
+    // Its text, and the line copying puts between it and the page before.
+    const size = chars(next) + 1;
     // Past the budget: this page and every one further away give their text back.
     if (total + size > budget) break;
     total += size;
