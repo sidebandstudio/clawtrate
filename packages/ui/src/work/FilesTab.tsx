@@ -75,7 +75,8 @@ export function shownLevels(
     (level) =>
       level.kind !== "artifact" ||
       level.request.nonce === current?.nonce ||
-      level.request === reopened,
+      // The kept-open file, or the file a move from it landed on: the same request number.
+      (reopened !== null && level.request.nonce === reopened.nonce),
   );
   return kept.length > 0 ? kept : [{ kind: "task" }];
 }
@@ -241,9 +242,10 @@ export function FilesTab({
   const stepFocus = useRef<Step | null>(null);
   const step = (from: ReaderPlace, to: Step) => {
     const target = to === "previous" ? from.previous : from.next;
-    if (!target || level.kind !== "artifact" || !artifactRequest) return;
+    // A reader restored with the task has no request in the pane: the move is kept as the open one.
+    if (!target || level.kind !== "artifact") return;
     const moved = steppedRequest(level.request, target);
-    stepped.set(artifactRequest, moved);
+    if (artifactRequest) stepped.set(artifactRequest, moved);
     stepFocus.current = to;
     focusNext.current = null;
     setStack((raw) => raw.map((each) => (each === level ? { ...level, request: moved } : each)));

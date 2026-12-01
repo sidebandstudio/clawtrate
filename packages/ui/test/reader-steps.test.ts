@@ -225,4 +225,19 @@ describe("F-633: Previous and Next in the reader move through the task's files a
     expect(placeOf(undefined, request(A[0]!))).toBeNull();
     expect(handedFiles(undefined)).toEqual([]);
   });
+
+  it("F-633: a move from a reader restored with its task stands, as the file kept open did", () => {
+    // Back in the task, the pane holds no request: the kept-open file stands by itself (F-634).
+    const kept = request(A[0]!, { nonce: 12 });
+    const moved = steppedRequest(kept, placeOf(SEVEN, kept)!.next!);
+    expect(moved).not.toBe(kept);
+    const stack: Level[] = [{ kind: "task" }, { kind: "artifact", request: moved, from: null }];
+    // The file a move landed on stands too, until it is the one kept open.
+    expect(shownLevels(stack, null, kept)).toHaveLength(2);
+    // Another request's file does not.
+    const other = { ...moved, nonce: 13 };
+    expect(
+      shownLevels([{ kind: "task" }, { kind: "artifact", request: other, from: null }], null, kept),
+    ).toEqual([{ kind: "task" }]);
+  });
 });

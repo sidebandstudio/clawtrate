@@ -262,4 +262,38 @@ test.describe("reader steps behaviour", () => {
     await expect(row).toHaveAttribute("data-flash", "true");
     await expect(row.locator(".bot-file-open")).toBeFocused();
   });
+
+  test("F-633: Previous and Next work in a reader restored with its task, and the file moved to is the one kept open", async ({
+    page,
+  }) => {
+    const away = async () => {
+      await page
+        .getByTestId("bot-list")
+        .getByRole("button", { name: /^Weekly backup check/ })
+        .click();
+      await expect(page.locator(".title-pill")).toContainText("Weekly backup check");
+      await page
+        .getByTestId("bot-list")
+        .getByRole("button", { name: /^Disk almost full/ })
+        .click();
+      await expect(page.locator(".title-pill")).toContainText("Disk almost full");
+    };
+    await open(page);
+    await show(page, "disk-report.md");
+    await away();
+    // Restored with the task, with no request in the pane: Next still moves.
+    await expect(heading(page)).toHaveText("disk-report.md");
+    await expect(place(page)).toHaveText("7 of 10");
+    await next(page).click();
+    await expect(heading(page)).toHaveText("disk_sizes.py");
+    await expect(place(page)).toHaveText("8 of 10");
+    await previous(page).click();
+    await expect(heading(page)).toHaveText("disk-report.md");
+    await next(page).click();
+    await expect(heading(page)).toHaveText("disk_sizes.py");
+    // Away and back again: the file moved to is the one that reopens.
+    await away();
+    await expect(heading(page)).toHaveText("disk_sizes.py");
+    await expect(place(page)).toHaveText("8 of 10");
+  });
 });
