@@ -419,10 +419,10 @@ describe("F-628: a judged run is acted on once, ever", () => {
     const creates: unknown[] = [];
     inside.createBot = async (input) => {
       creates.push(input);
-      if (scrubbed) throw new Error("refused for sk-secret-credential-123");
+      if (scrubbed) throw new Error("refused for heldtokenforthistest");
       return { botId: "wren", missing: [] };
     };
-    inside.secrets = () => ["sk-secret-credential-123"];
+    inside.secrets = () => ["heldtokenforthistest"];
     const judge = () => inside.judgeNewBotRun("otto", "agent:otto:main", "run-1");
     return { client, creates, judge };
   }
