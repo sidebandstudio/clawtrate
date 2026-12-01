@@ -593,6 +593,18 @@ export const MAX_XLSX_CELL_CHARS = 32_767;
 /** The most merged ranges of one sheet the pane reads: past them the rest show as their cells. */
 export const MAX_XLSX_MERGES = 1_000;
 
+// What the pane draws of a presentation a bot handed over (F-652), through the same readers.
+/** The most slides of a presentation the pane draws: past them it says how many of how many. */
+export const MAX_PPTX_SLIDES = 200;
+/** The most shapes the pane draws of one slide, its groups' included. */
+export const MAX_PPTX_SHAPES = 500;
+/** The most characters of text the pane draws of a presentation. */
+export const MAX_PPTX_CHARS = 1_048_576;
+/** The most pictures the pane draws of a presentation, each at most `MAX_PICTURE_BYTES`. */
+export const MAX_PPTX_PICTURES = 100;
+/** The deepest groups of shapes nest in what the pane draws of a slide. */
+export const MAX_PPTX_GROUP_NESTING = 8;
+
 /** How long a Word document's read may take, in milliseconds: past it, it shows no preview. */
 export const MAX_DOCX_READ_MS = 20_000;
 /** The most blocks (headings, paragraphs, list items, tables, page breaks) the pane draws of one. */
