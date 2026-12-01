@@ -53,13 +53,7 @@ export type Shape =
   | (Place & { kind: "table"; rows: string[][]; size: number; color: string });
 export type Slide = { shapes: Shape[]; background: string; notes: string[]; title: string };
 export type PptxLeft =
-  | "animations"
-  | "charts"
-  | "diagrams"
-  | "media"
-  | "objects"
-  | "fonts"
-  | "macros";
+  "animations" | "charts" | "diagrams" | "media" | "objects" | "fonts" | "macros";
 export type Deck = {
   /** The slide's width over its height. */
   aspect: number;
@@ -91,6 +85,12 @@ const kids = (node: XmlNode | undefined, name: string) =>
 const kid = (node: XmlNode | undefined, name: string) => kids(node, name)[0];
 const relKind = (type: string) => type.slice(type.lastIndexOf("/") + 1);
 const clamp = (n: number, low: number, high: number) => Math.min(high, Math.max(low, n));
+
+/** A run's text: the strings of its `t` elements. */
+const textOfRun = (run: XmlNode) =>
+  kids(run, "t")
+    .map((t) => t.children.filter((c): c is string => typeof c === "string").join(""))
+    .join("");
 
 /** The first element named `name` at any depth under `node`. */
 function find(node: XmlNode | undefined, name: string): XmlNode | undefined {
@@ -234,7 +234,11 @@ function autoNumber(n: number, scheme: string): string {
     : scheme.startsWith("alphaUc")
       ? letters(n).toUpperCase()
       : String(n);
-  return scheme.endsWith("ParenR") ? `${base})` : scheme.endsWith("ParenBoth") ? `(${base})` : `${base}.`;
+  return scheme.endsWith("ParenR")
+    ? `${base})`
+    : scheme.endsWith("ParenBoth")
+      ? `(${base})`
+      : `${base}.`;
 }
 
 /** The first level properties (`lvlNpPr`) found, in order, across list styles. */
@@ -285,7 +289,18 @@ class Reader {
   }
 
   /** A run's text, counted against the deck's characters. */
-  private take(text: string): string {
+  /** Room for `n` more characters drawn; past the bound, the deck is cut. */
+  count(n: number): boolean {
+    if (this.cut) return false;
+    if (this.chars + n > MAX_PPTX_CHARS) {
+      this.cut = true;
+      return false;
+    }
+    this.chars += n;
+    return true;
+  }
+
+  charge(text: string): string {
     if (this.cut || text === "") return "";
     if (this.chars + text.length > MAX_PPTX_CHARS) {
       this.cut = true;
@@ -315,7 +330,8 @@ class Reader {
     const counters: number[] = [];
     const out: Para[] = [];
     for (const p of kids(txBody, "p")) {
-      if (this.cut) break;
+      // Each paragraph is something drawn, empty or not: it counts as one character.
+      if (this.cut || !this.count(1)) break;
       const pPr = kid(p, "pPr");
       const level = intIn(pPr?.attrs.lvl ?? "0", 0, 8) ?? 0;
       const props = [pPr, ...levelProps(styles, level)].filter(Boolean) as XmlNode[];
@@ -346,7 +362,7 @@ class Reader {
         if (name === "br") runs.push({ text: "\n", size: sizeOf(kid(r, "rPr")), color: BLACK });
         if (name !== "r" && name !== "fld") continue;
         const rPr = kid(r, "rPr");
-        const text = this.take(
+        const text = this.charge(
           kids(r, "t")
             .map((t) => t.children.filter((c): c is string => typeof c === "string").join(""))
             .join(""),
@@ -358,7 +374,10 @@ class Reader {
           color: readable(colorOfRun(rPr), background),
         };
         const on = (attr: string | undefined) => attr === "1" || attr === "true";
-        if (on(rPr?.attrs.b) || (rPr?.attrs.b === undefined && on(defaults.find((d) => d.attrs.b)?.attrs.b)))
+        if (
+          on(rPr?.attrs.b) ||
+          (rPr?.attrs.b === undefined && on(defaults.find((d) => d.attrs.b)?.attrs.b))
+        )
           run.bold = true;
         if (on(rPr?.attrs.i)) run.italic = true;
         if (rPr?.attrs.u && rPr.attrs.u !== "none") run.underline = true;
@@ -378,7 +397,10 @@ class Reader {
         } else if (char !== undefined || (from.kind === "body" && from.ph)) {
           // A symbol font's private characters draw as nothing here: a plain bullet stands in.
           const code = char?.codePointAt(0) ?? 0;
-          bullet = char && code >= 0x20 && (code < 0xe000 || code > 0xf8ff) ? char : (BULLETS[level] ?? "•");
+          bullet =
+            char && code >= 0x20 && (code < 0xe000 || code > 0xf8ff)
+              ? char
+              : (BULLETS[level] ?? "•");
         }
       }
       const algn = first((node) => node.attrs.algn);
@@ -397,7 +419,13 @@ class Reader {
     tree: XmlNode | undefined,
     frame: Frame,
     depth: number,
-    context: { rels: Map<string, Rel>; part: string; layout: XmlNode | null; master: XmlNode | null; background: string },
+    context: {
+      rels: Map<string, Rel>;
+      part: string;
+      layout: XmlNode | null;
+      master: XmlNode | null;
+      background: string;
+    },
     out: Shape[],
   ): Promise<void> {
     if (depth > MAX_PPTX_GROUP_NESTING) {
@@ -417,19 +445,26 @@ class Reader {
           const box = own ?? from.boxes.find(Boolean) ?? null;
           const txBody = kid(node, "txBody");
           if (!box || !txBody) break;
-          const paras = this.paras(txBody, from, context.background);
+          // Text reads against its own box's fill where it has one, else the slide's.
+          const fill = fillOf(kid(node, "spPr"), this.theme);
+          const paras = this.paras(txBody, from, fill ?? context.background);
           if (!paras.some((para) => para.runs.some((run) => run.text.trim()))) break;
           const bodyPr = [kid(txBody, "bodyPr"), ...from.bodyPr].filter(Boolean) as XmlNode[];
           const anchor = bodyPr.map((each) => each.attrs.anchor).find(Boolean);
           const inset = (attr: string, fallback: number, of: number) =>
-            (bodyPr.map((each) => intIn(each.attrs[attr], 0, EMU_MAX)).find((v) => v !== null && v !== undefined) ?? fallback) / of;
+            (bodyPr
+              .map((each) => intIn(each.attrs[attr], 0, EMU_MAX))
+              .find((v) => v !== null && v !== undefined) ?? fallback) / of;
           out.push({
             kind: "text",
             ...placeOf(frame(box), this.size),
             paras,
             anchor: anchor === "ctr" ? "middle" : anchor === "b" ? "bottom" : "top",
-            fill: fillOf(kid(node, "spPr"), this.theme),
-            inset: { x: inset("lIns", 91_440, this.size.cx), y: inset("tIns", 45_720, this.size.cy) },
+            fill,
+            inset: {
+              x: inset("lIns", 91_440, this.size.cx),
+              y: inset("tIns", 45_720, this.size.cy),
+            },
           });
           break;
         }
@@ -437,7 +472,10 @@ class Reader {
           const nvPr = find(node, "nvPr");
           if (nvPr && (kid(nvPr, "videoFile") || kid(nvPr, "audioFile") || find(nvPr, "media")))
             this.left.add("media");
-          const box = boxOf(find(kid(node, "spPr"), "xfrm")) ?? inherited(node, context.layout, context.master).boxes.find(Boolean) ?? null;
+          const box =
+            boxOf(find(kid(node, "spPr"), "xfrm")) ??
+            inherited(node, context.layout, context.master).boxes.find(Boolean) ??
+            null;
           const blip = find(node, "blip");
           const rel = context.rels.get(blip?.attrs["r:embed"] ?? "");
           if (!box || !rel || rel.external || relKind(rel.type) !== "image") break;
@@ -447,26 +485,48 @@ class Reader {
           }
           this.pictureTargets.push(resolveTarget(context.part, rel.target));
           const alt = (find(node, "cNvPr")?.attrs.descr ?? "").slice(0, 500);
-          out.push({ kind: "picture", ...placeOf(frame(box), this.size), picture: this.pictureTargets.length - 1, alt });
+          out.push({
+            kind: "picture",
+            ...placeOf(frame(box), this.size),
+            picture: this.pictureTargets.length - 1,
+            alt,
+          });
           break;
         }
         case "grpSp":
-          await this.shapes(node, groupFrame(find(kid(node, "grpSpPr"), "xfrm"), frame), depth + 1, context, out);
+          await this.shapes(
+            node,
+            groupFrame(find(kid(node, "grpSpPr"), "xfrm"), frame),
+            depth + 1,
+            context,
+            out,
+          );
           break;
         case "graphicFrame": {
           const data = find(node, "graphicData");
           const uri = data?.attrs.uri ?? "";
           const box = boxOf(kid(node, "xfrm"));
           if (uri.endsWith("/table") && box) {
-            const rows = kids(find(data, "tbl"), "tr").map((tr) =>
-              kids(tr, "tc").map((tc) =>
-                this.take(
-                  kids(kid(tc, "txBody"), "p")
-                    .map((p) => kids(p, "r").map((r) => kids(r, "t").map((t) => t.children.filter((c): c is string => typeof c === "string").join("")).join("")).join(""))
-                    .join("\n"),
-                ),
-              ),
-            );
+            const cellText = (tc: XmlNode) =>
+              kids(kid(tc, "txBody"), "p")
+                .map((p) =>
+                  kids(p, "r")
+                    .map((r) => textOfRun(r))
+                    .join(""),
+                )
+                .join("\n");
+            // Each cell counts as one character, empty or not, then its text; past the bound the
+            // table ends there.
+            const rows: string[][] = [];
+            for (const tr of kids(find(data, "tbl"), "tr")) {
+              const row: string[] = [];
+              for (const tc of kids(tr, "tc")) {
+                if (!this.count(1)) break;
+                row.push(this.charge(cellText(tc)));
+              }
+              rows.push(row);
+              if (this.cut) break;
+            }
             const sz = intIn(find(data, "rPr")?.attrs.sz, 100, 400_000) ?? 1_400;
             out.push({
               kind: "table",
@@ -504,11 +564,15 @@ function matching(root: XmlNode | null, ph: XmlNode): XmlNode | undefined {
     const theirs = other.attrs.type ?? "body";
     return theirs === type || (phKind(theirs) === "title" && phKind(type) === "title");
   };
-  const byIdx = idx !== undefined ? all.find((each) => find(each, "ph")?.attrs.idx === idx) : undefined;
-  return byIdx ?? all.find((each) => {
-    const other = find(each, "ph");
-    return other ? sameType(other) : false;
-  });
+  const byIdx =
+    idx !== undefined ? all.find((each) => find(each, "ph")?.attrs.idx === idx) : undefined;
+  return (
+    byIdx ??
+    all.find((each) => {
+      const other = find(each, "ph");
+      return other ? sameType(other) : false;
+    })
+  );
 }
 
 /** Every shape with a placeholder in a tree, groups' too. */
@@ -517,7 +581,10 @@ function collect(tree: XmlNode, depth = 0): XmlNode[] {
   return elements(tree).flatMap((each) => {
     const name = local(each.name);
     if (name === "grpSp") return collect(each, depth + 1);
-    return (name === "sp" || name === "pic") && find(kid(each, local(each.name) === "sp" ? "nvSpPr" : "nvPicPr"), "ph") ? [each] : [];
+    return (name === "sp" || name === "pic") &&
+      find(kid(each, local(each.name) === "sp" ? "nvSpPr" : "nvPicPr"), "ph")
+      ? [each]
+      : [];
   });
 }
 
@@ -576,7 +643,8 @@ async function read(bytes: Uint8Array): Promise<Deck> {
   const main = relOf(top, "officeDocument");
   const part = main ? resolveTarget("", main.target) : "ppt/presentation.xml";
   const presentation = await partOf(zip, part);
-  if (!presentation || local(presentation.name) !== "presentation") throw new PptxUnreadable("no presentation");
+  if (!presentation || local(presentation.name) !== "presentation")
+    throw new PptxUnreadable("no presentation");
   const rels = await relsOf(zip, part);
   const sldSz = kid(presentation, "sldSz");
   const size = {
@@ -599,12 +667,25 @@ async function read(bytes: Uint8Array): Promise<Deck> {
   const firstMaster = masterRel ? await partOf(zip, resolveTarget(part, masterRel.target)) : null;
   const clrMap = kid(firstMaster ?? undefined, "clrMap");
   for (const [name, value] of Object.entries(clrMap?.attrs ?? {})) theme.map.set(name, value);
-  if (!theme.map.size) for (const [name, value] of [["bg1", "lt1"], ["tx1", "dk1"], ["bg2", "lt2"], ["tx2", "dk2"]]) theme.map.set(name!, value!);
+  if (!theme.map.size)
+    for (const [name, value] of [
+      ["bg1", "lt1"],
+      ["tx1", "dk1"],
+      ["bg2", "lt2"],
+      ["tx2", "dk2"],
+    ])
+      theme.map.set(name!, value!);
 
   const reader = new Reader(zip, size, theme, firstMaster);
-  if (zip.has("ppt/vbaProject.bin") || [...rels.values()].some((rel) => relKind(rel.type) === "vbaProject"))
+  if (
+    zip.has("ppt/vbaProject.bin") ||
+    [...rels.values()].some((rel) => relKind(rel.type) === "vbaProject")
+  )
     reader.left.add("macros");
-  if (zip.names.some((name) => name.startsWith("ppt/fonts/")) || kid(presentation, "embeddedFontLst"))
+  if (
+    zip.names.some((name) => name.startsWith("ppt/fonts/")) ||
+    kid(presentation, "embeddedFontLst")
+  )
     reader.left.add("fonts");
 
   const ids = kids(kid(presentation, "sldIdLst"), "sldId");
@@ -621,7 +702,10 @@ async function read(bytes: Uint8Array): Promise<Deck> {
     const layout = layoutPart ? await reader.part(layoutPart) : null;
     const layoutRels = layoutPart ? await reader.rels(layoutPart) : new Map<string, Rel>();
     const masterOfLayout = relOf(layoutRels, "slideMaster");
-    const master = masterOfLayout && layoutPart ? await reader.part(resolveTarget(layoutPart, masterOfLayout.target)) : firstMaster;
+    const master =
+      masterOfLayout && layoutPart
+        ? await reader.part(resolveTarget(layoutPart, masterOfLayout.target))
+        : firstMaster;
     if (kid(slide, "timing") && find(kid(slide, "timing"), "par")) reader.left.add("animations");
     if (kid(slide, "transition")) reader.left.add("animations");
     // The background: the slide's own, else its layout's, else its master's, else white.
@@ -633,7 +717,13 @@ async function read(bytes: Uint8Array): Promise<Deck> {
         })
         .find(Boolean) ?? WHITE;
     const shapes: Shape[] = [];
-    await reader.shapes(find(slide, "spTree"), (box) => box, 0, { rels: slideRels, part: slidePart, layout, master, background }, shapes);
+    await reader.shapes(
+      find(slide, "spTree"),
+      (box) => box,
+      0,
+      { rels: slideRels, part: slidePart, layout, master, background },
+      shapes,
+    );
     // The notes: the notes page's body text, as paragraphs.
     const notesRel = relOf(slideRels, "notesSlide");
     const notesPart = notesRel ? resolveTarget(slidePart, notesRel.target) : null;
@@ -644,13 +734,27 @@ async function read(bytes: Uint8Array): Promise<Deck> {
       if (ph?.attrs.type !== "body") continue;
       for (const p of kids(kid(sp, "txBody"), "p")) {
         const text = kids(p, "r")
-          .map((r) => kids(r, "t").map((t) => t.children.filter((c): c is string => typeof c === "string").join("")).join(""))
+          .map((r) =>
+            kids(r, "t")
+              .map((t) => t.children.filter((c): c is string => typeof c === "string").join(""))
+              .join(""),
+          )
           .join("");
-        if (text.trim()) notes.push(text);
+        // Notes are text drawn too: counted against the deck's characters.
+        const kept = reader.charge(text);
+        if (kept.trim()) notes.push(kept);
       }
     }
     const titleShape = shapes.find((shape) => shape.kind === "text");
-    const title = titleShape?.kind === "text" ? titleShape.paras.flatMap((p) => p.runs).map((r) => r.text).join("").trim().slice(0, 200) : "";
+    const title =
+      titleShape?.kind === "text"
+        ? titleShape.paras
+            .flatMap((p) => p.runs)
+            .map((r) => r.text)
+            .join("")
+            .trim()
+            .slice(0, 200)
+        : "";
     slides.push({ shapes, background, notes, title });
   }
 
@@ -683,4 +787,12 @@ async function read(bytes: Uint8Array): Promise<Deck> {
   };
 }
 
-const LEFT_ORDER: PptxLeft[] = ["animations", "charts", "diagrams", "media", "objects", "fonts", "macros"];
+const LEFT_ORDER: PptxLeft[] = [
+  "animations",
+  "charts",
+  "diagrams",
+  "media",
+  "objects",
+  "fonts",
+  "macros",
+];

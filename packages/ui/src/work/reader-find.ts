@@ -33,6 +33,14 @@ export function findScope(
   // A Word document's text is what the reader drew of it (F-650).
   if (content.body === "docx")
     return content.docx ? { partial: content.docx.cut, lines: null } : null;
+  // A presentation's text is what the reader drew of its slides (F-652).
+  if (content.body === "pptx")
+    return content.pptx
+      ? {
+          partial: content.pptx.cut || content.pptx.totalSlides > content.pptx.slides.length,
+          lines: null,
+        }
+      : null;
   if (content.text === null) return null;
   // A body without Preview and Source beside it shows its text as it came.
   const viewed = hasViews(content) ? view : "source";

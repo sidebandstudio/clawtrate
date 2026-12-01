@@ -56,6 +56,8 @@ import type { Line } from "./highlight.ts";
 import { formatJson } from "./json.ts";
 import { DocxBody, readDocxOffThread, readDocxPhase } from "./docx/DocxBody.tsx";
 import { readXlsxOffThread, readXlsxPhase, XlsxBody } from "./xlsx/XlsxBody.tsx";
+import { PptxBody, readPptxOffThread, readPptxPhase } from "./pptx/PptxBody.tsx";
+import type { Deck } from "./pptx/pptx.ts";
 import type { Workbook } from "./xlsx/xlsx.ts";
 import type { DocxDocument } from "./docx/docx.ts";
 import { MarkdownOutline } from "./MarkdownOutline.tsx";
@@ -141,6 +143,8 @@ export type ArtifactPhase =
       docx?: DocxDocument;
       /** A spreadsheet's workbook, once read (F-651). */
       xlsx?: Workbook;
+      /** A presentation's deck, once read (F-652). */
+      pptx?: Deck;
       /** Why a file with no preview has none, when it isn't just its kind. */
       why?: string;
     };
@@ -231,7 +235,9 @@ export async function readArtifact(
       ? readDocxPhase(phase, readDocxOffThread, current)
       : phase.status === "content" && phase.body === "xlsx"
         ? readXlsxPhase(phase, readXlsxOffThread, current)
-        : phase;
+        : phase.status === "content" && phase.body === "pptx"
+          ? readPptxPhase(phase, readPptxOffThread, current)
+          : phase;
   } catch (error) {
     return { status: "failed", message: error instanceof Error ? error.message : String(error) };
   }
@@ -925,6 +931,8 @@ function ArtifactBodyView({
           <OpenablePicture url={url!} alt={name} onError={onCannotDraw} inPane />
         </div>
       );
+    case "pptx":
+      return phase.pptx ? <PptxBody deck={phase.pptx} name={name} /> : null;
     case "xlsx":
       return phase.xlsx ? <XlsxBody workbook={phase.xlsx} name={name} /> : null;
     case "docx":

@@ -37,6 +37,8 @@ export type ArtifactBody =
   | "docx"
   /** A spreadsheet (`.xlsx`, `.xlsm`) that is a zip: its sheets as tables (F-651). */
   | "xlsx"
+  /** A presentation (`.pptx`, `.pptm`) that is a zip: its slides drawn (F-652). */
+  | "pptx"
   | "audio"
   | "video"
   /** Anything else, and anything this device can't draw: its facts and Download. */
@@ -172,6 +174,16 @@ const SHEET_TYPES = new Set([
 const isSheetName = (name: string, type: string | null) =>
   (type !== null && SHEET_TYPES.has(type)) || ["xlsx", "xlsm"].includes(extensionOf(name));
 
+/** The types a presentation is served as: the deck, and the one with macros. */
+const DECK_TYPES = new Set([
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/vnd.ms-powerpoint.presentation.macroenabled.12",
+]);
+
+/** Named as a presentation by its media type or its extension. */
+const isDeckName = (name: string, type: string | null) =>
+  (type !== null && DECK_TYPES.has(type)) || ["pptx", "pptm"].includes(extensionOf(name));
+
 /** A zip starts with its first entry's local header. */
 const looksLikeZip = (bytes: Uint8Array) =>
   bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
@@ -205,6 +217,7 @@ export function bodyOf(name: string, mimeType: string | null, bytes: Uint8Array)
     return "pdf";
   if (isWordName(name, type)) return looksLikeZip(bytes) ? "docx" : "none";
   if (isSheetName(name, type)) return looksLikeZip(bytes) ? "xlsx" : "none";
+  if (isDeckName(name, type)) return looksLikeZip(bytes) ? "pptx" : "none";
   // An SVG is a picture made of text: drawn only when its bytes are an SVG document.
   if (isSvgName(name, type) && (type === "image/svg+xml" || !type?.startsWith("image/"))) {
     const text = textOf(bytes);
@@ -362,6 +375,7 @@ export function typeWords(name: string, mimeType: string | null): string {
   if (isHtmlName(name, type)) return "HTML";
   if (isWordName(name, type)) return "Word document";
   if (isSheetName(name, type)) return "Spreadsheet";
+  if (isDeckName(name, type)) return "Presentation";
   if (type === "application/zip" || ext === "zip") return "ZIP archive";
   if (type === "text/csv" || ext === "csv") return "CSV";
   if (type === "text/tab-separated-values" || ext === "tsv") return "TSV";
