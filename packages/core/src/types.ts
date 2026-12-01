@@ -760,6 +760,11 @@ export type ClawtrateState = {
    */
   botRequests?: NewBotLine[];
   /**
+   * The runs whose request for a new bot was judged, by gateway (`bot-requests.ts`): each is acted
+   * on once, ever, whatever became of its line. The latest `MAX_JUDGED_RUNS`.
+   */
+  botRequestRuns?: { gatewayId: string | null; run: string }[];
+  /**
    * Updating OpenClaw from Clawtrate (`openclaw-update.ts`): the run followed, the press being
    * sent, and why the gateway can't update itself. Absent until the first.
    */

@@ -328,6 +328,24 @@ describe("deleting a bot: the delete", () => {
     expect(g.deletes()).toEqual([]);
   });
 
+  it("F-628: a caller's last check, asked right before the send, refuses it with its words", async () => {
+    const g = gateway();
+    const { ask } = await reviewed(g);
+    // The check is read only once the list read has come back: nothing is awaited after it.
+    let asked = false;
+    const words = "Wren has been written to, so it stays.";
+    g.ctx.refusal = () => {
+      asked = true;
+      return words;
+    };
+    expect(await deleteBot(g.ctx, ask())).toEqual({ kind: "not-sent", message: words });
+    expect(asked).toBe(true);
+    expect(g.deletes()).toEqual([]);
+    g.ctx.refusal = () => null;
+    expect(await deleteBot(g.ctx, ask())).toMatchObject({ kind: "answered" });
+    expect(g.deletes()).toHaveLength(1);
+  });
+
   it("F-050: a delete whose window went away before the send is not sent", async () => {
     const g = gateway();
     const { ask } = await reviewed(g);
