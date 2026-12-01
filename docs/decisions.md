@@ -243,6 +243,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_APPROVAL_READERS` 8: viewers remembered as having read one approval's whole text
   - `MAX_CANVAS_PIXELS` 8,388,608: pixels of one drawn page of a PDF a bot handed over; a larger page is drawn smaller
   - `MAX_CANVAS_SIDE` 4,096: the longest side, in pixels, of one drawn page of a PDF a bot handed over
+  - `MAX_COPY_CELLS` 50,000: cells one copy from a table open in the Work pane takes, a range of cells or the rows shown as a Markdown table; past them nothing is copied and one line says so
   - `MAX_DOCX_BLOCKS` 5,000: headings, paragraphs, list items, tables and page breaks of a Word document a bot handed over that the Work pane draws
   - `MAX_DOCX_CELLS` 10,000: table cells, all its tables together, of a Word document the Work pane draws
   - `MAX_DOCX_CHARS` 1,048,576: characters of text of a Word document the Work pane draws
