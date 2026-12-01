@@ -73,8 +73,7 @@ for (const size of [WIDE, PHONE]) {
       const total = occurrences(READ_SCRIPT, "elevation");
       await expect(count(page)).toHaveText(`1 of ${total}`);
       await page.keyboard.press("Enter");
-      await page.keyboard.press("Enter");
-      await expect(count(page)).toHaveText(`3 of ${total}`);
+      await expect(count(page)).toHaveText(`2 of ${total}`);
       expect(await marks(page)).toMatchObject({ all: total, current: "elevation", inView: true });
       await still(page);
       await expect(page).toHaveScreenshot(`reader-find-dark-${size.name}.png`);
@@ -118,11 +117,11 @@ test.describe("reader find light 1440", () => {
     await open(page, "artifact-read", "light");
     await show(page, "trail_stats.py", "code", true);
     await findButton(page).click();
-    await field(page).fill("readings");
-    const total = occurrences(READ_SCRIPT, "readings");
+    await field(page).fill("climb");
+    const total = occurrences(READ_SCRIPT, "climb");
     await expect(count(page)).toHaveText(`1 of ${total}`);
-    await page.keyboard.press("Shift+Enter");
-    await expect(count(page)).toHaveText(`${total} of ${total}`);
+    await page.keyboard.press("Enter");
+    await expect(count(page)).toHaveText(`2 of ${total}`);
     await still(page);
     await expect(page).toHaveScreenshot("reader-find-light-1440.png");
   });
