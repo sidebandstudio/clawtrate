@@ -242,7 +242,7 @@ test.describe("markdown outline behaviour", () => {
 
     await control(page).click();
     await expect(list(page)).toBeVisible();
-    await reader(page).locator(".reader-preview p").first().click();
+    await reader(page).locator(".reader-source span").click();
     await expect(list(page)).toBeHidden();
     await expect(control(page)).toBeFocused();
     expect(await scrolled(page)).toBe(before);

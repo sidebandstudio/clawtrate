@@ -29,6 +29,9 @@ function scrollerOf(from: HTMLElement): HTMLElement {
   return (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
 }
 
+/** Room between the control's row and a heading the outline jumped to, in pixels. */
+const GAP = 4;
+
 const reducedMotion = () =>
   globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
@@ -61,8 +64,8 @@ export function MarkdownOutline({ text }: { text: string }) {
 }
 
 /**
- * Where the reader scrolls, where its view begins (under the control's row, which stays at the
- * top) and the listed headings' elements; null before the preview is drawn.
+ * Where the reader scrolls, where its view begins (`GAP` under the control's row, once it holds at
+ * the top) and the listed headings' elements; null before the preview is drawn.
  */
 function placement(
   preview: HTMLElement | null,
@@ -72,10 +75,12 @@ function placement(
 ) {
   if (!preview) return null;
   const scroller = scrollerOf(preview);
-  const top = Math.max(
-    scroller.getBoundingClientRect().top,
-    row?.getBoundingClientRect().bottom ?? -Infinity,
-  );
+  // Where the row is once it holds at the top, wherever it is drawn now.
+  const top =
+    scroller.getBoundingClientRect().top +
+    parseFloat(getComputedStyle(scroller).paddingTop || "0") +
+    (row?.offsetHeight ?? 0) +
+    GAP;
   return { scroller, top, listed: outline.entries.map((entry) => elements[entry.at]) };
 }
 
@@ -161,9 +166,8 @@ function OutlineControl({
     const now = placed();
     const heading = now?.listed[index];
     if (!now || !heading) return;
-    const gap = 4;
     now.scroller.scrollTo({
-      top: now.scroller.scrollTop + heading.getBoundingClientRect().top - now.top - gap,
+      top: now.scroller.scrollTop + heading.getBoundingClientRect().top - now.top,
       behavior: reducedMotion() ? "instant" : "smooth",
     });
     // Reading, and a screen reader, go on from the heading.
