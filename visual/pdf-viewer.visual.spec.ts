@@ -263,6 +263,35 @@ test.describe("pdf viewer behaviour", () => {
     await expect(edge).toHaveAttribute("aria-valuenow", "360");
   });
 
+  test("F-307: the pane follows the divider while it is held, and a window made narrower mid-drag leaves the conversation its minimum", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    const edge = page.getByTestId("panel-edge");
+    const pane = page.getByTestId("work-panel");
+    const conversation = page.getByRole("region", { name: "Conversation" });
+    const box = (await edge.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const before = Math.round((await pane.boundingBox())!.width);
+    await page.mouse.move(x, box.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(x - 100, box.y + 200, { steps: 10 });
+    // Still held: the pane is already at the width under the pointer.
+    await expect.poll(async () => Math.round((await pane.boundingBox())!.width)).toBe(before + 100);
+    // Further, to the widest the window allows, then the window narrows with the pointer held.
+    await page.mouse.move(80, box.y + 200, { steps: 10 });
+    await page.setViewportSize({ width: 1100, height: WIDE.height });
+    await page.mouse.move(60, box.y + 200, { steps: 2 });
+    await expect
+      .poll(async () => Math.round((await conversation.boundingBox())!.width))
+      .toBeGreaterThanOrEqual(440);
+    expect(Math.round((await pane.boundingBox())!.width)).toBeGreaterThan(before + 100);
+    await page.mouse.up();
+    await expect
+      .poll(async () => Math.round((await conversation.boundingBox())!.width))
+      .toBeGreaterThanOrEqual(440);
+  });
+
   test("F-307: dragging the divider while reading keeps a reading width apart from the pane's own; a double-click resets it", async ({
     page,
   }) => {

@@ -15,6 +15,15 @@ import {
 } from "./panel-width.ts";
 
 /**
+ * The shell's variables for the widths its edges size: the width kept, and while a drag is held,
+ * the width under the pointer over it. app.css reads each as `var(<live>, var(<kept>))`.
+ */
+export const EDGE_WIDTHS = {
+  rail: { kept: "--rail", live: "--rail-live" },
+  panel: { kept: "--panel-width", live: "--panel-width-live" },
+} as const;
+
+/**
  * An edge a person drags to size a column of the shell (#792, #1370): a separator dragged, or
  * moved with the arrow keys, Home and End, between its ends. A double-click, or Enter, goes back to
  * the default. While it is dragged the width is written to a variable on the shell at most once a
@@ -41,8 +50,8 @@ export function DragEdge({
 }: {
   /** Which side of its column the edge is on: dragging away from the column widens it. */
   side: "end" | "start";
-  /** The shell's variable it writes while dragged. */
-  variable: string;
+  /** The shell's variable it writes while dragged, over the width kept. */
+  variable: (typeof EDGE_WIDTHS)[keyof typeof EDGE_WIDTHS]["live"];
   /** The width shown now. */
   width: number;
   min: number;
@@ -75,7 +84,7 @@ export function DragEdge({
     const edge = edgeRef.current;
     if (!shell || !edge) return;
     // Only the live override is written: the width kept is the shell's own, and stays as it was.
-    shell.style.setProperty(`${variable}-live`, `${next}px`);
+    shell.style.setProperty(variable, `${next}px`);
     edge.setAttribute("aria-valuenow", String(next));
     edge.setAttribute("aria-valuetext", words(next));
   };
@@ -116,7 +125,7 @@ export function DragEdge({
     // The width it was let go at becomes the shell's own; the live override goes either way.
     if (current.now !== current.from) onChange(current.now);
     else onLive?.(null);
-    shellRef.current?.style.removeProperty(`${variable}-live`);
+    shellRef.current?.style.removeProperty(variable);
   };
 
   // Taken away mid-drag (the pane closed with the keyboard, or turned into a drawer): nothing is
@@ -128,7 +137,7 @@ export function DragEdge({
       drag.current = null;
       const shell = shellRef.current;
       shell?.removeAttribute("data-resizing");
-      shell?.style.removeProperty(`${variable}-live`);
+      shell?.style.removeProperty(variable);
       onLive?.(null);
     },
     [shellRef, onLive, variable],
@@ -196,7 +205,7 @@ export function RailEdge({
   return (
     <DragEdge
       side="end"
-      variable="--rail"
+      variable={EDGE_WIDTHS.rail.live}
       width={width}
       min={RAIL_PICTURES}
       max={railWidthShown(RAIL_WIDEST, windowWidth)}
@@ -238,7 +247,7 @@ export function PanelEdge({
   return (
     <DragEdge
       side="start"
-      variable="--panel-width"
+      variable={EDGE_WIDTHS.panel.live}
       width={width}
       min={PANEL_DEFAULT}
       max={widest}

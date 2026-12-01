@@ -1478,7 +1478,7 @@ textarea {
   z-index: 11;
   display: flex;
   flex-direction: column;
-  width: min(var(--panel-live, var(--panel-width)), calc(100% - 56px));
+  width: min(var(--panel-width-live, var(--panel-width)), calc(100% - 56px));
   min-height: 0;
   overflow: hidden;
   border-radius: var(--radius-lg) 0 0 var(--radius-lg);
@@ -1514,7 +1514,7 @@ textarea {
     /* Never more than leaves the conversation its minimum, a drag held while the window shrinks
        included (#1370). */
     width: min(
-      var(--panel-live, var(--panel-width)),
+      var(--panel-width-live, var(--panel-width)),
       max(360px, calc(100% - var(--conversation-min)))
     );
     border-left: 1px solid var(--border); /* the one hairline in the window */
