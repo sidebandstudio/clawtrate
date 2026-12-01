@@ -119,16 +119,17 @@ export function useReaderTools({
       <SearchIcon />
     </button>
   );
-  const button = (outline || find) && (
+  const button = (outline.button || find) && (
     <>
-      {outline}
+      {outline.button}
       {find}
     </>
   );
 
-  const bar = scope && (scope.lines !== null || finding) && (
+  const bar = (outline.list || (scope && (scope.lines !== null || finding))) && (
     <>
-      {scope.lines !== null && (
+      {outline.list}
+      {scope?.lines != null && (
         <button
           type="button"
           className="link-button reader-wrap"
@@ -139,7 +140,7 @@ export function useReaderTools({
           Wrap lines
         </button>
       )}
-      {finding && (
+      {finding && scope && (
         <ReaderFindBar
           bodyRef={bodyRef}
           fieldRef={fieldRef}

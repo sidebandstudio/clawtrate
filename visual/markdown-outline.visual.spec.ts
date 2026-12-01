@@ -1,9 +1,9 @@
 // The outline of a Markdown report a bot handed over, open in the reader (work-pane.md, section
-// 13; F-632): the report with its outline open and the section at the top marked, the report
-// after a jump, and the reader's head with the control closed; and what each rule keeps: the
-// headings in order with their levels, the jump and its focus, arrows that change nothing, Escape
-// and a press outside, the kinds and views with no outline, headings that look like markup or a
-// link, the bound and its words, and exact copying. The scene is
+// 13; F-632), from its button in the reader's head: the report with its outline open and the
+// section at the top marked, the report after a jump, and the reader's head with it closed; and
+// what each rule keeps: the headings in order with their levels, the jump and its focus, arrows
+// that change nothing, Escape and a press outside, the kinds and views with no outline, headings
+// that look like markup or a link, the bound and its words, and exact copying. The scene is
 // apps/desktop/src/fixture/bot-outline.ts, all made up.
 import { test, type Page } from "@playwright/test";
 import {
@@ -56,11 +56,13 @@ async function show(page: Page, name: string, body: string) {
 const scrolled = (page: Page) =>
   page.evaluate(() => document.querySelector(".work-sections")!.scrollTop);
 
-/** A heading's top, less the bottom of the outline's row: where the view begins under it. */
+/** A heading's top, less where the reader's view begins: the top of its scrolling content. */
 const belowRow = (page: Page, name: string) =>
   heading(page, name).evaluate((element) => {
-    const row = document.querySelector(".reader-outline")!.getBoundingClientRect();
-    return element.getBoundingClientRect().top - row.bottom;
+    const scroller = document.querySelector(".work-sections")!;
+    const top =
+      scroller.getBoundingClientRect().top + parseFloat(getComputedStyle(scroller).paddingTop);
+    return element.getBoundingClientRect().top - top;
   });
 
 /** The outline item marked as the section at the top, by its name; null when none is. */
@@ -97,12 +99,12 @@ for (const size of [WIDE, PHONE]) {
       await open(page);
       await show(page, "garden-plan.md", "markdown");
       await control(page).click();
-      await items(page).filter({ hasText: "Soil" }).click();
-      await page.evaluate(() => document.querySelector(".work-sections")!.scrollBy(0, 60));
-      await control(page).click();
       await expect(list(page)).toBeVisible();
-      expect(await marked(page)).toBe("Soil, level 2");
-      await expect(list(page).getByRole("menuitem", { name: "Soil, level 2" })).toBeFocused();
+      // At the report's start: its first section is the one marked, and the list starts on it.
+      expect(await marked(page)).toBe("Garden plan, level 1");
+      await expect(
+        list(page).getByRole("menuitem", { name: "Garden plan, level 1" }),
+      ).toBeFocused();
       await still(page);
       await expect(page).toHaveScreenshot(`outline-open-dark-${size.name}.png`);
     });
@@ -121,6 +123,66 @@ for (const size of [WIDE, PHONE]) {
   });
 }
 
+const SMALL = { name: "320", width: 320, height: 568, phone: true };
+
+test.describe("markdown outline 320", () => {
+  test.use({ ...contextFor(SMALL, "dark"), reducedMotion: "reduce" });
+
+  test("F-632: the outline open at 320 wide matches its baseline", async ({ page }) => {
+    await open(page);
+    await show(page, "garden-plan.md", "markdown");
+    await control(page).click();
+    await expect(list(page)).toBeVisible();
+    await still(page);
+    await expect(page).toHaveScreenshot("outline-open-dark-320.png");
+  });
+});
+
+/** The open list's box, and the reader's and its view's, in the window's coordinates. */
+const boxes = (page: Page) =>
+  page.evaluate(() => {
+    const box = (element: Element) => {
+      const { left, right, top, bottom } = element.getBoundingClientRect();
+      return { left, right, top, bottom };
+    };
+    const list = document.querySelector(".reader-outline-list")!;
+    return {
+      list: box(list),
+      reader: box(document.querySelector("[data-testid=artifact-reader]")!),
+      view: box(document.querySelector(".work-sections")!),
+      scrolls: list.scrollHeight > list.clientHeight,
+    };
+  });
+
+for (const [size, wide] of [
+  [SMALL, false],
+  [PHONE, false],
+  [WIDE, false],
+  [WIDE, true],
+] as const)
+  test.describe(`markdown outline bounds ${size.name}${wide ? " whole window" : ""}`, () => {
+    test.use({ ...contextFor(size, "dark"), reducedMotion: "reduce" });
+
+    test("F-632: the open list stays inside the reader and its view, and scrolls inside itself", async ({
+      page,
+    }) => {
+      await open(page);
+      await show(page, "plant-index.md", "markdown");
+      if (wide) await reader(page).getByTestId("artifact-wide").click();
+      await control(page).click();
+      await expect(list(page)).toBeVisible();
+      const at = await boxes(page);
+      expect(at.list.left).toBeGreaterThanOrEqual(at.reader.left);
+      expect(at.list.right).toBeLessThanOrEqual(at.reader.right);
+      expect(at.list.top).toBeGreaterThanOrEqual(at.reader.top);
+      expect(at.list.bottom).toBeLessThanOrEqual(Math.min(at.reader.bottom, at.view.bottom));
+      expect(at.list.left).toBeGreaterThanOrEqual(at.view.left);
+      expect(at.list.right).toBeLessThanOrEqual(at.view.right);
+      // 200 headings are more than fit: the list scrolls, and the reader under it does not.
+      expect(at.scrolls).toBe(true);
+    });
+  });
+
 test.describe("markdown outline light 1440", () => {
   test.use({ ...contextFor(WIDE, "light"), reducedMotion: "reduce" });
 
@@ -128,9 +190,7 @@ test.describe("markdown outline light 1440", () => {
     await open(page, "light");
     await show(page, "garden-plan.md", "markdown");
     await control(page).click();
-    await items(page).filter({ hasText: "Watering" }).click();
-    await control(page).click();
-    expect(await marked(page)).toBe("Watering <b>schedule</b>, level 2");
+    expect(await marked(page)).toBe("Garden plan, level 1");
     await still(page);
     await expect(page).toHaveScreenshot("outline-open-light-1440.png");
   });
@@ -165,6 +225,31 @@ test.describe("markdown outline behaviour", () => {
     expect(await long.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
   });
 
+  test("F-632: Outline is a button in the reader's head, beside Find, and no row is held above the text", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "garden-plan.md", "markdown");
+    const head = reader(page).locator(".files-head");
+    await expect(head.getByRole("button", { name: "Outline" })).toBeVisible();
+    await expect(head.getByRole("button", { name: "Find in this file" })).toBeVisible();
+    // Nothing of the reader's own is held over the text while it scrolls.
+    const held = await reader(page)
+      .locator(".reader-body")
+      .evaluate(
+        (body) =>
+          [body, ...body.querySelectorAll("*")].filter(
+            (element) => getComputedStyle(element).position === "sticky",
+          ).length,
+      );
+    expect(held).toBe(0);
+    // The list opens from the head, under it, over the text.
+    await control(page).click();
+    const box = await list(page).boundingBox();
+    const headBox = await head.boundingBox();
+    expect(box!.y).toBeGreaterThanOrEqual(headBox!.y + headBox!.height);
+  });
+
   test("F-632: choosing a heading closes the list, scrolls it to the top of the reader at once and focuses it", async ({
     page,
   }) => {
@@ -176,22 +261,19 @@ test.describe("markdown outline behaviour", () => {
     const at = await page.evaluate(() => {
       (document.activeElement as HTMLElement).click();
       const scroller = document.querySelector(".work-sections")!;
-      const row = document.querySelector(".reader-outline")!.getBoundingClientRect();
+      const top =
+        scroller.getBoundingClientRect().top + parseFloat(getComputedStyle(scroller).paddingTop);
       const target = [...document.querySelectorAll(".reader-preview h3")].find(
         (element) => element.textContent === "Rain barrel",
       )!;
-      return { top: target.getBoundingClientRect().top - row.bottom, scrolled: scroller.scrollTop };
+      return { top: target.getBoundingClientRect().top - top, scrolled: scroller.scrollTop };
     });
     expect(at.scrolled).toBeGreaterThan(0);
-    expect(at.top).toBeGreaterThanOrEqual(8);
-    expect(at.top).toBeLessThanOrEqual(12);
+    expect(at.top).toBeGreaterThanOrEqual(6);
+    expect(at.top).toBeLessThanOrEqual(10);
     await expect(list(page)).toBeHidden();
     await expect(control(page)).toHaveAttribute("aria-expanded", "false");
     await expect(heading(page, "Rain barrel")).toBeFocused();
-    // Opened again, the list marks that section and starts on it.
-    await control(page).click();
-    expect(await marked(page)).toBe("Rain barrel, level 3");
-    await expect(list(page).getByRole("menuitem", { name: "Rain barrel, level 3" })).toBeFocused();
   });
 
   test("F-632: arrow keys move through the list and change nothing; Enter chooses", async ({
@@ -202,6 +284,7 @@ test.describe("markdown outline behaviour", () => {
     await control(page).focus();
     await page.keyboard.press("Enter");
     await expect(list(page).getByRole("menuitem", { name: REPORT_HEADINGS[0]! })).toBeFocused();
+    expect(await marked(page)).toBe(REPORT_HEADINGS[0]);
     const before = { scrolled: await scrolled(page), marked: await marked(page) };
     for (const key of ["ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp"])
       await page.keyboard.press(key);
@@ -217,7 +300,7 @@ test.describe("markdown outline behaviour", () => {
     await page.keyboard.press("Space");
     await expect(list(page)).toBeHidden();
     await expect(heading(page, "North bed")).toBeFocused();
-    expect(await belowRow(page, "North bed")).toBeLessThanOrEqual(12);
+    expect(await belowRow(page, "North bed")).toBeLessThanOrEqual(10);
   });
 
   test("F-632: Escape, or a press outside, closes the list with nothing changed and focus back on Outline", async ({
@@ -246,6 +329,28 @@ test.describe("markdown outline behaviour", () => {
     await expect(list(page)).toBeHidden();
     await expect(control(page)).toBeFocused();
     expect(await scrolled(page)).toBe(before);
+  });
+
+  test("F-632: with the list open, a drag over the first two lines selects them, and the list closes", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "garden-plan.md", "markdown");
+    await control(page).click();
+    await expect(list(page)).toBeVisible();
+    const from = await heading(page, "Garden plan").boundingBox();
+    const to = await reader(page).locator(".reader-preview p").first().boundingBox();
+    await page.mouse.move(from!.x + 1, from!.y + from!.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(from!.x + 80, to!.y + to!.height / 2, { steps: 8 });
+    // Nothing closes while the selection is being made.
+    await expect(list(page)).toBeVisible();
+    await page.mouse.move(to!.x + to!.width - 2, to!.y + to!.height - 4, { steps: 8 });
+    await page.mouse.up();
+    await expect(list(page)).toBeHidden();
+    const selected = await page.evaluate(() => document.getSelection()?.toString() ?? "");
+    expect(selected).toContain("Garden plan");
+    expect(selected).toContain("Four raised beds, a herb strip and a compost corner");
   });
 
   test("F-632: a heading that looks like markup or a link is listed as its text, and no id or address is made", async ({
