@@ -948,7 +948,7 @@ export function layoutFlowchart(chart: Flowchart, measure: Measure): FlowLayout 
     if (edge.from === edge.to) continue;
     const from = layout.nodes[edge.from]!;
     const to = layout.nodes[edge.to]!;
-    let pts = distinct(edge.points);
+    const pts = distinct(edge.points);
     pts[0] = clip(from, from.shape, pts[1]!);
     pts[pts.length - 1] = clip(to, to.shape, pts[pts.length - 2]!);
     edge.points = distinct(pts);
