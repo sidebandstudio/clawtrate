@@ -119,7 +119,7 @@ test.describe("artifact kinds states 1440", () => {
     await open(page);
     await show(page, "readings.csv", "table");
     await expect(reader(page).getByTestId("artifact-cut")).toHaveText(
-      "This preview shows the first 500 of 600 rows and 50 of 56 columns, the most it shows; Download and Copy give the whole file.",
+      "This preview shows the first 499 of 599 rows and 50 of 56 columns, the most it shows; Download and Copy give the whole file.",
     );
     await expect(reader(page).locator("tr")).toHaveCount(500);
     await expect(reader(page).locator("thead th")).toHaveCount(50);

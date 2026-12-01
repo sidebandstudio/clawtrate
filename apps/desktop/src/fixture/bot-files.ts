@@ -30,11 +30,13 @@ import {
 } from "./bot-kinds.ts";
 import { outlineAnswer, outlineRows } from "./bot-outline.ts";
 import { cacheScreenshot } from "./bot-screenshot.ts";
+import { tableAnswer, tableRows } from "./bot-tables.ts";
 import { OPEN_TASK } from "./data.ts";
 
 // `artifact-pane` adds a later answer with a Markdown report, a script, a file kept at an
 // address outside the gateway and one the gateway lists without its content, for the Work
 // pane's view of each (work-pane.md, section 13).
+// `artifact-table` instead adds an answer with a table to sort and filter (`bot-tables.ts`).
 // `artifact-limits` instead adds an answer with a PDF of more pages, and a text of more lines,
 // than the pane draws, for the sentence that says what it shows of each.
 // `artifact-kinds` instead adds an answer with a table, JSON, an SVG, a recording and a video, and
@@ -46,6 +48,7 @@ import { OPEN_TASK } from "./data.ts";
 // fit, for zoom and pan (F-117; `bot-screenshot.ts`).
 export const BOT_FILE_SCENES = [
   "bot-files",
+  "artifact-table",
   "artifact-pane",
   "artifact-limits",
   "artifact-kinds",
@@ -525,6 +528,7 @@ export function botFileScene(
   const start = now - 20 * 60 * SECOND;
   const history = [
     ...rows(start),
+    ...(scene === "artifact-table" ? tableRows(start, attachment) : []),
     ...(scene === "artifact-pane" ? paneRows(start) : []),
     ...(scene === "artifact-limits" ? limitRows(start) : []),
     ...(scene === "artifact-kinds" ? kindRows(start) : []),
@@ -557,6 +561,8 @@ export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
     readAnswer(command.artifactId) ??
     outlineAnswer(command.artifactId);
   if (kind) return kind;
+  const table = tableAnswer(command.artifactId);
+  if (table) return table;
   if (command.artifactId === FAQ)
     return {
       status: "elsewhere",

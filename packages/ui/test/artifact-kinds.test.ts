@@ -127,7 +127,7 @@ describe("#1370: a table file is read as RFC 4180 reads it", () => {
     expect(table.totalRows).toBe(MAX_TABLE_ROWS + 100);
     expect(table.widest).toBe(MAX_TABLE_COLUMNS + 30);
     expect(ARTIFACT_WORDS.tableCut(table, null)).toBe(
-      "This preview shows the first 500 of 600 rows and 50 of 80 columns, the most it shows; Download and Copy give the whole file.",
+      "This preview shows the first 499 of 599 rows and 50 of 80 columns, the most it shows; Download and Copy give the whole file.",
     );
     expect(ARTIFACT_WORDS.tableCut(tableOf("a,b\n1,2", ","), null)).toBeNull();
   });
@@ -151,7 +151,7 @@ describe("#1370: a table file in the pane", () => {
     const html = render(phase, csv);
     expect(html).toContain('data-testid="artifact-table"');
     expect(html).toContain(
-      '<table aria-label="trail-log.csv"><thead><tr><th scope="col">trail</th><th scope="col">miles</th></tr></thead>',
+      '<table aria-label="trail-log.csv"><thead><tr><th scope="col"><button type="button" class="table-sort"><span>trail</span></button></th><th scope="col"><button type="button" class="table-sort"><span>miles</span></button></th></tr></thead>',
     );
     expect(html).toContain("<td>Ridge, north</td><td>4.5</td>");
     expect(html).toMatch(/role="tab" aria-selected="true"[^>]*data-view="preview"/);
@@ -169,7 +169,7 @@ describe("#1370: a table file in the pane", () => {
     const text = Array.from({ length: MAX_TABLE_ROWS + 1 }, (_, at) => `row ${at},x`).join("\n");
     const html = render(contentPhase(csv, "text/csv", bytes(text)), csv);
     expect(words(html)).toContain(
-      "This preview shows the first 500 of 501 rows, the most it shows; Download and Copy give the whole file.",
+      "This preview shows the first 499 of 500 rows, the most it shows; Download and Copy give the whole file.",
     );
     expect(html.match(/<tr>/g)).toHaveLength(MAX_TABLE_ROWS);
   });
@@ -179,7 +179,7 @@ describe("#1370: a table file in the pane", () => {
     const phase = content(contentPhase(csv, "text/csv", bytes(text)));
     expect(phase.preview?.cut).not.toBeNull();
     expect(words(render(phase, csv))).toContain(
-      "This preview shows the first 500 rows, the most it shows; Download and Copy give the whole file.",
+      "This preview shows the first 499 rows, the most it shows; Download and Copy give the whole file.",
     );
     // Copy still gives the whole text.
     expect(phase.text).toBe(text);
