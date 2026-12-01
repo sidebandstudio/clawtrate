@@ -26,6 +26,7 @@ import {
 } from "react";
 import { useBridge } from "../bridge.tsx";
 import { CopyValue } from "../AccessBar.tsx";
+import { shownFolder } from "../work/files-format.ts";
 import { clockTime } from "../format.ts";
 import { BackIcon, ChevronIcon, EyeIcon, LockIcon, WarnIcon } from "../icons.tsx";
 import { AdminBar, GrantedBar, Note, Select } from "../bots/parts.tsx";
@@ -42,6 +43,14 @@ import "./machines.css";
 
 type Read<T> =
   { status: "loading" } | { status: "error"; message: string } | { status: "ready"; value: T };
+
+/**
+ * The workspace folder as the Files tab names it (#1453): a relative path as the gateway gives
+ * it; an absolute one, which may be in the person's home, never, but the bot's workspace.
+ */
+export function folderWords(path: string, botName: string): string {
+  return shownFolder(path) === null ? `${botName}'s workspace` : path;
+}
 
 /** Each part of where a bot runs, as far as its own read has answered. */
 export type Placement = { [P in PlacementPart]: Read<PlacementParts[P]> };
@@ -826,7 +835,7 @@ export function RunsOnPage({
           {shown(workspace, ({ workspace: path }) =>
             path ? (
               <>
-                <span className="mono m-path">{path}</span>{" "}
+                <span className="mono m-path">{folderWords(path, botName)}</span>{" "}
                 <CopyValue value={path} label="Copy folder" />
               </>
             ) : (
@@ -1195,7 +1204,7 @@ function WorkspaceForm({
         {current ? (
           <>
             {" "}
-            Now: <span className="mono m-path">{current}</span>
+            Now: <span className="mono m-path">{folderWords(current, botName)}</span>
           </>
         ) : null}
       </label>
