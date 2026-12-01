@@ -18,6 +18,7 @@ import {
 import { useBridge } from "./bridge.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { CUT_WORDS, wholeOf, type CutRef } from "./message-words.ts";
+import { QuotedText } from "./SentQuotes.tsx";
 
 // A message's cut mark lives in `message-words.ts`, beside the message a Copy takes.
 export { CUT_WORDS, cutOf, wholeMessageText, type CutRef } from "./message-words.ts";
@@ -272,6 +273,46 @@ export function CutMarkdown({
     <div className="cut-text" tabIndex={-1} ref={box} data-testid="cut-text">
       <Markdown text={shown.text} />
     </div>
+  );
+}
+
+/**
+ * A person's message, the one way it is drawn wherever it is: its quoted passages as quiet blocks
+ * of text, never Markdown, then its words, which `bubble` wraps. Drawn in part or whole once read
+ * (Show all), it is the same: what is shown is split, and only the words are Markdown.
+ */
+export function PersonText({
+  text,
+  cut,
+  bubble,
+}: {
+  text: string;
+  cut?: CutRef | undefined;
+  bubble: (words: ReactNode) => ReactNode;
+}) {
+  const shown = useShown(text, "user", cut);
+  const box = useRef<HTMLDivElement>(null);
+  const reads = shown.reads;
+  const itemId = cut?.itemId;
+  useEffect(() => {
+    if (itemId && shown.whole && reads?.takeFocus(itemId))
+      box.current?.focus({ preventScroll: true });
+  }, [itemId, shown.whole, reads]);
+  return (
+    <QuotedText
+      text={shown.text}
+      words={(rest) =>
+        bubble(
+          cut ? (
+            <div className="cut-text" tabIndex={-1} ref={box} data-testid="cut-text">
+              <Markdown text={rest} />
+            </div>
+          ) : (
+            <Markdown text={rest} />
+          ),
+        )
+      }
+    />
   );
 }
 

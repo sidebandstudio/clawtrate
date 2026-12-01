@@ -1,5 +1,8 @@
 import {
   isStopNow,
+  jsonTextLength,
+  MAX_MESSAGE_CHARS,
+  MAX_MESSAGE_JSON_CHARS,
   MAX_QUOTES,
   quotedMessage,
   type AttachmentInfo,
@@ -49,7 +52,15 @@ import {
 } from "./menu-rows.ts";
 import { drawable, previewOf } from "./picture-preview.ts";
 import { OpenableAttachment } from "./PictureViewer.tsx";
-import { onQuotes, putQuotesBack, removeQuote, takeQuotes, useQuotes } from "./quotes.ts";
+import {
+  bringBack,
+  onQuotes,
+  recalled,
+  removeQuote,
+  settleQuotes,
+  takeQuotes,
+  useQuotes,
+} from "./quotes.ts";
 import { QuoteChips, QUOTE_WORDS } from "./SentQuotes.tsx";
 
 export { messageRefusal, refusalFor, size } from "./file-limits.ts";
@@ -118,19 +129,59 @@ export const composedText = (
   chips: readonly MenuRow[],
   quotes: readonly Quote[],
   words: string,
-): string =>
-  quotes.length === 0
-    ? sentText(chips, words)
-    : quotedMessage(quotes, words, chips.map((chip) => chip.insert).join(" "));
+): string => {
+  if (quotes.length === 0) return sentText(chips, words);
+  const lead = leadingCommand(chips, words);
+  return lead ? quotedMessage(quotes, lead.rest, lead.line) : quotedMessage(quotes, words);
+};
+
+/**
+ * The command a message begins with, whether chosen from "/" (a chip) or typed at the start of
+ * its first line: that line, the words after it, and what kind of command it is, from the "/"
+ * menu's rows when they are known (`unknown` otherwise; `/skill …` is always a skill).
+ */
+export function leadingCommand(
+  chips: readonly MenuRow[],
+  words: string,
+  rows: readonly MenuRow[] | null = null,
+): { line: string; rest: string; kind: MenuRow["kind"] | "unknown" } | null {
+  if (chips.length > 0)
+    return { line: chips.map((chip) => chip.insert).join(" "), rest: words, kind: chips[0]!.kind };
+  const typed = words.trimStart();
+  if (!/^\/\S/.test(typed)) return null;
+  const end = typed.indexOf("\n");
+  const line = (end < 0 ? typed : typed.slice(0, end)).trimEnd();
+  const [first = "", second] = line.split(/\s+/);
+  const named = second === undefined ? first : `${first} ${second}`;
+  const row = rows?.find((each) => each.insert === first || each.insert === named);
+  return {
+    line,
+    rest: end < 0 ? "" : typed.slice(end + 1),
+    kind: first.toLowerCase() === "/skill" ? "skill" : (row?.kind ?? "unknown"),
+  };
+}
 
 /**
  * Why this draft's quotes can't go, or null: past the most one message quotes (a send that didn't
  * go brought its quotes back beside ones added meanwhile), or behind one of the gateway's own
  * commands, which reads only its first line and would drop them.
  */
-export function quotesRefusal(chips: readonly MenuRow[], quotes: readonly Quote[]): string | null {
+export function quotesRefusal(
+  chips: readonly MenuRow[],
+  quotes: readonly Quote[],
+  words = "",
+  rows: readonly MenuRow[] | null = null,
+): string | null {
   if (quotes.length > MAX_QUOTES) return QUOTE_WORDS.over(quotes.length - MAX_QUOTES);
-  if (quotes.length > 0 && chips.some((chip) => chip.kind === "command"))
+  // As it would go: past the text's own bounds the engine refuses it, so Send is held here.
+  const body = composedText(chips, quotes, words).trim();
+  if (
+    quotes.length > 0 &&
+    (body.length > MAX_MESSAGE_CHARS || jsonTextLength(body) > MAX_MESSAGE_JSON_CHARS)
+  )
+    return QUOTE_WORDS.tooLong;
+  // A command typed by hand counts as one chosen from "/".
+  if (quotes.length > 0 && leadingCommand(chips, words, rows)?.kind === "command")
     return QUOTE_WORDS.command;
   return null;
 }
@@ -188,7 +239,9 @@ export function Composer({
   );
   const [files, setFiles] = useState<Attached[]>([]);
   // Passages from "Ask about this", sent above the words; they stay with this task and gateway.
-  const place = useMemo(() => ({ gatewayId, taskKey }), [gatewayId, taskKey]);
+  // The task's session, once its history named one: a task that later takes this key is another.
+  const sessionId = transcript?.sessionId || undefined;
+  const place = useMemo(() => ({ gatewayId, taskKey, sessionId }), [gatewayId, taskKey, sessionId]);
   const quotes = useQuotes(place);
   // A passage just added here: the field takes focus, once the pane has given the window back.
   useEffect(
@@ -286,7 +339,9 @@ export function Composer({
     ceilings,
   );
   const tooMuch = whole !== null;
-  const quotesRefused = quotesRefusal(tokens, quotes);
+  // The "/" menu's rows, when they have been read: they tell a typed command's kind.
+  const slashRows = menuRows?.trigger === "/" ? menuRows.rows : null;
+  const quotesRefused = quotesRefusal(tokens, quotes, text, slashRows);
   const refused =
     files.some((file) => refusalOf(file) !== null) || tooMuch || quotesRefused !== null;
   // A file the limits admit is on its way to the host until the host holds it.
@@ -384,10 +439,31 @@ export function Composer({
         stop(view.stoppable);
         return;
       }
+      // A command typed by hand whose kind isn't known yet: the "/" menu's rows are read first, so
+      // quotes never go behind one of the gateway's own commands, which would drop them.
+      if (quotes.length > 0 && leadingCommand(tokens, text, slashRows)?.kind === "unknown") {
+        const rows = await bridge
+          .invoke({ type: "readComposerMenu", key: taskKey, trigger: "/" })
+          .catch(() => null);
+        const refusal = quotesRefusal(tokens, quotes, text, rows);
+        if (refusal) {
+          onNotice({ title: "Couldn't send this message.", reason: refusal });
+          return;
+        }
+      }
+      // One send of this task's quotes at a time, even across leaving the task and coming back.
+      const quoted = takeQuotes(place);
+      if (quoted === null) {
+        onNotice({
+          title: "This message is still in the composer.",
+          reason:
+            "The composer is still handing off the previous message. Send this draft again when it finishes.",
+        });
+        return;
+      }
       submitting.current = true;
       const words = text;
       const chips = tokens;
-      const quoted = takeQuotes(place);
       const body = composedText(chips, quoted, words);
       const taken = files;
       const attachmentIds = taken.flatMap((file) => (file.info ? [file.info.id] : []));
@@ -426,13 +502,14 @@ export function Composer({
         });
         setFiles((current) => [...taken, ...current]);
         setTokens((current) => [...chips, ...current]);
-        putQuotesBack(place, quoted);
+        settleQuotes(place, quoted);
         onNotice({
           title: how === "new-task" ? "Couldn't start a new task." : "Couldn't send this message.",
           reason: error instanceof Error ? error.message : String(error),
         });
       } finally {
         submitting.current = false;
+        settleQuotes(place);
       }
     },
     [
@@ -446,6 +523,7 @@ export function Composer({
       tokens,
       quotes,
       place,
+      slashRows,
       bridge,
       bot.id,
       taskKey,
@@ -713,9 +791,13 @@ export function Composer({
       )?.trim();
       if (last) {
         event.preventDefault();
-        setText(last);
+        // Its passages come back as chips, so they stay this task's (Start as new task refuses them).
+        const back = recalled(last);
+        setText(back.words);
+        bringBack(place, back.quotes);
         const field = event.currentTarget;
-        requestAnimationFrame(() => field.setSelectionRange(last.length, last.length));
+        const end = back.words.length;
+        requestAnimationFrame(() => field.setSelectionRange(end, end));
         onAnnounce("Last message back in the field");
         return;
       }
@@ -852,9 +934,12 @@ export function Composer({
         asking={asking}
         act={act}
         onTakenBack={(back) => {
+          // Its passages come back as chips, ahead of any added since.
+          const taken = recalled(back.text);
+          bringBack(place, taken.quotes);
           // Unsent words are never lost: an existing draft keeps its place above them.
           setTextState((current) => {
-            const next = current.trim() ? `${current}\n${back.text}` : back.text;
+            const next = current.trim() ? `${current}\n${taken.words}` : taken.words;
             writeDraft(draftKey, next);
             return next;
           });

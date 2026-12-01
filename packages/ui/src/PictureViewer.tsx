@@ -263,9 +263,18 @@ export function PictureViewer({
       event.preventDefault();
       onClose();
     } else if (event.key === "Tab") {
-      // Close is the one control in the order: focus stays on it.
+      // Focus goes round the view's controls, Fit and Actual size to Close, and never leaves it;
+      // from anywhere else in it (its menu, the picture) Tab goes to Close. Tab with Control, Alt
+      // or Command moves nothing: no shortcut acts behind the view.
       event.preventDefault();
-      close.current?.focus();
+      if (event.ctrlKey || event.altKey || event.metaKey) return;
+      const stops = [
+        ...event.currentTarget.querySelectorAll<HTMLElement>("button:not([tabindex='-1'])"),
+      ].filter((stop) => !stop.closest(".picture-menu"));
+      const at = stops.indexOf(document.activeElement as HTMLElement);
+      const next =
+        at === -1 ? null : stops[(at + (event.shiftKey ? -1 : 1) + stops.length) % stops.length];
+      (next ?? close.current)?.focus();
     } else if (onMenu && asksForMenu(event)) {
       event.preventDefault();
       onMenu(under(more.current), more.current);
@@ -289,27 +298,30 @@ export function PictureViewer({
       {/* The backdrop is for a pointer; Close is the named way out. */}
       <div className="picture-viewer-scrim" aria-hidden="true" onClick={onClose} />
       {zoom.picture}
-      <div className="picture-viewer-zoom">{zoom.controls}</div>
-      <div className="picture-viewer-controls">
-        {/* For a pointer and touch; a keyboard has Shift+F10 or the Menu key. */}
-        {onMenu && (
-          <button
-            type="button"
-            className="picture-viewer-more"
-            ref={more}
-            aria-label="More"
-            title="More"
-            aria-haspopup="menu"
-            tabIndex={-1}
-            onClick={(event) => onMenu(under(event.currentTarget), event.currentTarget)}
-          >
-            <MoreIcon />
+      {/* The zoom at the left and More and Close at the right, on a second row when narrow. */}
+      <div className="picture-viewer-bar">
+        <div className="picture-viewer-zoom">{zoom.controls}</div>
+        <div className="picture-viewer-controls">
+          {/* For a pointer and touch; a keyboard has Shift+F10 or the Menu key. */}
+          {onMenu && (
+            <button
+              type="button"
+              className="picture-viewer-more"
+              ref={more}
+              aria-label="More"
+              title="More"
+              aria-haspopup="menu"
+              tabIndex={-1}
+              onClick={(event) => onMenu(under(event.currentTarget), event.currentTarget)}
+            >
+              <MoreIcon />
+            </button>
+          )}
+          <button type="button" className="picture-viewer-close" ref={close} onClick={onClose}>
+            <CloseIcon />
+            <span>Close</span>
           </button>
-        )}
-        <button type="button" className="picture-viewer-close" ref={close} onClick={onClose}>
-          <CloseIcon />
-          <span>Close</span>
-        </button>
+        </div>
       </div>
       {menu}
       {announcer}
@@ -320,10 +332,10 @@ export function PictureViewer({
 
 /**
  * The Work pane's picture body (F-117): the picture zooms and pans where it is, fitted to the
- * pane's width at first. It is one stop for the keyboard, named by the picture's text: `+`, `-`,
- * `0` and the arrows act on it, Enter opens it larger (so does Open larger in its zoom group, for
- * a pointer), and Shift+F10 or the Menu key opens its menu. At fit the arrows and the wheel scroll
- * the pane as before.
+ * pane's width at first. It is a stop for the keyboard, named by the picture's text: `+`, `-`,
+ * `0` and the arrows act on it, Enter opens it larger, and Shift+F10 or the Menu key opens its
+ * menu; Tab goes on to its zoom group's Fit, Actual size and Open larger. At fit the arrows and
+ * the wheel scroll the pane as before.
  */
 function PanePicture({
   url,
@@ -344,7 +356,8 @@ function PanePicture({
   onError?: (() => void) | undefined;
   /** Open the menu at a point, or, with none, under the picture; absent until it has drawn. */
   onMenu: ((at: Point | null) => void) | null;
-  onOpen: () => void;
+  /** Open it larger, from the control focus comes back to when it closes. */
+  onOpen: (from: HTMLElement | null) => void;
   more: ReactNode;
 }) {
   const zoom = useZoom({
@@ -377,7 +390,7 @@ function PanePicture({
           onMenu(null);
         } else if (event.key === "Enter" && plainKey(event)) {
           event.preventDefault();
-          onOpen();
+          onOpen(stop.current);
         } else if (plainKey(event) && zoom.onKey(event.key).handled) {
           event.preventDefault();
           event.stopPropagation();
@@ -419,6 +432,8 @@ export function OpenablePicture({
   const [announcer, announce] = useAnnouncer();
   const button = useRef<HTMLButtonElement>(null);
   const stop = useRef<HTMLDivElement>(null);
+  /** What opened the large view, for focus to go back to: the picture, or its Open larger. */
+  const opener = useRef<HTMLElement | null>(null);
   const image = useRef<HTMLImageElement>(null);
   // The menu and More only once the picture has decoded: its items draw from what is shown.
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
@@ -490,8 +505,10 @@ export function OpenablePicture({
       onClose={() => {
         setMenu(null);
         setOpen(false);
-        // Back to the picture it was opened from.
-        (inPane ? stop.current : button.current)?.focus();
+        // Back to what it was opened from: the picture, or the pane's Open larger.
+        const from = opener.current?.isConnected ? opener.current : null;
+        opener.current = null;
+        (from ?? (inPane ? stop.current : button.current))?.focus();
       }}
     />
   );
@@ -506,7 +523,10 @@ export function OpenablePicture({
           onLoad={() => setLoadedUrl(url)}
           onError={onError}
           onMenu={loaded ? (at) => openMenu(at ?? under(stop.current), null) : null}
-          onOpen={() => setOpen(true)}
+          onOpen={(from) => {
+            opener.current = from;
+            setOpen(true);
+          }}
           more={more}
         />
         {!open && shownMenu}

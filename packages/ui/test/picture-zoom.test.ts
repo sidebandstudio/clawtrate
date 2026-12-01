@@ -11,6 +11,7 @@ import {
   stepScale,
   toggleActual,
   zoomAt,
+  zoomedFrame,
   zoomFrame,
   zoomKey,
   zoomLimits,
@@ -133,6 +134,18 @@ describe("a picture's zoom", () => {
     expect(fitted(tall, frame, own)).toEqual({ scale: 0.5, x: 0, y: 0 });
     // The large view fits the same picture whole.
     expect(zoomLimits(tall, pane).fit).toBeCloseTo(400 / 3000, 9);
+  });
+
+  it("F-117: zoomed past fit in the Work pane, the frame takes the pane's height, never more than the picture and never less than at fit", () => {
+    const wide = { width: 1600, height: 1000 };
+    const fit = zoomFrame(wide, { width: 400, height: 0 }, true);
+    expect(fit).toEqual({ width: 400, height: 250 });
+    // At 100% the picture is 1000 tall: the frame is the pane's 600.
+    expect(zoomedFrame(fit, wide, 1, 600)).toEqual({ width: 400, height: 600 });
+    // Just past fit, it is only as tall as the picture drawn.
+    expect(zoomedFrame(fit, wide, 0.3, 600)).toEqual({ width: 400, height: 300 });
+    // A pane shorter than the fitted picture leaves it its fitted height.
+    expect(zoomedFrame(fit, wide, 1, 100)).toEqual({ width: 400, height: 250 });
   });
 
   it("F-117: a wheel's turn counts in pixels whether it comes in pixels, lines or pages", () => {

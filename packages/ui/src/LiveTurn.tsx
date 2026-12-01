@@ -16,8 +16,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { LiveCutNotice } from "./whole-text.tsx";
-import { QuotedText } from "./SentQuotes.tsx";
+import { LiveCutNotice, PersonText } from "./whole-text.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { useAnnounce } from "./cards/parts.tsx";
 import { copyText, selectContents } from "./clipboard.ts";
@@ -115,13 +114,11 @@ export function OutgoingBubble({
       data-mode={message.mode}
     >
       {/* Passages quoted with "Ask about this" stand above the words. */}
-      <QuotedText
+      <PersonText
         text={message.text}
-        words={(words) => (
+        bubble={(words) => (
           <div className="msg" data-role="user" data-pending={accepted ? undefined : "held"}>
-            <div className="bubble">
-              <Markdown text={words} />
-            </div>
+            <div className="bubble">{words}</div>
           </div>
         )}
       />
