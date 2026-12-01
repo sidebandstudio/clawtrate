@@ -61,6 +61,8 @@ import type { Line } from "./highlight.ts";
 import { formatJson } from "./json.ts";
 import { DocxBody, readDocxOffThread, readDocxPhase } from "./docx/DocxBody.tsx";
 import { readXlsxOffThread, readXlsxPhase, XlsxBody } from "./xlsx/XlsxBody.tsx";
+import { PptxBody, readPptxOffThread, readPptxPhase } from "./pptx/PptxBody.tsx";
+import type { Deck } from "./pptx/pptx.ts";
 import type { Workbook } from "./xlsx/xlsx.ts";
 import type { DocxDocument } from "./docx/docx.ts";
 import { foldHead } from "./head-fold.ts";
@@ -149,6 +151,8 @@ export type ArtifactPhase =
       docx?: DocxDocument;
       /** A spreadsheet's workbook, once read (F-651). */
       xlsx?: Workbook;
+      /** A presentation's deck, once read (F-652). */
+      pptx?: Deck;
       /** Why a file with no preview has none, when it isn't just its kind. */
       why?: string;
     };
@@ -239,7 +243,9 @@ export async function readArtifact(
       ? readDocxPhase(phase, readDocxOffThread, current)
       : phase.status === "content" && phase.body === "xlsx"
         ? readXlsxPhase(phase, readXlsxOffThread, current)
-        : phase;
+        : phase.status === "content" && phase.body === "pptx"
+          ? readPptxPhase(phase, readPptxOffThread, current)
+          : phase;
   } catch (error) {
     return { status: "failed", message: error instanceof Error ? error.message : String(error) };
   }
@@ -506,8 +512,10 @@ export function ArtifactView({
     headObserver.current = observer;
   }, []);
   const pdf = content?.body === "pdf" && pdfZoom ? pdfZoom : null;
+  // A deck's slide field takes the PDF's page field's place in the head, and folds as it does.
+  const paged = pdf || (pdfZoom && (content?.pptx?.slides.length ?? 0) > 1);
   const headActions: HeadItem[] = [];
-  if (pdf)
+  if (paged)
     headActions.push({
       id: "page",
       width: 96,
@@ -1101,6 +1109,17 @@ export function ArtifactBodyView({
           <OpenablePicture url={url!} alt={name} onError={onCannotDraw} inPane />
         </div>
       );
+    case "pptx":
+      return phase.pptx ? (
+        <PptxBody
+          // A deck of its own for each file read: its place and the slide it is on are that file's.
+          key={pdfZoom?.place ? `${pdfZoom.place.where.fileKey}:${pdfZoom.place.version}` : name}
+          deck={phase.pptx}
+          name={name}
+          slot={pdfZoom?.slot ?? null}
+          place={pdfZoom?.place ?? null}
+        />
+      ) : null;
     case "xlsx":
       return phase.xlsx ? <XlsxBody workbook={phase.xlsx} name={name} /> : null;
     case "docx":

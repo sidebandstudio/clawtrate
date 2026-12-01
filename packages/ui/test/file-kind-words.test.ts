@@ -146,6 +146,13 @@ describe("a file's kind, in words", () => {
     expect(typeWords("notes.txt", "text/plain")).toBe("Text");
     expect(typeWords("report.docx", "application/zip")).toBe("Word document");
     expect(typeWords("budget.xlsx", "application/zip")).toBe("Spreadsheet");
+    expect(typeWords("talk.pptx", "application/zip")).toBe("Presentation");
+    expect(
+      typeWords(
+        "talk",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      ),
+    ).toBe("Presentation");
     // A specific type with no word of its own is the name's extension, never the name's kind.
     expect(typeWords("export.pdf", "application/x-msdownload")).toBe("PDF file");
   });
@@ -222,6 +229,7 @@ describe("a file's kind, in words", () => {
       "page.html",
       "letter.docx",
       "budget.xlsx",
+      "talk.pptx",
       "photos.zip",
       "data.csv",
       "data.tsv",
@@ -248,6 +256,7 @@ describe("a file's kind, in words", () => {
       "application/xhtml+xml",
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
       "application/zip",
       "text/csv",
       "text/tab-separated-values",
@@ -299,6 +308,10 @@ function openedBefore(name: string, mimeType: string | null, bytes: Uint8Array):
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "application/vnd.ms-excel.sheet.macroenabled.12",
   ]);
+  const deck = new Set([
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/vnd.ms-powerpoint.presentation.macroenabled.12",
+  ]);
   const textTypes = new Set([
     "application/json",
     "application/ld+json",
@@ -323,6 +336,9 @@ function openedBefore(name: string, mimeType: string | null, bytes: Uint8Array):
   // #1528's spreadsheet, as it opened beside the Word document before kinds were one decision.
   if ((type !== null && sheet.has(type)) || ["xlsx", "xlsm"].includes(ext))
     return zip ? "xlsx" : "none";
+  // F-652's presentation, as it opened beside them before kinds were one decision.
+  if ((type !== null && deck.has(type)) || ["pptx", "pptm"].includes(ext))
+    return zip ? "pptx" : "none";
   const svgName = type === "image/svg+xml" || ext === "svg";
   if (svgName && (type === "image/svg+xml" || !type?.startsWith("image/"))) {
     const text = textOf(bytes);

@@ -159,7 +159,7 @@ export function PdfPages({
 }
 
 /** The viewer's height: all that is left of the pane below it, at least `SHORTEST`. */
-function useFillHeight(ref: RefObject<HTMLElement | null>) {
+export function useFillHeight(ref: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
     const element = ref.current;
     const outer = element ? scrollerOf(element) : null;
@@ -618,15 +618,20 @@ function topOf(layout: Layout, page: Top): number {
   return Math.max(0, from + page.within * ((layout.heights[page.at] ?? 0) + PAGE_GAP));
 }
 
-/** The page you are on, as a number that can be typed to go there, and how many there are. */
-function PageWhere({
+/**
+ * The page you are on, as a number that can be typed to go there, and how many there are. A
+ * deck's slides use it too (F-652), named "Slide".
+ */
+export function PageWhere({
   current,
   shown,
   onGo,
+  label = "Page",
 }: {
   current: number;
   shown: number;
   onGo: (index: number) => void;
+  label?: string;
 }) {
   // What is being typed; the page shown otherwise.
   const [draft, setDraft] = useState<string | null>(null);
@@ -637,7 +642,7 @@ function PageWhere({
   };
   return (
     <label className="pdf-where">
-      <span className="visually-hidden">Page</span>
+      <span className="visually-hidden">{label}</span>
       <input
         className="pdf-page-input"
         type="text"

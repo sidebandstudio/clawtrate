@@ -38,6 +38,8 @@ export type ArtifactBody =
   | "docx"
   /** A spreadsheet (`.xlsx`, `.xlsm`) that is a zip: its sheets as tables (F-651). */
   | "xlsx"
+  /** A presentation (`.pptx`, `.pptm`) that is a zip: its slides, drawn (F-652). */
+  | "pptx"
   | "audio"
   | "video"
   /** Anything else, and anything this device can't draw: its facts and Download. */
@@ -166,6 +168,7 @@ export type Kind =
   | "html"
   | "word"
   | "sheet"
+  | "deck"
   | "zip"
   | "csv"
   | "tsv"
@@ -204,6 +207,7 @@ function kindOfName(name: string): Kind {
   if (ext === "html" || ext === "htm") return "html";
   if (ext === "docx" || ext === "docm") return "word";
   if (ext === "xlsx" || ext === "xlsm") return "sheet";
+  if (ext === "pptx" || ext === "pptm") return "deck";
   if (ext === "zip") return "zip";
   if (ext === "csv") return "csv";
   if (ext === "tsv") return "tsv";
@@ -224,6 +228,7 @@ function kindOfType(type: string): Kind | null {
   if (type === "text/html" || type === "application/xhtml+xml") return "html";
   if (WORD_TYPES.has(type)) return "word";
   if (SHEET_TYPES.has(type)) return "sheet";
+  if (DECK_TYPES.has(type)) return "deck";
   if (type === "application/zip" || type === "application/x-zip-compressed") return "zip";
   if (type === "text/csv") return "csv";
   if (type === "text/tab-separated-values") return "tsv";
@@ -243,12 +248,18 @@ function kindOfType(type: string): Kind | null {
 const TEXT_NAMED = new Set<Kind>(["markdown", "html", "csv", "tsv", "json", "svg", "code"]);
 /** The kinds a name may make of a file whose specific type this app has no word for. */
 const UNWORDED_NAMED = new Set<Kind>([...TEXT_NAMED, "text"]);
-const ZIP_NAMED = new Set<Kind>(["word", "sheet"]);
+const ZIP_NAMED = new Set<Kind>(["word", "sheet", "deck"]);
 
 /** The types a spreadsheet is served as: the workbook, and the one with macros. */
 const SHEET_TYPES = new Set([
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   "application/vnd.ms-excel.sheet.macroenabled.12",
+]);
+
+/** The types a presentation is served as: the deck, and the one with macros. */
+const DECK_TYPES = new Set([
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/vnd.ms-powerpoint.presentation.macroenabled.12",
 ]);
 
 /**
@@ -278,7 +289,7 @@ export function kindOf(name: string, mimeType: string | null): Kind {
  * the bytes are one; when they aren't (a PDF served as a zip, a report served as a PDF), it is
  * what the name says, when the bytes are that, so nothing the name alone opened loses its preview.
  * With no type or a generic one, bytes that are text and none of those are shown as text, except a
- * Word document's: one that isn't a zip has no preview (F-650).
+ * Word document's, a spreadsheet's or a presentation's: one that isn't a zip has no preview.
  */
 export function bodyOf(name: string, mimeType: string | null, bytes: Uint8Array): ArtifactBody {
   const type = mimeType?.toLowerCase() ?? null;
@@ -289,7 +300,8 @@ export function bodyOf(name: string, mimeType: string | null, bytes: Uint8Array)
   const byName = named !== kind && named !== "other" ? bodyAs(named, null, bytes) : "none";
   if (byName !== "none") return byName;
   const unknown = type === null || GENERIC_TYPES.has(type);
-  return unknown && kind !== "word" && kind !== "sheet" && textOf(bytes) !== null ? "code" : "none";
+  const office = kind === "word" || kind === "sheet" || kind === "deck";
+  return unknown && !office && textOf(bytes) !== null ? "code" : "none";
 }
 
 /** What the pane draws for a file of `kind` served as `type`, from whether its bytes are one. */
@@ -297,6 +309,7 @@ function bodyAs(kind: Kind, type: string | null, bytes: Uint8Array): ArtifactBod
   if (kind === "pdf" && looksLikePdf(bytes)) return "pdf";
   if (kind === "word") return looksLikeZip(bytes) ? "docx" : "none";
   if (kind === "sheet") return looksLikeZip(bytes) ? "xlsx" : "none";
+  if (kind === "deck") return looksLikeZip(bytes) ? "pptx" : "none";
   // An SVG is a picture made of text: drawn only when its bytes are an SVG document.
   if (kind === "svg") {
     const text = textOf(bytes);
@@ -472,6 +485,8 @@ export function typeWords(name: string, mimeType: string | null): string {
       return "Word document";
     case "sheet":
       return "Spreadsheet";
+    case "deck":
+      return "Presentation";
     case "zip":
       return "ZIP archive";
     case "csv":
