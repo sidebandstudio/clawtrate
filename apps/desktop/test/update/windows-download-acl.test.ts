@@ -101,7 +101,8 @@ describe.runIf(process.platform === "win32")("the update folders on Windows", ()
         entries: [`(A;OICI;FA;;;${user})`],
       });
     }
-    // The file's owner is whoever made it, which on an elevated runner is the Administrators group.
+    // The file's owner is the creating process's default owner, which for an administrator can be
+    // the Administrators group, so only the file's access list is checked.
     expect(parse(sddl[2]!).entries).toEqual([`(A;ID;FA;;;${user})`]);
   }, 150_000);
 
