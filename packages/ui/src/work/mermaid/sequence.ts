@@ -239,10 +239,11 @@ export type SequenceLayout = {
     w: number;
     h: number;
     type: Block;
-    /** The width of its tag ("loop", "alt"…) at its top left. */
+    /** The width of its tag ("loop", "alt"…) at its top left, and of its label beside it. */
     tagW: number;
+    labelW: number;
     label: string[];
-    dividers: Array<{ y: number; label: string[] }>;
+    dividers: Array<{ y: number; label: string[]; w: number }>;
   }>;
 };
 
@@ -455,17 +456,18 @@ export function layoutSequence(sequence: Sequence, measure: Measure): SequenceLa
           x,
           y,
           tagW,
+          labelW: bracketed(item.sections[0]!.label),
           w: x2 - x,
           h: 0,
           type: item.type,
           label: item.sections[0]!.label,
-          dividers: [] as Array<{ y: number; label: string[] }>,
+          dividers: [] as Array<{ y: number; label: string[]; w: number }>,
         };
         layout.frames.push(frame);
         y += Math.max(LINE_HEIGHT + PAD, item.sections[0]!.label.length * LINE_HEIGHT + PAD) + PAD;
         item.sections.forEach((section, at) => {
           if (at > 0) {
-            frame.dividers.push({ y, label: section.label });
+            frame.dividers.push({ y, label: section.label, w: bracketed(section.label) });
             y += section.label.length * LINE_HEIGHT + PAD;
           }
           place(section.items, depth + 1);
@@ -525,6 +527,18 @@ export function drawSequence(layout: SequenceLayout, colours: Colours, label: st
         "stroke-width": 1,
       }),
     );
+  for (const each of layout.activations)
+    parts.push(
+      rect({
+        x: each.x,
+        y: each.top,
+        width: ACTIVATION_WIDTH,
+        height: Math.max(each.bottom - each.top, 4),
+        fill: colours.box,
+        stroke: colours.outline,
+        "stroke-width": 1,
+      }),
+    );
   for (const frame of layout.frames) {
     parts.push(
       rect({
@@ -556,6 +570,13 @@ export function drawSequence(layout: SequenceLayout, colours: Colours, label: st
     );
     if (frame.label.some(Boolean))
       parts.push(
+        ground(
+          frame.x + tagW + PAD,
+          frame.y + LINE_HEIGHT - 2,
+          frame.labelW,
+          frame.label.length,
+          colours,
+        ),
         text(
           frame.label
             .map((each, at) => (at === 0 ? `[${each}` : each))
@@ -579,6 +600,13 @@ export function drawSequence(layout: SequenceLayout, colours: Colours, label: st
       );
       if (divider.label.some(Boolean))
         parts.push(
+          ground(
+            frame.x + frame.w / 2 - divider.w / 2,
+            divider.y + LINE_HEIGHT,
+            divider.w,
+            divider.label.length,
+            colours,
+          ),
           text(
             divider.label.map(
               (each, at, all) => `${at === 0 ? "[" : ""}${each}${at === all.length - 1 ? "]" : ""}`,
@@ -590,18 +618,6 @@ export function drawSequence(layout: SequenceLayout, colours: Colours, label: st
         );
     }
   }
-  for (const each of layout.activations)
-    parts.push(
-      rect({
-        x: each.x,
-        y: each.top,
-        width: ACTIVATION_WIDTH,
-        height: Math.max(each.bottom - each.top, 4),
-        fill: colours.box,
-        stroke: colours.outline,
-        "stroke-width": 1,
-      }),
-    );
   for (const message of layout.messages) {
     const dash = message.arrow.dotted ? { "stroke-dasharray": "5 4" } : {};
     if (message.self) {
@@ -628,6 +644,13 @@ export function drawSequence(layout: SequenceLayout, colours: Colours, label: st
     }
     const anchor = message.self ? "start" : "middle";
     parts.push(
+      ground(
+        message.self ? message.label.x : message.label.x - message.label.w / 2,
+        message.label.y,
+        message.label.w,
+        message.label.lines.length,
+        colours,
+      ),
       text(message.label.lines, message.label.x, message.label.y, {
         fill: colours.text,
         "text-anchor": anchor,
@@ -725,6 +748,21 @@ export function drawSequence(layout: SequenceLayout, colours: Colours, label: st
     }
   }
   return picture(layout.width, layout.height, label, colours.ground, parts);
+}
+
+/**
+ * The diagram's own ground behind a label whose first baseline is at `y`, from `x`, `w` wide: no
+ * lifeline, activation or frame line runs through its text.
+ */
+function ground(x: number, y: number, w: number, lines: number, colours: Colours): string {
+  if (w <= 0) return "";
+  return rect({
+    x: x - 3,
+    y: y - LINE_HEIGHT + 3,
+    width: w + 6,
+    height: lines * LINE_HEIGHT + 2,
+    fill: colours.ground,
+  });
 }
 
 /** An arrow's head at (x, y), pointing away from (fromX, fromY). */

@@ -221,6 +221,26 @@ describe("a sequence diagram's layout", () => {
     expect(inner!.y + inner!.h).toBeLessThan(outer!.y + outer!.h);
   });
 
+  it("F-639: a block's label lies on the diagram's own ground, drawn after every lifeline and activation", () => {
+    const source =
+      "sequenceDiagram\nparticipant H as Home server\nH->>+H: Deploy\nopt Health check fails\nH->>H: Roll back\nend\nH-->>-H: Running";
+    const answer = drawDiagram(source, FALLBACK_COLOURS, measure);
+    if (!answer.drawn) throw new Error("drawn");
+    const label = answer.svg.indexOf(">[Health check fails]<");
+    expect(label).toBeGreaterThan(0);
+    // Right before its text: a rect of the ground's colour, as wide as the label.
+    const before = answer.svg.slice(0, answer.svg.lastIndexOf("<text", label));
+    const ground =
+      /<rect x="[^"]+" y="[^"]+" width="([^"]+)" height="[^"]+" fill="([^"]+)"\/>$/.exec(before);
+    expect(ground?.[2]).toBe(FALLBACK_COLOURS.ground);
+    expect(Number(ground?.[1])).toBeGreaterThanOrEqual(measure("[Health check fails]"));
+    // Every lifeline and activation is drawn before it, so none strikes its text.
+    const lastLifeline = answer.svg.lastIndexOf('stroke-dasharray="3 3"');
+    const lastActivation = answer.svg.lastIndexOf('width="10"');
+    expect(lastLifeline).toBeLessThan(label);
+    expect(lastActivation).toBeLessThan(label);
+  });
+
   it("F-639: the same diagram always gives the same picture", () => {
     const one = drawDiagram(CHECKOUT, FALLBACK_COLOURS, measure);
     const two = drawDiagram(CHECKOUT, FALLBACK_COLOURS, measure);
