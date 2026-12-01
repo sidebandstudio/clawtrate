@@ -221,6 +221,45 @@ test.describe("your order, desktop", () => {
     await expect(bot(page, "Marlow")).not.toHaveAttribute("aria-current");
   });
 
+  test("F-624: after Escape, a touch elsewhere, or one that starts a press on another row, leaves the mouse's release held back; the touch's own tap opens its bot", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    // Browser input: the mouse through Playwright, the touches through CDP, as Chromium sends them.
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type: "touchStart" | "touchEnd", at?: { x: number; y: number }) =>
+      cdp.send("Input.dispatchTouchEvent", { type, touchPoints: at ? [at] : [] });
+    const middle = async (locator: Locator) => {
+      const box = (await locator.boundingBox())!;
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+    const marlow = bot(page, "Marlow");
+    const pip = bot(page, "Pip");
+    const m = await middle(marlow);
+    // Below the last row, where the sidebar shows nothing.
+    const last = (await bot(page, "Quartermaster").boundingBox())!;
+    const elsewhere = { x: m.x, y: last.y + last.height + 60 };
+    for (const at of [elsewhere, await middle(pip)]) {
+      await page.mouse.move(m.x, m.y);
+      await page.mouse.down();
+      await page.mouse.move(m.x, m.y + 10, { steps: 4 });
+      await expect(page.locator("[data-dragged]")).toHaveCount(1);
+      await page.keyboard.press("Escape");
+      await expect(page.locator("[data-dragged]")).toHaveCount(0);
+      // A finger comes down while the mouse is still held from before Escape.
+      await touch("touchStart", at);
+      await page.mouse.up();
+      await settle(page);
+      await expect(marlow).not.toHaveAttribute("aria-current");
+      await touch("touchEnd");
+    }
+    // The touch on Pip ended as a tap of its own, and opened Pip; a fresh click opens Marlow.
+    await expect(pip).toHaveAttribute("aria-current", "true");
+    await marlow.click();
+    await expect(marlow).toHaveAttribute("aria-current", "true");
+    await expect.poll(() => listOrder(page)).toEqual(LIST);
+  });
+
   test("F-624: Move up and Move down in the row's menu, said with the bot's new place; Move up at the top does nothing and says so", async ({
     page,
   }) => {

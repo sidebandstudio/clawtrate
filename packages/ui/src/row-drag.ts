@@ -81,7 +81,7 @@ type Pending = {
   timer: ReturnType<typeof setTimeout> | null;
 };
 
-/** What ends a press after Escape put its row back. */
+/** What ends the wait of a press Escape put back, from its own pointer only. */
 const RELEASE = ["pointerup", "pointercancel", "pointerdown"] as const;
 
 /** Whether a click came from this pointer, not from a key, a script or another pointer. */
@@ -134,6 +134,12 @@ export function useRowDrag(options: {
   const pending = useRef<Pending | null>(null);
   const shown = useRef<RowDrag | null>(null);
   const detach = useRef<(() => void) | null>(null);
+  // Presses Escape put back while their pointer is still down, each waiting for its own release.
+  const putBack = useRef(new Set<() => void>());
+  useEffect(() => {
+    const waiting = putBack.current;
+    return () => waiting.forEach((stop) => stop());
+  }, []);
 
   const show = useCallback((next: RowDrag | null) => {
     const now = shown.current;
@@ -246,17 +252,20 @@ export function useRowDrag(options: {
         pressed.stopPropagation();
         end();
         // The row is back, but the pointer is still down: letting go is no click on the row either.
-        // A press before any release means the release was lost; the next click is the person's.
+        // Only this pointer ends the wait, let go, cancelled, or pressed again (the release was
+        // lost); another pointer, or a press starting elsewhere, leaves it waiting.
+        const pointerId = press.pointerId;
         const released = (event: globalThis.PointerEvent) => {
-          if (event.type !== "pointerdown" && event.pointerId !== press.pointerId) return;
-          detach.current?.();
-          detach.current = null;
-          if (event.type === "pointerup") swallowClick(press.pointerId);
+          if (event.pointerId !== pointerId) return;
+          stop();
+          if (event.type === "pointerup") swallowClick(pointerId);
         };
-        for (const type of RELEASE) window.addEventListener(type, released);
-        detach.current = () => {
-          for (const type of RELEASE) window.removeEventListener(type, released);
+        const stop = () => {
+          for (const type of RELEASE) window.removeEventListener(type, released, true);
+          putBack.current.delete(stop);
         };
+        for (const type of RELEASE) window.addEventListener(type, released, true);
+        putBack.current.add(stop);
       };
       // A held touch that drags doesn't also scroll the list.
       const touchMove = (touched: TouchEvent) => {
