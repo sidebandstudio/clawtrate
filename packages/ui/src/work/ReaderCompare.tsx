@@ -250,7 +250,7 @@ function Choice({ choice, onChoose }: { choice: Handed; onChoose: (choice: Hande
 }
 
 /** The lines, each change marked by its sign and its words, the long unchanged stretches folded. */
-function CompareLines({ rows }: { rows: readonly Row[] }) {
+export function CompareLines({ rows }: { rows: readonly Row[] }) {
   const [opened, setOpened] = useState<ReadonlySet<number>>(() => new Set());
   const shown = folded(rows);
   return (
