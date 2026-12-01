@@ -15,6 +15,16 @@
   user-select: none;
 }
 
+/* While Find's bar is held at the top, the row scrolls with the text rather than sit under it. */
+.reader:has(.reader-find) .reader-outline {
+  position: relative;
+  box-shadow: none;
+}
+
+.reader:has(.reader-find) .reader-outline::after {
+  display: none;
+}
+
 /* Text scrolling under the row fades into it rather than being cut at its edge. */
 .reader-outline::after {
   content: "";

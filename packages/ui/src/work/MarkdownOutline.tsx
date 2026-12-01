@@ -76,11 +76,16 @@ function placement(
 ) {
   if (!preview) return null;
   const scroller = scrollerOf(preview);
-  // Where the row is once it holds at the top, wherever it is drawn now.
+  // What is held at the top: Find's bar while it is open (the row then scrolls with the text), or
+  // else the row, once it holds there, wherever it is drawn now.
+  const find = preview.closest(".reader")?.querySelector<HTMLElement>(".reader-find");
+  const held = find
+    ? find.offsetHeight + parseFloat(getComputedStyle(find).marginBottom || "0")
+    : (row?.offsetHeight ?? 0);
   const top =
     scroller.getBoundingClientRect().top +
     parseFloat(getComputedStyle(scroller).paddingTop || "0") +
-    (row?.offsetHeight ?? 0) +
+    held +
     GAP;
   return { scroller, top, listed: outline.entries.map((entry) => elements[entry.at]) };
 }

@@ -527,6 +527,8 @@ export const MAX_TRANSFER_BYTES = WORKSPACE_PICTURE_MAX_BYTES;
 export const MAX_PREVIEW_LINES = 5_000;
 /** The most characters of a text file's preview, counted before Markdown or lines are built. */
 export const MAX_PREVIEW_CHARS = 262_144;
+/** The most matches Find marks and counts in a file the pane shows: past them it says so. */
+export const MAX_FIND_MATCHES = 1_000;
 /** The most pages of a PDF the pane lists and draws: past them it says how many of how many. */
 export const MAX_PDF_PAGES = 100;
 /** The longest side, in pixels, of a drawn PDF page: a larger page is drawn smaller. */
