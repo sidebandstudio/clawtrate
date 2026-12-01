@@ -2,17 +2,22 @@
 // source. A kind the app draws becomes a picture (`svg.ts`); every other kind, a source that
 // doesn't read, and one past a bound are refused, and the block shows its source.
 
-import { MAX_MERMAID_SOURCE_CHARS, MAX_MERMAID_SVG_CHARS } from "@clawtrate/core";
+import {
+  MAX_MERMAID_PICTURE_PX,
+  MAX_MERMAID_SOURCE_CHARS,
+  MAX_MERMAID_SVG_CHARS,
+} from "@clawtrate/core";
+import { drawFlowchart, layoutFlowchart, parseFlowchart, problemsOf } from "./flowchart.ts";
 import { DiagramRefused, drawSequence, layoutSequence, parseSequence } from "./sequence.ts";
 import { checkedColours, type Colours, type Measure } from "./svg.ts";
 import { MERMAID_WORDS } from "./words.ts";
 
 export type DiagramAnswer =
   | { drawn: true; svg: string; width: number; height: number; label: string }
-  | { drawn: false; why: "kind" | "parse" | "bound"; line: number | null };
+  | { drawn: false; why: "kind" | "parse" | "bound" | "layout"; line: number | null };
 
 /** The kinds of diagram the app draws, by their first statement. */
-const DRAWN = new Set(["sequenceDiagram"]);
+const DRAWN = new Set(["sequenceDiagram", "flowchart", "graph"]);
 
 /**
  * The source without a leading front matter block (`---` … `---`), its lines kept as blank lines
@@ -52,6 +57,10 @@ export function kindOf(source: string): string | null {
   return null;
 }
 
+/** A picture wider or taller than the worker draws. */
+const tooLarge = ({ width, height }: { width: number; height: number }) =>
+  !(width <= MAX_MERMAID_PICTURE_PX && height <= MAX_MERMAID_PICTURE_PX);
+
 /** Draw a diagram's source, or say why it isn't drawn. */
 export function drawDiagram(
   source: string,
@@ -63,6 +72,7 @@ export function drawDiagram(
   if (kind === null) return { drawn: false, why: "parse", line: null };
   if (!DRAWN.has(kind)) return { drawn: false, why: "kind", line: null };
   try {
+    if (kind !== "sequenceDiagram") return drawnFlowchart(source, colours, measure);
     const parsed = parseSequence(withoutFrontMatter(source));
     const titled = frontMatterTitle(source);
     const sequence = parsed.title === null && titled ? { ...parsed, title: [titled] } : parsed;
@@ -71,6 +81,7 @@ export function drawDiagram(
       sequence.title?.join(" ") ?? null,
       sequence.participants.map((each) => each.label.join(" ")),
     );
+    if (tooLarge(layout)) return { drawn: false, why: "bound", line: null };
     const svg = drawSequence(layout, checkedColours(colours), label);
     if (svg.length > MAX_MERMAID_SVG_CHARS) return { drawn: false, why: "bound", line: null };
     return { drawn: true, svg, width: layout.width, height: layout.height, label };
@@ -78,4 +89,26 @@ export function drawDiagram(
     if (error instanceof DiagramRefused) return { drawn: false, why: error.why, line: error.line };
     return { drawn: false, why: "parse", line: null };
   }
+}
+
+/**
+ * A flowchart drawn, when its layout reads as one a person would draw: an edge through a box,
+ * labels that collide or a subgraph that holds another's node refuses it, and its source shows.
+ */
+function drawnFlowchart(
+  source: string,
+  colours: Partial<Record<keyof Colours, unknown>>,
+  measure: Measure,
+): DiagramAnswer {
+  const chart = parseFlowchart(withoutFrontMatter(source));
+  const layout = layoutFlowchart(chart, measure);
+  if (tooLarge(layout)) return { drawn: false, why: "bound", line: null };
+  if (problemsOf(layout, chart).length > 0) return { drawn: false, why: "layout", line: null };
+  const label = MERMAID_WORDS.flowchartLabel(
+    frontMatterTitle(source),
+    chart.nodes.map((each) => each.label.join(" ")),
+  );
+  const svg = drawFlowchart(layout, checkedColours(colours), label);
+  if (svg.length > MAX_MERMAID_SVG_CHARS) return { drawn: false, why: "bound", line: null };
+  return { drawn: true, svg, width: layout.width, height: layout.height, label };
 }

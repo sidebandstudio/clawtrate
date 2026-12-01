@@ -183,12 +183,12 @@ describe("a sequence diagram's source", () => {
     expect(refused("sequenceDiagram")).toEqual({ why: "parse", line: 1 });
   });
 
-  it("F-639: its kind is its first statement, past a front matter block; only sequence diagrams are drawn", () => {
+  it("F-639: its kind is its first statement, past a front matter block; a kind the app doesn't draw shows its source", () => {
     expect(kindOf("---\ntitle: x\n---\n\nsequenceDiagram\nA->>B: hi")).toBe("sequenceDiagram");
     expect(kindOf("%% notes\nflowchart TD\nA-->B")).toBe("flowchart");
     const front = drawDiagram("---\ntitle: x\n---\nsequenceDiagram\nA->>B: hi", {}, measure);
     expect(front.drawn).toBe(true);
-    expect(drawDiagram("flowchart TD\nA-->B", {}, measure)).toEqual({
+    expect(drawDiagram('pie\n  "Kept" : 3', {}, measure)).toEqual({
       drawn: false,
       why: "kind",
       line: null,

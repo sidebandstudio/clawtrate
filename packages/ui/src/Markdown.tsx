@@ -20,7 +20,7 @@ type Node = {
  * Number a document's `mermaid` blocks in order, so each knows whether it is past the diagrams a
  * document draws (`MAX_MERMAID_DIAGRAMS`).
  */
-function numberDiagrams() {
+export function numberDiagrams() {
   return (tree: Node) => {
     let count = 0;
     const visit = (node: Node) => {
