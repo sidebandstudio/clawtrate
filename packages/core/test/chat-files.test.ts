@@ -13,7 +13,12 @@ import { isTooLargeToSave, MAX_CHAT_FILE_BYTES } from "../src/chat-files.ts";
 import { ClawtrateClient, CONNECTION_CHANGED, FILE_FROM_ANOTHER_GATEWAY } from "../src/client.ts";
 import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
 import type { HttpFetch, HttpResponseLike } from "../src/host.ts";
-import { cleanFileName, mapHistory, MAX_FILE_NAME_BYTES } from "../src/mapping.ts";
+import {
+  cleanFileName,
+  mapHistory,
+  MAX_FILE_NAME_BYTES,
+  MAX_RAW_FILE_NAME_CHARS,
+} from "../src/mapping.ts";
 import { READ_SCOPES } from "../src/scopes.ts";
 import { enforceState } from "../src/state-bounds.ts";
 import type { Transcript } from "../src/types.ts";
@@ -370,7 +375,6 @@ describe("F-115: the name shown and offered for saving", () => {
     expect(cleanFileName("https://files.example/folder\\report.pdf")).toBe("report.pdf");
     expect(cleanFileName(`https:///${userPart}files.example/a.pdf`)).toBe("a.pdf");
     expect(cleanFileName(`https:///${userPart}files.example`)).toBe("File");
-    expect(cleanFileName("\\\\files.example\\share\\notes.txt?key=word")).toBe("notes.txt");
     expect(cleanFileName("///files.example/notes.txt#top")).toBe("notes.txt");
   });
 
@@ -382,12 +386,79 @@ describe("F-115: the name shown and offered for saving", () => {
     // An inner host, or a user part before one, as the last segment is no name.
     expect(cleanFileName(`https://outer.example/go/${userPart}inner.example`)).toBe("File");
     expect(cleanFileName("https://outer.example/go/https:")).toBe("https:");
-    // The last segment an encoded link: never its host, user part or path.
+    // The last segment an encoded link: its own file name, never its host or user part.
     const inner = encodeURIComponent(`https://${userPart}inner.example/plan.pdf`);
-    expect(cleanFileName(`https://outer.example/go/${inner}`)).toBe("File");
+    expect(cleanFileName(`https://outer.example/go/${inner}`)).toBe("plan.pdf");
     expect(cleanFileName(`https://outer.example/go/${encodeURIComponent("//inner.example")}`)).toBe(
       "File",
     );
+  });
+
+  it("F-115: a Windows network path is a path: its last segment as it is, with no link reading and no decoding", () => {
+    expect(cleanFileName("\\\\server\\share\\budget#final.pdf")).toBe("budget#final.pdf");
+    expect(cleanFileName("\\\\server\\share\\notes%20draft.txt")).toBe("notes%20draft.txt");
+    expect(cleanFileName("\\\\server\\share/what?.txt")).toBe("what?.txt");
+  });
+
+  it("F-115: punctuation in a link's encoded file name never makes it File", () => {
+    const name = ["Report: drafts ", " 2x.pdf"].join("@");
+    expect(cleanFileName(`https://files.example/${encodeURIComponent(name)}`)).toBe(name);
+    expect(cleanFileName("https://files.example/Report%3A%20drafts.pdf")).toBe(
+      "Report: drafts.pdf",
+    );
+  });
+
+  it("F-115: an embedded link with no file name of its own gives File, never the inner host", () => {
+    expect(cleanFileName("https://outer.example/go/https://inner.example")).toBe("File");
+    expect(cleanFileName("https://outer.example/go/https:/inner.example")).toBe("File");
+    expect(cleanFileName("https://outer.example/go/https%3A%2Finner.example")).toBe("File");
+    expect(cleanFileName("https://outer.example/go/https%3A%2F%2Finner.example")).toBe("File");
+  });
+
+  it("F-115: a recognised scheme is read as a link whatever its slashes, in any letter case", () => {
+    expect(cleanFileName("https:files.example/a.pdf?t=word")).toBe("a.pdf");
+    expect(cleanFileName("HTTPS:files.example/a.pdf?t=word")).toBe("a.pdf");
+    expect(cleanFileName("File:///notes/a.txt#top")).toBe("a.txt");
+  });
+
+  it("F-115: every ordinary name the rule lists reads as it did before: a plain name, a drive path and a network path keep every character", () => {
+    const at = ["a", "b.pdf"].join("@");
+    // What these gave before link-shaped names were read: their last segment, as it is.
+    const table: Array<[string, string]> = [
+      ["what? notes.txt", "what? notes.txt"],
+      ["item #1.txt", "item #1.txt"],
+      ["notes: draft.txt", "notes: draft.txt"],
+      [at, at],
+      ["trail%20report.pdf", "trail%20report.pdf"],
+      ["folder/plan?v2.md", "plan?v2.md"],
+      ["C:\\notes\\plan.txt", "plan.txt"],
+      ["C:/notes/plan.txt", "plan.txt"],
+      ["C:plan.txt", "C:plan.txt"],
+      ["\\\\server\\share\\budget#final.pdf", "budget#final.pdf"],
+      ["notes on https.txt", "notes on https.txt"],
+      ["s3 bucket: notes.txt", "s3 bucket: notes.txt"],
+    ];
+    for (const [name, before] of table) expect(cleanFileName(name), name).toBe(before);
+  });
+
+  it(`F-115: a name is read from its first ${MAX_RAW_FILE_NAME_CHARS} characters, and reading a very long one takes no time`, () => {
+    expect(MAX_RAW_FILE_NAME_CHARS).toBe(8_192);
+    // A link longer than the bound is cut, then read: its query past the bound is never there.
+    const long = `https://files.example/${"a".repeat(MAX_RAW_FILE_NAME_CHARS)}.pdf?key=word`;
+    const cut = cleanFileName(long);
+    expect(cut).toMatch(/^a+…$/);
+    expect(cut).not.toContain("?");
+    // Made to make a pattern scan the same text again and again: it returns at once.
+    for (const crafted of [
+      `https://files.example/${":".repeat(300_000)}`,
+      `https://files.example/${"a:".repeat(150_000)}x`,
+      `${":".repeat(300_000)}@`,
+      `//${"/".repeat(300_000)}`,
+    ]) {
+      const started = performance.now();
+      cleanFileName(crafted);
+      expect(performance.now() - started).toBeLessThan(50);
+    }
   });
 
   it("F-115: a drive path and a name with a colon are not links, and keep their names", () => {
