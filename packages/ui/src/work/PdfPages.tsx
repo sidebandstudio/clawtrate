@@ -467,9 +467,12 @@ export function PdfPageList({
       const scroller = scrollerRef.current;
       const selection = document.getSelection();
       const now = heldRef.current;
-      if (!scroller || !selection || selection.rangeCount === 0 || !now || now.whole) return;
+      if (!scroller || !selection || selection.rangeCount === 0 || !now) return;
       const range = selection.getRangeAt(0);
       if (!event.clipboardData || !range.intersectsNode(scroller)) return;
+      // A selection held whole copies as the browser copies it, unless that would pass the
+      // budget all the same: the cap holds on both paths.
+      if (now.whole && selection.toString().length <= MAX_PDF_HELD_TEXT_CHARS) return;
       const pieces: Array<{ page: number; text: string }> = [];
       for (const item of scroller.querySelectorAll<HTMLElement>(".pdf-page[data-page]")) {
         const page = Number(item.dataset.page);

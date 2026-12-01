@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { MAX_PDF_HELD_TEXT_CHARS, MAX_PDF_TEXT_CHARS } from "@clawtrate/core";
 import { ARTIFACT_WORDS } from "../src/work/artifact.ts";
+import { copiedChars } from "../src/work/pdf.ts";
 import { heldCopy, heldPages, selectedPages, textGoes } from "../src/work/pdf-selection.ts";
 import { pageTurn, textLayerTransform, textScaleFactor } from "../src/work/pdf-view.ts";
 
@@ -130,8 +131,9 @@ describe("#1370 F-307: a selection keeps its pages' text", () => {
     // A selection over all 100 pages, each as full as a page may be, ended on the last page.
     const full = () => MAX_PDF_TEXT_CHARS;
     const all = heldPages(selectedPages(0, 99), full, MAX_PDF_HELD_TEXT_CHARS)!;
-    expect(all).toEqual({ from: 92, to: 99, whole: false });
-    expect((all.to - all.from + 1) * MAX_PDF_TEXT_CHARS).toBeLessThanOrEqual(
+    // Each page with the line copying puts between it and the next: seven of them fit.
+    expect(all).toEqual({ from: 93, to: 99, whole: false });
+    expect((all.to - all.from + 1) * (MAX_PDF_TEXT_CHARS + 1)).toBeLessThanOrEqual(
       MAX_PDF_HELD_TEXT_CHARS,
     );
     // Ended in the middle: nearest it first, either side, the later of two as near.
@@ -140,13 +142,19 @@ describe("#1370 F-307: a selection keeps its pages' text", () => {
       to: 6,
       whole: false,
     });
-    // Exactly at the budget, all of it; a page with no text there counts nothing.
-    expect(heldPages({ from: 4, to: 6, focus: 5 }, () => 1_000, 3_000)).toEqual({
+    // Exactly at the budget, the lines between the pages counted, all of it; a page with no text
+    // there counts only that line.
+    expect(heldPages({ from: 4, to: 6, focus: 5 }, () => 1_000, 3_001)).toEqual({
+      from: 5,
+      to: 6,
+      whole: false,
+    });
+    expect(heldPages({ from: 4, to: 6, focus: 5 }, () => 1_000, 3_002)).toEqual({
       from: 4,
       to: 6,
       whole: true,
     });
-    expect(heldPages(selectedPages(2, 7), () => 0, 1)).toEqual({ from: 2, to: 7, whole: true });
+    expect(heldPages(selectedPages(2, 7), () => 0, 5)).toEqual({ from: 2, to: 7, whole: true });
     expect(heldPages(null, full, 1)).toBeNull();
     // Copying it gives the held pages' text alone, never past the budget, however much the
     // selection shows on pages drawn outside them (scrolled back, or everything selected).
@@ -154,7 +162,12 @@ describe("#1370 F-307: a selection keeps its pages' text", () => {
     const pieces = Array.from({ length: 100 }, (_, at) => ({ page: at, text: page }));
     const copied = heldCopy(pieces, all, MAX_PDF_HELD_TEXT_CHARS);
     expect(copied.length).toBeLessThanOrEqual(MAX_PDF_HELD_TEXT_CHARS);
-    expect(copied.length).toBeGreaterThan(7 * MAX_PDF_TEXT_CHARS);
+    expect(copied).toBe(
+      pieces
+        .slice(93)
+        .map((piece) => piece.text)
+        .join("\n"),
+    );
     expect(
       heldCopy(
         [
@@ -166,8 +179,24 @@ describe("#1370 F-307: a selection keeps its pages' text", () => {
         100,
       ),
     ).toBe("held one\nheld two");
-    expect(ARTIFACT_WORDS.pdfSelectionCut(93, 100)).toBe(
-      "This selection is too long to keep whole, so copying gives only what is on pages 93 to 100.",
+    expect(ARTIFACT_WORDS.pdfSelectionCut(94, 100)).toBe(
+      "This selection is too long to keep whole, so copying gives only what is on pages 94 to 100.",
     );
+  });
+
+  it("F-307: a page counts as copying gives it, its line breaks and the line between pages included, so pages that fit by their words alone don't pass the budget", () => {
+    expect(copiedChars([{ str: "ab", hasEOL: true }, { str: "c" }])).toBe(4);
+    // Eight pages of 256 lines of 1,024 characters: by their words alone exactly the budget, with
+    // their line breaks past it. The selection isn't kept whole, and the pages kept copy whole.
+    const items = Array.from({ length: 256 }, () => ({ str: "y".repeat(1_024), hasEOL: true }));
+    const perPage = copiedChars(items);
+    expect(perPage).toBe(256 * 1_025);
+    const held = heldPages(selectedPages(0, 7), () => perPage, MAX_PDF_HELD_TEXT_CHARS)!;
+    expect(held).toEqual({ from: 1, to: 7, whole: false });
+    const text = items.map((item) => `${item.str}\n`).join("");
+    const pieces = Array.from({ length: 8 }, (_, page) => ({ page, text }));
+    const copied = heldCopy(pieces, held, MAX_PDF_HELD_TEXT_CHARS);
+    expect(copied).toBe(Array.from({ length: 7 }, () => text).join("\n"));
+    expect(copied.length).toBeLessThanOrEqual(MAX_PDF_HELD_TEXT_CHARS);
   });
 });
