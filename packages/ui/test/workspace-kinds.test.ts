@@ -66,10 +66,13 @@ describe("F-637: a workspace file opens with the same preview as a handed-over o
     expect(hasPreview(table)).toBe(true);
     const html = render("disk.csv", "text/csv", CSV);
     expect(html).toContain('data-testid="artifact-table"');
-    expect(html).toMatch(/<th scope="col"><button [^>]*class="table-sort"><span>folder<\/span>/);
-    // Its sorting and "Filter rows" come with it, as handed over.
+    expect(html).toMatch(
+      /<th scope="col"><button [^>]*class="table-sort"[^>]*><span>folder<\/span>/,
+    );
+    // Its sorting, "Filter rows" and "Copy table" come with it, as handed over.
     expect(html).toContain('aria-label="Filter rows"');
-    expect(html).toContain("<td>Moved, &quot;old&quot;</td>");
+    expect(html).toContain('aria-label="Copy table"');
+    expect(html).toMatch(/<td [^>]*>Moved, &quot;old&quot;<\/td>/);
     // Named a table by its type alone, or by its extension under plain text, as handed over.
     expect(drawn("disk.txt", "text/csv", CSV).body).toBe("table");
     expect(drawn("disk.tsv", "text/plain", "a\tb\n1\t2\n").table?.rows).toEqual([
