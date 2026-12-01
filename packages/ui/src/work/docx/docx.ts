@@ -429,6 +429,8 @@ class Builder {
       : (chain.find((style) => style.num)?.num ?? null);
     if (num && (num.id === "0" || num.id === "")) num = null;
     const label = num ? this.label(num.id, Math.min(8, num.level)) : null;
+    // A list's number is text drawn too: counted against the document's characters.
+    if (label) label.text = this.charge(label.text);
 
     const pieces: Inline[][] = [[]];
     this.inlines(p, {}, pieces);
@@ -484,6 +486,17 @@ class Builder {
       return formatNumber(counts[at] ?? startOf(at), levels[at]?.format ?? "decimal");
     });
     return { text, ordered: true };
+  }
+
+  /** `text`, counted against the document's characters: its first part when it meets the bound. */
+  private charge(text: string): string {
+    if (this.cut || text === "") return this.cut ? "" : text;
+    if (this.chars + text.length > MAX_DOCX_CHARS) {
+      this.cut = true;
+      text = text.slice(0, MAX_DOCX_CHARS - this.chars);
+    }
+    this.chars += text.length;
+    return text;
   }
 
   private text(text: string, marks: Marks, pieces: Inline[][]) {

@@ -592,6 +592,25 @@ export const MAX_DOCX_XML_DEPTH = 256;
 export const MAX_DOCX_XML_NODES = 1_000_000;
 /** The most attributes one element of a Word document's XML may have. */
 export const MAX_DOCX_XML_ATTRIBUTES = 64;
+// What the pane reads of a spreadsheet a bot handed over (F-651), through the same zip and XML
+// readers and their bounds. A sheet draws at most `MAX_TABLE_ROWS` rows and `MAX_TABLE_COLUMNS`
+// columns, as a table file does.
+/** The most sheets of a workbook the pane offers: past them it says how many of how many. */
+export const MAX_XLSX_SHEETS = 16;
+/** The most cells the pane keeps of a workbook, all its sheets together. */
+export const MAX_XLSX_CELLS = 250_000;
+/** The most shared strings a workbook may have: past them it isn't read. */
+export const MAX_XLSX_SHARED_STRINGS = 200_000;
+/** The most characters of one cell the pane draws: a longer one is cut. */
+export const MAX_XLSX_CELL_CHARS = 32_767;
+/**
+ * The most characters of cell text the pane keeps of a workbook, all its sheets together, each use
+ * of a shared string counted again: past them a sheet's later rows aren't kept.
+ */
+export const MAX_XLSX_TEXT = 4_194_304;
+/** The most merged ranges of one sheet the pane reads: past them the rest show as their cells. */
+export const MAX_XLSX_MERGES = 1_000;
+
 /** How long a Word document's read may take, in milliseconds: past it, it shows no preview. */
 export const MAX_DOCX_READ_MS = 20_000;
 /** The most blocks (headings, paragraphs, list items, tables, page breaks) the pane draws of one. */
