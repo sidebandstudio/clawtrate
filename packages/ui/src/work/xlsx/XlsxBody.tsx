@@ -3,7 +3,7 @@
 // its sheets' names (the first shown, each choice kept while the file is open). Sort, filter and
 // copying cells are the table view's own. A read answered after the reader moved on is dropped.
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { ArtifactPhase } from "../ArtifactReader.tsx";
 import { ARTIFACT_WORDS } from "../artifact.ts";
 import { readInWorker, type OfficeWorker } from "../docx/worker.ts";
@@ -47,7 +47,12 @@ export function XlsxBody({ workbook, name }: { workbook: Workbook; name: string 
   const [chosen, setChosen] = useState(0);
   const sheet = workbook.sheets[chosen] ?? workbook.sheets[0];
   const left = XLSX_WORDS.left(workbook.left);
-  const cut = sheet ? ARTIFACT_WORDS.tableCut(sheet.table, null) : null;
+  // Download gives the whole workbook; Copy has no whole file to give.
+  const cut = sheet ? ARTIFACT_WORDS.tableCut(sheet.table, null, false) : null;
+  // The sheets are tabs of one panel: each tab names the panel, and the panel its tab.
+  const ids = useId();
+  const tabId = (index: number) => `${ids}-sheet-${index}`;
+  const tabbed = workbook.sheets.length > 1;
   return (
     <>
       {workbook.sheets.length > 1 && (
@@ -57,6 +62,8 @@ export function XlsxBody({ workbook, name }: { workbook: Workbook; name: string 
               key={index}
               type="button"
               role="tab"
+              id={tabId(index)}
+              aria-controls={`${ids}-panel`}
               aria-selected={index === chosen}
               tabIndex={index === chosen ? 0 : -1}
               data-sheet={index}
@@ -94,18 +101,25 @@ export function XlsxBody({ workbook, name }: { workbook: Workbook; name: string 
           {cut}
         </p>
       )}
-      {!sheet || sheet.empty ? (
-        <p className="reader-why" data-testid="xlsx-empty">
-          {XLSX_WORDS.empty}
-        </p>
-      ) : (
-        <TableView
-          key={chosen}
-          table={sheet.table}
-          name={workbook.sheets.length > 1 ? `${name}, ${sheet.name}` : name}
-          partial={sheet.table.totalRows > sheet.table.rows.length}
-        />
-      )}
+      <div
+        className="xlsx-panel"
+        {...(tabbed
+          ? { role: "tabpanel", id: `${ids}-panel`, "aria-labelledby": tabId(chosen) }
+          : {})}
+      >
+        {!sheet || sheet.empty ? (
+          <p className="reader-why" data-testid="xlsx-empty">
+            {XLSX_WORDS.empty}
+          </p>
+        ) : (
+          <TableView
+            key={chosen}
+            table={sheet.table}
+            name={tabbed ? `${name}, ${sheet.name}` : name}
+            partial={sheet.table.totalRows > sheet.table.rows.length}
+          />
+        )}
+      </div>
     </>
   );
 }

@@ -51,8 +51,8 @@ export class XlsxUnreadable extends Error {}
 /** The most rows and columns a sheet may name: a sheet's own size. */
 const SHEET_ROWS = 1_048_576;
 const SHEET_COLUMNS = 16_384;
-/** The latest serial a date may have: 31 December 9999. */
-const LAST_DATE = 2_958_465;
+/** The latest day a date may have, 31 December 9999, in each calendar's count. */
+const LAST_DAY = { 1900: 2_958_465, 1904: 2_957_003 } as const;
 /** Shown for a sheet's name, at most. */
 const MAX_SHEET_NAME_CHARS = 100;
 
@@ -86,7 +86,14 @@ const PLAIN_FORMATS = new Set([0, 1, 2, 3, 4, 9, 10, 49]);
 export type Shape =
   | { kind: "plain" }
   | { kind: "percent"; decimals: number }
-  | { kind: "date"; date: boolean; time: boolean; seconds: boolean };
+  | {
+      kind: "date";
+      date: boolean;
+      time: boolean;
+      seconds: boolean;
+      /** Elapsed time counted past a day: `[h]:mm` in hours, `[mm]:ss` in minutes, `[ss]`. */
+      elapsed?: "h" | "m" | "s";
+    };
 
 /** What a number format makes of a number: plain, a percentage, or a date or time. */
 export function shapeOf(id: number, code: string | undefined): Shape {
@@ -113,6 +120,14 @@ export function shapeOf(id: number, code: string | undefined): Shape {
     return { kind: "percent", decimals: Math.min(decimals, 10) };
   }
   if (/general/i.test(bare) || !/[dmyhs]/i.test(bare)) return { kind: "plain" };
+  const elapsed = /\[h+\]/i.test(bare)
+    ? "h"
+    : /\[m+\]/i.test(bare)
+      ? "m"
+      : /\[s+\]/i.test(bare)
+        ? "s"
+        : null;
+  if (elapsed) return { kind: "date", date: false, time: true, seconds: /s/i.test(bare), elapsed };
   const time = /[hs]/i.test(bare);
   return {
     kind: "date",
@@ -130,9 +145,16 @@ export function dateText(
   shape: Extract<Shape, { kind: "date" }>,
   from1904: boolean,
 ): string | null {
-  if (!Number.isFinite(serial) || serial < 0 || serial > LAST_DATE) return null;
-  const days = Math.floor(serial);
-  const seconds = Math.round((serial - days) * 86_400);
+  if (!Number.isFinite(serial) || serial < 0) return null;
+  if (shape.elapsed) return elapsedText(serial, shape.elapsed, shape.seconds);
+  let days = Math.floor(serial);
+  let seconds = Math.round((serial - days) * 86_400);
+  // A time that rounds up to midnight is the next day's start.
+  if (seconds === 86_400) {
+    days += 1;
+    seconds = 0;
+  }
+  if (days > LAST_DAY[from1904 ? 1904 : 1900]) return null;
   let date: string;
   if (!from1904 && days === 60) date = "1900-02-29";
   else {
@@ -146,9 +168,20 @@ export function dateText(
     date = `${at.getUTCFullYear()}-${two(at.getUTCMonth() + 1)}-${two(at.getUTCDate())}`;
   }
   const clock = `${two(Math.floor(seconds / 3600) % 24)}:${two(Math.floor(seconds / 60) % 60)}${shape.seconds ? `:${two(seconds % 60)}` : ""}`;
-  if (shape.time && (!shape.date || days === 0))
-    return shape.date && days > 0 ? `${date} ${clock}` : clock;
+  // Day zero of the 1900 calendar is no date (it would be 0 January 1900): a time alone. The 1904
+  // calendar's day zero is 1 January 1904, a date like any other.
+  const noDate = days === 0 && !from1904;
+  if (shape.time && (!shape.date || noDate)) return clock;
   return shape.time ? `${date} ${clock}` : date;
+}
+
+/** Elapsed time past a day, as `[h]:mm` writes it: `26:30`, or in minutes or seconds. */
+function elapsedText(serial: number, unit: "h" | "m" | "s", showSeconds: boolean): string {
+  const total = Math.round(serial * 86_400);
+  if (unit === "s") return String(total);
+  if (unit === "m") return `${Math.floor(total / 60)}${showSeconds ? `:${two(total % 60)}` : ""}`;
+  const minutes = `${two(Math.floor(total / 60) % 60)}`;
+  return `${Math.floor(total / 3600)}:${minutes}${showSeconds ? `:${two(total % 60)}` : ""}`;
 }
 
 const NUMBER = /^-?\d{1,20}(\.\d{1,20})?([Ee][+-]?\d{1,3})?$/;

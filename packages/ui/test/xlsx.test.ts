@@ -96,6 +96,41 @@ describe("a spreadsheet read into tables", () => {
     expect(shapeOf(0, "General")).toEqual({ kind: "plain" });
   });
 
+  it("F-651: dates at the calendars' edges: the last day, a time rounding up to midnight, and day zero", () => {
+    const stamp = { kind: "date", date: true, time: true, seconds: false } as const;
+    const day = { kind: "date", date: true, time: false, seconds: false } as const;
+    // 31 December 9999 is the last day in both calendars, its times included.
+    expect(dateText(2_958_465.5, stamp, false)).toBe("9999-12-31 12:00");
+    expect(dateText(2_958_466, day, false)).toBeNull();
+    expect(dateText(2_957_003, day, true)).toBe("9999-12-31");
+    expect(dateText(2_957_004, day, true)).toBeNull();
+    // A time that rounds up to midnight is the next day's start, not the day before's: day
+    // 46,000 is 9 December 2025.
+    expect(dateText(46_000, day, false)).toBe("2025-12-09");
+    expect(dateText(46_000 + 0.9999999, stamp, false)).toBe("2025-12-10 00:00");
+    // Day zero: in the 1904 calendar a date like any other; in the 1900 one, a time alone.
+    expect(dateText(0.5, stamp, true)).toBe("1904-01-01 12:00");
+    expect(dateText(0.5, stamp, false)).toBe("12:00");
+  });
+
+  it("F-651: elapsed time past a day reads as the format counts it: hours, minutes or seconds", () => {
+    expect(shapeOf(164, "[h]:mm")).toMatchObject({ kind: "date", elapsed: "h" });
+    expect(shapeOf(164, "[mm]:ss")).toMatchObject({ kind: "date", elapsed: "m", seconds: true });
+    const hours = shapeOf(164, "[h]:mm:ss");
+    const minutes = shapeOf(164, "[mm]:ss");
+    const seconds = shapeOf(164, "[ss]");
+    if (hours.kind !== "date" || minutes.kind !== "date" || seconds.kind !== "date")
+      throw new Error("dates");
+    // 1.1 days is 26 hours and 24 minutes.
+    expect(dateText(1.1, hours, false)).toBe("26:24:00");
+    expect(dateText(1.1, minutes, false)).toBe("1584:00");
+    expect(dateText(1.1, seconds, false)).toBe("95040");
+    // A clock past a day still reads as a clock in a plain time format.
+    const clock = shapeOf(164, "h:mm");
+    if (clock.kind !== "date") throw new Error("clock");
+    expect(dateText(1.1, clock, false)).toBe("02:24");
+  });
+
   it("F-651: a workbook in the 1904 calendar dates from 1904", async () => {
     const book = await one(
       sheetXml([
