@@ -201,7 +201,7 @@ test.describe("markdown outline behaviour", () => {
     await show(page, "garden-plan.md", "markdown");
     await control(page).focus();
     await page.keyboard.press("Enter");
-    await expect(list(page).getByRole("menuitem", { name: REPORT_HEADINGS[0] })).toBeFocused();
+    await expect(list(page).getByRole("menuitem", { name: REPORT_HEADINGS[0]! })).toBeFocused();
     const before = { scrolled: await scrolled(page), marked: await marked(page) };
     for (const key of ["ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp"])
       await page.keyboard.press(key);
