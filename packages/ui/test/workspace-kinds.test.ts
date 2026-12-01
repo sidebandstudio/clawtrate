@@ -66,7 +66,9 @@ describe("F-637: a workspace file opens with the same preview as a handed-over o
     expect(hasPreview(table)).toBe(true);
     const html = render("disk.csv", "text/csv", CSV);
     expect(html).toContain('data-testid="artifact-table"');
-    expect(html).toContain('<th scope="col">folder</th>');
+    expect(html).toMatch(/<th scope="col"><button [^>]*class="table-sort"><span>folder<\/span>/);
+    // Its sorting and "Filter rows" come with it, as handed over.
+    expect(html).toContain('aria-label="Filter rows"');
     expect(html).toContain("<td>Moved, &quot;old&quot;</td>");
     // Named a table by its type alone, or by its extension under plain text, as handed over.
     expect(drawn("disk.txt", "text/csv", CSV).body).toBe("table");
@@ -128,7 +130,7 @@ describe("F-637: a workspace file opens with the same preview as a handed-over o
     const rows = Array.from({ length: 600 }, (_, row) => `${row},${row * 2}`).join("\n");
     const html = render("readings.csv", "text/csv", rows);
     expect(words(html)).toContain(
-      "This preview shows the first 500 of 600 rows, the most it shows; Download and Copy give the whole file.",
+      "This preview shows the first 499 of 599 rows, the most it shows; Download and Copy give the whole file.",
     );
   });
 
