@@ -281,11 +281,13 @@ test.describe("table sort and filter behaviour", () => {
   }) => {
     await open(page);
     await show(page, "trail-log.csv");
-    await expect(table(page).getByRole("cell", { name: "<b>loose</b> at the end" })).toBeVisible();
-    await expect(table(page).locator("tbody b")).toHaveCount(0);
-    await expect(table(page).getByRole("cell", { name: "=SUM(C2:C6)" })).toBeVisible();
     await expect(
-      table(page).getByRole("cell", { name: "https://maps.example/descent" }),
+      table(page).getByRole("gridcell", { name: "<b>loose</b> at the end" }),
+    ).toBeVisible();
+    await expect(table(page).locator("tbody b")).toHaveCount(0);
+    await expect(table(page).getByRole("gridcell", { name: "=SUM(C2:C6)" })).toBeVisible();
+    await expect(
+      table(page).getByRole("gridcell", { name: "https://maps.example/descent" }),
     ).toBeVisible();
     await expect(table(page).locator("a")).toHaveCount(0);
   });

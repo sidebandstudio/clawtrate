@@ -75,7 +75,8 @@
       - tab "Source"
     - textbox "Filter rows": glacier
     - status: 0 of 12 rows
-    - table "trail-log.csv":
+    - button "Copy table"
+    - grid "trail-log.csv":
       - rowgroup:
         - row "leg stop km climb_m surface note":
           - columnheader "leg":
@@ -94,5 +95,6 @@
     - paragraph:
       - text: No rows match
       - button "Clear filter"
+    - status
   - status
 - status

@@ -151,9 +151,10 @@ describe("#1370: a table file in the pane", () => {
     const html = render(phase, csv);
     expect(html).toContain('data-testid="artifact-table"');
     expect(html).toContain(
-      '<table aria-label="trail-log.csv"><thead><tr><th scope="col"><button type="button" class="table-sort"><span>trail</span></button></th><th scope="col"><button type="button" class="table-sort"><span>miles</span></button></th></tr></thead>',
+      '<thead><tr><th scope="col"><button type="button" class="table-sort" data-head="0" tabindex="0"><span>trail</span></button></th><th scope="col"><button type="button" class="table-sort" data-head="1" tabindex="-1"><span>miles</span></button></th></tr></thead>',
     );
-    expect(html).toContain("<td>Ridge, north</td><td>4.5</td>");
+    expect(html).toContain('aria-label="trail-log.csv"');
+    expect(html).toMatch(/>Ridge, north<\/td><td [^>]*>4\.5<\/td>/);
     expect(html).toMatch(/role="tab" aria-selected="true"[^>]*data-view="preview"/);
     expect(html).toContain('aria-label="Copy the text of trail-log.csv"');
     expect(html).toContain('aria-label="Download trail-log.csv"');
