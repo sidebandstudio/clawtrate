@@ -55,6 +55,9 @@
     - button "bed-sketch.png, Picture, 127 B. Open in the Work pane.": bed-sketch.png 1 KB · image/png
     - button "Save bed-sketch.png": Save
     - status
+    - button "allotment-plan-for-next-spring-with-every-bed-measured-twice-and-the-shed-moved.md, Markdown, 51 B. Open in the Work pane.": allotment-plan-for-next-spring-with-every-bed-measured-twice-and-the-shed-moved.md 1 KB · text/markdown
+    - button "Save allotment-plan-for-next-spring-with-every-bed-measured-twice-and-the-shed-moved.md": Save
+    - status
     - toolbar "Message actions":
       - button "More"
     - status
