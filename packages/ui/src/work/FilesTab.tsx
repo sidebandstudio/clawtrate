@@ -88,7 +88,8 @@ export function shownLevels(
     (level) =>
       level.kind !== "artifact" ||
       level.request.nonce === current?.nonce ||
-      level.request === reopened ||
+      // The kept-open file, or the file a move from it landed on: the same request number.
+      (reopened !== null && level.request.nonce === reopened.nonce) ||
       opensHere(level.request),
   );
   return kept.length > 0 ? kept : [{ kind: "task" }];
