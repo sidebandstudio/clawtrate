@@ -59,9 +59,9 @@ export function selectionQuote(body: Element, range: Range, title: string): Quot
 }
 
 /**
- * The action for a selection in `bodyRef`'s reader: the button by the selection and any line it
- * has to say, to be drawn right after the reader's body (so Tab reaches it from there), in an
- * element that is positioned. `onAsked` runs once a passage is added. Offered only where the
+ * The action for a selection in `bodyRef`'s reader: the button by the selection, or the sentence
+ * that says one message holds no more, to be drawn right after the reader's body (so Tab reaches
+ * it from there), in an element that is positioned. `onAsked` runs once a passage is added. Offered only where the
  * conversation has a message field: on a connection that can send.
  */
 export function useAskAboutThis({
@@ -160,29 +160,30 @@ export function useAskAboutThis({
     return () => body.removeEventListener("keydown", onKey);
   }, [bodyRef, shown, ask]);
 
-  return (
-    <>
-      {shown && (
-        <button
-          type="button"
-          className="button ask-about-this"
-          data-variant="primary"
-          data-size="sm"
-          data-testid="ask-about-this"
-          title={ASK_WORDS.title}
-          style={{ top: shown.top, left: shown.left }}
-          // The press keeps the selection: it is what the action quotes.
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={() => ask(shown.quote)}
-        >
-          {ASK_WORDS.action}
-        </button>
-      )}
-      {writes && note && (
-        <p className="files-alert ask-note" role="status">
-          {note}
-        </p>
-      )}
-    </>
-  );
+  // At the bound, the sentence that says so stands where the action was.
+  return shown && writes && note ? (
+    <p
+      className="ask-note"
+      role="status"
+      data-testid="ask-note"
+      style={{ top: shown.top, left: shown.left }}
+    >
+      {note}
+    </p>
+  ) : shown ? (
+    <button
+      type="button"
+      className="button ask-about-this"
+      data-variant="primary"
+      data-size="sm"
+      data-testid="ask-about-this"
+      title={ASK_WORDS.title}
+      style={{ top: shown.top, left: shown.left }}
+      // The press keeps the selection: it is what the action quotes.
+      onPointerDown={(event) => event.preventDefault()}
+      onClick={() => ask(shown.quote)}
+    >
+      {ASK_WORDS.action}
+    </button>
+  ) : null;
 }
