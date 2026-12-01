@@ -28,6 +28,7 @@ import {
   RIDGE_CLIP_WEBM,
   toneWav,
 } from "./bot-kinds.ts";
+import { fieldGuidePdf } from "./bot-guide.ts";
 import { outlineAnswer, outlineRows } from "./bot-outline.ts";
 import { tableAnswer, tableRows } from "./bot-tables.ts";
 import { reportDocx, reviewedDocx } from "../../../../packages/ui/test/docx-fixtures.ts";
@@ -42,6 +43,8 @@ import { chartPicture } from "./files.ts";
 // than the pane draws, for the sentence that says what it shows of each.
 // `artifact-kinds` instead adds an answer with a table, JSON, an SVG, a recording and a video, and
 // the states of each (`bot-kinds.ts`).
+// `artifact-guide` instead adds an answer with a field guide of 40 pages (`bot-guide.ts`), for the
+// PDF viewer's zoom, page indicator and pages drawn near the view.
 // `artifact-read` instead adds an answer with a long script, a text of long lines, a report, a
 // picture and a page, for Find and Wrap lines in the reader (F-629, F-630).
 // `artifact-outline` instead adds an answer with Markdown reports for the outline (`bot-outline.ts`).
@@ -53,6 +56,7 @@ export const BOT_FILE_SCENES = [
   "artifact-pane",
   "artifact-limits",
   "artifact-kinds",
+  "artifact-guide",
   "artifact-read",
   "artifact-outline",
   "artifact-word",
@@ -75,6 +79,7 @@ const LOG = "artifact_managed_media_0a1b2c3d-4e5f-4a6b-9c7d-8e9f0a1b2c3d";
 const SCANS = "artifact_managed_media_5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f7a8b9";
 const NOTES_LONG = "artifact_managed_media_6f7a8b9c-0d1e-4f2a-b3c4-d5e6f7a8b9c0";
 const TABLE = "artifact_managed_media_1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
+const GUIDE = "artifact_managed_media_9e0f1a2b-3c4d-4e5f-a6b7-c8d9e0f1a2b3";
 const PLAN = "artifact_managed_media_2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a";
 const BROKEN = "artifact_managed_media_3e4f5a6b-7c8d-4e9f-a0b1-2c3d4e5f6a7b";
 const DEEP = "artifact_managed_media_4f5a6b7c-8d9e-4fa0-b1c2-3d4e5f6a7b8c";
@@ -395,6 +400,33 @@ function kindRows(start: number) {
   ];
 }
 
+/** The guide scene's later answer: a field guide of 40 pages. */
+function guideRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "Put the whole field guide in one PDF.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here is the guide, all forty pages." },
+        attachment(
+          GUIDE,
+          "lake-and-ridge-field-guide.pdf",
+          "application/pdf",
+          fieldGuidePdf().length,
+        ),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
 /** The read scene's later answer: a script, notes, a report, a picture and a page. */
 function readRows(start: number) {
   return [
@@ -515,6 +547,8 @@ function kindAnswer(artifactId: string): ChatFileRead | null {
       };
     case READINGS:
       return text(KINDS_LARGE_TABLE, "text/csv");
+    case GUIDE:
+      return text(fieldGuidePdf(), "application/pdf");
     default:
       return null;
   }
@@ -560,6 +594,7 @@ export function botFileScene(
     ...(scene === "artifact-pane" ? paneRows(start) : []),
     ...(scene === "artifact-limits" ? limitRows(start) : []),
     ...(scene === "artifact-kinds" ? kindRows(start) : []),
+    ...(scene === "artifact-guide" ? guideRows(start) : []),
     ...(scene === "artifact-read" ? readRows(start) : []),
     ...(scene === "artifact-outline" ? outlineRows(start) : []),
     ...(scene === "artifact-word" ? wordRows(start) : []),

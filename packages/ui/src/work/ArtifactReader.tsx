@@ -25,7 +25,15 @@ import {
 import { copyText, selectContents } from "../clipboard.ts";
 import { clockTime, stampTime } from "../format.ts";
 import { OpenablePicture } from "../PictureViewer.tsx";
-import { BackIcon, CollapseIcon, CopyIcon, DownloadIcon, ExpandIcon } from "../icons.tsx";
+import {
+  BackIcon,
+  CollapseIcon,
+  CopyIcon,
+  DownloadIcon,
+  ExpandIcon,
+  MinusIcon,
+  PlusIcon,
+} from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { screenStamp, type ShownStamp } from "../stamp.ts";
 import {
@@ -51,7 +59,8 @@ import type { DocxDocument } from "./docx/docx.ts";
 import { MarkdownOutline } from "./MarkdownOutline.tsx";
 import { MediaPlayer } from "./MediaPlayer.tsx";
 import { PageFrame, usePreparedPage } from "./PageFrame.tsx";
-import { PdfPages } from "./PdfPages.tsx";
+import { PdfPages, type PdfZoom } from "./PdfPages.tsx";
+import { zoomIn, zoomKey, zoomOut, zoomWords, type Zoom } from "./pdf-view.ts";
 import { CodeView } from "./Reader.tsx";
 import { useReaderTools, type ReaderTools } from "./ReaderFind.tsx";
 import { tableOf, type Table } from "./table.ts";
@@ -275,6 +284,10 @@ export function ArtifactReader({
   const [actionNote, setActionNote] = useState<string | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const content = phase.status === "content" ? phase : null;
+  // A PDF's zoom: Fit width until the person chooses another, and the scale it draws at.
+  const [zoom, setZoom] = useState<Zoom>("fit");
+  const [scale, setScale] = useState(1);
+  const pdfZoom = useMemo<PdfZoom>(() => ({ zoom, onZoom: setZoom, onScale: setScale }), [zoom]);
   // Where it was read last in this session, and in which view (F-634).
   const [view, setView] = useReadPlace<"preview" | "source">(
     artifactWhere(request),
@@ -317,6 +330,15 @@ export function ArtifactReader({
       data-state={phase.status}
       data-body={content?.body}
       onKeyDown={(event) => {
+        // A PDF's zoom keys, from anywhere in the reader: ⌘ or Ctrl with +, - and 0.
+        const key = content?.body === "pdf" ? zoomKey(event) : null;
+        if (key) {
+          event.preventDefault();
+          setZoom(
+            key === "fit" ? "fit" : ((key === "in" ? zoomIn(scale) : zoomOut(scale)) ?? scale),
+          );
+          return;
+        }
         if (tools.onKeyDown(event)) return;
         // Escape gives the window back first; Back is the next Escape.
         if (event.key === "Escape" && wide) {
@@ -343,6 +365,8 @@ export function ArtifactReader({
         onDownload={() => void download()}
         onCopy={() => void copy()}
         onRetry={load}
+        pdfZoom={pdfZoom}
+        pdfScale={scale}
         onShowInChat={() => onShowInChat(request.rowId)}
         tools={tools}
         onCannotDraw={() =>
@@ -385,6 +409,8 @@ export function ArtifactView({
   onRetry,
   onShowInChat,
   onCannotDraw,
+  pdfZoom,
+  pdfScale = 1,
   tools,
 }: {
   file: ChatFile;
@@ -405,6 +431,10 @@ export function ArtifactView({
   onRetry: () => void;
   onShowInChat: () => void;
   onCannotDraw: () => void;
+  /** A PDF's zoom, which the head's zoom group shows and sets. */
+  pdfZoom?: PdfZoom;
+  /** The scale a PDF draws at now. */
+  pdfScale?: number;
   /** Find and Wrap lines, where the file open has text to find (`ReaderFind.tsx`). */
   tools?: ReaderTools;
 }) {
@@ -452,6 +482,7 @@ export function ArtifactView({
             <CopyIcon />
           </button>
         )}
+        {content?.body === "pdf" && pdfZoom && <ZoomGroup zoom={pdfZoom} scale={pdfScale} />}
         <button
           type="button"
           className="icon-button"
@@ -529,6 +560,7 @@ export function ArtifactView({
             view={view}
             wrap={tools?.wrap ?? false}
             onCannotDraw={onCannotDraw}
+            {...(pdfZoom ? { pdfZoom } : {})}
           />
         </div>
       )}
@@ -661,18 +693,63 @@ function ArtifactFacts({
   );
 }
 
+/** A PDF's zoom in the head: out, the zoom (which goes back to fit width), and in. */
+function ZoomGroup({ zoom, scale }: { zoom: PdfZoom; scale: number }) {
+  const out = zoomOut(scale);
+  const into = zoomIn(scale);
+  const words = zoomWords(zoom.zoom, scale);
+  return (
+    <div className="pdf-zoom" role="group" aria-label="Zoom">
+      <button
+        type="button"
+        className="icon-button"
+        data-variant="quiet"
+        aria-label="Zoom out"
+        title="Zoom out (⌘−)"
+        disabled={out === null}
+        onClick={() => out !== null && zoom.onZoom(out)}
+      >
+        <MinusIcon />
+      </button>
+      <button
+        type="button"
+        className="pdf-zoom-level"
+        aria-label={zoom.zoom === "fit" ? "Zoom: fit width" : `Zoom: ${words}. Fit width`}
+        title="Fit width (⌘0)"
+        onClick={() => zoom.onZoom("fit")}
+        data-testid="pdf-zoom-level"
+      >
+        {words}
+      </button>
+      <button
+        type="button"
+        className="icon-button"
+        data-variant="quiet"
+        aria-label="Zoom in"
+        title="Zoom in (⌘+)"
+        disabled={into === null}
+        onClick={() => into !== null && zoom.onZoom(into)}
+      >
+        <PlusIcon />
+      </button>
+    </div>
+  );
+}
+
 function ArtifactBodyView({
   phase,
   name,
   view,
   wrap,
   onCannotDraw,
+  pdfZoom,
 }: {
   phase: Extract<ArtifactPhase, { status: "content" }>;
   name: string;
   view: "preview" | "source";
   wrap: boolean;
   onCannotDraw: () => void;
+  pdfZoom?: PdfZoom;
 }) {
   const { body, data, mimeType } = phase;
   // JSON's preview is its layout; every other text shows the preview of the text as it came.
@@ -728,7 +805,14 @@ function ArtifactBodyView({
   );
   switch (body) {
     case "pdf":
-      return <PdfPages data={data} name={name} onFail={onCannotDraw} />;
+      return (
+        <PdfPages
+          data={data}
+          name={name}
+          onFail={onCannotDraw}
+          {...(pdfZoom ? { zoom: pdfZoom } : {})}
+        />
+      );
     case "markdown":
       return (
         <>
