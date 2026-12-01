@@ -366,8 +366,9 @@ function PanePicture({
       aria-label={alt}
       tabIndex={0}
       onKeyDown={(event) => {
-        // Keys pressed on its More or its zoom buttons are theirs.
-        if (event.target !== event.currentTarget) return;
+        // Enter and Space on its More or its zoom buttons press them; the zoom keys still zoom.
+        if (event.target !== event.currentTarget && (event.key === "Enter" || event.key === " "))
+          return;
         if (asksForMenu(event)) {
           if (!onMenu) return;
           event.preventDefault();
