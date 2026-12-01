@@ -1743,6 +1743,12 @@ button.b-open > .icon {
 .b-import-file .link-button {
   margin-left: auto;
 }
+.b-export-job {
+  display: block;
+  margin-top: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 
 .b-import-row .b-list {
   margin-top: 8px;

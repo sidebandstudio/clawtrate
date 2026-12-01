@@ -223,10 +223,10 @@ describe("F-627 F-265 the job a file carries, untrusted", () => {
       job: "Plans the garden.",
       instructions: {},
     };
-    const parsed = JSON.parse(new TextDecoder().decode(writeBotFile(file)));
+    const parsed = JSON.parse(utf8Strict(writeBotFile(file))!);
     expect(parsed.bot.job).toBe("Plans the garden.");
     // A file with no job has no such field: the version before this one still opens it.
-    const older = JSON.parse(new TextDecoder().decode(writeBotFile({ ...file, job: null })));
+    const older = JSON.parse(utf8Strict(writeBotFile({ ...file, job: null }))!);
     expect("job" in older.bot).toBe(false);
   });
 });
