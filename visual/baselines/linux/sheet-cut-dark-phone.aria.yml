@@ -73,7 +73,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 8 of 9
+    - text: File 6 of 7
     - button "Next file"
     - paragraph: This preview shows the first 499 of 639 rows, the most it shows; Download and Copy give the whole file.
     - textbox "Filter rows"

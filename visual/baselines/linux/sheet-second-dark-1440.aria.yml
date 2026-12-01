@@ -107,7 +107,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 7 of 9
+    - text: File 5 of 7
     - button "Next file"
     - tablist "Sheets":
       - tab "Costs"
