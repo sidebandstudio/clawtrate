@@ -33,7 +33,7 @@ describe("a passage from a selection", () => {
     ).toEqual({
       title: "disk report.md",
       where: "lines 3–5",
-      text: "Photos: 212 GB\n\nBackups: 96 GB",
+      text: "  Photos: 212 GB\n\nBackups: 96 GB",
       cut: false,
     });
     expect(linesWhere(3, 3)).toBe("line 3");
@@ -53,6 +53,28 @@ describe("a passage from a selection", () => {
     const title = quoteOf("x", "n".repeat(MAX_QUOTE_TITLE_CHARS + 5), null)!.title;
     expect(title).toHaveLength(MAX_QUOTE_TITLE_CHARS);
     expect(title.endsWith("…")).toBe(true);
+  });
+
+  it("keeps the first line's indentation, and drops only blank lines before it (#1513)", () => {
+    expect(
+      quoteOf("\n  \n        total += size\n    return total\n", "disk_sizes.py", "lines 9–10")
+        ?.text,
+    ).toBe("        total += size\n    return total");
+    expect(quoteOf("  \n\t \n", "disk_sizes.py", null)).toBeNull();
+  });
+
+  it("is cut at the last whole character a reader sees, never inside one (#1513)", () => {
+    // A letter with a combining mark, and a family of joined emoji, each straddling the bound.
+    const accent = `${"a".repeat(MAX_QUOTE_CHARS - 1)}e\u0301 and more`;
+    expect(quoteOf(accent, "notes.txt", null)!.text).toBe("a".repeat(MAX_QUOTE_CHARS - 1));
+    const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
+    const joined = `${"a".repeat(MAX_QUOTE_CHARS - 4)}${family} and more`;
+    expect(quoteOf(joined, "notes.txt", null)!.text).toBe("a".repeat(MAX_QUOTE_CHARS - 4));
+    // Whole within the bound, it is kept.
+    const fits = `${"a".repeat(MAX_QUOTE_CHARS - 9)}${family} more`;
+    expect(quoteOf(fits, "notes.txt", null)!.text).toBe(
+      `${"a".repeat(MAX_QUOTE_CHARS - 9)}${family}`,
+    );
   });
 
   it("shows its first words on its chip, ending a word", () => {

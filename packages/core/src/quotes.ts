@@ -50,9 +50,23 @@ export const linesWhere = (first: number, last: number): string =>
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
 
-/** `text` cut to `limit` code units, never between the two halves of one character. */
+/**
+ * `text` cut to `limit` code units at the last whole character a reader sees within them: never
+ * between a letter and its combining mark, or inside a joined emoji. Where the runtime can't tell
+ * those apart, never between the two halves of one code point.
+ */
 function cutTo(text: string, limit: number): string {
   if (text.length <= limit) return text;
+  if (typeof Intl.Segmenter === "function") {
+    let end = 0;
+    for (const { index, segment } of new Intl.Segmenter(undefined, {
+      granularity: "grapheme",
+    }).segment(text)) {
+      if (index + segment.length > limit) break;
+      end = index + segment.length;
+    }
+    return text.slice(0, end);
+  }
   const end = /[\ud800-\udbff]/.test(text[limit - 1]!) ? limit - 1 : limit;
   return text.slice(0, end);
 }
@@ -63,8 +77,13 @@ function cutTo(text: string, limit: number): string {
  * `MAX_QUOTE_TITLE_CHARS`, on one line.
  */
 export function quoteOf(selected: string, title: string, where: string | null): Quote | null {
-  const text = selected.replace(/\r\n?/g, "\n").replace(CONTROL, "").trim();
-  if (!text) return null;
+  // Blank lines before it and space after it go; its first line keeps its indentation.
+  const text = selected
+    .replace(/\r\n?/g, "\n")
+    .replace(CONTROL, "")
+    .replace(/^(?:[ \t]*\n)+/, "")
+    .trimEnd();
+  if (!text.trim()) return null;
   const name = title.replace(/\s+/g, " ").trim();
   const cut = text.length > MAX_QUOTE_CHARS;
   return {
