@@ -400,7 +400,8 @@ test.describe("pdf viewer behaviour", () => {
     await page.keyboard.up("Control");
     await expect(reader(page).getByTestId("pdf-zoom-level")).not.toHaveText("Fit");
     await rest(page);
-    expect(await under()).toBe(before);
+    // The text is written once the page is drawn: waited for, not raced.
+    await expect.poll(under, { timeout: 20_000 }).toBe(before);
     // The window itself never zoomed.
     expect(await page.evaluate(() => window.visualViewport?.scale ?? 1)).toBe(1);
   });
