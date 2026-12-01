@@ -39,6 +39,7 @@
   - button "Send" [disabled]
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - button "Change Juniper's picture"
   - heading "Juniper" [level=2]:

@@ -34,34 +34,49 @@ type Fixture = {
     getState(): { connection: { gatewayId: string | null } };
     setState(change: (state: { connection: object }) => object): void;
   };
-  longNote: { text: string; hash: string };
+  longNote: { text: string; hash: string; updatedAt: number | null };
 };
 
-/** inventory.md reads as `note(shelves)`, with `hash`; called again, the next read changes. */
-async function longNote(page: Page, shelves: number, hash: string) {
+/**
+ * inventory.md reads as `note(shelves)`, with `hash`; called again, the next read changes. With
+ * `changed`, the task's list says it changed just now, as it does after a command wrote it.
+ */
+async function longNote(page: Page, shelves: number, hash: string, changed = false) {
   await page.evaluate(
-    ([text, hash]) => {
+    ([text, hash, changed]) => {
       const win = window as unknown as Fixture;
       const first = !win.longNote;
-      win.longNote = { text: text!, hash: hash! };
+      win.longNote = { text: text!, hash: hash!, updatedAt: changed ? Date.now() : null };
       if (!first) return;
       const fixture = win.clawtrateFixture;
       const original = fixture.invoke.bind(fixture);
       fixture.invoke = async (command) => {
         const result = await original(command);
+        const { updatedAt } = win.longNote;
+        if (command.type === "listTaskFiles" && updatedAt !== null) {
+          const files = (result as unknown as { files: Array<{ path: string }> }).files;
+          return {
+            ...result,
+            files: files.map((file) =>
+              file.path.endsWith("inventory.md") ? { ...file, updatedAt } : file,
+            ),
+          };
+        }
         const reads = command.type === "readTaskFile" || command.type === "readWorkspaceFile";
         if (!reads || !command.path?.endsWith("inventory.md") || result.status !== "content")
           return result;
         const { text, hash } = win.longNote;
+        const facts = result.facts as object;
         return {
           ...result,
+          ...(updatedAt === null ? {} : { facts: { ...facts, updatedAt } }),
           bytes: text.length,
           hash,
           transfer: { id: null, chunks: 1, data: btoa(text) },
         };
       };
     },
-    [note(shelves), hash] as const,
+    [note(shelves), hash, changed ? "changed" : ""] as const,
   );
 }
 
@@ -257,4 +272,92 @@ test("F-634: nothing of it is written to stored preferences or sent to the gatew
     (window as unknown as Fixture).clawtrateFixture.sent.map((command) => JSON.stringify(command)),
   );
   expect(sent.slice(before).filter((command) => /"within"|"top"|"view"/.test(command))).toEqual([]);
+});
+
+/** Set the connection's gateway as the host would: its identity, and with `target` a new one. */
+const pointAt = (page: Page, gatewayId: string | null, newTarget = false) =>
+  page.evaluate(
+    ([gatewayId, newTarget]) => {
+      (window as unknown as Fixture).clawtrateFixture.setState((state) => {
+        const connection = state.connection as { target: number };
+        return {
+          ...state,
+          connection: {
+            ...connection,
+            gatewayId,
+            ...(newTarget ? { target: connection.target + 1 } : {}),
+          },
+        };
+      });
+    },
+    [gatewayId, newTarget] as const,
+  );
+
+test("F-634: two gateways with the same task key: the file open on one is not shown under the other, even before its identity is known", async ({
+  page,
+}) => {
+  await readingInventory(page);
+  // Another gateway at the same address, the same task key: the open file goes, its list shows.
+  await pointAt(page, "another-gateway");
+  await expect(fileReader(page)).toHaveCount(0);
+  await expect(page.getByTestId("files-fresh")).toBeVisible();
+  // Open it again there, then point the host elsewhere: before the new gateway's identity is
+  // known, nothing of the last one is shown, and nothing comes back once it is.
+  await listed(page);
+  await openRow(page, "inventory.md");
+  await pointAt(page, null, true);
+  await expect(fileReader(page)).toHaveCount(0);
+  await pointAt(page, "a-third-gateway");
+  await awayAndBack(page);
+  await expect(fileReader(page)).toHaveCount(0);
+});
+
+test("F-634: a file opened from a step and closed with Back stays closed after the pane is closed, another tab and another task", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed&commands=show`, "dark");
+  const step = page.locator('.transcript [data-call="call_write_1"]');
+  await step.locator(":scope > summary").click();
+  await step.getByRole("button", { name: "Open reviews-draft.pdf in the Work pane" }).click();
+  await expect(fileReader(page)).toBeVisible();
+  await fileReader(page).getByRole("button", { name: "Back to this task's files" }).click();
+  await expect(fileReader(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Close work panel" }).click();
+  await page.keyboard.press("ControlOrMeta+\\");
+  await expect(page.getByTestId("files-fresh")).toBeVisible();
+  await expect(fileReader(page)).toHaveCount(0);
+  await page.getByRole("tab", { name: "Details" }).click();
+  await page.getByRole("tab", { name: "Files" }).click();
+  await expect(fileReader(page)).toHaveCount(0);
+  await awayAndBack(page);
+  await expect(page.getByTestId("files-fresh")).toBeVisible();
+  await expect(fileReader(page)).toHaveCount(0);
+});
+
+test("F-634: a handed-over file closed with Back stays closed after the pane is closed and opened again", async ({
+  page,
+}) => {
+  await readingFieldLog(page);
+  await handedReader(page).getByRole("button", { name: "Back to this task's files" }).click();
+  await expect(handedReader(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Close work panel" }).click();
+  await page.keyboard.press("ControlOrMeta+\\");
+  await expect(page.getByTestId("files-fresh")).toBeVisible();
+  await expect(handedReader(page)).toHaveCount(0);
+  await page.getByRole("tab", { name: "Details" }).click();
+  await page.getByRole("tab", { name: "Files" }).click();
+  await expect(handedReader(page)).toHaveCount(0);
+});
+
+test("F-634: a file that changed while another tab of the pane was in front opens at its start, in its first view", async ({
+  page,
+}) => {
+  await readingInventory(page);
+  await page.getByRole("tab", { name: "Details" }).click();
+  await longNote(page, 90, "long-2", true);
+  await page.getByRole("tab", { name: "Files" }).click();
+  await expect(fileReader(page).locator(".reader-preview > .md > *")).toHaveCount(181);
+  await expect(tab(page, "Preview")).toHaveAttribute("aria-selected", "true");
+  await settle(page);
+  expect(await page.evaluate(() => document.querySelector(".work-sections")!.scrollTop)).toBe(0);
 });

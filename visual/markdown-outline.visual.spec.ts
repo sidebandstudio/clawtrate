@@ -8,7 +8,6 @@
 import { test, type Page } from "@playwright/test";
 import {
   OUTLINE_INDEX_HEADINGS,
-  OUTLINE_LONG_NAME,
   OUTLINE_LONG_HEADING,
   OUTLINE_REPORT,
 } from "../apps/desktop/src/fixture/bot-outline.ts";
@@ -136,20 +135,22 @@ test.describe("markdown outline 320", () => {
     await expect(page).toHaveScreenshot("outline-open-dark-320.png");
   });
 
-  test("F-632: at 320 the head's buttons take a line under the name, which stays readable", async ({
-    page,
-  }) => {
+  test("F-632: at 320 the head is one row, with Outline and Find in it", async ({ page }) => {
     await open(page);
     await show(page, "garden-plan.md", "markdown");
     const name = reader(page).locator(".files-head h3");
     await expect(name).toHaveText("garden-plan.md");
-    // The whole name shows: nothing of it is cut.
-    expect(await name.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-    const nameBox = await name.boundingBox();
-    const find = await reader(page)
-      .getByRole("button", { name: "Find in this file" })
-      .boundingBox();
-    expect(find!.y).toBeGreaterThanOrEqual(nameBox!.y + nameBox!.height - 2);
+    await expect(name).toHaveAttribute("title", "garden-plan.md");
+    const nameBox = (await name.boundingBox())!;
+    for (const button of [
+      control(page),
+      reader(page).getByRole("button", { name: "Find in this file" }),
+    ]) {
+      const box = (await button.boundingBox())!;
+      expect(
+        Math.abs(box.y + box.height / 2 - (nameBox.y + nameBox.height / 2)),
+      ).toBeLessThanOrEqual(4);
+    }
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await still(page);
     await expect(page).toHaveScreenshot("outline-closed-dark-320.png");
@@ -200,58 +201,6 @@ for (const [size, wide] of [
       expect(at.scrolls).toBe(true);
     });
   });
-
-/** The head's name, Find's button and the whole-window button, as drawn now. */
-const headParts = async (page: Page) => {
-  const name = reader(page).locator(".files-head h3");
-  return {
-    whole: await name.evaluate((element) => element.scrollWidth <= element.clientWidth),
-    name: (await name.boundingBox())!,
-    find: (await reader(page).getByRole("button", { name: "Find in this file" }).boundingBox())!,
-    wide: (await reader(page).getByTestId("artifact-wide").boundingBox())!,
-  };
-};
-
-test.describe("markdown outline head", () => {
-  test.use({ ...contextFor(WIDE, "dark"), reducedMotion: "reduce" });
-
-  test("F-632: docked, the name reads whole and the buttons are under it; in the whole window, one line", async ({
-    page,
-  }) => {
-    await open(page);
-    await show(page, "garden-plan.md", "markdown");
-    let at = await headParts(page);
-    expect(at.whole).toBe(true);
-    expect(at.find.y).toBeGreaterThanOrEqual(at.name.y + at.name.height - 2);
-    await reader(page).getByTestId("artifact-wide").click();
-    await expect(reader(page).getByTestId("artifact-wide")).toHaveAttribute("aria-pressed", "true");
-    await expect
-      .poll(async () => {
-        at = await headParts(page);
-        return Math.abs(at.find.y + at.find.height / 2 - (at.name.y + at.name.height / 2));
-      })
-      .toBeLessThanOrEqual(4);
-    expect(at.whole).toBe(true);
-  });
-
-  test("F-632: a name longer than a whole line is cut on its own line, with the buttons in reach", async ({
-    page,
-  }) => {
-    await open(page);
-    await show(page, OUTLINE_LONG_NAME, "markdown");
-    const at = await headParts(page);
-    expect(at.whole).toBe(false);
-    await expect(reader(page).locator(".files-head h3")).toHaveAttribute(
-      "title",
-      OUTLINE_LONG_NAME,
-    );
-    expect(at.find.y).toBeGreaterThanOrEqual(at.name.y + at.name.height - 2);
-    const headBox = (await reader(page).locator(".files-head").boundingBox())!;
-    expect(at.wide.x + at.wide.width).toBeLessThanOrEqual(headBox.x + headBox.width + 1);
-    await reader(page).getByRole("button", { name: "Find in this file" }).click();
-    await expect(reader(page).getByRole("textbox", { name: "Find in this file" })).toBeFocused();
-  });
-});
 
 /** The open list's rows: whether it ends on a whole one, and whether it shows there are more. */
 const rows = (page: Page) =>
@@ -353,6 +302,18 @@ test.describe("markdown outline behaviour", () => {
           ).length,
       );
     expect(held).toBe(0);
+    // Above the text, only the head's row is held, and Find's bar while it is open.
+    const heldInReader = () =>
+      reader(page).evaluate((element) =>
+        [...element.querySelectorAll("*")]
+          .filter((each) => getComputedStyle(each).position === "sticky")
+          .map((each) => each.className),
+      );
+    expect(await heldInReader()).toEqual(["files-head"]);
+    await head.getByRole("button", { name: "Find in this file" }).click();
+    await expect(reader(page).getByTestId("reader-find")).toBeVisible();
+    expect(await heldInReader()).toEqual(["files-head", "reader-find"]);
+    await page.keyboard.press("Escape");
     // The list opens from the head, under it, over the text.
     await control(page).click();
     const box = await list(page).boundingBox();
@@ -363,6 +324,9 @@ test.describe("markdown outline behaviour", () => {
   test("F-632: choosing a heading closes the list, scrolls it to the top of the reader at once and focuses it", async ({
     page,
   }) => {
+    // The pane at 360 px, as one dragged narrow: the report is long enough there for any heading
+    // to reach the top.
+    await page.addInitScript(() => localStorage.setItem("clawtrate.readingWidth", "360"));
     await open(page);
     await show(page, "garden-plan.md", "markdown");
     await control(page).click();
@@ -437,6 +401,7 @@ test.describe("markdown outline behaviour", () => {
     expect(tabbed).toEqual(inOrder);
     expect(inOrder).toEqual([
       "Back to this task's files",
+      "About garden-plan.md",
       "Outline",
       "Find in this file",
       "Download garden-plan.md",
@@ -494,7 +459,7 @@ test.describe("markdown outline behaviour", () => {
 
     await control(page).click();
     await expect(list(page)).toBeVisible();
-    await reader(page).locator(".reader-source span").click();
+    await reader(page).locator(".files-head h3").click();
     await expect(list(page)).toBeHidden();
     await expect(control(page)).toBeFocused();
     expect(await scrolled(page)).toBe(before);

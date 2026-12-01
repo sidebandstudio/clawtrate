@@ -25,7 +25,13 @@ export type Top = { at: number; within: number };
  * One file's place: for the content it was read in (`version`), the view last chosen and the top.
  * Open for more of a file's place, such as a PDF's page and zoom or a picture's zoom.
  */
-export type KeptPlace = { version: string; view: string | null; top: Top | null };
+export type KeptPlace = {
+  version: string;
+  view: string | null;
+  top: Top | null;
+  /** A PDF's page at the top of its viewer and how far into it (#1370). */
+  page?: Top;
+};
 
 /** Where a file is kept: the gateway, the task and the file. */
 export type PlaceWhere = { gateway: PlaceGateway; taskKey: string; fileKey: string };
@@ -42,20 +48,26 @@ export function whenEmptied(clear: () => void) {
 }
 
 /**
+ * Whether `now` may be the gateway `was` was: the same target, and the same identity once both
+ * are known. Another target, a removal included, is another gateway whatever it turns out to be.
+ */
+export const sameGateway = (was: PlaceGateway, now: PlaceGateway) =>
+  was.target === now.target &&
+  (was.gatewayId === null || now.gatewayId === null || was.gatewayId === now.gatewayId);
+
+/**
  * Whether the memory may be used for `gateway`, emptying it first when it was kept for another.
  * Nothing is read or kept while the gateway's identity isn't known.
  */
 export function placesOn(gateway: PlaceGateway): boolean {
-  if (gateway.gatewayId === null) return false;
-  if (keptOn.target !== gateway.target || keptOn.gatewayId !== gateway.gatewayId) {
-    const known = keptOn.gatewayId !== null;
+  if (!sameGateway(keptOn, gateway)) {
     keptOn = { target: gateway.target, gatewayId: gateway.gatewayId };
-    if (known) {
-      tasks.clear();
-      for (const clear of onEmpty) clear();
-    }
+    tasks.clear();
+    for (const clear of onEmpty) clear();
+  } else if (keptOn.gatewayId === null && gateway.gatewayId !== null) {
+    keptOn = { target: gateway.target, gatewayId: gateway.gatewayId };
   }
-  return true;
+  return gateway.gatewayId !== null && keptOn.gatewayId === gateway.gatewayId;
 }
 
 /** The task's places, read now: it becomes the most recently read, and the oldest past the bound go. */
@@ -87,6 +99,20 @@ export function keepPlace(where: PlaceWhere, place: KeptPlace) {
   files.delete(where.fileKey);
   files.set(where.fileKey, place);
   while (files.size > MAX_READ_PLACE_FILES) files.delete(files.keys().next().value!);
+}
+
+/** A PDF's page kept for this content, or null; read without making the file the newest. */
+export function keptPage(where: PlaceWhere, version: string): Top | null {
+  const place = taskOf(where.gateway, where.taskKey, false)?.files.get(where.fileKey);
+  return place?.version === version ? (place.page ?? null) : null;
+}
+
+/** Keep a PDF's page with its file's place, for the content the place was kept for only. */
+export function keepPage(where: PlaceWhere, version: string, page: Top) {
+  const files = taskOf(where.gateway, where.taskKey, false)?.files;
+  const place = files?.get(where.fileKey);
+  if (!files || place?.version !== version) return;
+  files.set(where.fileKey, { ...place, page });
 }
 
 /** Forget a file's place: its content is not the content it was kept for. */

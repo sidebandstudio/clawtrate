@@ -8,18 +8,18 @@ import { describe, expect, it } from "vitest";
 import type { ArtifactRequest } from "../src/work/ArtifactReader.tsx";
 import { shownLevels, type Level } from "../src/work/FilesTab.tsx";
 import {
-  dropPlace,
   handedFileKey,
   keepOpen,
   keepPlace,
   keptOpen,
   keptPlace,
   placesOn,
+  sameGateway,
   whenEmptied,
   type PlaceGateway,
   type PlaceWhere,
 } from "../src/work/read-places.ts";
-import { scrollToTop, topOf } from "../src/work/useReadPlace.ts";
+import { contentStep, scrollToTop, topOf } from "../src/work/useReadPlace.ts";
 
 const A = { target: 1, gatewayId: "gateway-a" };
 const B = { target: 1, gatewayId: "gateway-b" };
@@ -100,14 +100,41 @@ describe("F-634: a file reopens at the same place", () => {
     });
   });
 
-  it("F-634: a changed file's place is dropped, and it opens at its start", () => {
+  it("F-634: a changed file opens at its start, also when it changes after it was first read", () => {
+    const kept = { version: "hash-1", view: "source", top: { at: 60, within: 0 } };
+    // The first read: the kept place for this very content, or the start for other content.
+    expect(contentStep(kept, null, "hash-1")).toBe("restore");
+    expect(contentStep(kept, null, "hash-2")).toBe("start");
+    expect(contentStep(null, null, "hash-1")).toBe("same");
+    // A later read: the same content stays where the person is; other content starts again,
+    // whatever was kept (it changed in view, or behind another tab of the pane).
+    expect(contentStep(kept, "hash-1", "hash-1")).toBe("same");
+    expect(contentStep(kept, "hash-1", "hash-2")).toBe("start");
+    expect(contentStep(null, "hash-1", "hash-2")).toBe("start");
+  });
+
+  it("F-634: two gateways with the same task key: nothing of one is read or kept under the other, even before its identity is known", () => {
     start();
-    keepPlace(where("task:notes/inventory.md"), { version: "hash-1", view: "source", top: null });
-    // The reader read another hash: it drops the place (useReadPlace), and nothing is left.
-    dropPlace(where("task:notes/inventory.md"));
-    expect(keptPlace(where("task:notes/inventory.md"))).toBeNull();
-    const hook = readFileSync(new URL("../src/work/useReadPlace.ts", import.meta.url), "utf8");
-    expect(hook).toContain("kept.version === version");
+    let emptied = 0;
+    whenEmptied(() => (emptied += 1));
+    keepPlace(where("task:notes/inventory.md"), { version: "h", view: "source", top: null });
+    keepOpen(A, KEY, request);
+    // The host pointed at another gateway: its identity isn't known yet, and it is emptied already.
+    const next = { target: 2, gatewayId: null };
+    expect(placesOn(next)).toBe(false);
+    expect(emptied).toBe(1);
+    expect(keptOpen(next, KEY)).toBeNull();
+    // Its identity arrives: nothing of the first is there.
+    const known = { target: 2, gatewayId: "gateway-a" };
+    expect(placesOn(known)).toBe(true);
+    expect(keptOpen(known, KEY)).toBeNull();
+    expect(keptPlace(where("task:notes/inventory.md", KEY, known))).toBeNull();
+    // A reconnect to it, identity not yet read again: the same gateway, nothing emptied or read.
+    expect(placesOn({ target: 2, gatewayId: null })).toBe(false);
+    expect(emptied).toBe(1);
+    expect(sameGateway(known, { target: 2, gatewayId: null })).toBe(true);
+    expect(sameGateway(known, { target: 2, gatewayId: "gateway-b" })).toBe(false);
+    expect(sameGateway(known, { target: 3, gatewayId: "gateway-a" })).toBe(false);
   });
 
   it("F-634: another gateway sees none of it, and it is emptied on the change", () => {

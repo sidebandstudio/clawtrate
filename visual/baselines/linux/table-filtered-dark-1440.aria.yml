@@ -82,6 +82,7 @@
     - button "Request access"
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - heading "Otto" [level=2]
   - button "About changing Otto's name"
@@ -94,13 +95,15 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "trail-log.csv" [level=3]
+    - button "About trail-log.csv"
     - button "Download trail-log.csv"
     - button "Copy the text of trail-log.csv"
     - button "Show in the whole window"
-    - paragraph: CSV · 507 B
     - paragraph:
-      - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
+    - button "Previous file"
+    - text: 7 of 7
+    - button "Next file" [disabled]
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"

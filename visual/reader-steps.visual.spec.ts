@@ -1,0 +1,299 @@
+// Previous and Next in the reader of a file a bot handed over (F-633): they move
+// through the files handed over in the task's conversation, in the order it shows
+// them, and the head says where you are ("7 of 10"). Pictures of the head in the
+// middle of the list, at the first file and at the last, dark at 1440 and phone
+// width, and the middle in light; then the behaviour on the same scene
+// (apps/desktop/src/fixture/bot-files.ts, all of it made up).
+import { test, type Page } from "@playwright/test";
+import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+
+const WIDE = SIZES.find((size) => size.name === "1440")!;
+const PHONE = SIZES.find((size) => size.phone)!;
+const TASK = "agent:otto:disk-space";
+
+const open = (page: Page, theme: "dark" | "light" = "dark") =>
+  openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed`, theme);
+const opener = (page: Page, name: string) =>
+  page
+    .getByTestId("bot-file")
+    .filter({ has: page.getByText(name, { exact: true }) })
+    .locator(".bot-file-open");
+const reader = (page: Page) => page.getByTestId("artifact-reader");
+const heading = (page: Page) => reader(page).getByRole("heading", { level: 3 });
+const steps = (page: Page) => reader(page).getByTestId("reader-steps");
+const place = (page: Page) => steps(page).locator(".reader-place");
+const previous = (page: Page) => reader(page).getByRole("button", { name: "Previous file" });
+const next = (page: Page) => reader(page).getByRole("button", { name: "Next file" });
+
+/** Open `name` in the pane and wait for it to settle. */
+async function show(page: Page, name: string) {
+  await opener(page, name).scrollIntoViewIfNeeded();
+  await opener(page, name).click();
+  await expect(heading(page)).toHaveText(name);
+  await expect(reader(page)).not.toHaveAttribute("data-state", "loading");
+}
+
+/** Nothing hovered or focused, the body drawn. */
+async function rest(page: Page) {
+  if ((await reader(page).getAttribute("data-body")) === "pdf")
+    await expect(reader(page).locator(".pdf-page[data-drawn]")).toHaveCount(2, {
+      timeout: 20_000,
+    });
+  if ((await reader(page).getAttribute("data-body")) === "markdown")
+    await expect(reader(page).locator(".reader-preview")).toBeVisible();
+  await page.mouse.move(0, 0);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await settle(page);
+}
+
+type Item = { id: string; files?: Array<{ name: string }> };
+type Fixture = {
+  clawtrateFixture: {
+    setState(change: (state: { transcripts: Record<string, { items: Item[] }> }) => unknown): void;
+  };
+};
+
+/** Change the open task's history as a new message or a reread would. */
+const history = (page: Page, change: string, name?: string) =>
+  page.evaluate(
+    ([task, kind, file]) => {
+      (window as unknown as Fixture).clawtrateFixture.setState((state) => {
+        const transcript = state.transcripts[task!]!;
+        const items =
+          kind === "arrive"
+            ? [
+                ...transcript.items,
+                {
+                  id: "reader-steps-new",
+                  role: "assistant",
+                  timestamp: Date.now(),
+                  blocks: [{ type: "text", text: "One more." }],
+                  model: null,
+                  files: [
+                    {
+                      artifactId: "artifact_managed_media_reader-steps-new",
+                      name: "space-after.txt",
+                      mimeType: "text/plain",
+                      sizeBytes: 12,
+                    },
+                  ],
+                },
+              ]
+            : kind === "leave"
+              ? transcript.items.map((item) => ({
+                  ...item,
+                  ...(item.files ? { files: item.files.filter((each) => each.name !== file) } : {}),
+                }))
+              : // Only `file` is left of what the bot handed over.
+                transcript.items.map((item) => ({
+                  ...item,
+                  ...(item.files ? { files: item.files.filter((each) => each.name === file) } : {}),
+                }));
+        return {
+          ...state,
+          transcripts: { ...state.transcripts, [task!]: { ...transcript, items } },
+        };
+      });
+    },
+    [TASK, change, name ?? ""] as const,
+  );
+
+for (const size of [WIDE, PHONE]) {
+  test.describe(`reader steps ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    for (const [where, name, words] of [
+      ["middle", "disk-report.md", "7 of 10"],
+      ["first", "reviews-draft.pdf", "1 of 10"],
+      ["last", "cleanup.log", "10 of 10"],
+    ] as const) {
+      test(`F-633: the head ${where === "middle" ? "in the middle of the list" : `at the ${where} file`} matches its baseline`, async ({
+        page,
+      }) => {
+        await open(page);
+        await show(page, name);
+        await expect(place(page)).toHaveText(words);
+        await rest(page);
+        await expect(page).toHaveScreenshot(`reader-steps-${where}-dark-${size.name}.png`);
+      });
+    }
+  });
+}
+
+test.describe("reader steps light", () => {
+  test.use(contextFor(WIDE, "light"));
+
+  test("F-633: the head in the middle of the list, in light, matches its baseline", async ({
+    page,
+  }) => {
+    await open(page, "light");
+    await show(page, "disk-report.md");
+    await expect(place(page)).toHaveText("7 of 10");
+    await rest(page);
+    await expect(page).toHaveScreenshot("reader-steps-middle-light-1440.png");
+  });
+});
+
+test.describe("reader steps behaviour", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("F-633: Next opens the file below in the conversation and the place reads 2 of 10; focus stays on Next and the new file and place are announced", async ({
+    page,
+  }) => {
+    await open(page);
+    const names = await page.locator(".transcript .bot-file-name").allTextContents();
+    expect(names).toHaveLength(10);
+    await show(page, names[0]!);
+    await expect(place(page)).toHaveText("1 of 10");
+    await next(page).click();
+    await expect(heading(page)).toHaveText(names[1]!);
+    await expect(place(page)).toHaveText("2 of 10");
+    await expect(next(page)).toBeFocused();
+    await expect(page.getByTestId("work-announcer")).toHaveText(`${names[1]}, 2 of 10`);
+    // On through the whole list from the keyboard, in the order the conversation shows it.
+    for (let at = 2; at < names.length; at++) {
+      await page.keyboard.press("Enter");
+      await expect(heading(page)).toHaveText(names[at]!);
+      await expect(place(page)).toHaveText(`${at + 1} of 10`);
+      await expect(next(page)).toBeFocused();
+      // Download and Copy are the open file's.
+      if (names[at] === "disk_sizes.py")
+        await expect(
+          reader(page).getByRole("button", { name: "Copy the text of disk_sizes.py" }),
+        ).toBeVisible();
+    }
+    // And back up with Previous.
+    await previous(page).click();
+    await expect(heading(page)).toHaveText(names[8]!);
+    await expect(previous(page)).toBeFocused();
+    await expect(page.getByTestId("work-announcer")).toHaveText(`${names[8]}, 9 of 10`);
+  });
+
+  test("F-633: Previous at the first file and Next at the last are off; pressed, they keep the file and focus", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "reviews-draft.pdf");
+    await expect(previous(page)).toHaveAttribute("aria-disabled", "true");
+    await expect(next(page)).not.toHaveAttribute("aria-disabled", /.*/);
+    // Off, it stays in the page and takes focus; pressed, it does nothing.
+    await previous(page).focus();
+    await page.keyboard.press("Enter");
+    await expect(heading(page)).toHaveText("reviews-draft.pdf");
+    await expect(previous(page)).toBeFocused();
+    await expect(place(page)).toHaveText("1 of 10");
+
+    await show(page, "cleanup.log");
+    await expect(next(page)).toHaveAttribute("aria-disabled", "true");
+    await expect(previous(page)).not.toHaveAttribute("aria-disabled", /.*/);
+    // Off, it stays in the page and takes focus; pressed, it does nothing.
+    await next(page).focus();
+    await page.keyboard.press("Enter");
+    await expect(heading(page)).toHaveText("cleanup.log");
+    await expect(next(page)).toBeFocused();
+    await expect(place(page)).toHaveText("10 of 10");
+  });
+
+  test("F-633: a file arriving while the reader is open changes the place and not the open file", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "disk-report.md");
+    await expect(place(page)).toHaveText("7 of 10");
+    await expect(reader(page)).toHaveAttribute("data-state", "content");
+    await history(page, "arrive");
+    await expect(place(page)).toHaveText("7 of 11");
+    await expect(heading(page)).toHaveText("disk-report.md");
+    await expect(reader(page)).toHaveAttribute("data-state", "content");
+    await expect(reader(page).locator(".reader-preview")).toBeVisible();
+  });
+
+  test("F-633: the open file leaving the list removes the controls and keeps it open; a list of one shows none", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "disk-report.md");
+    await expect(steps(page)).toBeVisible();
+    await history(page, "leave", "disk-report.md");
+    await expect(steps(page)).toHaveCount(0);
+    await expect(heading(page)).toHaveText("disk-report.md");
+    await expect(reader(page).locator(".reader-preview")).toBeVisible();
+    // Only one file left in the task: opened, it shows no controls.
+    await history(page, "only", "disk_sizes.py");
+    await show(page, "disk_sizes.py");
+    await expect(reader(page)).toHaveAttribute("data-state", "content");
+    await expect(steps(page)).toHaveCount(0);
+  });
+
+  test("F-633: the whole window stays the whole window through a move; Escape and Back work as before", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "disk-report.md");
+    await reader(page).getByRole("button", { name: "Show in the whole window" }).click();
+    await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
+    await next(page).click();
+    await expect(heading(page)).toHaveText("disk_sizes.py");
+    await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
+    await expect(
+      reader(page).getByRole("button", { name: "Show beside the conversation" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(next(page)).toBeFocused();
+    // Escape gives the window back; the next Escape goes Back to the task's files.
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".shell")).not.toHaveAttribute("data-wide", "true");
+    await expect(heading(page)).toHaveText("disk_sizes.py");
+    await reader(page).getByRole("button", { name: "Back to this task's files" }).click();
+    await expect(reader(page)).toHaveCount(0);
+    await expect(page.getByTestId("files-fresh")).toBeVisible();
+  });
+
+  test("F-633: after a move, Show in chat brings the open file's own row into view", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "disk-report.md");
+    await next(page).click();
+    await expect(heading(page)).toHaveText("disk_sizes.py");
+    await reader(page).getByRole("button", { name: "Show in chat" }).click();
+    const row = page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText("disk_sizes.py", { exact: true }) });
+    await expect(row).toHaveAttribute("data-flash", "true");
+    await expect(row.locator(".bot-file-open")).toBeFocused();
+  });
+
+  test("F-633: Previous and Next work in a reader restored with its task, and the file moved to is the one kept open", async ({
+    page,
+  }) => {
+    const away = async () => {
+      await page
+        .getByTestId("bot-list")
+        .getByRole("button", { name: /^Weekly backup check/ })
+        .click();
+      await expect(page.locator(".title-pill")).toContainText("Weekly backup check");
+      await page
+        .getByTestId("bot-list")
+        .getByRole("button", { name: /^Disk almost full/ })
+        .click();
+      await expect(page.locator(".title-pill")).toContainText("Disk almost full");
+    };
+    await open(page);
+    await show(page, "disk-report.md");
+    await away();
+    // Restored with the task, with no request in the pane: Next still moves.
+    await expect(heading(page)).toHaveText("disk-report.md");
+    await expect(place(page)).toHaveText("7 of 10");
+    await next(page).click();
+    await expect(heading(page)).toHaveText("disk_sizes.py");
+    await expect(place(page)).toHaveText("8 of 10");
+    await previous(page).click();
+    await expect(heading(page)).toHaveText("disk-report.md");
+    await next(page).click();
+    await expect(heading(page)).toHaveText("disk_sizes.py");
+    // Away and back again: the file moved to is the one that reopens.
+    await away();
+    await expect(heading(page)).toHaveText("disk_sizes.py");
+    await expect(place(page)).toHaveText("8 of 10");
+  });
+});

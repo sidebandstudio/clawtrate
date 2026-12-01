@@ -32,21 +32,17 @@ export function heldHeight(inside: Element | null | undefined): number {
 
 /**
  * The reader's title row while it is shown (`headingRef`, its name): its hairline while text is
- * under it, its height for Find, and whether its buttons take a line of their own. They do when
- * the whole name and the buttons cannot sit on one line, at whatever width the reader has and
- * whatever the name says: measured from the name's own width, never from a fixed width, again as
- * the row is resized or its name changes. A name longer than a whole line is then cut at its end.
- * `drawn` changes whenever the reader draws other content.
+ * under it, and its height, so Find's bar is held just under it. `drawn` changes whenever the
+ * reader draws other content.
  */
 export function useHeldHead(
   headingRef: RefObject<HTMLHeadingElement | null>,
   drawn: unknown,
 ): void {
   useEffect(() => {
-    const name = headingRef.current;
-    const head = name?.parentElement;
+    const head = headingRef.current?.parentElement;
     const reader = head?.closest<HTMLElement>(".reader");
-    if (!name || !head?.classList.contains("files-head") || !reader) return;
+    if (!head?.classList.contains("files-head") || !reader) return;
     const scroller = scrollerOf(reader);
     const held = () => {
       // Held: the row has left its own place at the reader's top, so text is under it.
@@ -55,47 +51,18 @@ export function useHeldHead(
         head.getBoundingClientRect().top - reader.getBoundingClientRect().top > 0.5,
       );
     };
-    const fit = () => {
-      const gap = parseFloat(getComputedStyle(head).columnGap || "0") || 0;
-      const others = [...head.children].filter(
-        (child): child is HTMLElement => child !== name && child instanceof HTMLElement,
-      );
-      // Every control's own width (a list opened under the row takes none), and the name's whole.
-      const controls = others
-        .flatMap((each) =>
-          getComputedStyle(each).display === "contents"
-            ? [...each.children].filter(
-                (inner): inner is HTMLElement =>
-                  inner instanceof HTMLElement && getComputedStyle(inner).position !== "absolute",
-              )
-            : getComputedStyle(each).position === "absolute"
-              ? []
-              : [each],
-        )
-        .reduce((sum, each) => sum + each.offsetWidth + gap, 0);
-      // The name's text at its own width, whatever box it is drawn in now.
-      const text = document.createRange();
-      text.selectNodeContents(name);
-      const needed = controls + Math.ceil(text.getBoundingClientRect().width);
-      head.toggleAttribute("data-stack", needed > head.clientWidth + 0.5);
-      reader.style.setProperty("--reader-head", `${head.offsetHeight}px`);
-    };
     const update = () => {
-      fit();
+      reader.style.setProperty("--reader-head", `${head.offsetHeight}px`);
       held();
     };
     update();
     scroller.addEventListener("scroll", held, { passive: true });
     const resized = new ResizeObserver(update);
     resized.observe(head);
-    const changed = new MutationObserver(update);
-    changed.observe(head, { childList: true, characterData: true, subtree: true });
     return () => {
       scroller.removeEventListener("scroll", held);
       resized.disconnect();
-      changed.disconnect();
       head.removeAttribute("data-held");
-      head.removeAttribute("data-stack");
       reader.style.removeProperty("--reader-head");
     };
   }, [headingRef, drawn]);

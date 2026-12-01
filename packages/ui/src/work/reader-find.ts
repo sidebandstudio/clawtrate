@@ -32,7 +32,11 @@ export function findScope(
   view: "preview" | "source",
   name: string,
 ): FindScope | null {
-  if (!content || content.text === null) return null;
+  if (!content) return null;
+  // A Word document's text is what the reader drew of it (F-650), with its headings' Outline.
+  if (content.body === "docx")
+    return content.docx ? { partial: content.docx.cut, lines: null, outline: true } : null;
+  if (content.text === null) return null;
   // A body without Preview and Source beside it shows its text as it came.
   const viewed = hasViews(content) ? view : "source";
   const laidOut = content.body === "json" && viewed === "preview" && content.layout !== null;

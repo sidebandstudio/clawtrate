@@ -89,9 +89,6 @@
     - button "bed-sketch.png, Picture, 127 B. Open in the Work pane.": bed-sketch.png 1 KB · image/png
     - button "Save bed-sketch.png": Save
     - status
-    - button "allotment-plan-for-next-spring-with-every-bed-measured-twice-and-the-shed-moved.md, Markdown, 51 B. Open in the Work pane.": allotment-plan-for-next-spring-with-every-bed-measured-twice-and-the-shed-moved.md 1 KB · text/markdown
-    - button "Save allotment-plan-for-next-spring-with-every-bed-measured-twice-and-the-shed-moved.md": Save
-    - status
     - toolbar "Message actions":
       - button "More"
     - status
@@ -100,6 +97,7 @@
     - button "Request access"
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - heading "Otto" [level=2]
   - button "About changing Otto's name"
@@ -112,15 +110,17 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "garden-plan.md" [level=3]
+    - button "About garden-plan.md"
     - button "Outline"
     - button "Find in this file"
     - button "Download garden-plan.md"
     - button "Copy the text of garden-plan.md"
     - button "Show in the whole window"
-    - paragraph: Markdown · 3.5 KB
     - paragraph:
-      - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
+    - button "Previous file"
+    - text: 7 of 11
+    - button "Next file"
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"

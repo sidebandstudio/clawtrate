@@ -1,6 +1,7 @@
 // The reader (work-pane.md, sections 6 to 9): a file's name, its facts, its
 // views, and every state the gateway's limits produce, each with its reason.
 
+import { useReading } from "./reading.ts";
 import {
   toBase64,
   fileChanges,
@@ -25,8 +26,8 @@ import { downloadBytes } from "./download.ts";
 import type { Line } from "./highlight.ts";
 import { formatSize, limitSentence, shownFolder } from "./files-format.ts";
 import { parseNumberedDiff, parsePatch, patchCounts, type Hunk } from "./patch.ts";
-import { useFileWhere, useReadPlace } from "./useReadPlace.ts";
 import { useReaderTools } from "./ReaderFind.tsx";
+import { useFileWhere, useReadPlace } from "./useReadPlace.ts";
 import { drawnKind, hasPreview, kindScope, WorkspaceKind } from "./WorkspaceKind.tsx";
 
 /** Where the file is read from. */
@@ -73,6 +74,8 @@ export function Reader({
   announce: (text: string) => void;
   headingRef: React.RefObject<HTMLHeadingElement | null>;
 }) {
+  // While it is open, the docked pane is at its reading width (#1370).
+  useReading();
   const name = nameOf(source.path);
   const [shown, setShown] = useState<Shown | null>(null);
   const [outcome, setOutcome] = useState<FileRead | null>(null);

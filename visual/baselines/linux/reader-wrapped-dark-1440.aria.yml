@@ -101,6 +101,7 @@
     - button "Request access"
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - heading "Otto" [level=2]
   - button "About changing Otto's name"
@@ -113,14 +114,16 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "trip-notes.txt" [level=3]
+    - button "About trip-notes.txt"
     - button "Find in this file"
     - button "Download trip-notes.txt"
     - button "Copy the text of trip-notes.txt"
     - button "Show in the whole window"
-    - paragraph: Text · 761 B
     - paragraph:
-      - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
+    - button "Previous file"
+    - text: 8 of 11
+    - button "Next file"
     - button "Wrap lines" [pressed]
     - text: "Trip notes, ridge loop, second weekend. Saturday: we left the lake car park at seven and took the pine gap path, which is steeper than the map suggests for the first two kilometres, then levels out along the old fire road until the ridge turn-off by the water tank. The ridge itself is wide and easy for most of its length, but the last section before the saddle is loose scree, so poles help, and it is worth waiting for the morning cloud to lift before crossing it. Sunday: the long descent to the creek took longer than planned because of the mud below the meadow; the creek was low enough to cross on the stones, and the old road back to the car park was dry. Next time: start earlier, carry two litres each, and check the forecast for wind on the ridge."
   - status

@@ -770,6 +770,7 @@ const picture = object<ChatPicture>()({
   width: NUMBER,
   height: NUMBER,
   sizeBytes: NUMBER,
+  sentAt: NUMBER,
   messageId: ID,
 });
 const chatFile = object<ChatFile>()({
@@ -777,6 +778,7 @@ const chatFile = object<ChatFile>()({
   name: text(MAX_FILE_NAME_CHARS),
   mimeType: NAME,
   sizeBytes: NUMBER,
+  sentAt: NUMBER,
   messageId: ID,
 });
 const sentAttachment = object<SentAttachment>()({

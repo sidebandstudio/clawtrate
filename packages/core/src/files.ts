@@ -539,6 +539,15 @@ export const MAX_CANVAS_PIXELS = 8_388_608;
 export const MAX_MARKDOWN_NESTING = 32;
 /** The most pixels of one picture inside a PDF that pdf.js decodes: a larger one is left out. */
 export const MAX_PDF_IMAGE_PIXELS = 4_194_304;
+/** The most text items of one PDF page laid over it to select; past them its text is cut. */
+export const MAX_PDF_TEXT_ITEMS = 20_000;
+/** The most characters of one PDF page's text laid over it to select; past them it is cut. */
+export const MAX_PDF_TEXT_CHARS = 262_144;
+/**
+ * The most pixels of all a PDF's drawn pages together. Past it, the pages furthest from the one
+ * being read are drawn smaller, then let go; the one being read never is.
+ */
+export const MAX_PDF_DRAWN_PIXELS = 16_777_216;
 /** The most rows of a table file (CSV, TSV) the pane draws, its first row among them. */
 export const MAX_TABLE_ROWS = 500;
 /** The most columns of a table file the pane draws: past them it says how many of how many. */
@@ -553,6 +562,33 @@ export const MAX_READ_PLACE_FILES = 20;
 export const MAX_OUTLINE_HEADINGS = 200;
 /** The most characters of one heading in that outline: a longer one is cut with an ellipsis. */
 export const MAX_OUTLINE_HEADING_CHARS = 120;
+
+// What the pane reads of a Word document a bot handed over (F-650): its zip, checked from the zip's
+// own directory before anything is inflated and again while inflating, and the plain tree drawn.
+/** The most entries a Word document's zip may list: past them it isn't read. */
+export const MAX_DOCX_ENTRIES = 1_000;
+/** The most bytes one entry of a Word document's zip may unpack to: past them it isn't read. */
+export const MAX_DOCX_ENTRY_BYTES = 16_777_216;
+/** The most bytes all of a Word document's zip's entries may unpack to together. */
+export const MAX_DOCX_UNPACKED_BYTES = 33_554_432;
+/** The deepest a Word document's XML nests: deeper, it isn't read. */
+export const MAX_DOCX_XML_DEPTH = 256;
+/** The most elements and pieces of text one part of a Word document's XML may have. */
+export const MAX_DOCX_XML_NODES = 1_000_000;
+/** The most attributes one element of a Word document's XML may have. */
+export const MAX_DOCX_XML_ATTRIBUTES = 64;
+/** How long a Word document's read may take, in milliseconds: past it, it shows no preview. */
+export const MAX_DOCX_READ_MS = 20_000;
+/** The most blocks (headings, paragraphs, list items, tables, page breaks) the pane draws of one. */
+export const MAX_DOCX_BLOCKS = 5_000;
+/** The most table cells the pane draws of one, all its tables together. */
+export const MAX_DOCX_CELLS = 10_000;
+/** The most characters of text the pane draws of one. */
+export const MAX_DOCX_CHARS = 1_048_576;
+/** The most pictures the pane draws of one, each at most `MAX_PICTURE_BYTES`. */
+export const MAX_DOCX_PICTURES = 50;
+/** The deepest tables and content controls nest in what the pane draws of one. */
+export const MAX_DOCX_NESTING = 16;
 
 /** Bytes per chunk so one chunk's base64 fits an answer of `maxChars`: always a multiple of 3. */
 export function chunkBytesFor(maxChars: number | undefined): number {

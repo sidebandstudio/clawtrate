@@ -77,6 +77,14 @@ const reducedMotion = () =>
   globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
 /**
+ * What is drawn in place of a rendered Markdown preview, such as a Word document (F-650): the
+ * reader's head offers its Outline (`useOutline`) as it does a report's.
+ */
+export function MarkdownOutline({ children }: { text: string; children: ReactNode }) {
+  return <div className="reader-preview">{children}</div>;
+}
+
+/**
  * Outline while `on` (a rendered Markdown preview is drawn in `bodyRef`), read from the headings
  * drawn there once they are drawn: its button for the reader's head, and the place its list opens
  * in, just above the text, which it moves down while it is open, so it covers none of it. Both
