@@ -67,3 +67,15 @@
   outline: 2px solid var(--accent-line);
   outline-offset: 2px;
 }
+
+/* Opened with its place above the text scrolled away: under the held title row, over the text, as
+   wide as the reader. */
+.reader > .files-head > .menu.reader-outline-list[data-over] {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  left: 0;
+  z-index: 4;
+  margin: 0;
+  box-shadow: var(--shadow-pop);
+}

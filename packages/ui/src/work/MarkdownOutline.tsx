@@ -25,20 +25,12 @@ import {
   outlineOf,
   type Outline,
 } from "./outline.ts";
+import { headOf, heldHeight, scrollerOf } from "./reader-head.ts";
 import "./outline.css";
 
 const HEADINGS = "h1, h2, h3, h4, h5, h6";
 /** What a press can give focus to that the outline leaves it on. */
 const INTERACTIVE = 'button, a[href], input, textarea, select, [contenteditable="true"]';
-
-/** The element that scrolls the reader: the nearest one above `from` that scrolls up and down. */
-function scrollerOf(from: HTMLElement): HTMLElement {
-  for (let at = from.parentElement; at; at = at.parentElement) {
-    const { overflowY } = getComputedStyle(at);
-    if (overflowY === "auto" || overflowY === "scroll") return at;
-  }
-  return (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
-}
 
 /** Room between the top of the reader's view and a heading the outline jumped to, in pixels. */
 const GAP = 8;
@@ -94,20 +86,17 @@ export function useOutline({
 }
 
 /**
- * Where the reader scrolls, where its view begins (`GAP` under its top, and under Find's bar while
- * it is held there) and the listed headings' elements; null before the body is drawn.
+ * Where the reader scrolls, where its view begins (`GAP` under what is held at its top: the title
+ * row, and Find's bar while it is open) and the listed headings' elements; null before the body
+ * is drawn.
  */
 function placement(body: HTMLElement | null, outline: Outline, elements: HTMLElement[]) {
   if (!body) return null;
   const scroller = scrollerOf(body);
-  const find = body.closest(".reader")?.querySelector<HTMLElement>(".reader-find");
-  const held = find
-    ? find.offsetHeight + parseFloat(getComputedStyle(find).marginBottom || "0")
-    : 0;
   const top =
     scroller.getBoundingClientRect().top +
     parseFloat(getComputedStyle(scroller).paddingTop || "0") +
-    held +
+    heldHeight(body) +
     GAP;
   // The open list moves the text down by its own height: where each heading is once it closes.
   const slot = body.closest(".reader")?.querySelector<HTMLElement>(".reader-outline-slot");
@@ -142,6 +131,11 @@ function OutlineControl({
   slot: HTMLElement | null;
 }) {
   const [open, setOpen] = useState(false);
+  /**
+   * Where the open list is: in the text's flow, above it, while that place is in view; else (the
+   * reader scrolled past it, as after a jump) under the held title row, over the text.
+   */
+  const [over, setOver] = useState<HTMLElement | null>(null);
   const [current, setCurrent] = useState<number | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -216,7 +210,17 @@ function OutlineControl({
   }, [open]);
 
   const toggle = () => {
-    if (!open) setCurrent(sectionAt(placed()));
+    if (!open) {
+      setCurrent(sectionAt(placed()));
+      const now = placed();
+      const head = headOf(bodyRef.current);
+      const inView =
+        slot !== null &&
+        now !== null &&
+        slot.getBoundingClientRect().top >= now.top - GAP - 1 &&
+        slot.getBoundingClientRect().top < now.scroller.getBoundingClientRect().bottom - MIN_LIST;
+      setOver(inView ? null : head);
+    }
     setOpen(!open);
   };
 
@@ -277,11 +281,12 @@ function OutlineControl({
         <OutlineIcon />
       </button>
       {open &&
-        slot &&
+        (over ?? slot) &&
         createPortal(
           <ul
             ref={listRef}
             className="menu reader-outline-list"
+            data-over={over ? true : undefined}
             role="menu"
             aria-label="Outline"
             aria-describedby={cut ? noteId : undefined}
@@ -309,7 +314,7 @@ function OutlineControl({
               </li>
             )}
           </ul>,
-          slot,
+          (over ?? slot)!,
         )}
     </span>
   );

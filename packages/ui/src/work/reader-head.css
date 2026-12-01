@@ -1,0 +1,43 @@
+/* The reader's title row (its name and buttons), held at the top of the reader while the text
+   scrolls, in both readers. Opaque, covering the reader's own top padding too, with a hairline
+   only while text is under it. Its height is as before. */
+.reader {
+  container-type: inline-size;
+}
+
+.reader > .files-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--bg-pane);
+  box-shadow: 0 -8px 0 var(--bg-pane);
+}
+
+.reader > .files-head[data-held] {
+  box-shadow:
+    0 -8px 0 var(--bg-pane),
+    0 1px 0 var(--border);
+}
+
+/* Find's bar, while open, is held just under it. */
+.reader .reader-find {
+  top: var(--reader-head, 0px);
+}
+
+/* Too narrow for a readable name beside its buttons: the buttons take a line of their own under
+   the name, at its right, still in the held row. */
+@container (max-width: 300px) {
+  .reader > .files-head {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .reader > .files-head h3 {
+    flex-basis: calc(100% - 48px);
+  }
+
+  .reader > .files-head h3 + *,
+  .reader > .files-head h3 + .reader-outline > :first-child {
+    margin-left: auto;
+  }
+}

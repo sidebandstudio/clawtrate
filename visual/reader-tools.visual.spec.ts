@@ -150,6 +150,15 @@ test.describe("reader tools behaviour", () => {
     await expect(
       reader(page).locator(".reader-preview").getByRole("heading", { name: "What is left" }),
     ).toBeFocused();
+    // The title row is held in this reader too, with its hairline, and Find's bar under it.
+    await expect(head(page)).toHaveAttribute("data-held", "");
+    await findButton(page).click();
+    const [row, bar] = await Promise.all([
+      head(page).boundingBox(),
+      reader(page).getByTestId("reader-find").boundingBox(),
+    ]);
+    expect(Math.abs(bar!.y - (row!.y + row!.height))).toBeLessThanOrEqual(1);
+    await page.keyboard.press("Escape");
     await reader(page).getByRole("tab", { name: "Source" }).click();
     await expect(outline(page)).toHaveCount(0);
     await expect(findButton(page)).toBeVisible();

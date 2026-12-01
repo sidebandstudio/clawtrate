@@ -17,6 +17,7 @@ import {
 } from "react";
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon, CloseIcon, SearchIcon } from "../icons.tsx";
 import { useOutline } from "./MarkdownOutline.tsx";
+import { heldHeight, useHeldHead } from "./reader-head.ts";
 import {
   bringIntoView,
   findCount,
@@ -69,6 +70,7 @@ export function useReaderTools({
   bodyRef: RefObject<HTMLDivElement | null>;
 }): ReaderTools {
   const outline = useOutline({ bodyRef, on: scope?.outline === true, drawn });
+  useHeldHead(bodyRef, drawn);
   const [wrap, setWrap] = useWrapLines(scope?.lines ?? null);
   const [open, setOpen] = useState(false);
   const finding = open && scope !== null;
@@ -209,7 +211,8 @@ function ReaderFindBar({
       if (match) registry.set(CURRENT_MARK, new HighlightClass(match));
       else registry.delete(CURRENT_MARK);
     }
-    if (match) bringIntoView(match, barRef.current?.offsetHeight ?? 0);
+    // Clear of what is held at the top: the title row and this bar.
+    if (match) bringIntoView(match, heldHeight(barRef.current));
   }, [found, current, layout]);
 
   useEffect(
