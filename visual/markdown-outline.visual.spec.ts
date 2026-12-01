@@ -302,6 +302,18 @@ test.describe("markdown outline behaviour", () => {
           ).length,
       );
     expect(held).toBe(0);
+    // Above the text, only the head's row is held, and Find's bar while it is open.
+    const heldInReader = () =>
+      reader(page).evaluate((element) =>
+        [...element.querySelectorAll("*")]
+          .filter((each) => getComputedStyle(each).position === "sticky")
+          .map((each) => each.className),
+      );
+    expect(await heldInReader()).toEqual(["files-head"]);
+    await head.getByRole("button", { name: "Find in this file" }).click();
+    await expect(reader(page).getByTestId("reader-find")).toBeVisible();
+    expect(await heldInReader()).toEqual(["files-head", "reader-find"]);
+    await page.keyboard.press("Escape");
     // The list opens from the head, under it, over the text.
     await control(page).click();
     const box = await list(page).boundingBox();
@@ -389,6 +401,7 @@ test.describe("markdown outline behaviour", () => {
     expect(tabbed).toEqual(inOrder);
     expect(inOrder).toEqual([
       "Back to this task's files",
+      "About garden-plan.md",
       "Outline",
       "Find in this file",
       "Download garden-plan.md",
