@@ -19,6 +19,7 @@ import {
   SHELLFOLK_CREAM,
   avatarScene,
   avatarVariation,
+  botMainConversationKey,
   defaultAvatar,
   firstChoice,
   figureOf,
@@ -31,9 +32,12 @@ import {
   READ_AGAIN_TRIES,
   DISCOVERY_NOT_READY,
   LIVE_UPDATES_NOT_STARTED,
+  NEEDS_A_JOB,
+  jobOf,
   MAX_TEXT_BLOCK_CHARS,
   parseSidebar,
   SIDEBAR_PREF_KEY,
+  setupMessage,
   type AvatarChoice,
 } from "@clawtrate/core";
 import {
@@ -3790,9 +3794,11 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-034 F-035 F-472 F-520: on iPhone, New bot saves the chosen creature and opens its main conversation", async () => {
+  it("F-034 F-035 F-472 F-520 F-627: on iPhone, New bot saves the chosen creature and job and sends the first message", async () => {
     const name = "Copper Lantern";
     const id = "copper-lantern";
+    const job = "Keeps my reading list and tells me what to read next.";
+    const key = botMainConversationKey(id, undefined);
     const front = await protectedFront(Number(new URL(env.gateway).port));
     try {
       launch({ fresh: true, devGateway: front.url });
@@ -3806,12 +3812,28 @@ describe("the iOS app", () => {
         (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
       );
       devGateway("approve");
-      await steps("new-bot-look", [
+      await steps("new-bot-job-required", [
         waitFor({ id: "new-bot-open" }, 120_000),
         tap({ id: "new-bot-open" }),
         still,
         typeInto("new-bot-name", name),
         "hideKeyboard",
+        tap({ id: "new-bot-next" }),
+        see({ id: "new-bot-job-error", text: lit(NEEDS_A_JOB) }),
+      ]);
+      await shoot("new-bot-job-required");
+      await steps("new-bot-job-given", [
+        typeInto("new-bot-job", job),
+        { pressKey: "Enter" },
+        notSee({ id: "new-bot-job-error" }),
+      ]);
+      if (process.env.CLAWTRATE_IOS_SHOTS) {
+        textSize("accessibility-extra-extra-extra-large");
+        await steps("new-bot-job-largest", [scrollTo({ id: "new-bot-job" }, "DOWN")]);
+        await shoot("new-bot-job-largest");
+        textSize("large");
+      }
+      await steps("new-bot-look", [
         scrollTo({ id: "creature-shellfolk" }, "DOWN"),
         tap({ id: "creature-shellfolk" }),
         scrollTo({ id: "creature-pink" }, "DOWN"),
@@ -3831,15 +3853,28 @@ describe("the iOS app", () => {
           waitFor({ id: "new-bot-create" }, 120_000),
           scrollTo({ id: "new-bot-gateway-choice" }, "DOWN"),
           tap({ id: "new-bot-gateway-choice" }),
-          tap({ id: "new-bot-create" }),
+          tap({ id: "new-bot-create", text: "Create and set up" }),
           waitGone({ id: "new-bot" }, 60_000),
           waitFor({ id: "transcript" }),
           see({ id: "title-pill", text: lit(name) }),
-          tap({ id: "back", text: "Back to bots" }),
-          waitFor({ id: `bot-${id}` }),
+          waitFor({ text: `(?s).*${lit(`What you're for: ${job}`)}.*` }, 90_000),
+          waitFor({ text: `${lit(NO_REPLY_WRITTEN)}.*` }, 180_000),
         ],
         front.rpcReport,
       );
+      await shoot("new-bot-first-message");
+      const history = await until("the setup message stored in the main conversation", async () => {
+        const { messages } = await gatewayCall<{
+          messages?: Array<{ role: string; content: unknown }>;
+        }>("chat.history", { sessionKey: key, limit: 40 });
+        const user = (messages ?? []).filter((message) => message.role === "user");
+        return user.length ? user.map((message) => contentText(message.content)) : undefined;
+      });
+      expect(history).toEqual([setupMessage(job)]);
+      await steps("new-bot-home", [
+        tap({ id: "back", text: "Back to bots" }),
+        waitFor({ id: `bot-${id}` }),
+      ]);
       const { config } = await gatewayCall<{
         config: { agents: { entries: Record<string, { identity?: { avatar?: string } }> } };
       }>("config.get", {});
@@ -3856,7 +3891,32 @@ describe("the iOS app", () => {
         name: "IDENTITY.md",
       });
       expect(file.content).toContain(`- **Name:** ${name}`);
+      const instructions = () =>
+        gatewayCall<{ file: { content?: string } }>("agents.files.get", {
+          agentId: id,
+          name: "AGENTS.md",
+        });
+      expect(jobOf((await instructions()).file.content ?? "")).toBe(job);
+      const changed = "Keeps my reading list and notes.";
+      await steps("new-bot-job-settings", [
+        ...openBotTasks(id),
+        tap({ id: "bot-name", text: lit(name) }),
+        scrollTo({ id: "bot-job-value" }, "DOWN"),
+        see({ id: "bot-job-value", text: lit(job) }),
+        tap({ id: "bot-job-change" }),
+        typeInto("bot-job-field", changed),
+        { pressKey: "Enter" },
+        tap({ id: "bot-job-save" }),
+        waitFor({ id: "bot-job-value", text: lit(changed) }),
+      ]);
+      expect(jobOf((await instructions()).file.content ?? "")).toBe(changed);
+      if (process.env.CLAWTRATE_IOS_SHOTS) {
+        textSize("accessibility-extra-extra-extra-large");
+        await steps("new-bot-job-settings-largest", [scrollTo({ id: "bot-job-value" }, "DOWN")]);
+        await shoot("bot-job-settings-largest");
+      }
     } finally {
+      textSize("large");
       await front.close();
     }
   });

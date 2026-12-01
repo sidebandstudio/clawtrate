@@ -67,7 +67,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-040 F-042 F-242:", // with the job's read pairing
     "F-252: on iPhone, a bot's routines", // with the job's read pairing
     "F-252: on iPhone, Next run",
-    "F-034 F-035 F-472 F-520:",
+    "F-034 F-035 F-472 F-520 F-627:",
   ],
   [
     "F-618:", // with the job's read-only pairing
@@ -115,7 +115,7 @@ export const OWN_START: readonly string[] = [
   "F-115: on iPhone, tapping a PDF", // pairs at a protected address of its own
   "F-002:", // pairs with write at a protected address of its own
   "F-044 F-045:", // pairs with write at a protected address of its own
-  "F-034 F-035 F-472 F-520:", // pairs with write and requests admin
+  "F-034 F-035 F-472 F-520 F-627:", // pairs with write and requests admin
   "F-068 F-073 F-097 F-106:", // pairs with write at a protected address of its own
   "F-022 F-056 F-277 F-278:", // pairs with write at a protected address of its own
   "F-112 F-113 F-114 F-292 F-302 F-303:", // pairs with write at a protected address of its own

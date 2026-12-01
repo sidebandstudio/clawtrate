@@ -14,6 +14,8 @@ export type SetupAsk = {
   state: "send" | "sending" | "unasked";
 };
 
+export const JOB_PROMPT = "What is it for?";
+export const JOB_ROW = "What it's for";
 /** The job field's example (New bot). */
 export const JOB_EXAMPLE = "For example: keeps my reading list and tells me what to read next";
 /** New bot's button on its last step: it makes the bot and asks it to set itself up. */

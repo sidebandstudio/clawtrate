@@ -3,21 +3,37 @@ import {
   firstChoice,
   initialAccountsState,
   initialState,
+  NEEDS_A_JOB,
+  setupMessage,
+  type Bot,
   type BotCreationState,
   type BridgeCommand,
   type ClawtrateState,
   type GatewayAccount,
 } from "@clawtrate/core";
+import { AccessibilityInfo } from "react-native";
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { sendSetup } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { GATEWAY_CHOICE } from "../../../packages/ui/src/bots/words.ts";
-import { accountPlan, drawBotPicture, useNewBotDraft } from "../src/presentation/new-bot.ts";
+import {
+  accountPlan,
+  drawBotPicture,
+  newBotSetup,
+  useNewBotDraft,
+} from "../src/presentation/new-bot.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { NewBotSheet } from "../src/screens/NewBot.tsx";
+import { BotJob } from "../src/components/BotJob.tsx";
+import { BotJobInput } from "../src/components/BotJobInput.tsx";
+import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
 vi.mock("react-native", () => ({
-  AccessibilityInfo: { announceForAccessibilityWithOptions: vi.fn() },
+  AccessibilityInfo: {
+    announceForAccessibilityWithOptions: vi.fn(),
+    sendAccessibilityEvent: vi.fn(),
+  },
   KeyboardAvoidingView: "KeyboardAvoidingView",
   Modal: "Modal",
   Pressable: "Pressable",
@@ -51,6 +67,7 @@ const account: GatewayAccount = {
 };
 const stamp = { gatewayId: "gateway-1", target: 4, connectedAt: 35 };
 const drawn: ReactTestRenderer[] = [];
+const JOB = "Keeps my reading list.";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 afterEach(async () => {
@@ -132,6 +149,7 @@ async function sheet(defaultModel: string, admin = true) {
     command.type === "createBot" ? creation : undefined,
   );
   const created = vi.fn();
+  const focus = vi.fn();
   const runtime = {
     send,
     redact: (text: string) => text,
@@ -154,7 +172,10 @@ async function sheet(defaultModel: string, admin = true) {
     createElement(RuntimeContext.Provider, { value: runtime }, createElement(Screens));
   let renderer!: ReactTestRenderer;
   await act(async () => {
-    renderer = create(element());
+    renderer = create(element(), {
+      createNodeMock: (node) =>
+        (node.props as { testID?: string }).testID === "new-bot-job" ? { focus } : null,
+    });
   });
   drawn.push(renderer);
   const revise = () => act(async () => renderer.update(element()));
@@ -163,6 +184,8 @@ async function sheet(defaultModel: string, admin = true) {
   return {
     send,
     created,
+    focus,
+    job: (text = JOB) => act(async () => host("new-bot-job").props.onChangeText(text)),
     host,
     press: (id: string) => act(async () => host(id).props.onPress({ nativeEvent: {} })),
     text: () => JSON.stringify(renderer.toJSON()),
@@ -189,6 +212,74 @@ async function sheet(defaultModel: string, admin = true) {
 }
 
 describe("New bot on iPhone", () => {
+  it.each(["light", "dark"] as const)(
+    "F-627: the job input uses the %s theme and a Done key",
+    async (scheme) => {
+      const theme = themeFor(scheme);
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(
+          createElement(ThemeContext.Provider, {
+            value: theme,
+            children: createElement(BotJobInput, {
+              id: "job",
+              label: "What is it for?",
+              value: JOB,
+              onChange: vi.fn(),
+            }),
+          }),
+        );
+      });
+      drawn.push(renderer);
+      const input = renderer.root.find(
+        (node) => typeof node.type === "string" && node.props.testID === "job",
+      );
+      expect(input.props).toMatchObject({
+        keyboardAppearance: scheme,
+        returnKeyType: "done",
+        submitBehavior: "blurAndSubmit",
+        style: { backgroundColor: theme.c["bg-inset"], color: theme.c.text },
+      });
+    },
+  );
+
+  it("F-627: refuses a job that cleans to empty, focuses the field and announces the refusal", async () => {
+    const ui = await sheet("openai/model");
+    await ui.job("  #  ");
+    await ui.press("new-bot-next");
+    expect(ui.host("new-bot-job").props.accessibilityLabel).toBe("What is it for?");
+    expect(ui.text()).toContain(NEEDS_A_JOB);
+    expect(ui.focus).toHaveBeenCalledOnce();
+    expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenCalledWith(
+      NEEDS_A_JOB,
+      { queue: true },
+    );
+    expect(ui.text()).not.toContain("new-bot-create");
+    await ui.job();
+    expect(ui.text()).not.toContain(NEEDS_A_JOB);
+  });
+
+  it("F-627: Finish waits for a press, and a refused automatic ask also waits for a press", async () => {
+    const automatic = newBotSetup("test-bot", JOB, stamp, true)!;
+    const finished = newBotSetup("test-bot", JOB, stamp, false)!;
+    expect(finished).toMatchObject({ state: "unasked", stamp, text: setupMessage(JOB) });
+    const send = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Access refused"))
+      .mockResolvedValueOnce({});
+    const key = "agent:test-bot:main";
+    const refused = await sendSetup(automatic, key, null, send);
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      type: "sendSetupMessage",
+      key,
+      text: setupMessage(JOB),
+      stamp,
+    });
+    expect(refused).toEqual(finished);
+    expect(await sendSetup(refused!, key, stamp, send)).toBeNull();
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
   it("F-035 F-520: sends no untouched picture and embeds a chosen creature in a PNG", async () => {
     // A 128 px PNG, as returned by the native capture callback.
     const capture = vi.fn(
@@ -204,6 +295,7 @@ describe("New bot on iPhone", () => {
   it("F-472: starts without a choice when the default model names no shared account", async () => {
     for (const model of ["openai/model", "openai/model@openai:private"]) {
       const ui = await sheet(model);
+      await ui.job();
       await ui.press("new-bot-next");
       expect(ui.radio("OpenAI · Work").props.accessibilityState.checked).toBe(false);
       expect(ui.radio("Let the gateway choose").props.accessibilityState.checked).toBe(false);
@@ -217,6 +309,7 @@ describe("New bot on iPhone", () => {
 
   it("F-472: chooses the shared account named by the gateway and sends its model and effort", async () => {
     const ui = await sheet("openai/model@openai:work");
+    await ui.job();
     await ui.press("new-bot-next");
     expect(ui.radio("OpenAI · Work").props.accessibilityState.checked).toBe(true);
     expect(ui.text()).toContain("Chosen because the gateway's default model names it.");
@@ -225,18 +318,23 @@ describe("New bot on iPhone", () => {
       type: "createBot",
       name: "",
       avatar: null,
+      job: JOB,
       account: account.id,
       provider: "openai",
       model: "model",
       effort: "high",
       stamp: { gatewayId: stamp.gatewayId, target: stamp.target },
     });
-    expect(ui.created).toHaveBeenCalledExactlyOnceWith("test-bot");
+    expect(ui.created).toHaveBeenCalledExactlyOnceWith(
+      "test-bot",
+      newBotSetup("test-bot", JOB, { gatewayId: stamp.gatewayId, target: stamp.target }, true),
+    );
   });
 
   it("F-034: the foot follows creating, the slow notice, failure and a successful retry", async () => {
     const ui = await sheet("openai/model");
     await ui.type("Test bot");
+    await ui.job();
     await ui.press("new-bot-next");
     await ui.press("new-bot-gateway-choice");
     const slow = Promise.withResolvers<{ botId: string; missing: [] }>();
@@ -263,13 +361,16 @@ describe("New bot on iPhone", () => {
     // An answer that didn't settle whether the bot was made says so, in the desktop's words.
     await ui.coreCreation({ ...creating, status: "failed", slow: false, uncertain: true });
     expect(ui.text()).toContain(
-      "The gateway didn't confirm whether it made your bot. Create checks before trying again.",
+      "The gateway didn't confirm whether it made your bot. Create and set up checks before trying again.",
     );
     expect(ui.text()).not.toContain("Could not create the bot.");
     expect(ui.radio("Let the gateway choose").props.accessibilityState.checked).toBe(true);
     ui.creation(Promise.resolve({ botId: "test-bot", missing: [] }));
     await ui.press("new-bot-create");
-    expect(ui.created).toHaveBeenCalledExactlyOnceWith("test-bot");
+    expect(ui.created).toHaveBeenCalledExactlyOnceWith(
+      "test-bot",
+      newBotSetup("test-bot", JOB, { gatewayId: stamp.gatewayId, target: stamp.target }, true),
+    );
   });
 
   it("F-034 F-035: Back and reopening keep the draft. A successful Create clears it", async () => {
@@ -277,6 +378,7 @@ describe("New bot on iPhone", () => {
     await ui.type("Test bot");
     await ui.press("creature-lantern");
     await ui.press("creature-pink");
+    await ui.job();
     await ui.press("new-bot-next");
     await ui.press("new-bot-gateway-choice");
     await ui.press("new-bot-back");
@@ -286,12 +388,14 @@ describe("New bot on iPhone", () => {
     expect(ui.host("new-bot-name").props.value).toBe("Test bot");
     expect(ui.host("creature-lantern").props.accessibilityState.checked).toBe(true);
     expect(ui.host("creature-pink").props.accessibilityState.checked).toBe(true);
+    await ui.job();
     await ui.press("new-bot-next");
     expect(ui.radio("Let the gateway choose").props.accessibilityState.checked).toBe(true);
     // Select the first creature with its colours again in a fresh draft after Create.
     // The native capture is checked separately, so create with an untouched picture here.
     const untouched = await sheet("openai/model");
     await untouched.type("Test bot");
+    await untouched.job();
     await untouched.press("new-bot-next");
     await untouched.press("new-bot-gateway-choice");
     await untouched.press("new-bot-create");
@@ -301,6 +405,7 @@ describe("New bot on iPhone", () => {
   it("F-034: places the admin request where Create goes and holds the draft while asking", async () => {
     const ui = await sheet("openai/model", false);
     await ui.type("Test bot");
+    await ui.job();
     await ui.press("new-bot-next");
     expect(ui.radio("Let the gateway choose").props.disabled).toBe(true);
     expect(ui.text()).not.toContain("new-bot-create");
@@ -309,4 +414,62 @@ describe("New bot on iPhone", () => {
     await ui.press("new-bot-back");
     expect(ui.host("new-bot-name").props.value).toBe("Test bot");
   });
+});
+
+it("F-627: the phone reads the job, requests admin, and saves in place on the read's stamp", async () => {
+  let connection: ClawtrateState["connection"] = {
+    ...initialState.connection,
+    ...stamp,
+    status: "connected",
+    gatewayUrl: "wss://gateway.example",
+    canWrite: true,
+    canAdmin: false,
+  };
+  const send = vi.fn(async (command: BridgeCommand) =>
+    command.type === "setBotJob" ? { job: command.job } : undefined,
+  );
+  const load = vi.fn(async () => ({ job: JOB, stamp }));
+  const runtime = {
+    send,
+    redact: (text: string) => text,
+    client: { store: { get: () => ({ connection }) } },
+  } as unknown as Runtime;
+  const bot = { id: "test-bot", name: "Test bot" } as Bot;
+  const element = () =>
+    createElement(RuntimeContext.Provider, {
+      value: runtime,
+      children: createElement(BotJob, { bot, connection, scope: "read-1", load }),
+    });
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(element());
+  });
+  drawn.push(renderer);
+  const find = (id: string) =>
+    renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+  const press = (id: string) => act(async () => find(id)[0]!.props.onPress());
+  expect(load).toHaveBeenCalledOnce();
+  expect(find("bot-job-value")[0]!.props.children).toBe(JOB);
+  expect(find("bot-job-change")).toHaveLength(0);
+  await press("bot-job-access-ask");
+  expect(send).toHaveBeenCalledWith({ type: "requestAccess", tier: "admin" });
+
+  connection = { ...connection, canAdmin: true };
+  await act(async () => renderer.update(element()));
+  await press("bot-job-change");
+  const field = find("bot-job-field")[0]!;
+  expect(field.props.accessibilityLabel).toBe("What Test bot is for");
+  await act(async () => field.props.onChangeText(" ## "));
+  await press("bot-job-save");
+  expect(JSON.stringify(renderer.toJSON())).toContain(NEEDS_A_JOB);
+  expect(send).toHaveBeenCalledTimes(1);
+  await act(async () => field.props.onChangeText("  Keeps my notes.  "));
+  await press("bot-job-save");
+  expect(send).toHaveBeenLastCalledWith({
+    type: "setBotJob",
+    botId: bot.id,
+    job: "Keeps my notes.",
+    stamp,
+  });
+  expect(find("bot-job-value")[0]!.props.children).toBe("Keeps my notes.");
 });
