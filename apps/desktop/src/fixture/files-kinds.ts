@@ -54,7 +54,8 @@ export const KINDS_USAGE_SVG = [
   '  <text x="274" y="60">94%</text>',
   '  <rect x="16" y="78" width="163" height="22" rx="4" fill="#5b8dff"/>',
   '  <text x="187" y="94">61%</text>',
-  '  <image href="https://pictures.example/outside.png" x="0" y="0" width="1" height="1"/>',
+  // Just outside the drawing's box: the mark of a picture that didn't load is not drawn.
+  '  <image href="https://pictures.example/outside.png" x="-1" y="-1" width="1" height="1"/>',
   '  <text x="16" y="132">Before and after the move</text>',
   "</svg>",
   "",
