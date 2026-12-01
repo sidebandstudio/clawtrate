@@ -77,9 +77,9 @@
     - button "Back to this task's files"
     - heading "garden-plan.md" [level=3]
     - button "About garden-plan.md"
+    - button "Outline" [expanded]
     - button "Find in this file"
-    - button "Download garden-plan.md"
-    - button "Copy the text of garden-plan.md"
+    - button "More actions"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
@@ -89,7 +89,6 @@
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"
-    - button "Outline" [expanded]
     - menu "Outline":
       - menuitem "Garden plan, level 1": Garden plan
       - menuitem "Beds, level 2": Beds
