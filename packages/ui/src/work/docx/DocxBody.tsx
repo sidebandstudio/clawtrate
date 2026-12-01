@@ -5,7 +5,7 @@
 
 import type { ArtifactPhase } from "../ArtifactReader.tsx";
 import { MarkdownOutline } from "../MarkdownOutline.tsx";
-import { DocxUnreadable, readDocx, type DocxDocument } from "./docx.ts";
+import type { DocxDocument } from "./docx.ts";
 import { DocxView } from "./DocxView.tsx";
 import { DOCX_WORDS } from "./words.ts";
 
@@ -20,19 +20,19 @@ export function readDocxOffThread(data: Uint8Array): Promise<DocxDocument> {
         type: "module",
         name: "docx",
       });
-    } catch {
-      // A host without workers reads it here.
-      readDocx(data).then(resolve, reject);
+    } catch (error) {
+      // Every host the app runs in has workers; one that doesn't shows the file without a preview.
+      reject(error instanceof Error ? error : new Error(String(error)));
       return;
     }
     worker.onmessage = (event: MessageEvent<{ ok: boolean; doc?: DocxDocument }>) => {
       worker.terminate();
       if (event.data.ok && event.data.doc) resolve(event.data.doc);
-      else reject(new DocxUnreadable("unreadable"));
+      else reject(new Error("unreadable"));
     };
     worker.onerror = () => {
       worker.terminate();
-      reject(new DocxUnreadable("worker"));
+      reject(new Error("worker"));
     };
     worker.postMessage(data.slice());
   });
