@@ -295,6 +295,10 @@ function openedBefore(name: string, mimeType: string | null, bytes: Uint8Array):
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "application/vnd.ms-word.document.macroenabled.12",
   ]);
+  const sheet = new Set([
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.ms-excel.sheet.macroenabled.12",
+  ]);
   const textTypes = new Set([
     "application/json",
     "application/ld+json",
@@ -316,6 +320,9 @@ function openedBefore(name: string, mimeType: string | null, bytes: Uint8Array):
   if ((type === "application/pdf" || ext === "pdf") && looksLikePdf(bytes)) return "pdf";
   if ((type !== null && word.has(type)) || ["docx", "docm"].includes(ext))
     return zip ? "docx" : "none";
+  // #1528's spreadsheet, as it opened beside the Word document before kinds were one decision.
+  if ((type !== null && sheet.has(type)) || ["xlsx", "xlsm"].includes(ext))
+    return zip ? "xlsx" : "none";
   const svgName = type === "image/svg+xml" || ext === "svg";
   if (svgName && (type === "image/svg+xml" || !type?.startsWith("image/"))) {
     const text = textOf(bytes);
