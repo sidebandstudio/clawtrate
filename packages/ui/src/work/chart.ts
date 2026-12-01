@@ -25,7 +25,8 @@ const GAP_WORDS = new Set(["", "-", "–", "—", "n/a", "na", "nan", "null", "n
 /** A number as a table writes one: signs, thousands commas, decimals, an exponent, a trailing %. */
 const NUMBER = /^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)?(?:\.\d+)?(?:[eE][+-]?\d+)?%?$/;
 /** A date as the ISO form, with a time or not: what a sheet's dates are written as. */
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+const ISO_DATE =
+  /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
 
 /** Whether a cell says its value is missing. */
 export const isGap = (cell: string): boolean => GAP_WORDS.has(cell.trim().toLowerCase());
@@ -80,7 +81,9 @@ export function columnKinds(rows: readonly (readonly string[])[], columns: numbe
 export function firstChoice(kinds: readonly ColumnKind[]): ChartChoice | null {
   const value = kinds.indexOf("number");
   if (value < 0) return null;
-  const labelled = kinds.findIndex((kind, at) => at !== value && (kind === "text" || kind === "date"));
+  const labelled = kinds.findIndex(
+    (kind, at) => at !== value && (kind === "text" || kind === "date"),
+  );
   const x = labelled >= 0 ? labelled : kinds.findIndex((_, at) => at !== value);
   if (x < 0) return null;
   return { kind: kinds[x] === "date" ? "line" : "bars", x, values: [value] };
@@ -90,9 +93,11 @@ export function firstChoice(kinds: readonly ColumnKind[]): ChartChoice | null {
 export const valueColumns = (kinds: readonly ColumnKind[], x: number): number[] =>
   kinds.flatMap((kind, at) => (kind === "number" && at !== x ? [at] : []));
 
-/** The columns a line's x may be: dates or numbers. */
-export const lineXColumns = (kinds: readonly ColumnKind[]): number[] =>
-  kinds.flatMap((kind, at) => (kind === "date" || kind === "number" ? [at] : []));
+/** The columns a line's x may be: dates first, then numbers, each in the table's order. */
+export const lineXColumns = (kinds: readonly ColumnKind[]): number[] => [
+  ...kinds.flatMap((kind, at) => (kind === "date" ? [at] : [])),
+  ...kinds.flatMap((kind, at) => (kind === "number" ? [at] : [])),
+];
 
 /** A label kept to `MAX_CHART_LABEL_CHARS`, cut with an ellipsis; the whole one is the row's. */
 export const shortLabel = (label: string): string =>
@@ -139,8 +144,7 @@ export function chartData(
   const xIsDate = kinds[choice.x] === "date";
   let drawn = rows.map((row) => {
     const whole = row[choice.x] ?? "";
-    const x =
-      choice.kind === "line" ? (xIsDate ? dateOf(whole) : numberOf(whole)) : null;
+    const x = choice.kind === "line" ? (xIsDate ? dateOf(whole) : numberOf(whole)) : null;
     return {
       label: shortLabel(whole),
       whole,
@@ -179,7 +183,8 @@ export function numberTicks(low: number, high: number, count = 5, withZero = fal
     min = Math.min(0, min);
     max = Math.max(0, max);
   }
-  if (!Number.isFinite(min) || !Number.isFinite(max)) return { min: 0, max: 1, ticks: [0, 1], step: 1 };
+  if (!Number.isFinite(min) || !Number.isFinite(max))
+    return { min: 0, max: 1, ticks: [0, 1], step: 1 };
   if (min === max) {
     const room = min === 0 ? 1 : Math.abs(min) / 2;
     min -= room;
@@ -193,7 +198,8 @@ export function numberTicks(low: number, high: number, count = 5, withZero = fal
   }
   const rough = (max - min) / Math.max(1, count);
   const power = 10 ** Math.floor(Math.log10(rough));
-  const step = [1, 2, 5, 10].map((each) => each * power).find((each) => each >= rough) ?? 10 * power;
+  const step =
+    [1, 2, 5, 10].map((each) => each * power).find((each) => each >= rough) ?? 10 * power;
   const first = Math.floor(min / step) * step;
   const last = Math.ceil(max / step) * step;
   const ticks: number[] = [];
@@ -212,10 +218,16 @@ const roundTo = (value: number, step: number): number => {
 export function tickWords(value: number, step: number): string {
   if (value === 0) return "0";
   const size = Math.abs(value);
-  if (size >= 1e6) return new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(value);
+  if (size >= 1e6)
+    return new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(
+      value,
+    );
   if (size < 1e-4) return value.toExponential(1);
   const decimals = Math.min(6, Math.max(0, -Math.floor(Math.log10(step))));
-  return value.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+  return value.toLocaleString("en-US", {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
 }
 
 /** A value's exact words, for the inspection: as the number it is, never rounded to a tick. */
@@ -229,7 +241,11 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
  * Ticks for dates over `[low, high]` (milliseconds, UTC): at whole days, months or years, as the
  * span asks, no more than about `count`; each with its words ("3 May", "May 2026", "2026").
  */
-export function dateTicks(low: number, high: number, count = 5): { min: number; max: number; ticks: Array<{ at: number; words: string }> } {
+export function dateTicks(
+  low: number,
+  high: number,
+  count = 5,
+): { min: number; max: number; ticks: Array<{ at: number; words: string }> } {
   let min = Math.min(low, high);
   let max = Math.max(low, high);
   if (min === max) {
@@ -287,8 +303,7 @@ export function inspectKey(key: string, at: number | null, rows: number): number
   if (key === "End") return rows - 1;
   if (key === "ArrowRight" || key === "ArrowDown")
     return at === null ? 0 : Math.min(rows - 1, at + 1);
-  if (key === "ArrowLeft" || key === "ArrowUp")
-    return at === null ? rows - 1 : Math.max(0, at - 1);
+  if (key === "ArrowLeft" || key === "ArrowUp") return at === null ? rows - 1 : Math.max(0, at - 1);
   return null;
 }
 
