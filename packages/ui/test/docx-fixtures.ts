@@ -331,3 +331,31 @@ export function longDocx(paragraphs: number, deflate?: (bytes: Uint8Array) => Ui
   ).join("");
   return zip(docxFiles({ body, deflate }));
 }
+
+/** A document someone reviewed: a tracked change, a comment, a text box and a chart. */
+export function reviewedDocx(deflate?: (bytes: Uint8Array) => Uint8Array) {
+  const body = [
+    para(run("Crew rota for June"), "Heading1"),
+    para(
+      run("Each crew works one Saturday. ") +
+        '<w:ins w:id="1" w:author="Crew lead">' +
+        run("Bring gloves and water.") +
+        '</w:ins><w:del w:id="2" w:author="Crew lead"><w:r><w:delText>Tools are provided.</w:delText></w:r></w:del>',
+    ),
+    para(
+      '<w:commentRangeStart w:id="0"/>' +
+        run("Meet at the lake car park at 07:30.") +
+        '<w:commentRangeEnd w:id="0"/>',
+    ),
+    table([
+      ["Saturday", "Crew", "Work"],
+      ["7 June", "North", "Fern gully bridge"],
+      ["14 June", "South", "Ridge top sign"],
+      ["21 June", "North", "Old mill path"],
+    ]),
+    '<w:p><w:r><w:drawing><wp:anchor><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:txbx><w:txbxContent><w:p><w:r><w:t>Call if it rains.</w:t></w:r></w:p></w:txbxContent></wps:txbx></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>',
+    '<w:p><w:r><w:drawing><wp:inline><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rChart"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>',
+    para(run("Hours by crew are in the chart above.")),
+  ].join("");
+  return zip(docxFiles({ body, deflate }));
+}

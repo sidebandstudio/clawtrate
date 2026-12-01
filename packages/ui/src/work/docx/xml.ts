@@ -69,7 +69,7 @@ function unescape(text: string): string {
   });
 }
 
-const NAME = /^[A-Za-z_][\w.\-]*(?::[A-Za-z_][\w.\-]*)?$/;
+const NAME = /^[A-Za-z_][\w.-]*(?::[A-Za-z_][\w.-]*)?$/;
 const TAG = /[^\s/>]+/y;
 const ATTR = /\s*([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/y;
 
@@ -191,7 +191,9 @@ export function xmlText(bytes: Uint8Array): string | null {
       return new TextDecoder("utf-16le", { fatal: true }).decode(bytes.subarray(2));
     if (bytes[0] === 0xfe && bytes[1] === 0xff)
       return new TextDecoder("utf-16be", { fatal: true }).decode(bytes.subarray(2));
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes).replace(/^﻿/, "");
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    // Its byte order mark, when it has one, is no part of the text.
+    return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   } catch {
     return null;
   }

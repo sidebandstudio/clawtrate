@@ -108,7 +108,11 @@ export function resolveTarget(from: string, target: string): string {
 /** An address a link may open: `http:`, `https:` or `mailto:` only, as Markdown's links are. */
 export function safeHref(target: string): string | null {
   const trimmed = target.trim();
-  if (/[\u0000-\u001f\u007f\s]/.test(trimmed)) return null;
+  // No control character or space anywhere in it.
+  for (let at = 0; at < trimmed.length; at += 1) {
+    const code = trimmed.charCodeAt(at);
+    if (code <= 0x20 || code === 0x7f || /\s/.test(trimmed[at]!)) return null;
+  }
   try {
     const url = new URL(trimmed);
     return url.protocol === "http:" || url.protocol === "https:" || url.protocol === "mailto:"
