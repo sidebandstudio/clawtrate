@@ -118,6 +118,24 @@ describe("F-631: sorting by a column", () => {
   });
 });
 
+describe("F-631: sorting long whole numbers", () => {
+  it("F-631: whole numbers too long to hold apart as numbers still sort exactly, both ways", () => {
+    const big = [["9007199254740993"], ["9007199254740992"], ["+9007199254740994"], ["-1"]];
+    expect(sortRows(big, { column: 0, direction: "ascending" }).flat()).toEqual([
+      "-1",
+      "9007199254740992",
+      "9007199254740993",
+      "+9007199254740994",
+    ]);
+    expect(sortRows(big, { column: 0, direction: "descending" }).flat()).toEqual([
+      "+9007199254740994",
+      "9007199254740993",
+      "9007199254740992",
+      "-1",
+    ]);
+  });
+});
+
 describe("F-631: filtering rows", () => {
   it("F-631: keeps the rows with the text in any cell, letter case ignored, as plain text", () => {
     expect(legs(filterRows(rows, "LAKE"))).toEqual(["L1", "L12"]);
@@ -126,6 +144,10 @@ describe("F-631: filtering rows", () => {
     // Nothing typed is a pattern.
     expect(filterRows(rows, ".*")).toEqual([]);
     expect(legs(filterRows(rows, "(c2:"))).toEqual(["L5"]);
+    // A word-final sigma is the same letter as any other.
+    const greek = [["ΚΟΣ"], ["κος"], ["other"]];
+    expect(filterRows(greek, "Σ")).toEqual([["ΚΟΣ"], ["κος"]]);
+    expect(filterRows(greek, "κοσ")).toEqual([["ΚΟΣ"], ["κος"]]);
   });
 
   it("F-631: the count says how many rows of how many, and of a part shown that it is the part", () => {
@@ -193,15 +215,26 @@ describe("F-631: a table shown only in part", () => {
   });
 });
 
+describe("F-631: a file of a heading alone", () => {
+  it("F-631: has no rows to match, so it says nothing of a filter", () => {
+    const html = renderToStaticMarkup(
+      createElement(TableView, { table: tableOf("leg,km\n", ","), name: "empty.csv" }),
+    );
+    expect(html).toContain(">0 rows<");
+    expect(html).not.toContain(NO_ROWS);
+    expect(html).not.toContain("Clear filter");
+  });
+});
+
 describe("F-631: every cell is drawn as its text", () => {
   it("F-631: markup, a formula and an address are text: no element, no sum, no link", () => {
     const html = renderToStaticMarkup(
       createElement(TableView, { table: tableOf(TRAIL_LOG, ","), name: "trail-log.csv" }),
     );
-    expect(html).toContain("<td>&lt;b&gt;loose&lt;/b&gt; at the end</td>");
+    expect(html).toContain(">&lt;b&gt;loose&lt;/b&gt; at the end</td>");
     expect(html).not.toContain("<b>");
-    expect(html).toContain("<td>=SUM(C2:C6)</td>");
-    expect(html).toContain("<td>https://maps.example/descent</td>");
+    expect(html).toContain(">=SUM(C2:C6)</td>");
+    expect(html).toContain(">https://maps.example/descent</td>");
     expect(html).not.toContain("<a");
     expect(html).toContain(">12 rows<");
   });
