@@ -1,0 +1,84 @@
+// The outline of a handed-over Markdown file (F-632): its headings as the reader drew them, in
+// the document's order, each with its level, bounded; and which one is at the top of the view.
+// A heading is read as text alone, and nothing is made from it: no id, no anchor, no address.
+
+import { MAX_OUTLINE_HEADING_CHARS, MAX_OUTLINE_HEADINGS } from "@clawtrate/core";
+
+/** One heading as the reader drew it: its level (1 to 6) and its text. */
+export type DrawnHeading = { level: number; text: string };
+
+/** What the outline lists: the headings within the bound, by their place among those drawn. */
+export type Outline = {
+  entries: Array<{ at: number; level: number; text: string; indent: number }>;
+  /** How many headings have text, the ones past the bound included. */
+  total: number;
+};
+
+/** A heading's text on one line, cut with an ellipsis past `MAX_OUTLINE_HEADING_CHARS`. */
+export function headingText(text: string): string {
+  const line = text.replace(/\s+/g, " ").trim();
+  const chars = [...line];
+  if (chars.length <= MAX_OUTLINE_HEADING_CHARS) return line;
+  return `${chars
+    .slice(0, MAX_OUTLINE_HEADING_CHARS - 1)
+    .join("")
+    .trimEnd()}…`;
+}
+
+/**
+ * The outline of the headings drawn, or null when it has fewer than two with text: then no
+ * control shows. A heading with no text is left out. Each is set in by its level, counted from
+ * the highest level the document uses.
+ */
+export function outlineOf(headings: DrawnHeading[]): Outline | null {
+  const named = headings
+    .map((heading, at) => ({ at, level: heading.level, text: headingText(heading.text) }))
+    .filter((heading) => heading.text !== "");
+  if (named.length < 2) return null;
+  const listed = named.slice(0, MAX_OUTLINE_HEADINGS);
+  const top = Math.min(...listed.map((heading) => heading.level));
+  return {
+    entries: listed.map((heading) => ({ ...heading, indent: heading.level - top })),
+    total: named.length,
+  };
+}
+
+/** The line under a list cut at the bound; null when every heading is listed. */
+export function outlineCut(outline: Outline): string | null {
+  return outline.total > outline.entries.length
+    ? `First ${outline.entries.length} of ${outline.total.toLocaleString("en-US")} headings`
+    : null;
+}
+
+/** An entry's name for a screen reader: its text and its level. */
+export const entryName = (entry: { text: string; level: number }) =>
+  `${entry.text}, level ${entry.level}`;
+
+/**
+ * Which listed heading begins the section at the top of the view: the last whose top is at or
+ * above `viewTop`, given each heading's top in the same coordinates. Null above the first.
+ */
+export function currentEntry(tops: number[], viewTop: number): number | null {
+  let current: number | null = null;
+  tops.forEach((top, index) => {
+    if (top <= viewTop + 2) current = index;
+  });
+  return current;
+}
+
+/** Where the list's focus goes for a key: arrows wrap, Home and End go to the ends; null for others. */
+export function moveFocus(key: string, at: number, count: number): number | null {
+  if (count === 0) return null;
+  switch (key) {
+    case "ArrowDown":
+      return at < 0 ? 0 : (at + 1) % count;
+    case "ArrowUp":
+      return at < 0 ? count - 1 : (at - 1 + count) % count;
+    case "Home":
+      return 0;
+    case "End":
+      return count - 1;
+    default:
+      return null;
+  }
+}
