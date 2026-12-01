@@ -884,7 +884,7 @@ function ArtifactBodyView({
     case "picture":
       return (
         <div className="reader-image">
-          <OpenablePicture url={url!} alt={name} onError={onCannotDraw} />
+          <OpenablePicture url={url!} alt={name} onError={onCannotDraw} inPane />
         </div>
       );
     case "docx":

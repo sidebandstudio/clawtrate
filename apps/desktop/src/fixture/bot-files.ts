@@ -30,6 +30,7 @@ import {
 } from "./bot-kinds.ts";
 import { fieldGuidePdf } from "./bot-guide.ts";
 import { outlineAnswer, outlineRows } from "./bot-outline.ts";
+import { cacheScreenshot } from "./bot-screenshot.ts";
 import { tableAnswer, tableRows } from "./bot-tables.ts";
 import { reportDocx, reviewedDocx } from "../../../../packages/ui/test/docx-fixtures.ts";
 import { OPEN_TASK } from "./data.ts";
@@ -50,6 +51,8 @@ import { chartPicture } from "./files.ts";
 // `artifact-outline` instead adds an answer with Markdown reports for the outline (`bot-outline.ts`).
 // `artifact-word` instead adds an answer with Word documents: a report, one with tracked changes, a
 // comment, a text box and a chart, and one that isn't a document (F-650).
+// `artifact-picture` instead adds an answer with a screenshot whose text is too small to read at
+// fit, for zoom and pan (F-117; `bot-screenshot.ts`).
 export const BOT_FILE_SCENES = [
   "bot-files",
   "artifact-table",
@@ -60,6 +63,7 @@ export const BOT_FILE_SCENES = [
   "artifact-read",
   "artifact-outline",
   "artifact-word",
+  "artifact-picture",
 ] as const;
 export type BotFileScene = (typeof BOT_FILE_SCENES)[number];
 
@@ -107,6 +111,7 @@ const wordFile = (id: string) => {
   };
   return wordFiles[id] ?? null;
 };
+const SHOT = "artifact_managed_media_c0ffee12-5a7b-4c3d-9e8f-1a2b3c4d5e60";
 
 /** A made-up PDF of `count` small pages, each with one line naming it. */
 export function manyPagesPdf(count: number): string {
@@ -502,6 +507,28 @@ function wordRows(start: number) {
   ];
 }
 
+/** The picture scene's later answer: a screenshot as a file. */
+function pictureRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "Send me a screenshot of the cache report.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here it is." },
+        attachment(SHOT, "cache-report.png", "image/png", cacheScreenshot().length),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
 /** The Word scene's reads: each document's bytes as the host hands them over. */
 function wordAnswer(artifactId: string): ChatFileRead | null {
   const data = wordFile(artifactId);
@@ -547,6 +574,8 @@ function kindAnswer(artifactId: string): ChatFileRead | null {
       };
     case READINGS:
       return text(KINDS_LARGE_TABLE, "text/csv");
+    case SHOT:
+      return bytes(cacheScreenshot(), "image/png");
     case GUIDE:
       return text(fieldGuidePdf(), "application/pdf");
     default:
@@ -598,6 +627,7 @@ export function botFileScene(
     ...(scene === "artifact-read" ? readRows(start) : []),
     ...(scene === "artifact-outline" ? outlineRows(start) : []),
     ...(scene === "artifact-word" ? wordRows(start) : []),
+    ...(scene === "artifact-picture" ? pictureRows(start) : []),
   ];
   const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
   const transcript = base.transcripts[OPEN_TASK]!;
