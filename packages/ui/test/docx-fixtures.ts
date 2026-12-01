@@ -11,7 +11,7 @@ export type ZipFile = {
   /** Deflated with this, when given; stored otherwise. */
   deflate?: ((bytes: Uint8Array) => Uint8Array) | undefined;
   /** The size the directory says, when it should lie. */
-  declaredSize?: number;
+  declaredSize?: number | undefined;
 };
 
 const CRC_TABLE = (() => {
