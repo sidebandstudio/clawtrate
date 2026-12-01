@@ -271,6 +271,114 @@ describe("a Word document read into plain kinds", () => {
       expect(safeHref(target)).toBeNull();
   });
 
+  it("F-650: a link that carries a user name or password opens nothing", () => {
+    /** The made-up address with a user name, a password or both put in it. */
+    const carrying = (username: string, password: string) => {
+      const url = new URL("https://trails.example/map");
+      url.username = username;
+      url.password = password;
+      return url.href;
+    };
+    for (const target of [
+      carrying("ranger", "ridge"),
+      carrying("ranger", ""),
+      carrying("", "ridge"),
+    ])
+      expect(safeHref(target), target).toBeNull();
+    expect(safeHref("https://trails.example/map")).toBe("https://trails.example/map");
+  });
+
+  it("F-650: a table's rows and cells inside content controls show; a row deleted by a tracked change doesn't", async () => {
+    const cell = (text: string) => `<w:tc>${para(run(text))}</w:tc>`;
+    const body = `<w:tbl>
+      <w:tr>${cell("Trail")}${cell("Crew")}</w:tr>
+      <w:sdt><w:sdtContent><w:tr>${cell("Ridge loop")}<w:sdt><w:sdtContent>${cell("North")}</w:sdtContent></w:sdt></w:tr></w:sdtContent></w:sdt>
+      <w:customXml><w:tr>${cell("Old mill")}${cell("South")}</w:tr></w:customXml>
+      <w:tr><w:trPr><w:del w:id="1" w:author="A" w:date="2026-05-01T00:00:00Z"/></w:trPr>${cell("Closed path")}${cell("None")}</w:tr>
+    </w:tbl>`;
+    const doc = await readDocx(zip(docxFiles({ body, deflate })));
+    const tableBlock = doc.blocks.find((block) => block.kind === "table");
+    if (tableBlock?.kind !== "table") throw new Error("no table");
+    const texts = tableBlock.rows.map((row) =>
+      row.cells.map((each) =>
+        each.blocks
+          .flatMap((block) => (block.kind === "paragraph" ? block.content : []))
+          .map((inline) => (inline.kind === "text" ? inline.text : ""))
+          .join(""),
+      ),
+    );
+    expect(texts).toEqual([
+      ["Trail", "Crew"],
+      ["Ridge loop", "North"],
+      ["Old mill", "South"],
+    ]);
+    expect(doc.left).toContain("changes");
+  });
+
+  it("F-650: a paragraph set to start a page starts one, except the document's first", async () => {
+    const before = "<w:pageBreakBefore/>";
+    const body = [
+      para(run("Spring repairs"), undefined, before),
+      para(run("The bridge")),
+      para(run("The rota"), undefined, before),
+      para(run("Kept with it"), undefined, '<w:pageBreakBefore w:val="0"/>'),
+    ].join("");
+    const doc = await readDocx(zip(docxFiles({ body, deflate })));
+    expect(doc.blocks.map((block) => block.kind)).toEqual([
+      "paragraph",
+      "paragraph",
+      "page",
+      "paragraph",
+      "paragraph",
+    ]);
+  });
+
+  it("F-650: a paragraph's style can start a page; its own setting wins over its style's", async () => {
+    const files = docxFiles({
+      body: [
+        para(run("Spring repairs")),
+        para(run("The bridge"), "Chapter"),
+        para(run("Kept with it"), "Chapter", '<w:pageBreakBefore w:val="0"/>'),
+        para(run("The rota"), "Section"),
+      ].join(""),
+      deflate,
+    }).map((file) =>
+      file.name === "word/styles.xml"
+        ? {
+            ...file,
+            data: String(file.data).replace(
+              "</w:styles>",
+              '<w:style w:type="paragraph" w:styleId="Chapter"><w:name w:val="Chapter"/><w:pPr><w:pageBreakBefore/></w:pPr></w:style><w:style w:type="paragraph" w:styleId="Section"><w:name w:val="Section"/><w:basedOn w:val="Chapter"/></w:style></w:styles>',
+            ),
+          }
+        : file,
+    );
+    const doc = await readDocx(zip(files));
+    expect(doc.blocks.map((block) => block.kind)).toEqual([
+      "paragraph",
+      "page",
+      "paragraph",
+      "paragraph",
+      "page",
+      "paragraph",
+    ]);
+  });
+
+  it("F-650: a page break is charged once: one at the bound still leaves room for its paragraph", async () => {
+    const body =
+      para(run("x")).repeat(MAX_DOCX_BLOCKS - 2) +
+      para(run("Last"), undefined, "<w:pageBreakBefore/>");
+    const doc = await readDocx(zip(docxFiles({ body, deflate })));
+    expect(doc.blocks).toHaveLength(MAX_DOCX_BLOCKS);
+    expect(doc.blocks.at(-2)?.kind).toBe("page");
+    const last = doc.blocks.at(-1);
+    expect(
+      last?.kind === "paragraph" &&
+        last.content.map((each) => (each.kind === "text" ? each.text : "")).join(""),
+    ).toBe("Last");
+    expect(doc.cut).toBe(false);
+  }, 60_000);
+
   it("F-650: a part's target is a key of the zip, never a path outside it", () => {
     expect(resolveTarget("word/document.xml", "media/image1.png")).toBe("word/media/image1.png");
     expect(resolveTarget("word/document.xml", "../customXml/item.xml")).toBe("customXml/item.xml");
@@ -442,6 +550,26 @@ describe("a Word document in the reader", () => {
     expect(bodyOf("with-macros.docm", null, bytes)).toBe("docx");
     expect(bodyOf("old-minutes.docx", null, new TextEncoder().encode("not a zip"))).toBe("none");
     expect(typeWords("trail-report.docx", null)).toBe("Word document");
+  });
+
+  it("F-650: a .docx that isn't a zip says it can't be shown, in the Word document's own words", () => {
+    const notZip = new TextEncoder().encode("not a zip");
+    const phase = contentPhase(file("old-minutes.docx"), null, notZip);
+    expect(phase.status === "content" && phase.body).toBe("none");
+    expect(phase.status === "content" && phase.why).toBe(DOCX_WORDS.unreadable);
+    // Served as a Word document under another name, the same.
+    const typed = contentPhase(
+      file("old-minutes"),
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      notZip,
+    );
+    expect(typed.status === "content" && typed.why).toBe(DOCX_WORDS.unreadable);
+    // Named as one but served as a picture its bytes aren't, the same.
+    const picture = contentPhase(file("old-minutes.docx"), "image/png", notZip);
+    expect(picture.status === "content" && picture.why).toBe(DOCX_WORDS.unreadable);
+    // Any other file with no preview keeps the general sentence.
+    const other = contentPhase(file("track.bin"), "application/x-msdownload", notZip);
+    expect(other.status === "content" && other.why).toBeFalsy();
   });
 
   it("F-650: a read answered after the reader moved on is dropped; one that can't be read says so", async () => {

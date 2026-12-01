@@ -47,13 +47,14 @@ import {
   bytesAddress,
   contentDigest,
   delimiterOf,
+  kindOf,
   languageOf,
   nestingOf,
   previewOf,
   textOf,
   typeWords,
 } from "./artifact.ts";
-import type { ArtifactBody, Preview } from "./artifact.ts";
+import type { ArtifactBody, Kind, Preview } from "./artifact.ts";
 import { collectBytes } from "./content.ts";
 import { downloadBytes } from "./download.ts";
 import { formatSize } from "./files-format.ts";
@@ -65,6 +66,8 @@ import { PptxBody, readPptxOffThread, readPptxPhase } from "./pptx/PptxBody.tsx"
 import type { Deck } from "./pptx/pptx.ts";
 import type { Workbook } from "./xlsx/xlsx.ts";
 import type { DocxDocument } from "./docx/docx.ts";
+import { DOCX_WORDS } from "./docx/words.ts";
+import { XLSX_WORDS } from "./xlsx/words.ts";
 import { foldHead } from "./head-fold.ts";
 import { MediaPlayer } from "./MediaPlayer.tsx";
 import { PageFrame, usePreparedPage } from "./PageFrame.tsx";
@@ -204,7 +207,20 @@ export function contentPhase(
       json?.status === "too-deep",
     table: body === "table" ? table : null,
     layout: json?.status === "formatted" ? json.preview : null,
+    // A Word document or a spreadsheet whose bytes are no zip says so in its own words, as one
+    // that can't be read.
+    ...(body === "none" ? unreadableWhy(kindOf(file.name, type), kindOf(file.name, null)) : {}),
   };
+}
+
+/**
+ * The sentence an Office file that can't be read gives, by its kind, or by its name's when the
+ * type it was served as says otherwise (`report.docx` served as a picture); none for another kind.
+ */
+function unreadableWhy(kind: Kind, named: Kind): { why: string } | Record<string, never> {
+  if (kind === "word" || named === "word") return { why: DOCX_WORDS.unreadable };
+  if (kind === "sheet" || named === "sheet") return { why: XLSX_WORDS.unreadable };
+  return {};
 }
 
 /**

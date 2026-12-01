@@ -129,6 +129,20 @@ describe("a spreadsheet read into tables", () => {
     expect(bodyOf("broken.xlsx", null, new TextEncoder().encode("not a zip"))).toBe("none");
     expect(typeWords("trail-budget.xlsx", null)).toBe("Spreadsheet");
   });
+
+  it("F-651: a spreadsheet that isn't a zip says it can't be shown, in the spreadsheet's own words", () => {
+    const named = (name: string): ChatFile =>
+      ({ name, mimeType: null, sizeBytes: null, artifactId: "a" }) as unknown as ChatFile;
+    const notZip = new TextEncoder().encode("not a zip");
+    const byName = contentPhase(named("broken.xlsx"), null, notZip);
+    expect(byName.status === "content" && byName.why).toBe(XLSX_WORDS.unreadable);
+    const byType = contentPhase(
+      named("broken"),
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      notZip,
+    );
+    expect(byType.status === "content" && byType.why).toBe(XLSX_WORDS.unreadable);
+  });
 });
 
 describe("a spreadsheet, bounded", () => {

@@ -87,6 +87,8 @@ type Style = {
   basedOn: string | null;
   outline: number | null;
   num: { id: string; level: number } | null;
+  /** Whether a paragraph in it starts a page; null where the style doesn't say. */
+  pageBefore: boolean | null;
 };
 type Level = { format: string; text: string; start: number };
 
@@ -106,7 +108,10 @@ export function resolveTarget(from: string, target: string): string {
   return out.join("/");
 }
 
-/** An address a link may open: `http:`, `https:` or `mailto:` only, as Markdown's links are. */
+/**
+ * An address a link may open: `http:`, `https:` or `mailto:` only, as Markdown's links are, and
+ * never one that carries a user name or password, which a click would hand to the system.
+ */
 export function safeHref(target: string): string | null {
   const trimmed = target.trim();
   // No control character or space anywhere in it.
@@ -116,12 +121,30 @@ export function safeHref(target: string): string | null {
   }
   try {
     const url = new URL(trimmed);
+    if (url.username !== "" || url.password !== "") return null;
     return url.protocol === "http:" || url.protocol === "https:" || url.protocol === "mailto:"
       ? url.href
       : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * The `name` children of `node`, those inside its content controls and custom XML too, as Word
+ * shows them: a table's rows, a row's cells. Nested at most `MAX_DOCX_NESTING` deep.
+ */
+function within(node: XmlNode, name: string, depth = 0): XmlNode[] {
+  const out: XmlNode[] = [];
+  for (const each of elements(node)) {
+    if (each.name === name) out.push(each);
+    else if (depth < MAX_DOCX_NESTING && each.name === "w:sdt") {
+      const content = child(each, "w:sdtContent");
+      if (content) out.push(...within(content, name, depth + 1));
+    } else if (depth < MAX_DOCX_NESTING && each.name === "w:customXml")
+      out.push(...within(each, name, depth + 1));
+  }
+  return out;
 }
 
 const isOn = (node: XmlNode | undefined) =>
@@ -331,11 +354,17 @@ class Builder {
 
   private table(node: XmlNode, depth: number): Block {
     const rows: Row[] = [];
-    for (const tr of elements(node, "w:tr")) {
+    for (const tr of within(node, "w:tr")) {
       if (this.cut) break;
-      const header = child(child(tr, "w:trPr"), "w:tblHeader") !== undefined;
+      const trPr = child(tr, "w:trPr");
+      // A row deleted by a tracked change is read as accepted: gone.
+      if (child(trPr, "w:del") !== undefined) {
+        this.left.add("changes");
+        continue;
+      }
+      const header = child(trPr, "w:tblHeader") !== undefined;
       const cells: Cell[] = [];
-      for (const tc of elements(tr, "w:tc")) {
+      for (const tc of within(tr, "w:tc")) {
         if (this.cells >= MAX_DOCX_CELLS) {
           this.cut = true;
           break;
@@ -408,8 +437,16 @@ class Builder {
     const pieces: Inline[][] = [[]];
     this.inlines(p, {}, pieces);
     const out: ReturnType<Builder["paragraph"]> = [];
+    // A paragraph set to start a page starts one, after what came before it: by its own setting,
+    // else its style's, nearest first. Each page is charged once, where it is added
+    // (`blocksOf`).
+    const direct = child(pPr, "w:pageBreakBefore");
+    const before = direct
+      ? isOn(direct)
+      : (chain.find((style) => style.pageBefore !== null)?.pageBefore ?? false);
+    if (before && this.blocks > 0) out.push({ kind: "page" });
     pieces.forEach((content, index) => {
-      if (index > 0 && this.block()) out.push({ kind: "page" });
+      if (index > 0) out.push({ kind: "page" });
       const has = content.some((each) => each.kind !== "text" || each.text.trim() !== "");
       if (!has) {
         out.push({ kind: "empty" });
@@ -748,7 +785,9 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
     const pPr = child(style, "w:pPr");
     const numPr = child(pPr, "w:numPr");
     const outline = child(pPr, "w:outlineLvl")?.attrs["w:val"];
+    const pageBefore = child(pPr, "w:pageBreakBefore");
     styles.set(style.attrs["w:styleId"] ?? "", {
+      pageBefore: pageBefore ? isOn(pageBefore) : null,
       name: child(style, "w:name")?.attrs["w:val"] ?? "",
       basedOn: child(style, "w:basedOn")?.attrs["w:val"] ?? null,
       outline: intIn(outline, 0, 8),
