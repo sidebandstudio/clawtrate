@@ -104,7 +104,7 @@ async function awayAndBack(page: Page) {
 
 /** inventory.md open from the task's list, in Source, its 60th line at the top. */
 async function readingInventory(page: Page) {
-  await openFixture(page, FILES, "dark");
+  await openFixture(page, `${FILES}&files=loaded`, "dark");
   await longNote(page, 80, "long-1");
   await listed(page);
   await openRow(page, "inventory.md");
@@ -166,11 +166,11 @@ test("F-634: a file closed with Back stays closed", async ({ page }) => {
 test("F-634: a file reopens at the block that was at the top in a narrower pane too", async ({
   page,
 }) => {
-  await openFixture(page, FILES, "dark");
+  await openFixture(page, `${FILES}&files=loaded`, "dark");
   await longNote(page, 80, "long-1");
   await listed(page);
   await openRow(page, "inventory.md");
-  const blocks = ".reader-preview > *";
+  const blocks = ".reader-preview > .md > *";
   await expect(fileReader(page).locator(blocks)).toHaveCount(161);
   await scrollTo(page, blocks, 81);
   await awayAndBack(page);
@@ -198,7 +198,7 @@ test("F-634: a file whose content changed since opens at its start, in its first
     .click();
   await expect(fileReader(page).getByRole("heading", { name: "inventory.md" })).toBeVisible();
   await expect(tab(page, "Preview")).toHaveAttribute("aria-selected", "true");
-  await expect(fileReader(page).locator(".reader-preview > *")).toHaveCount(181);
+  await expect(fileReader(page).locator(".reader-preview > .md > *")).toHaveCount(181);
   await settle(page);
   expect(await page.evaluate(() => document.querySelector(".work-sections")!.scrollTop)).toBe(0);
 });

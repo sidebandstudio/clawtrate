@@ -18,7 +18,7 @@ import {
 } from "./read-places.ts";
 
 /** What a place is measured by: a line of code or text, a block of a rendered document, a diff line. */
-const MARKS = ".code-line, .reader-preview > *, .diff-line";
+const MARKS = ".code-line, .reader-preview > .md > *, .diff-line";
 
 /** The pane's scroller, which holds the reader. */
 const scrollerOf = (body: HTMLElement) => body.closest<HTMLElement>(".work-sections");
