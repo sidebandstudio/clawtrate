@@ -185,6 +185,17 @@ for (const size of [WIDE, PHONE]) {
         .poll(async () => (await frame.boundingBox())!.height)
         .toBeGreaterThan(Math.max(fit, pane * 0.6));
       expect((await frame.boundingBox())!.height).toBeLessThanOrEqual(pane);
+      // Its zoom group stays in reach, inside the pane's view, with Fit back to fit.
+      const group = body(page).getByRole("group", { name: "Zoom" });
+      const sections = (await page.locator(".work-sections").boundingBox())!;
+      const held = (await group.boundingBox())!;
+      expect(held.y + held.height).toBeLessThanOrEqual(sections.y + sections.height);
+      expect(held.y).toBeGreaterThanOrEqual(sections.y);
+      await body(page).getByRole("button", { name: "Fit" }).click();
+      await expect(body(page).getByRole("button", { name: "Fit" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
     });
 
     test("F-117: the Work pane's picture zoomed in where it is", async ({ page }) => {

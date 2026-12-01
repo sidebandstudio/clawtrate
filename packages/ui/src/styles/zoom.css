@@ -128,6 +128,14 @@
   justify-self: end;
 }
 
+/* Zoomed past fit, the picture is as tall as the pane shows: the zoom group stays in reach, held
+   at the foot of the pane's view until the picture's own foot is in view. */
+.picture-zoom-body:has(> .picture-zoom-frame[data-zoomed]) > .picture-zoom-controls {
+  position: sticky;
+  bottom: 8px;
+  z-index: 1;
+}
+
 .picture-zoom-body:hover > .picture-more,
 .picture-zoom-body:focus-within > .picture-more {
   opacity: 1;
