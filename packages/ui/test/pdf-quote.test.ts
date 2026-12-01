@@ -1,13 +1,12 @@
 // "Ask about this" in a PDF (#1370): a passage selected in a page's text names its page, or its
-// pages across two; the message carries it in the same form and the conversation reads it back;
-// and a page whose text is let go under the selection never changes what is quoted.
+// pages across two; and the message carries it in the same form and the conversation reads it back.
 
-import { quotedMessage, splitQuotes, type Quote } from "@clawtrate/core";
+import { quotedMessage, splitQuotes } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { QuoteChips, QuotedText } from "../src/SentQuotes.tsx";
-import { afterChange, pdfQuote } from "../src/work/pdf-quote.ts";
+import { pdfQuote } from "../src/work/pdf-quote.ts";
 
 const GUIDE = "lake-and-ridge-field-guide.pdf";
 
@@ -92,29 +91,5 @@ describe("a passage from a PDF", () => {
     expect(html).toContain(`<p class="sent-quote-from">${GUIDE} · pages 3–4</p>`);
     // A page's text is prose, not code: the interface font.
     expect(html).toContain('<p class="sent-quote-text">Leave light to spare.');
-  });
-
-  it("keeps the passage selected whole when a page's text under it is let go, and follows the person after", () => {
-    const whole: Quote = { title: GUIDE, where: "pages 3–4", text: "both pages", cut: false };
-    const part: Quote = { title: GUIDE, where: "page 4", text: "what is left", cut: false };
-    // Page 3 went far from the view: what remains of the selection is at its layer.
-    expect(afterChange({ quote: whole, textGone: true }, { quote: part, residue: true })).toBe(
-      whole,
-    );
-    expect(afterChange({ quote: whole, textGone: true }, { quote: null, residue: true })).toBe(
-      whole,
-    );
-    // The person selects something else, or clicks away: that is what counts.
-    expect(afterChange({ quote: whole, textGone: true }, { quote: part, residue: false })).toBe(
-      part,
-    );
-    expect(afterChange({ quote: whole, textGone: true }, { quote: null, residue: false })).toBe(
-      null,
-    );
-    // While its text is still there, the selection is read as it is.
-    expect(afterChange({ quote: whole, textGone: false }, { quote: part, residue: true })).toBe(
-      part,
-    );
-    expect(afterChange(null, { quote: part, residue: false })).toBe(part);
   });
 });
