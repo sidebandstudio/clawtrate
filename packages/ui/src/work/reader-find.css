@@ -1,0 +1,33 @@
+/* Find in a file open in the reader (F-629): the conversation's find pill, held at the top of
+   the pane while the text scrolls under it, with one quiet line when only part is shown. */
+.reader-find {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0 0 8px;
+  padding: 4px 0 6px;
+  background: var(--bg-pane);
+}
+
+.reader-find .find-bar {
+  width: 100%;
+  box-shadow: none;
+  background: var(--bg-bubble);
+}
+
+.reader-find-part {
+  margin: 4px 12px 0;
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+}
+
+/* Each match tints the text's own surface; the current one is the accent, so it stands out over
+   coloured code too. Drawn over the text: nothing in the file is wrapped to mark it. */
+::highlight(clawtrate-reader-find) {
+  background-color: color-mix(in srgb, var(--text) 22%, transparent);
+}
+
+::highlight(clawtrate-reader-find-current) {
+  background-color: var(--accent);
+  color: var(--accent-on);
+}
