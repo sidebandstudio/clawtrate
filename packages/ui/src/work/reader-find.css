@@ -33,13 +33,13 @@
 }
 
 /* Wrap lines (F-630): a small box that fills, with its check, while lines wrap. */
-.artifact-reader .reader-wrap {
+.reader .reader-wrap {
   display: inline-flex;
   gap: 6px;
   color: var(--text-muted);
 }
 
-.artifact-reader .reader-wrap[aria-pressed="true"] {
+.reader .reader-wrap[aria-pressed="true"] {
   color: var(--text);
 }
 

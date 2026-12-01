@@ -1,52 +1,20 @@
-/* A handed-over Markdown file's outline (F-632): Outline at the top of the rendered text, held
-   there while the text scrolls under it, and its list of headings under it at the right. */
+/* Outline in the reader's head (F-632): its list of headings opens under the head, at its right,
+   over the text. */
 
+/* The button is one of the head's own controls; the list is placed against the whole head. */
 .reader-outline {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: flex;
-  justify-content: flex-end;
-  margin: 0 0 6px;
-  padding: 2px 0;
-  background: var(--bg-pane);
-  /* Covers the reader's own top padding, so no text shows above the row while it is held. */
-  box-shadow: 0 -8px 0 var(--bg-pane);
-  user-select: none;
+  display: contents;
 }
 
-/* Text scrolling under the row fades into it rather than being cut at its edge. */
-.reader-outline::after {
-  content: "";
-  position: absolute;
-  top: 100%;
-  right: 0;
-  left: 0;
-  height: 8px;
-  background: linear-gradient(var(--bg-pane), transparent);
-  pointer-events: none;
-}
-
-.reader-outline-button {
-  gap: 4px;
-  padding: 0 8px 0 12px;
-}
-
-.reader-outline-button .icon {
-  width: 14px;
-  height: 14px;
-  transform: rotate(90deg);
-}
-
-.reader-outline-button[aria-expanded="true"] .icon {
-  transform: rotate(-90deg);
+.files-head:has(.reader-outline-list) {
+  position: relative;
 }
 
 .reader-outline-list {
   position: absolute;
-  z-index: 1;
   top: calc(100% + 4px);
   right: 0;
+  z-index: 20;
   width: min(360px, 100%);
   min-width: 0;
   max-height: min(420px, 60vh);
@@ -90,11 +58,11 @@
 }
 
 /* A heading the outline jumped to has focus: a ring only when chosen from the keyboard. */
-.reader-outlined .reader-preview [tabindex="-1"]:focus {
+.reader-preview [tabindex="-1"]:focus {
   outline: none;
 }
 
-.reader-outlined .reader-preview [tabindex="-1"]:focus-visible {
+.reader-preview [tabindex="-1"]:focus-visible {
   border-radius: 4px;
   outline: 2px solid var(--accent-line);
   outline-offset: 2px;

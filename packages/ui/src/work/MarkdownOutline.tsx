@@ -1,12 +1,21 @@
-// A handed-over Markdown file's preview with its outline (F-632): one control, "Outline", over
-// the rendered text, that lists the headings as the reader drew them and jumps to one. It shows
-// only when the preview has two or more headings. The list is a menu: arrows move, Enter or Space
-// chooses, Escape or a press outside closes it with focus back on the control. Choosing a heading
-// scrolls it to the top of the reader and gives it focus. What is listed is in `outline.ts`.
+// Outline in the reader's head (F-632): one button, beside Find, that lists the headings of the
+// rendered Markdown as the reader drew them and jumps to one. It shows only while a preview with
+// two or more headings is drawn, in either reader (`ReaderFind.tsx` places it). The list is a
+// menu: arrows move, Enter or Space chooses, Escape or a press outside closes it with focus back
+// on the button. Choosing a heading scrolls it to the top of the reader and gives it focus. What
+// is listed is in `outline.ts`.
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ChevronIcon } from "../icons.tsx";
-import { Markdown } from "../Markdown.tsx";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { OutlineIcon } from "../icons.tsx";
 import {
   currentEntry,
   entryName,
@@ -30,19 +39,29 @@ function scrollerOf(from: HTMLElement): HTMLElement {
   return (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
 }
 
-/** Room between the control's row and a heading the outline jumped to, past the row's fade, in pixels. */
-const GAP = 10;
+/** Room between the top of the reader's view and a heading the outline jumped to, in pixels. */
+const GAP = 8;
 
 const reducedMotion = () =>
   globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
-/** The rendered Markdown, with Outline over it when it has two or more headings. */
-export function MarkdownOutline({ text }: { text: string }) {
-  const previewRef = useRef<HTMLDivElement>(null);
-  const [drawn, setDrawn] = useState<{ outline: Outline; elements: HTMLElement[] } | null>(null);
-  // Read from what the reader drew, once it is drawn: the headings it drew, as text.
+/**
+ * Outline for the reader's head while `on` (a rendered Markdown preview is drawn in `bodyRef`),
+ * read from the headings drawn there once they are drawn; null with fewer than two. `drawn`
+ * changes whenever the body is drawn from other text.
+ */
+export function useOutline({
+  bodyRef,
+  on,
+  drawn,
+}: {
+  bodyRef: RefObject<HTMLDivElement | null>;
+  on: boolean;
+  drawn: unknown;
+}): ReactNode {
+  const [found, setFound] = useState<{ outline: Outline; elements: HTMLElement[] } | null>(null);
   useLayoutEffect(() => {
-    const preview = previewRef.current;
+    const preview = on ? bodyRef.current?.querySelector<HTMLElement>(".reader-preview") : null;
     const elements = preview ? [...preview.querySelectorAll<HTMLElement>(HEADINGS)] : [];
     const outline = outlineOf(
       elements.map((element) => ({
@@ -50,37 +69,28 @@ export function MarkdownOutline({ text }: { text: string }) {
         text: element.textContent ?? "",
       })),
     );
-    setDrawn(outline ? { outline, elements } : null);
-  }, [text]);
-  return (
-    <div className="reader-outlined">
-      {drawn && (
-        <OutlineControl outline={drawn.outline} elements={drawn.elements} previewRef={previewRef} />
-      )}
-      <div className="reader-preview" ref={previewRef}>
-        <Markdown text={text} />
-      </div>
-    </div>
-  );
+    setFound(outline ? { outline, elements } : null);
+  }, [on, drawn, bodyRef]);
+  return found ? (
+    <OutlineControl outline={found.outline} elements={found.elements} bodyRef={bodyRef} />
+  ) : null;
 }
 
 /**
- * Where the reader scrolls, where its view begins (`GAP` under the control's row, once it holds at
- * the top) and the listed headings' elements; null before the preview is drawn.
+ * Where the reader scrolls, where its view begins (`GAP` under its top, and under Find's bar while
+ * it is held there) and the listed headings' elements; null before the body is drawn.
  */
-function placement(
-  preview: HTMLElement | null,
-  row: HTMLElement | null,
-  outline: Outline,
-  elements: HTMLElement[],
-) {
-  if (!preview) return null;
-  const scroller = scrollerOf(preview);
-  // Where the row is once it holds at the top, wherever it is drawn now.
+function placement(body: HTMLElement | null, outline: Outline, elements: HTMLElement[]) {
+  if (!body) return null;
+  const scroller = scrollerOf(body);
+  const find = body.closest(".reader")?.querySelector<HTMLElement>(".reader-find");
+  const held = find
+    ? find.offsetHeight + parseFloat(getComputedStyle(find).marginBottom || "0")
+    : 0;
   const top =
     scroller.getBoundingClientRect().top +
     parseFloat(getComputedStyle(scroller).paddingTop || "0") +
-    (row?.offsetHeight ?? 0) +
+    held +
     GAP;
   return { scroller, top, listed: outline.entries.map((entry) => elements[entry.at]) };
 }
@@ -97,32 +107,30 @@ const sectionAt = (placed: ReturnType<typeof placement>) =>
 function OutlineControl({
   outline,
   elements,
-  previewRef,
+  bodyRef,
 }: {
   outline: Outline;
   elements: HTMLElement[];
-  previewRef: React.RefObject<HTMLDivElement | null>;
+  bodyRef: RefObject<HTMLDivElement | null>;
 }) {
   const [open, setOpen] = useState(false);
   const [current, setCurrent] = useState<number | null>(null);
-  const rowRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const noteId = useId();
   const cut = outlineCut(outline);
 
-  const placed = () => placement(previewRef.current, rowRef.current, outline, elements);
+  const placed = () => placement(bodyRef.current, outline, elements);
 
   // While the list is open it keeps marking the section at the top, as the view moves.
   useEffect(() => {
-    const preview = previewRef.current;
-    if (!open || !preview) return;
-    const scroller = scrollerOf(preview);
-    const mark = () =>
-      setCurrent(sectionAt(placement(previewRef.current, rowRef.current, outline, elements)));
+    const body = bodyRef.current;
+    if (!open || !body) return;
+    const scroller = scrollerOf(body);
+    const mark = () => setCurrent(sectionAt(placement(bodyRef.current, outline, elements)));
     scroller.addEventListener("scroll", mark, { passive: true });
     return () => scroller.removeEventListener("scroll", mark);
-  }, [open, previewRef, outline, elements]);
+  }, [open, bodyRef, outline, elements]);
 
   // Opened, focus goes to the section marked, or else the first heading.
   useLayoutEffect(() => {
@@ -197,20 +205,20 @@ function OutlineControl({
   };
 
   return (
-    <div className="reader-outline" ref={rowRef}>
+    <span className="reader-outline">
       <button
         ref={buttonRef}
         type="button"
-        className="button reader-outline-button"
-        data-size="sm"
+        className="icon-button"
         data-variant="quiet"
+        aria-label="Outline"
+        title="Outline"
         aria-haspopup="menu"
         aria-expanded={open}
         data-testid="reader-outline"
         onClick={toggle}
       >
-        Outline
-        <ChevronIcon />
+        <OutlineIcon />
       </button>
       {open && (
         <ul
@@ -244,6 +252,6 @@ function OutlineControl({
           )}
         </ul>
       )}
-    </div>
+    </span>
   );
 }

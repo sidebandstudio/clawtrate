@@ -1,6 +1,9 @@
-// Find and Wrap lines in the reader of a file a bot handed over (F-629, F-630): the button in the
-// reader's head, ⌘F (Ctrl+F) while focus is in the reader, the Find bar over the text, and Wrap
-// lines for code and plain text. What finds and marks is in `reader-find.ts`.
+// Find, Wrap lines and Outline in the reader (F-629, F-630, F-632), the same in both readers: a
+// file a bot handed over (`ArtifactReader.tsx`) and a workspace file opened from Files
+// (`Reader.tsx`). The buttons in the reader's head, ⌘F (Ctrl+F) while focus is in the reader, the
+// Find bar over the text, and Wrap lines for code and plain text. Each reader says what its view
+// draws (`findScope`, `workspaceScope`); what finds and marks is in `reader-find.ts`, and Outline
+// in `MarkdownOutline.tsx`.
 
 import {
   useCallback,
@@ -13,15 +16,15 @@ import {
   type RefObject,
 } from "react";
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon, CloseIcon, SearchIcon } from "../icons.tsx";
-import type { ArtifactPhase } from "./ArtifactReader.tsx";
+import { useOutline } from "./MarkdownOutline.tsx";
 import {
   bringIntoView,
   findCount,
   findMatches,
-  findScope,
   isFindKey,
   PART_SHOWN,
   useWrapLines,
+  type FindScope,
   type Found,
 } from "./reader-find.ts";
 import "./reader-find.css";
@@ -39,9 +42,9 @@ const HighlightClass = (
 
 const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
 
-/** What the reader shows of Find and Wrap lines for the file open now. */
+/** What the reader shows of Find, Wrap lines and Outline for the file open now. */
 export type ReaderTools = {
-  /** The Find button for the reader's head; null when nothing drawn can be found. */
+  /** Outline and Find for the reader's head; null when neither applies to what is drawn. */
   button: ReactNode;
   /** Wrap lines and the Find bar, over the text; null when neither applies. */
   bar: ReactNode;
@@ -52,17 +55,20 @@ export type ReaderTools = {
 };
 
 export function useReaderTools({
-  content,
+  scope,
   view,
-  name,
+  drawn,
   bodyRef,
 }: {
-  content: Extract<ArtifactPhase, { status: "content" }> | null;
-  view: "preview" | "source";
-  name: string;
+  /** What the reader's view draws: `findScope` or `workspaceScope`. */
+  scope: FindScope | null;
+  /** The view open (Preview, Source, Changes). */
+  view: string;
+  /** What the body is drawn from: it changes whenever other text is drawn. */
+  drawn: unknown;
   bodyRef: RefObject<HTMLDivElement | null>;
 }): ReaderTools {
-  const scope = findScope(content, view, name);
+  const outline = useOutline({ bodyRef, on: scope?.outline === true, drawn });
   const [wrap, setWrap] = useWrapLines(scope?.lines ?? null);
   const [open, setOpen] = useState(false);
   const finding = open && scope !== null;
@@ -100,7 +106,7 @@ export function useReaderTools({
   };
 
   const shortcut = isMac() ? "⌘F" : "Ctrl+F";
-  const button = scope && (
+  const find = scope && (
     <button
       ref={buttonRef}
       type="button"
@@ -112,6 +118,12 @@ export function useReaderTools({
     >
       <SearchIcon />
     </button>
+  );
+  const button = (outline || find) && (
+    <>
+      {outline}
+      {find}
+    </>
   );
 
   const bar = scope && (scope.lines !== null || finding) && (

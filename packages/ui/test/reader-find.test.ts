@@ -6,7 +6,14 @@
 import { MAX_FIND_MATCHES, type ChatFile } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { contentPhase } from "../src/work/ArtifactReader.tsx";
-import { findCount, findScope, foldCase, isFindKey, PART_SHOWN } from "../src/work/reader-find.ts";
+import {
+  findCount,
+  findScope,
+  foldCase,
+  isFindKey,
+  PART_SHOWN,
+  workspaceScope,
+} from "../src/work/reader-find.ts";
 
 const file = (name: string, mimeType: string | null): ChatFile => ({
   artifactId: `artifact_managed_media_${name}`,
@@ -37,10 +44,12 @@ describe("F-629 F-630: what Find and Wrap lines are offered for", () => {
     expect(scope("trail_stats.py", "text/x-python", "x = 1\n")).toEqual({
       partial: false,
       lines: "code",
+      outline: false,
     });
     expect(scope("trip-notes.txt", "text/plain", "Saturday\n")).toEqual({
       partial: false,
       lines: "text",
+      outline: false,
     });
   });
 
@@ -48,10 +57,12 @@ describe("F-629 F-630: what Find and Wrap lines are offered for", () => {
     expect(scope("report.md", "text/markdown", "# Ridge\n")).toEqual({
       partial: false,
       lines: null,
+      outline: true,
     });
     expect(scope("report.md", "text/markdown", "# Ridge\n", "source")).toEqual({
       partial: false,
       lines: "code",
+      outline: false,
     });
   });
 
@@ -65,17 +76,65 @@ describe("F-629 F-630: what Find and Wrap lines are offered for", () => {
     expect(scope("ridge.html", "text/html", page, "source")).toEqual({
       partial: false,
       lines: "code",
+      outline: false,
     });
     expect(scope("legs.csv", "text/csv", "stop,km\nLake,0\n", "source")).toEqual({
       partial: false,
       lines: "text",
+      outline: false,
     });
   });
 
   it("F-629: a file the reader draws only the first part of is found in that part, and says so", () => {
     const long = Array.from({ length: 6_000 }, (_, n) => `line ${n}`).join("\n");
-    expect(scope("field-log.txt", "text/plain", long)).toEqual({ partial: true, lines: "text" });
+    expect(scope("field-log.txt", "text/plain", long)).toEqual({
+      partial: true,
+      lines: "text",
+      outline: false,
+    });
     expect(PART_SHOWN).toBe("In the part shown");
+  });
+});
+
+describe("F-629 F-630 F-632: a workspace file opened from Files has the same tools", () => {
+  const file = (text: string | null, mimeType = "text/plain", kind = "text") => ({
+    kind,
+    text,
+    mimeType,
+  });
+  it("F-629 F-630: a code file and a text file have Find and Wrap lines, each kind its own", () => {
+    expect(workspaceScope(file("x = 1\n", "text/x-python"), "source", "trail_stats.py")).toEqual({
+      partial: false,
+      lines: "code",
+      outline: false,
+    });
+    expect(workspaceScope(file("Saturday\n"), "source", "notes.txt")).toEqual({
+      partial: false,
+      lines: "text",
+      outline: false,
+    });
+  });
+
+  it("F-629 F-632: a Markdown file has Find and Outline in Preview, Find and Wrap lines in Source", () => {
+    const md = file("# Ridge\n", "text/markdown");
+    expect(workspaceScope(md, "preview", "report.md")).toEqual({
+      partial: false,
+      lines: null,
+      outline: true,
+    });
+    expect(workspaceScope(md, "source", "report.md")).toEqual({
+      partial: false,
+      lines: "code",
+      outline: false,
+    });
+  });
+
+  it("F-629 F-630 F-632: none in Changes, nor for a picture, a recording or a file with no text", () => {
+    expect(workspaceScope(file("x\n"), "changes", "notes.txt")).toBeNull();
+    expect(workspaceScope(file(null, "image/png", "image"), null, "ridge.png")).toBeNull();
+    expect(workspaceScope(file(null, "audio/wav", "audio"), null, "tone.wav")).toBeNull();
+    expect(workspaceScope(file(null), "source", "notes.txt")).toBeNull();
+    expect(workspaceScope(null, null, "ridge.pdf")).toBeNull();
   });
 });
 

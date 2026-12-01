@@ -25,6 +25,8 @@ import { downloadBytes } from "./download.ts";
 import type { Line } from "./highlight.ts";
 import { formatSize, limitSentence, shownFolder } from "./files-format.ts";
 import { parseNumberedDiff, parsePatch, patchCounts, type Hunk } from "./patch.ts";
+import { workspaceScope } from "./reader-find.ts";
+import { useReaderTools } from "./ReaderFind.tsx";
 
 /** Where the file is read from. */
 export type ReaderSource =
@@ -35,8 +37,6 @@ export type View = "preview" | "source" | "changes";
 
 const nameOf = (path: string) => path.split("/").pop() ?? path;
 const isMarkdown = (name: string) => /\.(md|markdown|mdx)$/i.test(name);
-/** Prose, for which "Wrap lines" is offered. */
-const isProse = (name: string) => /\.(md|markdown|mdx|txt|log|rst|adoc)$/i.test(name);
 
 /** How long "Updated just now" and a write that didn't finish stay. */
 const NOTE_MS = 4000;
@@ -78,7 +78,6 @@ export function Reader({
   const [loading, setLoading] = useState(true);
   const [loadedAt, setLoadedAt] = useState<number | null>(null);
   const [note, setNote] = useState<Note>(null);
-  const [wrap, setWrap] = useState(false);
   const [actionNote, setActionNote] = useState<string | null>(null);
   const shownRef = useRef<Shown | null>(null);
   useEffect(() => {
@@ -213,6 +212,12 @@ export function Reader({
   }
   const [view, setView] = useState<View | null>(initialView);
   const current: View | null = view && views.includes(view) ? view : (views[0] ?? null);
+  const tools = useReaderTools({
+    scope: workspaceScope(shown, current, name),
+    view: current ?? "",
+    drawn: shown,
+    bodyRef,
+  });
 
   const facts = shown?.facts ?? (outcome && "facts" in outcome ? outcome.facts : null);
 
@@ -242,7 +247,7 @@ export function Reader({
   };
 
   return (
-    <div className="reader" data-testid="file-reader">
+    <div className="reader" data-testid="file-reader" onKeyDown={(event) => tools.onKeyDown(event)}>
       <div className="files-head">
         <button
           type="button"
@@ -257,6 +262,7 @@ export function Reader({
         <h3 tabIndex={-1} ref={headingRef} title={name}>
           {name}
         </h3>
+        {tools.button}
         {shown && (
           <button
             type="button"
@@ -344,16 +350,7 @@ export function Reader({
           ))}
         </div>
       )}
-      {kind === "text" && isProse(name) && current === "source" && (
-        <button
-          type="button"
-          className="link-button reader-wrap"
-          aria-pressed={wrap}
-          onClick={() => setWrap((on) => !on)}
-        >
-          Wrap lines
-        </button>
-      )}
+      {tools.bar}
       <Outcome
         outcome={outcome}
         name={name}
@@ -397,7 +394,7 @@ export function Reader({
               <Markdown text={shown.text ?? ""} />
             </div>
           ) : kind === "text" ? (
-            <CodeView text={shown.text ?? ""} wrap={wrap} />
+            <CodeView text={shown.text ?? ""} wrap={tools.wrap} />
           ) : (
             <MediaView shown={shown} name={name} />
           )}
