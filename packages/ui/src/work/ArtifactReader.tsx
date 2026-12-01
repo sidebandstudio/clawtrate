@@ -60,6 +60,8 @@ import { formatSize } from "./files-format.ts";
 import type { Line } from "./highlight.ts";
 import { formatJson } from "./json.ts";
 import { DocxBody, readDocxOffThread, readDocxPhase } from "./docx/DocxBody.tsx";
+import { readXlsxOffThread, readXlsxPhase, XlsxBody } from "./xlsx/XlsxBody.tsx";
+import type { Workbook } from "./xlsx/xlsx.ts";
 import type { DocxDocument } from "./docx/docx.ts";
 import { foldHead } from "./head-fold.ts";
 import { MediaPlayer } from "./MediaPlayer.tsx";
@@ -145,6 +147,8 @@ export type ArtifactPhase =
       layout: Preview | null;
       /** A Word document's tree, once read (F-650). */
       docx?: DocxDocument;
+      /** A spreadsheet's workbook, once read (F-651). */
+      xlsx?: Workbook;
       /** Why a file with no preview has none, when it isn't just its kind. */
       why?: string;
     };
@@ -233,7 +237,9 @@ export async function readArtifact(
     const phase = contentPhase(file, read.mimeType || null, data);
     return phase.status === "content" && phase.body === "docx"
       ? readDocxPhase(phase, readDocxOffThread, current)
-      : phase;
+      : phase.status === "content" && phase.body === "xlsx"
+        ? readXlsxPhase(phase, readXlsxOffThread, current)
+        : phase;
   } catch (error) {
     return { status: "failed", message: error instanceof Error ? error.message : String(error) };
   }
@@ -332,8 +338,9 @@ export function ArtifactReader({
         pdfOpen !== null && pdfField && pdfClose
           ? { open: pdfOpen, fieldRef: pdfField, onClose: pdfClose }
           : null,
+      strip: wide,
     }),
-    [zoom, slot, version, request, pdfOpen, pdfField, pdfClose],
+    [zoom, slot, version, request, pdfOpen, pdfField, pdfClose, wide],
   );
 
   const copy = async () => {
@@ -1094,6 +1101,8 @@ export function ArtifactBodyView({
           <OpenablePicture url={url!} alt={name} onError={onCannotDraw} inPane />
         </div>
       );
+    case "xlsx":
+      return phase.xlsx ? <XlsxBody workbook={phase.xlsx} name={name} /> : null;
     case "docx":
       return phase.docx ? <DocxBody doc={phase.docx} drawn={String(phase.data.length)} /> : null;
     case "audio":

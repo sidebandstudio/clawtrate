@@ -36,6 +36,8 @@ export type ArtifactBody =
   | "picture"
   /** A Word document (`.docx`, `.docm`) that is a zip: read into a tree of plain kinds (F-650). */
   | "docx"
+  /** A spreadsheet (`.xlsx`, `.xlsm`) that is a zip: its sheets as tables (F-651). */
+  | "xlsx"
   | "audio"
   | "video"
   /** Anything else, and anything this device can't draw: its facts and Download. */
@@ -287,13 +289,14 @@ export function bodyOf(name: string, mimeType: string | null, bytes: Uint8Array)
   const byName = named !== kind && named !== "other" ? bodyAs(named, null, bytes) : "none";
   if (byName !== "none") return byName;
   const unknown = type === null || GENERIC_TYPES.has(type);
-  return unknown && kind !== "word" && textOf(bytes) !== null ? "code" : "none";
+  return unknown && kind !== "word" && kind !== "sheet" && textOf(bytes) !== null ? "code" : "none";
 }
 
 /** What the pane draws for a file of `kind` served as `type`, from whether its bytes are one. */
 function bodyAs(kind: Kind, type: string | null, bytes: Uint8Array): ArtifactBody {
   if (kind === "pdf" && looksLikePdf(bytes)) return "pdf";
   if (kind === "word") return looksLikeZip(bytes) ? "docx" : "none";
+  if (kind === "sheet") return looksLikeZip(bytes) ? "xlsx" : "none";
   // An SVG is a picture made of text: drawn only when its bytes are an SVG document.
   if (kind === "svg") {
     const text = textOf(bytes);

@@ -2,6 +2,7 @@
 // on every path; every number from the file is checked before it is used; every byte inflated is
 // charged as it comes; the XML's counts, depth and references are checked before anything is kept.
 import {
+  MAX_DOCX_CHARS,
   MAX_DOCX_READ_MS,
   MAX_DOCX_UNPACKED_BYTES,
   MAX_DOCX_XML_ATTRIBUTES,
@@ -17,7 +18,7 @@ import {
   readDocxOffThread,
   type DocxWorker,
 } from "../src/work/docx/DocxBody.tsx";
-import { DocxView } from "../src/work/docx/DocxView.tsx";
+import { DocxView, pictureAddresses } from "../src/work/docx/DocxView.tsx";
 import { formatNumber, intIn, readDocx, type Block } from "../src/work/docx/docx.ts";
 import { parseXml, XmlRefused } from "../src/work/docx/xml.ts";
 import { inflate, openZip } from "../src/work/docx/zip.ts";
@@ -293,4 +294,44 @@ describe("a Word document's pictures", () => {
     expect(doc.pictures.every((each) => each?.bytes.length === big.length)).toBe(true);
     expect(doc.left).toEqual([]);
   }, 60_000);
+});
+
+describe("a Word document's output, bounded as a whole", () => {
+  it("F-650: list numbers count against the document's characters", async () => {
+    // Each label is twenty numbers long; the body text fills the rest of the bound.
+    const numbering = `<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1000"/><w:numFmt w:val="decimal"/><w:lvlText w:val="${"%1".repeat(20)}"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>`;
+    const items = Array.from({ length: 2_000 }, () =>
+      para(run("i"), undefined, '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>'),
+    ).join("");
+    const body = para(run("x".repeat(MAX_DOCX_CHARS - 10_000))) + items;
+    const files = docxFiles({ body, deflate }).map((file) =>
+      file.name === "word/numbering.xml" ? { ...file, data: numbering } : file,
+    );
+    const doc = await readDocx(zip(files));
+    const labels = doc.blocks.flatMap((block) => (block.kind === "list" ? block.items : []));
+    const drawn =
+      MAX_DOCX_CHARS -
+      10_000 +
+      labels.reduce(
+        (n, item) =>
+          n +
+          item.label.length +
+          (item.content[0]?.kind === "text" ? item.content[0].text.length : 0),
+        0,
+      );
+    expect(drawn).toBeLessThanOrEqual(MAX_DOCX_CHARS);
+    expect(doc.cut).toBe(true);
+  }, 60_000);
+
+  it("F-650: a picture shown many times is one address on the page", () => {
+    const bytes = new Uint8Array([1, 2, 3]);
+    const picture = { type: "image/png", bytes };
+    let made = 0;
+    const addresses = pictureAddresses([picture, picture, null, picture], (type, data) => {
+      made += 1;
+      return `${type}:${data.length}`;
+    });
+    expect(addresses).toEqual(["image/png:3", "image/png:3", null, "image/png:3"]);
+    expect(made).toBe(1);
+  });
 });
