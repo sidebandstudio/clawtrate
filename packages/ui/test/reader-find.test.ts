@@ -66,6 +66,18 @@ describe("F-629 F-630: what Find and Wrap lines are offered for", () => {
     });
   });
 
+  it("F-629 F-632 F-650: a Word document, once read, has Find and Outline, and no Wrap lines", () => {
+    const phase = read("trail-report.docx", "text/plain", "x");
+    const docx = (cut: boolean) =>
+      ({ ...phase, body: "docx", docx: { cut } }) as unknown as Parameters<typeof findScope>[0];
+    expect(findScope(docx(false), "preview", "trail-report.docx")).toEqual({
+      partial: false,
+      lines: null,
+      outline: true,
+    });
+    expect(findScope(docx(true), "preview", "trail-report.docx")?.partial).toBe(true);
+  });
+
   it("F-629 F-630: neither for a picture, a PDF, a page's preview or a table's", () => {
     expect(scope("ridge.png", "image/png", PNG)).toBeNull();
     expect(scope("ridge.pdf", "application/pdf", "%PDF-1.4\n")).toBeNull();
