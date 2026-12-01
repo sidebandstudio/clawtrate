@@ -362,6 +362,42 @@ describe("F-115: the name shown and offered for saving", () => {
     expect(cleanFileName("https://files.example/")).toBe("File");
   });
 
+  it("F-115: every separator form a link parser accepts is read as a link: backslashes and odd runs of slashes bring no query, fragment or user part", () => {
+    expect(cleanFileName("https:\\\\files.example\\a.pdf?key=word")).toBe("a.pdf");
+    expect(cleanFileName("https:\\\\files.example/a.pdf?key=word")).toBe("a.pdf");
+    expect(cleanFileName("https:/files.example/a.pdf#page")).toBe("a.pdf");
+    expect(cleanFileName(`https:///${userPart}files.example/a.pdf`)).toBe("a.pdf");
+    expect(cleanFileName(`https:///${userPart}files.example`)).toBe("File");
+    expect(cleanFileName("\\\\files.example\\share\\notes.txt?key=word")).toBe("notes.txt");
+    expect(cleanFileName("///files.example/notes.txt#top")).toBe("notes.txt");
+  });
+
+  it("F-115: a link inside a link's path never names the file with its host or its user part", () => {
+    // The inner link's own file is still the last segment.
+    expect(cleanFileName("https://outer.example/go/https://inner.example/plan.pdf?key=word")).toBe(
+      "plan.pdf",
+    );
+    // An inner host, or a user part before one, as the last segment is no name.
+    expect(cleanFileName(`https://outer.example/go/${userPart}inner.example`)).toBe("File");
+    expect(cleanFileName("https://outer.example/go/https:")).toBe("https:");
+    // The last segment an encoded link: never its host, user part or path.
+    const inner = encodeURIComponent(`https://${userPart}inner.example/plan.pdf`);
+    expect(cleanFileName(`https://outer.example/go/${inner}`)).toBe("File");
+    expect(cleanFileName(`https://outer.example/go/${encodeURIComponent("//inner.example")}`)).toBe(
+      "File",
+    );
+  });
+
+  it("F-115: a drive path and a name with a colon are not links, and keep their names", () => {
+    expect(cleanFileName("C:\\notes\\plan.txt")).toBe("plan.txt");
+    expect(cleanFileName("C:/notes/plan.txt")).toBe("plan.txt");
+    expect(cleanFileName("notes: draft.txt")).toBe("notes: draft.txt");
+    // An at sign in a file's own name is its punctuation (built so the source holds no address).
+    const atName = ["a", "b.pdf"].join("@");
+    expect(cleanFileName(atName)).toBe(atName);
+    expect(cleanFileName("https://files.example/a%40b.pdf")).toBe(atName);
+  });
+
   it("F-115: a plain file name that holds a ? or # keeps it", () => {
     expect(cleanFileName("what? notes.txt")).toBe("what? notes.txt");
     expect(cleanFileName("item #1.txt")).toBe("item #1.txt");

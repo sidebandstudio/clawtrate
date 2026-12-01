@@ -548,26 +548,40 @@ function fitBytes(text: string, bytes: number): string {
 /** Control, format and separator characters and lone surrogates: never part of a name. */
 const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
 
-/** A name shaped like a link: a scheme and `//` (`https://`, `file://`, any other), or `//` alone. */
-const LINK = /^(?:[a-z][a-z\d+.-]*:)?\/\//i;
+/**
+ * A name shaped like a link: a scheme of two or more characters, `:`, and any run of `/` or `\`
+ * (`https://`, `https:\\`, `https:/`, `s3://`), or a leading run of two or more of them
+ * (`//host/…`, `\\server\…`). A drive (`C:\…`) has a one-letter scheme, and `notes: draft.txt`
+ * has no slash after its colon: neither is a link.
+ */
+const LINK = /^(?:[a-z][a-z\d+.-]+:[/\\]|[/\\]{2})/i;
+
+/** A candidate that is itself an address: it holds `://`, starts with `//`, or holds `user:pass@`. */
+const ADDRESS = /:\/\/|^[/\\]{2}|^[^@/\\]*:[^@/\\]*@/;
 
 /**
- * The last path segment of a link-shaped name, without its user part, query or fragment, decoded
- * when the decoded text names no folder; "" when the link has no path. The query and fragment are
- * cut before anything is decoded, so an encoded `%3F` or `%23` in a file's own name stays its name.
+ * The last segment of a link-shaped name's path, as the URL standard parses it, so no separator
+ * form can bring its host, user part, query or fragment into the name: decoded where the decoded
+ * text names no folder. "" when it doesn't parse, has no last segment, or is itself an address.
  */
 function linkSegment(link: string): string {
-  const rest = link.replace(LINK, "");
-  // The authority, the user part with it, ends at the first `/`, `?` or `#`: it is never the name.
-  const path = /[/?#]/.exec(rest);
-  if (!path || path[0] !== "/") return "";
-  const segment = rest.slice(path.index).split(/[?#]/)[0]!.split("/").at(-1) ?? "";
+  let url: URL;
   try {
-    const decoded = decodeURIComponent(segment);
-    return /[/\\]/.test(decoded) ? segment : decoded;
+    // A leading run of slashes has no scheme of its own: it is read as a link on any host.
+    url = /^[a-z]/i.test(link) ? new URL(link) : new URL(link, "https://link.invalid");
   } catch {
-    return segment;
+    return "";
   }
+  const raw = url.pathname.split(/[/\\]/).at(-1) ?? "";
+  if (!raw) return "";
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    // Kept as it came.
+  }
+  if (ADDRESS.test(raw) || ADDRESS.test(decoded)) return "";
+  return /[/\\]/.test(decoded) ? raw : decoded;
 }
 
 /**
