@@ -24,10 +24,11 @@ import {
 
 /** Why a source isn't drawn: a statement it doesn't read, or a bound it passes. */
 export class DiagramRefused extends Error {
-  readonly why: "parse" | "bound";
+  /** A statement it doesn't read; a bound it passes; a layout a person wouldn't draw. */
+  readonly why: "parse" | "bound" | "layout";
   /** The source's line it stopped at, counted from 1. */
   readonly line: number | null;
-  constructor(why: "parse" | "bound", line: number | null = null) {
+  constructor(why: "parse" | "bound" | "layout", line: number | null = null) {
     super(why);
     this.why = why;
     this.line = line;

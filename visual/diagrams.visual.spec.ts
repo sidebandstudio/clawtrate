@@ -15,10 +15,10 @@ const DEPLOY = "Sequence diagram between Build server, Registry and Home server"
 const open = (page: Page, theme: "dark" | "light" = "dark") =>
   openFixture(page, `scene=artifact-diagram&${OTTO_DISK}&panel=closed`, theme);
 const reader = (page: Page) => page.getByTestId("artifact-reader");
-const opener = (page: Page) =>
+const opener = (page: Page, name = REPORT) =>
   page
     .getByTestId("bot-file")
-    .filter({ has: page.getByText(REPORT, { exact: true }) })
+    .filter({ has: page.getByText(name, { exact: true }) })
     .locator(".bot-file-open");
 /** A drawn diagram's picture, by its text, once it has decoded. */
 async function drawn(page: Page, scope: ReturnType<Page["locator"]>, name: string) {
@@ -46,9 +46,44 @@ async function report(page: Page) {
   return picture;
 }
 
+/** The flowchart report open in the pane, its three flowcharts drawn. */
+async function flowcharts(page: Page) {
+  await opener(page, "disk-flowcharts.md").scrollIntoViewIfNeeded();
+  await opener(page, "disk-flowcharts.md").click();
+  await expect(reader(page)).toHaveAttribute("data-body", "markdown");
+  const md = reader(page).locator(".md");
+  await expect(md.locator(".md-diagram img")).toHaveCount(3);
+  await expect
+    .poll(() =>
+      md
+        .locator(".md-diagram img")
+        .evaluateAll((all: HTMLImageElement[]) =>
+          all.every((img) => img.complete && img.naturalWidth > 0),
+        ),
+    )
+    .toBe(true);
+  return md.locator(".md-diagram");
+}
+
 for (const size of [WIDE, PHONE]) {
   test.describe(`diagrams ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
+
+    for (const [at, name] of [
+      [0, "decision"],
+      [1, "pipeline"],
+      [2, "workers"],
+    ] as const)
+      test(`F-639: a flowchart, ${name}, drawn in the Work pane`, async ({ page }) => {
+        await open(page);
+        const drawnCharts = await flowcharts(page);
+        // The chart in the middle of the pane, whole where it fits.
+        await drawnCharts
+          .nth(at)
+          .evaluate((chart) => chart.scrollIntoView({ block: "center", inline: "nearest" }));
+        await rest(page);
+        await expect(page).toHaveScreenshot(`diagram-flow-${name}-dark-${size.name}.png`);
+      });
 
     test("F-639: a sequence diagram in a bot's message is drawn in it", async ({ page }) => {
       await open(page);
