@@ -10,6 +10,7 @@ import {
   isTooLargeToSave,
   MAX_DRAWN_PAGE_BYTES,
   MAX_MARKDOWN_NESTING,
+  pictureTypeOf,
   type ChatFile,
   type ClawtrateBridge,
 } from "@clawtrate/core";
@@ -622,7 +623,7 @@ export function ArtifactView({
       </div>
       {/* Its facts, one press away: what it is, its size, who sent it and when. */}
       <InfoCard id={factsId} block>
-        <ArtifactFacts file={file} sentAt={sentAt} bot={bot} />
+        <ArtifactFacts file={factsOf(file, phase)} sentAt={sentAt} bot={bot} />
       </InfoCard>
       <div className="reader-source-row">
         <p className="reader-source">
@@ -709,7 +710,7 @@ function ArtifactState({
   onDownload: () => void;
 }) {
   const name = file.name;
-  const facts = <ArtifactFacts file={file} sentAt={sentAt} />;
+  const facts = <ArtifactFacts file={factsOf(file, phase)} sentAt={sentAt} />;
   switch (phase.status) {
     case "loading":
       return (
@@ -785,6 +786,13 @@ function ArtifactState({
       );
   }
 }
+
+/**
+ * The file as its facts name it: once its bytes are read, with the type they came as, so the
+ * facts' Type says what the body was drawn from (the message's type until then).
+ */
+export const factsOf = (file: ChatFile, phase: ArtifactPhase): ChatFile =>
+  phase.status === "content" && phase.mimeType ? { ...file, mimeType: phase.mimeType } : file;
 
 /** Name, Type, Size and Sent, as the facts block of Details draws them. */
 function ArtifactFacts({
@@ -996,11 +1004,14 @@ export function ArtifactBodyView({
   const lines = coloured?.text === text ? coloured.lines : undefined;
   const url = useMemo(
     () =>
-      body === "picture" || body === "audio" || body === "video"
-        ? bytesAddress(mimeType, data)
-        : body === "svg"
-          ? bytesAddress("image/svg+xml", data)
-          : null,
+      body === "picture"
+        ? // Drawn as the type its bytes are, which may not be the type it came as.
+          bytesAddress(pictureTypeOf(data) ?? mimeType, data)
+        : body === "audio" || body === "video"
+          ? bytesAddress(mimeType, data)
+          : body === "svg"
+            ? bytesAddress("image/svg+xml", data)
+            : null,
     [body, mimeType, data],
   );
   const note = cut && (
