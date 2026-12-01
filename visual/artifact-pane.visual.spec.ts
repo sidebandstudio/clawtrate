@@ -250,16 +250,17 @@ test.describe("artifact pane behaviour", () => {
     await expect(page.getByText("Showing the file in the chat")).toBeAttached();
   });
 
-  test("F-307: the head's words: the file, its type and size, who sent it, Download and Copy", async ({
+  test('F-307: the head\'s words: the file, Show in chat, its facts behind its "i", Download and Copy', async ({
     page,
   }) => {
     await open(page);
     await show(page, "disk_sizes.py", "content", "code");
     await expect(reader(page).getByRole("heading", { name: "disk_sizes.py" })).toBeVisible();
-    await expect(reader(page).locator(".reader-meta")).toHaveText(/^Code · \d+ B$/);
-    await expect(reader(page).locator(".reader-source")).toHaveText(
-      /^Sent by Otto at .+Show in chat$/,
-    );
+    await expect(reader(page).locator(".reader-source")).toHaveText("Show in chat");
+    // Its facts behind its "i".
+    await reader(page).getByRole("button", { name: "About disk_sizes.py" }).click();
+    await expect(reader(page).locator(".info-tip-card")).toContainText(/Type\s*Code/);
+    await expect(reader(page).locator(".info-tip-card")).toContainText(/Sent\s*By Otto, /);
     await expect(
       reader(page).getByRole("button", { name: "Download disk_sizes.py" }),
     ).toBeVisible();

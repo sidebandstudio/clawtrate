@@ -115,6 +115,7 @@
     - button "Request access"
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - heading "Otto" [level=2]
   - button "About changing Otto's name"
@@ -127,12 +128,14 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "trail-tone.wav" [level=3]
+    - button "About trail-tone.wav"
     - button "Download trail-tone.wav"
     - button "Show in the whole window"
-    - paragraph: Recording · 12 KB
     - paragraph:
-      - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
+    - button "Previous file"
+    - text: 12 of 14
+    - button "Next file"
     - button "Playback speed, 1×": 1×
   - status
 - status

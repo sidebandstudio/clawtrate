@@ -94,23 +94,31 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "loop-stops.csv" [level=3]
+    - button "About loop-stops.csv"
     - button "Download loop-stops.csv"
     - button "Copy the text of loop-stops.csv"
     - button "Show in the whole window"
-    - paragraph: CSV · 219 B
     - paragraph:
-      - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
+    - button "Previous file"
+    - text: 7 of 14
+    - button "Next file"
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"
+    - textbox "Filter rows"
+    - status: 5 rows
     - table "loop-stops.csv":
       - rowgroup:
         - row "stop km climb_m note":
-          - columnheader "stop"
-          - columnheader "km"
-          - columnheader "climb_m"
-          - columnheader "note"
+          - columnheader "stop":
+            - button "stop"
+          - columnheader "km":
+            - button "km"
+          - columnheader "climb_m":
+            - button "climb_m"
+          - columnheader "note":
+            - button "note"
       - rowgroup:
         - row "Lake car park 0 0 Water, toilets":
           - cell "Lake car park"

@@ -100,6 +100,7 @@
     - button "Request access"
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - heading "Otto" [level=2]
   - button "About changing Otto's name"
@@ -112,14 +113,16 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "ridge-loop.html" [level=3]
+    - button "About ridge-loop.html"
     - button "Find in this file"
     - button "Download ridge-loop.html"
     - button "Copy the text of ridge-loop.html"
     - button "Show in the whole window"
-    - paragraph: HTML · 1.2 KB
     - paragraph:
-      - text: Sent by Otto at 5:20 PM
       - button "Show in chat"
+    - button "Previous file" [disabled]
+    - text: 1 of 5
+    - button "Next file"
     - tablist "View":
       - tab "Preview"
       - tab "Source" [selected]

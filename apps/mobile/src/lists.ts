@@ -15,7 +15,7 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { gatewayOwnsUnread } from "./presentation/access.ts";
-import { arrange, fromSidebar, type RosterPrefs } from "./presentation/arrangement.ts";
+import { arrange, fromSidebar, type RosterPrefs } from "../../../packages/ui/src/arrangement.ts";
 import {
   botLabel,
   botPreview,
@@ -138,10 +138,22 @@ export function botRow(
   };
 }
 
+/** Home keeps the gateway's order once someone has set one. */
+export function homeArrangement(
+  state: ClawtrateState,
+  kept: string | null,
+  arrangement: SidebarPrefs | null,
+) {
+  const prefs = arrangement
+    ? fromSidebar(arrangement, arrangement.order.length ? "manual" : "recent")
+    : DEFAULT_PREFS;
+  return arrange(listedBots(state, kept), listedTasks(state, kept), prefs);
+}
+
 /**
  * Home: pinned bots as tiles, then the rows, then the user's sections, in the
  * arrangement shown (`arrangement`: the gateway's for its user by default, or
- * this phone's own, components/BotActions.tsx), ordered by recent activity.
+ * this phone's own, components/BotActions.tsx).
  * Hidden bots are apart, for the foot. Not listed, as on the desktop (F-562), is
  * the gateway's own bot while another exists and "Show the gateway's own bot"
  * is off: it comes back while one of its tasks waits on the person, and stays
@@ -154,8 +166,7 @@ export function homeModel(
   kept: string | null = null,
   arrangement: SidebarPrefs | null = state.sidebar?.prefs ?? null,
 ): HomeModel {
-  const prefs = arrangement ? fromSidebar(arrangement, "recent") : DEFAULT_PREFS;
-  const arranged = arrange(listedBots(state, kept), listedTasks(state, kept), prefs);
+  const arranged = homeArrangement(state, kept, arrangement);
   const unreadSeen = unreadSeenOnPhone(state, seen);
   const row = (bot: Bot) => botRow(state, bot, seen, now, unreadSeen);
   return {

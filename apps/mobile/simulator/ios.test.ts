@@ -2193,6 +2193,114 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-624: iPhone Home reads the shared bot order and keeps each row or tile move on the gateway", async () => {
+    const other = await operator("Clawtrate bot order check", ["operator.read", "operator.write"]);
+    onTestFinished(() => other.close());
+    const read = async () => {
+      const held = await other.request<{ entries?: Record<string, unknown> }>("users.prefs.get", {
+        keys: [SIDEBAR_PREF_KEY],
+      });
+      return held.entries?.[SIDEBAR_PREF_KEY] ?? null;
+    };
+    const keep = async (value: unknown, expected: unknown) => {
+      const answer = await other.request<{ status?: string }>("users.prefs.set", {
+        entries: { [SIDEBAR_PREF_KEY]: value },
+        expectedEntries: { [SIDEBAR_PREF_KEY]: expected },
+      });
+      expect(answer.status).toBe("ok");
+    };
+    const before = await read();
+    const seeded = {
+      pins: ["otto", MAIN_BOT],
+      order: ["pip", "marlow"],
+      sections: [],
+      hidden: [],
+      rev: (parseSidebar(before).rev ?? 0) + 1,
+    };
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    onTestFinished(() => front.close());
+    await keep(seeded, before);
+    try {
+      launch({ fresh: true, devGateway: front.url });
+      await steps("bot-order-connect", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      await until("the app's pairing request", async () =>
+        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+      );
+      devGateway("approve");
+      const pip = { id: "bot-pip" };
+      const marlow = { id: "bot-marlow" };
+      const otto = { id: "pin-otto" };
+      const juniper = { id: `pin-${MAIN_BOT}` };
+      await steps("bot-order-home", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor(pip, 60_000),
+        see(otto),
+        see(juniper),
+      ]);
+      if (process.env.CLAWTRATE_IOS_FORM === "duo") {
+        const seen = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1);
+        expect(seen?.bar === "left" || seen?.bar === "right").toBe(true);
+      }
+      const precedes = async (first: string, second: string, axis: "x1" | "y1") => {
+        const at = await layout();
+        expect(at.get(first)?.[0]?.[axis], first).toBeLessThan(at.get(second)?.[0]?.[axis] ?? -1);
+      };
+      await precedes(pip.id, marlow.id, "y1");
+      await precedes(otto.id, juniper.id, "x1");
+      await shoot("bot-order-before");
+
+      await steps("bot-order-move-row", [{ longPressOn: pip }, waitFor("Move down", 10_000)]);
+      await shoot("bot-order-row-menu");
+      await steps("bot-order-choose-down", [tap("Move down"), waitGone("Move down", 10_000)]);
+      const moved = await until("the phone's row move on the gateway", async () => {
+        const value = parseSidebar(await read());
+        return value.rev === seeded.rev + 1 ? value : undefined;
+      });
+      expect(moved.order.slice(0, 2)).toEqual(["marlow", "pip"]);
+      expect(moved.pins).toEqual(seeded.pins);
+      await precedes(marlow.id, pip.id, "y1");
+
+      await steps("bot-order-move-tile", [
+        { longPressOn: juniper },
+        waitFor("Move up", 10_000),
+        tap("Move up"),
+        waitGone("Move up", 10_000),
+      ]);
+      const next = await until("the phone's pinned move on the gateway", async () => {
+        const value = parseSidebar(await read());
+        return value.rev === seeded.rev + 2 ? value : undefined;
+      });
+      expect(next.pins).toEqual([MAIN_BOT, "otto"]);
+      expect(next.order).toEqual(moved.order);
+      await precedes(juniper.id, otto.id, "x1");
+      await shoot("bot-order-after");
+
+      textSize("accessibility-extra-extra-extra-large");
+      await shoot("bot-order-large-text-home");
+      await steps("bot-order-large-text", [
+        waitFor(otto),
+        { longPressOn: otto },
+        waitFor("Move up", 10_000),
+      ]);
+      await shoot("bot-order-large-text-menu");
+      await steps("bot-order-move-at-largest", [tap("Move up"), waitGone("Move up", 10_000)]);
+      const largest = await until("the phone's move at the largest text size", async () => {
+        const value = parseSidebar(await read());
+        return value.rev === seeded.rev + 3 ? value : undefined;
+      });
+      expect(largest.pins).toEqual(seeded.pins);
+      expect(largest.order).toEqual(moved.order);
+    } finally {
+      textSize("large");
+      await keep(before, await read());
+    }
+  });
+
   it("F-230 F-507: Add gateway offers setup codes and returns to Gateways", async () => {
     const raw = Buffer.from(
       JSON.stringify({
@@ -3727,11 +3835,12 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-115: on iPhone, tapping a PDF opens the system preview and closing it returns to the chat", async () => {
+  it("F-115: on iPhone, tapping a PDF from chat or Task info opens the reader with file information and Close returns to its opener", async () => {
     const own = await gatewayTask("pip", "Preview check");
     const front = await protectedFront(Number(new URL(env.gateway).port));
     const pdf = { id: "bot-file-info", text: "reviews-draft\\.pdf.*" };
     const close = { id: "document-preview-close" };
+    const info = { id: "document-preview-info" };
     const ask = (directive: string): Step[] => [
       typeInto("composer-field", directive),
       tap({ id: "send" }),
@@ -3757,9 +3866,30 @@ describe("the iOS app", () => {
         still,
         tap(pdf),
         waitFor(close, 60_000),
+        waitFor("PDF.*"),
+        waitFor("Lake loop review"),
+        notSee("reviews-draft.*"),
+      ]);
+      await shoot("pdf-reader");
+      await steps("preview-file-info-and-return", [
+        tap(info),
+        waitFor("Done"),
+        see("(?s).*reviews-draft\\.pdf.*"),
+        tap("Done"),
+        waitFor(close),
         tap(close),
         waitFor(pdf, 30_000),
+        tap({ id: "title-pill" }),
+        waitFor({ id: "task-handed-over-files" }),
+        scrollTo(pdf, "DOWN"),
+        tap(pdf),
+        waitFor(close),
+        see("PDF.*"),
+        tap(close),
+        waitFor({ id: "task-handed-over-files" }),
+        waitFor(pdf, 30_000),
       ]);
+      await shoot("handed-over-files");
     } finally {
       await front.close();
       await gatewayCall("sessions.delete", { key: own.key, deleteTranscript: true }).catch(

@@ -115,6 +115,7 @@
     - button "Request access"
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - heading "Otto" [level=2]
   - button "About changing Otto's name"
@@ -127,14 +128,16 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "nested.json" [level=3]
+    - button "About nested.json"
     - button "Find in this file"
     - button "Download nested.json"
     - button "Copy the text of nested.json"
     - button "Show in the whole window"
-    - paragraph: JSON · 148 B
     - paragraph:
-      - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
+    - button "Previous file"
+    - text: 10 of 14
+    - button "Next file"
     - button "Wrap lines"
     - paragraph: "This file is shown as its source: it nests deeper than 64 levels, more than the preview lays out."
     - text: "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[\"bottom\"]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]"

@@ -36,11 +36,11 @@ function setup() {
 }
 
 describe("F-115 document previews", () => {
-  it("hands only the exact bytes and cleaned name to the system", async () => {
+  it("hands the exact bytes, cleaned name and known time to the system", async () => {
     const { native, previews, opened } = setup();
     const name = "../../elsewhere\\re\u202Eport.pdf";
-    const open = previews.open(name, bytes, createViewer());
-    expect(native.open).toHaveBeenCalledWith("preview", "report.pdf", "AP8g");
+    const open = previews.open(name, bytes, createViewer(), "Sent Today 9:30 AM");
+    expect(native.open).toHaveBeenCalledWith("preview", "report.pdf", "AP8g", "Sent Today 9:30 AM");
     opened.resolve("unsupported");
     await expect(open).resolves.toBe("unsupported");
     await expect(previews.thumbnail(name, bytes)).resolves.toBe("data:image/png;base64,png");

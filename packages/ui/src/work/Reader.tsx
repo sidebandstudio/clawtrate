@@ -1,6 +1,7 @@
 // The reader (work-pane.md, sections 6 to 9): a file's name, its facts, its
 // views, and every state the gateway's limits produce, each with its reason.
 
+import { useReading } from "./reading.ts";
 import {
   toBase64,
   fileChanges,
@@ -27,6 +28,7 @@ import { formatSize, limitSentence, shownFolder } from "./files-format.ts";
 import { parseNumberedDiff, parsePatch, patchCounts, type Hunk } from "./patch.ts";
 import { workspaceScope } from "./reader-find.ts";
 import { useReaderTools } from "./ReaderFind.tsx";
+import { useFileWhere, useReadPlace } from "./useReadPlace.ts";
 
 /** Where the file is read from. */
 export type ReaderSource =
@@ -72,6 +74,8 @@ export function Reader({
   announce: (text: string) => void;
   headingRef: React.RefObject<HTMLHeadingElement | null>;
 }) {
+  // While it is open, the docked pane is at its reading width (#1370).
+  useReading();
   const name = nameOf(source.path);
   const [shown, setShown] = useState<Shown | null>(null);
   const [outcome, setOutcome] = useState<FileRead | null>(null);
@@ -210,7 +214,14 @@ export function Reader({
     views.push("source");
     if (changes.length > 0 || checkout) views.push("changes");
   }
-  const [view, setView] = useState<View | null>(initialView);
+  // Where it was read last in this session, and in which view (F-634).
+  const [view, setView] = useReadPlace(
+    useFileWhere(bridge, source),
+    null,
+    initialView,
+    shown?.hash ?? null,
+    bodyRef,
+  );
   const current: View | null = view && views.includes(view) ? view : (views[0] ?? null);
   const tools = useReaderTools({
     scope: workspaceScope(shown, current, name),
