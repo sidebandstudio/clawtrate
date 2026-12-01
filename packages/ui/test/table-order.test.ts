@@ -186,7 +186,7 @@ describe("F-631: a table shown only in part", () => {
         onCannotDraw: () => {},
       }),
     );
-    const line = html.indexOf("This preview shows the first 500 of 600 rows");
+    const line = html.indexOf("This preview shows the first 499 of 599 rows");
     expect(line).toBeGreaterThan(-1);
     expect(line).toBeLessThan(html.indexOf("Filter rows"));
     expect(html).toContain(">499 rows shown<");

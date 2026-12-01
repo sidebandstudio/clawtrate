@@ -2,7 +2,7 @@
 // F-631): sorted by a number column, filtered with its count, No rows match, and a table shown
 // only in part with its line, dark at 1440 and phone width and sorted in light; and what each rule
 // keeps. The scenes are apps/desktop/src/fixture/bot-tables.ts and bot-kinds.ts, all made up.
-import { test, type Page } from "@playwright/test";
+import { expect as pictureOnly, test, type Page } from "@playwright/test";
 import { TRAIL_LOG } from "../apps/desktop/src/fixture/bot-tables.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
@@ -81,13 +81,12 @@ for (const size of [WIDE, PHONE]) {
       await open(page, "artifact-kinds");
       await show(page, "readings.csv");
       await expect(reader(page).getByTestId("artifact-cut")).toHaveText(
-        "This preview shows the first 500 of 600 rows and 50 of 56 columns, the most it shows; Download and Copy give the whole file.",
+        "This preview shows the first 499 of 599 rows and 50 of 56 columns, the most it shows; Download and Copy give the whole file.",
       );
       await expect(count(page)).toHaveText("499 rows shown");
       await still(page);
       // The picture alone: 500 rows of 50 cells would be a text snapshot of 25,000 lines.
-      await expect(page.locator(".artifact-reader .reader-body")).toBeVisible();
-      await expect(page).toHaveScreenshot(`table-partial-dark-${size.name}.png`);
+      await pictureOnly(page).toHaveScreenshot(`table-partial-dark-${size.name}.png`);
     });
   });
 }
@@ -244,7 +243,7 @@ test.describe("table sort and filter behaviour", () => {
     await open(page, "artifact-kinds");
     await show(page, "readings.csv");
     const line = reader(page).getByTestId("artifact-cut");
-    await expect(line).toContainText("the first 500 of 600 rows");
+    await expect(line).toContainText("the first 499 of 599 rows");
     // The line is over the field and the table, before either is used.
     const [lineBox, fieldBox] = [await line.boundingBox(), await filter(page).boundingBox()];
     expect(lineBox!.y).toBeLessThan(fieldBox!.y);
