@@ -23,6 +23,12 @@ export type HeldQuote = Quote & { id: string };
 const NONE: readonly HeldQuote[] = [];
 /** At most `MAX_QUOTED_DRAFTS` places, each with its session's id, when known, and its passages. */
 const held = new Map<string, { session: string | undefined; quotes: readonly HeldQuote[] }>();
+/**
+ * Places whose passages are on their way in a send, one send at a time each. Kept here, not in a
+ * composer, so leaving the task and coming back can't start a second while the first is out:
+ * what a failed send brings back and what was added meanwhile then never pass twice the bound.
+ */
+const sending = new Set<string>();
 /** The composers and the shell, while they are shown. */
 const listeners = new Set<(added: QuotePlace | null) => void>();
 let made = 0;
@@ -82,11 +88,25 @@ export function removeQuote(place: QuotePlace, id: string): void {
     );
 }
 
-/** Take every passage in `place` to send it: none are left there. */
-export function takeQuotes(place: QuotePlace): readonly HeldQuote[] {
+/**
+ * Take every passage in `place` to send it: none are left there. Null, and nothing taken, while a
+ * send of this place's passages is still on its way; `settleQuotes` ends it.
+ */
+export function takeQuotes(place: QuotePlace): readonly HeldQuote[] | null {
+  const key = keyOf(place);
   const now = quotesAt(place);
-  if (now.length > 0) store(place, NONE, false);
+  if (!key || now.length === 0) return now;
+  if (sending.has(key)) return null;
+  sending.add(key);
+  store(place, NONE, false);
   return now;
+}
+
+/** A send from `place` has settled: `back`, if it didn't go, are its passages, put back. */
+export function settleQuotes(place: QuotePlace, back: readonly HeldQuote[] = []): void {
+  const key = keyOf(place);
+  if (key) sending.delete(key);
+  putQuotesBack(place, back);
 }
 
 /**

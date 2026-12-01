@@ -21,7 +21,7 @@ import {
   dropQuotes,
   recalled,
   onQuotes,
-  putQuotesBack,
+  settleQuotes,
   quotesAt,
   removeQuote,
   takeQuotes,
@@ -91,7 +91,7 @@ describe("Ask about this", () => {
     const place = placeOf();
     addQuote(place, passage("Photos: 212 GB", "line 3"));
     addQuote(place, { ...passage("total += size", "line 7"), title: "disk_sizes.py" });
-    const quoted = takeQuotes(place);
+    const quoted = takeQuotes(place)!;
     expect(composedText([], quoted, " Why so large? ")).toBe(
       [
         '> Quoting "disk-report.md", line 3:',
@@ -234,18 +234,18 @@ describe("Ask about this", () => {
     // The same gateway again: the same passages.
     expect(texts({ gatewayId: place.gatewayId, taskKey: place.taskKey })).toEqual(["one", "two"]);
     // A send that didn't go puts its passages back in front of one added since.
-    const sent = takeQuotes(place);
+    const sent = takeQuotes(place)!;
     addQuote(place, passage("three"));
-    putQuotesBack(place, sent);
+    settleQuotes(place, sent);
     expect(texts(place)).toEqual(["one", "two", "three"]);
   });
 
   it("keeps every quote when a full send fails while more were added, and says how many to remove", () => {
     const place = placeOf();
     for (let at = 0; at < MAX_QUOTES; at += 1) addQuote(place, passage(`sent ${at}`));
-    const sent = takeQuotes(place);
+    const sent = takeQuotes(place)!;
     for (let at = 0; at < 3; at += 1) addQuote(place, passage(`new ${at}`));
-    putQuotesBack(place, sent);
+    settleQuotes(place, sent);
     expect(texts(place)).toEqual([...sent.map((quote) => quote.text), "new 0", "new 1", "new 2"]);
     // Nothing more can be added, and the message can't go until three are removed.
     expect(addQuote(place, passage("one more"))).toBe("full");
@@ -259,6 +259,28 @@ describe("Ask about this", () => {
       `<p class="quote-note" data-tone="danger" data-testid="quote-refusal">${refusal}</p>`,
     );
     expect(quotesRefusal([], sent)).toBeNull();
+  });
+
+  it("sends one message's quotes at a time, so failed sends across a task switch drop nothing (#1513)", () => {
+    const place = placeOf();
+    const added: string[] = [];
+    const add = (text: string) => {
+      if (addQuote(place, passage(text)) === "added") added.push(text);
+    };
+    for (let at = 0; at < MAX_QUOTES; at += 1) add(`first ${at}`);
+    const first = takeQuotes(place)!;
+    // Away and back, the composer is new; five more, and Send again while the first is out.
+    for (let at = 0; at < MAX_QUOTES; at += 1) add(`second ${at}`);
+    const second = takeQuotes(place);
+    for (let at = 0; at < 3; at += 1) add(`third ${at}`);
+    // Both sends fail.
+    settleQuotes(place, first);
+    if (second) settleQuotes(place, second);
+    // Every passage that was taken in is still there.
+    expect([...texts(place)].sort()).toEqual([...added].sort());
+    // The second was held back while the first was out, and goes once it has settled.
+    expect(second).toBeNull();
+    expect(takeQuotes(place)).toHaveLength(2 * MAX_QUOTES);
   });
 
   it("tells the composer and the pane where a passage was added, and forgets the places left longest past the bound", () => {

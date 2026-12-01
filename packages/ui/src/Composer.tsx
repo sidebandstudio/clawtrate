@@ -52,9 +52,9 @@ import { OpenableAttachment } from "./PictureViewer.tsx";
 import {
   bringBack,
   onQuotes,
-  putQuotesBack,
   recalled,
   removeQuote,
+  settleQuotes,
   takeQuotes,
   useQuotes,
 } from "./quotes.ts";
@@ -441,10 +441,19 @@ export function Composer({
           return;
         }
       }
+      // One send of this task's quotes at a time, even across leaving the task and coming back.
+      const quoted = takeQuotes(place);
+      if (quoted === null) {
+        onNotice({
+          title: "This message is still in the composer.",
+          reason:
+            "The composer is still handing off the previous message. Send this draft again when it finishes.",
+        });
+        return;
+      }
       submitting.current = true;
       const words = text;
       const chips = tokens;
-      const quoted = takeQuotes(place);
       const body = composedText(chips, quoted, words);
       const taken = files;
       const attachmentIds = taken.flatMap((file) => (file.info ? [file.info.id] : []));
@@ -483,13 +492,14 @@ export function Composer({
         });
         setFiles((current) => [...taken, ...current]);
         setTokens((current) => [...chips, ...current]);
-        putQuotesBack(place, quoted);
+        settleQuotes(place, quoted);
         onNotice({
           title: how === "new-task" ? "Couldn't start a new task." : "Couldn't send this message.",
           reason: error instanceof Error ? error.message : String(error),
         });
       } finally {
         submitting.current = false;
+        settleQuotes(place);
       }
     },
     [
