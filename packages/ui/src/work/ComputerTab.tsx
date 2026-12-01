@@ -125,10 +125,12 @@ export function ComputerTab(props: ComputerTabProps) {
   // Shown, the tab shows the computer by itself (#1453): the view starts once for each showing,
   // watching only. Leaving the tab, the task or the window, or closing the pane, ends it; a view
   // that ended or failed is started again only by Try again.
+  // A new showing of the tab, or another task, starts it again; a reconnect, which gives the tab a
+  // new viewer, does not.
   const autoStarted = useRef(false);
   useEffect(() => {
     autoStarted.current = false;
-  }, [viewer, taskKey, shown]);
+  }, [taskKey, shown]);
   useEffect(() => {
     // Only while the tab is in front of the person and its pane is about this task: leaving
     // clears the pane's view, and that never starts watching again.

@@ -52,6 +52,12 @@ export function folderWords(path: string, botName: string): string {
   return shownFolder(path) === null ? `${botName}'s workspace` : path;
 }
 
+/** The folder in mono only when it is a path; the bot's workspace is words. */
+function FolderWords({ path, botName }: { path: string; botName: string }) {
+  const words = folderWords(path, botName);
+  return words === path ? <span className="mono m-path">{path}</span> : <span>{words}</span>;
+}
+
 /** Each part of where a bot runs, as far as its own read has answered. */
 export type Placement = { [P in PlacementPart]: Read<PlacementParts[P]> };
 
@@ -835,7 +841,7 @@ export function RunsOnPage({
           {shown(workspace, ({ workspace: path }) =>
             path ? (
               <>
-                <span className="mono m-path">{folderWords(path, botName)}</span>{" "}
+                <FolderWords path={path} botName={botName} />{" "}
                 <CopyValue value={path} label="Copy folder" />
               </>
             ) : (
@@ -1204,7 +1210,7 @@ function WorkspaceForm({
         {current ? (
           <>
             {" "}
-            Now: <span className="mono m-path">{folderWords(current, botName)}</span>
+            Now: <FolderWords path={current} botName={botName} />
           </>
         ) : null}
       </label>
