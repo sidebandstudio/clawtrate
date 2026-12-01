@@ -205,14 +205,17 @@ export function contentPhase(
     layout: json?.status === "formatted" ? json.preview : null,
     // A Word document or a spreadsheet whose bytes are no zip says so in its own words, as one
     // that can't be read.
-    ...(body === "none" ? unreadableWhy(kindOf(file.name, type)) : {}),
+    ...(body === "none" ? unreadableWhy(kindOf(file.name, type), kindOf(file.name, null)) : {}),
   };
 }
 
-/** The sentence an Office file that can't be read gives, by its kind; none for another kind. */
-function unreadableWhy(kind: Kind): { why: string } | Record<string, never> {
-  if (kind === "word") return { why: DOCX_WORDS.unreadable };
-  if (kind === "sheet") return { why: XLSX_WORDS.unreadable };
+/**
+ * The sentence an Office file that can't be read gives, by its kind, or by its name's when the
+ * type it was served as says otherwise (`report.docx` served as a picture); none for another kind.
+ */
+function unreadableWhy(kind: Kind, named: Kind): { why: string } | Record<string, never> {
+  if (kind === "word" || named === "word") return { why: DOCX_WORDS.unreadable };
+  if (kind === "sheet" || named === "sheet") return { why: XLSX_WORDS.unreadable };
   return {};
 }
 

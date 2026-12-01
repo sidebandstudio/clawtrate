@@ -87,6 +87,8 @@ type Style = {
   basedOn: string | null;
   outline: number | null;
   num: { id: string; level: number } | null;
+  /** Whether a paragraph in it starts a page; null where the style doesn't say. */
+  pageBefore: boolean | null;
 };
 type Level = { format: string; text: string; start: number };
 
@@ -435,11 +437,16 @@ class Builder {
     const pieces: Inline[][] = [[]];
     this.inlines(p, {}, pieces);
     const out: ReturnType<Builder["paragraph"]> = [];
-    // A paragraph set to start a page starts one, after what came before it.
-    if (isOn(child(pPr, "w:pageBreakBefore")) && this.blocks > 0 && this.block())
-      out.push({ kind: "page" });
+    // A paragraph set to start a page starts one, after what came before it: by its own setting,
+    // else its style's, nearest first. Each page is charged once, where it is added
+    // (`blocksOf`).
+    const direct = child(pPr, "w:pageBreakBefore");
+    const before = direct
+      ? isOn(direct)
+      : (chain.find((style) => style.pageBefore !== null)?.pageBefore ?? false);
+    if (before && this.blocks > 0) out.push({ kind: "page" });
     pieces.forEach((content, index) => {
-      if (index > 0 && this.block()) out.push({ kind: "page" });
+      if (index > 0) out.push({ kind: "page" });
       const has = content.some((each) => each.kind !== "text" || each.text.trim() !== "");
       if (!has) {
         out.push({ kind: "empty" });
@@ -778,7 +785,9 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
     const pPr = child(style, "w:pPr");
     const numPr = child(pPr, "w:numPr");
     const outline = child(pPr, "w:outlineLvl")?.attrs["w:val"];
+    const pageBefore = child(pPr, "w:pageBreakBefore");
     styles.set(style.attrs["w:styleId"] ?? "", {
+      pageBefore: pageBefore ? isOn(pageBefore) : null,
       name: child(style, "w:name")?.attrs["w:val"] ?? "",
       basedOn: child(style, "w:basedOn")?.attrs["w:val"] ?? null,
       outline: intIn(outline, 0, 8),

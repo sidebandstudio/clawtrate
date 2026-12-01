@@ -333,6 +333,52 @@ describe("a Word document read into plain kinds", () => {
     ]);
   });
 
+  it("F-650: a paragraph's style can start a page; its own setting wins over its style's", async () => {
+    const files = docxFiles({
+      body: [
+        para(run("Spring repairs")),
+        para(run("The bridge"), "Chapter"),
+        para(run("Kept with it"), "Chapter", '<w:pageBreakBefore w:val="0"/>'),
+        para(run("The rota"), "Section"),
+      ].join(""),
+      deflate,
+    }).map((file) =>
+      file.name === "word/styles.xml"
+        ? {
+            ...file,
+            data: String(file.data).replace(
+              "</w:styles>",
+              '<w:style w:type="paragraph" w:styleId="Chapter"><w:name w:val="Chapter"/><w:pPr><w:pageBreakBefore/></w:pPr></w:style><w:style w:type="paragraph" w:styleId="Section"><w:name w:val="Section"/><w:basedOn w:val="Chapter"/></w:style></w:styles>',
+            ),
+          }
+        : file,
+    );
+    const doc = await readDocx(zip(files));
+    expect(doc.blocks.map((block) => block.kind)).toEqual([
+      "paragraph",
+      "page",
+      "paragraph",
+      "paragraph",
+      "page",
+      "paragraph",
+    ]);
+  });
+
+  it("F-650: a page break is charged once: one at the bound still leaves room for its paragraph", async () => {
+    const body =
+      para(run("x")).repeat(MAX_DOCX_BLOCKS - 2) +
+      para(run("Last"), undefined, "<w:pageBreakBefore/>");
+    const doc = await readDocx(zip(docxFiles({ body, deflate })));
+    expect(doc.blocks).toHaveLength(MAX_DOCX_BLOCKS);
+    expect(doc.blocks.at(-2)?.kind).toBe("page");
+    const last = doc.blocks.at(-1);
+    expect(
+      last?.kind === "paragraph" &&
+        last.content.map((each) => (each.kind === "text" ? each.text : "")).join(""),
+    ).toBe("Last");
+    expect(doc.cut).toBe(false);
+  }, 60_000);
+
   it("F-650: a part's target is a key of the zip, never a path outside it", () => {
     expect(resolveTarget("word/document.xml", "media/image1.png")).toBe("word/media/image1.png");
     expect(resolveTarget("word/document.xml", "../customXml/item.xml")).toBe("customXml/item.xml");
@@ -518,6 +564,9 @@ describe("a Word document in the reader", () => {
       notZip,
     );
     expect(typed.status === "content" && typed.why).toBe(DOCX_WORDS.unreadable);
+    // Named as one but served as a picture its bytes aren't, the same.
+    const picture = contentPhase(file("old-minutes.docx"), "image/png", notZip);
+    expect(picture.status === "content" && picture.why).toBe(DOCX_WORDS.unreadable);
     // Any other file with no preview keeps the general sentence.
     const other = contentPhase(file("track.bin"), "application/x-msdownload", notZip);
     expect(other.status === "content" && other.why).toBeFalsy();
