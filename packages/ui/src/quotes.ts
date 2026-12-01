@@ -24,11 +24,12 @@ const NONE: readonly HeldQuote[] = [];
 /** At most `MAX_QUOTED_DRAFTS` places, each with its session's id, when known, and its passages. */
 const held = new Map<string, { session: string | undefined; quotes: readonly HeldQuote[] }>();
 /**
- * Places whose passages are on their way in a send, one send at a time each. Kept here, not in a
- * composer, so leaving the task and coming back can't start a second while the first is out:
- * what a failed send brings back and what was added meanwhile then never pass twice the bound.
+ * Places whose passages are on their way in a send, one send at a time each, with the send that
+ * holds the place. Kept here, not in a composer, so leaving the task and coming back can't start a
+ * second while the first is out: what a failed send brings back and what was added meanwhile then
+ * never pass twice the bound. Only the send that took passages holds it, and only it ends it.
  */
-const sending = new Set<string>();
+const sending = new Map<string, object>();
 /** The composers and the shell, while they are shown. */
 const listeners = new Set<(added: QuotePlace | null) => void>();
 let made = 0;
@@ -88,25 +89,34 @@ export function removeQuote(place: QuotePlace, id: string): void {
     );
 }
 
+/** A send's passages, and what settles it: once, with whether it went. */
+export type QuoteSend = { quotes: readonly HeldQuote[]; settle: (went: boolean) => void };
+
+const NOTHING_TAKEN: QuoteSend = { quotes: NONE, settle: () => {} };
+
 /**
  * Take every passage in `place` to send it: none are left there. Null, and nothing taken, while a
- * send of this place's passages is still on its way; `settleQuotes` ends it.
+ * send of this place's passages is still on its way. A send with no passages takes nothing and
+ * holds nothing, so settling it ends no other send's hold.
  */
-export function takeQuotes(place: QuotePlace): readonly HeldQuote[] | null {
+export function takeQuotes(place: QuotePlace): QuoteSend | null {
   const key = keyOf(place);
   const now = quotesAt(place);
-  if (!key || now.length === 0) return now;
+  if (!key || now.length === 0) return NOTHING_TAKEN;
   if (sending.has(key)) return null;
-  sending.add(key);
+  const owner = {};
+  sending.set(key, owner);
   store(place, NONE, false);
-  return now;
-}
-
-/** A send from `place` has settled: `back`, if it didn't go, are its passages, put back. */
-export function settleQuotes(place: QuotePlace, back: readonly HeldQuote[] = []): void {
-  const key = keyOf(place);
-  if (key) sending.delete(key);
-  putQuotesBack(place, back);
+  return {
+    quotes: now,
+    // Once: after it, the place is no longer this send's.
+    settle: (went) => {
+      if (sending.get(key) !== owner) return;
+      sending.delete(key);
+      // Didn't go: its passages come back.
+      if (!went) putQuotesBack(place, now);
+    },
+  };
 }
 
 /**

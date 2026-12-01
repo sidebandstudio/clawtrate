@@ -22,7 +22,6 @@ import {
   dropQuotes,
   recalled,
   onQuotes,
-  settleQuotes,
   quotesAt,
   removeQuote,
   takeQuotes,
@@ -92,7 +91,7 @@ describe("Ask about this", () => {
     const place = placeOf();
     addQuote(place, passage("Photos: 212 GB", "line 3"));
     addQuote(place, { ...passage("total += size", "line 7"), title: "disk_sizes.py" });
-    const quoted = takeQuotes(place)!;
+    const quoted = takeQuotes(place)!.quotes;
     expect(composedText([], quoted, " Why so large? ")).toBe(
       [
         '> Quoting "disk-report.md", line 3:',
@@ -233,7 +232,7 @@ describe("Ask about this", () => {
     // Back on the task, they are where they were.
     expect(texts(place)).toEqual(["Photos: 212 GB"]);
     // Taking another task's passages to send leaves this one's.
-    expect(takeQuotes({ ...place, taskKey: "agent:otto:other" })).toEqual([]);
+    expect(takeQuotes({ ...place, taskKey: "agent:otto:other" })!.quotes).toEqual([]);
     expect(texts(place)).toEqual(["Photos: 212 GB"]);
     // A gateway that hasn't named itself keeps none and sends none.
     expect(addQuote({ gatewayId: null, taskKey: place.taskKey }, passage("x"))).toBe("nowhere");
@@ -251,7 +250,7 @@ describe("Ask about this", () => {
     // A send that didn't go puts its passages back in front of one added since.
     const sent = takeQuotes(place)!;
     addQuote(place, passage("three"));
-    settleQuotes(place, sent);
+    sent.settle(false);
     expect(texts(place)).toEqual(["one", "two", "three"]);
   });
 
@@ -260,8 +259,13 @@ describe("Ask about this", () => {
     for (let at = 0; at < MAX_QUOTES; at += 1) addQuote(place, passage(`sent ${at}`));
     const sent = takeQuotes(place)!;
     for (let at = 0; at < 3; at += 1) addQuote(place, passage(`new ${at}`));
-    settleQuotes(place, sent);
-    expect(texts(place)).toEqual([...sent.map((quote) => quote.text), "new 0", "new 1", "new 2"]);
+    sent.settle(false);
+    expect(texts(place)).toEqual([
+      ...sent.quotes.map((quote) => quote.text),
+      "new 0",
+      "new 1",
+      "new 2",
+    ]);
     // Nothing more can be added, and the message can't go until three are removed.
     expect(addQuote(place, passage("one more"))).toBe("full");
     const refusal = quotesRefusal([], quotesAt(place));
@@ -273,7 +277,7 @@ describe("Ask about this", () => {
     ).toContain(
       `<p class="quote-note" data-tone="danger" data-testid="quote-refusal">${refusal}</p>`,
     );
-    expect(quotesRefusal([], sent)).toBeNull();
+    expect(quotesRefusal([], sent.quotes)).toBeNull();
   });
 
   it("sends one message's quotes at a time, so failed sends across a task switch drop nothing (#1513)", () => {
@@ -289,13 +293,42 @@ describe("Ask about this", () => {
     const second = takeQuotes(place);
     for (let at = 0; at < 3; at += 1) add(`third ${at}`);
     // Both sends fail.
-    settleQuotes(place, first);
-    if (second) settleQuotes(place, second);
+    first.settle(false);
+    second?.settle(false);
     // Every passage that was taken in is still there.
     expect([...texts(place)].sort()).toEqual([...added].sort());
     // The second was held back while the first was out, and goes once it has settled.
     expect(second).toBeNull();
-    expect(takeQuotes(place)).toHaveLength(2 * MAX_QUOTES);
+    expect(takeQuotes(place)!.quotes).toHaveLength(2 * MAX_QUOTES);
+  });
+
+  it("is held by the send that took the quotes alone: a message without quotes neither takes nor ends it (#1564)", () => {
+    const place = placeOf();
+    const added: string[] = [];
+    const add = (text: string) => {
+      if (addQuote(place, passage(text)) === "added") added.push(text);
+    };
+    for (let at = 0; at < MAX_QUOTES; at += 1) add(`first ${at}`);
+    const first = takeQuotes(place)!;
+    // A plain message goes and settles while the quoted one is still out.
+    const plain = takeQuotes(place)!;
+    expect(plain.quotes).toEqual([]);
+    plain.settle(true);
+    // The quoted send still holds the place: five more wait, and Send waits for the first.
+    for (let at = 0; at < MAX_QUOTES; at += 1) add(`second ${at}`);
+    expect(takeQuotes(place)).toBeNull();
+    add("third");
+    // The first fails: every passage taken in is there.
+    first.settle(false);
+    expect([...texts(place)].sort()).toEqual([...added].sort());
+    // Settled once: a second settle neither puts them back again nor ends a later hold.
+    const later = takeQuotes(place)!;
+    first.settle(false);
+    expect(texts(place)).toEqual([]);
+    addQuote(place, passage("after"));
+    expect(takeQuotes(place)).toBeNull();
+    later.settle(true);
+    expect(texts(place)).toEqual(["after"]);
   });
 
   it("tells the composer and the pane where a passage was added, and forgets the places left longest past the bound", () => {
