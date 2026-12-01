@@ -79,7 +79,9 @@ describe("F-635: the Files tab lists what the bot handed over in this task", () 
     const drawn = html(list);
     expect(drawn).toContain("<h3>Sent in chat</h3>");
     expect(drawn.indexOf("memo.txt")).toBeLessThan(drawn.indexOf("report.md"));
-    expect(drawn).toContain("2 KB");
+    // Its kind in words and its size, from the one decision of a file's kind (`kindOf`).
+    expect(drawn).toContain("Markdown · 2 KB");
+    expect(drawn).toContain("Code · 2 KB");
   });
 
   it("F-635: a task with none shows no group, no empty heading", () => {

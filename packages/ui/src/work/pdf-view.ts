@@ -199,11 +199,14 @@ export function drawBudget(
   current: number,
   asks: (index: number) => number,
   budget: number,
+  /** Whether a page is at least partly in view: of two equally near, it comes first. */
+  visible: (index: number) => boolean = () => false,
 ): Map<number, number> {
   const order = [...near].sort(
     (a, b) =>
       (a === current ? -1 : 0) - (b === current ? -1 : 0) ||
       Math.abs(a - current) - Math.abs(b - current) ||
+      Number(visible(b)) - Number(visible(a)) ||
       a - b,
   );
   const plan = new Map<number, number>();
@@ -255,3 +258,40 @@ export function drawAfter(
   if (!drawn.measured) return 0;
   return drawn.layout === layout ? null : settle;
 }
+
+/**
+ * When a page given `next` pixels (it had `previous`) starts drawing: at once when it draws with
+ * fewer or as many, on the next frame when it draws with more, so every page that shrinks or is
+ * let go in the same change has given its pixels back before any grows, and all of them together
+ * never pass the budget, not even for a moment.
+ */
+export const drawStart = (previous: number, next: number): "now" | "next-frame" =>
+  next > previous ? "next-frame" : "now";
+
+/** A page's turn as the PDF gives it (`/Rotate`), clockwise: 0, 90, 180 or 270 degrees. */
+export const pageTurn = (rotation: number): 0 | 90 | 180 | 270 =>
+  ((((Math.round(rotation / 90) % 4) + 4) % 4) * 90) as 0 | 90 | 180 | 270;
+
+/** pdf.js's own turn for a text layer over a turned page, from its top left corner. */
+const TURNED = {
+  0: "",
+  90: " rotate(90deg) translateY(-100%)",
+  180: " rotate(180deg) translate(-100%, -100%)",
+  270: " rotate(270deg) translateX(-100%)",
+} as const;
+
+/**
+ * The transform that lays a page's text over the page drawn: pdf.js writes the text unturned, so
+ * it is turned as the page is (`rotation`), then scaled from the width it was written at to the
+ * width shown (`zoom`). From the layer's top left corner.
+ */
+export const textLayerTransform = (rotation: number, zoom: number): string =>
+  `scale(${zoom})${TURNED[pageTurn(rotation)]}`;
+
+/**
+ * The CSS pixels a page's text layer gives each of the page's own units (pdf.js's
+ * `--total-scale-factor`): the scale the page is drawn at, times its user unit, since a unit of a
+ * page with a user unit of 2 is two points.
+ */
+export const textScaleFactor = (scale: number, userUnit: number): number =>
+  scale * (userUnit > 0 ? userUnit : 1);

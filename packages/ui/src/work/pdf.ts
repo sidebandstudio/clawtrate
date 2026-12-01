@@ -19,6 +19,7 @@ import {
 import type * as PdfJsModule from "pdfjs-dist";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { textScaleFactor } from "./pdf-view.ts";
 
 /** The options every PDF is opened with: nothing at any address, nothing that runs. */
 export const PDF_OPTIONS = {
@@ -250,9 +251,12 @@ export function readText(
 export async function releasePage(
   page: { cleanup: () => boolean },
   tasks: Array<{ done: Promise<unknown>; cancel: () => void } | null>,
+  /** Asked right before `cleanup`: false once the page came back to be drawn again meanwhile. */
+  stillGone: () => boolean = () => true,
 ): Promise<boolean> {
   for (const task of tasks) task?.cancel();
   await Promise.allSettled(tasks.map((task) => task?.done));
+  if (!stillGone()) return false;
   return page.cleanup();
 }
 
@@ -267,14 +271,18 @@ export function drawText(
   page: PDFPageProxy,
   container: HTMLElement,
   width: number,
-): { done: Promise<{ cut: boolean }>; cancel: () => void } {
+): { done: Promise<{ cut: boolean; chars: number }>; cancel: () => void } {
   const base = page.getViewport({ scale: 1 });
-  if (!(base.width > 0)) return { done: Promise.resolve({ cut: false }), cancel: () => {} };
+  if (!(base.width > 0))
+    return { done: Promise.resolve({ cut: false, chars: 0 }), cancel: () => {} };
   const scale = width / base.width;
   const viewport = page.getViewport({ scale });
   container.replaceChildren();
   // The variables pdf.js's layer sizes itself and its text by.
-  container.style.setProperty("--total-scale-factor", String(scale));
+  container.style.setProperty(
+    "--total-scale-factor",
+    String(textScaleFactor(viewport.scale, viewport.userUnit)),
+  );
   container.style.setProperty("--scale-round-x", "1px");
   container.style.setProperty("--scale-round-y", "1px");
   let cancelled = false;
@@ -291,7 +299,11 @@ export function drawText(
     layer = written;
     await written.render();
     for (const named of container.querySelectorAll("[id]")) named.removeAttribute("id");
-    return { cut: text.cut };
+    // Its characters, for the text a selection may hold across pages.
+    let chars = 0;
+    for (const item of text.content.items as Array<{ str?: string }>)
+      chars += item.str?.length ?? 0;
+    return { cut: text.cut, chars };
   })();
   return {
     done,

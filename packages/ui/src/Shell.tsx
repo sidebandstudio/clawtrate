@@ -36,7 +36,7 @@ import {
   writeReadingWidth,
 } from "./panel-width.ts";
 import { ReadingContext } from "./work/reading.ts";
-import { PanelEdge, RailEdge } from "./RailEdge.tsx";
+import { EDGE_WIDTHS, PanelEdge, RailEdge } from "./RailEdge.tsx";
 import {
   RAIL_PICTURES,
   railDefault,
@@ -1301,10 +1301,10 @@ export function Shell({
           {
             ...(railWidth === null || (railKept === null && railLive === null)
               ? {}
-              : { "--rail": `${railWidth}px` }),
+              : { [EDGE_WIDTHS.rail.kept]: `${railWidth}px` }),
             ...(panelWidth === null || (panelKept === null && !reading)
               ? {}
-              : { "--panel-width": `${panelWidth}px` }),
+              : { [EDGE_WIDTHS.panel.kept]: `${panelWidth}px` }),
           } as CSSProperties
         }
         inert={inert}
@@ -1356,7 +1356,6 @@ export function Shell({
         {railWidth !== null && !wideShown && (
           <RailEdge
             width={railWidth}
-            kept={railKept !== null}
             windowWidth={shellWidth}
             shellRef={shellRef}
             controls="bots-rail"
@@ -1495,7 +1494,6 @@ export function Shell({
                     !wideShown && (
                       <PanelEdge
                         width={panelWidth}
-                        kept={reading || panelKept !== null}
                         mainWidth={mainWidth}
                         docked
                         shellRef={shellRef}
@@ -1534,7 +1532,6 @@ export function Shell({
         {searchOpen && (
           <SearchPalette
             state={state}
-            kept={selection.kept}
             mac={mac}
             onOpen={openFromSearch}
             onClose={() => closePalette(true)}

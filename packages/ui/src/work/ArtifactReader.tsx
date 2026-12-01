@@ -15,6 +15,7 @@ import {
 } from "@clawtrate/core";
 import {
   Component,
+  Fragment,
   useCallback,
   useEffect,
   useId,
@@ -33,15 +34,18 @@ import {
   DownloadIcon,
   ExpandIcon,
   MinusIcon,
+  MoreIcon,
   PlusIcon,
 } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { Markdown } from "../Markdown.tsx";
+import { Menu, type MenuEntry } from "../Menu.tsx";
 import { screenStamp, type ShownStamp } from "../stamp.ts";
 import {
   ARTIFACT_WORDS,
   bodyOf,
   bytesAddress,
+  contentDigest,
   delimiterOf,
   languageOf,
   nestingOf,
@@ -57,6 +61,7 @@ import type { Line } from "./highlight.ts";
 import { formatJson } from "./json.ts";
 import { DocxBody, readDocxOffThread, readDocxPhase } from "./docx/DocxBody.tsx";
 import type { DocxDocument } from "./docx/docx.ts";
+import { foldHead } from "./head-fold.ts";
 import { MediaPlayer } from "./MediaPlayer.tsx";
 import { PageFrame, usePreparedPage } from "./PageFrame.tsx";
 import { PdfPages, type PdfZoom } from "./PdfPages.tsx";
@@ -64,7 +69,7 @@ import { useReading } from "./reading.ts";
 import { zoomAfter, zoomIn, zoomKey, zoomOut, zoomWords, type Zoom } from "./pdf-view.ts";
 import { CodeView } from "./Reader.tsx";
 import { findScope } from "./reader-find.ts";
-import { useReaderTools, type ReaderTools } from "./ReaderFind.tsx";
+import { FIND_NAME, useReaderTools, type ReaderTools } from "./ReaderFind.tsx";
 import { tableOf, type Table } from "./table.ts";
 import { TableView } from "./TableView.tsx";
 import { artifactWhere, useReadPlace } from "./useReadPlace.ts";
@@ -295,33 +300,41 @@ export function ArtifactReader({
   const [scale, setScale] = useState(1);
   // Where the page indicator goes when the head has room for it (`PdfPages` puts it there).
   const [slot, setSlot] = useState<HTMLElement | null>(null);
+  // The content's own digest, so a changed file of the same length doesn't take its place (F-634).
+  const version = useMemo(() => (content ? contentDigest(content.data) : null), [content]);
+  // Where it was read last in this session, and in which view (F-634).
+  const [view, setView] = useReadPlace<"preview" | "source">(
+    artifactWhere(request),
+    "preview",
+    null,
+    version,
+    bodyRef,
+  );
+  const tools = useReaderTools({
+    scope: findScope(content, view, file.name),
+    pdf: content?.body === "pdf",
+    view,
+    drawn: content,
+    bodyRef,
+    headingRef,
+  });
+  const pdfOpen = tools.pdf?.open ?? null;
+  const pdfField = tools.pdf?.fieldRef ?? null;
+  const pdfClose = tools.pdf?.onClose ?? null;
   const pdfZoom = useMemo<PdfZoom>(
     () => ({
       zoom,
       onZoom: setZoom,
       onScale: setScale,
       slot,
-      place: content
-        ? { where: artifactWhere(request), version: String(content.data.length) }
-        : null,
+      place: version !== null ? { where: artifactWhere(request), version } : null,
+      find:
+        pdfOpen !== null && pdfField && pdfClose
+          ? { open: pdfOpen, fieldRef: pdfField, onClose: pdfClose }
+          : null,
     }),
-    [zoom, slot, content, request],
+    [zoom, slot, version, request, pdfOpen, pdfField, pdfClose],
   );
-  // Where it was read last in this session, and in which view (F-634).
-  const [view, setView] = useReadPlace<"preview" | "source">(
-    artifactWhere(request),
-    "preview",
-    null,
-    content ? String(content.data.length) : null,
-    bodyRef,
-  );
-  const tools = useReaderTools({
-    scope: findScope(content, view, file.name),
-    view,
-    drawn: content,
-    bodyRef,
-    headingRef,
-  });
 
   const copy = async () => {
     if (content?.text == null) return;
@@ -354,6 +367,7 @@ export function ArtifactReader({
       data-testid="artifact-reader"
       data-state={phase.status}
       data-body={content?.body}
+      data-zoom={content?.body === "pdf" ? zoomWords(zoom, scale) : undefined}
       onKeyDown={(event) => {
         // A PDF's zoom keys, from anywhere in the reader: ⌘ or Ctrl with +, - and 0.
         const key = content?.body === "pdf" ? zoomKey(event) : null;
@@ -471,10 +485,106 @@ export function ArtifactView({
   const name = file.name;
   const factsId = `artifact-facts-${useId()}`;
   const content = phase.status === "content" ? phase : null;
+  // The head's width, so its actions fold into More as room runs out (`head-fold.ts`).
+  const [headWidth, setHeadWidth] = useState<number | null>(null);
+  const headObserver = useRef<ResizeObserver | null>(null);
+  const headRef = useCallback((head: HTMLDivElement | null) => {
+    headObserver.current?.disconnect();
+    headObserver.current = null;
+    if (!head) return;
+    const observer = new ResizeObserver(([entry]) =>
+      setHeadWidth(Math.round(entry?.contentRect.width ?? head.clientWidth)),
+    );
+    observer.observe(head);
+    headObserver.current = observer;
+  }, []);
+  const pdf = content?.body === "pdf" && pdfZoom ? pdfZoom : null;
+  const headActions: HeadItem[] = [];
+  if (pdf)
+    headActions.push({
+      id: "page",
+      width: 96,
+      node: <span className="pdf-where-slot" ref={onPdfSlot} />,
+      entries: [],
+    });
+  if (tools?.outline)
+    headActions.push({
+      id: "outline",
+      width: 36,
+      node: tools.outline,
+      entries: [{ kind: "item", label: "Outline", onSelect: tools.startOutline }],
+    });
+  if (tools?.find)
+    headActions.push({
+      id: "find",
+      width: 36,
+      node: tools.find,
+      entries: [{ kind: "item", label: FIND_NAME, onSelect: tools.start }],
+    });
+  if (content)
+    headActions.push({
+      id: "download",
+      width: 36,
+      node: (
+        <button
+          type="button"
+          className="icon-button"
+          data-variant="quiet"
+          aria-label={`Download ${name}`}
+          title="Download"
+          onClick={onDownload}
+        >
+          <DownloadIcon />
+        </button>
+      ),
+      entries: [{ kind: "item", label: "Download", onSelect: onDownload }],
+    });
+  if (content?.text != null)
+    headActions.push({
+      id: "copy",
+      width: 36,
+      node: (
+        <button
+          type="button"
+          className="icon-button"
+          data-variant="quiet"
+          aria-label={`Copy the text of ${name}`}
+          title="Copy"
+          onClick={onCopy}
+        >
+          <CopyIcon />
+        </button>
+      ),
+      entries: [{ kind: "item", label: "Copy text", onSelect: onCopy }],
+    });
+  if (pdf) {
+    const out = zoomOut(pdfScale);
+    const into = zoomIn(pdfScale);
+    headActions.push({
+      id: "zoom",
+      width: 124,
+      node: <ZoomGroup zoom={pdf} scale={pdfScale} />,
+      entries: [
+        {
+          kind: "item",
+          label: "Zoom out",
+          disabled: out === null,
+          onSelect: () => out !== null && pdf.onZoom(out),
+        },
+        { kind: "item", label: "Fit width", onSelect: () => pdf.onZoom("fit") },
+        {
+          kind: "item",
+          label: "Zoom in",
+          disabled: into === null,
+          onSelect: () => into !== null && pdf.onZoom(into),
+        },
+      ],
+    });
+  }
   const wideName = wide ? "Show beside the conversation" : "Show in the whole window";
   return (
     <>
-      <div className="files-head">
+      <div className="files-head" ref={headRef}>
         <button
           type="button"
           className="icon-button"
@@ -489,33 +599,7 @@ export function ArtifactView({
           {name}
         </h3>
         <InfoTip id={factsId} about={name} describes={false} />
-        {content?.body === "pdf" && pdfZoom && <span className="pdf-where-slot" ref={onPdfSlot} />}
-        {tools?.button}
-        {content && (
-          <button
-            type="button"
-            className="icon-button"
-            data-variant="quiet"
-            aria-label={`Download ${name}`}
-            title="Download"
-            onClick={onDownload}
-          >
-            <DownloadIcon />
-          </button>
-        )}
-        {content?.text != null && (
-          <button
-            type="button"
-            className="icon-button"
-            data-variant="quiet"
-            aria-label={`Copy the text of ${name}`}
-            title="Copy"
-            onClick={onCopy}
-          >
-            <CopyIcon />
-          </button>
-        )}
-        {content?.body === "pdf" && pdfZoom && <ZoomGroup zoom={pdfZoom} scale={pdfScale} />}
+        <HeadActions actions={headActions} width={headWidth} />
         <button
           type="button"
           className="icon-button"
@@ -730,6 +814,86 @@ function ArtifactFacts({
         </div>
       ))}
     </dl>
+  );
+}
+
+/** One action of the reader's head: its width inline, and its items in "More" when it folds. */
+type HeadItem = { id: string; width: number; node: ReactNode; entries: MenuEntry[] };
+
+/**
+ * The head's actions: those the room holds, in their order, and the rest in one "More" menu, by
+ * the fold rule (`foldHead`): least used first, a PDF's page field and zoom last.
+ */
+function HeadActions({ actions, width }: { actions: HeadItem[]; width: number | null }) {
+  const [open, setOpen] = useState<HTMLButtonElement | null>(null);
+  // The menu opens under the row below the head ("Show in chat" and the file stepper), covering
+  // neither: its top, from the More button's.
+  const [menuTop, setMenuTop] = useState<number | null>(null);
+  const fold =
+    width === null
+      ? { shown: actions.map((each) => each.id), folded: [] as string[] }
+      : foldHead(actions, width);
+  const folded = actions.filter((each) => fold.folded.includes(each.id));
+  const entries = folded.flatMap((each) => each.entries);
+  const choose = (entry: MenuEntry) =>
+    entry.kind === "item"
+      ? {
+          ...entry,
+          onSelect: () => {
+            open?.focus();
+            setOpen(null);
+            entry.onSelect();
+          },
+        }
+      : entry;
+  return (
+    <>
+      {actions
+        .filter((each) => fold.shown.includes(each.id))
+        .map((each) => (
+          <Fragment key={each.id}>{each.node}</Fragment>
+        ))}
+      {entries.length > 0 && (
+        <span className="reader-more">
+          <button
+            type="button"
+            className="icon-button"
+            data-variant="quiet"
+            aria-label="More actions"
+            title="More"
+            aria-haspopup="menu"
+            aria-expanded={open !== null}
+            data-testid="reader-more"
+            onClick={(event) => {
+              const from = event.currentTarget;
+              const row = from
+                .closest(".files-head")
+                ?.parentElement?.querySelector(":scope > .reader-source-row");
+              const start = from.parentElement!.getBoundingClientRect().top;
+              // Once that row has scrolled away under the held head, under the button.
+              const under = row ? row.getBoundingClientRect().bottom - start + 4 : null;
+              setMenuTop(under !== null && under > from.offsetHeight ? under : null);
+              setOpen((now) => (now ? null : from));
+            }}
+          >
+            <MoreIcon />
+          </button>
+          {open && (
+            <Menu
+              label="More actions"
+              className="reader-more-menu"
+              {...(menuTop === null ? {} : { style: { top: menuTop } })}
+              entries={entries.map(choose)}
+              trigger={open}
+              onClose={(refocus) => {
+                if (refocus) open.focus();
+                setOpen(null);
+              }}
+            />
+          )}
+        </span>
+      )}
+    </>
   );
 }
 

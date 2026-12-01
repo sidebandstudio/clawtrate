@@ -93,7 +93,9 @@ test("F-115: a PDF the bot attaches shows under its message as it arrives, Save 
   const turn = page.getByTestId("transcript-turn").filter({ hasText: ATTACH_TEXT });
   const pdf = turn.getByTestId("bot-file").filter({ hasText: "reviews-draft.pdf" });
   await expect(pdf).toBeVisible({ timeout: 60_000 });
-  await expect(pdf).toContainText("1 KB · application/pdf");
+  // Its kind in words, then its size; never its media type (#1370).
+  await expect(pdf).toContainText(/PDF · \d+ (B|KB)/);
+  await expect(pdf).not.toContainText("application/");
   await expect(turn.getByTestId("bot-file").locator(".bot-file-name")).toHaveText([
     "reviews-draft.pdf",
     "reviews.txt",

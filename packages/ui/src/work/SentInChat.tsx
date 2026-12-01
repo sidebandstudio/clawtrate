@@ -5,10 +5,30 @@
 
 import { fileNote } from "../BotFiles.tsx";
 import { rowTime } from "../format.ts";
-import { FileName, KindIcon } from "./FileRow.tsx";
-import { formatSize } from "./files-format.ts";
+import { DocumentIcon, FileIcon, MediaIcon, PictureIcon } from "../icons.tsx";
+import { kindOf, metaLine } from "./artifact.ts";
+import { FileName } from "./FileRow.tsx";
 import { sentCut, sentRowKey, type SentList, type SentRow } from "./sent-in-chat.ts";
 import "./sent-in-chat.css";
+
+/** The kind's icon, from the one decision of a file's kind (`kindOf`). */
+function SentIcon({ file }: { file: SentRow["file"] }) {
+  switch (kindOf(file.name, file.mimeType)) {
+    case "picture":
+    case "svg":
+      return <PictureIcon />;
+    case "audio":
+    case "video":
+      return <MediaIcon />;
+    case "pdf":
+    case "word":
+    case "markdown":
+    case "text":
+      return <DocumentIcon />;
+    default:
+      return <FileIcon />;
+  }
+}
 
 export function SentInChat({
   list,
@@ -31,7 +51,8 @@ export function SentInChat({
         {rows.map((row, index) => {
           const { file, sentAt } = row;
           const time = rowTime(sentAt, now);
-          const size = formatSize(file.sizeBytes) || null;
+          // Its kind in words and its size, as its row in the conversation says them.
+          const size = metaLine(file) || null;
           const why = row.opens ? null : fileNote(file, { status: "ready" });
           const label = [file.name, time ? `sent ${time}` : null, why ?? size]
             .filter(Boolean)
@@ -48,7 +69,7 @@ export function SentInChat({
                 onClick={() => onOpen(row)}
               >
                 <span className="file-icon" aria-hidden="true">
-                  <KindIcon name={file.name} />
+                  <SentIcon file={file} />
                 </span>
                 <FileName name={file.name} />
                 <span className="file-time">{time}</span>

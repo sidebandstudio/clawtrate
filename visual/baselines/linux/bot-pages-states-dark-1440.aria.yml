@@ -45,13 +45,13 @@
     - toolbar "Message actions":
       - button "More"
     - paragraph: Here's the page, and the loop's legs.
-    - button "ridge-loop.html, HTML, 1.2 KB. Open in the Work pane.": ridge-loop.html 1 KB · text/html
+    - button "ridge-loop.html, HTML, 1.2 KB. Open in the Work pane.": ridge-loop.html HTML · 1.2 KB
     - button "Save ridge-loop.html": Save
     - status
     - text: Loading ridge-loop.html…
     - paragraph:
       - button "Open ridge-loop.html in the Work pane": Open in the pane
-    - button "legs.json, JSON, 695 B. Open in the Work pane.": legs.json 1 KB · application/json
+    - button "legs.json, JSON, 695 B. Open in the Work pane.": legs.json JSON · 695 B
     - button "Save legs.json": Save
     - status
     - text: "{ \"route\": \"Ridge loop\", \"km\": 12.4, \"legs\": [ { \"from\": \"Lake car park\", \"to\": \"Fern gully\", \"km\": 3.1, \"climb_m\": 120, \"note\": \"Muddy after rain\" }, { \"from\": \"Fern gully\", \"to\": \"Ridge top\", \"km\": 2.9,"
@@ -64,13 +64,13 @@
     - toolbar "Message actions":
       - button "More"
     - paragraph: The atlas is large; the photos page didn't come through.
-    - button "trail-atlas.html, HTML, 3.2 MB. Open in the Work pane.": trail-atlas.html 3.2 MB · text/html
+    - button "trail-atlas.html, HTML, 3.2 MB. Open in the Work pane.": trail-atlas.html HTML · 3.2 MB
     - button "Save trail-atlas.html": Save
     - status
     - paragraph: trail-atlas.html is 3.2 MB. Clawtrate draws pages here up to 256 KB.
     - paragraph:
       - button "Open trail-atlas.html in the Work pane": Open in the pane
-    - button "ridge-photos.html, HTML, 18 KB. Open in the Work pane.": ridge-photos.html 18 KB · text/html
+    - button "ridge-photos.html, HTML, 18 KB. Open in the Work pane.": ridge-photos.html HTML · 18 KB
     - button "Save ridge-photos.html": Save
     - status
     - paragraph:
@@ -78,7 +78,7 @@
       - button "Try again"
     - paragraph:
       - button "Open ridge-photos.html in the Work pane": Open in the pane
-    - button "map-tiles.html, HTML, 8 B. Open in the Work pane.": map-tiles.html 1 KB · text/html
+    - button "map-tiles.html, HTML, 8 B. Open in the Work pane.": map-tiles.html HTML · 8 B
     - button "Save map-tiles.html": Save
     - status
     - paragraph: There's no preview for this kind of file.

@@ -11,18 +11,18 @@
     - toolbar "Message actions":
       - button "More"
     - paragraph: Both reviews are in this two-page draft.
-    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf 1 KB · application/pdf
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
     - button "Save reviews-draft.pdf": Save
     - status
-    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt 1 KB · text/plain
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
     - button "Save reviews.txt": Save
     - status
-    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip 6.0 MB · application/zip
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
     - status: "Too large to save here: Clawtrate saves files up to 5 MB."
-    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav 178 KB · audio/wav
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
     - button "Save voice-note.wav": Save
     - status
-    - button "gps-track.bin, File. Open in the Work pane.": gps-track.bin application/octet-stream
+    - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
     - status: The gateway didn't hand this file over, so it can't be saved.
     - toolbar "Message actions":
       - button "More"
@@ -30,15 +30,18 @@
     - paragraph: And the route as a spreadsheet?
     - toolbar "Message actions":
       - button "More"
-    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv 1 KB · text/csv
+    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
     - button "Save route.csv": Save
     - status
     - paragraph: Put the whole field guide in one PDF.
     - toolbar "Message actions":
       - button "More"
     - paragraph: Here is the guide, all forty pages.
-    - button "lake-and-ridge-field-guide.pdf, PDF, 98 KB. Open in the Work pane.": lake-and-ridge-field-guide.pdf 98 KB · application/pdf
+    - button "lake-and-ridge-field-guide.pdf, PDF, 98 KB. Open in the Work pane.": lake-and-ridge-field-guide.pdf PDF · 98 KB
     - button "Save lake-and-ridge-field-guide.pdf": Save
+    - status
+    - button "loop-sketch.pdf, PDF, 534 B. Open in the Work pane.": loop-sketch.pdf PDF · 534 B
+    - button "Save loop-sketch.pdf": Save
     - status
     - toolbar "Message actions":
       - button "More"
@@ -62,11 +65,7 @@
     - button "Back to this task's files"
     - heading "lake-and-ridge-field-guide.pdf" [level=3]
     - button "About lake-and-ridge-field-guide.pdf" [expanded]
-    - button "Download lake-and-ridge-field-guide.pdf"
-    - group "Zoom":
-      - button "Zoom out" [disabled]
-      - 'button "Zoom: fit width"': Fit
-      - button "Zoom in"
+    - button "More actions"
     - button "Show in the whole window"
     - note:
       - term: Name
@@ -80,12 +79,12 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 5 of 5
-    - button "Next file" [disabled]
+    - text: 7 of 8
+    - button "Next file"
     - list:
       - listitem "Page 1 of 40": "Lake and Ridge Loops: a field guide 1. Before you set out Carry more water than the map suggests; the springs run low in late summer. Blazes are painted at eye height on the uphill side of the path. A double blaze marks a turn: look for the next one before you walk on. Wind picks up after midday on the open ridge, so start early. Granite slabs are slick when wet; keep your weight over your feet. Pitch tents on the gravel pads, never on the meadow grass. Pack out everything you carried in, food scraps included. The descent takes longer than you think; leave light to spare. Tell someone your route and the time you expect to be back. Check the forecast the evening before and again at the trailhead. Carry more water than the map suggests; the springs run low in late summer. Blazes are painted at eye height on the uphill side of the path. A double blaze marks a turn: look for the next one before you walk on. Wind picks up after midday on the open ridge, so start early. Granite slabs are slick when wet; keep your weight over your feet. Pitch tents on the gravel pads, never on the meadow grass. Pack out everything you carried in, food scraps included. The descent takes longer than you think; leave light to spare. Tell someone your route and the time you expect to be back. Check the forecast the evening before and again at the trailhead. Carry more water than the map suggests; the springs run low in late summer. Blazes are painted at eye height on the uphill side of the path. 1"
       - listitem "Page 2 of 40": "Lake and Ridge Loops: a field guide 2. Reading the trail markers Blazes are painted at eye height on the uphill side of the path. A double blaze marks a turn: look for the next one before you walk on. Wind picks up after midday on the open ridge, so start early. Granite slabs are slick when wet; keep your weight over your feet. Pitch tents on the gravel pads, never on the meadow grass. Pack out everything you carried in, food scraps included. The descent takes longer than you think; leave light to spare. Tell someone your route and the time you expect to be back. Check the forecast the evening before and again at the trailhead. Carry more water than the map suggests; the springs run low in late summer. Blazes are painted at eye height on the uphill side of the path. A double blaze marks a turn: look for the next one before you walk on. Wind picks up after midday on the open ridge, so start early. Granite slabs are slick when wet; keep your weight over your feet. Pitch tents on the gravel pads, never on the meadow grass. Pack out everything you carried in, food scraps included. The descent takes longer than you think; leave light to spare. Tell someone your route and the time you expect to be back. Check the forecast the evening before and again at the trailhead. Carry more water than the map suggests; the springs run low in late summer. Blazes are painted at eye height on the uphill side of the path. A double blaze marks a turn: look for the next one before you walk on. 2"
-      - listitem "Page 3 of 40": "Lake and Ridge Loops: a field guide 3. Water and where to find it A double blaze marks a turn: look for the next one before you walk on. Wind picks up after midday on the open ridge, so start early. Granite slabs are slick when wet; keep your weight over your feet. Pitch tents on the gravel pads, never on the meadow grass. Pack out everything you carried in, food scraps included. The descent takes longer than you think; leave light to spare. Tell someone your route and the time you expect to be back. Check the forecast the evening before and again at the trailhead. Carry more water than the map suggests; the springs run low in late summer. Blazes are painted at eye height on the uphill side of the path. A double blaze marks a turn: look for the next one before you walk on. Wind picks up after midday on the open ridge, so start early. Granite slabs are slick when wet; keep your weight over your feet. Pitch tents on the gravel pads, never on the meadow grass. Pack out everything you carried in, food scraps included. The descent takes longer than you think; leave light to spare. Tell someone your route and the time you expect to be back. Check the forecast the evening before and again at the trailhead. Carry more water than the map suggests; the springs run low in late summer. Blazes are painted at eye height on the uphill side of the path. A double blaze marks a turn: look for the next one before you walk on. Wind picks up after midday on the open ridge, so start early. 3"
+      - listitem "Page 3 of 40"
       - listitem "Page 4 of 40"
       - listitem "Page 5 of 40"
       - listitem "Page 6 of 40"

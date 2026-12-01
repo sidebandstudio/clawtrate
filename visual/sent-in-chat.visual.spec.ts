@@ -170,7 +170,9 @@ test.describe("sent in chat behaviour", () => {
     }, TASK);
     await expect(group(page).locator(".file-name").last()).toHaveText("old-survey.md");
     await expect(row(page, "old-survey.md").locator(".file-time")).toHaveText("");
-    await expect(row(page, "old-survey.md")).toHaveAccessibleName("old-survey.md, 900 B");
+    await expect(row(page, "old-survey.md")).toHaveAccessibleName(
+      "old-survey.md, Markdown · 900 B",
+    );
     // It still opens.
     await row(page, "old-survey.md").click();
     await expect(reader(page).getByRole("heading", { name: "old-survey.md" })).toBeVisible();
