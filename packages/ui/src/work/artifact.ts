@@ -413,6 +413,11 @@ export const ARTIFACT_WORDS = {
     pages.length === 1
       ? `Page ${pages[0]} has more text than Clawtrate lays over a page, so only its first part can be selected.`
       : `Pages ${listed(pages)} have more text than Clawtrate lays over a page, so only the first part of each can be selected.`,
+  /** A selection in a PDF longer than the text it may hold across pages: what copying gives. */
+  pdfSelectionCut: (from: number, to: number) =>
+    from === to
+      ? `This selection is too long to keep whole, so copying gives only what is on page ${from}.`
+      : `This selection is too long to keep whole, so copying gives only what is on pages ${from} to ${to}.`,
   /** A PDF with more pages than the pane draws. */
   pagesCut: (total: number) =>
     `This preview shows the first ${count(MAX_PDF_PAGES)} of ${count(total)} pages, the most it shows; Download gives the whole file.`,

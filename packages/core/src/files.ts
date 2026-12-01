@@ -544,6 +544,12 @@ export const MAX_PDF_IMAGE_PIXELS = 4_194_304;
  * more pages are read, and the search says which pages it covers.
  */
 export const MAX_PDF_SEARCH_CHARS = 2_097_152;
+/**
+ * The most characters of a PDF's text a selection holds across its pages, all of them together,
+ * when they are let go: past them the pages furthest from where the selection ends give their
+ * text back, and one sentence says which pages copying gives.
+ */
+export const MAX_PDF_HELD_TEXT_CHARS = 2_097_152;
 /** The most text items of one PDF page laid over it to select; past them its text is cut. */
 export const MAX_PDF_TEXT_ITEMS = 20_000;
 /** The most characters of one PDF page's text laid over it to select; past them it is cut. */
