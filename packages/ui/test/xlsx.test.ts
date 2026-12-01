@@ -10,6 +10,7 @@ import {
   MAX_XLSX_MERGES,
   MAX_XLSX_SHARED_STRINGS,
   MAX_XLSX_SHEETS,
+  MAX_XLSX_TEXT,
   type ChatFile,
 } from "@clawtrate/core";
 import { deflateRawSync } from "node:zlib";
@@ -193,6 +194,62 @@ describe("a spreadsheet, bounded", () => {
     expect(book.sheets[0]!.table.rows[0]).toEqual(["1", "2"]);
     const merged = await one(sheetXml([[{ n: "1" }, { n: "2" }]], ["A1:B1"]));
     expect(merged.sheets[0]!.table.rows[0]).toEqual(["1", ""]);
+  });
+});
+
+describe("a spreadsheet's output, bounded as a whole", () => {
+  it("F-651: one long shared string in every cell can't make the page hold more than the workbook's text bound", async () => {
+    // About half a megabyte of XML: 500 by 50 cells, each the same 32,767-character string.
+    const xml = sheetXml(
+      Array.from({ length: MAX_TABLE_ROWS }, () =>
+        Array.from({ length: MAX_TABLE_COLUMNS }, () => ({ s: 0 })),
+      ),
+    );
+    const sheets = Array.from({ length: 3 }, (_, n) => ({ name: `S${n}`, xml }));
+    const book = await readXlsx(
+      zip(workbookFiles({ sheets, strings: ["x".repeat(MAX_XLSX_CELL_CHARS)], deflate })),
+    );
+    const emitted = book.sheets.reduce(
+      (sum, sheet) => sum + sheet.table.rows.flat().reduce((n, cell) => n + cell.length, 0),
+      0,
+    );
+    expect(emitted).toBeLessThanOrEqual(MAX_XLSX_TEXT);
+    // The first sheet is cut, and the table view's sentence says so.
+    const first = book.sheets[0]!.table;
+    expect(first.rows.length).toBeLessThan(MAX_TABLE_ROWS);
+    expect(first.totalRows).toBe(MAX_TABLE_ROWS);
+  }, 60_000);
+
+  it("F-651: a chart sheet is skipped and named; the worksheets beside it are read", async () => {
+    const files = workbookFiles({
+      sheets: [{ name: "Costs", xml: sheetXml([[{ n: "1" }]]) }],
+      strings: [],
+      deflate,
+    }).map((file) =>
+      file.name === "xl/workbook.xml"
+        ? {
+            ...file,
+            data: String(file.data).replace(
+              "</sheets>",
+              '<sheet name="Chart" sheetId="9" r:id="rChart"/></sheets>',
+            ),
+          }
+        : file.name === "xl/_rels/workbook.xml.rels"
+          ? {
+              ...file,
+              data: String(file.data).replace(
+                "</Relationships>",
+                '<Relationship Id="rChart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet" Target="chartsheets/sheet1.xml"/></Relationships>',
+              ),
+            }
+          : file,
+    );
+    const book = await readXlsx(
+      zip([...files, { name: "xl/chartsheets/sheet1.xml", data: "<chartsheet/>" }]),
+    );
+    expect(book.sheets.map((sheet) => sheet.name)).toEqual(["Costs"]);
+    expect(book.totalSheets).toBe(1);
+    expect(book.left).toContain("charts");
   });
 });
 

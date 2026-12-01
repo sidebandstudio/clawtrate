@@ -18,6 +18,7 @@ import {
   MAX_XLSX_MERGES,
   MAX_XLSX_SHARED_STRINGS,
   MAX_XLSX_SHEETS,
+  MAX_XLSX_TEXT,
 } from "@clawtrate/core";
 import { intIn, resolveTarget } from "../docx/docx.ts";
 import { elements, parseXml, xmlText, type XmlNode } from "../docx/xml.ts";
@@ -262,12 +263,20 @@ async function read(bytes: Uint8Array): Promise<Workbook> {
   const listed = (sheetsNode ? elements(sheetsNode) : []).filter(
     (each) => local(each.name) === "sheet",
   );
+  // A chart sheet is a chart, not cells: named in the line, and never counted as a sheet shown.
   const visible = listed.filter((each) => {
+    const kind = rels.get(each.attrs["r:id"] ?? "")?.kind;
+    if (kind === "chartsheet") {
+      left.add("charts");
+      return false;
+    }
     const hidden = each.attrs.state === "hidden" || each.attrs.state === "veryHidden";
     if (hidden) left.add("hidden-sheets");
     return !hidden;
   });
-  const budget = { cells: MAX_XLSX_CELLS };
+  // What the page is handed is bounded as a whole: cells, and every character of every cell,
+  // each use of a shared string counted again.
+  const budget = { cells: MAX_XLSX_CELLS, chars: MAX_XLSX_TEXT };
   const sheets: Sheet[] = [];
   for (const node of visible.slice(0, MAX_XLSX_SHEETS)) {
     const rel = rels.get(node.attrs["r:id"] ?? "");
@@ -328,7 +337,7 @@ function sheetOf(
   styles: Style[],
   from1904: boolean,
   left: Set<XlsxLeft>,
-  budget: { cells: number },
+  budget: { cells: number; chars: number },
 ): { table: Table; empty: boolean } {
   const head = sheetHead(full);
   const root = parseXml(head.text);
@@ -375,11 +384,14 @@ function sheetOf(
     const r = cell.row - firstRow;
     const k = cell.col - firstCol;
     if (r >= keptRows || k >= columns) continue;
-    if (budget.cells <= 0) {
+    if (budget.cells <= 0 || budget.chars < cell.text.length) {
+      // Out of room: this row and every later one, in this sheet and the next, aren't kept.
       keptRows = Math.min(keptRows, r);
+      budget.chars = 0;
       continue;
     }
     budget.cells -= 1;
+    budget.chars -= cell.text.length;
     (grid[r] ??= [])[k] = cell.text;
   }
   keptRows = Math.max(1, keptRows);

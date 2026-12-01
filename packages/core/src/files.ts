@@ -590,6 +590,11 @@ export const MAX_XLSX_CELLS = 250_000;
 export const MAX_XLSX_SHARED_STRINGS = 200_000;
 /** The most characters of one cell the pane draws: a longer one is cut. */
 export const MAX_XLSX_CELL_CHARS = 32_767;
+/**
+ * The most characters of cell text the pane keeps of a workbook, all its sheets together, each use
+ * of a shared string counted again: past them a sheet's later rows aren't kept.
+ */
+export const MAX_XLSX_TEXT = 4_194_304;
 /** The most merged ranges of one sheet the pane reads: past them the rest show as their cells. */
 export const MAX_XLSX_MERGES = 1_000;
 
