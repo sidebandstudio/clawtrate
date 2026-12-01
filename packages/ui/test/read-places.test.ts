@@ -1,0 +1,194 @@
+// A file reopens at the same place (F-634): the handed-over file open when a
+// person left a task, and each file's view and top, kept for this session in
+// memory, for the gateway it was kept on, within its bounds.
+
+import { MAX_READ_PLACE_FILES, MAX_READ_PLACE_TASKS, type ChatFile } from "@clawtrate/core";
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import type { ArtifactRequest } from "../src/work/ArtifactReader.tsx";
+import { shownLevels, type Level } from "../src/work/FilesTab.tsx";
+import {
+  dropPlace,
+  handedFileKey,
+  keepOpen,
+  keepPlace,
+  keptOpen,
+  keptPlace,
+  placesOn,
+  whenEmptied,
+  type PlaceGateway,
+  type PlaceWhere,
+} from "../src/work/read-places.ts";
+import { scrollToTop, topOf } from "../src/work/useReadPlace.ts";
+
+const A = { target: 1, gatewayId: "gateway-a" };
+const B = { target: 1, gatewayId: "gateway-b" };
+const KEY = "agent:otto:disk-space";
+const where = (fileKey: string, taskKey = KEY, gateway: PlaceGateway = A): PlaceWhere => ({
+  gateway,
+  taskKey,
+  fileKey,
+});
+const file: ChatFile = {
+  artifactId: "artifact_managed_media_field-log",
+  name: "field-log.txt",
+  mimeType: "text/plain",
+  sizeBytes: 9_000,
+  messageId: "m1",
+};
+const request: ArtifactRequest = {
+  taskKey: KEY,
+  file,
+  sentAt: 1,
+  shown: { ...A, connectedAt: 5 },
+  rowId: "bot-file-r1",
+  openedOn: { ...A, connectedAt: 5 },
+  nonce: 4,
+};
+/** Start each test on a gateway of its own: the memory of the last one is emptied. */
+let fresh = 0;
+const start = () => placesOn({ target: 1, gatewayId: `fresh-${(fresh += 1)}` }) && placesOn(A);
+
+describe("F-634: a file reopens at the same place", () => {
+  it("F-634: leaving a task with a file open and returning opens that file", () => {
+    start();
+    keepOpen(A, KEY, request);
+    // Another task read in between.
+    keepOpen(A, "agent:otto:backup", null);
+    expect(keptOpen(A, KEY)).toBe(request);
+    // Back in the task, the pane holds no request of its own: the kept one's level stands.
+    const stack: Level[] = [{ kind: "task" }, { kind: "artifact", request, from: null }];
+    expect(shownLevels(stack, null, keptOpen(A, KEY))).toHaveLength(2);
+    // Without it, it would not.
+    expect(shownLevels(stack, null)).toEqual([{ kind: "task" }]);
+  });
+
+  it("F-634: a file closed with Back stays closed", () => {
+    start();
+    keepOpen(A, KEY, request);
+    // Back: the open file is none.
+    keepOpen(A, KEY, null);
+    expect(keptOpen(A, KEY)).toBeNull();
+  });
+
+  it("F-634: a file reopens at the line that was at the top, in a narrower pane too", () => {
+    // Lines 20 px high, the pane scrolled to 410 px: line 20 is at the top, half of it above.
+    const pane = fakePane(20, 50, 410);
+    const top = topOf(pane.body, pane.scroller)!;
+    expect(top).toEqual({ at: 20, within: 0.5 });
+    // Narrower, the lines wrap to 30 px: the same line is at the top again, as far into it.
+    const narrow = fakePane(30, 50, 0);
+    scrollToTop(narrow.body, narrow.scroller, top);
+    expect(narrow.scroller.scrollTop).toBe(20 * 30 + 15);
+    expect(topOf(narrow.body, narrow.scroller)).toEqual(top);
+    // At the start nothing is kept: the file opens at its start, as the first time.
+    const unscrolled = fakePane(20, 50, 0);
+    expect(topOf(unscrolled.body, unscrolled.scroller)).toBeNull();
+  });
+
+  it("F-634: Source stays Source: the view is kept with the place, for its content", () => {
+    start();
+    keepPlace(where("task:notes/inventory.md"), {
+      version: "hash-1",
+      view: "source",
+      top: { at: 60, within: 0 },
+    });
+    expect(keptPlace(where("task:notes/inventory.md"))).toEqual({
+      version: "hash-1",
+      view: "source",
+      top: { at: 60, within: 0 },
+    });
+  });
+
+  it("F-634: a changed file's place is dropped, and it opens at its start", () => {
+    start();
+    keepPlace(where("task:notes/inventory.md"), { version: "hash-1", view: "source", top: null });
+    // The reader read another hash: it drops the place (useReadPlace), and nothing is left.
+    dropPlace(where("task:notes/inventory.md"));
+    expect(keptPlace(where("task:notes/inventory.md"))).toBeNull();
+    const hook = readFileSync(new URL("../src/work/useReadPlace.ts", import.meta.url), "utf8");
+    expect(hook).toContain("kept.version === version");
+  });
+
+  it("F-634: another gateway sees none of it, and it is emptied on the change", () => {
+    start();
+    let emptied = 0;
+    whenEmptied(() => (emptied += 1));
+    keepOpen(A, KEY, request);
+    keepPlace(where("task:notes/inventory.md"), { version: "h", view: "source", top: null });
+    // The same task key on another gateway: nothing.
+    expect(keptOpen(B, KEY)).toBeNull();
+    expect(keptPlace(where("task:notes/inventory.md", KEY, B))).toBeNull();
+    expect(emptied).toBe(1);
+    // The first gateway back: it was emptied, not hidden.
+    expect(keptOpen(A, KEY)).toBeNull();
+    expect(keptPlace(where("task:notes/inventory.md"))).toBeNull();
+    // While the gateway's identity isn't known, nothing is read or kept.
+    keepPlace(where("x", KEY, { target: 1, gatewayId: null }), {
+      version: "h",
+      view: null,
+      top: null,
+    });
+    expect(keptPlace(where("x", KEY, { target: 1, gatewayId: null }))).toBeNull();
+    expect(keptPlace(where("x", KEY, A))).toBeNull();
+  });
+
+  it("F-634: the 51st task and the 21st file push out the least recently read", () => {
+    start();
+    expect(MAX_READ_PLACE_TASKS).toBe(50);
+    expect(MAX_READ_PLACE_FILES).toBe(20);
+    const place = { version: "h", view: null, top: { at: 1, within: 0 } };
+    for (let i = 0; i < MAX_READ_PLACE_TASKS; i += 1) keepPlace(where("f", `task-${i}`), place);
+    // Task 0 read again: task 1 is now the least recently read.
+    expect(keptPlace(where("f", "task-0"))).toEqual(place);
+    keepPlace(where("f", "task-50"), place);
+    expect(keptPlace(where("f", "task-1"))).toBeNull();
+    expect(keptPlace(where("f", "task-0"))).toEqual(place);
+    expect(keptPlace(where("f", "task-50"))).toEqual(place);
+    for (let i = 0; i < MAX_READ_PLACE_FILES; i += 1) keepPlace(where(`file-${i}`), place);
+    expect(keptPlace(where("file-0"))).toEqual(place);
+    keepPlace(where("file-20"), place);
+    expect(keptPlace(where("file-1"))).toBeNull();
+    expect(keptPlace(where("file-0"))).toEqual(place);
+  });
+
+  it("F-634: a workspace file and a handed-over file are kept alike, by one reader hook", () => {
+    start();
+    const place = { version: "9000", view: "source", top: { at: 300, within: 0 } };
+    keepPlace(where(handedFileKey(file)), place);
+    keepPlace(where("workspace:otto:notes/inventory.md"), { ...place, version: "hash" });
+    expect(keptPlace(where(handedFileKey(file)))).toEqual(place);
+    expect(keptPlace(where("workspace:otto:notes/inventory.md"))?.top).toEqual(place.top);
+    // Both readers take their view and place from the same hook.
+    for (const reader of ["Reader.tsx", "ArtifactReader.tsx"])
+      expect(readFileSync(new URL(`../src/work/${reader}`, import.meta.url), "utf8")).toMatch(
+        /useReadPlace(<[^>]*>)?\(/,
+      );
+  });
+
+  it("F-634: nothing is written to stored preferences or sent to the gateway", () => {
+    for (const name of ["read-places.ts", "useReadPlace.ts"]) {
+      // The code, its comments left out.
+      const source = readFileSync(new URL(`../src/work/${name}`, import.meta.url), "utf8")
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/\/\/.*$/gm, "");
+      expect(source).not.toMatch(
+        /localStorage|sessionStorage|indexedDB|preferences|writePreference/,
+      );
+      expect(source).not.toMatch(/\.invoke\(|\.send\(|useCommand/);
+    }
+  });
+});
+
+/** A pane of `count` lines `height` px high, from the scroller's top, scrolled to `scrollTop`. */
+function fakePane(height: number, count: number, scrollTop: number) {
+  const scroller = { scrollTop, getBoundingClientRect: () => ({ top: 0 }) };
+  const lines = Array.from({ length: count }, (_, at) => ({
+    getBoundingClientRect: () => {
+      const top = at * height - scroller.scrollTop;
+      return { top, bottom: top + height, height };
+    },
+  }));
+  const body = { querySelectorAll: () => lines };
+  return { body: body as unknown as HTMLElement, scroller: scroller as unknown as HTMLElement };
+}
