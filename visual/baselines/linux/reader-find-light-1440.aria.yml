@@ -113,13 +113,12 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "trail_stats.py" [level=3]
+    - button "About trail_stats.py"
     - button "Find in this file"
     - button "Download trail_stats.py"
     - button "Copy the text of trail_stats.py"
     - button "Show in the whole window"
-    - paragraph: Code · 4.6 KB
     - paragraph:
-      - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
     - button "Wrap lines"
     - search:

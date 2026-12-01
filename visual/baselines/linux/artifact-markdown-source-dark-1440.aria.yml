@@ -107,13 +107,12 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "disk-report.md" [level=3]
+    - button "About disk-report.md"
     - button "Find in this file"
     - button "Download disk-report.md"
     - button "Copy the text of disk-report.md"
     - button "Show in the whole window"
-    - paragraph: Markdown · 136 B
     - paragraph:
-      - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
     - tablist "View":
       - tab "Preview"

@@ -128,13 +128,12 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "draft-plan.json" [level=3]
+    - button "About draft-plan.json"
     - button "Find in this file"
     - button "Download draft-plan.json"
     - button "Copy the text of draft-plan.json"
     - button "Show in the whole window"
-    - paragraph: JSON · 82 B
     - paragraph:
-      - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
     - button "Wrap lines"
     - text: "{ \"route\": \"Ridge loop\", \"km\": 12.4, \"legs\": [ { \"from\": \"Lake car park\""
