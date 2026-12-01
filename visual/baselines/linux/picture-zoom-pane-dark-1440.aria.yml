@@ -106,6 +106,7 @@
         - status: 100%
         - button "Fit"
         - button "Actual size" [pressed]
+        - button "Open larger"
       - button "More"
     - status
   - status

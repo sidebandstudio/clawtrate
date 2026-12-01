@@ -73,6 +73,7 @@
         - status: 22%
         - button "Fit" [pressed]
         - button "Actual size"
+        - button "Open larger"
       - button "More"
   - status
 - status

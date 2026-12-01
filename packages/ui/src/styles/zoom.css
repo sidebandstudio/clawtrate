@@ -75,6 +75,12 @@
   padding: 0;
 }
 
+/* The icon keeps its size inside the pane's picture body, whose rule widens an SVG to fit. */
+.picture-zoom-open .icon {
+  width: 16px;
+  height: 16px;
+}
+
 .picture-zoom-controls button:hover {
   background: var(--bg-hover);
 }
