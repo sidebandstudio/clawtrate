@@ -398,6 +398,8 @@ export type ChatPicture = {
   width: number | null;
   height: number | null;
   sizeBytes: number | null;
+  /** When the gateway recorded the message that handed it over. */
+  sentAt?: number;
   /**
    * The row that carried it (`__openclaw.id`): a message the bot sent with its
    * message tool is a row of its own, and the picture is drawn with that row's text.
@@ -418,6 +420,8 @@ export type ChatFile = {
   name: string;
   mimeType: string | null;
   sizeBytes: number | null;
+  /** When the gateway recorded the message that handed it over. */
+  sentAt?: number;
   /** The row that carried it (`__openclaw.id`), as for a picture. */
   messageId?: string;
 };
@@ -755,6 +759,11 @@ export type ClawtrateState = {
    * "Made <Bot>" with Open and Undo, or why none was made. Absent until the first.
    */
   botRequests?: NewBotLine[];
+  /**
+   * The runs whose request for a new bot was judged, by gateway (`bot-requests.ts`): each is acted
+   * on once, ever, whatever became of its line. The latest `MAX_JUDGED_RUNS`.
+   */
+  botRequestRuns?: { gatewayId: string | null; run: string }[];
   /**
    * Updating OpenClaw from Clawtrate (`openclaw-update.ts`): the run followed, the press being
    * sent, and why the gateway can't update itself. Absent until the first.

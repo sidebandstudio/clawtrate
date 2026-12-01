@@ -1,0 +1,467 @@
+// A table file open in the reader (work-pane.md, section 13; #1370, F-631, F-636): the first row
+// heads the columns and stays in view while the rest scroll. A heading sorts by its column, low to
+// high, high to low, then the file's own order; "Filter rows" keeps the rows that hold the text
+// typed. The table is a grid with one tab stop: arrow keys move between cells, a press and a drag
+// (or Shift with a press or an arrow) select a range, which copies as tab-separated text; "Copy
+// table" copies the file as CSV, or the rows shown as a Markdown table. Sort, filter and selection
+// act on the rows the reader drew, in memory, and are gone when the item closes. Every cell is
+// drawn as text, and the clipboard is written only on a press or a key of the person's.
+
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+} from "react";
+import { copyText } from "../clipboard.ts";
+import { ArrowDownIcon, ArrowUpIcon, CopyIcon, SearchIcon } from "../icons.tsx";
+import { Menu, type MenuEntry } from "../Menu.tsx";
+import type { Table } from "./table.ts";
+import {
+  copyIsPart,
+  inRange,
+  markdownTable,
+  rangeText,
+  rangeWords,
+  rectOf,
+  TOO_MANY_CELLS,
+  tooManyCells,
+  type CellAt,
+  type CellRange,
+} from "./table-copy.ts";
+import { filterRows, nextSort, NO_ROWS, rowCount, sortRows, type Sort } from "./table-order.ts";
+import "./table-view.css";
+
+/** Said after the range's size when the reader shows only part of the file. */
+export const PART_SHOWN_WORDS = "in the part shown";
+
+/** The room kept under the table for a range's row ("3 rows, 2 columns", Copy cells). */
+const RANGE_ROOM = 48;
+/** The shortest the table's own scroll is made to fit the pane. */
+const SHORTEST_TABLE = 200;
+
+const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
+
+export function TableView({
+  table,
+  name,
+  text = null,
+  partial = false,
+}: {
+  table: Table;
+  name: string;
+  /** The file's whole text, for "Copy as CSV": the file as it is. */
+  text?: string | null;
+  /** The reader draws only the first rows of the file: the count says "shown". */
+  partial?: boolean;
+}) {
+  const head = table.rows[0]!;
+  const width = table.columns;
+  const body = useMemo(() => table.rows.slice(1), [table]);
+  const [sort, setSort] = useState<Sort>(null);
+  const [query, setQuery] = useState("");
+  /** The cell that holds the table's one tab stop; row -1 is the heading's. */
+  const [active, setActive] = useState<CellAt>({ row: -1, column: 0 });
+  const [range, setRange] = useState<CellRange | null>(null);
+  /** The latest thing said about the selection or a copy, politely. */
+  const [said, setSaid] = useState("");
+  const [menu, setMenu] = useState<HTMLButtonElement | null>(null);
+  const fieldRef = useRef<HTMLInputElement>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  /** The sides the table can still be scrolled toward: each has a fade, so a cut column reads as more. */
+  const [more, setMore] = useState({ left: false, right: false });
+  const dragging = useRef(false);
+  // Each row keeps its place in the file, which keys it.
+  const shown = useMemo(() => {
+    const place = new Map(body.map((cells, at) => [cells, at]));
+    return sortRows(filterRows(body, query), sort, body).map((cells) => ({
+      cells,
+      at: place.get(cells)!,
+    }));
+  }, [body, query, sort]);
+  const shownRows = useMemo(() => shown.map(({ cells }) => cells), [shown]);
+  // The tab stop stays on a row that is still shown.
+  const here: CellAt = {
+    row: Math.min(active.row, shown.length - 1),
+    column: Math.min(active.column, width - 1),
+  };
+  // A copy is of part of the file when the reader drew only some of its rows or of its columns.
+  const cut = copyIsPart(table, partial);
+  const sizeWords = range && `${rangeWords(range)}${cut ? ` ${PART_SHOWN_WORDS}` : ""}`;
+
+  /** A new order or filter moves every row: the range goes with them. */
+  const reorder = () => setRange(null);
+
+  const clear = () => {
+    setQuery("");
+    reorder();
+    fieldRef.current?.focus();
+  };
+
+  // A press outside the table and its "Copy cells" ends the range; a drag ends wherever it is let go.
+  useEffect(() => {
+    if (range === null) return;
+    const press = (event: globalThis.PointerEvent) => {
+      if (!gridRef.current?.contains(event.target as Node)) setRange(null);
+    };
+    document.addEventListener("pointerdown", press, true);
+    return () => document.removeEventListener("pointerdown", press, true);
+  }, [range]);
+  const measure = () => {
+    const box = scrollRef.current;
+    if (!box) return;
+    const left = box.scrollLeft > 1;
+    const right = box.scrollLeft + box.clientWidth < box.scrollWidth - 1;
+    setMore((now) => (now.left === left && now.right === right ? now : { left, right }));
+  };
+  // The table's own scroll ends inside the pane, with room under it for the range's row while
+  // there is one: the row never stands over a cell.
+  const hasRange = range !== null;
+  useLayoutEffect(() => {
+    const box = scrollRef.current;
+    const pane = box?.closest<HTMLElement>(".work-sections");
+    if (!box || !pane || typeof ResizeObserver === "undefined") return;
+    const fit = () => {
+      const view = pane.getBoundingClientRect();
+      const foot = parseFloat(getComputedStyle(pane).paddingBottom) || 0;
+      const above = box.getBoundingClientRect().top - view.top + pane.scrollTop;
+      const room = view.height - foot - above - (hasRange ? RANGE_ROOM : 0);
+      box.style.maxHeight = `${Math.max(SHORTEST_TABLE, Math.floor(room))}px`;
+    };
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(pane);
+    return () => watch.disconnect();
+  }, [hasRange]);
+  // The pane's width, a filter and a sort all change what is out of view sideways.
+  useLayoutEffect(measure, [shown]);
+  useEffect(() => {
+    const box = scrollRef.current;
+    if (!box || typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(box);
+    if (box.firstElementChild) watch.observe(box.firstElementChild);
+    return () => watch.disconnect();
+  }, []);
+
+  const rangeRef = useRef(range);
+  useEffect(() => {
+    rangeRef.current = range;
+  }, [range]);
+  useEffect(() => {
+    const up = () => {
+      if (!dragging.current) return;
+      dragging.current = false;
+      if (rangeRef.current) setSaid(`${rangeWords(rangeRef.current)} selected`);
+    };
+    window.addEventListener("pointerup", up);
+    return () => window.removeEventListener("pointerup", up);
+  }, []);
+
+  const elementAt = ({ row, column }: CellAt) =>
+    gridRef.current?.querySelector<HTMLElement>(
+      row < 0 ? `[data-head="${column}"]` : `[data-cell="${row}:${column}"]`,
+    ) ?? null;
+  const moveTo = (cell: CellAt) => {
+    setActive(cell);
+    const element = elementAt(cell);
+    element?.focus({ preventScroll: true });
+    // Scrolled into view clear of the fades and the heading (the table's scroll padding).
+    element?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  };
+  const select = (next: CellRange | null) => {
+    setRange(next);
+    setSaid(next ? `${rangeWords(next)} selected` : "");
+  };
+
+  const write = async (copied: string, done: string) => {
+    const result = await copyText(copied);
+    setSaid(result === "copied" ? done : "Couldn't copy.");
+  };
+  const copyRange = () => {
+    if (!range) return;
+    const { top, bottom, left, right } = rectOf(range);
+    if (tooManyCells(bottom - top + 1, right - left + 1)) return setSaid(TOO_MANY_CELLS);
+    void write(rangeText(shownRows, range), `Copied ${rangeWords(range)}`);
+  };
+  const copyMarkdown = () => {
+    if (tooManyCells(shownRows.length + 1, width)) return setSaid(TOO_MANY_CELLS);
+    void write(markdownTable(head, shownRows), "Copied as Markdown table");
+  };
+  const copyCsv = () => {
+    if (text !== null) void write(text, "Copied as CSV");
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLTableElement>) => {
+    const command = isMac() ? event.metaKey : event.ctrlKey;
+    const key = event.key;
+    if (command && !event.altKey && !event.shiftKey && key.toLowerCase() === "a") {
+      event.preventDefault();
+      if (shown.length > 0)
+        select({
+          anchor: { row: 0, column: 0 },
+          focus: { row: shown.length - 1, column: width - 1 },
+        });
+      return;
+    }
+    if (command && !event.altKey && !event.shiftKey && key.toLowerCase() === "c") {
+      if (!range) return;
+      event.preventDefault();
+      copyRange();
+      return;
+    }
+    if (key === "Escape") {
+      if (!range) return;
+      event.preventDefault();
+      event.stopPropagation();
+      select(null);
+      return;
+    }
+    const step: Record<string, [number, number]> = {
+      ArrowUp: [-1, 0],
+      ArrowDown: [1, 0],
+      ArrowLeft: [0, -1],
+      ArrowRight: [0, 1],
+    };
+    const lowest = event.shiftKey ? 0 : -1;
+    const last = shown.length - 1;
+    const clamp = (row: number, column: number): CellAt => ({
+      row: Math.max(lowest, Math.min(last, row)),
+      column: Math.max(0, Math.min(width - 1, column)),
+    });
+    let next: CellAt | null = null;
+    if (key in step && !command && !event.altKey) {
+      const [down, across] = step[key]!;
+      // Shift extends from the cell the range started at; the heading is not a cell to select.
+      const from = event.shiftKey && range ? range.focus : here;
+      next = clamp(from.row + down, from.column + across);
+    } else if ((key === "Home" || key === "End") && !command && !event.altKey) {
+      next = clamp(here.row, key === "Home" ? 0 : width - 1);
+    }
+    if (next === null) return;
+    event.preventDefault();
+    if (event.shiftKey) {
+      if (next.row < 0 || last < 0) return;
+      const anchor = range?.anchor ?? (here.row >= 0 ? here : next);
+      select({ anchor, focus: next });
+    } else if (range) {
+      select(null);
+    }
+    moveTo(next);
+  };
+
+  const cellOf = (target: EventTarget): CellAt | null => {
+    const cell = (target as HTMLElement).closest?.("[data-cell]");
+    if (!cell) return null;
+    const [row, column] = cell.getAttribute("data-cell")!.split(":").map(Number);
+    return { row: row!, column: column! };
+  };
+  const onPointerDown = (event: PointerEvent<HTMLTableSectionElement>) => {
+    // A touch scrolls the table; selecting by touch is not offered.
+    if (event.button !== 0 || event.pointerType === "touch") return;
+    const cell = cellOf(event.target);
+    if (!cell) return;
+    // No text selection starts: the range is the selection.
+    event.preventDefault();
+    const anchor = event.shiftKey ? (range?.anchor ?? (here.row >= 0 ? here : cell)) : cell;
+    setRange({ anchor, focus: cell });
+    dragging.current = true;
+    moveTo(cell);
+    if (event.shiftKey) setSaid(`${rangeWords({ anchor, focus: cell })} selected`);
+  };
+  const onPointerOver = (event: PointerEvent<HTMLTableSectionElement>) => {
+    if (!dragging.current || (event.buttons & 1) === 0) return;
+    const cell = cellOf(event.target);
+    if (!cell) return;
+    setRange((now) =>
+      now && (now.focus.row !== cell.row || now.focus.column !== cell.column)
+        ? { anchor: now.anchor, focus: cell }
+        : now,
+    );
+  };
+
+  const reordered = cut || query !== "" || sort !== null;
+  /** A choice closes the menu, focus back on Copy table, and then copies. */
+  const chosen = (copy: () => void) => () => {
+    menu?.focus();
+    setMenu(null);
+    copy();
+  };
+  // Of a table that shows other than the whole file in its order, each says what it copies.
+  const copyEntries: MenuEntry[] = [
+    ...(text !== null
+      ? [
+          {
+            kind: "item" as const,
+            label: "Copy as CSV",
+            ...(reordered ? { note: "The file as it is" } : {}),
+            onSelect: chosen(copyCsv),
+          },
+        ]
+      : []),
+    {
+      kind: "item",
+      label: "Copy as Markdown table",
+      ...(reordered ? { note: "The rows shown" } : {}),
+      onSelect: chosen(copyMarkdown),
+    },
+  ];
+  return (
+    <div className="table-reader">
+      <div className="table-filter">
+        <label className="table-filter-field">
+          <SearchIcon />
+          <input
+            ref={fieldRef}
+            type="text"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              reorder();
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || !query) return;
+              event.preventDefault();
+              event.stopPropagation();
+              setQuery("");
+              reorder();
+            }}
+            placeholder="Filter rows"
+            aria-label="Filter rows"
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </label>
+        <span className="table-count" role="status" aria-live="polite">
+          {rowCount(shown.length, body.length, query !== "", partial)}
+        </span>
+        <div className="table-copy">
+          <button
+            type="button"
+            className="icon-button"
+            data-variant="quiet"
+            aria-label="Copy table"
+            title="Copy table"
+            aria-haspopup="menu"
+            aria-expanded={menu !== null}
+            onClick={(event) => {
+              const from = event.currentTarget;
+              setMenu((now) => (now ? null : from));
+            }}
+          >
+            <CopyIcon />
+          </button>
+          {menu && (
+            <Menu
+              label="Copy table"
+              className="table-copy-menu"
+              trigger={menu}
+              entries={copyEntries}
+              onClose={(refocus) => {
+                if (refocus) menu.focus();
+                setMenu(null);
+              }}
+            />
+          )}
+        </div>
+      </div>
+      <div className="table-area" ref={gridRef}>
+        <div
+          className="table-grid"
+          data-more-left={more.left || undefined}
+          data-more-right={more.right || undefined}
+        >
+          <div
+            className="artifact-table"
+            data-testid="artifact-table"
+            ref={scrollRef}
+            onScroll={measure}
+          >
+            <table
+              role="grid"
+              aria-multiselectable="true"
+              aria-label={name}
+              onKeyDown={onKeyDown}
+              data-selecting={range !== null || undefined}
+            >
+              <thead>
+                <tr>
+                  {head.map((cell, column) => {
+                    const way = sort?.column === column ? sort.direction : undefined;
+                    return (
+                      <th key={column} scope="col" aria-sort={way}>
+                        <button
+                          type="button"
+                          className="table-sort"
+                          data-head={column}
+                          tabIndex={here.row < 0 && here.column === column ? 0 : -1}
+                          aria-label={cell.trim() ? undefined : `Column ${column + 1}`}
+                          onFocus={() => setActive({ row: -1, column })}
+                          onClick={() => {
+                            setSort((now) => nextSort(now, column));
+                            reorder();
+                          }}
+                        >
+                          <span>{cell}</span>
+                          {way === "ascending" ? (
+                            <ArrowUpIcon />
+                          ) : way === "descending" ? (
+                            <ArrowDownIcon />
+                          ) : null}
+                        </button>
+                      </th>
+                    );
+                  })}
+                </tr>
+              </thead>
+              <tbody onPointerDown={onPointerDown} onPointerOver={onPointerOver}>
+                {shown.map(({ cells, at }, row) => (
+                  <tr key={at}>
+                    {cells.map((cell, column) => {
+                      const selected = inRange(range, row, column);
+                      return (
+                        <td
+                          key={column}
+                          role="gridcell"
+                          data-cell={`${row}:${column}`}
+                          aria-selected={selected}
+                          tabIndex={here.row === row && here.column === column ? 0 : -1}
+                          onFocus={() => setActive({ row, column })}
+                        >
+                          {cell}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {shown.length === 0 && query !== "" && (
+              <p className="table-none" data-testid="table-none">
+                {NO_ROWS}
+                <button type="button" className="link-button" onClick={clear}>
+                  Clear filter
+                </button>
+              </p>
+            )}
+          </div>
+        </div>
+        {range && (
+          <div className="table-selection" data-testid="table-selection">
+            <span>{sizeWords}</span>
+            <button type="button" className="button" onClick={copyRange}>
+              Copy cells
+            </button>
+          </div>
+        )}
+      </div>
+      <span className="visually-hidden" role="status" aria-live="polite">
+        {said}
+      </span>
+    </div>
+  );
+}

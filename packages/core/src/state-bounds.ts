@@ -203,7 +203,7 @@ import {
 import type { ComputerUseUndo } from "./not-run.ts";
 import { MAX_ACTION_FACTS_CHARS } from "./actions.ts";
 import { MAX_RECORD_CHANGES } from "./bot-names.ts";
-import { MAX_NEW_BOT_LINES, type NewBotLine } from "./bot-requests.ts";
+import { MAX_JUDGED_RUNS, MAX_NEW_BOT_LINES, type NewBotLine } from "./bot-requests.ts";
 /**
  * A job in JSON characters: at most `MAX_BOT_JOB_CHARS` code points of two UTF-16 units each, with
  * no control character left to escape (`cleanJob`), quoted.
@@ -770,6 +770,7 @@ const picture = object<ChatPicture>()({
   width: NUMBER,
   height: NUMBER,
   sizeBytes: NUMBER,
+  sentAt: NUMBER,
   messageId: ID,
 });
 const chatFile = object<ChatFile>()({
@@ -777,6 +778,7 @@ const chatFile = object<ChatFile>()({
   name: text(MAX_FILE_NAME_CHARS),
   mimeType: NAME,
   sizeBytes: NUMBER,
+  sentAt: NUMBER,
   messageId: ID,
 });
 const sentAttachment = object<SentAttachment>()({
@@ -990,6 +992,8 @@ const newBotLine = object<NewBotLine>()({
   createdAt: NUMBER,
   reason: ENUM,
   error: text(MAX_MESSAGE_LINE_CHARS),
+  stays: FLAG,
+  filesKept: FLAG,
 });
 const nameRecordChange = object<NameRecordChange>()({
   bot: ID,
@@ -1839,6 +1843,10 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   gatewaySettings: GATEWAY_SETTINGS,
   botNames: list(MAX_BOTS, nameLine),
   botRequests: list(MAX_NEW_BOT_LINES, newBotLine),
+  botRequestRuns: list(
+    MAX_JUDGED_RUNS,
+    object<NonNullable<ClawtrateState["botRequestRuns"]>[number]>()({ gatewayId: ID, run: ID }),
+  ),
   botNameRecord: object<NonNullable<ClawtrateState["botNameRecord"]>>()({
     stamp: object<NameLine["stamp"]>()({ gatewayId: ID, target: NUMBER }),
     changes: list(MAX_RECORD_CHANGES, nameRecordChange),

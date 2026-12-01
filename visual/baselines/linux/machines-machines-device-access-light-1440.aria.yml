@@ -144,6 +144,7 @@
   - button "Send" [disabled]
   - status: Access requested
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - heading "Otto" [level=2]
   - button "About changing Otto's name"

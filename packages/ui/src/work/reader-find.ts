@@ -1,4 +1,5 @@
-// Find and Wrap lines in the reader of a file a bot handed over (F-629, F-630). Find reads the
+// Find and Wrap lines in the reader (F-629, F-630), for a file a bot handed over and a workspace
+// file opened from Files alike. Find reads the
 // text the reader has already drawn and marks matches with ranges over it, drawn as highlights:
 // nothing of the file is turned into markup, and no node of the page is added, moved or changed,
 // so what Copy and a selection give, and the code's colouring, stay as they are.
@@ -17,6 +18,8 @@ export type FindScope = {
   partial: boolean;
   /** The kind of lines drawn, which Wrap lines folds; null when no lines are (a rendered report). */
   lines: "code" | "text" | null;
+  /** A rendered Markdown preview is drawn: Outline reads its headings (F-632). */
+  outline: boolean;
 };
 
 /**
@@ -29,27 +32,69 @@ export function findScope(
   view: "preview" | "source",
   name: string,
 ): FindScope | null {
-  if (!content || content.text === null) return null;
+  if (!content) return null;
+  // A Word document's text is what the reader drew of it (F-650), with its headings' Outline.
+  if (content.body === "docx")
+    return content.docx ? { partial: content.docx.cut, lines: null, outline: true } : null;
+  // A presentation's text is what the reader drew of its slides (F-652); slides have no headings.
+  if (content.body === "pptx")
+    return content.pptx
+      ? {
+          partial: content.pptx.cut || content.pptx.totalSlides > content.pptx.slides.length,
+          lines: null,
+          outline: false,
+        }
+      : null;
+  if (content.text === null) return null;
   // A body without Preview and Source beside it shows its text as it came.
   const viewed = hasViews(content) ? view : "source";
   const laidOut = content.body === "json" && viewed === "preview" && content.layout !== null;
   const partial = (laidOut ? content.layout?.cut : content.preview?.cut) != null;
   switch (content.body) {
     case "code":
-      return { partial, lines: languageOf(name, content.mimeType) === null ? "text" : "code" };
+      return { partial, lines: linesOf(name, content.mimeType), outline: false };
     case "markdown":
-      return { partial, lines: viewed === "source" ? "code" : null };
+      return viewed === "source"
+        ? { partial, lines: "code", outline: false }
+        : { partial, lines: null, outline: true };
     case "json":
-      return { partial, lines: "code" };
+      return { partial, lines: "code", outline: false };
     case "table":
-      return viewed === "source" ? { partial, lines: "text" } : null;
+      return viewed === "source" ? { partial, lines: "text", outline: false } : null;
     case "html":
     case "svg":
-      return viewed === "source" ? { partial, lines: "code" } : null;
+      return viewed === "source" ? { partial, lines: "code", outline: false } : null;
     default:
       return null;
   }
 }
+
+/** Code when its language is known, plain text otherwise: each keeps its own Wrap lines. */
+const linesOf = (name: string, mimeType: string | null): "code" | "text" =>
+  languageOf(name, mimeType) === null ? "text" : "code";
+
+/**
+ * The same for a workspace file opened from Files (`Reader.tsx`), read whole: its text in Source,
+ * and a Markdown file's rendered Preview. Never its Changes (a comparison, whose signs and hidden
+ * words are not the file's text), a picture or a recording.
+ */
+export function workspaceScope(
+  file: { kind: string; text: string | null; mimeType: string } | null,
+  view: string | null,
+  name: string,
+): FindScope | null {
+  if (file?.kind !== "text" || file.text === null) return null;
+  if (view === "preview") return { partial: false, lines: null, outline: true };
+  if (view === "source")
+    return {
+      partial: false,
+      lines: isMarkdown(name) ? "code" : linesOf(name, file.mimeType),
+      outline: false,
+    };
+  return null;
+}
+
+const isMarkdown = (name: string) => /\.(md|markdown|mdx)$/i.test(name);
 
 /** ⌘F on a Mac, Ctrl+F elsewhere, with no other modifier. */
 export function isFindKey(

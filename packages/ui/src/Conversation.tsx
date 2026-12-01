@@ -101,7 +101,7 @@ import {
   ThreadView,
   userCut,
 } from "./Messages.tsx";
-import { CutMarkdown, CutNotice, cutOf, useWholeReads, WholeReadsProvider } from "./whole-text.tsx";
+import { CutNotice, cutOf, PersonText, useWholeReads, WholeReadsProvider } from "./whole-text.tsx";
 import { SentFiles } from "./SentFiles.tsx";
 import { TEXT_BLOCKS } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
@@ -155,11 +155,18 @@ function Turn({
             const cut = cutOf(item, i);
             return (
               <Fragment key={i}>
-                <div className="msg" data-role={role}>
-                  <div className="bubble" title={time}>
-                    <CutMarkdown text={block.text} cut={cut} />
-                  </div>
-                </div>
+                {/* Passages quoted with "Ask about this" above the words, drawn in part or whole. */}
+                <PersonText
+                  text={block.text}
+                  cut={cut}
+                  bubble={(words) => (
+                    <div className="msg" data-role={role}>
+                      <div className="bubble" title={time}>
+                        {words}
+                      </div>
+                    </div>
+                  )}
+                />
                 <CutNotice text={block.text} cut={cut} />
               </Fragment>
             );
@@ -1566,6 +1573,7 @@ export function Conversation({
           key={`composer:${connection.gatewayUrl ?? ""}:${task.key}`}
           bot={bot}
           gateway={connection.gatewayUrl}
+          gatewayId={connection.gatewayId}
           taskKey={task.key}
           transcript={transcript}
           connected={online}

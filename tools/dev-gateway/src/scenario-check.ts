@@ -58,7 +58,7 @@ import {
   HAND_OFF_HIDDEN,
   HAND_OFF_PARTNER,
 } from "./scenarios.ts";
-import { NO_REPLY_WRITTEN, startedTaskReply } from "./scripts.ts";
+import { NO_REPLY_WRITTEN, replyArrived, startedTaskReply, UNKNOWN_SENDER } from "./scripts.ts";
 import { FILES_BOT, PICTURE_PATH, trailMap } from "./seed-files.ts";
 import {
   ATTACH_CODE,
@@ -126,6 +126,17 @@ function same(actual: unknown, expected: unknown, what: string): void {
 }
 
 /** What a tool result says about itself, for a failure message: its status and error, or its text. */
+/**
+ * Whether a write's answer says the file now holds `content` at `path`: it wrote it, or, as both
+ * pinned OpenClaw versions answer a write of the content already there (a repeated run, or another
+ * check that wrote the same file first), it made no change. Neither proves what is on disk.
+ */
+export function writeAnswered(text: string, content: string, path: string): boolean {
+  if (text.startsWith(`Successfully wrote ${content.length} bytes`)) return true;
+  const same = /^No changes made to (\S+)\. The file already has identical content\.$/.exec(text);
+  return same !== null && (same[1] === path || same[1]!.endsWith(`/${path}`));
+}
+
 export function resultSays(result: JsonRecord): string {
   const details = rec(result.details);
   if (details.status !== undefined || details.error !== undefined) {
@@ -1892,7 +1903,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       const queued = await h.wait(new RunView(h.op("plain"), params.idempotencyKey, key, from));
       queued.expectCalls([]);
       queued.expectEnd("aborted", null);
-      // Stopped before it ran: 2026.11.12 refuses the id; earlier versions answer the first send.
+      // Stopped before it ran: 2026.11.12 and later refuse the id; earlier versions answer the first send.
       const stopped = await send();
       if (shape().resendStoppedRefused) {
         const error = "error" in stopped ? stopped.error : {};
@@ -4467,6 +4478,44 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
           "the picture row's blocks",
         );
         block = content[0];
+        if (shape().pictureSentTurn) {
+          // 2026.11.13 then runs one more turn of its own in the task, under the task's
+          // completion key alone: the same report with the picture taken out and a note that
+          // the gateway already sent it. The report comes as data (one JSON string) beside the
+          // header of a message from another session, so the scripted bot reads it as a reply
+          // from a session that is no bot's, not as a finished image task.
+          const id = `image_generate:${task}:ok`;
+          await h
+            .op("plain")
+            .waitFor(
+              "the gateway's turn after the picture",
+              (e) =>
+                ["final", "error", "aborted"].some((state) => isChat(state)(e)) &&
+                rec(e.payload).sessionKey === key &&
+                rec(e.payload).runId === id,
+              60_000,
+              view.from,
+            );
+          const after = new RunView(h.op("plain"), id, key, view.from);
+          after.expectCalls([]);
+          after.expectEnd("final", null);
+          same(
+            after.finalText(),
+            replyArrived(UNKNOWN_SENDER),
+            "the text of the turn after the picture",
+          );
+          const history = await h
+            .op("plain")
+            .request<{ messages: JsonRecord[] }>("chat.history", { sessionKey: key });
+          same(
+            history.messages
+              .filter((m) => m.role === "assistant" && rec(m.__openclaw).runId === id)
+              .flatMap((m) => (Array.isArray(m.content) ? (m.content as JsonRecord[]) : []))
+              .filter((part) => part.type === "image").length,
+            0,
+            "pictures in the turn after the picture",
+          );
+        }
       } else {
         // The gateway's own turn in the same task delivers the picture, named for the task.
         const done = await h
@@ -4663,8 +4712,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
         isError: false,
         content: (texts: string[], where: string) =>
           expect(
-            texts.length === 1 &&
-              texts[0]!.startsWith(`Successfully wrote ${content.length} bytes`),
+            texts.length === 1 && writeAnswered(texts[0]!, content, path),
             `${where} text: ${texts.join(" ")}`,
           ),
         // A repeated run finds the file already there, so only that a change was reported is checked.
@@ -4735,8 +4783,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
         isError: false,
         content: (texts: string[], where: string) =>
           expect(
-            texts.length === 1 &&
-              texts[0]!.startsWith(`Successfully wrote ${content.length} bytes`),
+            texts.length === 1 && writeAnswered(texts[0]!, content, path),
             `${where} text: ${texts.join(" ")}`,
           ),
         details: (details: JsonRecord | undefined, where: string) =>
@@ -4789,8 +4836,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
           isError: false,
           content: (texts: string[], where: string) =>
             expect(
-              texts.length === 1 &&
-                texts[0]!.startsWith(`Successfully wrote ${content!.length} bytes`),
+              texts.length === 1 && writeAnswered(texts[0]!, content!, path!),
               `${where} text: ${texts.join(" ")}`,
             ),
           details: (details: JsonRecord | undefined, where: string) =>

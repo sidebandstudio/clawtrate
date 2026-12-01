@@ -72,10 +72,13 @@ import {
 } from "./accounts-engine.ts";
 import { BotNames, CLAIM_DELAY_MS, NAME_RECORD_KEY, type RunStepFacts } from "./bot-names.ts";
 import {
+  judgedRun,
   judgeNewBot,
+  MAX_JUDGED_RUNS,
   MAX_NEW_BOT_LINES,
   newBotWrites,
   undoRequest,
+  writtenTo,
   type NewBotLine,
 } from "./bot-requests.ts";
 import { saveBotLabel } from "./bot-label.ts";
@@ -236,6 +239,7 @@ import {
   type SentPictureRead,
 } from "./pictures.ts";
 import { readChatFile, type ChatFileRead } from "./chat-files.ts";
+import { listHandedFiles, type HandedFileList } from "./handed-files.ts";
 import type {
   ApprovalInstructions,
   ClawtrateHost,
@@ -9999,12 +10003,21 @@ export class ClawtrateClient {
    */
   private async judgeNewBotRun(botId: string, sessionKey: string, runId: string): Promise<void> {
     if (runId.length > MAX_ID_CHARS) return;
-    if ((this.state.botRequests ?? []).some((line) => line.run === runId)) return;
     const run = this.runFactsOf(sessionKey, runId);
     if (!run.steps || !newBotWrites(run.steps)[0]?.request) return;
     const stamp = gatewayStamp(this.state.connection);
+    // A run is acted on once, ever: its id is kept in a record of the gateway's judged runs, here,
+    // before anything is awaited, so a repeated end, or one after the line was closed or pushed
+    // out, never reaches Create again.
+    if (judgedRun(this.state, stamp.gatewayId, runId)) return;
+    this.store.update((state) => ({
+      ...state,
+      botRequestRuns: [
+        ...(state.botRequestRuns ?? []),
+        { gatewayId: stamp.gatewayId, run: runId },
+      ].slice(-MAX_JUDGED_RUNS),
+    }));
     const facts = await this.botNames.factsOf(sessionKey, runId);
-    if ((this.state.botRequests ?? []).some((line) => line.run === runId)) return;
     // The owner's own message sent from another device, or one not read through: that device's.
     if (this.runFactsOf(sessionKey, runId).owner && !facts?.sentHere) return;
     const verdict = judgeNewBot({
@@ -10028,6 +10041,8 @@ export class ClawtrateClient {
       createdAt: null,
       reason: null,
       error: null,
+      stays: false,
+      filesKept: false,
     };
     if (verdict.kind === "refused") return this.putNewBotLine({ ...line, reason: verdict.reason });
     this.putNewBotLine({ ...line, status: "making" });
@@ -10067,16 +10082,25 @@ export class ClawtrateClient {
       });
       if (created.missing.length === 0) this.dismissBotCreation();
     } catch (error) {
-      this.putNewBotLine({ ...line, reason: "refused", error: errorMessage(error) });
+      this.putNewBotLine({ ...line, reason: "refused", error: this.scrub(errorMessage(error)) });
     }
   }
 
-  /** Whether anybody has written to a bot: a task besides its main conversation, or a message in it. */
-  private async botHasMessages(botId: string): Promise<boolean> {
+  /**
+   * Whether anybody has written to a bot, read now from the gateway: any conversation of the bot
+   * besides its main one, as the gateway lists the bot's sessions (not the sidebar's filtered list),
+   * or a message in its main conversation.
+   */
+  private async botWrittenTo(botId: string): Promise<boolean> {
     const main = `agent:${botId}:main`;
-    if ((this.state.tasksByBot[botId] ?? []).some((task) => task.key !== main)) return true;
+    const rows = asRecord(
+      await this.request("sessions.list", { agentId: botId, limit: 100 }),
+    )?.sessions;
+    if (!Array.isArray(rows)) throw new Error("The gateway didn't list the bot's conversations.");
+    const keys = rows.map((row) => asRecord(row)?.key);
+    if (keys.some((key) => typeof key !== "string" || key !== main)) return true;
     const history = asRecord(
-      await this.request("chat.history", { sessionKey: main, limit: 5 }),
+      await this.request("chat.history", { sessionKey: main, limit: 1 }),
     )?.messages;
     if (!Array.isArray(history)) throw new Error("The gateway didn't say what the bot was sent.");
     return history.length > 0;
@@ -10084,24 +10108,54 @@ export class ClawtrateClient {
 
   /**
    * Undo of a bot a request made: the delete, with its checks, of exactly that bot (its id and
-   * creation record), only while nobody has written to it. Anything else changes nothing.
+   * creation record), on the connection its line was made on, only while nobody has written to it
+   * (a send of this device to it still waiting included), checked again on the gateway just before
+   * the delete. Its folder's files go only when the create made the folder. Anything else changes
+   * nothing, and a refusal that can pass (a check that couldn't be made) leaves Undo offered.
    */
   async undoNewBot(run: string, stamp: GatewayStamp): Promise<void> {
     const line = (this.state.botRequests ?? []).find((each) => each.run === run);
-    if (!line?.made) throw new Error("That can no longer be undone.");
-    await this.requireSameGateway(stamp);
-    const written = await this.botHasMessages(line.made).catch(() => true);
-    const read = await this.readBotDelete(line.made);
+    if (!line?.made || line.stays || line.status !== "made")
+      throw new Error("That can no longer be undone.");
+    const made = line.made;
+    const fail = (error: string, stays = false) =>
+      this.putNewBotLine({ ...line, error: this.scrub(error), stays: line.stays || stays });
+    // The line's own connection: another one, or another gateway, sends nothing.
+    try {
+      if (!sameStamp(stamp, line.stamp)) throw new Error(ANOTHER_GATEWAY);
+      await this.requireSameGateway(line.stamp);
+    } catch (error) {
+      return fail(errorMessage(error));
+    }
+    if (writtenTo(this.state, made))
+      return fail(`${line.name} has been written to, so it stays.`, true);
+    let read: BotDeleteRead;
+    try {
+      read = await this.readBotDelete(made);
+    } catch (error) {
+      return fail(errorMessage(error));
+    }
+    let written: boolean;
+    try {
+      written = (await this.botWrittenTo(made)) || writtenTo(this.state, made);
+    } catch {
+      return fail(
+        `Clawtrate couldn't check whether ${line.name} was written to, so it wasn't removed.`,
+      );
+    }
     const plan = undoRequest(line, read, written);
-    if ("error" in plan) return this.putNewBotLine({ ...line, error: plan.error });
-    this.putNewBotLine({ ...line, status: "undoing" });
-    const outcome = await this.deleteBot(plan.request);
-    if (outcome.kind === "answered" && !outcome.listed)
-      return this.putNewBotLine({ ...line, status: "undone" });
-    this.putNewBotLine({
-      ...line,
-      error: "message" in outcome ? outcome.message : "Clawtrate couldn't confirm it was removed.",
+    if ("error" in plan) return fail(plan.error, plan.stays);
+    this.putNewBotLine({ ...line, status: "undoing", error: null });
+    const stays = `${line.name} has been written to, so it stays.`;
+    // Asked once more, with nothing awaited between it and the send: a message another window of
+    // this device put on its way to the bot during the reads above sends no delete.
+    const outcome = await this.deleteBot(plan.request, {
+      refusal: () => (writtenTo(this.state, made) ? stays : null),
     });
+    if (outcome.kind === "answered" && !outcome.listed)
+      return this.putNewBotLine({ ...line, status: "undone", error: null, filesKept: true });
+    if (outcome.kind === "not-sent" && outcome.message === stays) return fail(stays, true);
+    fail("message" in outcome ? outcome.message : "Clawtrate couldn't confirm it was removed.");
   }
 
   /** Close a Made line on this device. */
@@ -10139,7 +10193,11 @@ export class ClawtrateClient {
    */
   async deleteBot(
     request: DeleteRequest,
-    options: { owner?: object } = {},
+    options: {
+      owner?: object;
+      /** Asked right before `agents.delete` is sent: words that refuse it, or null. */
+      refusal?: () => string | null;
+    } = {},
   ): Promise<BotDeleteOutcome> {
     // Every refusal before the send is an outcome, never a rejection: a viewer that sees a
     // rejection can't tell it from a reply lost on the way, and treats it as unconfirmed.
@@ -10167,7 +10225,10 @@ export class ClawtrateClient {
         return notSent(errorMessage(error));
       }
       if (!link.alive()) return notSent("The connection changed before the delete was sent.");
-      return await deleteBot(this.botDeleteContext(link, bound, options.owner), request);
+      return await deleteBot(
+        { ...this.botDeleteContext(link, bound, options.owner), refusal: options.refusal },
+        request,
+      );
     } finally {
       this.botDeletes.delete(key);
     }
@@ -11071,6 +11132,19 @@ export class ClawtrateClient {
   /** A task's files and the folder it works in, read now (`sessions.files.list`, `sessions.describe`). */
   listTaskFiles(key: string, options: FileReadOptions = {}): Promise<TaskFileList> {
     return this.fileRead((ctx) => listTaskFiles(ctx, key), options);
+  }
+
+  /**
+   * The files the bot handed over in the task, as the gateway lists them (`handed-files.ts`), read
+   * only while the host still has the gateway `stamp` names.
+   */
+  async listHandedFiles(
+    key: string,
+    options: FileReadOptions,
+    stamp: GatewayStamp,
+  ): Promise<HandedFileList> {
+    await this.requireSameGateway(stamp);
+    return this.fileRead((ctx) => listHandedFiles(ctx, key), options);
   }
 
   /** One of a task's files, from the reader its place allows (work-pane.md, section 8). */

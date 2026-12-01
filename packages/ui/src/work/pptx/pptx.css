@@ -1,0 +1,122 @@
+/* A presentation in the reader (F-652): its slides in one scroll, each a card at the deck's shape
+   with its shapes placed as shares of it, text sized by the card's width (`cqw`). The card keeps
+   the deck's own background, as a document keeps its colours. */
+.pptx {
+  display: grid;
+  gap: 20px;
+  outline-offset: 4px;
+}
+
+.pptx-slide {
+  margin: 0;
+}
+
+.pptx-card {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  container-type: inline-size;
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 1px var(--border);
+  font-family: var(--font-ui);
+  line-height: 1.18;
+}
+
+.pptx-card > * {
+  position: absolute;
+  box-sizing: border-box;
+}
+
+.pptx-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  overflow: hidden;
+}
+
+.pptx-text[data-anchor="middle"] {
+  justify-content: center;
+}
+
+.pptx-text[data-anchor="bottom"] {
+  justify-content: flex-end;
+}
+
+.pptx-card .pptx-p {
+  margin: 0 0 0.25em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pptx-bullet {
+  display: inline-block;
+  min-width: 1.1em;
+  margin-left: -1.1em;
+  padding-right: 0.25em;
+}
+
+.pptx-text .pptx-p:has(> .pptx-bullet) {
+  padding-left: 1.1em;
+}
+
+.pptx-picture .picture-open,
+.pptx-picture .picture-open img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.pptx-picture .picture-open img {
+  object-fit: fill;
+}
+
+.pptx .pptx-table table {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border-collapse: collapse;
+  font-size: inherit;
+}
+
+.pptx-table :is(th, td) {
+  padding: 0.3em 0.5em;
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  text-align: left;
+  vertical-align: top;
+}
+
+.pptx-notes {
+  margin-top: 8px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.pptx-notes summary {
+  cursor: pointer;
+}
+
+.pptx-notes p {
+  margin: 6px 0 0;
+}
+
+/* The slides' own scroll, in the PDF viewer's box (.pdf-viewer): it fills the pane's height, and
+   the slide you are on is in the head or in the viewer's row under it, never over a slide. */
+.pptx-deck {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px;
+}
+
+/* A slide's table keeps the slide's colours, not the report's muted headings. */
+.pptx .pptx-table :is(th, td) {
+  color: inherit;
+  background: none;
+  font-size: inherit;
+  line-height: 1.18;
+}
+
+.pptx .pptx-table th {
+  font-weight: var(--weight-strong);
+}

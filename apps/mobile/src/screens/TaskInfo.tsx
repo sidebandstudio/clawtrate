@@ -30,6 +30,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { stampTime } from "../../../../packages/ui/src/format.ts";
 import { folderOf, formatSize } from "../../../../packages/ui/src/work/files-format.ts";
+import { BotFiles } from "../components/BotFiles.tsx";
 import { ChevronIcon, FileIcon, FolderIcon } from "../components/icons.tsx";
 import { useReduceMotion } from "../components/motion.ts";
 import { Markdown } from "../components/Markdown.tsx";
@@ -40,6 +41,7 @@ import { BackButton } from "../components/Top.tsx";
 import { Button, Txt } from "../components/ui.tsx";
 import { PREVIEW_WORDS } from "../host/preview.ts";
 import { createViewer } from "../host/share.ts";
+import { canLoadFiles } from "../presentation/bot-files.ts";
 import { useRuntime, type Runtime } from "../runtime.ts";
 import {
   changeMarks,
@@ -57,6 +59,7 @@ import {
 } from "../task-files.ts";
 import { taskModelHere, taskModelSummary } from "../presentation/task-model.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { handedOverFiles } from "../transcript.ts";
 import { TaskModel } from "./TaskModel.tsx";
 
 // Wait for a burst of file-tool results to settle, as the desktop Files tab does.
@@ -493,7 +496,7 @@ function Reader({
     setPreviewing(true);
     setPreviewError(null);
     void previews
-      .open(name, document, viewer)
+      .open(name, document, viewer, modified === null ? null : `Modified ${stampTime(modified)}`)
       .then((end) => {
         if (end !== "closed") fail(PREVIEW_WORDS[end]);
       })
@@ -648,7 +651,7 @@ export function TaskInfo({
   onPreviewChat: ((reveal: BackReveal | null) => void) | undefined;
 }) {
   const { c } = useTheme();
-  const { send, client, redact, redactExcerpt = redact } = useRuntime();
+  const { send, client, redact, redactExcerpt = redact, readOn } = useRuntime();
   const current = useCallback(() => fileConnection(client.store.get(), opened), [client, opened]);
   const scope = { connectedAt: fileConnection(state, opened), current };
   const [sort, setSort] = useState<Sort>("modified");
@@ -706,6 +709,13 @@ export function TaskInfo({
     setFolders((previous) => [...previous, { path, name }]);
   const marks = changeMarks(transcript);
   const sorted = sortFiles(list?.files ?? [], sort);
+  const handedOver = transcript?.items
+    .map((item) => ({
+      id: item.id,
+      files: handedOverFiles(item).sort((a, b) => (b.sentAt ?? 0) - (a.sentAt ?? 0)),
+    }))
+    .filter((item) => item.files.length > 0)
+    .reverse();
   const vertical = useVerticalBar();
 
   const page = (
@@ -791,6 +801,24 @@ export function TaskInfo({
             <Txt accessibilityRole="header" size={S["text-lg"]} weight="strong">
               Files
             </Txt>
+            {transcript && handedOver && handedOver.length > 0 && (
+              <View testID="task-handed-over-files" style={styles.group}>
+                <Txt accessibilityRole="header" weight="medium">
+                  Handed over
+                </Txt>
+                {handedOver.map((item) => (
+                  <BotFiles
+                    key={item.id}
+                    taskKey={task.key}
+                    files={item.files.map((file) => ({ ...file, name: redact(file.name) }))}
+                    drawnOn={readOn(transcript.items)}
+                    canLoad={canLoadFiles(state.connection.gatewayUrl)}
+                    onScreen={false}
+                    fill
+                  />
+                ))}
+              </View>
+            )}
             <ListingControls
               sort={sort}
               setSort={setSort}

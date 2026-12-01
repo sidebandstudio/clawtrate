@@ -24,6 +24,7 @@ import {
 } from "./attachments.ts";
 import { hostLimit, MAX_MESSAGE_CHARS, type ClawtrateClient } from "./client.ts";
 import type { CheckoutDiff, FileRead, TaskFileList, WorkspacePage } from "./files.ts";
+import type { HandedFileList } from "./handed-files.ts";
 import type { ChatPictureRead, SentPictureRead } from "./pictures.ts";
 import type { ChatFileRead } from "./chat-files.ts";
 import { MAX_BOT_LABEL_CHARS } from "./bot-label.ts";
@@ -330,6 +331,8 @@ export type BridgeCommand =
   | { type: "dismissCreation"; creationId: string }
   /** A task's files and its folder, read now. */
   | { type: "listTaskFiles"; key: string }
+  /** The files the bot handed over in the task, as the gateway lists them (`HandedFileList`). */
+  | { type: "listHandedFiles"; key: string; stamp: GatewayStamp }
   /** One of a task's files, by the path its list gave, from the reader its place allows. */
   | { type: "readTaskFile"; key: string; path: string }
   | { type: "listMemory"; botId: string }
@@ -961,6 +964,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   retryCreation: { key: string };
   dismissCreation: void;
   listTaskFiles: TaskFileList;
+  listHandedFiles: HandedFileList;
   readTaskFile: FileRead;
   listMemory: MemoryList;
   readMemory: MemoryDocument;
@@ -2503,6 +2507,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "listTaskFiles":
       return { type: "listTaskFiles", key: sessionKey(command.key) };
+    case "listHandedFiles":
+      return {
+        type: "listHandedFiles",
+        key: sessionKey(command.key),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "readTaskFile":
     case "readCheckoutDiff":
       return { type: command.type, key: sessionKey(command.key), path: filePath(command.path) };
@@ -3591,6 +3601,8 @@ class ViewerSession implements BridgeSession {
         return;
       case "listTaskFiles":
         return client.listTaskFiles(this.mine(command.key), this.fileOptions());
+      case "listHandedFiles":
+        return client.listHandedFiles(this.mine(command.key), this.fileOptions(), command.stamp);
       case "readTaskFile":
         return client.readTaskFile(this.mine(command.key), command.path, this.fileOptions());
       case "readCheckoutDiff":

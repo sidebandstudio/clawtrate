@@ -1,0 +1,33 @@
+/* The reader's title row (its name and buttons), held at the top of the reader while the text
+   scrolls, in both readers. Opaque, covering the reader's own top padding too, with a hairline
+   only while text is under it. Its height is as before. */
+.reader > .files-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--bg-pane);
+  box-shadow: 0 -8px 0 var(--bg-pane);
+}
+
+.reader > .files-head[data-held] {
+  box-shadow:
+    0 -8px 0 var(--bg-pane),
+    0 1px 0 var(--border);
+}
+
+/* Text scrolling under it fades into it rather than being cut at its edge. */
+.reader > .files-head[data-held]::after {
+  content: "";
+  position: absolute;
+  top: calc(100% + 1px);
+  right: 0;
+  left: 0;
+  height: 8px;
+  background: linear-gradient(var(--bg-pane), transparent);
+  pointer-events: none;
+}
+
+/* Find's bar, while open, is held just under it. A PDF's is the viewer's own, at its top. */
+.reader .reader-find:not(.pdf-viewer > .reader-find) {
+  top: var(--reader-head, 0px);
+}
