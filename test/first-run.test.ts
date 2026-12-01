@@ -25,14 +25,24 @@ import {
   screenOf,
 } from "../e2e-packaged/first-run/screens.ts";
 import { tempDir } from "./temp-dir.ts";
+import { EventEmitter } from "node:events";
 import {
+  ACCOUNT_SAVE_LEAST_TRY_MS,
   ACCOUNT_SAVE_PATIENCE_MS,
-  listWithRetries,
+  RESULT_RESERVE_MS,
+  SaveCancelled,
+  saveWithPatience,
+  WALK_BUDGET_MS,
+  writeOnce,
+  WriterWouldNotEnd,
+  type Writer,
+} from "../e2e-packaged/first-run/patience.ts";
+import {
+  createSampler,
   OBSERVATION_FAILURES,
   OBSERVATION_PAUSES_MS,
   ObservationError,
-  saveWithPatience,
-} from "../e2e-packaged/first-run/patience.ts";
+} from "../e2e-packaged/first-run/sampler.ts";
 import { FIRST_BOT_RECONNECT_WAIT_MS } from "../packages/ui/src/bots/words.ts";
 import { releaseDigest } from "../e2e-packaged/first-run/release-digest.ts";
 import {
@@ -832,52 +842,132 @@ describe("Published release digest", () => {
 });
 
 describe("Packaged first run on a slow runner (#1316)", () => {
-  /** A list that fails `failures` times, as `execFile` does: a timeout says it killed the child. */
-  const flaky = (failures: number, timeout: boolean) => {
-    let calls = 0;
-    const attempt = async () => {
-      calls += 1;
-      if (calls <= failures) {
-        throw Object.assign(new Error(`fixture failure ${calls}`), { killed: timeout });
-      }
-      return "listed";
-    };
-    return { attempt, calls: () => calls };
+  const timeout = () => Object.assign(new Error("fixture: timed out"), { killed: true });
+  const permission = {
+    id: 5,
+    pid: 77,
+    owner: null,
+    title: "Allow",
+    layer: 0,
+    bounds: { X: 0, Y: 0, Width: 400, Height: 200 },
   };
+  /** Stand-in lists that answer from a script, one entry per try; a function throws. */
+  const commands = (windows: (string | (() => never))[], processes: (string | (() => never))[]) => {
+    const calls = { windows: 0, processes: 0 };
+    const next = (script: (string | (() => never))[], index: number) => {
+      const step = script[Math.min(index, script.length - 1)]!;
+      return new Promise<string>((resolve, reject) => {
+        if (typeof step === "string") resolve(step);
+        else
+          try {
+            step();
+          } catch (error) {
+            reject(error);
+          }
+      });
+    };
+    return {
+      calls,
+      windows: () => next(windows, calls.windows++),
+      processes: () => next(processes, calls.processes++),
+    };
+  };
+  const fail = () => {
+    throw timeout();
+  };
+  const broken = () => {
+    throw new Error("fixture: osascript failed");
+  };
+  const noPause = { wait: async () => {} };
 
-  it("tries a window or process list again after each pause, four tries in all", async () => {
-    const waits: number[] = [];
-    let retries = 0;
-    const list = flaky(3, true);
-    await expect(
-      listWithRetries(
-        "window-list",
-        list.attempt,
-        () => (retries += 1),
-        OBSERVATION_PAUSES_MS,
-        async (ms) => waits.push(ms),
-      ),
-    ).resolves.toBe("listed");
-    expect([list.calls(), retries, waits]).toEqual([4, 3, [2_000, 4_000, 8_000]]);
-    // Fourteen seconds of pauses, plus each try's own limit: longer than the red run's stall.
-    expect(OBSERVATION_PAUSES_MS.reduce((sum, ms) => sum + ms, 0)).toBeGreaterThanOrEqual(14_000);
+  it("never turns a failed sample into an empty one: it fails after its last try", async () => {
+    const lists = commands([fail], ["1 launchd"]);
+    const sampler = createSampler(lists, noPause);
+    const failure = await sampler.sample(1).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(ObservationError);
+    expect((failure as ObservationError).failure).toBe("window-list-timeout");
+    // Four tries, both lists each time.
+    expect(lists.calls).toEqual({ windows: 4, processes: 4 });
+    expect(sampler.lists()).toEqual({ retries: 3, failure: "window-list-timeout" });
   });
 
-  it("names the list it lost, and whether it timed out, in fixed words", async () => {
-    const lost = async (list: "window-list" | "process-list", timeout: boolean) =>
-      listWithRetries(
-        list,
-        flaky(9, timeout).attempt,
-        () => {},
-        OBSERVATION_PAUSES_MS,
-        async () => {},
-      ).catch((error: unknown) => error);
-    const windows = await lost("window-list", true);
-    expect(windows).toBeInstanceOf(ObservationError);
-    expect((windows as ObservationError).failure).toBe("window-list-timeout");
-    expect((windows as ObservationError).message).toMatch(/timed out 4 times; last: .*failure 4/);
-    expect(((await lost("process-list", false)) as ObservationError).failure).toBe(
-      "process-list-failed",
+  it("takes both lists again on a retry, so a window opened meanwhile has its owner (a)", async () => {
+    // The first window list times out; by the second try a permission window has opened, and
+    // only a process list taken at that moment names the process that owns it.
+    const lists = commands(
+      [fail, JSON.stringify([permission])],
+      ["1 launchd", "1 launchd\n77 /System/Library/CoreServices/UserNotificationCenter"],
+    );
+    const seen = await createSampler(lists, noPause).sample(1);
+    expect(lists.calls).toEqual({ windows: 2, processes: 2 });
+    expect(seen.elements).toEqual([
+      {
+        role: "SystemPermissionWindow",
+        text: "macOS permission window owned by UserNotificationCenter: Allow",
+      },
+    ]);
+  });
+
+  it("reads around a picture with one try, so a window that closes during a retry withholds it (b)", async () => {
+    // At the read after the capture the window list times out while a permission window is up;
+    // a retry would find it closed and approve the picture.
+    const lists = commands([fail, "[]"], ["1 launchd\n77 UserNotificationCenter"]);
+    const sampler = createSampler(lists, noPause);
+    const after = await sampler.sample(1, { retry: false }).then(
+      (seen) => seen.elements,
+      () => null,
+    );
+    expect(after).toBeNull();
+    expect(lists.calls.windows).toBe(1);
+    expect(pictureDecision(picker, after, true).withheld).toBe("read-failed");
+    // A read around a picture is not the walk's loss: the public word stays for a walk's sample.
+    expect(sampler.lists()).toEqual({ retries: 0, failure: null });
+    // The wiring: the walk's reads retry, the reads around a picture don't.
+    const check = readFileSync("e2e-packaged/first-run/check.ts", "utf8");
+    const readElements = check.slice(check.indexOf("async function readElements"));
+    expect(readElements.slice(0, readElements.indexOf("\n}\n"))).toMatch(/\{ retry: false \}/);
+    const sample = check.slice(check.indexOf("async function sample("));
+    expect(sample.slice(0, sample.indexOf("\n}\n"))).toMatch(
+      /system\.sample\(active\.step as \(typeof STEPS\)\[number\], child\?\.pid, atStep\)/,
+    );
+    const observation = readFileSync("e2e-packaged/first-run/system-observation.ts", "utf8");
+    const observed = observation.slice(observation.indexOf("  async function sample("));
+    const body = observed.slice(0, observed.indexOf("\n  }\n"));
+    expect(body).toContain("await sampler.sample(appPid, { retry });");
+    // Nothing between the sampler and the walk turns a failure into a result.
+    expect(body).not.toMatch(/catch|try \{/);
+  });
+
+  it("pauses 2, 4 and 8 s between tries, and names the list it lost in fixed words", async () => {
+    const waits: number[] = [];
+    const lists = commands([broken, broken, broken, "[]"], ["1 launchd"]);
+    const sampler = createSampler(lists, { wait: async (ms) => waits.push(ms) });
+    expect((await sampler.sample(1)).elements).toEqual([]);
+    expect(waits).toEqual([...OBSERVATION_PAUSES_MS]);
+    expect(OBSERVATION_PAUSES_MS).toEqual([2_000, 4_000, 8_000]);
+    const processes = createSampler(commands(["[]"], [broken]), noPause);
+    expect(
+      ((await processes.sample(1).catch((error: unknown) => error)) as ObservationError).failure,
+    ).toBe("process-list-failed");
+    expect(processes.lists().failure).toBe("process-list-failed");
+  });
+
+  it("starts no pause past the walk's deadline", async () => {
+    let clock = 0;
+    const lists = commands([fail], ["1 launchd"]);
+    const sampler = createSampler(lists, {
+      now: () => clock,
+      until: () => 5_000,
+      wait: async (ms) => (clock += ms),
+    });
+    await expect(sampler.sample(1)).rejects.toBeInstanceOf(ObservationError);
+    // Tried at 0 s and after the 2 s pause; a 4 s pause would end past 5 s.
+    expect(lists.calls.windows).toBe(2);
+    // The walk's budget leaves time for the job's setup (about 3 minutes so far) and the upload.
+    expect(WALK_BUDGET_MS + 6 * 60_000).toBeLessThanOrEqual(30 * 60_000);
+    expect(RESULT_RESERVE_MS).toBeGreaterThanOrEqual(60_000);
+    expect(readFileSync("e2e-packaged/first-run/check.ts", "utf8")).toContain(
+      'throw new Stop("walk-out-of-time"',
     );
   });
 
@@ -895,49 +985,150 @@ describe("Packaged first run on a slow runner (#1316)", () => {
     const published = assertPublic(publicResult(raw));
     expect(published.systemObservation).toEqual({ retries: 3, failure: null });
     for (const value of SEEDED) expect(JSON.stringify(published)).not.toContain(value);
+    raw.steps[5]!.outcome = "walk-out-of-time";
+    expect(assertPublic(publicResult(raw)).steps[5]!.outcome).toBe("walk-out-of-time");
   });
 
-  it("keeps trying the account save while it fails, for as long as the walk waits, and never after it succeeds", async () => {
+  /** A stand-in writer: nothing is started or signalled; `kill` only records and may close it. */
+  class StandInWriter extends EventEmitter {
+    pid: number | undefined = 4242;
+    kills: string[] = [];
+    closed = false;
+    written = "";
+    closesOn: string[];
+    stdin = Object.assign(new EventEmitter(), { end: (data: string) => (this.written = data) });
+    stderr = new EventEmitter();
+    constructor(closesOn: string[] = []) {
+      super();
+      this.closesOn = closesOn;
+    }
+    kill(signal: NodeJS.Signals = "SIGTERM") {
+      this.kills.push(signal);
+      if (this.closesOn.includes(signal)) this.close(null, signal);
+      return true;
+    }
+    close(code: number | null, signal: string | null = null) {
+      this.closed = true;
+      setImmediate(() => this.emit("close", code, signal));
+    }
+  }
+  const asWriter = (writer: StandInWriter) => writer as unknown as Writer;
+  /** A real, short pause: the stand-in writer closes on the next turn of the event loop. */
+  const tick = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const live = () => new AbortController().signal;
+
+  it("settles a try only after its writer closed, ending it through its own handle on a broken pipe", async () => {
+    const writer = new StandInWriter(["SIGKILL"]);
+    const done = writeOnce(() => asWriter(writer), "key\n", 60_000, live(), tick, 20);
+    writer.stdin.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+    const failure = await done.catch((error: unknown) => error as Error);
+    expect((failure as Error).message).toMatch(/input broke/);
+    expect(writer.kills).toEqual(["SIGTERM", "SIGKILL"]);
+    expect(writer.closed).toBe(true);
+  });
+
+  it("stops retrying when a writer will not end, and starts no second one", async () => {
+    const writers: StandInWriter[] = [];
+    const failure = await saveWithPatience(
+      (left, signal) => {
+        const writer = new StandInWriter([]);
+        writers.push(writer);
+        const done = writeOnce(() => asWriter(writer), "key\n", left, signal, tick, 20);
+        writer.stdin.emit("error", new Error("write EPIPE"));
+        return done;
+      },
+      ACCOUNT_SAVE_PATIENCE_MS,
+      () => {},
+      { wait: async () => {} },
+    ).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(WriterWouldNotEnd);
+    expect(writers).toHaveLength(1);
+    expect(writers[0]!.kills).toEqual(["SIGTERM", "SIGKILL"]);
+  });
+
+  it("starts the next try only after the failed writer closed, and saves once", async () => {
+    const order: string[] = [];
+    let n = 0;
+    const tries = await saveWithPatience(
+      (left, signal) => {
+        n += 1;
+        const writer = new StandInWriter(["SIGTERM"]);
+        const id = n;
+        order.push(`start ${id}`);
+        writer.on("close", () => order.push(`closed ${id}`));
+        const done = writeOnce(() => asWriter(writer), "key\n", left, signal, tick, 20);
+        if (id === 1) writer.stdin.emit("error", new Error("write EPIPE"));
+        else writer.close(0);
+        return done;
+      },
+      ACCOUNT_SAVE_PATIENCE_MS,
+      () => order.push("pause"),
+      { wait: async () => {} },
+    );
+    expect(tries).toBe(2);
+    expect(order).toEqual(["start 1", "closed 1", "pause", "start 2", "closed 2"]);
+  });
+
+  it("cancels the save when the walk stops waiting, and returns once its writer closed", async () => {
+    const cancel = new AbortController();
+    const writer = new StandInWriter(["SIGTERM"]);
+    const saving = saveWithPatience(
+      (left, signal) => writeOnce(() => asWriter(writer), "key\n", left, signal, tick, 20),
+      ACCOUNT_SAVE_PATIENCE_MS,
+      () => {},
+      { signal: cancel.signal, wait: async () => {} },
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    cancel.abort();
+    await expect(saving).rejects.toBeInstanceOf(SaveCancelled);
+    expect([writer.kills, writer.closed]).toEqual([["SIGTERM"], true]);
+    const check = readFileSync("e2e-packaged/first-run/check.ts", "utf8");
+    expect(check).toMatch(
+      /cancel\.abort\(\);\n\s+await saving\.catch\(\(\) => undefined\);\n\s+throw error;/,
+    );
+    const provider = readFileSync("e2e-packaged/first-run/provider.ts", "utf8");
+    expect(provider).toContain("return writeOnce(");
+    expect(provider).toContain("{ signal },");
+    expect(provider).not.toContain("timeout:");
+  });
+
+  it("keeps trying the save while it fails, each try with only the time left, and never after it succeeds", async () => {
     let clock = 0;
     let calls = 0;
     const given: number[] = [];
     let retries = 0;
-    const save = async (timeoutMs: number) => {
-      calls += 1;
-      given.push(timeoutMs);
-      clock += 10_000;
-      if (calls < 4) throw new Error("the auth store lock may be busy");
-    };
     const tries = await saveWithPatience(
-      save,
+      async (left) => {
+        calls += 1;
+        given.push(left);
+        clock += 10_000;
+        if (calls < 4) throw new Error("the auth store lock may be busy");
+      },
       ACCOUNT_SAVE_PATIENCE_MS,
       () => (retries += 1),
-      () => clock,
-      async (ms) => (clock += ms),
+      { now: () => clock, wait: async (ms) => (clock += ms) },
     );
     expect([tries, calls, retries]).toEqual([4, 4, 3]);
-    // Each try gets the time left, never more.
     expect(given).toEqual([150_000, 138_000, 126_000, 114_000]);
   });
 
-  it("gives up on the account save only when the walk's wait for the gateway is over", async () => {
+  it("checks the deadline again before the last try, and gives up when the walk's wait is over", async () => {
     let clock = 0;
-    let calls = 0;
+    const given: number[] = [];
     const failure = await saveWithPatience(
-      async () => {
-        calls += 1;
+      async (left) => {
+        given.push(left);
         clock += 20_000;
         throw new Error("OpenClaw did not save the scripted account (exit 1)");
       },
       ACCOUNT_SAVE_PATIENCE_MS,
       () => {},
-      () => clock,
-      async (ms) => (clock += ms),
+      // The pause oversleeps once, as a loaded runner's timer can.
+      { now: () => clock, wait: async (ms) => (clock += given.length === 6 ? ms + 5_000 : ms) },
     ).catch((error: unknown) => error as Error);
-    expect((failure as Error).message).toMatch(/failed 7 times; last: .*exit 1/);
-    expect([calls, clock >= ACCOUNT_SAVE_PATIENCE_MS - 2_000]).toEqual([7, true]);
-    // Longer than the app waits before it says the gateway hasn't reconnected, three times over,
-    // and the same wait the walk gives the gateway to return.
+    expect((failure as Error).message).toMatch(/ran out of time before try 7|failed \d+ times/);
+    expect(given.every((left) => left >= ACCOUNT_SAVE_LEAST_TRY_MS)).toBe(true);
+    expect(given.at(-1)).toBeLessThanOrEqual(ACCOUNT_SAVE_PATIENCE_MS - clock + 20_000);
     expect(ACCOUNT_SAVE_PATIENCE_MS).toBeGreaterThanOrEqual(3 * FIRST_BOT_RECONNECT_WAIT_MS);
     const check = readFileSync("e2e-packaged/first-run/check.ts", "utf8");
     expect(check).toContain(

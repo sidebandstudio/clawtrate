@@ -12,7 +12,7 @@ import {
 import { MODEL_ID } from "../../tools/dev-gateway/src/env.ts";
 import { startFakeProvider } from "../../tools/dev-gateway/src/fake-provider.ts";
 import type { RequestRecord } from "../../tools/dev-gateway/src/scripted-accounts.ts";
-import { ACCOUNT_SAVE_PATIENCE_MS, saveWithPatience } from "./patience.ts";
+import { ACCOUNT_SAVE_PATIENCE_MS, saveWithPatience, writeOnce } from "./patience.ts";
 import type { FixtureNote } from "./public-result.ts";
 
 export const SCRIPTED_REPLY = "This is the scripted development model.";
@@ -89,41 +89,28 @@ export async function scriptedProvider(
      * One try of the save: the installed `openclaw models auth paste-api-key`, which reads the
      * config, writes the profile to the auth store under its lock, updates the config and asks
      * the running gateway to refresh. Its key goes on stdin; its output stays on the runner.
+     * `writeOnce` settles only once this writer has closed, ending it through its own handle.
      */
-    async function saveOnce(timeoutMs: number) {
+    function saveOnce(timeoutMs: number, signal: AbortSignal) {
       const { args, stdin } = saveAccountCommand(account);
-      const writer = spawn(installed, ["--profile", "clawtrate", ...args], {
-        env,
-        stdio: ["pipe", "ignore", "pipe"],
-        timeout: timeoutMs,
-      });
-      let said = "";
-      writer.stderr.on("data", (chunk: Buffer) => (said = (said + chunk.toString()).slice(-2000)));
-      try {
-        await new Promise<void>((resolve, reject) => {
-          writer.once("error", reject);
-          writer.stdin.once("error", reject);
-          writer.once("close", (status, signal) =>
-            status === 0
-              ? resolve()
-              : reject(
-                  new Error(
-                    `OpenClaw did not save the scripted account (${signal ?? `exit ${status}`}): ${said.trim()}`,
-                  ),
-                ),
-          );
-          writer.stdin.end(stdin);
-        });
-      } finally {
-        if (writer.exitCode === null && writer.signalCode === null) writer.kill();
-      }
+      return writeOnce(
+        () =>
+          spawn(installed, ["--profile", "clawtrate", ...args], {
+            env,
+            stdio: ["pipe", "ignore", "pipe"],
+          }),
+        stdin,
+        timeoutMs,
+        signal,
+      );
     }
 
     /**
      * Saves the account while the gateway restarts, trying again while a try fails, for as long
-     * as the walk waits for the gateway to return. Resolves to the number of tries.
+     * as the walk waits for the gateway to return, until `signal` cancels it. Resolves to the
+     * number of tries.
      */
-    async function saveAccount() {
+    async function saveAccount(signal: AbortSignal) {
       let noted = false;
       const tries = await saveWithPatience(
         saveOnce,
@@ -132,6 +119,7 @@ export async function scriptedProvider(
           if (!noted) note("account-save-retried");
           noted = true;
         },
+        { signal },
       );
       note("account-saved");
       return tries;
