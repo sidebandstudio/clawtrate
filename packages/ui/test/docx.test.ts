@@ -261,7 +261,7 @@ describe("a Word document read into plain kinds", () => {
   it("F-650: a link opens only an http, https or mailto address", () => {
     expect(safeHref("https://trails.example/a b")).toBeNull();
     expect(safeHref("https://trails.example/map")).toBe("https://trails.example/map");
-    expect(safeHref("mailto:crew@trails.example")).toBe("mailto:crew@trails.example");
+    expect(safeHref("mailto:?subject=Ridge%20loop")).toBe("mailto:?subject=Ridge%20loop");
     for (const target of [
       "javascript:alert(1)",
       "file:///etc/hosts",
