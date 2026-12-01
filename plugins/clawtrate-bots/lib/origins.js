@@ -19,6 +19,7 @@ export const KNOWN_VERSIONS = Object.freeze([
   "2026.11.10",
   "2026.11.11",
   "2026.11.12",
+  "2026.11.13",
 ]);
 
 export const LIMITS = Object.freeze({

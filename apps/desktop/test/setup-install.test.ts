@@ -1504,12 +1504,12 @@ describe("F-501 F-503: what may run, and where", () => {
     expect(installTarget("linux", "arm", true)).toBeNull();
   });
 
-  it("F-503: the pins are OpenClaw 2026.11.12's published integrity and Node.js 24.22.1's published SHA-256", () => {
-    expect(PINS.version).toBe("2026.11.12");
-    expect(PINS.openclaw.url).toBe("https://registry.npmjs.org/openclaw/-/openclaw-2026.11.12.tgz");
+  it("F-503: the pins are OpenClaw 2026.11.13's published integrity and Node.js 24.22.1's published SHA-256", () => {
+    expect(PINS.version).toBe("2026.11.13");
+    expect(PINS.openclaw.url).toBe("https://registry.npmjs.org/openclaw/-/openclaw-2026.11.13.tgz");
     // Written out in full here, from the registry's dist.integrity and nodejs.org's SHASUMS256.txt.
     expect(PINS.openclaw.integrity).toBe(
-      "sha512-YI/DYLQ3t59tMQoWcePggR0X56QUu7odOQf1wj4uNUURjPqdMuUktnxr+E/JKD3zM9NVlgOZwXNubyzGqv+3Hg==",
+      "sha512-OILKeVkIL4DREGf+s2abDV3Mv9oz3HdBrqXyAq+X66//3R3mFsl3KVQGIi29yYyc/RJppwj3mLB4Y1Q2dEuJEA==",
     );
     expect(PINS.nodeVersion).toBe("24.22.1");
     const published: Record<string, string> = {
@@ -3301,6 +3301,7 @@ const EARLIER = [
   { records: "2026.11.13", pin: "2026.11.12" },
   { records: "2026.11.10", pin: INSTALL_OPENCLAW_VERSION },
   { records: "2026.11.11", pin: INSTALL_OPENCLAW_VERSION },
+  { records: "2026.11.12", pin: INSTALL_OPENCLAW_VERSION },
 ].filter(
   ({ records, pin }, at, all) =>
     records !== pin &&
@@ -3356,10 +3357,8 @@ describe("#1343: an OpenClaw Clawtrate set up under an earlier pin is still its 
   it("the pin is one of the versions setup installs or has installed, and none of those is taken out", () => {
     expect(INSTALL_OPENCLAW_VERSIONS).toContain(INSTALL_OPENCLAW_VERSION);
     expect(INSTALL_OPENCLAW_VERSIONS).toContain(PINS.version);
-    for (const shipped of ["2026.11.10", "2026.11.11", "2026.11.12"])
+    for (const shipped of ["2026.11.10", "2026.11.11", "2026.11.12", "2026.11.13"])
       expect(INSTALL_OPENCLAW_VERSIONS).toContain(shipped);
-    // The next pin is registered before the pin moves to it (#1516).
-    expect(INSTALL_OPENCLAW_VERSIONS).toContain("2026.11.13");
   });
 
   describe.each(EARLIER)("records naming $records, under a pin of $pin", ({ records, pin }) => {
