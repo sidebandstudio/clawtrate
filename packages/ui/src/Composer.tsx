@@ -1,5 +1,8 @@
 import {
+  firstWords,
   isStopNow,
+  QUOTE_CUT_WORDS,
+  quotedMessage,
   type AttachmentInfo,
   type Bot,
   type MenuRow,
@@ -12,6 +15,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ChangeEvent,
@@ -45,6 +49,7 @@ import {
 } from "./menu-rows.ts";
 import { drawable, previewOf } from "./picture-preview.ts";
 import { OpenableAttachment } from "./PictureViewer.tsx";
+import { onQuotes, putQuotesBack, removeQuote, takeQuotes, useQuotes } from "./quotes.ts";
 
 export { messageRefusal, refusalFor, size } from "./file-limits.ts";
 
@@ -109,6 +114,7 @@ export type NeedsYou = { kind: "approval" | "question"; text: string } | null;
 export function Composer({
   bot,
   gateway,
+  gatewayId,
   taskKey,
   transcript,
   connected,
@@ -125,6 +131,8 @@ export function Composer({
   bot: Bot;
   /** The gateway's address: drafts are kept per gateway and per task. */
   gateway: string | null;
+  /** The gateway's identity: passages quoted with "Ask about this" are kept per gateway and task. */
+  gatewayId: string | null;
   taskKey: string;
   transcript: Transcript | undefined;
   connected: boolean;
@@ -152,6 +160,18 @@ export function Composer({
     [draftKey],
   );
   const [files, setFiles] = useState<Attached[]>([]);
+  // Passages from "Ask about this", sent above the words; they stay with this task and gateway.
+  const place = useMemo(() => ({ gatewayId, taskKey }), [gatewayId, taskKey]);
+  const quotes = useQuotes(place);
+  // A passage just added here: the field takes focus, once the pane has given the window back.
+  useEffect(
+    () =>
+      onQuotes((added) => {
+        if (added?.gatewayId !== gatewayId || added.taskKey !== taskKey) return;
+        requestAnimationFrame(() => requestAnimationFrame(() => focusRef.current?.focus()));
+      }),
+    [gatewayId, taskKey, focusRef],
+  );
   // The skill or command chosen from the "/" menu: a chip sent before the words. A chip that still
   // carries `attach` is a library skill on its way onto the task.
   const [tokens, setTokens] = useState<MenuRow[]>([]);
@@ -227,7 +247,7 @@ export function Composer({
   const whole = messageRefusal(
     {
       sessionKey: taskKey,
-      text: sentText(tokens, text),
+      text: sentText(tokens, quotedMessage(quotes, text)),
       idempotencyKey: "x".repeat(36),
       queueMode: view.mode === "steer" ? "steer" : "followup",
       files: files.map((file) => ({
@@ -249,7 +269,8 @@ export function Composer({
   const uploading = files.some(pending);
   // A chip waits while its skill is on its way onto the task, or off it again (Undo).
   const attaching = tokens.some((token) => token.attach || token.insert === detaching);
-  const hasContent = text.trim().length > 0 || files.length > 0 || tokens.length > 0;
+  const hasContent =
+    text.trim().length > 0 || files.length > 0 || tokens.length > 0 || quotes.length > 0;
   const canSend = hasContent && !refused && !uploading && !attaching;
   const refusalReason = refused ? (whole ?? "Remove the files that are too large to send.") : null;
 
@@ -302,13 +323,22 @@ export function Composer({
         });
         return;
       }
+      if (how === "new-task" && quotes.length > 0) {
+        // A passage belongs to this task: it is never sent to another.
+        onNotice({
+          title: "Couldn't start a new task.",
+          reason: "Its quotes belong to this task. Send them here, or remove them first.",
+        });
+        return;
+      }
       // "Stop now" typed during a run is Stop, as the button is: it is not sent as words. With
-      // files or behind a chip, it is a message.
+      // files, quotes or behind a chip, it is a message.
       if (
         how !== "new-task" &&
         runId !== null &&
         files.length === 0 &&
         tokens.length === 0 &&
+        quotes.length === 0 &&
         isStopNow(text)
       ) {
         if (!view.stoppable) {
@@ -326,8 +356,10 @@ export function Composer({
       submitting.current = true;
       const words = text;
       const chips = tokens;
-      // The chips go first, as their own text: the gateway runs a command or skill named so.
-      const body = sentText(chips, words);
+      // The chips go first, as their own text: the gateway runs a command or skill named so. Then
+      // the passages, each a quoted block, then the words (`quotedMessage`).
+      const quoted = takeQuotes(place);
+      const body = sentText(chips, quotedMessage(quoted, words));
       const taken = files;
       const attachmentIds = taken.flatMap((file) => (file.info ? [file.info.id] : []));
       setText("");
@@ -365,6 +397,7 @@ export function Composer({
         });
         setFiles((current) => [...taken, ...current]);
         setTokens((current) => [...chips, ...current]);
+        putQuotesBack(place, quoted);
         onNotice({
           title: how === "new-task" ? "Couldn't start a new task." : "Couldn't send this message.",
           reason: error instanceof Error ? error.message : String(error),
@@ -382,6 +415,8 @@ export function Composer({
       text,
       files,
       tokens,
+      quotes,
+      place,
       bridge,
       bot.id,
       taskKey,
@@ -635,7 +670,8 @@ export function Composer({
       !event.nativeEvent.isComposing &&
       text === "" &&
       tokens.length === 0 &&
-      files.length === 0
+      files.length === 0 &&
+      quotes.length === 0
     ) {
       // A sent message not in history yet is the newest; one on the shelf keeps its own Edit.
       const shelf = shelfMessages(transcript);
@@ -1023,6 +1059,33 @@ export function Composer({
                     </li>
                   ))}
                 </ul>
+              )}
+            </div>
+          )}
+          {quotes.length > 0 && (
+            <div className="composer-quotes">
+              <ul className="chips" aria-label="Quoted">
+                {quotes.map((quote) => (
+                  <li key={quote.id} className="chip quote-chip" data-testid="quote-chip">
+                    <b>{quote.title}</b>
+                    {quote.where && <span>{quote.where}</span>}
+                    <q>{firstWords(quote.text)}</q>
+                    <button
+                      type="button"
+                      className="chip-remove"
+                      aria-label={`Remove the quote from ${quote.title}`}
+                      onClick={() => {
+                        removeQuote(place, quote.id);
+                        focusRef.current?.focus();
+                      }}
+                    >
+                      <CloseIcon />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {quotes.some((quote) => quote.cut) && (
+                <p className="quote-note">{`A long selection is ${QUOTE_CUT_WORDS}.`}</p>
               )}
             </div>
           )}

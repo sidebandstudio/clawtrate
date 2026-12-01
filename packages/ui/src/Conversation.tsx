@@ -103,6 +103,7 @@ import {
 } from "./Messages.tsx";
 import { CutMarkdown, CutNotice, cutOf, useWholeReads, WholeReadsProvider } from "./whole-text.tsx";
 import { SentFiles } from "./SentFiles.tsx";
+import { QuotedText } from "./SentQuotes.tsx";
 import { TEXT_BLOCKS } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
@@ -153,13 +154,17 @@ function Turn({
           {item.blocks.map((block, i) => {
             if (block.kind !== "text" || !block.text.trim()) return null;
             const cut = cutOf(item, i);
+            const bubble = (text: string) => (
+              <div className="msg" data-role={role}>
+                <div className="bubble" title={time}>
+                  <CutMarkdown text={text} cut={cut} />
+                </div>
+              </div>
+            );
             return (
               <Fragment key={i}>
-                <div className="msg" data-role={role}>
-                  <div className="bubble" title={time}>
-                    <CutMarkdown text={block.text} cut={cut} />
-                  </div>
-                </div>
+                {/* Passages quoted with "Ask about this" above the words; a text drawn in part, whole. */}
+                {cut ? bubble(block.text) : <QuotedText text={block.text} words={bubble} />}
                 <CutNotice text={block.text} cut={cut} />
               </Fragment>
             );
@@ -1566,6 +1571,7 @@ export function Conversation({
           key={`composer:${connection.gatewayUrl ?? ""}:${task.key}`}
           bot={bot}
           gateway={connection.gatewayUrl}
+          gatewayId={connection.gatewayId}
           taskKey={task.key}
           transcript={transcript}
           connected={online}

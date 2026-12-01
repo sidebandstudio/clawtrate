@@ -44,6 +44,7 @@ import {
 import type { ArtifactBody, Preview } from "./artifact.ts";
 import { collectBytes } from "./content.ts";
 import { downloadBytes } from "./download.ts";
+import { useAskAboutThis } from "./ask-about-this.tsx";
 import { formatSize } from "./files-format.ts";
 import type { Line } from "./highlight.ts";
 import { formatJson } from "./json.ts";
@@ -263,6 +264,14 @@ export function ArtifactReader({
   const [view, setView] = useState<"preview" | "source">("preview");
   const bodyRef = useRef<HTMLDivElement>(null);
   const content = phase.status === "content" ? phase : null;
+  // A selection here is quoted in the message field of the task the file belongs to.
+  const { taskKey, openedOn } = request;
+  const place = useMemo(
+    () => ({ gatewayId: openedOn.gatewayId, taskKey }),
+    [openedOn.gatewayId, taskKey],
+  );
+  const asked = useCallback(() => onWide(false), [onWide]);
+  const ask = useAskAboutThis({ bodyRef, title: file.name, place, announce, onAsked: asked });
 
   const copy = async () => {
     if (content?.text == null) return;
@@ -338,6 +347,7 @@ export function ArtifactReader({
           )
         }
       />
+      {ask}
     </div>
   );
 }

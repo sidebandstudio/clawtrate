@@ -95,6 +95,7 @@ import { PlacementSavesProvider } from "./machines/RunsOn.tsx";
 import type { SettingsSection } from "./Settings.tsx";
 import { DeviceRequestPrompt, DevicesAsking } from "./DeviceApproval.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
+import { onQuotes } from "./quotes.ts";
 
 /**
  * Command for Try again on an open task: carries the failure text this view is retrying so the
@@ -1043,6 +1044,16 @@ export function Shell({
       } else reveal();
     },
     [drawerOpen, setPanel, taskKey, notInChat],
+  );
+  // "Ask about this" in the pane: as a drawer it closes, so the message field can take focus.
+  useEffect(
+    () =>
+      onQuotes((added) => {
+        if (!added || !drawerOpen) return;
+        keepFocus.current = true;
+        setPanel(false);
+      }),
+    [drawerOpen, setPanel],
   );
   // "Show in chat" on a handed-over file in the pane: its row, scrolled to and filled for 1.6 s.
   const showArtifact = useCallback(

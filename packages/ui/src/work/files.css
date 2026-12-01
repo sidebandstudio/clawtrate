@@ -1054,3 +1054,19 @@
 .artifact-cut {
   margin: 0 4px 12px;
 }
+
+/* "Ask about this" (#1370): by the text selected in a file the bot handed over, placed in the
+   reader by the selection's own box. */
+.artifact-reader {
+  position: relative;
+}
+
+.ask-about-this {
+  position: absolute;
+  z-index: 2;
+  box-shadow: var(--shadow-raised);
+}
+
+.ask-note {
+  margin-top: 8px;
+}
