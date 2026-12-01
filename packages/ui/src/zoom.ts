@@ -97,8 +97,12 @@ export function stepScale(scale: number, direction: 1 | -1, limits: Limits): num
 }
 
 /** The scale a wheel turn or a pinch on a touchpad (`pinch`, the wheel with Control) asks for. */
+/** A wheel's turn in CSS pixels, whether it came in pixels, lines (`1`) or pages (`2`). */
+export const wheelPixels = (delta: number, deltaMode: number) =>
+  delta * (deltaMode === 1 ? 16 : deltaMode === 2 ? 400 : 1);
+
 export function wheelScale(scale: number, deltaY: number, deltaMode: number, pinch: boolean) {
-  const pixels = deltaY * (deltaMode === 1 ? 16 : deltaMode === 2 ? 400 : 1);
+  const pixels = wheelPixels(deltaY, deltaMode);
   return scale * Math.min(2, Math.max(0.5, Math.exp(-pixels / (pinch ? 100 : 400))));
 }
 

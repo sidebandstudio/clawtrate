@@ -14,6 +14,8 @@ import {
   zoomFrame,
   zoomKey,
   zoomLimits,
+  wheelPixels,
+  wheelScale,
   type View,
 } from "../src/zoom.ts";
 
@@ -131,5 +133,13 @@ describe("a picture's zoom", () => {
     expect(fitted(tall, frame, own)).toEqual({ scale: 0.5, x: 0, y: 0 });
     // The large view fits the same picture whole.
     expect(zoomLimits(tall, pane).fit).toBeCloseTo(400 / 3000, 9);
+  });
+
+  it("F-117: a wheel's turn counts in pixels whether it comes in pixels, lines or pages", () => {
+    expect(wheelPixels(-3, 0)).toBe(-3);
+    expect(wheelPixels(-3, 1)).toBe(-48);
+    expect(wheelPixels(-1, 2)).toBe(-400);
+    // One page turn zooms as far as 400 pixels' turn.
+    expect(wheelScale(1, -1, 2, false)).toBe(wheelScale(1, -400, 0, false));
   });
 });

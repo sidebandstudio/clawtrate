@@ -19,6 +19,7 @@ import {
   clampView,
   fitted,
   toggleActual,
+  wheelPixels,
   wheelScale,
   zoomAt,
   zoomFrame,
@@ -118,7 +119,11 @@ export function useZoom({
       if (acrossWidth && !pinch) {
         if (atFit(view, limits)) return;
         const next = clampView(
-          { ...view, x: view.x - event.deltaX, y: view.y - event.deltaY },
+          {
+            ...view,
+            x: view.x - wheelPixels(event.deltaX, event.deltaMode),
+            y: view.y - wheelPixels(event.deltaY, event.deltaMode),
+          },
           picture,
           frame,
           limits,
