@@ -146,4 +146,29 @@ test.describe("ask about a pdf behaviour", () => {
     await expect(chips(page).nth(1).locator(":scope > span")).toHaveText("page 2");
     await expect(chips(page).nth(1)).toContainText("Blazes are painted at eye height");
   });
+
+  test("#1370: zoomed in, a selection scrolled out to the side hides the action, and scrolled back shows it", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    await goTo(page, 2, BLAZES);
+    const level = reader(page).getByTestId("pdf-zoom-level");
+    for (let now = await level.textContent(); now !== "200%"; now = await level.textContent()) {
+      await reader(page).getByRole("button", { name: "Zoom in" }).click();
+      await expect(level).not.toHaveText(now ?? "");
+    }
+    await expect(pdfPage(page, 2).locator(".pdf-text")).toContainText("Blazes are painted", {
+      timeout: 20_000,
+    });
+    const scroll = reader(page).getByTestId("pdf-scroll");
+    await scroll.evaluate((element) => element.scrollTo({ left: 0 }));
+    await select(page, 2, "Blazes are painted", 2, "Blazes are painted");
+    await expect(action(page)).toBeVisible();
+    // Sideways, past the selection: it is out of sight, and so is the action.
+    await scroll.evaluate((element) => element.scrollTo({ left: element.scrollWidth }));
+    await expect(action(page)).toHaveCount(0);
+    // Back: the selection, and the action by it.
+    await scroll.evaluate((element) => element.scrollTo({ left: 0 }));
+    await expect(action(page)).toBeVisible();
+  });
 });

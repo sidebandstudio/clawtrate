@@ -179,7 +179,8 @@ export function useAskAboutThis({
       quote,
       top: at - frame.top,
       left: Math.max(left + 8, Math.min(box.left, right - 160)) - frame.left,
-      hidden: box.bottom < top || box.top > bottom,
+      // Out of the viewer's sight, above or below it or, zoomed in, to either side of it.
+      hidden: box.bottom < top || box.top > bottom || box.right < left || box.left > right,
     });
   }, [writes, bodyRef, title]);
 
