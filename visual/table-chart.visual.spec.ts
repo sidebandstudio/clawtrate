@@ -13,8 +13,14 @@ const chart = (page: Page) => reader(page).getByTestId("table-chart");
 const box = (page: Page) => reader(page).getByTestId("chart-box");
 
 /** The scene, a file of it open in the reader, and its chart shown. */
-async function chartOf(page: Page, scene: string, name: string, body: "table" | "xlsx") {
-  await openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed`, "dark");
+async function chartOf(
+  page: Page,
+  scene: string,
+  name: string,
+  body: "table" | "xlsx",
+  theme: "dark" | "light" = "dark",
+) {
+  await openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed`, theme);
   const opener = page
     .getByTestId("bot-file")
     .filter({ has: page.getByText(name, { exact: true }) })
@@ -86,6 +92,20 @@ for (const size of [WIDE, PHONE]) {
     });
   });
 }
+
+test.describe("table chart light", () => {
+  test.use(contextFor(WIDE, "light"));
+
+  test("F-640: bars of two series, in light, match their baseline", async ({ page }) => {
+    await chartOf(page, "artifact-table", "trail-log.csv", "table", "light");
+    await chart(page).getByRole("button", { name: "climb_m", exact: true }).click();
+    await expect(box(page).locator("rect.chart-mark")).toHaveCount(23);
+    await expect(chart(page).locator(".chart-legend li")).toHaveText(["km", "climb_m"]);
+    await page.mouse.move(0, 0);
+    await settle(page);
+    await expect(page).toHaveScreenshot("chart-bars-two-light-1440.png");
+  });
+});
 
 test.describe("table chart behaviour", () => {
   test.use(contextFor(WIDE, "dark"));

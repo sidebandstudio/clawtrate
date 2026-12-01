@@ -95,6 +95,24 @@ describe("text contrast (C6)", () => {
     });
   }
 
+  // A chart's series (F-640) are marks, not text: each reaches 3:1 on the chart's own surface and
+  // on the pane its legend sits on, in each theme, the system's light included; and no two are one.
+  const charts = { ...themes, system: block(':root[data-theme="system"]') };
+  for (const [name, tokens] of Object.entries(charts)) {
+    it(`${name} chart series reach 3:1 on the chart and the pane, and are four colours`, () => {
+      const series = [1, 2, 3, 4].map((at) => tokens[`chart-${at}`]!);
+      expect(new Set(series).size).toBe(4);
+      for (const surface of ["bg-bubble", "bg-pane"]) {
+        const ground = parse(tokens[surface]!, [0, 0, 0]);
+        for (const [at, color] of series.entries())
+          expect(
+            contrast(parse(color, ground), ground),
+            `chart-${at + 1} on ${surface}`,
+          ).toBeGreaterThanOrEqual(3);
+      }
+    });
+  }
+
   it("keeps the smallest text size at 12px", () => {
     expect(block(":root {")["text-xs"]).toBe("12px");
   });
