@@ -25,6 +25,7 @@ import { downloadBytes } from "./download.ts";
 import type { Line } from "./highlight.ts";
 import { formatSize, limitSentence, shownFolder } from "./files-format.ts";
 import { parseNumberedDiff, parsePatch, patchCounts, type Hunk } from "./patch.ts";
+import { useFileWhere, useReadPlace } from "./useReadPlace.ts";
 
 /** Where the file is read from. */
 export type ReaderSource =
@@ -211,7 +212,14 @@ export function Reader({
     views.push("source");
     if (changes.length > 0 || checkout) views.push("changes");
   }
-  const [view, setView] = useState<View | null>(initialView);
+  // Where it was read last in this session, and in which view (F-634).
+  const [view, setView] = useReadPlace(
+    useFileWhere(bridge, source),
+    null,
+    initialView,
+    shown?.hash ?? null,
+    bodyRef,
+  );
   const current: View | null = view && views.includes(view) ? view : (views[0] ?? null);
 
   const facts = shown?.facts ?? (outcome && "facts" in outcome ? outcome.facts : null);

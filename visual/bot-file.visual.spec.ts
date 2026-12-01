@@ -20,6 +20,7 @@ const FILE = {
     picture: PNG,
     model: "openai/gpt-5.5-mini",
     effort: "low",
+    job: "Keeps the garden notes and says when to water.",
     instructions: { "AGENTS.md": "# Wren\n\nKeep the garden notes short.\nWater on Tuesdays.\n" },
   },
 };
@@ -65,6 +66,14 @@ for (const size of SHOWN) {
       );
       await dialog.getByRole("checkbox", { name: /How it works/ }).check();
       await expect(dialog.getByTestId("export-text-AGENTS.md")).toContainText("Plan the week");
+      // What it's for, its own part of the file, behind Show.
+      const job = dialog.getByTestId("export-job");
+      await expect(job).not.toContainText("Plans the week");
+      await job.getByRole("button", { name: "Show" }).click();
+      await expect(job).toContainText(
+        "Plans the week with the household and keeps the lists short.",
+      );
+      await expect(job.getByRole("button", { name: "Hide" })).toBeVisible();
       await expect(dialog.getByTestId("export-never")).toContainText("Tool permissions and skills");
       await settle(page);
       await expect(page).toHaveScreenshot(`export-bot-review-${size.name}.png`);
@@ -114,6 +123,10 @@ for (const size of SHOWN) {
       await dialog.getByTestId("import-input").setInputFiles(asFile(FILE));
       await expect(dialog.getByRole("heading", { name: "Add Wren?" })).toBeVisible();
       await expect(dialog.getByTestId("import-name")).toHaveValue("Wren");
+      // The file's job, as text, in the field the person can change.
+      await expect(dialog.getByRole("textbox", { name: "What is it for?" })).toHaveValue(
+        "Keeps the garden notes and says when to water.",
+      );
       const rows = dialog.getByTestId("import-rows");
       const agents = dialog.getByTestId("import-file-AGENTS.md");
       await expect(agents).toContainText("How it works · 4 lines");
@@ -134,6 +147,37 @@ for (const size of SHOWN) {
       expect(sent).toHaveLength(0);
       await settle(page);
       await expect(page).toHaveScreenshot(`import-bot-review-${size.name}.png`);
+    });
+
+    test("F-627: a file without a job asks what the bot is for, and Add Bot waits for it", async ({
+      page,
+    }) => {
+      const dialog = await openImport(page, "access=admin");
+      const { job: _job, ...older } = FILE.bot;
+      await dialog.getByTestId("import-input").setInputFiles(asFile({ ...FILE, bot: older }));
+      await expect(dialog.getByRole("heading", { name: "Add Wren?" })).toBeVisible();
+      const field = dialog.getByRole("textbox", { name: "What is it for?" });
+      await expect(field).toHaveValue("");
+      await expect(dialog.getByText("Say what it's for.")).toBeVisible();
+      await expect(dialog.getByTestId("import-add")).toBeDisabled();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`import-bot-nojob-${size.name}.png`);
+      await field.fill("Keeps the garden notes.");
+      await expect(dialog.getByTestId("import-add")).toBeEnabled();
+      await dialog.getByTestId("import-add").click();
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            (
+              window as unknown as {
+                clawtrateFixture: { sent: Array<{ type: string; job?: string }> };
+              }
+            ).clawtrateFixture.sent
+              .filter((command) => command.type === "importBot")
+              .map((command) => command.job),
+          ),
+        )
+        .toEqual(["Keeps the garden notes."]);
     });
 
     test("F-265: Add Bot makes the bot with Duplicate's rows, each read back", async ({ page }) => {

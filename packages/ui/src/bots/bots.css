@@ -1743,6 +1743,12 @@ button.b-open > .icon {
 .b-import-file .link-button {
   margin-left: auto;
 }
+.b-export-job {
+  display: block;
+  margin-top: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 
 .b-import-row .b-list {
   margin-top: 8px;
@@ -2436,6 +2442,26 @@ button.b-open > .icon {
 
 .b-all-control .input {
   max-width: 100%;
+}
+
+.b-all-number {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.b-all-number .input {
+  width: 7em;
+  height: 36px;
+  padding: 0 12px;
+  text-align: right;
+}
+
+.b-all-range {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
 }
 
 .b-all-problem {

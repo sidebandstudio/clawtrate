@@ -527,6 +527,8 @@ export const MAX_TRANSFER_BYTES = WORKSPACE_PICTURE_MAX_BYTES;
 export const MAX_PREVIEW_LINES = 5_000;
 /** The most characters of a text file's preview, counted before Markdown or lines are built. */
 export const MAX_PREVIEW_CHARS = 262_144;
+/** The most matches Find marks and counts in a file the pane shows: past them it says so. */
+export const MAX_FIND_MATCHES = 1_000;
 /** The most pages of a PDF the pane lists and draws: past them it says how many of how many. */
 export const MAX_PDF_PAGES = 100;
 /** The longest side, in pixels, of a drawn PDF page: a larger page is drawn smaller. */
@@ -543,6 +545,14 @@ export const MAX_TABLE_ROWS = 500;
 export const MAX_TABLE_COLUMNS = 50;
 /** The deepest nesting of a handed-over JSON file the pane formats; deeper, it shows its source. */
 export const MAX_JSON_NESTING = 64;
+/** The most tasks whose files' places the pane keeps for the session, least recently read going first. */
+export const MAX_READ_PLACE_TASKS = 50;
+/** The most files of a task whose places the pane keeps, least recently read going first. */
+export const MAX_READ_PLACE_FILES = 20;
+/** The most headings a handed-over Markdown file's outline lists: past them it says how many of how many. */
+export const MAX_OUTLINE_HEADINGS = 200;
+/** The most characters of one heading in that outline: a longer one is cut with an ellipsis. */
+export const MAX_OUTLINE_HEADING_CHARS = 120;
 
 /** Bytes per chunk so one chunk's base64 fits an answer of `maxChars`: always a multiple of 3. */
 export function chunkBytesFor(maxChars: number | undefined): number {

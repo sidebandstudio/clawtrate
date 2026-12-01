@@ -12,11 +12,19 @@ export const computerPanel = (page: Page) => page.locator("#work-tabpanel-comput
 export const fullView = (page: Page) => page.getByTestId("screen-view");
 export const controlBar = (page: Page) => fullView(page).getByTestId("control-bar");
 
-/** The tile has its tabs: the Watch pill is there. */
-export const tileReady = (page: Page) =>
-  expect(
-    computerPanel(page).getByRole("button", { name: "Watch Juniper's browser" }),
-  ).toBeVisible();
+/**
+ * The tile has its tabs, and the view that starts by itself when the tab is shown (#1453) has
+ * settled: its picture drawn, or its end said.
+ */
+export async function tileReady(page: Page) {
+  await expect(computerPanel(page).getByTestId("computer-caption")).not.toContainText("Untitled");
+  const settled = computerPanel(page).locator(
+    ".screen[data-state=live], .screen[data-state=ended]",
+  );
+  await expect(settled).toBeVisible();
+  const canvas = computerPanel(page).locator(".screen[data-state=live] canvas");
+  if ((await canvas.count()) > 0) await painted(canvas);
+}
 
 /**
  * The canvas shows a decoded frame: its first pixel is opaque. A canvas before its first frame is
@@ -37,10 +45,8 @@ export const painted = (canvas: Locator) =>
     )
     .toBeGreaterThan(0);
 
-/** Watch: the tile is live. */
+/** The view starts by itself when the tab is shown (#1453): the tile is live. */
 async function startWatch(page: Page) {
-  await tileReady(page);
-  await computerPanel(page).getByRole("button", { name: "Watch Juniper's browser" }).click();
   await expect(computerPanel(page).locator(".screen[data-state=live] canvas")).toBeVisible();
 }
 

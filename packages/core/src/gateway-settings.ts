@@ -227,8 +227,11 @@ export const OTHER_VALUE: ReadValue = { value: null, set: true, other: true };
 export function keptValue(read: ReadValue, control: SettingControl | null | undefined): ReadValue {
   if (!read.set) return { value: null, set: false };
   if (read.other) return OTHER_VALUE;
-  return typeof read.value === "boolean" || (control && fitsControl(control, read.value))
-    ? { value: read.value, set: true }
+  const value = read.value;
+  return typeof value === "boolean" ||
+    (typeof value === "number" && Number.isFinite(value)) ||
+    (control && control.kind === "choice" && fitsControl(control, value))
+    ? { value, set: true }
     : OTHER_VALUE;
 }
 
@@ -369,15 +372,54 @@ export function settingPathProblem(path: string): string | null {
 /** The most choices a setting may offer to be changed here. */
 export const MAX_CHOICES = 64;
 
-/** What a setting's own schema node lets be changed here: a switch, or a fixed list of values. */
+/** A number setting's own bounds, as its schema gives them. */
+export type NumberControl = {
+  kind: "number";
+  /** The schema's type is `integer`. */
+  integer: boolean;
+  min?: number;
+  /** `min` is the schema's `exclusiveMinimum`: the number must be more than it. */
+  minExclusive?: boolean;
+  max?: number;
+  /** `max` is the schema's `exclusiveMaximum`: the number must be less than it. */
+  maxExclusive?: boolean;
+  multipleOf?: number;
+};
+
+/** What a setting's own schema node lets be changed here: a switch, a fixed list of values, or a number. */
 export type SettingControl =
-  { kind: "switch" } | { kind: "choice"; choices: Array<string | number> };
+  { kind: "switch" } | { kind: "choice"; choices: Array<string | number> } | NumberControl;
+
+/** A number's bounds from its node: `minimum`, `maximum`, their exclusive forms and `multipleOf`. */
+function numberControlOf(schema: Record<string, unknown>): NumberControl {
+  const control: NumberControl = { kind: "number", integer: schema.type === "integer" };
+  const finite = (each: unknown): each is number =>
+    typeof each === "number" && Number.isFinite(each);
+  if (finite(schema.minimum)) control.min = schema.minimum;
+  if (
+    finite(schema.exclusiveMinimum) &&
+    (control.min === undefined || schema.exclusiveMinimum >= control.min)
+  ) {
+    control.min = schema.exclusiveMinimum;
+    control.minExclusive = true;
+  }
+  if (finite(schema.maximum)) control.max = schema.maximum;
+  if (
+    finite(schema.exclusiveMaximum) &&
+    (control.max === undefined || schema.exclusiveMaximum <= control.max)
+  ) {
+    control.max = schema.exclusiveMaximum;
+    control.maxExclusive = true;
+  }
+  if (finite(schema.multipleOf) && schema.multipleOf > 0) control.multipleOf = schema.multipleOf;
+  return control;
+}
 
 /**
  * The control a schema node (as `config.schema.lookup` answers it for that setting) lets this
- * engine change: a boolean, or one of a fixed list of plain values (an `enum` of strings or
- * numbers, or alternatives that are each such a `const`). Null for every other node: no object,
- * list, free text or number outside a fixed list is ever changed here.
+ * engine change: a boolean, one of a fixed list of plain values (an `enum` of strings or numbers,
+ * or alternatives that are each such a `const`), or a number of type `integer` or `number` that
+ * lists no values. Null for every other node: no object, list or free text is ever changed here.
  */
 export function controlOf(node: unknown): SettingControl | null {
   const schema = asRecord(node);
@@ -398,6 +440,15 @@ export function controlOf(node: unknown): SettingControl | null {
     : Array.isArray(schema.oneOf)
       ? schema.oneOf
       : null;
+  // A number whose schema lists its values (`enum`, `const`, alternatives) stays a choice.
+  if (
+    (schema.type === "integer" || schema.type === "number") &&
+    !("enum" in schema) &&
+    !("const" in schema) &&
+    !("anyOf" in schema) &&
+    !("oneOf" in schema)
+  )
+    return numberControlOf(schema);
   const choices = Array.isArray(schema.enum)
     ? schema.enum
     : alternatives?.map((each) => {
@@ -409,11 +460,35 @@ export function controlOf(node: unknown): SettingControl | null {
   return { kind: "choice", choices };
 }
 
-/** Whether `value` is one the control takes: `true` or `false`, or exactly one of its choices. */
+/** Whether a number is one a number control takes: finite, safe, whole where it must be, in bounds. */
+function numberFits(control: NumberControl, value: number): boolean {
+  if (!Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER) return false;
+  if (control.integer && !Number.isInteger(value)) return false;
+  if (
+    control.min !== undefined &&
+    (control.minExclusive ? value <= control.min : value < control.min)
+  )
+    return false;
+  if (
+    control.max !== undefined &&
+    (control.maxExclusive ? value >= control.max : value > control.max)
+  )
+    return false;
+  if (control.multipleOf !== undefined) {
+    const steps = value / control.multipleOf;
+    if (Math.abs(steps - Math.round(steps)) > 1e-9) return false;
+  }
+  return true;
+}
+
+/**
+ * Whether `value` is one the control takes: `true` or `false`, exactly one of its choices, or a
+ * number within its bounds. Nothing of another type.
+ */
 export function fitsControl(control: SettingControl, value: unknown): boolean {
-  return control.kind === "switch"
-    ? typeof value === "boolean"
-    : control.choices.some((each) => each === value);
+  if (control.kind === "switch") return typeof value === "boolean";
+  if (control.kind === "choice") return control.choices.some((each) => each === value);
+  return typeof value === "number" && numberFits(control, value);
 }
 
 /**
@@ -701,14 +776,19 @@ export class GatewaySettingsEngine {
     if (hint.path !== path) throw new Error(CANT_CHANGE_HERE);
     if (hint.sensitive) throw new Error(SECRET_REFUSED);
     const current = valueAt(read.config, path);
-    // A switch or a choice, by its own schema node, and what is sent one of the values it takes,
-    // by this fresh lookup's own list. What the screen showed is one of them or "something else";
-    // what OpenClaw holds now is compared as the foot keeps it (`keptValue`).
+    // A switch, a choice or a number, by its own schema node, and what is sent one of the values
+    // it takes, by this fresh lookup's own list or bounds. What the screen showed is one of them,
+    // any number for a number (one out of bounds is replaced), or "something else"; what OpenClaw
+    // holds now is compared as the foot keeps it (`keptValue`).
     const control = hint.control;
+    const showable = (each: unknown) =>
+      control?.kind === "number"
+        ? typeof each === "number" && Number.isFinite(each)
+        : control !== null && fitsControl(control, each);
     if (
       !control ||
       !fitsControl(control, value) ||
-      (shown.set && !shown.other && !fitsControl(control, shown.value))
+      (shown.set && !shown.other && !showable(shown.value))
     )
       throw new Error(CANT_CHANGE_HERE);
     const kept = keptValue(current, control);
@@ -783,7 +863,7 @@ export class GatewaySettingsEngine {
    */
   private remember(path: string, control: SettingControl): void {
     const short =
-      control.kind === "switch" ||
+      control.kind !== "choice" ||
       (control.choices.length <= MAX_CHOICES &&
         control.choices.every((each) => String(each).length <= MAX_SETTING_LABEL_CHARS));
     this.controls.delete(path);

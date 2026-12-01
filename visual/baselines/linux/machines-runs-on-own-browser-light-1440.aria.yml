@@ -129,7 +129,7 @@
     - heading "Workspace" [level=4]
     - term: Folder
     - definition:
-      - text: /srv/clawtrate/workspaces/otto
+      - text: Otto's workspace
       - button "Copy folder"
     - paragraph: Otto's workspace, as the gateway reports it.
     - paragraph: This control sets the bot's workspace in the gateway's settings.

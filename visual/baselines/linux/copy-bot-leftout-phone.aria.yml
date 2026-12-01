@@ -49,6 +49,10 @@
     - button "Close"
   - text: Name of the copy
   - textbox "Name of the copy": Pip copy
+  - text: What is it for?
+  - textbox "What is it for?":
+    - /placeholder: "For example: keeps my reading list and tells me what to read next"
+    - text: Plans the week with the household and keeps the lists short.
   - heading "Copied to it About copies" [level=3]:
     - text: Copied to it
     - button "About copies"
