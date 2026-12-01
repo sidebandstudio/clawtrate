@@ -279,11 +279,11 @@ test.describe("pdf viewer behaviour", () => {
     // Still held: the pane is already at the width under the pointer.
     await expect.poll(async () => Math.round((await pane.boundingBox())!.width)).toBe(before + 100);
     // Further, to the widest the window allows, then the window narrows (the pane still docked)
-    // with the pointer held: the pane gives way, and the conversation keeps its minimum.
+    // with the pointer held still: the pane gives way, and the conversation keeps its minimum.
     await page.mouse.move(80, box.y + 200, { steps: 10 });
     const widest = Math.round((await pane.boundingBox())!.width);
+    // The pointer doesn't move: nothing but the window's width has changed.
     await page.setViewportSize({ width: 1300, height: WIDE.height });
-    await page.mouse.move(60, box.y + 200, { steps: 2 });
     await expect
       .poll(async () => Math.round((await pane.boundingBox())!.width))
       .toBeLessThan(widest);
