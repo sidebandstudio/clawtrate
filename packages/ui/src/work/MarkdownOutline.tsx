@@ -1,12 +1,22 @@
-// A handed-over Markdown file's preview with its outline (F-632): one control, "Outline", over
-// the rendered text, that lists the headings as the reader drew them and jumps to one. It shows
-// only when the preview has two or more headings. The list is a menu: arrows move, Enter or Space
-// chooses, Escape or a press outside closes it with focus back on the control. Choosing a heading
-// scrolls it to the top of the reader and gives it focus. What is listed is in `outline.ts`.
+// Outline in the reader's head (F-632): one button, beside Find, that lists the headings of the
+// rendered Markdown as the reader drew them and jumps to one. It shows only while a preview with
+// two or more headings is drawn, in either reader (`ReaderFind.tsx` places it). The list is a
+// menu: arrows move, Enter or Space chooses, Escape or a press outside closes it with focus back
+// on the button. Choosing a heading scrolls it to the top of the reader and gives it focus. What
+// is listed is in `outline.ts`.
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ChevronIcon } from "../icons.tsx";
-import { Markdown } from "../Markdown.tsx";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { createPortal, flushSync } from "react-dom";
+import { OutlineIcon } from "../icons.tsx";
 import {
   currentEntry,
   entryName,
@@ -15,34 +25,76 @@ import {
   outlineOf,
   type Outline,
 } from "./outline.ts";
+import { headOf, heldHeight, scrollerOf } from "./reader-head.ts";
 import "./outline.css";
 
 const HEADINGS = "h1, h2, h3, h4, h5, h6";
 /** What a press can give focus to that the outline leaves it on. */
 const INTERACTIVE = 'button, a[href], input, textarea, select, [contenteditable="true"]';
 
-/** The element that scrolls the reader: the nearest one above `from` that scrolls up and down. */
-function scrollerOf(from: HTMLElement): HTMLElement {
-  for (let at = from.parentElement; at; at = at.parentElement) {
-    const { overflowY } = getComputedStyle(at);
-    if (overflowY === "auto" || overflowY === "scroll") return at;
-  }
-  return (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
+/** Room between the top of the reader's view and a heading the outline jumped to, in pixels. */
+const GAP = 8;
+
+/** The list's height: at most `MAX_LIST`, kept `EDGE` inside the reader's view, at least `MIN_LIST`. */
+const MAX_LIST = 420;
+const MIN_LIST = 120;
+const EDGE = 8;
+
+/** Room between what is held at the top and the list opened under it, in pixels. */
+const OVER_GAP = 4;
+
+/** How far Find's bar reaches under the held title row while it is open; 0 when it is closed. */
+function findBelow(inside: Element): number {
+  const find = inside.closest(".reader")?.querySelector<HTMLElement>(".reader-find");
+  return find ? find.offsetHeight + parseFloat(getComputedStyle(find).marginBottom || "0") : 0;
 }
 
-/** Room between the control's row and a heading the outline jumped to, past the row's fade, in pixels. */
-const GAP = 10;
+/**
+ * Cap `list` at `cap` pixels on a whole row: as tall as its rows that fit whole, with its padding,
+ * so no row is cut at its edge. When rows remain past that, it says so (`data-more`), and its
+ * scrollbar shows.
+ */
+function fitWholeRows(list: HTMLElement, cap: number): void {
+  list.style.maxHeight = "none";
+  const box = list.getBoundingClientRect();
+  const style = getComputedStyle(list);
+  const after = parseFloat(style.paddingBottom || "0") + parseFloat(style.borderBottomWidth || "0");
+  let fit = box.height;
+  if (box.height > cap) {
+    // Its padding and border alone, then each row that fits whole under them.
+    fit = parseFloat(style.paddingTop || "0") + parseFloat(style.borderTopWidth || "0") + after;
+    for (const row of list.children) {
+      const bottom = row.getBoundingClientRect().bottom - box.top + after;
+      if (bottom > cap) break;
+      fit = bottom;
+    }
+  }
+  list.style.maxHeight = `${fit}px`;
+  list.toggleAttribute("data-more", list.scrollHeight > list.clientHeight + 0.5);
+}
 
 const reducedMotion = () =>
   globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
-/** The rendered Markdown, with Outline over it when it has two or more headings. */
-export function MarkdownOutline({ text }: { text: string }) {
-  const previewRef = useRef<HTMLDivElement>(null);
-  const [drawn, setDrawn] = useState<{ outline: Outline; elements: HTMLElement[] } | null>(null);
-  // Read from what the reader drew, once it is drawn: the headings it drew, as text.
+/**
+ * Outline while `on` (a rendered Markdown preview is drawn in `bodyRef`), read from the headings
+ * drawn there once they are drawn: its button for the reader's head, and the place its list opens
+ * in, just above the text, which it moves down while it is open, so it covers none of it. Both
+ * null with fewer than two headings. `drawn` changes whenever the body is drawn from other text.
+ */
+export function useOutline({
+  bodyRef,
+  on,
+  drawn,
+}: {
+  bodyRef: RefObject<HTMLDivElement | null>;
+  on: boolean;
+  drawn: unknown;
+}): { button: ReactNode; list: ReactNode } {
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  const [found, setFound] = useState<{ outline: Outline; elements: HTMLElement[] } | null>(null);
   useLayoutEffect(() => {
-    const preview = previewRef.current;
+    const preview = on ? bodyRef.current?.querySelector<HTMLElement>(".reader-preview") : null;
     const elements = preview ? [...preview.querySelectorAll<HTMLElement>(HEADINGS)] : [];
     const outline = outlineOf(
       elements.map((element) => ({
@@ -50,115 +102,160 @@ export function MarkdownOutline({ text }: { text: string }) {
         text: element.textContent ?? "",
       })),
     );
-    setDrawn(outline ? { outline, elements } : null);
-  }, [text]);
-  return (
-    <div className="reader-outlined">
-      {drawn && (
-        <OutlineControl outline={drawn.outline} elements={drawn.elements} previewRef={previewRef} />
-      )}
-      <div className="reader-preview" ref={previewRef}>
-        <Markdown text={text} />
-      </div>
-    </div>
-  );
+    setFound(outline ? { outline, elements } : null);
+  }, [on, drawn, bodyRef]);
+  if (!found) return { button: null, list: null };
+  return {
+    button: (
+      <OutlineControl
+        outline={found.outline}
+        elements={found.elements}
+        bodyRef={bodyRef}
+        slot={slot}
+      />
+    ),
+    list: <div className="reader-outline-slot" ref={setSlot} />,
+  };
 }
 
 /**
- * Where the reader scrolls, where its view begins (`GAP` under the control's row, once it holds at
- * the top) and the listed headings' elements; null before the preview is drawn.
+ * Where the reader scrolls, where its view begins (`GAP` under what is held at its top: the title
+ * row, and Find's bar while it is open) and the listed headings' elements; null before the body
+ * is drawn.
  */
-function placement(
-  preview: HTMLElement | null,
-  row: HTMLElement | null,
-  outline: Outline,
-  elements: HTMLElement[],
-) {
-  if (!preview) return null;
-  const scroller = scrollerOf(preview);
-  // What is held at the top: Find's bar while it is open (the row then scrolls with the text), or
-  // else the row, once it holds there, wherever it is drawn now.
-  const find = preview.closest(".reader")?.querySelector<HTMLElement>(".reader-find");
-  const held = find
-    ? find.offsetHeight + parseFloat(getComputedStyle(find).marginBottom || "0")
-    : (row?.offsetHeight ?? 0);
+function placement(body: HTMLElement | null, outline: Outline, elements: HTMLElement[]) {
+  if (!body) return null;
+  const scroller = scrollerOf(body);
   const top =
     scroller.getBoundingClientRect().top +
     parseFloat(getComputedStyle(scroller).paddingTop || "0") +
-    held +
+    heldHeight(body) +
     GAP;
-  return { scroller, top, listed: outline.entries.map((entry) => elements[entry.at]) };
+  // The open list moves the text down by its own height: where each heading is once it closes.
+  const slot = body.closest(".reader")?.querySelector<HTMLElement>(".reader-outline-slot");
+  const shift = slot ? slot.offsetHeight : 0;
+  return { scroller, top, shift, listed: outline.entries.map((entry) => elements[entry.at]) };
 }
 
-/** Which listed heading begins the section at the top of the view now. */
-const sectionAt = (placed: ReturnType<typeof placement>) =>
-  placed
-    ? currentEntry(
-        placed.listed.map((element) => element?.getBoundingClientRect().top ?? Infinity),
-        placed.top,
-      )
-    : null;
+/**
+ * Which listed heading begins the section at the top of the view now; above every heading, the
+ * first, while it is in view (the reader is at the report's start).
+ */
+function sectionAt(placed: ReturnType<typeof placement>): number | null {
+  if (!placed) return null;
+  const tops = placed.listed.map(
+    (element) => (element?.getBoundingClientRect().top ?? Infinity) - placed.shift,
+  );
+  const current = currentEntry(tops, placed.top);
+  if (current !== null) return current;
+  return (tops[0] ?? Infinity) < placed.scroller.getBoundingClientRect().bottom ? 0 : null;
+}
 
 function OutlineControl({
   outline,
   elements,
-  previewRef,
+  bodyRef,
+  slot,
 }: {
   outline: Outline;
   elements: HTMLElement[];
-  previewRef: React.RefObject<HTMLDivElement | null>;
+  bodyRef: RefObject<HTMLDivElement | null>;
+  /** Where the list opens: above the text, apart from the button in the head. */
+  slot: HTMLElement | null;
 }) {
   const [open, setOpen] = useState(false);
+  /**
+   * Where the open list is: in the text's flow, above it, while that place is in view; else (the
+   * reader scrolled past it, as after a jump) under the held title row, over the text.
+   */
+  const [over, setOver] = useState<HTMLElement | null>(null);
   const [current, setCurrent] = useState<number | null>(null);
-  const rowRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const noteId = useId();
   const cut = outlineCut(outline);
 
-  const placed = () => placement(previewRef.current, rowRef.current, outline, elements);
+  const placed = () => placement(bodyRef.current, outline, elements);
 
   // While the list is open it keeps marking the section at the top, as the view moves.
   useEffect(() => {
-    const preview = previewRef.current;
-    if (!open || !preview) return;
-    const scroller = scrollerOf(preview);
-    const mark = () =>
-      setCurrent(sectionAt(placement(previewRef.current, rowRef.current, outline, elements)));
+    const body = bodyRef.current;
+    if (!open || !body) return;
+    const scroller = scrollerOf(body);
+    const mark = () => setCurrent(sectionAt(placement(bodyRef.current, outline, elements)));
     scroller.addEventListener("scroll", mark, { passive: true });
     return () => scroller.removeEventListener("scroll", mark);
-  }, [open, previewRef, outline, elements]);
+  }, [open, bodyRef, outline, elements]);
 
-  // Opened, focus goes to the section marked, or else the first heading.
+  // Opened, it stays inside the reader and the part of it in view, scrolling inside itself past
+  // that; focus goes to the section marked, or else the first heading.
   useLayoutEffect(() => {
     if (!open) return;
     const list = listRef.current;
+    const body = bodyRef.current;
+    if (list && body) {
+      // Under the held title row, it starts under Find's bar too while that is open.
+      if (over) list.style.top = `calc(100% + ${findBelow(body) + OVER_GAP}px)`;
+      const top = list.getBoundingClientRect().top;
+      const reader = body.closest(".reader")?.getBoundingClientRect().bottom ?? Infinity;
+      const view = scrollerOf(body).getBoundingClientRect().bottom;
+      // Half the view at most, so the text it moves down still shows under it.
+      const half = scrollerOf(body).clientHeight / 2;
+      const room = Math.min(reader, view) - top - EDGE;
+      fitWholeRows(list, Math.max(MIN_LIST, Math.min(MAX_LIST, half, room)));
+    }
     (
       list?.querySelector<HTMLElement>('[aria-current="location"]') ??
       list?.querySelector<HTMLElement>(".menu-item")
     )?.focus();
-  }, [open]);
+  }, [open, bodyRef, over]);
 
-  // A press outside the list and the control closes it, with nothing changed.
+  // A press outside the list and the control closes it, with nothing changed, once the pointer is
+  // released: a selection being made by dragging goes on undisturbed, and is kept.
   useEffect(() => {
     if (!open) return;
-    const onPointer = (event: PointerEvent) => {
-      const target = event.target as Node;
-      if (listRef.current?.contains(target) || buttonRef.current?.contains(target)) return;
+    let outside = false;
+    const inside = (target: EventTarget | null) =>
+      target instanceof Node &&
+      (listRef.current?.contains(target) || buttonRef.current?.contains(target));
+    const onDown = (event: PointerEvent) => {
+      outside = !inside(event.target);
+    };
+    const onUp = () => {
+      if (!outside) return;
+      outside = false;
       setOpen(false);
-      // Once the press has placed focus: unless it went to a control or a field, it comes back.
+      // Once the press has placed focus: unless it went to a control or a field, or the press
+      // selected text, it comes back.
       requestAnimationFrame(() => {
         const active = document.activeElement;
-        if (!(active instanceof HTMLElement) || !active.matches(INTERACTIVE))
+        const selected = !(document.getSelection()?.isCollapsed ?? true);
+        if (!selected && (!(active instanceof HTMLElement) || !active.matches(INTERACTIVE)))
           buttonRef.current?.focus();
       });
     };
-    document.addEventListener("pointerdown", onPointer, true);
-    return () => document.removeEventListener("pointerdown", onPointer, true);
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("pointerup", onUp, true);
+    document.addEventListener("pointercancel", onUp, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("pointerup", onUp, true);
+      document.removeEventListener("pointercancel", onUp, true);
+    };
   }, [open]);
 
   const toggle = () => {
-    if (!open) setCurrent(sectionAt(placed()));
+    if (!open) {
+      setCurrent(sectionAt(placed()));
+      const now = placed();
+      const head = headOf(bodyRef.current);
+      const inView =
+        slot !== null &&
+        now !== null &&
+        slot.getBoundingClientRect().top >= now.top - GAP - 1 &&
+        slot.getBoundingClientRect().top < now.scroller.getBoundingClientRect().bottom - MIN_LIST;
+      setOver(inView ? null : head);
+    }
     setOpen(!open);
   };
 
@@ -168,7 +265,8 @@ function OutlineControl({
   };
 
   const choose = (index: number) => {
-    setOpen(false);
+    // Closed first, so the text is where it stays, then measured.
+    flushSync(() => setOpen(false));
     const now = placed();
     const heading = now?.listed[index];
     if (!now || !heading) return;
@@ -202,53 +300,57 @@ function OutlineControl({
   };
 
   return (
-    <div className="reader-outline" ref={rowRef}>
+    <span className="reader-outline">
       <button
         ref={buttonRef}
         type="button"
-        className="button reader-outline-button"
-        data-size="sm"
+        className="icon-button"
         data-variant="quiet"
+        aria-label="Outline"
+        title="Outline"
         aria-haspopup="menu"
         aria-expanded={open}
         data-testid="reader-outline"
         onClick={toggle}
       >
-        Outline
-        <ChevronIcon />
+        <OutlineIcon />
       </button>
-      {open && (
-        <ul
-          ref={listRef}
-          className="menu reader-outline-list"
-          role="menu"
-          aria-label="Outline"
-          aria-describedby={cut ? noteId : undefined}
-          onKeyDown={onKeyDown}
-        >
-          {outline.entries.map((entry, index) => (
-            <li key={entry.at} role="none">
-              <button
-                type="button"
-                className="menu-item reader-outline-item"
-                role="menuitem"
-                tabIndex={-1}
-                aria-label={entryName(entry)}
-                aria-current={current === index ? "location" : undefined}
-                style={{ paddingLeft: 10 + entry.indent * 14 }}
-                onClick={() => choose(index)}
-              >
-                <span className="reader-outline-text">{entry.text}</span>
-              </button>
-            </li>
-          ))}
-          {cut && (
-            <li id={noteId} className="menu-label reader-outline-cut" role="none">
-              {cut}
-            </li>
-          )}
-        </ul>
-      )}
-    </div>
+      {open &&
+        (over ?? slot) &&
+        createPortal(
+          <ul
+            ref={listRef}
+            className="menu reader-outline-list"
+            data-over={over ? true : undefined}
+            role="menu"
+            aria-label="Outline"
+            aria-describedby={cut ? noteId : undefined}
+            onKeyDown={onKeyDown}
+          >
+            {outline.entries.map((entry, index) => (
+              <li key={entry.at} role="none">
+                <button
+                  type="button"
+                  className="menu-item reader-outline-item"
+                  role="menuitem"
+                  tabIndex={-1}
+                  aria-label={entryName(entry)}
+                  aria-current={current === index ? "location" : undefined}
+                  style={{ paddingLeft: 10 + entry.indent * 14 }}
+                  onClick={() => choose(index)}
+                >
+                  <span className="reader-outline-text">{entry.text}</span>
+                </button>
+              </li>
+            ))}
+            {cut && (
+              <li id={noteId} className="menu-label reader-outline-cut" role="none">
+                {cut}
+              </li>
+            )}
+          </ul>,
+          (over ?? slot)!,
+        )}
+    </span>
   );
 }

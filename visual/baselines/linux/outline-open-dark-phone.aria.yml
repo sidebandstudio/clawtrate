@@ -55,6 +55,9 @@
     - button "bed-sketch.png, Picture, 127 B. Open in the Work pane.": bed-sketch.png 1 KB · image/png
     - button "Save bed-sketch.png": Save
     - status
+    - button "allotment-plan-for-next-spring-with-every-bed-measured-twice-and-the-shed-moved.md, Markdown, 51 B. Open in the Work pane.": allotment-plan-for-next-spring-with-every-bed-measured-twice-and-the-shed-moved.md 1 KB · text/markdown
+    - button "Save allotment-plan-for-next-spring-with-every-bed-measured-twice-and-the-shed-moved.md": Save
+    - status
     - toolbar "Message actions":
       - button "More"
     - status
@@ -76,6 +79,7 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "garden-plan.md" [level=3]
+    - button "Outline" [expanded]
     - button "Find in this file"
     - button "Download garden-plan.md"
     - button "Copy the text of garden-plan.md"
@@ -87,7 +91,6 @@
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"
-    - button "Outline" [expanded]
     - menu "Outline":
       - menuitem "Garden plan, level 1": Garden plan
       - menuitem "Beds, level 2": Beds
