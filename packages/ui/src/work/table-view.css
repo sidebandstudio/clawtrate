@@ -140,11 +140,15 @@
   min-width: 0;
 }
 
+/* It stands over the table's foot, or over the foot of the view while the table runs past it. */
 .table-selection {
-  position: absolute;
-  right: 10px;
-  bottom: 10px;
+  position: sticky;
+  bottom: 12px;
   z-index: 2;
+  box-sizing: border-box;
+  height: 44px;
+  width: fit-content;
+  margin: -54px 10px 10px auto;
   display: flex;
   align-items: center;
   gap: 10px;
