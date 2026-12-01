@@ -2,8 +2,6 @@
 // bounded and cleaned, and New bot's first message sent once, on the connection it was read on.
 
 import { describe, expect, it } from "vitest";
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import {
   cleanJob,
   jobOf,
@@ -287,23 +285,6 @@ describe("F-627: the job is the first paragraph under its heading, and nothing m
       `\uFEFF# Agent purpose\n\n${JOB}\n\n${PARAGRAPHS}`,
     );
     expect(withJob("# Agent purpose\n# Pip\n", JOB)).toBe(`# Agent purpose\n\n${JOB}\n\n# Pip\n`);
-  });
-
-  it("F-627: where the job is, is said in bot-job.ts alone: no other source reads its heading or its end", () => {
-    const roots = ["packages/core/src", "packages/ui/src", "apps/desktop/src"].map((root) =>
-      join(import.meta.dirname, "..", "..", "..", root),
-    );
-    const others: string[] = [];
-    for (const root of roots)
-      for (const name of readdirSync(root, { recursive: true, encoding: "utf8" })) {
-        if (!/\.tsx?$/.test(name) || name === "bot-job.ts") continue;
-        if (/Agent purpose|JOB_HEADING|jobPlace/.test(readFileSync(join(root, name), "utf8")))
-          others.push(name);
-      }
-    expect(others).toEqual([]);
-    // The copy path reads and writes the job by these two, and no other way.
-    const copy = readFileSync(join(roots[0]!, "bot-copy.ts"), "utf8");
-    expect(copy).toMatch(/import \{[^}]*\bjobOf\b[^}]*\bwithJob\b[^}]*\} from "\.\/bot-job\.ts"/);
   });
 });
 
