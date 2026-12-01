@@ -102,6 +102,7 @@
     - text: Page
     - textbox "Page of 100": "1"
     - text: of 100
+    - button "Find in this file"
     - button "Download survey-scans.pdf"
     - group "Zoom":
       - button "Zoom out"

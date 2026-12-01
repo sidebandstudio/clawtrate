@@ -28,7 +28,7 @@ import {
   RIDGE_CLIP_WEBM,
   toneWav,
 } from "./bot-kinds.ts";
-import { fieldGuidePdf } from "./bot-guide.ts";
+import { fieldGuidePdf, sketchPdf } from "./bot-guide.ts";
 import { outlineAnswer, outlineRows } from "./bot-outline.ts";
 import { cacheScreenshot } from "./bot-screenshot.ts";
 import { tableAnswer, tableRows } from "./bot-tables.ts";
@@ -89,6 +89,7 @@ const SCANS = "artifact_managed_media_5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f7a8b9";
 const NOTES_LONG = "artifact_managed_media_6f7a8b9c-0d1e-4f2a-b3c4-d5e6f7a8b9c0";
 const TABLE = "artifact_managed_media_1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
 const GUIDE = "artifact_managed_media_9e0f1a2b-3c4d-4e5f-a6b7-c8d9e0f1a2b3";
+const SKETCH = "artifact_managed_media_0f1a2b3c-4d5e-4f6a-b7c8-d9e0f1a2b3c4";
 const PLAN = "artifact_managed_media_2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a";
 const BROKEN = "artifact_managed_media_3e4f5a6b-7c8d-4e9f-a0b1-2c3d4e5f6a7b";
 const DEEP = "artifact_managed_media_4f5a6b7c-8d9e-4fa0-b1c2-3d4e5f6a7b8c";
@@ -444,6 +445,7 @@ function guideRows(start: number) {
           "application/pdf",
           fieldGuidePdf().length,
         ),
+        attachment(SKETCH, "loop-sketch.pdf", "application/pdf", sketchPdf().length),
       ],
       timestamp: start + 122 * SECOND,
       model: "scripted/dev-1",
@@ -635,6 +637,8 @@ function kindAnswer(artifactId: string): ChatFileRead | null {
       return bytes(cacheScreenshot(), "image/png");
     case GUIDE:
       return text(fieldGuidePdf(), "application/pdf");
+    case SKETCH:
+      return text(sketchPdf(), "application/pdf");
     default:
       return null;
   }
