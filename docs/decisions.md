@@ -241,8 +241,8 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
 
   - `MAX_ACCESS_WAITERS` 128: operations waiting for access
   - `MAX_APPROVAL_READERS` 8: viewers remembered as having read one approval's whole text
-  - `MAX_CANVAS_PIXELS` 8,388,608: pixels of one drawn page of a PDF a bot handed over; a larger page is drawn smaller
-  - `MAX_CANVAS_SIDE` 4,096: the longest side, in pixels, of one drawn page of a PDF a bot handed over
+  - `MAX_CANVAS_PIXELS` 8,388,608: pixels of one drawn page of a PDF a bot handed over, a larger page drawn smaller, and of a picture zoomed in, in device pixels, which zooms no further
+  - `MAX_CANVAS_SIDE` 4,096: the longest side, in pixels, of one drawn page of a PDF a bot handed over, and, in device pixels, of a picture zoomed in
   - `MAX_DRAWN_PAGE_BYTES` 262,144: the bytes of a page a bot handed over that a frame draws, and of code shown under its message (a larger one shows its facts and the limit)
   - `MAX_FULL_READS` 4: whole reads from history in flight
   - `MAX_HIGHLIGHT_NESTING` 32: levels of the highlighter's spans that carry their classes in code a bot handed over or a fenced block; a deeper span keeps the classes at the bound, and its text stays whole

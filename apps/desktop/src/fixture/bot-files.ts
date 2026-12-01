@@ -28,6 +28,7 @@ import {
   RIDGE_CLIP_WEBM,
   toneWav,
 } from "./bot-kinds.ts";
+import { cacheScreenshot } from "./bot-screenshot.ts";
 import { OPEN_TASK } from "./data.ts";
 
 // `artifact-pane` adds a later answer with a Markdown report, a script, a file kept at an
@@ -37,11 +38,14 @@ import { OPEN_TASK } from "./data.ts";
 // than the pane draws, for the sentence that says what it shows of each.
 // `artifact-kinds` instead adds an answer with a table, JSON, an SVG, a recording and a video, and
 // the states of each (`bot-kinds.ts`).
+// `artifact-picture` instead adds an answer with a screenshot whose text is too small to read at
+// fit, for zoom and pan (F-117; `bot-screenshot.ts`).
 export const BOT_FILE_SCENES = [
   "bot-files",
   "artifact-pane",
   "artifact-limits",
   "artifact-kinds",
+  "artifact-picture",
 ] as const;
 export type BotFileScene = (typeof BOT_FILE_SCENES)[number];
 
@@ -68,6 +72,7 @@ const MAP = "artifact_managed_media_5a6b7c8d-9e0f-4a1b-c2d3-4e5f6a7b8c9d";
 const TONE = "artifact_managed_media_6b7c8d9e-0f1a-4b2c-d3e4-5f6a7b8c9d0e";
 const CLIP = "artifact_managed_media_7c8d9e0f-1a2b-4c3d-e4f5-6a7b8c9d0e1f";
 const READINGS = "artifact_managed_media_8d9e0f1a-2b3c-4d4e-f5a6-7b8c9d0e1f2a";
+const SHOT = "artifact_managed_media_9e0f1a2b-3c4d-4e5f-a6b7-8c9d0e1f2a3b";
 
 /** A made-up PDF of `count` small pages, each with one line naming it. */
 export function manyPagesPdf(count: number): string {
@@ -286,6 +291,28 @@ function kindRows(start: number) {
   ];
 }
 
+/** The picture scene's later answer: a screenshot as a file. */
+function pictureRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "Send me a screenshot of the cache report.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here it is." },
+        attachment(SHOT, "cache-report.png", "image/png", cacheScreenshot().length),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
 /** The kinds scene's reads: each file's bytes as the host hands them over. */
 function kindAnswer(artifactId: string): ChatFileRead | null {
   const text = (value: string, mimeType: string) =>
@@ -318,6 +345,8 @@ function kindAnswer(artifactId: string): ChatFileRead | null {
       };
     case READINGS:
       return text(KINDS_LARGE_TABLE, "text/csv");
+    case SHOT:
+      return bytes(cacheScreenshot(), "image/png");
     default:
       return null;
   }
@@ -362,6 +391,7 @@ export function botFileScene(
     ...(scene === "artifact-pane" ? paneRows(start) : []),
     ...(scene === "artifact-limits" ? limitRows(start) : []),
     ...(scene === "artifact-kinds" ? kindRows(start) : []),
+    ...(scene === "artifact-picture" ? pictureRows(start) : []),
   ];
   const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
   const transcript = base.transcripts[OPEN_TASK]!;
