@@ -3752,7 +3752,12 @@ describe("the iOS app", () => {
       devGateway("approve");
       await steps("preview-pdf", [
         waitFor({ id: "bot-pip" }, 120_000),
-        ...openBotTasks("pip"),
+        // Just after pairing, a tap on a slow runner can land while Home is still settling and
+        // not open the bot (#1437), so it is tapped again while its conversation hasn't come.
+        ...tapUntilShown({ id: "bot-pip" }, { id: "conversation-tasks" }, "open Pip", {
+          ms: 20_000,
+        }),
+        tap({ id: "conversation-tasks" }),
         waitFor({ id: `task-${lit(own.key)}` }, 60_000),
         tap({ id: `task-${lit(own.key)}` }),
         waitFor({ id: "composer-field" }, 60_000),
