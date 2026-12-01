@@ -760,7 +760,7 @@ export function ArtifactView({
           {actionNote}
         </p>
       )}
-      {content && hasViews(content) && (
+      {content && hasViews(content) && compare === null && (
         <div className="seg reader-views" role="tablist" aria-label="View">
           {(["preview", "source"] as const).map((each) => (
             <button

@@ -131,8 +131,11 @@ export function ReaderCompare({
   // Focus starts at the first choice, then at the comparison once it shows.
   const listRef = useRef<HTMLUListElement>(null);
   useEffect(() => {
-    if (stage.kind === "choose") listRef.current?.querySelector("button")?.focus();
-    else if (stage.kind === "shown" || stage.kind === "cannot") rootRef.current?.focus();
+    // The view stays where it is: the sticky head would cover what a focus scroll brings up.
+    if (stage.kind === "choose")
+      listRef.current?.querySelector("button")?.focus({ preventScroll: true });
+    else if (stage.kind === "shown" || stage.kind === "cannot")
+      rootRef.current?.focus({ preventScroll: true });
   }, [stage.kind, rootRef]);
 
   const bar = (

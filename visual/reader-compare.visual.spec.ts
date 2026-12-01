@@ -54,6 +54,7 @@ for (const size of [WIDE, PHONE]) {
         NOTES,
         "camp-log.txt",
         "packing-list.txt",
+        "reviews.txt",
       ]);
       await page.mouse.move(0, 0);
       await settle(page);
