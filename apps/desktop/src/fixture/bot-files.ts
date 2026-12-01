@@ -28,20 +28,62 @@ import {
   RIDGE_CLIP_WEBM,
   toneWav,
 } from "./bot-kinds.ts";
+import { fieldGuidePdf, sketchPdf } from "./bot-guide.ts";
+import { turnedPdf } from "./bot-turned.ts";
+import { outlineAnswer, outlineRows } from "./bot-outline.ts";
+import { cacheScreenshot } from "./bot-screenshot.ts";
+import { tableAnswer, tableRows } from "./bot-tables.ts";
+import { reportDocx, reviewedDocx } from "../../../../packages/ui/test/docx-fixtures.ts";
+import { budgetXlsx, longXlsx } from "../../../../packages/ui/test/xlsx-fixtures.ts";
+import {
+  inheritedPptx,
+  launchPptx,
+  longPptx,
+  picturesPptx,
+  talkPptx,
+} from "../../../../packages/ui/test/pptx-fixtures.ts";
 import { OPEN_TASK } from "./data.ts";
+import { chartPicture } from "./files.ts";
 
 // `artifact-pane` adds a later answer with a Markdown report, a script, a file kept at an
 // address outside the gateway and one the gateway lists without its content, for the Work
 // pane's view of each (work-pane.md, section 13).
+// `artifact-table` instead adds an answer with a table to sort and filter (`bot-tables.ts`).
 // `artifact-limits` instead adds an answer with a PDF of more pages, and a text of more lines,
 // than the pane draws, for the sentence that says what it shows of each.
 // `artifact-kinds` instead adds an answer with a table, JSON, an SVG, a recording and a video, and
 // the states of each (`bot-kinds.ts`).
+// `artifact-guide` instead adds an answer with a field guide of 40 pages (`bot-guide.ts`), for the
+// PDF viewer's zoom, page indicator and pages drawn near the view.
+// `artifact-read` instead adds an answer with a long script, a text of long lines, a report, a
+// picture and a page, for Find and Wrap lines in the reader (F-629, F-630).
+// `artifact-outline` instead adds an answer with Markdown reports for the outline (`bot-outline.ts`).
+// `artifact-deck` instead adds an answer with presentations: a talk of bullets with notes, a report
+// with a picture, a two-column slide and a table, a briefing that leans on its layout and master,
+// and one that isn't a deck (F-652).
+// `artifact-sheet` instead adds an answer with spreadsheets: a budget of two sheets (and a hidden
+// one) with dates, percentages, formulas and a chart, a log longer than a sheet draws, and one that
+// isn't a workbook (F-651).
+// `artifact-word` instead adds an answer with Word documents: a report, one with tracked changes, a
+// comment, a text box and a chart, and one that isn't a document (F-650).
+// `artifact-turned` instead adds an answer with a PDF of turned pages and a page of two-point
+// units (`bot-turned.ts`), for a page's text laid over the page as it is drawn.
+// `artifact-picture` instead adds an answer with a screenshot whose text is too small to read at
+// fit, for zoom and pan (F-117; `bot-screenshot.ts`).
 export const BOT_FILE_SCENES = [
   "bot-files",
+  "artifact-table",
   "artifact-pane",
   "artifact-limits",
   "artifact-kinds",
+  "artifact-guide",
+  "artifact-read",
+  "artifact-outline",
+  "artifact-word",
+  "artifact-sheet",
+  "artifact-deck",
+  "artifact-picture",
+  "artifact-turned",
 ] as const;
 export type BotFileScene = (typeof BOT_FILE_SCENES)[number];
 
@@ -61,6 +103,9 @@ const LOG = "artifact_managed_media_0a1b2c3d-4e5f-4a6b-9c7d-8e9f0a1b2c3d";
 const SCANS = "artifact_managed_media_5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f7a8b9";
 const NOTES_LONG = "artifact_managed_media_6f7a8b9c-0d1e-4f2a-b3c4-d5e6f7a8b9c0";
 const TABLE = "artifact_managed_media_1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
+const GUIDE = "artifact_managed_media_9e0f1a2b-3c4d-4e5f-a6b7-c8d9e0f1a2b3";
+const SKETCH = "artifact_managed_media_0f1a2b3c-4d5e-4f6a-b7c8-d9e0f1a2b3c4";
+const TURNED = "artifact_managed_media_e2f3a4b5-c6d7-4e8f-9a0b-1c2d3e4f5a6b";
 const PLAN = "artifact_managed_media_2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a";
 const BROKEN = "artifact_managed_media_3e4f5a6b-7c8d-4e9f-a0b1-2c3d4e5f6a7b";
 const DEEP = "artifact_managed_media_4f5a6b7c-8d9e-4fa0-b1c2-3d4e5f6a7b8c";
@@ -68,6 +113,115 @@ const MAP = "artifact_managed_media_5a6b7c8d-9e0f-4a1b-c2d3-4e5f6a7b8c9d";
 const TONE = "artifact_managed_media_6b7c8d9e-0f1a-4b2c-d3e4-5f6a7b8c9d0e";
 const CLIP = "artifact_managed_media_7c8d9e0f-1a2b-4c3d-e4f5-6a7b8c9d0e1f";
 const READINGS = "artifact_managed_media_8d9e0f1a-2b3c-4d4e-f5a6-7b8c9d0e1f2a";
+const STATS = "artifact_managed_media_9e0f1a2b-3c4d-4e5f-a6b7-8c9d0e1f2a3b";
+const TRIP = "artifact_managed_media_0f1a2b3c-4d5e-4f6a-b7c8-9d0e1f2a3b4c";
+const TRIP_REPORT = "artifact_managed_media_1a2b3c4d-5e6f-4a7b-c8d9-0e1f2a3b4c5d";
+const RIDGE_PICTURE = "artifact_managed_media_2b3c4d5e-6f7a-4b8c-d9e0-1f2a3b4c5d6e";
+const RIDGE_PAGE = "artifact_managed_media_3c4d5e6f-7a8b-4c9d-e0f1-2a3b4c5d6e7f";
+const WORD_REPORT = "artifact_managed_media_d0c50a11-1b2c-4d3e-8f40-5a6b7c8d9e01";
+const WORD_ROTA = "artifact_managed_media_d0c50a12-1b2c-4d3e-8f40-5a6b7c8d9e02";
+const WORD_BROKEN = "artifact_managed_media_d0c50a13-1b2c-4d3e-8f40-5a6b7c8d9e03";
+const SHEET_BUDGET = "artifact_managed_media_5eed0a21-1b2c-4d3e-8f40-5a6b7c8d9e11";
+const SHEET_LOG = "artifact_managed_media_5eed0a22-1b2c-4d3e-8f40-5a6b7c8d9e12";
+const SHEET_BROKEN = "artifact_managed_media_5eed0a23-1b2c-4d3e-8f40-5a6b7c8d9e13";
+const DECK_TALK = "artifact_managed_media_dec0a001-1b2c-4d3e-8f40-5a6b7c8d9e21";
+const DECK_PICTURES = "artifact_managed_media_dec0a002-1b2c-4d3e-8f40-5a6b7c8d9e22";
+const DECK_INHERITED = "artifact_managed_media_dec0a003-1b2c-4d3e-8f40-5a6b7c8d9e23";
+const DECK_BROKEN = "artifact_managed_media_dec0a004-1b2c-4d3e-8f40-5a6b7c8d9e24";
+const DECK_LAUNCH = "artifact_managed_media_dec0a005-1b2c-4d3e-8f40-5a6b7c8d9e25";
+const DECK_LONG = "artifact_managed_media_dec0a006-1b2c-4d3e-8f40-5a6b7c8d9e26";
+const PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+
+/** The presentation scene's decks, made once; the fourth is not a zip at all. */
+let deckFilesMade: Record<string, Uint8Array> | null = null;
+const deckFile = (id: string) => {
+  deckFilesMade ??= {
+    [DECK_TALK]: talkPptx(),
+    [DECK_PICTURES]: picturesPptx(chartPicture()),
+    [DECK_INHERITED]: inheritedPptx(),
+    [DECK_LAUNCH]: launchPptx(chartPicture()),
+    [DECK_LONG]: longPptx(210),
+    [DECK_BROKEN]: new TextEncoder().encode("PK\u0003\u0004 this talk was never saved whole"),
+  };
+  return deckFilesMade[id] ?? null;
+};
+
+/** The presentation scene's later answer: six decks. */
+function deckRows(start: number) {
+  return [
+    {
+      role: "user",
+      content:
+        "Send the crew talk, the repairs report, the rota briefing, the launch deck, the readings and the old slides.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here they are." },
+        attachment(DECK_TALK, "crew-talk.pptx", PPTX_TYPE, deckFile(DECK_TALK)!.length),
+        attachment(
+          DECK_PICTURES,
+          "repairs-report.pptx",
+          PPTX_TYPE,
+          deckFile(DECK_PICTURES)!.length,
+        ),
+        attachment(
+          DECK_INHERITED,
+          "rota-briefing.pptx",
+          PPTX_TYPE,
+          deckFile(DECK_INHERITED)!.length,
+        ),
+        attachment(DECK_LAUNCH, "volunteers-launch.pptx", PPTX_TYPE, deckFile(DECK_LAUNCH)!.length),
+        attachment(DECK_LONG, "gauge-readings.pptx", PPTX_TYPE, deckFile(DECK_LONG)!.length),
+        attachment(DECK_BROKEN, "old-slides.pptx", PPTX_TYPE, deckFile(DECK_BROKEN)!.length),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
+/** The presentation scene's reads: each deck's bytes as the host hands them over. */
+function deckAnswer(artifactId: string): ChatFileRead | null {
+  const data = deckFile(artifactId);
+  return data
+    ? {
+        status: "content",
+        mimeType: PPTX_TYPE,
+        bytes: data.length,
+        transfer: { id: null, chunks: 1, data: toBase64(data) },
+      }
+    : null;
+}
+
+const XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+/** The spreadsheet scene's workbooks, made once; the third is not a zip at all. */
+let sheetFiles: Record<string, Uint8Array> | null = null;
+const sheetFile = (id: string) => {
+  sheetFiles ??= {
+    [SHEET_BUDGET]: budgetXlsx(),
+    [SHEET_LOG]: longXlsx(640, 5),
+    [SHEET_BROKEN]: new TextEncoder().encode("PK\u0003\u0004 this rota was never saved whole"),
+  };
+  return sheetFiles[id] ?? null;
+};
+const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+/** The Word scene's documents, made once; the third is not a zip at all. */
+let wordFiles: Record<string, Uint8Array> | null = null;
+const wordFile = (id: string) => {
+  wordFiles ??= {
+    [WORD_REPORT]: reportDocx(chartPicture()),
+    [WORD_ROTA]: reviewedDocx(),
+    [WORD_BROKEN]: new TextEncoder().encode("PK\u0003\u0004 these minutes were never saved whole"),
+  };
+  return wordFiles[id] ?? null;
+};
+const SHOT = "artifact_managed_media_c0ffee12-5a7b-4c3d-9e8f-1a2b3c4d5e60";
 
 /** A made-up PDF of `count` small pages, each with one line naming it. */
 export function manyPagesPdf(count: number): string {
@@ -114,6 +268,81 @@ export const PANE_REPORT =
   "# Disk report\n\nThe volume is **82% full**. The largest folders:\n\n- `cache/` 41 GB\n- `logs/` 12 GB\n\nClearing the cache frees most of it.\n";
 export const PANE_SCRIPT =
   '# Free space by folder, largest first.\nimport shutil\nfrom pathlib import Path\n\n\ndef sizes(root: Path) -> list[tuple[str, int]]:\n    """Each folder under root and its size in bytes."""\n    out = []\n    for folder in root.iterdir():\n        if folder.is_dir():\n            out.append((folder.name, sum(f.stat().st_size for f in folder.rglob("*"))))\n    return sorted(out, key=lambda pair: pair[1], reverse=True)\n\n\nprint(shutil.disk_usage("/").free // 1_000_000_000, "GB free")\n';
+
+/** The read scene's script: long, with "elevation" through it and one line past the pane. */
+export const READ_SCRIPT = [
+  "# Totals for each leg of the ridge loop, from the logger's readings.",
+  "from dataclasses import dataclass",
+  "from statistics import mean",
+  "",
+  "",
+  "@dataclass",
+  "class Reading:",
+  "    km: float",
+  "    elevation: float",
+  "    minutes: float",
+  "",
+  "",
+  ...Array.from({ length: 12 }, (_, leg) => [
+    `def leg_${leg + 1}(readings: list[Reading]) -> dict[str, float]:`,
+    `    """Leg ${leg + 1}: distance, climb and pace."""`,
+    "    climb = sum(",
+    "        max(0.0, b.elevation - a.elevation) for a, b in zip(readings, readings[1:])",
+    "    )",
+    "    return {",
+    '        "km": readings[-1].km - readings[0].km,',
+    '        "climb_m": climb,',
+    `        "pace": mean(r.minutes for r in readings) * ${leg + 2},`,
+    "    }",
+    "",
+    "",
+  ]).flat(),
+  'LEGS = ["Lake", "Pine gap", "Ridge", "Saddle", "Summit", "Scree", "Long descent", "Creek", "Meadow", "Old road", "Car park", "Lake again"]  # every stop on the loop, in order',
+  "",
+  'print("Done:", len(LEGS), "legs")',
+  "",
+].join("\n");
+
+/** The read scene's notes: a few long lines, each a paragraph. */
+export const READ_NOTES = [
+  "Trip notes, ridge loop, second weekend.",
+  "",
+  "Saturday: we left the lake car park at seven and took the pine gap path, which is steeper than the map suggests for the first two kilometres, then levels out along the old fire road until the ridge turn-off by the water tank.",
+  "The ridge itself is wide and easy for most of its length, but the last section before the saddle is loose scree, so poles help, and it is worth waiting for the morning cloud to lift before crossing it.",
+  "Sunday: the long descent to the creek took longer than planned because of the mud below the meadow; the creek was low enough to cross on the stones, and the old road back to the car park was dry.",
+  "",
+  "Next time: start earlier, carry two litres each, and check the forecast for wind on the ridge.",
+  "",
+].join("\n");
+
+/** The read scene's report: headings, a list and a fenced block, with "ridge" through it. */
+export const READ_REPORT = [
+  "# Ridge loop report",
+  "",
+  "Two days, **31 km**, and 1,420 m of climb. The ridge was the best part.",
+  "",
+  "## Legs",
+  "",
+  "- Lake to pine gap: 6 km, steady climb",
+  "- Pine gap to the ridge: 9 km along the old fire road",
+  "- Ridge to the saddle: 4 km, loose at the end",
+  "- Saddle back to the lake: 12 km, mostly downhill",
+  "",
+  "## Totals",
+  "",
+  "```python",
+  'print("ridge", 31, "km")',
+  "```",
+  "",
+  "Next time we would camp on the ridge and see the sunrise.",
+  "",
+].join("\n");
+
+/** A made-up picture of a ridge, 96 by 64 pixels. */
+const RIDGE_PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAGAAAABACAIAAABqVuVZAAAAoElEQVR42u3Q0QmAIBQAQDcpGqTdW6Y5+i5CQrL0eXATXJrmhYykQJAgQYIECRIkCEGCBAkSJEiQIAQJEiRIkCBBghB0su7bRdKRl3QMGlTWETborY4gQfU6ugz6sqODoH87mgtqrePnoPY7Pg3qsaNiUIyO14KidhQGjdPxKGjkjpsgBYIECRIkSJAgQQgSJEiQIEGCBCFIkCBBggRFcACzp29HtLfWcQAAAABJRU5ErkJggg==";
+const RIDGE_HTML =
+  "<!doctype html><html><body><h1>Ridge day</h1><p>The ridge was the best part of the loop.</p></body></html>";
 
 /** The address a block names: never loaded, only the download the gateway issues is. */
 const outgoing = (artifactId: string) =>
@@ -286,6 +515,203 @@ function kindRows(start: number) {
   ];
 }
 
+/** The guide scene's later answer: a field guide of 40 pages. */
+function guideRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "Put the whole field guide in one PDF.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here is the guide, all forty pages." },
+        attachment(
+          GUIDE,
+          "lake-and-ridge-field-guide.pdf",
+          "application/pdf",
+          fieldGuidePdf().length,
+        ),
+        attachment(SKETCH, "loop-sketch.pdf", "application/pdf", sketchPdf().length),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
+/** The read scene's later answer: a script, notes, a report, a picture and a page. */
+function readRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "Send the leg script, your notes and the report, with the ridge picture and page.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here they are." },
+        attachment(STATS, "trail_stats.py", "text/x-python", READ_SCRIPT.length),
+        attachment(TRIP, "trip-notes.txt", "text/plain", READ_NOTES.length),
+        attachment(TRIP_REPORT, "trip-report.md", "text/markdown", READ_REPORT.length),
+        attachment(RIDGE_PICTURE, "ridge.png", "image/png", 217),
+        attachment(RIDGE_PAGE, "ridge-day.html", "text/html", RIDGE_HTML.length),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
+/** The read scene's reads: each file's bytes as the host hands them over. */
+function readAnswer(artifactId: string): ChatFileRead | null {
+  const content = (data: string, mimeType: string, bytes: number): ChatFileRead => ({
+    status: "content",
+    mimeType,
+    bytes,
+    transfer: { id: null, chunks: 1, data },
+  });
+  const text = (value: string, mimeType: string) => content(btoa(value), mimeType, value.length);
+  switch (artifactId) {
+    case STATS:
+      return text(READ_SCRIPT, "text/x-python");
+    case TRIP:
+      return text(READ_NOTES, "text/plain");
+    case TRIP_REPORT:
+      return text(READ_REPORT, "text/markdown");
+    case RIDGE_PICTURE:
+      return content(RIDGE_PNG, "image/png", 217);
+    case RIDGE_PAGE:
+      return text(RIDGE_HTML, "text/html");
+    default:
+      return null;
+  }
+}
+
+/** The Word scene's later answer: three documents. */
+function wordRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "Send the trail report, the crew rota and last month's minutes.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here they are." },
+        attachment(WORD_REPORT, "trail-report.docx", DOCX_TYPE, wordFile(WORD_REPORT)!.length),
+        attachment(WORD_ROTA, "crew-rota.docx", DOCX_TYPE, wordFile(WORD_ROTA)!.length),
+        attachment(WORD_BROKEN, "old-minutes.docx", DOCX_TYPE, wordFile(WORD_BROKEN)!.length),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
+/** The picture scene's later answer: a screenshot as a file. */
+function pictureRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "Send me a screenshot of the cache report.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here it is." },
+        attachment(SHOT, "cache-report.png", "image/png", cacheScreenshot().length),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
+/** The turned scene's later answer: a PDF of turned pages. */
+function turnedRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "Send the map notes as a PDF.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here they are, laid out as the map is." },
+        attachment(TURNED, "map-notes.pdf", "application/pdf", turnedPdf().length),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
+/** The spreadsheet scene's later answer: three workbooks. */
+function sheetRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "Send the trail budget, the gauge log and the old rota.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here they are." },
+        attachment(SHEET_BUDGET, "trail-budget.xlsx", XLSX_TYPE, sheetFile(SHEET_BUDGET)!.length),
+        attachment(SHEET_LOG, "gauge-log.xlsx", XLSX_TYPE, sheetFile(SHEET_LOG)!.length),
+        attachment(SHEET_BROKEN, "old-rota.xlsx", XLSX_TYPE, sheetFile(SHEET_BROKEN)!.length),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
+/** The spreadsheet scene's reads: each workbook's bytes as the host hands them over. */
+function sheetAnswer(artifactId: string): ChatFileRead | null {
+  const data = sheetFile(artifactId);
+  return data
+    ? {
+        status: "content",
+        mimeType: XLSX_TYPE,
+        bytes: data.length,
+        transfer: { id: null, chunks: 1, data: toBase64(data) },
+      }
+    : null;
+}
+
+/** The Word scene's reads: each document's bytes as the host hands them over. */
+function wordAnswer(artifactId: string): ChatFileRead | null {
+  const data = wordFile(artifactId);
+  return data
+    ? {
+        status: "content",
+        mimeType: DOCX_TYPE,
+        bytes: data.length,
+        transfer: { id: null, chunks: 1, data: toBase64(data) },
+      }
+    : null;
+}
+
 /** The kinds scene's reads: each file's bytes as the host hands them over. */
 function kindAnswer(artifactId: string): ChatFileRead | null {
   const text = (value: string, mimeType: string) =>
@@ -318,6 +744,14 @@ function kindAnswer(artifactId: string): ChatFileRead | null {
       };
     case READINGS:
       return text(KINDS_LARGE_TABLE, "text/csv");
+    case SHOT:
+      return bytes(cacheScreenshot(), "image/png");
+    case GUIDE:
+      return text(fieldGuidePdf(), "application/pdf");
+    case SKETCH:
+      return text(sketchPdf(), "application/pdf");
+    case TURNED:
+      return text(turnedPdf(), "application/pdf");
     default:
       return null;
   }
@@ -359,9 +793,18 @@ export function botFileScene(
   const start = now - 20 * 60 * SECOND;
   const history = [
     ...rows(start),
+    ...(scene === "artifact-table" ? tableRows(start, attachment) : []),
     ...(scene === "artifact-pane" ? paneRows(start) : []),
     ...(scene === "artifact-limits" ? limitRows(start) : []),
     ...(scene === "artifact-kinds" ? kindRows(start) : []),
+    ...(scene === "artifact-guide" ? guideRows(start) : []),
+    ...(scene === "artifact-read" ? readRows(start) : []),
+    ...(scene === "artifact-outline" ? outlineRows(start) : []),
+    ...(scene === "artifact-word" ? wordRows(start) : []),
+    ...(scene === "artifact-sheet" ? sheetRows(start) : []),
+    ...(scene === "artifact-deck" ? deckRows(start) : []),
+    ...(scene === "artifact-picture" ? pictureRows(start) : []),
+    ...(scene === "artifact-turned" ? turnedRows(start) : []),
   ];
   const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
   const transcript = base.transcripts[OPEN_TASK]!;
@@ -383,8 +826,16 @@ export function botFileScene(
 
 /** The host's read of a file: the PDF's bytes and the route's; the notes the gateway no longer has. */
 export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
-  const kind = kindAnswer(command.artifactId);
+  const kind =
+    kindAnswer(command.artifactId) ??
+    readAnswer(command.artifactId) ??
+    outlineAnswer(command.artifactId) ??
+    wordAnswer(command.artifactId) ??
+    sheetAnswer(command.artifactId) ??
+    deckAnswer(command.artifactId);
   if (kind) return kind;
+  const table = tableAnswer(command.artifactId);
+  if (table) return table;
   if (command.artifactId === FAQ)
     return {
       status: "elsewhere",

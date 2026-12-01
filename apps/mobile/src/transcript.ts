@@ -333,8 +333,13 @@ function pictureFile(picture: ChatPicture): ChatFile {
         : name,
     mimeType,
     sizeBytes: picture.sizeBytes,
+    ...(picture.sentAt === undefined ? {} : { sentAt: picture.sentAt }),
     ...(picture.messageId === undefined ? {} : { messageId: picture.messageId }),
   };
+}
+
+export function handedOverFiles(item: TranscriptItem): ChatFile[] {
+  return [...(item.files ?? []), ...(item.pictures ?? []).map(pictureFile)];
 }
 
 /** A bot's turn with each of its files under the bubble of the row that carried it, the rest at its end. */
@@ -345,7 +350,7 @@ function placeFiles(
 ): ChatRow[] {
   // By the place in the turn each goes after; `turn.length` is its end.
   const under = new Map<number, ChatFile[]>();
-  for (const file of [...(item.files ?? []), ...(item.pictures ?? []).map(pictureFile)]) {
+  for (const file of handedOverFiles(item)) {
     const at =
       (file.messageId === undefined ? undefined : rowOf.get(file.messageId)) ?? turn.length;
     under.set(at, [...(under.get(at) ?? []), file]);

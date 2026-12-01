@@ -45,18 +45,18 @@
     - toolbar "Message actions":
       - button "More"
     - paragraph: Both reviews are in this two-page draft.
-    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf 1 KB · application/pdf
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
     - button "Save reviews-draft.pdf": Save
     - status
-    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt 1 KB · text/plain
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
     - button "Save reviews.txt": Save
     - status
-    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip 6.0 MB · application/zip
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
     - status: "Too large to save here: Clawtrate saves files up to 5 MB."
-    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav 178 KB · audio/wav
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
     - button "Save voice-note.wav": Save
     - status
-    - button "gps-track.bin, File. Open in the Work pane.": gps-track.bin application/octet-stream
+    - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
     - status: The gateway didn't hand this file over, so it can't be saved.
     - toolbar "Message actions":
       - button "More"
@@ -64,47 +64,47 @@
     - paragraph: And the route as a spreadsheet?
     - toolbar "Message actions":
       - button "More"
-    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv 1 KB · text/csv
+    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
     - button "Save route.csv": Save
     - status
     - paragraph: Send the loop as a table, the plan, the map and the recordings.
     - toolbar "Message actions":
       - button "More"
     - paragraph: Here they are.
-    - button "loop-stops.csv, CSV, 219 B. Open in the Work pane.": loop-stops.csv 1 KB · text/csv
+    - button "loop-stops.csv, CSV, 219 B. Open in the Work pane.": loop-stops.csv CSV · 219 B
     - button "Save loop-stops.csv": Save
     - status
-    - button "plan.json, JSON, 315 B. Open in the Work pane.": plan.json 1 KB · application/json
+    - button "plan.json, JSON, 315 B. Open in the Work pane.": plan.json JSON · 315 B
     - button "Save plan.json": Save
     - status
     - text: "{\"route\":\"Ridge loop\",\"km\":12.4,\"start\":\"07:30\",\"legs\":[{\"from\":\"Lake car park\",\"to\":\"Fern gully\",\"km\":3.1,\"climb_m\":120},{\"from\":\"Fern gully\",\"to\":\"Ridge top\",\"km\":2.9,\"climb_m\":410},{\"from\":\"Ridge top\",\"to\":\"Old mill\",\"km\":3.2,\"climb_m\":90}],\"bring\":[\"water\",\"map\",\"rain shell\"],\"dog_friendly\":true,\"permit\":null}"
     - button "Copy the text of plan.json": Copy
     - button "Open plan.json in the Work pane": Open in the pane
-    - button "draft-plan.json, JSON, 82 B. Open in the Work pane.": draft-plan.json 1 KB · application/json
+    - button "draft-plan.json, JSON, 82 B. Open in the Work pane.": draft-plan.json JSON · 82 B
     - button "Save draft-plan.json": Save
     - status
     - text: "{ \"route\": \"Ridge loop\", \"km\": 12.4, \"legs\": [ { \"from\": \"Lake car park\""
     - button "Copy the text of draft-plan.json": Copy
     - button "Open draft-plan.json in the Work pane": Open in the pane
-    - button "nested.json, JSON, 148 B. Open in the Work pane.": nested.json 1 KB · application/json
+    - button "nested.json, JSON, 148 B. Open in the Work pane.": nested.json JSON · 148 B
     - button "Save nested.json": Save
     - status
     - text: "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[\"bottom\"]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]"
     - button "Copy the text of nested.json": Copy
     - button "Open nested.json in the Work pane": Open in the pane
-    - button "loop-map.svg, Picture, 910 B. Open in the Work pane.": loop-map.svg 1 KB · image/svg+xml
+    - button "loop-map.svg, Picture, 910 B. Open in the Work pane.": loop-map.svg Picture · 910 B
     - button "Save loop-map.svg": Save
     - status
     - text: "<?xml version=\"1.0\" encoding=\"UTF-8\"?> <?xml-stylesheet href=\"https://styles.example/outside.css\"?> <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 320 200\" width=\"320\" height=\"200\"> <style>@import url(\"https://styles.example/import.css\"); .path { fill: none; stroke: #e8d9a8; stroke-width: 5; stroke-linecap: round; }</style> <script>document.title = \"ran\"; new Image().src = \"https://pictures.example/ran.png\";</script> <rect width=\"320\" height=\"200\" fill=\"#1f4e45\"/> <ellipse cx=\"70\" cy=\"150\" rx=\"46\" ry=\"22\" fill=\"#3e8fb0\"/> <path class=\"path\" d=\"M70 150 C 110 90, 150 60, 200 50 S 280 90, 250 150 S 120 180, 70 150\"/> <circle cx=\"200\" cy=\"50\" r=\"9\" fill=\"#f3f0e6\" onload=\"document.title = 'ran'\"/> <image href=\"https://pictures.example/outside.png\" x=\"0\" y=\"0\" width=\"1\" height=\"1\"/> <text x=\"210\" y=\"40\" fill=\"#f3f0e6\" font-family=\"sans-serif\" font-size=\"14\">Ridge top</text> </svg>"
     - button "Copy the text of loop-map.svg": Copy
     - button "Open loop-map.svg in the Work pane": Open in the pane
-    - button "trail-tone.wav, Recording, 12 KB. Open in the Work pane.": trail-tone.wav 12 KB · audio/wav
+    - button "trail-tone.wav, Recording, 12 KB. Open in the Work pane.": trail-tone.wav Recording · 12 KB
     - button "Save trail-tone.wav": Save
     - status
-    - button "ridge-clip.webm, Video, 2.1 KB. Open in the Work pane.": ridge-clip.webm 2 KB · video/webm
+    - button "ridge-clip.webm, Video, 2.1 KB. Open in the Work pane.": ridge-clip.webm Video · 2.1 KB
     - button "Save ridge-clip.webm": Save
     - status
-    - button "readings.csv, CSV, 96 KB. Open in the Work pane.": readings.csv 96 KB · text/csv
+    - button "readings.csv, CSV, 96 KB. Open in the Work pane.": readings.csv CSV · 96 KB
     - button "Save readings.csv": Save
     - status
     - toolbar "Message actions":
@@ -115,6 +115,7 @@
     - button "Request access"
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - heading "Otto" [level=2]
   - button "About changing Otto's name"
@@ -127,12 +128,14 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "ridge-clip.webm" [level=3]
+    - button "About ridge-clip.webm"
     - button "Download ridge-clip.webm"
     - button "Show in the whole window"
-    - paragraph: Video · 2.1 KB
     - paragraph:
-      - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
+    - button "Previous file"
+    - text: File 11 of 12
+    - button "Next file"
     - button "Playback speed, 1×": 1×
   - status
 - status

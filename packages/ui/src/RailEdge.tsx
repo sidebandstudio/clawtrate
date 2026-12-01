@@ -7,51 +7,87 @@ import {
   railWidthShown,
   railWidthWords,
 } from "./rail-width.ts";
+import {
+  PANEL_DEFAULT,
+  panelWidthAfterKey,
+  panelWidthShown,
+  panelWidthWords,
+} from "./panel-width.ts";
 
 /**
- * The sidebar's edge (#792): a separator a person drags, or moves with the arrow keys, Home and
- * End, between the rail of pictures and the widest width. A double-click, or Enter, goes back to
- * the default, Enter ending a drag in progress first; Escape ends a drag and keeps nothing. While it
- * is dragged the width is written to the shell's `--rail` at most once a frame, without a render;
- * the shell renders again only where the rail of pictures begins or ends, and when the drag ends.
+ * The shell's variables for the widths its edges size: the width kept, and while a drag is held,
+ * the width under the pointer over it. app.css reads each as `var(<live>, var(<kept>))`.
  */
-export function RailEdge({
+export const EDGE_WIDTHS = {
+  rail: { kept: "--rail", live: "--rail-live" },
+  panel: { kept: "--panel-width", live: "--panel-width-live" },
+} as const;
+
+/**
+ * An edge a person drags to size a column of the shell (#792, #1370): a separator dragged, or
+ * moved with the arrow keys, Home and End, between its ends. A double-click, or Enter, goes back to
+ * the default, Enter ending a drag in progress first; Escape ends a drag and keeps nothing (#1410).
+ * While it is dragged the width is written to a variable on the shell at most once a frame,
+ * without a render, and the shell is marked as resizing (no text is selected, and an overlay keeps
+ * a framed page from taking the pointer); the shell renders again when the drag ends.
+ */
+export function DragEdge({
+  side,
+  variable,
   width,
-  kept,
-  windowWidth,
+  min,
+  max,
+  words,
+  widthAt,
+  afterKey,
   shellRef,
   controls,
+  label,
+  className,
+  testId,
+  crosses,
   onLive,
   onChange,
 }: {
+  /** Which side of its column the edge is on: dragging away from the column widens it. */
+  side: "end" | "start";
+  /** The shell's variable it writes while dragged, over the width kept. */
+  variable: (typeof EDGE_WIDTHS)[keyof typeof EDGE_WIDTHS]["live"];
   /** The width shown now. */
   width: number;
-  /** Whether the width is this device's, set on the shell, rather than the stylesheet's default. */
-  kept: boolean;
-  windowWidth: number | null;
+  min: number;
+  max: number;
+  /** What a screen reader hears for a width. */
+  words: (width: number) => string;
+  /** The width the drag reaches for a width asked for. */
+  widthAt: (asked: number) => number;
+  /** The width a key moves to, or null for a key the edge doesn't take. */
+  afterKey: (width: number, key: string, shift: boolean) => number | null;
   shellRef: RefObject<HTMLElement | null>;
-  /** The id of the sidebar it sizes. */
+  /** The id of the column it sizes. */
   controls: string;
-  /**
-   * During a drag, when the width crosses into or out of the rail of pictures; null when the drag
-   * ends without a width to keep.
-   */
-  onLive: (width: number | null) => void;
+  label: string;
+  className: string;
+  testId: string;
+  /** Whether a step of the drag crosses a width the shell must render for (the rail of pictures). */
+  crosses?: (next: number, before: number) => boolean;
+  /** During a drag, a width crossed into; null when the drag ends without a width to keep. */
+  onLive?: (width: number | null) => void;
   /** A width to keep, or null for the default. */
   onChange: (width: number | null) => void;
 }) {
   const edgeRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ pointer: number; x: number; from: number; now: number } | null>(null);
   const frame = useRef(0);
-  const widest = railWidthShown(RAIL_WIDEST, windowWidth);
 
   const show = (next: number) => {
     const shell = shellRef.current;
     const edge = edgeRef.current;
     if (!shell || !edge) return;
-    shell.style.setProperty("--rail", `${next}px`);
+    // Only the live override is written: the width kept is the shell's own, and stays as it was.
+    shell.style.setProperty(variable, `${next}px`);
     edge.setAttribute("aria-valuenow", String(next));
-    edge.setAttribute("aria-valuetext", railWidthWords(next));
+    edge.setAttribute("aria-valuetext", words(next));
   };
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
@@ -67,11 +103,12 @@ export function RailEdge({
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const current = drag.current;
     if (!current || current.pointer !== event.pointerId) return;
-    const next = railWidthShown(railWidthAt(current.from + event.clientX - current.x), windowWidth);
+    const moved = event.clientX - current.x;
+    const next = widthAt(current.from + (side === "end" ? moved : -moved));
     if (next === current.now) return;
-    const crossed = (next === RAIL_PICTURES) !== (current.now === RAIL_PICTURES);
+    const crossed = crosses?.(next, current.now) ?? false;
     current.now = next;
-    if (crossed) onLive(next);
+    if (crossed) onLive?.(next);
     if (frame.current) return;
     frame.current = requestAnimationFrame(() => {
       frame.current = 0;
@@ -79,21 +116,19 @@ export function RailEdge({
     });
   };
 
-  /** The drag ends where the pointer is, or with `keep` false where it began. */
+  /** The drag ends at the width it reached, or with `keep` false where it began. */
   const stop = (keep: boolean) => {
     const current = drag.current;
-    if (!current) return;
+    if (!current) return null;
     drag.current = null;
     cancelAnimationFrame(frame.current);
     frame.current = 0;
     shellRef.current?.removeAttribute("data-resizing");
-    const next = keep ? current.now : current.from;
-    // Where it was let go, even if the last frame hadn't been drawn.
-    show(next);
-    if (next !== current.from) return onChange(next);
-    // Back where it began: nothing is kept, and the default stays the stylesheet's.
-    onLive(null);
-    if (!kept) shellRef.current?.style.removeProperty("--rail");
+    // The width it was let go at becomes the shell's own; the live override goes either way.
+    if (keep && current.now !== current.from) onChange(current.now);
+    else onLive?.(null);
+    shellRef.current?.style.removeProperty(variable);
+    return current;
   };
 
   const end = (event: PointerEvent<HTMLDivElement>) => {
@@ -103,25 +138,27 @@ export function RailEdge({
   // Escape or Enter mid-drag (#1410): the drag ends where it began, and the edge lets go of the
   // pointer, which is the conversation's again before the button is let go.
   const cancel = () => {
-    const current = drag.current;
-    if (!current) return;
-    stop(false);
+    const current = stop(false);
     const edge = edgeRef.current;
-    if (edge?.hasPointerCapture(current.pointer)) edge.releasePointerCapture(current.pointer);
+    if (!current || !edge) return;
+    edge.setAttribute("aria-valuenow", String(current.from));
+    edge.setAttribute("aria-valuetext", words(current.from));
+    if (edge.hasPointerCapture(current.pointer)) edge.releasePointerCapture(current.pointer);
   };
 
-  // Taken away mid-drag (the window went to one pane): nothing is kept, and nothing of the drag
-  // stays on the shell.
+  // Taken away mid-drag (the pane closed with the keyboard, or turned into a drawer): nothing is
+  // kept, and only the live override goes, so the shell is at whatever width it has now.
   useEffect(
     () => () => {
       cancelAnimationFrame(frame.current);
       if (!drag.current) return;
       drag.current = null;
-      shellRef.current?.removeAttribute("data-resizing");
-      shellRef.current?.style.removeProperty("--rail");
-      onLive(null);
+      const shell = shellRef.current;
+      shell?.removeAttribute("data-resizing");
+      shell?.style.removeProperty(variable);
+      onLive?.(null);
     },
-    [shellRef, onLive],
+    [shellRef, onLive, variable],
   );
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -137,28 +174,28 @@ export function RailEdge({
       onChange(null);
       return;
     }
-    const next = railWidthAfterKey(width, event.key, event.shiftKey);
+    const next = afterKey(width, event.key, event.shiftKey);
     if (next === null) return;
     event.preventDefault();
-    const shown = railWidthShown(next, windowWidth);
+    const shown = widthAt(next);
     if (shown !== width) onChange(shown);
   };
 
   return (
     <div
       ref={edgeRef}
-      className="rail-edge"
+      className={className}
       role="separator"
       tabIndex={0}
       aria-orientation="vertical"
-      aria-label="Sidebar width"
+      aria-label={label}
       aria-controls={controls}
-      aria-valuemin={RAIL_PICTURES}
-      aria-valuemax={widest}
+      aria-valuemin={min}
+      aria-valuemax={max}
       aria-valuenow={width}
-      aria-valuetext={railWidthWords(width)}
+      aria-valuetext={words(width)}
       title="Drag to resize. Double-click for the default width."
-      data-testid="rail-edge"
+      data-testid={testId}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={end}
@@ -166,6 +203,87 @@ export function RailEdge({
       onLostPointerCapture={end}
       onDoubleClick={() => onChange(null)}
       onKeyDown={onKeyDown}
+    />
+  );
+}
+
+/**
+ * The sidebar's edge (#792): between the rail of pictures and the widest width. The shell renders
+ * again during a drag only where the rail of pictures begins or ends.
+ */
+export function RailEdge({
+  width,
+  windowWidth,
+  shellRef,
+  controls,
+  onLive,
+  onChange,
+}: {
+  width: number;
+  windowWidth: number | null;
+  shellRef: RefObject<HTMLElement | null>;
+  controls: string;
+  onLive: (width: number | null) => void;
+  onChange: (width: number | null) => void;
+}) {
+  return (
+    <DragEdge
+      side="end"
+      variable={EDGE_WIDTHS.rail.live}
+      width={width}
+      min={RAIL_PICTURES}
+      max={railWidthShown(RAIL_WIDEST, windowWidth)}
+      words={railWidthWords}
+      widthAt={(asked) => railWidthShown(railWidthAt(asked), windowWidth)}
+      afterKey={railWidthAfterKey}
+      shellRef={shellRef}
+      controls={controls}
+      label="Sidebar width"
+      className="rail-edge"
+      testId="rail-edge"
+      crosses={(next, before) => (next === RAIL_PICTURES) !== (before === RAIL_PICTURES)}
+      onLive={onLive}
+      onChange={onChange}
+    />
+  );
+}
+
+/**
+ * The Work pane's edge (#1370), on its conversation side: from its default up to where the
+ * conversation keeps its own minimum.
+ */
+export function PanelEdge({
+  width,
+  mainWidth,
+  docked,
+  shellRef,
+  controls,
+  onChange,
+}: {
+  width: number;
+  mainWidth: number | null;
+  docked: boolean;
+  shellRef: RefObject<HTMLElement | null>;
+  controls: string;
+  onChange: (width: number | null) => void;
+}) {
+  const widest = panelWidthShown(Number.MAX_SAFE_INTEGER, mainWidth, docked);
+  return (
+    <DragEdge
+      side="start"
+      variable={EDGE_WIDTHS.panel.live}
+      width={width}
+      min={PANEL_DEFAULT}
+      max={widest}
+      words={panelWidthWords}
+      widthAt={(asked) => panelWidthShown(asked, mainWidth, docked)}
+      afterKey={(now, key, shift) => panelWidthAfterKey(now, key, shift, widest)}
+      shellRef={shellRef}
+      controls={controls}
+      label="Work pane width"
+      className="panel-edge"
+      testId="panel-edge"
+      onChange={onChange}
     />
   );
 }

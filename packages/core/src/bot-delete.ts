@@ -169,6 +169,12 @@ export type BotDeleteContext = {
   admin(): boolean;
   /** Whether the window that asked is still there: a delete is sent only while it is. */
   wanted(): boolean;
+  /**
+   * The caller's own last check, asked with nothing awaited between it and the send: words that
+   * refuse the delete, or null. Undo of a bot a request made says no while anything is on its way
+   * to that bot (`bot-requests.ts`).
+   */
+  refusal?: (() => string | null) | undefined;
   /** Right before `agents.delete` is sent, after the last check: what `deleted` goes by. */
   sending(): void;
   /** The gateway answered `ok` for this bot: what this host still held for it goes, at once. */
@@ -503,6 +509,8 @@ export async function deleteBot(
       kind: "not-sent",
       message: "The window that asked for this delete closed. Nothing was sent.",
     };
+  const refused = ctx.refusal?.() ?? null;
+  if (refused !== null) return { kind: "not-sent", message: refused };
   ctx.sending();
   let sent: Promise<unknown>;
   try {

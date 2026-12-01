@@ -3,10 +3,13 @@
 // gateway's limits produce. Everything is invented, and the picture is drawn
 // here. The address picks the state:
 //
-//   &files=loaded|loading|empty|error|stale|writing|commands|many|repo
+//   &files=loaded|loading|empty|error|stale|writing|commands|many|repo|tools|kinds
+//                        (tools: a script, notes and a long report too, for the reader's tools)
+//                        (kinds: a `data` folder in the workspace of tables, JSON, a drawing, a page)
 //                        (error: the first fetch fails; stale: every fetch after the first)
 //   &checkout=1          the task works in a git checkout
 //   &fileload=failed     the first opening of a file fails; Try again succeeds
+//   window.fileReadsHeld while true, every opening of a file waits (its loading state)
 
 import {
   newRun,
@@ -26,6 +29,8 @@ import {
   type WorkspacePage,
 } from "@clawtrate/core";
 import { OPEN_TASK } from "./data.ts";
+import { KINDS_FILES } from "./files-kinds.ts";
+import { TOOLS_NOTES, TOOLS_REPORT, TOOLS_SCRIPT } from "./files-tools.ts";
 
 export const FILE_STATES = [
   "loaded",
@@ -37,6 +42,8 @@ export const FILE_STATES = [
   "commands",
   "many",
   "repo",
+  "tools",
+  "kinds",
 ] as const;
 export type FileState = (typeof FILE_STATES)[number];
 
@@ -314,6 +321,30 @@ function taskFiles(now: number, params: FileParams): FixtureFile[] {
         text: `rotated ${i}\n`,
       });
   }
+  if (params.state === "tools")
+    files.push(
+      {
+        path: "notes/cleanup-report.md",
+        kind: "modified",
+        ago: 2,
+        text: TOOLS_REPORT,
+        mimeType: "text/markdown",
+      },
+      {
+        path: "free_space.py",
+        kind: "read",
+        ago: 5,
+        text: TOOLS_SCRIPT,
+        mimeType: "text/x-python",
+      },
+      {
+        path: "notes/cleanup.txt",
+        kind: "read",
+        ago: 6,
+        text: TOOLS_NOTES,
+        mimeType: "text/plain",
+      },
+    );
   void now;
   return files;
 }
@@ -534,8 +565,29 @@ export function fileAnswers(now: number, params: FileParams) {
     omitted: params.state === "many" ? 7 : 0,
     checkedAt: params.state === "commands" && lists > 1 ? Date.now() : checkedAt,
   });
+  // The workspace's `data` folder, in the kinds scene only: read from the workspace, never a task's.
+  const kinds: FixtureFile[] =
+    params.state === "kinds"
+      ? KINDS_FILES.map(({ name, ...file }) => ({ ...file, path: `data/${name}`, kind: "read" }))
+      : [];
+  const folders: typeof WORKSPACE =
+    params.state === "kinds"
+      ? {
+          ...WORKSPACE,
+          "": [{ name: "data", kind: "directory", ago: 5 }, ...WORKSPACE[""]!],
+          data: KINDS_FILES.map(({ name, text, ago, size }) => ({
+            name,
+            kind: "file",
+            ago,
+            size: size ?? utf8Bytes(text).length,
+          })),
+        }
+      : WORKSPACE;
   const read = (path: string, workspace: boolean): FileRead => {
-    const file = files.find((each) => each.path === path) ?? null;
+    const file =
+      files.find((each) => each.path === path) ??
+      (workspace ? kinds.find((each) => each.path === path) : undefined) ??
+      null;
     if (!file) {
       const listed = WORKSPACE[
         path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ""
@@ -567,7 +619,8 @@ export function fileAnswers(now: number, params: FileParams) {
     const written =
       params.state === "writing" && noteReads > 1 && path === "notes/disk-2026-11-16.md";
     const bytes = file.content ?? utf8Bytes(written ? NOTE_WRITTEN : (file.text ?? ""));
-    const media = file.mimeType?.split("/")[0];
+    // An SVG is text to the readers: no picture list of theirs has it.
+    const media = file.mimeType === "image/svg+xml" ? "text" : file.mimeType?.split("/")[0];
     const kind = media === "image" || media === "audio" || media === "video" ? media : "text";
     return {
       status: "content",
@@ -622,12 +675,15 @@ export function fileAnswers(now: number, params: FileParams) {
       case "readTaskFile":
       case "readWorkspaceFile": {
         opens += 1;
+        // `window.fileReadsHeld`: a check holds every read of a file until it lets them go.
+        const held = globalThis as { fileReadsHeld?: boolean };
+        while (held.fileReadsHeld === true) await new Promise((wait) => setTimeout(wait, 20));
         if (params.failFirstOpen && opens === 1)
           return { status: "failed", message: "The gateway did not answer in time." };
         return read(command.path, command.type === "readWorkspaceFile");
       }
       case "listWorkspace": {
-        const entries: WorkspaceEntry[] = (WORKSPACE[command.path] ?? []).map((entry) => ({
+        const entries: WorkspaceEntry[] = (folders[command.path] ?? []).map((entry) => ({
           path: command.path ? `${command.path}/${entry.name}` : entry.name,
           name: entry.name,
           kind: entry.kind,
@@ -643,7 +699,7 @@ export function fileAnswers(now: number, params: FileParams) {
           offset: command.offset,
           nextOffset: command.offset + page.length,
           checkedAt: now - MINUTE,
-          missing: !(command.path in WORKSPACE),
+          missing: !(command.path in folders),
         };
         return answer;
       }

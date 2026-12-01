@@ -1,0 +1,105 @@
+// A PDF's text over its pages when a page is turned or has a unit of its own (#1370): a page
+// turned a quarter, one upside down and one of two-point units (`apps/desktop/src/fixture/
+// bot-turned.ts`), each with its text layer laid exactly over the page drawn, so a word selected
+// is the word under the pointer; and the page turned a quarter with a word selected, dark, at
+// 1440 and phone width.
+import { test, type Page } from "@playwright/test";
+import { TURNED_PAGES, type TurnedPage } from "../apps/desktop/src/fixture/bot-turned.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+
+const WIDE = SIZES.find((size) => size.name === "1440")!;
+const PHONE = SIZES.find((size) => size.phone)!;
+
+const reader = (page: Page) => page.getByTestId("artifact-reader");
+const viewer = (page: Page) => reader(page).getByTestId("pdf-viewer");
+
+async function openNotes(page: Page) {
+  await openFixture(page, `scene=artifact-turned&${OTTO_DISK}&panel=closed`, "dark");
+  const opener = page
+    .getByTestId("bot-file")
+    .filter({ has: page.getByText("map-notes.pdf", { exact: true }) })
+    .locator(".bot-file-open");
+  await opener.scrollIntoViewIfNeeded();
+  await opener.click();
+  await expect(viewer(page)).toBeVisible({ timeout: 20_000 });
+}
+
+/** A page drawn, its text written, and in view from its top. */
+async function showPage(page: Page, index: number) {
+  const item = reader(page).locator(`.pdf-page[data-page="${index}"]`);
+  await item.evaluate((element) => element.scrollIntoView({ block: "start" }));
+  await expect(item).toHaveAttribute("data-drawn", "true", { timeout: 20_000 });
+  await expect(
+    item
+      .locator(".pdf-text span")
+      .filter({ hasText: new RegExp(`^${TURNED_PAGES[index]!.word}$`) }),
+  ).toHaveCount(1, { timeout: 20_000 });
+  return item;
+}
+
+/**
+ * Where a point inside the page's large word is on the screen, from where the PDF puts it: its
+ * own units turned as the PDF says a page is turned (clockwise), then scaled to the page's box.
+ * Worked out here from the PDF alone, not from the viewer's code.
+ */
+function wordOnScreen(spec: TurnedPage, box: { x: number; y: number; width: number }) {
+  const { width, height } = spec.box;
+  const x = spec.at.x + spec.size * 0.8;
+  const y = spec.at.y + spec.size * 0.3;
+  const [across, down] =
+    spec.rotate === 90
+      ? [y, x]
+      : spec.rotate === 180
+        ? [width - x, y]
+        : spec.rotate === 270
+          ? [height - y, width - x]
+          : [x, height - y];
+  const scale = box.width / (spec.rotate % 180 === 0 ? width : height);
+  return { x: box.x + across * scale, y: box.y + down * scale };
+}
+
+async function selectWord(page: Page, index: number) {
+  const item = await showPage(page, index);
+  const at = wordOnScreen(TURNED_PAGES[index]!, (await item.boundingBox())!);
+  await page.mouse.dblclick(at.x, at.y);
+  return () => page.evaluate(() => getSelection()?.toString().trim() ?? "");
+}
+
+for (const size of [WIDE, PHONE]) {
+  test.describe(`pdf turned ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("F-307: a page turned a quarter, a word on it selected, matches its baseline", async ({
+      page,
+    }) => {
+      await openNotes(page);
+      const selected = await selectWord(page, 0);
+      await expect.poll(selected).toBe("bearing");
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`pdf-turned-dark-${size.name}.png`);
+    });
+  });
+}
+
+test.describe("pdf turned behaviour", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("F-307: on a page turned a quarter, one upside down and one of two-point units, the text lies over the page and the word selected is the word under the pointer", async ({
+    page,
+  }) => {
+    await openNotes(page);
+    for (const [index, spec] of TURNED_PAGES.entries()) {
+      const item = await showPage(page, index);
+      // The layer covers the page exactly, turned or not.
+      const [layer, box] = await item.evaluate((element) => [
+        element.querySelector(".pdf-text")!.getBoundingClientRect().toJSON(),
+        element.getBoundingClientRect().toJSON(),
+      ]);
+      for (const side of ["left", "top", "right", "bottom"] as const)
+        expect(Math.abs(layer[side] - box[side])).toBeLessThanOrEqual(2);
+      const selected = await selectWord(page, index);
+      await expect.poll(selected).toBe(spec.word);
+    }
+  });
+});

@@ -1,0 +1,66 @@
+/* Find in a file open in the reader (F-629): the conversation's find pill, held at the top of
+   the pane while the text scrolls under it, with one quiet line when only part is shown. */
+.reader-find {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0 0 8px;
+  padding: 4px 0 6px;
+  background: var(--bg-pane);
+}
+
+.reader-find .find-bar {
+  width: 100%;
+  box-shadow: none;
+  background: var(--bg-bubble);
+}
+
+.reader-find-part {
+  margin: 4px 12px 0;
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+}
+
+/* Each match tints the text's own surface; the current one is the accent, so it stands out over
+   coloured code too. Drawn over the text: nothing in the file is wrapped to mark it. */
+::highlight(clawtrate-reader-find) {
+  background-color: color-mix(in srgb, var(--text) 22%, transparent);
+}
+
+::highlight(clawtrate-reader-find-current) {
+  background-color: var(--accent);
+  color: var(--accent-on);
+}
+
+/* Wrap lines (F-630): a small box that fills, with its check, while lines wrap. */
+.reader .reader-wrap {
+  display: inline-flex;
+  gap: 6px;
+  color: var(--text-muted);
+}
+
+.reader .reader-wrap[aria-pressed="true"] {
+  color: var(--text);
+}
+
+.reader-wrap-box {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--text-faint);
+  border-radius: 4px;
+}
+
+.reader-wrap[aria-pressed="true"] .reader-wrap-box {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-on);
+}
+
+.reader-wrap-box .icon {
+  width: 11px;
+  height: 11px;
+  stroke-width: 2.2;
+}

@@ -527,6 +527,8 @@ export const MAX_TRANSFER_BYTES = WORKSPACE_PICTURE_MAX_BYTES;
 export const MAX_PREVIEW_LINES = 5_000;
 /** The most characters of a text file's preview, counted before Markdown or lines are built. */
 export const MAX_PREVIEW_CHARS = 262_144;
+/** The most matches Find marks and counts in a file the pane shows: past them it says so. */
+export const MAX_FIND_MATCHES = 1_000;
 /** The most pages of a PDF the pane lists and draws: past them it says how many of how many. */
 export const MAX_PDF_PAGES = 100;
 /** The longest side, in pixels, of a drawn PDF page: a larger page is drawn smaller. */
@@ -537,12 +539,107 @@ export const MAX_CANVAS_PIXELS = 8_388_608;
 export const MAX_MARKDOWN_NESTING = 32;
 /** The most pixels of one picture inside a PDF that pdf.js decodes: a larger one is left out. */
 export const MAX_PDF_IMAGE_PIXELS = 4_194_304;
+/**
+ * The most characters of a PDF's text a search in it keeps, all its pages together: past them no
+ * more pages are read, and the search says which pages it covers.
+ */
+export const MAX_PDF_SEARCH_CHARS = 2_097_152;
+/**
+ * The most characters of a PDF's text a selection holds across its pages, all of them together,
+ * when they are let go: past them the pages furthest from where the selection ends give their
+ * text back, and one sentence says which pages copying gives.
+ */
+export const MAX_PDF_HELD_TEXT_CHARS = 2_097_152;
+/**
+ * The most pixels of all a PDF's page thumbnails drawn together, in the whole window's strip of
+ * pages: past them the thumbnails furthest from the page being read are let go.
+ */
+export const MAX_PDF_THUMB_PIXELS = 1_048_576;
+/** The most text items of one PDF page laid over it to select; past them its text is cut. */
+export const MAX_PDF_TEXT_ITEMS = 20_000;
+/** The most characters of one PDF page's text laid over it to select; past them it is cut. */
+export const MAX_PDF_TEXT_CHARS = 262_144;
+/**
+ * The most pixels of all a PDF's drawn pages together. Past it, the pages furthest from the one
+ * being read are drawn smaller, then let go; the one being read never is.
+ */
+export const MAX_PDF_DRAWN_PIXELS = 16_777_216;
 /** The most rows of a table file (CSV, TSV) the pane draws, its first row among them. */
 export const MAX_TABLE_ROWS = 500;
 /** The most columns of a table file the pane draws: past them it says how many of how many. */
 export const MAX_TABLE_COLUMNS = 50;
+/** The most cells one copy from a table takes, a range or the rows shown: past them nothing is copied. */
+export const MAX_COPY_CELLS = 50_000;
 /** The deepest nesting of a handed-over JSON file the pane formats; deeper, it shows its source. */
 export const MAX_JSON_NESTING = 64;
+/** The most of a task's handed-over files the Files tab lists ("Sent in chat"), newest first. */
+export const MAX_HANDED_FILES = 200;
+/** The most tasks whose files' places the pane keeps for the session, least recently read going first. */
+export const MAX_READ_PLACE_TASKS = 50;
+/** The most files of a task whose places the pane keeps, least recently read going first. */
+export const MAX_READ_PLACE_FILES = 20;
+/** The most headings a handed-over Markdown file's outline lists: past them it says how many of how many. */
+export const MAX_OUTLINE_HEADINGS = 200;
+/** The most characters of one heading in that outline: a longer one is cut with an ellipsis. */
+export const MAX_OUTLINE_HEADING_CHARS = 120;
+
+// What the pane reads of a Word document a bot handed over (F-650): its zip, checked from the zip's
+// own directory before anything is inflated and again while inflating, and the plain tree drawn.
+/** The most entries a Word document's zip may list: past them it isn't read. */
+export const MAX_DOCX_ENTRIES = 1_000;
+/** The most bytes one entry of a Word document's zip may unpack to: past them it isn't read. */
+export const MAX_DOCX_ENTRY_BYTES = 16_777_216;
+/** The most bytes all of a Word document's zip's entries may unpack to together. */
+export const MAX_DOCX_UNPACKED_BYTES = 33_554_432;
+/** The deepest a Word document's XML nests: deeper, it isn't read. */
+export const MAX_DOCX_XML_DEPTH = 256;
+/** The most elements and pieces of text one part of a Word document's XML may have. */
+export const MAX_DOCX_XML_NODES = 1_000_000;
+/** The most attributes one element of a Word document's XML may have. */
+export const MAX_DOCX_XML_ATTRIBUTES = 64;
+// What the pane reads of a spreadsheet a bot handed over (F-651), through the same zip and XML
+// readers and their bounds. A sheet draws at most `MAX_TABLE_ROWS` rows and `MAX_TABLE_COLUMNS`
+// columns, as a table file does.
+/** The most sheets of a workbook the pane offers: past them it says how many of how many. */
+export const MAX_XLSX_SHEETS = 16;
+/** The most cells the pane keeps of a workbook, all its sheets together. */
+export const MAX_XLSX_CELLS = 250_000;
+/** The most shared strings a workbook may have: past them it isn't read. */
+export const MAX_XLSX_SHARED_STRINGS = 200_000;
+/** The most characters of one cell the pane draws: a longer one is cut. */
+export const MAX_XLSX_CELL_CHARS = 32_767;
+/**
+ * The most characters of cell text the pane keeps of a workbook, all its sheets together, each use
+ * of a shared string counted again: past them a sheet's later rows aren't kept.
+ */
+export const MAX_XLSX_TEXT = 4_194_304;
+/** The most merged ranges of one sheet the pane reads: past them the rest show as their cells. */
+export const MAX_XLSX_MERGES = 1_000;
+
+// What the pane draws of a presentation a bot handed over (F-652), through the same readers.
+/** The most slides of a presentation the pane draws: past them it says how many of how many. */
+export const MAX_PPTX_SLIDES = 200;
+/** The most shapes the pane draws of one slide, its groups' included. */
+export const MAX_PPTX_SHAPES = 500;
+/** The most characters of text the pane draws of a presentation. */
+export const MAX_PPTX_CHARS = 1_048_576;
+/** The most pictures the pane draws of a presentation, each at most `MAX_PICTURE_BYTES`. */
+export const MAX_PPTX_PICTURES = 100;
+/** The deepest groups of shapes nest in what the pane draws of a slide. */
+export const MAX_PPTX_GROUP_NESTING = 8;
+
+/** How long a Word document's read may take, in milliseconds: past it, it shows no preview. */
+export const MAX_DOCX_READ_MS = 20_000;
+/** The most blocks (headings, paragraphs, list items, tables, page breaks) the pane draws of one. */
+export const MAX_DOCX_BLOCKS = 5_000;
+/** The most table cells the pane draws of one, all its tables together. */
+export const MAX_DOCX_CELLS = 10_000;
+/** The most characters of text the pane draws of one. */
+export const MAX_DOCX_CHARS = 1_048_576;
+/** The most pictures the pane draws of one, each at most `MAX_PICTURE_BYTES`. */
+export const MAX_DOCX_PICTURES = 50;
+/** The deepest tables and content controls nest in what the pane draws of one. */
+export const MAX_DOCX_NESTING = 16;
 
 /** Bytes per chunk so one chunk's base64 fits an answer of `maxChars`: always a multiple of 3. */
 export function chunkBytesFor(maxChars: number | undefined): number {

@@ -257,11 +257,14 @@ export function judgeRename(
  * Bot's request for a new bot (`bot-requests.ts`) both judge by it.
  */
 export function judgeAsk(facts: RunFacts, write: number): { asked: boolean; source: NameSource } {
-  const steps = facts.steps ?? [];
+  // Fails closed: a run whose steps aren't all here can't be the person's ask.
+  if (facts.steps === null) return { asked: false, source: null };
   let source: NameSource = null;
-  for (const step of steps.slice(0, write)) {
+  for (const step of facts.steps.slice(0, write)) {
     const tool = step.toolName;
-    if (!tool || QUIET_TOOLS.has(tool) || tool.startsWith("clawtrate_")) continue;
+    // A reasoning step has no tool. A read of Clawtrate's own (`clawtrate_*`) and any tool this
+    // doesn't know read something a bot or someone else may have written.
+    if (!tool || QUIET_TOOLS.has(tool)) continue;
     source = WEB_TOOLS.test(tool)
       ? "web"
       : FILE_TOOLS.has(tool)

@@ -75,6 +75,7 @@
   - button "Hold until you answer" [disabled]
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - heading "Juniper" [level=2]
   - button "About changing Juniper's name"
@@ -93,14 +94,15 @@
     - region "Screen":
       - heading "Screen" [level=3]
       - status: The view ended.
-      - button "Watch again"
-      - paragraph: Juniper's browser, used by all of its tasks Your account · library.example
+      - button "Try again"
+      - paragraph:
+        - text: Juniper's browser, used by all of its tasks
+        - button "About Juniper's browser"
+        - text: Your account · library.example
       - list "Juniper's tabs":
         - listitem:
           - button "Your account library.example"
         - listitem:
           - button "Lending apps shelfwise.example"
-      - checkbox "Show live when I open Computer"
-      - text: Show live when I open Computer
   - status
 - status

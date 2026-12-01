@@ -58,6 +58,7 @@
   - button "Send" [disabled]
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - heading "Juniper" [level=2]
   - button "About changing Juniper's name"

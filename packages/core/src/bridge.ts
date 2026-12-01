@@ -24,6 +24,7 @@ import {
 } from "./attachments.ts";
 import { hostLimit, MAX_MESSAGE_CHARS, type ClawtrateClient } from "./client.ts";
 import type { CheckoutDiff, FileRead, TaskFileList, WorkspacePage } from "./files.ts";
+import type { HandedFileList } from "./handed-files.ts";
 import type { ChatPictureRead, SentPictureRead } from "./pictures.ts";
 import type { ChatFileRead } from "./chat-files.ts";
 import { MAX_BOT_LABEL_CHARS } from "./bot-label.ts";
@@ -330,6 +331,8 @@ export type BridgeCommand =
   | { type: "dismissCreation"; creationId: string }
   /** A task's files and its folder, read now. */
   | { type: "listTaskFiles"; key: string }
+  /** The files the bot handed over in the task, as the gateway lists them (`HandedFileList`). */
+  | { type: "listHandedFiles"; key: string; stamp: GatewayStamp }
   /** One of a task's files, by the path its list gave, from the reader its place allows. */
   | { type: "readTaskFile"; key: string; path: string }
   | { type: "listMemory"; botId: string }
@@ -870,6 +873,8 @@ export type BridgeCommand =
       name: string;
       copy: CopyItem[];
       account?: string | null;
+      /** What the copy is for: written as New bot writes a job, and read back. */
+      job: string;
     }
   /** Check again: the copy's rows read again, nothing written. */
   | { type: "checkBotCopy"; plan: CopyPlan }
@@ -893,6 +898,8 @@ export type BridgeCommand =
       name: string;
       /** The person chose to go on without the file's model, the models unread. */
       withoutModel?: boolean;
+      /** What the new bot is for, as the review's field has it. */
+      job: string;
     };
 
 /**
@@ -957,6 +964,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   retryCreation: { key: string };
   dismissCreation: void;
   listTaskFiles: TaskFileList;
+  listHandedFiles: HandedFileList;
   readTaskFile: FileRead;
   listMemory: MemoryList;
   readMemory: MemoryDocument;
@@ -2499,6 +2507,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "listTaskFiles":
       return { type: "listTaskFiles", key: sessionKey(command.key) };
+    case "listHandedFiles":
+      return {
+        type: "listHandedFiles",
+        key: sessionKey(command.key),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "readTaskFile":
     case "readCheckoutDiff":
       return { type: command.type, key: sessionKey(command.key), path: filePath(command.path) };
@@ -2812,6 +2826,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: readStampOf(command.stamp),
         name: shortText(command.name, MAX_SHOWN_NAME_CHARS, "name"),
         ...(command.withoutModel === undefined ? {} : { withoutModel: flag(command.withoutModel) }),
+        job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job"),
       };
     case "duplicateBot": {
       if (!Array.isArray(command.copy) || command.copy.length > COPY_ITEMS.length)
@@ -2826,6 +2841,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.account === undefined
           ? {}
           : { account: nullable(command.account, (v) => id(v, "account")) }),
+        job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job"),
       };
     }
     case "checkBotCopy":
@@ -3585,6 +3601,8 @@ class ViewerSession implements BridgeSession {
         return;
       case "listTaskFiles":
         return client.listTaskFiles(this.mine(command.key), this.fileOptions());
+      case "listHandedFiles":
+        return client.listHandedFiles(this.mine(command.key), this.fileOptions(), command.stamp);
       case "readTaskFile":
         return client.readTaskFile(this.mine(command.key), command.path, this.fileOptions());
       case "readCheckoutDiff":
@@ -3786,6 +3804,7 @@ class ViewerSession implements BridgeSession {
             stamp: command.stamp,
             name: command.name,
             ...(command.withoutModel === true ? { withoutModel: true } : {}),
+            job: command.job,
           },
           { owner },
         );
@@ -3798,6 +3817,7 @@ class ViewerSession implements BridgeSession {
             name: command.name,
             copy: command.copy,
             ...(command.account === undefined ? {} : { account: command.account }),
+            job: command.job,
           },
           { owner },
         );

@@ -246,6 +246,8 @@ Run again on both versions with two models named, `["acme/dev-1", "globex/dev-1"
 
 2026.11.12 was not run on a development gateway either. Its `dist/model-policy-allowlist-migration-BI8Uf3RI.mjs` and `model-selection-shared-CTKIA0Vw.mjs` differ from 2026.11.11's `-BDJYmlL9.mjs` and `-B7lRttOt.mjs` only in the hashed names of the files they import, so the same functions are identical and the table's 2026.11.10 column holds for it too.
 
+2026.11.13 was not run on a development gateway either. Its `dist/model-policy-allowlist-migration-BI8Uf3RI.mjs` is byte for byte 2026.11.12's, and its `model-selection-shared-CIOFxJ36.mjs` differs from 2026.11.12's `-CTKIA0Vw.mjs` only in the hashed names of the files it imports, so the table's 2026.11.10 column holds for it too. What 2026.11.13 changes nearby is which rows some providers return and what they say of a model: one provider's discovery, for example, now leaves out one more family of model ids that are not text models. That changes the rows the menu shows, not what the config's model list limits.
+
 The first 2026.11.10 runs needed `agents.defaults.heartbeat` left out of the development config and its own migrations of `tools.deny` and `meta` allowed, by hand; the prefix run was made with the tool itself, which runs 2026.11.10 since #614. The start log has one "remote model catalog refresh failed; next check in 6 hours" (the instance's proxy refuses the download); refreshes added no such line. A model added to a declared provider's list in the config (the development instance's `acme/dev-3`, `pnpm scenarios`) is listed by the next refresh.
 
 What a real provider's discovery reports, and the hosted list adding a model, cannot be shown with the scripted providers.

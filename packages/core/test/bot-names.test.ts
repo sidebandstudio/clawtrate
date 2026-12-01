@@ -156,8 +156,11 @@ describe("F-552: whose ask a rename was", () => {
     expect(before(step("subagents")).source).toBe("conversation");
     expect(before(step("exec")).source).toBe("tool");
     expect(before(step("some_new_tool")).source).toBe("tool");
-    for (const quiet of ["ask_user", "progress_card", "sessions_spawn", "clawtrate_bots"])
+    for (const quiet of ["ask_user", "progress_card", "sessions_spawn"])
       expect(before(step(quiet)).whose, quiet).toBe("person");
+    // F-628: Clawtrate's own reads hold text a bot may have written: they are outside content too.
+    for (const read of ["clawtrate_bots", "clawtrate_tasks", "clawtrate_here"])
+      expect(before(step(read)), read).toEqual({ whose: "bot", source: "tool" });
     // A reasoning step has no tool.
     expect(before({ toolName: null, args: null, ok: true }).whose).toBe("person");
     // The last write is the one judged: an earlier edit of the file, then a web read, then the edit.

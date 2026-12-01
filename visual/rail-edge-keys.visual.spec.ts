@@ -1,8 +1,8 @@
 // The sidebar's edge and the keyboard (#1410): Escape during a drag ends it and keeps nothing,
 // Enter during a drag goes back to the default and ends the drag too, and in a window whose width
 // isn't a whole number of pixels the widest width End or a drag reaches is still one this device
-// reads back.
-import { test, type Page } from "@playwright/test";
+// reads back. The Work pane's edge is the same edge, and takes the same keys.
+import { test, type Locator, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -11,14 +11,18 @@ const edge = (page: Page) => page.getByRole("separator", { name: "Sidebar width"
 const rail = (page: Page) => page.getByRole("navigation", { name: "Bots" });
 const railWidth = async (page: Page) => Math.round((await rail(page).boundingBox())!.width);
 const kept = (page: Page) => page.evaluate(() => localStorage.getItem("clawtrate.railWidth"));
-const ownRail = (page: Page) =>
-  page.evaluate(() =>
-    (document.querySelector(".shell") as HTMLElement).style.getPropertyValue("--rail"),
+/** A width variable on the shell: the kept `--rail`, or the drag's `--rail-live` over it. */
+const shellWidth = (page: Page, name: string) =>
+  page.evaluate(
+    (name) => (document.querySelector(".shell") as HTMLElement).style.getPropertyValue(name),
+    name,
   );
+const ownRail = (page: Page) => shellWidth(page, "--rail");
+const liveRail = (page: Page) => shellWidth(page, "--rail-live");
 
 /** Press on the edge's middle and move the pointer to `to`, in steps, holding the button. */
-async function press(page: Page, to: number) {
-  const box = (await edge(page).boundingBox())!;
+async function press(page: Page, to: number, on: Locator = edge(page)) {
+  const box = (await on.boundingBox())!;
   const y = box.y + box.height / 2;
   await page.mouse.move(box.x + box.width / 2, y);
   await page.mouse.down();
@@ -26,14 +30,15 @@ async function press(page: Page, to: number) {
   return y;
 }
 
-/** What the pointer's moves land on from now: the edge while it holds the pointer. */
+/** What the pointer's moves land on from now: an edge while it holds the pointer. */
 const watchMoves = (page: Page) =>
   page.evaluate(() => {
     const seen: string[] = [];
     (window as unknown as { moves: string[] }).moves = seen;
     window.addEventListener(
       "pointermove",
-      (event) => seen.push((event.target as Element).closest(".rail-edge") ? "edge" : "other"),
+      (event) =>
+        seen.push((event.target as Element).closest("[role=separator]") ? "edge" : "other"),
       true,
     );
   });
@@ -53,8 +58,9 @@ test.describe("the sidebar's edge and the keyboard, desktop", () => {
     await expect(page.locator(".shell")).not.toHaveAttribute("data-resizing");
     await expect(edge(page)).toHaveAttribute("aria-valuenow", "280");
     expect(await railWidth(page)).toBe(280);
-    // The default is the stylesheet's again.
+    // The default is the stylesheet's again, with nothing of the drag over it.
     expect(await ownRail(page)).toBe("");
+    expect(await liveRail(page)).toBe("");
     // The button is still down: the edge no longer has the pointer, and its moves resize nothing.
     await watchMoves(page);
     await page.mouse.move(700, y, { steps: 6 });
@@ -83,6 +89,7 @@ test.describe("the sidebar's edge and the keyboard, desktop", () => {
     await expect.poll(() => railWidth(page)).toBe(312);
     await expect(edge(page)).toHaveAttribute("aria-valuenow", "312");
     expect(await ownRail(page)).toBe("312px");
+    expect(await liveRail(page)).toBe("");
     await page.mouse.move(40, 400, { steps: 4 });
     await page.mouse.up();
     expect(await railWidth(page)).toBe(312);
@@ -109,6 +116,7 @@ test.describe("the sidebar's edge and the keyboard, desktop", () => {
     expect(await railWidth(page)).toBe(280);
     expect(await kept(page)).toBeNull();
     expect(await ownRail(page)).toBe("");
+    expect(await liveRail(page)).toBe("");
     await watchMoves(page);
     await page.mouse.move(380, y, { steps: 6 });
     expect(await moves(page)).not.toContain("edge");
@@ -118,6 +126,48 @@ test.describe("the sidebar's edge and the keyboard, desktop", () => {
     await page.reload();
     await page.locator(".app").waitFor();
     expect(await railWidth(page)).toBe(280);
+  });
+
+  test("#1410: the Work pane's edge takes the same keys: Escape mid-drag keeps nothing, Enter mid-drag goes back to the default and ends the drag", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`);
+    const divider = page.getByTestId("panel-edge");
+    const pane = page.getByTestId("work-panel");
+    const paneWidth = async () => Math.round((await pane.boundingBox())!.width);
+    const keptPane = () => page.evaluate(() => localStorage.getItem("clawtrate.panelWidth"));
+    const middle = async () => {
+      const box = (await divider.boundingBox())!;
+      return box.x + box.width / 2;
+    };
+    await expect(divider).toHaveAttribute("aria-valuenow", "360");
+    const y = await press(page, (await middle()) - 100, divider);
+    await expect.poll(paneWidth).toBe(460);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".shell")).not.toHaveAttribute("data-resizing");
+    await expect(divider).toHaveAttribute("aria-valuenow", "360");
+    expect(await paneWidth()).toBe(360);
+    expect(await shellWidth(page, "--panel-width-live")).toBe("");
+    await watchMoves(page);
+    await page.mouse.move((await middle()) - 160, y, { steps: 4 });
+    expect(await moves(page)).not.toContain("edge");
+    await page.mouse.up();
+    expect(await paneWidth()).toBe(360);
+    expect(await keptPane()).toBeNull();
+    // Kept wider, then Enter mid-drag: the default, and letting go keeps nothing.
+    await press(page, (await middle()) - 100, divider);
+    await page.mouse.up();
+    expect(await keptPane()).toBe("460");
+    await press(page, (await middle()) - 100, divider);
+    await expect.poll(paneWidth).toBe(560);
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".shell")).not.toHaveAttribute("data-resizing");
+    await expect(divider).toHaveAttribute("aria-valuenow", "360");
+    expect(await keptPane()).toBeNull();
+    await page.mouse.move((await middle()) - 160, y, { steps: 4 });
+    await page.mouse.up();
+    expect(await paneWidth()).toBe(360);
+    expect(await keptPane()).toBeNull();
   });
 });
 
