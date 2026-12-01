@@ -215,7 +215,7 @@ export function useZoom({
   const pannable = picture && frame && view ? larger(picture, frame, view) : false;
   const element = (
     <div
-      className="zoom-frame"
+      className="picture-zoom-frame"
       ref={frameRef}
       data-zoomed={(limits && view && !atFit(view, limits)) || undefined}
       data-pannable={pannable || undefined}
@@ -241,7 +241,7 @@ export function useZoom({
       }}
     >
       <img
-        className="zoom-picture"
+        className="picture-zoom-image"
         ref={imageRef}
         src={url}
         alt={alt}
@@ -279,8 +279,8 @@ export function useZoom({
     );
   // For a pointer and touch; the keyboard has `+`, `-` and `0`.
   const controls = view && limits && (
-    <div className="zoom-controls" role="group" aria-label="Zoom">
-      <output className="zoom-level">{`${Math.round(view.scale * 100)}%`}</output>
+    <div className="picture-zoom-controls" role="group" aria-label="Zoom">
+      <output className="picture-zoom-level">{`${Math.round(view.scale * 100)}%`}</output>
       <button type="button" tabIndex={-1} aria-pressed={atFit(view, limits)} onClick={fit}>
         Fit
       </button>

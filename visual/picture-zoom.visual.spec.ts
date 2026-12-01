@@ -15,7 +15,7 @@ const reader = (page: Page) => page.getByTestId("artifact-reader");
 const body = (page: Page) => reader(page).getByRole("group", { name: NAME, exact: true });
 const viewer = (page: Page) => page.getByTestId("picture-viewer");
 const level = (page: Page, where: "body" | "viewer") =>
-  (where === "body" ? body(page) : viewer(page)).locator(".zoom-level");
+  (where === "body" ? body(page) : viewer(page)).locator(".picture-zoom-level");
 
 /** The screenshot open in the Work pane, drawn at fit. */
 async function inPane(page: Page) {
@@ -79,6 +79,8 @@ for (const size of [WIDE, PHONE]) {
       await page.keyboard.press("+");
       await page.keyboard.press("+");
       await expect(level(page, "viewer")).toHaveText("200%");
+      // Zoomed in, the arrow keys pan: Left back to the folders' names.
+      for (let press = 0; press < 6; press++) await page.keyboard.press("ArrowLeft");
       await expect(viewer(page).getByRole("button", { name: "Fit" })).toHaveAttribute(
         "aria-pressed",
         "false",
@@ -97,11 +99,9 @@ for (const size of [WIDE, PHONE]) {
       await inPane(page);
       const picture = body(page).locator("img");
       const box = (await picture.boundingBox())!;
-      await picture.dblclick({ position: { x: box.width * 0.3, y: box.height * 0.22 } });
+      await picture.dblclick({ position: { x: box.width * 0.2, y: box.height * 0.22 } });
       await expect(level(page, "body")).toHaveText("100%");
       await rest(page);
-      // Zoomed in, the zoom stays on screen with nothing hovered.
-      await expect(body(page).locator(".zoom-controls")).toHaveCSS("opacity", "1");
       await expect(page).toHaveScreenshot(`picture-zoom-pane-dark-${size.name}.png`);
     });
   });

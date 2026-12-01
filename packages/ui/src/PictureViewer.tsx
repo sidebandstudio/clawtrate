@@ -360,7 +360,7 @@ function PanePicture({
   });
   return (
     <div
-      className="zoom-body"
+      className="picture-zoom-body"
       ref={stop}
       role="group"
       aria-label={alt}
