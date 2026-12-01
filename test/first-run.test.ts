@@ -934,7 +934,7 @@ describe("Packaged first run on a slow runner (#1316)", () => {
       () => clock,
       async (ms) => (clock += ms),
     ).catch((error: unknown) => error as Error);
-    expect(failure.message).toMatch(/failed 7 times; last: .*exit 1/);
+    expect((failure as Error).message).toMatch(/failed 7 times; last: .*exit 1/);
     expect([calls, clock >= ACCOUNT_SAVE_PATIENCE_MS - 2_000]).toEqual([7, true]);
     // Longer than the app waits before it says the gateway hasn't reconnected, three times over,
     // and the same wait the walk gives the gateway to return.
