@@ -1017,11 +1017,15 @@
   outline-offset: 1px;
 }
 
-/* The zoom in the reader's head: out, the zoom, in. */
+/* The zoom in the reader's head: out, the zoom, in. A step that can't be taken is only faint. */
 .pdf-zoom {
   display: inline-flex;
   flex: none;
   align-items: center;
+}
+
+.pdf-zoom .icon-button:disabled {
+  background: transparent;
 }
 
 .pdf-zoom-level {

@@ -213,14 +213,14 @@ export function PdfPageList({
   }, [layout, drawn, view.width]);
 
   // A new zoom or width keeps the place being read: the point under the pointer for a pinch,
-  // otherwise the point a third of the way down the middle of the view.
+  // otherwise the top of the view, across its middle.
   const kept = useRef<{ layout: Layout; left: number; top: number }>({ layout, left: 0, top: 0 });
   const pointer = useRef<{ x: number; y: number } | null>(null);
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
     const was = kept.current;
     if (scroller && was.layout !== layout) {
-      const at = pointer.current ?? { x: scroller.clientWidth / 2, y: scroller.clientHeight / 3 };
+      const at = pointer.current ?? { x: scroller.clientWidth / 2, y: 0 };
       const next = scrollKeeping(was.layout, layout, scroller.clientWidth, was, at);
       scroller.scrollLeft = next.left;
       scroller.scrollTop = next.top;

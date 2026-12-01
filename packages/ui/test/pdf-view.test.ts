@@ -109,6 +109,10 @@ describe("#1370: a pinch, and the place it keeps", () => {
     const across = (scroll.left + at.x - leftBefore) / before.widths[3]!;
     const leftAfter = (Math.max(viewWidth, after.width) - after.widths[3]!) / 2;
     expect((next.left + at.x - leftAfter) / after.widths[3]!).toBeCloseTo(across, 2);
+    // At the start, a wider page keeps the start in view: the top of the view stays at the top.
+    expect(scrollKeeping(before, after, viewWidth, { left: 0, top: 0 }, { x: 300, y: 0 }).top).toBe(
+      0,
+    );
     // Never a scroll before the start.
     expect(scrollKeeping(after, before, viewWidth, { left: 0, top: 0 }, at)).toEqual({
       left: 0,
