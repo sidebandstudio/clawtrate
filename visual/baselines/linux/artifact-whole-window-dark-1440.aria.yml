@@ -88,6 +88,12 @@
     - button "Previous file" [disabled]
     - text: File 1 of 8
     - button "Next file"
+    - navigation "Pages":
+      - list:
+        - listitem:
+          - button "Page 1"
+        - listitem:
+          - button "Page 2"
     - list:
       - listitem "Page 1 of 2": Lake loop review
       - listitem "Page 2 of 2": Ridge path review
