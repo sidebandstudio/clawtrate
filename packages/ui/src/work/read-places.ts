@@ -48,20 +48,26 @@ export function whenEmptied(clear: () => void) {
 }
 
 /**
+ * Whether `now` may be the gateway `was` was: the same target, and the same identity once both
+ * are known. Another target, a removal included, is another gateway whatever it turns out to be.
+ */
+export const sameGateway = (was: PlaceGateway, now: PlaceGateway) =>
+  was.target === now.target &&
+  (was.gatewayId === null || now.gatewayId === null || was.gatewayId === now.gatewayId);
+
+/**
  * Whether the memory may be used for `gateway`, emptying it first when it was kept for another.
  * Nothing is read or kept while the gateway's identity isn't known.
  */
 export function placesOn(gateway: PlaceGateway): boolean {
-  if (gateway.gatewayId === null) return false;
-  if (keptOn.target !== gateway.target || keptOn.gatewayId !== gateway.gatewayId) {
-    const known = keptOn.gatewayId !== null;
+  if (!sameGateway(keptOn, gateway)) {
     keptOn = { target: gateway.target, gatewayId: gateway.gatewayId };
-    if (known) {
-      tasks.clear();
-      for (const clear of onEmpty) clear();
-    }
+    tasks.clear();
+    for (const clear of onEmpty) clear();
+  } else if (keptOn.gatewayId === null && gateway.gatewayId !== null) {
+    keptOn = { target: gateway.target, gatewayId: gateway.gatewayId };
   }
-  return true;
+  return gateway.gatewayId !== null && keptOn.gatewayId === gateway.gatewayId;
 }
 
 /** The task's places, read now: it becomes the most recently read, and the oldest past the bound go. */

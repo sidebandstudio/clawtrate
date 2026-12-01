@@ -63,6 +63,7 @@ import { zoomAfter, zoomIn, zoomKey, zoomOut, zoomWords, type Zoom } from "./pdf
 import { CodeView } from "./Reader.tsx";
 import { useReaderTools, type ReaderTools } from "./ReaderFind.tsx";
 import { tableOf, type Table } from "./table.ts";
+import { TableView } from "./TableView.tsx";
 import { artifactWhere, useReadPlace } from "./useReadPlace.ts";
 
 /** What "Open in the Work pane" on a handed-over file asks the pane to show. */
@@ -875,7 +876,11 @@ function ArtifactBodyView({
               {ARTIFACT_WORDS.tableCut(phase.table, phase.preview?.cut ?? null)}
             </p>
           )}
-          <TableView table={phase.table} name={name} />
+          <TableView
+            table={phase.table}
+            name={name}
+            partial={phase.preview?.cut != null || phase.table.totalRows > phase.table.rows.length}
+          />
         </>
       ) : (
         source
@@ -903,35 +908,6 @@ function ArtifactBodyView({
     case "none":
       return null;
   }
-}
-
-/** A table file's rows: the first row heads the columns and stays in view while the rest scroll. */
-export function TableView({ table, name }: { table: Table; name: string }) {
-  const [head, ...rest] = table.rows;
-  return (
-    <div className="artifact-table" data-testid="artifact-table">
-      <table aria-label={name}>
-        <thead>
-          <tr>
-            {head!.map((cell, index) => (
-              <th key={index} scope="col">
-                {cell}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rest.map((row, at) => (
-            <tr key={at}>
-              {row.map((cell, index) => (
-                <td key={index}>{cell}</td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
 }
 
 /**

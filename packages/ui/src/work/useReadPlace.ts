@@ -11,6 +11,7 @@ import type { ReaderSource } from "./Reader.tsx";
 import {
   dropPlace,
   handedFileKey,
+  type KeptPlace,
   keepPlace,
   keptPage,
   keptPlace,
@@ -49,6 +50,23 @@ export function scrollToTop(body: HTMLElement, scroller: HTMLElement, top: Top) 
   scroller.scrollTop += box.top - scroller.getBoundingClientRect().top + top.within * box.height;
 }
 
+/** The pane back at the file's start, as a file read for the first time opens. */
+const toStart = (scroller: HTMLElement) => scroller.scrollTo({ top: 0, behavior: "instant" });
+
+/**
+ * What a read of `version` does to the place: the first read restores the place kept for this
+ * very content, or starts at the beginning when the place was kept for other content; any later
+ * read of other content (the file changed, in view or behind another tab) starts again.
+ */
+export function contentStep(
+  kept: KeptPlace | null,
+  seen: string | null,
+  version: string,
+): "restore" | "start" | "same" {
+  if (seen === null) return kept === null ? "same" : kept.version === version ? "restore" : "start";
+  return seen === version ? "same" : "start";
+}
+
 /**
  * The reader's view, as `useState` gives it, kept with the file's place for `where`. `asked` is a
  * view the person asked for in opening the file (a step's Open file): it wins over the kept one.
@@ -65,7 +83,9 @@ export function useReadPlace<V extends string | null>(
   const [kept] = useState(() => (where ? keptPlace(where) : null));
   const [view, setViewNow] = useState<V>(() => asked ?? (kept?.view as V | null) ?? fallback);
   const top = useRef<Top | null>(null);
-  const checked = useRef(false);
+  /** The content read last, and whether the pane is still to go back to the file's start. */
+  const seen = useRef<string | null>(null);
+  const restart = useRef(false);
   const whereRef = useRef(where);
   const now = useRef({ view, version });
   useLayoutEffect(() => {
@@ -81,18 +101,22 @@ export function useReadPlace<V extends string | null>(
     keepPlace(at, { version, view, top: top.current, ...(page ? { page } : {}) });
   }, []);
 
-  // Once the content is read: its place is used only for the content it was kept for.
+  // Each time content is read: a place is used only for the content it was kept for.
   useLayoutEffect(() => {
-    if (checked.current || version === null) return;
-    checked.current = true;
-    if (kept && kept.version === version) {
+    if (version === null) return;
+    const first = seen.current === null;
+    const step = contentStep(kept, seen.current, version);
+    seen.current = version;
+    if (step === "restore" && kept) {
       if (kept.view === view) top.current = kept.top;
-    } else if (kept && whereRef.current) {
-      dropPlace(whereRef.current);
+    } else if (step === "start") {
+      if (whereRef.current) dropPlace(whereRef.current);
+      top.current = null;
+      restart.current = !first;
       now.current = { ...now.current, view: asked ?? fallback };
       setViewNow(asked ?? fallback);
     }
-    keep();
+    if (step !== "same" || first) keep();
   }, [version, view, kept, asked, fallback, keep]);
 
   // While the body is drawn: its top is kept as the person scrolls, and put back whenever the body
@@ -102,7 +126,15 @@ export function useReadPlace<V extends string | null>(
     const body = read ? bodyRef.current : null;
     const scroller = body && scrollerOf(body);
     if (!body || !scroller) return;
-    if (drawn(body) && top.current) scrollToTop(body, scroller, top.current);
+    /** Back to the place: the kept top, or the file's start once its content changed. */
+    const settle = () => {
+      if (!drawn(body)) return;
+      if (restart.current) {
+        restart.current = false;
+        toStart(scroller);
+      } else if (top.current) scrollToTop(body, scroller, top.current);
+    };
+    settle();
     let frame = 0;
     const onScroll = () => {
       cancelAnimationFrame(frame);
@@ -112,9 +144,7 @@ export function useReadPlace<V extends string | null>(
         keep();
       });
     };
-    const resized = new ResizeObserver(() => {
-      if (drawn(body) && top.current) scrollToTop(body, scroller, top.current);
-    });
+    const resized = new ResizeObserver(settle);
     scroller.addEventListener("scroll", onScroll, { passive: true });
     resized.observe(body);
     return () => {
@@ -122,7 +152,7 @@ export function useReadPlace<V extends string | null>(
       scroller.removeEventListener("scroll", onScroll);
       resized.disconnect();
     };
-  }, [read, view, bodyRef, keep]);
+  }, [read, view, version, bodyRef, keep]);
 
   const setView = useCallback(
     (next: V) => {
