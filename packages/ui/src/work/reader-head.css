@@ -19,6 +19,18 @@
     0 1px 0 var(--border);
 }
 
+/* Text scrolling under it fades into it rather than being cut at its edge. */
+.reader > .files-head[data-held]::after {
+  content: "";
+  position: absolute;
+  top: calc(100% + 1px);
+  right: 0;
+  left: 0;
+  height: 8px;
+  background: linear-gradient(var(--bg-pane), transparent);
+  pointer-events: none;
+}
+
 /* Find's bar, while open, is held just under it. */
 .reader .reader-find {
   top: var(--reader-head, 0px);
