@@ -75,6 +75,19 @@ test("#1370: a line quoted with Ask about this reaches the bot's turn as a quote
   await gatewayCall("sessions.create", { key: KEY, agentId: "pip", label: TASK });
   await openShell(page);
   await openTask(page);
+  // The action is offered only where there is a message field: access to send, asked as the
+  // person asks it, in the access bar.
+  const field = page.getByTestId("composer-input");
+  if (!(await field.isVisible())) {
+    await page
+      .getByRole("region", { name: "Access" })
+      .getByRole("button", { name: "Request access" })
+      .click();
+    await expect
+      .poll(() => devGateway(INSTANCE, "approve"), { timeout: 30_000, intervals: [1000] })
+      .toMatch(/^Approved /m);
+  }
+  await expect(field).toBeVisible({ timeout: 30_000 });
   await gatewayCall("chat.send", {
     sessionKey: KEY,
     message: "#attach",
@@ -101,7 +114,6 @@ test("#1370: a line quoted with Ask about this reaches the bot's turn as a quote
   await expect(page.getByTestId("quote-chip")).toHaveText(
     "reviews.txtline 2Ridge path: steep start, 11 km.",
   );
-  const field = page.getByTestId("composer-input");
   await expect(field).toBeFocused();
   await field.fill(WORDS);
   await field.press("Enter");
