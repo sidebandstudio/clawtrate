@@ -17,6 +17,7 @@ import {
   typeWords,
   type ArtifactBody,
 } from "../src/work/artifact.ts";
+import { contentPhase, factsOf } from "../src/work/ArtifactReader.tsx";
 import { tableDelimiter } from "../src/work/table.ts";
 
 const RAW = [
@@ -284,12 +285,20 @@ describe("a file's kind, in words", () => {
       for (const type of types)
         for (const [kind, data] of Object.entries(bytes)) {
           const before = openedBefore(name, type, data);
-          if (before !== "none" && bodyOf(name, type, data) === "none")
-            lost.push(`${name} as ${type ?? "no type"} with ${kind} bytes (was ${before})`);
+          const now = bodyOf(name, type, data);
+          // Lost: no preview now, or a text preview now handed to a player its bytes don't fit.
+          const textLost = TEXT_BODIES.has(before) && (now === "audio" || now === "video");
+          if ((before !== "none" && now === "none") || textLost)
+            lost.push(
+              `${name} as ${type ?? "no type"} with ${kind} bytes (was ${before}, now ${now})`,
+            );
         }
     expect(lost).toEqual([]);
   });
 });
+
+/** Bodies that show a file's text. */
+const TEXT_BODIES = new Set<ArtifactBody>(["code", "markdown", "html", "table", "json"]);
 
 /**
  * What the reader opened a file as before its media type was asked first (`main` at #1524): the
@@ -359,3 +368,51 @@ function openedBefore(name: string, mimeType: string | null, bytes: Uint8Array):
   }
   return "none";
 }
+
+describe("a file whose name and type disagree", () => {
+  const encode = (text: string) => new TextEncoder().encode(text);
+  const mp3 = new Uint8Array([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 0]);
+  const png = new Uint8Array([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1,
+    0, 0, 0, 1, 8, 6, 0, 0, 0,
+  ]);
+
+  it("#1535: a name alone sends a file to the player only when its bytes are a recording or a video", () => {
+    // Text named as a recording, with no type that says more: its text.
+    expect(bodyOf("song.mp3", "application/octet-stream", encode("la la la\n"))).toBe("code");
+    expect(bodyOf("clip.mp4", null, encode("not a video"))).toBe("code");
+    // Bytes that are neither text nor media: nothing to play.
+    expect(bodyOf("clip.mp4", null, new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 8]))).toBe("none");
+    // Bytes that are a recording or a video, by their name: played.
+    expect(bodyOf("song.mp3", "application/octet-stream", mp3)).toBe("audio");
+    const mp4 = new Uint8Array([0, 0, 0, 24, ...encode("ftypisom"), 0, 0, 0, 0]);
+    expect(bodyOf("clip.mp4", null, mp4)).toBe("video");
+    // A type that says it is a recording plays it, whatever the bytes look like to this check.
+    expect(bodyOf("song.mp3", "audio/mpeg", encode("la la la\n"))).toBe("audio");
+  });
+
+  it("#1535: a picture served as another picture type is drawn as the type its bytes are", () => {
+    expect(bodyOf("scan.png", "image/jpeg", png)).toBe("picture");
+    expect(bodyOf("scan", "image/jpeg", png)).toBe("picture");
+    expect(bodyOf("scan.png", "image/jpeg", encode("not a picture"))).toBe("none");
+  });
+
+  it("#1535: the body reads the type as the words do, its parameters aside", () => {
+    expect(bodyOf("scan.png", "image/png; name=scan.png", png)).toBe("picture");
+    expect(bodyOf("notes", "Application/Octet-Stream; x=1", encode("# Notes\n"))).toBe("code");
+    expect(typeWords("notes", "Application/Octet-Stream; x=1")).toBe("File");
+  });
+
+  it("#1535: once read, the facts name the type the bytes came as, not only the message's", () => {
+    const file = {
+      name: "scan",
+      mimeType: "application/octet-stream",
+      sizeBytes: 29,
+      artifactId: "a",
+    } as never;
+    const phase = contentPhase(file, "image/png", png);
+    expect(typeWords("scan", factsOf(file, phase).mimeType)).toBe("Picture");
+    // Until then, the message's.
+    expect(factsOf(file, { status: "loading" } as never).mimeType).toBe("application/octet-stream");
+  });
+});
