@@ -121,7 +121,10 @@ test("#1370: a line quoted with Ask about this reaches the bot's turn as a quote
 
   await expect.poll(modelCopy, { timeout: 60_000 }).toContain(SENT);
   // Once history has it, the conversation shows the passage above the words.
-  const mine = page.getByTestId("transcript-turn").filter({ hasText: WORDS });
+  // The person's own turn: the scripted bot's reply repeats the words.
+  const mine = page
+    .locator('[data-testid="transcript-turn"][data-role="user"]')
+    .filter({ hasText: WORDS });
   await expect(mine.getByTestId("sent-quote")).toHaveText(
     "reviews.txt · line 2Ridge path: steep start, 11 km.",
     { timeout: 30_000 },
