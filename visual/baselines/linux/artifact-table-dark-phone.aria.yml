@@ -94,19 +94,22 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "loop-stops.csv" [level=3]
+    - button "About loop-stops.csv"
     - button "Download loop-stops.csv"
     - button "Copy the text of loop-stops.csv"
     - button "Show in the whole window"
-    - paragraph: CSV · 219 B
     - paragraph:
-      - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
+    - button "Previous file"
+    - text: 7 of 14
+    - button "Next file"
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"
     - textbox "Filter rows"
     - status: 5 rows
-    - table "loop-stops.csv":
+    - button "Copy table"
+    - grid "loop-stops.csv":
       - rowgroup:
         - row "stop km climb_m note":
           - columnheader "stop":
@@ -119,29 +122,30 @@
             - button "note"
       - rowgroup:
         - row "Lake car park 0 0 Water, toilets":
-          - cell "Lake car park"
-          - cell "0"
-          - cell "0"
-          - cell "Water, toilets"
+          - gridcell "Lake car park"
+          - gridcell "0"
+          - gridcell "0"
+          - gridcell "Water, toilets"
         - row "Fern gully 3.1 120 Muddy after rain; boots advised":
-          - cell "Fern gully"
-          - cell "3.1"
-          - cell "120"
-          - cell "Muddy after rain; boots advised"
+          - gridcell "Fern gully"
+          - gridcell "3.1"
+          - gridcell "120"
+          - gridcell "Muddy after rain; boots advised"
         - row "Ridge top 6.0 410 Best view, \"windy\"":
-          - cell "Ridge top"
-          - cell "6.0"
-          - cell "410"
-          - cell "Best view, \"windy\""
+          - gridcell "Ridge top"
+          - gridcell "6.0"
+          - gridcell "410"
+          - gridcell "Best view, \"windy\""
         - row "Old mill 9.2 90":
-          - cell "Old mill"
-          - cell "9.2"
-          - cell "90"
-          - cell
+          - gridcell "Old mill"
+          - gridcell "9.2"
+          - gridcell "90"
+          - gridcell
         - row "Lake car park 12.4 20 Back where you started":
-          - cell "Lake car park"
-          - cell "12.4"
-          - cell "20"
-          - cell "Back where you started"
+          - gridcell "Lake car park"
+          - gridcell "12.4"
+          - gridcell "20"
+          - gridcell "Back where you started"
+    - status
   - status
 - status

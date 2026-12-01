@@ -92,13 +92,15 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "loop-map.svg" [level=3]
+    - button "About loop-map.svg"
     - button "Download loop-map.svg"
     - button "Copy the text of loop-map.svg"
     - button "Show in the whole window"
-    - paragraph: Picture · 910 B
     - paragraph:
-      - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
+    - button "Previous file"
+    - text: 11 of 14
+    - button "Next file"
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"

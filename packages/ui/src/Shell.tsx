@@ -28,7 +28,14 @@ import {
 import { useBridge, useCommand } from "./bridge.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { DOCK_FROM, ONE_PANE_BELOW, useElementWidth } from "./layout.ts";
-import { panelWidthShown, PANEL_DEFAULT, readPanelWidth, writePanelWidth } from "./panel-width.ts";
+import {
+  paneWidthNow,
+  readPanelWidth,
+  readReadingWidth,
+  writePanelWidth,
+  writeReadingWidth,
+} from "./panel-width.ts";
+import { ReadingContext } from "./work/reading.ts";
 import { PanelEdge, RailEdge } from "./RailEdge.tsx";
 import {
   RAIL_PICTURES,
@@ -283,14 +290,9 @@ export function Shell({
   // The Work pane's width (#1370): the one this device keeps, else the default, fitted to the main
   // pane. Only docked: as a drawer, at phone width and in the whole window it has no width of its own.
   const [panelKept, setPanelKept] = useState(readPanelWidth);
-  const panelWidth =
-    mainWidth === null || onePane || overlay
-      ? null
-      : panelWidthShown(panelKept ?? PANEL_DEFAULT, mainWidth, true);
-  const keepPanelWidth = useCallback((width: number | null) => {
-    setPanelKept(width);
-    writePanelWidth(width);
-  }, []);
+  // While a file is open in a reader, the pane's reading width, kept apart from its own (#1370).
+  const [readingKept, setReadingKept] = useState(readReadingWidth);
+  const [readerOpen, setReaderOpen] = useState(false);
   // While the offer of full control or a waiting device's sheet is open, its dialog keeps the
   // keyboard, not the drawer behind.
   // Settings over the shell (`inert`) keeps it too.
@@ -1258,6 +1260,21 @@ export function Shell({
 
   // The whole window is the pane's only while it shows a handed-over file in Files.
   const wideShown = workWide && panelOpen && !routines && workTab === "files";
+  const reading = readerOpen && workTab === "files";
+  const panelWidth =
+    mainWidth === null || onePane || overlay
+      ? null
+      : paneWidthNow(reading, { panel: panelKept, reading: readingKept }, mainWidth);
+  // The edge keeps whichever width shows: the reading width while a file is open, else the pane's.
+  const keepPanelWidth = (width: number | null) => {
+    if (reading) {
+      setReadingKept(width);
+      writeReadingWidth(width);
+    } else {
+      setPanelKept(width);
+      writePanelWidth(width);
+    }
+  };
   // Escape anywhere gives the window back (the reader's own Escape comes first, and stops there).
   useEffect(() => {
     if (!wideShown) return;
@@ -1285,7 +1302,7 @@ export function Shell({
             ...(railWidth === null || (railKept === null && railLive === null)
               ? {}
               : { "--rail": `${railWidth}px` }),
-            ...(panelWidth === null || panelKept === null
+            ...(panelWidth === null || (panelKept === null && !reading)
               ? {}
               : { "--panel-width": `${panelWidth}px` }),
           } as CSSProperties
@@ -1440,61 +1457,63 @@ export function Shell({
               back={{ label: "Close work panel", onClick: () => setPanel(false) }}
               {...(drawerOpen ? { dialog: "Work" } : {})}
             >
-              <WorkPanel
-                bot={bot}
-                task={task}
-                transcript={transcript}
-                tab={workTab}
-                onTab={setWorkTab}
-                online={state.connection.status === "connected"}
-                connectedAt={state.connection.connectedAt}
-                fileRequest={fileRequest}
-                artifactRequest={artifactHere ? artifactRequest : null}
-                onShowInChat={showInChat}
-                onShowArtifact={showArtifact}
-                wide={wideShown}
-                onWide={setWorkWide}
-                onFilePath={setOpenFilePath}
-                computer={state.computer}
-                connection={state.connection}
-                interactive={interactive}
-                onShowStep={showStep}
-                onShowQuestion={showQuestion}
-                onRequestAccess={
-                  info.readOnly || state.connection.fullPairing
-                    ? null
-                    : () => void send({ type: "requestAccess" }).catch(() => {})
-                }
-                onOpenMachines={() => onOpenSettings("machines")}
-                onDeleteBot={(each) =>
-                  setDeleting({ id: each.id, name: each.name, isDefault: each.isDefault })
-                }
-                onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
-                onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
-                drawer={drawerOpen}
-                edge={
-                  panelWidth !== null &&
-                  !wideShown && (
-                    <PanelEdge
-                      width={panelWidth}
-                      kept={panelKept !== null}
-                      mainWidth={mainWidth}
-                      docked
-                      shellRef={shellRef}
-                      controls="work-panel"
-                      onChange={keepPanelWidth}
-                    />
-                  )
-                }
-                onClose={() => setPanel(false)}
-                closeRef={closeRef}
-                panelRef={panelRef}
-                accounts={state.accounts}
-                bots={state.bots}
-                tasks={bot ? (state.tasksByBot[bot.id] ?? []) : []}
-                transcripts={state.transcripts}
-                info={info}
-              />
+              <ReadingContext.Provider value={setReaderOpen}>
+                <WorkPanel
+                  bot={bot}
+                  task={task}
+                  transcript={transcript}
+                  tab={workTab}
+                  onTab={setWorkTab}
+                  online={state.connection.status === "connected"}
+                  connectedAt={state.connection.connectedAt}
+                  fileRequest={fileRequest}
+                  artifactRequest={artifactHere ? artifactRequest : null}
+                  onShowInChat={showInChat}
+                  onShowArtifact={showArtifact}
+                  wide={wideShown}
+                  onWide={setWorkWide}
+                  onFilePath={setOpenFilePath}
+                  computer={state.computer}
+                  connection={state.connection}
+                  interactive={interactive}
+                  onShowStep={showStep}
+                  onShowQuestion={showQuestion}
+                  onRequestAccess={
+                    info.readOnly || state.connection.fullPairing
+                      ? null
+                      : () => void send({ type: "requestAccess" }).catch(() => {})
+                  }
+                  onOpenMachines={() => onOpenSettings("machines")}
+                  onDeleteBot={(each) =>
+                    setDeleting({ id: each.id, name: each.name, isDefault: each.isDefault })
+                  }
+                  onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
+                  onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
+                  drawer={drawerOpen}
+                  edge={
+                    panelWidth !== null &&
+                    !wideShown && (
+                      <PanelEdge
+                        width={panelWidth}
+                        kept={reading || panelKept !== null}
+                        mainWidth={mainWidth}
+                        docked
+                        shellRef={shellRef}
+                        controls="work-panel"
+                        onChange={keepPanelWidth}
+                      />
+                    )
+                  }
+                  onClose={() => setPanel(false)}
+                  closeRef={closeRef}
+                  panelRef={panelRef}
+                  accounts={state.accounts}
+                  bots={state.bots}
+                  tasks={bot ? (state.tasksByBot[bot.id] ?? []) : []}
+                  transcripts={state.transcripts}
+                  info={info}
+                />
+              </ReadingContext.Provider>
             </PanelBoundary>
           )}
         </div>

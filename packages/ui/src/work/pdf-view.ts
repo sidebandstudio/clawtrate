@@ -176,3 +176,82 @@ export function pageFromInput(text: string, total: number): number | null {
   if (!match || total < 1) return null;
   return Math.min(total, Math.max(1, Number(match[1])));
 }
+
+/** The viewer's width from which the head has room for the page indicator, in CSS pixels. */
+export const INDICATOR_HEAD_FROM = 440;
+
+/**
+ * Where the page indicator goes: in the head when the viewer is wide enough for the head to hold
+ * it beside its controls, else in a slim row of its own under the pages. Never over a page.
+ */
+export const indicatorPlace = (viewWidth: number): "head" | "row" =>
+  viewWidth >= INDICATOR_HEAD_FROM ? "head" : "row";
+
+/**
+ * The pixels each page near the view may be drawn with, all of them together within `budget`
+ * (`MAX_PDF_DRAWN_PIXELS`). The page being read comes first and always has what it asks for;
+ * then the others, nearest first, each with what it asks for while that fits. The first that
+ * doesn't fit is drawn smaller with what is left, if that is at least a quarter of what it asks
+ * for; it and every one further away is otherwise let go (0).
+ */
+export function drawBudget(
+  near: readonly number[],
+  current: number,
+  asks: (index: number) => number,
+  budget: number,
+): Map<number, number> {
+  const order = [...near].sort(
+    (a, b) =>
+      (a === current ? -1 : 0) - (b === current ? -1 : 0) ||
+      Math.abs(a - current) - Math.abs(b - current) ||
+      a - b,
+  );
+  const plan = new Map<number, number>();
+  let left = budget;
+  let short = false;
+  for (const index of order) {
+    const ask = Math.max(0, asks(index));
+    if (index === current) {
+      plan.set(index, ask);
+      left -= ask;
+    } else if (!short && ask <= left) {
+      plan.set(index, ask);
+      left -= ask;
+    } else if (!short && left >= ask / 4) {
+      short = true;
+      plan.set(index, left);
+      left = 0;
+    } else {
+      short = true;
+      plan.set(index, 0);
+    }
+  }
+  return plan;
+}
+
+/**
+ * The zoom after one of its keys or buttons: Fit for "fit"; else the next step in or out from the
+ * scale drawn. With no step that way (at 400%, or out from a fit below 50%) the zoom stays as it
+ * was, Fit included.
+ */
+export function zoomAfter(zoom: Zoom, scale: number, key: "in" | "out" | "fit"): Zoom {
+  if (key === "fit") return "fit";
+  return (key === "in" ? zoomIn(scale) : zoomOut(scale)) ?? zoom;
+}
+
+/**
+ * How long to wait before the pages are drawn at `layout`, or null when there is nothing to draw
+ * again: none before the view has a width; at once for the first width measured, whatever the
+ * layout (a zoom chosen while the pages' sizes were loading has a layout the width doesn't
+ * change); `settle` milliseconds for a later width or zoom.
+ */
+export function drawAfter(
+  drawn: { layout: Layout; measured: boolean },
+  layout: Layout,
+  viewWidth: number,
+  settle: number,
+): number | null {
+  if (viewWidth <= 0) return null;
+  if (!drawn.measured) return 0;
+  return drawn.layout === layout ? null : settle;
+}

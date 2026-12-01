@@ -1,4 +1,11 @@
-import { useEffect, useRef, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type KeyboardEvent,
+  type PointerEvent,
+  type RefObject,
+} from "react";
 import {
   RAIL_PICTURES,
   RAIL_WIDEST,
@@ -123,17 +130,25 @@ export function DragEdge({
     if (!kept) shellRef.current?.style.removeProperty(variable);
   };
 
-  // Taken away mid-drag: nothing is kept, and nothing of the drag stays on the shell.
+  // Taken away mid-drag (the pane closed with the keyboard): nothing is kept, and the shell has
+  // the width it had before the drag again, the kept one or the stylesheet's.
+  const before = useRef({ width, kept });
+  useLayoutEffect(() => {
+    before.current = { width, kept };
+  });
   useEffect(
     () => () => {
       cancelAnimationFrame(frame.current);
-      if (!drag.current) return;
+      const current = drag.current;
+      if (!current) return;
       drag.current = null;
-      shellRef.current?.removeAttribute("data-resizing");
-      if (!kept) shellRef.current?.style.removeProperty(variable);
+      const shell = shellRef.current;
+      shell?.removeAttribute("data-resizing");
+      if (before.current.kept) shell?.style.setProperty(variable, `${current.from}px`);
+      else shell?.style.removeProperty(variable);
       onLive?.(null);
     },
-    [shellRef, onLive, variable, kept],
+    [shellRef, onLive, variable],
   );
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {

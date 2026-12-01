@@ -176,7 +176,8 @@ test("F-115 F-307: choosing a PDF or a text file the bot handed over opens it in
   const reader = pane.getByTestId("artifact-reader");
   await expect(reader).toHaveAttribute("data-body", "pdf", { timeout: 30_000 });
   await expect(reader.getByRole("heading", { name: "reviews-draft.pdf" })).toBeVisible();
-  await expect(reader).toContainText("Sent by Pip");
+  await reader.getByRole("button", { name: "About reviews-draft.pdf" }).click();
+  await expect(reader.locator(".info-tip-card")).toContainText("By Pip");
   await expect(reader.locator(".pdf-page")).toHaveCount(2);
   await expect(reader.getByTestId("pdf-page-input")).toHaveValue("1");
   await expect(reader.locator(".pdf-page").first()).toHaveAttribute("aria-label", "Page 1 of 2");
