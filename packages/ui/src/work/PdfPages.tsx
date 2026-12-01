@@ -1,18 +1,46 @@
-// A PDF's pages in the Work pane (work-pane.md, section 13): drawn on this
-// device, one under another at the pane's width, with "Page 1 of 4" over each.
-// Choosing a page opens it large. Only the pages near the view are drawn; a
-// page scrolled far away gives its pixels back, so a long PDF holds a few
-// pages' worth of drawing, not all of them. Nothing here is kept in the app's
-// state: the open file and its drawings live while the pages are shown.
+// A PDF in the Work pane (work-pane.md, section 13; #1370): a viewer that fills the pane's height,
+// one continuous scroll of the pages, with the page you are on in a small pill that can be typed
+// into. The zoom is the reader's (its group sits in the head); a pinch on a trackpad zooms around
+// the pointer. Each page is drawn on this device at the width it is shown, times the screen's
+// pixel ratio, within the canvas bounds, and drawn again once a new width or zoom settles. Only
+// the pages near the view are drawn, with their text over them so it can be selected; a page far
+// away gives its pixels and its text back and keeps its box. Nothing here is kept in the app's state.
 
 import { MAX_PDF_PAGES } from "@clawtrate/core";
-import { useEffect, useRef, useState, type RefObject } from "react";
-import { PictureViewer } from "../PictureViewer.tsx";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type RefObject,
+} from "react";
 import { ARTIFACT_WORDS } from "./artifact.ts";
-import { drawPage, openPdf, type PdfFile } from "./pdf.ts";
+import { drawPage, drawText, openPdf, type PdfFile } from "./pdf.ts";
+import {
+  fitScale,
+  PAGE_GAP,
+  pageAt,
+  pageFromInput,
+  pageLayout,
+  pagesNear,
+  pageTop,
+  pinchScale,
+  scaleOf,
+  scrollKeeping,
+  type Layout,
+  type PageSize,
+  type Zoom,
+} from "./pdf-view.ts";
 
-/** How far beyond the view a page is drawn ahead, and kept once drawn. */
-const NEAR = "1200px 0px";
+/** A page's size before its own is known: US Letter, in points. */
+const PLACEHOLDER: PageSize = { width: 612, height: 792 };
+/** How long a width or a zoom must hold before the pages are drawn again at it. */
+const SETTLE_MS = 120;
+/** The viewer is never shorter than this, in CSS pixels, however little room the pane has. */
+const SHORTEST = 320;
 
 /** The nearest ancestor that scrolls, or null for the window. */
 function scrollerOf(element: HTMLElement): HTMLElement | null {
@@ -23,19 +51,30 @@ function scrollerOf(element: HTMLElement): HTMLElement | null {
   return null;
 }
 
+/** The zoom, which the reader keeps: what it is, setting it, and the scale it draws at. */
+export type PdfZoom = {
+  zoom: Zoom;
+  onZoom: (zoom: Zoom) => void;
+  /** The scale the viewer draws at, for the head's words and the zoom's next steps. */
+  onScale: (scale: number) => void;
+};
+
 export function PdfPages({
   data,
   name,
   onFail,
+  zoom,
   open = openPdf,
 }: {
   data: Uint8Array;
   name: string;
   /** pdf.js couldn't read the file: the pane says there's no preview, with Download. */
   onFail: () => void;
+  zoom?: PdfZoom;
   open?: (bytes: Uint8Array, signal: AbortSignal) => Promise<PdfFile>;
 }) {
   const [file, setFile] = useState<PdfFile | null>(null);
+  const [sizes, setSizes] = useState<PageSize[] | null>(null);
   const failRef = useRef(onFail);
   useEffect(() => {
     failRef.current = onFail;
@@ -50,6 +89,21 @@ export function PdfPages({
         if (!live) return pdf.close();
         opened = pdf;
         setFile(pdf);
+        // Every shown page's own size, so the scroll is laid out before any page is drawn.
+        const shown = Math.min(Math.max(0, Math.floor(pdf.pages)), MAX_PDF_PAGES);
+        void Promise.all(
+          Array.from({ length: shown }, (_, index) =>
+            pdf.page(index + 1).then(
+              (page) => {
+                const { width, height } = page.getViewport({ scale: 1 });
+                return width > 0 && height > 0 ? { width, height } : PLACEHOLDER;
+              },
+              () => PLACEHOLDER,
+            ),
+          ),
+        ).then((all) => {
+          if (live) setSizes(all);
+        });
       },
       () => {
         if (live) failRef.current();
@@ -62,45 +116,195 @@ export function PdfPages({
     };
   }, [data, open]);
 
-  // The pane's width, so a page is drawn sharp at it, and again when it changes.
-  const listRef = useRef<HTMLOListElement>(null);
-  const [width, setWidth] = useState(0);
-  useEffect(() => {
-    const list = listRef.current;
-    if (!list) return;
-    const measure = () => setWidth(Math.round(list.clientWidth));
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(list);
-    return () => observer.disconnect();
-  }, [file]);
-
-  if (!file)
+  if (!file || !sizes)
     return (
       <div className="files-loading" aria-hidden="true">
         <div className="skeleton-row pdf-skeleton" />
       </div>
     );
-  return <PdfPageList file={file} name={name} width={width} listRef={listRef} />;
+  return <PdfPageList file={file} name={name} sizes={sizes} {...(zoom ? { zoom } : {})} />;
 }
 
+/** The viewer's height: all that is left of the pane below it, at least `SHORTEST`. */
+function useFillHeight(ref: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const element = ref.current;
+    const outer = element ? scrollerOf(element) : null;
+    if (!element || !outer) return;
+    const fit = () => {
+      const box = outer.getBoundingClientRect();
+      const bottom = parseFloat(getComputedStyle(outer).paddingBottom) || 0;
+      const above = element.getBoundingClientRect().top - box.top + outer.scrollTop;
+      element.style.height = `${Math.max(SHORTEST, Math.floor(box.height - bottom - above))}px`;
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(outer);
+    if (element.parentElement) observer.observe(element.parentElement);
+    return () => observer.disconnect();
+  }, [ref]);
+}
+
+/** A zoom of its own, for a list drawn with no reader to keep one (a test drawing it alone). */
+const OWN_ZOOM: PdfZoom = { zoom: "fit", onZoom: () => {}, onScale: () => {} };
+
 /**
- * The pages, at most `MAX_PDF_PAGES` of them, whatever the file says it has: past that, one
- * sentence above them says how many of how many are shown.
+ * The viewer: at most `MAX_PDF_PAGES` pages, whatever the file says it has (past that, one
+ * sentence says how many of how many are shown), laid out from their own sizes.
  */
 export function PdfPageList({
   file,
   name,
-  width,
-  listRef,
+  sizes,
+  zoom: { zoom, onZoom, onScale } = OWN_ZOOM,
 }: {
   file: PdfFile;
   name: string;
-  width: number;
-  listRef?: RefObject<HTMLOListElement | null>;
+  /** Each shown page's size in points; a page whose size isn't known yet is laid out as Letter. */
+  sizes?: readonly PageSize[];
+  zoom?: PdfZoom;
 }) {
   const total = Math.max(0, Math.floor(file.pages));
   const shown = Math.min(total, MAX_PDF_PAGES);
+  const pages = useMemo(
+    () => Array.from({ length: shown }, (_, index) => sizes?.[index] ?? PLACEHOLDER),
+    [shown, sizes],
+  );
+  const viewerRef = useRef<HTMLDivElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  useFillHeight(viewerRef);
+
+  // What the scroll shows: where it is, and how much room the pages have.
+  const [view, setView] = useState({ top: 0, height: 0, width: 0 });
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const measure = () =>
+      setView((now) => {
+        const next = {
+          top: scroller.scrollTop,
+          height: scroller.clientHeight,
+          width: scroller.clientWidth,
+        };
+        return now.top === next.top && now.height === next.height && now.width === next.width
+          ? now
+          : next;
+      });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, []);
+
+  const fit = fitScale(pages, view.width - 2 * PAGE_GAP);
+  const scale = scaleOf(zoom, fit);
+  useEffect(() => onScale(scale), [scale, onScale]);
+  const layout = useMemo(() => pageLayout(pages, scale), [pages, scale]);
+  // The pages are drawn again at a new width or zoom once it has held a moment; the first width
+  // measured is drawn at once.
+  const [drawn, setDrawn] = useState({ layout, measured: view.width > 0 });
+  useEffect(() => {
+    if (drawn.layout === layout || view.width === 0) return;
+    const timer = setTimeout(
+      () => setDrawn({ layout, measured: true }),
+      drawn.measured ? SETTLE_MS : 0,
+    );
+    return () => clearTimeout(timer);
+  }, [layout, drawn, view.width]);
+
+  // A new zoom or width keeps the place being read: the point under the pointer for a pinch,
+  // otherwise the top of the view, across its middle.
+  const kept = useRef<{ layout: Layout; left: number; top: number }>({ layout, left: 0, top: 0 });
+  const pointer = useRef<{ x: number; y: number } | null>(null);
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    const was = kept.current;
+    if (scroller && was.layout !== layout) {
+      const at = pointer.current ?? { x: scroller.clientWidth / 2, y: 0 };
+      const next = scrollKeeping(was.layout, layout, scroller.clientWidth, was, at);
+      scroller.scrollLeft = next.left;
+      scroller.scrollTop = next.top;
+    }
+    pointer.current = null;
+    kept.current = {
+      layout,
+      left: scroller?.scrollLeft ?? 0,
+      top: scroller?.scrollTop ?? 0,
+    };
+  }, [layout]);
+
+  const frame = useRef(0);
+  const onScroll = () => {
+    if (frame.current) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = 0;
+      const scroller = scrollerRef.current;
+      if (!scroller) return;
+      kept.current = {
+        layout: kept.current.layout,
+        left: scroller.scrollLeft,
+        top: scroller.scrollTop,
+      };
+      setView((now) =>
+        now.top === scroller.scrollTop ? now : { ...now, top: scroller.scrollTop },
+      );
+    });
+  };
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
+
+  // A pinch on a trackpad comes as a wheel with Ctrl: it zooms around the pointer, and never the
+  // window. A listener of its own, so it can be refused to the browser.
+  const zoomTo = useRef({ scale, onZoom });
+  useLayoutEffect(() => {
+    zoomTo.current = { scale, onZoom };
+  });
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey) return;
+      event.preventDefault();
+      const box = scroller.getBoundingClientRect();
+      pointer.current = { x: event.clientX - box.left, y: event.clientY - box.top };
+      const { scale: now, onZoom: set } = zoomTo.current;
+      set(pinchScale(now, event.deltaY));
+    };
+    scroller.addEventListener("wheel", onWheel, { passive: false });
+    return () => scroller.removeEventListener("wheel", onWheel);
+  }, []);
+
+  const current = pageAt(layout, view.top, view.height);
+  const near =
+    view.height > 0 && drawn.measured ? pagesNear(drawn.layout, view.top, view.height) : null;
+
+  const go = useCallback(
+    (index: number) => {
+      const scroller = scrollerRef.current;
+      if (!scroller) return;
+      scroller.scrollTop = pageTop(layout, Math.max(0, Math.min(shown - 1, index)));
+    },
+    [layout, shown],
+  );
+
+  // Page by page, and to the ends, from the pages themselves (the pill types its own).
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.target !== scrollerRef.current || event.altKey || event.metaKey || event.ctrlKey)
+      return;
+    const to =
+      event.key === "PageDown"
+        ? current + 1
+        : event.key === "PageUp"
+          ? current - (view.top > pageTop(layout, current) + 1 ? 0 : 1)
+          : event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? shown - 1
+              : null;
+    if (to === null) return;
+    event.preventDefault();
+    go(to);
+  };
+
   return (
     <>
       {total > shown && (
@@ -108,19 +312,80 @@ export function PdfPageList({
           {ARTIFACT_WORDS.pagesCut(total)}
         </p>
       )}
-      <ol className="pdf-pages" ref={listRef} aria-label={`${name}, ${total} pages`}>
-        {Array.from({ length: shown }, (_, index) => (
-          <PdfPage
-            key={index}
-            file={file}
-            number={index + 1}
-            total={total}
-            name={name}
-            width={width}
-          />
-        ))}
-      </ol>
+      <div className="pdf-viewer" ref={viewerRef} data-testid="pdf-viewer">
+        <div
+          className="pdf-scroll"
+          ref={scrollerRef}
+          tabIndex={0}
+          aria-label={`${name}, ${total} pages`}
+          onScroll={onScroll}
+          onKeyDown={onKeyDown}
+          data-testid="pdf-scroll"
+        >
+          <ol className="pdf-pages" style={{ minWidth: layout.width }}>
+            {pages.map((_, index) => (
+              <PdfPage
+                key={index}
+                file={file}
+                number={index + 1}
+                total={total}
+                width={layout.widths[index]!}
+                height={layout.heights[index]!}
+                drawWidth={drawn.layout.widths[index] ?? 0}
+                draw={near !== null && index >= near.from && index <= near.to}
+              />
+            ))}
+          </ol>
+        </div>
+        <PageWhere current={current} shown={shown} onGo={go} />
+      </div>
     </>
+  );
+}
+
+/** The page you are on, as a number that can be typed to go there, and how many there are. */
+function PageWhere({
+  current,
+  shown,
+  onGo,
+}: {
+  current: number;
+  shown: number;
+  onGo: (index: number) => void;
+}) {
+  // What is being typed; the page shown otherwise.
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    const page = draft === null ? null : pageFromInput(draft, shown);
+    setDraft(null);
+    if (page !== null) onGo(page - 1);
+  };
+  return (
+    <label className="pdf-where">
+      <span className="visually-hidden">Page</span>
+      <input
+        className="pdf-page-input"
+        type="text"
+        inputMode="numeric"
+        value={draft ?? String(current + 1)}
+        size={Math.max(1, String(shown).length)}
+        onFocus={(event) => event.currentTarget.select()}
+        onChange={(event) => setDraft(event.currentTarget.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            commit();
+          } else if (event.key === "Escape" && draft !== null) {
+            event.preventDefault();
+            event.stopPropagation();
+            setDraft(null);
+          }
+        }}
+        data-testid="pdf-page-input"
+      />
+      <span className="pdf-of">of {shown}</span>
+    </label>
   );
 }
 
@@ -128,105 +393,75 @@ function PdfPage({
   file,
   number,
   total,
-  name,
   width,
+  height,
+  drawWidth,
+  draw,
 }: {
   file: PdfFile;
   number: number;
   total: number;
-  name: string;
+  /** Its box, in CSS pixels, at the zoom shown now. */
   width: number;
+  height: number;
+  /** The width it is drawn at: the zoom it settled on. */
+  drawWidth: number;
+  /** Near the view: drawn, with its text. Far from it: its pixels and text go, its box stays. */
+  draw: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const itemRef = useRef<HTMLLIElement>(null);
-  const [near, setNear] = useState(false);
-  // The width the page was last drawn at: it is drawn while near the view at the pane's width.
+  const textRef = useRef<HTMLDivElement>(null);
   const [drawnAt, setDrawnAt] = useState<number | null>(null);
-  const [large, setLarge] = useState<string | null>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const label = `Page ${number} of ${total}`;
-
-  useEffect(() => {
-    const item = itemRef.current;
-    if (!item) return;
-    // Measured against the pane's own scrolling area: the window's margin doesn't reach past
-    // what the pane clips, so pages just below its view would wait until scrolled to.
-    const observer = new IntersectionObserver(
-      ([entry]) => setNear(entry?.isIntersecting ?? false),
-      { root: scrollerOf(item), rootMargin: NEAR },
-    );
-    observer.observe(item);
-    return () => observer.disconnect();
-  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || width === 0) return;
-    if (!near) {
-      // Far from the view: its pixels go; its box keeps its shape.
+    const text = textRef.current;
+    if (!canvas || !text || drawWidth === 0) return;
+    if (!draw) {
       canvas.width = 0;
       canvas.height = 0;
+      text.replaceChildren();
       return;
     }
     let live = true;
     let drawing: ReturnType<typeof drawPage> | null = null;
+    let writing: ReturnType<typeof drawText> | null = null;
     void file
       .page(number)
       .then((page) => {
         if (!live) return;
-        drawing = drawPage(page, canvas, width);
+        drawing = drawPage(page, canvas, drawWidth);
+        // The page's text over it, to select; a page whose text can't be read is still drawn.
+        writing = drawText(page, text, drawWidth);
+        writing.done.catch(() => {});
         return drawing.done;
       })
       .then(() => {
-        if (live) setDrawnAt(width);
+        if (live) setDrawnAt(drawWidth);
       })
       .catch(() => {});
     return () => {
       live = false;
       // A drawing still under way ends, so the next one (a new width) can use the canvas.
       drawing?.cancel();
+      writing?.cancel();
     };
-  }, [file, number, near, width]);
-
-  const openLarge = async () => {
-    const canvas = document.createElement("canvas");
-    try {
-      const page = await file.page(number);
-      const fit = Math.min(window.innerWidth, 1600);
-      await drawPage(page, canvas, fit).done;
-      setLarge(canvas.toDataURL("image/png"));
-    } catch {
-      // A page that can't be drawn larger stays as it is in the pane.
-    } finally {
-      canvas.width = 0;
-      canvas.height = 0;
-    }
-  };
+  }, [file, number, draw, drawWidth]);
 
   return (
-    <li className="pdf-page" ref={itemRef} data-drawn={(near && drawnAt === width) || undefined}>
-      <p className="pdf-page-label">{label}</p>
-      <button
-        type="button"
-        className="pdf-page-open"
-        ref={button}
-        aria-haspopup="dialog"
-        aria-label={`${label}. Open larger`}
-        title="Open larger"
-        onClick={() => void openLarge()}
-      >
-        <canvas ref={canvasRef} className="pdf-canvas" />
-      </button>
-      {large && (
-        <PictureViewer
-          url={large}
-          alt={`${name}, ${label.toLowerCase()}`}
-          onClose={() => {
-            setLarge(null);
-            button.current?.focus();
-          }}
-        />
-      )}
+    <li
+      className="pdf-page"
+      style={{ width, height }}
+      aria-label={`Page ${number} of ${total}`}
+      data-drawn={(draw && drawnAt === drawWidth) || undefined}
+    >
+      <canvas ref={canvasRef} className="pdf-canvas" aria-hidden="true" />
+      {/* Scaled from the width it was written at to the width shown, until it is written again. */}
+      <div
+        ref={textRef}
+        className="pdf-text"
+        style={drawWidth > 0 ? { transform: `scale(${width / drawWidth})` } : undefined}
+      />
     </li>
   );
 }
