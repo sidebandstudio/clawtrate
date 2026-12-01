@@ -153,8 +153,8 @@ export function canvasSize(
 }
 
 /**
- * Draw one page into a canvas `width` CSS pixels wide, sharp on this screen within the canvas
- * bounds. `cancel` stops a drawing still under way, so a newer one may use the same canvas.
+ * Draw one page into a canvas `width` CSS pixels wide, at the screen's pixel ratio within the
+ * canvas bounds. `cancel` stops a drawing still under way, so a newer one may use the same canvas.
  */
 export function drawPage(
   page: PDFPageProxy,
@@ -162,7 +162,8 @@ export function drawPage(
   width: number,
 ): { done: Promise<void>; cancel: () => void } {
   const base = page.getViewport({ scale: 1 });
-  const ratio = Math.min(globalThis.devicePixelRatio || 1, 2);
+  // The screen's own ratio, so a page is as sharp as the screen; the canvas bounds still hold.
+  const ratio = Math.min(Math.max(globalThis.devicePixelRatio || 1, 1), 4);
   const size = canvasSize(base, width, ratio);
   if (!size) return { done: Promise.reject(new Error("This page has no size.")), cancel: () => {} };
   const viewport = page.getViewport({ scale: size.scale });
@@ -171,4 +172,47 @@ export function drawPage(
   canvas.style.aspectRatio = `${base.width} / ${base.height}`;
   const task = page.render({ canvas, viewport, annotationMode: 0 });
   return { done: task.promise, cancel: () => task.cancel() };
+}
+
+/**
+ * Write a page's text over its drawing, `width` CSS pixels wide, with pdf.js's own text layer, so
+ * it can be selected and copied: text only, as plain text in spans (`textContent`, never markup),
+ * transparent over the drawn page. No link, form field or annotation is made, nothing is run or
+ * fetched, and no element keeps an id from the file, so nothing in it can name one of the app's.
+ * `cancel` stops it, and the next write starts from an empty container.
+ */
+export function drawText(
+  page: PDFPageProxy,
+  container: HTMLElement,
+  width: number,
+): { done: Promise<void>; cancel: () => void } {
+  const base = page.getViewport({ scale: 1 });
+  if (!(base.width > 0)) return { done: Promise.resolve(), cancel: () => {} };
+  const scale = width / base.width;
+  const viewport = page.getViewport({ scale });
+  container.replaceChildren();
+  // The variables pdf.js's layer sizes itself and its text by.
+  container.style.setProperty("--total-scale-factor", String(scale));
+  container.style.setProperty("--scale-round-x", "1px");
+  container.style.setProperty("--scale-round-y", "1px");
+  let cancelled = false;
+  let layer: { cancel: () => void } | null = null;
+  const done = (async () => {
+    const [{ TextLayer }, content] = await Promise.all([
+      import("pdfjs-dist"),
+      page.getTextContent({ includeMarkedContent: false }),
+    ]);
+    if (cancelled) return;
+    const text = new TextLayer({ textContentSource: content, container, viewport });
+    layer = text;
+    await text.render();
+    for (const named of container.querySelectorAll("[id]")) named.removeAttribute("id");
+  })();
+  return {
+    done,
+    cancel: () => {
+      cancelled = true;
+      layer?.cancel();
+    },
+  };
 }
