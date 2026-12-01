@@ -33,6 +33,7 @@ describe("F-636: a range of cells", () => {
     expect(inRange(range, 3, 2)).toBe(true);
     expect(inRange(range, 0, 0)).toBe(false);
     expect(inRange(range, 2, 3)).toBe(false);
+    expect(inRange(range, 4, 1)).toBe(false);
     expect(inRange(null, 0, 0)).toBe(false);
     expect(rangeWords(range)).toBe("3 rows, 3 columns");
     expect(rangeWords({ anchor: { row: 0, column: 0 }, focus: { row: 0, column: 0 } })).toBe(

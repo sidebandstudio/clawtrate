@@ -106,7 +106,8 @@
       - tab "Source"
     - textbox "Filter rows": path
     - status: 3 of 12 rows
-    - table "trail-log.csv":
+    - button "Copy table"
+    - grid "trail-log.csv":
       - rowgroup:
         - row "leg stop km climb_m surface note":
           - columnheader "leg":
@@ -123,25 +124,26 @@
             - button "note"
       - rowgroup:
         - row "L1 Lake car park 0 0 path Water, toilets":
-          - cell "L1"
-          - cell "Lake car park"
-          - cell "0"
-          - cell "0"
-          - cell "path"
-          - cell "Water, toilets"
+          - gridcell "L1"
+          - gridcell "Lake car park"
+          - gridcell "0"
+          - gridcell "0"
+          - gridcell "path"
+          - gridcell "Water, toilets"
         - row "L7 Long descent 13.8 -300 Path https://maps.example/descent":
-          - cell "L7"
-          - cell "Long descent"
-          - cell "13.8"
-          - cell "-300"
-          - cell "Path"
-          - cell "https://maps.example/descent"
+          - gridcell "L7"
+          - gridcell "Long descent"
+          - gridcell "13.8"
+          - gridcell "-300"
+          - gridcell "Path"
+          - gridcell "https://maps.example/descent"
         - row "L12 Lake car park 24.2 10 path Lake again":
-          - cell "L12"
-          - cell "Lake car park"
-          - cell "24.2"
-          - cell "10"
-          - cell "path"
-          - cell "Lake again"
+          - gridcell "L12"
+          - gridcell "Lake car park"
+          - gridcell "24.2"
+          - gridcell "10"
+          - gridcell "path"
+          - gridcell "Lake again"
+    - status
   - status
 - status

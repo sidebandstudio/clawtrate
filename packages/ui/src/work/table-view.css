@@ -215,5 +215,5 @@
 }
 
 .table-reader .artifact-table {
-  scroll-padding-inline: 32px;
+  scroll-padding: 48px 32px 0;
 }

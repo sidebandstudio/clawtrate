@@ -141,7 +141,10 @@ export function TableView({
     ) ?? null;
   const moveTo = (cell: CellAt) => {
     setActive(cell);
-    elementAt(cell)?.focus();
+    const element = elementAt(cell);
+    element?.focus({ preventScroll: true });
+    // Scrolled into view clear of the fades and the heading (the table's scroll padding).
+    element?.scrollIntoView({ block: "nearest", inline: "nearest" });
   };
   const select = (next: CellRange | null) => {
     setRange(next);
@@ -255,6 +258,12 @@ export function TableView({
   };
 
   const reordered = partial || query !== "" || sort !== null;
+  /** A choice closes the menu, focus back on Copy table, and then copies. */
+  const chosen = (copy: () => void) => () => {
+    menu?.focus();
+    setMenu(null);
+    copy();
+  };
   // Of a table that shows other than the whole file in its order, each says what it copies.
   const copyEntries: MenuEntry[] = [
     ...(text !== null
@@ -263,7 +272,7 @@ export function TableView({
             kind: "item" as const,
             label: "Copy as CSV",
             ...(reordered ? { note: "The file as it is" } : {}),
-            onSelect: copyCsv,
+            onSelect: chosen(copyCsv),
           },
         ]
       : []),
@@ -271,7 +280,7 @@ export function TableView({
       kind: "item",
       label: "Copy as Markdown table",
       ...(reordered ? { note: "The rows shown" } : {}),
-      onSelect: copyMarkdown,
+      onSelect: chosen(copyMarkdown),
     },
   ];
   return (
