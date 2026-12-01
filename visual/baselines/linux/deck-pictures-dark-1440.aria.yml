@@ -120,7 +120,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 8 of 12
+    - text: File 6 of 10
     - button "Next file"
     - list "repairs-report.pptx, 2 slides":
       - listitem "Slide 1 of 2":

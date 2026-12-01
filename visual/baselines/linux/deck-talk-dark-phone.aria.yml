@@ -82,7 +82,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 7 of 12
+    - text: File 5 of 10
     - button "Next file"
     - list "crew-talk.pptx, 3 slides":
       - listitem "Slide 1 of 3":

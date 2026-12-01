@@ -82,7 +82,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 11 of 12
+    - text: File 9 of 10
     - button "Next file"
     - paragraph: This preview shows the first 200 of 210 slides; Download gives the whole file.
     - list "gauge-readings.pptx, 210 slides":

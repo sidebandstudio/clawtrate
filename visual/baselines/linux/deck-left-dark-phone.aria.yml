@@ -82,7 +82,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 10 of 12
+    - text: File 8 of 10
     - button "Next file"
     - paragraph: This preview leaves out its animations and transitions, charts and video and sound.
     - list "volunteers-launch.pptx, 2 slides":

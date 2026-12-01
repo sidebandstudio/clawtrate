@@ -82,7 +82,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 9 of 12
+    - text: File 7 of 10
     - button "Next file"
     - list "rota-briefing.pptx, 3 slides":
       - listitem "Slide 1 of 3":
