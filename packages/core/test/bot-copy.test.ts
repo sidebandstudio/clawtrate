@@ -1177,6 +1177,42 @@ describe("F-627 a copy and an imported bot have their job", () => {
     expect(bare.rows.find((row) => row.key === "job")!.status).toBe("written");
   });
 
+  it("F-627 F-048 F-265 Duplicate and Add Bot with the instructions keep every byte of a body of plain paragraphs", async () => {
+    const PARAGRAPHS =
+      "Answer in short lines.\nNever guess a date.\n\nKeep a list,\n  and check it.\n";
+    const g = gateway();
+    g.files.set("pip/AGENTS.md", PARAGRAPHS);
+    const plan = await made(g, { job: "Waters the plants." });
+    expect(g.files.get("pip-copy/AGENTS.md")).toBe(
+      `# Agent purpose\n\nWaters the plants.\n\n${PARAGRAPHS}`,
+    );
+    expect(statuses(plan)).toMatchObject({ "AGENTS.md": "written", job: "written" });
+    const h = gateway();
+    const outcome = await importBot(
+      h.ctx,
+      writeBotFile({ ...FILE, instructions: { "AGENTS.md": PARAGRAPHS } }),
+      { stamp: STAMP, name: "Wren", job: "Keeps the garden notes." },
+    );
+    if (outcome.kind !== "made") throw new Error(JSON.stringify(outcome));
+    expect(h.files.get("wren/AGENTS.md")).toBe(
+      `# Agent purpose\n\nKeeps the garden notes.\n\n${PARAGRAPHS}`,
+    );
+    expect(outcome.plan.rows.find((row) => row.key === "job")!.status).toBe("written");
+  });
+
+  it("F-627 F-048 a source whose purpose has several paragraphs: the job read is the first, and the copy keeps the rest", async () => {
+    const g = gateway();
+    g.files.set(
+      "pip/AGENTS.md",
+      "# Agent purpose\n\nPlans the garden.\n\nIts own second paragraph.\n\n# Pip\nBe kind.\n",
+    );
+    expect((await readCopySource(g.ctx, "pip")).job).toBe("Plans the garden.");
+    await made(g, { job: "Waters the plants." });
+    expect(g.files.get("pip-copy/AGENTS.md")).toBe(
+      "# Agent purpose\n\nWaters the plants.\n\nIts own second paragraph.\n\n# Pip\nBe kind.\n",
+    );
+  });
+
   it("F-627 F-048 a copy asked on a connection that changed writes nothing, its job included, and says so", async () => {
     const g = gateway();
     expect(await duplicateBot(g.ctx, ask({ stamp: { ...STAMP, connectedAt: 4 } }))).toEqual({
