@@ -93,6 +93,16 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`workspace-svg-dark-${size.name}.png`);
     });
 
+    test("F-637: a workspace page in its fence matches its baseline", async ({ page }) => {
+      await openData(page);
+      await show(page, "status.html", '[data-testid="page-frame"]');
+      await expect(
+        page.frameLocator('[data-testid="page-frame"]').getByRole("heading", { name: "Media box" }),
+      ).toBeVisible();
+      await rest(page);
+      await expect(page).toHaveScreenshot(`workspace-page-dark-${size.name}.png`);
+    });
+
     test("F-637: a workspace table in Source, with Find and Wrap lines, matches its baseline", async ({
       page,
     }) => {
@@ -144,6 +154,43 @@ test.describe("workspace kinds behaviour", () => {
     await expect(reader(page).getByTestId("artifact-table")).toBeVisible();
     await expect(findButton(page)).toHaveCount(0);
     await expect(wrapLines(page)).toHaveCount(0);
+  });
+
+  test("F-631 F-637: a workspace table sorts by a column and filters its rows as a handed-over one does", async ({
+    page,
+  }) => {
+    await openData(page);
+    await show(page, "disk-by-folder.csv", '[data-testid="artifact-table"]');
+    const table = reader(page).getByTestId("artifact-table");
+    const folders = table.locator("tbody tr td:first-child");
+    await expect(folders).toHaveText([
+      "transcode cache",
+      "container images",
+      "rotated logs",
+      "media library",
+      "backups",
+    ]);
+    const before = table.getByRole("columnheader", { name: "before_gb", exact: true });
+    await before.getByRole("button").click();
+    await expect(before).toHaveAttribute("aria-sort", "ascending");
+    await expect(folders).toHaveText([
+      "rotated logs",
+      "backups",
+      "container images",
+      "transcode cache",
+      "media library",
+    ]);
+    const filter = reader(page).getByRole("textbox", { name: "Filter rows" });
+    await filter.fill("cache");
+    await expect(folders).toHaveText(["transcode cache"]);
+    await expect(reader(page).locator(".table-filter").getByRole("status")).toHaveText(
+      "1 of 5 rows",
+    );
+    // Source is the file as it came, whatever the table shows.
+    await views(page).getByRole("tab", { name: "Source" }).click();
+    await expect(reader(page).locator(".code-view .lc")).toHaveText(
+      KINDS_DISK_TABLE.replace(/\r\n$/, "").split("\r\n"),
+    );
   });
 
   test("F-637: workspace JSON opens on its tree with Source beside it; JSON that doesn't parse is its text with nothing said; JSON nested too deep is its source under its sentence", async ({
