@@ -1,4 +1,11 @@
-import { useEffect, useRef, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type KeyboardEvent,
+  type PointerEvent,
+  type RefObject,
+} from "react";
 import {
   RAIL_PICTURES,
   RAIL_WIDEST,
@@ -107,6 +114,33 @@ export function RailEdge({
     },
     [shellRef, onLive],
   );
+
+  // The window or tab changed mid-drag (#1464): the button can then be let go where the edge never
+  // hears of it. The drag ends where it is, as though let go there, and the edge lets go of the
+  // pointer, so the next press goes where it is pressed and ⌘B folds again.
+  const endDrag = useRef(end);
+  useLayoutEffect(() => {
+    endDrag.current = end;
+  });
+  useEffect(() => {
+    const away = () => {
+      const current = drag.current;
+      if (!current) return;
+      // `end` reads only the pointer's id.
+      endDrag.current({ pointerId: current.pointer } as PointerEvent<HTMLDivElement>);
+      const edge = edgeRef.current;
+      if (edge?.hasPointerCapture(current.pointer)) edge.releasePointerCapture(current.pointer);
+    };
+    const hidden = () => {
+      if (document.visibilityState === "hidden") away();
+    };
+    window.addEventListener("blur", away);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      window.removeEventListener("blur", away);
+      document.removeEventListener("visibilitychange", hidden);
+    };
+  }, []);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || event.metaKey || event.ctrlKey) return;
