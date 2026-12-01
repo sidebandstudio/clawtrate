@@ -455,9 +455,9 @@ describe("F-115: the name shown and offered for saving", () => {
       `${":".repeat(300_000)}@`,
       `//${"/".repeat(300_000)}`,
     ]) {
-      const started = performance.now();
+      const started = Date.now();
       cleanFileName(crafted);
-      expect(performance.now() - started).toBeLessThan(50);
+      expect(Date.now() - started).toBeLessThan(50);
     }
   });
 
