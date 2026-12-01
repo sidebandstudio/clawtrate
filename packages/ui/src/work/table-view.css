@@ -115,3 +115,105 @@
   font-size: var(--text-md);
   color: var(--text-muted);
 }
+
+/* A table's cells as a grid (F-636): the cell holding the tab stop is ringed when reached by
+   keyboard, a range is tinted, and "Copy cells" stands over the table's foot while it is there. */
+.table-reader .artifact-table td:focus {
+  outline: none;
+}
+
+.table-reader .artifact-table td:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -2px;
+}
+
+.table-reader .artifact-table td[aria-selected="true"] {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.table-reader table[data-selecting] tbody {
+  user-select: none;
+}
+
+.table-grid {
+  position: relative;
+  min-width: 0;
+}
+
+.table-selection {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 20px);
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.table-selection span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.table-selection .button {
+  flex: none;
+}
+
+.table-copy {
+  position: relative;
+  flex: none;
+  margin-left: auto;
+}
+
+.table-copy-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  min-width: 220px;
+}
+
+/* A side the table can still be scrolled toward fades out over the headings and the rows alike,
+   so a cut column reads as more that way. A cell reached by keyboard is scrolled clear of it. */
+.table-grid::before,
+.table-grid::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  width: 28px;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.table-grid::before {
+  left: 0;
+  border-radius: var(--radius-md) 0 0 var(--radius-md);
+  background: linear-gradient(to right, var(--bg-bubble), transparent);
+}
+
+.table-grid::after {
+  right: 0;
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background: linear-gradient(to left, var(--bg-bubble), transparent);
+}
+
+.table-grid[data-more-left]::before,
+.table-grid[data-more-right]::after {
+  opacity: 1;
+}
+
+.table-reader .artifact-table {
+  scroll-padding-inline: 32px;
+}

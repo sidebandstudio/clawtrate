@@ -543,6 +543,8 @@ export const MAX_PDF_IMAGE_PIXELS = 4_194_304;
 export const MAX_TABLE_ROWS = 500;
 /** The most columns of a table file the pane draws: past them it says how many of how many. */
 export const MAX_TABLE_COLUMNS = 50;
+/** The most cells one copy from a table takes, a range or the rows shown: past them nothing is copied. */
+export const MAX_COPY_CELLS = 50_000;
 /** The deepest nesting of a handed-over JSON file the pane formats; deeper, it shows its source. */
 export const MAX_JSON_NESTING = 64;
 

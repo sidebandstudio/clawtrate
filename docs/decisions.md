@@ -243,6 +243,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_APPROVAL_READERS` 8: viewers remembered as having read one approval's whole text
   - `MAX_CANVAS_PIXELS` 8,388,608: pixels of one drawn page of a PDF a bot handed over; a larger page is drawn smaller
   - `MAX_CANVAS_SIDE` 4,096: the longest side, in pixels, of one drawn page of a PDF a bot handed over
+  - `MAX_COPY_CELLS` 50,000: cells one copy from a table open in the Work pane takes, a range of cells or the rows shown as a Markdown table; past them nothing is copied and one line says so
   - `MAX_DRAWN_PAGE_BYTES` 262,144: the bytes of a page a bot handed over that a frame draws, and of code shown under its message (a larger one shows its facts and the limit)
   - `MAX_FIND_MATCHES` 1,000: matches Find marks and counts in a text, code or Markdown file open in the Work pane; past them it counts "of the first 1,000"
   - `MAX_FULL_READS` 4: whole reads from history in flight
