@@ -75,8 +75,8 @@
     - heading "disk-report.md" [level=3]
     - button "About disk-report.md"
     - button "Find in this file"
-    - button "Download disk-report.md"
-    - button "Copy the text of disk-report.md"
+    - button "Compare disk-report.md with another file"
+    - button "More actions"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
