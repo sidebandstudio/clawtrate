@@ -189,6 +189,19 @@ jobs:
           else
             pattern=$(node apps/mobile/simulator/jobs.ts ${{ matrix.job }})
           fi
+          sysctl hw.memsize hw.ncpu
+          df -h /
+          diskutil info /
+          (
+            while true; do
+              date -u
+              vm_stat
+              sysctl vm.swapusage
+              sleep 60
+            done
+          ) &
+          sampler=$!
+          trap 'kill "$sampler" 2>/dev/null || true' EXIT
           pnpm mobile:check --bail=1 --reporter=verbose --testNamePattern="$pattern"
       # Keep the screenshots, screen hierarchies and redacted development logs for a few days.
       # Each Maestro flow, command list and log can hold the token it typed.
@@ -202,6 +215,14 @@ jobs:
             apps/mobile/build/maestro/logs/gateway.log
             apps/mobile/build/maestro/logs/provider.log
           include-hidden-files: true
+          retention-days: 3
+      - if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-gateway-logs-${{ matrix.job }}
+          path: |
+            apps/mobile/build/maestro/logs/gateway.log
+            apps/mobile/build/maestro/logs/provider.log
           retention-days: 3
       # A run started by hand with shots on keeps the checks' pictures for 3 days, also when a
       # check fails. Only shoot() in apps/mobile/simulator/harness.ts reads CLAWTRATE_IOS_SHOTS,
