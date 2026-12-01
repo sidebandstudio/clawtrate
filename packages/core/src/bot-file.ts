@@ -50,8 +50,8 @@ export type BotFileRead = { ok: true; file: BotFile } | { ok: false; reason: str
 
 // The characters a job never holds (`cleanJob`): control characters, and those that change a
 // line's direction or hide in it.
-// eslint-disable-next-line no-control-regex
 const JOB_UNSAFE =
+  // eslint-disable-next-line no-control-regex
   /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
 
 const PICTURE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
