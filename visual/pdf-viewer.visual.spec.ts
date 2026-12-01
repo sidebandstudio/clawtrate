@@ -1,0 +1,221 @@
+// A PDF in the Work pane's viewer (#1370, F-307): fit width in the pane as it opens, the pane
+// dragged wide, zoomed in and scrolled sideways, the whole window, and a 40-page guide in its
+// middle; and in the browser, that the divider widens the pane, that a page is drawn at its shown
+// width times the screen's pixel ratio, and that the keys move and zoom. Dark, at 1440 and phone
+// width. The guide is made up (apps/desktop/src/fixture/bot-guide.ts).
+import { test, type Page } from "@playwright/test";
+import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+
+const WIDE = SIZES.find((size) => size.name === "1440")!;
+const PHONE = SIZES.find((size) => size.phone)!;
+const GUIDE = "lake-and-ridge-field-guide.pdf";
+
+const reader = (page: Page) => page.getByTestId("artifact-reader");
+const viewer = (page: Page) => reader(page).getByTestId("pdf-viewer");
+const indicator = (page: Page) => reader(page).getByTestId("pdf-page-input");
+
+async function openGuide(page: Page) {
+  await openFixture(page, `scene=artifact-guide&${OTTO_DISK}&panel=closed`, "dark");
+  const opener = page
+    .getByTestId("bot-file")
+    .filter({ has: page.getByText(GUIDE, { exact: true }) })
+    .locator(".bot-file-open");
+  await opener.scrollIntoViewIfNeeded();
+  await opener.click();
+  await expect(reader(page)).toHaveAttribute("data-body", "pdf");
+  await expect(viewer(page)).toBeVisible({ timeout: 20_000 });
+}
+
+/** Every page near the view drawn at the zoom shown, nothing hovered or focused. */
+async function rest(page: Page) {
+  await expect
+    .poll(
+      () =>
+        viewer(page).evaluate((root) => {
+          const scroll = root.querySelector<HTMLElement>(".pdf-scroll")!;
+          const view = scroll.getBoundingClientRect();
+          const shown = [...root.querySelectorAll<HTMLElement>(".pdf-page")].filter((item) => {
+            const box = item.getBoundingClientRect();
+            return box.bottom > view.top && box.top < view.bottom;
+          });
+          return shown.length > 0 && shown.every((item) => item.hasAttribute("data-drawn"));
+        }),
+      { timeout: 20_000 },
+    )
+    .toBe(true);
+  await page.mouse.move(0, 0);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await settle(page);
+}
+
+const zoomTo = async (page: Page, words: string) => {
+  while ((await reader(page).getByTestId("pdf-zoom-level").textContent()) !== words)
+    await reader(page).getByRole("button", { name: "Zoom in" }).click();
+};
+
+for (const size of [WIDE, PHONE]) {
+  test.describe(`pdf viewer ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#1370: fit width in the pane as it opens matches its baseline", async ({ page }) => {
+      await openGuide(page);
+      await expect(reader(page).getByTestId("pdf-zoom-level")).toHaveText("Fit width");
+      await expect(indicator(page)).toHaveValue("1");
+      await expect(reader(page).locator(".pdf-page")).toHaveCount(40);
+      await rest(page);
+      await expect(page).toHaveScreenshot(`pdf-fit-dark-${size.name}.png`);
+    });
+
+    test("#1370: zoomed in, scrolled sideways inside the viewer, matches its baseline", async ({
+      page,
+    }) => {
+      await openGuide(page);
+      await zoomTo(page, "150%");
+      const scroll = reader(page).getByTestId("pdf-scroll");
+      await scroll.evaluate((element) => element.scrollTo({ left: 120 }));
+      await expect.poll(() => scroll.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+      // The app itself never scrolls sideways.
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(size.width);
+      await rest(page);
+      await expect(page).toHaveScreenshot(`pdf-zoomed-dark-${size.name}.png`);
+    });
+
+    test("#1370: a 40-page guide in its middle matches its baseline", async ({ page }) => {
+      await openGuide(page);
+      await indicator(page).fill("20");
+      await indicator(page).press("Enter");
+      await expect(indicator(page)).toHaveValue("20");
+      await rest(page);
+      // The first pages are far away: their pixels are given back.
+      expect(
+        await reader(page)
+          .locator(".pdf-canvas")
+          .first()
+          .evaluate((canvas: HTMLCanvasElement) => canvas.width),
+      ).toBe(0);
+      await expect(page).toHaveScreenshot(`pdf-middle-dark-${size.name}.png`);
+    });
+  });
+}
+
+test.describe("pdf viewer 1440", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("#1370: the pane dragged wide matches its baseline", async ({ page }) => {
+    await openGuide(page);
+    const edge = page.getByTestId("panel-edge");
+    const pane = page.getByTestId("work-panel");
+    const before = (await pane.boundingBox())!.width;
+    const box = (await edge.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(box.x - 200, box.y + 200, { steps: 8 });
+    await page.mouse.move(box.x - 320, box.y + 200, { steps: 8 });
+    await page.mouse.up();
+    await expect.poll(async () => (await pane.boundingBox())!.width).toBeGreaterThan(before + 300);
+    await rest(page);
+    await expect(page).toHaveScreenshot("pdf-wide-dark-1440.png");
+  });
+
+  test("#1370: the whole window, the same viewer at a comfortable width, matches its baseline", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    await reader(page).getByRole("button", { name: "Show in the whole window" }).click();
+    await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
+    await expect(reader(page).getByTestId("pdf-zoom-level")).toHaveText("Fit width");
+    await rest(page);
+    const width = await reader(page)
+      .locator(".pdf-page")
+      .first()
+      .evaluate((item) => item.getBoundingClientRect().width);
+    expect(width).toBeLessThanOrEqual(960);
+    expect(width).toBeGreaterThan(700);
+    await expect(page).toHaveScreenshot("pdf-whole-window-dark-1440.png");
+  });
+});
+
+test.describe("pdf viewer behaviour", () => {
+  test.use({ ...contextFor(WIDE, "dark"), deviceScaleFactor: 2 });
+
+  test("#1370: dragging the divider widens the pane, keys move it, and the width is kept", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    const edge = page.getByTestId("panel-edge");
+    const pane = page.getByTestId("work-panel");
+    await expect(edge).toHaveAttribute("aria-valuenow", "360");
+    const box = (await edge.boundingBox())!;
+    const x = box.x + box.width / 2;
+    await page.mouse.move(x, box.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(x - 240, box.y + 200, { steps: 10 });
+    await page.mouse.up();
+    await expect.poll(async () => Math.round((await pane.boundingBox())!.width)).toBe(600);
+    await expect(edge).toHaveAttribute("aria-valuenow", "600");
+    // The keys: Left widens, Right narrows, Home goes back to the narrowest.
+    await edge.focus();
+    await page.keyboard.press("ArrowLeft");
+    await expect(edge).toHaveAttribute("aria-valuenow", "616");
+    await page.keyboard.press("Home");
+    await expect(edge).toHaveAttribute("aria-valuenow", "360");
+    // Never past the conversation's own minimum.
+    await page.keyboard.press("End");
+    const main = (await page.locator(".main-pane").boundingBox())!.width;
+    await expect(edge).toHaveAttribute("aria-valuenow", String(Math.floor(main - 440)));
+    // Kept on this device: back after a reload.
+    await page.reload();
+    await page.locator(".app").waitFor();
+    expect(await page.evaluate(() => localStorage.getItem("clawtrate.panelWidth"))).toBe(
+      String(Math.floor(main - 440)),
+    );
+    // A double-click puts it back.
+    await page.goto(page.url());
+    await openGuide(page);
+    await page.getByTestId("panel-edge").dblclick();
+    await expect(page.getByTestId("panel-edge")).toHaveAttribute("aria-valuenow", "360");
+  });
+
+  test("#1370: a drawn page's canvas is at least its shown width times the pixel ratio, again after a zoom", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    const first = reader(page).locator(".pdf-page").first();
+    const sharp = () =>
+      first.evaluate((item) => {
+        const canvas = item.querySelector("canvas")!;
+        const shown = item.getBoundingClientRect().width;
+        return (
+          item.hasAttribute("data-drawn") && canvas.width >= Math.floor(shown * devicePixelRatio)
+        );
+      });
+    await expect.poll(sharp, { timeout: 20_000 }).toBe(true);
+    const before = await first.evaluate((item) => item.querySelector("canvas")!.width);
+    await reader(page).getByRole("button", { name: "Zoom in" }).click();
+    await expect.poll(sharp, { timeout: 20_000 }).toBe(true);
+    expect(await first.evaluate((item) => item.querySelector("canvas")!.width)).toBeGreaterThan(
+      before,
+    );
+  });
+
+  test("#1370: the keys zoom and move through the document while the viewer has focus", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    const scroll = reader(page).getByTestId("pdf-scroll");
+    await scroll.focus();
+    const mod = process.platform === "darwin" ? "Meta" : "Control";
+    await page.keyboard.press(`${mod}+=`);
+    await expect(reader(page).getByTestId("pdf-zoom-level")).not.toHaveText("Fit width");
+    await page.keyboard.press(`${mod}+0`);
+    await expect(reader(page).getByTestId("pdf-zoom-level")).toHaveText("Fit width");
+    await page.keyboard.press("PageDown");
+    await expect(indicator(page)).toHaveValue("2");
+    await page.keyboard.press("End");
+    await expect(indicator(page)).toHaveValue("40");
+    await page.keyboard.press("Home");
+    await expect(indicator(page)).toHaveValue("1");
+    // The app's own zoom is untouched.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(WIDE.width);
+  });
+});
