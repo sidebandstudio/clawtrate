@@ -26,9 +26,9 @@ import { downloadBytes } from "./download.ts";
 import type { Line } from "./highlight.ts";
 import { formatSize, limitSentence, shownFolder } from "./files-format.ts";
 import { parseNumberedDiff, parsePatch, patchCounts, type Hunk } from "./patch.ts";
-import { workspaceScope } from "./reader-find.ts";
 import { useReaderTools } from "./ReaderFind.tsx";
 import { useFileWhere, useReadPlace } from "./useReadPlace.ts";
+import { drawnKind, hasPreview, kindScope, WorkspaceKind } from "./WorkspaceKind.tsx";
 
 /** Where the file is read from. */
 export type ReaderSource =
@@ -208,9 +208,10 @@ export function Reader({
   const sourceStep = transcript && source.kind === "task" ? fileSource(transcript, path) : null;
 
   const kind = shown?.kind ?? null;
+  const drawn = useMemo(() => drawnKind(name, shown), [name, shown]);
   const views: View[] = [];
   if (kind === "text") {
-    if (isMarkdown(name)) views.push("preview");
+    if (isMarkdown(name) || hasPreview(drawn)) views.push("preview");
     views.push("source");
     if (changes.length > 0 || checkout) views.push("changes");
   }
@@ -224,7 +225,7 @@ export function Reader({
   );
   const current: View | null = view && views.includes(view) ? view : (views[0] ?? null);
   const tools = useReaderTools({
-    scope: workspaceScope(shown, current, name),
+    scope: kindScope(drawn, shown, current, name),
     view: current ?? "",
     drawn: shown,
     bodyRef,
@@ -401,6 +402,8 @@ export function Reader({
               onShowInChat={onShowInChat}
               now={now}
             />
+          ) : drawn && (current === "preview" || drawn.sourceOnly) ? (
+            <WorkspaceKind phase={drawn} name={name} view={current} wrap={tools.wrap} />
           ) : kind === "text" && current === "preview" ? (
             <div className="reader-preview">
               <Markdown text={shown.text ?? ""} />
