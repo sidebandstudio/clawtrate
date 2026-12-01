@@ -567,6 +567,43 @@ export function isRootedPath(path: string): boolean {
   return /^\s*(?:[/\\~]|[A-Za-z]:)/.test(path);
 }
 
+/** Where a path from a root starts in a message: at its start, or after a space, quote or mark. */
+const ROOTED_IN_TEXT = /(?:^|[\s'"`([{<=,;:])(?:[/\\~]|[A-Za-z]:[/\\])/;
+
+/**
+ * What is said of a workspace change the gateway refused, in its words (`answer`), or whose
+ * answer was lost (null), #848: that files may remain, then what it lists now. The gateway's
+ * words stop before the first path from a root they name, such as the folder a file error
+ * resolved a relative path to, which may be in the person's home (#1495). The fixture says its
+ * refusals with this too.
+ */
+export function workspaceRefusal(answer: string | null, typed: string, now: string | null): string {
+  let said =
+    "Clawtrate didn't get the gateway's answer, so it can't say whether the workspace changed. The gateway may have created the folder or files. ";
+  if (answer !== null) {
+    const words = answer.replace(/\.$/, "");
+    const at = ROOTED_IN_TEXT.exec(words)?.index ?? -1;
+    const before = at < 0 ? words : words.slice(0, at).replace(/[\s'"`([{<=,;:]+$/, "");
+    said = `${
+      at < 0
+        ? `The gateway answered: ${words}.`
+        : before === ""
+          ? "The gateway answered with a path on its machine that isn't shown here."
+          : `The gateway answered: ${before}, naming a path on its machine that isn't shown here.`
+    } It may have created the folder or files before answering. `;
+  }
+  return (
+    said +
+    (now === null
+      ? "The current workspace could not be confirmed."
+      : !isRootedPath(now)
+        ? `The gateway now lists the workspace as ${now}.`
+        : now === typed
+          ? "The gateway now lists the workspace as the path you entered."
+          : "The gateway now lists the workspace as a path other than the one you entered.")
+  );
+}
+
 /** `agents.list`: each bot's workspace folder as the gateway reports it. */
 export function readWorkspaces(value: unknown): Map<string, string> {
   const out = new Map<string, string>();
@@ -1117,16 +1154,11 @@ export class MachinesEngine {
       if (!(error instanceof GatewayProtocolRequestError) && now === path)
         return { workspace: now, asTyped: true };
       throw new PlacementWriteError(
-        (error instanceof GatewayProtocolRequestError
-          ? `The gateway answered: ${errorText(error).replace(/\.$/, "")}. It may have created the folder or files before answering. `
-          : "Clawtrate didn't get the gateway's answer, so it can't say whether the workspace changed. The gateway may have created the folder or files. ") +
-          (now === null
-            ? "The current workspace could not be confirmed."
-            : !isRootedPath(now)
-              ? `The gateway now lists the workspace as ${now}.`
-              : now === path
-                ? "The gateway now lists the workspace as the path you entered."
-                : "The gateway now lists the workspace as a path other than the one you entered."),
+        workspaceRefusal(
+          error instanceof GatewayProtocolRequestError ? errorText(error) : null,
+          path,
+          now,
+        ),
       );
     }
     const workspace = await reported().catch(() => null);

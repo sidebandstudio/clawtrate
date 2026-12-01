@@ -1003,6 +1003,56 @@ describe("where a bot runs: the engine", () => {
     );
   });
 
+  it("F-274: a refusal whose words name a path from a root keeps the gateway's reason and leaves out the path, typed or resolved (#1495)", async () => {
+    // Otto's folder stays /srv/claw/workspaces/otto: the path in each answer is neither it nor the one typed.
+    const refusedWith = async (answer: string, typed = "workspaces/otto-2/child") => {
+      const gw = gateway();
+      gw.refuse.set("agents.update", answer);
+      const said = await engine(gw, { admin: true })
+        .setWorkspace("otto", typed)
+        .catch((error: Error) => error.message);
+      expect(gw.calls.find(([m]) => m === "agents.update")?.[1].workspace).toBe(typed);
+      return said;
+    };
+    const after =
+      " It may have created the folder or files before answering. The gateway now lists the workspace as a path other than the one you entered.";
+    const hidden = "naming a path on its machine that isn't shown here.";
+    for (const resolved of [
+      "\\\\sentinel-host\\share\\resolved\\child",
+      "\\\\?\\C:\\Users\\sentinel\\resolved\\child",
+      "\\Users\\sentinel\\resolved\\child",
+      "C:\\Users\\sentinel\\resolved\\child",
+      "/home/sentinel/resolved/child",
+      "~/resolved/child",
+    ]) {
+      const said = await refusedWith(`ENOTDIR: not a directory, mkdir '${resolved}'`);
+      expect(said).toBe(`The gateway answered: ENOTDIR: not a directory, mkdir, ${hidden}${after}`);
+      expect(said).not.toMatch(/sentinel|resolved/);
+    }
+    expect(
+      await refusedWith(
+        'EACCES: permission denied, rename "/home/sentinel/a" -> "/home/sentinel/b"',
+      ),
+    ).toBe(`The gateway answered: EACCES: permission denied, rename, ${hidden}${after}`);
+    expect(await refusedWith("cannot create /home/sentinel/resolved: busy")).toBe(
+      `The gateway answered: cannot create, ${hidden}${after}`,
+    );
+    expect(await refusedWith("/home/sentinel/resolved is not a folder")).toBe(
+      `The gateway answered with a path on its machine that isn't shown here.${after}`,
+    );
+    // A typed path from a root stays in the field, not in the refusal.
+    expect(
+      await refusedWith(
+        "ENOTDIR: not a directory, mkdir 'D:\\sentinel\\child'",
+        "D:\\sentinel\\child",
+      ),
+    ).toBe(`The gateway answered: ENOTDIR: not a directory, mkdir, ${hidden}${after}`);
+    // Words that name no path from a root are the gateway's whole answer, a relative path included.
+    expect(await refusedWith("workspaces/otto-2/child is not usable, see logs: 2 errors")).toBe(
+      `The gateway answered: workspaces/otto-2/child is not usable, see logs: 2 errors.${after}`,
+    );
+  });
+
   it("F-274: a workspace the gateway can't be read back for is unconfirmed, never no workspace", async () => {
     const refused = gateway();
     refused.refuse.set("agents.update", "workspace path is not absolute");
