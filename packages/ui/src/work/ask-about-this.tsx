@@ -112,6 +112,36 @@ export function selectionQuote(body: Element, range: Range, title: string): Quot
   return null;
 }
 
+/** A box on screen, as a selection's rectangles and a viewer's are given. */
+type Box = {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+  width: number;
+  height: number;
+};
+
+/**
+ * Whether any of a selection's own rectangles, one for each piece of text selected, is in sight:
+ * not its whole box, which spans a page between with none of its text selected.
+ */
+export function inSight(
+  rects: Iterable<Box>,
+  sight: Pick<Box, "top" | "bottom" | "left" | "right">,
+): boolean {
+  for (const rect of rects)
+    if (
+      (rect.width > 0 || rect.height > 0) &&
+      rect.bottom >= sight.top &&
+      rect.top <= sight.bottom &&
+      rect.right >= sight.left &&
+      rect.left <= sight.right
+    )
+      return true;
+  return false;
+}
+
 /**
  * The action for a selection in `bodyRef`'s reader: the button by the selection, or the sentence
  * that says one message holds no more, to be drawn right after the reader's body (so Tab reaches
@@ -179,8 +209,8 @@ export function useAskAboutThis({
       quote,
       top: at - frame.top,
       left: Math.max(left + 8, Math.min(box.left, right - 160)) - frame.left,
-      // Out of the viewer's sight, above or below it or, zoomed in, to either side of it.
-      hidden: box.bottom < top || box.top > bottom || box.right < left || box.left > right,
+      // Out of the viewer's sight: none of its text above, below or, zoomed in, beside it.
+      hidden: !inSight(range.getClientRects(), { top, bottom, left, right }),
     });
   }, [writes, bodyRef, title]);
 

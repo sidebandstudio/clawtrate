@@ -6,6 +6,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { QuoteChips, QuotedText } from "../src/SentQuotes.tsx";
+import { inSight } from "../src/work/ask-about-this.tsx";
 import { pdfQuote } from "../src/work/pdf-quote.ts";
 
 const GUIDE = "lake-and-ridge-field-guide.pdf";
@@ -91,5 +92,25 @@ describe("a passage from a PDF", () => {
     expect(html).toContain(`<p class="sent-quote-from">${GUIDE} · pages 3–4</p>`);
     // A page's text is prose, not code: the interface font.
     expect(html).toContain('<p class="sent-quote-text">Leave light to spare.');
+  });
+
+  it("offers the action while some of the selected text is in sight, not the box around it", () => {
+    const sight = { top: 100, bottom: 600, left: 0, right: 400 };
+    const rect = (top: number, left = 20, height = 14, width = 200) => ({
+      top,
+      bottom: top + height,
+      left,
+      right: left + width,
+      width,
+      height,
+    });
+    // A line on page 1 above the view and one on page 3 below it, a page with none between.
+    expect(inSight([rect(40), rect(700)], sight)).toBe(false);
+    // One of them in view.
+    expect(inSight([rect(40), rect(300)], sight)).toBe(true);
+    // Scrolled sideways past it, zoomed in.
+    expect(inSight([rect(300, 500)], sight)).toBe(false);
+    // An empty rectangle (a line's end) counts for nothing.
+    expect(inSight([rect(300, 20, 0, 0)], sight)).toBe(false);
   });
 });
