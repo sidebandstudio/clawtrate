@@ -7,7 +7,7 @@
 import { test, type Page } from "@playwright/test";
 import { TOOLS_SCRIPT } from "../apps/desktop/src/fixture/files-tools.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
-import { FILES, filesPanel, listed, openRow } from "./files-helpers.ts";
+import { FILES, listed, openRow } from "./files-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
