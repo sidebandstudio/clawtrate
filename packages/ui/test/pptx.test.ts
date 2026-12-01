@@ -145,7 +145,8 @@ describe("a presentation read into slides", () => {
     expect(total?.kind === "text" && total.paras[0]!.runs[0]!.color).toBe("#ffffff");
   });
 
-  it("F-652: a deck that gives no places or sizes of its own takes them, its background and its colours from its layout and master", async () => {
+  it("F-652: a deck that gives no places or sizes of its own takes them, its background and its colours from its layout and master, its theme reached through the master", async () => {
+    // The briefing links its theme only from its slide master, not from the presentation.
     const deck = await readPptx(inheritedPptx(deflate));
     const [slide1, slide2, slide3] = deck.slides;
     expect(slide2!.background).toBe("#16324f");

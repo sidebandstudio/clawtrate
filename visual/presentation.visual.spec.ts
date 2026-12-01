@@ -13,6 +13,11 @@ const open = (page: Page) =>
   openFixture(page, `scene=artifact-deck&${OTTO_DISK}&panel=closed`, "dark");
 const reader = (page: Page) => page.getByTestId("artifact-reader");
 const slides = (page: Page) => reader(page).locator(".pptx-slide");
+/** A slide's card in the pane, by its index. */
+const card = (page: Page, index: number) =>
+  slides(page)
+    .nth(index)
+    .getByRole("group", { name: /^Slide \d+ of \d+$/ });
 const opener = (page: Page, name: string) =>
   page
     .getByTestId("bot-file")
@@ -89,6 +94,60 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`deck-cut-dark-${size.name}.png`);
     });
 
+    test("F-652: a slide opened larger: the report's table slide fits the window, its table read at the window's size", async ({
+      page,
+    }) => {
+      await open(page);
+      await show(page, "repairs-report.pptx", "pptx");
+      await card(page, 1).click();
+      const large = page.getByTestId("picture-viewer");
+      await expect(large).toHaveAttribute("aria-label", "Slide 2 of 2");
+      // In a wide window it opens fitted whole; on a phone, filling the height, where it reads.
+      await expect(large.getByRole("button", { name: "Fit" })).toHaveAttribute(
+        "aria-pressed",
+        size.phone ? "false" : "true",
+      );
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`deck-large-dark-${size.name}.png`);
+    });
+
+    test("F-652: a slide opened larger, zoomed to 200% on its table", async ({ page }) => {
+      await open(page);
+      await show(page, "repairs-report.pptx", "pptx");
+      await card(page, 1).click();
+      const large = page.getByTestId("picture-viewer");
+      const table = large.locator(".pptx-table");
+      const box = (await table.boundingBox())!;
+      const level = large.locator(".picture-zoom-level");
+      if (!size.phone) {
+        // A double click on the table goes to actual size there; `+` twice is 200%.
+        await page.mouse.dblclick(box.x + box.width * 0.5, box.y + box.height * 0.5);
+        await expect(level).toHaveText("100%");
+      }
+      // On a phone it opened filling the height; `+` steps on from there to 200%.
+      for (let press = 0; press < 8 && (await level.textContent()) !== "200%"; press += 1)
+        await page.keyboard.press("+");
+      await expect(large.locator(".picture-zoom-level")).toHaveText("200%");
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`deck-large-200-dark-${size.name}.png`);
+    });
+
+    test("F-652: a slide in the pane takes the keyboard's focus, with the app's ring", async ({
+      page,
+    }) => {
+      await open(page);
+      await show(page, "crew-talk.pptx", "pptx");
+      // From the slides' list, Tab reaches the first slide.
+      await reader(page).getByRole("list", { name: "crew-talk.pptx, 3 slides" }).focus();
+      await page.keyboard.press("Tab");
+      await expect(card(page, 0)).toBeFocused();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`deck-focus-dark-${size.name}.png`);
+    });
+
     test("F-652: a presentation that can't be read falls back to its facts and one sentence", async ({
       page,
     }) => {
@@ -149,5 +208,57 @@ test.describe("presentation behaviour", () => {
     await expect(reader(page).locator(".reader-find")).toContainText("1 of 2");
     await page.keyboard.press("Escape");
     await expect(reader(page).locator("script, iframe, object, embed")).toHaveCount(0);
+  });
+
+  test("F-652: Enter or a click on a slide opens it larger, live text in the picture viewer's keys; Escape returns to the slide", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "repairs-report.pptx", "pptx");
+    const large = page.getByTestId("picture-viewer");
+    // Enter on a focused slide opens it, Close focused; Tab reaches the zoom group and stays inside.
+    await card(page, 1).focus();
+    await page.keyboard.press("Enter");
+    await expect(large).toHaveAttribute("aria-label", "Slide 2 of 2");
+    const close = large.getByRole("button", { name: "Close" });
+    await expect(close).toBeFocused();
+    await expect(large.getByRole("button", { name: "Fit" })).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(large.getByRole("button", { name: "Fit" })).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(close).toBeFocused();
+    // Its text is text: the table's total reads, and can be selected.
+    const total = large.getByText("Total 111.60", { exact: true });
+    await expect(total).toBeVisible();
+    const selected = await total.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return selection.toString();
+    });
+    expect(selected).toBe("Total 111.60");
+    await page.evaluate(() => window.getSelection()?.removeAllRanges());
+    // Its picture is part of the slide here, not another way larger.
+    await expect(large.locator(".picture-open, button.picture-more")).toHaveCount(0);
+    // Escape closes it and focus goes back to the slide it came from.
+    await page.keyboard.press("Escape");
+    await expect(large).toHaveCount(0);
+    await expect(card(page, 1)).toBeFocused();
+    // A click opens it too; a click on the slide's picture opens the picture alone.
+    await card(page, 1).click({ position: { x: 4, y: 4 } });
+    await expect(large).toHaveAttribute("aria-label", "Slide 2 of 2");
+    await page.keyboard.press("Escape");
+    await reader(page)
+      .getByRole("img", { name: "The fern gully bridge, with its two cracked boards" })
+      .click();
+    await expect(large).toHaveCount(1);
+    await expect(large).toHaveAttribute(
+      "aria-label",
+      "The fern gully bridge, with its two cracked boards",
+    );
+    await page.keyboard.press("Escape");
+    await expect(large).toHaveCount(0);
   });
 });

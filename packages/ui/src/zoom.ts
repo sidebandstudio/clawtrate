@@ -67,6 +67,17 @@ export function clampView(view: View, picture: Size, frame: Size, limits: Limits
   };
 }
 
+/**
+ * Where a wide element opens in a tall frame (a slide on a phone): as tall as the frame, from its
+ * left edge, when that is at least half as large again as fitting it whole; null otherwise, to
+ * open at fit.
+ */
+export function tallStart(picture: Size, frame: Size, limits: Limits): View | null {
+  const scale = Math.min(limits.max, frame.height / picture.height);
+  if (!(scale >= limits.fit * 1.5)) return null;
+  return clampView({ scale, x: 0, y: 0 }, picture, frame, limits);
+}
+
 /** The picture fitted and centred. */
 export const fitted = (picture: Size, frame: Size, limits: Limits): View =>
   clampView({ scale: limits.fit, x: 0, y: 0 }, picture, frame, limits);

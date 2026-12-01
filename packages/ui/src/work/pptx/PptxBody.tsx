@@ -15,10 +15,11 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type HTMLAttributes,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { OpenablePicture } from "../../PictureViewer.tsx";
+import { OpenablePicture, PictureViewer } from "../../PictureViewer.tsx";
 import type { ArtifactPhase } from "../ArtifactReader.tsx";
 import { pictureAddresses } from "../docx/DocxView.tsx";
 import { readInWorker, type OfficeWorker } from "../docx/worker.ts";
@@ -97,10 +98,13 @@ function ShapeView({
   shape,
   pictures,
   aspect,
+  still,
 }: {
   shape: Shape;
   pictures: Array<string | null>;
   aspect: number;
+  /** In the slide's large view: its pictures are part of the slide, not each a way larger. */
+  still: boolean;
 }) {
   const place = {
     left: pct(shape.x),
@@ -131,7 +135,11 @@ function ShapeView({
       if (!url) return null;
       return (
         <div className="pptx-picture" style={place}>
-          <OpenablePicture url={url} alt={shape.alt || PPTX_WORDS.picture} />
+          {still ? (
+            <img className="pptx-still" src={url} alt={shape.alt || PPTX_WORDS.picture} />
+          ) : (
+            <OpenablePicture url={url} alt={shape.alt || PPTX_WORDS.picture} />
+          )}
         </div>
       );
     }
@@ -158,34 +166,75 @@ function ShapeView({
   }
 }
 
+/** A slide's card: its background and its shapes, at whatever width it is drawn. */
+function SlideCard({
+  slide,
+  aspect,
+  pictures,
+  still = false,
+  ...props
+}: {
+  slide: Slide;
+  aspect: number;
+  pictures: Array<string | null>;
+  still?: boolean;
+} & HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div
+      className="pptx-card"
+      {...props}
+      style={{ aspectRatio: String(aspect), background: slide.background }}
+    >
+      {slide.shapes.map((shape, index) => (
+        <ShapeView key={index} shape={shape} pictures={pictures} aspect={aspect} still={still} />
+      ))}
+    </div>
+  );
+}
+
+/** The width a slide is drawn at in its large view, which zooms it as a picture of that size. */
+const LARGE_WIDTH = 1920;
+
 function SlideView({
   slide,
   number,
   total,
   aspect,
   pictures,
+  onOpen,
 }: {
   slide: Slide;
   number: number;
   total: number;
   aspect: number;
   pictures: Array<string | null>;
+  /** Open this slide in its large view. */
+  onOpen: () => void;
 }) {
   return (
-    <section
-      className="pptx-slide"
-      role="listitem"
-      aria-label={PPTX_WORDS.slideName(number, total)}
-      data-slide={number - 1}
-    >
-      <div
-        className="pptx-card"
-        style={{ aspectRatio: String(aspect), background: slide.background }}
-      >
-        {slide.shapes.map((shape, index) => (
-          <ShapeView key={index} shape={shape} pictures={pictures} aspect={aspect} />
-        ))}
-      </div>
+    <section className="pptx-slide" role="listitem" data-slide={number - 1}>
+      {/* One stop for the keyboard, named as the slide: Enter or a click opens it larger, as a
+          picture does. A click that selects its text, or lands on a picture's own way larger,
+          opens nothing more. */}
+      <SlideCard
+        slide={slide}
+        aspect={aspect}
+        pictures={pictures}
+        role="group"
+        tabIndex={0}
+        aria-label={PPTX_WORDS.slideName(number, total)}
+        aria-haspopup="dialog"
+        onClick={(event) => {
+          if ((event.target as Element).closest("button, a")) return;
+          if (window.getSelection()?.isCollapsed === false) return;
+          onOpen();
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || event.target !== event.currentTarget) return;
+          event.preventDefault();
+          onOpen();
+        }}
+      />
       {slide.notes.length > 0 && (
         <details className="pptx-notes">
           <summary>{PPTX_WORDS.notes}</summary>
@@ -231,6 +280,10 @@ export function PptxBody({
   const scrollerRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const [current, setCurrent] = useState(0);
+  // The slide open in its large view, drawn from what the pane holds: nothing more is read.
+  const [large, setLarge] = useState<number | null>(null);
+  const cardOf = (index: number) =>
+    listRef.current?.querySelector<HTMLElement>(`[data-slide="${index}"] > .pptx-card`) ?? null;
   const [width, setWidth] = useState(0);
   const shown = deck.slides.length;
   useFillHeight(viewerRef);
@@ -357,6 +410,7 @@ export function PptxBody({
                 total={deck.totalSlides}
                 aspect={deck.aspect}
                 pictures={pictures}
+                onOpen={() => setLarge(index)}
               />
             ))}
           </div>
@@ -369,6 +423,32 @@ export function PptxBody({
             <div className="pdf-where-row">{where}</div>
           ))}
       </div>
+      {large !== null && deck.slides[large] && (
+        <PictureViewer
+          alt={PPTX_WORDS.slideName(large + 1, deck.totalSlides)}
+          content={{
+            // The same card, drawn wide: its sizes are shares of its width, so it is the slide
+            // larger, its text still text.
+            node: (
+              <div className="pptx pptx-large">
+                <SlideCard
+                  slide={deck.slides[large]}
+                  aspect={deck.aspect}
+                  pictures={pictures}
+                  still
+                />
+              </div>
+            ),
+            size: { width: LARGE_WIDTH, height: Math.round(LARGE_WIDTH / deck.aspect) },
+          }}
+          onClose={() => {
+            const from = large;
+            setLarge(null);
+            // Back to the slide it was opened from.
+            cardOf(from)?.focus();
+          }}
+        />
+      )}
     </>
   );
 }

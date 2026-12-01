@@ -100,11 +100,14 @@ export function deckFiles({
   dark = false,
   extra = [],
   presentationRels = [],
+  themeFromMaster = false,
   deflate,
 }: {
   slides: SlideSpec[];
   media?: Record<string, Uint8Array>;
   dark?: boolean;
+  /** The theme linked only from the slide master, as a deck may: not from the presentation. */
+  themeFromMaster?: boolean;
   extra?: ZipFile[];
   presentationRels?: Array<[string, string, string, boolean?]>;
   deflate?: ((bytes: Uint8Array) => Uint8Array) | undefined;
@@ -127,7 +130,9 @@ export function deckFiles({
       name: "ppt/_rels/presentation.xml.rels",
       data: rels([
         ["rM", "slideMaster", "slideMasters/slideMaster1.xml"],
-        ["rT", "theme", "theme/theme1.xml"],
+        ...(themeFromMaster
+          ? []
+          : [["rT", "theme", "theme/theme1.xml"] as [string, string, string]]),
         ...slides.map(
           (_, n) => [`rS${n + 1}`, "slide", `slides/slide${n + 1}.xml`] as [string, string, string],
         ),
@@ -286,6 +291,8 @@ export function inheritedPptx(deflate?: (bytes: Uint8Array) => Uint8Array) {
   return zip(
     deckFiles({
       dark: true,
+      // Its theme reached through its master alone, as many decks link it.
+      themeFromMaster: true,
       slides: [
         {
           layout: 0,

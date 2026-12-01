@@ -222,7 +222,8 @@ function PictureMenu({
 }
 
 export function PictureViewer({
-  url,
+  url = "",
+  content,
   alt,
   onClose,
   onStep,
@@ -230,7 +231,9 @@ export function PictureViewer({
   menu,
   announcer,
 }: {
-  url: string;
+  url?: string;
+  /** Instead of a picture, an element of a given size, zoomed as one: a deck's slide (F-652). */
+  content?: { node: ReactNode; size: { width: number; height: number } };
   alt: string;
   onClose: () => void;
   /** Left and Right at fit: the previous and the next picture, where there are several. */
@@ -246,6 +249,9 @@ export function PictureViewer({
   useEffect(() => close.current?.focus(), []);
   const zoom = useZoom({
     url,
+    content,
+    // A slide opens where its text reads, on a phone too; a picture opens fitted, as before.
+    fillTall: content !== undefined,
     alt,
     acrossWidth: false,
     onBackground: onClose,
