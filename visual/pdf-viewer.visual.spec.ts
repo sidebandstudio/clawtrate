@@ -278,14 +278,17 @@ test.describe("pdf viewer behaviour", () => {
     await page.mouse.move(x - 100, box.y + 200, { steps: 10 });
     // Still held: the pane is already at the width under the pointer.
     await expect.poll(async () => Math.round((await pane.boundingBox())!.width)).toBe(before + 100);
-    // Further, to the widest the window allows, then the window narrows with the pointer held.
+    // Further, to the widest the window allows, then the window narrows (the pane still docked)
+    // with the pointer held: the pane gives way, and the conversation keeps its minimum.
     await page.mouse.move(80, box.y + 200, { steps: 10 });
-    await page.setViewportSize({ width: 1100, height: WIDE.height });
+    const widest = Math.round((await pane.boundingBox())!.width);
+    await page.setViewportSize({ width: 1300, height: WIDE.height });
     await page.mouse.move(60, box.y + 200, { steps: 2 });
     await expect
-      .poll(async () => Math.round((await conversation.boundingBox())!.width))
-      .toBeGreaterThanOrEqual(440);
-    expect(Math.round((await pane.boundingBox())!.width)).toBeGreaterThan(before + 100);
+      .poll(async () => Math.round((await pane.boundingBox())!.width))
+      .toBeLessThan(widest);
+    expect(Math.round((await conversation.boundingBox())!.width)).toBeGreaterThanOrEqual(440);
+    expect(Math.round((await conversation.boundingBox())!.width)).toBeLessThanOrEqual(441);
     await page.mouse.up();
     await expect
       .poll(async () => Math.round((await conversation.boundingBox())!.width))
