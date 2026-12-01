@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { fileDetails, openName } from "../src/BotFiles.tsx";
 import { fileChipName } from "../src/cards/MessagedCard.tsx";
-import { metaLine, typeWords } from "../src/work/artifact.ts";
+import { bodyOf, GENERIC_TYPES, languageOf, metaLine, typeWords } from "../src/work/artifact.ts";
 
 const RAW = [
   "application/pdf",
@@ -50,7 +50,7 @@ describe("a file's kind, in words", () => {
       "Text",
       "Code",
       "BIN file",
-      "XLSX file",
+      "Spreadsheet",
       "GZ file",
       "File",
       "File",
@@ -83,5 +83,70 @@ describe("a file's kind, in words", () => {
     expect(fileChipName({ mimeType: "application/pdf" })).toBe("PDF");
     expect(fileChipName({ mimeType: "application/octet-stream" })).toBe("File");
     expect(fileChipName({})).toBe("A file");
+  });
+
+  it("#1370: an extension that names a member of a plain object is no kind of its own", () => {
+    for (const name of [
+      "blob.constructor",
+      "x.tostring",
+      "a.__proto__",
+      "o.hasownproperty",
+      "v.valueof",
+    ])
+      expect(typeWords(name, null), name).not.toBe("Code");
+    expect(typeWords("blob.constructor", null)).toBe("File");
+    expect(typeWords("x.toString", null)).toBe("TOSTRING file");
+    expect(languageOf("blob.constructor", null)).toBeNull();
+    expect(bodyOf("blob.constructor", null, new Uint8Array([0, 1]))).toBe("none");
+  });
+
+  it("#1370: with no word in its name, the gateway's media type names the kind", () => {
+    expect(
+      typeWords("budget", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    ).toBe("Spreadsheet");
+    expect(
+      typeWords(
+        "report",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      ),
+    ).toBe("Word document");
+    expect(typeWords("scan", "image/png")).toBe("Picture");
+    expect(typeWords("notes", "text/markdown")).toBe("Markdown");
+  });
+
+  it("#1370: a specific media type wins over the name; a missing or generic one leaves it to the name", () => {
+    // The gateway says it is a zip: a zip, in the row and in the reader.
+    expect(typeWords("export.pdf", "application/zip")).toBe("ZIP archive");
+    expect(
+      bodyOf("export.pdf", "application/zip", new TextEncoder().encode("%PDF-1.4\n%%EOF")),
+    ).toBe("none");
+    expect(typeWords("photo.png", "application/pdf")).toBe("PDF");
+    // Generic types say nothing: the name decides.
+    for (const generic of GENERIC_TYPES)
+      expect(typeWords("export.pdf", generic), generic).toBe("PDF");
+    expect(typeWords("export.pdf", null)).toBe("PDF");
+    // `text/plain` says only text, `application/zip` only zip: a name that says more decides.
+    expect(typeWords("job.py", "text/plain")).toBe("Code");
+    expect(typeWords("report.md", "text/plain")).toBe("Markdown");
+    expect(typeWords("notes.txt", "text/plain")).toBe("Text");
+    expect(typeWords("report.docx", "application/zip")).toBe("Word document");
+    expect(typeWords("budget.xlsx", "application/zip")).toBe("Spreadsheet");
+    // A specific type with no word of its own is the name's extension, never the name's kind.
+    expect(typeWords("export.pdf", "application/x-msdownload")).toBe("PDF file");
+  });
+
+  it("#1370: what the reader opens a file as rests on the same decision as its words", () => {
+    const text = new TextEncoder().encode("# Notes\n");
+    const cases: Array<[string, string | null, string, string]> = [
+      ["report.md", "text/plain", "Markdown", "markdown"],
+      ["notes", "text/markdown", "Markdown", "markdown"],
+      ["data.csv", "text/plain", "CSV", "table"],
+      ["readme.md", "application/zip", "ZIP archive", "none"],
+      ["job.py", "application/octet-stream", "Code", "code"],
+    ];
+    for (const [name, type, words, body] of cases) {
+      expect(typeWords(name, type), name).toBe(words);
+      expect(bodyOf(name, type, text), name).toBe(body);
+    }
   });
 });
