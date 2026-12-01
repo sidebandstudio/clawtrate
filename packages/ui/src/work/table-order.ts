@@ -30,6 +30,11 @@ export function isNumberColumn(rows: string[][], column: number): boolean {
   return any;
 }
 
+/** Two whole numbers too long for a number to hold apart, in order, read exactly. */
+const WHOLE = /^[+-]?\d+$/;
+const exactly = (left: string, right: string) =>
+  WHOLE.test(left) && WHOLE.test(right) ? Math.sign(Number(BigInt(left) - BigInt(right))) : 0;
+
 /** Text in order with letter case ignored and the digits inside it in number order. */
 const collator = new Intl.Collator("en", { numeric: true, sensitivity: "accent" });
 
@@ -50,17 +55,20 @@ export function sortRows(rows: string[][], sort: Sort, all: string[][] = rows): 
     const rightEmpty = !filled(right);
     if (leftEmpty || rightEmpty) return Number(leftEmpty) - Number(rightEmpty);
     const order = numbers
-      ? Number(left.trim()) - Number(right.trim())
+      ? Number(left.trim()) - Number(right.trim()) || exactly(left.trim(), right.trim())
       : collator.compare(left, right);
     return order * way;
   });
 }
 
+/** Text with letter case ignored: lower case, and a word-final sigma as any other. */
+const folded = (text: string) => text.toLowerCase().replaceAll("ς", "σ");
+
 /** The rows with `query` in any cell, letter case ignored; the query is plain text. */
 export function filterRows(rows: string[][], query: string): string[][] {
-  const words = query.toLowerCase();
+  const words = folded(query);
   if (!words) return rows;
-  return rows.filter((row) => row.some((cell) => cell.toLowerCase().includes(words)));
+  return rows.filter((row) => row.some((cell) => folded(cell).includes(words)));
 }
 
 const count = (value: number) => value.toLocaleString("en-US");
