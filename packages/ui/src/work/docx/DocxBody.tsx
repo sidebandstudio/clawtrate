@@ -40,8 +40,6 @@ export function readDocxOffThread(
 ): Promise<DocxDocument> {
   return new Promise((resolve, reject) => {
     let worker: DocxWorker | null = null;
-    let deadline: ReturnType<typeof setTimeout> | undefined;
-    let watch: ReturnType<typeof setInterval> | undefined;
     const end = (outcome: { doc: DocxDocument } | { why: string }) => {
       if (!worker) return;
       const ended = worker;
@@ -66,8 +64,9 @@ export function readDocxOffThread(
     };
     worker.onmessageerror = () => end({ why: "message" });
     worker.onerror = () => end({ why: "worker" });
-    deadline = setTimeout(() => end({ why: "deadline" }), MAX_DOCX_READ_MS);
-    watch = setInterval(() => {
+    // Declared before anything can end the read: no handler runs before this task is done.
+    const deadline = setTimeout(() => end({ why: "deadline" }), MAX_DOCX_READ_MS);
+    const watch = setInterval(() => {
       if (!wanted()) end({ why: "not wanted" });
     }, DOCX_WANTED_CHECK_MS);
     try {
