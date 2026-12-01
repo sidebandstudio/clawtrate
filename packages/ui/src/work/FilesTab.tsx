@@ -13,7 +13,6 @@ import {
 } from "@clawtrate/core";
 import {
   useCallback,
-  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -27,7 +26,7 @@ import { readPreference, writePreference } from "../preferences.ts";
 import { shownStamp } from "../stamp.ts";
 import { FileRow, onRowKeys } from "./FileRow.tsx";
 import { shownFolder } from "./files-format.ts";
-import { WorkLinksContext, type FileRequest } from "./links.tsx";
+import type { FileRequest } from "./links.tsx";
 import { ArtifactReader, artifactBelongs, type ArtifactRequest } from "./ArtifactReader.tsx";
 import { Reader, type View } from "./Reader.tsx";
 import {
@@ -82,15 +81,21 @@ export function shownLevels(
   stack: Level[],
   current: ArtifactRequest | null,
   reopened: ArtifactRequest | null = null,
+  /** A file "Sent in chat" opened, while it belongs to the connection and task live now (F-635). */
+  opensHere: (request: ArtifactRequest) => boolean = () => false,
 ): Level[] {
   const kept = stack.filter(
     (level) =>
       level.kind !== "artifact" ||
       level.request.nonce === current?.nonce ||
-      level.request === reopened,
+      level.request === reopened ||
+      opensHere(level.request),
   );
   return kept.length > 0 ? kept : [{ kind: "task" }];
 }
+
+/** The requests "Sent in chat" makes: numbered below zero, apart from the conversation's. */
+let sentNonce = 0;
 
 const levelKey = (level: Level) =>
   level.kind === "task"
@@ -159,8 +164,14 @@ export function FilesTab({
   // A handed-over file's level stands only while it is the request the pane holds now: one
   // cleared because the gateway or the task changed is never drawn, name and facts included.
   const stack = useMemo(
-    () => shownLevels(rawStack, artifactRequest, reopened),
-    [rawStack, artifactRequest, reopened],
+    () =>
+      shownLevels(
+        rawStack,
+        artifactRequest,
+        reopened,
+        (opened) => opened.nonce < 0 && artifactBelongs(opened, connection, taskKey),
+      ),
+    [rawStack, artifactRequest, reopened, connection, taskKey],
   );
   const scrolls = useRef<Record<string, number>>(places.get(taskKey)?.scroll ?? {});
   const level = stack.at(-1)!;
@@ -193,13 +204,18 @@ export function FilesTab({
   };
   const back = useCallback(() => {
     setStack((raw) => {
-      const previous = shownLevels(raw, artifactRequest);
+      const previous = shownLevels(
+        raw,
+        artifactRequest,
+        reopened,
+        (opened) => opened.nonce < 0 && artifactBelongs(opened, connection, taskKey),
+      );
       if (previous.length <= 1) return previous;
       const leaving = previous.at(-1)!;
       focusNext.current = "from" in leaving && leaving.from ? { row: leaving.from } : null;
       return previous.slice(0, -1);
     });
-  }, [artifactRequest]);
+  }, [artifactRequest, reopened, connection, taskKey]);
 
   // "Open file" from a step: Files with that file in the reader.
   const handled = useRef<number | null>(null);
@@ -252,18 +268,21 @@ export function FilesTab({
 
   // "Sent in chat": the files the bot handed over in this task, newest first (F-635).
   const sent = useSentInChat({ bridge, taskKey, transcript, visible, online, connectedAt });
-  const links = useContext(WorkLinksContext);
+  // A row opens the reader here, as the conversation's row does, on the connection live now.
   const openSent = (row: SentRow) => {
-    const el = scroller();
-    if (el) scrolls.current[levelKey(level)] = el.scrollTop;
-    links?.openArtifact?.({
+    const stamp = shownStamp(bridge.getState().connection);
+    sentNonce -= 1;
+    const opened: ArtifactRequest = {
       taskKey,
       file: row.file,
       sentAt: row.sentAt,
-      shown: shownStamp(bridge.getState().connection),
+      shown: stamp,
       rowId: rowOf(row.file),
+      openedOn: stamp,
+      nonce: sentNonce,
       list: "files",
-    });
+    };
+    push({ kind: "artifact", request: opened, from: null }, sentRowKey(row.file));
   };
 
   // Previous and Next move through the files of the list the file was opened from (F-633): the
@@ -277,9 +296,10 @@ export function FilesTab({
   const stepFocus = useRef<Step | null>(null);
   const step = (from: ReaderPlace, to: Step) => {
     const target = to === "previous" ? from.previous : from.next;
-    if (!target || level.kind !== "artifact" || !artifactRequest) return;
+    // A file the group opened, or one restored with its task, has no request in the pane.
+    if (!target || level.kind !== "artifact") return;
     const moved = steppedRequest(level.request, target);
-    stepped.set(artifactRequest, moved);
+    if (artifactRequest) stepped.set(artifactRequest, moved);
     stepFocus.current = to;
     focusNext.current = null;
     setStack((raw) => raw.map((each) => (each === level ? { ...level, request: moved } : each)));

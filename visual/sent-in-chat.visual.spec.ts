@@ -89,10 +89,15 @@ test.describe("sent in chat behaviour", () => {
     page,
   }) => {
     await open(page);
-    const inChat = await page.locator(".transcript .bot-file-name").allTextContents();
-    await expect(group(page).locator(".file-name")).toHaveText(
-      inChat.map((name, at, all) => all[all.length - 1 - at]!),
-    );
+    // The conversation's messages bottom to top, each message's files in their order.
+    const messages = await page
+      .locator(".transcript [data-testid='bot-files']")
+      .evaluateAll((all) =>
+        all.map((files) =>
+          [...files.querySelectorAll(".bot-file-name")].map((name) => name.textContent ?? ""),
+        ),
+      );
+    await expect(group(page).locator(".file-name")).toHaveText(messages.reverse().flat());
   });
 
   test("F-635: a row opens the reader on that file; Back returns to the list at that row; Show in chat goes to its message", async ({
