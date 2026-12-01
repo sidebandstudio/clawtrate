@@ -30,6 +30,7 @@ import {
 } from "./bot-kinds.ts";
 import { fieldGuidePdf } from "./bot-guide.ts";
 import { outlineAnswer, outlineRows } from "./bot-outline.ts";
+import { cacheScreenshot } from "./bot-screenshot.ts";
 import { tableAnswer, tableRows } from "./bot-tables.ts";
 import { OPEN_TASK } from "./data.ts";
 
@@ -46,6 +47,8 @@ import { OPEN_TASK } from "./data.ts";
 // `artifact-read` instead adds an answer with a long script, a text of long lines, a report, a
 // picture and a page, for Find and Wrap lines in the reader (F-629, F-630).
 // `artifact-outline` instead adds an answer with Markdown reports for the outline (`bot-outline.ts`).
+// `artifact-picture` instead adds an answer with a screenshot whose text is too small to read at
+// fit, for zoom and pan (F-117; `bot-screenshot.ts`).
 export const BOT_FILE_SCENES = [
   "bot-files",
   "artifact-table",
@@ -55,6 +58,7 @@ export const BOT_FILE_SCENES = [
   "artifact-guide",
   "artifact-read",
   "artifact-outline",
+  "artifact-picture",
 ] as const;
 export type BotFileScene = (typeof BOT_FILE_SCENES)[number];
 
@@ -87,6 +91,7 @@ const TRIP = "artifact_managed_media_0f1a2b3c-4d5e-4f6a-b7c8-9d0e1f2a3b4c";
 const TRIP_REPORT = "artifact_managed_media_1a2b3c4d-5e6f-4a7b-c8d9-0e1f2a3b4c5d";
 const RIDGE_PICTURE = "artifact_managed_media_2b3c4d5e-6f7a-4b8c-d9e0-1f2a3b4c5d6e";
 const RIDGE_PAGE = "artifact_managed_media_3c4d5e6f-7a8b-4c9d-e0f1-2a3b4c5d6e7f";
+const SHOT = "artifact_managed_media_c0ffee12-5a7b-4c3d-9e8f-1a2b3c4d5e60";
 
 /** A made-up PDF of `count` small pages, each with one line naming it. */
 export function manyPagesPdf(count: number): string {
@@ -458,6 +463,28 @@ function readAnswer(artifactId: string): ChatFileRead | null {
   }
 }
 
+/** The picture scene's later answer: a screenshot as a file. */
+function pictureRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "Send me a screenshot of the cache report.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here it is." },
+        attachment(SHOT, "cache-report.png", "image/png", cacheScreenshot().length),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
 /** The kinds scene's reads: each file's bytes as the host hands them over. */
 function kindAnswer(artifactId: string): ChatFileRead | null {
   const text = (value: string, mimeType: string) =>
@@ -490,6 +517,8 @@ function kindAnswer(artifactId: string): ChatFileRead | null {
       };
     case READINGS:
       return text(KINDS_LARGE_TABLE, "text/csv");
+    case SHOT:
+      return bytes(cacheScreenshot(), "image/png");
     case GUIDE:
       return text(fieldGuidePdf(), "application/pdf");
     default:
@@ -540,6 +569,7 @@ export function botFileScene(
     ...(scene === "artifact-guide" ? guideRows(start) : []),
     ...(scene === "artifact-read" ? readRows(start) : []),
     ...(scene === "artifact-outline" ? outlineRows(start) : []),
+    ...(scene === "artifact-picture" ? pictureRows(start) : []),
   ];
   const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
   const transcript = base.transcripts[OPEN_TASK]!;
