@@ -23,6 +23,7 @@
 //                     a test holds answers
 
 import {
+  workspaceRefusal,
   type ApprovalsFile,
   type BridgeCommand,
   type ClawtrateState,
@@ -457,8 +458,13 @@ export function machineCommands(now: number, params: MachineParams) {
       case "setBotWorkspace":
         return later(300, () => {
           if (params.write === "refused")
+            // A file error as the gateway gives it, naming the folder it resolved, here in a home.
             throw new Error(
-              `The gateway answered: workspace path is not usable. It may have created the folder or files before answering. It now reports the workspace as ${w.workspaces[command.botId] ?? "none"}.`,
+              workspaceRefusal(
+                "ENOTDIR: not a directory, mkdir '/home/sentinel/.openclaw/workspaces/otto/child'",
+                command.path,
+                w.workspaces[command.botId] ?? null,
+              ),
             );
           refuse();
           w.workspaces[command.botId] = command.path;

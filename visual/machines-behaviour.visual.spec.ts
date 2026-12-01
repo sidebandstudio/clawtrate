@@ -592,6 +592,40 @@ test("F-274: a UNC or root-relative workspace is never written out: Change opens
   await rooted("\\Users\\sentinel\\otto");
 });
 
+test("F-274: a refused workspace says the gateway's reason without the path its answer names, keeps what was typed, and Copy folder still gives the folder (#1495)", async ({
+  page,
+}) => {
+  await openFixture(page, `${PANE}&access=admin&machine=gatewayhost&mwrite=refused`, "light");
+  await openRunsOn(page);
+  // Every path sent, a refused one included.
+  await page.evaluate(() => {
+    const probe = window as unknown as { clawtrateFixture: Fixture; workspaceSends: unknown[] };
+    const original = probe.clawtrateFixture.invoke.bind(probe.clawtrateFixture);
+    probe.workspaceSends = [];
+    probe.clawtrateFixture.invoke = (command) => {
+      if (command.type === "setBotWorkspace")
+        probe.workspaceSends.push((command as { path?: unknown }).path);
+      return original(command);
+    };
+  });
+  await page.getByRole("button", { name: "Change…" }).click();
+  const field = page.getByRole("textbox", { name: /path on the gateway's machine/ });
+  await field.fill("workspaces/otto-2/child");
+  await page.getByRole("button", { name: "Save folder" }).click();
+  // The fixture's file error names /home/sentinel/…, neither the path typed nor Otto's folder.
+  const refusal =
+    "The gateway answered: ENOTDIR: not a directory, mkdir, naming a path on its machine that isn't shown here. It may have created the folder or files before answering. The gateway now lists the workspace as a path other than the one you entered.";
+  await expect(page.locator("#m-workspace-error")).toHaveText(refusal);
+  await expect(field).toHaveAccessibleDescription(refusal);
+  await expect(field).toHaveValue("workspaces/otto-2/child");
+  await expect(page.getByTestId("runs-on-page")).not.toContainText(/sentinel|\/srv\//);
+  await expect(announcer(page)).not.toContainText(/sentinel|\/srv\//);
+  expect(
+    await page.evaluate(() => (window as unknown as { workspaceSends: unknown[] }).workspaceSends),
+  ).toEqual(["workspaces/otto-2/child"]);
+  await expect.poll(() => copiedFolder(page)).toBe("/srv/clawtrate/workspaces/otto");
+});
+
 test("F-156: a machine's defaults are one radio group: one tab stop, arrows move and choose, saved only once read back", async ({
   page,
 }) => {
