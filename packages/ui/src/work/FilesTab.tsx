@@ -608,7 +608,7 @@ function TaskLevel({
     return (
       <>
         <Freshness checkedAt={null} checking online={online} onRefresh={files.refresh} />
-        <div onKeyDown={onRowKeys}>{sentGroup}</div>
+        {sentRows.length > 0 && <div onKeyDown={onRowKeys}>{sentGroup}</div>}
         <Skeleton />
         {workspaceRow}
       </>
@@ -617,7 +617,7 @@ function TaskLevel({
   if (!list && error) {
     return (
       <>
-        <div onKeyDown={onRowKeys}>{sentGroup}</div>
+        {sentRows.length > 0 && <div onKeyDown={onRowKeys}>{sentGroup}</div>}
         <div className="work-empty" data-tone="danger" data-testid="files-failed">
           <span className="empty-mark" data-tone="danger">
             <WarnIcon />
