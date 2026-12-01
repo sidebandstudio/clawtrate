@@ -124,6 +124,7 @@
       - option "climb_m"
       - option "surface"
       - option "note"
+      - option "Row number"
     - group "Values":
       - button "km" [pressed]
       - button "climb_m"
@@ -147,30 +148,30 @@
         - row "L10 21.4":
           - rowheader "L10"
           - cell "21.4"
-        - row "L3 6":
+        - row "L3 6.0":
           - rowheader "L3"
-          - cell "6"
+          - cell "6.0"
         - row "L4 7.5":
           - rowheader "L4"
           - cell "7.5"
         - row "L5 8.2":
           - rowheader "L5"
           - cell "8.2"
-        - row "L6 9":
+        - row "L6 9.0":
           - rowheader "L6"
-          - cell "9"
+          - cell "9.0"
         - row "L7 13.8":
           - rowheader "L7"
           - cell "13.8"
         - row "L8 16.1":
           - rowheader "L8"
           - cell "16.1"
-        - row "L9 18":
+        - row "L9 18.0":
           - rowheader "L9"
-          - cell "18"
-        - row "L11 23":
+          - cell "18.0"
+        - row "L11 23.0":
           - rowheader "L11"
-          - cell "23"
+          - cell "23.0"
         - row "L12 24.2":
           - rowheader "L12"
           - cell "24.2"
