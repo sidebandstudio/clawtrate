@@ -76,6 +76,7 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "garden-plan.md" [level=3]
+    - button "Find in this file"
     - button "Download garden-plan.md"
     - button "Copy the text of garden-plan.md"
     - button "Show in the whole window"
