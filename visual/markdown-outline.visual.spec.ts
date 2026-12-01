@@ -305,6 +305,38 @@ test.describe("markdown outline behaviour", () => {
     }
   });
 
+  test("F-629 F-632: Find marks and counts matches in a report with an outline, and a jump lands under Find's bar", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "garden-plan.md", "markdown");
+    await reader(page).getByRole("button", { name: "Find in this file" }).click();
+    const field = reader(page).getByRole("textbox", { name: "Find in this file" });
+    await field.fill("weekend");
+    // Every one in the report's text, none in the outline's own words.
+    const total = OUTLINE_REPORT.split("weekend").length - 1;
+    await expect(reader(page).getByTestId("reader-find").getByRole("status")).toHaveText(
+      `1 of ${total}`,
+    );
+    const marks = await page.evaluate(
+      () =>
+        (CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights.get(
+          "clawtrate-reader-find",
+        )?.size ?? 0,
+    );
+    expect(marks).toBe(total);
+    // With Find held at the top, the outline's row is not held under it, and a jump lands below it.
+    await control(page).click();
+    await items(page).filter({ hasText: "Soil" }).click();
+    await expect(heading(page, "Soil")).toBeFocused();
+    const gap = await heading(page, "Soil").evaluate((element) => {
+      const bar = document.querySelector(".reader-find")!.getBoundingClientRect();
+      return element.getBoundingClientRect().top - bar.bottom;
+    });
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThanOrEqual(24);
+  });
+
   test("F-632: the copied text of the report is the same with the outline used", async ({
     page,
   }) => {
