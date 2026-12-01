@@ -85,7 +85,7 @@ function Blocks({ blocks, pictures }: { blocks: Block[]; pictures: Array<string 
       case "heading": {
         const Tag = `h${block.level}` as const;
         return (
-          <Tag key={index}>
+          <Tag key={index} className={block.title ? "docx-title" : undefined}>
             <Inlines content={block.content} pictures={pictures} />
           </Tag>
         );

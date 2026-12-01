@@ -99,7 +99,9 @@ describe("a Word document read into plain kinds", () => {
       kind: "heading",
       level: 1,
       content: [{ kind: "text", text: "Trail maintenance report", marks: {} }],
+      title: true,
     });
+    expect(found).not.toHaveProperty("title");
     expect(intro?.kind === "paragraph" && intro.content).toEqual([
       expect.objectContaining({ text: expect.stringContaining("spring walk"), marks: {} }),
       { kind: "text", text: "Two bridges", marks: { bold: true } },
@@ -206,6 +208,7 @@ describe("a Word document read into plain kinds", () => {
         "lists",
         "rows",
         "header",
+        "title",
         "cells",
         "span",
         "type",

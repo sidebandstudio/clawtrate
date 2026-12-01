@@ -45,7 +45,8 @@ export type Cell = { span: number; blocks: Block[] };
 export type Row = { header: boolean; cells: Cell[] };
 
 export type Block =
-  | { kind: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; content: Inline[] }
+  /** `title` for the document's Title style: drawn larger than its first level of headings. */
+  | { kind: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; content: Inline[]; title?: true }
   | { kind: "paragraph"; content: Inline[] }
   | ListBlock
   | { kind: "table"; rows: Row[] }
@@ -358,10 +359,14 @@ class Builder {
     const pPr = child(p, "w:pPr");
     const chain = this.style(child(pPr, "w:pStyle")?.attrs["w:val"]);
     let heading: number | null = null;
+    let title = false;
     for (const style of chain) {
       const named = /^heading ([1-9])$/i.exec(style.name);
       if (named) heading ??= Number(named[1]);
-      else if (style.name.toLowerCase() === "title") heading ??= 1;
+      else if (style.name.toLowerCase() === "title" && heading === null) {
+        heading = 1;
+        title = true;
+      }
       if (style.outline !== null) heading ??= style.outline + 1;
     }
     const outline = child(pPr, "w:outlineLvl")?.attrs["w:val"];
@@ -390,7 +395,12 @@ class Builder {
         const level = Math.min(6, heading) as 1 | 2 | 3 | 4 | 5 | 6;
         const prefix: Inline[] =
           label?.text && index === 0 ? [{ kind: "text", text: `${label.text} `, marks: {} }] : [];
-        out.push({ kind: "heading", level, content: [...prefix, ...content] });
+        out.push({
+          kind: "heading",
+          level,
+          content: [...prefix, ...content],
+          ...(title ? { title: true as const } : {}),
+        });
       } else if (num && label && index === 0)
         out.push({
           kind: "item",

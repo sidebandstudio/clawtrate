@@ -8,6 +8,11 @@
   white-space: pre-wrap;
 }
 
+.docx .docx-title {
+  margin-top: 0;
+  font-size: var(--text-title-sm);
+}
+
 .docx h1,
 .docx h2 {
   font-size: var(--text-lg);
