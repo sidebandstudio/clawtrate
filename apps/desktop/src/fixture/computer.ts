@@ -9,6 +9,7 @@
 //             conflict-window|conflict-ends|tabsunknown|laterquestion|complexlater|resized|
 //             machinefirstfail (the first machine read fails as a whole, later ones answer)
 //             nopluginfailed (no plugin; the task's last four browser calls failed alike)
+//             viewfail (the plugin refuses to open a view of the tab: the view can't be shown)
 //             nopluginempty (no plugin; the task has no browser or command action)
 //             desktopfail (the gateway's desktop isn't available, and preparing it fails)
 //             desktopidle (the gateway's desktop is only idle: not prepared, no reason given)
@@ -24,7 +25,6 @@
 //             nopluginemptyfail (no plugin, no action; the first machine read fails as a whole)
 //             (complexlater: complexquestion with laterquestion's later answered card)
 //             (resized: typed text makes the page half as wide, in a frame that can't be decoded)
-//   &firstwatch=1     the one-time note before the first watch
 //   &takerace=grant   a grant that arrives after the take was cancelled
 //   &access=read      a read-only connection
 //
@@ -58,6 +58,7 @@ export const COMPUTER_STATES = [
   "ended",
   "tabclosed",
   "browsergone",
+  "viewfail",
   "draining",
   "control",
   "busy",
@@ -634,6 +635,7 @@ export function computerFixture(
         };
       }
       case "clawtrate-computer.view.open": {
+        if (mode === "viewfail") throw refuse("UNAVAILABLE", "view_unavailable");
         shownTab = TABS.findIndex((tab) => tab.targetId === p.targetId);
         return {
           streamId: "fixture-stream",

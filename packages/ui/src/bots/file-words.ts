@@ -108,6 +108,7 @@ export const shownBytesKey = (read: BotExportRead, chosen: string[]) =>
     read.picture?.kind === "inline" ? read.picture.url : null,
     read.model,
     read.effort,
+    read.job,
     chosen.map((name) => {
       const file = read.files[name as keyof typeof read.files];
       return file.state === "present" ? file.text : null;

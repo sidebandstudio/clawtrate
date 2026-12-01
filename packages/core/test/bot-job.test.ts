@@ -5,12 +5,14 @@ import { describe, expect, it } from "vitest";
 import {
   cleanJob,
   jobOf,
+  jobPlace,
   MAX_BOT_JOB_CHARS,
   NEEDS_A_JOB,
   setupMessage,
   withJob,
   writeJob,
 } from "../src/bot-job.ts";
+import { instructionOf } from "../src/instructions.ts";
 import { createBridgeSession } from "../src/bridge.ts";
 import { GUIDES_SECTION, withSection } from "../src/guides.ts";
 import { AccountsGateway, accountsClient } from "./accounts-fake.ts";
@@ -190,6 +192,99 @@ describe("F-627: the job in Settings", () => {
       }),
     ).rejects.toThrow("made for another gateway");
     client.stop();
+  });
+});
+
+/** A bot's own instructions as the Instructions page's "How it works" field writes them: paragraphs. */
+const PARAGRAPHS =
+  "Answer in short lines.\nNever guess a date.\n\nKeep a list of what I asked for,\n  and check it each morning.\n";
+
+describe("F-627: the job is the first paragraph under its heading, and nothing more", () => {
+  it("F-627: Settings' writes on a file of plain paragraphs are kept, read back, and change only the job", async () => {
+    const { client, fake } = await accountsClient();
+    const viewer = createBridgeSession(client);
+    await client.createBot({ ...input, job: JOB });
+    fake.files.get("viral")!.set("AGENTS.md", PARAGRAPHS);
+    const read = await viewer.apply({ type: "readBotJob", botId: "viral" });
+    expect(read.job).toBeNull();
+    const set = (job: string) =>
+      viewer.apply({ type: "setBotJob", botId: "viral", job, stamp: read.stamp });
+    expect(await set("Plans my week.")).toEqual({ job: "Plans my week." });
+    const first = fake.files.get("viral")!.get("AGENTS.md")!;
+    expect(first).toBe(`# Agent purpose\n\nPlans my week.\n\n${PARAGRAPHS}`);
+    expect((await viewer.apply({ type: "readBotJob", botId: "viral" })).job).toBe("Plans my week.");
+    expect(await set("Waters the plants.")).toEqual({ job: "Waters the plants." });
+    const second = fake.files.get("viral")!.get("AGENTS.md")!;
+    expect(second).toBe(`# Agent purpose\n\nWaters the plants.\n\n${PARAGRAPHS}`);
+    expect(second.endsWith(PARAGRAPHS)).toBe(true);
+    // What the Instructions page shows of the file: the job, then the bot's own text, whole.
+    const shown = instructionOf(
+      { agentId: "viral", file: { name: "AGENTS.md", content: second, hash: "a".repeat(64) } },
+      "viral",
+      "AGENTS.md",
+    );
+    expect(shown.text).toBe(second);
+    client.stop();
+  });
+
+  it("F-627: with several paragraphs under the heading, the job is the first, and a write leaves the others byte for byte", () => {
+    const file = `# Agent purpose\n\nPlans the garden\nand its beds.\n\nSomeone's second paragraph.\n\n\nAnd a third.\n# Pip\nBe kind.\n`;
+    expect(jobOf(file)).toBe("Plans the garden and its beds.");
+    expect(withJob(file, "Waters the plants.")).toBe(
+      `# Agent purpose\n\nWaters the plants.\n\nSomeone's second paragraph.\n\n\nAnd a third.\n# Pip\nBe kind.\n`,
+    );
+  });
+
+  it("F-627: every shape of the file round-trips, keeps every other byte, and a second write of the same job changes nothing", () => {
+    const shapes: Record<string, string> = {
+      "no heading": TEMPLATE,
+      "plain paragraphs": PARAGRAPHS,
+      "an empty file": "",
+      "the heading and nothing under it": "# Agent purpose",
+      "the heading and blank lines": "# Agent purpose\n\n\n",
+      "the heading, then a heading": "# Agent purpose\n# Pip\nBe kind.\n",
+      "the heading, then a comment": "# Agent purpose\n\n<!-- kept -->\nBe kind.\n",
+      "the heading and a job": `# Agent purpose\n\nOld job.\n\n${PARAGRAPHS}`,
+      "the guides section first": withSection(PARAGRAPHS),
+      "the guides section, then a job": withSection(`# Agent purpose\n\nOld job.\n\n${PARAGRAPHS}`),
+      "a byte-order mark": `\uFEFF${PARAGRAPHS}`,
+      "a byte-order mark and a job": `\uFEFF# Agent purpose\n\nOld job.\n\nBe kind.\n`,
+      "line ends of \\r\\n": "Be kind.\r\n\r\nAlways.\r\n",
+      "line ends of \\r\\n and a job":
+        "# Agent purpose\r\n\r\nOld job.\r\n\r\nBe kind.\r\nAlways.\r\n",
+    };
+    for (const [shape, file] of Object.entries(shapes)) {
+      const once = withJob(file, JOB);
+      expect(jobOf(once), shape).toBe(JOB);
+      expect(withJob(once, JOB), shape).toBe(once);
+      const place = jobPlace(file);
+      if (place?.paragraph) {
+        // Only the paragraph changes.
+        expect(once, shape).toBe(
+          file.slice(0, place.paragraph.start) + JOB + file.slice(place.paragraph.end),
+        );
+      } else if (place) {
+        expect(once.startsWith(file.slice(0, place.headingEnd)), shape).toBe(true);
+        expect(once.endsWith(file.slice(place.headingEnd)), shape).toBe(true);
+      } else {
+        // Added whole, and the file's own text after it is all there.
+        const added = once.indexOf("# Agent purpose");
+        expect(once.slice(0, added).replace(/\r?\n$/, ""), shape).toBe(
+          file.slice(0, added).replace(/\r?\n$/, ""),
+        );
+        expect(once.endsWith(file.slice(added)), shape).toBe(true);
+      }
+      // A second, other job changes the job alone.
+      const twice = withJob(once, "Plans my week.");
+      expect(twice, shape).toBe(once.replace(JOB, "Plans my week."));
+    }
+    expect(withJob("Be kind.\r\n\r\nAlways.\r\n", JOB)).toBe(
+      `# Agent purpose\r\n\r\n${JOB}\r\n\r\nBe kind.\r\n\r\nAlways.\r\n`,
+    );
+    expect(withJob(`\uFEFF${PARAGRAPHS}`, JOB)).toBe(
+      `\uFEFF# Agent purpose\n\n${JOB}\n\n${PARAGRAPHS}`,
+    );
+    expect(withJob("# Agent purpose\n# Pip\n", JOB)).toBe(`# Agent purpose\n\n${JOB}\n\n# Pip\n`);
   });
 });
 

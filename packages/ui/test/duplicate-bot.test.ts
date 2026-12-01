@@ -38,6 +38,7 @@ const source = (over: Partial<BotCopySource> = {}): BotCopySource => ({
   toolsTooLarge: false,
   limitsLeftOut: [],
   files: { "AGENTS.md": { state: "present", lines: 2 }, "SOUL.md": { state: "present", lines: 1 } },
+  job: "Plans the garden.",
   routines: ["Weekly plan", "Sunday reminder"],
   routinesOmitted: 0,
   route: false,
@@ -327,5 +328,11 @@ describe("F-048 the dialog never stays at Duplicating… after the accounts chan
     expect(sourceAfterAccountChange(own, fresh, false)).toBe(fresh);
     expect(sourceAfterAccountChange(own, fresh, true)).toBe(own);
     expect(sourceAfterAccountChange(own, null, false)).toBe(own);
+  });
+});
+
+describe("F-627 F-048 the copy's job", () => {
+  it("F-627 its row reads as a person says it", () => {
+    expect(rowLabel({ key: "job" }, "Pip copy")).toBe("What it's for");
   });
 });

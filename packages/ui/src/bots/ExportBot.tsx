@@ -23,6 +23,7 @@ import {
   EXPORT_WARNING,
   exportFacts,
   exportFileLine,
+  HIDE,
   HOLDS_HEADING,
   INSTRUCTION_NAMES,
   instructionFileLine,
@@ -30,9 +31,11 @@ import {
   NEVER_LINES,
   saveView,
   shownBytesKey,
+  SHOW,
   WAITING_SAVE,
   type SaveView,
 } from "./file-words.ts";
+import { JOB_ROW } from "./JobRow.tsx";
 import { Note, Wait } from "./parts.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 
@@ -86,6 +89,8 @@ export function ExportBot({
   const [phase, setPhase] = useState<Phase>({ at: "reading" });
   const [chosen, setChosen] = useState<Set<"AGENTS.md" | "SOUL.md">>(() => new Set());
   const [said, setSaid] = useState("");
+  // What the bot is for, as the file will hold it: its text behind Show.
+  const [jobShown, setJobShown] = useState(false);
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
@@ -132,6 +137,7 @@ export function ExportBot({
       picture: read.picture?.kind === "inline" && picture ? read.picture.url : null,
       model: read.model,
       effort: read.effort,
+      job: read.job,
       instructions: Object.fromEntries(
         [...chosen].flatMap((name) => {
           const file = read.files[name];
@@ -274,6 +280,26 @@ export function ExportBot({
               </dd>
             </div>
           ))}
+          <div data-testid="export-job">
+            <dt>{JOB_ROW}</dt>
+            <dd>
+              {read.job === null ? (
+                "None"
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="link-button"
+                    aria-expanded={jobShown}
+                    onClick={() => setJobShown((was) => !was)}
+                  >
+                    {jobShown ? HIDE : SHOW}
+                  </button>
+                  {jobShown && <span className="b-export-job">{read.job}</span>}
+                </>
+              )}
+            </dd>
+          </div>
         </dl>
         <h3 className="b-group">{CHOOSE_HEADING}</h3>
         <ul className="b-copy-checks" data-testid="export-files">
