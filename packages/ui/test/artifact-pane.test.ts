@@ -125,7 +125,7 @@ describe("F-307: what body a handed-over file's bytes get", () => {
     expect(metaLine(pdf)).toBe("PDF · 861 B");
     expect(metaLine({ name: "disk-report.md", mimeType: null, sizeBytes: null })).toBe("Markdown");
     expect(typeWords("trail-photos.zip", "application/zip")).toBe("ZIP archive");
-    expect(typeWords("blob.bin", null)).toBe("File");
+    expect(typeWords("blob.bin", null)).toBe("BIN file");
     expect(languageOf("job.py", null)).toBe("python");
     expect(languageOf("data", "application/json")).toBe("json");
     expect(languageOf("reviews.txt", "text/plain")).toBeNull();
