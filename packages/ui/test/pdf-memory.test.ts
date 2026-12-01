@@ -239,5 +239,7 @@ describe("#1370 F-307: what the follow-ups of #1523 asked", () => {
     expect(contentDigest(a)).not.toBe(contentDigest(b));
     expect(contentDigest(a)).toBe(contentDigest(new Uint8Array([1, 2, 3, 4])));
     expect(contentDigest(a).startsWith("4:")).toBe(true);
+    // The same bytes in another order are another file too.
+    expect(contentDigest(new Uint8Array([4, 3, 2, 1]))).not.toBe(contentDigest(a));
   });
 });
