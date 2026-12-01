@@ -1,0 +1,123 @@
+/* A picture that zooms and pans in its frame (F-117; ZoomView.tsx): drawn at its own size and
+   scaled from its top left corner, so the frame decides nothing about its size. */
+.zoom-frame {
+  position: relative;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.zoom-frame > .zoom-picture {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  margin: 0;
+  transform-origin: 0 0;
+  cursor: zoom-in;
+  user-select: none;
+}
+
+.zoom-frame[data-zoomed] > .zoom-picture {
+  cursor: zoom-out;
+}
+
+.zoom-frame[data-pannable] > .zoom-picture {
+  cursor: grab;
+}
+
+.zoom-frame[data-dragging] > .zoom-picture {
+  cursor: grabbing;
+}
+
+/* A step from a key or a button eases; under reduced motion the app's own rule removes it. */
+.zoom-frame > .zoom-picture[data-eased] {
+  transition: transform var(--dur-quick) var(--ease-out);
+}
+
+/* The zoom, Fit and Actual size, in one small pill. */
+.zoom-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+
+.zoom-level {
+  min-width: 5ch;
+  padding: 0 6px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.zoom-controls button {
+  height: 100%;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.zoom-controls button:hover {
+  background: var(--bg-hover);
+}
+
+.zoom-controls button[aria-pressed="true"] {
+  background: var(--bg-selected);
+}
+
+/* In the large view: the picture fills the space under the bar, the zoom at its top left. A
+   click on the space around the picture closes the view, as the backdrop does. */
+.picture-viewer > .zoom-frame {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  cursor: zoom-out;
+}
+
+.picture-viewer-zoom {
+  position: absolute;
+  top: 12px;
+  left: 16px;
+}
+
+/* In the Work pane: the zoom at the picture's bottom right and More at its top right, shown on
+   hover, on keyboard focus, on touch and whenever the picture is zoomed in. At fit a touch still
+   scrolls the pane. */
+.zoom-body {
+  position: relative;
+}
+
+.zoom-body > .zoom-frame {
+  touch-action: pan-y;
+}
+
+.zoom-body > .zoom-frame[data-zoomed] {
+  touch-action: none;
+}
+
+.zoom-body > .zoom-controls {
+  position: absolute;
+  right: var(--space-2);
+  bottom: var(--space-2);
+  opacity: 0;
+}
+
+.zoom-body:hover > .zoom-controls,
+.zoom-body:focus-within > .zoom-controls,
+.zoom-body:has(> .zoom-frame[data-zoomed]) > .zoom-controls,
+[data-input="touch"] .zoom-body > .zoom-controls,
+.zoom-body:hover > .picture-more,
+.zoom-body:focus-within > .picture-more {
+  opacity: 1;
+}
