@@ -26,6 +26,7 @@ function refuseOverlap(fake: AccountsGateway) {
   };
 }
 
+const JOB = "Plans the garden and keeps its notes.";
 const FILE = {
   writtenBy: null,
   name: "Wren",
@@ -33,6 +34,7 @@ const FILE = {
   picture: null,
   model: "acme/dev-1",
   effort: "high",
+  job: null,
   instructions: {},
 };
 
@@ -50,7 +52,7 @@ describe("F-265: the import reads the gateway's models first", () => {
       target: client.state.connection.target,
       connectedAt: client.state.connection.connectedAt,
     };
-    const outcome = await client.importBot(writeBotFile(FILE), { stamp, name: "Wren" });
+    const outcome = await client.importBot(writeBotFile(FILE), { stamp, name: "Wren", job: JOB });
     if (outcome.kind !== "made") throw new Error(JSON.stringify(outcome));
     expect(outcome.plan.rows.find((row) => row.key === "model")?.status).toBe("written");
   });
@@ -70,7 +72,7 @@ describe("F-265: the import reads the gateway's models first", () => {
       target: client.state.connection.target,
       connectedAt: client.state.connection.connectedAt,
     };
-    expect(await client.importBot(writeBotFile(FILE), { stamp, name: "Wren" })).toEqual({
+    expect(await client.importBot(writeBotFile(FILE), { stamp, name: "Wren", job: JOB })).toEqual({
       kind: "not-sent",
       message:
         "Clawtrate couldn't read this gateway's models, so it can't check the file's model. Nothing was made.",
@@ -80,6 +82,7 @@ describe("F-265: the import reads the gateway's models first", () => {
     const outcome = await client.importBot(writeBotFile(FILE), {
       stamp,
       name: "Wren",
+      job: JOB,
       withoutModel: true,
     });
     if (outcome.kind !== "made") throw new Error(JSON.stringify(outcome));

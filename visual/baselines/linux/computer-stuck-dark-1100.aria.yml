@@ -100,13 +100,14 @@
       - text: Live
       - button "Open Juniper's browser full window"
       - button "Stop watching"
-      - paragraph: Juniper's browser, used by all of its tasks Your account · library.example
+      - paragraph:
+        - text: Juniper's browser, used by all of its tasks
+        - button "About Juniper's browser"
+        - text: Your account · library.example
       - list "Juniper's tabs":
         - listitem:
           - button "Your account library.example"
         - listitem:
           - button "Lending apps shelfwise.example"
-      - checkbox "Show live when I open Computer"
-      - text: Show live when I open Computer
   - status
 - status

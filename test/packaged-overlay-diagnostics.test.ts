@@ -1882,6 +1882,16 @@ describe("the Windows teardown", { timeout: 3 * STALL_MS }, () => {
       ["look 10000", "wait 200", "look 4900", "look default"],
       10_000,
       [
+        "the wait for the app's helpers to quit ran its 10 seconds: its last look at the process list did not finish in the time left (ETIMEDOUT)",
+      ],
+    ],
+    [
+      "a first look that runs out its own 5 seconds ends it early, with time left",
+      [6_000],
+      true,
+      ["look 10000", "look default"],
+      5_000,
+      [
         "the wait for the app's helpers to quit stopped early: the process list could not be read (ETIMEDOUT)",
       ],
     ],
