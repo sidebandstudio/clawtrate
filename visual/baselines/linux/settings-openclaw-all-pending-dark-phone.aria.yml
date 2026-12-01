@@ -38,14 +38,24 @@
             - text: gateway.projects.nativeGitHubSearch
             - button "About gateway.projects.nativeGitHubSearch"
             - text: Not set
+      - region "Media":
+        - heading "Media · 1 of 12 settings" [level=4]
+        - list:
+          - listitem:
+            - text: Largest file a bot takes, in MB
+            - button "About Largest file a bot takes, in MB"
+            - text: Restarts OpenClaw Waiting to be saved 1 to 500
+            - textbox "Largest file a bot takes, in MB":
+              - /placeholder: Set
+              - text: "40"
       - region "Browser":
         - heading "Browser · 1 of 14 settings" [level=4]
         - list:
           - listitem:
             - text: Close the browser's idle tabs
             - button "About Close the browser's idle tabs"
-            - text: Restarts OpenClaw Waiting to be saved
-            - switch "Close the browser's idle tabs"
+            - text: Restarts OpenClaw
+            - switch "Close the browser's idle tabs" [checked]
       - region "Memory":
         - heading "Memory · 1 of 40 settings" [level=4]
         - list:
@@ -75,7 +85,7 @@
     - text: 2 changes · Saving restarts OpenClaw. Conversations pick up where they left off; tasks a bot started stop and may need starting again.
     - button "Discard"
     - button "Save and restart"
-  - status: "Close the browser's idle tabs: Off, waiting to be saved"
+  - status: "Largest file a bot takes, in MB: 40, waiting to be saved"
 - region "Conversation":
   - button "Back to bots"
   - button "Otto, Disk almost full on the media box. Show details.": Otto
