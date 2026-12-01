@@ -483,7 +483,7 @@ test.describe("pdf viewer behaviour", () => {
     await expect(reader(page).getByRole("button", { name: "Find in this file" })).toBeFocused();
   });
 
-  test("F-307: the view stays where it is put while Find is still reading pages; reopened, Find finishes", async ({
+  test("F-307: the view stays where it is put while Find is still reading pages", async ({
     page,
   }) => {
     await openGuide(page);
@@ -492,7 +492,7 @@ test.describe("pdf viewer behaviour", () => {
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: 8 });
     const count = reader(page).locator(".find-count");
-    await page.keyboard.press("ControlOrMeta+f");
+    await reader(page).getByRole("button", { name: "Find in this file" }).click();
     const field = reader(page).getByRole("textbox", { name: "Find in this file" });
     await field.fill("blazes");
     await expect(count).toContainText("1 of", { timeout: 20_000 });
@@ -505,8 +505,20 @@ test.describe("pdf viewer behaviour", () => {
     expect(
       Math.abs((await scroll.evaluate((element) => element.scrollTop)) - put),
     ).toBeLessThanOrEqual(1);
-    // Closed half way through a search and opened again: it searches on to the end.
-    await field.fill("trailhead");
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+  });
+
+  test("F-307: Find closed half way through a search and opened again searches on to the end", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    await rest(page);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 8 });
+    const count = reader(page).locator(".find-count");
+    await reader(page).getByRole("button", { name: "Find in this file" }).click();
+    const field = reader(page).getByRole("textbox", { name: "Find in this file" });
+    await field.fill("blazes");
     await expect(count).toContainText("searching", { timeout: 20_000 });
     await field.press("Escape");
     await expect(reader(page).getByTestId("reader-find")).toHaveCount(0);
