@@ -3293,10 +3293,12 @@ describe("F-502 F-503: the CodeRabbit round's cases", () => {
 /**
  * Each earlier pin's records under the next pin, set here, and under this build's own, so the
  * cases hold whichever is current. The stand-in installs and reports the version its pins name.
+ * The next pin's records under 2026.11.12 are a build rolled back after the pin moved on (#1516).
  */
 const EARLIER = [
   { records: "2026.11.11", pin: "2026.11.12" },
   { records: "2026.11.10", pin: "2026.11.12" },
+  { records: "2026.11.13", pin: "2026.11.12" },
   { records: "2026.11.10", pin: INSTALL_OPENCLAW_VERSION },
   { records: "2026.11.11", pin: INSTALL_OPENCLAW_VERSION },
 ].filter(
@@ -3356,6 +3358,8 @@ describe("#1343: an OpenClaw Clawtrate set up under an earlier pin is still its 
     expect(INSTALL_OPENCLAW_VERSIONS).toContain(PINS.version);
     for (const shipped of ["2026.11.10", "2026.11.11", "2026.11.12"])
       expect(INSTALL_OPENCLAW_VERSIONS).toContain(shipped);
+    // The next pin is registered before the pin moves to it (#1516).
+    expect(INSTALL_OPENCLAW_VERSIONS).toContain("2026.11.13");
   });
 
   describe.each(EARLIER)("records naming $records, under a pin of $pin", ({ records, pin }) => {
