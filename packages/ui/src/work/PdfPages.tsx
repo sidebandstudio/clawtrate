@@ -296,8 +296,11 @@ export function PdfPageList({
         left: scroller.scrollLeft,
         top: scroller.scrollTop,
       };
+      // A jump's own scroll keeps the page asked for, kept by the jump; the place under the view
+      // is kept again once the person scrolls on from there.
+      const own = jumped.current === scroller.scrollTop;
       const at = placeRef.current;
-      if (at && restored.current)
+      if (at && restored.current && !own)
         keepPage(at.where, at.version, pageShare(keptScroll.current.layout, scroller.scrollTop));
       const end = atEnd(scroller);
       setView((now) =>
@@ -306,7 +309,7 @@ export function PdfPageList({
           : { ...now, top: scroller.scrollTop, end },
       );
       // The page asked for by number holds until the person scrolls on from where it put them.
-      if (jumped.current !== scroller.scrollTop) {
+      if (!own) {
         jumped.current = null;
         setAsked(null);
       }

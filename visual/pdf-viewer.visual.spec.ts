@@ -562,6 +562,13 @@ test.describe("pdf viewer behaviour", () => {
     await indicator(page).press("Enter");
     await page.waitForTimeout(300);
     await expect(indicator(page)).toHaveValue("2");
+    // The jump's own scroll, short of the page, doesn't keep the first page in its place: it
+    // reopens at the page asked for.
+    await reader(page).getByRole("button", { name: /^Back/ }).first().click();
+    await expect(reader(page)).toHaveCount(0);
+    await opener.click();
+    await expect(viewer(page)).toBeVisible({ timeout: 20_000 });
+    await expect(indicator(page)).toHaveValue("2");
   });
 
   test("F-307: a page's text is there to select and copy, as text only, near the view alone", async ({
