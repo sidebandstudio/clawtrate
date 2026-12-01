@@ -70,10 +70,12 @@
   object-fit: fill;
 }
 
-.pptx-table table {
+.pptx .pptx-table table {
   width: 100%;
   height: 100%;
+  margin: 0;
   border-collapse: collapse;
+  font-size: inherit;
 }
 
 .pptx-table :is(th, td) {
@@ -109,6 +111,8 @@
 .pptx .pptx-table :is(th, td) {
   color: inherit;
   background: none;
+  font-size: inherit;
+  line-height: 1.18;
 }
 
 .pptx .pptx-table th {

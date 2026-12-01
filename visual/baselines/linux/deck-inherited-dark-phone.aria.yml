@@ -33,7 +33,7 @@
     - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
     - button "Save route.csv": Save
     - status
-    - paragraph: Send the crew talk, the repairs report, the rota briefing and the old slides.
+    - paragraph: Send the crew talk, the repairs report, the rota briefing, the launch deck, the readings and the old slides.
     - toolbar "Message actions":
       - button "More"
     - paragraph: Here they are.
@@ -45,6 +45,12 @@
     - status
     - button "rota-briefing.pptx, Presentation, 15 KB. Open in the Work pane.": rota-briefing.pptx Presentation · 15 KB
     - button "Save rota-briefing.pptx": Save
+    - status
+    - button "volunteers-launch.pptx, Presentation, 183 KB. Open in the Work pane.": volunteers-launch.pptx Presentation · 183 KB
+    - button "Save volunteers-launch.pptx": Save
+    - status
+    - button "gauge-readings.pptx, Presentation, 338 KB. Open in the Work pane.": gauge-readings.pptx Presentation · 338 KB
+    - button "Save gauge-readings.pptx": Save
     - status
     - button "old-slides.pptx, Presentation, 36 B. Open in the Work pane.": old-slides.pptx Presentation · 36 B
     - button "Save old-slides.pptx": Save
@@ -77,7 +83,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 9 of 10
+    - text: 9 of 12
     - button "Next file"
     - list "rota-briefing.pptx, 3 slides":
       - listitem "Slide 1 of 3":
