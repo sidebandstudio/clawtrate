@@ -197,7 +197,8 @@ export function QuietHoursRow({ announce }: { announce: (text: string) => void }
 /**
  * A task's own notification setting (F-367), in the Work pane's Details: its bot's own (shown
  * with what it is now), On or Off. Drawn and offered only for a task read from the gateway
- * connected now; otherwise shown with the bot's own and not offered.
+ * connected now whose ids the host keeps a setting for; otherwise shown with the bot's own and
+ * not offered.
  */
 export function TaskNotificationsRow({
   bot,

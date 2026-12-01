@@ -227,6 +227,27 @@ describe("quiet hours and a task's own setting, by their exact words", () => {
     expect(taskNotifyTarget({ ...otto, sessionId: null }, read, connection)).toBeNull();
   });
 
+  it("F-367 not offered for a task whose ids the host keeps no setting for", () => {
+    const at = (gatewayId: string) => ({ ...connection, gatewayId });
+    const readOn = (gatewayId: string) => ({ ...read, gatewayId });
+    // At their longest, in plain printable characters: offered.
+    const longKey = { key: "k".repeat(256), sessionId: "s".repeat(256) };
+    expect(taskNotifyTarget(longKey, read, connection)).not.toBeNull();
+    expect(taskNotifyTarget(otto, readOn("g".repeat(128)), at("g".repeat(128)))).not.toBeNull();
+    // Longer, or with a space, a quote, a backslash, a control character or one past plain ASCII:
+    // not offered, as the host would refuse it.
+    expect(taskNotifyTarget({ ...longKey, key: "k".repeat(257) }, read, connection)).toBeNull();
+    expect(
+      taskNotifyTarget({ ...longKey, sessionId: "s".repeat(257) }, read, connection),
+    ).toBeNull();
+    expect(taskNotifyTarget(otto, readOn("g".repeat(129)), at("g".repeat(129)))).toBeNull();
+    for (const odd of ["disk space", 'disk"space', "disk\\space", "disk\tspace", "café"]) {
+      expect(taskNotifyTarget({ ...otto, key: `agent:otto:${odd}` }, read, connection)).toBeNull();
+      expect(taskNotifyTarget({ ...otto, sessionId: `s-${odd}` }, read, connection)).toBeNull();
+      expect(taskNotifyTarget(otto, readOn(`g-${odd}`), at(`g-${odd}`))).toBeNull();
+    }
+  });
+
   it("F-367 the choice drawn is the one kept for that gateway, task and session; else the bot's own", () => {
     const target = { gatewayId: "g1", taskKey: "agent:otto:disk", sessionId: "s-1" };
     expect(taskNotifyChoice(ON, target)).toBe("bot");

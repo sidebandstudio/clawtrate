@@ -3,6 +3,8 @@
 // notification opens.
 
 import {
+  MAX_NOTIFY_GATEWAY_ID_CHARS,
+  MAX_NOTIFY_TASK_ID_CHARS,
   MAX_TASK_NOTIFY_CHOICES,
   type ClawtrateState,
   type ClockTime,
@@ -84,8 +86,16 @@ export function parseClockText(text: string): ClockTime | null {
 }
 
 /**
+ * Whether the host keeps a task's own setting for this gateway identity, task key or session id:
+ * up to `max` printable characters, none a quote, a backslash or a space (its `parseNotifyId`).
+ */
+const keptId = (id: string, max: number) =>
+  id.length <= max && /^[\x21\x23-\x5b\x5d-\x7e]+$/.test(id);
+
+/**
  * The task a choice of its own is made for: on the gateway connected now, by its identity, when
- * the row on screen was read on this connection; null otherwise (not offered).
+ * the row on screen was read on this connection and the host keeps a setting for its ids; null
+ * otherwise (not offered).
  */
 export function taskNotifyTarget(
   task: Pick<Task, "key" | "sessionId">,
@@ -93,7 +103,11 @@ export function taskNotifyTarget(
   connection: Pick<ConnectionState, "status" | "gatewayId" | "target" | "connectedAt">,
 ): NotifyTask | null {
   const gatewayId = liveRead(read, connection)?.gatewayId ?? null;
-  return gatewayId === null || !task.sessionId
+  return gatewayId === null ||
+    !task.sessionId ||
+    !keptId(gatewayId, MAX_NOTIFY_GATEWAY_ID_CHARS) ||
+    !keptId(task.key, MAX_NOTIFY_TASK_ID_CHARS) ||
+    !keptId(task.sessionId, MAX_NOTIFY_TASK_ID_CHARS)
     ? null
     : { gatewayId, taskKey: task.key, sessionId: task.sessionId };
 }
