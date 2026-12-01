@@ -120,6 +120,7 @@ export function botCopyCommands(params: BotCopyParams) {
         "AGENTS.md": { state: "present", lines: 12 },
         "SOUL.md": { state: "present", lines: 3 },
       },
+      job: "Plans the week with the household and keeps the lists short.",
       routines: botId === "pip" ? ["Weekly plan", "Sunday reminder"] : [],
       routinesOmitted: 0,
       route: botId === "marlow",
@@ -278,6 +279,7 @@ export function botCopyCommands(params: BotCopyParams) {
           },
           "SOUL.md": { state: "present", text: "Patient and practical.\n", lines: 1 },
         },
+        job: from.job,
       };
       return Promise.resolve(read);
     }
