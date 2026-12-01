@@ -870,6 +870,8 @@ export type BridgeCommand =
       name: string;
       copy: CopyItem[];
       account?: string | null;
+      /** What the copy is for: written as New bot writes a job, and read back. */
+      job: string;
     }
   /** Check again: the copy's rows read again, nothing written. */
   | { type: "checkBotCopy"; plan: CopyPlan }
@@ -893,6 +895,8 @@ export type BridgeCommand =
       name: string;
       /** The person chose to go on without the file's model, the models unread. */
       withoutModel?: boolean;
+      /** What the new bot is for, as the review's field has it. */
+      job: string;
     };
 
 /**
@@ -2812,6 +2816,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: readStampOf(command.stamp),
         name: shortText(command.name, MAX_SHOWN_NAME_CHARS, "name"),
         ...(command.withoutModel === undefined ? {} : { withoutModel: flag(command.withoutModel) }),
+        job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job"),
       };
     case "duplicateBot": {
       if (!Array.isArray(command.copy) || command.copy.length > COPY_ITEMS.length)
@@ -2826,6 +2831,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.account === undefined
           ? {}
           : { account: nullable(command.account, (v) => id(v, "account")) }),
+        job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job"),
       };
     }
     case "checkBotCopy":
@@ -3786,6 +3792,7 @@ class ViewerSession implements BridgeSession {
             stamp: command.stamp,
             name: command.name,
             ...(command.withoutModel === true ? { withoutModel: true } : {}),
+            job: command.job,
           },
           { owner },
         );
@@ -3798,6 +3805,7 @@ class ViewerSession implements BridgeSession {
             name: command.name,
             copy: command.copy,
             ...(command.account === undefined ? {} : { account: command.account }),
+            job: command.job,
           },
           { owner },
         );
