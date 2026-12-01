@@ -85,32 +85,35 @@ export function ReaderCompare({
     generation.current += 1;
     const mine = generation.current;
     setStage({ kind: "reading", with: choice });
-    void readArtifact(bridge, steppedRequest(request, choice), () => mine === generation.current)
-      .then((phase) => {
-        // Answered after the person moved on: dropped.
-        if (mine !== generation.current || !phase) return;
-        const other = choice.file.name;
-        if (phase.status !== "content")
-          return setStage({ kind: "cannot", with: choice, words: COMPARE_WORDS.failed(other) });
-        if ((phase.body !== "markdown" && phase.body !== "code") || phase.preview === null)
-          return setStage({ kind: "cannot", with: choice, words: COMPARE_WORDS.notText(other) });
-        const chosen: Side = { name: other, sentAt: choice.sentAt, text: phase.preview.text };
-        // The file sent first is on the − side; Swap changes it.
-        const [first, second] =
-          chosen.sentAt !== null && open.sentAt !== null && chosen.sentAt > open.sentAt
-            ? [open, chosen]
-            : [chosen, open];
-        setStage({
-          kind: "shown",
-          first,
-          second,
-          // Either file cut at the reader's bounds is too long to compare whole.
-          result:
-            phase.preview.cut || text === null
-              ? { status: "too-long" }
-              : compareTexts(first.text, second.text),
-        });
+    void readArtifact(
+      bridge,
+      steppedRequest(request, choice),
+      () => mine === generation.current,
+    ).then((phase) => {
+      // Answered after the person moved on: dropped.
+      if (mine !== generation.current || !phase) return;
+      const other = choice.file.name;
+      if (phase.status !== "content")
+        return setStage({ kind: "cannot", with: choice, words: COMPARE_WORDS.failed(other) });
+      if ((phase.body !== "markdown" && phase.body !== "code") || phase.preview === null)
+        return setStage({ kind: "cannot", with: choice, words: COMPARE_WORDS.notText(other) });
+      const chosen: Side = { name: other, sentAt: choice.sentAt, text: phase.preview.text };
+      // The file sent first is on the − side; Swap changes it.
+      const [first, second] =
+        chosen.sentAt !== null && open.sentAt !== null && chosen.sentAt > open.sentAt
+          ? [open, chosen]
+          : [chosen, open];
+      setStage({
+        kind: "shown",
+        first,
+        second,
+        // Either file cut at the reader's bounds is too long to compare whole.
+        result:
+          phase.preview.cut || text === null
+            ? { status: "too-long" }
+            : compareTexts(first.text, second.text),
       });
+    });
   };
 
   const swap = () =>

@@ -201,7 +201,8 @@ export function compareTexts(
     const out: Row[] = [];
     const into: Row[] = [];
     while (at < steps.length && steps[at] !== "same") {
-      if (steps[at] === "removed") out.push({ kind: "removed", text: a[i]!, left: ++i, parts: null });
+      if (steps[at] === "removed")
+        out.push({ kind: "removed", text: a[i]!, left: ++i, parts: null });
       else into.push({ kind: "added", text: b[j]!, right: ++j, parts: null });
       at += 1;
     }
