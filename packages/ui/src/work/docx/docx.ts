@@ -810,14 +810,20 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
 
   // The pictures inside the file, each only as a type a picture is drawn as, within its bound.
   const pictures: DocxDocument["pictures"] = [];
+  // Each entry read once, however often the text shows it: every read is charged to the budget.
+  const read = new Map<string, DocxPicture | null>();
   for (const target of builder.pictureTargets) {
-    let picture: DocxPicture | null = null;
-    try {
-      const data = await zip.read(target, MAX_PICTURE_BYTES);
-      const type = data && pictureTypeOf(data);
-      if (data && type) picture = { type, bytes: data };
-    } catch {
-      // Past its bound, or not what it says: not drawn.
+    let picture = read.get(target);
+    if (picture === undefined) {
+      picture = null;
+      try {
+        const data = await zip.read(target, MAX_PICTURE_BYTES);
+        const type = data && pictureTypeOf(data);
+        if (data && type) picture = { type, bytes: data };
+      } catch {
+        // Past its bound, or not what it says: not drawn.
+      }
+      read.set(target, picture);
     }
     if (!picture) builder.left.add("other-pictures");
     pictures.push(picture);

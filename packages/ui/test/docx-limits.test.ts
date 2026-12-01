@@ -276,3 +276,21 @@ describe("a Word document's notes", () => {
     expect(doc.pictures[0]?.bytes).toEqual(PNG);
   });
 });
+
+describe("a Word document's pictures", () => {
+  it("F-650: a picture shown many times is read once, so its copies don't spend the budget", async () => {
+    // Four megabytes that pack to almost nothing: read for each of 10 references, 40 would pass
+    // the 32 MiB budget and the later copies would be dropped.
+    const big = new Uint8Array(4 * 1_048_576);
+    big.set(PNG);
+    const files = docxFiles({
+      body: para(Array.from({ length: 10 }, () => picture("rPic1", "again", 4, 4)).join("")),
+      media: { "image1.png": big },
+      deflate,
+    });
+    const doc = await readDocx(zip(files));
+    expect(doc.pictures).toHaveLength(10);
+    expect(doc.pictures.every((each) => each?.bytes.length === big.length)).toBe(true);
+    expect(doc.left).toEqual([]);
+  }, 60_000);
+});
