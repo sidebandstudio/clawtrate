@@ -169,4 +169,36 @@ test.describe("ask about this behaviour", () => {
     await action(page).click();
     await expect(where(0)).toHaveText("line 3");
   });
+
+  test("#1370: a selection made before a file's colouring arrives survives it", async ({
+    page,
+  }) => {
+    // The colouring's code is held back until the selection is made, as on a slow machine.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(/\/assets\/highlight[^/]*\.js$/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await open(page);
+    await show(page, "disk_sizes.py", "code");
+    const view = reader(page).locator(".code-view");
+    await expect(view).not.toHaveAttribute("data-highlighted");
+    // One line: written again under it, the selection would keep only the line's number.
+    await selectLines(page, 2, 2);
+    await expect(action(page)).toBeVisible();
+    // The colouring arrives: it waits while the selection is live, and the passage is still offered.
+    const loaded = page.waitForEvent("requestfinished", (request) =>
+      /\/assets\/highlight[^/]*\.js$/.test(request.url()),
+    );
+    release();
+    await loaded;
+    await settle(page);
+    await expect(action(page)).toBeVisible();
+    expect(await page.evaluate(() => getSelection()?.toString() ?? "")).toContain("import shutil");
+    await action(page).click();
+    await expect(chips(page).first()).toContainText("line 2import shutil");
+    // The selection has ended: the lines are coloured now.
+    await expect(view).toHaveAttribute("data-highlighted", "true");
+  });
 });

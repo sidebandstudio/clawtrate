@@ -52,6 +52,7 @@ import type { ArtifactBody, Preview } from "./artifact.ts";
 import { collectBytes } from "./content.ts";
 import { downloadBytes } from "./download.ts";
 import { useAskAboutThis } from "./ask-about-this.tsx";
+import { whenNotSelecting } from "./selection-hold.ts";
 import { formatSize } from "./files-format.ts";
 import type { Line } from "./highlight.ts";
 import { formatJson } from "./json.ts";
@@ -782,11 +783,16 @@ function ArtifactBodyView({
   useEffect(() => {
     if (!shownAsCode || text === null) return;
     let live = true;
+    let cancel = () => {};
     void import("./highlight.ts").then(({ highlightLines }) => {
-      if (live) setColoured({ text, lines: highlightLines(text, language) });
+      if (!live) return;
+      const coloured = { text, lines: highlightLines(text, language) };
+      // Never under a live selection: it would lose the text it is in (`whenNotSelecting`).
+      cancel = whenNotSelecting(() => setColoured(coloured));
     });
     return () => {
       live = false;
+      cancel();
     };
   }, [shownAsCode, text, language]);
   const lines = coloured?.text === text ? coloured.lines : undefined;
