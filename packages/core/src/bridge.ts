@@ -3325,9 +3325,10 @@ class ViewerSession implements BridgeSession {
         // anything is written. The engine doesn't apply it: whoever calls the engine's
         // `changeGatewaySetting` another way applies `changeRefusal` first.
         {
-          // Only a switch or a choice is changed here: a value that is not `true`, `false` or a
-          // plain text or number is refused before anything is read; then one the setting's
-          // listed kind doesn't take, and the engine checks it against the fresh lookup's list.
+          // Only a switch, a choice or a number is changed here: a value that is not `true`,
+          // `false`, a plain text or a finite number is refused before anything is read; then one
+          // the setting's listed kind doesn't take, and the engine checks it against the fresh
+          // lookup's own list or bounds.
           const value: unknown = command.value;
           if (
             typeof value !== "boolean" &&
