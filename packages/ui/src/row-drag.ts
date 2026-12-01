@@ -84,17 +84,34 @@ type Pending = {
 /** What ends a press after Escape put its row back. */
 const RELEASE = ["pointerup", "pointercancel", "pointerdown"] as const;
 
+/** Whether a click came from this pointer, not from a key, a script or another pointer. */
+function fromPointer(click: MouseEvent, pointerId: number): boolean {
+  return click instanceof PointerEvent ? click.pointerId === pointerId : click.detail > 0;
+}
+
 /**
- * The release that ends a drag is not also a click on the row. Only that release's click, which
- * comes before any timer runs.
+ * The release that ends a drag is not also a click on the row: the next click from that pointer is
+ * held back, and any other click is the person's, a key's included. The pointer pressed again, or a
+ * timer after the release's own input, means its release made no click.
  */
-function swallowClick(): void {
+function swallowClick(pointerId: number): void {
+  const stop = () => {
+    window.removeEventListener("click", swallow, true);
+    window.removeEventListener("pointerdown", pressed, true);
+    clearTimeout(timer);
+  };
   const swallow = (click: MouseEvent) => {
+    if (!fromPointer(click, pointerId)) return;
     click.preventDefault();
     click.stopPropagation();
+    stop();
   };
-  window.addEventListener("click", swallow, { capture: true, once: true });
-  setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 0);
+  const pressed = (event: globalThis.PointerEvent) => {
+    if (event.pointerId === pointerId) stop();
+  };
+  window.addEventListener("click", swallow, true);
+  window.addEventListener("pointerdown", pressed, true);
+  const timer = setTimeout(stop, 0);
 }
 
 /**
@@ -216,7 +233,7 @@ export function useRowDrag(options: {
         const active = press.active;
         end();
         if (!active) return;
-        swallowClick();
+        swallowClick(press.pointerId);
         if (at?.over) latest.current.onDrop(id, group, at.over, at.before);
       };
       const cancel = (event: globalThis.PointerEvent) => {
@@ -234,7 +251,7 @@ export function useRowDrag(options: {
           if (event.type !== "pointerdown" && event.pointerId !== press.pointerId) return;
           detach.current?.();
           detach.current = null;
-          if (event.type === "pointerup") swallowClick();
+          if (event.type === "pointerup") swallowClick(press.pointerId);
         };
         for (const type of RELEASE) window.addEventListener(type, released);
         detach.current = () => {

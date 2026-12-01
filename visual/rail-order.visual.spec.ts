@@ -178,6 +178,49 @@ test.describe("your order, desktop", () => {
     await expect(marlow).toHaveAttribute("aria-current", "true");
   });
 
+  test("F-624: a drop whose release makes no click holds back only that pointer's click: a key's activation elsewhere, before any timer runs, opens its bot", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    // Controlled ordering: the drag, its release and both clicks are dispatched in one task, so no
+    // timer runs between them. Chromium sends no click for a release when the pressed row has left
+    // the page. Its click for a key's activation has pointer id -1 and detail 0. Each dispatch says
+    // whether its click went through.
+    const through = await page.evaluate(() => {
+      const row = (name: string) =>
+        [...document.querySelectorAll<HTMLElement>('[data-testid="bot-list"] button.bot')].find(
+          (button) => button.getAttribute("aria-label")!.startsWith(name),
+        )!;
+      const marlow = row("Marlow");
+      const from = marlow.getBoundingClientRect();
+      const to = row("Otto").getBoundingClientRect();
+      const x = from.left + from.width / 2;
+      const y = from.top + from.height / 2;
+      const fire = (target: HTMLElement, type: string, init: PointerEventInit) =>
+        target.dispatchEvent(
+          new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, ...init }),
+        );
+      const mouse = { pointerId: 1, pointerType: "mouse", isPrimary: true, button: 0, clientX: x };
+      fire(marlow, "pointerdown", { ...mouse, buttons: 1, clientY: y });
+      fire(marlow, "pointermove", { ...mouse, buttons: 1, clientY: y + 8 });
+      fire(marlow, "pointermove", { ...mouse, buttons: 1, clientY: to.top + 6 });
+      fire(marlow, "pointerup", { ...mouse, buttons: 0, clientY: to.top + 6 });
+      return {
+        key: fire(row("Juniper"), "click", { pointerId: -1, pointerType: "", detail: 0 }),
+        pointer: fire(marlow, "click", { pointerId: 1, pointerType: "mouse", detail: 1 }),
+      };
+    });
+    // The key's activation went through and opened Juniper; a click from the dragged pointer was
+    // held back and didn't open Marlow; the drop put Marlow before Otto.
+    expect(through).toEqual({ key: true, pointer: false });
+    await settle(page);
+    await expect
+      .poll(() => listOrder(page))
+      .toEqual(["Marlow", ...LIST.filter((name) => name !== "Marlow")]);
+    await expect(bot(page, "Juniper")).toHaveAttribute("aria-current", "true");
+    await expect(bot(page, "Marlow")).not.toHaveAttribute("aria-current");
+  });
+
   test("F-624: Move up and Move down in the row's menu, said with the bot's new place; Move up at the top does nothing and says so", async ({
     page,
   }) => {
