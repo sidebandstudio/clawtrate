@@ -14,7 +14,7 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { composedText, quotesRefusal } from "../src/Composer.tsx";
+import { composedText, leadingCommand, quotesRefusal } from "../src/Composer.tsx";
 import {
   addQuote,
   onQuotes,
@@ -139,6 +139,35 @@ describe("Ask about this", () => {
     );
     expect(quotesRefusal([command], [])).toBeNull();
     expect(quotesRefusal([skill], [quote])).toBeNull();
+  });
+
+  it("treats a command typed by hand as one chosen from the menu: first on its own line, and refused when it reads only its first line (#1513)", () => {
+    const quote = passage("Photos: 212 GB", "line 3");
+    // Typed with its words on the same line and more lines after.
+    expect(composedText([], [quote], "/skill summarize Shorter\nand clearer")).toBe(
+      '/skill summarize Shorter\n\n> Quoting "disk-report.md", line 3:\n> Photos: 212 GB\n\nand clearer',
+    );
+    expect(splitQuotes(composedText([], [quote], "/weather"))).toEqual({
+      command: "/weather",
+      quotes: [quote],
+      words: "",
+    });
+    // The menu's rows tell a typed command's kind.
+    const rows = [
+      { kind: "command", name: "status", insert: "/status", description: null },
+      { kind: "skill", name: "weather", insert: "/weather", description: null },
+    ] as MenuRow[];
+    const refused =
+      "This command doesn't take quotes. Remove the command or the quotes to send it.";
+    expect(quotesRefusal([], [quote], "/status", rows)).toBe(refused);
+    expect(quotesRefusal([], [quote], "  /status now please", rows)).toBe(refused);
+    expect(quotesRefusal([], [quote], "/weather Lisbon", rows)).toBeNull();
+    expect(quotesRefusal([], [quote], "/skill summarize", null)).toBeNull();
+    // Not yet known: the composer reads the menu before it sends.
+    expect(leadingCommand([], "/status", null)?.kind).toBe("unknown");
+    // Words that only mention a command are words.
+    expect(leadingCommand([], "What does /status say?", rows)).toBeNull();
+    expect(quotesRefusal([], [quote], "What does /status say?", rows)).toBeNull();
   });
 
   it("keeps passages with the task and the gateway they were made in", () => {
