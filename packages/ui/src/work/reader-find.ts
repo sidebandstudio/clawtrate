@@ -176,8 +176,9 @@ export function findMatches(root: Element, needle: string, limit = MAX_FIND_MATC
 export function findCount(query: string, found: Found, current: number): string {
   if (!query) return "";
   if (found.ranges.length === 0) return "No matches";
-  const total = found.ranges.length.toLocaleString("en-US");
-  return `${current + 1} of ${found.more ? `the first ${total}` : total}`;
+  const count = (value: number) => value.toLocaleString("en-US");
+  const total = count(found.ranges.length);
+  return `${count(current + 1)} of ${found.more ? `the first ${total}` : total}`;
 }
 
 /** Said under the field when the reader draws only part of the file. */
