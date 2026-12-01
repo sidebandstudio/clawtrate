@@ -70,6 +70,7 @@ import {
   OPEN_TASK,
   fixtureBots,
   fixtureTasks,
+  MAIN_BOT,
   fixtureTranscripts,
   withTaskStates,
 } from "./data.ts";
@@ -991,6 +992,17 @@ export function createFixtureBridge(
   const accountParams = options.accounts ?? NO_ACCOUNT_PARAMS;
   const routineParams = options.routines ?? { state: "none" };
   const firstBotScene = name === "first-bot" || name === "first-bot-zero";
+  /** A task of Wren's, for `newbot=written`: someone wrote to it. */
+  const WREN_TASK = {
+    key: "agent:wren:list",
+    botId: "wren",
+    sessionId: "wren-list",
+    title: "This week's reading",
+    preview: "Start with the essay you saved on Monday.",
+    updatedAt: 0,
+    status: "done" as const,
+    unread: false,
+  };
   // The seeded bots' jobs, made up; `nojob=1` gives every bot none, as one made before #1444.
   const SEEDED_JOBS: Record<string, string> = {
     main: "Answers on the gateway's own channels.",
@@ -1006,6 +1018,58 @@ export function createFixtureBridge(
     fileParams.state === null
       ? initial
       : { ...initial, transcripts: withFileRuns(initial.transcripts, now, fileParams) };
+  // Juniper's main conversation after a request for a new bot (F-628): its main conversation, and
+  // for `made` and `written` the bot it made, Wren, with no conversation yet.
+  if (accountParams.newbot) {
+    const kind = accountParams.newbot;
+    const juniperMain = `agent:${MAIN_BOT}:main`;
+    const made = kind === "made" || kind === "written";
+    const wren = {
+      id: "wren",
+      name: "Wren",
+      emoji: null,
+      avatarUrl: null,
+      theme: null,
+      model: "openai/gpt-5.5",
+      isDefault: false,
+    };
+    state = {
+      ...state,
+      bots: made ? [...state.bots, wren] : state.bots,
+      tasksByBot: {
+        ...state.tasksByBot,
+        [MAIN_BOT]: [
+          {
+            key: juniperMain,
+            botId: MAIN_BOT,
+            sessionId: `${MAIN_BOT}-main`,
+            title: "Main",
+            preview: "Made Wren",
+            updatedAt: now - 60_000,
+            status: "done",
+            unread: false,
+            isMain: true,
+          },
+          ...(state.tasksByBot[MAIN_BOT] ?? []),
+        ],
+        ...(made ? { wren: kind === "written" ? [{ ...WREN_TASK, updatedAt: now }] : [] } : {}),
+      },
+      botRequests: [
+        {
+          botId: MAIN_BOT,
+          run: "run-new-bot",
+          stamp: gatewayStamp(state.connection),
+          status: made ? "made" : "refused",
+          name: "Wren",
+          job: "Keeps my reading list and tells me what to read next.",
+          made: made ? "wren" : null,
+          createdAt: made ? now - 60_000 : null,
+          reason: made ? null : "not-asked",
+          error: null,
+        },
+      ],
+    };
+  }
   // Every scene with bots has the gateway's accounts; the address can give it more access.
   if (state.bots.length > 0 || firstBotScene)
     state = withAccess(
@@ -1245,6 +1309,29 @@ export function createFixtureBridge(
       if (!job) throw new Error(NEEDS_A_JOB);
       jobs = { ...jobs, [command.botId]: job };
       return { job };
+    }
+    // Undo and Close of a Made line (F-628): the bot made goes, as the delete would take it.
+    if (command.type === "undoNewBot" || command.type === "dismissNewBot") {
+      sent.push(command);
+      const line = state.botRequests?.find((each) => each.run === command.run);
+      if (command.type === "dismissNewBot" || !line?.made) {
+        set({
+          ...state,
+          botRequests: (state.botRequests ?? []).filter((each) => each.run !== command.run),
+        });
+        return;
+      }
+      const madeId = line.made;
+      const { [madeId]: _gone, ...tasksByBot } = state.tasksByBot;
+      set({
+        ...state,
+        bots: state.bots.filter((bot) => bot.id !== madeId),
+        tasksByBot,
+        botRequests: (state.botRequests ?? []).map((each) =>
+          each.run === command.run ? { ...each, status: "undone" as const } : each,
+        ),
+      });
+      return;
     }
     // New bot's first message: sent as any message is, on the gateway New bot was read on.
     if (command.type === "sendSetupMessage") {

@@ -110,6 +110,11 @@ export type AccountParams = {
   job: string | null;
   /** Every bot has no job, as one made before #1444 has none. */
   nojob: boolean;
+  /**
+   * Juniper's main conversation after a request for a new bot (F-628): `made` (Wren made, with
+   * Open and Undo), `written` (made, and written to since), or `refused` (from a routine's run).
+   */
+  newbot: string | null;
   /** `refused`: New bot's first message is refused, so the conversation says it wasn't sent. */
   firstmsg: string | null;
   admin: string | null;
@@ -198,6 +203,7 @@ export function accountParams(params: URLSearchParams): AccountParams {
     create: params.get("create"),
     job: params.get("job"),
     nojob: params.get("nojob") === "1",
+    newbot: params.get("newbot"),
     firstmsg: params.get("firstmsg"),
     admin: params.get("admin"),
     bot: params.get("bot"),
@@ -275,6 +281,7 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   create: null,
   job: null,
   nojob: false,
+  newbot: null,
   firstmsg: null,
   admin: null,
   bot: null,

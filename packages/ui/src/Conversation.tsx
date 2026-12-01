@@ -47,6 +47,7 @@ import {
 import { AccessBar } from "./AccessBar.tsx";
 import { NameLine } from "./bots/NameLine.tsx";
 import { JobLine } from "./bots/JobLine.tsx";
+import { NewBotLines } from "./bots/NewBotLine.tsx";
 import { askWords, notAskedWords, type SetupAsk } from "./bots/setup-ask.ts";
 import { useClawtrateState, useCommand } from "./bridge.tsx";
 import { Avatar, Presence } from "./Avatar.tsx";
@@ -1559,6 +1560,7 @@ export function Conversation({
       {task?.isMain === true && !firstRun && !firstConversation && bot && (
         <JobLine bot={bot} connection={connection} />
       )}
+      {task?.isMain === true && !firstRun && bot && <NewBotLines bot={bot} />}
       {task && !firstRun && bot && interactive && (
         <Composer
           key={`composer:${connection.gatewayUrl ?? ""}:${task.key}`}

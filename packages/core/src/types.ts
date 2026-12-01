@@ -1,6 +1,7 @@
 // View models the interface renders. Gateway payloads are mapped into these in
 // mapping.ts and runs.ts; nothing outside core needs to know the wire shapes.
 
+import type { NewBotLine } from "./bot-requests.ts";
 import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { OpenClawUpdateState } from "./openclaw-update.ts";
 import type { DeviceRequestsState } from "./device-approval.ts";
@@ -749,6 +750,11 @@ export type ClawtrateState = {
    * when this connection has none to read.
    */
   botNameRecord?: { stamp: GatewayStamp; changes: NameRecordChange[] } | null;
+  /**
+   * Bots the Main Bot made with the person (`bot-requests.ts`): one line each in its conversation,
+   * "Made <Bot>" with Open and Undo, or why none was made. Absent until the first.
+   */
+  botRequests?: NewBotLine[];
   /**
    * Updating OpenClaw from Clawtrate (`openclaw-update.ts`): the run followed, the press being
    * sent, and why the gateway can't update itself. Absent until the first.

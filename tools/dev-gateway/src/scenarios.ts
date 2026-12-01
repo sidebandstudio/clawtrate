@@ -535,6 +535,40 @@ function answerText(ctx: PlanContext): ReplyStep[] {
   return [say(`Thanks. You answered:\n\n${lines.join("\n")}`)];
 }
 
+/**
+ * The answer to each of this turn's question cards, in order: the first value given for the
+ * card's question (`{status, answers: {answers: {<questionId>: [...]}}}`), or null.
+ */
+function answersInOrder(ctx: PlanContext): (string | null)[] {
+  return ctx.results
+    .filter((result) => result.name === "ask_user")
+    .map((result) => {
+      const parsed = lastResult({ ...ctx, results: [result] }, "ask_user");
+      const outer = (parsed?.answers ?? {}) as Record<string, unknown>;
+      const answers = (outer.answers ?? outer) as Record<string, unknown>;
+      const first = Object.values(answers)[0];
+      const value = Array.isArray(first) ? first[0] : first;
+      return parsed?.status === "answered" && typeof value === "string" ? value : null;
+    });
+}
+
+const NEW_BOT_NAME = {
+  id: "name",
+  header: "Name",
+  question: "What should the new bot be called?",
+  // The question tool takes two to four choices; every question also takes a typed answer.
+  options: [{ label: "Wren" }, { label: "Heron" }],
+};
+const NEW_BOT_JOB = {
+  id: "job",
+  header: "Job",
+  question: "What is it for?",
+  options: [
+    { label: "Keeps my reading list and tells me what to read next." },
+    { label: "Plans my week." },
+  ],
+};
+
 const ask = (questions: unknown[]): Step[] => [
   think("I need a decision from you before I go on."),
   tool("ask_user", { questions, timeoutSeconds: 600 }),
@@ -1329,6 +1363,26 @@ export const SCENARIOS: Scenario[] = [
       think("I will run a slow shell command."),
       exec(SHELL_COMMANDS.sleep(seconds)),
       afterExec("The slow command finished."),
+    ],
+  },
+  {
+    name: "make-bot",
+    phrase: "make me a new bot",
+    summary:
+      "As Clawtrate's guide tells a bot (#1444): asks the new bot's name, then what it's for, each with a question card, then writes the two lines to `NEW-BOT.md`.",
+    steps: () => [
+      tool("ask_user", { questions: [NEW_BOT_NAME], timeoutSeconds: 600 }),
+      tool("ask_user", { questions: [NEW_BOT_JOB], timeoutSeconds: 600 }),
+      {
+        kind: "tool-from",
+        build: (ctx) => {
+          // This directive's own two cards: the last two of the turn, whatever came before them.
+          const [name, job] = answersInOrder(ctx).slice(-2);
+          if (!name || !job) return say("No answer came back, so I asked for no bot.");
+          return tool("write", { path: "NEW-BOT.md", content: `Name: ${name}\nJob: ${job}\n` });
+        },
+      },
+      () => [say("I've asked Clawtrate to make it.")],
     ],
   },
   {

@@ -2401,6 +2401,85 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       ),
   },
   {
+    // Clawtrate's guide tells the Main Bot this (#1444); the scripted model plays it for any bot.
+    name: "a new bot asked for: two question cards, then the request block",
+    covers: ["#make-bot"],
+    run: async (h) => {
+      const key = await h.session("pip", "make-bot");
+      const view = await h.start("questions", key, "#make-bot");
+      const first = await question(h, key);
+      same(
+        rec((first.questions as JsonRecord[])[0]).questionId,
+        "name",
+        "the first card asks the name",
+      );
+      await answer(h, first, { name: ["Wren"] });
+      const second = rec(
+        (
+          await h
+            .op("questions")
+            .waitFor(
+              `a second question in ${key}`,
+              (e) =>
+                e.event === "question.requested" &&
+                rec(e.payload).sessionKey === key &&
+                rec(e.payload).id !== first.id,
+              30_000,
+            )
+        ).payload,
+      );
+      same(
+        rec((second.questions as JsonRecord[])[0]).questionId,
+        "job",
+        "the second card asks the job",
+      );
+      const job = "Keeps my reading list and tells me what to read next.";
+      await answer(h, second, { job: [job] });
+      await h.wait(view);
+      // The two cards, as `askCall` expects one, each with its own answer; then the block's write.
+      const [nameArgs, jobArgs] = scriptedCalls("#make-bot", "pip")
+        .filter((call) => call.name === "ask_user")
+        .map((call) => call.arguments as { questions: { header: string; question: string }[] });
+      const card = (
+        args: { questions: { header: string; question: string }[] },
+        answers: Record<string, string[]>,
+      ): CallExpectation => {
+        const details = { status: "answered", answers: { answers } };
+        const value = Object.values(answers)[0]!.join(", ");
+        return {
+          name: "ask_user",
+          args,
+          isError: false,
+          content: [`${args.questions[0]!.header}: ${value}\n\n${toolJson(details)}`],
+          details,
+          title: `Ask User ${args.questions[0]!.question}`,
+        };
+      };
+      const block = `Name: Wren\nJob: ${job}\n`;
+      view.expectCalls([
+        card(nameArgs!, { name: ["Wren"] }),
+        card(jobArgs!, { job: [job] }),
+        {
+          name: "write",
+          args: { path: "NEW-BOT.md", content: block },
+          isError: false,
+          content: (texts: string[], where: string) =>
+            expect(
+              texts.length === 1 &&
+                texts[0]!.startsWith(`Successfully wrote ${block.length} bytes`),
+              `${where} text: ${texts.join(" ")}`,
+            ),
+          details: (details: JsonRecord | undefined, where: string) =>
+            same(typeof details?.changed, "boolean", `${where} changed`),
+          title: `Write to NEW-BOT.md (${block.length} chars)`,
+        },
+      ]);
+      view.expectEnd("final", "I've asked Clawtrate to make it.");
+      // Read back from the bot's workspace: `agents.files.get` takes only the starting files' names.
+      same(await workspaceFile(h, "pip", "NEW-BOT.md"), block, "the request block");
+    },
+  },
+  {
     name: "a question answered in free text",
     covers: ["#ask-text"],
     run: (h) =>

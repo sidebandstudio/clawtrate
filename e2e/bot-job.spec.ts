@@ -220,3 +220,54 @@ test("F-627: a bot made without a job: its conversation says so, Settings sets o
     .toContain(`What you're for: ${JOB}`);
   await expect(page.getByText(NO_REPLY_WRITTEN).first()).toBeVisible({ timeout: 90_000 });
 });
+
+test("F-628: a bot makes a bot with the person in its own main conversation: two question cards, Made, Open, and Undo", async () => {
+  const main = page.getByTestId("bot-list").getByRole("button", { name: /^Juniper\b/ });
+  await expect(main).toHaveCount(1, { timeout: 60_000 });
+  await main.click();
+  const composer = page.getByTestId("composer-input");
+  await expect(composer).toBeVisible({ timeout: 30_000 });
+  await composer.fill("#make-bot");
+  await composer.press("Enter");
+
+  // The bot asks with the gateway's own question cards: the name, then what it's for.
+  // A choice of a one-question card is its answer, sent at once.
+  for (const [question, answer] of [
+    ["What should the new bot be called?", "Wren"],
+    ["What is it for?", JOB],
+  ] as const) {
+    const card = page.getByRole("region", { name: `Juniper asks: ${question}` });
+    await expect(card).toBeVisible({ timeout: 60_000 });
+    await card.getByRole("radio", { name: answer, exact: true }).click();
+    await expect(card).toHaveCount(0, { timeout: 30_000 });
+  }
+
+  // Made, with Open and Undo; the bot is on the gateway with its job in its instructions.
+  const line = page.getByTestId("new-bot-line");
+  await expect(line).toContainText("Made Wren", { timeout: 90_000 });
+  const listed = async () =>
+    ((await admin.request<Listed>("agents.list", {})).agents ?? []).find((a) => a.name === "Wren")
+      ?.id;
+  await expect.poll(listed, { timeout: 30_000 }).toBeTruthy();
+  const wren = (await listed())!;
+  made.add(wren);
+  const agents = await admin.request<{ file: { content: string } }>("agents.files.get", {
+    agentId: wren,
+    name: "AGENTS.md",
+  });
+  expect(agents.file.content).toContain(`# Agent purpose\n\n${JOB}\n`);
+
+  // Open: Wren's conversation hasn't been asked, and nothing was sent to it on its own.
+  await line.getByRole("button", { name: "Open" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Wren hasn't been asked to set itself up yet." }),
+  ).toBeVisible({ timeout: 30_000 });
+  expect((await modelSaw(`agent:${wren}:main`)).user).toBeNull();
+
+  // Undo, back in the Main Bot's conversation: Wren goes, and Undo is gone.
+  await main.click();
+  await line.getByRole("button", { name: "Undo" }).click();
+  await expect(line).toContainText("Wren was removed.", { timeout: 60_000 });
+  await expect.poll(listed, { timeout: 30_000 }).toBeUndefined();
+  await expect(line.getByRole("button", { name: "Undo" })).toHaveCount(0);
+});

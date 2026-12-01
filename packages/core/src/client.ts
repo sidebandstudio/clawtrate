@@ -70,7 +70,14 @@ import {
   type CreatedBot,
   isCertainRefusal,
 } from "./accounts-engine.ts";
-import { BotNames, CLAIM_DELAY_MS, NAME_RECORD_KEY } from "./bot-names.ts";
+import { BotNames, CLAIM_DELAY_MS, NAME_RECORD_KEY, type RunStepFacts } from "./bot-names.ts";
+import {
+  judgeNewBot,
+  MAX_NEW_BOT_LINES,
+  newBotWrites,
+  undoRequest,
+  type NewBotLine,
+} from "./bot-requests.ts";
 import { saveBotLabel } from "./bot-label.ts";
 import { readInstructions, writeInstruction, type InstructionWrite } from "./instructions.ts";
 import {
@@ -81,6 +88,7 @@ import {
   type ModelList,
   type ModelRefresh,
   type OrderClear,
+  parseModelRef,
 } from "./accounts.ts";
 import {
   dismissCheckInSave,
@@ -2474,40 +2482,7 @@ export class ClawtrateClient {
     },
     // A run some of whose steps aren't kept is a run whose steps aren't known. A person's message
     // in the conversation after the run's own and before its end joined it as a steer.
-    runFacts: (sessionKey, runId) => {
-      const transcript = this.state.transcripts[sessionKey];
-      const run = transcript?.runs.find((each) => each.id === runId);
-      if (!transcript || !run) return { steps: null, steered: false, owner: false };
-      const anchor = run.anchorItemId
-        ? transcript.items.findIndex((item) => item.id === run.anchorItemId)
-        : -1;
-      // The run's own message (a keyed anchor, not merely where it is drawn), stored as the owner's.
-      const owner =
-        run.anchorKeyed === true && anchor !== -1 && transcript.items[anchor]!.owner === true;
-      const end = run.endedAt ?? Number.POSITIVE_INFINITY;
-      const steered =
-        anchor !== -1 &&
-        transcript.items
-          .slice(anchor + 1)
-          // An untimed input (a steer history marks, or any other) may be inside the run: it rules
-          // out direct attribution. A timed one counts only within the run's time: history's steer
-          // mark doesn't say which run, and a later run's steer isn't this one's.
-          .some(
-            (item) => item.role === "user" && (item.timestamp === null || item.timestamp <= end),
-          );
-      return {
-        steps:
-          run.omittedSteps === 0
-            ? run.steps.map((step) => ({
-                toolName: step.toolName,
-                args: step.argsText?.text ?? null,
-                ok: step.status === "done",
-              }))
-            : null,
-        steered,
-        owner,
-      };
-    },
+    runFacts: (sessionKey, runId) => this.runFactsOf(sessionKey, runId),
     missingScope: (error) => {
       this.noteMissingScope(error);
       return isMissingScope(error);
@@ -9958,6 +9933,190 @@ export class ClawtrateClient {
       throw new Error("Making a code for a phone needs admin access.");
   }
 
+  /**
+   * A run's steps as this device holds them, whether a person's message joined it, and whether its
+   * own message is stored as the owner's (`bot-names.ts`, `bot-requests.ts`). A run some of whose
+   * steps aren't kept is a run whose steps aren't known. A person's message in the conversation
+   * after the run's own and before its end joined it as a steer.
+   */
+  private runFactsOf(
+    sessionKey: string,
+    runId: string,
+  ): { steps: RunStepFacts[] | null; steered: boolean; owner: boolean } {
+    const transcript = this.state.transcripts[sessionKey];
+    const run = transcript?.runs.find((each) => each.id === runId);
+    if (!transcript || !run) return { steps: null, steered: false, owner: false };
+    const anchor = run.anchorItemId
+      ? transcript.items.findIndex((item) => item.id === run.anchorItemId)
+      : -1;
+    // The run's own message (a keyed anchor, not merely where it is drawn), stored as the owner's.
+    const owner =
+      run.anchorKeyed === true && anchor !== -1 && transcript.items[anchor]!.owner === true;
+    const end = run.endedAt ?? Number.POSITIVE_INFINITY;
+    const steered =
+      anchor !== -1 &&
+      transcript.items
+        .slice(anchor + 1)
+        // An untimed input (a steer history marks, or any other) may be inside the run: it rules
+        // out direct attribution. A timed one counts only within the run's time: history's steer
+        // mark doesn't say which run, and a later run's steer isn't this one's.
+        .some((item) => item.role === "user" && (item.timestamp === null || item.timestamp <= end));
+    return {
+      steps:
+        run.omittedSteps === 0
+          ? run.steps.map((step) => ({
+              toolName: step.toolName,
+              args: step.argsText?.text ?? null,
+              ok: step.status === "done",
+            }))
+          : null,
+      steered,
+      owner,
+    };
+  }
+
+  // A bot makes a bot (`bot-requests.ts`) --------------------------------------------------
+
+  /** One judgement of a run's request at a time, so one run never makes two bots. */
+  private newBotTurn: Promise<void> = Promise.resolve();
+
+  private newBotAfterRun(botId: string, sessionKey: string, runId: string): Promise<void> {
+    const turn = this.newBotTurn.then(() => this.judgeNewBotRun(botId, sessionKey, runId));
+    this.newBotTurn = turn.catch(() => undefined);
+    return turn;
+  }
+
+  private putNewBotLine(line: NewBotLine): void {
+    this.store.update((state) => ({
+      ...state,
+      botRequests: [
+        ...(state.botRequests ?? []).filter((each) => each.run !== line.run),
+        line,
+      ].slice(-MAX_NEW_BOT_LINES),
+    }));
+  }
+
+  /**
+   * A run of an open conversation ended: a request for a new bot among its steps is made, once,
+   * when the run's own bot wrote it in its own main conversation for the person's message sent from
+   * this device, nothing from outside came before it, and this connection has full control;
+   * otherwise one line says why nothing was made. A run already judged is never judged again.
+   */
+  private async judgeNewBotRun(botId: string, sessionKey: string, runId: string): Promise<void> {
+    if (runId.length > MAX_ID_CHARS) return;
+    if ((this.state.botRequests ?? []).some((line) => line.run === runId)) return;
+    const run = this.runFactsOf(sessionKey, runId);
+    if (!run.steps || !newBotWrites(run.steps)[0]?.request) return;
+    const stamp = gatewayStamp(this.state.connection);
+    const facts = await this.botNames.factsOf(sessionKey, runId);
+    if ((this.state.botRequests ?? []).some((line) => line.run === runId)) return;
+    // The owner's own message sent from another device, or one not read through: that device's.
+    if (this.runFactsOf(sessionKey, runId).owner && !facts?.sentHere) return;
+    const verdict = judgeNewBot({
+      // The steps the facts were read with; a run that couldn't be judged, by the steps held here.
+      steps: facts?.steps ?? run.steps,
+      facts,
+      // The run's own bot wrote in its own folder: only in its main conversation does it count.
+      own:
+        this.state.bots.some((each) => each.id === botId) && sessionKey === `agent:${botId}:main`,
+      control: this.state.connection.canAdmin && !this.options.readOnly,
+    });
+    if (!verdict) return;
+    const line: NewBotLine = {
+      botId,
+      run: runId,
+      stamp,
+      status: "refused",
+      name: verdict.request.name,
+      job: verdict.request.job,
+      made: null,
+      createdAt: null,
+      reason: null,
+      error: null,
+    };
+    if (verdict.kind === "refused") return this.putNewBotLine({ ...line, reason: verdict.reason });
+    this.putNewBotLine({ ...line, status: "making" });
+    // The gateway's default model, from a read of its accounts: they are read only once a screen
+    // needs them, so an app just started reads them now. Only a read that worked says none.
+    if (this.state.accounts.status !== "ready" || this.state.accounts.modelsStatus !== "ready")
+      await this.accounts.load().catch(() => {});
+    if (!sameStamp(gatewayStamp(this.state.connection), stamp)) return this.dismissNewBot(runId);
+    const accounts = this.state.accounts;
+    if (accounts.status !== "ready" || accounts.modelsStatus !== "ready")
+      return this.putNewBotLine({ ...line, reason: "unread" });
+    const ref = parseModelRef(accounts.defaultModel);
+    if (!ref) return this.putNewBotLine({ ...line, reason: "no-model" });
+    try {
+      // New bot's own create path, on the connection the run is on: the gateway chooses the
+      // account, as "Let the gateway choose" does, with its default model.
+      const created = await this.createBot(
+        {
+          name: verdict.request.name,
+          avatar: null,
+          account: null,
+          provider: ref.provider,
+          model: ref.model,
+          effort: null,
+          job: verdict.request.job,
+        },
+        stamp,
+      );
+      // The creation record Undo is held to: without it, Undo isn't offered.
+      const read = await this.readBotDelete(created.botId).catch(() => null);
+      this.putNewBotLine({
+        ...line,
+        status: "made",
+        made: created.botId,
+        createdAt: read?.createdAt ?? null,
+        error: created.missing.length > 0 ? (this.state.accounts.creation?.error ?? null) : null,
+      });
+      if (created.missing.length === 0) this.dismissBotCreation();
+    } catch (error) {
+      this.putNewBotLine({ ...line, reason: "refused", error: errorMessage(error) });
+    }
+  }
+
+  /** Whether anybody has written to a bot: a task besides its main conversation, or a message in it. */
+  private async botHasMessages(botId: string): Promise<boolean> {
+    const main = `agent:${botId}:main`;
+    if ((this.state.tasksByBot[botId] ?? []).some((task) => task.key !== main)) return true;
+    const history = asRecord(
+      await this.request("chat.history", { sessionKey: main, limit: 5 }),
+    )?.messages;
+    if (!Array.isArray(history)) throw new Error("The gateway didn't say what the bot was sent.");
+    return history.length > 0;
+  }
+
+  /**
+   * Undo of a bot a request made: the delete, with its checks, of exactly that bot (its id and
+   * creation record), only while nobody has written to it. Anything else changes nothing.
+   */
+  async undoNewBot(run: string, stamp: GatewayStamp): Promise<void> {
+    const line = (this.state.botRequests ?? []).find((each) => each.run === run);
+    if (!line?.made) throw new Error("That can no longer be undone.");
+    await this.requireSameGateway(stamp);
+    const written = await this.botHasMessages(line.made).catch(() => true);
+    const read = await this.readBotDelete(line.made);
+    const plan = undoRequest(line, read, written);
+    if ("error" in plan) return this.putNewBotLine({ ...line, error: plan.error });
+    this.putNewBotLine({ ...line, status: "undoing" });
+    const outcome = await this.deleteBot(plan.request);
+    if (outcome.kind === "answered" && !outcome.listed)
+      return this.putNewBotLine({ ...line, status: "undone" });
+    this.putNewBotLine({
+      ...line,
+      error: "message" in outcome ? outcome.message : "Clawtrate couldn't confirm it was removed.",
+    });
+  }
+
+  /** Close a Made line on this device. */
+  dismissNewBot(run: string): void {
+    this.store.update((state) => ({
+      ...state,
+      botRequests: (state.botRequests ?? []).filter((each) => each.run !== run),
+    }));
+  }
+
   // Deleting a bot (`bot-delete.ts`) ------------------------------------------------------
 
   /**
@@ -14748,8 +14907,10 @@ export class ClawtrateClient {
       this.scheduleHistory(key);
       // Only while a viewer has the task open: a task kept for its unsettled work reads nothing.
       const botId = botIdFromSessionKey(key);
-      if (botId && this.openSessions.has(key))
+      if (botId && this.openSessions.has(key)) {
         void this.botNames.afterRun(botId, key, payload.runId);
+        void this.newBotAfterRun(botId, key, payload.runId);
+      }
     }
   }
 
