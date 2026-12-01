@@ -111,9 +111,6 @@
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
-    - button "Previous file"
-    - text: 3 of 10
-    - button "Next file"
     - term: Name
     - definition: trail-photos.zip
     - term: Type

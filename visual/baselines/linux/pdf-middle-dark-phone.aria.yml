@@ -71,7 +71,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 7 of 7
+    - text: 5 of 5
     - button "Next file" [disabled]
     - list:
       - listitem "Page 1 of 40"

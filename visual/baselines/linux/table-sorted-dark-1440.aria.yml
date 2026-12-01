@@ -102,7 +102,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 7 of 7
+    - text: 5 of 5
     - button "Next file" [disabled]
     - tablist "View":
       - tab "Preview" [selected]

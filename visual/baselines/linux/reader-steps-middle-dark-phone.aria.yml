@@ -81,7 +81,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 7 of 10
+    - text: 5 of 8
     - button "Next file"
     - tablist "View":
       - tab "Preview" [selected]
