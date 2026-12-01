@@ -182,7 +182,14 @@ function ReaderFindBar({
   useEffect(() => {
     const body = bodyRef.current;
     if (!body) return;
-    const observer = new MutationObserver(() => search(queryRef.current));
+    const observer = new MutationObserver((records) => {
+      // The outline's own control and list opening and closing change none of the text.
+      const outline = (record: MutationRecord) =>
+        (record.target instanceof Element ? record.target : record.target.parentElement)?.closest(
+          ".reader-outline",
+        ) != null;
+      if (!records.every(outline)) search(queryRef.current);
+    });
     observer.observe(body, { childList: true, characterData: true, subtree: true });
     return () => observer.disconnect();
   }, [bodyRef, search]);
