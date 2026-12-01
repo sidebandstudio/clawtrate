@@ -225,7 +225,8 @@ export function readText(
       for (const item of value.items) {
         chars += item.str?.length ?? 0;
         if (items.length >= limits.items || chars > limits.chars) {
-          void reader.cancel().catch(() => {});
+          // pdf.js sends a stream's cancel to its worker only with an Error as the reason.
+          void reader.cancel(new Error("PDF text past its limit")).catch(() => {});
           return { content: { items, styles, lang }, cut: true };
         }
         items.push(item);
@@ -236,7 +237,7 @@ export function readText(
     done,
     cancel: () => {
       cancelled = true;
-      void reader.cancel().catch(() => {});
+      void reader.cancel(new Error(CLOSED)).catch(() => {});
     },
   };
 }

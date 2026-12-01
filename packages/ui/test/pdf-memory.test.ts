@@ -32,7 +32,9 @@ function textPage(chunks: Array<Array<{ str: string }>>) {
               styles: { f1: { fontFamily: "sans-serif" } },
             });
           },
-          cancel() {
+          // As pdf.js does: a cancel without an Error never reaches its worker.
+          cancel(reason: unknown) {
+            if (!(reason instanceof Error)) throw new Error("cancel must have a valid reason");
             seen.cancelled = true;
           },
         });
