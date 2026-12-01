@@ -22,7 +22,14 @@ import { PdfStrip } from "./PdfStrip.tsx";
 import type { PdfFindControl } from "./ReaderFind.tsx";
 import { ARTIFACT_WORDS } from "./artifact.ts";
 import { keepPage, keptPage, type PlaceWhere, type Top } from "./read-places.ts";
-import { heldPages, pageOfEnd, selectedPages, textGoes, type Selected } from "./pdf-selection.ts";
+import {
+  heldCopy,
+  heldPages,
+  pageOfEnd,
+  selectedPages,
+  textGoes,
+  type Selected,
+} from "./pdf-selection.ts";
 import type { PDFPageProxy } from "pdfjs-dist";
 import {
   MAX_CANVAS_PIXELS,
@@ -448,6 +455,34 @@ export function PdfPageList({
     document.addEventListener("selectionchange", onChange);
     return () => document.removeEventListener("selectionchange", onChange);
   }, [shown]);
+  // A selection longer than the text it may hold copies the held pages' text alone, within the
+  // budget: pages drawn near the view outside them have their text, and the native copy would
+  // take it too.
+  const heldRef = useRef(held);
+  useLayoutEffect(() => {
+    heldRef.current = held;
+  });
+  useEffect(() => {
+    const onCopy = (event: ClipboardEvent) => {
+      const scroller = scrollerRef.current;
+      const selection = document.getSelection();
+      const now = heldRef.current;
+      if (!scroller || !selection || selection.rangeCount === 0 || !now || now.whole) return;
+      const range = selection.getRangeAt(0);
+      if (!event.clipboardData || !range.intersectsNode(scroller)) return;
+      const pieces: Array<{ page: number; text: string }> = [];
+      for (const item of scroller.querySelectorAll<HTMLElement>(".pdf-page[data-page]")) {
+        const page = Number(item.dataset.page);
+        const layer = item.querySelector(".pdf-text");
+        if (page < now.from || page > now.to || !layer || !range.intersectsNode(layer)) continue;
+        pieces.push({ page, text: selectedIn(range, layer) });
+      }
+      event.clipboardData.setData("text/plain", heldCopy(pieces, now, MAX_PDF_HELD_TEXT_CHARS));
+      event.preventDefault();
+    };
+    document.addEventListener("copy", onCopy);
+    return () => document.removeEventListener("copy", onCopy);
+  }, []);
 
   const go = (index: number) => {
     const scroller = scrollerRef.current;
@@ -544,6 +579,24 @@ export function PdfPageList({
       </div>
     </>
   );
+}
+
+/** The part of `range` in one page's text layer, as text: its line ends as line breaks. */
+function selectedIn(range: Range, layer: Element): string {
+  const part = document.createRange();
+  part.selectNodeContents(layer);
+  if (range.compareBoundaryPoints(Range.START_TO_START, part) > 0)
+    part.setStart(range.startContainer, range.startOffset);
+  if (range.compareBoundaryPoints(Range.END_TO_END, part) < 0)
+    part.setEnd(range.endContainer, range.endOffset);
+  let text = "";
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) text += node.nodeValue ?? "";
+    else if (node.nodeName === "BR") text += "\n";
+    node.childNodes.forEach(walk);
+  };
+  walk(part.cloneContents());
+  return text;
 }
 
 /** Whether a scroll that can move is at its end. */
