@@ -28,9 +28,13 @@ import {
   RIDGE_CLIP_WEBM,
   toneWav,
 } from "./bot-kinds.ts";
+import { fieldGuidePdf } from "./bot-guide.ts";
 import { outlineAnswer, outlineRows } from "./bot-outline.ts";
+import { cacheScreenshot } from "./bot-screenshot.ts";
 import { tableAnswer, tableRows } from "./bot-tables.ts";
+import { reportDocx, reviewedDocx } from "../../../../packages/ui/test/docx-fixtures.ts";
 import { OPEN_TASK } from "./data.ts";
+import { chartPicture } from "./files.ts";
 
 // `artifact-pane` adds a later answer with a Markdown report, a script, a file kept at an
 // address outside the gateway and one the gateway lists without its content, for the Work
@@ -40,17 +44,26 @@ import { OPEN_TASK } from "./data.ts";
 // than the pane draws, for the sentence that says what it shows of each.
 // `artifact-kinds` instead adds an answer with a table, JSON, an SVG, a recording and a video, and
 // the states of each (`bot-kinds.ts`).
+// `artifact-guide` instead adds an answer with a field guide of 40 pages (`bot-guide.ts`), for the
+// PDF viewer's zoom, page indicator and pages drawn near the view.
 // `artifact-read` instead adds an answer with a long script, a text of long lines, a report, a
 // picture and a page, for Find and Wrap lines in the reader (F-629, F-630).
 // `artifact-outline` instead adds an answer with Markdown reports for the outline (`bot-outline.ts`).
+// `artifact-word` instead adds an answer with Word documents: a report, one with tracked changes, a
+// comment, a text box and a chart, and one that isn't a document (F-650).
+// `artifact-picture` instead adds an answer with a screenshot whose text is too small to read at
+// fit, for zoom and pan (F-117; `bot-screenshot.ts`).
 export const BOT_FILE_SCENES = [
   "bot-files",
   "artifact-table",
   "artifact-pane",
   "artifact-limits",
   "artifact-kinds",
+  "artifact-guide",
   "artifact-read",
   "artifact-outline",
+  "artifact-word",
+  "artifact-picture",
 ] as const;
 export type BotFileScene = (typeof BOT_FILE_SCENES)[number];
 
@@ -70,6 +83,7 @@ const LOG = "artifact_managed_media_0a1b2c3d-4e5f-4a6b-9c7d-8e9f0a1b2c3d";
 const SCANS = "artifact_managed_media_5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f7a8b9";
 const NOTES_LONG = "artifact_managed_media_6f7a8b9c-0d1e-4f2a-b3c4-d5e6f7a8b9c0";
 const TABLE = "artifact_managed_media_1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
+const GUIDE = "artifact_managed_media_9e0f1a2b-3c4d-4e5f-a6b7-c8d9e0f1a2b3";
 const PLAN = "artifact_managed_media_2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a";
 const BROKEN = "artifact_managed_media_3e4f5a6b-7c8d-4e9f-a0b1-2c3d4e5f6a7b";
 const DEEP = "artifact_managed_media_4f5a6b7c-8d9e-4fa0-b1c2-3d4e5f6a7b8c";
@@ -82,6 +96,22 @@ const TRIP = "artifact_managed_media_0f1a2b3c-4d5e-4f6a-b7c8-9d0e1f2a3b4c";
 const TRIP_REPORT = "artifact_managed_media_1a2b3c4d-5e6f-4a7b-c8d9-0e1f2a3b4c5d";
 const RIDGE_PICTURE = "artifact_managed_media_2b3c4d5e-6f7a-4b8c-d9e0-1f2a3b4c5d6e";
 const RIDGE_PAGE = "artifact_managed_media_3c4d5e6f-7a8b-4c9d-e0f1-2a3b4c5d6e7f";
+const WORD_REPORT = "artifact_managed_media_d0c50a11-1b2c-4d3e-8f40-5a6b7c8d9e01";
+const WORD_ROTA = "artifact_managed_media_d0c50a12-1b2c-4d3e-8f40-5a6b7c8d9e02";
+const WORD_BROKEN = "artifact_managed_media_d0c50a13-1b2c-4d3e-8f40-5a6b7c8d9e03";
+const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+/** The Word scene's documents, made once; the third is not a zip at all. */
+let wordFiles: Record<string, Uint8Array> | null = null;
+const wordFile = (id: string) => {
+  wordFiles ??= {
+    [WORD_REPORT]: reportDocx(chartPicture()),
+    [WORD_ROTA]: reviewedDocx(),
+    [WORD_BROKEN]: new TextEncoder().encode("PK\u0003\u0004 these minutes were never saved whole"),
+  };
+  return wordFiles[id] ?? null;
+};
+const SHOT = "artifact_managed_media_c0ffee12-5a7b-4c3d-9e8f-1a2b3c4d5e60";
 
 /** A made-up PDF of `count` small pages, each with one line naming it. */
 export function manyPagesPdf(count: number): string {
@@ -375,6 +405,33 @@ function kindRows(start: number) {
   ];
 }
 
+/** The guide scene's later answer: a field guide of 40 pages. */
+function guideRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "Put the whole field guide in one PDF.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here is the guide, all forty pages." },
+        attachment(
+          GUIDE,
+          "lake-and-ridge-field-guide.pdf",
+          "application/pdf",
+          fieldGuidePdf().length,
+        ),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
 /** The read scene's later answer: a script, notes, a report, a picture and a page. */
 function readRows(start: number) {
   return [
@@ -426,6 +483,65 @@ function readAnswer(artifactId: string): ChatFileRead | null {
   }
 }
 
+/** The Word scene's later answer: three documents. */
+function wordRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "Send the trail report, the crew rota and last month's minutes.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here they are." },
+        attachment(WORD_REPORT, "trail-report.docx", DOCX_TYPE, wordFile(WORD_REPORT)!.length),
+        attachment(WORD_ROTA, "crew-rota.docx", DOCX_TYPE, wordFile(WORD_ROTA)!.length),
+        attachment(WORD_BROKEN, "old-minutes.docx", DOCX_TYPE, wordFile(WORD_BROKEN)!.length),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
+/** The picture scene's later answer: a screenshot as a file. */
+function pictureRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "Send me a screenshot of the cache report.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here it is." },
+        attachment(SHOT, "cache-report.png", "image/png", cacheScreenshot().length),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
+/** The Word scene's reads: each document's bytes as the host hands them over. */
+function wordAnswer(artifactId: string): ChatFileRead | null {
+  const data = wordFile(artifactId);
+  return data
+    ? {
+        status: "content",
+        mimeType: DOCX_TYPE,
+        bytes: data.length,
+        transfer: { id: null, chunks: 1, data: toBase64(data) },
+      }
+    : null;
+}
+
 /** The kinds scene's reads: each file's bytes as the host hands them over. */
 function kindAnswer(artifactId: string): ChatFileRead | null {
   const text = (value: string, mimeType: string) =>
@@ -458,6 +574,10 @@ function kindAnswer(artifactId: string): ChatFileRead | null {
       };
     case READINGS:
       return text(KINDS_LARGE_TABLE, "text/csv");
+    case SHOT:
+      return bytes(cacheScreenshot(), "image/png");
+    case GUIDE:
+      return text(fieldGuidePdf(), "application/pdf");
     default:
       return null;
   }
@@ -503,8 +623,11 @@ export function botFileScene(
     ...(scene === "artifact-pane" ? paneRows(start) : []),
     ...(scene === "artifact-limits" ? limitRows(start) : []),
     ...(scene === "artifact-kinds" ? kindRows(start) : []),
+    ...(scene === "artifact-guide" ? guideRows(start) : []),
     ...(scene === "artifact-read" ? readRows(start) : []),
     ...(scene === "artifact-outline" ? outlineRows(start) : []),
+    ...(scene === "artifact-word" ? wordRows(start) : []),
+    ...(scene === "artifact-picture" ? pictureRows(start) : []),
   ];
   const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
   const transcript = base.transcripts[OPEN_TASK]!;
@@ -529,7 +652,8 @@ export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
   const kind =
     kindAnswer(command.artifactId) ??
     readAnswer(command.artifactId) ??
-    outlineAnswer(command.artifactId);
+    outlineAnswer(command.artifactId) ??
+    wordAnswer(command.artifactId);
   if (kind) return kind;
   const table = tableAnswer(command.artifactId);
   if (table) return table;

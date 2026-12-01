@@ -168,6 +168,9 @@ test.describe("markdown outline behaviour", () => {
   test("F-632: choosing a heading closes the list, scrolls it to the top of the reader at once and focuses it", async ({
     page,
   }) => {
+    // The pane at 360 px, as one dragged narrow: the report is long enough there for any heading
+    // to reach the top.
+    await page.addInitScript(() => localStorage.setItem("clawtrate.readingWidth", "360"));
     await open(page);
     await show(page, "garden-plan.md", "markdown");
     await control(page).click();
@@ -242,7 +245,7 @@ test.describe("markdown outline behaviour", () => {
 
     await control(page).click();
     await expect(list(page)).toBeVisible();
-    await reader(page).locator(".reader-source span").click();
+    await reader(page).locator(".files-head h3").click();
     await expect(list(page)).toBeHidden();
     await expect(control(page)).toBeFocused();
     expect(await scrolled(page)).toBe(before);
