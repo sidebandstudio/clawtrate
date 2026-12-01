@@ -4,8 +4,16 @@
 // selection in the reader does the same. What is taken is the selection's plain text: never the
 // item's markup, and never the code view's line numbers, which name its lines instead.
 
-import { linesWhere, MAX_QUOTES, quoteOf, type Quote } from "@clawtrate/core";
-import { useCallback, useEffect, useState, type ReactNode, type RefObject } from "react";
+import { linesWhere, MAX_QUOTES, quoteOf, type ClawtrateBridge, type Quote } from "@clawtrate/core";
+import {
+  useCallback,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { canWrite } from "../access.ts";
 import { command } from "../Composer.tsx";
 import { addQuote, type QuotePlace } from "../quotes.ts";
 
@@ -53,15 +61,18 @@ export function selectionQuote(body: Element, range: Range, title: string): Quot
 /**
  * The action for a selection in `bodyRef`'s reader: the button by the selection and any line it
  * has to say, to be drawn right after the reader's body (so Tab reaches it from there), in an
- * element that is positioned. `onAsked` runs once a passage is added.
+ * element that is positioned. `onAsked` runs once a passage is added. Offered only where the
+ * conversation has a message field: on a connection that can send.
  */
 export function useAskAboutThis({
+  bridge,
   bodyRef,
   title,
   place,
   announce,
   onAsked,
 }: {
+  bridge: ClawtrateBridge;
   bodyRef: RefObject<HTMLElement | null>;
   title: string;
   place: QuotePlace;
@@ -70,6 +81,10 @@ export function useAskAboutThis({
 }): ReactNode {
   const [found, setFound] = useState<Found | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const writes = useSyncExternalStore(
+    useCallback((listener: () => void) => bridge.subscribe(listener), [bridge]),
+    () => canWrite(bridge.getState().connection, bridge.info),
+  );
 
   const read = useCallback(() => {
     const body = bodyRef.current;
@@ -78,7 +93,8 @@ export function useAskAboutThis({
       setFound(null);
       setNote(null);
     };
-    if (!body || !selection || selection.isCollapsed || selection.rangeCount === 0) return none();
+    if (!writes || !body || !selection || selection.isCollapsed || selection.rangeCount === 0)
+      return none();
     const range = selection.getRangeAt(0);
     const quote = selectionQuote(body, range, title);
     // The reader, which the action is placed in.
@@ -95,7 +111,7 @@ export function useAskAboutThis({
       top: (above ? box.top - 40 : box.bottom + 8) - frame.top + stage.scrollTop,
       left: Math.max(8, Math.min(box.left - frame.left, frame.width - 160)) + stage.scrollLeft,
     });
-  }, [bodyRef, title]);
+  }, [writes, bodyRef, title]);
 
   useEffect(() => {
     document.addEventListener("selectionchange", read);
@@ -108,6 +124,9 @@ export function useAskAboutThis({
       window.removeEventListener("resize", read);
     };
   }, [read]);
+
+  // A connection that stops being able to send takes the action away at once.
+  const shown = writes ? found : null;
 
   const ask = useCallback(
     (quote: Quote) => {
@@ -130,20 +149,20 @@ export function useAskAboutThis({
   // ⌘L with the selection in the reader: here it quotes, before the window's ⌘L would paste it.
   useEffect(() => {
     const body = bodyRef.current;
-    if (!body || !found) return;
+    if (!body || !shown) return;
     const onKey = (event: KeyboardEvent) => {
       if (!command(event) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "l")
         return;
       event.preventDefault();
-      ask(found.quote);
+      ask(shown.quote);
     };
     body.addEventListener("keydown", onKey);
     return () => body.removeEventListener("keydown", onKey);
-  }, [bodyRef, found, ask]);
+  }, [bodyRef, shown, ask]);
 
   return (
     <>
-      {found && (
+      {shown && (
         <button
           type="button"
           className="button ask-about-this"
@@ -151,15 +170,15 @@ export function useAskAboutThis({
           data-size="sm"
           data-testid="ask-about-this"
           title={ASK_WORDS.title}
-          style={{ top: found.top, left: found.left }}
+          style={{ top: shown.top, left: shown.left }}
           // The press keeps the selection: it is what the action quotes.
           onPointerDown={(event) => event.preventDefault()}
-          onClick={() => ask(found.quote)}
+          onClick={() => ask(shown.quote)}
         >
           {ASK_WORDS.action}
         </button>
       )}
-      {note && (
+      {writes && note && (
         <p className="files-alert ask-note" role="status">
           {note}
         </p>

@@ -271,7 +271,14 @@ export function ArtifactReader({
     [openedOn.gatewayId, taskKey],
   );
   const asked = useCallback(() => onWide(false), [onWide]);
-  const ask = useAskAboutThis({ bodyRef, title: file.name, place, announce, onAsked: asked });
+  const ask = useAskAboutThis({
+    bridge,
+    bodyRef,
+    title: file.name,
+    place,
+    announce,
+    onAsked: asked,
+  });
 
   const copy = async () => {
     if (content?.text == null) return;
