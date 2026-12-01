@@ -554,6 +554,27 @@ export const MAX_OUTLINE_HEADINGS = 200;
 /** The most characters of one heading in that outline: a longer one is cut with an ellipsis. */
 export const MAX_OUTLINE_HEADING_CHARS = 120;
 
+// What the pane reads of a Word document a bot handed over (F-650): its zip, checked from the zip's
+// own directory before anything is inflated and again while inflating, and the plain tree drawn.
+/** The most entries a Word document's zip may list: past them it isn't read. */
+export const MAX_DOCX_ENTRIES = 1_000;
+/** The most bytes one entry of a Word document's zip may unpack to: past them it isn't read. */
+export const MAX_DOCX_ENTRY_BYTES = 16_777_216;
+/** The most bytes all of a Word document's zip's entries may unpack to together. */
+export const MAX_DOCX_UNPACKED_BYTES = 33_554_432;
+/** The deepest a Word document's XML nests: deeper, it isn't read. */
+export const MAX_DOCX_XML_DEPTH = 256;
+/** The most blocks (headings, paragraphs, list items, tables, page breaks) the pane draws of one. */
+export const MAX_DOCX_BLOCKS = 5_000;
+/** The most table cells the pane draws of one, all its tables together. */
+export const MAX_DOCX_CELLS = 10_000;
+/** The most characters of text the pane draws of one. */
+export const MAX_DOCX_CHARS = 1_048_576;
+/** The most pictures the pane draws of one, each at most `MAX_PICTURE_BYTES`. */
+export const MAX_DOCX_PICTURES = 50;
+/** The deepest tables and content controls nest in what the pane draws of one. */
+export const MAX_DOCX_NESTING = 16;
+
 /** Bytes per chunk so one chunk's base64 fits an answer of `maxChars`: always a multiple of 3. */
 export function chunkBytesFor(maxChars: number | undefined): number {
   const room = maxChars === undefined ? Infinity : Math.max(4, maxChars - FILE_ANSWER_ROOM_CHARS);
