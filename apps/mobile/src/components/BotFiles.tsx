@@ -31,12 +31,14 @@ function BotFile({
   drawnOn,
   canLoad,
   onScreen,
+  fill,
 }: {
   taskKey: string;
   file: ChatFile;
   drawnOn: ShownStamp;
   canLoad: boolean;
   onScreen: boolean;
+  fill: boolean;
 }) {
   const { send, client, shareFile, previews, redact } = useRuntime();
   const { c } = useTheme();
@@ -159,7 +161,7 @@ function BotFile({
     <View
       testID="bot-file"
       style={{
-        maxWidth: "86%",
+        maxWidth: fill ? undefined : "86%",
         paddingVertical: 8,
         paddingHorizontal: 12,
         gap: 6,
@@ -184,6 +186,7 @@ function BotFile({
             .join(". ")}
           style={({ pressed }) => ({
             flexShrink: 1,
+            flexGrow: fill ? 1 : 0,
             justifyContent: "center",
             minHeight: TOUCH.taskRow,
             gap: 2,
@@ -255,6 +258,7 @@ export function BotFiles({
   drawnOn,
   canLoad,
   onScreen,
+  fill = false,
 }: {
   taskKey: string;
   files: readonly ChatFile[];
@@ -263,9 +267,14 @@ export function BotFiles({
   /** The connection can load files from the gateway (`canLoadFiles`). */
   canLoad: boolean;
   onScreen: boolean;
+  /** Each row takes the full width, as in a list of files, not under a message. */
+  fill?: boolean;
 }) {
   return (
-    <View testID="bot-files" style={{ alignSelf: "stretch", alignItems: "flex-start", gap: 6 }}>
+    <View
+      testID="bot-files"
+      style={{ alignSelf: "stretch", alignItems: fill ? "stretch" : "flex-start", gap: 6 }}
+    >
       {files.map((file, index) => (
         <BotFile
           key={`${file.artifactId ?? "none"}:${index}`}
@@ -274,6 +283,7 @@ export function BotFiles({
           drawnOn={drawnOn}
           canLoad={canLoad}
           onScreen={onScreen}
+          fill={fill}
         />
       ))}
     </View>

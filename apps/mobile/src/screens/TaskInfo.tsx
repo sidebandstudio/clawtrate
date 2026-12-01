@@ -814,6 +814,7 @@ export function TaskInfo({
                     drawnOn={readOn(transcript.items)}
                     canLoad={canLoadFiles(state.connection.gatewayUrl)}
                     onScreen={false}
+                    fill
                   />
                 ))}
               </View>
