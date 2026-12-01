@@ -17,6 +17,8 @@ import {
 import "./outline.css";
 
 const HEADINGS = "h1, h2, h3, h4, h5, h6";
+/** What a press can give focus to that the outline leaves it on. */
+const INTERACTIVE = 'button, a[href], input, textarea, select, [contenteditable="true"]';
 
 /** The element that scrolls the reader: the nearest one above `from` that scrolls up and down. */
 function scrollerOf(from: HTMLElement): HTMLElement {
@@ -31,7 +33,7 @@ const reducedMotion = () =>
   globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
 /** The rendered Markdown, with Outline over it when it has two or more headings. */
-export function OutlinedPreview({ text }: { text: string }) {
+export function MarkdownOutline({ text }: { text: string }) {
   const previewRef = useRef<HTMLDivElement>(null);
   const [drawn, setDrawn] = useState<{ outline: Outline; elements: HTMLElement[] } | null>(null);
   // Read from what the reader drew, once it is drawn: the headings it drew, as text.
@@ -58,6 +60,34 @@ export function OutlinedPreview({ text }: { text: string }) {
   );
 }
 
+/**
+ * Where the reader scrolls, where its view begins (under the control's row, which stays at the
+ * top) and the listed headings' elements; null before the preview is drawn.
+ */
+function placement(
+  preview: HTMLElement | null,
+  row: HTMLElement | null,
+  outline: Outline,
+  elements: HTMLElement[],
+) {
+  if (!preview) return null;
+  const scroller = scrollerOf(preview);
+  const top = Math.max(
+    scroller.getBoundingClientRect().top,
+    row?.getBoundingClientRect().bottom ?? -Infinity,
+  );
+  return { scroller, top, listed: outline.entries.map((entry) => elements[entry.at]) };
+}
+
+/** Which listed heading begins the section at the top of the view now. */
+const sectionAt = (placed: ReturnType<typeof placement>) =>
+  placed
+    ? currentEntry(
+        placed.listed.map((element) => element?.getBoundingClientRect().top ?? Infinity),
+        placed.top,
+      )
+    : null;
+
 function OutlineControl({
   outline,
   elements,
@@ -75,40 +105,18 @@ function OutlineControl({
   const noteId = useId();
   const cut = outlineCut(outline);
 
-  /** The listed headings' elements, and where the reader scrolls; null before it is drawn. */
-  const placed = () => {
-    const preview = previewRef.current;
-    if (!preview) return null;
-    const scroller = scrollerOf(preview);
-    // The view begins under the control's row, which stays at the top of the reader.
-    const top = Math.max(
-      scroller.getBoundingClientRect().top,
-      rowRef.current?.getBoundingClientRect().bottom ?? -Infinity,
-    );
-    return { scroller, top, listed: outline.entries.map((entry) => elements[entry.at]) };
-  };
-  /** Which listed heading begins the section at the top of the view now. */
-  const sectionNow = () => {
-    const now = placed();
-    return now
-      ? currentEntry(
-          now.listed.map((element) => element?.getBoundingClientRect().top ?? Infinity),
-          now.top,
-        )
-      : null;
-  };
-  const sectionRef = useRef(sectionNow);
-  sectionRef.current = sectionNow;
+  const placed = () => placement(previewRef.current, rowRef.current, outline, elements);
 
   // While the list is open it keeps marking the section at the top, as the view moves.
   useEffect(() => {
     const preview = previewRef.current;
     if (!open || !preview) return;
     const scroller = scrollerOf(preview);
-    const mark = () => setCurrent(sectionRef.current());
+    const mark = () =>
+      setCurrent(sectionAt(placement(previewRef.current, rowRef.current, outline, elements)));
     scroller.addEventListener("scroll", mark, { passive: true });
     return () => scroller.removeEventListener("scroll", mark);
-  }, [open, previewRef]);
+  }, [open, previewRef, outline, elements]);
 
   // Opened, focus goes to the section marked, or else the first heading.
   useLayoutEffect(() => {
@@ -127,14 +135,19 @@ function OutlineControl({
       const target = event.target as Node;
       if (listRef.current?.contains(target) || buttonRef.current?.contains(target)) return;
       setOpen(false);
-      buttonRef.current?.focus();
+      // Once the press has placed focus: unless it went to a control or a field, it comes back.
+      requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (!(active instanceof HTMLElement) || !active.matches(INTERACTIVE))
+          buttonRef.current?.focus();
+      });
     };
     document.addEventListener("pointerdown", onPointer, true);
     return () => document.removeEventListener("pointerdown", onPointer, true);
   }, [open]);
 
   const toggle = () => {
-    if (!open) setCurrent(sectionNow());
+    if (!open) setCurrent(sectionAt(placed()));
     setOpen(!open);
   };
 
