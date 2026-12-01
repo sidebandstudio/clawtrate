@@ -1,0 +1,33 @@
+// The words of a diagram written in Markdown (F-639).
+
+/** "Alice, Bob and the shop". */
+const listed = (names: string[]) =>
+  names.length <= 1
+    ? (names[0] ?? "")
+    : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+
+export const MERMAID_WORDS = {
+  /** While the worker draws it. */
+  drawing: "Drawing the diagram…",
+  /** The disclosure that shows a drawn diagram's source. */
+  source: "Source",
+  /** The picture's tooltip: a click opens it in the picture viewer. */
+  openLarger: "Open larger",
+  /** The picture's text, for a screen reader and the larger view. */
+  sequenceLabel: (title: string | null, participants: string[]): string =>
+    title
+      ? `Sequence diagram: ${title}`
+      : `Sequence diagram between ${listed(participants.slice(0, 6))}${participants.length > 6 ? " and others" : ""}`,
+  /** Why a block shows its source instead of a picture: one sentence for each reason. */
+  why: {
+    kind: "This kind of diagram isn't drawn here, so its source is shown.",
+    parse: (line: number | null) =>
+      line === null
+        ? "This diagram couldn't be read, so its source is shown."
+        : `This diagram couldn't be read at line ${line}, so its source is shown.`,
+    bound: "This diagram is larger than the preview draws, so its source is shown.",
+    many: "This has more diagrams than the preview draws, so this one's source is shown.",
+    deadline: "This diagram took too long to draw, so its source is shown.",
+    failed: "This diagram couldn't be drawn here, so its source is shown.",
+  },
+};

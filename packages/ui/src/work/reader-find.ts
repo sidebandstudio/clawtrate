@@ -236,6 +236,11 @@ const SIDE_ROOM = 24;
  * clear for the Find bar. It jumps, with nothing animated.
  */
 export function bringIntoView(range: Range, top = 0): void {
+  // A match inside a closed disclosure (a diagram's Source, a slide's Notes) is opened first: a
+  // match Find counts is one it can show.
+  for (let box = range.startContainer.parentElement; box; box = box.parentElement)
+    if (box.tagName === "DETAILS" && !(box as HTMLDetailsElement).open)
+      (box as HTMLDetailsElement).open = true;
   for (let box = range.startContainer.parentElement; box; box = box.parentElement) {
     const style = getComputedStyle(box);
     const at = range.getBoundingClientRect();
