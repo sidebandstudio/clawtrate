@@ -3727,11 +3727,12 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-115: on iPhone, tapping a PDF opens the system preview and closing it returns to the chat", async () => {
+  it("F-115: on iPhone, tapping a PDF from chat or Task info opens the reader with file information and Close returns to its opener", async () => {
     const own = await gatewayTask("pip", "Preview check");
     const front = await protectedFront(Number(new URL(env.gateway).port));
     const pdf = { id: "bot-file-info", text: "reviews-draft\\.pdf.*" };
     const close = { id: "document-preview-close" };
+    const info = { id: "document-preview-info" };
     const ask = (directive: string): Step[] => [
       typeInto("composer-field", directive),
       tap({ id: "send" }),
@@ -3757,9 +3758,30 @@ describe("the iOS app", () => {
         still,
         tap(pdf),
         waitFor(close, 60_000),
+        waitFor("PDF.*"),
+        waitFor("Lake loop review"),
+        notSee("reviews-draft.*"),
+      ]);
+      await shoot("pdf-reader");
+      await steps("preview-file-info-and-return", [
+        tap(info),
+        waitFor("Done"),
+        see("(?s).*reviews-draft\\.pdf.*"),
+        tap("Done"),
+        waitFor(close),
         tap(close),
         waitFor(pdf, 30_000),
+        tap({ id: "title-pill" }),
+        waitFor({ id: "task-handed-over-files" }),
+        scrollTo(pdf, "DOWN"),
+        tap(pdf),
+        waitFor(close),
+        see("PDF.*"),
+        tap(close),
+        waitFor({ id: "task-handed-over-files" }),
+        waitFor(pdf, 30_000),
       ]);
+      await shoot("handed-over-files");
     } finally {
       await front.close();
       await gatewayCall("sessions.delete", { key: own.key, deleteTranscript: true }).catch(

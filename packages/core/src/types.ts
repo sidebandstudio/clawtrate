@@ -398,6 +398,8 @@ export type ChatPicture = {
   width: number | null;
   height: number | null;
   sizeBytes: number | null;
+  /** When the gateway recorded the message that handed it over. */
+  sentAt?: number;
   /**
    * The row that carried it (`__openclaw.id`): a message the bot sent with its
    * message tool is a row of its own, and the picture is drawn with that row's text.
@@ -418,6 +420,8 @@ export type ChatFile = {
   name: string;
   mimeType: string | null;
   sizeBytes: number | null;
+  /** When the gateway recorded the message that handed it over. */
+  sentAt?: number;
   /** The row that carried it (`__openclaw.id`), as for a picture. */
   messageId?: string;
 };
