@@ -54,6 +54,8 @@ import { downloadBytes } from "./download.ts";
 import { formatSize } from "./files-format.ts";
 import type { Line } from "./highlight.ts";
 import { formatJson } from "./json.ts";
+import { DocxBody, readDocxOffThread, readDocxPhase } from "./docx/DocxBody.tsx";
+import type { DocxDocument } from "./docx/docx.ts";
 import { MarkdownOutline } from "./MarkdownOutline.tsx";
 import { MediaPlayer } from "./MediaPlayer.tsx";
 import { PageFrame, usePreparedPage } from "./PageFrame.tsx";
@@ -133,6 +135,10 @@ export type ArtifactPhase =
       table: Table | null;
       /** JSON laid out from the preview's text, cut at the same bounds; null for any other body. */
       layout: Preview | null;
+      /** A Word document's tree, once read (F-650). */
+      docx?: DocxDocument;
+      /** Why a file with no preview has none, when it isn't just its kind. */
+      why?: string;
     };
 
 /** What the pane shows before anything is read: some files are known not to open. */
@@ -192,7 +198,8 @@ export function contentPhase(
 export async function readArtifact(
   bridge: ClawtrateBridge,
   request: ArtifactRequest,
-): Promise<ArtifactPhase> {
+  current: () => boolean = () => true,
+): Promise<ArtifactPhase | null> {
   const { file } = request;
   if (file.artifactId === null) return { status: "not-handed-over" };
   try {
@@ -215,7 +222,10 @@ export async function readArtifact(
     }
     const data = await collectBytes(bridge, read.transfer, read.bytes);
     if (!(data instanceof Uint8Array)) return { status: "failed", message: data.message };
-    return contentPhase(file, read.mimeType || null, data);
+    const phase = contentPhase(file, read.mimeType || null, data);
+    return phase.status === "content" && phase.body === "docx"
+      ? readDocxPhase(phase, readDocxOffThread, current)
+      : phase;
   } catch (error) {
     return { status: "failed", message: error instanceof Error ? error.message : String(error) };
   }
@@ -258,8 +268,8 @@ export function ArtifactReader({
     generation.current += 1;
     const mine = generation.current;
     setPhase({ status: "loading" });
-    void readArtifact(bridge, request).then((next) => {
-      if (mine === generation.current) setPhase(next);
+    void readArtifact(bridge, request, () => mine === generation.current).then((next) => {
+      if (next && mine === generation.current) setPhase(next);
     });
   }, [bridge]);
   // The reader is keyed by its request: it reads once mounted, and nothing after it leaves.
@@ -665,7 +675,7 @@ function ArtifactState({
       return (
         <div className="reader-cannot" data-testid="artifact-cannot">
           {facts}
-          <p className="reader-why">{ARTIFACT_WORDS.noPreview}</p>
+          <p className="reader-why">{phase.why ?? ARTIFACT_WORDS.noPreview}</p>
           <p className="reader-why">
             <button type="button" className="button" data-variant="default" onClick={onDownload}>
               Download
@@ -908,6 +918,8 @@ function ArtifactBodyView({
           <OpenablePicture url={url!} alt={name} onError={onCannotDraw} inPane />
         </div>
       );
+    case "docx":
+      return phase.docx ? <DocxBody doc={phase.docx} drawn={String(phase.data.length)} /> : null;
     case "audio":
     case "video":
       return <MediaPlayer kind={body} url={url!} name={name} onError={onCannotDraw} />;
