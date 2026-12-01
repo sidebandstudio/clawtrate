@@ -357,9 +357,11 @@ export function thumbPlan(
   return drawBudget(
     near,
     current,
+    // No one thumbnail asks for more than the whole budget, the page being read's included.
     (page) =>
       Math.min(
         maxPixels,
+        budget,
         ((boxes[page]?.width ?? 0) + 1) * ((boxes[page]?.height ?? 0) + 1) * ratio * ratio,
       ),
     budget,

@@ -1,8 +1,9 @@
-// "Ask about this" (#1370): text selected in an item open in the Work pane, in rendered Markdown
-// or in the code view, becomes a passage above the message field of the task the item belongs
-// to, with one press. The action shows by the selection while there is one, and ⌘L with the
-// selection in the reader does the same. What is taken is the selection's plain text: never the
-// item's markup, and never the code view's line numbers, which name its lines instead.
+// "Ask about this" (#1370): text selected in an item open in the Work pane, in rendered Markdown,
+// in the code view or in a PDF's text, becomes a passage above the message field of the task the
+// item belongs to, with one press. The action shows by the selection while there is one, and ⌘L
+// with the selection in the reader does the same. What is taken is the selection's plain text:
+// never the item's markup, and never the code view's line numbers, which name its lines instead;
+// a PDF's passage names its page or pages.
 
 import { linesWhere, MAX_QUOTES, quoteOf, type ClawtrateBridge, type Quote } from "@clawtrate/core";
 import {
@@ -17,6 +18,7 @@ import {
 import { canWrite } from "../access.ts";
 import { command } from "../Composer.tsx";
 import { addQuote, type QuotePlace } from "../quotes.ts";
+import { pdfQuote, type PagePiece } from "./pdf-quote.ts";
 
 export const ASK_WORDS = {
   action: "Ask about this",
@@ -26,7 +28,53 @@ export const ASK_WORDS = {
 } as const;
 
 /** A selection the action is offered for: its passage, and where the action stands. */
-type Found = { quote: Quote; top: number; left: number };
+type Found = {
+  quote: Quote;
+  top: number;
+  left: number;
+  /** The selection is out of the viewer's sight: nothing is drawn, and ⌘L still quotes it. */
+  hidden: boolean;
+};
+
+/** One page's layer's text for the part of `range` over it: a line break for each of its line ends. */
+function layerText(layer: Element, range: Range): string {
+  const part = document.createRange();
+  part.selectNodeContents(layer);
+  if (range.compareBoundaryPoints(Range.START_TO_START, part) > 0)
+    part.setStart(range.startContainer, range.startOffset);
+  if (range.compareBoundaryPoints(Range.END_TO_END, part) < 0)
+    part.setEnd(range.endContainer, range.endOffset);
+  if (part.collapsed) return "";
+  const piece = part.cloneContents();
+  let text = "";
+  const walk = document.createTreeWalker(piece, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+    if (node.nodeType === Node.TEXT_NODE) text += node.nodeValue ?? "";
+    else if ((node as Element).tagName === "BR") text += "\n";
+  }
+  return text;
+}
+
+/**
+ * The pages of the PDF in `body` that `range` covers, each with the text its layer gives. A page
+ * the selection runs over keeps its text while the selection lasts (`pdf-selection.ts`), within
+ * the viewer's budget; past it, a page that gave its text back gives nothing here, so the passage
+ * and its pages are what is still selected.
+ */
+function pdfPieces(body: Element, range: Range): PagePiece[] | null {
+  const common = range.commonAncestorContainer;
+  const element = common instanceof Element ? common : common.parentElement;
+  const list = element?.closest(".pdf-pages") ?? element?.closest(".pdf-page")?.parentElement;
+  if (!list || !body.contains(list) || !list.matches(".pdf-pages")) return null;
+  return [...list.querySelectorAll<HTMLElement>(":scope > .pdf-page[data-page]")].flatMap(
+    (page) => {
+      const layer = page.querySelector(".pdf-text");
+      return layer && range.intersectsNode(page)
+        ? [{ page: Number(page.dataset.page) + 1, text: layerText(layer, range) }]
+        : [];
+    },
+  );
+}
 
 /** The code view's line that holds `node`, counted from 1, or null outside its lines. */
 function lineOf(view: Element, node: Node, offset: number): number | null {
@@ -59,7 +107,39 @@ export function selectionQuote(body: Element, range: Range, title: string): Quot
   }
   const preview = element?.closest(".reader-preview");
   if (preview && body.contains(preview)) return quoteOf(range.toString(), title, null);
+  const pieces = pdfPieces(body, range);
+  if (pieces) return pdfQuote(pieces, title);
   return null;
+}
+
+/** A box on screen, as a selection's rectangles and a viewer's are given. */
+type Box = {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+  width: number;
+  height: number;
+};
+
+/**
+ * Whether any of a selection's own rectangles, one for each piece of text selected, is in sight:
+ * not its whole box, which spans a page between with none of its text selected.
+ */
+export function inSight(
+  rects: Iterable<Box>,
+  sight: Pick<Box, "top" | "bottom" | "left" | "right">,
+): boolean {
+  for (const rect of rects)
+    if (
+      (rect.width > 0 || rect.height > 0) &&
+      rect.bottom >= sight.top &&
+      rect.top <= sight.bottom &&
+      rect.right >= sight.left &&
+      rect.left <= sight.right
+    )
+      return true;
+  return false;
 }
 
 /**
@@ -106,20 +186,31 @@ export function useAskAboutThis({
       return none();
     const range = selection.getRangeAt(0);
     const quote = selectionQuote(body, range, title);
-    // The action is placed against its own anchor, kept within the reader's width.
+    // The action is placed against its own anchor, kept within the reader's width, and in a
+    // PDF within its viewer, zoomed or scrolled sideways.
     const anchor = anchorRef.current;
     const reader = (body.closest(".reader") ?? body).getBoundingClientRect();
     const box = range.getBoundingClientRect();
     if (!quote || !anchor || (box.width === 0 && box.height === 0)) return none();
+    const start = range.startContainer;
+    const viewer = (start instanceof Element ? start : start.parentElement)?.closest(".pdf-scroll");
+    const sight = viewer?.getBoundingClientRect();
     const frame = anchor.getBoundingClientRect();
     const touch = document.documentElement.dataset.input === "touch";
+    const top = sight ? sight.top : reader.top;
+    const bottom = sight ? sight.bottom : Infinity;
+    const left = sight ? sight.left : reader.left;
+    const right = sight ? sight.right : reader.right;
     // Above the selection, or under it where there's no room above, and on a touch screen, whose
-    // own selection menu stands above it.
-    const above = !touch && box.top - reader.top > 44;
+    // own selection menu stands above it; never outside the viewer.
+    const above = !touch && box.top - top > 44;
+    const at = Math.min(Math.max(above ? box.top - 40 : box.bottom + 8, top + 4), bottom - 40);
     setFound({
       quote,
-      top: (above ? box.top - 40 : box.bottom + 8) - frame.top,
-      left: Math.max(reader.left + 8, Math.min(box.left, reader.right - 160)) - frame.left,
+      top: at - frame.top,
+      left: Math.max(left + 8, Math.min(box.left, right - 160)) - frame.left,
+      // Out of the viewer's sight: none of its text above, below or, zoomed in, beside it.
+      hidden: !inSight(range.getClientRects(), { top, bottom, left, right }),
     });
   }, [writes, bodyRef, title]);
 
@@ -173,34 +264,33 @@ export function useAskAboutThis({
   }, [bodyRef, shown, ask]);
 
   // At the bound, the sentence that says so stands where the action was.
-  const action =
-    shown && writes && note ? (
-      <p
-        className="ask-note"
-        role="status"
-        data-testid="ask-note"
-        style={{ top: shown.top, left: shown.left }}
+  const action = shown?.hidden ? null : shown && writes && note ? (
+    <p
+      className="ask-note"
+      role="status"
+      data-testid="ask-note"
+      style={{ top: shown.top, left: shown.left }}
+    >
+      {note}
+    </p>
+  ) : shown ? (
+    // On a plate of the pane's own colour: nothing of the text it stands over shows at its edge.
+    <span className="ask-plate" style={{ top: shown.top - 4, left: shown.left - 4 }}>
+      <button
+        type="button"
+        className="button ask-about-this"
+        data-variant="primary"
+        data-size="sm"
+        data-testid="ask-about-this"
+        title={ASK_WORDS.title}
+        // The press keeps the selection: it is what the action quotes.
+        onPointerDown={(event) => event.preventDefault()}
+        onClick={() => ask(shown.quote)}
       >
-        {note}
-      </p>
-    ) : shown ? (
-      // On a plate of the pane's own colour: nothing of the text it stands over shows at its edge.
-      <span className="ask-plate" style={{ top: shown.top - 4, left: shown.left - 4 }}>
-        <button
-          type="button"
-          className="button ask-about-this"
-          data-variant="primary"
-          data-size="sm"
-          data-testid="ask-about-this"
-          title={ASK_WORDS.title}
-          // The press keeps the selection: it is what the action quotes.
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={() => ask(shown.quote)}
-        >
-          {ASK_WORDS.action}
-        </button>
-      </span>
-    ) : null;
+        {ASK_WORDS.action}
+      </button>
+    </span>
+  ) : null;
   return (
     <span className="ask-anchor" ref={anchorRef}>
       {action}
