@@ -154,6 +154,30 @@ test.describe("your order, desktop", () => {
     expect(await kept(page)).toBeNull();
   });
 
+  test("F-624: let go over its own row after Escape, the row doesn't open; the next click on it does", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    const marlow = bot(page, "Marlow");
+    const box = (await marlow.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + 10, { steps: 4 });
+    await expect(page.locator("[data-dragged]")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-dragged]")).toHaveCount(0);
+    // Still over Marlow's row: the release ends the drag Escape put back, and opens nothing.
+    await page.mouse.up();
+    await settle(page);
+    await expect(marlow).not.toHaveAttribute("aria-current");
+    await expect.poll(() => listOrder(page)).toEqual(LIST);
+    // The person's next click is a click.
+    await marlow.click();
+    await expect(marlow).toHaveAttribute("aria-current", "true");
+  });
+
   test("F-624: Move up and Move down in the row's menu, said with the bot's new place; Move up at the top does nothing and says so", async ({
     page,
   }) => {

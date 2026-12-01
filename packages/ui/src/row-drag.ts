@@ -81,6 +81,22 @@ type Pending = {
   timer: ReturnType<typeof setTimeout> | null;
 };
 
+/** What ends a press after Escape put its row back. */
+const RELEASE = ["pointerup", "pointercancel", "pointerdown"] as const;
+
+/**
+ * The release that ends a drag is not also a click on the row. Only that release's click, which
+ * comes before any timer runs.
+ */
+function swallowClick(): void {
+  const swallow = (click: MouseEvent) => {
+    click.preventDefault();
+    click.stopPropagation();
+  };
+  window.addEventListener("click", swallow, { capture: true, once: true });
+  setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 0);
+}
+
 /**
  * The drag of the rail's rows. `onPointerDown` goes on each row that can move, inside an element
  * marked `data-drag-item="<group>"` and `data-drag-id="<bot id>"`; `drag` says what the rail
@@ -200,13 +216,7 @@ export function useRowDrag(options: {
         const active = press.active;
         end();
         if (!active) return;
-        // The press that ends a drag is not also a click on the row.
-        const swallow = (click: MouseEvent) => {
-          click.preventDefault();
-          click.stopPropagation();
-        };
-        window.addEventListener("click", swallow, { capture: true, once: true });
-        setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 0);
+        swallowClick();
         if (at?.over) latest.current.onDrop(id, group, at.over, at.before);
       };
       const cancel = (event: globalThis.PointerEvent) => {
@@ -214,11 +224,22 @@ export function useRowDrag(options: {
       };
       const key = (pressed: KeyboardEvent) => {
         if (pressed.key !== "Escape") return;
-        if (press.active) {
-          pressed.preventDefault();
-          pressed.stopPropagation();
-        }
+        if (!press.active) return end();
+        pressed.preventDefault();
+        pressed.stopPropagation();
         end();
+        // The row is back, but the pointer is still down: letting go is no click on the row either.
+        // A press before any release means the release was lost; the next click is the person's.
+        const released = (event: globalThis.PointerEvent) => {
+          if (event.type !== "pointerdown" && event.pointerId !== press.pointerId) return;
+          detach.current?.();
+          detach.current = null;
+          if (event.type === "pointerup") swallowClick();
+        };
+        for (const type of RELEASE) window.addEventListener(type, released);
+        detach.current = () => {
+          for (const type of RELEASE) window.removeEventListener(type, released);
+        };
       };
       // A held touch that drags doesn't also scroll the list.
       const touchMove = (touched: TouchEvent) => {
