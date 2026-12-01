@@ -1,5 +1,6 @@
 import {
   isStopNow,
+  MAX_QUOTES,
   quotedMessage,
   type AttachmentInfo,
   type Bot,
@@ -49,7 +50,7 @@ import {
 import { drawable, previewOf } from "./picture-preview.ts";
 import { OpenableAttachment } from "./PictureViewer.tsx";
 import { onQuotes, putQuotesBack, removeQuote, takeQuotes, useQuotes } from "./quotes.ts";
-import { QuoteChips } from "./SentQuotes.tsx";
+import { QuoteChips, QUOTE_WORDS } from "./SentQuotes.tsx";
 
 export { messageRefusal, refusalFor, size } from "./file-limits.ts";
 
@@ -110,13 +111,29 @@ export type Notice = { id: string; title: string; reason: string | null; retry?:
 
 /**
  * A message's text as it is sent: a skill's or command's chip first, as its own text (the gateway
- * runs a command or skill named so), then each quoted passage as a block, then the words.
+ * runs a command or skill named so), then each quoted passage as a block, then the words. With no
+ * passage it is the chip and the words on one line, as ever (`sentText`).
  */
 export const composedText = (
   chips: readonly MenuRow[],
   quotes: readonly Quote[],
   words: string,
-): string => sentText(chips, quotedMessage(quotes, words));
+): string =>
+  quotes.length === 0
+    ? sentText(chips, words)
+    : quotedMessage(quotes, words, chips.map((chip) => chip.insert).join(" "));
+
+/**
+ * Why this draft's quotes can't go, or null: past the most one message quotes (a send that didn't
+ * go brought its quotes back beside ones added meanwhile), or behind one of the gateway's own
+ * commands, which reads only its first line and would drop them.
+ */
+export function quotesRefusal(chips: readonly MenuRow[], quotes: readonly Quote[]): string | null {
+  if (quotes.length > MAX_QUOTES) return QUOTE_WORDS.over(quotes.length - MAX_QUOTES);
+  if (quotes.length > 0 && chips.some((chip) => chip.kind === "command"))
+    return QUOTE_WORDS.command;
+  return null;
+}
 
 /** What needs the person, for the shelf's row and ⌘J. */
 export type NeedsYou = { kind: "approval" | "question"; text: string } | null;
@@ -269,7 +286,9 @@ export function Composer({
     ceilings,
   );
   const tooMuch = whole !== null;
-  const refused = files.some((file) => refusalOf(file) !== null) || tooMuch;
+  const quotesRefused = quotesRefusal(tokens, quotes);
+  const refused =
+    files.some((file) => refusalOf(file) !== null) || tooMuch || quotesRefused !== null;
   // A file the limits admit is on its way to the host until the host holds it.
   const pending = (file: Attached) => !file.info && refusalOf(file) === null;
   // A picture is a tile: its thumbnail, with its name and size read, not printed. One refused says
@@ -282,7 +301,9 @@ export function Composer({
   const hasContent =
     text.trim().length > 0 || files.length > 0 || tokens.length > 0 || quotes.length > 0;
   const canSend = hasContent && !refused && !uploading && !attaching;
-  const refusalReason = refused ? (whole ?? "Remove the files that are too large to send.") : null;
+  const refusalReason = refused
+    ? (quotesRefused ?? whole ?? "Remove the files that are too large to send.")
+    : null;
 
   const stop = useCallback(
     (run: Run) => {
@@ -1072,6 +1093,7 @@ export function Composer({
           )}
           <QuoteChips
             quotes={quotes}
+            refusal={quotesRefused}
             onRemove={(id) => {
               removeQuote(place, id);
               focusRef.current?.focus();

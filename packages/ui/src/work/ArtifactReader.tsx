@@ -773,6 +773,9 @@ function ArtifactBodyView({
           </p>
           <CodeView text={text ?? ""} wrap={wrap} lines={lines} />
         </>
+      ) : laidOut ? (
+        // Its rows are the layout's, not the file's lines: a quote from it names no lines.
+        <div data-laid-out="">{source}</div>
       ) : (
         source
       );

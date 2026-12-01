@@ -804,6 +804,10 @@ div.status-line:hover {
   color: var(--text-muted);
 }
 
+.quote-note[data-tone="danger"] {
+  color: var(--danger);
+}
+
 /* The passages a sent message quoted: one group above the words, on their side, as wide as its
    widest, so every passage starts at one left edge. */
 .sent-quotes {

@@ -48,7 +48,10 @@ export function selectionQuote(body: Element, range: Range, title: string): Quot
     const piece = range.cloneContents();
     for (const number of piece.querySelectorAll(".ln")) number.remove();
     const text = (piece.textContent ?? "").replace(/\n$/, "");
-    const first = lineOf(code, range.startContainer, range.startOffset);
+    // Its rows are the file's own lines, unless it is a layout of the file (formatted JSON).
+    const first = code.closest("[data-laid-out]")
+      ? null
+      : lineOf(code, range.startContainer, range.startOffset);
     const where =
       first === null ? null : linesWhere(first, first + Math.max(0, text.split("\n").length - 1));
     return quoteOf(text, title, where);

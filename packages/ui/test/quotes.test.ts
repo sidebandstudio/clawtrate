@@ -3,11 +3,18 @@
 // they were made in, through a reconnect and a send that didn't go, and the quiet block a sent
 // message shows them in.
 
-import { MAX_QUOTED_DRAFTS, MAX_QUOTES, quoteOf, type MenuRow, type Quote } from "@clawtrate/core";
+import {
+  MAX_QUOTED_DRAFTS,
+  MAX_QUOTES,
+  quoteOf,
+  splitQuotes,
+  type MenuRow,
+  type Quote,
+} from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { composedText } from "../src/Composer.tsx";
+import { composedText, quotesRefusal } from "../src/Composer.tsx";
 import {
   addQuote,
   onQuotes,
@@ -93,13 +100,45 @@ describe("Ask about this", () => {
         "Why so large?",
       ].join("\n"),
     );
-    const skill = { kind: "skill", name: "summarize", insert: "/summarize" } as MenuRow;
-    expect(composedText([skill], quoted.slice(0, 1), "")).toBe(
-      '/summarize > Quoting "disk-report.md", line 3:\n> Photos: 212 GB',
-    );
     // Sending takes them: none are left to go with the next message.
     expect(quotesAt(place)).toEqual([]);
     expect(composedText([], [], "Just words")).toBe("Just words");
+  });
+
+  it("puts a skill's command first, on its own line, so the message is still that command and its quotes read back", () => {
+    const skill = { kind: "skill", name: "summarize", insert: "/skill summarize" } as MenuRow;
+    const quote = passage("Photos: 212 GB", "line 3");
+    const sent = composedText([skill], [quote], "Shorter, please");
+    expect(sent).toBe(
+      '/skill summarize\n\n> Quoting "disk-report.md", line 3:\n> Photos: 212 GB\n\nShorter, please',
+    );
+    // Read back: the quote is a quote, and the command goes with the words.
+    expect(splitQuotes(sent)).toEqual({
+      command: "/skill summarize",
+      quotes: [quote],
+      words: "Shorter, please",
+    });
+    const html = renderToStaticMarkup(
+      createElement(QuotedText, {
+        text: sent,
+        words: (rest: string) => createElement("div", { className: "bubble" }, rest),
+      }),
+    );
+    expect(html).toContain('data-testid="sent-quote"');
+    expect(html).toContain('<div class="bubble">/skill summarize Shorter, please</div>');
+    // With no quote, a chip and the words stay on one line, as ever.
+    expect(composedText([skill], [], "Shorter")).toBe("/skill summarize Shorter");
+  });
+
+  it("refuses quotes behind one of the gateway's own commands, which reads only its first line", () => {
+    const command = { kind: "command", name: "status", insert: "/status" } as MenuRow;
+    const skill = { kind: "skill", name: "summarize", insert: "/skill summarize" } as MenuRow;
+    const quote = passage("Photos: 212 GB");
+    expect(quotesRefusal([command], [quote])).toBe(
+      "This command doesn't take quotes. Remove the command or the quotes to send it.",
+    );
+    expect(quotesRefusal([command], [])).toBeNull();
+    expect(quotesRefusal([skill], [quote])).toBeNull();
   });
 
   it("keeps passages with the task and the gateway they were made in", () => {
@@ -130,6 +169,27 @@ describe("Ask about this", () => {
     addQuote(place, passage("three"));
     putQuotesBack(place, sent);
     expect(texts(place)).toEqual(["one", "two", "three"]);
+  });
+
+  it("keeps every quote when a full send fails while more were added, and says how many to remove", () => {
+    const place = placeOf();
+    for (let at = 0; at < MAX_QUOTES; at += 1) addQuote(place, passage(`sent ${at}`));
+    const sent = takeQuotes(place);
+    for (let at = 0; at < 3; at += 1) addQuote(place, passage(`new ${at}`));
+    putQuotesBack(place, sent);
+    expect(texts(place)).toEqual([...sent.map((quote) => quote.text), "new 0", "new 1", "new 2"]);
+    // Nothing more can be added, and the message can't go until three are removed.
+    expect(addQuote(place, passage("one more"))).toBe("full");
+    const refusal = quotesRefusal([], quotesAt(place));
+    expect(refusal).toBe("One message can quote 5 passages. Remove 3 to send it.");
+    expect(
+      renderToStaticMarkup(
+        createElement(QuoteChips, { quotes: quotesAt(place), refusal, onRemove: () => {} }),
+      ),
+    ).toContain(
+      `<p class="quote-note" data-tone="danger" data-testid="quote-refusal">${refusal}</p>`,
+    );
+    expect(quotesRefusal([], sent)).toBeNull();
   });
 
   it("tells the composer and the pane where a passage was added, and forgets the places left longest past the bound", () => {

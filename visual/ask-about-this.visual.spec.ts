@@ -141,4 +141,32 @@ test.describe("ask about this behaviour", () => {
     await settle(page);
     await expect(action(page)).toHaveCount(0);
   });
+
+  test("#1370: a quote names lines only where the rows are the file's own: not from formatted JSON, yes from its Source and from Markdown's", async ({
+    page,
+  }) => {
+    const where = (index: number) => chips(page).nth(index).locator(":scope > span");
+    // Formatted JSON: its rows are the layout's; the file is one line.
+    await openFixture(page, `scene=artifact-kinds&${OTTO_DISK}&panel=closed&access=write`, "dark");
+    await show(page, "plan.json", "json");
+    await selectLines(page, 2, 3);
+    await action(page).click();
+    await expect(chips(page)).toHaveCount(1);
+    await expect(chips(page).first()).toContainText("plan.json");
+    await expect(where(0)).toHaveCount(0);
+    // Its Source: the file's own line.
+    await reader(page).getByRole("tab", { name: "Source" }).click();
+    await selectLines(page, 1, 1);
+    await action(page).click();
+    await expect(where(1)).toHaveText("line 1");
+
+    // A Markdown report's Source numbers the file's own lines too.
+    await open(page);
+    await show(page, "disk-report.md", "markdown");
+    await reader(page).getByRole("tab", { name: "Source" }).click();
+    await expect(reader(page).locator(".code-view")).toBeVisible();
+    await selectLines(page, 3, 3);
+    await action(page).click();
+    await expect(where(0)).toHaveText("line 3");
+  });
 });

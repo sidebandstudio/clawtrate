@@ -1,6 +1,7 @@
 // "Ask about this" (#1370): a passage from what a person selected in an item a bot handed over,
 // the form it is sent in at the top of the message, and that form read back for the conversation.
 import { describe, expect, it } from "vitest";
+import { goesUnmarked } from "../src/send-marker.ts";
 import {
   firstWords,
   linesWhere,
@@ -96,7 +97,7 @@ describe("the form a passage is sent in", () => {
       [[cut], ""],
       [[], "> Quoting nothing\n> here"],
     ] as const) {
-      expect(splitQuotes(quotedMessage(quotes, words))).toEqual({ quotes, words });
+      expect(splitQuotes(quotedMessage(quotes, words))).toEqual({ command: "", quotes, words });
     }
   });
 
@@ -107,7 +108,41 @@ describe("the form a passage is sent in", () => {
       '> Quoting "disk-report.md", around here:\n> Photos',
       '> Quoting "disk-report.md", line 3:\n> Photos\nWhy?',
     ]) {
-      expect(splitQuotes(text), text).toEqual({ quotes: [], words: text });
+      expect(splitQuotes(text), text).toEqual({ command: "", quotes: [], words: text });
     }
+  });
+
+  it("puts a skill's command first, on its own line: still a command, its quotes and words its input, read back", () => {
+    const sent = quotedMessage([report], "Why so large?", "/skill summarize");
+    expect(sent).toBe(
+      [
+        "/skill summarize",
+        "",
+        '> Quoting "disk-report.md", lines 3–4:',
+        "> Photos: 212 GB",
+        "> Backups: 96 GB",
+        "",
+        "Why so large?",
+      ].join("\n"),
+    );
+    // The gateway reads a command only at the very start of the text, as Clawtrate's marker
+    // rule does: this order is still the command.
+    expect(goesUnmarked(sent)).toBe(true);
+    expect(splitQuotes(sent)).toEqual({
+      command: "/skill summarize",
+      quotes: [report],
+      words: "Why so large?",
+    });
+    // The other order, the quotes first and the command after them, is no command at all.
+    const quotesFirst = `${quotedMessage([report], "")}\n\n/skill summarize Why so large?`;
+    expect(goesUnmarked(quotesFirst)).toBe(false);
+    // With no quote, the command and the words share one line, as without this feature.
+    expect(quotedMessage([], "Why?", "/skill summarize")).toBe("/skill summarize Why?");
+    // A line that only looks like a command, with no quote after it, is words.
+    expect(splitQuotes("/skill summarize\n\nWhy?")).toEqual({
+      command: "",
+      quotes: [],
+      words: "/skill summarize\n\nWhy?",
+    });
   });
 });

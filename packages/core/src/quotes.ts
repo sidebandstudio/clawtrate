@@ -85,29 +85,41 @@ const headLine = (quote: Quote) =>
   }:`;
 
 /**
- * The message as it is sent: each passage as a quoted block, in the order they were added, then
- * the person's words, a blank line between each.
+ * The message as it is sent: a skill's command first, on a line of its own, then each passage as
+ * a quoted block, in the order they were added, then the person's words, a blank line between
+ * each. The command stays first so that the gateway takes the message as that command (OpenClaw
+ * 2026.10.6 and 2026.11.12 read one only at the very start), and the lines after it are the
+ * skill's input (`resolveSkillCommandInvocation` reads its arguments across lines, and
+ * `appendMultilineTail` keeps them for a skill). The gateway's own commands keep only their first
+ * line, so the composer sends no passage with one of them.
  */
-export function quotedMessage(quotes: readonly Quote[], words: string): string {
+export function quotedMessage(quotes: readonly Quote[], words: string, command = ""): string {
+  if (quotes.length === 0) return [command.trim(), words.trim()].filter(Boolean).join(" ");
   const blocks = quotes.map((quote) =>
     [headLine(quote), ...quote.text.split("\n").map((line) => (line ? `> ${line}` : ">"))].join(
       "\n",
     ),
   );
-  return [...blocks, words.trim()].filter(Boolean).join("\n\n");
+  return [command.trim(), ...blocks, words.trim()].filter(Boolean).join("\n\n");
 }
 
 const HEAD =
   /^> Quoting "(.+)"(?:, (lines? \d+(?:–\d+)?|page \d+))?(, cut to its first [\d,]+ characters)?:$/;
 
 /**
- * A message's passages and the person's words, read back from its text as `quotedMessage` wrote
- * it. Only blocks at the very start in exactly that form are passages; anything else is words.
+ * A message's command, passages and the person's words, read back from its text as
+ * `quotedMessage` wrote it. Only blocks at the very start, after a command's line if there is
+ * one, in exactly that form are passages; anything else is words.
  */
-export function splitQuotes(text: string): { quotes: Quote[]; words: string } {
+export function splitQuotes(text: string): { command: string; quotes: Quote[]; words: string } {
   const lines = text.split("\n");
   const quotes: Quote[] = [];
-  let at = 0;
+  // A command's line, then a blank line, then a passage's first line.
+  const command =
+    lines.length > 2 && /^\/\S/.test(lines[0]!) && lines[1] === "" && HEAD.test(lines[2]!)
+      ? lines[0]!
+      : "";
+  let at = command ? 2 : 0;
   while (at < lines.length) {
     const head = HEAD.exec(lines[at]!);
     if (!head) break;
@@ -127,7 +139,8 @@ export function splitQuotes(text: string): { quotes: Quote[]; words: string } {
     });
     at = end < lines.length ? end + 1 : end;
   }
-  return { quotes, words: lines.slice(at).join("\n") };
+  if (quotes.length === 0) return { command: "", quotes, words: text };
+  return { command, quotes, words: lines.slice(at).join("\n") };
 }
 
 /** A passage's first words, for its chip: up to 48 characters, ending a word, with "…". */

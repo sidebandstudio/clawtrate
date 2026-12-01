@@ -66,11 +66,15 @@ export function takeQuotes(place: QuotePlace): readonly HeldQuote[] {
   return now;
 }
 
-/** A send that didn't go: its passages come back in front of any added since, up to the bound. */
+/**
+ * A send that didn't go: its passages come back in front of any added since, every one of them.
+ * That alone can take a place past `MAX_QUOTES`, to twice it at most (one message's, and one more
+ * message's added while it was on its way); the composer then says how many to remove to send.
+ */
 export function putQuotesBack(place: QuotePlace, quotes: readonly HeldQuote[]): void {
   if (!keyOf(place) || quotes.length === 0) return;
   const back = [...quotes, ...quotesAt(place).filter((each) => !quotes.includes(each))];
-  store(place, back.slice(0, MAX_QUOTES), false);
+  store(place, back.slice(0, 2 * MAX_QUOTES), false);
 }
 
 /** Told of every change; `added` is the place a passage was just added to. */

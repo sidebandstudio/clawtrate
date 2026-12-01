@@ -2,7 +2,7 @@
 // the message field until they are sent, then, read back from the message's text
 // (`splitQuotes`), each a quiet block above the person's words, naming the item and where in it.
 
-import { firstWords, QUOTE_CUT_WORDS, splitQuotes } from "@clawtrate/core";
+import { firstWords, MAX_QUOTES, QUOTE_CUT_WORDS, splitQuotes } from "@clawtrate/core";
 import type { ReactNode } from "react";
 import { CloseIcon } from "./icons.tsx";
 import type { HeldQuote } from "./quotes.ts";
@@ -11,14 +11,20 @@ export const QUOTE_WORDS = {
   list: "Quoted",
   remove: (title: string) => `Remove the quote from ${title}`,
   cut: `A long selection is ${QUOTE_CUT_WORDS}.`,
+  over: (extra: number) =>
+    `One message can quote ${MAX_QUOTES} passages. Remove ${extra} to send it.`,
+  command: "This command doesn't take quotes. Remove the command or the quotes to send it.",
 } as const;
 
 /** The passages waiting to be sent, each with its item, where in it, its first words and Remove. */
 export function QuoteChips({
   quotes,
+  refusal = null,
   onRemove,
 }: {
   quotes: readonly HeldQuote[];
+  /** Why they can't be sent as they are (`quotesRefusal`), said under them. */
+  refusal?: string | null;
   onRemove: (id: string) => void;
 }) {
   if (quotes.length === 0) return null;
@@ -42,6 +48,11 @@ export function QuoteChips({
         ))}
       </ul>
       {quotes.some((quote) => quote.cut) && <p className="quote-note">{QUOTE_WORDS.cut}</p>}
+      {refusal && (
+        <p className="quote-note" data-tone="danger" data-testid="quote-refusal">
+          {refusal}
+        </p>
+      )}
     </div>
   );
 }
@@ -54,7 +65,9 @@ const fromCode = (where: string | null) => where !== null && /^lines? /.test(whe
  * rest, if any is left.
  */
 export function QuotedText({ text, words }: { text: string; words: (rest: string) => ReactNode }) {
-  const { quotes, words: rest } = splitQuotes(text);
+  const { command, quotes, words: said } = splitQuotes(text);
+  // The command a quoting message began with is drawn with the words, where it is without quotes.
+  const rest = quotes.length > 0 ? [command, said.trim()].filter(Boolean).join(" ") : said;
   return (
     <>
       {quotes.length > 0 && (
