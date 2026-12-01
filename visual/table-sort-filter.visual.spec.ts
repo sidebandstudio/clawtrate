@@ -255,7 +255,7 @@ test.describe("table sort and filter behaviour", () => {
     await expect(count(page)).toHaveText(`${shown} of 499 rows shown`);
   });
 
-  test("F-631: Copy gives the file's own text, in its own order, while it is sorted and filtered", async ({
+  test("F-631: Copy and Find give the file's own text, in its own order, while it is sorted and filtered", async ({
     page,
   }) => {
     await open(page);
@@ -268,6 +268,12 @@ test.describe("table sort and filter behaviour", () => {
     // Source shows it as it came too.
     await reader(page).getByRole("tab", { name: "Source" }).click();
     await expect(reader(page).locator(".code-line").nth(2)).toContainText("L2,Fern gully");
+    // Find, which the head offers on Source, searches the whole file, not the two rows filtered.
+    await reader(page).getByRole("button", { name: "Find in this file" }).click();
+    await reader(page).getByRole("textbox", { name: "Find in this file" }).fill("L1");
+    const inFile = TRAIL_LOG.toLowerCase().split("l1").length - 1;
+    expect(inFile).toBe(4);
+    await expect(reader(page).locator(".find-count")).toHaveText(`1 of ${inFile}`);
   });
 
   test("F-631: a cell that looks like markup, a formula or an address is drawn as its text", async ({
