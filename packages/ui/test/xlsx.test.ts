@@ -1,0 +1,300 @@
+// F-651: a spreadsheet a bot hands over is read into plain tables for the reader's table view,
+// within bounds, and nothing in it is worked out, followed or run. The workbooks are made up
+// (xlsx-fixtures.ts).
+import {
+  MAX_DOCX_READ_MS,
+  MAX_TABLE_COLUMNS,
+  MAX_TABLE_ROWS,
+  MAX_XLSX_CELL_CHARS,
+  MAX_XLSX_CELLS,
+  MAX_XLSX_MERGES,
+  MAX_XLSX_SHARED_STRINGS,
+  MAX_XLSX_SHEETS,
+  type ChatFile,
+} from "@clawtrate/core";
+import { deflateRawSync } from "node:zlib";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { bodyOf, typeWords } from "../src/work/artifact.ts";
+import { contentPhase } from "../src/work/ArtifactReader.tsx";
+import { XLSX_WORDS } from "../src/work/xlsx/words.ts";
+import { readXlsxOffThread, readXlsxPhase } from "../src/work/xlsx/XlsxBody.tsx";
+import { cellRef, dateText, readXlsx, shapeOf, sheetHead } from "../src/work/xlsx/xlsx.ts";
+import { zip } from "./docx-fixtures.ts";
+import { budgetXlsx, longXlsx, sheetXml, workbookFiles } from "./xlsx-fixtures.ts";
+
+const deflate = (bytes: Uint8Array) => new Uint8Array(deflateRawSync(bytes));
+const one = (xml: string, strings: string[] = [], extra = {}) =>
+  readXlsx(zip(workbookFiles({ sheets: [{ name: "One", xml }], strings, deflate, ...extra })));
+
+describe("a spreadsheet read into tables", () => {
+  it("F-651: each sheet is a table of what each cell stored: text, numbers, dates, percentages, TRUE and FALSE, errors and a formula's saved result", async () => {
+    const book = await readXlsx(budgetXlsx(deflate));
+    expect(book.sheets.map((sheet) => sheet.name)).toEqual(["Costs", "Hours"]);
+    expect(book.totalSheets).toBe(2);
+    expect(book.sheets[0]!.table.rows).toEqual([
+      ["Item", "Count", "Cost", "Ordered", "Share", "Paid"],
+      ["Boards", "2", "64", "2026-05-15", "59.4%", "TRUE"],
+      ["Rail screws", "12", "9.6", "2026-05-16", "8.9%", "FALSE"],
+      ["Sign", "1", "38", "2026-05-22", "35.3%", "TRUE"],
+      ["Total", "15", "111.6", "", "#DIV/0!", ""],
+    ]);
+    expect(book.sheets[1]!.table.rows.slice(0, 4)).toEqual([
+      ["Day", "Crew", "Start", "Hours", "Note"],
+      ["2026-06-06", "North", "2026-06-06 07:30", "5.5", "Bridge work"],
+      ["2026-06-13", "South", "2026-06-13 08:00", "3", "Sign post"],
+      ["2026-06-20", "North", "07:30", "4.25", "Path clearing"],
+    ]);
+    // A merged range shows its value in its first cell; an inline string is text.
+    expect(book.sheets[1]!.table.rows[4]).toEqual([
+      "Weekend crews only; times are when the crew met.",
+      "",
+      "",
+      "",
+      "",
+    ]);
+    expect(book.left).toEqual(["formulas", "charts", "hidden-sheets"]);
+    expect(XLSX_WORDS.left(book.left)).toBe(
+      "Formulas are shown as their saved results. This preview leaves out its charts and hidden sheets.",
+    );
+  });
+
+  it("F-651: a formula is never worked out: its saved result shows, and with none it is empty", async () => {
+    const book = await one(
+      sheetXml([
+        [
+          { n: "999", f: "1+1" },
+          { str: "saved", f: 'CONCAT("a","b")' },
+        ],
+        [{ s: 0 }],
+      ]).replace("<v>999</v>", ""),
+      ["x"],
+    );
+    expect(book.sheets[0]!.table.rows).toEqual([
+      ["", "saved"],
+      ["x", ""],
+    ]);
+  });
+
+  it("F-651: dates in the 1900 and 1904 calendars, the day that never was, and the formats it recognises", () => {
+    const date = { kind: "date", date: true, time: false, seconds: false } as const;
+    expect(dateText(1, date, false)).toBe("1900-01-01");
+    expect(dateText(59, date, false)).toBe("1900-02-28");
+    expect(dateText(60, date, false)).toBe("1900-02-29");
+    expect(dateText(61, date, false)).toBe("1900-03-01");
+    expect(dateText(0, date, true)).toBe("1904-01-01");
+    expect(dateText(-1, date, false)).toBeNull();
+    expect(dateText(Number.POSITIVE_INFINITY, date, false)).toBeNull();
+    expect(dateText(3_000_000, date, false)).toBeNull();
+    expect(shapeOf(14, undefined)).toMatchObject({ kind: "date", date: true, time: false });
+    expect(shapeOf(22, undefined)).toMatchObject({ kind: "date", date: true, time: true });
+    expect(shapeOf(20, undefined)).toMatchObject({ kind: "date", date: false, time: true });
+    expect(shapeOf(164, "dd/mm/yyyy")).toMatchObject({ kind: "date", date: true });
+    expect(shapeOf(164, '[Red]"Total "0.00')).toEqual({ kind: "plain" });
+    expect(shapeOf(164, "0.00%")).toEqual({ kind: "percent", decimals: 2 });
+    expect(shapeOf(9, undefined)).toEqual({ kind: "percent", decimals: 0 });
+    expect(shapeOf(0, "General")).toEqual({ kind: "plain" });
+  });
+
+  it("F-651: a workbook in the 1904 calendar dates from 1904", async () => {
+    const book = await one(
+      sheetXml([
+        [
+          { n: "0", style: 1 },
+          { n: "1", style: 1 },
+        ],
+      ]),
+      [],
+      {
+        date1904: true,
+      },
+    );
+    expect(book.sheets[0]!.table.rows[0]).toEqual(["1904-01-01", "1904-01-02"]);
+  });
+
+  it("F-651: a cell reference is a column and row within a sheet's size", () => {
+    expect(cellRef("A1")).toEqual({ col: 1, row: 1 });
+    expect(cellRef("XFD1048576")).toEqual({ col: 16_384, row: 1_048_576 });
+    for (const bad of ["XFE1", "A0", "A1048577", "1A", "A1.5", "A1e3", undefined])
+      expect(cellRef(bad)).toBeNull();
+  });
+
+  it("F-651: a spreadsheet opens as one; a file named as one that isn't a zip has no preview", () => {
+    const bytes = budgetXlsx();
+    expect(bodyOf("trail-budget.xlsx", null, bytes)).toBe("xlsx");
+    expect(
+      bodyOf("budget", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", bytes),
+    ).toBe("xlsx");
+    expect(bodyOf("with-macros.xlsm", null, bytes)).toBe("xlsx");
+    expect(bodyOf("broken.xlsx", null, new TextEncoder().encode("not a zip"))).toBe("none");
+    expect(typeWords("trail-budget.xlsx", null)).toBe("Spreadsheet");
+  });
+});
+
+describe("a spreadsheet, bounded", () => {
+  it("F-651: past its rows or columns a sheet is cut, and the table view says how many of how many", async () => {
+    const rows = await readXlsx(longXlsx(MAX_TABLE_ROWS + 100, 4, deflate));
+    const table = rows.sheets[0]!.table;
+    expect(table.rows).toHaveLength(MAX_TABLE_ROWS);
+    expect(table.totalRows).toBe(MAX_TABLE_ROWS + 100);
+    const wide = await readXlsx(longXlsx(3, MAX_TABLE_COLUMNS + 10, deflate));
+    expect(wide.sheets[0]!.table.columns).toBe(MAX_TABLE_COLUMNS);
+    expect(wide.sheets[0]!.table.widest).toBe(MAX_TABLE_COLUMNS + 10);
+  });
+
+  it("F-651: only the rows drawn are parsed: a sheet's text past them is only scanned", () => {
+    const xml = sheetXml(Array.from({ length: MAX_TABLE_ROWS + 5 }, () => [{ n: "1" }]));
+    const head = sheetHead(xml);
+    expect(head.lastRow).toBe(MAX_TABLE_ROWS + 5);
+    expect(head.text.match(/<row /g)).toHaveLength(MAX_TABLE_ROWS);
+    expect(head.text.endsWith("</sheetData></worksheet>")).toBe(true);
+  });
+
+  it("F-651: past its sheets a workbook shows the first ones and says so", async () => {
+    const sheets = Array.from({ length: MAX_XLSX_SHEETS + 1 }, (_, n) => ({
+      name: `Week ${n + 1}`,
+      xml: sheetXml([[{ n: String(n) }]]),
+    }));
+    const book = await readXlsx(zip(workbookFiles({ sheets, strings: [], deflate })));
+    expect(book.sheets).toHaveLength(MAX_XLSX_SHEETS);
+    expect(book.totalSheets).toBe(MAX_XLSX_SHEETS + 1);
+    expect(XLSX_WORDS.sheetsCut(16, 17)).toBe("This preview shows the first 16 of 17 sheets.");
+  });
+
+  it("F-651: past the cells it keeps, a workbook's later rows aren't kept", async () => {
+    // Full sheets of the table view's size until the budget runs out partway through one.
+    const full = MAX_TABLE_ROWS * MAX_TABLE_COLUMNS;
+    const count = Math.ceil(MAX_XLSX_CELLS / full) + 1;
+    const xml = sheetXml(
+      Array.from({ length: MAX_TABLE_ROWS }, () =>
+        Array.from({ length: MAX_TABLE_COLUMNS }, () => ({ n: "1" })),
+      ),
+    );
+    const sheets = Array.from({ length: count }, (_, n) => ({ name: `S${n}`, xml }));
+    const book = await readXlsx(zip(workbookFiles({ sheets, strings: [], deflate })));
+    const kept = book.sheets.reduce(
+      (sum, sheet) => sum + sheet.table.rows.flat().filter((each) => each !== "").length,
+      0,
+    );
+    expect(kept).toBeLessThanOrEqual(MAX_XLSX_CELLS);
+    expect(book.sheets.at(-1)!.table.rows.length).toBeLessThan(MAX_TABLE_ROWS);
+  }, 60_000);
+
+  it("F-651: past its shared strings a workbook isn't read; a long cell is cut", async () => {
+    const many = Array.from({ length: MAX_XLSX_SHARED_STRINGS + 1 }, () => "a");
+    await expect(one(sheetXml([[{ s: 0 }]]), many)).rejects.toThrow();
+    const long = await one(sheetXml([[{ s: 0 }]]), ["x".repeat(MAX_XLSX_CELL_CHARS + 10)]);
+    expect(long.sheets[0]!.table.rows[0]![0]).toHaveLength(MAX_XLSX_CELL_CHARS);
+  }, 60_000);
+
+  it("F-651: past its merged ranges, the rest show as their cells", async () => {
+    // The sheet's first ranges lie below what it draws; the one past the bound would merge A1:B1.
+    const below = Array.from({ length: MAX_XLSX_MERGES }, (_, n) => `A${n + 600}:B${n + 600}`);
+    const book = await one(sheetXml([[{ n: "1" }, { n: "2" }]], [...below, "A1:B1"]));
+    expect(book.sheets[0]!.table.rows[0]).toEqual(["1", "2"]);
+    const merged = await one(sheetXml([[{ n: "1" }, { n: "2" }]], ["A1:B1"]));
+    expect(merged.sheets[0]!.table.rows[0]).toEqual(["1", ""]);
+  });
+});
+
+describe("a crafted spreadsheet", () => {
+  it("F-651: outside links, data connections and macros are named and never read; numbers out of range are ignored", async () => {
+    const xml = `<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1e400"><c r="A1" s="999999"><v>5</v></c><c r="ZZZZ9" t="s"><v>77</v></c><c t="s"><v>-1</v></c><c r="D1" t="s"><v>1.5</v></c><c r="E1" t="s"><v>0x0</v></c></row><row r="2"><c r="A2"><v>1e999</v></c><c r="B2"><v>=HYPERLINK("https://elsewhere.example")</v></c></row></sheetData><mergeCells><mergeCell ref="A3:XFD1048576"/></mergeCells></worksheet>`;
+    const book = await one(xml, ["only"], {
+      rels: [
+        [
+          "rLink",
+          "http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLink",
+          "externalLinks/externalLink1.xml",
+        ],
+        [
+          "rConn",
+          "http://schemas.openxmlformats.org/officeDocument/2006/relationships/connections",
+          "connections.xml",
+        ],
+        [
+          "rVba",
+          "http://schemas.microsoft.com/office/2006/relationships/vbaProject",
+          "vbaProject.bin",
+        ],
+      ],
+      extra: [
+        { name: "xl/externalLinks/externalLink1.xml", data: "<externalLink/>" },
+        { name: "xl/connections.xml", data: "<connections/>" },
+        { name: "xl/vbaProject.bin", data: new Uint8Array([0xd0, 0xcf]) },
+      ],
+    });
+    expect(book.left).toEqual(["links", "connections", "macros"]);
+    expect(XLSX_WORDS.left(book.left)).toBe(
+      "This preview leaves out its links to other workbooks and data connections. Its macros never run here.",
+    );
+    // `1e400` as a row, an unknown style, a string index past the strings, a negative or broken
+    // one, an out-of-sheet reference: each is ignored; text that looks like a formula is text.
+    const rows = book.sheets[0]!.table.rows;
+    expect(rows[0]![0]).toBe("5");
+    expect(rows.flat().every((each) => typeof each === "string")).toBe(true);
+    expect(rows.flat()).not.toContain("only");
+    expect(rows.flat()).toContain('=HYPERLINK("https://elsewhere.example")');
+    expect(rows.flat()).toContain("1e999");
+  });
+
+  it("F-651: a sheet with a DOCTYPE, or with markup of its own, can't declare or run anything", async () => {
+    const doctype = `<?xml version="1.0"?><!DOCTYPE w [<!ENTITY a "aaaa">]><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>`;
+    await expect(one(doctype)).rejects.toThrow();
+    const markup = sheetXml([[{ inline: '<script>alert("x")</script>' }, { s: 0 }]]);
+    const book = await one(markup, ['<img src=x onerror="alert(1)">']);
+    expect(book.sheets[0]!.table.rows[0]).toEqual([
+      '<script>alert("x")</script>',
+      '<img src=x onerror="alert(1)">',
+    ]);
+  });
+});
+
+describe("a spreadsheet in the reader", () => {
+  afterEach(() => vi.useRealTimers());
+  const file = (name: string): ChatFile =>
+    ({ name, mimeType: null, sizeBytes: null, artifactId: "a" }) as unknown as ChatFile;
+
+  it("F-651: a read answered after the reader moved on is dropped; one that can't be read says so", async () => {
+    const phase = contentPhase(file("trail-budget.xlsx"), null, budgetXlsx());
+    if (phase.status !== "content") throw new Error("content");
+    let current = true;
+    const slow = (data: Uint8Array) =>
+      readXlsx(data).then((read) => {
+        current = false;
+        return read;
+      });
+    expect(await readXlsxPhase(phase, slow, () => current)).toBeNull();
+    expect((await readXlsxPhase(phase, readXlsx, () => true))?.xlsx?.sheets).toHaveLength(2);
+    const broken = await readXlsxPhase(
+      { ...phase, data: new Uint8Array([0x50, 0x4b, 3, 4, 9]) },
+      readXlsx,
+      () => true,
+    );
+    expect(broken).toMatchObject({ body: "none", why: XLSX_WORDS.unreadable });
+    expect(XLSX_WORDS.unreadable).toBe(
+      "This spreadsheet can't be shown here. Download saves it as it is.",
+    );
+  });
+
+  it("F-651: its worker is ended at the deadline", async () => {
+    vi.useFakeTimers();
+    let terminated = 0;
+    const worker = {
+      onmessage: null,
+      onmessageerror: null,
+      onerror: null,
+      postMessage: () => {},
+      terminate: () => {
+        terminated += 1;
+      },
+    };
+    const settled = readXlsxOffThread(
+      new Uint8Array([1]),
+      () => true,
+      () => worker,
+    ).catch((error: Error) => error.message);
+    await vi.advanceTimersByTimeAsync(MAX_DOCX_READ_MS);
+    expect(await settled).toBe("deadline");
+    expect(terminated).toBe(1);
+  });
+});

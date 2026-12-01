@@ -35,6 +35,8 @@ export type ArtifactBody =
   | "picture"
   /** A Word document (`.docx`, `.docm`) that is a zip: read into a tree of plain kinds (F-650). */
   | "docx"
+  /** A spreadsheet (`.xlsx`, `.xlsm`) that is a zip: its sheets as tables (F-651). */
+  | "xlsx"
   | "audio"
   | "video"
   /** Anything else, and anything this device can't draw: its facts and Download. */
@@ -160,6 +162,16 @@ const WORD_TYPES = new Set([
 const isWordName = (name: string, type: string | null) =>
   (type !== null && WORD_TYPES.has(type)) || ["docx", "docm"].includes(extensionOf(name));
 
+/** The types a spreadsheet is served as: the workbook, and the one with macros. */
+const SHEET_TYPES = new Set([
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.ms-excel.sheet.macroenabled.12",
+]);
+
+/** Named as a spreadsheet by its media type or its extension. */
+const isSheetName = (name: string, type: string | null) =>
+  (type !== null && SHEET_TYPES.has(type)) || ["xlsx", "xlsm"].includes(extensionOf(name));
+
 /** A zip starts with its first entry's local header. */
 const looksLikeZip = (bytes: Uint8Array) =>
   bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
@@ -192,6 +204,7 @@ export function bodyOf(name: string, mimeType: string | null, bytes: Uint8Array)
   if ((type === "application/pdf" || extensionOf(name) === "pdf") && looksLikePdf(bytes))
     return "pdf";
   if (isWordName(name, type)) return looksLikeZip(bytes) ? "docx" : "none";
+  if (isSheetName(name, type)) return looksLikeZip(bytes) ? "xlsx" : "none";
   // An SVG is a picture made of text: drawn only when its bytes are an SVG document.
   if (isSvgName(name, type) && (type === "image/svg+xml" || !type?.startsWith("image/"))) {
     const text = textOf(bytes);
@@ -344,6 +357,7 @@ export function typeWords(name: string, mimeType: string | null): string {
   if (isMarkdownName(name, type)) return "Markdown";
   if (isHtmlName(name, type)) return "HTML";
   if (isWordName(name, type)) return "Word document";
+  if (isSheetName(name, type)) return "Spreadsheet";
   if (type === "application/zip" || ext === "zip") return "ZIP archive";
   if (type === "text/csv" || ext === "csv") return "CSV";
   if (type === "text/tab-separated-values" || ext === "tsv") return "TSV";
