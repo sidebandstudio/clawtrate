@@ -5,7 +5,7 @@
 // different files. Nothing is kept once the comparison closes, and a read answered after the
 // person moved on is dropped.
 
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { ClawtrateBridge } from "@clawtrate/core";
 import { stampTime } from "../format.ts";
 import { readArtifact, type ArtifactRequest } from "./ArtifactReader.tsx";
@@ -265,13 +265,26 @@ function Choice({ choice, onChoose }: { choice: Handed; onChoose: (choice: Hande
   );
 }
 
+/**
+ * The lines drawn a step at a time: a comparison at its bounds holds about 3,300 of them, which
+ * mounted at once is a task long enough to stall the page; each frame draws the next step, and
+ * every line is drawn within a few frames, so Find finds in all of them.
+ */
+export const LINES_A_FRAME = 400;
+
 /** The lines, each change marked by its sign and its words, the long unchanged stretches folded. */
 export function CompareLines({ rows }: { rows: readonly Row[] }) {
   const [opened, setOpened] = useState<ReadonlySet<number>>(() => new Set());
-  const shown = folded(rows);
+  const shown = useMemo(() => folded(rows), [rows]);
+  const [drawn, setDrawn] = useState(LINES_A_FRAME);
+  useEffect(() => {
+    if (drawn >= shown.length) return;
+    const frame = requestAnimationFrame(() => setDrawn((now) => now + LINES_A_FRAME));
+    return () => cancelAnimationFrame(frame);
+  }, [drawn, shown.length]);
   return (
     <div className="diff compare-lines" role="list">
-      {shown.map((item, at) =>
+      {shown.slice(0, drawn).map((item, at) =>
         item.kind === "fold" ? (
           opened.has(at) ? (
             item.rows.map((row, line) => <Line key={`${at}-${line}`} row={row} />)

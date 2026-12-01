@@ -22,7 +22,7 @@ import {
   visibleText,
   type Row,
 } from "../src/work/compare.ts";
-import { COMPARE_WORDS, CompareLines } from "../src/work/ReaderCompare.tsx";
+import { COMPARE_WORDS, CompareLines, LINES_A_FRAME } from "../src/work/ReaderCompare.tsx";
 
 const lines = (count: number, word = "line") =>
   Array.from({ length: count }, (_, at) => `${word} ${at + 1}`).join("\n");
@@ -154,6 +154,8 @@ describe("#1370 F-638: two text files compared line by line", () => {
     expect(COMPARE_WORDS.marksCut).toBe(
       "Past the first changes, a changed line is marked whole, not word by word.",
     );
+    // The lines are drawn a step at a time: the first draw holds no more than a step.
+    expect((html.match(/class="diff-line"/g) ?? []).length).toBe(LINES_A_FRAME);
     // A small comparison marks every word it can.
     expect(compared("a b c", "a x c").marksCut).toBe(false);
   });
