@@ -224,6 +224,58 @@ describe("Ask about this", () => {
     expect(quotesRefusal([], [quote], "Why so large?")).toBeNull();
   });
 
+  it("brings a failed send's quotes back only where its task still stands (#1564)", () => {
+    // Deleted while its send was out: the send fails, and its quotes go nowhere.
+    const deleted = { ...placeOf(), sessionId: "session-a" };
+    addQuote(deleted, passage("from the deleted task"));
+    const lost = takeQuotes(deleted)!;
+    dropQuotes(deleted.gatewayId, deleted.taskKey);
+    // A task made again with the key, its session not named yet.
+    const fresh = { gatewayId: deleted.gatewayId, taskKey: deleted.taskKey };
+    addQuote(fresh, passage("in the new task"));
+    lost.settle(false);
+    expect(texts(fresh)).toEqual(["in the new task"]);
+    // Replaced elsewhere while its send was out: the new session's draft is not written over.
+    const replaced = { ...placeOf(), sessionId: "session-a" };
+    addQuote(replaced, passage("old"));
+    const out = takeQuotes(replaced)!;
+    const next = { ...replaced, sessionId: "session-b" };
+    addQuote(next, passage("new"));
+    out.settle(false);
+    expect(texts(next)).toEqual(["new"]);
+    // Still standing: they come back ahead of any added since, and nothing is written over.
+    const standing = { ...placeOf(), sessionId: "session-a" };
+    addQuote(standing, passage("sent"));
+    const sent = takeQuotes(standing)!;
+    addQuote(standing, passage("added since"));
+    sent.settle(false);
+    expect(texts(standing)).toEqual(["sent", "added since"]);
+    // Sent before its session was named, which was confirmed while the send was out: one quoted
+    // since is kept, and the send's come back beside it.
+    const early = placeOf();
+    addQuote(early, passage("before"));
+    const before = takeQuotes(early)!;
+    const confirmed = { ...early, sessionId: "session-a" };
+    addQuote(confirmed, passage("after"));
+    before.settle(false);
+    expect(texts(confirmed)).toEqual(["before", "after"]);
+  });
+
+  it("shows and sends a draft bound to a session only under that session, not while another's history loads (#1564)", () => {
+    const place = { ...placeOf(), sessionId: "session-a" };
+    addQuote(place, passage("A's"));
+    // The task reopened, its history (and so its session) not read yet: nothing shown or sent.
+    const loading = { gatewayId: place.gatewayId, taskKey: place.taskKey };
+    expect(texts(loading)).toEqual([]);
+    expect(takeQuotes(loading)!.quotes).toEqual([]);
+    // Nor added then, which would write over the draft kept unseen.
+    expect(addQuote(loading, passage("too early"))).toBe("nowhere");
+    // Another session with the key: still nothing.
+    expect(texts({ ...loading, sessionId: "session-b" })).toEqual([]);
+    // Its own session confirmed again: the draft is back, whole.
+    expect(texts(place)).toEqual(["A's"]);
+  });
+
   it("keeps passages with the task and the gateway they were made in", () => {
     const place = placeOf("agent:otto:disk");
     addQuote(place, passage("Photos: 212 GB"));

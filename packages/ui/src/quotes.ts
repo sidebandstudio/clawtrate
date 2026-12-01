@@ -49,20 +49,35 @@ function store(place: QuotePlace, quotes: readonly HeldQuote[], added: boolean):
   for (const listener of [...listeners]) listener(added ? place : null);
 }
 
-/** The passages waiting in `place`, oldest first. */
+/**
+ * The passages waiting in `place`, oldest first. Passages bound to a session are this place's only
+ * once the gateway has confirmed that same session: under another session with the task's key, or
+ * while the task's session isn't known yet (its history still on its way), they are kept unseen,
+ * and come back when their own session is confirmed.
+ */
 export const quotesAt = (place: QuotePlace): readonly HeldQuote[] => {
   const key = keyOf(place);
   const entry = key ? held.get(key) : undefined;
-  // Made in another session of a task with this key, since deleted: none of this one's.
-  if (!entry || (entry.session && place.sessionId && entry.session !== place.sessionId))
-    return NONE;
+  if (!entry || (entry.session && entry.session !== place.sessionId)) return NONE;
   return entry.quotes;
 };
 
-/** The task `taskKey` on gateway `gatewayId` was deleted: its passages go with it. */
+/** Passages kept for `place`'s key that belong to a session `place` can't be said to be. */
+function keptForAnother(place: QuotePlace): boolean {
+  const key = keyOf(place);
+  const entry = key ? held.get(key) : undefined;
+  return !!entry?.session && entry.session !== place.sessionId;
+}
+
+/**
+ * The task `taskKey` on gateway `gatewayId` was deleted: its passages go with it, and a send of
+ * them still on its way brings nothing back if it fails.
+ */
 export function dropQuotes(gatewayId: string | null, taskKey: string): void {
   const key = keyOf({ gatewayId, taskKey });
-  if (!key || !held.delete(key)) return;
+  if (!key) return;
+  sending.delete(key);
+  if (!held.delete(key)) return;
   for (const listener of [...listeners]) listener(null);
 }
 
@@ -71,7 +86,9 @@ export function dropQuotes(gatewayId: string | null, taskKey: string): void {
  * the gateway hasn't named itself.
  */
 export function addQuote(place: QuotePlace, quote: Quote): "added" | "full" | "nowhere" {
-  if (!keyOf(place)) return "nowhere";
+  // Nor while another session's passages are kept under the key and this one's isn't known yet:
+  // they would be written over.
+  if (!keyOf(place) || (keptForAnother(place) && !place.sessionId)) return "nowhere";
   const now = quotesAt(place);
   if (now.length >= MAX_QUOTES) return "full";
   made += 1;
@@ -125,8 +142,15 @@ export function takeQuotes(place: QuotePlace): QuoteSend | null {
  * message's added while it was on its way); the composer then says how many to remove to send.
  */
 export function putQuotesBack(place: QuotePlace, quotes: readonly HeldQuote[]): void {
-  if (!keyOf(place) || quotes.length === 0) return;
-  const back = [...quotes, ...quotesAt(place).filter((each) => !quotes.includes(each))];
+  const key = keyOf(place);
+  if (!key || quotes.length === 0) return;
+  const entry = held.get(key);
+  // Another session with the task's key keeps passages here now: these were its predecessor's,
+  // whose task no longer stands, and they are not written over them.
+  if (entry?.session && place.sessionId && entry.session !== place.sessionId) return;
+  // Whatever is kept here is this session's, seen or not yet: these join it, never replace it.
+  const kept = entry?.quotes ?? NONE;
+  const back = [...quotes, ...kept.filter((each) => !quotes.includes(each))];
   store(place, back.slice(0, 2 * MAX_QUOTES), false);
 }
 
