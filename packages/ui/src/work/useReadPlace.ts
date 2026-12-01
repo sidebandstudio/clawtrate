@@ -12,6 +12,7 @@ import {
   dropPlace,
   handedFileKey,
   keepPlace,
+  keptPage,
   keptPlace,
   type PlaceWhere,
   type Top,
@@ -74,7 +75,10 @@ export function useReadPlace<V extends string | null>(
   const keep = useCallback(() => {
     const at = whereRef.current;
     const { view, version } = now.current;
-    if (at && version !== null) keepPlace(at, { version, view, top: top.current });
+    if (at === null || version === null) return;
+    // A PDF's page is the viewer's to keep; it stays with the place for the same content.
+    const page = keptPage(at, version);
+    keepPlace(at, { version, view, top: top.current, ...(page ? { page } : {}) });
   }, []);
 
   // Once the content is read: its place is used only for the content it was kept for.

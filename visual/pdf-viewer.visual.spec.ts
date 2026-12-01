@@ -85,6 +85,23 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`pdf-zoomed-dark-${size.name}.png`);
     });
 
+    test('#1370: the head with its "i" open matches its baseline', async ({ page }) => {
+      await openGuide(page);
+      await reader(page)
+        .getByRole("button", { name: `About ${GUIDE}` })
+        .click();
+      await expect(reader(page).locator(".info-tip-card")).toBeVisible();
+      await expect(reader(page).locator(".info-tip-card")).toContainText("By Otto");
+      await rest(page);
+      await reader(page)
+        .getByRole("button", { name: `About ${GUIDE}` })
+        .click();
+      await expect(reader(page).locator(".info-tip-card")).toBeVisible();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`pdf-facts-dark-${size.name}.png`);
+    });
+
     test("#1370: a 40-page guide in its middle matches its baseline", async ({ page }) => {
       await openGuide(page);
       await indicator(page).fill("20");
@@ -105,22 +122,6 @@ for (const size of [WIDE, PHONE]) {
 
 test.describe("pdf viewer 1440", () => {
   test.use(contextFor(WIDE, "dark"));
-
-  test("#1370: the pane dragged wide matches its baseline", async ({ page }) => {
-    await openGuide(page);
-    const edge = page.getByTestId("panel-edge");
-    const pane = page.getByTestId("work-panel");
-    const before = (await pane.boundingBox())!.width;
-    const box = (await edge.boundingBox())!;
-    await page.mouse.move(box.x + box.width / 2, box.y + 200);
-    await page.mouse.down();
-    await page.mouse.move(box.x - 200, box.y + 200, { steps: 8 });
-    await page.mouse.move(box.x - 320, box.y + 200, { steps: 8 });
-    await page.mouse.up();
-    await expect.poll(async () => (await pane.boundingBox())!.width).toBeGreaterThan(before + 300);
-    await rest(page);
-    await expect(page).toHaveScreenshot("pdf-wide-dark-1440.png");
-  });
 
   test("#1370: the pane at its widest, the conversation at its own minimum, matches its baseline", async ({
     page,
@@ -155,42 +156,61 @@ test.describe("pdf viewer 1440", () => {
 test.describe("pdf viewer behaviour", () => {
   test.use({ ...contextFor(WIDE, "dark"), deviceScaleFactor: 2 });
 
-  test("#1370: dragging the divider widens the pane, keys move it, and the width is kept", async ({
+  test("#1370: a file opens at a reading width with no drag; the list goes back to the pane's own", async ({
     page,
   }) => {
     await openGuide(page);
     const edge = page.getByTestId("panel-edge");
     const pane = page.getByTestId("work-panel");
+    // Half the room beside the sidebar: 1160 / 2.
+    await expect(edge).toHaveAttribute("aria-valuenow", "580");
+    await expect.poll(async () => Math.round((await pane.boundingBox())!.width)).toBe(580);
+    // A page at least 480 px wide, and drawn at that width times the pixel ratio.
+    const first = reader(page).locator(".pdf-page").first();
+    await expect
+      .poll(() => first.evaluate((item) => Math.round(item.getBoundingClientRect().width)))
+      .toBeGreaterThanOrEqual(480);
+    // Back to the list: the pane's own width.
+    await reader(page).getByRole("button", { name: /^Back/ }).first().click();
+    await expect(reader(page)).toHaveCount(0);
+    await expect.poll(async () => Math.round((await pane.boundingBox())!.width)).toBe(360);
     await expect(edge).toHaveAttribute("aria-valuenow", "360");
+  });
+
+  test("#1370: dragging the divider while reading keeps a reading width apart from the pane's own; a double-click resets it", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    const edge = page.getByTestId("panel-edge");
+    const pane = page.getByTestId("work-panel");
     const box = (await edge.boundingBox())!;
     const x = box.x + box.width / 2;
     await page.mouse.move(x, box.y + 200);
     await page.mouse.down();
-    await page.mouse.move(x - 240, box.y + 200, { steps: 10 });
+    await page.mouse.move(x - 100, box.y + 200, { steps: 10 });
     await page.mouse.up();
-    await expect.poll(async () => Math.round((await pane.boundingBox())!.width)).toBe(600);
-    await expect(edge).toHaveAttribute("aria-valuenow", "600");
-    // The keys: Left widens, Right narrows, Home goes back to the narrowest.
+    await expect.poll(async () => Math.round((await pane.boundingBox())!.width)).toBe(680);
+    // The keys: Left widens, Right narrows, Home goes to the narrowest, End to the widest.
     await edge.focus();
     await page.keyboard.press("ArrowLeft");
-    await expect(edge).toHaveAttribute("aria-valuenow", "616");
+    await expect(edge).toHaveAttribute("aria-valuenow", "696");
     await page.keyboard.press("Home");
     await expect(edge).toHaveAttribute("aria-valuenow", "360");
-    // Never past the conversation's own minimum.
     await page.keyboard.press("End");
     const main = (await page.locator(".main-pane").boundingBox())!.width;
-    await expect(edge).toHaveAttribute("aria-valuenow", String(Math.floor(main - 440)));
-    // Kept on this device: back after a reload.
-    await page.reload();
-    await page.locator(".app").waitFor();
-    expect(await page.evaluate(() => localStorage.getItem("clawtrate.panelWidth"))).toBe(
-      String(Math.floor(main - 440)),
-    );
-    // A double-click puts it back.
+    const widest = String(Math.floor(main - 440));
+    await expect(edge).toHaveAttribute("aria-valuenow", widest);
+    // Kept as the reading width, and only that: the pane's own is untouched.
+    expect(await page.evaluate(() => localStorage.getItem("clawtrate.readingWidth"))).toBe(widest);
+    expect(await page.evaluate(() => localStorage.getItem("clawtrate.panelWidth"))).toBeNull();
+    // Kept across a reload.
     await page.goto(page.url());
     await openGuide(page);
+    await expect(page.getByTestId("panel-edge")).toHaveAttribute("aria-valuenow", widest);
+    // A double-click resets the width that shows: back to half the room.
     await page.getByTestId("panel-edge").dblclick();
-    await expect(page.getByTestId("panel-edge")).toHaveAttribute("aria-valuenow", "360");
+    await expect(page.getByTestId("panel-edge")).toHaveAttribute("aria-valuenow", "580");
+    expect(await page.evaluate(() => localStorage.getItem("clawtrate.readingWidth"))).toBeNull();
   });
 
   test("#1370: a drawn page's canvas is at least its shown width times the pixel ratio, again after a zoom", async ({

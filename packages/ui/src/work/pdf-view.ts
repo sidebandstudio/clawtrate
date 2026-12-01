@@ -176,3 +176,13 @@ export function pageFromInput(text: string, total: number): number | null {
   if (!match || total < 1) return null;
   return Math.min(total, Math.max(1, Number(match[1])));
 }
+
+/** The viewer's width from which the head has room for the page indicator, in CSS pixels. */
+export const INDICATOR_HEAD_FROM = 440;
+
+/**
+ * Where the page indicator goes: in the head when the viewer is wide enough for the head to hold
+ * it beside its controls, else in a slim row of its own under the pages. Never over a page.
+ */
+export const indicatorPlace = (viewWidth: number): "head" | "row" =>
+  viewWidth >= INDICATOR_HEAD_FROM ? "head" : "row";

@@ -17,10 +17,13 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 import { ARTIFACT_WORDS } from "./artifact.ts";
+import { keepPage, keptPage, type PlaceWhere, type Top } from "./read-places.ts";
 import { drawPage, drawText, openPdf, type PdfFile } from "./pdf.ts";
 import {
   fitScale,
+  indicatorPlace,
   PAGE_GAP,
   pageAt,
   pageFromInput,
@@ -57,6 +60,10 @@ export type PdfZoom = {
   onZoom: (zoom: Zoom) => void;
   /** The scale the viewer draws at, for the head's words and the zoom's next steps. */
   onScale: (scale: number) => void;
+  /** The place in the head the page indicator goes to when the head has room for it. */
+  slot?: HTMLElement | null;
+  /** Where the file's place is kept, and for which content: the page it reopens at (F-634). */
+  place?: { where: PlaceWhere; version: string } | null;
 };
 
 export function PdfPages({
@@ -156,7 +163,7 @@ export function PdfPageList({
   file,
   name,
   sizes,
-  zoom: { zoom, onZoom, onScale } = OWN_ZOOM,
+  zoom: { zoom, onZoom, onScale, slot = null, place = null } = OWN_ZOOM,
 }: {
   file: PdfFile;
   name: string;
@@ -214,11 +221,15 @@ export function PdfPageList({
 
   // A new zoom or width keeps the place being read: the point under the pointer for a pinch,
   // otherwise the top of the view, across its middle.
-  const kept = useRef<{ layout: Layout; left: number; top: number }>({ layout, left: 0, top: 0 });
+  const keptScroll = useRef<{ layout: Layout; left: number; top: number }>({
+    layout,
+    left: 0,
+    top: 0,
+  });
   const pointer = useRef<{ x: number; y: number } | null>(null);
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
-    const was = kept.current;
+    const was = keptScroll.current;
     if (scroller && was.layout !== layout) {
       const at = pointer.current ?? { x: scroller.clientWidth / 2, y: 0 };
       const next = scrollKeeping(was.layout, layout, scroller.clientWidth, was, at);
@@ -226,12 +237,25 @@ export function PdfPageList({
       scroller.scrollTop = next.top;
     }
     pointer.current = null;
-    kept.current = {
+    keptScroll.current = {
       layout,
       left: scroller?.scrollLeft ?? 0,
       top: scroller?.scrollTop ?? 0,
     };
   }, [layout]);
+
+  // Reopened, a PDF is at the page it was read at, once its pages are laid out at their width.
+  const restored = useRef(false);
+  const placeRef = useRef(place);
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (restored.current || !scroller || view.width === 0 || !sizes) return;
+    restored.current = true;
+    const kept = placeRef.current && keptPage(placeRef.current.where, placeRef.current.version);
+    if (!kept || kept.at >= shown) return;
+    scroller.scrollTop = topOf(layout, kept);
+    keptScroll.current = { layout, left: scroller.scrollLeft, top: scroller.scrollTop };
+  }, [layout, view.width, sizes, shown]);
 
   const frame = useRef(0);
   const onScroll = () => {
@@ -240,11 +264,14 @@ export function PdfPageList({
       frame.current = 0;
       const scroller = scrollerRef.current;
       if (!scroller) return;
-      kept.current = {
-        layout: kept.current.layout,
+      keptScroll.current = {
+        layout: keptScroll.current.layout,
         left: scroller.scrollLeft,
         top: scroller.scrollTop,
       };
+      const at = placeRef.current;
+      if (at && restored.current)
+        keepPage(at.where, at.version, pageShare(keptScroll.current.layout, scroller.scrollTop));
       setView((now) =>
         now.top === scroller.scrollTop ? now : { ...now, top: scroller.scrollTop },
       );
@@ -337,10 +364,31 @@ export function PdfPageList({
             ))}
           </ol>
         </div>
-        <PageWhere current={current} shown={shown} onGo={go} />
+        {/* The page you are on never covers a page: in the head when it has room, else a row here. */}
+        {indicatorPlace(view.width) === "head" && slot ? (
+          createPortal(<PageWhere current={current} shown={shown} onGo={go} />, slot)
+        ) : (
+          <div className="pdf-where-row">
+            <PageWhere current={current} shown={shown} onGo={go} />
+          </div>
+        )}
       </div>
     </>
   );
+}
+
+/** The page at the top of the view and how far into it, as a share of it with its gap. */
+function pageShare(layout: Layout, scrollTop: number): Top {
+  const at = pageAt(layout, scrollTop, 0);
+  const from = (layout.tops[at] ?? PAGE_GAP) - PAGE_GAP;
+  const span = (layout.heights[at] ?? 1) + PAGE_GAP;
+  return { at, within: Math.min(1, Math.max(0, (scrollTop - from) / span)) };
+}
+
+/** Where the view scrolls to show `page` at its top again. */
+function topOf(layout: Layout, page: Top): number {
+  const from = (layout.tops[page.at] ?? PAGE_GAP) - PAGE_GAP;
+  return Math.max(0, from + page.within * ((layout.heights[page.at] ?? 0) + PAGE_GAP));
 }
 
 /** The page you are on, as a number that can be typed to go there, and how many there are. */

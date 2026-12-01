@@ -9,14 +9,20 @@ import {
   panelWidest,
   panelWidthAfterKey,
   panelWidthShown,
+  paneWidthNow,
+  readingDefault,
   readPanelWidth,
+  readReadingWidth,
   writePanelWidth,
+  writeReadingWidth,
 } from "../src/panel-width.ts";
 import { CONVERSATION_MIN } from "../src/rail-width.ts";
 import {
   CSS_PER_POINT,
   FIT_WIDEST,
   fitScale,
+  INDICATOR_HEAD_FROM,
+  indicatorPlace,
   PAGE_GAP,
   pageAt,
   pageFromInput,
@@ -232,5 +238,75 @@ describe("#1370: the Work pane's width", () => {
         expect(readPanelWidth()).toBeNull();
       }
     });
+  });
+});
+
+describe("#1370: a file opens at a reading width", () => {
+  it("#1370: by default half the room beside the sidebar, never under the pane's own width, never leaving the conversation under its minimum", () => {
+    // A 1440 window: the main pane beside a 280 px sidebar is 1160 px.
+    expect(readingDefault(1160)).toBe(580);
+    // A narrow main pane: never under the pane's own width.
+    expect(readingDefault(700)).toBe(PANEL_DEFAULT);
+    // Half is always room enough for the conversation's minimum once the pane fits at all.
+    expect(readingDefault(1000)).toBe(500);
+    expect(readingDefault(1000)).toBeLessThanOrEqual(1000 - CONVERSATION_MIN);
+    expect(readingDefault(null)).toBe(PANEL_DEFAULT);
+  });
+
+  it("#1370: the reading width and the pane's own stay apart: each shows only in its own state", () => {
+    const kept = { panel: 420, reading: 700 };
+    expect(paneWidthNow(false, kept, 1160)).toBe(420);
+    expect(paneWidthNow(true, kept, 1160)).toBe(700);
+    // Nothing kept: the pane's default, and half the room while reading.
+    expect(paneWidthNow(false, { panel: null, reading: null }, 1160)).toBe(PANEL_DEFAULT);
+    expect(paneWidthNow(true, { panel: null, reading: null }, 1160)).toBe(580);
+    // A reading width kept wider than the window allows is fitted, not refused.
+    expect(paneWidthNow(true, { panel: null, reading: 4000 }, 1160)).toBe(1160 - CONVERSATION_MIN);
+  });
+
+  describe("kept on this device", () => {
+    const store = new Map<string, string>();
+    beforeEach(() => {
+      store.clear();
+      globalThis.localStorage = {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => void store.set(key, value),
+        removeItem: (key: string) => void store.delete(key),
+      } as Storage;
+    });
+    afterEach(() => {
+      // @ts-expect-error -- the test's own stand-in, removed again
+      delete globalThis.localStorage;
+    });
+
+    it("#1370: under its own key, apart from the pane's; a reset forgets only the one that showed", () => {
+      writePanelWidth(420);
+      writeReadingWidth(700);
+      expect(store.get("clawtrate.panelWidth")).toBe("420");
+      expect(store.get("clawtrate.readingWidth")).toBe("700");
+      expect(readReadingWidth()).toBe(700);
+      // The reset while reading: back to half the room, the pane's own width kept.
+      writeReadingWidth(null);
+      expect(store.has("clawtrate.readingWidth")).toBe(false);
+      expect(readPanelWidth()).toBe(420);
+      expect(
+        paneWidthNow(true, { panel: readPanelWidth(), reading: readReadingWidth() }, 1160),
+      ).toBe(580);
+      // Read as defensively as the pane's.
+      for (const stored of ["200", "99999", "wide", "700px", ""]) {
+        store.set("clawtrate.readingWidth", stored);
+        expect(readReadingWidth()).toBeNull();
+      }
+    });
+  });
+});
+
+describe("#1370: the page indicator never covers the page", () => {
+  it("#1370: in the head when the viewer is wide enough for it, else in a row of its own", () => {
+    expect(indicatorPlace(INDICATOR_HEAD_FROM)).toBe("head");
+    expect(indicatorPlace(516)).toBe("head");
+    expect(indicatorPlace(INDICATOR_HEAD_FROM - 1)).toBe("row");
+    expect(indicatorPlace(296)).toBe("row");
+    expect(indicatorPlace(0)).toBe("row");
   });
 });
