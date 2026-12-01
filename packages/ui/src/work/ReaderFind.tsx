@@ -197,9 +197,9 @@ export function useReaderTools({
   };
 }
 
-/** The text Find searches: the code or the rendered report, never the sentence over it. */
+/** The text Find searches: the code, the rendered report or a comparison's lines, never a sentence over them. */
 const searched = (body: HTMLElement | null): Element | null =>
-  body?.querySelector(".code-view, .reader-preview") ?? null;
+  body?.querySelector(".code-view, .reader-preview, .compare-lines") ?? null;
 
 function ReaderFindBar({
   bodyRef,

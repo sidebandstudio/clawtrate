@@ -282,6 +282,15 @@ export function kindOf(name: string, mimeType: string | null): Kind {
 }
 
 /**
+ * Whether a file is named as text the reader compares (F-638): Markdown, code or plain text; not
+ * a table, JSON, a page or an SVG, which are drawn as what they are.
+ */
+export function comparableName(name: string, mimeType: string | null): boolean {
+  const kind = kindOf(name, mimeType);
+  return kind === "markdown" || kind === "text" || kind === "code";
+}
+
+/**
  * What the pane draws, from the file's name, the type the gateway served it as (else the type
  * its message gave) and its bytes. A name or type is never enough by itself: a PDF must start as
  * one, a picture as its type does, and text must be UTF-8. A file named as nothing in particular
