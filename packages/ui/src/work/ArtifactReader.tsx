@@ -22,6 +22,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 import { copyText, selectContents } from "../clipboard.ts";
 import { clockTime, stampTime } from "../format.ts";
 import { OpenablePicture } from "../PictureViewer.tsx";
@@ -787,8 +788,9 @@ function ArtifactBodyView({
     void import("./highlight.ts").then(({ highlightLines }) => {
       if (!live) return;
       const coloured = { text, lines: highlightLines(text, language) };
-      // Never under a live selection: it would lose the text it is in (`whenNotSelecting`).
-      cancel = whenNotSelecting(() => setColoured(coloured));
+      // Never under a live selection: it would lose the text it is in (`whenNotSelecting`). Drawn
+      // at once when allowed, so no selection can be made between the check and the drawing.
+      cancel = whenNotSelecting(() => flushSync(() => setColoured(coloured)));
     });
     return () => {
       live = false;
