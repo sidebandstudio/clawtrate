@@ -1067,6 +1067,8 @@ export function createFixtureBridge(
           createdAt: made ? now - 60_000 : null,
           reason: made ? null : "not-asked",
           error: null,
+          stays: false,
+          filesKept: false,
         },
       ],
     };
@@ -1329,7 +1331,8 @@ export function createFixtureBridge(
         bots: state.bots.filter((bot) => bot.id !== madeId),
         tasksByBot,
         botRequests: (state.botRequests ?? []).map((each) =>
-          each.run === command.run ? { ...each, status: "undone" as const } : each,
+          // As Undo does: the bot goes, and its files stay where they are.
+          each.run === command.run ? { ...each, status: "undone" as const, filesKept: true } : each,
         ),
       });
       return;
