@@ -9,7 +9,13 @@
 // has no path that evaluates a string as code, and the app's content policy
 // (no 'unsafe-eval') would refuse one.
 
-import { MAX_CANVAS_PIXELS, MAX_CANVAS_SIDE, MAX_PDF_IMAGE_PIXELS } from "@clawtrate/core";
+import {
+  MAX_CANVAS_PIXELS,
+  MAX_CANVAS_SIDE,
+  MAX_PDF_IMAGE_PIXELS,
+  MAX_PDF_TEXT_CHARS,
+  MAX_PDF_TEXT_ITEMS,
+} from "@clawtrate/core";
 import type * as PdfJsModule from "pdfjs-dist";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
@@ -131,6 +137,8 @@ export function canvasSize(
   base: { width: number; height: number },
   width: number,
   ratio: number,
+  /** Fewer pixels than the canvas bound, when the viewer's budget gives this page less. */
+  maxPixels: number = MAX_CANVAS_PIXELS,
 ): { width: number; height: number; scale: number } | null {
   if (!(base.width > 0 && base.height > 0 && Number.isFinite(base.width * base.height)))
     return null;
@@ -142,7 +150,7 @@ export function canvasSize(
     1,
     MAX_CANVAS_SIDE / w,
     MAX_CANVAS_SIDE / h,
-    Math.sqrt(MAX_CANVAS_PIXELS / (w * h)),
+    Math.sqrt(Math.min(MAX_CANVAS_PIXELS, Math.max(1, maxPixels)) / (w * h)),
   );
   scale *= shrink;
   return {
@@ -152,6 +160,9 @@ export function canvasSize(
   };
 }
 
+/** The screen's own pixel ratio, so a page is as sharp as the screen; the canvas bounds still hold. */
+export const screenRatio = (): number => Math.min(Math.max(globalThis.devicePixelRatio || 1, 1), 4);
+
 /**
  * Draw one page into a canvas `width` CSS pixels wide, at the screen's pixel ratio within the
  * canvas bounds. `cancel` stops a drawing still under way, so a newer one may use the same canvas.
@@ -160,11 +171,10 @@ export function drawPage(
   page: PDFPageProxy,
   canvas: HTMLCanvasElement,
   width: number,
+  maxPixels: number = MAX_CANVAS_PIXELS,
 ): { done: Promise<void>; cancel: () => void } {
   const base = page.getViewport({ scale: 1 });
-  // The screen's own ratio, so a page is as sharp as the screen; the canvas bounds still hold.
-  const ratio = Math.min(Math.max(globalThis.devicePixelRatio || 1, 1), 4);
-  const size = canvasSize(base, width, ratio);
+  const size = canvasSize(base, width, screenRatio(), maxPixels);
   if (!size) return { done: Promise.reject(new Error("This page has no size.")), cancel: () => {} };
   const viewport = page.getViewport({ scale: size.scale });
   canvas.width = size.width;
@@ -172,6 +182,77 @@ export function drawPage(
   canvas.style.aspectRatio = `${base.width} / ${base.height}`;
   const task = page.render({ canvas, viewport, annotationMode: 0 });
   return { done: task.promise, cancel: () => task.cancel() };
+}
+
+/** What reading a page's text gave: its items and styles as pdf.js's layer takes them, and
+ * whether it was cut at `MAX_PDF_TEXT_ITEMS` or `MAX_PDF_TEXT_CHARS`. */
+export type PageText = {
+  content: { items: unknown[]; styles: Record<string, unknown>; lang: string | null };
+  cut: boolean;
+};
+
+/** The part of pdf.js's page this reads text through: a stream, so it can stop and be cancelled. */
+type TextSource = {
+  streamTextContent: (options: { includeMarkedContent: boolean }) => ReadableStream<{
+    items: Array<{ str?: string }>;
+    styles: Record<string, unknown>;
+    lang?: string | null;
+  }>;
+};
+
+/**
+ * A page's text, read as a stream with no marked content, and stopped at `MAX_PDF_TEXT_ITEMS`
+ * items or `MAX_PDF_TEXT_CHARS` characters: past either the stream is cancelled and the text is
+ * cut. `cancel` stops it at once, a page scrolled away included.
+ */
+export function readText(
+  page: TextSource,
+  limits = { items: MAX_PDF_TEXT_ITEMS, chars: MAX_PDF_TEXT_CHARS },
+): { done: Promise<PageText>; cancel: () => void } {
+  const reader = page.streamTextContent({ includeMarkedContent: false }).getReader();
+  let cancelled = false;
+  const done = (async (): Promise<PageText> => {
+    const items: unknown[] = [];
+    const styles: Record<string, unknown> = {};
+    let lang: string | null = null;
+    let chars = 0;
+    for (;;) {
+      const { value, done: ended } = await reader.read();
+      if (cancelled) throw new Error(CLOSED);
+      if (ended) return { content: { items, styles, lang }, cut: false };
+      lang ??= value.lang ?? null;
+      Object.assign(styles, value.styles);
+      for (const item of value.items) {
+        chars += item.str?.length ?? 0;
+        if (items.length >= limits.items || chars > limits.chars) {
+          void reader.cancel().catch(() => {});
+          return { content: { items, styles, lang }, cut: true };
+        }
+        items.push(item);
+      }
+    }
+  })();
+  return {
+    done,
+    cancel: () => {
+      cancelled = true;
+      void reader.cancel().catch(() => {});
+    },
+  };
+}
+
+/**
+ * Let a page go when it is scrolled away: its drawing and text tasks are cancelled, and once they
+ * have stopped pdf.js is told to free what it keeps for the page (its operator list and decoded
+ * pictures, `cleanup`). Resolves with whether it could.
+ */
+export async function releasePage(
+  page: { cleanup: () => boolean },
+  tasks: Array<{ done: Promise<unknown>; cancel: () => void } | null>,
+): Promise<boolean> {
+  for (const task of tasks) task?.cancel();
+  await Promise.allSettled(tasks.map((task) => task?.done));
+  return page.cleanup();
 }
 
 /**
@@ -185,9 +266,9 @@ export function drawText(
   page: PDFPageProxy,
   container: HTMLElement,
   width: number,
-): { done: Promise<void>; cancel: () => void } {
+): { done: Promise<{ cut: boolean }>; cancel: () => void } {
   const base = page.getViewport({ scale: 1 });
-  if (!(base.width > 0)) return { done: Promise.resolve(), cancel: () => {} };
+  if (!(base.width > 0)) return { done: Promise.resolve({ cut: false }), cancel: () => {} };
   const scale = width / base.width;
   const viewport = page.getViewport({ scale });
   container.replaceChildren();
@@ -197,21 +278,25 @@ export function drawText(
   container.style.setProperty("--scale-round-y", "1px");
   let cancelled = false;
   let layer: { cancel: () => void } | null = null;
+  const reading = readText(page as unknown as TextSource);
   const done = (async () => {
-    const [{ TextLayer }, content] = await Promise.all([
-      import("pdfjs-dist"),
-      page.getTextContent({ includeMarkedContent: false }),
-    ]);
-    if (cancelled) return;
-    const text = new TextLayer({ textContentSource: content, container, viewport });
-    layer = text;
-    await text.render();
+    const [{ TextLayer }, text] = await Promise.all([import("pdfjs-dist"), reading.done]);
+    if (cancelled) throw new Error(CLOSED);
+    const written = new TextLayer({
+      textContentSource: text.content as never,
+      container,
+      viewport,
+    });
+    layer = written;
+    await written.render();
     for (const named of container.querySelectorAll("[id]")) named.removeAttribute("id");
+    return { cut: text.cut };
   })();
   return {
     done,
     cancel: () => {
       cancelled = true;
+      reading.cancel();
       layer?.cancel();
     },
   };

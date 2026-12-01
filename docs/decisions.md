@@ -266,8 +266,11 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_OUTLINE_HEADINGS` 200: headings the outline of a handed-over Markdown file open in the Work pane lists; past them it says "First 200 of N headings"
   - `MAX_OUTLINE_HEADING_CHARS` 120: characters of one heading in that outline; a longer one is cut with an ellipsis
   - `MAX_PAGE_CLEAN_WORK` 524,288: characters the cleaning of one handed-over page's styles may look at, each once (a page that spends it is not drawn, and says so)
+  - `MAX_PDF_DRAWN_PIXELS` 16,777,216: pixels of all a handed-over PDF's drawn pages together; past it, the pages furthest from the one read are drawn smaller, then let go
   - `MAX_PDF_IMAGE_PIXELS` 4,194,304: pixels of one picture inside a handed-over PDF that pdf.js decodes; a larger one is left out of the page
   - `MAX_PDF_PAGES` 100: pages of a PDF a bot handed over that the Work pane lists and draws
+  - `MAX_PDF_TEXT_CHARS` 262,144: characters of one PDF page's text laid over it to select; past them its text is cut, and one sentence says so
+  - `MAX_PDF_TEXT_ITEMS` 20,000: text items of one PDF page laid over it to select; past them its text is cut
   - `MAX_PHONE_CODE_LIFE_MS` 660,000: how far ahead a phone code's expiry may be when it is taken, in milliseconds (OpenClaw's codes live 10 minutes)
   - `MAX_PREVIEW_CHARS` 262,144: characters of a handed-over text file the Work pane draws, cut before Markdown or lines are built
   - `MAX_PREVIEW_LINES` 5,000: lines of a handed-over text file the Work pane draws
