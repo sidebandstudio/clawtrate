@@ -21,16 +21,7 @@ import {
   type FeedServer,
 } from "./harness.ts";
 
-/** The current account's SID, and each path's owner and access list as SDDL. */
-function readAccess(paths: string[]): { user: string; sddl: string[] } {
-  const script = [
-    "$ErrorActionPreference='Stop'",
-    "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
-    'foreach ($p in $env:CLAWTRATE_ACCESS_PATHS -split "`n") {',
-    "$acl=if ([IO.Directory]::Exists($p)) {[IO.Directory]::GetAccessControl($p)} else {[IO.File]::GetAccessControl($p)}",
-    "$acl.GetSecurityDescriptorSddlForm('Owner,Access')",
-    "}",
-  ].join("\n");
+function powershell(script: string, values: Record<string, string>): string {
   const shell = join(
     process.env.SystemRoot ?? "C:\\Windows",
     "System32",
@@ -38,26 +29,49 @@ function readAccess(paths: string[]): { user: string; sddl: string[] } {
     "v1.0",
     "powershell.exe",
   );
-  const out = execFileSync(
-    shell,
-    ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
-    {
-      env: { ...process.env, CLAWTRATE_ACCESS_PATHS: paths.join("\n") },
-      encoding: "utf8",
-      windowsHide: true,
-      timeout: 60_000,
-    },
-  );
-  const [user, ...sddl] = out.split(/\r?\n/).filter(Boolean);
-  expect(sddl).toHaveLength(paths.length);
-  return { user: user!, sddl };
+  return execFileSync(shell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script], {
+    env: { ...process.env, ...values },
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: 60_000,
+  });
 }
 
-/** An SDDL string's owner, its access list's flags and that list's entries. */
-function parse(sddl: string) {
-  const match = /^O:(S-[\d-]+|[A-Z]{2})D:([A-Z]*)((?:\([^)]*\))*)$/.exec(sddl);
-  expect(match, sddl).not.toBeNull();
-  return { owner: match![1], flags: match![2], entries: match![3]!.match(/\([^)]*\)/g) ?? [] };
+/**
+ * The current account's SID, then a line for each path: its owner and access list as SDDL, its
+ * owner's SID, and each entry's account's SID. SDDL writes some accounts as two letters, LA for
+ * the built-in Administrator among them, so the SIDs come from the descriptor's binary form.
+ */
+function readAccess(paths: string[]): { user: string; lines: string[] } {
+  const script = [
+    "$ErrorActionPreference='Stop'",
+    "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+    'foreach ($p in $env:CLAWTRATE_ACCESS_PATHS -split "`n") {',
+    "$acl=if ([IO.Directory]::Exists($p)) {[IO.Directory]::GetAccessControl($p)} else {[IO.File]::GetAccessControl($p)}",
+    "$raw=[Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(),0)",
+    "$sids=foreach ($ace in $raw.DiscretionaryAcl) {$ace.SecurityIdentifier.Value}",
+    "($acl.GetSecurityDescriptorSddlForm('Owner,Access'),$raw.Owner.Value,(@($sids) -join ',')) -join '|'",
+    "}",
+  ].join("\n");
+  const out = powershell(script, { CLAWTRATE_ACCESS_PATHS: paths.join("\n") });
+  const [user, ...lines] = out.split(/\r?\n/).filter(Boolean);
+  expect(lines).toHaveLength(paths.length);
+  return { user: user!, lines };
+}
+
+/** A line from readAccess: the owner's SID, the list's flags, and its entries, each naming its account by SID. */
+function parse(line: string) {
+  const [sddl, owner, accounts] = line.split("|");
+  const match = /^O:(?:S-[\d-]+|[A-Z]{2})D:([A-Z]*)((?:\([^)]*\))*)$/.exec(sddl!);
+  expect(match, line).not.toBeNull();
+  const entries = match![2]!.match(/\([^)]*\)/g) ?? [];
+  const sids = accounts ? accounts.split(",") : [];
+  expect(sids, line).toHaveLength(entries.length);
+  return {
+    owner,
+    flags: match![1],
+    entries: entries.map((entry, index) => entry.replace(/[^;]*\)$/, `${sids[index]})`)),
+  };
 }
 
 describe.runIf(process.platform === "win32")("the update folders on Windows", () => {
@@ -91,10 +105,10 @@ describe.runIf(process.platform === "win32")("the update folders on Windows", ()
     const ready = await engine.download();
     expect(ready).toMatchObject({ kind: "ready" });
 
-    const { user, sddl } = readAccess([root, offer, (ready as { path: string }).path]);
+    const { user, lines } = readAccess([root, offer, (ready as { path: string }).path]);
     expect(user).toMatch(/^S-1-5-/);
     // P: the folder takes no rule from its parent. OICI: files and folders in it inherit the rule.
-    for (const folder of sddl.slice(0, 2)) {
+    for (const folder of lines.slice(0, 2)) {
       expect(parse(folder)).toEqual({
         owner: user,
         flags: expect.stringContaining("P"),
@@ -103,7 +117,38 @@ describe.runIf(process.platform === "win32")("the update folders on Windows", ()
     }
     // The file's owner is the creating process's default owner, which for an administrator can be
     // the Administrators group, so only the file's access list is checked.
-    expect(parse(sddl[2]!).entries).toEqual([`(A;ID;FA;;;${user})`]);
+    expect(parse(lines[2]!).entries).toEqual([`(A;ID;FA;;;${user})`]);
+  }, 150_000);
+
+  it("names another account's rule by that account's SID, so it never passes for the current account", () => {
+    const other = join(parent, "other");
+    // Made like the service's folders, but its one rule is for the local Guest account, which
+    // Windows ships turned off. SDDL writes it LG, as it writes the built-in Administrator LA.
+    powershell(
+      "$ErrorActionPreference='Stop'\n" +
+        "$acl=[Security.AccessControl.DirectorySecurity]::new()\n" +
+        "$acl.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;LG)')\n" +
+        "[void][IO.Directory]::CreateDirectory($env:CLAWTRATE_OTHER_FOLDER,$acl)",
+      { CLAWTRATE_OTHER_FOLDER: other },
+    );
+    try {
+      const { user, lines } = readAccess([other]);
+      const { flags, entries } = parse(lines[0]!);
+      expect(lines[0]).toContain("(A;OICI;FA;;;LG)");
+      expect(flags).toContain("P");
+      expect(entries).toEqual([expect.stringMatching(/^\(A;OICI;FA;;;S-1-5-21-[\d-]+-501\)$/)]);
+      expect(entries).not.toEqual([`(A;OICI;FA;;;${user})`]);
+    } finally {
+      // This account can't list or remove the folder now, but its owner can still set its access
+      // list. The folder takes its parent's rules back, so the cleanup can remove it.
+      powershell(
+        "$ErrorActionPreference='Stop'\n" +
+          "$acl=[Security.AccessControl.DirectorySecurity]::new()\n" +
+          "$acl.SetSecurityDescriptorSddlForm('D:AI','Access')\n" +
+          "[IO.Directory]::SetAccessControl($env:CLAWTRATE_OTHER_FOLDER,$acl)",
+        { CLAWTRATE_OTHER_FOLDER: other },
+      );
+    }
   }, 150_000);
 
   it("refuses a folder that is already there, whatever its access list, and makes no offer folder in it", async () => {
