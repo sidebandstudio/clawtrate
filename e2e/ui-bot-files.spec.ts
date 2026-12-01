@@ -8,7 +8,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { handedFileList } from "../packages/core/src/handed-files.ts";
+import { handedFileList } from "../packages/core/src/index.ts";
 import { openInstance, openOperator } from "../tools/dev-gateway/src/cli.ts";
 import { parseJsonOutput } from "../tools/dev-gateway/src/env.ts";
 import {
