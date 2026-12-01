@@ -295,3 +295,73 @@ export const textLayerTransform = (rotation: number, zoom: number): string =>
  */
 export const textScaleFactor = (scale: number, userUnit: number): number =>
   scale * (userUnit > 0 ? userUnit : 1);
+
+/** A page thumbnail's width in the whole window's strip of pages, in CSS pixels. */
+export const THUMB_WIDTH = 72;
+
+/**
+ * The viewer's width from which the whole window shows the strip of pages beside the document:
+ * below it (a phone, a narrow window) the strip is not shown, and the pages have the room.
+ */
+export const STRIP_FROM = 640;
+
+/** Whether the strip of pages shows: in the whole window only, and only with room for it. */
+export const stripShown = (wholeWindow: boolean, viewerWidth: number): boolean =>
+  wholeWindow && viewerWidth >= STRIP_FROM;
+
+/**
+ * The page a key takes the strip to, from 0: the arrows one page on or back, Home and End to the
+ * ends; null for any other key, or with a modifier.
+ */
+export function stripKey(
+  event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
+  current: number,
+  pages: number,
+): number | null {
+  if (pages < 1 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return null;
+  const to =
+    event.key === "ArrowDown" || event.key === "ArrowRight"
+      ? current + 1
+      : event.key === "ArrowUp" || event.key === "ArrowLeft"
+        ? current - 1
+        : event.key === "Home"
+          ? 0
+          : event.key === "End"
+            ? pages - 1
+            : null;
+  return to === null ? null : Math.min(pages - 1, Math.max(0, to));
+}
+
+/** A thumbnail's height for a page of `size`, at `THUMB_WIDTH` wide for the widest page. */
+export function thumbBox(size: PageSize, widest: number): { width: number; height: number } {
+  const scale = widest > 0 ? THUMB_WIDTH / widest : 0;
+  return {
+    width: Math.max(1, Math.round(size.width * scale)),
+    height: Math.max(1, Math.round(size.height * scale)),
+  };
+}
+
+/**
+ * The pixels each thumbnail near the strip's view is drawn with, all of them within `budget`
+ * (`MAX_PDF_THUMB_PIXELS`, the strip's own, apart from the pages'): the page being read first,
+ * then the nearest, each with what its box asks at the screen's `ratio`; the furthest let go (0).
+ */
+export function thumbPlan(
+  near: readonly number[],
+  current: number,
+  boxes: ReadonlyArray<{ width: number; height: number }>,
+  ratio: number,
+  budget: number,
+  maxPixels: number,
+): Map<number, number> {
+  return drawBudget(
+    near,
+    current,
+    (page) =>
+      Math.min(
+        maxPixels,
+        ((boxes[page]?.width ?? 0) + 1) * ((boxes[page]?.height ?? 0) + 1) * ratio * ratio,
+      ),
+    budget,
+  );
+}
