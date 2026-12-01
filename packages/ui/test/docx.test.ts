@@ -1,0 +1,470 @@
+// F-650: a Word document a bot hands over is read into a tree of plain kinds, within bounds, and
+// nothing in it runs or loads. The documents are made up (docx-fixtures.ts).
+import {
+  MAX_DOCX_BLOCKS,
+  MAX_DOCX_CELLS,
+  MAX_DOCX_CHARS,
+  MAX_DOCX_ENTRIES,
+  MAX_DOCX_ENTRY_BYTES,
+  MAX_DOCX_NESTING,
+  MAX_DOCX_PICTURES,
+  MAX_DOCX_UNPACKED_BYTES,
+  MAX_DOCX_XML_DEPTH,
+  type ChatFile,
+} from "@clawtrate/core";
+import { deflateRawSync } from "node:zlib";
+import { describe, expect, it } from "vitest";
+import { bodyOf, typeWords } from "../src/work/artifact.ts";
+import { contentPhase } from "../src/work/ArtifactReader.tsx";
+import { readDocxPhase } from "../src/work/docx/DocxBody.tsx";
+import {
+  formatNumber,
+  readDocx,
+  resolveTarget,
+  safeHref,
+  type Block,
+  type DocxDocument,
+  type Inline,
+} from "../src/work/docx/docx.ts";
+import { DOCX_WORDS } from "../src/work/docx/words.ts";
+import { parseXml, XmlRefused } from "../src/work/docx/xml.ts";
+import { openZip, ZipRefused } from "../src/work/docx/zip.ts";
+import {
+  docxFiles,
+  hostileDocx,
+  longDocx,
+  para,
+  picture,
+  reportDocx,
+  run,
+  zip,
+} from "./docx-fixtures.ts";
+
+const deflate = (bytes: Uint8Array) => new Uint8Array(deflateRawSync(bytes));
+/** A 1 × 1 PNG. */
+const PNG = Uint8Array.from(
+  atob(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  ),
+  (char) => char.charCodeAt(0),
+);
+
+/** Every inline of the document, in order, through links. */
+function inlinesOf(blocks: Block[]): Inline[] {
+  const out: Inline[] = [];
+  const inline = (each: Inline) => {
+    out.push(each);
+    if (each.kind === "link") each.content.forEach(inline);
+  };
+  const walk = (block: Block) => {
+    if (block.kind === "heading" || block.kind === "paragraph") block.content.forEach(inline);
+    if (block.kind === "list")
+      for (const item of block.items) {
+        item.content.forEach(inline);
+        item.lists.forEach(walk);
+      }
+    if (block.kind === "table")
+      for (const row of block.rows) for (const cell of row.cells) cell.blocks.forEach(walk);
+  };
+  blocks.forEach(walk);
+  return out;
+}
+const textOf = (blocks: Block[]) =>
+  inlinesOf(blocks)
+    .map((each) => (each.kind === "text" ? each.text : ""))
+    .join("");
+
+/** Every kind in the tree, blocks and inlines, and every key any of its objects has. */
+function shapeOf(doc: DocxDocument) {
+  const kinds = new Set<string>();
+  const keys = new Set<string>();
+  const visit = (value: unknown) => {
+    if (value instanceof Uint8Array || value === null || typeof value !== "object") return;
+    if (Array.isArray(value)) return value.forEach(visit);
+    for (const [key, each] of Object.entries(value)) {
+      keys.add(key);
+      if (key === "kind") kinds.add(each as string);
+      visit(each);
+    }
+  };
+  visit(doc);
+  return { kinds, keys };
+}
+
+describe("a Word document read into plain kinds", () => {
+  it("F-650: a report gives each kind: headings, marks, lists with their numbers and levels, a table, a picture, a link, a page break, a note", async () => {
+    const doc = await readDocx(reportDocx(PNG, deflate));
+    const [title, intro, found, bullets] = doc.blocks;
+    expect(title).toEqual({
+      kind: "heading",
+      level: 1,
+      content: [{ kind: "text", text: "Trail maintenance report", marks: {} }],
+      title: true,
+    });
+    expect(found).not.toHaveProperty("title");
+    expect(intro?.kind === "paragraph" && intro.content).toEqual([
+      expect.objectContaining({ text: expect.stringContaining("spring walk"), marks: {} }),
+      { kind: "text", text: "Two bridges", marks: { bold: true } },
+      expect.objectContaining({ marks: {} }),
+      { kind: "text", text: "one sign", marks: { italic: true } },
+      expect.objectContaining({ marks: {} }),
+      { kind: "text", text: "missing", marks: { underline: true } },
+      expect.objectContaining({ marks: {} }),
+      { kind: "text", text: "06:30", marks: { strike: true } },
+      expect.objectContaining({ marks: {} }),
+      { kind: "note", number: 1 },
+    ]);
+    expect(found).toMatchObject({ kind: "heading", level: 1 });
+    // A bulleted list with a second level under its first item.
+    expect(bullets).toMatchObject({ kind: "list", ordered: false });
+    if (bullets?.kind !== "list") throw new Error("a list");
+    expect(bullets.items.map((each) => each.label)).toEqual(["•", "•", "•"]);
+    expect(bullets.items[0]!.lists[0]!.items.map((each) => each.label)).toEqual(["◦"]);
+    // A numbered list: its numbers as the document counts them, each level its own format.
+    const numbered = doc.blocks.find(
+      (each): each is Extract<Block, { kind: "list" }> => each.kind === "list" && each.ordered,
+    )!;
+    expect(numbered.items.map((each) => each.label)).toEqual(["1.", "2."]);
+    expect(numbered.items[0]!.lists[0]!.items.map((each) => each.label)).toEqual(["1.a)", "1.b)"]);
+    expect(doc.blocks.find((each) => each.kind === "heading" && each.level === 2)).toBeTruthy();
+    const costs = doc.blocks.find((each) => each.kind === "table");
+    if (costs?.kind !== "table") throw new Error("a table");
+    expect(costs.rows.map((row) => row.header)).toEqual([true, false, false, false]);
+    expect(costs.rows.map((row) => row.cells.map((cell) => textOf(cell.blocks)))).toEqual([
+      ["Item", "Count", "Cost"],
+      ["Boards", "2", "64.00"],
+      ["Rail screws", "12", "9.60"],
+      ["Sign", "1", "38.00"],
+    ]);
+    const inlines = inlinesOf(doc.blocks);
+    expect(inlines.find((each) => each.kind === "picture")).toEqual({
+      kind: "picture",
+      picture: 0,
+      alt: "The fern gully bridge, with its two cracked boards",
+      width: 320,
+    });
+    expect(doc.pictures).toEqual([{ type: "image/png", bytes: PNG }]);
+    expect(inlines.find((each) => each.kind === "link")).toEqual({
+      kind: "link",
+      href: "https://trails.example/ridge-loop",
+      content: [{ kind: "text", text: "the trail page", marks: {} }],
+    });
+    expect(doc.blocks.filter((each) => each.kind === "page")).toHaveLength(1);
+    expect(doc.notes).toEqual([
+      {
+        number: 1,
+        blocks: [
+          {
+            kind: "paragraph",
+            content: [
+              { kind: "text", text: " The time changed at the club meeting in March.", marks: {} },
+            ],
+          },
+        ],
+      },
+    ]);
+    expect(doc.left).toEqual([]);
+    expect(doc.cut).toBe(false);
+    expect(DOCX_WORDS.left(doc.left)).toBeNull();
+  });
+
+  it("F-650: a script, an event attribute, a frame, an object and an outside picture give nothing but text", async () => {
+    const doc = await readDocx(hostileDocx(deflate));
+    const { kinds, keys } = shapeOf(doc);
+    // Only the app's own kinds, and only their own keys: nothing of the file's markup or attributes.
+    for (const kind of kinds)
+      expect([
+        "heading",
+        "paragraph",
+        "list",
+        "table",
+        "page",
+        "text",
+        "break",
+        "link",
+        "picture",
+        "note",
+      ]).toContain(kind);
+    for (const key of keys)
+      expect([
+        "blocks",
+        "notes",
+        "pictures",
+        "left",
+        "cut",
+        "kind",
+        "level",
+        "content",
+        "text",
+        "marks",
+        "href",
+        "picture",
+        "alt",
+        "width",
+        "number",
+        "ordered",
+        "items",
+        "label",
+        "lists",
+        "rows",
+        "header",
+        "title",
+        "cells",
+        "span",
+        "type",
+        "bytes",
+        "bold",
+        "italic",
+        "underline",
+        "strike",
+        "sup",
+        "sub",
+      ]).toContain(key);
+    const text = textOf(doc.blocks);
+    // What looks like markup is the text it is.
+    expect(text).toContain('<script>alert("x")</script>');
+    expect(text).toContain('<img src=x onerror="alert(1)">');
+    expect(text).toContain("Plain words");
+    // Another namespace's elements, a field's code, a deleted change and a text box give nothing.
+    for (const absent of [
+      "Framed",
+      "INCLUDEPICTURE",
+      "CODE AS TEXT",
+      "Deleted words",
+      "Deleted as text",
+      "Boxed",
+    ])
+      expect(text).not.toContain(absent);
+    expect(text).toContain("the field's stored result");
+    expect(text).toContain("Inserted words");
+    // A link to a script address is its text, with no address; a picture outside is never loaded.
+    expect(inlinesOf(doc.blocks).find((each) => each.kind === "link")).toEqual({
+      kind: "link",
+      href: null,
+      content: [{ kind: "text", text: "press here", marks: {} }],
+    });
+    expect(doc.pictures).toEqual([]);
+    expect(doc.left).toEqual([
+      "changes",
+      "comments",
+      "text-boxes",
+      "charts",
+      "objects",
+      "linked-pictures",
+      "macros",
+    ]);
+    expect(DOCX_WORDS.left(doc.left)).toBe(
+      "Tracked changes are shown as accepted. This preview leaves out its comments, text boxes, charts, embedded objects and pictures kept outside the file. Its macros never run here.",
+    );
+  });
+
+  it("F-650: a link opens only an http, https or mailto address", () => {
+    expect(safeHref("https://trails.example/a b")).toBeNull();
+    expect(safeHref("https://trails.example/map")).toBe("https://trails.example/map");
+    expect(safeHref("mailto:?subject=Ridge%20loop")).toBe("mailto:?subject=Ridge%20loop");
+    for (const target of [
+      "javascript:alert(1)",
+      "file:///etc/hosts",
+      "data:text/html,x",
+      "media/a.png",
+    ])
+      expect(safeHref(target)).toBeNull();
+  });
+
+  it("F-650: a part's target is a key of the zip, never a path outside it", () => {
+    expect(resolveTarget("word/document.xml", "media/image1.png")).toBe("word/media/image1.png");
+    expect(resolveTarget("word/document.xml", "../customXml/item.xml")).toBe("customXml/item.xml");
+    expect(resolveTarget("word/document.xml", "../../../../etc/hosts")).toBe("etc/hosts");
+    expect(resolveTarget("", "/word/document.xml")).toBe("word/document.xml");
+  });
+
+  it("F-650: list numbers in their level's format", () => {
+    expect([1, 2, 26, 27].map((n) => formatNumber(n, "lowerLetter"))).toEqual([
+      "a",
+      "b",
+      "z",
+      "aa",
+    ]);
+    expect([4, 9, 14].map((n) => formatNumber(n, "upperRoman"))).toEqual(["IV", "IX", "XIV"]);
+    expect(formatNumber(7, "decimalZero")).toBe("07");
+  });
+});
+
+describe("a Word document's XML", () => {
+  it("F-650: a DOCTYPE is refused before anything is read, so no entity is ever declared or expanded", () => {
+    const bomb = `<?xml version="1.0"?><!DOCTYPE w [<!ENTITY a "aaaaaaaa"><!ENTITY b "&a;&a;&a;&a;">]><w:document xmlns:w="x">&b;</w:document>`;
+    expect(() => parseXml(bomb)).toThrow(new XmlRefused("doctype"));
+    expect(() => parseXml('<w:t xmlns:w="x">&outside;</w:t>')).toThrow(XmlRefused);
+    expect(parseXml("<t>&lt;&amp;&#65;&#x42;</t>").children).toEqual(["<&AB"]);
+  });
+
+  it("F-650: past its depth a part is refused", () => {
+    const deep = (n: number) => `${"<a>".repeat(n)}${"</a>".repeat(n)}`;
+    expect(() => parseXml(deep(MAX_DOCX_XML_DEPTH))).not.toThrow();
+    expect(() => parseXml(deep(MAX_DOCX_XML_DEPTH + 2))).toThrow(XmlRefused);
+  });
+
+  it("F-650: names are read by their namespace, whatever prefix the file chose", () => {
+    const node = parseXml(
+      '<x:document xmlns:x="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><x:body/><y:body xmlns:y="urn:elsewhere"/></x:document>',
+    );
+    expect(node.name).toBe("w:document");
+    expect(node.children.map((each) => (typeof each === "string" ? each : each.name))).toEqual([
+      "w:body",
+      "?:body",
+    ]);
+  });
+});
+
+describe("a Word document's zip, bounded", () => {
+  const tiny = (name: string, size?: number) => ({ name, data: "x", declaredSize: size });
+
+  it("F-650: before anything inflates, its directory is checked: entries, each entry's size and the total", () => {
+    expect(() =>
+      openZip(zip(Array.from({ length: MAX_DOCX_ENTRIES }, (_, n) => tiny(`e${n}`)))),
+    ).not.toThrow();
+    expect(() =>
+      openZip(zip(Array.from({ length: MAX_DOCX_ENTRIES + 1 }, (_, n) => tiny(`e${n}`)))),
+    ).toThrow("too many entries");
+    expect(() => openZip(zip([tiny("big", MAX_DOCX_ENTRY_BYTES + 1)]))).toThrow("entry too large");
+    const third = Math.floor(MAX_DOCX_UNPACKED_BYTES / 3) + 1;
+    expect(() => openZip(zip([tiny("a", third), tiny("b", third), tiny("c", third)]))).toThrow(
+      "too large unpacked",
+    );
+    expect(() => openZip(zip([tiny("same"), tiny("same")]))).toThrow("duplicate entry");
+  });
+
+  it("F-650: while inflating, an entry that unpacks past what its directory said is stopped there", async () => {
+    // Its directory says 1 KB; it holds 20 MiB of zeros.
+    const lie = zip([
+      {
+        name: "word/document.xml",
+        data: new Uint8Array(20 * 1_048_576),
+        deflate,
+        declaredSize: 1_024,
+      },
+    ]);
+    await expect(openZip(lie).read("word/document.xml")).rejects.toThrow("unpacks past its bound");
+    await expect(readDocx(lie)).rejects.toThrow();
+    // A stored entry that isn't the size it says isn't read either.
+    const stored = zip([{ name: "a", data: "abcdef", declaredSize: 3 }]);
+    await expect(openZip(stored).read("a")).rejects.toThrow(ZipRefused);
+  });
+
+  it("F-650: a picture over its own bound is not drawn, and the document still is", async () => {
+    // A PNG's start, then more than `MAX_PICTURE_BYTES` in all.
+    const overSized = new Uint8Array(5_242_881);
+    overSized.set(PNG);
+    const files = docxFiles({
+      body: para(picture("rPic1", "big", 10, 10)),
+      media: { "image1.png": overSized },
+      deflate,
+    });
+    const doc = await readDocx(zip(files));
+    expect(doc.pictures).toEqual([null]);
+    expect(doc.left).toEqual(["other-pictures"]);
+  });
+});
+
+describe("a Word document's tree, bounded", () => {
+  it("F-650: past its blocks a document is cut, and says so", async () => {
+    const doc = await readDocx(longDocx(MAX_DOCX_BLOCKS + 5, deflate));
+    expect(doc.blocks).toHaveLength(MAX_DOCX_BLOCKS);
+    expect(doc.cut).toBe(true);
+    expect(DOCX_WORDS.cut).toBe(
+      "This preview shows the first part of the document, the most it draws; Download gives the whole file.",
+    );
+    expect((await readDocx(longDocx(MAX_DOCX_BLOCKS, deflate))).cut).toBe(false);
+  });
+
+  it("F-650: past its table cells, its pictures, its text or its nesting, it is cut", async () => {
+    // Empty cells, so only the cells count: past them the table is cut.
+    const columns = 100;
+    const row = `<w:tr>${"<w:tc/>".repeat(columns)}</w:tr>`;
+    const cells = await readDocx(
+      zip(
+        docxFiles({
+          body: `<w:tbl>${row.repeat(MAX_DOCX_CELLS / columns + 1)}</w:tbl>`,
+          deflate,
+        }),
+      ),
+    );
+    expect(cells.cut).toBe(true);
+    const drawnCells =
+      cells.blocks[0]?.kind === "table" ? cells.blocks[0].rows.flatMap((row) => row.cells) : [];
+    expect(drawnCells).toHaveLength(MAX_DOCX_CELLS);
+
+    const many = await readDocx(
+      zip(
+        docxFiles({
+          body: para(
+            Array.from({ length: MAX_DOCX_PICTURES + 1 }, () => picture("rPic1", "p", 4, 4)).join(
+              "",
+            ),
+          ),
+          media: { "image1.png": PNG },
+          deflate,
+        }),
+      ),
+    );
+    expect(many.cut).toBe(true);
+    expect(many.pictures).toHaveLength(MAX_DOCX_PICTURES);
+
+    const long = await readDocx(
+      zip(docxFiles({ body: para(run("x".repeat(MAX_DOCX_CHARS + 10))), deflate })),
+    );
+    expect(long.cut).toBe(true);
+    expect(textOf(long.blocks)).toHaveLength(MAX_DOCX_CHARS);
+
+    let nested = para(run("inside"));
+    for (let n = 0; n <= MAX_DOCX_NESTING; n += 1)
+      nested = `<w:tbl><w:tr><w:tc>${nested}</w:tc></w:tr></w:tbl>`;
+    const deep = await readDocx(zip(docxFiles({ body: nested, deflate })));
+    expect(deep.cut).toBe(true);
+    expect(textOf(deep.blocks)).not.toContain("inside");
+  });
+});
+
+describe("a Word document in the reader", () => {
+  const file = (name: string): ChatFile =>
+    ({ name, mimeType: null, sizeBytes: null, artifactId: "a" }) as unknown as ChatFile;
+
+  it("F-650: a .docx that is a zip opens as a document; one that isn't has no preview", () => {
+    const bytes = reportDocx(PNG);
+    expect(bodyOf("trail-report.docx", null, bytes)).toBe("docx");
+    expect(
+      bodyOf(
+        "report",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        bytes,
+      ),
+    ).toBe("docx");
+    expect(bodyOf("with-macros.docm", null, bytes)).toBe("docx");
+    expect(bodyOf("old-minutes.docx", null, new TextEncoder().encode("not a zip"))).toBe("none");
+    expect(typeWords("trail-report.docx", null)).toBe("Word document");
+  });
+
+  it("F-650: a read answered after the reader moved on is dropped; one that can't be read says so", async () => {
+    const phase = contentPhase(file("trail-report.docx"), null, reportDocx(PNG));
+    if (phase.status !== "content") throw new Error("content");
+    const doc = await readDocx(reportDocx(PNG));
+    let current = true;
+    const slow = (data: Uint8Array) =>
+      readDocx(data).then((read) => {
+        current = false;
+        return read;
+      });
+    expect(await readDocxPhase(phase, slow, () => current)).toBeNull();
+    const read = await readDocxPhase(phase, readDocx, () => true);
+    expect(read?.docx).toEqual(doc);
+    const broken = await readDocxPhase(
+      { ...phase, data: new Uint8Array([0x50, 0x4b, 3, 4, 1, 2]) },
+      readDocx,
+      () => true,
+    );
+    expect(broken).toMatchObject({ body: "none", why: DOCX_WORDS.unreadable });
+    expect(DOCX_WORDS.unreadable).toBe(
+      "This Word document can't be shown here. Download saves it as it is.",
+    );
+  });
+});

@@ -4,6 +4,12 @@ import type { Bot, SidebarPrefs, Task } from "@clawtrate/core";
 
 export type SortOrder = "recent" | "name" | "manual";
 
+export const SORT_ORDERS: Array<{ id: SortOrder; label: string }> = [
+  { id: "recent", label: "Recent activity" },
+  { id: "name", label: "Name" },
+  { id: "manual", label: "Your order" },
+];
+
 export type RosterPrefs = {
   /** Pinned bots, in their own order. */
   pinned: string[];

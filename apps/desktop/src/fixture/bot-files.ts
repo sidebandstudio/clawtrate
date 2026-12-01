@@ -32,7 +32,9 @@ import { fieldGuidePdf } from "./bot-guide.ts";
 import { outlineAnswer, outlineRows } from "./bot-outline.ts";
 import { cacheScreenshot } from "./bot-screenshot.ts";
 import { tableAnswer, tableRows } from "./bot-tables.ts";
+import { reportDocx, reviewedDocx } from "../../../../packages/ui/test/docx-fixtures.ts";
 import { OPEN_TASK } from "./data.ts";
+import { chartPicture } from "./files.ts";
 
 // `artifact-pane` adds a later answer with a Markdown report, a script, a file kept at an
 // address outside the gateway and one the gateway lists without its content, for the Work
@@ -47,6 +49,8 @@ import { OPEN_TASK } from "./data.ts";
 // `artifact-read` instead adds an answer with a long script, a text of long lines, a report, a
 // picture and a page, for Find and Wrap lines in the reader (F-629, F-630).
 // `artifact-outline` instead adds an answer with Markdown reports for the outline (`bot-outline.ts`).
+// `artifact-word` instead adds an answer with Word documents: a report, one with tracked changes, a
+// comment, a text box and a chart, and one that isn't a document (F-650).
 // `artifact-picture` instead adds an answer with a screenshot whose text is too small to read at
 // fit, for zoom and pan (F-117; `bot-screenshot.ts`).
 export const BOT_FILE_SCENES = [
@@ -58,6 +62,7 @@ export const BOT_FILE_SCENES = [
   "artifact-guide",
   "artifact-read",
   "artifact-outline",
+  "artifact-word",
   "artifact-picture",
 ] as const;
 export type BotFileScene = (typeof BOT_FILE_SCENES)[number];
@@ -91,6 +96,21 @@ const TRIP = "artifact_managed_media_0f1a2b3c-4d5e-4f6a-b7c8-9d0e1f2a3b4c";
 const TRIP_REPORT = "artifact_managed_media_1a2b3c4d-5e6f-4a7b-c8d9-0e1f2a3b4c5d";
 const RIDGE_PICTURE = "artifact_managed_media_2b3c4d5e-6f7a-4b8c-d9e0-1f2a3b4c5d6e";
 const RIDGE_PAGE = "artifact_managed_media_3c4d5e6f-7a8b-4c9d-e0f1-2a3b4c5d6e7f";
+const WORD_REPORT = "artifact_managed_media_d0c50a11-1b2c-4d3e-8f40-5a6b7c8d9e01";
+const WORD_ROTA = "artifact_managed_media_d0c50a12-1b2c-4d3e-8f40-5a6b7c8d9e02";
+const WORD_BROKEN = "artifact_managed_media_d0c50a13-1b2c-4d3e-8f40-5a6b7c8d9e03";
+const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+/** The Word scene's documents, made once; the third is not a zip at all. */
+let wordFiles: Record<string, Uint8Array> | null = null;
+const wordFile = (id: string) => {
+  wordFiles ??= {
+    [WORD_REPORT]: reportDocx(chartPicture()),
+    [WORD_ROTA]: reviewedDocx(),
+    [WORD_BROKEN]: new TextEncoder().encode("PK\u0003\u0004 these minutes were never saved whole"),
+  };
+  return wordFiles[id] ?? null;
+};
 const SHOT = "artifact_managed_media_c0ffee12-5a7b-4c3d-9e8f-1a2b3c4d5e60";
 
 /** A made-up PDF of `count` small pages, each with one line naming it. */
@@ -463,6 +483,30 @@ function readAnswer(artifactId: string): ChatFileRead | null {
   }
 }
 
+/** The Word scene's later answer: three documents. */
+function wordRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "Send the trail report, the crew rota and last month's minutes.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here they are." },
+        attachment(WORD_REPORT, "trail-report.docx", DOCX_TYPE, wordFile(WORD_REPORT)!.length),
+        attachment(WORD_ROTA, "crew-rota.docx", DOCX_TYPE, wordFile(WORD_ROTA)!.length),
+        attachment(WORD_BROKEN, "old-minutes.docx", DOCX_TYPE, wordFile(WORD_BROKEN)!.length),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
 /** The picture scene's later answer: a screenshot as a file. */
 function pictureRows(start: number) {
   return [
@@ -483,6 +527,19 @@ function pictureRows(start: number) {
       __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
     },
   ];
+}
+
+/** The Word scene's reads: each document's bytes as the host hands them over. */
+function wordAnswer(artifactId: string): ChatFileRead | null {
+  const data = wordFile(artifactId);
+  return data
+    ? {
+        status: "content",
+        mimeType: DOCX_TYPE,
+        bytes: data.length,
+        transfer: { id: null, chunks: 1, data: toBase64(data) },
+      }
+    : null;
 }
 
 /** The kinds scene's reads: each file's bytes as the host hands them over. */
@@ -569,6 +626,7 @@ export function botFileScene(
     ...(scene === "artifact-guide" ? guideRows(start) : []),
     ...(scene === "artifact-read" ? readRows(start) : []),
     ...(scene === "artifact-outline" ? outlineRows(start) : []),
+    ...(scene === "artifact-word" ? wordRows(start) : []),
     ...(scene === "artifact-picture" ? pictureRows(start) : []),
   ];
   const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
@@ -594,7 +652,8 @@ export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
   const kind =
     kindAnswer(command.artifactId) ??
     readAnswer(command.artifactId) ??
-    outlineAnswer(command.artifactId);
+    outlineAnswer(command.artifactId) ??
+    wordAnswer(command.artifactId);
   if (kind) return kind;
   const table = tableAnswer(command.artifactId);
   if (table) return table;

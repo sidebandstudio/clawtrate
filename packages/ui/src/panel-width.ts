@@ -74,3 +74,46 @@ export function writePanelWidth(width: number | null): void {
     width === null || width <= PANEL_DEFAULT ? null : String(Math.min(width, PANEL_WIDEST_KEPT)),
   );
 }
+
+// While a file is open in a reader and the pane is docked, the pane is at a reading width (#1370):
+// by default half of the room beside the sidebar, and what the person drags it to while reading is
+// kept on its own, apart from the pane's width for its lists and other tabs.
+
+const READING_KEY = "readingWidth";
+
+/** The reading width's default: half the main pane, within the pane's own limits. */
+export function readingDefault(mainWidth: number | null): number {
+  return panelWidthShown(mainWidth === null ? PANEL_DEFAULT : mainWidth / 2, mainWidth, true);
+}
+
+/**
+ * The pane's width now: the reading width while a file is open in a reader, else its own; each
+ * the one this device keeps, else its default, fitted to the main pane.
+ */
+export function paneWidthNow(
+  reading: boolean,
+  kept: { panel: number | null; reading: number | null },
+  mainWidth: number | null,
+): number {
+  return reading
+    ? panelWidthShown(kept.reading ?? readingDefault(mainWidth), mainWidth, true)
+    : panelWidthShown(kept.panel ?? PANEL_DEFAULT, mainWidth, true);
+}
+
+/** The reading width this device keeps, or null; read as defensively as the pane's own. */
+export function readReadingWidth(): number | null {
+  const stored = readPreference(READING_KEY);
+  if (stored === null || !/^\d{3,4}$/.test(stored)) return null;
+  const width = Number(stored);
+  return width >= PANEL_DEFAULT && width <= PANEL_WIDEST_KEPT ? width : null;
+}
+
+/** Keep a reading width on this device; null goes back to the default, half the room. */
+export function writeReadingWidth(width: number | null): void {
+  writePreference(
+    READING_KEY,
+    width === null || !Number.isFinite(width)
+      ? null
+      : String(Math.min(PANEL_WIDEST_KEPT, Math.max(PANEL_DEFAULT, Math.round(width)))),
+  );
+}

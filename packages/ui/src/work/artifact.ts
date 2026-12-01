@@ -33,6 +33,8 @@ export type ArtifactBody =
   /** An SVG: drawn as a picture through an `<img>`, with Source beside it. */
   | "svg"
   | "picture"
+  /** A Word document (`.docx`, `.docm`) that is a zip: read into a tree of plain kinds (F-650). */
+  | "docx"
   | "audio"
   | "video"
   /** Anything else, and anything this device can't draw: its facts and Download. */
@@ -148,6 +150,20 @@ function namedAsText(name: string, mimeType: string | null): boolean {
   );
 }
 
+/** The types a Word document is served as: the document, and the one with macros. */
+const WORD_TYPES = new Set([
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.ms-word.document.macroenabled.12",
+]);
+
+/** Named as a Word document by its media type or its extension. */
+const isWordName = (name: string, type: string | null) =>
+  (type !== null && WORD_TYPES.has(type)) || ["docx", "docm"].includes(extensionOf(name));
+
+/** A zip starts with its first entry's local header. */
+const looksLikeZip = (bytes: Uint8Array) =>
+  bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
+
 /** A PDF starts with `%PDF-` within its first kilobyte. */
 export function looksLikePdf(bytes: Uint8Array): boolean {
   const head = String.fromCharCode(...bytes.subarray(0, 1024));
@@ -175,6 +191,7 @@ export function bodyOf(name: string, mimeType: string | null, bytes: Uint8Array)
   const type = mimeType?.toLowerCase() ?? null;
   if ((type === "application/pdf" || extensionOf(name) === "pdf") && looksLikePdf(bytes))
     return "pdf";
+  if (isWordName(name, type)) return looksLikeZip(bytes) ? "docx" : "none";
   // An SVG is a picture made of text: drawn only when its bytes are an SVG document.
   if (isSvgName(name, type) && (type === "image/svg+xml" || !type?.startsWith("image/"))) {
     const text = textOf(bytes);
@@ -326,6 +343,7 @@ export function typeWords(name: string, mimeType: string | null): string {
   if (type === "application/pdf" || ext === "pdf") return "PDF";
   if (isMarkdownName(name, type)) return "Markdown";
   if (isHtmlName(name, type)) return "HTML";
+  if (isWordName(name, type)) return "Word document";
   if (type === "application/zip" || ext === "zip") return "ZIP archive";
   if (type === "text/csv" || ext === "csv") return "CSV";
   if (type === "text/tab-separated-values" || ext === "tsv") return "TSV";
@@ -372,6 +390,11 @@ export const ARTIFACT_WORDS = {
   /** A text preview cut at its bound: one sentence naming it. */
   textCut: (cut: NonNullable<Preview["cut"]>) =>
     `This preview shows the first ${count(cut.shown)} of ${count(cut.total)} ${cut.by === "lines" ? "lines" : "characters"}, the most it shows; Download and Copy give the whole file.`,
+  /** PDF pages whose text was longer than is laid over a page to select. */
+  pdfTextCut: (pages: readonly number[]) =>
+    pages.length === 1
+      ? `Page ${pages[0]} has more text than Clawtrate lays over a page, so only its first part can be selected.`
+      : `Pages ${listed(pages)} have more text than Clawtrate lays over a page, so only the first part of each can be selected.`,
   /** A PDF with more pages than the pane draws. */
   pagesCut: (total: number) =>
     `This preview shows the first ${count(MAX_PDF_PAGES)} of ${count(total)} pages, the most it shows; Download gives the whole file.`,
@@ -404,3 +427,9 @@ export const ARTIFACT_WORDS = {
 } as const;
 
 const count = (value: number) => value.toLocaleString("en-US");
+
+/** "3, 7 and 12". */
+const listed = (pages: readonly number[]) =>
+  pages.length < 2
+    ? String(pages[0] ?? "")
+    : `${pages.slice(0, -1).join(", ")} and ${pages.at(-1)}`;

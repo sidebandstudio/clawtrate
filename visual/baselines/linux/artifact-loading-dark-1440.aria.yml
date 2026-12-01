@@ -107,11 +107,13 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "reviews.txt" [level=3]
+    - button "About reviews.txt"
     - button "Show in the whole window"
-    - paragraph: Text · 55 B
     - paragraph:
-      - text: Sent by Otto at 5:20 PM
       - button "Show in chat"
+    - button "Previous file"
+    - text: 2 of 10
+    - button "Next file"
     - status: Loading reviews.txt…
   - status
 - status
