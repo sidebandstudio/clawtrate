@@ -109,13 +109,16 @@ describe("on Windows", () => {
     expect([app.listenerCount("exit"), app.listenerCount("error")]).toEqual([0, 0]);
   });
 
-  it("reports an app that outlives the forced end at 25 seconds", async () => {
+  it("reports an app that outlives the forced end at 25 seconds, not before", async () => {
     const app = new FakeApp();
-    const stopped = expect(stopElectron(child(app))).rejects.toThrow(
-      "Electron PID 4242 did not exit after forced shutdown",
-    );
-    vi.advanceTimersByTime(25_000);
-    await stopped;
+    const stopping = stopElectron(child(app));
+    const seen = outcome(stopping);
+    // Still waiting a moment before the deadline, so a shorter one fails here.
+    vi.advanceTimersByTime(24_999);
+    await settle();
+    expect(seen.now).toBe("pending");
+    vi.advanceTimersByTime(1);
+    await expect(stopping).rejects.toThrow("Electron PID 4242 did not exit after forced shutdown");
     expect(app.kill.mock.calls).toEqual([["SIGKILL"]]);
     expect(windows.forceEnd).not.toHaveBeenCalled();
     expect([app.listenerCount("exit"), app.listenerCount("error")]).toEqual([0, 0]);
