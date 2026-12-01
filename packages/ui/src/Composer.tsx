@@ -52,7 +52,15 @@ import {
 } from "./menu-rows.ts";
 import { drawable, previewOf } from "./picture-preview.ts";
 import { OpenableAttachment } from "./PictureViewer.tsx";
-import { bringBack, onQuotes, recalled, removeQuote, takeQuotes, useQuotes } from "./quotes.ts";
+import {
+  bindQuotes,
+  bringBack,
+  onQuotes,
+  recalled,
+  removeQuote,
+  takeQuotes,
+  useQuotes,
+} from "./quotes.ts";
 import { QuoteChips, QUOTE_WORDS } from "./SentQuotes.tsx";
 
 export { messageRefusal, refusalFor, size } from "./file-limits.ts";
@@ -234,6 +242,8 @@ export function Composer({
   // The task's session, once its history named one: a task that later takes this key is another.
   const sessionId = transcript?.sessionId || undefined;
   const place = useMemo(() => ({ gatewayId, taskKey, sessionId }), [gatewayId, taskKey, sessionId]);
+  // Once the gateway confirms the session, the passages kept for this task are that session's.
+  useEffect(() => bindQuotes(place), [place]);
   const quotes = useQuotes(place);
   // A passage just added here: the field takes focus, once the pane has given the window back.
   useEffect(

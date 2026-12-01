@@ -18,6 +18,7 @@ import { describe, expect, it } from "vitest";
 import { composedText, leadingCommand, quotesRefusal } from "../src/Composer.tsx";
 import {
   addQuote,
+  bindQuotes,
   bringBack,
   dropQuotes,
   recalled,
@@ -274,6 +275,25 @@ describe("Ask about this", () => {
     expect(texts({ ...loading, sessionId: "session-b" })).toEqual([]);
     // Its own session confirmed again: the draft is back, whole.
     expect(texts(place)).toEqual(["A's"]);
+  });
+
+  it("binds passages kept before the session was confirmed to the session the gateway confirms (#1564)", () => {
+    // Quoted before the task's history named its session.
+    const place = placeOf();
+    addQuote(place, passage("early"));
+    // The history names it: the passages are that session's.
+    bindQuotes({ ...place, sessionId: "session-a" });
+    expect(texts({ ...place, sessionId: "session-a" })).toEqual(["early"]);
+    // Another session with the same key, made later elsewhere, neither shows nor sends them.
+    expect(texts({ ...place, sessionId: "session-b" })).toEqual([]);
+    expect(takeQuotes({ ...place, sessionId: "session-b" })!.quotes).toEqual([]);
+    expect(texts({ ...place, sessionId: "session-a" })).toEqual(["early"]);
+    // Sending binds them first: taken by the confirmed session, they were never another's.
+    const other = placeOf();
+    addQuote(other, passage("sent"));
+    const sending = takeQuotes({ ...other, sessionId: "session-c" })!;
+    expect(sending.quotes).toHaveLength(1);
+    sending.settle(true);
   });
 
   it("keeps passages with the task and the gateway they were made in", () => {
