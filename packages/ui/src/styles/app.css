@@ -230,7 +230,7 @@ textarea {
   --rail: var(--rail-width);
   position: relative;
   display: grid;
-  grid-template-columns: var(--rail) minmax(0, 1fr);
+  grid-template-columns: var(--rail-live, var(--rail)) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   height: 100%;
   background: var(--bg);
@@ -1478,7 +1478,7 @@ textarea {
   z-index: 11;
   display: flex;
   flex-direction: column;
-  width: min(var(--panel-width), calc(100% - 56px));
+  width: min(var(--panel-live, var(--panel-width)), calc(100% - 56px));
   min-height: 0;
   overflow: hidden;
   border-radius: var(--radius-lg) 0 0 var(--radius-lg);
@@ -1511,7 +1511,12 @@ textarea {
   .work-panel {
     position: relative;
     flex: none;
-    width: var(--panel-width);
+    /* Never more than leaves the conversation its minimum, a drag held while the window shrinks
+       included (#1370). */
+    width: min(
+      var(--panel-live, var(--panel-width)),
+      max(360px, calc(100% - var(--conversation-min)))
+    );
     border-left: 1px solid var(--border); /* the one hairline in the window */
     border-radius: 0;
     box-shadow: none;
@@ -3639,7 +3644,7 @@ textarea {
   z-index: 3;
   top: 0;
   bottom: 0;
-  left: calc(var(--rail) - 4px);
+  left: calc(var(--rail-live, var(--rail)) - 4px);
   width: 8px;
   cursor: col-resize;
   touch-action: none;

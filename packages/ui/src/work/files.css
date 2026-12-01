@@ -969,6 +969,24 @@
   margin-right: 2px;
 }
 
+/* The head's "More": the actions the room doesn't hold (#1370, head-fold.ts). */
+.reader-more {
+  position: relative;
+  flex: none;
+}
+
+.reader-more-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 20;
+}
+
+/* The name keeps a readable width however little room the head has (head-fold.ts NAME_MIN). */
+.artifact-reader .files-head h3 {
+  min-width: 120px;
+}
+
 /* A PDF's viewer (#1370): one scroll of the pages, filling the pane's height, with the page you
    are on in a small pill over its foot. */
 .pdf-viewer {
