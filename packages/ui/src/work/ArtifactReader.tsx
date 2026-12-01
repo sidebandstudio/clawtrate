@@ -868,7 +868,9 @@ function HeadActions({ actions, width }: { actions: HeadItem[]; width: number | 
                 .closest(".files-head")
                 ?.parentElement?.querySelector(":scope > .reader-source-row");
               const start = from.parentElement!.getBoundingClientRect().top;
-              setMenuTop(row ? row.getBoundingClientRect().bottom - start + 4 : null);
+              // Once that row has scrolled away under the held head, under the button.
+              const under = row ? row.getBoundingClientRect().bottom - start + 4 : null;
+              setMenuTop(under !== null && under > from.offsetHeight ? under : null);
               setOpen((now) => (now ? null : from));
             }}
           >

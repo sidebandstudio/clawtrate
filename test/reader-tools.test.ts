@@ -26,4 +26,18 @@ describe("F-629 F-630 F-632: one set of reader tools", () => {
     }
     expect(drawers.sort()).toEqual(["MarkdownOutline.tsx", "ReaderFind.tsx"]);
   });
+
+  it("F-629 F-632: the folding head names Outline and Find as its fold order does", async () => {
+    const { FOLD_ORDER } = await import("../packages/ui/src/work/head-fold.ts");
+    const reader = read("ArtifactReader.tsx");
+    // Each button is the head action whose id the order names, so neither folds as unknown.
+    expect(reader).toMatch(/id: "outline",\s*width: \d+,\s*node: tools\.outline,/);
+    expect(reader).toMatch(/id: "find",\s*width: \d+,\s*node: tools\.find,/);
+    expect(FOLD_ORDER.outline).toBeDefined();
+    expect(FOLD_ORDER.find).toBeDefined();
+    // Copy, then Download, then Outline, then Find: Outline gives way before Find.
+    expect(FOLD_ORDER.copy! < FOLD_ORDER.download!).toBe(true);
+    expect(FOLD_ORDER.download! < FOLD_ORDER.outline!).toBe(true);
+    expect(FOLD_ORDER.outline! < FOLD_ORDER.find!).toBe(true);
+  });
 });
