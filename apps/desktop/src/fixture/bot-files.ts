@@ -62,8 +62,9 @@ import { chartPicture } from "./files.ts";
 // `artifact-deck` instead adds an answer with presentations: a talk of bullets with notes, a report
 // with a picture, a two-column slide and a table, a briefing that leans on its layout and master,
 // and one that isn't a deck (F-652).
-// `artifact-diagram` instead adds an answer with a sequence diagram in its text and a deploy report
-// with a sequence diagram, a flowchart (a kind not drawn yet) and one that doesn't read (F-639).
+// `artifact-diagram` instead adds an answer with a sequence diagram in its text, a deploy report
+// with a sequence diagram, a pie chart (a kind not drawn) and one that doesn't read, and a report of
+// three flowcharts of rising difficulty (F-639).
 // `artifact-sheet` instead adds an answer with spreadsheets: a budget of two sheets (and a hidden
 // one) with dates, percentages, formulas and a chart, a log longer than a sheet draws, and one that
 // isn't a workbook (F-651).
@@ -139,6 +140,52 @@ const DECK_LAUNCH = "artifact_managed_media_dec0a005-1b2c-4d3e-8f40-5a6b7c8d9e25
 const DECK_LONG = "artifact_managed_media_dec0a006-1b2c-4d3e-8f40-5a6b7c8d9e26";
 const PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 const DIAGRAM_REPORT = "artifact_managed_media_d1a90001-1b2c-4d3e-8f40-5a6b7c8d9e31";
+const FLOW_REPORT = "artifact_managed_media_d1a90002-1b2c-4d3e-8f40-5a6b7c8d9e32";
+
+/** Three flowcharts of rising difficulty: a decision, a pipeline in subgraphs, workers in a loop. */
+const FLOW_TEXT = [
+  "# How the disk is kept",
+  "",
+  "When the disk fills:",
+  "",
+  "```mermaid",
+  "flowchart TD",
+  "    A[Disk almost full] --> B{Over 90%?}",
+  "    B -->|Yes| C[Rotate the logs]",
+  "    B -->|No| D[Wait an hour]",
+  "    C --> E([Done])",
+  "    D --> E",
+  "```",
+  "",
+  "How a release reaches the server:",
+  "",
+  "```mermaid",
+  "flowchart LR",
+  "    subgraph Build",
+  "        S[Source] --> T[Tests] --> I[(Image)]",
+  "    end",
+  "    subgraph Deploy",
+  "        R[Registry] --> H[Server]",
+  "    end",
+  "    I --> R",
+  "    H -.->|ping| M((Monitor))",
+  "```",
+  "",
+  "How the workers share the queue:",
+  "",
+  "```mermaid",
+  "flowchart TD",
+  "    Q[Queue] --> W1[Worker 1] & W2[Worker 2]",
+  "    W1 --> D{Done?}",
+  "    W2 --> D",
+  "    D -->|No| Q",
+  "    D ==>|Yes| S[[Store result]]",
+  "    S --> N>Notify]",
+  "    S --- L[/Log/]",
+  "    N --x X{{Alert}}",
+  "```",
+  "",
+].join("\n");
 
 /** How a sign-in reaches the gateway: a loop and an alternative, as a bot writes one. */
 const SIGN_IN_DIAGRAM = [
@@ -184,11 +231,12 @@ const DIAGRAM_TEXT = [
   "    H-->>-CI: Running",
   "```",
   "",
-  "The services it touches:",
+  "Where the disk goes:",
   "",
   "```mermaid",
-  "flowchart LR",
-  "    Build --> Registry --> Server",
+  "pie title Disk use",
+  '    "Logs" : 40',
+  '    "Images" : 35',
   "```",
   "",
   "A draft that was never finished:",
@@ -214,6 +262,7 @@ function diagramRows(start: number) {
       content: [
         { type: "text", text: `Like this:\n\n${SIGN_IN_DIAGRAM}\n\nAnd the report:` },
         attachment(DIAGRAM_REPORT, "deploy-report.md", "text/markdown", DIAGRAM_TEXT.length),
+        attachment(FLOW_REPORT, "disk-flowcharts.md", "text/markdown", FLOW_TEXT.length),
       ],
       timestamp: start + 122 * SECOND,
       model: "scripted/dev-1",
@@ -224,12 +273,14 @@ function diagramRows(start: number) {
 
 /** The diagram scene's read: the deploy report's text. */
 function diagramAnswer(artifactId: string): ChatFileRead | null {
-  if (artifactId !== DIAGRAM_REPORT) return null;
+  const text =
+    artifactId === DIAGRAM_REPORT ? DIAGRAM_TEXT : artifactId === FLOW_REPORT ? FLOW_TEXT : null;
+  if (text === null) return null;
   return {
     status: "content",
     mimeType: "text/markdown",
-    bytes: DIAGRAM_TEXT.length,
-    transfer: { id: null, chunks: 1, data: btoa(DIAGRAM_TEXT) },
+    bytes: text.length,
+    transfer: { id: null, chunks: 1, data: btoa(text) },
   };
 }
 

@@ -23,7 +23,6 @@ import {
   dropQuotes,
   recalled,
   onQuotes,
-  settleQuotes,
   quotesAt,
   removeQuote,
   takeQuotes,
@@ -93,7 +92,7 @@ describe("Ask about this", () => {
     const place = placeOf();
     addQuote(place, passage("Photos: 212 GB", "line 3"));
     addQuote(place, { ...passage("total += size", "line 7"), title: "disk_sizes.py" });
-    const quoted = takeQuotes(place)!;
+    const quoted = takeQuotes(place)!.quotes;
     expect(composedText([], quoted, " Why so large? ")).toBe(
       [
         '> Quoting "disk-report.md", line 3:',
@@ -226,6 +225,58 @@ describe("Ask about this", () => {
     expect(quotesRefusal([], [quote], "Why so large?")).toBeNull();
   });
 
+  it("brings a failed send's quotes back only where its task still stands (#1564)", () => {
+    // Deleted while its send was out: the send fails, and its quotes go nowhere.
+    const deleted = { ...placeOf(), sessionId: "session-a" };
+    addQuote(deleted, passage("from the deleted task"));
+    const lost = takeQuotes(deleted)!;
+    dropQuotes(deleted.gatewayId, deleted.taskKey);
+    // A task made again with the key, its session not named yet.
+    const fresh = { gatewayId: deleted.gatewayId, taskKey: deleted.taskKey };
+    addQuote(fresh, passage("in the new task"));
+    lost.settle(false);
+    expect(texts(fresh)).toEqual(["in the new task"]);
+    // Replaced elsewhere while its send was out: the new session's draft is not written over.
+    const replaced = { ...placeOf(), sessionId: "session-a" };
+    addQuote(replaced, passage("old"));
+    const out = takeQuotes(replaced)!;
+    const next = { ...replaced, sessionId: "session-b" };
+    addQuote(next, passage("new"));
+    out.settle(false);
+    expect(texts(next)).toEqual(["new"]);
+    // Still standing: they come back ahead of any added since, and nothing is written over.
+    const standing = { ...placeOf(), sessionId: "session-a" };
+    addQuote(standing, passage("sent"));
+    const sent = takeQuotes(standing)!;
+    addQuote(standing, passage("added since"));
+    sent.settle(false);
+    expect(texts(standing)).toEqual(["sent", "added since"]);
+    // Sent before its session was named, which was confirmed while the send was out: one quoted
+    // since is kept, and the send's come back beside it.
+    const early = placeOf();
+    addQuote(early, passage("before"));
+    const before = takeQuotes(early)!;
+    const confirmed = { ...early, sessionId: "session-a" };
+    addQuote(confirmed, passage("after"));
+    before.settle(false);
+    expect(texts(confirmed)).toEqual(["before", "after"]);
+  });
+
+  it("shows and sends a draft bound to a session only under that session, not while another's history loads (#1564)", () => {
+    const place = { ...placeOf(), sessionId: "session-a" };
+    addQuote(place, passage("A's"));
+    // The task reopened, its history (and so its session) not read yet: nothing shown or sent.
+    const loading = { gatewayId: place.gatewayId, taskKey: place.taskKey };
+    expect(texts(loading)).toEqual([]);
+    expect(takeQuotes(loading)!.quotes).toEqual([]);
+    // Nor added then, which would write over the draft kept unseen.
+    expect(addQuote(loading, passage("too early"))).toBe("nowhere");
+    // Another session with the key: still nothing.
+    expect(texts({ ...loading, sessionId: "session-b" })).toEqual([]);
+    // Its own session confirmed again: the draft is back, whole.
+    expect(texts(place)).toEqual(["A's"]);
+  });
+
   it("binds passages kept before the session was confirmed to the session the gateway confirms (#1564)", () => {
     // Quoted before the task's history named its session.
     const place = placeOf();
@@ -235,13 +286,34 @@ describe("Ask about this", () => {
     expect(texts({ ...place, sessionId: "session-a" })).toEqual(["early"]);
     // Another session with the same key, made later elsewhere, neither shows nor sends them.
     expect(texts({ ...place, sessionId: "session-b" })).toEqual([]);
-    expect(takeQuotes({ ...place, sessionId: "session-b" })).toEqual([]);
+    expect(takeQuotes({ ...place, sessionId: "session-b" })!.quotes).toEqual([]);
     expect(texts({ ...place, sessionId: "session-a" })).toEqual(["early"]);
     // Sending binds them first: taken by the confirmed session, they were never another's.
     const other = placeOf();
     addQuote(other, passage("sent"));
-    expect(takeQuotes({ ...other, sessionId: "session-c" })).toHaveLength(1);
-    settleQuotes({ ...other, sessionId: "session-c" }, []);
+    const sending = takeQuotes({ ...other, sessionId: "session-c" })!;
+    expect(sending.quotes).toHaveLength(1);
+    sending.settle(true);
+  });
+
+  it("keeps a draft made before its session was confirmed from a replacement with the same key, while its history loads and after (#1574)", () => {
+    // Quoted before A's history arrived: the session isn't known yet.
+    const unknown = { gatewayId: `gateway-${++gateways}`, taskKey: "agent:otto:disk" };
+    addQuote(unknown, passage("A's draft"));
+    // A's history arrives: the message field binds the draft to A (`bindQuotes`, as its effect does).
+    const a = { ...unknown, sessionId: "session-a" };
+    bindQuotes(a);
+    expect(texts(a)).toEqual(["A's draft"]);
+    // Replaced elsewhere by B under the same key, reopened while B's history is on its way.
+    expect(texts(unknown)).toEqual([]);
+    expect(takeQuotes(unknown)!.quotes).toEqual([]);
+    // B's history arrives: still neither shown nor sent.
+    const b = { ...unknown, sessionId: "session-b" };
+    bindQuotes(b);
+    expect(texts(b)).toEqual([]);
+    expect(takeQuotes(b)!.quotes).toEqual([]);
+    // A, opened again, has it back.
+    expect(texts(a)).toEqual(["A's draft"]);
   });
 
   it("keeps passages with the task and the gateway they were made in", () => {
@@ -252,7 +324,7 @@ describe("Ask about this", () => {
     // Back on the task, they are where they were.
     expect(texts(place)).toEqual(["Photos: 212 GB"]);
     // Taking another task's passages to send leaves this one's.
-    expect(takeQuotes({ ...place, taskKey: "agent:otto:other" })).toEqual([]);
+    expect(takeQuotes({ ...place, taskKey: "agent:otto:other" })!.quotes).toEqual([]);
     expect(texts(place)).toEqual(["Photos: 212 GB"]);
     // A gateway that hasn't named itself keeps none and sends none.
     expect(addQuote({ gatewayId: null, taskKey: place.taskKey }, passage("x"))).toBe("nowhere");
@@ -270,7 +342,7 @@ describe("Ask about this", () => {
     // A send that didn't go puts its passages back in front of one added since.
     const sent = takeQuotes(place)!;
     addQuote(place, passage("three"));
-    settleQuotes(place, sent);
+    sent.settle(false);
     expect(texts(place)).toEqual(["one", "two", "three"]);
   });
 
@@ -279,8 +351,13 @@ describe("Ask about this", () => {
     for (let at = 0; at < MAX_QUOTES; at += 1) addQuote(place, passage(`sent ${at}`));
     const sent = takeQuotes(place)!;
     for (let at = 0; at < 3; at += 1) addQuote(place, passage(`new ${at}`));
-    settleQuotes(place, sent);
-    expect(texts(place)).toEqual([...sent.map((quote) => quote.text), "new 0", "new 1", "new 2"]);
+    sent.settle(false);
+    expect(texts(place)).toEqual([
+      ...sent.quotes.map((quote) => quote.text),
+      "new 0",
+      "new 1",
+      "new 2",
+    ]);
     // Nothing more can be added, and the message can't go until three are removed.
     expect(addQuote(place, passage("one more"))).toBe("full");
     const refusal = quotesRefusal([], quotesAt(place));
@@ -292,7 +369,7 @@ describe("Ask about this", () => {
     ).toContain(
       `<p class="quote-note" data-tone="danger" data-testid="quote-refusal">${refusal}</p>`,
     );
-    expect(quotesRefusal([], sent)).toBeNull();
+    expect(quotesRefusal([], sent.quotes)).toBeNull();
   });
 
   it("sends one message's quotes at a time, so failed sends across a task switch drop nothing (#1513)", () => {
@@ -308,13 +385,42 @@ describe("Ask about this", () => {
     const second = takeQuotes(place);
     for (let at = 0; at < 3; at += 1) add(`third ${at}`);
     // Both sends fail.
-    settleQuotes(place, first);
-    if (second) settleQuotes(place, second);
+    first.settle(false);
+    second?.settle(false);
     // Every passage that was taken in is still there.
     expect([...texts(place)].sort()).toEqual([...added].sort());
     // The second was held back while the first was out, and goes once it has settled.
     expect(second).toBeNull();
-    expect(takeQuotes(place)).toHaveLength(2 * MAX_QUOTES);
+    expect(takeQuotes(place)!.quotes).toHaveLength(2 * MAX_QUOTES);
+  });
+
+  it("is held by the send that took the quotes alone: a message without quotes neither takes nor ends it (#1564)", () => {
+    const place = placeOf();
+    const added: string[] = [];
+    const add = (text: string) => {
+      if (addQuote(place, passage(text)) === "added") added.push(text);
+    };
+    for (let at = 0; at < MAX_QUOTES; at += 1) add(`first ${at}`);
+    const first = takeQuotes(place)!;
+    // A plain message goes and settles while the quoted one is still out.
+    const plain = takeQuotes(place)!;
+    expect(plain.quotes).toEqual([]);
+    plain.settle(true);
+    // The quoted send still holds the place: five more wait, and Send waits for the first.
+    for (let at = 0; at < MAX_QUOTES; at += 1) add(`second ${at}`);
+    expect(takeQuotes(place)).toBeNull();
+    add("third");
+    // The first fails: every passage taken in is there.
+    first.settle(false);
+    expect([...texts(place)].sort()).toEqual([...added].sort());
+    // Settled once: a second settle neither puts them back again nor ends a later hold.
+    const later = takeQuotes(place)!;
+    first.settle(false);
+    expect(texts(place)).toEqual([]);
+    addQuote(place, passage("after"));
+    expect(takeQuotes(place)).toBeNull();
+    later.settle(true);
+    expect(texts(place)).toEqual(["after"]);
   });
 
   it("tells the composer and the pane where a passage was added, and forgets the places left longest past the bound", () => {

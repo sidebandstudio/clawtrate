@@ -58,7 +58,6 @@ import {
   onQuotes,
   recalled,
   removeQuote,
-  settleQuotes,
   takeQuotes,
   useQuotes,
 } from "./quotes.ts";
@@ -455,8 +454,8 @@ export function Composer({
         }
       }
       // One send of this task's quotes at a time, even across leaving the task and coming back.
-      const quoted = takeQuotes(place);
-      if (quoted === null) {
+      const send = takeQuotes(place);
+      if (send === null) {
         onNotice({
           title: "This message is still in the composer.",
           reason:
@@ -467,7 +466,7 @@ export function Composer({
       submitting.current = true;
       const words = text;
       const chips = tokens;
-      const body = composedText(chips, quoted, words);
+      const body = composedText(chips, send.quotes, words);
       const taken = files;
       const attachmentIds = taken.flatMap((file) => (file.info ? [file.info.id] : []));
       setText("");
@@ -505,14 +504,14 @@ export function Composer({
         });
         setFiles((current) => [...taken, ...current]);
         setTokens((current) => [...chips, ...current]);
-        settleQuotes(place, quoted);
+        send.settle(false);
         onNotice({
           title: how === "new-task" ? "Couldn't start a new task." : "Couldn't send this message.",
           reason: error instanceof Error ? error.message : String(error),
         });
       } finally {
         submitting.current = false;
-        settleQuotes(place);
+        send.settle(true);
       }
     },
     [
