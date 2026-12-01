@@ -101,9 +101,8 @@ import {
   ThreadView,
   userCut,
 } from "./Messages.tsx";
-import { CutMarkdown, CutNotice, cutOf, useWholeReads, WholeReadsProvider } from "./whole-text.tsx";
+import { CutNotice, cutOf, PersonText, useWholeReads, WholeReadsProvider } from "./whole-text.tsx";
 import { SentFiles } from "./SentFiles.tsx";
-import { QuotedText } from "./SentQuotes.tsx";
 import { TEXT_BLOCKS } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
@@ -154,17 +153,20 @@ function Turn({
           {item.blocks.map((block, i) => {
             if (block.kind !== "text" || !block.text.trim()) return null;
             const cut = cutOf(item, i);
-            const bubble = (text: string) => (
-              <div className="msg" data-role={role}>
-                <div className="bubble" title={time}>
-                  <CutMarkdown text={text} cut={cut} />
-                </div>
-              </div>
-            );
             return (
               <Fragment key={i}>
-                {/* Passages quoted with "Ask about this" above the words; a text drawn in part, whole. */}
-                {cut ? bubble(block.text) : <QuotedText text={block.text} words={bubble} />}
+                {/* Passages quoted with "Ask about this" above the words, drawn in part or whole. */}
+                <PersonText
+                  text={block.text}
+                  cut={cut}
+                  bubble={(words) => (
+                    <div className="msg" data-role={role}>
+                      <div className="bubble" title={time}>
+                        {words}
+                      </div>
+                    </div>
+                  )}
+                />
                 <CutNotice text={block.text} cut={cut} />
               </Fragment>
             );
