@@ -31,20 +31,3 @@
 .reader .reader-find {
   top: var(--reader-head, 0px);
 }
-
-/* The whole name and its buttons don't fit on one line (`useHeldHead` measures it): the name takes
-   the first line with Back, whole unless it is longer than that line, and the buttons a line of
-   their own under it, at its right, still in the held row. */
-.reader > .files-head[data-stack] {
-  flex-wrap: wrap;
-  row-gap: 2px;
-}
-
-.reader > .files-head[data-stack] h3 {
-  flex: 1 0 calc(100% - 48px);
-}
-
-.reader > .files-head[data-stack] h3 + *,
-.reader > .files-head[data-stack] h3 + .reader-outline > :first-child {
-  margin-left: auto;
-}

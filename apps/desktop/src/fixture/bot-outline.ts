@@ -1,8 +1,7 @@
 // The outline of a Markdown report a bot handed over (F-632), in the `artifact-outline` scene
 // (`bot-files.ts`): a long report with headings at three levels, one that looks like a link, one
 // that looks like markup and one longer than the outline shows; an index of more headings than
-// the outline lists; a note with one heading, once under a name longer than the reader's head; and
-// a script and a picture, which have no outline.
+// the outline lists; a note with one heading; and a script and a picture, which have no outline.
 // Everything is made up here, in the gateway's own shapes, as the other scenes are.
 
 import type { ChatFileRead } from "@clawtrate/core";
@@ -14,11 +13,6 @@ const INDEX = "artifact_managed_media_5e6f7a8b-9c0d-4e1f-b2a3-4c5d6e7f8091";
 const NOTE = "artifact_managed_media_6f7a8b9c-0d1e-4f2a-83b4-5d6e7f8091a2";
 const SCRIPT = "artifact_managed_media_7a8b9c0d-1e2f-4a3b-94c5-6e7f8091a2b3";
 const PICTURE = "artifact_managed_media_8b9c0d1e-2f3a-4b4c-a5d6-7f8091a2b3c4";
-const LONG = "artifact_managed_media_9c0d1e2f-3a4b-4c5d-b6e7-8091a2b3c4d5";
-
-/** A file whose name is longer than a whole line of the reader's head. */
-export const OUTLINE_LONG_NAME =
-  "allotment-plan-for-next-spring-with-every-bed-measured-twice-and-the-shed-moved.md";
 
 /** A paragraph of the report, long enough that its sections take more than a view. */
 const paragraph = (topic: string) =>
@@ -138,7 +132,6 @@ export function outlineRows(start: number) {
         attachment(NOTE, "watering-note.md", "text/markdown", OUTLINE_NOTE.length),
         attachment(SCRIPT, "water_beds.py", "text/x-python", OUTLINE_SCRIPT.length),
         attachment(PICTURE, "bed-sketch.png", "image/png", 127),
-        attachment(LONG, OUTLINE_LONG_NAME, "text/markdown", OUTLINE_NOTE.length),
       ],
       timestamp: start + 122 * SECOND,
       model: "scripted/dev-1",
@@ -167,8 +160,6 @@ export function outlineAnswer(artifactId: string): ChatFileRead | null {
       return text(OUTLINE_SCRIPT, "text/x-python");
     case PICTURE:
       return content(PICTURE_PNG, "image/png", 127);
-    case LONG:
-      return text(OUTLINE_NOTE, "text/markdown");
     default:
       return null;
   }
