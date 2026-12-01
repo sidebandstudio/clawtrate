@@ -237,6 +237,11 @@ describe("#1370: the Work pane's width", () => {
         store.set("clawtrate.panelWidth", stored);
         expect(readPanelWidth()).toBeNull();
       }
+      // The ceiling itself, and one past it.
+      store.set("clawtrate.panelWidth", "4096");
+      expect(readPanelWidth()).toBe(4096);
+      store.set("clawtrate.panelWidth", "4097");
+      expect(readPanelWidth()).toBeNull();
     });
   });
 });
@@ -297,6 +302,10 @@ describe("#1370: a file opens at a reading width", () => {
         store.set("clawtrate.readingWidth", stored);
         expect(readReadingWidth()).toBeNull();
       }
+      store.set("clawtrate.readingWidth", "4096");
+      expect(readReadingWidth()).toBe(4096);
+      store.set("clawtrate.readingWidth", "4097");
+      expect(readReadingWidth()).toBeNull();
     });
   });
 });
