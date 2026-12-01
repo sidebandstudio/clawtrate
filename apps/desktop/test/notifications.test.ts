@@ -97,6 +97,68 @@ type Shown = {
   closed: boolean;
 };
 
+type Toast = {
+  events: Parameters<SystemNotifier["show"]>[1];
+  /** Asked for and not made yet, made (a banner or in Action Center), or gone. */
+  state: "coming" | "up" | "gone";
+  /** The host closed it: Electron says nothing of it after that, and a second close does nothing. */
+  closed: boolean;
+};
+
+/**
+ * Windows toasts as Electron 45 makes them (`windows_toast_notification.cc`,
+ * `electron_api_notification.cc`): `show` returns before the toast exists, and `make` brings each
+ * up in order, saying `shown`. A close before then hides nothing: the toast still comes up, unheard.
+ * A banner that times out says `closed` with "timedOut" and stays in Action Center until a close
+ * removes it.
+ */
+function windowsToasts() {
+  const toasts: Toast[] = [];
+  const heard = (toast: Toast) => !toast.closed && toast.state !== "gone";
+  return {
+    toasts,
+    system: {
+      show(_text, events) {
+        const toast: Toast = { events, state: "coming", closed: false };
+        toasts.push(toast);
+        return {
+          close() {
+            if (toast.closed) return;
+            toast.closed = true;
+            if (toast.state === "up") toast.state = "gone";
+          },
+        };
+      },
+    } satisfies SystemNotifier,
+    make() {
+      for (const toast of toasts.filter((each) => each.state === "coming")) {
+        toast.state = "up";
+        if (!toast.closed) toast.events.shown();
+      }
+    },
+    /** The system couldn't make it. */
+    fail(toast: Toast) {
+      if (!heard(toast)) return;
+      toast.state = "gone";
+      toast.events.failed();
+    },
+    timeOut(toast: Toast) {
+      if (heard(toast) && toast.state === "up") toast.events.closed({ reason: "timedOut" });
+    },
+    dismiss(toast: Toast) {
+      if (!heard(toast) || toast.state !== "up") return;
+      toast.state = "gone";
+      toast.events.closed({ reason: "userCanceled" });
+    },
+    click(toast: Toast) {
+      if (!heard(toast) || toast.state !== "up") return;
+      toast.state = "gone";
+      toast.events.chosen();
+    },
+    states: () => toasts.map((each) => each.state),
+  };
+}
+
 async function host(
   options: {
     file?: string | null;
@@ -105,6 +167,9 @@ async function host(
     answer?: "shown" | "failed" | null;
     /** This device's clock at start, in milliseconds; `clock.at` moves it. */
     at?: number;
+    platform?: string;
+    /** In place of the stand-in that `shown` lists. */
+    system?: SystemNotifier;
   } = {},
 ) {
   const clock = { at: options.at ?? CLOCK };
@@ -116,7 +181,7 @@ async function host(
   // The engine's state as it is now: the last one the host was given.
   let now = state([]);
   const notifications = startNotifications({
-    system: {
+    system: options.system ?? {
       show(text, events) {
         const entry: Shown = { text, events, closed: false };
         shown.push(entry);
@@ -133,7 +198,7 @@ async function host(
           written.push(text);
         }),
     },
-    platform: "darwin",
+    platform: options.platform ?? "darwin",
     focused: () => options.focused ?? false,
     current: () => now,
     now: () => clock.at,
@@ -358,6 +423,95 @@ describe("the desktop host's notifications", () => {
     expect(run.shown[0]!.closed && run.shown[1]!.closed).toBe(true);
     run.notifications.stop();
     expect(run.shown.every((each) => each.closed)).toBe(true);
+  });
+
+  it("F-204 on Windows a banner that times out stays in Action Center, among the MAX_NOTICES_SHOWN kept", async () => {
+    const windows = windowsToasts();
+    const run = await host({ platform: "win32", system: windows.system });
+    const keys = Array.from({ length: MAX_NOTICES_SHOWN + 2 }, (_, at) => `agent:marlow:${at}`);
+    run.notifications.update(state(keys.map((key) => task(key))), true);
+    // One at a time: each comes up, and its banner times out into Action Center.
+    for (let at = 0; at < keys.length; at += 1) {
+      run.notifications.update(
+        state(keys.map((key, each) => (each <= at ? asking(key) : task(key)))),
+        true,
+      );
+      windows.make();
+      windows.timeOut(windows.toasts[at]!);
+    }
+    expect(windows.states()).toEqual(["gone", "gone", ...Array(MAX_NOTICES_SHOWN).fill("up")]);
+    // One in Action Center still opens its task.
+    windows.click(windows.toasts[5]!);
+    expect(run.chosen()).toBe(1);
+    expect(run.notifications.take()).toMatchObject({ taskKey: "agent:marlow:5" });
+    // Quitting closes every one kept for its choice, those in Action Center too.
+    run.notifications.stop();
+    expect(windows.states().filter((each) => each === "up")).toEqual([]);
+  });
+
+  it("F-204 on Windows, of MAX_NOTICES_SHOWN + 1 at once, the oldest is closed once its toast is made, and never stays", async () => {
+    const windows = windowsToasts();
+    const run = await host({ platform: "win32", system: windows.system });
+    const keys = Array.from({ length: MAX_NOTICES_SHOWN + 1 }, (_, at) => `agent:marlow:${at}`);
+    run.notifications.update(state(keys.map((key) => task(key))), true);
+    run.notifications.update(state(keys.map((key) => asking(key))), true);
+    expect(windows.states()).toEqual(Array(MAX_NOTICES_SHOWN + 1).fill("coming"));
+    windows.make();
+    expect(windows.states()).toEqual(["gone", ...Array(MAX_NOTICES_SHOWN).fill("up")]);
+    // The newest are each still there for their choice.
+    windows.click(windows.toasts[MAX_NOTICES_SHOWN]!);
+    expect(run.notifications.take()).toMatchObject({
+      taskKey: `agent:marlow:${MAX_NOTICES_SHOWN}`,
+    });
+  });
+
+  it("F-204 on Windows one chosen, dismissed or failed is let go at once, and closes nothing later", async () => {
+    const windows = windowsToasts();
+    const run = await host({ platform: "win32", system: windows.system });
+    const keys = Array.from({ length: MAX_NOTICES_SHOWN + 3 }, (_, at) => `agent:marlow:${at}`);
+    const first = keys.slice(0, 3);
+    run.notifications.update(state(keys.map((key) => task(key))), true);
+    run.notifications.update(
+      state(keys.map((key) => (first.includes(key) ? asking(key) : task(key)))),
+      true,
+    );
+    windows.fail(windows.toasts[2]!);
+    windows.make();
+    windows.click(windows.toasts[0]!);
+    expect(run.notifications.take()).toMatchObject({ taskKey: "agent:marlow:0" });
+    windows.dismiss(windows.toasts[1]!);
+    // MAX_NOTICES_SHOWN more fit beside none of them.
+    run.notifications.update(state(keys.map((key) => asking(key))), true);
+    windows.make();
+    expect(windows.states()).toEqual([
+      "gone",
+      "gone",
+      "gone",
+      ...Array(MAX_NOTICES_SHOWN).fill("up"),
+    ]);
+    expect(windows.toasts.filter((each) => each.closed)).toEqual([]);
+    expect(run.chosen()).toBe(1);
+  });
+
+  it("F-204 on macOS a closed notification is let go, and none waits for the system to say it is up", async () => {
+    const run = await host();
+    const keys = Array.from({ length: MAX_NOTICES_SHOWN + 1 }, (_, at) => `agent:marlow:${at}`);
+    run.notifications.update(state(keys.map((key) => task(key))), true);
+    run.notifications.update(
+      state(keys.map((key, at) => (at < MAX_NOTICES_SHOWN ? asking(key) : task(key)))),
+      true,
+    );
+    run.shown[0]!.events.closed();
+    run.notifications.update(state(keys.map((key) => asking(key))), true);
+    expect(run.shown.filter((each) => each.closed)).toEqual([]);
+    // Past the bound the oldest is closed at once, though the system never said it was shown.
+    const more = [...keys, "agent:marlow:x"];
+    run.notifications.update(
+      state(more.map((key, at) => (at < keys.length ? asking(key) : task(key)))),
+      true,
+    );
+    run.notifications.update(state(more.map((key) => asking(key))), true);
+    expect(run.shown.filter((each) => each.closed)).toEqual([run.shown[1]]);
   });
 
   it("F-204 only a person's own packaged app reaches the system; a development build or a test never does", () => {

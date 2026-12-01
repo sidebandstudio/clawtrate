@@ -109,7 +109,8 @@ conversation in its place. If the key now belongs to another conversation, or th
 nothing opens. When the event has a card (a question, an approval), the conversation scrolls to the oldest card that waits and focuses it, as "Review" and ⌘J
 do. If the app is on another gateway by then, it comes forward and opens nothing. A notification is
 let go once chosen or closed; the host keeps at most 16 shown at once for their choice, the oldest
-closed first.
+closed first. On Windows a banner that times out stays in Action Center, so it stays among the 16,
+and a toast is closed only once Windows has made it: one closed before then would still appear.
 
 ## 5. The bot's switch
 

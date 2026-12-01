@@ -31,13 +31,25 @@ import {
   type TaskNotifyChoice,
 } from "@clawtrate/core";
 
-/** One system notification: shown at once; the events say what became of it. */
+/**
+ * One system notification: shown at once; the events say what became of it. `closed` takes
+ * Electron's details as they come: on Windows, `reason` is "timedOut" when the banner went to
+ * Action Center.
+ */
 export type SystemNotifier = {
   show(
     text: { title: string; body: string },
-    events: { chosen(): void; shown(): void; failed(): void; closed(): void },
+    events: {
+      chosen(): void;
+      shown(): void;
+      failed(): void;
+      closed(details?: { reason?: string }): void;
+    },
   ): { close(): void };
 };
+
+/** A notification kept for its choice; `up` once the system has made it. */
+type Kept = { handle: { close(): void } | null; up: boolean; gone: boolean };
 
 /** Shows nothing and says nothing of the system: every launch but a person's own packaged app. */
 export const NO_SYSTEM_NOTIFICATIONS: SystemNotifier = { show: () => ({ close: () => {} }) };
@@ -219,10 +231,16 @@ export function startNotifications(options: {
   let showing: string | null = null;
   let pending: NoticeTarget | null = null;
   let loaded = false;
-  // The notifications shown and not yet chosen, closed or failed: at most `MAX_NOTICES_SHOWN`,
-  // the oldest closed first. Kept so each stays alive for its choice.
-  const shown: { close(): void }[] = [];
+  // The notifications shown and not yet chosen, closed or failed, the oldest first. Kept so each
+  // stays alive for its choice. Past `MAX_NOTICES_SHOWN` the oldest that is up is closed.
+  //
+  // On Windows (Electron 45) the toast is made after `show` returns, and a close before then
+  // misses it: it still comes up. So one is up only once `shown` says so, and the list holds
+  // more than the bound only while toasts wait to be made. A banner that times out stays in
+  // Action Center, so it stays here too, until it is chosen or closed in its turn.
+  const shown: Kept[] = [];
   const platform = platformOf(options.platform);
+  const windows = platform === "win32";
   const snapshot = (): NotificationsSnapshot => ({
     off: [...off],
     system,
@@ -235,9 +253,16 @@ export function startNotifications(options: {
     system = next;
     options.changed(snapshot());
   };
-  const forget = (handle: { close(): void }) => {
-    const at = shown.indexOf(handle);
+  const forget = (kept: Kept) => {
+    const at = shown.indexOf(kept);
     if (at !== -1) shown.splice(at, 1);
+  };
+  const trim = () => {
+    while (shown.length > MAX_NOTICES_SHOWN) {
+      const at = shown.findIndex((each) => each.up);
+      if (at === -1) return;
+      shown.splice(at, 1)[0]!.handle!.close();
+    }
   };
 
   const show = (notice: TaskNotice) => {
@@ -249,10 +274,10 @@ export function startNotifications(options: {
       card: notice.card,
     };
     // The events can come before `show` returns.
-    const box: { handle: { close(): void } | null; gone: boolean } = { handle: null, gone: false };
+    const kept: Kept = { handle: null, up: !windows, gone: false };
     const done = () => {
-      box.gone = true;
-      if (box.handle) forget(box.handle);
+      kept.gone = true;
+      forget(kept);
     };
     const handle = options.system.show(
       { title: notice.title, body: notice.body },
@@ -262,18 +287,24 @@ export function startNotifications(options: {
           pending = target;
           options.chosen();
         },
-        shown: () => setSystem("on"),
+        shown: () => {
+          kept.up = true;
+          setSystem("on");
+          trim();
+        },
         failed: () => {
           done();
           setSystem("off");
         },
-        closed: done,
+        closed: (details) => {
+          if (!windows || details?.reason !== "timedOut") done();
+        },
       },
     );
-    if (box.gone) return;
-    box.handle = handle;
-    shown.push(handle);
-    while (shown.length > MAX_NOTICES_SHOWN) shown.shift()!.close();
+    if (kept.gone) return;
+    kept.handle = handle;
+    shown.push(kept);
+    trim();
   };
 
   // Quiet hours are read from the clock at the moment a notification would be shown.
@@ -425,7 +456,7 @@ export function startNotifications(options: {
     stop(): void {
       early = null;
       notifier.stop();
-      for (const handle of shown.splice(0)) handle.close();
+      for (const kept of shown.splice(0)) kept.handle!.close();
     },
   };
 }
