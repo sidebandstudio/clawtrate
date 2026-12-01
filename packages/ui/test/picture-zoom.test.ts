@@ -41,11 +41,11 @@ describe("a picture's zoom", () => {
 
   it("F-117: + and - step through the zoom, from fit and never below it, up to the bound", () => {
     const up: number[] = [];
-    for (let scale = limits.fit; up.length < 12; ) up.push((scale = stepScale(scale, 1, limits)));
+    for (let scale = limits.fit; up.length < 12;) up.push((scale = stepScale(scale, 1, limits)));
     expect(up.slice(0, 5)).toEqual([0.75, 1, 1.5, 2, limits.max]);
     expect(new Set(up.slice(4))).toEqual(new Set([limits.max]));
     const down: number[] = [];
-    for (let scale = limits.max; down.length < 8; )
+    for (let scale = limits.max; down.length < 8;)
       down.push((scale = stepScale(scale, -1, limits)));
     expect(down.slice(0, 4)).toEqual([2, 1.5, 1, 0.75]);
     expect(new Set(down.slice(4))).toEqual(new Set([limits.fit]));
