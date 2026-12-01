@@ -895,9 +895,220 @@ export type BridgeCommand =
       withoutModel?: boolean;
     };
 
-/** What each command answers with. */
-/** Results looked up by the command's type: one step of the chain below, however many. */
-type BridgeResultByType = {
+/**
+ * What each command answers with, looked up by its `type`. A command whose answer depends on more
+ * than its type (`refreshCheckIns`, `readPlacement`) keeps a small conditional in its own entry.
+ */
+export type BridgeResultByType<C extends BridgeCommand> = {
+  connect: void;
+  connectDevGateway: void;
+  disconnect: void;
+  nameGateway: void;
+  setupLook: void;
+  setupCancel: void;
+  setupConnect: void;
+  setupStart: void;
+  setupReset: void;
+  setupReadCode: SetupCodeRead;
+  setupConnectCode: SetupCodeAnswer;
+  setupCancelCode: SetupCodeAnswer;
+  setupInstall: void;
+  suspend: void;
+  retry: void;
+  openSession: void;
+  closeSession: void;
+  reloadSession: void;
+  requestAccess: void;
+  requestFullControl: void;
+  dismissFullControl: void;
+  sendMessage: { messageId: string };
+  setReaction: void;
+  setTurnLimit: void;
+  readBotVoice: BotVoiceAnswer;
+  setBotVoice: BotVoiceAnswer;
+  readBotGuides: BotGuidesAnswer;
+  undoSkillChange: { undone: boolean };
+  setShowChannelChats: void;
+  setShowOtherToolSessions: void;
+  setShowGatewayBot: void;
+  readComposerMenu: MenuRow[];
+  attachLibrarySkill: { command: string | null };
+  detachLibrarySkill: { detached: boolean };
+  retryMessage: void;
+  deleteMessage: void;
+  cancelQueued: void;
+  sendQueuedNow: void;
+  takeBackMessage: { text: string; attachments: AttachmentInfo[] };
+  sendAgain: { messageId: string };
+  retryNotRun: void;
+  dismissNotRun: void;
+  changeNotRunComputerUse: ComputerUseChange;
+  createTask: { key: string };
+  stopRun: void;
+  answerQuestion: void;
+  dismissQuestion: void;
+  resolveApproval: void;
+  readApprovalText: { text: Record<string, string | string[] | null>; digest: string };
+  checkApproval: void;
+  readHistoryItem: TranscriptItem | null;
+  readStepRaw: StepRead | null;
+  readRunRaw: RunRawRead | null;
+  releaseAttachments: void;
+  retryCreation: { key: string };
+  dismissCreation: void;
+  listTaskFiles: TaskFileList;
+  readTaskFile: FileRead;
+  listMemory: MemoryList;
+  readMemory: MemoryDocument;
+  writeMemory: void;
+  listWorkspace: WorkspacePage;
+  readWorkspaceFile: FileRead;
+  readCheckoutDiff: CheckoutDiff;
+  readChatPicture: ChatPictureRead;
+  readChatFile: ChatFileRead;
+  readSentPicture: SentPictureRead;
+  readFileChunk: { data: string };
+  releaseFile: void;
+  refreshRoutines: void;
+  readBotRoutines: BotRoutines;
+  readRoutineRuns: RoutineRuns;
+  readCalendarRuns: CalendarRuns;
+  readRunConversation: RunConversation;
+  createRoutine: RoutineWrite;
+  checkRoutineCreate: RoutineSaveCheck;
+  checkRoutineUpdate: RoutineSaveCheck;
+  readRoutine: Routine | null;
+  updateRoutine: RoutineWrite;
+  setRoutineEnabled: RoutineWrite;
+  runRoutineNow: RoutineRunNow;
+  removeRoutine: RoutineRemove;
+  readGatewayHooks: GatewayHooks | null;
+  refreshAccounts: void;
+  loadModelCatalog: ModelList;
+  refreshModels: ModelRefresh;
+  checkLock: void;
+  startSignIn: void;
+  answerSignIn: void;
+  cancelSignIn: { cancelled: boolean };
+  dismissSignIn: { dismissed: boolean };
+  recheckSignIn: void;
+  chooseSignInAccount: void;
+  saveApiKey: { profileId: string | null };
+  setAccountLabel: void;
+  disconnectAccount: void;
+  createBot: { botId: string; missing: MissingStep[] };
+  dismissBotCreation: void;
+  sendSetupMessage: { messageId: string };
+  undoNewBot: void;
+  dismissNewBot: void;
+  readBotJob: { job: string | null; stamp: GatewayStamp };
+  setBotJob: { job: string };
+  finishBot: { botId: string; missing: MissingStep[] };
+  changeBotAccount: void;
+  setBotModel: void;
+  removeBotFallbacks: void;
+  setModelDefaults: void;
+  putBackModelDefaults: void;
+  changeGatewaySetting: SettingChange;
+  saveGatewaySettings: void;
+  searchGatewaySettings: SettingsSearch;
+  discardGatewaySettings: void;
+  settleGatewaySetting: void;
+  putBackModel: void;
+  setBotEffort: void;
+  allowBotModel: void;
+  undoModelAllowed: void;
+  clearBotOrder: void;
+  undoBotName: void;
+  dismissBotName: void;
+  renameBot: void;
+  setBotLabel: { label: string | null; confirmed: boolean };
+  readBotInstructions: InstructionRead[];
+  writeBotInstruction: InstructionWrite;
+  startOpenClawUpdate: void;
+  dismissOpenClawUpdate: void;
+  checkOpenClawUpdate: void;
+  releaseOpenClawUpdateHold: void;
+  setBotPicture: { confirmed: boolean };
+  /** One bot's check-ins only when the command names the bot. */
+  refreshCheckIns: C extends { type: "refreshCheckIns" }
+    ? C extends { botId: string }
+      ? CheckInRead | null
+      : void
+    : never;
+  saveCheckIn: void;
+  dismissCheckInSave: void;
+  newTask: { key: string };
+  newMainTask: { key: string };
+  listTaskModels: TaskModels;
+  setTaskModel: TaskModelReceipt;
+  renameTask: void;
+  pinTask: void;
+  markTask: void;
+  archiveTask: ArchiveResult;
+  restoreTask: void;
+  deleteTask: void;
+  listArchived: ArchivedList;
+  changeSidebar: void;
+  computerShow: { viewer: string };
+  computerLeave: void;
+  computerTabs: void;
+  computerChoose: void;
+  computerWatch: void;
+  computerStopWatching: void;
+  computerFrame: ComputerFrame | null;
+  computerTake: void;
+  computerCancelTake: void;
+  computerInput: { sent: boolean };
+  computerRelease: void;
+  computerCheck: void;
+  computerDismiss: void;
+  computerStopTask: void;
+  readMachine: MachineFacts;
+  readUsage: UsageReport | UsageBusy;
+  readUsageLimits: ProviderLimits;
+  changeBudget: void;
+  refreshUsage: void;
+  listRoutines: BudgetRoutine[];
+  searchMessages: MessageSearch;
+  searchRoutines: RoutineSearch;
+  searchFiles: FileSearch;
+  /** The part the command names. */
+  readPlacement: C extends { type: "readPlacement"; part: infer P extends PlacementPart }
+    ? PlacementParts[P]
+    : never;
+  readMachines: MachinesView;
+  setCommandMachine: ConfigSave;
+  setBotWorkspace: { workspace: string | null; asTyped: boolean };
+  setMachineDefaults: ApprovalsFile;
+  renameMachine: void;
+  removeMachine: void;
+  renameDevice: void;
+  removeDevice: void;
+  makePhoneCode: PhoneCodeAnswer;
+  readPhoneCodeUse: PhoneCodeRead;
+  removePhoneCodeDevice: PhoneCodeRemoval;
+  readDeviceRequests: DeviceListRead;
+  takeDevicePrompt: { taken: boolean };
+  approveDevice: DeviceDecision;
+  approveMoreAccess: DeviceDecision;
+  refuseDevice: DeviceDecision;
+  readBotDelete: BotDeleteRead;
+  deleteBot: BotDeleteOutcome;
+  readBotCopy: BotCopySource;
+  duplicateBot: BotCopyOutcome;
+  checkBotCopy: CopyPlan;
+  retryBotCopy: CopyPlan;
+  findBotCopy: BotCopyOutcome;
+  readBotExport: BotExportRead;
+  checkBotImport: ImportModelCheck;
+  importBot: BotCopyOutcome;
+};
+
+export type BridgeResultFor<C extends BridgeCommand> = BridgeResultByType<C>[C["type"]];
+
+/** TEMPORARY: old chain. Results looked up by the command's type: one step of the chain below, however many. */
+type ChainResultByType = {
   searchGatewaySettings: SettingsSearch;
   changeGatewaySetting: SettingChange;
   listTaskModels: TaskModels;
@@ -906,13 +1117,13 @@ type BridgeResultByType = {
   writeBotInstruction: InstructionWrite;
 };
 
-export type BridgeResultFor<C extends BridgeCommand> = C extends {
-  type: keyof BridgeResultByType;
+export type ChainResultFor<C extends BridgeCommand> = C extends {
+  type: keyof ChainResultByType;
 }
-  ? BridgeResultByType[C["type"]]
-  : BridgeResultDevices<C>;
+  ? ChainResultByType[C["type"]]
+  : ChainDevices<C>;
 
-type BridgeResultDevices<C extends BridgeCommand> = C extends {
+type ChainDevices<C extends BridgeCommand> = C extends {
   type: "approveDevice" | "approveMoreAccess" | "refuseDevice";
 }
   ? DeviceDecision
@@ -930,9 +1141,9 @@ type BridgeResultDevices<C extends BridgeCommand> = C extends {
               ? SetupCodeRead
               : C extends { type: "setupConnectCode" | "setupCancelCode" }
                 ? SetupCodeAnswer
-                : BridgeResultStart<C>;
+                : ChainStart<C>;
 
-type BridgeResultStart<C extends BridgeCommand> = C extends { type: "changeNotRunComputerUse" }
+type ChainStart<C extends BridgeCommand> = C extends { type: "changeNotRunComputerUse" }
   ? ComputerUseChange
   : C extends { type: "readBotExport" }
     ? BotExportRead
@@ -956,9 +1167,9 @@ type BridgeResultStart<C extends BridgeCommand> = C extends { type: "changeNotRu
                       ? { command: string | null }
                       : C extends { type: "detachLibrarySkill" }
                         ? { detached: boolean }
-                        : BridgeResultRest<C>;
+                        : ChainRest<C>;
 
-type BridgeResultRest<C extends BridgeCommand> = C extends {
+type ChainRest<C extends BridgeCommand> = C extends {
   type: "sendMessage" | "sendSetupMessage";
 }
   ? { messageId: string }
