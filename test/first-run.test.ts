@@ -927,6 +927,10 @@ describe("Packaged first run on a slow runner (#1316)", () => {
     const readElements = check.slice(check.indexOf("async function readElements"));
     expect(readElements.slice(0, readElements.indexOf("\n}\n"))).toMatch(/\{ retry: false \}/);
     const sample = check.slice(check.indexOf("async function sample("));
+    // A walk's sample that failed every try stops the walk; it never becomes an empty list.
+    expect(sample.slice(0, sample.indexOf("\n}\n"))).toMatch(
+      /catch \(error\) \{\n\s+throw new Stop\("system-observation-failed", show\(error\)\);\n\s+\}/,
+    );
     expect(sample.slice(0, sample.indexOf("\n}\n"))).toMatch(
       /system\.sample\(active\.step as \(typeof STEPS\)\[number\], child\?\.pid, atStep\)/,
     );
@@ -1113,22 +1117,44 @@ describe("Packaged first run on a slow runner (#1316)", () => {
   });
 
   it("checks the deadline again before the last try, and gives up when the walk's wait is over", async () => {
+    // A try fails at 140 s; the 2 s pause oversleeps to 148 s on a loaded runner. With 2 s left,
+    // no further try is started.
     let clock = 0;
     const given: number[] = [];
     const failure = await saveWithPatience(
       async (left) => {
         given.push(left);
-        clock += 20_000;
+        // A second try would save: only the deadline's recheck keeps it from starting.
+        if (given.length > 1) return;
+        clock = 140_000;
         throw new Error("OpenClaw did not save the scripted account (exit 1)");
       },
       ACCOUNT_SAVE_PATIENCE_MS,
       () => {},
-      // The pause oversleeps once, as a loaded runner's timer can.
-      { now: () => clock, wait: async (ms) => (clock += given.length === 6 ? ms + 5_000 : ms) },
+      { now: () => clock, wait: async () => (clock = 148_000) },
     ).catch((error: unknown) => error as Error);
-    expect((failure as Error).message).toMatch(/ran out of time before try 7|failed \d+ times/);
-    expect(given.every((left) => left >= ACCOUNT_SAVE_LEAST_TRY_MS)).toBe(true);
-    expect(given.at(-1)).toBeLessThanOrEqual(ACCOUNT_SAVE_PATIENCE_MS - clock + 20_000);
+    expect((failure as Error).message).toBe("The account save ran out of time before try 2.");
+    expect(given).toEqual([150_000]);
+    // Without the pause oversleeping, it gives up once a pause and a try no longer fit.
+    let late = 0;
+    let calls = 0;
+    const out = await saveWithPatience(
+      async () => {
+        calls += 1;
+        late += 20_000;
+        throw new Error("exit 1");
+      },
+      ACCOUNT_SAVE_PATIENCE_MS,
+      () => {},
+      { now: () => late, wait: async (ms) => (late += ms) },
+    ).catch((error: unknown) => error as Error);
+    expect((out as Error).message).toMatch(
+      /^The account save failed 7 times; last: Error: exit 1$/,
+    );
+    expect([calls, late <= ACCOUNT_SAVE_PATIENCE_MS + ACCOUNT_SAVE_LEAST_TRY_MS]).toEqual([
+      7,
+      true,
+    ]);
     expect(ACCOUNT_SAVE_PATIENCE_MS).toBeGreaterThanOrEqual(3 * FIRST_BOT_RECONNECT_WAIT_MS);
     const check = readFileSync("e2e-packaged/first-run/check.ts", "utf8");
     expect(check).toContain(
