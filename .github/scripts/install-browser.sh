@@ -22,16 +22,18 @@ for attempt in 1 2; do
   fi
 done
 
-echo "The package mirrors did not answer. Installing the browser without its system packages." >&2
+echo "Installing the browser with its system packages failed twice. Installing the browser alone." >&2
 pnpm exec playwright install chromium
 
-# The whole browser, not the headless shell: it is the one the tests start.
+# Both programs the tests start: the headless shell (Playwright's default) and the whole browser.
 node --input-type=module -e '
 import { chromium } from "@playwright/test";
-const browser = await chromium.launch({ channel: "chromium" });
-const page = await browser.newPage();
-await page.setContent("<p>ready</p>");
-await browser.close();
+for (const options of [{}, { channel: "chromium" }]) {
+  const browser = await chromium.launch(options);
+  const page = await browser.newPage();
+  await page.setContent("<p>ready</p>");
+  await browser.close();
+}
 '
 
-echo "::warning::The browser was installed without its optional system packages, because the package mirrors did not answer. It starts, so this job goes on."
+echo "::warning::Installing the browser with its system packages failed, so it was installed without them. Both the headless shell and the whole browser start, so this job goes on."
