@@ -646,6 +646,8 @@ export const MAX_MERMAID_EDGES = 200;
 export const MAX_MERMAID_NESTING = 8;
 /** The longest picture a diagram's worker may hand the page, in characters of SVG. */
 export const MAX_MERMAID_SVG_CHARS = 1_000_000;
+/** The widest and the tallest picture a diagram's worker may draw, in pixels. */
+export const MAX_MERMAID_PICTURE_PX = 20_000;
 /** How long a diagram's drawing may take, in milliseconds: past it, it shows its source. */
 export const MAX_MERMAID_READ_MS = 3_000;
 

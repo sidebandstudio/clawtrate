@@ -2,7 +2,11 @@
 // source. A kind the app draws becomes a picture (`svg.ts`); every other kind, a source that
 // doesn't read, and one past a bound are refused, and the block shows its source.
 
-import { MAX_MERMAID_SOURCE_CHARS, MAX_MERMAID_SVG_CHARS } from "@clawtrate/core";
+import {
+  MAX_MERMAID_PICTURE_PX,
+  MAX_MERMAID_SOURCE_CHARS,
+  MAX_MERMAID_SVG_CHARS,
+} from "@clawtrate/core";
 import { drawFlowchart, layoutFlowchart, parseFlowchart, problemsOf } from "./flowchart.ts";
 import { DiagramRefused, drawSequence, layoutSequence, parseSequence } from "./sequence.ts";
 import { checkedColours, type Colours, type Measure } from "./svg.ts";
@@ -53,6 +57,10 @@ export function kindOf(source: string): string | null {
   return null;
 }
 
+/** A picture wider or taller than the worker draws. */
+const tooLarge = ({ width, height }: { width: number; height: number }) =>
+  !(width <= MAX_MERMAID_PICTURE_PX && height <= MAX_MERMAID_PICTURE_PX);
+
 /** Draw a diagram's source, or say why it isn't drawn. */
 export function drawDiagram(
   source: string,
@@ -73,6 +81,7 @@ export function drawDiagram(
       sequence.title?.join(" ") ?? null,
       sequence.participants.map((each) => each.label.join(" ")),
     );
+    if (tooLarge(layout)) return { drawn: false, why: "bound", line: null };
     const svg = drawSequence(layout, checkedColours(colours), label);
     if (svg.length > MAX_MERMAID_SVG_CHARS) return { drawn: false, why: "bound", line: null };
     return { drawn: true, svg, width: layout.width, height: layout.height, label };
@@ -93,6 +102,7 @@ function drawnFlowchart(
 ): DiagramAnswer {
   const chart = parseFlowchart(withoutFrontMatter(source));
   const layout = layoutFlowchart(chart, measure);
+  if (tooLarge(layout)) return { drawn: false, why: "bound", line: null };
   if (problemsOf(layout, chart).length > 0) return { drawn: false, why: "layout", line: null };
   const label = MERMAID_WORDS.flowchartLabel(
     frontMatterTitle(source),

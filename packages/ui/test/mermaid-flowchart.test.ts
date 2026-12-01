@@ -10,6 +10,7 @@ import {
   MAX_MERMAID_EDGES,
   MAX_MERMAID_NESTING,
   MAX_MERMAID_NODES,
+  MAX_MERMAID_PICTURE_PX,
   MAX_MERMAID_READ_MS,
   MAX_MERMAID_SOURCE_CHARS,
   MAX_MERMAID_SVG_CHARS,
@@ -67,6 +68,33 @@ const WORKERS = `flowchart TD
     S --> N>Notify]
     S --- L[/Log/]
     N --x X{{Alert}}`;
+
+/** A labelled edge inside a subgraph, its label wider than the boxes it joins. */
+const LABEL_IN_FRAME =
+  "flowchart TD\nsubgraph S [Build]\nA -->|Review the release before deployment| B\nend";
+/** A subgraph's title of three lines. */
+const TALL_TITLE = "flowchart TD\nsubgraph Workflow [Daily<br>Build<br>Check]\nA[Compile]\nend";
+/** A diamond of five long lines. */
+const LONG_LINES = Array(5)
+  .fill("Check that all of the release assets were generated")
+  .join("<br>");
+const BIG_DIAMOND = `flowchart TD\nA{${LONG_LINES}}`;
+/** Every shape that isn't a plain box, each with a long label of many lines. */
+const SHAPES = [
+  "flowchart TD",
+  "A(Rounded box<br>with a long second line<br>and a third)",
+  "B([A stadium whose first line is much the longest<br>a<br>b<br>c<br>d])",
+  "C[[A subroutine<br>with lines]]",
+  "D[(A drum<br>with a long line under the first)]",
+  "E((A round one<br>of five lines<br>every one of<br>them as long<br>as the first))",
+  "F{{A hexagon<br>with three lines<br>of text in it}}",
+  "G[/Leaning forward<br>with a long second line/]",
+  "H[\\Leaning back<br>with a long second line\\]",
+  "I>A flag<br>with a long second line<br>and a third line too]",
+  "J{Short<br>A diamond's much longer middle line<br>x}",
+  "A --> B --> C --> D --> E",
+  "F --> G --> H --> I --> J",
+].join("\n");
 
 describe("a flowchart's source", () => {
   it("F-639: it takes every common shape, by its brackets", () => {
@@ -272,6 +300,10 @@ describe("everything a flowchart draws", () => {
   const laidOut = (source: string) => layoutFlowchart(parseFlowchart(source), measure);
 
   const cases: Record<string, string> = {
+    "a labelled edge inside a subgraph": LABEL_IN_FRAME,
+    "a subgraph's title of three lines": TALL_TITLE,
+    "a diamond of five long lines": BIG_DIAMOND,
+    "every shape that isn't a box, with long labels of many lines": SHAPES,
     "a lone box in a subgraph beside a larger one":
       "flowchart TD\nsubgraph G0 [Part 0]\nN7[Ok]\nend\nsubgraph G1 [Part 1]\nN0[Retry]\nN1[Ok]\nN2[Build the image]\nN3[Send the report]\nN4[Send the report]\nN8[Send the report]\nend\nN5[Ok]\nN6[Retry]\nN0 --> N1\nN0 --> N2\nN2 --> N3\nN1 --> N4\nN0 --> N5\nN1 --> N6\nN0 --> N7\nN3 --> N8\nN4 -->|Ok| N4",
     "three subgraphs with boxes of none between":
@@ -439,6 +471,59 @@ describe("everything a flowchart draws", () => {
     expect(problemsOf(held, pipeline)).toContain("subgraph 0 holds box 5");
   });
 
+  it("F-639: a picture with a frame across a label, a title under a box or a label across its outline is refused", () => {
+    // A frame made narrower than the label of an edge between its boxes.
+    const inFrame = parseFlowchart(LABEL_IN_FRAME);
+    const narrow = layoutFlowchart(inFrame, measure);
+    expect(problemsOf(narrow, inFrame)).toEqual([]);
+    const label = narrow.edges[0]!.label!;
+    narrow.groups[0] = { ...narrow.groups[0]!, x: label.x + 10, w: label.w - 20 };
+    expect(problemsOf(narrow, inFrame)).toContain("subgraph 0's frame through label of edge 0");
+    // A frame over the label of an edge from outside it.
+    const outside = parseFlowchart(
+      "flowchart TD\nsubgraph S [Kept]\nA\nend\nB -->|From outside| A",
+    );
+    const over = layoutFlowchart(outside, measure);
+    expect(problemsOf(over, outside)).toEqual([]);
+    const from = over.edges[0]!.label!;
+    const frame = over.groups[0]!;
+    over.groups[0] = {
+      ...frame,
+      y: Math.min(frame.y, from.y),
+      h: frame.y + frame.h - Math.min(frame.y, from.y),
+      x: Math.min(frame.x, from.x),
+      w: Math.max(frame.x + frame.w, from.x + from.w) - Math.min(frame.x, from.x),
+    };
+    expect(problemsOf(over, outside)).toContain("subgraph 0's frame through label of edge 0");
+    // A title band too shallow for its lines, over its first box.
+    const titled = parseFlowchart(TALL_TITLE);
+    const shallow = layoutFlowchart(titled, measure);
+    expect(problemsOf(shallow, titled)).toEqual([]);
+    const node = shallow.nodes[0]!;
+    shallow.groups[0] = {
+      ...shallow.groups[0]!,
+      title: { ...shallow.groups[0]!.title, h: node.y - shallow.groups[0]!.y + 4 },
+    };
+    expect(problemsOf(shallow, titled)).toContain("subgraph 0's title on box 0");
+    // Every shape drawn smaller about its label, the label's lines where they were.
+    const shapes = parseFlowchart(SHAPES);
+    const small = layoutFlowchart(shapes, measure);
+    expect(problemsOf(small, shapes)).toEqual([]);
+    small.nodes.forEach((box, n) => {
+      const shrunk = structuredClone(small);
+      shrunk.nodes[n] = {
+        ...box,
+        x: box.x + box.w * 0.15,
+        y: box.y + box.h * 0.1,
+        w: box.w * 0.7,
+        h: box.h * 0.8,
+      };
+      expect(problemsOf(shrunk, shapes), box.shape).toContain(
+        `label of box ${n} crosses its outline`,
+      );
+    });
+  });
+
   it("F-639: a chart the layout can't draw well shows its source and says so", () => {
     for (const source of [
       // Two loops from one box to itself.
@@ -501,6 +586,34 @@ describe("a flowchart's bounds", () => {
     });
     const long = `flowchart TD\nA[${"x".repeat(MAX_MERMAID_SOURCE_CHARS)}] --> B`;
     expect(drawDiagram(long, {}, measure)).toEqual({ drawn: false, why: "bound", line: null });
+  });
+
+  it("F-639: a picture wider or taller than the worker draws shows its source", () => {
+    const long = "x".repeat(50);
+    const boxes = (count: number, direction: string) =>
+      [
+        `flowchart ${direction}`,
+        Array.from({ length: count }, (_, at) => `N${at}[${long}]`).join(" --> "),
+      ].join("\n");
+    expect(drawDiagram(boxes(60, "LR"), {}, measure)).toEqual({
+      drawn: false,
+      why: "bound",
+      line: null,
+    });
+    expect(drawDiagram(boxes(60, "TB"), {}, measure).drawn).toBe(true);
+    expect(layoutFlowchart(parseFlowchart(boxes(60, "LR")), measure).width).toBeGreaterThan(
+      MAX_MERMAID_PICTURE_PX,
+    );
+    expect(layoutFlowchart(parseFlowchart(boxes(40, "LR")), measure).width).toBeLessThan(
+      MAX_MERMAID_PICTURE_PX,
+    );
+    expect(drawDiagram(boxes(40, "LR"), {}, measure).drawn).toBe(true);
+    // A sequence diagram too.
+    const wide = [
+      "sequenceDiagram",
+      ...Array.from({ length: 30 }, (_, at) => `participant P${at} as ${"y".repeat(100)}`),
+    ].join("\n");
+    expect(drawDiagram(wide, {}, measure)).toEqual({ drawn: false, why: "bound", line: null });
   });
 
   it("F-639: edges so long that the layout would hold too many points are refused before it is laid out", () => {

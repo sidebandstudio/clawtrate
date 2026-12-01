@@ -228,6 +228,8 @@ const ROW_GAP = 22;
 const MARGIN = 16;
 const GROUP_PAD = 12;
 const TITLE = LINE_HEIGHT + 6;
+/** A subgraph's title band, as deep as its lines. */
+const titleHeight = (lines: string[]) => lines.length * LINE_HEIGHT + 6;
 /** How far a node's loop to itself reaches out of its side. */
 const LOOP = 22;
 /** The most room between two rows, for edges that cross far between them. */
@@ -237,7 +239,8 @@ export type Box = { x: number; y: number; w: number; h: number };
 export type FlowLayout = {
   width: number;
   height: number;
-  nodes: Array<Box & { label: string[]; shape: ShapeKind }>;
+  /** Each box, with where each line of its label is drawn. */
+  nodes: Array<Box & { label: string[]; shape: ShapeKind; lines: Box[] }>;
   edges: Array<{
     points: Array<[number, number]>;
     line: FlowEdge["line"];
@@ -250,23 +253,57 @@ export type FlowLayout = {
   groups: Array<Box & { label: string[]; title: Box }>;
 };
 
-/** A node's box for its label and shape: a diamond and a circle need room around their text. */
+/** How far from a box's middle the far edge of each line of its label lies, up or down. */
+const lineReach = (count: number) =>
+  Array.from({ length: count }, (_, at) => Math.abs(at - (count - 1) / 2) * LINE_HEIGHT + 9);
+
+/**
+ * A node's box for its label and shape. A diamond, a circle and a stadium curve in toward their
+ * text, so each is sized to hold every line of its label where that line is drawn.
+ */
 function sizeOf(node: FlowNode, measure: Measure): { w: number; h: number } {
-  const textW = Math.max(...node.label.map((each) => measure(each)), 8);
+  const widths = node.label.map((each) => measure(each));
+  const textW = Math.max(...widths, 8);
   const textH = node.label.length * LINE_HEIGHT;
+  const reach = lineReach(node.label.length);
   const w =
     textW +
     2 * PAD +
     (node.shape === "subroutine" || node.shape === "lean" || node.shape === "flag" ? 16 : 0);
   const h = textH + 2 * PAD;
-  if (node.shape === "diamond") return { w: w * 1.4 + 8, h: h * 1.4 + 8 };
+  if (node.shape === "diamond") {
+    // Every line's corners inside |x|/a + |y|/b <= 1: the smallest diamond of the heights tried.
+    let best = { w: Infinity, h: Infinity };
+    for (let step = 0; step <= 16; step += 1) {
+      const b = (textH / 2 + PAD) * (1.3 + step * 0.1);
+      const a = Math.max(...widths.map((each, at) => (each / 2 + 6) / (1 - reach[at]! / b)));
+      if (4 * a * b < best.w * best.h) best = { w: 2 * a, h: 2 * b };
+    }
+    return { w: Math.max(best.w, 40), h: best.h };
+  }
   if (node.shape === "circle") {
-    const d = Math.max(w, h) + 4;
-    return { w: d, h: d };
+    const r = Math.max(...widths.map((each, at) => Math.hypot(each / 2, reach[at]!))) + 8;
+    return { w: 2 * r, h: 2 * r };
+  }
+  if (node.shape === "stadium") {
+    const r = h / 2;
+    const ends = widths.map(
+      (each, at) => each + 2 * (r - Math.sqrt(Math.max(0, r * r - reach[at]! ** 2)) + 6),
+    );
+    return { w: Math.max(w, 40, h, ...ends), h };
   }
   if (node.shape === "hexagon") return { w: w + 20, h };
   if (node.shape === "cylinder") return { w, h: h + 12 };
   return { w: Math.max(w, 40), h };
+}
+
+/** Where each line of a box's label is drawn, as the picture draws it. */
+function linesOf(label: string[], cx: number, cy: number, measure: Measure): Box[] {
+  return label.map((each, at) => {
+    const base = cy - ((label.length - 1) * LINE_HEIGHT) / 2 + 5 + at * LINE_HEIGHT;
+    const w = measure(each);
+    return { x: cx - w / 2, y: base - 12, w, h: 16 };
+  });
 }
 
 type Vertex = {
@@ -298,6 +335,9 @@ export function layoutFlowchart(chart: Flowchart, measure: Measure): FlowLayout 
     for (let at = group; at !== null; at = groups[at]!.parent) out.unshift(at);
     return out;
   };
+  // A subgraph's title band: as deep as its lines.
+  const titleHOf = groups.map((each) => titleHeight(each.label));
+  const tallestTitle = Math.max(TITLE, ...titleHOf);
   const sizes = nodes.map((each) => sizeOf(each, measure));
   // A node's loop to itself, out of its side across the rows, with room kept for it and its label.
   const loops = nodes.map(() => [] as number[]);
@@ -566,7 +606,7 @@ export function layoutFlowchart(chart: Flowchart, measure: Measure): FlowLayout 
     while (shared < pa.length && shared < pb.length && pa[shared] === pb[shared]) shared += 1;
     const apart = pa.length - shared + (pb.length - shared);
     const point = vertices[a]!.node === null && vertices[b]!.node === null;
-    return (point ? GAP / 2 : GAP) + apart * (GROUP_PAD + (across ? TITLE : 0));
+    return (point ? GAP / 2 : GAP) + apart * (GROUP_PAD + (across ? tallestTitle : 0));
   };
   for (const layer of layers) {
     let at = 0;
@@ -637,7 +677,6 @@ export function layoutFlowchart(chart: Flowchart, measure: Measure): FlowLayout 
       if (vertices[layer[i]!]!.cross < least) vertices[layer[i]!]!.cross = least;
     }
   };
-  const SIDE_LO = GROUP_PAD + (across ? TITLE : 0);
   const titleWOf = groups.map(
     (each) => Math.max(...each.label.map((line) => measure(line, true))) + 2 * PAD,
   );
@@ -653,7 +692,8 @@ export function layoutFlowchart(chart: Flowchart, measure: Measure): FlowLayout 
       const inner = below(g);
       lo[g] =
         Math.min(...own.map((v) => v.cross - v.crossSize / 2), ...inner.map((c) => lo[c]!)) -
-        SIDE_LO;
+        GROUP_PAD -
+        (across ? titleHOf[g]! : 0);
       hi[g] =
         Math.max(...own.map((v) => v.cross + v.crossSize / 2), ...inner.map((c) => hi[c]!)) +
         GROUP_PAD;
@@ -769,7 +809,7 @@ export function layoutFlowchart(chart: Flowchart, measure: Measure): FlowLayout 
   const roomNext = layers.map(() => 0);
   groups.forEach((_, g) => {
     const [first, last] = rangeOf[g]!;
-    const titled = across ? 0 : TITLE;
+    const titled = across ? 0 : titleHOf[g]!;
     if (first > 0) roomNext[first - 1] = roomNext[first - 1]! + GROUP_PAD + (flip ? 0 : titled);
     if (last < maxRank) roomPrev[last] = roomPrev[last]! + GROUP_PAD + (flip ? titled : 0);
   });
@@ -816,6 +856,7 @@ export function layoutFlowchart(chart: Flowchart, measure: Measure): FlowLayout 
       h: sizes[at]!.h,
       label: each.label,
       shape: each.shape,
+      lines: linesOf(each.label, cx, cy, measure),
     });
   });
   chains.forEach((chain, at) => {
@@ -891,18 +932,30 @@ export function layoutFlowchart(chart: Flowchart, measure: Measure): FlowLayout 
     }
   });
   // Each edge as straight as it may be: a point it passes is dropped where the straight line
-  // between its neighbours keeps clear of every box but its own two, of every other label, and of
-  // every subgraph it neither leaves nor enters. Where it leaves a box and meets one, and its own
-  // label, stay.
-  const frameOf = (g: number): Box => {
-    const own = layout.nodes.filter((_, n) => vertices[n]!.path.includes(g));
-    const left = Math.min(...own.map((b) => b.x)) - GROUP_PAD;
-    const top = Math.min(...own.map((b) => b.y)) - GROUP_PAD - TITLE;
+  // between its neighbours keeps clear of every box but its own two, of every other label, of
+  // every subgraph it neither leaves nor enters, and of the title band of one it leaves or enters.
+  // Where it leaves a box and meets one, and its own label, stay.
+  // What a subgraph's frame holds: its boxes, and the edges between them, their labels and
+  // their loops too.
+  const heldBy = (g: number): Box[] => [
+    ...layout.nodes.filter((_, n) => vertices[n]!.path.includes(g)),
+    ...layout.edges.flatMap((edge) =>
+      vertices[edge.from]!.path.includes(g) && vertices[edge.to]!.path.includes(g)
+        ? [
+            ...(edge.label ? [edge.label] : []),
+            ...edge.points.map(([x, y]) => ({ x, y, w: 0, h: 0 })),
+          ]
+        : [],
+    ),
+  ];
+  const frameOf = (g: number, held: Box[] = heldBy(g)): Box => {
+    const left = Math.min(...held.map((b) => b.x)) - GROUP_PAD;
+    const top = Math.min(...held.map((b) => b.y)) - GROUP_PAD - titleHOf[g]!;
     return {
       x: left,
       y: top,
-      w: Math.max(...own.map((b) => b.x + b.w)) + GROUP_PAD - left,
-      h: Math.max(...own.map((b) => b.y + b.h)) + GROUP_PAD - top,
+      w: Math.max(...held.map((b) => b.x + b.w)) + GROUP_PAD - left,
+      h: Math.max(...held.map((b) => b.y + b.h)) + GROUP_PAD - top,
     };
   };
   const frames = groups.map((_, g) =>
@@ -926,6 +979,20 @@ export function layoutFlowchart(chart: Flowchart, measure: Measure): FlowLayout 
       ),
       ...frames.flatMap((frame, g) =>
         frame && !ends.some((path) => path.includes(g)) ? [frame] : [],
+      ),
+      // Where a subgraph's title may go, its frame made longer for it either way: no edge that
+      // only enters or leaves the subgraph is drawn across.
+      ...frames.flatMap((frame, g) =>
+        frame && ends.some((path) => path.includes(g)) && !ends.every((path) => path.includes(g))
+          ? [
+              {
+                x: frame.x - titleWOf[g]!,
+                y: frame.y,
+                w: frame.w + 2 * titleWOf[g]!,
+                h: titleHOf[g]!,
+              },
+            ]
+          : [],
       ),
     ];
     const own = edge.label ? grown(edge.label, 1) : null;
@@ -958,16 +1025,12 @@ export function layoutFlowchart(chart: Flowchart, measure: Measure): FlowLayout 
   const framed: Array<FlowLayout["groups"][number]> = [];
   for (const g of byDepth) {
     if (!nodes.some((_, n) => vertices[n]!.path.includes(g))) throw new DiagramRefused("layout");
-    const inside: Box[] = [
-      ...layout.nodes.filter((_, n) => vertices[n]!.path.includes(g)),
-      ...below(g).map((c) => framed[c]!),
-    ];
-    const x = Math.min(...inside.map((b) => b.x)) - GROUP_PAD;
-    const y = Math.min(...inside.map((b) => b.y)) - GROUP_PAD - TITLE;
-    const x2 = Math.max(...inside.map((b) => b.x + b.w)) + GROUP_PAD;
-    const y2 = Math.max(...inside.map((b) => b.y + b.h)) + GROUP_PAD;
+    const base = frameOf(g, [...heldBy(g), ...below(g).map((c) => framed[c]!)]);
+    const { x, y } = base;
+    const x2 = base.x + base.w;
+    const y2 = base.y + base.h;
     const titleW = titleWOf[g]!;
-    const band = (at: number): Box => ({ x: at, y, w: titleW, h: TITLE });
+    const band = (at: number): Box => ({ x: at, y, w: titleW, h: titleHOf[g]! });
     const clear = (place: Box) =>
       layout.edges.every(
         (edge) =>
@@ -980,27 +1043,22 @@ export function layoutFlowchart(chart: Flowchart, measure: Measure): FlowLayout 
       const from = Math.min(x, at);
       return { x: from, y, w: Math.max(x2, at + titleW) - from, h: y2 - y };
     };
-    // Off every box and frame that isn't its own: a frame not laid yet, by its boxes.
-    const rough = (h: number): Box => {
-      const own = layout.nodes.filter((_, n) => vertices[n]!.path.includes(h));
-      const left = Math.min(...own.map((b) => b.x)) - GROUP_PAD;
-      const top = Math.min(...own.map((b) => b.y)) - GROUP_PAD - TITLE;
-      return {
-        x: left,
-        y: top,
-        w: Math.max(...own.map((b) => b.x + b.w)) + GROUP_PAD - left,
-        h: Math.max(...own.map((b) => b.y + b.h)) + GROUP_PAD - top,
-      };
-    };
+    // Off every box, label and frame that isn't its own: a frame not laid yet, by what it holds.
     const free = (box: Box) =>
       layout.nodes.every((node, n) => vertices[n]!.path.includes(g) || !overlap(node, box)) &&
+      layout.edges.every(
+        (edge) =>
+          !edge.label ||
+          (vertices[edge.from]!.path.includes(g) && vertices[edge.to]!.path.includes(g)) ||
+          !overlap(edge.label, box),
+      ) &&
       groups.every(
         (_, h) =>
           h === g ||
           pathOf(h).includes(g) ||
           pathOf(g).includes(h) ||
           !nodes.some((__, n) => vertices[n]!.path.includes(h)) ||
-          !overlap(framed[h] ?? rough(h), box),
+          !overlap(framed[h] ?? frameOf(h), box),
       );
     // Places within the frame first, from the left; then those that lengthen it least.
     const places: number[] = [];
@@ -1024,10 +1082,11 @@ export function layoutFlowchart(chart: Flowchart, measure: Measure): FlowLayout 
     ...layout.groups.map((group) => group.title),
     ...layout.edges.flatMap((e) => (e.label ? [e.label] : [])),
   ];
+  const lineBoxes = layout.nodes.flatMap((node) => node.lines);
   const reach = layout.edges.flatMap((e) => e.points);
   const dx = MARGIN - Math.min(...boxes.map((b) => b.x), ...reach.map((p) => p[0]));
   const dy = MARGIN - Math.min(...boxes.map((b) => b.y), ...reach.map((p) => p[1]));
-  for (const box of boxes) {
+  for (const box of [...boxes, ...lineBoxes]) {
     box.x += dx;
     box.y += dy;
   }
@@ -1065,6 +1124,98 @@ function clip(box: Box, shape: ShapeKind, toward: [number, number]): [number, nu
 
 // The check: as a person would look at the picture ---------------------------------------------
 
+/** A shape drawn as a polygon: its corners, as the picture draws them. */
+function outlineOf(node: Box & { shape: ShapeKind }): Array<[number, number]> | null {
+  const { x, y, w, h } = node;
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  switch (node.shape) {
+    case "diamond":
+      return [
+        [cx, y],
+        [x + w, cy],
+        [cx, y + h],
+        [x, cy],
+      ];
+    case "hexagon":
+      return [
+        [x + 12, y],
+        [x + w - 12, y],
+        [x + w, cy],
+        [x + w - 12, y + h],
+        [x + 12, y + h],
+        [x, cy],
+      ];
+    case "flag":
+      return [
+        [x, y],
+        [x + w, y],
+        [x + w, y + h],
+        [x, y + h],
+        [x + 10, cy],
+      ];
+    case "lean":
+      return [
+        [x + 10, y],
+        [x + w, y],
+        [x + w - 10, y + h],
+        [x, y + h],
+      ];
+    default:
+      return null;
+  }
+}
+
+/** Whether a point lies inside a polygon. */
+function inPolygon(points: Array<[number, number]>, px: number, py: number): boolean {
+  let within = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i, i += 1) {
+    const [xi, yi] = points[i]!;
+    const [xj, yj] = points[j]!;
+    if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) within = !within;
+  }
+  return within;
+}
+
+/** Whether a point lies inside a box with corners rounded to `r`. */
+function inRounded(box: Box, r: number, px: number, py: number): boolean {
+  if (!inside(box, px, py)) return false;
+  const nx = Math.min(Math.max(px, box.x + r), box.x + box.w - r);
+  const ny = Math.min(Math.max(py, box.y + r), box.y + box.h - r);
+  return Math.hypot(px - nx, py - ny) < r;
+}
+
+/** Whether a point lies inside a node's outline, clear of the lines drawn inside it. */
+function inOutline(node: Box & { shape: ShapeKind }, px: number, py: number): boolean {
+  const { x, y, w, h } = node;
+  switch (node.shape) {
+    case "circle":
+      return Math.hypot(px - (x + w / 2), py - (y + h / 2)) < w / 2;
+    case "stadium":
+      return inRounded(node, h / 2, px, py);
+    case "round":
+      return inRounded(node, 10, px, py);
+    case "subroutine":
+      return inside({ x: x + 8, y, w: w - 16, h }, px, py);
+    case "cylinder":
+      return inside({ x, y: y + 12, w, h: h - 18 }, px, py);
+    case "rect":
+      return inRounded(node, 3, px, py);
+    default:
+      return inPolygon(outlineOf(node)!, px, py);
+  }
+}
+
+/** Points around a box's edge, a pixel out, two pixels apart. */
+function around(box: Box): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  const [x, y, w, h] = [box.x - 1, box.y - 1, box.w + 2, box.h + 2];
+  for (let at = 0; at <= w; at += 2) out.push([x + at, y], [x + at, y + h]);
+  for (let at = 0; at <= h; at += 2) out.push([x, y + at], [x + w, y + at]);
+  out.push([x + w, y + h]);
+  return out;
+}
+
 const inside = (box: Box, x: number, y: number, slack = 0) =>
   x > box.x + slack && x < box.x + box.w - slack && y > box.y + slack && y < box.y + box.h - slack;
 const overlap = (a: Box, b: Box) =>
@@ -1100,6 +1251,11 @@ export function problemsOf(layout: FlowLayout, chart: Flowchart): string[] {
           out.push(`edge ${at} runs through box ${n}`);
       });
   });
+  // Each line of a box's label inside the box's outline.
+  boxes.forEach((node, n) => {
+    if (node.lines.some((line) => around(line).some(([x, y]) => !inOutline(node, x, y))))
+      out.push(`label of box ${n} crosses its outline`);
+  });
   const labels = layout.edges.flatMap((edge, at) =>
     edge.label ? [{ box: edge.label, edge: at }] : [],
   );
@@ -1128,12 +1284,31 @@ export function problemsOf(layout: FlowLayout, chart: Flowchart): string[] {
       if (at === outer) return true;
     return false;
   };
-  layout.groups.forEach((group, g) => {
+  layout.groups.forEach((frame, g) => {
+    // Its title as deep as its lines are drawn, whatever band the layout gave it.
+    const group = {
+      ...frame,
+      title: { ...frame.title, h: Math.max(frame.title.h, titleHeight(frame.label)) },
+    };
     boxes.forEach((box, n) => {
       if (!within(n, g) && overlap(group, box)) out.push(`subgraph ${g} holds box ${n}`);
     });
-    for (const { box, edge } of labels)
+    for (const { box, edge } of labels) {
       if (overlap(group.title, box)) out.push(`subgraph ${g}'s title on label of edge ${edge}`);
+      // An edge's label lies wholly inside the frame of a subgraph it runs within, else wholly
+      // outside: never across a frame's border.
+      const runsWithin = within(layout.edges[edge]!.from, g) && within(layout.edges[edge]!.to, g);
+      const held =
+        box.x >= group.x &&
+        box.y >= group.y &&
+        box.x + box.w <= group.x + group.w &&
+        box.y + box.h <= group.y + group.h;
+      if (runsWithin ? !held : overlap(group, box))
+        out.push(`subgraph ${g}'s frame through label of edge ${edge}`);
+    }
+    boxes.forEach((box, n) => {
+      if (overlap(group.title, box)) out.push(`subgraph ${g}'s title on box ${n}`);
+    });
     layout.edges.forEach((edge, at) => {
       for (let s = 1; s < edge.points.length; s += 1)
         if (crosses(group.title, edge.points[s - 1]!, edge.points[s]!))
@@ -1209,62 +1384,13 @@ export function drawFlowchart(layout: FlowLayout, colours: Colours, label: strin
     const cy = y + h / 2;
     switch (node.shape) {
       case "diamond":
-        parts.push(
-          polygon(
-            [
-              [cx, y],
-              [x + w, cy],
-              [cx, y + h],
-              [x, cy],
-            ],
-            style,
-          ),
-        );
-        break;
       case "hexagon":
-        parts.push(
-          polygon(
-            [
-              [x + 12, y],
-              [x + w - 12, y],
-              [x + w, cy],
-              [x + w - 12, y + h],
-              [x + 12, y + h],
-              [x, cy],
-            ],
-            style,
-          ),
-        );
+      case "flag":
+      case "lean":
+        parts.push(polygon(outlineOf(node)!, style));
         break;
       case "circle":
         parts.push(circle({ cx, cy, r: w / 2, ...style }));
-        break;
-      case "flag":
-        parts.push(
-          polygon(
-            [
-              [x, y],
-              [x + w, y],
-              [x + w, y + h],
-              [x, y + h],
-              [x + 10, cy],
-            ],
-            style,
-          ),
-        );
-        break;
-      case "lean":
-        parts.push(
-          polygon(
-            [
-              [x + 10, y],
-              [x + w, y],
-              [x + w - 10, y + h],
-              [x, y + h],
-            ],
-            style,
-          ),
-        );
         break;
       case "cylinder": {
         // A drum: a box with a curved top and bottom, as polylines.
