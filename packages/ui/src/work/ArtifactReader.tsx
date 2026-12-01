@@ -25,6 +25,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 import { copyText, selectContents } from "../clipboard.ts";
 import { stampTime } from "../format.ts";
 import { OpenablePicture } from "../PictureViewer.tsx";
@@ -58,6 +59,8 @@ import {
 import type { ArtifactBody, Kind, Preview } from "./artifact.ts";
 import { collectBytes } from "./content.ts";
 import { downloadBytes } from "./download.ts";
+import { useAskAboutThis } from "./ask-about-this.tsx";
+import { whenNotSelecting } from "./selection-hold.ts";
 import { formatSize } from "./files-format.ts";
 import type { Line } from "./highlight.ts";
 import { formatJson } from "./json.ts";
@@ -365,6 +368,21 @@ export function ArtifactReader({
     }),
     [zoom, slot, version, request, pdfOpen, pdfField, pdfClose, wide],
   );
+  // A selection here is quoted in the message field of the task the file belongs to.
+  const { taskKey, openedOn } = request;
+  const place = useMemo(
+    () => ({ gatewayId: openedOn.gatewayId, taskKey }),
+    [openedOn.gatewayId, taskKey],
+  );
+  const asked = useCallback(() => onWide(false), [onWide]);
+  const ask = useAskAboutThis({
+    bridge,
+    bodyRef,
+    title: file.name,
+    place,
+    announce,
+    onAsked: asked,
+  });
 
   const copy = async () => {
     if (content?.text == null) return;
@@ -454,6 +472,7 @@ export function ArtifactReader({
           )
         }
       />
+      {ask}
     </div>
   );
 }
@@ -1018,11 +1037,17 @@ export function ArtifactBodyView({
   useEffect(() => {
     if (!shownAsCode || text === null) return;
     let live = true;
+    let cancel = () => {};
     void import("./highlight.ts").then(({ highlightLines }) => {
-      if (live) setColoured({ text, lines: highlightLines(text, language) });
+      if (!live) return;
+      const coloured = { text, lines: highlightLines(text, language) };
+      // Never under a live selection: it would lose the text it is in (`whenNotSelecting`). Drawn
+      // at once when allowed, so no selection can be made between the check and the drawing.
+      cancel = whenNotSelecting(() => flushSync(() => setColoured(coloured)));
     });
     return () => {
       live = false;
+      cancel();
     };
   }, [shownAsCode, text, language]);
   const lines = coloured?.text === text ? coloured.lines : undefined;
@@ -1098,6 +1123,9 @@ export function ArtifactBodyView({
           </p>
           <CodeView text={text ?? ""} wrap={wrap} lines={lines} />
         </>
+      ) : laidOut ? (
+        // Its rows are the layout's, not the file's lines: a quote from it names no lines.
+        <div data-laid-out="">{source}</div>
       ) : (
         source
       );

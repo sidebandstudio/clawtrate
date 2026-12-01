@@ -1,0 +1,153 @@
+// A passage a person quotes from something a bot handed over, sent with their next message
+// ("Ask about this", #1370). It goes as text at the top of the message, a quoted block for each
+// passage that names the item and, where known, its lines:
+//
+//   > Quoting "disk-report.md", lines 3–5:
+//   > the first line of the passage
+//   > the next
+//
+//   What does this mean?
+//
+// The message's text is the only place it can go. `chat.send`'s `workContext` has one
+// `selection` of at most 640 characters and one `title` (OpenClaw 2026.10.6, 2026.11.10 and
+// 2026.11.12 alike), so it holds neither several passages nor a long one; the gateway shows a
+// message without it everywhere it shows the message, so the person would never see what they
+// quoted once history has it; and Clawtrate's own marker in that field is matched by its exact
+// text where the gateway shows a message. In the text, the bot reads the passage before the
+// person's words, and history, every device and any other client of the gateway show it as
+// sent. The passage is plain text: nothing of the item's markup is carried.
+
+/** Passages one message can quote. */
+export const MAX_QUOTES = 5;
+/** Characters of one passage; a longer selection is cut to its start, and says so. */
+export const MAX_QUOTE_CHARS = 1_000;
+/** Characters of the item's name a passage carries; a longer one is cut with "…". */
+export const MAX_QUOTE_TITLE_CHARS = 120;
+/** Conversations whose unsent passages one window keeps; past it, the oldest go. */
+export const MAX_QUOTED_DRAFTS = 16;
+
+export type Quote = {
+  /** The item, as the reader names it. */
+  title: string;
+  /** Where in the item, when known: "line 3", "lines 3–5". */
+  where: string | null;
+  /** The passage as plain text, at most `MAX_QUOTE_CHARS`. */
+  text: string;
+  /** The selection was longer than `MAX_QUOTE_CHARS`: `text` is its start. */
+  cut: boolean;
+};
+
+const written = (value: number) => value.toLocaleString("en-US");
+
+/** The words that say a passage was cut, in the message and on screen. */
+export const QUOTE_CUT_WORDS = `cut to its first ${written(MAX_QUOTE_CHARS)} characters`;
+
+/** The lines a passage spans, counted from 1. */
+export const linesWhere = (first: number, last: number): string =>
+  first === last ? `line ${first}` : `lines ${first}–${last}`;
+
+// Control characters other than a tab and a line break, which the gateway takes out anyway.
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
+
+/** `text` cut to `limit` code units, never between the two halves of one character. */
+function cutTo(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  const end = /[\ud800-\udbff]/.test(text[limit - 1]!) ? limit - 1 : limit;
+  return text.slice(0, end);
+}
+
+/**
+ * A passage from what the person selected in an item, or null when the selection holds nothing
+ * but space. Line breaks are kept; the passage is cut to `MAX_QUOTE_CHARS` and the item's name to
+ * `MAX_QUOTE_TITLE_CHARS`, on one line.
+ */
+export function quoteOf(selected: string, title: string, where: string | null): Quote | null {
+  const text = selected.replace(/\r\n?/g, "\n").replace(CONTROL, "").trim();
+  if (!text) return null;
+  const name = title.replace(/\s+/g, " ").trim();
+  const cut = text.length > MAX_QUOTE_CHARS;
+  return {
+    title:
+      name.length > MAX_QUOTE_TITLE_CHARS
+        ? `${cutTo(name, MAX_QUOTE_TITLE_CHARS - 1).trimEnd()}…`
+        : name,
+    where,
+    text: cut ? cutTo(text, MAX_QUOTE_CHARS).trimEnd() : text,
+    cut,
+  };
+}
+
+/** A passage's first line as the message carries it: the item, where, and whether it was cut. */
+const headLine = (quote: Quote) =>
+  `> Quoting "${quote.title}"${quote.where ? `, ${quote.where}` : ""}${
+    quote.cut ? `, ${QUOTE_CUT_WORDS}` : ""
+  }:`;
+
+/**
+ * The message as it is sent: a skill's command first, on a line of its own, then each passage as
+ * a quoted block, in the order they were added, then the person's words, a blank line between
+ * each. The command stays first so that the gateway takes the message as that command (OpenClaw
+ * 2026.10.6 and 2026.11.12 read one only at the very start), and the lines after it are the
+ * skill's input (`resolveSkillCommandInvocation` reads its arguments across lines, and
+ * `appendMultilineTail` keeps them for a skill). The gateway's own commands keep only their first
+ * line, so the composer sends no passage with one of them.
+ */
+export function quotedMessage(quotes: readonly Quote[], words: string, command = ""): string {
+  if (quotes.length === 0) return [command.trim(), words.trim()].filter(Boolean).join(" ");
+  const blocks = quotes.map((quote) =>
+    [headLine(quote), ...quote.text.split("\n").map((line) => (line ? `> ${line}` : ">"))].join(
+      "\n",
+    ),
+  );
+  return [command.trim(), ...blocks, words.trim()].filter(Boolean).join("\n\n");
+}
+
+const HEAD =
+  /^> Quoting "(.+)"(?:, (lines? \d+(?:–\d+)?|page \d+))?(, cut to its first [\d,]+ characters)?:$/;
+
+/**
+ * A message's command, passages and the person's words, read back from its text as
+ * `quotedMessage` wrote it. Only blocks at the very start, after a command's line if there is
+ * one, in exactly that form are passages; anything else is words.
+ */
+export function splitQuotes(text: string): { command: string; quotes: Quote[]; words: string } {
+  const lines = text.split("\n");
+  const quotes: Quote[] = [];
+  // A command's line, then a blank line, then a passage's first line.
+  const command =
+    lines.length > 2 && /^\/\S/.test(lines[0]!) && lines[1] === "" && HEAD.test(lines[2]!)
+      ? lines[0]!
+      : "";
+  let at = command ? 2 : 0;
+  while (at < lines.length) {
+    const head = HEAD.exec(lines[at]!);
+    if (!head) break;
+    let end = at + 1;
+    const body: string[] = [];
+    while (end < lines.length && (lines[end] === ">" || lines[end]!.startsWith("> "))) {
+      body.push(lines[end]!.slice(2));
+      end += 1;
+    }
+    // A passage has a line, and a blank line or the message's end after it.
+    if (body.length === 0 || (end < lines.length && lines[end] !== "")) break;
+    quotes.push({
+      title: head[1]!,
+      where: head[2] ?? null,
+      text: body.join("\n"),
+      cut: head[3] !== undefined,
+    });
+    at = end < lines.length ? end + 1 : end;
+  }
+  if (quotes.length === 0) return { command: "", quotes, words: text };
+  return { command, quotes, words: lines.slice(at).join("\n") };
+}
+
+/** A passage's first words, for its chip: up to 48 characters, ending a word, with "…". */
+export function firstWords(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (flat.length <= 48) return flat;
+  const start = cutTo(flat, 47);
+  const space = start.lastIndexOf(" ");
+  return `${(space > 24 ? start.slice(0, space) : start).trimEnd()}…`;
+}

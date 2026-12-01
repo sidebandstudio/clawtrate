@@ -66,6 +66,7 @@ import * as gatewaySettings from "../../../packages/core/src/gateway-settings.ts
 import * as mapping from "../../../packages/core/src/mapping.ts";
 import * as notifications from "../../../packages/core/src/notifications.ts";
 import * as pictures from "../../../packages/core/src/pictures.ts";
+import * as quotes from "../../../packages/core/src/quotes.ts";
 import * as runs from "../../../packages/core/src/runs.ts";
 import * as search from "../../../packages/core/src/search.ts";
 import * as setupCode from "../../../packages/core/src/setup.ts";
@@ -388,6 +389,7 @@ const constantModules = {
   mapping,
   notifications,
   pictures,
+  quotes,
   runs,
   search,
   setupCode,

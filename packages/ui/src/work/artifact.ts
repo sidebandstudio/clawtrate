@@ -580,8 +580,11 @@ export const ARTIFACT_WORDS = {
   markdownNesting: `This file is shown as its source: it nests deeper than ${MAX_MARKDOWN_NESTING} levels, more than the preview draws.`,
   /** JSON nested deeper than it is laid out: shown as its source. */
   jsonNesting: `This file is shown as its source: it nests deeper than ${MAX_JSON_NESTING} levels, more than the preview lays out.`,
-  /** A table cut at its bounds, or read from a text cut before it was read. */
-  tableCut: (table: Table, textCut: Preview["cut"]): string | null => {
+  /**
+   * A table cut at its bounds, or read from a text cut before it was read. `copies` is whether
+   * Copy gives the whole file too: a table file's text does, a spreadsheet has none to give.
+   */
+  tableCut: (table: Table, textCut: Preview["cut"], copies = true): string | null => {
     // A text cut before it was read holds more rows than were read, however many those are.
     // Rows are counted under the heading, as the count beside "Filter rows" counts them.
     const under = (records: number) => count(Math.max(records - 1, 0));
@@ -596,7 +599,7 @@ export const ARTIFACT_WORDS = {
         ? `${count(MAX_TABLE_COLUMNS)} of ${count(table.widest)} columns`
         : null;
     if (rows === null && columns === null) return null;
-    return `This preview shows the first ${[rows, columns].filter(Boolean).join(" and ")}, the most it shows; Download and Copy give the whole file.`;
+    return `This preview shows the first ${[rows, columns].filter(Boolean).join(" and ")}, the most it shows; ${copies ? "Download and Copy give" : "Download gives"} the whole file.`;
   },
   /** Markdown the renderer couldn't draw: shown as its source, inside the reader. */
   markdownFailed: "This file is shown as its source: its preview couldn't be drawn.",

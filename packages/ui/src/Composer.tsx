@@ -1,9 +1,12 @@
 import {
   isStopNow,
+  MAX_QUOTES,
+  quotedMessage,
   type AttachmentInfo,
   type Bot,
   type MenuRow,
   type OutgoingMessage,
+  type Quote,
   type Run,
   type SendLimits,
   type Transcript,
@@ -12,6 +15,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ChangeEvent,
@@ -45,6 +49,8 @@ import {
 } from "./menu-rows.ts";
 import { drawable, previewOf } from "./picture-preview.ts";
 import { OpenableAttachment } from "./PictureViewer.tsx";
+import { onQuotes, putQuotesBack, removeQuote, takeQuotes, useQuotes } from "./quotes.ts";
+import { QuoteChips, QUOTE_WORDS } from "./SentQuotes.tsx";
 
 export { messageRefusal, refusalFor, size } from "./file-limits.ts";
 
@@ -103,12 +109,39 @@ export const command = (event: { metaKey: boolean; ctrlKey: boolean }) =>
 
 export type Notice = { id: string; title: string; reason: string | null; retry?: () => void };
 
+/**
+ * A message's text as it is sent: a skill's or command's chip first, as its own text (the gateway
+ * runs a command or skill named so), then each quoted passage as a block, then the words. With no
+ * passage it is the chip and the words on one line, as ever (`sentText`).
+ */
+export const composedText = (
+  chips: readonly MenuRow[],
+  quotes: readonly Quote[],
+  words: string,
+): string =>
+  quotes.length === 0
+    ? sentText(chips, words)
+    : quotedMessage(quotes, words, chips.map((chip) => chip.insert).join(" "));
+
+/**
+ * Why this draft's quotes can't go, or null: past the most one message quotes (a send that didn't
+ * go brought its quotes back beside ones added meanwhile), or behind one of the gateway's own
+ * commands, which reads only its first line and would drop them.
+ */
+export function quotesRefusal(chips: readonly MenuRow[], quotes: readonly Quote[]): string | null {
+  if (quotes.length > MAX_QUOTES) return QUOTE_WORDS.over(quotes.length - MAX_QUOTES);
+  if (quotes.length > 0 && chips.some((chip) => chip.kind === "command"))
+    return QUOTE_WORDS.command;
+  return null;
+}
+
 /** What needs the person, for the shelf's row and ⌘J. */
 export type NeedsYou = { kind: "approval" | "question"; text: string } | null;
 
 export function Composer({
   bot,
   gateway,
+  gatewayId,
   taskKey,
   transcript,
   connected,
@@ -125,6 +158,8 @@ export function Composer({
   bot: Bot;
   /** The gateway's address: drafts are kept per gateway and per task. */
   gateway: string | null;
+  /** The gateway's identity: passages quoted with "Ask about this" are kept per gateway and task. */
+  gatewayId: string | null;
   taskKey: string;
   transcript: Transcript | undefined;
   connected: boolean;
@@ -152,6 +187,18 @@ export function Composer({
     [draftKey],
   );
   const [files, setFiles] = useState<Attached[]>([]);
+  // Passages from "Ask about this", sent above the words; they stay with this task and gateway.
+  const place = useMemo(() => ({ gatewayId, taskKey }), [gatewayId, taskKey]);
+  const quotes = useQuotes(place);
+  // A passage just added here: the field takes focus, once the pane has given the window back.
+  useEffect(
+    () =>
+      onQuotes((added) => {
+        if (added?.gatewayId !== gatewayId || added.taskKey !== taskKey) return;
+        requestAnimationFrame(() => requestAnimationFrame(() => focusRef.current?.focus()));
+      }),
+    [gatewayId, taskKey, focusRef],
+  );
   // The skill or command chosen from the "/" menu: a chip sent before the words. A chip that still
   // carries `attach` is a library skill on its way onto the task.
   const [tokens, setTokens] = useState<MenuRow[]>([]);
@@ -227,7 +274,7 @@ export function Composer({
   const whole = messageRefusal(
     {
       sessionKey: taskKey,
-      text: sentText(tokens, text),
+      text: composedText(tokens, quotes, text),
       idempotencyKey: "x".repeat(36),
       queueMode: view.mode === "steer" ? "steer" : "followup",
       files: files.map((file) => ({
@@ -239,7 +286,9 @@ export function Composer({
     ceilings,
   );
   const tooMuch = whole !== null;
-  const refused = files.some((file) => refusalOf(file) !== null) || tooMuch;
+  const quotesRefused = quotesRefusal(tokens, quotes);
+  const refused =
+    files.some((file) => refusalOf(file) !== null) || tooMuch || quotesRefused !== null;
   // A file the limits admit is on its way to the host until the host holds it.
   const pending = (file: Attached) => !file.info && refusalOf(file) === null;
   // A picture is a tile: its thumbnail, with its name and size read, not printed. One refused says
@@ -249,9 +298,12 @@ export function Composer({
   const uploading = files.some(pending);
   // A chip waits while its skill is on its way onto the task, or off it again (Undo).
   const attaching = tokens.some((token) => token.attach || token.insert === detaching);
-  const hasContent = text.trim().length > 0 || files.length > 0 || tokens.length > 0;
+  const hasContent =
+    text.trim().length > 0 || files.length > 0 || tokens.length > 0 || quotes.length > 0;
   const canSend = hasContent && !refused && !uploading && !attaching;
-  const refusalReason = refused ? (whole ?? "Remove the files that are too large to send.") : null;
+  const refusalReason = refused
+    ? (quotesRefused ?? whole ?? "Remove the files that are too large to send.")
+    : null;
 
   const stop = useCallback(
     (run: Run) => {
@@ -302,13 +354,22 @@ export function Composer({
         });
         return;
       }
+      if (how === "new-task" && quotes.length > 0) {
+        // A passage belongs to this task: it is never sent to another.
+        onNotice({
+          title: "Couldn't start a new task.",
+          reason: "Its quotes belong to this task. Send them here, or remove them first.",
+        });
+        return;
+      }
       // "Stop now" typed during a run is Stop, as the button is: it is not sent as words. With
-      // files or behind a chip, it is a message.
+      // files, quotes or behind a chip, it is a message.
       if (
         how !== "new-task" &&
         runId !== null &&
         files.length === 0 &&
         tokens.length === 0 &&
+        quotes.length === 0 &&
         isStopNow(text)
       ) {
         if (!view.stoppable) {
@@ -326,8 +387,8 @@ export function Composer({
       submitting.current = true;
       const words = text;
       const chips = tokens;
-      // The chips go first, as their own text: the gateway runs a command or skill named so.
-      const body = sentText(chips, words);
+      const quoted = takeQuotes(place);
+      const body = composedText(chips, quoted, words);
       const taken = files;
       const attachmentIds = taken.flatMap((file) => (file.info ? [file.info.id] : []));
       setText("");
@@ -365,6 +426,7 @@ export function Composer({
         });
         setFiles((current) => [...taken, ...current]);
         setTokens((current) => [...chips, ...current]);
+        putQuotesBack(place, quoted);
         onNotice({
           title: how === "new-task" ? "Couldn't start a new task." : "Couldn't send this message.",
           reason: error instanceof Error ? error.message : String(error),
@@ -382,6 +444,8 @@ export function Composer({
       text,
       files,
       tokens,
+      quotes,
+      place,
       bridge,
       bot.id,
       taskKey,
@@ -635,7 +699,8 @@ export function Composer({
       !event.nativeEvent.isComposing &&
       text === "" &&
       tokens.length === 0 &&
-      files.length === 0
+      files.length === 0 &&
+      quotes.length === 0
     ) {
       // A sent message not in history yet is the newest; one on the shelf keeps its own Edit.
       const shelf = shelfMessages(transcript);
@@ -1026,6 +1091,14 @@ export function Composer({
               )}
             </div>
           )}
+          <QuoteChips
+            quotes={quotes}
+            refusal={quotesRefused}
+            onRemove={(id) => {
+              removeQuote(place, id);
+              focusRef.current?.focus();
+            }}
+          />
           {tokens.length > 0 && (
             <ul className="chips composer-tokens" aria-label="Sent first">
               {tokens.map((token, index) => (
