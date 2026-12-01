@@ -567,6 +567,8 @@ export const MAX_TABLE_COLUMNS = 50;
 export const MAX_COPY_CELLS = 50_000;
 /** The deepest nesting of a handed-over JSON file the pane formats; deeper, it shows its source. */
 export const MAX_JSON_NESTING = 64;
+/** The most of a task's handed-over files the Files tab lists ("Sent in chat"), newest first. */
+export const MAX_HANDED_FILES = 200;
 /** The most tasks whose files' places the pane keeps for the session, least recently read going first. */
 export const MAX_READ_PLACE_TASKS = 50;
 /** The most files of a task whose places the pane keeps, least recently read going first. */

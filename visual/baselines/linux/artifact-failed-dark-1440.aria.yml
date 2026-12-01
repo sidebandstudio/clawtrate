@@ -112,7 +112,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 2 of 10
+    - text: File 2 of 8
     - button "Next file"
     - alert:
       - text: Couldn't open reviews.txt. The gateway answered 404 for this file.

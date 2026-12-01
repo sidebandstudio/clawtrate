@@ -1,6 +1,6 @@
 // Previous and Next in the reader of a file a bot handed over (F-633): they move
 // through the files handed over in the task's conversation, in the order it shows
-// them, and the head says where you are ("7 of 10"). Pictures of the head in the
+// them, and the head says where you are ("File 5 of 8"); files that can't be opened are passed by. Pictures of the head in the
 // middle of the list, at the first file and at the last, dark at 1440 and phone
 // width, and the middle in light; then the behaviour on the same scene
 // (apps/desktop/src/fixture/bot-files.ts, all of it made up).
@@ -103,9 +103,9 @@ for (const size of [WIDE, PHONE]) {
     test.use(contextFor(size, "dark"));
 
     for (const [where, name, words] of [
-      ["middle", "disk-report.md", "7 of 10"],
-      ["first", "reviews-draft.pdf", "1 of 10"],
-      ["last", "cleanup.log", "10 of 10"],
+      ["middle", "disk-report.md", "File 5 of 8"],
+      ["first", "reviews-draft.pdf", "File 1 of 8"],
+      ["last", "cleanup.log", "File 8 of 8"],
     ] as const) {
       test(`F-633: the head ${where === "middle" ? "in the middle of the list" : `at the ${where} file`} matches its baseline`, async ({
         page,
@@ -128,7 +128,7 @@ test.describe("reader steps light", () => {
   }) => {
     await open(page, "light");
     await show(page, "disk-report.md");
-    await expect(place(page)).toHaveText("7 of 10");
+    await expect(place(page)).toHaveText("File 5 of 8");
     await rest(page);
     await expect(page).toHaveScreenshot("reader-steps-middle-light-1440.png");
   });
@@ -137,36 +137,39 @@ test.describe("reader steps light", () => {
 test.describe("reader steps behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("F-633: Next opens the file below in the conversation and the place reads 2 of 10; focus stays on Next and the new file and place are announced", async ({
+  test("F-633: Next opens the file below in the conversation and the place reads File 2 of 8, passing by files that can't be opened; focus stays on Next and the new file and place are announced", async ({
     page,
   }) => {
     await open(page);
     const names = await page.locator(".transcript .bot-file-name").allTextContents();
     expect(names).toHaveLength(10);
-    await show(page, names[0]!);
-    await expect(place(page)).toHaveText("1 of 10");
+    // The file the gateway never handed over and the one over the size limit are passed by.
+    const opens = names.filter((name) => !["gps-track.bin", "trail-photos.zip"].includes(name));
+    expect(opens).toHaveLength(8);
+    await show(page, opens[0]!);
+    await expect(place(page)).toHaveText("File 1 of 8");
     await next(page).click();
-    await expect(heading(page)).toHaveText(names[1]!);
-    await expect(place(page)).toHaveText("2 of 10");
+    await expect(heading(page)).toHaveText(opens[1]!);
+    await expect(place(page)).toHaveText("File 2 of 8");
     await expect(next(page)).toBeFocused();
-    await expect(page.getByTestId("work-announcer")).toHaveText(`${names[1]}, 2 of 10`);
+    await expect(page.getByTestId("work-announcer")).toHaveText(`${opens[1]}, File 2 of 8`);
     // On through the whole list from the keyboard, in the order the conversation shows it.
-    for (let at = 2; at < names.length; at++) {
+    for (let at = 2; at < opens.length; at++) {
       await page.keyboard.press("Enter");
-      await expect(heading(page)).toHaveText(names[at]!);
-      await expect(place(page)).toHaveText(`${at + 1} of 10`);
+      await expect(heading(page)).toHaveText(opens[at]!);
+      await expect(place(page)).toHaveText(`File ${at + 1} of 8`);
       await expect(next(page)).toBeFocused();
       // Download and Copy are the open file's.
-      if (names[at] === "disk_sizes.py")
+      if (opens[at] === "disk_sizes.py")
         await expect(
           reader(page).getByRole("button", { name: "Copy the text of disk_sizes.py" }),
         ).toBeVisible();
     }
     // And back up with Previous.
     await previous(page).click();
-    await expect(heading(page)).toHaveText(names[8]!);
+    await expect(heading(page)).toHaveText(opens[6]!);
     await expect(previous(page)).toBeFocused();
-    await expect(page.getByTestId("work-announcer")).toHaveText(`${names[8]}, 9 of 10`);
+    await expect(page.getByTestId("work-announcer")).toHaveText(`${opens[6]}, File 7 of 8`);
   });
 
   test("F-633: Previous at the first file and Next at the last are off; pressed, they keep the file and focus", async ({
@@ -181,7 +184,7 @@ test.describe("reader steps behaviour", () => {
     await page.keyboard.press("Enter");
     await expect(heading(page)).toHaveText("reviews-draft.pdf");
     await expect(previous(page)).toBeFocused();
-    await expect(place(page)).toHaveText("1 of 10");
+    await expect(place(page)).toHaveText("File 1 of 8");
 
     await show(page, "cleanup.log");
     await expect(next(page)).toHaveAttribute("aria-disabled", "true");
@@ -191,7 +194,7 @@ test.describe("reader steps behaviour", () => {
     await page.keyboard.press("Enter");
     await expect(heading(page)).toHaveText("cleanup.log");
     await expect(next(page)).toBeFocused();
-    await expect(place(page)).toHaveText("10 of 10");
+    await expect(place(page)).toHaveText("File 8 of 8");
   });
 
   test("F-633: a file arriving while the reader is open changes the place and not the open file", async ({
@@ -199,10 +202,10 @@ test.describe("reader steps behaviour", () => {
   }) => {
     await open(page);
     await show(page, "disk-report.md");
-    await expect(place(page)).toHaveText("7 of 10");
+    await expect(place(page)).toHaveText("File 5 of 8");
     await expect(reader(page)).toHaveAttribute("data-state", "content");
     await history(page, "arrive");
-    await expect(place(page)).toHaveText("7 of 11");
+    await expect(place(page)).toHaveText("File 5 of 9");
     await expect(heading(page)).toHaveText("disk-report.md");
     await expect(reader(page)).toHaveAttribute("data-state", "content");
     await expect(reader(page).locator(".reader-preview")).toBeVisible();
@@ -283,10 +286,10 @@ test.describe("reader steps behaviour", () => {
     await away();
     // Restored with the task, with no request in the pane: Next still moves.
     await expect(heading(page)).toHaveText("disk-report.md");
-    await expect(place(page)).toHaveText("7 of 10");
+    await expect(place(page)).toHaveText("File 5 of 8");
     await next(page).click();
     await expect(heading(page)).toHaveText("disk_sizes.py");
-    await expect(place(page)).toHaveText("8 of 10");
+    await expect(place(page)).toHaveText("File 6 of 8");
     await previous(page).click();
     await expect(heading(page)).toHaveText("disk-report.md");
     await next(page).click();
@@ -294,6 +297,6 @@ test.describe("reader steps behaviour", () => {
     // Away and back again: the file moved to is the one that reopens.
     await away();
     await expect(heading(page)).toHaveText("disk_sizes.py");
-    await expect(place(page)).toHaveText("8 of 10");
+    await expect(place(page)).toHaveText("File 6 of 8");
   });
 });

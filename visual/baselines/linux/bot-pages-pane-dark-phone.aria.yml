@@ -86,7 +86,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file" [disabled]
-    - text: 1 of 5
+    - text: File 1 of 5
     - button "Next file"
     - tablist "View":
       - tab "Preview" [selected]
