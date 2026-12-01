@@ -35,6 +35,13 @@ import { cacheScreenshot } from "./bot-screenshot.ts";
 import { tableAnswer, tableRows } from "./bot-tables.ts";
 import { reportDocx, reviewedDocx } from "../../../../packages/ui/test/docx-fixtures.ts";
 import { budgetXlsx, longXlsx } from "../../../../packages/ui/test/xlsx-fixtures.ts";
+import {
+  inheritedPptx,
+  launchPptx,
+  longPptx,
+  picturesPptx,
+  talkPptx,
+} from "../../../../packages/ui/test/pptx-fixtures.ts";
 import { OPEN_TASK } from "./data.ts";
 import { chartPicture } from "./files.ts";
 
@@ -51,6 +58,9 @@ import { chartPicture } from "./files.ts";
 // `artifact-read` instead adds an answer with a long script, a text of long lines, a report, a
 // picture and a page, for Find and Wrap lines in the reader (F-629, F-630).
 // `artifact-outline` instead adds an answer with Markdown reports for the outline (`bot-outline.ts`).
+// `artifact-deck` instead adds an answer with presentations: a talk of bullets with notes, a report
+// with a picture, a two-column slide and a table, a briefing that leans on its layout and master,
+// and one that isn't a deck (F-652).
 // `artifact-sheet` instead adds an answer with spreadsheets: a budget of two sheets (and a hidden
 // one) with dates, percentages, formulas and a chart, a log longer than a sheet draws, and one that
 // isn't a workbook (F-651).
@@ -71,6 +81,7 @@ export const BOT_FILE_SCENES = [
   "artifact-outline",
   "artifact-word",
   "artifact-sheet",
+  "artifact-deck",
   "artifact-picture",
   "artifact-turned",
 ] as const;
@@ -113,6 +124,79 @@ const WORD_BROKEN = "artifact_managed_media_d0c50a13-1b2c-4d3e-8f40-5a6b7c8d9e03
 const SHEET_BUDGET = "artifact_managed_media_5eed0a21-1b2c-4d3e-8f40-5a6b7c8d9e11";
 const SHEET_LOG = "artifact_managed_media_5eed0a22-1b2c-4d3e-8f40-5a6b7c8d9e12";
 const SHEET_BROKEN = "artifact_managed_media_5eed0a23-1b2c-4d3e-8f40-5a6b7c8d9e13";
+const DECK_TALK = "artifact_managed_media_dec0a001-1b2c-4d3e-8f40-5a6b7c8d9e21";
+const DECK_PICTURES = "artifact_managed_media_dec0a002-1b2c-4d3e-8f40-5a6b7c8d9e22";
+const DECK_INHERITED = "artifact_managed_media_dec0a003-1b2c-4d3e-8f40-5a6b7c8d9e23";
+const DECK_BROKEN = "artifact_managed_media_dec0a004-1b2c-4d3e-8f40-5a6b7c8d9e24";
+const DECK_LAUNCH = "artifact_managed_media_dec0a005-1b2c-4d3e-8f40-5a6b7c8d9e25";
+const DECK_LONG = "artifact_managed_media_dec0a006-1b2c-4d3e-8f40-5a6b7c8d9e26";
+const PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+
+/** The presentation scene's decks, made once; the fourth is not a zip at all. */
+let deckFilesMade: Record<string, Uint8Array> | null = null;
+const deckFile = (id: string) => {
+  deckFilesMade ??= {
+    [DECK_TALK]: talkPptx(),
+    [DECK_PICTURES]: picturesPptx(chartPicture()),
+    [DECK_INHERITED]: inheritedPptx(),
+    [DECK_LAUNCH]: launchPptx(chartPicture()),
+    [DECK_LONG]: longPptx(210),
+    [DECK_BROKEN]: new TextEncoder().encode("PK\u0003\u0004 this talk was never saved whole"),
+  };
+  return deckFilesMade[id] ?? null;
+};
+
+/** The presentation scene's later answer: six decks. */
+function deckRows(start: number) {
+  return [
+    {
+      role: "user",
+      content:
+        "Send the crew talk, the repairs report, the rota briefing, the launch deck, the readings and the old slides.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here they are." },
+        attachment(DECK_TALK, "crew-talk.pptx", PPTX_TYPE, deckFile(DECK_TALK)!.length),
+        attachment(
+          DECK_PICTURES,
+          "repairs-report.pptx",
+          PPTX_TYPE,
+          deckFile(DECK_PICTURES)!.length,
+        ),
+        attachment(
+          DECK_INHERITED,
+          "rota-briefing.pptx",
+          PPTX_TYPE,
+          deckFile(DECK_INHERITED)!.length,
+        ),
+        attachment(DECK_LAUNCH, "volunteers-launch.pptx", PPTX_TYPE, deckFile(DECK_LAUNCH)!.length),
+        attachment(DECK_LONG, "gauge-readings.pptx", PPTX_TYPE, deckFile(DECK_LONG)!.length),
+        attachment(DECK_BROKEN, "old-slides.pptx", PPTX_TYPE, deckFile(DECK_BROKEN)!.length),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
+/** The presentation scene's reads: each deck's bytes as the host hands them over. */
+function deckAnswer(artifactId: string): ChatFileRead | null {
+  const data = deckFile(artifactId);
+  return data
+    ? {
+        status: "content",
+        mimeType: PPTX_TYPE,
+        bytes: data.length,
+        transfer: { id: null, chunks: 1, data: toBase64(data) },
+      }
+    : null;
+}
+
 const XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 /** The spreadsheet scene's workbooks, made once; the third is not a zip at all. */
@@ -718,6 +802,7 @@ export function botFileScene(
     ...(scene === "artifact-outline" ? outlineRows(start) : []),
     ...(scene === "artifact-word" ? wordRows(start) : []),
     ...(scene === "artifact-sheet" ? sheetRows(start) : []),
+    ...(scene === "artifact-deck" ? deckRows(start) : []),
     ...(scene === "artifact-picture" ? pictureRows(start) : []),
     ...(scene === "artifact-turned" ? turnedRows(start) : []),
   ];
@@ -746,7 +831,8 @@ export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
     readAnswer(command.artifactId) ??
     outlineAnswer(command.artifactId) ??
     wordAnswer(command.artifactId) ??
-    sheetAnswer(command.artifactId);
+    sheetAnswer(command.artifactId) ??
+    deckAnswer(command.artifactId);
   if (kind) return kind;
   const table = tableAnswer(command.artifactId);
   if (table) return table;

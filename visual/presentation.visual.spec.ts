@@ -1,0 +1,153 @@
+// A presentation a bot hands over, opened in the Work pane (F-652): each of three decks just
+// opened (a talk of bullets, a report with a picture, a two-column slide and a table, a briefing
+// that leans on its layout and master), a slide with its notes open, and one that can't be read.
+// Dark, at 1440 and phone width. The scene is `artifact-deck` (apps/desktop/src/fixture/
+// bot-files.ts); its decks are made up and built in plain code (packages/ui/test/pptx-fixtures.ts).
+import { test, type Page } from "@playwright/test";
+import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+
+const WIDE = SIZES.find((size) => size.name === "1440")!;
+const PHONE = SIZES.find((size) => size.phone)!;
+
+const open = (page: Page) =>
+  openFixture(page, `scene=artifact-deck&${OTTO_DISK}&panel=closed`, "dark");
+const reader = (page: Page) => page.getByTestId("artifact-reader");
+const slides = (page: Page) => reader(page).locator(".pptx-slide");
+const opener = (page: Page, name: string) =>
+  page
+    .getByTestId("bot-file")
+    .filter({ has: page.getByText(name, { exact: true }) })
+    .locator(".bot-file-open");
+
+/** Open `name` in the pane and wait for it, with nothing hovered or focused. */
+async function show(page: Page, name: string, body: "pptx" | "none") {
+  await opener(page, name).scrollIntoViewIfNeeded();
+  await opener(page, name).click();
+  await expect(reader(page)).toHaveAttribute("data-state", "content");
+  await expect(reader(page)).toHaveAttribute("data-body", body);
+  if (body === "pptx")
+    await expect
+      .poll(() =>
+        reader(page)
+          .locator("img")
+          .evaluateAll((images: HTMLImageElement[]) => images.every((img) => img.complete)),
+      )
+      .toBe(true);
+  await rest(page);
+}
+
+async function rest(page: Page) {
+  await page.mouse.move(0, 0);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await settle(page);
+}
+
+for (const size of [WIDE, PHONE]) {
+  test.describe(`presentation ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    for (const [name, picture] of [
+      ["crew-talk.pptx", "deck-talk"],
+      ["repairs-report.pptx", "deck-pictures"],
+      ["rota-briefing.pptx", "deck-inherited"],
+    ] as const)
+      test(`F-652: ${name} just opened matches its baseline`, async ({ page }) => {
+        await open(page);
+        await show(page, name, "pptx");
+        await expect(slides(page).first()).toBeVisible();
+        await expect(page).toHaveScreenshot(`${picture}-dark-${size.name}.png`);
+      });
+
+    test("F-652: a slide with its notes open", async ({ page }) => {
+      await open(page);
+      await show(page, "crew-talk.pptx", "pptx");
+      const second = slides(page).nth(1);
+      await second.locator("summary").click();
+      await second.evaluate((slide) => slide.scrollIntoView({ block: "start" }));
+      await rest(page);
+      await expect(second.locator(".pptx-notes")).toContainText(
+        "Photos of the bridge are on the next slide.",
+      );
+      await expect(page).toHaveScreenshot(`deck-notes-dark-${size.name}.png`);
+    });
+
+    test("F-652: the line over a deck says what it leaves out", async ({ page }) => {
+      await open(page);
+      await show(page, "volunteers-launch.pptx", "pptx");
+      await expect(reader(page).getByTestId("pptx-left")).toHaveText(
+        "This preview leaves out its animations and transitions, charts and video and sound.",
+      );
+      await expect(page).toHaveScreenshot(`deck-left-dark-${size.name}.png`);
+    });
+
+    test("F-652: a deck past its slides shows the first ones and says so", async ({ page }) => {
+      await open(page);
+      await show(page, "gauge-readings.pptx", "pptx");
+      await expect(reader(page).getByTestId("artifact-cut")).toHaveText(
+        "This preview shows the first 200 of 210 slides; Download gives the whole file.",
+      );
+      await expect(page).toHaveScreenshot(`deck-cut-dark-${size.name}.png`);
+    });
+
+    test("F-652: a presentation that can't be read falls back to its facts and one sentence", async ({
+      page,
+    }) => {
+      await open(page);
+      await show(page, "old-slides.pptx", "none");
+      await expect(reader(page).getByTestId("artifact-cannot")).toContainText(
+        "This presentation can't be shown here. Download saves it as it is.",
+      );
+      await expect(page).toHaveScreenshot(`deck-fallback-dark-${size.name}.png`);
+    });
+  });
+}
+
+test.describe("presentation behaviour", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("F-652: the slide you are on is the PDF viewer's indicator, in the head; Page Down and a typed number move; Find, the picture and reopening at the slide work", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "crew-talk.pptx", "pptx");
+    const where = reader(page).getByTestId("pdf-page-input");
+    await expect(where).toHaveValue("1");
+    // At the reading width it is in the head, as a PDF's page field is, never over the slides.
+    await expect(reader(page).locator(".files-head").getByTestId("pdf-page-input")).toBeVisible();
+    await expect(reader(page).locator(".pdf-of")).toHaveText("of 3");
+    // Page Down from the slides moves to the next one.
+    await reader(page).getByRole("list", { name: "crew-talk.pptx, 3 slides" }).focus();
+    await page.keyboard.press("PageDown");
+    await expect(where).toHaveValue("2");
+    // A typed number goes to that slide.
+    await where.fill("3");
+    await where.press("Enter");
+    await expect(where).toHaveValue("3");
+    // A picture on a slide, from the bytes inside the file, opens larger.
+    await opener(page, "repairs-report.pptx").scrollIntoViewIfNeeded();
+    await opener(page, "repairs-report.pptx").click();
+    const picture = reader(page).getByRole("img", {
+      name: "The fern gully bridge, with its two cracked boards",
+    });
+    expect(await picture.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
+    await picture.click();
+    await expect(page.getByTestId("picture-viewer")).toBeVisible();
+    await page.keyboard.press("Escape");
+    // Opened again, the talk is at the slide it was left at.
+    await opener(page, "crew-talk.pptx").scrollIntoViewIfNeeded();
+    await opener(page, "crew-talk.pptx").click();
+    await expect(where).toHaveValue("3");
+    // The "i" names its kind; Find marks the slides' text.
+    const about = reader(page).getByRole("button", { name: "About crew-talk.pptx" });
+    await about.click();
+    await expect(reader(page).locator(".info-tip-card")).toContainText(/Type\s*Presentation/);
+    await about.click();
+    await reader(page).getByRole("button", { name: "Find in this file" }).click();
+    await expect(reader(page).locator(".reader-find input")).toBeFocused();
+    await page.keyboard.type("bridge");
+    // On a slide and in its notes.
+    await expect(reader(page).locator(".reader-find")).toContainText("1 of 2");
+    await page.keyboard.press("Escape");
+    await expect(reader(page).locator("script, iframe, object, embed")).toHaveCount(0);
+  });
+});
