@@ -27,7 +27,6 @@ import { clockTime, stampTime } from "../format.ts";
 import { OpenablePicture } from "../PictureViewer.tsx";
 import { BackIcon, CollapseIcon, CopyIcon, DownloadIcon, ExpandIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { Markdown } from "../Markdown.tsx";
 import { screenStamp, type ShownStamp } from "../stamp.ts";
 import {
   ARTIFACT_WORDS,
@@ -47,12 +46,14 @@ import { downloadBytes } from "./download.ts";
 import { formatSize } from "./files-format.ts";
 import type { Line } from "./highlight.ts";
 import { formatJson } from "./json.ts";
+import { MarkdownOutline } from "./MarkdownOutline.tsx";
 import { MediaPlayer } from "./MediaPlayer.tsx";
 import { PageFrame, usePreparedPage } from "./PageFrame.tsx";
 import { PdfPages } from "./PdfPages.tsx";
 import { CodeView } from "./Reader.tsx";
 import { useReaderTools, type ReaderTools } from "./ReaderFind.tsx";
 import { tableOf, type Table } from "./table.ts";
+import { artifactWhere, useReadPlace } from "./useReadPlace.ts";
 
 /** What "Open in the Work pane" on a handed-over file asks the pane to show. */
 export type ArtifactRequest = {
@@ -263,9 +264,16 @@ export function ArtifactReader({
   }, [load]);
 
   const [actionNote, setActionNote] = useState<string | null>(null);
-  const [view, setView] = useState<"preview" | "source">("preview");
   const bodyRef = useRef<HTMLDivElement>(null);
   const content = phase.status === "content" ? phase : null;
+  // Where it was read last in this session, and in which view (F-634).
+  const [view, setView] = useReadPlace<"preview" | "source">(
+    artifactWhere(request),
+    "preview",
+    null,
+    content ? String(content.data.length) : null,
+    bodyRef,
+  );
   const tools = useReaderTools({ content, view, name: file.name, bodyRef });
 
   const copy = async () => {
@@ -732,9 +740,7 @@ function ArtifactBodyView({
           ) : view === "preview" ? (
             // Whatever the renderer throws ends here, with the source shown.
             <MarkdownBoundary source={<CodeView text={text ?? ""} wrap={wrap} lines={lines} />}>
-              <div className="reader-preview">
-                <Markdown text={text ?? ""} />
-              </div>
+              <MarkdownOutline text={text ?? ""} />
             </MarkdownBoundary>
           ) : (
             <CodeView text={text ?? ""} wrap={wrap} lines={lines} />
