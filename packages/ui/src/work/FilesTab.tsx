@@ -13,6 +13,7 @@ import {
 } from "@clawtrate/core";
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -23,13 +24,24 @@ import {
 import { clockTime } from "../format.ts";
 import { BackIcon, FileIcon, FolderIcon, RefreshIcon, SortIcon, WarnIcon } from "../icons.tsx";
 import { readPreference, writePreference } from "../preferences.ts";
+import { shownStamp } from "../stamp.ts";
 import { FileRow, onRowKeys } from "./FileRow.tsx";
 import { shownFolder } from "./files-format.ts";
-import type { FileRequest } from "./links.tsx";
+import { WorkLinksContext, type FileRequest } from "./links.tsx";
 import { ArtifactReader, type ArtifactRequest } from "./ArtifactReader.tsx";
 import { Reader, type View } from "./Reader.tsx";
-import { placeOf, placeWords, steppedRequest, type ReaderPlace } from "./reader-steps.ts";
+import {
+  placeIn,
+  placeOf,
+  placeWords,
+  rowOf,
+  steppedRequest,
+  type ReaderPlace,
+} from "./reader-steps.ts";
 import { ReaderSteps, type Step } from "./ReaderSteps.tsx";
+import { sentRowKey, type SentList, type SentRow } from "./sent-in-chat.ts";
+import { SentInChat } from "./SentInChat.tsx";
+import { useSentInChat } from "./useSentInChat.ts";
 import { useTaskFiles, useWorkspaceFolder } from "./useFiles.ts";
 
 export type Level =
@@ -196,7 +208,12 @@ export function FilesTab({
     focusNext.current = "heading";
     setStack([
       { kind: "task" },
-      { kind: "artifact", request: stepped.get(artifactRequest) ?? artifactRequest, from: null },
+      {
+        kind: "artifact",
+        request: stepped.get(artifactRequest) ?? artifactRequest,
+        // Opened from "Sent in chat": Back comes back to its row.
+        from: artifactRequest.list === "files" ? sentRowKey(artifactRequest.file) : null,
+      },
     ]);
   }, [artifactRequest, taskKey]);
 
@@ -206,10 +223,29 @@ export function FilesTab({
     if (reading) return () => onWide(false);
   }, [reading, onWide]);
 
-  // Previous and Next move through the files handed over in this task's conversation (F-633).
+  // "Sent in chat": the files the bot handed over in this task, newest first (F-635).
+  const sent = useSentInChat({ bridge, taskKey, transcript, visible, online, connectedAt });
+  const links = useContext(WorkLinksContext);
+  const openSent = (row: SentRow) => {
+    const el = scroller();
+    if (el) scrolls.current[levelKey(level)] = el.scrollTop;
+    links?.openArtifact?.({
+      taskKey,
+      file: row.file,
+      sentAt: row.sentAt,
+      shown: shownStamp(bridge.getState().connection),
+      rowId: rowOf(row.file),
+      list: "files",
+    });
+  };
+
+  // Previous and Next move through the files of the list the file was opened from (F-633): the
+  // conversation, or "Sent in chat" (F-635).
   const place =
     level.kind === "artifact" && level.request.taskKey === taskKey
-      ? placeOf(transcript, level.request)
+      ? level.request.list === "files"
+        ? placeIn(sent.rows, level.request.file)
+        : placeOf(transcript, level.request)
       : null;
   const stepFocus = useRef<Step | null>(null);
   const step = (from: ReaderPlace, to: Step) => {
@@ -274,6 +310,8 @@ export function FilesTab({
           online={online}
           transcript={transcript}
           now={now}
+          sent={sent}
+          onOpenSent={openSent}
           onOpen={(file) =>
             push(
               {
@@ -443,6 +481,8 @@ function TaskLevel({
   online,
   transcript,
   now,
+  sent,
+  onOpenSent,
   onOpen,
   onWorkspace,
 }: {
@@ -452,6 +492,8 @@ function TaskLevel({
   online: boolean;
   transcript: Transcript | undefined;
   now: number;
+  sent: SentList;
+  onOpenSent: (row: SentRow) => void;
   onOpen: (file: TaskFile) => void;
   onWorkspace: () => void;
 }) {
@@ -481,7 +523,10 @@ function TaskLevel({
     .filter((file) => file.kind === "read")
     .sort(newest)
     .filter(matches);
-  const total = all.length + writingNew.length;
+  const sentRows = sent.rows.filter((row) => !query || row.file.name.toLowerCase().includes(query));
+  const total = all.length + writingNew.length + sent.rows.length;
+  // The first group: what the bot handed over in this task (F-635).
+  const sentGroup = <SentInChat list={sent} rows={sentRows} now={now} onOpen={onOpenSent} />;
   const commands =
     list && transcript && commandsSince(transcript, list.checkedAt)
       ? `${bot} ran commands since then. A refresh shows what they changed in the files listed here; a file only a command created isn't listed here, but is in ${bot}'s workspace.`
@@ -516,6 +561,7 @@ function TaskLevel({
     return (
       <>
         <Freshness checkedAt={null} checking online={online} onRefresh={files.refresh} />
+        <div onKeyDown={onRowKeys}>{sentGroup}</div>
         <Skeleton />
         {workspaceRow}
       </>
@@ -524,6 +570,7 @@ function TaskLevel({
   if (!list && error) {
     return (
       <>
+        <div onKeyDown={onRowKeys}>{sentGroup}</div>
         <div className="work-empty" data-tone="danger" data-testid="files-failed">
           <span className="empty-mark" data-tone="danger">
             <WarnIcon />
@@ -576,7 +623,7 @@ function TaskLevel({
           />
           {query && (
             <p role="status">
-              {changed.length + read.length} of {total} files
+              {changed.length + read.length + sentRows.length} of {total} files
             </p>
           )}
         </div>
@@ -591,6 +638,7 @@ function TaskLevel({
         </div>
       ) : (
         <div onKeyDown={onRowKeys} aria-busy={loading || undefined}>
+          {sentGroup}
           {changed.length > 0 && (
             <FileGroup
               title="Changed"

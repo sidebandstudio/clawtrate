@@ -545,6 +545,8 @@ export const MAX_TABLE_ROWS = 500;
 export const MAX_TABLE_COLUMNS = 50;
 /** The deepest nesting of a handed-over JSON file the pane formats; deeper, it shows its source. */
 export const MAX_JSON_NESTING = 64;
+/** The most of a task's handed-over files the Files tab lists ("Sent in chat"), newest first. */
+export const MAX_HANDED_FILES = 200;
 
 /** Bytes per chunk so one chunk's base64 fits an answer of `maxChars`: always a multiple of 3. */
 export function chunkBytesFor(maxChars: number | undefined): number {

@@ -4,7 +4,7 @@
 // Nothing is read from the gateway to make the list, and a file of another
 // task is never in it.
 
-import type { ChatFile, Transcript } from "@clawtrate/core";
+import { isTooLargeToSave, type ChatFile, type Transcript } from "@clawtrate/core";
 import type { ArtifactRequest } from "./ArtifactReader.tsx";
 
 /** A file a bot handed over, with when its message was sent, as its row opens it. */
@@ -17,6 +17,13 @@ export function handedFiles(transcript: Transcript | undefined): Handed[] {
     (item.files ?? []).map((file) => ({ file, sentAt: item.timestamp })),
   );
 }
+
+/**
+ * Whether a handed-over file can be opened: one the gateway never handed over, or one over the size
+ * limit, says why in the reader, and Previous and Next pass it by (F-635).
+ */
+export const opens = (file: ChatFile) =>
+  file.artifactId !== null && !isTooLargeToSave(file.sizeBytes);
 
 /** The same file, read again: the same message, the same gateway id, the same name. */
 const sameFile = (a: ChatFile, b: ChatFile) =>
@@ -39,8 +46,14 @@ export function placeOf(
   request: Pick<ArtifactRequest, "taskKey" | "file">,
 ): ReaderPlace | null {
   if (!transcript || transcript.sessionKey !== request.taskKey) return null;
-  const list = handedFiles(transcript);
+  return placeIn(handedFiles(transcript), request.file);
+}
+
+/** Where `file` stands among the files of `list` that open; null as for `placeOf`. */
+export function placeIn(handed: Handed[], file: ChatFile): ReaderPlace | null {
+  const list = handed.filter((each) => opens(each.file));
   if (list.length < 2) return null;
+  const request = { file };
   let at = list.findIndex((each) => each.file === request.file);
   if (at < 0) at = list.findIndex((each) => sameFile(each.file, request.file));
   if (at < 0) return null;
@@ -53,6 +66,9 @@ export const placeWords = (place: Pick<ReaderPlace, "at" | "count">) =>
 
 /** The row each handed-over file was drawn in, for "Show in chat" after a move to it. */
 const rows = new WeakMap<ChatFile, string>();
+
+/** A file's row in the conversation, or "" when it isn't drawn there. */
+export const rowOf = (file: ChatFile) => rows.get(file) ?? "";
 
 /** A file's row in the conversation, noted as the row is drawn. */
 export function noteRow(file: ChatFile, rowId: string) {

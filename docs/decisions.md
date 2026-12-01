@@ -246,6 +246,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_DRAWN_PAGE_BYTES` 262,144: the bytes of a page a bot handed over that a frame draws, and of code shown under its message (a larger one shows its facts and the limit)
   - `MAX_FIND_MATCHES` 1,000: matches Find marks and counts in a text, code or Markdown file open in the Work pane; past them it counts "of the first 1,000"
   - `MAX_FULL_READS` 4: whole reads from history in flight
+  - `MAX_HANDED_FILES` 200: files a bot handed over in a task that the Files tab lists under "Sent in chat", newest first; past it one line says how many of how many
   - `MAX_HIGHLIGHT_NESTING` 32: levels of the highlighter's spans that carry their classes in code a bot handed over or a fenced block; a deeper span keeps the classes at the bound, and its text stays whole
   - `MAX_JSON_NESTING` 64: levels of nesting of a handed-over JSON file the Work pane lays out; deeper, it shows the source
   - `MAX_LIVE_PAGE_FRAMES` 3: frames drawing a bot's pages alive at once in one conversation (one far from the view is not alive)

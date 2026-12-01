@@ -8,11 +8,8 @@
 // conversation holds both for the part it has loaded. Pictures are left out
 // here: they open in the picture viewer, from the conversation.
 
-import type { FileReaderContext } from "./files.ts";
+import { MAX_HANDED_FILES, type FileReaderContext } from "./files.ts";
 import { cleanFileName } from "./mapping.ts";
-
-/** The most of a task's handed-over files the Files tab lists, newest first. */
-export const MAX_HANDED_FILES = 200;
 
 /** One file the gateway lists for the task: its id for `readChatFile`, and its place. */
 export type HandedFileEntry = {
@@ -80,7 +77,10 @@ export function handedFileList(answer: unknown, maxChars?: number): HandedFileLi
 }
 
 /** The task's handed-over files, read fresh from the gateway. */
-export async function listHandedFiles(ctx: FileReaderContext, key: string): Promise<HandedFileList> {
+export async function listHandedFiles(
+  ctx: FileReaderContext,
+  key: string,
+): Promise<HandedFileList> {
   const answer = await ctx.request("artifacts.list", { sessionKey: key, messageRole: "assistant" });
   return handedFileList(answer, ctx.maxChars);
 }
