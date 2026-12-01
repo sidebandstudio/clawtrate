@@ -28,6 +28,7 @@ import {
   RIDGE_CLIP_WEBM,
   toneWav,
 } from "./bot-kinds.ts";
+import { outlineAnswer, outlineRows } from "./bot-outline.ts";
 import { OPEN_TASK } from "./data.ts";
 
 // `artifact-pane` adds a later answer with a Markdown report, a script, a file kept at an
@@ -39,12 +40,14 @@ import { OPEN_TASK } from "./data.ts";
 // the states of each (`bot-kinds.ts`).
 // `artifact-read` instead adds an answer with a long script, a text of long lines, a report, a
 // picture and a page, for Find and Wrap lines in the reader (F-629, F-630).
+// `artifact-outline` instead adds an answer with Markdown reports for the outline (`bot-outline.ts`).
 export const BOT_FILE_SCENES = [
   "bot-files",
   "artifact-pane",
   "artifact-limits",
   "artifact-kinds",
   "artifact-read",
+  "artifact-outline",
 ] as const;
 export type BotFileScene = (typeof BOT_FILE_SCENES)[number];
 
@@ -497,6 +500,7 @@ export function botFileScene(
     ...(scene === "artifact-limits" ? limitRows(start) : []),
     ...(scene === "artifact-kinds" ? kindRows(start) : []),
     ...(scene === "artifact-read" ? readRows(start) : []),
+    ...(scene === "artifact-outline" ? outlineRows(start) : []),
   ];
   const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
   const transcript = base.transcripts[OPEN_TASK]!;
@@ -518,7 +522,10 @@ export function botFileScene(
 
 /** The host's read of a file: the PDF's bytes and the route's; the notes the gateway no longer has. */
 export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
-  const kind = kindAnswer(command.artifactId) ?? readAnswer(command.artifactId);
+  const kind =
+    kindAnswer(command.artifactId) ??
+    readAnswer(command.artifactId) ??
+    outlineAnswer(command.artifactId);
   if (kind) return kind;
   if (command.artifactId === FAQ)
     return {
