@@ -85,6 +85,9 @@
     - button "Copy the text of trip-notes.txt"
     - button "Show in the whole window"
     - paragraph: Text · 761 B
+    - button "Previous file"
+    - text: 8 of 11
+    - button "Next file"
     - paragraph:
       - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
