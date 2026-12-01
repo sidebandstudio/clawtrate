@@ -184,10 +184,14 @@ export function findCount(query: string, found: Found, current: number): string 
 /** Said under the field when the reader draws only part of the file. */
 export const PART_SHOWN = "In the part shown";
 
+/** Room kept beside a match brought into view sideways. */
+const SIDE_ROOM = 24;
+
 /**
  * Scroll each box around `range` that scrolls, inner first, until the range is in view: sideways
- * in a code line that runs past the pane, then up or down, leaving `top` clear for the Find bar.
- * It jumps, with nothing animated.
+ * in a code line that runs past the pane, back to the lines' start whenever the match fits there
+ * (their numbers in view) and otherwise only as far as it needs; then up or down, leaving `top`
+ * clear for the Find bar. It jumps, with nothing animated.
  */
 export function bringIntoView(range: Range, top = 0): void {
   for (let box = range.startContainer.parentElement; box; box = box.parentElement) {
@@ -195,8 +199,11 @@ export function bringIntoView(range: Range, top = 0): void {
     const at = range.getBoundingClientRect();
     const edge = box.getBoundingClientRect();
     if (/auto|scroll/.test(style.overflowX) && box.scrollWidth > box.clientWidth) {
-      if (at.left < edge.left || at.right > edge.right)
-        box.scrollLeft += at.left - edge.left - box.clientWidth / 3;
+      // Where the match ends from the start of the box's content.
+      const end = at.right - edge.left + box.scrollLeft;
+      if (end <= box.clientWidth - SIDE_ROOM) box.scrollLeft = 0;
+      else if (at.left < edge.left || at.right > edge.right - SIDE_ROOM)
+        box.scrollLeft = end - box.clientWidth + SIDE_ROOM;
     }
     if (/auto|scroll/.test(style.overflowY) && box.scrollHeight > box.clientHeight) {
       if (at.top < edge.top + top || at.bottom > edge.bottom)

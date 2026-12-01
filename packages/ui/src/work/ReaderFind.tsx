@@ -12,7 +12,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { ArrowDownIcon, ArrowUpIcon, CloseIcon, SearchIcon } from "../icons.tsx";
+import { ArrowDownIcon, ArrowUpIcon, CheckIcon, CloseIcon, SearchIcon } from "../icons.tsx";
 import type { ArtifactPhase } from "./ArtifactReader.tsx";
 import {
   bringIntoView,
@@ -123,6 +123,7 @@ export function useReaderTools({
           aria-pressed={wrap}
           onClick={() => setWrap(!wrap)}
         >
+          <span className="reader-wrap-box">{wrap && <CheckIcon />}</span>
           Wrap lines
         </button>
       )}

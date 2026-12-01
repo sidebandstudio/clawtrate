@@ -31,3 +31,36 @@
   background-color: var(--accent);
   color: var(--accent-on);
 }
+
+/* Wrap lines (F-630): a small box that fills, with its check, while lines wrap. */
+.artifact-reader .reader-wrap {
+  display: inline-flex;
+  gap: 6px;
+  color: var(--text-muted);
+}
+
+.artifact-reader .reader-wrap[aria-pressed="true"] {
+  color: var(--text);
+}
+
+.reader-wrap-box {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--text-faint);
+  border-radius: 4px;
+}
+
+.reader-wrap[aria-pressed="true"] .reader-wrap-box {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-on);
+}
+
+.reader-wrap-box .icon {
+  width: 11px;
+  height: 11px;
+  stroke-width: 2.2;
+}
