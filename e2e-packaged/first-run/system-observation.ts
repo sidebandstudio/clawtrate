@@ -4,6 +4,7 @@ import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
+import { listWithRetries, ObservationError, type ObservationFailure } from "./patience.ts";
 import type { Element, Step } from "./verdict.ts";
 
 type Window = {
@@ -34,6 +35,9 @@ export function observeMac(out: string) {
   let auditError = "";
   let auditExecEvents = 0;
   let samplesTaken = 0;
+  /** Tries of a window or process list repeated after a failure or a timeout, and the last loss. */
+  let listRetries = 0;
+  let listFailure: ObservationFailure | null = null;
   let installerDialogFromAccessibility = false;
   // eslogger excludes its own process group from the event stream.
   const audit = spawn("/usr/bin/sudo", ["-n", "/usr/bin/eslogger", "exec"], {
@@ -79,14 +83,27 @@ export function observeMac(out: string) {
     appPid: number | undefined,
     atStep = false,
   ): Promise<Element[]> {
+    const retried = () => (listRetries += 1);
     const [windowList, processList] = await Promise.all([
-      run(
-        "/usr/bin/osascript",
-        ["-l", "JavaScript", join(import.meta.dirname, "window-server.js")],
-        { timeout: 10_000 },
+      listWithRetries(
+        "window-list",
+        () =>
+          run(
+            "/usr/bin/osascript",
+            ["-l", "JavaScript", join(import.meta.dirname, "window-server.js")],
+            { timeout: 10_000 },
+          ),
+        retried,
       ),
-      run("/bin/ps", ["-axww", "-o", "pid=,comm="], { timeout: 5000 }),
-    ]);
+      listWithRetries(
+        "process-list",
+        () => run("/bin/ps", ["-axww", "-o", "pid=,comm="], { timeout: 5000 }),
+        retried,
+      ),
+    ]).catch((error: unknown) => {
+      if (error instanceof ObservationError) listFailure ??= error.failure;
+      throw error;
+    });
     const processes = new Map<number, string>();
     for (const line of processList.stdout.split("\n")) {
       const match = /^\s*(\d+)\s+(.+)$/.exec(line);
@@ -217,5 +234,10 @@ export function observeMac(out: string) {
     };
   }
 
-  return { confirmAudit, sample, notePrompt, finish };
+  /** What the sampler had to try again, and the list it lost, for the public result. */
+  function lists() {
+    return { retries: listRetries, failure: listFailure };
+  }
+
+  return { confirmAudit, sample, notePrompt, finish, lists };
 }

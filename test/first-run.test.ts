@@ -25,6 +25,15 @@ import {
   screenOf,
 } from "../e2e-packaged/first-run/screens.ts";
 import { tempDir } from "./temp-dir.ts";
+import {
+  ACCOUNT_SAVE_PATIENCE_MS,
+  listWithRetries,
+  OBSERVATION_FAILURES,
+  OBSERVATION_PAUSES_MS,
+  ObservationError,
+  saveWithPatience,
+} from "../e2e-packaged/first-run/patience.ts";
+import { FIRST_BOT_RECONNECT_WAIT_MS } from "../packages/ui/src/bots/words.ts";
 import { releaseDigest } from "../e2e-packaged/first-run/release-digest.ts";
 import {
   settingsReadCounts,
@@ -819,5 +828,135 @@ describe("Published release digest", () => {
       releaseDigest({ ...release(notes), draft: true }, "1.2.3-beta.4", asset),
     ).toThrow();
     expect(() => releaseDigest(release(notes), "1.2.3-beta.5", asset)).toThrow();
+  });
+});
+
+describe("Packaged first run on a slow runner (#1316)", () => {
+  /** A list that fails `failures` times, as `execFile` does: a timeout says it killed the child. */
+  const flaky = (failures: number, timeout: boolean) => {
+    let calls = 0;
+    const attempt = async () => {
+      calls += 1;
+      if (calls <= failures) {
+        throw Object.assign(new Error(`fixture failure ${calls}`), { killed: timeout });
+      }
+      return "listed";
+    };
+    return { attempt, calls: () => calls };
+  };
+
+  it("tries a window or process list again after each pause, four tries in all", async () => {
+    const waits: number[] = [];
+    let retries = 0;
+    const list = flaky(3, true);
+    await expect(
+      listWithRetries(
+        "window-list",
+        list.attempt,
+        () => (retries += 1),
+        OBSERVATION_PAUSES_MS,
+        async (ms) => waits.push(ms),
+      ),
+    ).resolves.toBe("listed");
+    expect([list.calls(), retries, waits]).toEqual([4, 3, [2_000, 4_000, 8_000]]);
+    // Fourteen seconds of pauses, plus each try's own limit: longer than the red run's stall.
+    expect(OBSERVATION_PAUSES_MS.reduce((sum, ms) => sum + ms, 0)).toBeGreaterThanOrEqual(14_000);
+  });
+
+  it("names the list it lost, and whether it timed out, in fixed words", async () => {
+    const lost = async (list: "window-list" | "process-list", timeout: boolean) =>
+      listWithRetries(
+        list,
+        flaky(9, timeout).attempt,
+        () => {},
+        OBSERVATION_PAUSES_MS,
+        async () => {},
+      ).catch((error: unknown) => error);
+    const windows = await lost("window-list", true);
+    expect(windows).toBeInstanceOf(ObservationError);
+    expect((windows as ObservationError).failure).toBe("window-list-timeout");
+    expect((windows as ObservationError).message).toMatch(/timed out 4 times; last: .*failure 4/);
+    expect(((await lost("process-list", false)) as ObservationError).failure).toBe(
+      "process-list-failed",
+    );
+  });
+
+  it("publishes what the sampler tried again, and the list it lost, as fixed words only", () => {
+    const raw = rawResult();
+    expect(assertPublic(publicResult(raw)).systemObservation).toEqual({
+      retries: 0,
+      failure: null,
+    });
+    for (const failure of OBSERVATION_FAILURES) {
+      raw.systemObservation = { retries: 3, failure };
+      expect(assertPublic(publicResult(raw)).systemObservation).toEqual({ retries: 3, failure });
+    }
+    raw.systemObservation = { retries: 3, failure: seeded("osascript timed out") };
+    const published = assertPublic(publicResult(raw));
+    expect(published.systemObservation).toEqual({ retries: 3, failure: null });
+    for (const value of SEEDED) expect(JSON.stringify(published)).not.toContain(value);
+  });
+
+  it("keeps trying the account save while it fails, for as long as the walk waits, and never after it succeeds", async () => {
+    let clock = 0;
+    let calls = 0;
+    const given: number[] = [];
+    let retries = 0;
+    const save = async (timeoutMs: number) => {
+      calls += 1;
+      given.push(timeoutMs);
+      clock += 10_000;
+      if (calls < 4) throw new Error("the auth store lock may be busy");
+    };
+    const tries = await saveWithPatience(
+      save,
+      ACCOUNT_SAVE_PATIENCE_MS,
+      () => (retries += 1),
+      () => clock,
+      async (ms) => (clock += ms),
+    );
+    expect([tries, calls, retries]).toEqual([4, 4, 3]);
+    // Each try gets the time left, never more.
+    expect(given).toEqual([150_000, 138_000, 126_000, 114_000]);
+  });
+
+  it("gives up on the account save only when the walk's wait for the gateway is over", async () => {
+    let clock = 0;
+    let calls = 0;
+    const failure = await saveWithPatience(
+      async () => {
+        calls += 1;
+        clock += 20_000;
+        throw new Error("OpenClaw did not save the scripted account (exit 1)");
+      },
+      ACCOUNT_SAVE_PATIENCE_MS,
+      () => {},
+      () => clock,
+      async (ms) => (clock += ms),
+    ).catch((error: unknown) => error as Error);
+    expect(failure.message).toMatch(/failed 7 times; last: .*exit 1/);
+    expect([calls, clock >= ACCOUNT_SAVE_PATIENCE_MS - 2_000]).toEqual([7, true]);
+    // Longer than the app waits before it says the gateway hasn't reconnected, three times over,
+    // and the same wait the walk gives the gateway to return.
+    expect(ACCOUNT_SAVE_PATIENCE_MS).toBeGreaterThanOrEqual(3 * FIRST_BOT_RECONNECT_WAIT_MS);
+    const check = readFileSync("e2e-packaged/first-run/check.ts", "utf8");
+    expect(check).toContain(
+      "await waitForGatewayReturn(performance.now() + ACCOUNT_SAVE_PATIENCE_MS);",
+    );
+    expect(check).toContain('throw new Stop("account-saved-after-reconnect"');
+  });
+
+  it("publishes how many tries the account save took, and that it was tried again", () => {
+    const raw = rawResult();
+    raw.accountTiming.saveTries = 3;
+    raw.trace.push({
+      kind: "fixture",
+      text: "account-save-retried",
+      seconds: 122,
+      step: "configure-scripted-provider",
+    });
+    const published = assertPublic(publicResult(raw));
+    expect(published.accountTiming.saveTries).toBe(3);
+    expect(published.trace.at(-1)).toMatchObject({ kind: "fixture", id: "account-save-retried" });
   });
 });

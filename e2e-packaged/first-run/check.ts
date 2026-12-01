@@ -19,6 +19,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { INSTALL_OPENCLAW_VERSION } from "../../packages/core/src/setup.ts";
 import { appEnv } from "../desktop-driver.ts";
+import { ACCOUNT_SAVE_PATIENCE_MS } from "./patience.ts";
 import { SCRIPTED_REPLY, scriptedProvider, successfulScriptedRequests } from "./provider.ts";
 import {
   assertPublic,
@@ -156,6 +157,8 @@ const moments = {
   railConnected: null as number | null,
   sheetAdvanced: null as number | null,
 };
+/** Tries the fixture's account save took, once it succeeded. */
+let saveTries: number | null = null;
 let installLogWatch: ReturnType<typeof setInterval> | undefined;
 let active = stepResults[0]!;
 let latest: Element[] = [];
@@ -573,11 +576,12 @@ async function configureAccount() {
   moments.config = now();
   // The account is saved while the gateway restarts for the new config, before the app
   // sees it connected again, so the open picker has to notice the account by itself.
-  const saving = fixture.saveAccount().then(() => {
+  const saving = fixture.saveAccount().then((tries) => {
     moments.saved = now();
+    saveTries = tries;
   });
   void saving.catch(() => undefined);
-  await waitForGatewayReturn(performance.now() + 150_000);
+  await waitForGatewayReturn(performance.now() + ACCOUNT_SAVE_PATIENCE_MS);
   try {
     await saving;
   } catch (error) {
@@ -866,7 +870,9 @@ try {
         moments.saved === null || moments.railConnected === null
           ? null
           : moments.saved < moments.railConnected,
+      saveTries,
     },
+    systemObservation: system.lists(),
     pressCounts,
     accessibility,
     trace,

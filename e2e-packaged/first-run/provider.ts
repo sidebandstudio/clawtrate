@@ -12,6 +12,7 @@ import {
 import { MODEL_ID } from "../../tools/dev-gateway/src/env.ts";
 import { startFakeProvider } from "../../tools/dev-gateway/src/fake-provider.ts";
 import type { RequestRecord } from "../../tools/dev-gateway/src/scripted-accounts.ts";
+import { ACCOUNT_SAVE_PATIENCE_MS, saveWithPatience } from "./patience.ts";
 import type { FixtureNote } from "./public-result.ts";
 
 export const SCRIPTED_REPLY = "This is the scripted development model.";
@@ -84,29 +85,56 @@ export async function scriptedProvider(
     const installed = join(appData, "openclaw", "bin", "openclaw");
     const env = { HOME: dirname(profile), PATH: "/usr/bin:/bin:/usr/sbin:/sbin" };
 
-    /** Saves the account while the gateway restarts. Its key goes on stdin; output is dropped. */
-    async function saveAccount() {
+    /**
+     * One try of the save: the installed `openclaw models auth paste-api-key`, which reads the
+     * config, writes the profile to the auth store under its lock, updates the config and asks
+     * the running gateway to refresh. Its key goes on stdin; its output stays on the runner.
+     */
+    async function saveOnce(timeoutMs: number) {
       const { args, stdin } = saveAccountCommand(account);
       const writer = spawn(installed, ["--profile", "clawtrate", ...args], {
         env,
-        stdio: ["pipe", "ignore", "ignore"],
-        timeout: 180_000,
+        stdio: ["pipe", "ignore", "pipe"],
+        timeout: timeoutMs,
       });
+      let said = "";
+      writer.stderr.on("data", (chunk: Buffer) => (said = (said + chunk.toString()).slice(-2000)));
       try {
         await new Promise<void>((resolve, reject) => {
           writer.once("error", reject);
           writer.stdin.once("error", reject);
-          writer.once("close", (status) =>
+          writer.once("close", (status, signal) =>
             status === 0
               ? resolve()
-              : reject(new Error("OpenClaw did not save the scripted account.")),
+              : reject(
+                  new Error(
+                    `OpenClaw did not save the scripted account (${signal ?? `exit ${status}`}): ${said.trim()}`,
+                  ),
+                ),
           );
           writer.stdin.end(stdin);
         });
       } finally {
         if (writer.exitCode === null && writer.signalCode === null) writer.kill();
       }
+    }
+
+    /**
+     * Saves the account while the gateway restarts, trying again while a try fails, for as long
+     * as the walk waits for the gateway to return. Resolves to the number of tries.
+     */
+    async function saveAccount() {
+      let noted = false;
+      const tries = await saveWithPatience(
+        saveOnce,
+        performance.now() + ACCOUNT_SAVE_PATIENCE_MS,
+        () => {
+          if (!noted) note("account-save-retried");
+          noted = true;
+        },
+      );
       note("account-saved");
+      return tries;
     }
     return { server, applyConfig, saveAccount };
   } catch (error) {
