@@ -47,13 +47,7 @@ export function QuoteChips({
 }
 
 /** A person's text: its passages, then what `words` draws of the rest, if any is left. */
-export function QuotedText({
-  text,
-  words,
-}: {
-  text: string;
-  words: (rest: string) => ReactNode;
-}) {
+export function QuotedText({ text, words }: { text: string; words: (rest: string) => ReactNode }) {
   const { quotes, words: rest } = splitQuotes(text);
   return (
     <>

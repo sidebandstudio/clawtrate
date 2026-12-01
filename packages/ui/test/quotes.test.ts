@@ -3,13 +3,7 @@
 // they were made in, through a reconnect and a send that didn't go, and the quiet block a sent
 // message shows them in.
 
-import {
-  MAX_QUOTED_DRAFTS,
-  MAX_QUOTES,
-  quoteOf,
-  type MenuRow,
-  type Quote,
-} from "@clawtrate/core";
+import { MAX_QUOTED_DRAFTS, MAX_QUOTES, quoteOf, type MenuRow, type Quote } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -45,7 +39,7 @@ describe("Ask about this", () => {
     const html = chips(place);
     expect(html).toContain(`aria-label="${QUOTE_WORDS.list}"`);
     expect(html).toContain(
-      '<b>disk-report.md</b><span>lines 3–4</span><q>Photos: 212 GB Backups: 96 GB</q>',
+      "<b>disk-report.md</b><span>lines 3–4</span><q>Photos: 212 GB Backups: 96 GB</q>",
     );
     expect(html).toContain('aria-label="Remove the quote from disk-report.md"');
     // A passage from rendered Markdown has no lines to name.
@@ -74,7 +68,8 @@ describe("Ask about this", () => {
 
   it("holds at most MAX_QUOTES for one message, and says so at the bound", () => {
     const place = placeOf();
-    for (let at = 0; at < MAX_QUOTES; at += 1) expect(addQuote(place, passage(`p${at}`))).toBe("added");
+    for (let at = 0; at < MAX_QUOTES; at += 1)
+      expect(addQuote(place, passage(`p${at}`))).toBe("added");
     expect(addQuote(place, passage("one more"))).toBe("full");
     expect(quotesAt(place)).toHaveLength(MAX_QUOTES);
     expect(ASK_WORDS.full).toBe(

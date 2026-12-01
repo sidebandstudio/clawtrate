@@ -27,7 +27,9 @@ const script: Quote = {
 
 describe("a passage from a selection", () => {
   it("is the selection's plain text, its item's name on one line, and where in it", () => {
-    expect(quoteOf("  Photos: 212 GB\r\n\r\nBackups: 96 GB\u0007 \n", "disk\n report.md", "lines 3–5")).toEqual({
+    expect(
+      quoteOf("  Photos: 212 GB\r\n\r\nBackups: 96 GB\u0007 \n", "disk\n report.md", "lines 3–5"),
+    ).toEqual({
       title: "disk report.md",
       where: "lines 3–5",
       text: "Photos: 212 GB\n\nBackups: 96 GB",
@@ -100,7 +102,7 @@ describe("the form a passage is sent in", () => {
 
   it("reads only blocks at the very start in exactly that form as passages", () => {
     for (const text of [
-      "Why?\n\n> Quoting \"disk-report.md\", line 3:\n> Photos",
+      'Why?\n\n> Quoting "disk-report.md", line 3:\n> Photos',
       '> Quoting "disk-report.md", line 3:\nPhotos',
       '> Quoting "disk-report.md", around here:\n> Photos',
       '> Quoting "disk-report.md", line 3:\n> Photos\nWhy?',
