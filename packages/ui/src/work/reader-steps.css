@@ -17,12 +17,13 @@
   flex: none;
   align-items: center;
   gap: 2px;
-  margin: -4px 0;
+  /* No taller than the line it ends: nothing under it moves. */
+  height: 16px;
 }
 
 .reader-steps .icon-button[data-variant="quiet"] {
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
 }
 
 .reader-steps .icon-button .icon {

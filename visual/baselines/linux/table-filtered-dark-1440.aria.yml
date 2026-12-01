@@ -99,6 +99,9 @@
     - button "Copy the text of trail-log.csv"
     - button "Show in the whole window"
     - paragraph: CSV · 507 B
+    - button "Previous file"
+    - text: 7 of 7
+    - button "Next file" [disabled]
     - paragraph:
       - text: Sent by Otto at 5:22 PM
       - button "Show in chat"

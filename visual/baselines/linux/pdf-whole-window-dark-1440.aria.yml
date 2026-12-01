@@ -67,6 +67,9 @@
       - button "Zoom in"
     - button "Show beside the conversation" [pressed]
     - paragraph: PDF · 98 KB
+    - button "Previous file"
+    - text: 7 of 7
+    - button "Next file" [disabled]
     - paragraph:
       - text: Sent by Otto at 5:22 PM
       - button "Show in chat"

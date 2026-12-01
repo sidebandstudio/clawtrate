@@ -68,6 +68,9 @@
       - button "Zoom in"
     - button "Show in the whole window"
     - paragraph: PDF · 98 KB
+    - button "Previous file"
+    - text: 7 of 7
+    - button "Next file" [disabled]
     - paragraph:
       - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
