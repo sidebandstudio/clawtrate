@@ -137,10 +137,14 @@ test.describe("diagrams behaviour", () => {
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("picture-viewer")).toHaveCount(0);
     await expect(button).toBeFocused();
-    // Text in the diagram is in the picture: Find reaches the block's source.
+    // Text in the diagram is in the picture: Find reaches the block's source, and opens it to
+    // show the match it counts.
+    const source = reader(page).locator(".md-diagram-source").first();
+    await expect(source).not.toHaveAttribute("open", "");
     await reader(page).getByRole("button", { name: "Find in this file" }).click();
-    await page.keyboard.type("Registry");
+    await page.keyboard.type("Build server");
     await expect(reader(page).locator(".reader-find")).toContainText(/of [1-9]/);
+    await expect(source).toHaveAttribute("open", "");
   });
 
   test("F-639: a diagram whose reader can't load shows its source in its place; the message and panel stay", async ({
@@ -157,5 +161,36 @@ test.describe("diagrams behaviour", () => {
     await expect(message.locator("code").first()).toContainText("sequenceDiagram");
     await expect(message).toContainText("And the report:");
     await expect(page.getByText("How does signing in reach the gateway?")).toBeVisible();
+  });
+
+  test("F-639: the large view keeps its picture through a redraw, until Close", async ({
+    page,
+  }) => {
+    await open(page);
+    const picture = await report(page);
+    await picture.click();
+    const large = page.getByTestId("picture-viewer");
+    await expect(large).toBeVisible();
+    // The theme changes while it is open: the block draws again in the new colours, and the view
+    // never leaves the page, even for a moment.
+    await page.evaluate(() => {
+      const seen = window as unknown as { viewerLeft: boolean };
+      seen.viewerLeft = false;
+      new MutationObserver(() => {
+        if (!document.querySelector('[data-testid="picture-viewer"]')) seen.viewerLeft = true;
+      }).observe(document.body, { childList: true, subtree: true });
+      document.documentElement.dataset.theme = "light";
+    });
+    await page.waitForTimeout(800);
+    expect(
+      await page.evaluate(() => (window as unknown as { viewerLeft: boolean }).viewerLeft),
+    ).toBe(false);
+    await expect(large).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(large).toHaveCount(0);
+    // Closed, it doesn't come back when the next drawing arrives.
+    await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
+    await page.waitForTimeout(800);
+    await expect(large).toHaveCount(0);
   });
 });

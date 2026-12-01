@@ -27,6 +27,21 @@ function withoutFrontMatter(source: string): string {
   return lines.map((each, at) => (at >= first && at <= close ? "" : each)).join("\n");
 }
 
+/**
+ * The title a front matter block gives (`title: …`), as plain text; every other key there (a
+ * theme, a configuration) is never read.
+ */
+export function frontMatterTitle(source: string): string | null {
+  const lines = source.split(/\r\n|\r|\n/);
+  const first = lines.findIndex((each) => each.trim() !== "");
+  if (first === -1 || lines[first]!.trim() !== "---") return null;
+  for (let at = first + 1; at < lines.length && lines[at]!.trim() !== "---"; at += 1) {
+    const match = /^title:\s*(.+)$/.exec(lines[at]!.trim());
+    if (match) return match[1]!.replace(/^(["'])(.*)\1$/, "$2").trim() || null;
+  }
+  return null;
+}
+
 /** What kind a diagram is: its first statement's first word. */
 export function kindOf(source: string): string | null {
   for (const each of withoutFrontMatter(source).split(/\r\n|\r|\n/)) {
@@ -48,7 +63,9 @@ export function drawDiagram(
   if (kind === null) return { drawn: false, why: "parse", line: null };
   if (!DRAWN.has(kind)) return { drawn: false, why: "kind", line: null };
   try {
-    const sequence = parseSequence(withoutFrontMatter(source));
+    const parsed = parseSequence(withoutFrontMatter(source));
+    const titled = frontMatterTitle(source);
+    const sequence = parsed.title === null && titled ? { ...parsed, title: [titled] } : parsed;
     const layout = layoutSequence(sequence, measure);
     const label = MERMAID_WORDS.sequenceLabel(
       sequence.title?.join(" ") ?? null,

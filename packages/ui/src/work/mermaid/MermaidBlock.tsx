@@ -145,18 +145,39 @@ export default function MermaidBlock({ source, index }: { source: string; index:
       window.clearTimeout(timer);
     };
   }, [early, source, colours, key]);
-  const [open, setOpen] = useState(false);
+  // The picture open in the viewer, kept as it was opened until Close: a redraw (a message still
+  // arriving, the theme changing) neither closes nor reopens it.
+  const [shown, setShown] = useState<{ url: string; label: string } | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
+  const viewer = shown && (
+    <PictureViewer
+      url={shown.url}
+      alt={shown.label}
+      onClose={() => {
+        setShown(null);
+        opener.current?.focus();
+      }}
+    />
+  );
 
   if (early !== null) return <Refused why={early} source={source} />;
   const result = drawn?.key === key ? drawn.result : null;
   if (result === null)
     return (
-      <p className="md-diagram-drawing" role="status">
-        {MERMAID_WORDS.drawing}
-      </p>
+      <>
+        <p className="md-diagram-drawing" role="status">
+          {MERMAID_WORDS.drawing}
+        </p>
+        {viewer}
+      </>
     );
-  if (result.status === "refused") return <Refused why={result.why} source={source} />;
+  if (result.status === "refused")
+    return (
+      <>
+        <Refused why={result.why} source={source} />
+        {viewer}
+      </>
+    );
   return (
     <figure className="md-diagram">
       <button
@@ -165,7 +186,7 @@ export default function MermaidBlock({ source, index }: { source: string; index:
         ref={opener}
         aria-haspopup="dialog"
         title={MERMAID_WORDS.openLarger}
-        onClick={() => setOpen(true)}
+        onClick={() => setShown({ url: result.url, label: result.label })}
       >
         <img src={result.url} alt={result.label} style={{ width: result.width }} />
       </button>
@@ -173,16 +194,7 @@ export default function MermaidBlock({ source, index }: { source: string; index:
         <summary>{MERMAID_WORDS.source}</summary>
         <ReplyCodeBlock text={source} language="mermaid" />
       </details>
-      {open && (
-        <PictureViewer
-          url={result.url}
-          alt={result.label}
-          onClose={() => {
-            setOpen(false);
-            opener.current?.focus();
-          }}
-        />
-      )}
+      {viewer}
     </figure>
   );
 }

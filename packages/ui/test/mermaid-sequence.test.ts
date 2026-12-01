@@ -120,6 +120,52 @@ describe("a sequence diagram's source", () => {
     ]);
   });
 
+  it("F-639: a semicolon ends a statement; `title` is a keyword only before a space or a colon", () => {
+    const two = parseSequence("sequenceDiagram\nA->>B: Call; B-->>A: Reply");
+    expect(two.items.map((item) => (item.kind === "message" ? item.text : null))).toEqual([
+      ["Call"],
+      ["Reply"],
+    ]);
+    const named = parseSequence("sequenceDiagram\nparticipant B\ntitleService->>B: Send");
+    expect(named.title).toBeNull();
+    expect(named.participants.map((each) => each.id)).toEqual(["B", "titleService"]);
+    expect(parseSequence("sequenceDiagram\ntitle: Nightly backup\nA->>B: x").title).toEqual([
+      "Nightly backup",
+    ]);
+  });
+
+  it("F-639: a front matter block's title is the diagram's, as plain text; its other keys are never read", () => {
+    const answer = drawDiagram(
+      '---\ntitle: "Nightly <b>deploy</b>"\nconfig:\n  theme: forest\n---\nsequenceDiagram\nA->>B: hi',
+      {},
+      measure,
+    );
+    if (!answer.drawn) throw new Error("drawn");
+    expect(answer.label).toBe("Sequence diagram: Nightly <b>deploy</b>");
+    expect(answer.svg).toContain("Nightly &lt;b&gt;deploy&lt;/b&gt;");
+    expect(answer.svg).not.toContain("forest");
+  });
+
+  it("F-639: activations start on the arrow that starts them, and stacked past the bound are refused so no arrow turns around", () => {
+    const started = layoutSequence(
+      parseSequence("sequenceDiagram\nA->>+B: call\nB-->>-A: done"),
+      measure,
+    );
+    expect(started.activations[0]!.top).toBe(started.messages[0]!.y);
+    expect(started.activations[0]!.bottom).toBe(started.messages[1]!.y);
+    const stacked = (count: number) =>
+      [
+        "sequenceDiagram",
+        "participant A",
+        "participant B",
+        ...Array(count).fill("activate A"),
+        "A->>B: x",
+      ].join("\n");
+    const deepest = layoutSequence(parseSequence(stacked(MAX_MERMAID_NESTING)), measure);
+    expect(deepest.messages[0]!.x2).toBeGreaterThan(deepest.messages[0]!.x1);
+    expect(refused(stacked(MAX_MERMAID_NESTING + 1))?.why).toBe("bound");
+  });
+
   it("F-639: it refuses what it doesn't read, with the line it stopped at", () => {
     expect(refused("flowchart LR\nA-->B")).toEqual({ why: "parse", line: 1 });
     expect(refused("sequenceDiagram\nA->>B: hi\nrect rgb(0,0,0)\nend")).toEqual({
@@ -244,6 +290,7 @@ describe("a sequence diagram's layout", () => {
   it("F-639: the same diagram always gives the same picture", () => {
     const one = drawDiagram(CHECKOUT, FALLBACK_COLOURS, measure);
     const two = drawDiagram(CHECKOUT, FALLBACK_COLOURS, measure);
+    expect(one.drawn).toBe(true);
     expect(one).toEqual(two);
   });
 });

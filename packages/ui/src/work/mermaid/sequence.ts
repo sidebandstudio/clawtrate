@@ -110,18 +110,30 @@ export function parseSequence(source: string): Sequence {
   let numbered: { next: number; step: number } | null = null;
   let counted = 0;
   let started = false;
+  // How many activations are open on each participant: stacked past the nesting bound, an arrow
+  // between two of them could turn around.
+  const depth = new Map<number, number>();
+  const activated = (who: number, step: 1 | -1, at: number) => {
+    const now = Math.max(0, (depth.get(who) ?? 0) + step);
+    if (now > MAX_MERMAID_NESTING) throw new DiagramRefused("bound", at);
+    depth.set(who, now);
+  };
   const lines = source.split(/\r\n|\r|\n/);
-  for (let at = 0; at < lines.length; at += 1) {
-    const statement = lines[at]!.replace(/;\s*$/, "").trim();
-    const number = at + 1;
-    if (statement === "" || statement.startsWith("%%")) continue;
+  // Statements, each with its line: a semicolon ends one as a line end does.
+  const statements = lines.flatMap((each, at) =>
+    each.trim().startsWith("%%")
+      ? []
+      : each.split(";").map((part) => ({ statement: part.trim(), number: at + 1 })),
+  );
+  for (const { statement, number } of statements) {
+    if (statement === "") continue;
     if (!started) {
       if (statement !== "sequenceDiagram") throw new DiagramRefused("parse", number);
       started = true;
       continue;
     }
     let match: RegExpExecArray | null;
-    if ((match = /^title\s*:?\s*(.*)$/i.exec(statement))) {
+    if ((match = /^title(?:\s*:\s*|\s+)(.*)$/i.exec(statement))) {
       title = labelOf(match[1]!);
     } else if ((match = /^autonumber(?:\s+(\d{1,6}))?(?:\s+(\d{1,6}))?$/i.exec(statement))) {
       numbered = { next: Number(match[1] ?? 1), step: Number(match[2] ?? 1) || 1 };
@@ -133,10 +145,10 @@ export function parseSequence(source: string): Sequence {
         actor: match[1]!.toLowerCase() === "actor",
       };
     } else if ((match = ACTIVATION.exec(statement))) {
-      here().push({
-        kind: match[1]!.toLowerCase() as "activate" | "deactivate",
-        who: named(match[2]!, number),
-      });
+      const kind = match[1]!.toLowerCase() as "activate" | "deactivate";
+      const who = named(match[2]!, number);
+      activated(who, kind === "activate" ? 1 : -1, number);
+      here().push({ kind, who });
     } else if ((match = NOTE.exec(statement))) {
       if ((counted += 1) > MAX_MERMAID_MESSAGES) throw new DiagramRefused("bound", number);
       const side = match[1]!.toLowerCase();
@@ -179,6 +191,8 @@ export function parseSequence(source: string): Sequence {
       const arrow = ARROWS.find(([token]) => token === match![2])![1];
       const from = named(match[1]!, number);
       const to = named(match[4]!, number);
+      if (match[3] === "+") activated(to, 1, number);
+      if (match[3] === "-") activated(from, -1, number);
       here().push({
         kind: "message",
         from,
@@ -386,15 +400,15 @@ export function layoutSequence(sequence: Sequence, measure: Measure): SequenceLa
     const left = xs[who]! - ACTIVATION_WIDTH / 2 + (depth - 1) * (ACTIVATION_WIDTH / 2);
     return toward >= xs[who]! ? left + ACTIVATION_WIDTH : left;
   };
-  const start = (who: number) => active[who]!.push(y);
-  const stop = (who: number) => {
+  const start = (who: number, at = y) => active[who]!.push(at);
+  const stop = (who: number, at = y) => {
     const began = active[who]!.pop();
     if (began === undefined) return;
     const depth = active[who]!.length;
     layout.activations.push({
       x: xs[who]! - ACTIVATION_WIDTH / 2 + depth * (ACTIVATION_WIDTH / 2),
       top: began,
-      bottom: y,
+      bottom: at,
     });
   };
   const place = (items: Item[], depth: number) => {
@@ -423,9 +437,12 @@ export function layoutSequence(sequence: Sequence, measure: Measure): SequenceLa
           y = arrowY + 20 + GAP / 2;
         } else {
           const arrowY = y + textH + 6;
-          // A message that ends an activation (`-`) leaves from it, then it ends.
+          // A message that starts an activation (`+`) starts it on its arrow and ends at it; one
+          // that ends an activation (`-`) leaves from it, and it ends on its arrow.
+          if (item.activate) start(item.to, arrowY);
           const x1 = edge(item.from, xs[item.to]!);
           const x2 = edge(item.to, xs[item.from]!);
+          if (item.deactivate) stop(item.from, arrowY);
           layout.messages.push({
             x1,
             x2,
@@ -448,8 +465,9 @@ export function layoutSequence(sequence: Sequence, measure: Measure): SequenceLa
           holds(Math.min(x1, x2, middle - w / 2), Math.max(x1, x2, middle + w / 2));
           y = arrowY + GAP / 2;
         }
-        if (item.activate) start(item.to);
-        if (item.deactivate) stop(item.from);
+        // A message to itself starts or ends its activation below its loop.
+        if (item.from === item.to && item.activate) start(item.to);
+        if (item.from === item.to && item.deactivate) stop(item.from);
       } else if (item.kind === "note") {
         const w = widest(item.text, measure) + 2 * PAD;
         const h = BOX_LINES(item.text.length) - PAD;
