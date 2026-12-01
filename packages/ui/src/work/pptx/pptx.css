@@ -107,6 +107,8 @@
   overflow: auto;
   overscroll-behavior: contain;
   padding: 12px;
+  /* Focus scrolls a slide into view with room for its ring. */
+  scroll-padding-block: 12px;
 }
 
 /* A slide's table keeps the slide's colours, not the report's muted headings. */

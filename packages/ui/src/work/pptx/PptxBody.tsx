@@ -195,6 +195,9 @@ function SlideCard({
 /** The width a slide is drawn at in its large view, which zooms it as a picture of that size. */
 const LARGE_WIDTH = 1920;
 
+/** How long a click on a slide waits for a second, which selects a word instead of opening. */
+const SECOND_CLICK_MS = 250;
+
 function SlideView({
   slide,
   number,
@@ -211,6 +214,13 @@ function SlideView({
   /** Open this slide in its large view. */
   onOpen: () => void;
 }) {
+  // A single click opens the slide once no second click has come; a double click selects a word.
+  const pending = useRef<number | null>(null);
+  const settle = () => {
+    if (pending.current !== null) window.clearTimeout(pending.current);
+    pending.current = null;
+  };
+  useEffect(() => settle, []);
   return (
     <section className="pptx-slide" role="listitem" data-slide={number - 1}>
       {/* One stop for the keyboard, named as the slide: Enter or a click opens it larger, as a
@@ -225,9 +235,18 @@ function SlideView({
         aria-label={PPTX_WORDS.slideName(number, total)}
         aria-haspopup="dialog"
         onClick={(event) => {
+          // Only a click on the card's own page: a click in a dialog it opened (a picture's, over
+          // the app) reaches it through React too, and opens nothing.
+          if (!event.currentTarget.contains(event.target as Node)) return;
           if ((event.target as Element).closest("button, a")) return;
-          if (window.getSelection()?.isCollapsed === false) return;
-          onOpen();
+          settle();
+          if (event.detail > 1) return;
+          pending.current = window.setTimeout(() => {
+            pending.current = null;
+            // A drag or a double click that selected text opens nothing.
+            if (window.getSelection()?.isCollapsed === false) return;
+            onOpen();
+          }, SECOND_CLICK_MS);
         }}
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.target !== event.currentTarget) return;
@@ -248,8 +267,13 @@ function SlideView({
 }
 
 /** The slide at the top of `scroller`, and how far down it the top is. */
+/** The top of the viewer's view: its edge, below the room it keeps above a slide. */
+const viewTop = (scroller: HTMLElement) =>
+  scroller.getBoundingClientRect().top +
+  (parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0);
+
 function slideAt(scroller: HTMLElement, slides: HTMLElement[]): Top {
-  const edge = scroller.getBoundingClientRect().top + 1;
+  const edge = viewTop(scroller) + 1;
   let at = 0;
   slides.forEach((slide, index) => {
     if (slide.getBoundingClientRect().top <= edge) at = index;
@@ -316,7 +340,7 @@ export function PptxBody({
     const slide = slidesOf()[to];
     if (!scroller || !slide) return;
     const box = slide.getBoundingClientRect();
-    scroller.scrollTop += box.top - scroller.getBoundingClientRect().top + within * box.height;
+    scroller.scrollTop += box.top - viewTop(scroller) + within * box.height;
     jumped.current = scroller.scrollTop;
     setCurrent(to);
   };

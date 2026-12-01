@@ -129,6 +129,16 @@ for (const size of [WIDE, PHONE]) {
       for (let press = 0; press < 8 && (await level.textContent()) !== "200%"; press += 1)
         await page.keyboard.press("+");
       await expect(large.locator(".picture-zoom-level")).toHaveText("200%");
+      if (size.phone) {
+        // A whole cell in view: the arrows pan in steps, the table's "Rail screws" to the left,
+        // measured once the zoom has settled.
+        await page.waitForTimeout(300);
+        const cell = (await large.getByText("Rail screws", { exact: true }).boundingBox())!;
+        for (let step = 0; step < Math.round(Math.abs(cell.x - 24) / 64); step += 1)
+          await page.keyboard.press(cell.x > 24 ? "ArrowRight" : "ArrowLeft");
+      }
+      // The double click selected a word; the picture shows none.
+      await page.evaluate(() => window.getSelection()?.removeAllRanges());
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`deck-large-200-dark-${size.name}.png`);
@@ -260,5 +270,40 @@ test.describe("presentation behaviour", () => {
     );
     await page.keyboard.press("Escape");
     await expect(large).toHaveCount(0);
+  });
+
+  test("F-652: a click inside a picture's view over the app never opens the slide behind it", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "repairs-report.pptx", "pptx");
+    const views = page.getByTestId("picture-viewer");
+    const photo = "The fern gully bridge, with its two cracked boards";
+    // A click on the enlarged photo: its view alone stays open.
+    await reader(page).getByRole("img", { name: photo }).click();
+    await expect(views).toHaveAttribute("aria-label", photo);
+    await views.getByRole("img", { name: photo }).click();
+    await page.waitForTimeout(400);
+    await expect(views).toHaveCount(1);
+    await expect(views).toHaveAttribute("aria-label", photo);
+    await page.keyboard.press("Escape");
+    await expect(views).toHaveCount(0);
+    // A click on its backdrop closes it, and opens nothing in its place.
+    await reader(page).getByRole("img", { name: photo }).click();
+    await expect(views).toHaveAttribute("aria-label", photo);
+    const view = page.viewportSize()!;
+    await page.mouse.click(view.width - 6, view.height - 6);
+    await expect(views).toHaveCount(0);
+    await page.waitForTimeout(400);
+    await expect(views).toHaveCount(0);
+  });
+
+  test("F-652: a double click on a slide's word selects it and opens nothing", async ({ page }) => {
+    await open(page);
+    await show(page, "repairs-report.pptx", "pptx");
+    await card(page, 1).getByText("Costs", { exact: true }).dblclick();
+    expect(await page.evaluate(() => window.getSelection()?.toString().trim())).toBe("Costs");
+    await page.waitForTimeout(400);
+    await expect(page.getByTestId("picture-viewer")).toHaveCount(0);
   });
 });
