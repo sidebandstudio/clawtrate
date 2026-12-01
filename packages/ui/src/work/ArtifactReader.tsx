@@ -27,7 +27,6 @@ import { clockTime, stampTime } from "../format.ts";
 import { OpenablePicture } from "../PictureViewer.tsx";
 import { BackIcon, CollapseIcon, CopyIcon, DownloadIcon, ExpandIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { Markdown } from "../Markdown.tsx";
 import { screenStamp, type ShownStamp } from "../stamp.ts";
 import {
   ARTIFACT_WORDS,
@@ -47,10 +46,12 @@ import { downloadBytes } from "./download.ts";
 import { formatSize } from "./files-format.ts";
 import type { Line } from "./highlight.ts";
 import { formatJson } from "./json.ts";
+import { MarkdownOutline } from "./MarkdownOutline.tsx";
 import { MediaPlayer } from "./MediaPlayer.tsx";
 import { PageFrame, usePreparedPage } from "./PageFrame.tsx";
 import { PdfPages } from "./PdfPages.tsx";
 import { CodeView } from "./Reader.tsx";
+import { useReaderTools, type ReaderTools } from "./ReaderFind.tsx";
 import { tableOf, type Table } from "./table.ts";
 
 /** What "Open in the Work pane" on a handed-over file asks the pane to show. */
@@ -263,6 +264,7 @@ export function ArtifactReader({
   const [view, setView] = useState<"preview" | "source">("preview");
   const bodyRef = useRef<HTMLDivElement>(null);
   const content = phase.status === "content" ? phase : null;
+  const tools = useReaderTools({ content, view, name: file.name, bodyRef });
 
   const copy = async () => {
     if (content?.text == null) return;
@@ -296,6 +298,7 @@ export function ArtifactReader({
       data-state={phase.status}
       data-body={content?.body}
       onKeyDown={(event) => {
+        if (tools.onKeyDown(event)) return;
         // Escape gives the window back first; Back is the next Escape.
         if (event.key === "Escape" && wide) {
           event.preventDefault();
@@ -322,6 +325,7 @@ export function ArtifactReader({
         onCopy={() => void copy()}
         onRetry={load}
         onShowInChat={() => onShowInChat(request.rowId)}
+        tools={tools}
         steps={steps}
         onCannotDraw={() =>
           setPhase((now) =>
@@ -363,6 +367,7 @@ export function ArtifactView({
   onRetry,
   onShowInChat,
   onCannotDraw,
+  tools,
   steps,
 }: {
   file: ChatFile;
@@ -383,6 +388,8 @@ export function ArtifactView({
   onRetry: () => void;
   onShowInChat: () => void;
   onCannotDraw: () => void;
+  /** Find and Wrap lines, where the file open has text to find (`ReaderFind.tsx`). */
+  tools?: ReaderTools;
   steps?: ReactNode;
 }) {
   const name = file.name;
@@ -404,6 +411,7 @@ export function ArtifactView({
         <h3 tabIndex={-1} ref={headingRef} title={name}>
           {name}
         </h3>
+        {tools?.button}
         {content && (
           <button
             type="button"
@@ -487,6 +495,7 @@ export function ArtifactView({
           ))}
         </div>
       )}
+      {tools?.bar}
       <ArtifactState
         file={file}
         sentAt={sentAt}
@@ -501,7 +510,13 @@ export function ArtifactView({
           tabIndex={0}
           aria-label={`${name}, ${hasViews(content) && view === "preview" ? "preview" : "content"}`}
         >
-          <ArtifactBodyView phase={content} name={name} view={view} onCannotDraw={onCannotDraw} />
+          <ArtifactBodyView
+            phase={content}
+            name={name}
+            view={view}
+            wrap={tools?.wrap ?? false}
+            onCannotDraw={onCannotDraw}
+          />
         </div>
       )}
     </>
@@ -637,11 +652,13 @@ function ArtifactBodyView({
   phase,
   name,
   view,
+  wrap,
   onCannotDraw,
 }: {
   phase: Extract<ArtifactPhase, { status: "content" }>;
   name: string;
   view: "preview" | "source";
+  wrap: boolean;
   onCannotDraw: () => void;
 }) {
   const { body, data, mimeType } = phase;
@@ -693,7 +710,7 @@ function ArtifactBodyView({
   const source = (
     <>
       {note}
-      <CodeView text={text ?? ""} wrap={false} lines={lines} />
+      <CodeView text={text ?? ""} wrap={wrap} lines={lines} />
     </>
   );
   switch (body) {
@@ -708,17 +725,15 @@ function ArtifactBodyView({
               <p className="reader-why artifact-cut" data-testid="artifact-source-only">
                 {ARTIFACT_WORDS.markdownNesting}
               </p>
-              <CodeView text={text ?? ""} wrap={false} lines={lines} />
+              <CodeView text={text ?? ""} wrap={wrap} lines={lines} />
             </>
           ) : view === "preview" ? (
             // Whatever the renderer throws ends here, with the source shown.
-            <MarkdownBoundary source={<CodeView text={text ?? ""} wrap={false} lines={lines} />}>
-              <div className="reader-preview">
-                <Markdown text={text ?? ""} />
-              </div>
+            <MarkdownBoundary source={<CodeView text={text ?? ""} wrap={wrap} lines={lines} />}>
+              <MarkdownOutline text={text ?? ""} />
             </MarkdownBoundary>
           ) : (
-            <CodeView text={text ?? ""} wrap={false} lines={lines} />
+            <CodeView text={text ?? ""} wrap={wrap} lines={lines} />
           )}
         </>
       );
@@ -736,7 +751,7 @@ function ArtifactBodyView({
           <p className="reader-why artifact-cut" data-testid="artifact-source-only">
             {ARTIFACT_WORDS.jsonNesting}
           </p>
-          <CodeView text={text ?? ""} wrap={false} lines={lines} />
+          <CodeView text={text ?? ""} wrap={wrap} lines={lines} />
         </>
       ) : (
         source

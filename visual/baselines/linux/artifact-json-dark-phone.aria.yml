@@ -94,6 +94,7 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "plan.json" [level=3]
+    - button "Find in this file"
     - button "Download plan.json"
     - button "Copy the text of plan.json"
     - button "Show in the whole window"
@@ -107,6 +108,7 @@
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"
+    - button "Wrap lines"
     - text: "{ \"route\": \"Ridge loop\", \"km\": 12.4, \"start\": \"07:30\", \"legs\": [ { \"from\": \"Lake car park\", \"to\": \"Fern gully\", \"km\": 3.1, \"climb_m\": 120 }, { \"from\": \"Fern gully\", \"to\": \"Ridge top\", \"km\": 2.9, \"climb_m\": 410 }, { \"from\": \"Ridge top\", \"to\": \"Old mill\", \"km\": 3.2, \"climb_m\": 90 } ], \"bring\": [ \"water\", \"map\", \"rain shell\" ], \"dog_friendly\": true, \"permit\": null }"
   - status
 - status
