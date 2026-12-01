@@ -101,7 +101,7 @@ describe("F-633: Previous and Next in the reader move through the task's files a
       "summary.pdf",
     ]);
     const first = placeOf(SEVEN, request(A[0]!))!;
-    expect(placeWords(first)).toBe("1 of 7");
+    expect(placeWords(first)).toBe("File 1 of 7");
     expect(first.next?.file.name).toBe("budget.csv");
     // The file a move lands on, with its own message's time and its own row in the chat.
     noteRow(A[1]!, "bot-file-r2");
@@ -109,19 +109,19 @@ describe("F-633: Previous and Next in the reader move through the task's files a
     expect(moved.file).toBe(A[1]);
     expect(moved.rowId).toBe("bot-file-r2");
     const second = placeOf(SEVEN, moved)!;
-    expect(placeWords(second)).toBe("2 of 7");
+    expect(placeWords(second)).toBe("File 2 of 7");
     expect(second.previous?.file.name).toBe("plan.md");
     expect(second.next?.file.name).toBe("notes.txt");
     // Across a message: the time is that message's.
     const third = steppedRequest(moved, second.next!);
     expect(third.file.name).toBe("notes.txt");
     expect(third.sentAt).toBe(2_000);
-    expect(placeWords(placeOf(SEVEN, third)!)).toBe("3 of 7");
+    expect(placeWords(placeOf(SEVEN, third)!)).toBe("File 3 of 7");
     // The head shows the place between the two named buttons.
     const html = steps(1, 7, true, true);
     expect(html).toContain('aria-label="Previous file"');
     expect(html).toContain('aria-label="Next file"');
-    expect(html).toContain(">2 of 7<");
+    expect(html).toContain(">File 2 of 7<");
     expect(html).not.toContain("aria-disabled");
   });
 
@@ -129,7 +129,7 @@ describe("F-633: Previous and Next in the reader move through the task's files a
     const first = placeOf(SEVEN, request(A[0]!))!;
     expect(first.previous).toBeNull();
     const last = placeOf(SEVEN, request(D[0]!))!;
-    expect(placeWords(last)).toBe("7 of 7");
+    expect(placeWords(last)).toBe("File 7 of 7");
     expect(last.next).toBeNull();
     expect(off(steps(0, 7, false, true))).toEqual({ "Previous file": true, "Next file": false });
     expect(off(steps(6, 7, true, false))).toEqual({ "Previous file": false, "Next file": true });
@@ -165,15 +165,15 @@ describe("F-633: Previous and Next in the reader move through the task's files a
 
   it("F-633: a file arriving while the reader is open changes the place, not the open file", () => {
     const open = request(B[0]!);
-    expect(placeWords(placeOf(SEVEN, open)!)).toBe("3 of 7");
+    expect(placeWords(placeOf(SEVEN, open)!)).toBe("File 3 of 7");
     // A new answer with a file arrives at the end.
     const later = transcript(KEY, [...SEVEN.items, item("t5", 5_000, [file("photo.png", "m5")])]);
     const place = placeOf(later, open)!;
-    expect(placeWords(place)).toBe("3 of 8");
+    expect(placeWords(place)).toBe("File 3 of 8");
     expect(place.next?.file.name).toBe("map.svg");
     // Older history read in above it: the same file, further down the list.
     const older = transcript(KEY, [item("t0", 500, [file("old.txt", "m0")]), ...SEVEN.items]);
-    expect(placeWords(placeOf(older, open)!)).toBe("4 of 8");
+    expect(placeWords(placeOf(older, open)!)).toBe("File 4 of 8");
     // The list read again gives new objects for the same files: the open one is still found.
     const again = transcript(
       KEY,
@@ -181,7 +181,7 @@ describe("F-633: Previous and Next in the reader move through the task's files a
         each.files ? { ...each, files: each.files.map((f) => ({ ...f })) } : each,
       ),
     );
-    expect(placeWords(placeOf(again, open)!)).toBe("3 of 7");
+    expect(placeWords(placeOf(again, open)!)).toBe("File 3 of 7");
   });
 
   it("F-633: the open file leaving the list removes the controls and keeps it open", () => {

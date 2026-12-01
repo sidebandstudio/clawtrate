@@ -120,7 +120,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file" [disabled]
-    - text: 1 of 8
+    - text: File 1 of 8
     - button "Next file"
     - list:
       - listitem "Page 1 of 2": Lake loop review

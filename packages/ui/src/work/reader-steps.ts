@@ -60,9 +60,9 @@ export function placeIn(handed: Handed[], file: ChatFile): ReaderPlace | null {
   return { at, count: list.length, previous: list[at - 1] ?? null, next: list[at + 1] ?? null };
 }
 
-/** "2 of 7": the place in words. */
+/** "File 2 of 7": the place in words, named apart from a page's or a match's count. */
 export const placeWords = (place: Pick<ReaderPlace, "at" | "count">) =>
-  `${place.at + 1} of ${place.count}`;
+  `File ${place.at + 1} of ${place.count}`;
 
 /** The row each handed-over file was drawn in, for "Show in chat" after a move to it. */
 const rows = new WeakMap<ChatFile, string>();

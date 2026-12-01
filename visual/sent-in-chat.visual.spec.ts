@@ -125,12 +125,12 @@ test.describe("sent in chat behaviour", () => {
     const opens = names.filter((name) => !["gps-track.bin", "trail-photos.zip"].includes(name));
     await row(page, opens[0]!).click();
     await expect(reader(page).getByRole("heading", { level: 3 })).toHaveText(opens[0]!);
-    await expect(reader(page).locator(".reader-place")).toHaveText(`1 of ${opens.length}`);
+    await expect(reader(page).locator(".reader-place")).toHaveText(`File 1 of ${opens.length}`);
     for (let at = 1; at < opens.length; at++) {
       await reader(page).getByRole("button", { name: "Next file" }).click();
       await expect(reader(page).getByRole("heading", { level: 3 })).toHaveText(opens[at]!);
       await expect(reader(page).locator(".reader-place")).toHaveText(
-        `${at + 1} of ${opens.length}`,
+        `File ${at + 1} of ${opens.length}`,
       );
     }
     await expect(reader(page).getByRole("button", { name: "Next file" })).toHaveAttribute(
