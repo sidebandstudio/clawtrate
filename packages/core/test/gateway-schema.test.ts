@@ -21,8 +21,10 @@ import {
   MAX_SETTING_HELP_CHARS,
   MAX_SHOWN_SETTINGS,
   offered,
+  rangeWords,
   rowOf,
   searchSettings,
+  settingControl,
   settingProblem,
   settingsOfSchema,
   type SchemaSetting,
@@ -30,6 +32,8 @@ import {
 import {
   CANT_CHANGE_HERE,
   closedHere,
+  controlOf,
+  fitsControl,
   MAX_CHOICES,
   MAX_SETTING_LABEL_CHARS,
   MAX_SETTING_PATH_CHARS,
@@ -167,12 +171,120 @@ describe("F-623: All OpenClaw settings: the schema's settings and their kinds", 
     expect(find("browser.profile").group).toBe("browser");
   });
 
-  it("offers a control only for a switch or a choice that holds no secret and no other part writes", () => {
+  it("offers a control only for a switch, a choice or a number that holds no secret and no other part writes", () => {
     const offeredPaths = settings.filter(offered).map((each) => each.path);
-    expect(offeredPaths).toEqual(["browser.profile"]);
-    // A number, a text and a list are shown, not offered.
+    expect(offeredPaths).toEqual(["browser.profile", "agents.defaults.timeoutSeconds"]);
+    // A number under `gateway`, a text and a list are shown, not offered.
     for (const path of ["gateway.port", "messages.ackReaction", "gateway.trustedProxies"])
       expect(offered(find(path)), path).toBe(false);
+  });
+
+  it("a number outside the subtrees is offered, with the schema's own bounds and its range in words", () => {
+    const numbers = settingsOfSchema({
+      schema: {
+        type: "object",
+        properties: {
+          media: {
+            type: "object",
+            properties: {
+              maxMb: { type: "integer", minimum: 1, maximum: 500 },
+              ratio: { type: "number", exclusiveMinimum: 0, exclusiveMaximum: 1 },
+              step: { type: "integer", minimum: 0, multipleOf: 5 },
+              any: { type: "number" },
+              // A number whose schema lists its values stays a choice.
+              level: { type: "integer", enum: [1, 2, 3] },
+              apiKeyDays: { type: "integer", minimum: 1 },
+            },
+          },
+        },
+      },
+    });
+    const at = (path: string) => numbers.find((each) => each.path === path)!;
+    expect(at("media.maxMb")).toMatchObject({
+      kind: "number",
+      check: { integer: true, min: 1, max: 500 },
+    });
+    expect(at("media.ratio").check).toEqual({
+      min: 0,
+      minExclusive: true,
+      max: 1,
+      maxExclusive: true,
+    });
+    expect(at("media.level")).toMatchObject({ kind: "choice", check: { choices: [1, 2, 3] } });
+    for (const path of ["media.maxMb", "media.ratio", "media.step", "media.any"]) {
+      expect(offered(at(path)), path).toBe(true);
+      expect(changeRefusal(at(path)), path).toBeNull();
+    }
+    // A number under a key that marks a secret is not offered.
+    expect(at("media.apiKeyDays")).toMatchObject({ secret: true, kind: "listed" });
+    expect(offered(at("media.apiKeyDays"))).toBe(false);
+    expect(rangeWords(at("media.maxMb").check)).toBe("1 to 500");
+    expect(rangeWords(at("media.ratio").check)).toBe("more than 0 and less than 1");
+    expect(rangeWords(at("media.step").check)).toBe("at least 0, in steps of 5");
+    expect(rangeWords(at("media.any").check)).toBeNull();
+    // The engine's own control is the one the list keeps.
+    expect(settingControl(at("media.maxMb"))).toEqual(
+      controlOf({ type: "integer", minimum: 1, maximum: 500 }),
+    );
+    expect(rowOf(at("media.maxMb"), { value: 25, set: true }, "hot")).toMatchObject({
+      value: 25,
+      offered: true,
+    });
+  });
+
+  it("a number that isn't one the setting takes is refused before anything is sent: not a number, a fraction, each bound, an unsafe integer, a text or a boolean", () => {
+    const numbers = settingsOfSchema({
+      schema: {
+        type: "object",
+        properties: {
+          media: {
+            type: "object",
+            properties: {
+              maxMb: { type: "integer", minimum: 1, maximum: 500 },
+              ratio: { type: "number", exclusiveMinimum: 0, exclusiveMaximum: 1 },
+              step: { type: "integer", minimum: 0, multipleOf: 5 },
+              any: { type: "number" },
+            },
+          },
+        },
+      },
+    });
+    const at = (path: string) => numbers.find((each) => each.path === path)!;
+    const fits = (path: string, value: unknown) => fitsControl(settingControl(at(path))!, value);
+    expect(settingProblem(at("media.maxMb"), 25)).toBeNull();
+    expect(settingProblem(at("media.maxMb"), Number.NaN)).toBe(
+      "Use a number. Nothing was changed.",
+    );
+    expect(settingProblem(at("media.maxMb"), 2.5)).toBe("Use a whole number. Nothing was changed.");
+    expect(settingProblem(at("media.maxMb"), 0)).toBe(
+      "Use a number from 1 to 500. Nothing was changed.",
+    );
+    expect(settingProblem(at("media.maxMb"), 501)).toBe(
+      "Use a number from 1 to 500. Nothing was changed.",
+    );
+    expect(settingProblem(at("media.ratio"), 0)).toBe(
+      "Use a number that is more than 0 and less than 1. Nothing was changed.",
+    );
+    expect(settingProblem(at("media.step"), 7)).toBe(
+      "Use a number that is at least 0, in steps of 5. Nothing was changed.",
+    );
+    expect(settingProblem(at("media.any"), 2 ** 60)).toBe(
+      "Use a smaller number. Nothing was changed.",
+    );
+    expect(settingProblem(at("media.maxMb"), "25")).toBe("Use a number. Nothing was changed.");
+    expect(settingProblem(at("media.maxMb"), true)).toBe("Use a number. Nothing was changed.");
+    // The engine's test, which a change meets: each bound, exclusive ones included.
+    for (const [path, value, ok] of [
+      ["media.ratio", 0.5, true],
+      ["media.ratio", 1, false],
+      ["media.step", 10, true],
+      ["media.step", 11, false],
+      ["media.any", -3.25, true],
+      ["media.any", Number.MAX_SAFE_INTEGER + 2, false],
+      ["media.any", Number.POSITIVE_INFINITY, false],
+      ["media.any", "3", false],
+    ] as const)
+      expect(fits(path, value), `${path} ${String(value)}`).toBe(ok);
   });
 
   it("a closed choice outside the subtrees is offered, takes only its own values, and shows the schema's words without control or direction characters", () => {
@@ -227,7 +339,7 @@ describe("F-623: All OpenClaw settings: the schema's settings and their kinds", 
     expect(credentialShaped("minimal")).toBe(false);
   });
 
-  it("C. a made-up switch or choice under gateway, hooks or plugins, on no list, is offered nothing", () => {
+  it("C. a made-up switch, choice or number under gateway, hooks or plugins, on no list, is offered nothing", () => {
     for (const path of [
       "gateway.futureListener.enabled",
       "hooks.futureRelay.enabled",
@@ -236,6 +348,7 @@ describe("F-623: All OpenClaw settings: the schema's settings and their kinds", 
       for (const made of [
         { ...find("browser.profile"), path },
         { ...find("gateway.bind"), path: `${path}Mode` },
+        { ...find("agents.defaults.timeoutSeconds"), path: `${path}Count` },
       ]) {
         expect(made, made.path).toMatchObject({ secret: false, owner: null });
         expect(closedHere(made.path), made.path).toBe(true);
