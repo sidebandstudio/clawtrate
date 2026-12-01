@@ -366,6 +366,8 @@ describe("F-115: the name shown and offered for saving", () => {
     expect(cleanFileName("https:\\\\files.example\\a.pdf?key=word")).toBe("a.pdf");
     expect(cleanFileName("https:\\\\files.example/a.pdf?key=word")).toBe("a.pdf");
     expect(cleanFileName("https:/files.example/a.pdf#page")).toBe("a.pdf");
+    // A backslash inside the path is a folder separator too.
+    expect(cleanFileName("https://files.example/folder\\report.pdf")).toBe("report.pdf");
     expect(cleanFileName(`https:///${userPart}files.example/a.pdf`)).toBe("a.pdf");
     expect(cleanFileName(`https:///${userPart}files.example`)).toBe("File");
     expect(cleanFileName("\\\\files.example\\share\\notes.txt?key=word")).toBe("notes.txt");
