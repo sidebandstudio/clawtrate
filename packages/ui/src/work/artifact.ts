@@ -382,11 +382,13 @@ export const ARTIFACT_WORDS = {
   /** A table cut at its bounds, or read from a text cut before it was read. */
   tableCut: (table: Table, textCut: Preview["cut"]): string | null => {
     // A text cut before it was read holds more rows than were read, however many those are.
+    // Rows are counted under the heading, as the count beside "Filter rows" counts them.
+    const under = (records: number) => count(Math.max(records - 1, 0));
     const rows =
       textCut !== null
-        ? `${count(Math.min(table.totalRows, MAX_TABLE_ROWS))} rows`
+        ? `${under(Math.min(table.totalRows, MAX_TABLE_ROWS))} rows`
         : table.totalRows > MAX_TABLE_ROWS
-          ? `${count(MAX_TABLE_ROWS)} of ${count(table.totalRows)} rows`
+          ? `${under(MAX_TABLE_ROWS)} of ${under(table.totalRows)} rows`
           : null;
     const columns =
       table.widest > MAX_TABLE_COLUMNS
