@@ -447,7 +447,7 @@ it("F-627: the phone reads the job, requests admin, and saves in place on the re
   drawn.push(renderer);
   const find = (id: string) =>
     renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
-  const press = (id: string) => act(async () => find(id)[0]!.props.onPress());
+  const press = (id: string) => act(async () => find(id)[0]!.props.onPress({ nativeEvent: {} }));
   expect(load).toHaveBeenCalledOnce();
   expect(find("bot-job-value")[0]!.props.children).toBe(JOB);
   expect(find("bot-job-change")).toHaveLength(0);
@@ -510,23 +510,23 @@ it("F-627: Save writes nothing until the job is changed, and a masked job opens 
     drawn.push(renderer);
     const find = (id: string) =>
       renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
-    await act(async () => find("bot-job-change")[0]!.props.onPress());
+    await act(async () => find("bot-job-change")[0]!.props.onPress({ nativeEvent: {} }));
     return find;
   };
 
   const plain = await draw(JOB);
   expect(plain("bot-job-field")[0]!.props.value).toBe(JOB);
   expect(plain("bot-job-masked")).toHaveLength(0);
-  await act(async () => plain("bot-job-save")[0]!.props.onPress());
+  await act(async () => plain("bot-job-save")[0]!.props.onPress({ nativeEvent: {} }));
   expect(send).not.toHaveBeenCalled();
 
   const masked = await draw(`Posts with ${secret} each morning.`);
   expect(masked("bot-job-field")[0]!.props.value).toBe("");
   expect(masked("bot-job-masked")).toHaveLength(1);
-  await act(async () => masked("bot-job-save")[0]!.props.onPress());
+  await act(async () => masked("bot-job-save")[0]!.props.onPress({ nativeEvent: {} }));
   expect(send).not.toHaveBeenCalled();
   await act(async () => masked("bot-job-field")[0]!.props.onChangeText("Posts each morning."));
-  await act(async () => masked("bot-job-save")[0]!.props.onPress());
+  await act(async () => masked("bot-job-save")[0]!.props.onPress({ nativeEvent: {} }));
   expect(send).toHaveBeenCalledExactlyOnceWith({
     type: "setBotJob",
     botId: "test-bot",

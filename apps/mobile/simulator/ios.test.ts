@@ -3827,12 +3827,6 @@ describe("the iOS app", () => {
         { pressKey: "Enter" },
         notSee({ id: "new-bot-job-error" }),
       ]);
-      if (process.env.CLAWTRATE_IOS_SHOTS) {
-        textSize("accessibility-extra-extra-extra-large");
-        await steps("new-bot-job-largest", [scrollTo({ id: "new-bot-job" }, "DOWN")]);
-        await shoot("new-bot-job-largest");
-        textSize("large");
-      }
       await steps("new-bot-look", [
         scrollTo({ id: "creature-shellfolk" }, "DOWN"),
         tap({ id: "creature-shellfolk" }),
@@ -3910,13 +3904,7 @@ describe("the iOS app", () => {
         waitFor({ id: "bot-job-value", text: lit(changed) }),
       ]);
       expect(jobOf((await instructions()).file.content ?? "")).toBe(changed);
-      if (process.env.CLAWTRATE_IOS_SHOTS) {
-        textSize("accessibility-extra-extra-extra-large");
-        await steps("new-bot-job-settings-largest", [scrollTo({ id: "bot-job-value" }, "DOWN")]);
-        await shoot("bot-job-settings-largest");
-      }
     } finally {
-      textSize("large");
       await front.close();
     }
   });
