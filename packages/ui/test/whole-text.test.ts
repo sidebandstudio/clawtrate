@@ -454,5 +454,7 @@ describe("a person's quoted passages, drawn in part or whole (#1513)", () => {
     const head = draw(inHead);
     expect(head).not.toContain("<a ");
     expect(head).toContain('<p class="cut-quote">&gt; Quoting &quot;[x](https://example.com/x</p>');
+    // A message without a quote, drawn in part, keeps the gateway's note as before.
+    expect(draw(`Just words, cut here${GATEWAY_CUT_NOTE}`)).toContain("(truncated)");
   });
 });

@@ -301,7 +301,9 @@ export function PersonText({
   // Drawn in part, it may end inside a quote, with the gateway's note on a line of its own: the
   // note comes off (the notice under it says the rest isn't shown), so the quote cut short still
   // reads as a quote; and words that still begin as a quote, cut inside its first line, are text.
-  const inPart = cut !== undefined && !shown.whole;
+  // Only for a message that quotes: any other keeps the note as it always has.
+  const inPart =
+    cut !== undefined && !shown.whole && /^(?:\/\S[^\n]*\n\n)?> Quoting /.test(shown.text);
   const drawn =
     inPart && shown.text.endsWith(GATEWAY_CUT_NOTE)
       ? shown.text.slice(0, -GATEWAY_CUT_NOTE.length)
