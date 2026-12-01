@@ -98,6 +98,12 @@ export type Shape = {
   contextWhileRunning: boolean;
   /** A picture image_generate made arrives in a turn of the gateway's own, with its text. */
   pictureTurn: boolean;
+  /**
+   * After that turn the gateway runs one more of its own in the task, under the task's completion
+   * key alone (`image_generate:<task>:ok`): the same report with the picture taken out, and the
+   * gateway's note that it already sent it.
+   */
+  pictureSentTurn: boolean;
   /** A turn ends with a visible send of the message tool, without asking the model again. */
   messageSendEndsTurn: boolean;
   /** The pattern of the ticket in a download path `artifacts.download` issues. */
@@ -172,6 +178,7 @@ const SHAPE_2026_11_10: Omit<Shape, "version"> = {
   hiddenSpawnLabel: true,
   routineOwnerProfile: true,
   resendStoppedRefused: false,
+  pictureSentTurn: false,
 };
 
 const SHAPES: Record<OpenclawVersion, Shape> = {
@@ -214,11 +221,17 @@ const SHAPES: Record<OpenclawVersion, Shape> = {
     hiddenSpawnLabel: false,
     routineOwnerProfile: false,
     resendStoppedRefused: false,
+    pictureSentTurn: false,
   },
   "2026.11.10": { ...SHAPE_2026_11_10, version: "2026.11.10" },
   "2026.11.11": { ...SHAPE_2026_11_10, version: "2026.11.11" },
   "2026.11.12": { ...SHAPE_2026_11_10, version: "2026.11.12", resendStoppedRefused: true },
-  "2026.11.13": { ...SHAPE_2026_11_10, version: "2026.11.13", resendStoppedRefused: true },
+  "2026.11.13": {
+    ...SHAPE_2026_11_10,
+    version: "2026.11.13",
+    resendStoppedRefused: true,
+    pictureSentTurn: true,
+  },
 };
 
 /** The form of a listed version; throws for any other. */

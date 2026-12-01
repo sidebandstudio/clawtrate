@@ -58,7 +58,7 @@ import {
   HAND_OFF_HIDDEN,
   HAND_OFF_PARTNER,
 } from "./scenarios.ts";
-import { NO_REPLY_WRITTEN, startedTaskReply } from "./scripts.ts";
+import { IMAGE_READY_REPLY, NO_REPLY_WRITTEN, startedTaskReply } from "./scripts.ts";
 import { FILES_BOT, PICTURE_PATH, trailMap } from "./seed-files.ts";
 import {
   ATTACH_CODE,
@@ -4467,6 +4467,43 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
           "the picture row's blocks",
         );
         block = content[0];
+        if (shape().pictureSentTurn) {
+          // 2026.11.13 then runs one more turn of its own in the task, under the task's
+          // completion key alone: the same report with the picture taken out and a note that
+          // the gateway already sent it. The scripted bot answers it as it answers any finished
+          // image task, with no picture to name.
+          const id = `image_generate:${task}:ok`;
+          await h
+            .op("plain")
+            .waitFor(
+              "the gateway's turn after the picture",
+              (e) =>
+                ["final", "error", "aborted"].some((state) => isChat(state)(e)) &&
+                rec(e.payload).sessionKey === key &&
+                rec(e.payload).runId === id,
+              60_000,
+              view.from,
+            );
+          const after = new RunView(h.op("plain"), id, key, view.from);
+          after.expectCalls([]);
+          after.expectEnd("final", null);
+          same(
+            after.finalText().trim(),
+            IMAGE_READY_REPLY,
+            "the text of the turn after the picture",
+          );
+          const history = await h
+            .op("plain")
+            .request<{ messages: JsonRecord[] }>("chat.history", { sessionKey: key });
+          same(
+            history.messages
+              .filter((m) => m.role === "assistant" && rec(m.__openclaw).runId === id)
+              .flatMap((m) => (Array.isArray(m.content) ? (m.content as JsonRecord[]) : []))
+              .filter((part) => part.type === "image").length,
+            0,
+            "pictures in the turn after the picture",
+          );
+        }
       } else {
         // The gateway's own turn in the same task delivers the picture, named for the task.
         const done = await h
