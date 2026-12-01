@@ -107,6 +107,8 @@
   overflow: auto;
   overscroll-behavior: contain;
   padding: 12px;
+  /* Focus scrolls a slide into view with room for its ring. */
+  scroll-padding-block: 12px;
 }
 
 /* A slide's table keeps the slide's colours, not the report's muted headings. */
@@ -119,4 +121,33 @@
 
 .pptx .pptx-table th {
   font-weight: var(--weight-strong);
+}
+
+/* A slide in the pane opens larger on a click or Enter, as a picture does: its focus ring is the
+   app's, outside the card. */
+.pptx-card[role="group"] {
+  cursor: zoom-in;
+}
+
+.pptx-card[role="group"]:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 3px;
+}
+
+/* In the large view: the same card drawn wide, its text still text to select, its pictures part
+   of the slide. */
+.picture-zoom-frame > .picture-zoom-content {
+  cursor: auto;
+  user-select: text;
+}
+
+.pptx-large .pptx-card {
+  box-shadow: none;
+}
+
+.pptx-still {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
 }
