@@ -229,7 +229,9 @@ export function Composer({
   );
   const [files, setFiles] = useState<Attached[]>([]);
   // Passages from "Ask about this", sent above the words; they stay with this task and gateway.
-  const place = useMemo(() => ({ gatewayId, taskKey }), [gatewayId, taskKey]);
+  // The task's session, once its history named one: a task that later takes this key is another.
+  const sessionId = transcript?.sessionId || undefined;
+  const place = useMemo(() => ({ gatewayId, taskKey, sessionId }), [gatewayId, taskKey, sessionId]);
   const quotes = useQuotes(place);
   // A passage just added here: the field takes focus, once the pane has given the window back.
   useEffect(

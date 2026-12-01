@@ -18,6 +18,7 @@ import { composedText, leadingCommand, quotesRefusal } from "../src/Composer.tsx
 import {
   addQuote,
   bringBack,
+  dropQuotes,
   recalled,
   onQuotes,
   putQuotesBack,
@@ -189,6 +190,24 @@ describe("Ask about this", () => {
       words: "> just a line\n\nWhy?",
       quotes: [],
     });
+  });
+
+  it("lets a task's quotes go with it: deleted here, or replaced by another session with its key (#1513)", () => {
+    // Deleted here: gone at once, and a task made later with the key starts with none.
+    const place = placeOf();
+    addQuote(place, passage("one"));
+    dropQuotes(place.gatewayId, place.taskKey);
+    expect(quotesAt(place)).toEqual([]);
+    // Deleted elsewhere: the task with the same key is another session, and inherits nothing.
+    const first = { ...placeOf(), sessionId: "session-a" };
+    addQuote(first, passage("from the first"));
+    expect(texts({ ...first, sessionId: "session-b" })).toEqual([]);
+    expect(addQuote({ ...first, sessionId: "session-b" }, passage("new"))).toBe("added");
+    expect(texts({ ...first, sessionId: "session-b" })).toEqual(["new"]);
+    // Made before the history named its session, the same task keeps them once it does.
+    const early = placeOf();
+    addQuote(early, passage("early"));
+    expect(texts({ ...early, sessionId: "session-c" })).toEqual(["early"]);
   });
 
   it("keeps passages with the task and the gateway they were made in", () => {

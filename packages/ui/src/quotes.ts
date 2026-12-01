@@ -2,18 +2,27 @@
 // window's memory, per gateway and task, as a draft's words are, and shown and sent only there.
 // The gateway is named by its identity, not its address, so another gateway at the same address
 // never sees them; a reconnect to the same gateway finds them where they were, and while no
-// gateway has named itself there are none to show or send.
+// gateway has named itself there are none to show or send. They go with their task: when it is
+// deleted here, and, by the gateway's id of its session, when another task takes its key later.
 
 import { MAX_QUOTED_DRAFTS, MAX_QUOTES, splitQuotes, type Quote } from "@clawtrate/core";
 import { useCallback, useSyncExternalStore } from "react";
 
-/** Where a passage belongs: the gateway, by its identity, and the task. */
-export type QuotePlace = { gatewayId: string | null; taskKey: string };
+/**
+ * Where a passage belongs: the gateway, by its identity, the task, and the gateway's id of the
+ * task's session when its history named one: passages made in one session are never shown or sent
+ * in another that has the same key.
+ */
+export type QuotePlace = {
+  gatewayId: string | null;
+  taskKey: string;
+  sessionId?: string | undefined;
+};
 export type HeldQuote = Quote & { id: string };
 
 const NONE: readonly HeldQuote[] = [];
-/** At most `MAX_QUOTED_DRAFTS` places, each with at most `MAX_QUOTES` passages. */
-const held = new Map<string, readonly HeldQuote[]>();
+/** At most `MAX_QUOTED_DRAFTS` places, each with its session's id, when known, and its passages. */
+const held = new Map<string, { session: string | undefined; quotes: readonly HeldQuote[] }>();
 /** The composers and the shell, while they are shown. */
 const listeners = new Set<(added: QuotePlace | null) => void>();
 let made = 0;
@@ -23,8 +32,11 @@ const keyOf = (place: QuotePlace) =>
 
 function store(place: QuotePlace, quotes: readonly HeldQuote[], added: boolean): void {
   const key = keyOf(place)!;
+  const before = held.get(key);
   held.delete(key);
-  if (quotes.length > 0) held.set(key, quotes);
+  // The session's id once known, kept while the place doesn't name one.
+  const session = place.sessionId || (quotes.length > 0 ? before?.session : undefined);
+  if (quotes.length > 0) held.set(key, { session, quotes });
   // Past the bound, the place left alone longest goes.
   while (held.size > MAX_QUOTED_DRAFTS) held.delete(held.keys().next().value!);
   for (const listener of [...listeners]) listener(added ? place : null);
@@ -33,8 +45,19 @@ function store(place: QuotePlace, quotes: readonly HeldQuote[], added: boolean):
 /** The passages waiting in `place`, oldest first. */
 export const quotesAt = (place: QuotePlace): readonly HeldQuote[] => {
   const key = keyOf(place);
-  return (key && held.get(key)) || NONE;
+  const entry = key ? held.get(key) : undefined;
+  // Made in another session of a task with this key, since deleted: none of this one's.
+  if (!entry || (entry.session && place.sessionId && entry.session !== place.sessionId))
+    return NONE;
+  return entry.quotes;
 };
+
+/** The task `taskKey` on gateway `gatewayId` was deleted: its passages go with it. */
+export function dropQuotes(gatewayId: string | null, taskKey: string): void {
+  const key = keyOf({ gatewayId, taskKey });
+  if (!key || !held.delete(key)) return;
+  for (const listener of [...listeners]) listener(null);
+}
 
 /**
  * Add a passage to `place`: "added", "full" when it already holds `MAX_QUOTES`, or "nowhere" while
@@ -108,7 +131,10 @@ export function onQuotes(listener: (added: QuotePlace | null) => void): () => vo
 
 /** The passages waiting in `place`, drawn again whenever they change. */
 export function useQuotes(place: QuotePlace): readonly HeldQuote[] {
-  const { gatewayId, taskKey } = place;
-  const read = useCallback(() => quotesAt({ gatewayId, taskKey }), [gatewayId, taskKey]);
+  const { gatewayId, taskKey, sessionId } = place;
+  const read = useCallback(
+    () => quotesAt({ gatewayId, taskKey, sessionId }),
+    [gatewayId, taskKey, sessionId],
+  );
   return useSyncExternalStore(onQuotes, read, read);
 }
