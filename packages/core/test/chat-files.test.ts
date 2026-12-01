@@ -327,6 +327,49 @@ describe("F-115: the name shown and offered for saving", () => {
     expect(cleanFileName("folder/")).toBe("File");
   });
 
+  // A user part, built here so the source holds no address: made-up words only.
+  const userPart = `${["someone", "made-up-word"].join(":")}${"@"}`;
+
+  it("F-115: a name shaped like a link gives its last path segment only: its query, fragment and user part never reach the name", () => {
+    expect(cleanFileName("https://files.example/reports/report.pdf?key=made-up-word")).toBe(
+      "report.pdf",
+    );
+    expect(cleanFileName("https://files.example/reports/report.pdf#page-two")).toBe("report.pdf");
+    expect(cleanFileName(`https://${userPart}files.example/report.pdf`)).toBe("report.pdf");
+    expect(cleanFileName(`https://${userPart}files.example/a/report.pdf?key=word#page`)).toBe(
+      "report.pdf",
+    );
+    // A query that holds a path of its own is still the query.
+    expect(cleanFileName("https://files.example/report.pdf?next=/a/b/c.txt")).toBe("report.pdf");
+    // Any scheme, or none but the slashes; and a hidden character can't hide the start.
+    expect(cleanFileName("s3://bucket/runs/notes.txt?sig=made-up-word")).toBe("notes.txt");
+    expect(cleanFileName("//files.example/notes.txt?key=word")).toBe("notes.txt");
+    expect(cleanFileName("\u200Bhttps://files.example/notes.txt?key=word")).toBe("notes.txt");
+    // Decoded where that names no folder.
+    expect(cleanFileName("https://files.example/trail%20report.pdf")).toBe("trail report.pdf");
+    expect(cleanFileName("https://files.example/a%2Fb.pdf")).toBe("a%2Fb.pdf");
+    expect(cleanFileName("https://files.example/bad%E0.pdf")).toBe("bad%E0.pdf");
+  });
+
+  it("F-115: an encoded ? or # in a file's own name is its name, never a query's start", () => {
+    expect(cleanFileName("https://files.example/what%3F.pdf?key=word")).toBe("what?.pdf");
+    expect(cleanFileName("https://files.example/item%231.txt#top")).toBe("item#1.txt");
+  });
+
+  it("F-115: a link with no path names no file: never its host or its user part", () => {
+    expect(cleanFileName(`https://${userPart}files.example`)).toBe("File");
+    expect(cleanFileName(`https://${userPart}files.example?key=word`)).toBe("File");
+    expect(cleanFileName("https://files.example/")).toBe("File");
+  });
+
+  it("F-115: a plain file name that holds a ? or # keeps it", () => {
+    expect(cleanFileName("what? notes.txt")).toBe("what? notes.txt");
+    expect(cleanFileName("item #1.txt")).toBe("item #1.txt");
+    expect(cleanFileName("folder/plan?v2.md")).toBe("plan?v2.md");
+    // A name that only mentions a scheme is not shaped like a link.
+    expect(cleanFileName("notes on https.txt")).toBe("notes on https.txt");
+  });
+
   it(`F-115: a long name is cut to ${MAX_FILE_NAME_BYTES} UTF-8 bytes between characters, with its extension kept`, () => {
     const bytes = utf8Length;
     const cut = cleanFileName(`${"a".repeat(400)}.pdf`);
