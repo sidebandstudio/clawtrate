@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { jobOf, withJob } from "../packages/core/src/bot-job.ts";
 import { openInstance, openOperator } from "../tools/dev-gateway/src/cli.ts";
 import type { OperatorSession } from "../tools/dev-gateway/src/operator.ts";
 import { ACCOUNTS, test } from "./accounts-instance.ts";
@@ -22,6 +23,7 @@ const NAME = `Wren ${STAMP}`;
 const PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const SOUL = "Patient and practical.\n";
+const JOB = "Keeps the garden notes and says when to water.";
 
 // The gateway's answers are read loosely here, as JSON.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -161,6 +163,14 @@ test("F-049: a read-only page exports a bot to a file holding exactly what it sh
     content: SOUL,
     ...(soul.missing ? { expectedMissing: true } : { expectedHash: soul.hash }),
   });
+  // What it's for, where New bot keeps it: the top of its AGENTS.md.
+  const start = await fileOf(side, agentId, "AGENTS.md");
+  await request(side, "agents.files.set", {
+    agentId,
+    name: "AGENTS.md",
+    content: withJob(String(start.content ?? ""), JOB),
+    expectedHash: start.hash,
+  });
   const row = page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${NAME}\\b`) });
   await expect
     .poll(
@@ -201,9 +211,12 @@ test("F-049: a read-only page exports a bot to a file holding exactly what it sh
   const agents = await fileOf(side, agentId, "AGENTS.md");
   expect(sha(exported.bot.instructions["AGENTS.md"])).toBe(agents.hash);
   expect(exported.bot.instructions["SOUL.md"]).toBe(SOUL);
+  // The job as the file's own field.
+  expect(exported.bot.job).toBe(JOB);
   expect(Object.keys(exported.bot).sort()).toEqual([
     "effort",
     "instructions",
+    "job",
     "label",
     "model",
     "name",
@@ -246,6 +259,7 @@ test("F-265: the file is imported on a second gateway after the review, each set
     buffer: Buffer.from(JSON.stringify(exported)),
   });
   await expect(dialog.getByRole("heading", { name: `Add ${NAME}?` })).toBeVisible();
+  await expect(dialog.getByRole("textbox", { name: "What is it for?" })).toHaveValue(JOB);
   await expect(dialog.getByTestId("import-rows")).toContainText("Settings · 3 to write", {
     timeout: 30_000,
   });
@@ -267,4 +281,6 @@ test("F-265: the file is imported on a second gateway after the review, each set
     sha(exported!.bot.instructions["AGENTS.md"]),
   );
   expect((await fileOf(side, made!.id, "SOUL.md")).hash).toBe(sha(SOUL));
+  // Its job, read back from the second gateway.
+  expect(jobOf(String((await fileOf(side, made!.id, "AGENTS.md")).content ?? ""))).toBe(JOB);
 });
