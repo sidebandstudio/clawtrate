@@ -71,7 +71,7 @@ for (const size of [WIDE, PHONE]) {
       await open(page);
       await show(page, "gauge-log.xlsx", "xlsx");
       await expect(reader(page).getByTestId("artifact-cut")).toHaveText(
-        "This preview shows the first 499 of 639 rows, the most it shows; Download and Copy give the whole file.",
+        "This preview shows the first 499 of 639 rows, the most it shows; Download gives the whole file.",
       );
       await expect(page).toHaveScreenshot(`sheet-cut-dark-${size.name}.png`);
     });
@@ -103,8 +103,11 @@ test.describe("spreadsheet behaviour", () => {
     await about.click();
     // Arrows move between the sheets, as between Preview and Source.
     await sheets(page).getByRole("tab", { name: "Costs" }).focus();
+    // The sheet shown is the tabs' panel, named by the tab chosen.
+    await expect(reader(page).getByRole("tabpanel", { name: "Costs" })).toBeVisible();
     await page.keyboard.press("ArrowRight");
     await expect(sheets(page).getByRole("tab", { name: "Hours" })).toBeFocused();
+    await expect(reader(page).getByRole("tabpanel", { name: "Hours" })).toBeVisible();
     await expect(sheets(page).getByRole("tab", { name: "Hours" })).toHaveAttribute(
       "aria-selected",
       "true",

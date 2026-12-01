@@ -1331,3 +1331,42 @@
 .artifact-cut {
   margin: 0 4px 12px;
 }
+
+/* "Ask about this" (#1370): by the text selected in a file the bot handed over, placed in the
+   reader by the selection's own box. */
+/* Where the action is placed from: a positioned line of no height after the reader's body, so the
+   reader itself stays unpositioned and nothing else in it is placed against it. */
+.ask-anchor {
+  position: relative;
+  display: block;
+  height: 0;
+}
+
+/* The action stands on a plate of the pane's own colour, a modest corner and 4px of room: the
+   text it stands over never shows at the button's round ends. The note at the bound takes its place. */
+.ask-plate,
+.ask-note {
+  position: absolute;
+  z-index: 2;
+}
+
+.ask-plate {
+  display: flex;
+  padding: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-pane);
+}
+
+.ask-about-this,
+.ask-note {
+  box-shadow: var(--shadow-raised);
+}
+
+.ask-note {
+  max-width: min(320px, calc(100% - 16px));
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  font-size: var(--text-sm);
+}

@@ -113,53 +113,54 @@
       - tab "Costs" [selected]
       - tab "Hours"
     - paragraph: Formulas are shown as their saved results. This preview leaves out its charts and hidden sheets.
-    - textbox "Filter rows"
-    - status: 4 rows
-    - button "Copy table"
-    - grid "trail-budget.xlsx, Costs":
-      - rowgroup:
-        - row "Item Count Cost Ordered Share Paid":
-          - columnheader "Item":
-            - button "Item"
-          - columnheader "Count":
-            - button "Count"
-          - columnheader "Cost":
-            - button "Cost"
-          - columnheader "Ordered":
-            - button "Ordered"
-          - columnheader "Share":
-            - button "Share"
-          - columnheader "Paid":
-            - button "Paid"
-      - rowgroup:
-        - row "Boards 2 64 2026-05-15 59.4% TRUE":
-          - gridcell "Boards"
-          - gridcell "2"
-          - gridcell "64"
-          - gridcell "2026-05-15"
-          - gridcell "59.4%"
-          - gridcell "TRUE"
-        - row "Rail screws 12 9.6 2026-05-16 8.9% FALSE":
-          - gridcell "Rail screws"
-          - gridcell "12"
-          - gridcell "9.6"
-          - gridcell "2026-05-16"
-          - gridcell "8.9%"
-          - gridcell "FALSE"
-        - row "Sign 1 38 2026-05-22 35.3% TRUE":
-          - gridcell "Sign"
-          - gridcell "1"
-          - gridcell "38"
-          - gridcell "2026-05-22"
-          - gridcell "35.3%"
-          - gridcell "TRUE"
-        - 'row "Total 15 111.6 #DIV/0!"':
-          - gridcell "Total"
-          - gridcell "15"
-          - gridcell "111.6"
-          - gridcell
-          - gridcell "#DIV/0!"
-          - gridcell
-    - status
+    - tabpanel "Costs":
+      - textbox "Filter rows"
+      - status: 4 rows
+      - button "Copy table"
+      - grid "trail-budget.xlsx, Costs":
+        - rowgroup:
+          - row "Item Count Cost Ordered Share Paid":
+            - columnheader "Item":
+              - button "Item"
+            - columnheader "Count":
+              - button "Count"
+            - columnheader "Cost":
+              - button "Cost"
+            - columnheader "Ordered":
+              - button "Ordered"
+            - columnheader "Share":
+              - button "Share"
+            - columnheader "Paid":
+              - button "Paid"
+        - rowgroup:
+          - row "Boards 2 64 2026-05-15 59.4% TRUE":
+            - gridcell "Boards"
+            - gridcell "2"
+            - gridcell "64"
+            - gridcell "2026-05-15"
+            - gridcell "59.4%"
+            - gridcell "TRUE"
+          - row "Rail screws 12 9.6 2026-05-16 8.9% FALSE":
+            - gridcell "Rail screws"
+            - gridcell "12"
+            - gridcell "9.6"
+            - gridcell "2026-05-16"
+            - gridcell "8.9%"
+            - gridcell "FALSE"
+          - row "Sign 1 38 2026-05-22 35.3% TRUE":
+            - gridcell "Sign"
+            - gridcell "1"
+            - gridcell "38"
+            - gridcell "2026-05-22"
+            - gridcell "35.3%"
+            - gridcell "TRUE"
+          - 'row "Total 15 111.6 #DIV/0!"':
+            - gridcell "Total"
+            - gridcell "15"
+            - gridcell "111.6"
+            - gridcell
+            - gridcell "#DIV/0!"
+            - gridcell
+      - status
   - status
 - status
