@@ -1892,7 +1892,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       const queued = await h.wait(new RunView(h.op("plain"), params.idempotencyKey, key, from));
       queued.expectCalls([]);
       queued.expectEnd("aborted", null);
-      // Stopped before it ran: 2026.11.12 refuses the id; earlier versions answer the first send.
+      // Stopped before it ran: 2026.11.12 and later refuse the id; earlier versions answer the first send.
       const stopped = await send();
       if (shape().resendStoppedRefused) {
         const error = "error" in stopped ? stopped.error : {};
