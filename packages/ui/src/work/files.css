@@ -635,6 +635,14 @@
   font-weight: var(--weight-medium);
 }
 
+/* A file's name can be long and unbroken: it wraps where it must, never out of its box. */
+.compare-title,
+.compare-sides p,
+.compare-choice-name,
+.compare-choice-facts {
+  overflow-wrap: anywhere;
+}
+
 .compare-sides {
   display: flex;
   flex-direction: column;
@@ -678,6 +686,7 @@
   align-items: flex-start;
   gap: 2px;
   width: 100%;
+  min-width: 0;
   padding: 8px 12px;
   border: 0;
   border-radius: var(--radius-md);

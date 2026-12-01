@@ -2,7 +2,12 @@
 // inside a changed line, the long unchanged stretches folded, the count, two files that are the
 // same, every bound of the comparison, and text that looks like markup staying text.
 
-import { MAX_COMPARE_CHARS, MAX_COMPARE_LINES, MAX_COMPARE_WORK } from "@clawtrate/core";
+import {
+  MAX_COMPARE_CHARS,
+  MAX_COMPARE_LINES,
+  MAX_COMPARE_MARKS,
+  MAX_COMPARE_WORK,
+} from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -14,6 +19,7 @@ import {
   folded,
   foldWords,
   FOLD_CONTEXT,
+  visibleText,
   type Row,
 } from "../src/work/compare.ts";
 import { COMPARE_WORDS, CompareLines } from "../src/work/ReaderCompare.tsx";
@@ -100,7 +106,12 @@ describe("#1370 F-638: two text files compared line by line", () => {
     expect(compareTexts(half, `${half.slice(1)}y`).status).not.toBe("too-long");
     expect(compareTexts(half, `${half}y`).status).toBe("too-long");
     // Steps: two files with nothing in common take the most; past the work it stops.
-    const limits = { lines: MAX_COMPARE_LINES, chars: MAX_COMPARE_CHARS, work: 1_000 };
+    const limits = {
+      lines: MAX_COMPARE_LINES,
+      chars: MAX_COMPARE_CHARS,
+      work: 1_000,
+      marks: MAX_COMPARE_MARKS,
+    };
     expect(compareTexts(lines(40), lines(40, "row"), limits).status).toBe("too-different");
     expect(compareTexts(lines(10), lines(10, "row"), limits).status).toBe("compared");
     expect(compareTexts(lines(2_000), lines(2_000, "row")).status).toBe("too-different");
@@ -120,6 +131,49 @@ describe("#1370 F-638: two text files compared line by line", () => {
     expect(html).not.toMatch(/<script|<img|<p>/);
     expect(html).toContain("&lt;script&gt;");
     expect(html).toContain("&lt;img src=");
+  });
+
+  it("F-638: the words marked inside changed lines stay within MAX_COMPARE_MARKS for the whole comparison; past them a line is marked whole, and one sentence says so", () => {
+    expect(MAX_COMPARE_MARKS).toBe(2_000);
+    // Two files of 1,600 lines: every other line the same, the rest each with 32 changed words.
+    const file = (letter: string) =>
+      Array.from({ length: 1_600 }, (_, at) =>
+        at % 2 === 1 ? `keep ${at}` : `${`${letter} ! `.repeat(16)}${at}`,
+      ).join("\n");
+    const result = compared(file("A"), file("B"));
+    expect(result.marksCut).toBe(true);
+    const pieces = result.rows.reduce(
+      (sum, row) => sum + (row.kind === "same" ? 0 : (row.parts?.length ?? 0)),
+      0,
+    );
+    expect(pieces).toBeLessThanOrEqual(MAX_COMPARE_MARKS);
+    const html = renderToStaticMarkup(createElement(CompareLines, { rows: result.rows }));
+    expect((html.match(/<(del|ins)>/g) ?? []).length).toBeLessThanOrEqual(MAX_COMPARE_MARKS);
+    // Every changed line is still there, marked whole past the bound.
+    expect([result.added, result.removed]).toEqual([800, 800]);
+    expect(COMPARE_WORDS.marksCut).toBe(
+      "Past the first changes, a changed line is marked whole, not word by word.",
+    );
+    // A small comparison marks every word it can.
+    expect(compared("a b c", "a x c").marksCut).toBe(false);
+  });
+
+  it("F-638: a character that turns the text's direction is shown as its code, in lines, in marked words and in names; the comparison is of the text as it came", () => {
+    const result = compared("\u202EABC DEF", "\u202EABC XYZ");
+    const html = renderToStaticMarkup(createElement(CompareLines, { rows: result.rows }));
+    expect(html).not.toContain("\u202E");
+    expect(html).toContain("⟨U+202E⟩");
+    expect(visibleText("notes\u2067.md\u200F")).toBe("notes⟨U+2067⟩.md⟨U+200F⟩");
+    expect(COMPARE_WORDS.side("+", "a\u202Eb.md", null)).toBe("+ a⟨U+202E⟩b.md");
+    // The rows keep the text itself.
+    expect(result.rows.some((row) => row.text.startsWith("\u202E"))).toBe(true);
+  });
+
+  it("F-638: two files whose lines are the same and differ only in how the last one ends say so, not 0 added and 0 removed", () => {
+    expect(compareTexts("same", "same\n")).toEqual({ status: "line-ends" });
+    expect(COMPARE_WORDS.lineEnds).toBe(
+      "These two files have the same lines; only how the last one ends differs.",
+    );
   });
 
   it("F-638: the files offered: the same name first, then the rest, each newest first; none is chosen", () => {

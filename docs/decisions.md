@@ -246,6 +246,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_CANVAS_SIDE` 4,096: the longest side, in pixels, of one drawn page of a PDF a bot handed over
   - `MAX_COMPARE_CHARS` 262,144: characters of two handed-over text files compared line by line, both together; past them they are not compared, and one sentence says so
   - `MAX_COMPARE_LINES` 5,000: lines of two handed-over text files compared line by line, both together; past them they are not compared, and one sentence says so
+  - `MAX_COMPARE_MARKS` 2,000: pieces of changed lines a comparison of two handed-over text files draws word by word, all its lines together; past them a changed line is marked whole, and one sentence says so
   - `MAX_COMPARE_WORK` 2,000,000: steps one comparison of two handed-over text files may take, its lines and the words inside changed lines together; past them it stops, and one sentence says the files are too different to compare
   - `MAX_COPY_CELLS` 50,000: cells one copy from a table open in the Work pane takes, a range of cells or the rows shown as a Markdown table; past them nothing is copied and one line says so
   - `MAX_DOCX_BLOCKS` 5,000: headings, paragraphs, list items, tables and page breaks of a Word document a bot handed over that the Work pane draws

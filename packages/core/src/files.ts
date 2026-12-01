@@ -553,6 +553,11 @@ export const MAX_COMPARE_LINES = 5_000;
  */
 export const MAX_COMPARE_WORK = 2_000_000;
 /**
+ * The most pieces of changed lines a comparison draws word by word, all its lines together:
+ * past them a changed line is marked whole, and one sentence says so (F-638).
+ */
+export const MAX_COMPARE_MARKS = 2_000;
+/**
  * The most characters of a PDF's text a search in it keeps, all its pages together: past them no
  * more pages are read, and the search says which pages it covers.
  */

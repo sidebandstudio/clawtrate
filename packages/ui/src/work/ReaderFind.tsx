@@ -233,13 +233,21 @@ function ReaderFindBar({
     [bodyRef],
   );
 
-  // The text is drawn again (its colours arrive, Preview and Source change): find again in it.
+  // The text is drawn again (its colours arrive, Preview and Source change): find again in it. A
+  // new root (a comparison opened or closed) is searched at once: the matches of the old one go.
   useEffect(() => {
     const body = bodyRef.current;
     if (!body) return;
+    let live = true;
+    queueMicrotask(() => {
+      if (live && queryRef.current) search(queryRef.current);
+    });
     const observer = new MutationObserver(() => search(queryRef.current));
     observer.observe(body, { childList: true, characterData: true, subtree: true });
-    return () => observer.disconnect();
+    return () => {
+      live = false;
+      observer.disconnect();
+    };
   }, [bodyRef, search]);
 
   // Mark every match, the current one more strongly, and bring the current one into view.

@@ -6,7 +6,12 @@
 // arithmetic over strings, so every rule can be held without a browser. Text stays text: nothing
 // here parses, renders or fetches anything.
 
-import { MAX_COMPARE_CHARS, MAX_COMPARE_LINES, MAX_COMPARE_WORK } from "@clawtrate/core";
+import {
+  MAX_COMPARE_CHARS,
+  MAX_COMPARE_LINES,
+  MAX_COMPARE_MARKS,
+  MAX_COMPARE_WORK,
+} from "@clawtrate/core";
 
 /** A piece of a changed line: the same in both files, or only in this one. */
 export type Part = { text: string; changed: boolean };
@@ -20,18 +25,28 @@ export type Row =
 
 export type Comparison =
   | { status: "same" }
+  /** The same lines, only the end of the last one differs (a line break, or none). */
+  | { status: "line-ends" }
   /** Past the lines or the characters the comparison takes. */
   | { status: "too-long" }
   /** Past the steps the comparison may take: the files differ too much to compare. */
   | { status: "too-different" }
-  | { status: "compared"; rows: Row[]; added: number; removed: number };
+  | {
+      status: "compared";
+      rows: Row[];
+      added: number;
+      removed: number;
+      /** Past `MAX_COMPARE_MARKS` pieces, the changed lines after are marked whole. */
+      marksCut: boolean;
+    };
 
-export type CompareLimits = { lines: number; chars: number; work: number };
+export type CompareLimits = { lines: number; chars: number; work: number; marks: number };
 
 export const COMPARE_LIMITS: CompareLimits = {
   lines: MAX_COMPARE_LINES,
   chars: MAX_COMPARE_CHARS,
   work: MAX_COMPARE_WORK,
+  marks: MAX_COMPARE_MARKS,
 };
 
 /** A text's lines: its line ends as the reader draws them, `\n`, and no empty line after the last. */
@@ -181,6 +196,8 @@ export function compareTexts(
   const a = linesOf(first);
   const b = linesOf(second);
   if (a.length + b.length > limits.lines) return { status: "too-long" };
+  if (a.length === b.length && a.every((line, at) => line === b[at]))
+    return { status: "line-ends" };
   const budget = { left: limits.work };
   const [left, right] = numbered(a, b);
   const steps = editScript(left!, right!, budget);
@@ -191,6 +208,9 @@ export function compareTexts(
   let added = 0;
   let removed = 0;
   let at = 0;
+  // The pieces drawn word by word so far: past the bound, a changed line is marked whole.
+  let marks = 0;
+  let marksCut = false;
   while (at < steps.length) {
     if (steps[at] === "same") {
       rows.push({ kind: "same", text: a[i]!, left: ++i, right: ++j });
@@ -206,20 +226,25 @@ export function compareTexts(
       else into.push({ kind: "added", text: b[j]!, right: ++j, parts: null });
       at += 1;
     }
-    for (let pair = 0; pair < Math.min(out.length, into.length); pair += 1) {
+    for (let pair = 0; pair < Math.min(out.length, into.length) && !marksCut; pair += 1) {
       const was = out[pair] as Extract<Row, { kind: "removed" }>;
       const now = into[pair] as Extract<Row, { kind: "added" }>;
       const words = changedWords(was.text, now.text, budget);
-      if (words) {
-        was.parts = words.removed;
-        now.parts = words.added;
+      if (!words) continue;
+      const pieces = words.removed.length + words.added.length;
+      if (marks + pieces > limits.marks) {
+        marksCut = true;
+        break;
       }
+      marks += pieces;
+      was.parts = words.removed;
+      now.parts = words.added;
     }
     removed += out.length;
     added += into.length;
     rows.push(...out, ...into);
   }
-  return { status: "compared", rows, added, removed };
+  return { status: "compared", rows, added, removed, marksCut };
 }
 
 /** A stretch of unchanged lines folded away, to be opened. */
@@ -281,3 +306,17 @@ export function compareChoices<T extends { file: { name: string }; sentAt: numbe
     rest: others.filter((each) => each.file.name !== name).sort(newest),
   };
 }
+
+/** Characters that turn the direction text is drawn in, shown as what they are. */
+const DIRECTION_CONTROLS = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+
+/**
+ * Text as the comparison draws it: a character that would turn the direction of what follows is
+ * shown as its code (`⟨U+202E⟩`), so a line is drawn as the text it is and what changed shows as
+ * it is. The comparison itself is made of the text as it came.
+ */
+export const visibleText = (text: string): string =>
+  text.replace(
+    DIRECTION_CONTROLS,
+    (control) => `⟨U+${control.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}⟩`,
+  );

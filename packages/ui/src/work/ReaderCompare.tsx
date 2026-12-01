@@ -15,6 +15,7 @@ import {
   countWords,
   folded,
   foldWords,
+  visibleText,
   type Comparison,
   type Part,
   type Row,
@@ -26,20 +27,22 @@ import { steppedRequest, type Handed } from "./reader-steps.ts";
 export const COMPARE_WORDS = {
   action: "Compare with…",
   actionLabel: (name: string) => `Compare ${name} with another file`,
-  choose: (name: string) => `Choose a file to compare with ${name}`,
-  sameName: (name: string) => `Named ${name}`,
+  choose: (name: string) => `Choose a file to compare with ${visibleText(name)}`,
+  sameName: (name: string) => `Named ${visibleText(name)}`,
   others: "Other files",
   cancel: "Cancel",
   close: "Close comparison",
   swap: "Swap",
-  reading: (name: string) => `Reading ${name}…`,
+  reading: (name: string) => `Reading ${visibleText(name)}…`,
   same: "These two files are the same.",
+  lineEnds: "These two files have the same lines; only how the last one ends differs.",
+  marksCut: "Past the first changes, a changed line is marked whole, not word by word.",
   tooLong: "These files are too long to compare line by line.",
   tooDifferent: "These files are too different to compare line by line.",
-  notText: (name: string) => `${name} isn't text, so it can't be compared.`,
-  failed: (name: string) => `${name} couldn't be read.`,
+  notText: (name: string) => `${visibleText(name)} isn't text, so it can't be compared.`,
+  failed: (name: string) => `${visibleText(name)} couldn't be read.`,
   side: (sign: "−" | "+", name: string, sentAt: number | null) =>
-    `${sign} ${name}${sentAt === null ? "" : `, sent ${stampTime(sentAt)}`}`,
+    `${sign} ${visibleText(name)}${sentAt === null ? "" : `, sent ${stampTime(sentAt)}`}`,
   legend: "Lines only in the first file are marked −, lines only in the second +.",
 } as const;
 
@@ -207,7 +210,7 @@ export function ReaderCompare({
       className="reader-compare"
       ref={rootRef}
       tabIndex={-1}
-      aria-label={`${first.name} and ${second.name}, compared`}
+      aria-label={`${visibleText(first.name)} and ${visibleText(second.name)}, compared`}
       data-testid="compare"
     >
       <div className="compare-sides">
@@ -220,6 +223,11 @@ export function ReaderCompare({
             {countWords(result.added, result.removed)}
             <span className="visually-hidden">. {COMPARE_WORDS.legend}</span>
           </p>
+          {result.marksCut && (
+            <p className="reader-why" data-testid="compare-marks-cut">
+              {COMPARE_WORDS.marksCut}
+            </p>
+          )}
           {bar}
           <CompareLines rows={result.rows} />
         </>
@@ -228,9 +236,11 @@ export function ReaderCompare({
           <p className="reader-why" role="status" data-testid="compare-sentence">
             {result.status === "same"
               ? COMPARE_WORDS.same
-              : result.status === "too-long"
-                ? COMPARE_WORDS.tooLong
-                : COMPARE_WORDS.tooDifferent}
+              : result.status === "line-ends"
+                ? COMPARE_WORDS.lineEnds
+                : result.status === "too-long"
+                  ? COMPARE_WORDS.tooLong
+                  : COMPARE_WORDS.tooDifferent}
           </p>
           {bar}
         </>
@@ -248,7 +258,7 @@ function Choice({ choice, onChoose }: { choice: Handed; onChoose: (choice: Hande
   return (
     <li>
       <button type="button" className="compare-choice" onClick={() => onChoose(choice)}>
-        <span className="compare-choice-name">{file.name}</span>
+        <span className="compare-choice-name">{visibleText(file.name)}</span>
         <span className="compare-choice-facts">{facts.join(" · ")}</span>
       </button>
     </li>
@@ -310,9 +320,13 @@ function Line({ row }: { row: Row }) {
         )}
         {parts
           ? parts.map((part, at) =>
-              part.changed ? <Mark key={at}>{part.text}</Mark> : <span key={at}>{part.text}</span>,
+              part.changed ? (
+                <Mark key={at}>{visibleText(part.text)}</Mark>
+              ) : (
+                <span key={at}>{visibleText(part.text)}</span>
+              ),
             )
-          : row.text}
+          : visibleText(row.text)}
       </span>
     </div>
   );
