@@ -1,6 +1,6 @@
 // "Ask about this" in a PDF (#1370): text selected in a page of the made-up 40-page field guide
 // (apps/desktop/src/fixture/bot-guide.ts) quotes with its page; across two pages, with both; and a
-// page let go under the selection while the person scrolls keeps the passage they selected. Dark,
+// page let go under the selection while the person scrolls keeps its text, and so the passage. Dark,
 // at 1440 and phone width, on a connection that can send.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
@@ -126,13 +126,18 @@ test.describe("ask about a pdf behaviour", () => {
     await select(page, 2, DOUBLE.slice(0, 14), 3, "3. Water");
     await action(page).click();
     await expect(chips(page).first().locator(":scope > span")).toHaveText("pages 2–3");
+    // The message field takes focus, as after any quote; the next selection is made after that.
+    await expect(page.getByTestId("composer-input")).toBeFocused();
 
-    // One on page 2, then far away: page 2 gives its text back under the selection, and the
-    // browser's selection is left with nothing of the passage in it.
+    // One on page 2, then far away: page 2 gives its pixels back and, under the selection, keeps
+    // its text, so the passage is the same when it comes back into view.
     await select(page, 2, "Blazes are painted", 2, "A double blaze");
     await expect(action(page)).toBeVisible();
     await goTo(page, 30, "30. ");
-    await expect(pdfPage(page, 2).locator(".pdf-text span")).toHaveCount(0, { timeout: 20_000 });
+    await expect(pdfPage(page, 2).locator("canvas")).toHaveJSProperty("width", 0, {
+      timeout: 20_000,
+    });
+    await expect(pdfPage(page, 2).locator(".pdf-text")).toContainText("Blazes are painted");
     // Out of sight, the action is not shown; back at page 2, it is, with the passage selected.
     await expect(action(page)).toHaveCount(0);
     await goTo(page, 2, BLAZES);
