@@ -39,12 +39,15 @@ import { OPEN_TASK } from "./data.ts";
 // than the pane draws, for the sentence that says what it shows of each.
 // `artifact-kinds` instead adds an answer with a table, JSON, an SVG, a recording and a video, and
 // the states of each (`bot-kinds.ts`).
+// `artifact-read` instead adds an answer with a long script, a text of long lines, a report, a
+// picture and a page, for Find and Wrap lines in the reader (F-629, F-630).
 export const BOT_FILE_SCENES = [
   "bot-files",
   "artifact-table",
   "artifact-pane",
   "artifact-limits",
   "artifact-kinds",
+  "artifact-read",
 ] as const;
 export type BotFileScene = (typeof BOT_FILE_SCENES)[number];
 
@@ -71,6 +74,11 @@ const MAP = "artifact_managed_media_5a6b7c8d-9e0f-4a1b-c2d3-4e5f6a7b8c9d";
 const TONE = "artifact_managed_media_6b7c8d9e-0f1a-4b2c-d3e4-5f6a7b8c9d0e";
 const CLIP = "artifact_managed_media_7c8d9e0f-1a2b-4c3d-e4f5-6a7b8c9d0e1f";
 const READINGS = "artifact_managed_media_8d9e0f1a-2b3c-4d4e-f5a6-7b8c9d0e1f2a";
+const STATS = "artifact_managed_media_9e0f1a2b-3c4d-4e5f-a6b7-8c9d0e1f2a3b";
+const TRIP = "artifact_managed_media_0f1a2b3c-4d5e-4f6a-b7c8-9d0e1f2a3b4c";
+const TRIP_REPORT = "artifact_managed_media_1a2b3c4d-5e6f-4a7b-c8d9-0e1f2a3b4c5d";
+const RIDGE_PICTURE = "artifact_managed_media_2b3c4d5e-6f7a-4b8c-d9e0-1f2a3b4c5d6e";
+const RIDGE_PAGE = "artifact_managed_media_3c4d5e6f-7a8b-4c9d-e0f1-2a3b4c5d6e7f";
 
 /** A made-up PDF of `count` small pages, each with one line naming it. */
 export function manyPagesPdf(count: number): string {
@@ -117,6 +125,81 @@ export const PANE_REPORT =
   "# Disk report\n\nThe volume is **82% full**. The largest folders:\n\n- `cache/` 41 GB\n- `logs/` 12 GB\n\nClearing the cache frees most of it.\n";
 export const PANE_SCRIPT =
   '# Free space by folder, largest first.\nimport shutil\nfrom pathlib import Path\n\n\ndef sizes(root: Path) -> list[tuple[str, int]]:\n    """Each folder under root and its size in bytes."""\n    out = []\n    for folder in root.iterdir():\n        if folder.is_dir():\n            out.append((folder.name, sum(f.stat().st_size for f in folder.rglob("*"))))\n    return sorted(out, key=lambda pair: pair[1], reverse=True)\n\n\nprint(shutil.disk_usage("/").free // 1_000_000_000, "GB free")\n';
+
+/** The read scene's script: long, with "elevation" through it and one line past the pane. */
+export const READ_SCRIPT = [
+  "# Totals for each leg of the ridge loop, from the logger's readings.",
+  "from dataclasses import dataclass",
+  "from statistics import mean",
+  "",
+  "",
+  "@dataclass",
+  "class Reading:",
+  "    km: float",
+  "    elevation: float",
+  "    minutes: float",
+  "",
+  "",
+  ...Array.from({ length: 12 }, (_, leg) => [
+    `def leg_${leg + 1}(readings: list[Reading]) -> dict[str, float]:`,
+    `    """Leg ${leg + 1}: distance, climb and pace."""`,
+    "    climb = sum(",
+    "        max(0.0, b.elevation - a.elevation) for a, b in zip(readings, readings[1:])",
+    "    )",
+    "    return {",
+    '        "km": readings[-1].km - readings[0].km,',
+    '        "climb_m": climb,',
+    `        "pace": mean(r.minutes for r in readings) * ${leg + 2},`,
+    "    }",
+    "",
+    "",
+  ]).flat(),
+  'LEGS = ["Lake", "Pine gap", "Ridge", "Saddle", "Summit", "Scree", "Long descent", "Creek", "Meadow", "Old road", "Car park", "Lake again"]  # every stop on the loop, in order',
+  "",
+  'print("Done:", len(LEGS), "legs")',
+  "",
+].join("\n");
+
+/** The read scene's notes: a few long lines, each a paragraph. */
+export const READ_NOTES = [
+  "Trip notes, ridge loop, second weekend.",
+  "",
+  "Saturday: we left the lake car park at seven and took the pine gap path, which is steeper than the map suggests for the first two kilometres, then levels out along the old fire road until the ridge turn-off by the water tank.",
+  "The ridge itself is wide and easy for most of its length, but the last section before the saddle is loose scree, so poles help, and it is worth waiting for the morning cloud to lift before crossing it.",
+  "Sunday: the long descent to the creek took longer than planned because of the mud below the meadow; the creek was low enough to cross on the stones, and the old road back to the car park was dry.",
+  "",
+  "Next time: start earlier, carry two litres each, and check the forecast for wind on the ridge.",
+  "",
+].join("\n");
+
+/** The read scene's report: headings, a list and a fenced block, with "ridge" through it. */
+export const READ_REPORT = [
+  "# Ridge loop report",
+  "",
+  "Two days, **31 km**, and 1,420 m of climb. The ridge was the best part.",
+  "",
+  "## Legs",
+  "",
+  "- Lake to pine gap: 6 km, steady climb",
+  "- Pine gap to the ridge: 9 km along the old fire road",
+  "- Ridge to the saddle: 4 km, loose at the end",
+  "- Saddle back to the lake: 12 km, mostly downhill",
+  "",
+  "## Totals",
+  "",
+  "```python",
+  'print("ridge", 31, "km")',
+  "```",
+  "",
+  "Next time we would camp on the ridge and see the sunrise.",
+  "",
+].join("\n");
+
+/** A made-up picture of a ridge, 96 by 64 pixels. */
+const RIDGE_PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAGAAAABACAIAAABqVuVZAAAAoElEQVR42u3Q0QmAIBQAQDcpGqTdW6Y5+i5CQrL0eXATXJrmhYykQJAgQYIECRIkCEGCBAkSJEiQIAQJEiRIkCBBghB0su7bRdKRl3QMGlTWETborY4gQfU6ugz6sqODoH87mgtqrePnoPY7Pg3qsaNiUIyO14KidhQGjdPxKGjkjpsgBYIECRIkSJAgQQgSJEiQIEGCBCFIkCBBggRFcACzp29HtLfWcQAAAABJRU5ErkJggg==";
+const RIDGE_HTML =
+  "<!doctype html><html><body><h1>Ridge day</h1><p>The ridge was the best part of the loop.</p></body></html>";
 
 /** The address a block names: never loaded, only the download the gateway issues is. */
 const outgoing = (artifactId: string) =>
@@ -289,6 +372,57 @@ function kindRows(start: number) {
   ];
 }
 
+/** The read scene's later answer: a script, notes, a report, a picture and a page. */
+function readRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "Send the leg script, your notes and the report, with the ridge picture and page.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here they are." },
+        attachment(STATS, "trail_stats.py", "text/x-python", READ_SCRIPT.length),
+        attachment(TRIP, "trip-notes.txt", "text/plain", READ_NOTES.length),
+        attachment(TRIP_REPORT, "trip-report.md", "text/markdown", READ_REPORT.length),
+        attachment(RIDGE_PICTURE, "ridge.png", "image/png", 217),
+        attachment(RIDGE_PAGE, "ridge-day.html", "text/html", RIDGE_HTML.length),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
+/** The read scene's reads: each file's bytes as the host hands them over. */
+function readAnswer(artifactId: string): ChatFileRead | null {
+  const content = (data: string, mimeType: string, bytes: number): ChatFileRead => ({
+    status: "content",
+    mimeType,
+    bytes,
+    transfer: { id: null, chunks: 1, data },
+  });
+  const text = (value: string, mimeType: string) => content(btoa(value), mimeType, value.length);
+  switch (artifactId) {
+    case STATS:
+      return text(READ_SCRIPT, "text/x-python");
+    case TRIP:
+      return text(READ_NOTES, "text/plain");
+    case TRIP_REPORT:
+      return text(READ_REPORT, "text/markdown");
+    case RIDGE_PICTURE:
+      return content(RIDGE_PNG, "image/png", 217);
+    case RIDGE_PAGE:
+      return text(RIDGE_HTML, "text/html");
+    default:
+      return null;
+  }
+}
+
 /** The kinds scene's reads: each file's bytes as the host hands them over. */
 function kindAnswer(artifactId: string): ChatFileRead | null {
   const text = (value: string, mimeType: string) =>
@@ -366,6 +500,7 @@ export function botFileScene(
     ...(scene === "artifact-pane" ? paneRows(start) : []),
     ...(scene === "artifact-limits" ? limitRows(start) : []),
     ...(scene === "artifact-kinds" ? kindRows(start) : []),
+    ...(scene === "artifact-read" ? readRows(start) : []),
   ];
   const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
   const transcript = base.transcripts[OPEN_TASK]!;
@@ -387,7 +522,7 @@ export function botFileScene(
 
 /** The host's read of a file: the PDF's bytes and the route's; the notes the gateway no longer has. */
 export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
-  const kind = kindAnswer(command.artifactId);
+  const kind = kindAnswer(command.artifactId) ?? readAnswer(command.artifactId);
   if (kind) return kind;
   const table = tableAnswer(command.artifactId);
   if (table) return table;

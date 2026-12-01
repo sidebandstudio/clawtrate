@@ -73,6 +73,7 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "disk-report.md" [level=3]
+    - button "Find in this file"
     - button "Download disk-report.md"
     - button "Copy the text of disk-report.md"
     - button "Show in the whole window"
@@ -83,6 +84,7 @@
     - tablist "View":
       - tab "Preview"
       - tab "Source" [selected]
+    - button "Wrap lines"
     - text: "# Disk report The volume is **82% full**. The largest folders: - `cache/` 41 GB - `logs/` 12 GB Clearing the cache frees most of it."
   - status
 - status

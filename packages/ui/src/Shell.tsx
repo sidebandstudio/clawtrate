@@ -254,7 +254,8 @@ export function Shell({
   useLayoutEffect(() => {
     foldKeys.current = {
       fold: () => {
-        if (railWidth === null) return;
+        // While its edge is dragged, the pointer has the width, and letting go decides it.
+        if (railWidth === null || shellRef.current?.hasAttribute("data-resizing")) return;
         const next = railFoldToggled(railWidth, railKept, railBefore);
         keepRailWidth(next.kept, next.before);
       },

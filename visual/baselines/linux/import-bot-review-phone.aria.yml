@@ -46,6 +46,10 @@
     - button "Close"
   - text: Name
   - textbox "Name": Wren
+  - text: What is it for?
+  - textbox "What is it for?":
+    - /placeholder: "For example: keeps my reading list and tells me what to read next"
+    - text: Keeps the garden notes and says when to water.
   - paragraph: "Label: Garden · wren.clawtrate-bot.json. The file says it was written by Clawtrate 0.4.0."
   - paragraph: "These files will become instructions the new bot may follow when it runs. Read them first: Clawtrate shows them and doesn't run them, and nothing is created until Add Bot."
   - paragraph:
