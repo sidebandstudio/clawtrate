@@ -67,11 +67,11 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`pdf-fit-dark-${size.name}.png`);
     });
 
-    test("#1370: zoomed in, scrolled sideways inside the viewer, matches its baseline", async ({
+    test("#1370: zoomed to 200%, scrolled sideways inside the viewer, matches its baseline", async ({
       page,
     }) => {
       await openGuide(page);
-      await zoomTo(page, "150%");
+      await zoomTo(page, "200%");
       const scroll = reader(page).getByTestId("pdf-scroll");
       await scroll.evaluate((element) => element.scrollTo({ left: 120 }));
       await expect.poll(() => scroll.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
@@ -116,6 +116,18 @@ test.describe("pdf viewer 1440", () => {
     await expect.poll(async () => (await pane.boundingBox())!.width).toBeGreaterThan(before + 300);
     await rest(page);
     await expect(page).toHaveScreenshot("pdf-wide-dark-1440.png");
+  });
+
+  test("#1370: the pane at its widest, the conversation at its own minimum, matches its baseline", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    await page.getByTestId("panel-edge").focus();
+    await page.keyboard.press("End");
+    const conversation = (await page.getByRole("region", { name: "Conversation" }).boundingBox())!;
+    expect(Math.round(conversation.width)).toBeGreaterThanOrEqual(440);
+    await rest(page);
+    await expect(page).toHaveScreenshot("pdf-widest-dark-1440.png");
   });
 
   test("#1370: the whole window, the same viewer at a comfortable width, matches its baseline", async ({
