@@ -126,7 +126,65 @@ for (const size of [WIDE, PHONE]) {
       await expect(viewer(page).getByRole("button", { name: "Open larger" })).toHaveCount(0);
       await page.keyboard.press("Escape");
       await expect(viewer(page)).toHaveCount(0);
+      // Back to the button it was opened from.
+      await expect(open).toBeFocused();
+      // So from the keyboard too: Enter on Open larger, then Escape.
+      await page.keyboard.press("Enter");
+      await expect(viewer(page)).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(open).toBeFocused();
+    });
+
+    test("F-117: Tab reaches the zoom group's buttons, and in the large view goes round them and Close", async ({
+      page,
+    }) => {
+      await inPane(page);
+      await body(page).focus();
+      for (const name of ["Fit", "Actual size", "Open larger"]) {
+        await page.keyboard.press("Tab");
+        await expect(body(page).getByRole("button", { name, exact: true })).toBeFocused();
+      }
+      // The + key still zooms from a button in the group.
+      const atFit = await level(page, "body").textContent();
+      await body(page).getByRole("button", { name: "Fit" }).focus();
+      await page.keyboard.press("+");
+      await expect(level(page, "body")).not.toHaveText(atFit!);
+      await body(page).focus();
+      await page.keyboard.press("Enter");
+      const close = viewer(page).getByRole("button", { name: "Close" });
+      await expect(close).toBeFocused();
+      // From Close, the last control, Tab goes round to Fit, then Actual size; Shift+Tab back.
+      await page.keyboard.press("Tab");
+      await expect(viewer(page).getByRole("button", { name: "Fit" })).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(viewer(page).getByRole("button", { name: "Actual size" })).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(close).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+      await expect(viewer(page).getByRole("button", { name: "Actual size" })).toBeFocused();
+      // Zoomed to 200%, Escape still closes it, and focus goes back to the picture.
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("+");
+      await page.keyboard.press("+");
+      await expect(level(page, "viewer")).toHaveText("200%");
+      await page.keyboard.press("Escape");
+      await expect(viewer(page)).toHaveCount(0);
       await expect(body(page)).toBeFocused();
+    });
+
+    test("F-117: the Work pane's picture zoomed past fit takes the pane's height", async ({
+      page,
+    }) => {
+      await inPane(page);
+      const frame = body(page).locator(".picture-zoom-frame");
+      const fit = (await frame.boundingBox())!.height;
+      await body(page).getByRole("button", { name: "Actual size" }).click();
+      await expect(level(page, "body")).toHaveText("100%");
+      const pane = (await page.locator(".work-sections").boundingBox())!.height;
+      await expect
+        .poll(async () => (await frame.boundingBox())!.height)
+        .toBeGreaterThan(Math.max(fit, pane * 0.6));
+      expect((await frame.boundingBox())!.height).toBeLessThanOrEqual(pane);
     });
 
     test("F-117: the Work pane's picture zoomed in where it is", async ({ page }) => {
@@ -140,3 +198,36 @@ for (const size of [WIDE, PHONE]) {
     });
   });
 }
+
+test.describe("picture zoom 320", () => {
+  test.use(contextFor({ ...PHONE, name: "320", width: 320, height: 700 }, "dark"));
+
+  test("F-117: at 320 pixels the zoom group and More and Close never overlap, More and Close on a row of their own", async ({
+    page,
+  }) => {
+    await inPane(page);
+    await body(page).focus();
+    await page.keyboard.press("Enter");
+    const zoom = viewer(page).getByRole("group", { name: "Zoom" });
+    const more = viewer(page).getByRole("button", { name: "More" });
+    const close = viewer(page).getByRole("button", { name: "Close" });
+    await expect(more).toBeVisible();
+    const [a, b, c] = await Promise.all(
+      [zoom, more, close].map(async (it) => (await it.boundingBox())!),
+    );
+    type Box = NonNullable<typeof a>;
+    const apart = (x: Box, y: Box) =>
+      x.x + x.width <= y.x ||
+      y.x + y.width <= x.x ||
+      x.y + x.height <= y.y ||
+      y.y + y.height <= x.y;
+    expect(apart(a!, b!)).toBe(true);
+    expect(apart(a!, c!)).toBe(true);
+    for (const box of [a!, b!, c!]) expect(box.x + box.width).toBeLessThanOrEqual(320);
+    // The picture starts under them.
+    const picture = (await viewer(page).locator(".picture-zoom-frame").boundingBox())!;
+    expect(picture.y).toBeGreaterThanOrEqual(Math.max(a!.y + a!.height, c!.y + c!.height));
+    await settle(page);
+    await expect(page).toHaveScreenshot("picture-zoom-narrow-dark-320.png");
+  });
+});

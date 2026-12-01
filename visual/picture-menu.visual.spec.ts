@@ -143,7 +143,7 @@ test.describe("a picture's menu", () => {
     }
     await view.getByRole("button", { name: "More" }).click();
     await expect(items(page, MINE)).toHaveText(ALL.slice(1));
-    // Tab leaves the menu for Close, the view's one stop.
+    // Tab leaves the menu for Close.
     await page.keyboard.press("Tab");
     await expect(menu(page, MINE)).toHaveCount(0);
     await expect(close).toBeFocused();
