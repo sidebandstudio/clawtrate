@@ -112,6 +112,9 @@
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
+    - button "Previous file"
+    - text: 4 of 10
+    - button "Next file"
     - term: Name
     - definition: voice-note.wav
     - term: Type

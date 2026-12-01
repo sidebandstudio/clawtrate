@@ -514,12 +514,14 @@ export function ArtifactView({
       <InfoCard id={factsId} block>
         <ArtifactFacts file={file} sentAt={sentAt} bot={bot} />
       </InfoCard>
-      <p className="reader-source">
-        <button type="button" className="link-button" onClick={onShowInChat}>
-          Show in chat
-        </button>
+      <div className="reader-source-row">
+        <p className="reader-source">
+          <button type="button" className="link-button" onClick={onShowInChat}>
+            Show in chat
+          </button>
+        </p>
         {steps}
-      </p>
+      </div>
       {actionNote && (
         <p className="files-alert" role="status">
           {actionNote}

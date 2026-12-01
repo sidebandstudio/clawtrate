@@ -100,6 +100,9 @@
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
+    - button "Previous file"
+    - text: 7 of 7
+    - button "Next file" [disabled]
     - group "cache-report.png":
       - img "cache-report.png"
       - group "Zoom":

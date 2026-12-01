@@ -1,9 +1,20 @@
 /* Previous and Next in a handed-over file's head, the place between them (F-633). They sit in
    the row under the head, so the head keeps its one row. */
 
-/* At the right of the row under the head, beside "Show in chat". */
-.reader-source .reader-steps {
-  margin-left: auto;
+/* At the right of the row under the head, beside "Show in chat"; the row is no taller than
+   "Show in chat" alone. */
+.reader-source-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* The row takes the line's own margins, so they meet the head's as before. */
+  margin: 4px 4px 12px;
+}
+
+.reader-source-row .reader-source {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
 }
 
 .reader-steps {
@@ -11,8 +22,8 @@
   flex: none;
   align-items: center;
   gap: 2px;
-  /* No taller than the line it ends: nothing under it moves. */
-  height: 16px;
+  /* Pulled into the line: the row is as tall as "Show in chat", and nothing under it moves. */
+  margin: -6px 0;
 }
 
 .reader-steps .icon-button[data-variant="quiet"] {

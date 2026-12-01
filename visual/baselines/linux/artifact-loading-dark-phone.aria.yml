@@ -77,6 +77,9 @@
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
+    - button "Previous file"
+    - text: 2 of 10
+    - button "Next file"
     - status: Loading reviews.txt…
   - status
 - status

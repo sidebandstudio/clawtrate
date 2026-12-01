@@ -114,6 +114,9 @@
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
+    - button "Previous file"
+    - text: 8 of 10
+    - button "Next file"
     - button "Wrap lines"
     - text: "# Free space by folder, largest first. import shutil from pathlib import Path def sizes(root: Path) -> list[tuple[str, int]]: \"\"\"Each folder under root and its size in bytes.\"\"\" out = [] for folder in root.iterdir(): if folder.is_dir(): out.append((folder.name, sum(f.stat().st_size for f in folder.rglob(\"*\")))) return sorted(out, key=lambda pair: pair[1], reverse=True) print(shutil.disk_usage(\"/\").free // 1_000_000_000, \"GB free\")"
   - status
