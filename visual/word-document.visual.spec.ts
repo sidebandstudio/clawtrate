@@ -93,8 +93,12 @@ test.describe("word document behaviour", () => {
   }) => {
     await open(page);
     await show(page, "trail-report.docx", "docx");
-    // The meta line names its kind.
-    await expect(reader(page).locator(".reader-meta")).toContainText("Word document");
+    // Its facts, behind the head's "i", name its kind.
+    const about = reader(page).getByRole("button", { name: "About trail-report.docx" });
+    await about.click();
+    await expect(reader(page).locator(".info-tip-card")).toContainText(/Type\s*Word document/);
+    await about.click();
+    await expect(reader(page).locator(".info-tip-card")).toBeHidden();
     // Find marks what the reader drew.
     await reader(page).getByRole("button", { name: "Find in this file" }).click();
     // The field takes focus on the next frame: typed before it, the first letter would be lost.
