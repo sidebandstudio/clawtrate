@@ -267,9 +267,11 @@ test("F-628: a bot makes a bot with the person in its own main conversation: two
   // Undo, back in the Main Bot's conversation: Wren goes, and Undo is gone.
   await main.click();
   await line.getByRole("button", { name: "Undo" }).click();
-  // The create made Wren's folder (only the starting files, BOOTSTRAP.md among them), so its files
-  // went with it: the line doesn't say they were left.
-  await expect(line.getByRole("status")).toHaveText("Wren was removed.", { timeout: 60_000 });
+  // Undo never asks for the bot's files to go: they stay, and the line says so.
+  await expect(line.getByRole("status")).toHaveText(
+    "Wren was removed. Its files were left where they were.",
+    { timeout: 60_000 },
+  );
   await expect.poll(listed, { timeout: 30_000 }).toBeUndefined();
   await expect(line.getByRole("button", { name: "Undo" })).toHaveCount(0);
 });
