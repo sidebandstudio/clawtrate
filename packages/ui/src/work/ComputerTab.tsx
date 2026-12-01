@@ -131,6 +131,16 @@ export function ComputerTab(props: ComputerTabProps) {
   useEffect(() => {
     autoStarted.current = false;
   }, [taskKey, shown]);
+  // Each showing of the tab has its number: Stop watching holds for this task and this showing.
+  const [shownWas, setShownWas] = useState(shown);
+  const [shownCount, setShownCount] = useState(0);
+  if (shown !== shownWas) {
+    setShownWas(shown);
+    if (shown) setShownCount((count) => count + 1);
+  }
+  const showingKey = `${taskKey}\n${shownCount}`;
+  const [stoppedIn, setStoppedIn] = useState<string | null>(null);
+  const watchStopped = stoppedIn === showingKey;
   useEffect(() => {
     // Only while the tab is in front of the person and its pane is about this task: leaving
     // clears the pane's view, and that never starts watching again.
@@ -193,8 +203,11 @@ export function ComputerTab(props: ComputerTabProps) {
     setFull(true);
     send({ type: "computerTake" });
   };
-  /** Try again, after a view ended or failed: it starts the view once. */
-  const watch = () => send({ type: "computerWatch" });
+  /** Try again, after a view ended, failed or was stopped: it starts the view once. */
+  const watch = () => {
+    setStoppedIn(null);
+    send({ type: "computerWatch" });
+  };
 
   // Control kept on another bot's browser names that browser, not this task's bot.
   const heldName =
@@ -294,10 +307,18 @@ export function ComputerTab(props: ComputerTabProps) {
             onOpenButton={(element) => {
               openRef.current = element;
             }}
+            watchStopped={watchStopped}
             onWatch={watch}
-            onStop={() => send({ type: "computerStopWatching" })}
+            onStop={() => {
+              setStoppedIn(showingKey);
+              send({ type: "computerStopWatching" });
+            }}
             onOpen={() => setFull(true)}
-            onChoose={(targetId) => send({ type: "computerChoose", targetId })}
+            onChoose={(targetId) => {
+              send({ type: "computerChoose", targetId });
+              // Shown, the chosen tab is watched too: once, when nothing is being watched.
+              if (!pane?.view || pane.view.status === "ended") watch();
+            }}
             onRelease={() => send({ type: "computerRelease", answer: null })}
             onCheck={() => send({ type: "computerCheck" })}
             onRetry={() => send({ type: "computerTabs" })}
@@ -581,6 +602,8 @@ type ScreenProps = {
   frames: FrameCanvases;
   picture: Picture;
   full: boolean;
+  /** The person stopped watching in this showing: no view starts until Try again. */
+  watchStopped: boolean;
   onOpenButton: (element: HTMLButtonElement | null) => void;
   /** Try again: the view starts once. */
   onWatch: () => void;
@@ -748,6 +771,7 @@ function Tile({
   picture,
   computer,
   full,
+  watchStopped,
   onOpenButton,
   onOpen,
   onStop,
@@ -842,7 +866,16 @@ function Tile({
     tile = (
       <div className="screen computer-dark" data-state="idle" data-testid="computer-tile">
         <div className="screen-blank">
-          <p>{words.connectingLine(name)}</p>
+          {watchStopped ? (
+            <>
+              <p role="status">{words.noViewLine}</p>
+              <button type="button" className="screen-watch" onClick={onWatch}>
+                Try again
+              </button>
+            </>
+          ) : (
+            <p>{words.connectingLine(name)}</p>
+          )}
         </div>
       </div>
     );

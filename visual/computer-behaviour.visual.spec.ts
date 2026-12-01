@@ -693,6 +693,21 @@ test.describe("the full view on the desktop", () => {
     expect(await sentOf(page, "computerWatch")).toHaveLength(2);
   });
 
+  test("F-140: after Stop watching the tile says no view is open, with Try again, which starts it once; nothing starts it by itself", async ({
+    page,
+  }) => {
+    await openFixture(page, `${COMPUTER}&computer=watching`, "light");
+    await expect(computerPanel(page).locator(".screen[data-state=live]")).toBeVisible();
+    await computerPanel(page).getByRole("button", { name: "Stop watching" }).click();
+    const tile = computerPanel(page).locator(".screen[data-state=idle]");
+    await expect(tile.getByRole("status")).toHaveText("No view open");
+    await page.waitForTimeout(800);
+    expect(await sentOf(page, "computerWatch")).toHaveLength(1);
+    await tile.getByRole("button", { name: "Try again" }).click();
+    await expect(computerPanel(page).locator(".screen[data-state=live]")).toBeVisible();
+    expect(await sentOf(page, "computerWatch")).toHaveLength(2);
+  });
+
   test("F-140: who can see the live browser is behind the caption's i", async ({ page }) => {
     await openFixture(page, `${COMPUTER}&computer=watching`, "light");
     await computerPanel(page).getByRole("button", { name: "About Juniper's browser" }).click();
