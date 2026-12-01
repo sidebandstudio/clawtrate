@@ -2447,7 +2447,9 @@ button.b-open > .icon {
 }
 
 .b-all-number .input {
-  width: 9em;
+  width: 7em;
+  height: 36px;
+  padding: 0 12px;
   text-align: right;
 }
 

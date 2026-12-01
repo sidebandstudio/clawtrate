@@ -46,6 +46,11 @@ async function twoWaiting(page: Page) {
   await page.getByTestId("all-media-maxSizeMb-control").fill("40");
   await page.getByTestId("all-media-maxSizeMb-control").press("Enter");
   await expect(page.getByTestId("settings-foot")).toContainText("2 changes");
+  // The waiting number in view above the foot.
+  await page
+    .getByTestId("all-setting")
+    .filter({ hasText: "Largest file a bot takes" })
+    .evaluate((row) => row.scrollIntoView({ block: "center" }));
 }
 
 /** What the part has sent to change a setting. */
