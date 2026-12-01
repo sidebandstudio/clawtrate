@@ -33,6 +33,13 @@ export function BotJob({
   const [read, retry] = useKeyedRead(scope, load);
   const [saved, setSaved] = useState<JobRead | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
+  // What the field opened with. Save stays off until the text differs from it, and a job this
+  // phone masks (a token-shaped value shown as dots) opens empty: its masked words are never
+  // written back over the person's own (#1520).
+  const [opened, setOpened] = useState<{ text: string; masked: boolean }>({
+    text: "",
+    masked: false,
+  });
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
@@ -49,6 +56,7 @@ export function BotJob({
     if (
       pending.current ||
       draft === null ||
+      draft === opened.text ||
       !canEdit ||
       !shown ||
       now.status !== "connected" ||
@@ -92,6 +100,11 @@ export function BotJob({
             editable={!busy}
             autoFocus
           />
+          {opened.masked && (
+            <Txt color="text-muted" testID="bot-job-masked">
+              Part of it is hidden on this phone, so type all of what it's for again.
+            </Txt>
+          )}
           {problem && (
             <Txt color="danger" accessibilityRole="alert">
               {problem}
@@ -102,7 +115,7 @@ export function BotJob({
             testID="bot-job-save"
             onPress={() => void save()}
             busy={busy}
-            disabled={busy}
+            disabled={busy || draft === opened.text}
           />
           <Button
             label="Cancel"
@@ -121,7 +134,13 @@ export function BotJob({
               label="Change"
               testID="bot-job-change"
               spoken={`Change what ${redact(bot.name)} is for`}
-              onPress={() => setDraft(redact(shown.job ?? ""))}
+              onPress={() => {
+                const job = shown.job ?? "";
+                const masked = redact(job) !== job;
+                const text = masked ? "" : job;
+                setOpened({ text, masked });
+                setDraft(text);
+              }}
             />
           )}
         </>

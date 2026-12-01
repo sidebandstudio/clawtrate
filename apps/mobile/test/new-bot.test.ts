@@ -473,3 +473,65 @@ it("F-627: the phone reads the job, requests admin, and saves in place on the re
   });
   expect(find("bot-job-value")[0]!.props.children).toBe("Keeps my notes.");
 });
+
+it("F-627: Save writes nothing until the job is changed, and a masked job opens empty so its dots are never saved", async () => {
+  const secret = "sk-test-0123456789abcdefghijklmnop";
+  const connection: ClawtrateState["connection"] = {
+    ...initialState.connection,
+    ...stamp,
+    status: "connected",
+    gatewayUrl: "wss://gateway.example",
+    canWrite: true,
+    canAdmin: true,
+  };
+  const send = vi.fn(async (command: BridgeCommand) =>
+    command.type === "setBotJob" ? { job: command.job } : undefined,
+  );
+  const draw = async (job: string) => {
+    const runtime = {
+      send,
+      redact: (text: string) => text.replaceAll(secret, "••••"),
+      client: { store: { get: () => ({ connection }) } },
+    } as unknown as Runtime;
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(
+        createElement(RuntimeContext.Provider, {
+          value: runtime,
+          children: createElement(BotJob, {
+            bot: { id: "test-bot", name: "Test bot" } as Bot,
+            connection,
+            scope: "read-1",
+            load: async () => ({ job, stamp }),
+          }),
+        }),
+      );
+    });
+    drawn.push(renderer);
+    const find = (id: string) =>
+      renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+    await act(async () => find("bot-job-change")[0]!.props.onPress());
+    return find;
+  };
+
+  const plain = await draw(JOB);
+  expect(plain("bot-job-field")[0]!.props.value).toBe(JOB);
+  expect(plain("bot-job-masked")).toHaveLength(0);
+  await act(async () => plain("bot-job-save")[0]!.props.onPress());
+  expect(send).not.toHaveBeenCalled();
+
+  const masked = await draw(`Posts with ${secret} each morning.`);
+  expect(masked("bot-job-field")[0]!.props.value).toBe("");
+  expect(masked("bot-job-masked")).toHaveLength(1);
+  await act(async () => masked("bot-job-save")[0]!.props.onPress());
+  expect(send).not.toHaveBeenCalled();
+  await act(async () => masked("bot-job-field")[0]!.props.onChangeText("Posts each morning."));
+  await act(async () => masked("bot-job-save")[0]!.props.onPress());
+  expect(send).toHaveBeenCalledExactlyOnceWith({
+    type: "setBotJob",
+    botId: "test-bot",
+    job: "Posts each morning.",
+    stamp,
+  });
+  expect(JSON.stringify(send.mock.calls)).not.toContain("••••");
+});
