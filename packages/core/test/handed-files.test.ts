@@ -10,6 +10,7 @@ import {
   MAX_HANDED_FILES,
   type FileReaderContext,
 } from "../src/index.ts";
+import { utf8Length } from "../src/encoding.ts";
 
 const entry = (seq: number, title: string, extra: Record<string, unknown> = {}) => ({
   id: `artifact_managed_media_${seq}-${title.replace(/\W/g, "")}`,
@@ -83,7 +84,7 @@ describe("F-635: the gateway's list of a task's handed-over files", () => {
     const long = handedFileEntry(
       entry(1, `${"a".repeat(2000)}.pdf`, { id: "artifact_long" }),
     )!.name;
-    expect(new TextEncoder().encode(long).length).toBeLessThanOrEqual(MAX_FILE_NAME_BYTES);
+    expect(utf8Length(long)).toBeLessThanOrEqual(MAX_FILE_NAME_BYTES);
     expect(long.endsWith("….pdf")).toBe(true);
     // An answer that isn't a list lists nothing.
     expect(handedFileList("nope")).toEqual({ files: [], total: 0 });
