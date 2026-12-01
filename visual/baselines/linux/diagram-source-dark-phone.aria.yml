@@ -42,8 +42,11 @@
         - img "Sequence diagram between Person, App and Gateway"
       - group: Source
     - paragraph: "And the report:"
-    - button "deploy-report.md, Markdown, 611 B. Open in the Work pane.": deploy-report.md Markdown · 611 B
+    - button "deploy-report.md, Markdown, 613 B. Open in the Work pane.": deploy-report.md Markdown · 613 B
     - button "Save deploy-report.md": Save
+    - status
+    - button "disk-flowcharts.md, Markdown, 702 B. Open in the Work pane.": disk-flowcharts.md Markdown · 702 B
+    - button "Save disk-flowcharts.md": Save
     - status
     - toolbar "Message actions":
       - button "More"
@@ -74,8 +77,8 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: File 5 of 5
-    - button "Next file" [disabled]
+    - text: File 5 of 6
+    - button "Next file"
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"
@@ -89,9 +92,9 @@
         - code: "sequenceDiagram autonumber participant CI as Build server participant R as Registry participant H as Home server CI->>R: Push the image R-->>CI: Stored CI->>+H: Deploy the new image Note right of H: Old one kept<br/>for a rollback opt Health check fails H->>H: Roll back end H-->>-CI: Running"
         - button "Copy the code"
         - status
-    - paragraph: "The services it touches:"
+    - paragraph: "Where the disk goes:"
     - paragraph: This kind of diagram isn't drawn here, so its source is shown.
-    - code: flowchart LR Build --> Registry --> Server
+    - code: "pie title Disk use \"Logs\" : 40 \"Images\" : 35"
     - button "Copy the code"
     - status
     - paragraph: "A draft that was never finished:"

@@ -638,6 +638,10 @@ export const MAX_MERMAID_DIAGRAMS = 10;
 export const MAX_MERMAID_PARTICIPANTS = 30;
 /** The most messages and notes a sequence diagram may have, all its blocks' included. */
 export const MAX_MERMAID_MESSAGES = 300;
+/** The most nodes a flowchart may have. */
+export const MAX_MERMAID_NODES = 100;
+/** The most edges a flowchart may have, each edge of a chain or a fan (`A --> B & C`) one. */
+export const MAX_MERMAID_EDGES = 200;
 /** The deepest a diagram's blocks may nest (`loop` inside `alt` inside `par`…). */
 export const MAX_MERMAID_NESTING = 8;
 /** The longest picture a diagram's worker may hand the page, in characters of SVG. */

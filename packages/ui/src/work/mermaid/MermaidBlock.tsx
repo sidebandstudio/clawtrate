@@ -27,6 +27,12 @@ const newWorker = (): OfficeWorker<DiagramAnswer> =>
 /** How long a block's source must stay the same before it is drawn: a message still arriving. */
 const SETTLE_MS = 300;
 
+/**
+ * The least a picture is shrunk to fit beside the text, so its words stay readable: a wider one
+ * keeps this size and its block scrolls sideways.
+ */
+const LEAST_SCALE = 0.6;
+
 /** The app's colour tokens a diagram is drawn in. */
 const TOKENS: Record<keyof Colours, string> = {
   ground: "--bg-bubble",
@@ -106,7 +112,9 @@ export async function drawInWorker(
           ? MERMAID_WORDS.why.kind
           : answer.why === "bound"
             ? MERMAID_WORDS.why.bound
-            : MERMAID_WORDS.why.parse(answer.line),
+            : answer.why === "layout"
+              ? MERMAID_WORDS.why.layout
+              : MERMAID_WORDS.why.parse(answer.line),
     };
   // What the worker handed over is bounded as a whole, here too: one string, at most so long.
   if (
@@ -120,16 +128,21 @@ export async function drawInWorker(
   return { status: "drawn", url, width: answer.width, label: answer.label };
 }
 
+/**
+ * Why a block is refused before any worker starts, if it is: past the document's diagrams (its
+ * place among them, from 0), or past a diagram's length.
+ */
+export const refusedEarly = (source: string, index: number): string | null =>
+  index >= MAX_MERMAID_DIAGRAMS
+    ? MERMAID_WORDS.why.many
+    : source.length > MAX_MERMAID_SOURCE_CHARS
+      ? MERMAID_WORDS.why.bound
+      : null;
+
 /** A diagram's block: its picture, its source behind "Source", or its source and why. */
 export default function MermaidBlock({ source, index }: { source: string; index: number }) {
   const colours = useColours();
-  // Refused before any worker starts: past the document's diagrams, or past its length.
-  const early =
-    index >= MAX_MERMAID_DIAGRAMS
-      ? MERMAID_WORDS.why.many
-      : source.length > MAX_MERMAID_SOURCE_CHARS
-        ? MERMAID_WORDS.why.bound
-        : null;
+  const early = refusedEarly(source, index);
   const [drawn, setDrawn] = useState<{ key: string; result: Drawn } | null>(null);
   const key = `${colours}\n${source}`;
   useEffect(() => {
@@ -186,9 +199,10 @@ export default function MermaidBlock({ source, index }: { source: string; index:
         ref={opener}
         aria-haspopup="dialog"
         title={MERMAID_WORDS.openLarger}
+        style={{ width: result.width, minWidth: Math.round(result.width * LEAST_SCALE) }}
         onClick={() => setShown({ url: result.url, label: result.label })}
       >
-        <img src={result.url} alt={result.label} style={{ width: result.width }} />
+        <img src={result.url} alt={result.label} />
       </button>
       <details className="md-diagram-source">
         <summary>{MERMAID_WORDS.source}</summary>
