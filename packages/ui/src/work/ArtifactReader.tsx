@@ -47,6 +47,7 @@ import {
   bytesAddress,
   contentDigest,
   delimiterOf,
+  kindOf,
   languageOf,
   nestingOf,
   previewOf,
@@ -61,6 +62,7 @@ import type { Line } from "./highlight.ts";
 import { formatJson } from "./json.ts";
 import { DocxBody, readDocxOffThread, readDocxPhase } from "./docx/DocxBody.tsx";
 import type { DocxDocument } from "./docx/docx.ts";
+import { DOCX_WORDS } from "./docx/words.ts";
 import { foldHead } from "./head-fold.ts";
 import { MediaPlayer } from "./MediaPlayer.tsx";
 import { PageFrame, usePreparedPage } from "./PageFrame.tsx";
@@ -196,6 +198,10 @@ export function contentPhase(
       json?.status === "too-deep",
     table: body === "table" ? table : null,
     layout: json?.status === "formatted" ? json.preview : null,
+    // A Word document whose bytes are no zip says so in its own words, as one that can't be read.
+    ...(body === "none" && kindOf(file.name, type) === "word"
+      ? { why: DOCX_WORDS.unreadable }
+      : {}),
   };
 }
 
