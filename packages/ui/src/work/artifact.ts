@@ -19,7 +19,7 @@ import {
   type ChatFile,
 } from "@clawtrate/core";
 import { formatSize } from "./files-format.ts";
-import { tableDelimiter, type Table } from "./table.ts";
+import type { Table } from "./table.ts";
 
 /** What the pane draws for a file's bytes. */
 export type ArtifactBody =
@@ -227,6 +227,8 @@ function kindOfType(type: string): Kind | null {
   if (type === "text/tab-separated-values") return "tsv";
   if (type === "application/json" || type.endsWith("+json")) return "json";
   if (type === "image/svg+xml") return "svg";
+  // Any other XML document (a feed, a map, a manifest) is its source.
+  if (type.endsWith("+xml")) return "code";
   if (type.startsWith("image/")) return "picture";
   if (type.startsWith("audio/")) return "audio";
   if (type.startsWith("video/")) return "video";
@@ -237,6 +239,8 @@ function kindOfType(type: string): Kind | null {
 
 /** The kinds a name may make of a `text/plain` file, and of an `application/zip` one. */
 const TEXT_NAMED = new Set<Kind>(["markdown", "html", "csv", "tsv", "json", "svg", "code"]);
+/** The kinds a name may make of a file whose specific type this app has no word for. */
+const UNWORDED_NAMED = new Set<Kind>([...TEXT_NAMED, "text"]);
 const ZIP_NAMED = new Set<Kind>(["word", "sheet"]);
 
 /** The types a spreadsheet is served as: the workbook, and the one with macros. */
@@ -249,8 +253,9 @@ const SHEET_TYPES = new Set([
  * What a file is, from the type the gateway served it as and its name. A specific media type wins
  * over the name (`export.pdf` served as `application/zip` is a zip); the name decides when the type
  * is missing or generic (`GENERIC_TYPES`), when `text/plain` names a file the name says more of
- * (a script, a report), and when `application/zip` names a Word document. A specific type this app
- * has no word for is `other`, whatever the name.
+ * (a script, a report), when `application/zip` names a Word document or a spreadsheet, and when a
+ * specific type this app has no word for (`application/x-python`, `application/vnd.ms-excel`)
+ * names a file the name says is text or code. Any other type with no word is `other`.
  */
 export function kindOf(name: string, mimeType: string | null): Kind {
   const type = mimeType?.toLowerCase().split(";")[0]!.trim() || null;
@@ -259,6 +264,7 @@ export function kindOf(name: string, mimeType: string | null): Kind {
   const byType = kindOfType(type);
   if (byType === "text" && TEXT_NAMED.has(byName)) return byName;
   if (byType === "zip" && ZIP_NAMED.has(byName)) return byName;
+  if (byType === null && UNWORDED_NAMED.has(byName)) return byName;
   return byType ?? "other";
 }
 
@@ -266,12 +272,26 @@ export function kindOf(name: string, mimeType: string | null): Kind {
  * What the pane draws, from the file's name, the type the gateway served it as (else the type
  * its message gave) and its bytes. A name or type is never enough by itself: a PDF must start as
  * one, a picture as its type does, and text must be UTF-8. A file named as nothing in particular
- * whose bytes are text is shown as text.
+ * whose bytes are text is shown as text. It is first what the row's words say (`kindOf`), when
+ * the bytes are one; when they aren't (a PDF served as a zip, a report served as a PDF), it is
+ * what the name says, when the bytes are that, so nothing the name alone opened loses its preview.
+ * With no type or a generic one, bytes that are text and none of those are shown as text, except a
+ * Word document's: one that isn't a zip has no preview (F-650).
  */
 export function bodyOf(name: string, mimeType: string | null, bytes: Uint8Array): ArtifactBody {
   const type = mimeType?.toLowerCase() ?? null;
-  // The same decision as the row's words (`typeWords`): what it is, then whether its bytes are one.
   const kind = kindOf(name, type);
+  const body = bodyAs(kind, type, bytes);
+  const named = kindOfName(name);
+  if (body !== "none") return body;
+  const byName = named !== kind && named !== "other" ? bodyAs(named, null, bytes) : "none";
+  if (byName !== "none") return byName;
+  const unknown = type === null || GENERIC_TYPES.has(type);
+  return unknown && kind !== "word" && textOf(bytes) !== null ? "code" : "none";
+}
+
+/** What the pane draws for a file of `kind` served as `type`, from whether its bytes are one. */
+function bodyAs(kind: Kind, type: string | null, bytes: Uint8Array): ArtifactBody {
   if (kind === "pdf" && looksLikePdf(bytes)) return "pdf";
   if (kind === "word") return looksLikeZip(bytes) ? "docx" : "none";
   // An SVG is a picture made of text: drawn only when its bytes are an SVG document.
@@ -302,9 +322,15 @@ export function bodyOf(name: string, mimeType: string | null, bytes: Uint8Array)
 /** Kinds whose bytes, when they are text, are shown as text. */
 const TEXT_KINDS = new Set<Kind>(["markdown", "html", "csv", "tsv", "json", "svg", "text", "code"]);
 
-/** The delimiter of a file the pane draws as a table. */
-export const delimiterOf = (name: string, mimeType: string | null): "," | "\t" =>
-  tableDelimiter(extensionOf(name), mimeType?.toLowerCase() ?? null) ?? ",";
+/**
+ * The delimiter of a file the pane draws as a table: from the same decision as its words and its
+ * body (`kindOf`, the type's parameters aside), else from its name, as `bodyOf` falls back to it.
+ */
+export function delimiterOf(name: string, mimeType: string | null): "," | "\t" {
+  const kind = kindOf(name, mimeType);
+  const table = kind === "csv" || kind === "tsv" ? kind : kindOfName(name);
+  return table === "tsv" ? "\t" : ",";
+}
 
 /**
  * The address a picture, a recording or a video is drawn or played from: a `data:` address made

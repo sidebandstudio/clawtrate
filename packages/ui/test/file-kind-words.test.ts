@@ -1,10 +1,23 @@
 // #1370: a file's row names its kind in the same words as the reader's head, then its size; a kind
 // with no word of its own is its extension in capitals with "file", with none just "File". A media
 // type as the gateway sent it is never what a person reads.
+import { isDrawnPicture } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { fileDetails, openName } from "../src/BotFiles.tsx";
 import { fileChipName } from "../src/cards/MessagedCard.tsx";
-import { bodyOf, GENERIC_TYPES, languageOf, metaLine, typeWords } from "../src/work/artifact.ts";
+import {
+  bodyOf,
+  delimiterOf,
+  GENERIC_TYPES,
+  languageOf,
+  looksLikePdf,
+  looksLikeSvg,
+  metaLine,
+  textOf,
+  typeWords,
+  type ArtifactBody,
+} from "../src/work/artifact.ts";
+import { tableDelimiter } from "../src/work/table.ts";
 
 const RAW = [
   "application/pdf",
@@ -115,11 +128,13 @@ describe("a file's kind, in words", () => {
   });
 
   it("#1370: a specific media type wins over the name; a missing or generic one leaves it to the name", () => {
-    // The gateway says it is a zip: a zip, in the row and in the reader.
+    // The gateway says it is a zip: a zip in the row. Its bytes are no zip but a PDF, as its name
+    // says, so the reader still opens what the name alone opened.
     expect(typeWords("export.pdf", "application/zip")).toBe("ZIP archive");
     expect(
       bodyOf("export.pdf", "application/zip", new TextEncoder().encode("%PDF-1.4\n%%EOF")),
-    ).toBe("none");
+    ).toBe("pdf");
+    expect(bodyOf("export.pdf", "application/zip", new Uint8Array([0, 1, 2]))).toBe("none");
     expect(typeWords("photo.png", "application/pdf")).toBe("PDF");
     // Generic types say nothing: the name decides.
     for (const generic of GENERIC_TYPES)
@@ -141,7 +156,7 @@ describe("a file's kind, in words", () => {
       ["report.md", "text/plain", "Markdown", "markdown"],
       ["notes", "text/markdown", "Markdown", "markdown"],
       ["data.csv", "text/plain", "CSV", "table"],
-      ["readme.md", "application/zip", "ZIP archive", "none"],
+      ["readme.md", "application/zip", "ZIP archive", "markdown"],
       ["job.py", "application/octet-stream", "Code", "code"],
     ];
     for (const [name, type, words, body] of cases) {
@@ -149,4 +164,175 @@ describe("a file's kind, in words", () => {
       expect(bodyOf(name, type, text), name).toBe(body);
     }
   });
+
+  it("#1370: an XML document served as its own `+xml` type is its source, by name or without one", () => {
+    const feed = new TextEncoder().encode('<?xml version="1.0"?><rss version="2.0"></rss>');
+    for (const [name, type] of [
+      ["feed.xml", "application/rss+xml"],
+      ["feed", "application/rss+xml"],
+      ["news.atom", "application/atom+xml"],
+      ["map.kml", "application/vnd.google-earth.kml+xml"],
+    ] as const) {
+      expect(bodyOf(name, type, feed), `${name} ${type}`).toBe("code");
+      expect(typeWords(name, type), `${name} ${type}`).toBe("Code");
+    }
+    // XHTML and SVG keep their own kinds.
+    expect(typeWords("page", "application/xhtml+xml")).toBe("HTML");
+    expect(typeWords("logo", "image/svg+xml")).toBe("Picture");
+  });
+
+  it("#1370: a file named as text or code, served as a type this app has no word for, is what its name says", () => {
+    const text = new TextEncoder().encode("a,b\n1,2\n");
+    expect(typeWords("route.csv", "application/vnd.ms-excel")).toBe("CSV");
+    expect(bodyOf("route.csv", "application/vnd.ms-excel", text)).toBe("table");
+    expect(typeWords("job.py", "application/x-python")).toBe("Code");
+    expect(bodyOf("job.py", "application/x-python", text)).toBe("code");
+    expect(typeWords("notes.txt", "application/x-unknown-text")).toBe("Text");
+  });
+
+  it("#1370: a table splits as its words say: a TSV on tabs, a CSV on commas, whatever the name, the type's parameters aside", () => {
+    expect(typeWords("report.tsv", "text/csv")).toBe("CSV");
+    expect(delimiterOf("report.tsv", "text/csv")).toBe(",");
+    expect(delimiterOf("report", "text/tab-separated-values; charset=utf-8")).toBe("\t");
+    expect(delimiterOf("report", "Text/CSV; charset=utf-8")).toBe(",");
+    expect(delimiterOf("rows.tsv", null)).toBe("\t");
+    expect(delimiterOf("rows.tsv", "application/octet-stream")).toBe("\t");
+    // Drawn as a table by its name when its type was wrong about it: split as its name says.
+    expect(delimiterOf("rows.tsv", "application/zip")).toBe("\t");
+  });
+
+  it("#1370: nothing that opened before the media type was asked first loses its preview", () => {
+    const encode = (text: string) => new TextEncoder().encode(text);
+    const bytes: Record<string, Uint8Array> = {
+      pdf: encode("%PDF-1.4\n%%EOF"),
+      zip: new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0]),
+      svg: encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>'),
+      png: new Uint8Array([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0,
+        0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0,
+      ]),
+      text: encode("# Notes\nA line, with a comma\tand a tab\n"),
+      json: encode('{"a": [1, 2]}'),
+      xml: encode('<?xml version="1.0"?><feed></feed>'),
+      binary: new Uint8Array([0, 0xff, 0xfe, 0, 7]),
+    };
+    const names = [
+      "report.pdf",
+      "notes.md",
+      "page.html",
+      "letter.docx",
+      "budget.xlsx",
+      "photos.zip",
+      "data.csv",
+      "data.tsv",
+      "plan.json",
+      "logo.svg",
+      "scan.png",
+      "song.mp3",
+      "clip.mp4",
+      "notes.txt",
+      "job.py",
+      "feed.xml",
+      "Makefile",
+      "README",
+      "track.bin",
+    ];
+    const types = [
+      null,
+      ...GENERIC_TYPES,
+      "text/plain",
+      "text/plain; charset=utf-8",
+      "application/pdf",
+      "text/markdown",
+      "text/html",
+      "application/xhtml+xml",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "application/zip",
+      "text/csv",
+      "text/tab-separated-values",
+      "application/json",
+      "application/ld+json",
+      "application/geo+json",
+      "image/svg+xml",
+      "image/png",
+      "audio/mpeg",
+      "video/mp4",
+      "text/x-python",
+      "text/xml",
+      "application/xml",
+      "application/rss+xml",
+      "application/atom+xml",
+      "application/x-python",
+      "application/x-sh",
+      "application/x-yaml",
+      "application/vnd.ms-excel",
+      "application/x-msdownload",
+      "application/vnd.example",
+    ];
+    const lost: string[] = [];
+    for (const name of names)
+      for (const type of types)
+        for (const [kind, data] of Object.entries(bytes)) {
+          const before = openedBefore(name, type, data);
+          if (before !== "none" && bodyOf(name, type, data) === "none")
+            lost.push(`${name} as ${type ?? "no type"} with ${kind} bytes (was ${before})`);
+        }
+    expect(lost).toEqual([]);
+  });
 });
+
+/**
+ * What the reader opened a file as before its media type was asked first (`main` at #1524): the
+ * rule `bodyOf` must still open everything this opened. Kept here as it was, as the measure.
+ */
+function openedBefore(name: string, mimeType: string | null, bytes: Uint8Array): ArtifactBody {
+  const type = mimeType?.toLowerCase() ?? null;
+  const dot = name.lastIndexOf(".");
+  const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+  const zip = bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
+  const word = new Set([
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.ms-word.document.macroenabled.12",
+  ]);
+  const textTypes = new Set([
+    "application/json",
+    "application/ld+json",
+    "application/xml",
+    "application/javascript",
+    "application/x-javascript",
+    "application/ecmascript",
+    "application/typescript",
+    "application/x-sh",
+    "application/x-yaml",
+    "application/yaml",
+    "application/toml",
+    "application/sql",
+    "application/graphql",
+    "application/x-httpd-php",
+  ]);
+  const plain = new Set(["txt", "log", "csv", "tsv", "text", "conf", "cfg", "env", "rst", "adoc"]);
+  const code = languageOf(name, null) !== null;
+  if ((type === "application/pdf" || ext === "pdf") && looksLikePdf(bytes)) return "pdf";
+  if ((type !== null && word.has(type)) || ["docx", "docm"].includes(ext))
+    return zip ? "docx" : "none";
+  const svgName = type === "image/svg+xml" || ext === "svg";
+  if (svgName && (type === "image/svg+xml" || !type?.startsWith("image/"))) {
+    const text = textOf(bytes);
+    if (text !== null && looksLikeSvg(text)) return "svg";
+  }
+  if (type?.startsWith("image/")) return isDrawnPicture(type, bytes) ? "picture" : "none";
+  if (type?.startsWith("audio/")) return "audio";
+  if (type?.startsWith("video/")) return "video";
+  const named =
+    (type !== null && (type.startsWith("text/") || textTypes.has(type))) || code || plain.has(ext);
+  const unknown = type === null || type === "application/octet-stream";
+  if ((named || unknown) && textOf(bytes) !== null) {
+    if (type === "text/markdown" || ["md", "markdown", "mdx"].includes(ext)) return "markdown";
+    if (type === "text/html" || ["html", "htm"].includes(ext)) return "html";
+    if (tableDelimiter(ext, type) !== null) return "table";
+    if (type === "application/json" || type?.endsWith("+json") || ext === "json") return "json";
+    return "code";
+  }
+  return "none";
+}
