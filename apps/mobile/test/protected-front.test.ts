@@ -26,6 +26,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
+import { openInstance } from "../../../tools/dev-gateway/src/cli.ts";
 import {
   closeWithin,
   describeFrontRequests,
@@ -34,6 +35,7 @@ import {
   passToGateway,
   pictureFailure,
   pictureReasons,
+  saveDevLogs,
   screenText,
   serveFront,
   trackAnswer,
@@ -569,6 +571,36 @@ describe("F-557: the protected front keeps the gateway's side of what it passed 
     folders.push(dir);
     return dir;
   };
+
+  it("saves both development logs for the current run and redacts its gateway token", () => {
+    const instance = "ios-test";
+    const runRoot = logFolder();
+    const output = join(runRoot, "saved");
+    const paths = { runRoot, output };
+    const { connectionFile, runDir } = openInstance(instance, paths);
+    const token = "fixture-gateway-token";
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(connectionFile, JSON.stringify({ runId: "this-run", token }));
+    writeFileSync(join(runDir, "gateway.log"), "[diagnostic] session lane wait\n");
+
+    saveDevLogs(instance, "another-run", paths);
+    expect(existsSync(output)).toBe(false);
+    saveDevLogs(instance, "this-run", paths);
+    expect(readFileSync(join(output, "gateway.log"), "utf8")).toBe(
+      "[diagnostic] session lane wait\n",
+    );
+    expect(existsSync(join(output, "provider.log"))).toBe(false);
+
+    writeFileSync(join(runDir, "gateway.log"), `[agent/embedded] turn ended with ${token}\n`);
+    writeFileSync(join(runDir, "provider.log"), `completion last=assistant:"${token}"\n`);
+    saveDevLogs(instance, "this-run", paths);
+    expect(readFileSync(join(output, "gateway.log"), "utf8")).toBe(
+      "[agent/embedded] turn ended with [redacted]\n",
+    );
+    expect(readFileSync(join(output, "provider.log"), "utf8")).toBe(
+      'completion last=assistant:"[redacted]"\n',
+    );
+  });
 
   it("F-557: described as it was when the step failed, an answer the gateway gave afterwards is told as later, and its log is the one there was then", async () => {
     const start = Date.UTC(2026, 10, 28, 12, 0, 0);
