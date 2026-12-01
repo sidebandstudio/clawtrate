@@ -27,6 +27,7 @@ import { clockTime, stampTime } from "../format.ts";
 import { OpenablePicture } from "../PictureViewer.tsx";
 import { BackIcon, CollapseIcon, CopyIcon, DownloadIcon, ExpandIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { Markdown } from "../Markdown.tsx";
 import { screenStamp, type ShownStamp } from "../stamp.ts";
 import {
   ARTIFACT_WORDS,
@@ -46,7 +47,6 @@ import { downloadBytes } from "./download.ts";
 import { formatSize } from "./files-format.ts";
 import type { Line } from "./highlight.ts";
 import { formatJson } from "./json.ts";
-import { MarkdownOutline } from "./MarkdownOutline.tsx";
 import { MediaPlayer } from "./MediaPlayer.tsx";
 import { PageFrame, usePreparedPage } from "./PageFrame.tsx";
 import { PdfPages } from "./PdfPages.tsx";
@@ -730,7 +730,9 @@ function ArtifactBodyView({
           ) : view === "preview" ? (
             // Whatever the renderer throws ends here, with the source shown.
             <MarkdownBoundary source={<CodeView text={text ?? ""} wrap={wrap} lines={lines} />}>
-              <MarkdownOutline text={text ?? ""} />
+              <div className="reader-preview">
+                <Markdown text={text ?? ""} />
+              </div>
             </MarkdownBoundary>
           ) : (
             <CodeView text={text ?? ""} wrap={wrap} lines={lines} />
