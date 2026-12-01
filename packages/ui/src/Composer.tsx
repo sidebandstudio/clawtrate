@@ -1,12 +1,11 @@
 import {
-  firstWords,
   isStopNow,
-  QUOTE_CUT_WORDS,
   quotedMessage,
   type AttachmentInfo,
   type Bot,
   type MenuRow,
   type OutgoingMessage,
+  type Quote,
   type Run,
   type SendLimits,
   type Transcript,
@@ -50,6 +49,7 @@ import {
 import { drawable, previewOf } from "./picture-preview.ts";
 import { OpenableAttachment } from "./PictureViewer.tsx";
 import { onQuotes, putQuotesBack, removeQuote, takeQuotes, useQuotes } from "./quotes.ts";
+import { QuoteChips } from "./SentQuotes.tsx";
 
 export { messageRefusal, refusalFor, size } from "./file-limits.ts";
 
@@ -107,6 +107,16 @@ export const command = (event: { metaKey: boolean; ctrlKey: boolean }) =>
   isMac() ? event.metaKey : event.ctrlKey;
 
 export type Notice = { id: string; title: string; reason: string | null; retry?: () => void };
+
+/**
+ * A message's text as it is sent: a skill's or command's chip first, as its own text (the gateway
+ * runs a command or skill named so), then each quoted passage as a block, then the words.
+ */
+export const composedText = (
+  chips: readonly MenuRow[],
+  quotes: readonly Quote[],
+  words: string,
+): string => sentText(chips, quotedMessage(quotes, words));
 
 /** What needs the person, for the shelf's row and ⌘J. */
 export type NeedsYou = { kind: "approval" | "question"; text: string } | null;
@@ -247,7 +257,7 @@ export function Composer({
   const whole = messageRefusal(
     {
       sessionKey: taskKey,
-      text: sentText(tokens, quotedMessage(quotes, text)),
+      text: composedText(tokens, quotes, text),
       idempotencyKey: "x".repeat(36),
       queueMode: view.mode === "steer" ? "steer" : "followup",
       files: files.map((file) => ({
@@ -356,10 +366,8 @@ export function Composer({
       submitting.current = true;
       const words = text;
       const chips = tokens;
-      // The chips go first, as their own text: the gateway runs a command or skill named so. Then
-      // the passages, each a quoted block, then the words (`quotedMessage`).
       const quoted = takeQuotes(place);
-      const body = sentText(chips, quotedMessage(quoted, words));
+      const body = composedText(chips, quoted, words);
       const taken = files;
       const attachmentIds = taken.flatMap((file) => (file.info ? [file.info.id] : []));
       setText("");
@@ -1062,33 +1070,13 @@ export function Composer({
               )}
             </div>
           )}
-          {quotes.length > 0 && (
-            <div className="composer-quotes">
-              <ul className="chips" aria-label="Quoted">
-                {quotes.map((quote) => (
-                  <li key={quote.id} className="chip quote-chip" data-testid="quote-chip">
-                    <b>{quote.title}</b>
-                    {quote.where && <span>{quote.where}</span>}
-                    <q>{firstWords(quote.text)}</q>
-                    <button
-                      type="button"
-                      className="chip-remove"
-                      aria-label={`Remove the quote from ${quote.title}`}
-                      onClick={() => {
-                        removeQuote(place, quote.id);
-                        focusRef.current?.focus();
-                      }}
-                    >
-                      <CloseIcon />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              {quotes.some((quote) => quote.cut) && (
-                <p className="quote-note">{`A long selection is ${QUOTE_CUT_WORDS}.`}</p>
-              )}
-            </div>
-          )}
+          <QuoteChips
+            quotes={quotes}
+            onRemove={(id) => {
+              removeQuote(place, id);
+              focusRef.current?.focus();
+            }}
+          />
           {tokens.length > 0 && (
             <ul className="chips composer-tokens" aria-label="Sent first">
               {tokens.map((token, index) => (
