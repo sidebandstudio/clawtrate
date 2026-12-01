@@ -8,6 +8,7 @@ import { FOLD_ORDER, foldHead, HEAD_FIXED, MORE_WIDTH, NAME_MIN } from "../src/w
 import {
   PdfSearch,
   searchCount,
+  searchedQuery,
   searchedText,
   searchNote,
   stepMatch,
@@ -106,6 +107,39 @@ describe("#1370 F-307: Find searches every page of a PDF", () => {
     const { read } = pages(["Ridge RIDGE café cafe"]);
     expect((await settled(new PdfSearch(1, read), "ridge")).matches).toHaveLength(2);
     expect((await settled(new PdfSearch(1, read), "CAFÉ")).matches).toHaveLength(1);
+  });
+
+  it("F-307: a page that can't be read isn't searched as empty: the count and the sentence say so, and the next search reads it again", async () => {
+    let fail = true;
+    const reads: number[] = [];
+    const read = (page: number): PageRead => {
+      reads.push(page);
+      return {
+        done:
+          page === 1 && fail
+            ? Promise.reject(new Error("unreadable"))
+            : Promise.resolve({ text: ["lake", "ridge top", "creek"][page]!, cut: false }),
+        cancel: () => {},
+      };
+    };
+    const search = new PdfSearch(3, read);
+    const first = await settled(search, "ridge");
+    expect(first.matches).toEqual([]);
+    expect(first.unread).toEqual([2]);
+    expect(searchCount(first, 0)).toBe("No matches in the pages read");
+    expect(searchNote(first)).toBe("Page 2 couldn't be read, so it isn't searched.");
+    expect(first.noText).toBe(false);
+    // Readable now: read again, and found.
+    fail = false;
+    const again = await settled(search, "ridge");
+    expect(reads).toEqual([0, 1, 2, 1]);
+    expect(again.matches.map((match) => match.page)).toEqual([1]);
+    expect(searchNote(again)).toBeNull();
+  });
+
+  it("F-307: the marks are found for the query the search matched: trimmed, its spaces one", () => {
+    expect(searchedQuery("  ridge   top ")).toBe("ridge top");
+    expect(searchedQuery("ridge\ttop")).toBe("ridge top");
   });
 
   it("F-307: a PDF with no text, and one whose page text was cut, say so in one sentence", async () => {
