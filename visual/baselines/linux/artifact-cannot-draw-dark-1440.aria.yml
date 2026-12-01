@@ -113,7 +113,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 3 of 8
+    - text: File 3 of 8
     - button "Next file"
     - term: Name
     - definition: voice-note.wav

@@ -70,7 +70,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 8 of 8
+    - text: File 6 of 6
     - button "Next file" [disabled]
     - search:
       - textbox "Find in this file": ridge

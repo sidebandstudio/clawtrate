@@ -107,7 +107,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 7 of 7
+    - text: File 7 of 7
     - button "Next file" [disabled]
     - term: Name
     - definition: old-minutes.docx

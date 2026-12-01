@@ -99,7 +99,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 9 of 12
+    - text: File 9 of 12
     - button "Next file"
     - tablist "View":
       - tab "Preview" [selected]

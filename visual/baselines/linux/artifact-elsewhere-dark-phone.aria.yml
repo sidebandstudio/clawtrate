@@ -78,7 +78,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 7 of 8
+    - text: File 7 of 8
     - button "Next file"
     - term: Name
     - definition: lending-faq.pdf

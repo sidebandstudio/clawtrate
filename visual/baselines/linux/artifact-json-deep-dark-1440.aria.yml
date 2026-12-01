@@ -136,7 +136,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 8 of 12
+    - text: File 8 of 12
     - button "Next file"
     - button "Wrap lines"
     - paragraph: "This file is shown as its source: it nests deeper than 64 levels, more than the preview lays out."

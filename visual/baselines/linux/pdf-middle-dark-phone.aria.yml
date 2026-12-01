@@ -70,7 +70,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 7 of 8
+    - text: File 5 of 6
     - button "Next file"
     - list:
       - listitem "Page 1 of 40"

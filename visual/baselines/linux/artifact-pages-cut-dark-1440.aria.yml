@@ -112,7 +112,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 5 of 6
+    - text: File 5 of 6
     - button "Next file"
     - paragraph: This preview shows the first 100 of 120 pages, the most it shows; Download gives the whole file.
     - list:

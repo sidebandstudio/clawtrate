@@ -106,7 +106,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 6 of 6
+    - text: File 6 of 6
     - button "Next file" [disabled]
     - button "Wrap lines"
     - paragraph: This preview shows the first 5,000 of 6,000 lines, the most it shows; Download and Copy give the whole file.

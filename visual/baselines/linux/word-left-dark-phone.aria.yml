@@ -74,7 +74,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 6 of 7
+    - text: File 6 of 7
     - button "Next file"
     - paragraph: Tracked changes are shown as accepted. This preview leaves out its comments, text boxes and charts.
     - heading "Crew rota for June" [level=1]
