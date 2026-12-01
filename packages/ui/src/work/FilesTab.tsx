@@ -23,12 +23,20 @@ import {
 import { clockTime } from "../format.ts";
 import { BackIcon, FileIcon, FolderIcon, RefreshIcon, SortIcon, WarnIcon } from "../icons.tsx";
 import { readPreference, writePreference } from "../preferences.ts";
+import { shownStamp } from "../stamp.ts";
 import { FileRow, onRowKeys } from "./FileRow.tsx";
 import { shownFolder } from "./files-format.ts";
 import type { FileRequest } from "./links.tsx";
 import { ArtifactReader, artifactBelongs, type ArtifactRequest } from "./ArtifactReader.tsx";
 import { Reader, type View } from "./Reader.tsx";
-import { placeOf, placeWords, steppedRequest, type ReaderPlace } from "./reader-steps.ts";
+import {
+  placeIn,
+  placeOf,
+  placeWords,
+  rowOf,
+  steppedRequest,
+  type ReaderPlace,
+} from "./reader-steps.ts";
 import { ReaderSteps, type Step } from "./ReaderSteps.tsx";
 import {
   gatewayOf,
@@ -38,6 +46,9 @@ import {
   sameGateway,
   whenEmptied,
 } from "./read-places.ts";
+import { sentRowKey, type SentList, type SentRow } from "./sent-in-chat.ts";
+import { SentInChat } from "./SentInChat.tsx";
+import { useSentInChat } from "./useSentInChat.ts";
 import { useTaskFiles, useWorkspaceFolder } from "./useFiles.ts";
 
 export type Level =
@@ -79,16 +90,22 @@ export function shownLevels(
   stack: Level[],
   current: ArtifactRequest | null,
   reopened: ArtifactRequest | null = null,
+  /** A file "Sent in chat" opened, while it belongs to the connection and task live now (F-635). */
+  opensHere: (request: ArtifactRequest) => boolean = () => false,
 ): Level[] {
   const kept = stack.filter(
     (level) =>
       level.kind !== "artifact" ||
       level.request.nonce === current?.nonce ||
       // The kept-open file, or the file a move from it landed on: the same request number.
-      (reopened !== null && level.request.nonce === reopened.nonce),
+      (reopened !== null && level.request.nonce === reopened.nonce) ||
+      opensHere(level.request),
   );
   return kept.length > 0 ? kept : [{ kind: "task" }];
 }
+
+/** The requests "Sent in chat" makes: numbered below zero, apart from the conversation's. */
+let sentNonce = 0;
 
 const levelKey = (level: Level) =>
   level.kind === "task"
@@ -165,8 +182,14 @@ export function FilesTab({
   // A handed-over file's level stands only while it is the request the pane holds now: one
   // cleared because the gateway or the task changed is never drawn, name and facts included.
   const stack = useMemo(
-    () => shownLevels(rawStack, artifactRequest, reopened),
-    [rawStack, artifactRequest, reopened],
+    () =>
+      shownLevels(
+        rawStack,
+        artifactRequest,
+        reopened,
+        (opened) => opened.nonce < 0 && artifactBelongs(opened, connection, taskKey),
+      ),
+    [rawStack, artifactRequest, reopened, connection, taskKey],
   );
   const scrolls = useRef<Record<string, number>>((known && places.get(taskKey)?.scroll) || {});
   const level = stack.at(-1)!;
@@ -199,13 +222,18 @@ export function FilesTab({
   };
   const back = useCallback(() => {
     setStack((raw) => {
-      const previous = shownLevels(raw, artifactRequest);
+      const previous = shownLevels(
+        raw,
+        artifactRequest,
+        reopened,
+        (opened) => opened.nonce < 0 && artifactBelongs(opened, connection, taskKey),
+      );
       if (previous.length <= 1) return previous;
       const leaving = previous.at(-1)!;
       focusNext.current = "from" in leaving && leaving.from ? { row: leaving.from } : null;
       return previous.slice(0, -1);
     });
-  }, [artifactRequest]);
+  }, [artifactRequest, reopened, connection, taskKey]);
 
   // "Open file" from a step: Files with that file in the reader.
   // A request opens its file once, even in a Files tab made again: closed, it stays closed.
@@ -245,7 +273,12 @@ export function FilesTab({
     focusNext.current = "heading";
     setStack([
       { kind: "task" },
-      { kind: "artifact", request: stepped.get(artifactRequest) ?? artifactRequest, from: null },
+      {
+        kind: "artifact",
+        request: stepped.get(artifactRequest) ?? artifactRequest,
+        // Opened from "Sent in chat": Back comes back to its row.
+        from: artifactRequest.list === "files" ? sentRowKey(artifactRequest.file) : null,
+      },
     ]);
   }, [artifactRequest, taskKey]);
 
@@ -255,15 +288,37 @@ export function FilesTab({
     if (reading) return () => onWide(false);
   }, [reading, onWide]);
 
-  // Previous and Next move through the files handed over in this task's conversation (F-633).
+  // "Sent in chat": the files the bot handed over in this task, newest first (F-635).
+  const sent = useSentInChat({ bridge, taskKey, transcript, visible, online, connectedAt });
+  // A row opens the reader here, as the conversation's row does, on the connection live now.
+  const openSent = (row: SentRow) => {
+    const stamp = shownStamp(bridge.getState().connection);
+    sentNonce -= 1;
+    const opened: ArtifactRequest = {
+      taskKey,
+      file: row.file,
+      sentAt: row.sentAt,
+      shown: stamp,
+      rowId: rowOf(row.file),
+      openedOn: stamp,
+      nonce: sentNonce,
+      list: "files",
+    };
+    push({ kind: "artifact", request: opened, from: null }, sentRowKey(row.file));
+  };
+
+  // Previous and Next move through the files of the list the file was opened from (F-633): the
+  // conversation, or "Sent in chat" (F-635).
   const place =
     level.kind === "artifact" && level.request.taskKey === taskKey
-      ? placeOf(transcript, level.request)
+      ? level.request.list === "files"
+        ? placeIn(sent.rows, level.request.file)
+        : placeOf(transcript, level.request)
       : null;
   const stepFocus = useRef<Step | null>(null);
   const step = (from: ReaderPlace, to: Step) => {
     const target = to === "previous" ? from.previous : from.next;
-    // A reader restored with the task has no request in the pane: the move is kept as the open one.
+    // A file the group opened, or one restored with its task, has no request in the pane.
     if (!target || level.kind !== "artifact") return;
     const moved = steppedRequest(level.request, target);
     if (artifactRequest) stepped.set(artifactRequest, moved);
@@ -324,6 +379,8 @@ export function FilesTab({
           online={online}
           transcript={transcript}
           now={now}
+          sent={sent}
+          onOpenSent={openSent}
           onOpen={(file) =>
             push(
               {
@@ -493,6 +550,8 @@ function TaskLevel({
   online,
   transcript,
   now,
+  sent,
+  onOpenSent,
   onOpen,
   onWorkspace,
 }: {
@@ -502,6 +561,8 @@ function TaskLevel({
   online: boolean;
   transcript: Transcript | undefined;
   now: number;
+  sent: SentList;
+  onOpenSent: (row: SentRow) => void;
   onOpen: (file: TaskFile) => void;
   onWorkspace: () => void;
 }) {
@@ -531,7 +592,10 @@ function TaskLevel({
     .filter((file) => file.kind === "read")
     .sort(newest)
     .filter(matches);
-  const total = all.length + writingNew.length;
+  const sentRows = sent.rows.filter((row) => !query || row.file.name.toLowerCase().includes(query));
+  const total = all.length + writingNew.length + sent.rows.length;
+  // The first group: what the bot handed over in this task (F-635).
+  const sentGroup = <SentInChat list={sent} rows={sentRows} now={now} onOpen={onOpenSent} />;
   const commands =
     list && transcript && commandsSince(transcript, list.checkedAt)
       ? `${bot} ran commands since then. A refresh shows what they changed in the files listed here; a file only a command created isn't listed here, but is in ${bot}'s workspace.`
@@ -566,6 +630,7 @@ function TaskLevel({
     return (
       <>
         <Freshness checkedAt={null} checking online={online} onRefresh={files.refresh} />
+        {sentRows.length > 0 && <div onKeyDown={onRowKeys}>{sentGroup}</div>}
         <Skeleton />
         {workspaceRow}
       </>
@@ -574,6 +639,7 @@ function TaskLevel({
   if (!list && error) {
     return (
       <>
+        {sentRows.length > 0 && <div onKeyDown={onRowKeys}>{sentGroup}</div>}
         <div className="work-empty" data-tone="danger" data-testid="files-failed">
           <span className="empty-mark" data-tone="danger">
             <WarnIcon />
@@ -626,7 +692,7 @@ function TaskLevel({
           />
           {query && (
             <p role="status">
-              {changed.length + read.length} of {total} files
+              {changed.length + read.length + sentRows.length} of {total} files
             </p>
           )}
         </div>
@@ -641,6 +707,7 @@ function TaskLevel({
         </div>
       ) : (
         <div onKeyDown={onRowKeys} aria-busy={loading || undefined}>
+          {sentGroup}
           {changed.length > 0 && (
             <FileGroup
               title="Changed"

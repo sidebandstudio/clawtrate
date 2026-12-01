@@ -28,6 +28,7 @@ import {
   PAIRING_ENDED,
   GATEWAY_CHANGED_MESSAGE,
   cleanGatewayName,
+  handedFileList,
   type ApprovalCard,
   type BridgeCommand,
   type BridgeResultFor,
@@ -1465,6 +1466,33 @@ export function createFixtureBridge(
       // After a deferred step, so a test can hold a file's read and see it loading.
       const read = botPageAnswer(command) ?? botFileAnswer(command);
       return new Promise((resolve) => deferred(() => resolve(read), 0));
+    }
+    if (command.type === "listHandedFiles") {
+      // As the gateway lists the task's files (`artifacts.list`): each file the bot's messages
+      // carry that it handed over, newest message first, in the gateway's own shapes.
+      const items = state.transcripts[command.key]?.items ?? [];
+      const artifacts = items.flatMap((item, at) =>
+        (item.files ?? []).flatMap((file) =>
+          file.artifactId === null
+            ? []
+            : [
+                {
+                  id: file.artifactId,
+                  type: file.mimeType?.startsWith("audio/")
+                    ? "audio"
+                    : file.mimeType?.startsWith("video/")
+                      ? "video"
+                      : "file",
+                  title: file.name,
+                  mimeType: file.mimeType ?? undefined,
+                  sizeBytes: file.sizeBytes ?? undefined,
+                  messageSeq: at + 1,
+                  source: "session-transcript",
+                },
+              ],
+        ),
+      );
+      return handedFileList({ artifacts });
     }
     if (computer && command.type.startsWith("computer")) {
       const e = computer.engine;

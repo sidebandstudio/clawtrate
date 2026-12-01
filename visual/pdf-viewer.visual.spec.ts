@@ -400,7 +400,8 @@ test.describe("pdf viewer behaviour", () => {
     await page.keyboard.up("Control");
     await expect(reader(page).getByTestId("pdf-zoom-level")).not.toHaveText("Fit");
     await rest(page);
-    expect(await under()).toBe(before);
+    // The text is written once the page is drawn: waited for, not raced.
+    await expect.poll(under, { timeout: 20_000 }).toBe(before);
     // The window itself never zoomed.
     expect(await page.evaluate(() => window.visualViewport?.scale ?? 1)).toBe(1);
   });
@@ -465,9 +466,6 @@ test.describe("pdf viewer behaviour", () => {
     await reader(page).getByRole("button", { name: "Find in this file" }).click();
     const field = reader(page).getByRole("textbox", { name: "Find in this file" });
     await expect(field).toBeFocused();
-    await field.fill("lantern");
-    await expect(reader(page).locator(".find-count")).toHaveText("1 of 1", { timeout: 20_000 });
-    await expect(indicator(page)).toHaveValue("33");
     const current = () =>
       page.evaluate(() => {
         const range = [
@@ -477,10 +475,22 @@ test.describe("pdf viewer behaviour", () => {
         ][0];
         return range?.toString() ?? null;
       });
+    // Typed with two spaces, found as the search matched it: one space, and marked.
+    await field.fill("the  lantern");
+    await expect(reader(page).locator(".find-count")).toHaveText("1 of 1", { timeout: 20_000 });
+    await expect.poll(current, { timeout: 20_000 }).toBe("the lantern");
+    await field.fill("lantern");
+    await expect(reader(page).locator(".find-count")).toHaveText("1 of 1", { timeout: 20_000 });
+    await expect(indicator(page)).toHaveValue("33");
     await expect.poll(current, { timeout: 20_000 }).toBe("lantern");
-    // Enter goes on, wrapping round to the one match; Escape closes and gives focus back.
+    // Read back at the first page, Enter goes on, wrapping round to the one match, and takes the
+    // view to it again; Escape closes and gives focus back.
+    await indicator(page).fill("1");
+    await indicator(page).press("Enter");
+    await expect(indicator(page)).toHaveValue("1");
     await field.press("Enter");
     await expect(reader(page).locator(".find-count")).toHaveText("1 of 1");
+    await expect(indicator(page)).toHaveValue("33");
     await field.press("Escape");
     await expect(reader(page).getByTestId("reader-find")).toHaveCount(0);
     await expect(reader(page).getByRole("button", { name: "Find in this file" })).toBeFocused();
@@ -562,6 +572,14 @@ test.describe("pdf viewer behaviour", () => {
     await indicator(page).press("Enter");
     await page.waitForTimeout(300);
     await expect(indicator(page)).toHaveValue("2");
+    // The jump's own scroll, short of the page, doesn't keep the first page in its place: in a
+    // shorter window, where the page can come up to the top, it reopens at the page asked for.
+    await reader(page).getByRole("button", { name: /^Back/ }).first().click();
+    await expect(reader(page)).toHaveCount(0);
+    await page.setViewportSize({ width: WIDE.width, height: 620 });
+    await opener.click();
+    await expect(viewer(page)).toBeVisible({ timeout: 20_000 });
+    await expect(indicator(page)).toHaveValue("2");
   });
 
   test("F-307: a page's text is there to select and copy, as text only, near the view alone", async ({
@@ -592,5 +610,49 @@ test.describe("pdf viewer behaviour", () => {
     await reader(page).getByTestId("pdf-page-input").fill("30");
     await reader(page).getByTestId("pdf-page-input").press("Enter");
     await expect(first.locator(".pdf-text span")).toHaveCount(0);
+  });
+
+  test("F-307: a selection across three pages keeps its text when they are let go, and copies whole", async ({
+    page,
+  }) => {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await openGuide(page);
+    const item = (index: number) => reader(page).locator(`.pdf-page[data-page="${index}"]`);
+    const scroll = reader(page).getByTestId("pdf-scroll");
+    // In the middle of page 2, so the pages either side are drawn with their text.
+    await scroll.evaluate((element) => {
+      const second = element.querySelector<HTMLElement>('.pdf-page[data-page="1"]')!;
+      element.scrollTop = second.offsetTop + second.offsetHeight / 2 - element.clientHeight / 2;
+    });
+    for (const index of [0, 1, 2])
+      await expect(item(index).locator(".pdf-text span").first()).toBeAttached({ timeout: 20_000 });
+    // From page 1's heading to page 3's, as a person selects with the pointer or Shift.
+    const passage = await page.evaluate(() => {
+      const heading = (page: number) =>
+        [...document.querySelectorAll(`.pdf-page[data-page="${page}"] .pdf-text span`)].find(
+          (span) => /^\d+\. /.test(span.textContent ?? ""),
+        )!.firstChild!;
+      const end = heading(2);
+      getSelection()!.setBaseAndExtent(heading(0), 0, end, end.textContent!.length);
+      return getSelection()!.toString();
+    });
+    expect(passage).toContain("1. Before you set out");
+    expect(passage).toContain("2. Reading the trail markers");
+    expect(passage).toContain("3. Water and where to find it");
+    // Scrolled on far past them: they give their pixels back and keep their text.
+    await scroll.evaluate((element) => {
+      element.scrollTop = element.querySelector<HTMLElement>(
+        '.pdf-page[data-page="29"]',
+      )!.offsetTop;
+    });
+    await expect(item(0).locator("canvas")).toHaveJSProperty("width", 0);
+    await expect(item(2).locator("canvas")).toHaveJSProperty("width", 0);
+    await expect(item(29)).toHaveAttribute("data-drawn", "true", { timeout: 20_000 });
+    expect(await page.evaluate(() => getSelection()!.toString())).toBe(passage);
+    await page.keyboard.press("ControlOrMeta+c");
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(passage);
+    // Once the selection goes, so does their text.
+    await page.evaluate(() => getSelection()!.removeAllRanges());
+    await expect(item(0).locator(".pdf-text span")).toHaveCount(0);
   });
 });

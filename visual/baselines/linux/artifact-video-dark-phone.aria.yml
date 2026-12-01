@@ -98,7 +98,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 13 of 14
+    - text: File 11 of 12
     - button "Next file"
     - button "Playback speed, 1×": 1×
   - status

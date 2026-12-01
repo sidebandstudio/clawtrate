@@ -38,6 +38,7 @@ import {
   PlusIcon,
 } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { Markdown } from "../Markdown.tsx";
 import { Menu, type MenuEntry } from "../Menu.tsx";
 import { screenStamp, type ShownStamp } from "../stamp.ts";
 import {
@@ -65,14 +66,14 @@ import type { Deck } from "./pptx/pptx.ts";
 import type { Workbook } from "./xlsx/xlsx.ts";
 import type { DocxDocument } from "./docx/docx.ts";
 import { foldHead } from "./head-fold.ts";
-import { MarkdownOutline } from "./MarkdownOutline.tsx";
 import { MediaPlayer } from "./MediaPlayer.tsx";
 import { PageFrame, usePreparedPage } from "./PageFrame.tsx";
 import { PdfPages, type PdfZoom } from "./PdfPages.tsx";
 import { useReading } from "./reading.ts";
 import { zoomAfter, zoomIn, zoomKey, zoomOut, zoomWords, type Zoom } from "./pdf-view.ts";
 import { CodeView } from "./Reader.tsx";
-import { useReaderTools, type ReaderTools } from "./ReaderFind.tsx";
+import { findScope } from "./reader-find.ts";
+import { FIND_NAME, useReaderTools, type ReaderTools } from "./ReaderFind.tsx";
 import { tableOf, type Table } from "./table.ts";
 import { TableView } from "./TableView.tsx";
 import { artifactWhere, useReadPlace } from "./useReadPlace.ts";
@@ -92,6 +93,8 @@ export type ArtifactRequest = {
   openedOn: ShownStamp;
   /** Grows with every request, so the same file asked twice opens twice. */
   nonce: number;
+  /** Opened from "Sent in chat" in Files (F-635): Previous and Next follow that list. */
+  list?: "files";
 };
 
 /**
@@ -172,7 +175,7 @@ export const hasViews = (content: Extract<ArtifactPhase, { status: "content" }>)
 
 /** The phase a read's bytes give: the body they make, and their text when it is shown. */
 export function contentPhase(
-  file: ChatFile,
+  file: Pick<ChatFile, "name" | "mimeType">,
   mimeType: string | null,
   data: Uint8Array,
 ): ArtifactPhase {
@@ -319,7 +322,14 @@ export function ArtifactReader({
     version,
     bodyRef,
   );
-  const tools = useReaderTools({ content, view, name: file.name, bodyRef });
+  const tools = useReaderTools({
+    scope: findScope(content, view, file.name),
+    pdf: content?.body === "pdf",
+    view,
+    drawn: content,
+    bodyRef,
+    headingRef,
+  });
   const pdfOpen = tools.pdf?.open ?? null;
   const pdfField = tools.pdf?.fieldRef ?? null;
   const pdfClose = tools.pdf?.onClose ?? null;
@@ -511,12 +521,19 @@ export function ArtifactView({
       node: <span className="pdf-where-slot" ref={onPdfSlot} />,
       entries: [],
     });
-  if (tools?.button)
+  if (tools?.outline)
+    headActions.push({
+      id: "outline",
+      width: 36,
+      node: tools.outline,
+      entries: [{ kind: "item", label: "Outline", onSelect: tools.startOutline }],
+    });
+  if (tools?.find)
     headActions.push({
       id: "find",
       width: 36,
-      node: tools.button,
-      entries: [{ kind: "item", label: "Find in this file", onSelect: tools.start }],
+      node: tools.find,
+      entries: [{ kind: "item", label: FIND_NAME, onSelect: tools.start }],
     });
   if (content)
     headActions.push({
@@ -867,7 +884,9 @@ function HeadActions({ actions, width }: { actions: HeadItem[]; width: number | 
                 .closest(".files-head")
                 ?.parentElement?.querySelector(":scope > .reader-source-row");
               const start = from.parentElement!.getBoundingClientRect().top;
-              setMenuTop(row ? row.getBoundingClientRect().bottom - start + 4 : null);
+              // Once that row has scrolled away under the held head, under the button.
+              const under = row ? row.getBoundingClientRect().bottom - start + 4 : null;
+              setMenuTop(under !== null && under > from.offsetHeight ? under : null);
               setOpen((now) => (now ? null : from));
             }}
           >
@@ -935,7 +954,7 @@ function ZoomGroup({ zoom, scale }: { zoom: PdfZoom; scale: number }) {
   );
 }
 
-function ArtifactBodyView({
+export function ArtifactBodyView({
   phase,
   name,
   view,
@@ -1026,7 +1045,9 @@ function ArtifactBodyView({
           ) : view === "preview" ? (
             // Whatever the renderer throws ends here, with the source shown.
             <MarkdownBoundary source={<CodeView text={text ?? ""} wrap={wrap} lines={lines} />}>
-              <MarkdownOutline text={text ?? ""} />
+              <div className="reader-preview">
+                <Markdown text={text ?? ""} />
+              </div>
             </MarkdownBoundary>
           ) : (
             <CodeView text={text ?? ""} wrap={wrap} lines={lines} />

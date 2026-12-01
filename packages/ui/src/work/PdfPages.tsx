@@ -21,8 +21,14 @@ import { PdfFind } from "./PdfFind.tsx";
 import type { PdfFindControl } from "./ReaderFind.tsx";
 import { ARTIFACT_WORDS } from "./artifact.ts";
 import { keepPage, keptPage, type PlaceWhere, type Top } from "./read-places.ts";
+import { heldPages, pageOfEnd, selectedPages, textGoes, type Selected } from "./pdf-selection.ts";
 import type { PDFPageProxy } from "pdfjs-dist";
-import { MAX_CANVAS_PIXELS, MAX_PDF_DRAWN_PIXELS, MAX_PDF_PAGES } from "@clawtrate/core";
+import {
+  MAX_CANVAS_PIXELS,
+  MAX_PDF_DRAWN_PIXELS,
+  MAX_PDF_HELD_TEXT_CHARS,
+  MAX_PDF_PAGES,
+} from "@clawtrate/core";
 import { drawPage, drawText, openPdf, releasePage, screenRatio, type PdfFile } from "./pdf.ts";
 import {
   drawAfter,
@@ -39,6 +45,7 @@ import {
   pinchScale,
   scaleOf,
   scrollKeeping,
+  textLayerTransform,
   type Layout,
   type PageSize,
   type Zoom,
@@ -296,8 +303,11 @@ export function PdfPageList({
         left: scroller.scrollLeft,
         top: scroller.scrollTop,
       };
+      // A jump's own scroll keeps the page asked for, kept by the jump; the place under the view
+      // is kept again once the person scrolls on from there.
+      const own = jumped.current === scroller.scrollTop;
       const at = placeRef.current;
-      if (at && restored.current)
+      if (at && restored.current && !own)
         keepPage(at.where, at.version, pageShare(keptScroll.current.layout, scroller.scrollTop));
       const end = atEnd(scroller);
       setView((now) =>
@@ -306,7 +316,7 @@ export function PdfPageList({
           : { ...now, top: scroller.scrollTop, end },
       );
       // The page asked for by number holds until the person scrolls on from where it put them.
-      if (jumped.current !== scroller.scrollTop) {
+      if (!own) {
         jumped.current = null;
         setAsked(null);
       }
@@ -376,6 +386,48 @@ export function PdfPageList({
     [],
   );
 
+  // The pages a selection runs over keep their text while it lasts, within one budget for all of
+  // them (`pdf-selection.ts`): each page's characters as its text was last written; a page that gave its text back keeps its
+  // count, so it stays out of a budget it didn't fit.
+  const [selected, setSelected] = useState<Selected | null>(null);
+  const [textChars, setTextChars] = useState<ReadonlyMap<number, number>>(() => new Map());
+  const onTextChars = useCallback(
+    (index: number, chars: number) =>
+      setTextChars((now) =>
+        (now.get(index) ?? 0) === chars ? now : new Map(now).set(index, chars),
+      ),
+    [],
+  );
+  const held = useMemo(
+    () => heldPages(selected, (page) => textChars.get(page) ?? 0, MAX_PDF_HELD_TEXT_CHARS),
+    [selected, textChars],
+  );
+  useEffect(() => {
+    const onChange = () => {
+      const scroller = scrollerRef.current;
+      const selection = document.getSelection();
+      const next =
+        !scroller ||
+        !selection ||
+        selection.isCollapsed ||
+        selection.rangeCount === 0 ||
+        !selection.getRangeAt(0).intersectsNode(scroller)
+          ? null
+          : selectedPages(
+              pageOfEnd(selection.anchorNode, scroller, shown),
+              pageOfEnd(selection.focusNode, scroller, shown),
+            );
+      setSelected((now) =>
+        now === next ||
+        (now && next && now.from === next.from && now.to === next.to && now.focus === next.focus)
+          ? now
+          : next,
+      );
+    };
+    document.addEventListener("selectionchange", onChange);
+    return () => document.removeEventListener("selectionchange", onChange);
+  }, [shown]);
+
   const go = (index: number) => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
@@ -414,6 +466,11 @@ export function PdfPageList({
           {ARTIFACT_WORDS.pagesCut(total)}
         </p>
       )}
+      {held && !held.whole && (
+        <p className="reader-why artifact-cut" data-testid="pdf-selection-cut">
+          {ARTIFACT_WORDS.pdfSelectionCut(held.from + 1, held.to + 1)}
+        </p>
+      )}
       {textCut.length > 0 && (
         <p className="reader-why artifact-cut" data-testid="pdf-text-cut">
           {ARTIFACT_WORDS.pdfTextCut(textCut)}
@@ -443,7 +500,9 @@ export function PdfPageList({
                 height={layout.heights[index]!}
                 drawWidth={drawn.layout.widths[index] ?? 0}
                 pixels={plan.get(index) ?? 0}
+                holdText={!textGoes(index, held)}
                 onTextCut={onTextCut}
+                onTextChars={onTextChars}
               />
             ))}
           </ol>
@@ -540,7 +599,9 @@ function PdfPage({
   height,
   drawWidth,
   pixels,
+  holdText,
   onTextCut,
+  onTextChars,
 }: {
   file: PdfFile;
   number: number;
@@ -555,12 +616,22 @@ function PdfPage({
    * view, or let go for the one being read, whose pixels, text and pdf.js's own copies go.
    */
   pixels: number;
+  /** A selection runs over it: its text stays when it is let go, and isn't written again. */
+  holdText: boolean;
   /** Its text was longer than is laid over a page. */
   onTextCut: (number: number) => void;
+  /** The characters of its text once written, with its index from 0. */
+  onTextChars: (index: number, chars: number) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textRef = useRef<HTMLDivElement>(null);
   const [drawnAt, setDrawnAt] = useState<number | null>(null);
+  // The page's turn, and the width the text in its layer was written at (0 before any): the layer
+  // is turned as the page is, and scaled from that width to the width shown.
+  const [turn, setTurn] = useState(0);
+  const [writtenAt, setWrittenAt] = useState(0);
+  /** The width its text was written at in full, while that text is there; 0 for none. */
+  const textAt = useRef(0);
   // The page pdf.js gave and its tasks, while it is drawn: let go together when it leaves.
   const held = useRef<{
     page: PDFPageProxy;
@@ -572,9 +643,20 @@ function PdfPage({
   const drawnWith = useRef(0);
   const generation = useRef(0);
   const cutRef = useRef(onTextCut);
+  const charsRef = useRef(onTextChars);
+  const holdRef = useRef(holdText);
   useLayoutEffect(() => {
     cutRef.current = onTextCut;
+    charsRef.current = onTextChars;
+    holdRef.current = holdText;
   });
+  // Let go while a selection held its text: the text goes once the selection leaves it.
+  useEffect(() => {
+    const text = textRef.current;
+    if (pixels > 0 || holdText || !text?.firstChild) return;
+    text.replaceChildren();
+    textAt.current = 0;
+  }, [pixels, holdText]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -584,7 +666,10 @@ function PdfPage({
     if (!draw) {
       canvas.width = 0;
       canvas.height = 0;
-      text.replaceChildren();
+      if (!holdRef.current) {
+        text.replaceChildren();
+        textAt.current = 0;
+      }
       drawnWith.current = 0;
       const was = held.current;
       held.current = null;
@@ -609,15 +694,26 @@ function PdfPage({
       .then((page) => {
         if (!live) return;
         drawing = drawPage(page, canvas, drawWidth, pixels);
+        setTurn(page.rotate);
         // The page's text over it, to select; a page whose text can't be read is still drawn.
-        writing = drawText(page, text, drawWidth);
+        // Its text already there stays: written at this width, or held by a selection over it.
+        const kept = textAt.current > 0 && (textAt.current === drawWidth || holdRef.current);
+        if (!kept) {
+          const at = drawWidth;
+          textAt.current = 0;
+          setWrittenAt(at);
+          writing = drawText(page, text, at);
+          writing.done.then(
+            ({ cut, chars }) => {
+              if (!live) return;
+              textAt.current = at;
+              charsRef.current(number - 1, chars);
+              if (cut) cutRef.current(number);
+            },
+            () => {},
+          );
+        }
         held.current = { page, tasks: [drawing, writing] };
-        writing.done.then(
-          ({ cut }) => {
-            if (live && cut) cutRef.current(number);
-          },
-          () => {},
-        );
         return drawing.done;
       })
       .then(() => {
@@ -650,11 +746,15 @@ function PdfPage({
       data-drawn={(draw && drawnAt === drawWidth) || undefined}
     >
       <canvas ref={canvasRef} className="pdf-canvas" aria-hidden="true" />
-      {/* Scaled from the width it was written at to the width shown, until it is written again. */}
+      {/* Turned as the page is, and scaled from the width it was written at to the width shown. */}
       <div
         ref={textRef}
         className="pdf-text"
-        style={drawWidth > 0 ? { transform: `scale(${width / drawWidth})` } : undefined}
+        style={
+          (writtenAt || drawWidth) > 0
+            ? { transform: textLayerTransform(turn, width / (writtenAt || drawWidth)) }
+            : undefined
+        }
       />
     </li>
   );

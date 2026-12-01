@@ -111,6 +111,7 @@
     - button "Back to this task's files"
     - heading "garden-plan.md" [level=3]
     - button "About garden-plan.md"
+    - button "Outline"
     - button "Find in this file"
     - button "Download garden-plan.md"
     - button "Copy the text of garden-plan.md"
@@ -118,12 +119,11 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 7 of 11
+    - text: File 5 of 9
     - button "Next file"
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"
-    - button "Outline"
     - heading "Garden plan" [level=1]
     - paragraph: Four raised beds, a herb strip and a compost corner, planned over two weekends.
     - heading "Beds" [level=2]

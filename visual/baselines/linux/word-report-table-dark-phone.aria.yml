@@ -68,15 +68,15 @@
     - button "Back to this task's files"
     - heading "trail-report.docx" [level=3]
     - button "About trail-report.docx"
+    - button "Outline"
     - button "Find in this file"
     - button "Download trail-report.docx"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 7 of 9
+    - text: File 5 of 7
     - button "Next file"
-    - button "Outline"
     - heading "Trail maintenance report" [level=1]
     - paragraph:
       - text: Prepared for the volunteer crew after the spring walk of the ridge loop.

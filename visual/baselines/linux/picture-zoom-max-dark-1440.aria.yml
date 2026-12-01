@@ -101,7 +101,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 7 of 7
+    - text: File 5 of 5
     - button "Next file" [disabled]
     - group "cache-report.png":
       - img "cache-report.png"
