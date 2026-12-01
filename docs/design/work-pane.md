@@ -155,23 +155,23 @@ The top level of Files is the open task. It answers "what did this task touch?" 
 ```
 files-fresh          "Checked 5:36 PM"                 refresh
 filter               (only when there are more than 12 files)
-Changed              small grey word
+Sent in chat         small grey word
+  file row ...
+Changed
   file-row ...
 Read
   file-row ...
-Sent in chat         (Part 2)
-  artifact row ...
 Workspace            small grey word
   Otto's workspace   a row that opens the workspace (section 5)
 ```
 
 **Groups.** Each group is headed by a small grey word and lists its rows newest first by modified time. A group with no rows is not shown.
 
-| Group        | What is in it                                                 | From                                              |
-| ------------ | ------------------------------------------------------------- | ------------------------------------------------- |
-| Changed      | Files the task created or changed                             | `sessions.files.list`, entries of kind `modified` |
-| Read         | Files the task read and did not change                        | the same, kind `read`                             |
-| Sent in chat | Files and media the bot attached to its messages in this task | `artifacts.list` for the task (section 13)        |
+| Group        | What is in it                                                 | From                                                |
+| ------------ | ------------------------------------------------------------- | --------------------------------------------------- |
+| Sent in chat | Files and media the bot attached to its messages in this task | the conversation, and `artifacts.list` (section 13) |
+| Changed      | Files the task created or changed                             | `sessions.files.list`, entries of kind `modified`   |
+| Read         | Files the task read and did not change                        | the same, kind `read`                               |
 
 A file the task both read and changed is in Changed only.
 
@@ -580,7 +580,7 @@ foot           Raw
 | JSON nested too deeply to lay out        | The code view of its source, under "This file is shown as its source: it nests deeper than 64 levels, more than the preview lays out."                                                                                                                               |
 | Markdown nested too deeply to render     | The code view of its source, under "This file is shown as its source: it nests deeper than 32 levels, more than the preview draws." Download and Copy as usual; a file the renderer fails on says "This file is shown as its source: its preview couldn't be drawn." |
 
-**"Sent in chat"** in the Files tab (section 3) lists the task's artifacts newest first, as file rows: the kind's icon (or a 32 px thumbnail for a picture whose preview was fetched), the title, and "Sent 5:37 PM · 37 KB". A page is listed with its type, "Page"; an item at another address with "from help.library.example". They come from the same one query as the cards (section 11), so the list and the cards always agree.
+**"Sent in chat"** in the Files tab (section 3, F-635) is the tab's first group: the files the bot handed over in this task, newest first, as file rows with the kind's icon, the name, when it was sent and its size. They come from the conversation the pane holds, newest message first and each message's files in their order; while the conversation's older part isn't loaded, the gateway's own list (`artifacts.list` for the task with `messageRole: "assistant"`, a read a read-only connection makes) adds the files the conversation doesn't hold yet, older than the rest and with no time. A file the gateway never handed over, or one over the size limit, is listed with the sentence its row in the conversation shows, opens in the reader, which says why, and is passed by by Previous and Next. A row opens the reader; Back comes back to the row, and Previous and Next follow the group: Next is the row below, the next older file. At most `MAX_HANDED_FILES` rows; past them one line says "The newest 200 of 340 files sent in chat are listed here." The filter, where it shows, covers the group by name. Pictures stay in the conversation and its viewer.
 
 ### Drawing a bot's HTML
 
