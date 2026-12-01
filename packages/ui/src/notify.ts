@@ -126,6 +126,87 @@ export function taskNotifyChoice(
   return own === undefined ? "bot" : own.on ? "on" : "off";
 }
 
+/** The end of the newest save of a task's own setting: kept, or refused with the words to say. */
+export type TaskSaveEnd = { task: string; choice: TaskNotify; refused: string | null };
+
+type TaskSaves = {
+  /** The newest choice being kept for each task, by `taskIdentity`. */
+  pending: Map<string, { choice: TaskNotify; n: number }>;
+  /** Told when a save starts (null) and when a task's newest save ends. */
+  listeners: Set<(end: TaskSaveEnd | null) => void>;
+  count: number;
+};
+
+// The saves under way with each host: they outlive the Work pane's Details, which closing the
+// pane unmounts.
+const savesByHost = new WeakMap<DesktopNotifications, TaskSaves>();
+
+function savesOf(host: DesktopNotifications): TaskSaves {
+  let saves = savesByHost.get(host);
+  if (!saves) {
+    saves = { pending: new Map(), listeners: new Set(), count: 0 };
+    savesByHost.set(host, saves);
+  }
+  return saves;
+}
+
+/** A task as its own setting is kept: the gateway's identity, the task's key and its session's id. */
+export function taskIdentity(task: NotifyTask): string {
+  return JSON.stringify([task.gatewayId, task.taskKey, task.sessionId]);
+}
+
+/** The newest choice being kept for `task`, or null while none is under way. */
+export function pendingTaskChoice(host: DesktopNotifications, task: NotifyTask): TaskNotify | null {
+  return savesOf(host).pending.get(taskIdentity(task))?.choice ?? null;
+}
+
+/**
+ * What a refused save says: the bound's sentence when the host refused it for the bound (its
+ * error carries that sentence, after Electron's own words), else that it couldn't be kept.
+ */
+export function taskRefusal(failure: unknown): string {
+  const text = failure instanceof Error ? failure.message : String(failure);
+  return text.includes(TASK_CHOICES_FULL) ? TASK_CHOICES_FULL : NOT_KEPT;
+}
+
+/**
+ * Send `choice` for `task` to the host, which keeps saves in the order they come. Only the end of
+ * a task's newest save is told; an earlier one's is not, whatever task is shown by then.
+ */
+export function saveTaskChoice(
+  host: DesktopNotifications,
+  task: NotifyTask,
+  choice: TaskNotify,
+): void {
+  const saves = savesOf(host);
+  const id = taskIdentity(task);
+  const n = ++saves.count;
+  saves.pending.set(id, { choice, n });
+  const tell = (end: TaskSaveEnd | null) => {
+    for (const listener of saves.listeners) listener(end);
+  };
+  const ended = (refused: string | null) => {
+    if (saves.pending.get(id)?.n !== n) return;
+    saves.pending.delete(id);
+    tell({ task: id, choice, refused });
+  };
+  tell(null);
+  void host.setTask(task, choice).then(
+    () => ended(null),
+    (failure: unknown) => ended(taskRefusal(failure)),
+  );
+}
+
+/** Each save started (null) and each task's newest save ended, until the returned stop. */
+export function listenTaskSaves(
+  host: DesktopNotifications,
+  listener: (end: TaskSaveEnd | null) => void,
+): () => void {
+  const { listeners } = savesOf(host);
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
 /**
  * The bot whose conversation is on screen, for the host's focus rule: none while Routines or a
  * failed conversation takes its place, while Settings covers the app, or while the one-pane

@@ -8,9 +8,12 @@ import {
   QUIET_HOURS_DEFAULT,
   type Bot,
   type ClawtrateBridge,
+  type DesktopNotifications,
   type NoticeTarget,
   type NotificationsSnapshot,
+  type NotifyTask,
   type Task,
+  type TaskNotify,
 } from "@clawtrate/core";
 import { BridgeProvider } from "../src/bridge.tsx";
 import {
@@ -23,16 +26,22 @@ import {
   arriveAtCard,
   botOnScreen,
   clockText,
+  listenTaskSaves,
   NOT_KEPT,
   noticeOpening,
   notificationsNote,
   parseClockText,
+  pendingTaskChoice,
   QUIET_HOURS_NOTE,
+  saveTaskChoice,
   takeCardArrival,
   TASK_CHOICES_FULL,
   TASK_NOTIFY_NOTE,
+  taskIdentity,
   taskNotifyChoice,
   taskNotifyTarget,
+  taskRefusal,
+  type TaskSaveEnd,
 } from "../src/notify.ts";
 import { shownConversation } from "../src/selection.ts";
 
@@ -259,6 +268,64 @@ describe("quiet hours and a task's own setting, by their exact words", () => {
       { ...target, taskKey: "agent:otto:other" },
     ])
       expect(taskNotifyChoice({ tasks: [{ ...other, on: false }] }, target)).toBe("bot");
+  });
+
+  /** A host whose saves end only when the test ends them. */
+  const heldHost = () => {
+    const saves: { choice: TaskNotify; end(failure?: Error): void }[] = [];
+    const host = {
+      setTask: (_task: NotifyTask, choice: TaskNotify) =>
+        new Promise((resolve, reject) =>
+          saves.push({ choice, end: (failure) => (failure ? reject(failure) : resolve(ON)) }),
+        ),
+    } as unknown as DesktopNotifications;
+    return { host, saves };
+  };
+  const inElectron = (words: string) =>
+    new Error(`Error invoking remote method 'clawtrate:notifications:task': Error: ${words}`);
+
+  it("F-367 the newest choice for each task is kept while its save is under way, and only its end is told", async () => {
+    const { host, saves } = heldHost();
+    const ends: (TaskSaveEnd | null)[] = [];
+    const stop = listenTaskSaves(host, (end) => ends.push(end));
+    const a = { gatewayId: "g1", taskKey: "agent:otto:a", sessionId: "s-1" };
+    const b = { ...a, taskKey: "agent:otto:b" };
+    saveTaskChoice(host, a, "on");
+    saveTaskChoice(host, b, "off");
+    saveTaskChoice(host, a, "bot");
+    expect(saves.map((each) => each.choice)).toEqual(["on", "off", "bot"]);
+    expect(pendingTaskChoice(host, a)).toBe("bot");
+    expect(pendingTaskChoice(host, b)).toBe("off");
+    // The same key and session on another gateway is another task; another host has none.
+    expect(pendingTaskChoice(host, { ...a, gatewayId: "g2" })).toBeNull();
+    expect(pendingTaskChoice(heldHost().host, a)).toBeNull();
+    saves[0]!.end();
+    saves[1]!.end(inElectron(TASK_CHOICES_FULL));
+    saves[2]!.end(new Error("disk full"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(ends).toEqual([
+      null,
+      null,
+      null,
+      { task: taskIdentity(b), choice: "off", refused: TASK_CHOICES_FULL },
+      { task: taskIdentity(a), choice: "bot", refused: NOT_KEPT },
+    ]);
+    expect(pendingTaskChoice(host, a)).toBeNull();
+    expect(pendingTaskChoice(host, b)).toBeNull();
+    stop();
+    saveTaskChoice(host, a, "on");
+    expect(ends).toHaveLength(5);
+  });
+
+  it("F-367 a refused save says the bound only when the host refused it for the bound", () => {
+    expect(taskRefusal(inElectron(TASK_CHOICES_FULL))).toBe(TASK_CHOICES_FULL);
+    for (const other of [
+      inElectron("That task isn't listed on the gateway connected now."),
+      inElectron("invalid task notification setting"),
+      new Error("disk full"),
+      "not kept",
+    ])
+      expect(taskRefusal(other)).toBe(NOT_KEPT);
   });
 
   it("F-203 F-367 where the host shows no notifications (web preview, iPhone), neither row is drawn", () => {
