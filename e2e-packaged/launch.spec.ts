@@ -40,7 +40,7 @@ import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { processIdentity } from "../tools/dev-gateway/src/state-guard.ts";
 import { debuggingPort } from "./desktop-driver.ts";
-import { quitWithin } from "./quit.ts";
+import { quitWithin, withCleanup } from "./quit.ts";
 import { dictionaryRequests, requestsSoFar } from "./net-log.ts";
 import {
   CHECKOUT,
@@ -889,7 +889,7 @@ test("opens with the same pairing and tasks after a newer build takes its place"
   }
   gated.release();
   let second: Browser | undefined;
-  try {
+  const steps = async () => {
     const port = await debuggingPort(USER_DATA, next);
     second = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
     await expect
@@ -932,7 +932,8 @@ test("opens with the same pairing and tasks after a newer build takes its place"
     expect(after.connection).toBe(before.connection);
     for (const name of Object.keys(before).filter((each) => each.startsWith("deviceToken:")))
       expect(after[name], name).toBeTruthy();
-  } finally {
+  };
+  const end = async () => {
     // Asked to quit while the debugging client is still attached, as the first
     // app was: a SIGTERM right after that client leaves was seen to go unanswered.
     // The 15 seconds start at SIGTERM; closing the client runs alongside.
@@ -969,7 +970,9 @@ test("opens with the same pairing and tasks after a newer build takes its place"
       `the newer build quits cleanly, not with ${JSON.stringify(status)}`,
     ).toBe(true);
     expect(left, "the newer build's helpers end within 10 seconds of it").toEqual([]);
-  }
+  };
+  // A failed step stays the test's error, and what the end then finds is printed beside it.
+  await withCleanup(steps, end);
 });
 
 /** The Keychain check runs where the release check asks for it, in a desktop session with the login keychain. */
