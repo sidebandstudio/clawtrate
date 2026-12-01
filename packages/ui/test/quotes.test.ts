@@ -1,0 +1,267 @@
+// "Ask about this" (#1370): the chip a selection makes above the message field, removing one,
+// several up to the bound, the message they are sent in, that they stay with the task and gateway
+// they were made in, through a reconnect and a send that didn't go, and the quiet block a sent
+// message shows them in.
+
+import {
+  MAX_QUOTED_DRAFTS,
+  MAX_QUOTES,
+  quoteOf,
+  splitQuotes,
+  type MenuRow,
+  type Quote,
+} from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { composedText, quotesRefusal } from "../src/Composer.tsx";
+import {
+  addQuote,
+  onQuotes,
+  putQuotesBack,
+  quotesAt,
+  removeQuote,
+  takeQuotes,
+  type QuotePlace,
+} from "../src/quotes.ts";
+import { QuoteChips, QuotedText, QUOTE_WORDS } from "../src/SentQuotes.tsx";
+import { ASK_WORDS } from "../src/work/ask-about-this.tsx";
+
+let gateways = 0;
+/** A task on a gateway of this test's own, so no test sees another's passages. */
+const placeOf = (taskKey = "agent:otto:disk"): QuotePlace => ({
+  gatewayId: `gateway-${++gateways}`,
+  taskKey,
+});
+const passage = (text: string, where: string | null = "line 3"): Quote =>
+  quoteOf(text, "disk-report.md", where)!;
+const texts = (place: QuotePlace) => quotesAt(place).map((quote) => quote.text);
+const chips = (place: QuotePlace) =>
+  renderToStaticMarkup(createElement(QuoteChips, { quotes: quotesAt(place), onRemove: () => {} }));
+
+describe("Ask about this", () => {
+  it("makes a chip with the item, where in it and the selection's first words, which can be removed", () => {
+    const place = placeOf();
+    expect(addQuote(place, passage("Photos: 212 GB\nBackups: 96 GB", "lines 3–4"))).toBe("added");
+    const html = chips(place);
+    expect(html).toContain(`aria-label="${QUOTE_WORDS.list}"`);
+    expect(html).toContain(
+      "<b>disk-report.md</b><span>lines 3–4</span><q>Photos: 212 GB Backups: 96 GB</q>",
+    );
+    expect(html).toContain('aria-label="Remove the quote from disk-report.md"');
+    // A passage from rendered Markdown has no lines to name.
+    const other = placeOf();
+    addQuote(other, passage("Photos grew the most.", null));
+    expect(chips(other)).toContain("<b>disk-report.md</b><q>Photos grew the most.</q>");
+    // A long selection is cut, and the composer says so.
+    const long = placeOf();
+    addQuote(long, passage("x".repeat(1_200)));
+    expect(chips(long)).toContain(`<p class="quote-note">${QUOTE_WORDS.cut}</p>`);
+    expect(QUOTE_WORDS.cut).toBe("A long selection is cut to its first 1,000 characters.");
+    expect(chips(place)).not.toContain("quote-note");
+  });
+
+  it("collects several in the order chosen, each removable on its own", () => {
+    const place = placeOf();
+    for (const text of ["one", "two", "three"]) addQuote(place, passage(text));
+    expect(texts(place)).toEqual(["one", "two", "three"]);
+    removeQuote(place, quotesAt(place)[1]!.id);
+    expect(texts(place)).toEqual(["one", "three"]);
+    removeQuote(place, quotesAt(place)[0]!.id);
+    removeQuote(place, quotesAt(place)[0]!.id);
+    expect(quotesAt(place)).toEqual([]);
+    expect(chips(place)).toBe("");
+  });
+
+  it("holds at most MAX_QUOTES for one message, and says so at the bound", () => {
+    const place = placeOf();
+    for (let at = 0; at < MAX_QUOTES; at += 1)
+      expect(addQuote(place, passage(`p${at}`))).toBe("added");
+    expect(addQuote(place, passage("one more"))).toBe("full");
+    expect(quotesAt(place)).toHaveLength(MAX_QUOTES);
+    expect(ASK_WORDS.full).toBe(
+      "One message can quote 5 passages. Send it, or remove one, to quote more.",
+    );
+  });
+
+  it("sends the passages in the established form, after a command's chip and before the words", () => {
+    const place = placeOf();
+    addQuote(place, passage("Photos: 212 GB", "line 3"));
+    addQuote(place, { ...passage("total += size", "line 7"), title: "disk_sizes.py" });
+    const quoted = takeQuotes(place);
+    expect(composedText([], quoted, " Why so large? ")).toBe(
+      [
+        '> Quoting "disk-report.md", line 3:',
+        "> Photos: 212 GB",
+        "",
+        '> Quoting "disk_sizes.py", line 7:',
+        "> total += size",
+        "",
+        "Why so large?",
+      ].join("\n"),
+    );
+    // Sending takes them: none are left to go with the next message.
+    expect(quotesAt(place)).toEqual([]);
+    expect(composedText([], [], "Just words")).toBe("Just words");
+  });
+
+  it("puts a skill's command first, on its own line, so the message is still that command and its quotes read back", () => {
+    const skill = { kind: "skill", name: "summarize", insert: "/skill summarize" } as MenuRow;
+    const quote = passage("Photos: 212 GB", "line 3");
+    const sent = composedText([skill], [quote], "Shorter, please");
+    expect(sent).toBe(
+      '/skill summarize\n\n> Quoting "disk-report.md", line 3:\n> Photos: 212 GB\n\nShorter, please',
+    );
+    // Read back: the quote is a quote, and the command goes with the words.
+    expect(splitQuotes(sent)).toEqual({
+      command: "/skill summarize",
+      quotes: [quote],
+      words: "Shorter, please",
+    });
+    const html = renderToStaticMarkup(
+      createElement(QuotedText, {
+        text: sent,
+        words: (rest: string) => createElement("div", { className: "bubble" }, rest),
+      }),
+    );
+    expect(html).toContain('data-testid="sent-quote"');
+    expect(html).toContain('<div class="bubble">/skill summarize Shorter, please</div>');
+    // With no quote, a chip and the words stay on one line, as ever.
+    expect(composedText([skill], [], "Shorter")).toBe("/skill summarize Shorter");
+  });
+
+  it("refuses quotes behind one of the gateway's own commands, which reads only its first line", () => {
+    const command = { kind: "command", name: "status", insert: "/status" } as MenuRow;
+    const skill = { kind: "skill", name: "summarize", insert: "/skill summarize" } as MenuRow;
+    const quote = passage("Photos: 212 GB");
+    expect(quotesRefusal([command], [quote])).toBe(
+      "This command doesn't take quotes. Remove the command or the quotes to send it.",
+    );
+    expect(quotesRefusal([command], [])).toBeNull();
+    expect(quotesRefusal([skill], [quote])).toBeNull();
+  });
+
+  it("keeps passages with the task and the gateway they were made in", () => {
+    const place = placeOf("agent:otto:disk");
+    addQuote(place, passage("Photos: 212 GB"));
+    expect(quotesAt({ ...place, taskKey: "agent:otto:other" })).toEqual([]);
+    expect(quotesAt({ ...place, gatewayId: "another-gateway" })).toEqual([]);
+    // Back on the task, they are where they were.
+    expect(texts(place)).toEqual(["Photos: 212 GB"]);
+    // Taking another task's passages to send leaves this one's.
+    expect(takeQuotes({ ...place, taskKey: "agent:otto:other" })).toEqual([]);
+    expect(texts(place)).toEqual(["Photos: 212 GB"]);
+    // A gateway that hasn't named itself keeps none and sends none.
+    expect(addQuote({ gatewayId: null, taskKey: place.taskKey }, passage("x"))).toBe("nowhere");
+    expect(quotesAt({ gatewayId: null, taskKey: place.taskKey })).toEqual([]);
+  });
+
+  it("keeps them through a reconnect to the same gateway, and brings back a send that didn't go", () => {
+    const place = placeOf();
+    addQuote(place, passage("one"));
+    addQuote(place, passage("two"));
+    // While reconnecting the gateway is not yet named: nothing is shown or sent.
+    expect(quotesAt({ gatewayId: null, taskKey: place.taskKey })).toEqual([]);
+    // The same gateway again: the same passages.
+    expect(texts({ gatewayId: place.gatewayId, taskKey: place.taskKey })).toEqual(["one", "two"]);
+    // A send that didn't go puts its passages back in front of one added since.
+    const sent = takeQuotes(place);
+    addQuote(place, passage("three"));
+    putQuotesBack(place, sent);
+    expect(texts(place)).toEqual(["one", "two", "three"]);
+  });
+
+  it("keeps every quote when a full send fails while more were added, and says how many to remove", () => {
+    const place = placeOf();
+    for (let at = 0; at < MAX_QUOTES; at += 1) addQuote(place, passage(`sent ${at}`));
+    const sent = takeQuotes(place);
+    for (let at = 0; at < 3; at += 1) addQuote(place, passage(`new ${at}`));
+    putQuotesBack(place, sent);
+    expect(texts(place)).toEqual([...sent.map((quote) => quote.text), "new 0", "new 1", "new 2"]);
+    // Nothing more can be added, and the message can't go until three are removed.
+    expect(addQuote(place, passage("one more"))).toBe("full");
+    const refusal = quotesRefusal([], quotesAt(place));
+    expect(refusal).toBe("One message can quote 5 passages. Remove 3 to send it.");
+    expect(
+      renderToStaticMarkup(
+        createElement(QuoteChips, { quotes: quotesAt(place), refusal, onRemove: () => {} }),
+      ),
+    ).toContain(
+      `<p class="quote-note" data-tone="danger" data-testid="quote-refusal">${refusal}</p>`,
+    );
+    expect(quotesRefusal([], sent)).toBeNull();
+  });
+
+  it("tells the composer and the pane where a passage was added, and forgets the places left longest past the bound", () => {
+    const told: Array<QuotePlace | null> = [];
+    const stop = onQuotes((added) => told.push(added));
+    const first = placeOf();
+    addQuote(first, passage("one"));
+    removeQuote(first, quotesAt(first)[0]!.id);
+    stop();
+    addQuote(first, passage("unheard"));
+    expect(told).toEqual([first, null]);
+    for (let at = 0; at < MAX_QUOTED_DRAFTS; at += 1) addQuote(placeOf(), passage(`p${at}`));
+    expect(quotesAt(first)).toEqual([]);
+  });
+
+  it("shows a sent message's passages as quiet blocks of text above its words", () => {
+    const words = (rest: string) => createElement("div", { className: "bubble" }, rest);
+    const html = renderToStaticMarkup(
+      createElement(QuotedText, {
+        text: [
+          '> Quoting "disk-report.md", lines 3–4, cut to its first 1,000 characters:',
+          "> <b>Photos</b>: 212 GB",
+          "> Backups: 96 GB",
+          "",
+          "Why so large?",
+        ].join("\n"),
+        words,
+      }),
+    );
+    expect(html).toBe(
+      '<div class="sent-quotes"><blockquote class="sent-quote" data-testid="sent-quote">' +
+        '<p class="sent-quote-from">disk-report.md · lines 3–4 · cut to its first 1,000 characters</p>' +
+        '<p class="sent-quote-text" data-code="true">&lt;b&gt;Photos&lt;/b&gt;: 212 GB\nBackups: 96 GB</p>' +
+        '</blockquote></div><div class="bubble">Why so large?</div>',
+    );
+    // A message of passages alone has no bubble; one with none is its words as ever.
+    expect(
+      renderToStaticMarkup(
+        createElement(QuotedText, { text: '> Quoting "notes.txt":\n> one', words }),
+      ),
+    ).not.toContain("bubble");
+    expect(renderToStaticMarkup(createElement(QuotedText, { text: "> just a quote", words }))).toBe(
+      '<div class="bubble">&gt; just a quote</div>',
+    );
+  });
+
+  it("draws a passage from the code view as code, one from rendered Markdown as words, and a message's passages as one group", () => {
+    const words = (rest: string) => createElement("div", { className: "bubble" }, rest);
+    const html = renderToStaticMarkup(
+      createElement(QuotedText, {
+        text: composedText(
+          [],
+          [
+            passage("The volume is 82% full.", null),
+            { ...passage("def sizes(root):\n    out = []", "lines 6–7"), title: "disk_sizes.py" },
+            { ...passage("print(total)", "line 15"), title: "disk_sizes.py" },
+          ],
+          "Which frees the most?",
+        ),
+        words,
+      }),
+    );
+    // One group: every passage starts at its left edge.
+    expect(html.match(/<div class="sent-quotes">/g)).toHaveLength(1);
+    expect(html.indexOf('<div class="sent-quotes">')).toBe(0);
+    const texts = [
+      ...html.matchAll(/<p class="sent-quote-text"( data-code="true")?>([^<]*)<\/p>/g),
+    ];
+    expect(texts.map(([, code, text]) => [code !== undefined, text])).toEqual([
+      [false, "The volume is 82% full."],
+      [true, "def sizes(root):\n    out = []"],
+      [true, "print(total)"],
+    ]);
+  });
+});

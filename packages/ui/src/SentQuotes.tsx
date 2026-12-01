@@ -1,0 +1,92 @@
+// Passages quoted with "Ask about this" (#1370), shown as text, never as markup: as chips above
+// the message field until they are sent, then, read back from the message's text
+// (`splitQuotes`), each a quiet block above the person's words, naming the item and where in it.
+
+import { firstWords, MAX_QUOTES, QUOTE_CUT_WORDS, splitQuotes } from "@clawtrate/core";
+import type { ReactNode } from "react";
+import { CloseIcon } from "./icons.tsx";
+import type { HeldQuote } from "./quotes.ts";
+
+export const QUOTE_WORDS = {
+  list: "Quoted",
+  remove: (title: string) => `Remove the quote from ${title}`,
+  cut: `A long selection is ${QUOTE_CUT_WORDS}.`,
+  over: (extra: number) =>
+    `One message can quote ${MAX_QUOTES} passages. Remove ${extra} to send it.`,
+  command: "This command doesn't take quotes. Remove the command or the quotes to send it.",
+} as const;
+
+/** The passages waiting to be sent, each with its item, where in it, its first words and Remove. */
+export function QuoteChips({
+  quotes,
+  refusal = null,
+  onRemove,
+}: {
+  quotes: readonly HeldQuote[];
+  /** Why they can't be sent as they are (`quotesRefusal`), said under them. */
+  refusal?: string | null;
+  onRemove: (id: string) => void;
+}) {
+  if (quotes.length === 0) return null;
+  return (
+    <div className="composer-quotes">
+      <ul className="chips" aria-label={QUOTE_WORDS.list}>
+        {quotes.map((quote) => (
+          <li key={quote.id} className="chip quote-chip" data-testid="quote-chip">
+            <b>{quote.title}</b>
+            {quote.where && <span>{quote.where}</span>}
+            <q>{firstWords(quote.text)}</q>
+            <button
+              type="button"
+              className="chip-remove"
+              aria-label={QUOTE_WORDS.remove(quote.title)}
+              onClick={() => onRemove(quote.id)}
+            >
+              <CloseIcon />
+            </button>
+          </li>
+        ))}
+      </ul>
+      {quotes.some((quote) => quote.cut) && <p className="quote-note">{QUOTE_WORDS.cut}</p>}
+      {refusal && (
+        <p className="quote-note" data-tone="danger" data-testid="quote-refusal">
+          {refusal}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** A passage that names its line or lines came from the code view: it is drawn as code. */
+const fromCode = (where: string | null) => where !== null && /^lines? /.test(where);
+
+/**
+ * A person's text: its passages, one group with one left edge, then what `words` draws of the
+ * rest, if any is left.
+ */
+export function QuotedText({ text, words }: { text: string; words: (rest: string) => ReactNode }) {
+  const { command, quotes, words: said } = splitQuotes(text);
+  // The command a quoting message began with is drawn with the words, where it is without quotes.
+  const rest = quotes.length > 0 ? [command, said.trim()].filter(Boolean).join(" ") : said;
+  return (
+    <>
+      {quotes.length > 0 && (
+        <div className="sent-quotes">
+          {quotes.map((quote, index) => (
+            <blockquote className="sent-quote" data-testid="sent-quote" key={index}>
+              <p className="sent-quote-from">
+                {[quote.title, quote.where, quote.cut ? QUOTE_CUT_WORDS : null]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+              <p className="sent-quote-text" data-code={fromCode(quote.where) || undefined}>
+                {quote.text}
+              </p>
+            </blockquote>
+          ))}
+        </div>
+      )}
+      {rest.trim() ? words(rest) : null}
+    </>
+  );
+}
