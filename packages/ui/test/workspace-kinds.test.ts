@@ -193,7 +193,7 @@ describe("F-637: a workspace file opens with the same preview as a handed-over o
       for (const [file, text] of [
         ["Reader.tsx", reader],
         ["WorkspaceKind.tsx", kinds],
-      ])
+      ] as const)
         expect(text.includes(own), `${file} names ${own}`).toBe(false);
   });
 });
