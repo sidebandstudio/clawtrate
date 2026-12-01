@@ -1,5 +1,7 @@
 // The sidebar's edge and the keyboard (#1410): Escape during a drag ends it and keeps nothing,
-// and Enter during a drag goes back to the default and ends the drag too.
+// Enter during a drag goes back to the default and ends the drag too, and in a window whose width
+// isn't a whole number of pixels the widest width End or a drag reaches is still one this device
+// reads back.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
 
@@ -116,5 +118,62 @@ test.describe("the sidebar's edge and the keyboard, desktop", () => {
     await page.reload();
     await page.locator(".app").waitFor();
     expect(await railWidth(page)).toBe(280);
+  });
+});
+
+// A window 800.8 px wide, as a 1001 px window at 125% draws it: the page is zoomed on every load.
+test.describe("the sidebar's edge in a window of fractional width", () => {
+  test.use({ ...contextFor(WIDE, "dark"), viewport: { width: 1001, height: 700 } });
+
+  test("#1410: End, or a drag to the widest, keeps a whole width, and opened again the app has it", async ({
+    page,
+  }) => {
+    // Before the page's own scripts, as soon as there is a root to zoom.
+    await page.addInitScript(() => {
+      const zoom = () => {
+        if (!document.documentElement) return false;
+        document.documentElement.style.zoom = "1.25";
+        return true;
+      };
+      if (!zoom()) {
+        new MutationObserver((_, observer) => {
+          if (zoom()) observer.disconnect();
+        }).observe(document, { childList: true });
+      }
+    });
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    // A width as the app measures it (layout.ts), in the zoomed page's own pixels.
+    const width = (selector: string) =>
+      page.evaluate(
+        (selector) =>
+          new Promise<number>((done) => {
+            const observer = new ResizeObserver(([entry]) => {
+              observer.disconnect();
+              done(entry!.contentRect.width);
+            });
+            observer.observe(document.querySelector(selector)!);
+          }),
+        selector,
+      );
+    // The window is 800.8 px wide, and the widest leaves the conversation its 440 px.
+    expect(await width(".shell")).toBeCloseTo(800.8, 1);
+    await edge(page).focus();
+    await page.keyboard.press("End");
+    expect(await kept(page)).toBe("360");
+    await expect(edge(page)).toHaveAttribute("aria-valuenow", "360");
+    expect(await width("#bots-rail")).toBe(360);
+    await page.reload();
+    await page.locator(".app").waitFor();
+    await expect(edge(page)).toHaveAttribute("aria-valuenow", "360");
+    await expect(edge(page)).toHaveAttribute("aria-valuemax", "360");
+    expect(await width("#bots-rail")).toBe(360);
+    // Dragged there, the same.
+    await edge(page).focus();
+    await page.keyboard.press("Home");
+    expect(await kept(page)).toBe("72");
+    await press(page, 990);
+    await page.mouse.up();
+    await expect(edge(page)).toHaveAttribute("aria-valuenow", "360");
+    expect(await kept(page)).toBe("360");
   });
 });
