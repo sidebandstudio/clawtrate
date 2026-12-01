@@ -1,9 +1,9 @@
 // A passage selected in a PDF's text, for "Ask about this" (#1370): the text each page's layer
 // gives for the selection, named by its page or pages. The pages a selection runs over keep their
-// text while it lasts (`pdf-selection.ts`), so scrolling them out of view never changes it. The layer is pdf.js's: a span for each
-// piece of text and a line break where the page's line ends. Those line ends are kept: nothing in
-// the layer says where a paragraph ends, so joining lines could run two words together or two
-// paragraphs into one.
+// text while it lasts (`pdf-selection.ts`), so scrolling them out of view never changes it. The
+// layer is pdf.js's: a span for each piece of text and a line break where the page's line ends.
+// Those line ends are kept: nothing in the layer says where a paragraph ends, so joining lines
+// could run two words together or two paragraphs into one.
 
 import { pagesWhere, quoteOf, type Quote } from "@clawtrate/core";
 

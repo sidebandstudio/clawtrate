@@ -786,9 +786,16 @@ test.describe("an attached picture opens larger", () => {
       await expect(thumbnail).toBeFocused();
       await page.keyboard.press(key);
       await showsHarbour(page);
-      // Focus stays inside while it is open, as in the conversation.
+      // Focus stays inside while it is open, as in the conversation: Tab goes round the view's
+      // controls, from Close to Fit, and Shift+Tab back to Close.
+      const close = viewer(page).getByRole("button", { name: "Close" });
+      await expect(close).toBeFocused();
+      // The zoom group shows once the picture is laid out.
+      await expect(viewer(page).getByRole("button", { name: "Fit" })).toBeVisible();
       await page.keyboard.press("Tab");
-      await expect(viewer(page).getByRole("button", { name: "Close" })).toBeFocused();
+      await expect(viewer(page).getByRole("button", { name: "Fit" })).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+      await expect(close).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(viewer(page)).toHaveCount(0);
     }

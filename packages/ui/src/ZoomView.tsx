@@ -2,7 +2,7 @@
 // picture body: the wheel or a pinch zooms around the pointer, a double click switches between
 // fit and actual size, a drag pans a picture larger than its frame, and the keys the view passes
 // on (`zoomKey`) do the same from the keyboard. A small group shows the zoom with Fit and Actual
-// size. Steps from a key or a button ease over 120 ms, nothing at all under reduced motion; the
+// size, in the tab order. Steps from a key or a button ease over 120 ms, nothing at all under reduced motion; the
 // wheel, a pinch and a drag follow the hand. The arithmetic is in zoom.ts.
 
 import {
@@ -22,6 +22,7 @@ import {
   wheelPixels,
   wheelScale,
   zoomAt,
+  zoomedFrame,
   zoomFrame,
   zoomKey,
   zoomLimits,
@@ -60,8 +61,11 @@ export function useZoom({
   /** A click on the frame beside the picture, not after a drag. */
   onBackground?: () => void;
   onImageMenu?: ((event: MouseEvent) => void) | undefined;
-  /** Open the picture larger, from a button in the group: the Work pane's, where a click zooms. */
-  onOpen?: (() => void) | undefined;
+  /**
+   * Open the picture larger, from a button in the group: the Work pane's, where a click zooms.
+   * It is given the button, for focus to come back to.
+   */
+  onOpen?: ((from: HTMLElement) => void) | undefined;
 }) {
   const frameRef = useRef<HTMLDivElement>(null);
   const [picture, setPicture] = useState<Size | null>(null);
@@ -81,9 +85,35 @@ export function useZoom({
     return () => observer.disconnect();
   }, []);
 
+  // In the Work pane, the height its scroller shows under the zoom group: a picture zoomed past
+  // fit takes it, so there is room to read it, not only its short box at fit.
+  const [tallest, setTallest] = useState(0);
+  useLayoutEffect(() => {
+    const scroller = acrossWidth ? frameRef.current?.closest<HTMLElement>(".work-sections") : null;
+    if (!scroller) return;
+    const measure = () => {
+      const style = getComputedStyle(scroller);
+      const padding = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+      setTallest(Math.max(0, scroller.clientHeight - padding - CONTROLS_ROOM));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, [acrossWidth]);
+
   const ready = picture !== null && room.width > 0 && (acrossWidth || room.height > 0);
-  const frame = ready ? zoomFrame(picture, room, acrossWidth) : null;
-  const limits = ready && frame ? zoomLimits(picture, frame, acrossWidth) : null;
+  const fitFrame = ready ? zoomFrame(picture, room, acrossWidth) : null;
+  const limits = ready && fitFrame ? zoomLimits(picture, fitFrame, acrossWidth) : null;
+  const frame =
+    acrossWidth && chosen && picture && fitFrame && limits
+      ? zoomedFrame(
+          fitFrame,
+          picture,
+          Math.min(limits.max, Math.max(limits.fit, chosen.scale)),
+          tallest,
+        )
+      : fitFrame;
   const view =
     picture && frame && limits
       ? chosen
@@ -289,26 +319,20 @@ export function useZoom({
   const controls = view && limits && (
     <div className="picture-zoom-controls" role="group" aria-label="Zoom">
       <output className="picture-zoom-level">{`${Math.round(view.scale * 100)}%`}</output>
-      <button type="button" tabIndex={-1} aria-pressed={atFit(view, limits)} onClick={fit}>
+      <button type="button" aria-pressed={atFit(view, limits)} onClick={fit}>
         Fit
       </button>
-      <button
-        type="button"
-        tabIndex={-1}
-        aria-pressed={Math.abs(view.scale - 1) < 0.001}
-        onClick={actual}
-      >
+      <button type="button" aria-pressed={Math.abs(view.scale - 1) < 0.001} onClick={actual}>
         Actual size
       </button>
       {onOpen && (
         <button
           type="button"
           className="picture-zoom-open"
-          tabIndex={-1}
           aria-label="Open larger"
           title="Open larger"
           aria-haspopup="dialog"
-          onClick={onOpen}
+          onClick={(event) => onOpen(event.currentTarget)}
         >
           <ExpandIcon />
         </button>
@@ -318,6 +342,9 @@ export function useZoom({
 
   return { picture: element, controls, onKey, frameRef };
 }
+
+/** The zoom group's row under the pane's picture, and the gap above it. */
+const CONTROLS_ROOM = 36 + 8;
 
 /** Whether the picture is drawn larger than its frame on either axis, so a drag can move it. */
 function larger(picture: Size, frame: Size, view: View) {
