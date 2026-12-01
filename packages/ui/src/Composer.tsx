@@ -1,5 +1,8 @@
 import {
   isStopNow,
+  jsonTextLength,
+  MAX_MESSAGE_CHARS,
+  MAX_MESSAGE_JSON_CHARS,
   MAX_QUOTES,
   quotedMessage,
   type AttachmentInfo,
@@ -170,6 +173,13 @@ export function quotesRefusal(
   rows: readonly MenuRow[] | null = null,
 ): string | null {
   if (quotes.length > MAX_QUOTES) return QUOTE_WORDS.over(quotes.length - MAX_QUOTES);
+  // As it would go: past the text's own bounds the engine refuses it, so Send is held here.
+  const body = composedText(chips, quotes, words).trim();
+  if (
+    quotes.length > 0 &&
+    (body.length > MAX_MESSAGE_CHARS || jsonTextLength(body) > MAX_MESSAGE_JSON_CHARS)
+  )
+    return QUOTE_WORDS.tooLong;
   // A command typed by hand counts as one chosen from "/".
   if (quotes.length > 0 && leadingCommand(chips, words, rows)?.kind === "command")
     return QUOTE_WORDS.command;

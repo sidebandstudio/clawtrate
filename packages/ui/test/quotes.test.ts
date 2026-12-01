@@ -4,6 +4,7 @@
 // message shows them in.
 
 import {
+  MAX_MESSAGE_CHARS,
   MAX_QUOTED_DRAFTS,
   MAX_QUOTES,
   quoteOf,
@@ -208,6 +209,20 @@ describe("Ask about this", () => {
     const early = placeOf();
     addQuote(early, passage("early"));
     expect(texts({ ...early, sessionId: "session-c" })).toEqual(["early"]);
+  });
+
+  it("holds Send when a quote takes a message past the text's own bounds (#1513)", () => {
+    const quote = passage("Photos: 212 GB");
+    const tooLong = "This message is too long to send. Shorten it or remove a quote.";
+    // Words that fit alone, and don't with the quote.
+    const words = "a".repeat(MAX_MESSAGE_CHARS - 20);
+    expect(quotesRefusal([], [], words)).toBeNull();
+    expect(quotesRefusal([], [quote], words)).toBe(tooLong);
+    // Within the characters, past them once written as JSON: every quotation mark counts twice.
+    const marks = '"'.repeat(17_000);
+    expect(marks.length).toBeLessThan(MAX_MESSAGE_CHARS);
+    expect(quotesRefusal([], [quote], marks)).toBe(tooLong);
+    expect(quotesRefusal([], [quote], "Why so large?")).toBeNull();
   });
 
   it("keeps passages with the task and the gateway they were made in", () => {

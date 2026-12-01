@@ -14,6 +14,7 @@ export const QUOTE_WORDS = {
   over: (extra: number) =>
     `One message can quote ${MAX_QUOTES} passages. Remove ${extra} to send it.`,
   command: "This command doesn't take quotes. Remove the command or the quotes to send it.",
+  tooLong: "This message is too long to send. Shorten it or remove a quote.",
 } as const;
 
 /** The passages waiting to be sent, each with its item, where in it, its first words and Remove. */
