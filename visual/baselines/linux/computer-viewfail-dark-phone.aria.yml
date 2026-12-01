@@ -1,38 +1,7 @@
-- banner: Clawtrate
 - status
-- navigation "Bots":
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
-  - button "Search"
-  - button "New"
-  - list:
-    - listitem:
-      - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
-    - listitem:
-      - button "Juniper, 3 tasks, research" [expanded]: Juniper research
-      - list "Juniper's tasks":
-        - listitem:
-          - button "Heat pump vs. gas furnace"
-        - listitem:
-          - button "Library e-book apps compared"
-        - listitem:
-          - button "Caffeine cutoff time"
-        - listitem:
-          - button "New task"
-        - listitem:
-          - button "Archived"
-    - listitem:
-      - button "Marlow, editing": Marlow editing
-    - listitem:
-      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
-    - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
-  - status
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
-  - button "Settings"
-- separator "Sidebar width"
 - region "Conversation":
-  - button "Juniper, Library e-book apps compared. Show details.": Juniper ·Library e-book apps compared
+  - button "Back to bots"
+  - button "Juniper, Library e-book apps compared. Show details.": Juniper
   - button "Juniper's computer. Show the computer"
   - button "Hide work panel" [pressed]
   - region "Transcript":
@@ -93,14 +62,16 @@
       - button "Show the question"
     - region "Screen":
       - heading "Screen" [level=3]
-      - button "Watch Juniper's browser": Watch
-      - paragraph: Juniper's browser, used by all of its tasks Your account · library.example
+      - status: Couldn't open the view. view unavailable
+      - button "Try again"
+      - paragraph:
+        - text: Juniper's browser, used by all of its tasks
+        - button "About Juniper's browser"
+        - text: Your account · library.example
       - list "Juniper's tabs":
         - listitem:
           - button "Your account library.example"
         - listitem:
           - button "Lending apps shelfwise.example"
-      - checkbox "Show live when I open Computer"
-      - text: Show live when I open Computer
   - status
 - status
