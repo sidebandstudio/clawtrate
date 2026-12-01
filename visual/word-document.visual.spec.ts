@@ -97,6 +97,8 @@ test.describe("word document behaviour", () => {
     await expect(reader(page).locator(".reader-meta")).toContainText("Word document");
     // Find marks what the reader drew.
     await reader(page).getByRole("button", { name: "Find in this file" }).click();
+    // The field takes focus on the next frame: typed before it, the first letter would be lost.
+    await expect(reader(page).locator(".reader-find input")).toBeFocused();
     await page.keyboard.type("bridge");
     await expect(reader(page).locator(".reader-find")).toContainText("1 of 3");
     await page.keyboard.press("Escape");
@@ -126,5 +128,41 @@ test.describe("word document behaviour", () => {
     await expect(page.getByTestId("picture-viewer")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("picture-viewer")).toHaveCount(0);
+  });
+
+  test("F-650: a Word document reopens at the block that was at the top", async ({ page }) => {
+    await open(page);
+    await show(page, "trail-report.docx", "docx");
+    const blocks = ".reader-preview > .md > *";
+    const topBlock = () =>
+      page.evaluate((marks) => {
+        const edge = document.querySelector(".work-sections")!.getBoundingClientRect().top;
+        return [...document.querySelectorAll(marks)].findIndex(
+          (mark) => mark.getBoundingClientRect().bottom > edge + 1,
+        );
+      }, blocks);
+    // "What we found" at the top of the pane, as a person scrolling there.
+    const found = await page.evaluate(
+      (marks) =>
+        [...document.querySelectorAll(marks)].findIndex(
+          (each) => each.textContent === "What we found",
+        ),
+      blocks,
+    );
+    await page.evaluate(
+      ([marks, at]) => {
+        const scroller = document.querySelector<HTMLElement>(".work-sections")!;
+        const mark = document.querySelectorAll(marks!)[Number(at)]!;
+        scroller.scrollTop +=
+          mark.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      },
+      [blocks, String(found)] as const,
+    );
+    await settle(page);
+    await expect.poll(topBlock).toBe(found);
+    await page.getByRole("button", { name: "Close work panel" }).click();
+    await page.keyboard.press("ControlOrMeta+\\");
+    await expect(reader(page).getByRole("heading", { name: "What we found" })).toBeVisible();
+    await expect.poll(topBlock).toBe(found);
   });
 });
