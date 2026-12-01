@@ -209,8 +209,11 @@ test.describe("sent pictures behaviour", () => {
     await expect(viewer(page).getByRole("img", { name: MINE })).toBeVisible();
     const close = viewer(page).getByRole("button", { name: "Close", exact: true });
     await expect(close).toBeFocused();
+    // Tab goes round the view's controls and never leaves it: from Close, the last, to Fit, once
+    // the zoom group shows.
+    await expect(viewer(page).getByRole("button", { name: "Fit" })).toBeVisible();
     await page.keyboard.press("Tab");
-    await expect(close).toBeFocused();
+    await expect(viewer(page).getByRole("button", { name: "Fit" })).toBeFocused();
     await page.keyboard.press("Shift+Tab");
     await expect(close).toBeFocused();
     // The app's shortcuts don't act behind the open view: no switch of bot, no search, no sheet.

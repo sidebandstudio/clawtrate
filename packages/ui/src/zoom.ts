@@ -29,6 +29,15 @@ export function zoomFrame(picture: Size, frame: Size, acrossWidth: boolean): Siz
   return { width: frame.width, height: picture.height * fitOf(picture, frame, true) };
 }
 
+/**
+ * The Work pane's frame once its picture is zoomed past fit to `scale`: as tall as the zoomed
+ * picture, up to the pane's own height (`tallest`), never shorter than at fit.
+ */
+export function zoomedFrame(fit: Size, picture: Size, scale: number, tallest: number): Size {
+  const height = Math.max(fit.height, Math.min(tallest, picture.height * scale));
+  return { width: fit.width, height };
+}
+
 function fitOf(picture: Size, frame: Size, acrossWidth: boolean): number {
   const fit = Math.min(
     1,

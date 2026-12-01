@@ -1962,8 +1962,24 @@ button.reaction {
   inset: 0;
   z-index: 50;
   display: grid;
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-  padding: 64px 16px 16px;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  gap: 16px;
+  padding: 12px 16px 16px;
+}
+
+/* The zoom at the left, More and Close at the right; at 320 pixels More and Close go to a
+   second row, at the right, and the picture starts under both. */
+.picture-viewer-bar {
+  position: relative;
+  grid-row: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.picture-viewer > .picture-zoom-frame {
+  grid-row: 2;
 }
 
 .picture-viewer-scrim {
@@ -1975,11 +1991,9 @@ button.reaction {
 
 /* More and Close, at the view's top right. */
 .picture-viewer-controls {
-  position: absolute;
-  top: 12px;
-  right: 16px;
   display: flex;
   gap: 8px;
+  margin-left: auto;
 }
 
 .picture-viewer-more {
