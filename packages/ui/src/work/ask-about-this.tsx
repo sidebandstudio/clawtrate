@@ -8,6 +8,7 @@ import { linesWhere, MAX_QUOTES, quoteOf, type ClawtrateBridge, type Quote } fro
 import {
   useCallback,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
@@ -84,6 +85,11 @@ export function useAskAboutThis({
 }): ReactNode {
   const [found, setFound] = useState<Found | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  /**
+   * Where the action is placed from: a positioned line of no height after the reader's body, so
+   * the reader itself is left unpositioned and nothing else in it is placed against it.
+   */
+  const anchorRef = useRef<HTMLSpanElement>(null);
   const writes = useSyncExternalStore(
     useCallback((listener: () => void) => bridge.subscribe(listener), [bridge]),
     () => canWrite(bridge.getState().connection, bridge.info),
@@ -100,19 +106,20 @@ export function useAskAboutThis({
       return none();
     const range = selection.getRangeAt(0);
     const quote = selectionQuote(body, range, title);
-    // The reader, which the action is placed in.
-    const stage = body.offsetParent;
+    // The action is placed against its own anchor, kept within the reader's width.
+    const anchor = anchorRef.current;
+    const reader = (body.closest(".reader") ?? body).getBoundingClientRect();
     const box = range.getBoundingClientRect();
-    if (!quote || !stage || (box.width === 0 && box.height === 0)) return none();
-    const frame = stage.getBoundingClientRect();
+    if (!quote || !anchor || (box.width === 0 && box.height === 0)) return none();
+    const frame = anchor.getBoundingClientRect();
     const touch = document.documentElement.dataset.input === "touch";
     // Above the selection, or under it where there's no room above, and on a touch screen, whose
     // own selection menu stands above it.
-    const above = !touch && box.top - frame.top > 44;
+    const above = !touch && box.top - reader.top > 44;
     setFound({
       quote,
-      top: (above ? box.top - 40 : box.bottom + 8) - frame.top + stage.scrollTop,
-      left: Math.max(8, Math.min(box.left - frame.left, frame.width - 160)) + stage.scrollLeft,
+      top: (above ? box.top - 40 : box.bottom + 8) - frame.top,
+      left: Math.max(reader.left + 8, Math.min(box.left, reader.right - 160)) - frame.left,
     });
   }, [writes, bodyRef, title]);
 
@@ -164,31 +171,37 @@ export function useAskAboutThis({
   }, [bodyRef, shown, ask]);
 
   // At the bound, the sentence that says so stands where the action was.
-  return shown && writes && note ? (
-    <p
-      className="ask-note"
-      role="status"
-      data-testid="ask-note"
-      style={{ top: shown.top, left: shown.left }}
-    >
-      {note}
-    </p>
-  ) : shown ? (
-    // On a plate of the pane's own colour: nothing of the text it stands over shows at its edge.
-    <span className="ask-plate" style={{ top: shown.top - 4, left: shown.left - 4 }}>
-      <button
-        type="button"
-        className="button ask-about-this"
-        data-variant="primary"
-        data-size="sm"
-        data-testid="ask-about-this"
-        title={ASK_WORDS.title}
-        // The press keeps the selection: it is what the action quotes.
-        onPointerDown={(event) => event.preventDefault()}
-        onClick={() => ask(shown.quote)}
+  const action =
+    shown && writes && note ? (
+      <p
+        className="ask-note"
+        role="status"
+        data-testid="ask-note"
+        style={{ top: shown.top, left: shown.left }}
       >
-        {ASK_WORDS.action}
-      </button>
+        {note}
+      </p>
+    ) : shown ? (
+      // On a plate of the pane's own colour: nothing of the text it stands over shows at its edge.
+      <span className="ask-plate" style={{ top: shown.top - 4, left: shown.left - 4 }}>
+        <button
+          type="button"
+          className="button ask-about-this"
+          data-variant="primary"
+          data-size="sm"
+          data-testid="ask-about-this"
+          title={ASK_WORDS.title}
+          // The press keeps the selection: it is what the action quotes.
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={() => ask(shown.quote)}
+        >
+          {ASK_WORDS.action}
+        </button>
+      </span>
+    ) : null;
+  return (
+    <span className="ask-anchor" ref={anchorRef}>
+      {action}
     </span>
-  ) : null;
+  );
 }
