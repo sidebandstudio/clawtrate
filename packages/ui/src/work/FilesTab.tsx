@@ -28,7 +28,14 @@ import { shownFolder } from "./files-format.ts";
 import type { FileRequest } from "./links.tsx";
 import { ArtifactReader, artifactBelongs, type ArtifactRequest } from "./ArtifactReader.tsx";
 import { Reader, type View } from "./Reader.tsx";
-import { gatewayOf, keepOpen, keptOpen, whenEmptied } from "./read-places.ts";
+import {
+  gatewayOf,
+  keepOpen,
+  keptOpen,
+  placesOn,
+  sameGateway,
+  whenEmptied,
+} from "./read-places.ts";
 import { useTaskFiles, useWorkspaceFolder } from "./useFiles.ts";
 
 export type Level =
@@ -56,6 +63,8 @@ function rememberPlace(key: string, place: Place) {
 }
 // Another gateway's places are never used here (F-634).
 whenEmptied(() => places.clear());
+/** Requests already applied: each opens its file once, so a file closed on purpose stays closed. */
+const applied = new WeakSet<object>();
 
 /**
  * The levels of `stack` that stand: a handed-over file's only while it is `current`, or the one
@@ -131,21 +140,29 @@ export function FilesTab({
   wide?: boolean | undefined;
   onWide?: ((wide: boolean) => void) | undefined;
 }) {
-  // The handed-over file open when the person left this task, on this very connection (F-634).
+  // What this task had open, kept only for this gateway once it is known (F-634).
   const connection = bridge.getState().connection;
-  const kept = keptOpen(gatewayOf(connection), taskKey);
+  const gateway = gatewayOf(connection);
+  const known = placesOn(gateway);
+  const kept = known ? keptOpen(gateway, taskKey) : null;
   const reopened = kept && artifactBelongs(kept, connection, taskKey) ? kept : null;
   const [rawStack, setStack] = useState<Level[]>(() => {
-    const stack = places.get(taskKey)?.stack ?? [{ kind: "task" }];
+    const stack = (known && places.get(taskKey)?.stack) || [{ kind: "task" }];
     return reopened ? [...stack, { kind: "artifact", request: reopened, from: null }] : stack;
   });
+  // The stack belongs to the gateway it was made on: under another, it is the task's list again.
+  const [stackOn, setStackOn] = useState(gateway);
+  if (!sameGateway(stackOn, gateway)) {
+    setStackOn(gateway);
+    setStack([{ kind: "task" }]);
+  } else if (stackOn.gatewayId === null && gateway.gatewayId !== null) setStackOn(gateway);
   // A handed-over file's level stands only while it is the request the pane holds now: one
   // cleared because the gateway or the task changed is never drawn, name and facts included.
   const stack = useMemo(
     () => shownLevels(rawStack, artifactRequest, reopened),
     [rawStack, artifactRequest, reopened],
   );
-  const scrolls = useRef<Record<string, number>>(places.get(taskKey)?.scroll ?? {});
+  const scrolls = useRef<Record<string, number>>((known && places.get(taskKey)?.scroll) || {});
   const level = stack.at(-1)!;
   const rootRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -185,10 +202,12 @@ export function FilesTab({
   }, [artifactRequest]);
 
   // "Open file" from a step: Files with that file in the reader.
+  // A request opens its file once, even in a Files tab made again: closed, it stays closed.
   const handled = useRef<number | null>(null);
   useEffect(() => {
-    if (!request || handled.current === request.nonce) return;
+    if (!request || handled.current === request.nonce || applied.has(request)) return;
     handled.current = request.nonce;
+    applied.add(request);
     focusNext.current = "heading";
     setStack([
       { kind: "task" },
@@ -211,10 +230,12 @@ export function FilesTab({
     if (
       !artifactRequest ||
       handledArtifact.current === artifactRequest.nonce ||
+      applied.has(artifactRequest) ||
       artifactRequest.taskKey !== taskKey
     )
       return;
     handledArtifact.current = artifactRequest.nonce;
+    applied.add(artifactRequest);
     focusNext.current = "heading";
     setStack([{ kind: "task" }, { kind: "artifact", request: artifactRequest, from: null }]);
   }, [artifactRequest, taskKey]);
