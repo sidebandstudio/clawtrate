@@ -523,10 +523,10 @@ describe.skipIf(platform !== "darwin")(
       }
     });
 
-    it("passes 2026.11.11 and 2026.11.12 with fs-safe 0.27.1's module, as 2026.11.10, and refuses any other", async () => {
+    it("passes 2026.11.11, 2026.11.12 and 2026.11.13 with fs-safe 0.27.1's module, as 2026.11.10, and refuses any other", async () => {
       const at = path();
       const lock = named(at);
-      for (const version of ["2026.11.11", "2026.11.12"]) {
+      for (const version of ["2026.11.11", "2026.11.12", "2026.11.13"]) {
         const pkg = { name: "openclaw", version };
         for (const arch of ["arm64", "x64"]) {
           const label = `${version} ${arch}`;
@@ -562,7 +562,7 @@ describe.skipIf(platform !== "darwin")(
       // A newer version, an install laid out otherwise (the module's package isn't OpenClaw's),
       // and a holder that maps no module at all (another runtime).
       const unpinned = [
-        { pkg: { name: "openclaw", version: "2026.11.13" }, sha256: "0".repeat(64) },
+        { pkg: { name: "openclaw", version: "2026.11.14" }, sha256: "0".repeat(64) },
         { pkg: { name: "openclaw", version: "2026.12.1" }, sha256: "-" },
         { pkg: { name: "not-openclaw", version: PINNED_OPENCLAW_VERSION }, sha256: "0".repeat(64) },
         { pkg: {}, sha256: "0".repeat(64) },
