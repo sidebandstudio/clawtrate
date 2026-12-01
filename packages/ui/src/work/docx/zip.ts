@@ -103,44 +103,79 @@ export function openZip(bytes: Uint8Array): Zip {
       const start = offset + 30 + u16(offset + 26) + u16(offset + 28);
       if (!inside(start, packed)) throw new ZipRefused("data outside");
       const data = bytes.subarray(start, start + packed);
-      // At most what it declared, its limit and what the budget has left.
-      const most = Math.min(size, limit, budget);
+      // Every byte that comes out is charged to the budget as it comes, a refused entry's too.
+      const charge = (count: number) => {
+        budget -= count;
+        if (budget < 0) throw new ZipRefused("unpacks past the total budget");
+      };
+      // At most what it declared and its limit.
+      const most = Math.min(size, limit);
       let out: Uint8Array;
       if (method === 0) {
         if (packed !== size || size > most) throw new ZipRefused("stored size");
+        charge(size);
         out = data.slice();
       } else if (method === 8) {
-        out = await inflate(data, most);
+        out = await inflate(data, most, charge);
         if (out.length !== size) throw new ZipRefused("size not as declared");
       } else throw new ZipRefused("method");
-      budget -= out.length;
       return out;
     },
   };
 }
 
-/** Raw deflate data inflated, stopped the moment it passes `most` bytes. */
-export async function inflate(data: Uint8Array, most: number): Promise<Uint8Array> {
-  const stream = new Blob([new Uint8Array(data)])
-    .stream()
-    .pipeThrough(new DecompressionStream("deflate-raw"));
-  const reader = stream.getReader();
+/**
+ * The compressed bytes fed to the decoder at a time. Deflate unpacks at most about 1,032 times
+ * its size, so no single step can pass a bound by more than about a mebibyte before it is checked.
+ */
+export const INFLATE_STEP = 1_024;
+
+/**
+ * Raw deflate data inflated, fed `INFLATE_STEP` bytes at a time, each piece of output charged
+ * (`charge` throws to stop it) and counted the moment it comes: past `most` bytes it is stopped.
+ */
+export async function inflate(
+  data: Uint8Array,
+  most: number,
+  charge: (count: number) => void = () => {},
+): Promise<Uint8Array> {
+  const stream = new DecompressionStream("deflate-raw");
+  const writer = stream.writable.getWriter();
+  const reader = stream.readable.getReader();
   const parts: Uint8Array[] = [];
   let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.length;
-      if (total > most) {
-        await reader.cancel();
-        throw new ZipRefused("unpacks past its bound");
+  const reading = (async () => {
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        total += value.length;
+        charge(value.length);
+        if (total > most) throw new ZipRefused("unpacks past its bound");
+        parts.push(value);
       }
-      parts.push(value);
+    } catch (error) {
+      // Stopped: the decoder ends, and a write waiting on it is refused.
+      await reader.cancel().catch(() => {});
+      throw error;
     }
+  })();
+  const writing = (async () => {
+    for (let at = 0; at < data.length; at += INFLATE_STEP)
+      await writer.write(data.slice(at, at + INFLATE_STEP));
+    await writer.close();
+  })();
+  try {
+    await Promise.all([reading, writing]);
   } catch (error) {
+    await writer.abort().catch(() => {});
+    await reading.catch(() => {});
     if (error instanceof ZipRefused) throw error;
-    throw new ZipRefused("not deflate data");
+    const stopped = await reading.then(
+      () => null,
+      (reason: unknown) => reason,
+    );
+    throw stopped instanceof ZipRefused ? stopped : new ZipRefused("not deflate data");
   }
   const out = new Uint8Array(total);
   let at = 0;

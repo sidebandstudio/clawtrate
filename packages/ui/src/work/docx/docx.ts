@@ -168,8 +168,25 @@ const ROMAN: Array<[number, string]> = [
   [1, "i"],
 ];
 
-/** A list number in its level's format. */
+/**
+ * A whole number the file gives, written as digits with at most a minus, within `min` and `max`;
+ * null for anything else (`1e400`, `1.5`, `-3` where levels start at 0, `12px`). No number from a
+ * file is used before it passes here.
+ */
+export function intIn(value: string | undefined, min: number, max: number): number | null {
+  if (value === undefined || !/^-?\d{1,10}$/.test(value.trim())) return null;
+  const n = Number(value.trim());
+  return Number.isSafeInteger(n) && n >= min && n <= max ? n : null;
+}
+
+/** The highest number a list level starts at, as Word allows it. */
+const MAX_LIST_START = 32_767;
+/** The widest a picture is drawn from the size its document gives, in CSS pixels. */
+const MAX_PICTURE_WIDTH = 4_096;
+
+/** A list number in its level's format; a number no count gives is written as digits. */
 export function formatNumber(n: number, format: string): string {
+  if (!Number.isSafeInteger(n) || n < 0) return String(n);
   switch (format) {
     case "decimalZero":
       return n < 10 ? `0${n}` : String(n);
@@ -206,10 +223,11 @@ class Builder {
   noteOrder: Array<{ kind: "footnote" | "endnote"; id: string }> = [];
   private noteNumbers = new Map<string, number>();
   private fields: Array<"code" | "result"> = [];
+  private inCode = 0;
   private counters = new Map<string, Array<number | undefined>>();
 
-  private readonly part: string;
-  private readonly rels: Map<string, Rel>;
+  private part: string;
+  private rels: Map<string, Rel>;
   private readonly styles: Map<string, Style>;
   private readonly levels: (numId: string) => Level[] | null;
   private readonly starts: (numId: string, level: number) => number | null;
@@ -226,6 +244,12 @@ class Builder {
     this.styles = styles;
     this.levels = levels;
     this.starts = starts;
+  }
+
+  /** From now on, pictures and links are looked up in `part`'s own relationships. */
+  readPart(part: string, rels: Map<string, Rel>) {
+    this.part = part;
+    this.rels = rels;
   }
 
   /** Room for one more block; the one whose text met a bound still shows its first part. */
@@ -318,10 +342,7 @@ class Builder {
         }
         this.cells += 1;
         const pr = child(tc, "w:tcPr");
-        const span = Math.min(
-          64,
-          Math.max(1, Number(child(pr, "w:gridSpan")?.attrs["w:val"]) || 1),
-        );
+        const span = intIn(child(pr, "w:gridSpan")?.attrs["w:val"], 1, 64) ?? 1;
         const merge = child(pr, "w:vMerge");
         // A cell merged into the one above it shows nothing of its own.
         const continued = merge !== undefined && merge.attrs["w:val"] !== "restart";
@@ -370,12 +391,13 @@ class Builder {
       if (style.outline !== null) heading ??= style.outline + 1;
     }
     const outline = child(pPr, "w:outlineLvl")?.attrs["w:val"];
-    if (outline !== undefined && Number(outline) < 9) heading = Number(outline) + 1;
+    const outlineLevel = intIn(outline, 0, 8);
+    if (outlineLevel !== null) heading = outlineLevel + 1;
     const numPr = child(pPr, "w:numPr");
     let num = numPr
       ? {
           id: child(numPr, "w:numId")?.attrs["w:val"] ?? "",
-          level: Number(child(numPr, "w:ilvl")?.attrs["w:val"] ?? 0) || 0,
+          level: intIn(child(numPr, "w:ilvl")?.attrs["w:val"] ?? "0", 0, 8) ?? 0,
         }
       : (chain.find((style) => style.num)?.num ?? null);
     if (num && (num.id === "0" || num.id === "")) num = null;
@@ -516,14 +538,20 @@ class Builder {
       if (this.cut) return;
       if (each.name === "w:fldChar") {
         const type = each.attrs["w:fldCharType"];
-        if (type === "begin") this.fields.push("code");
-        else if (type === "separate" && this.fields.length)
+        // Open fields kept as a stack, with a count of those still in their code: no search.
+        if (type === "begin") {
+          this.fields.push("code");
+          this.inCode += 1;
+        } else if (type === "separate" && this.fields.at(-1) === "code") {
           this.fields[this.fields.length - 1] = "result";
-        else if (type === "end") this.fields.pop();
+          this.inCode -= 1;
+        } else if (type === "end" && this.fields.length) {
+          if (this.fields.pop() === "code") this.inCode -= 1;
+        }
         continue;
       }
       // A field's code is never read, let alone run: only the result the file stored shows.
-      if (this.fields.includes("code")) continue;
+      if (this.inCode > 0) continue;
       switch (each.name) {
         case "w:t":
           this.text(textOf(each), marks, pieces);
@@ -603,8 +631,8 @@ class Builder {
   private drawing(node: XmlNode, pieces: Inline[][]) {
     const docPr = find(node, "wp:docPr");
     const alt = (docPr?.attrs.descr || docPr?.attrs.title || "").slice(0, 500);
-    const cx = Number(find(node, "wp:extent")?.attrs.cx);
-    const width = Number.isFinite(cx) && cx > 0 ? Math.round(cx / 9525) : null;
+    const cx = intIn(find(node, "wp:extent")?.attrs.cx, 1, MAX_PICTURE_WIDTH * 9525);
+    const width = cx === null ? null : Math.max(1, Math.round(cx / 9525));
     const graphic = find(node, "a:graphicData");
     if (graphic && find(graphic, "pic:pic")) {
       const blip = find(graphic, "a:blip");
@@ -710,11 +738,11 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
     styles.set(style.attrs["w:styleId"] ?? "", {
       name: child(style, "w:name")?.attrs["w:val"] ?? "",
       basedOn: child(style, "w:basedOn")?.attrs["w:val"] ?? null,
-      outline: outline !== undefined && Number(outline) < 9 ? Number(outline) : null,
+      outline: intIn(outline, 0, 8),
       num: numPr
         ? {
             id: child(numPr, "w:numId")?.attrs["w:val"] ?? "",
-            level: Number(child(numPr, "w:ilvl")?.attrs["w:val"] ?? 0) || 0,
+            level: intIn(child(numPr, "w:ilvl")?.attrs["w:val"] ?? "0", 0, 8) ?? 0,
           }
         : null,
     });
@@ -725,12 +753,12 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
   for (const abstract of elements(numbering, "w:abstractNum")) {
     const levels: Level[] = [];
     for (const lvl of elements(abstract, "w:lvl")) {
-      const at = Number(lvl.attrs["w:ilvl"]);
-      if (!(at >= 0 && at < 9)) continue;
+      const at = intIn(lvl.attrs["w:ilvl"], 0, 8);
+      if (at === null) continue;
       levels[at] = {
         format: child(lvl, "w:numFmt")?.attrs["w:val"] ?? "decimal",
         text: (child(lvl, "w:lvlText")?.attrs["w:val"] ?? "").slice(0, 40),
-        start: Number(child(lvl, "w:start")?.attrs["w:val"] ?? 1) || 1,
+        start: intIn(child(lvl, "w:start")?.attrs["w:val"] ?? "1", 0, MAX_LIST_START) ?? 1,
       };
     }
     abstracts.set(abstract.attrs["w:abstractNumId"] ?? "", levels);
@@ -741,8 +769,9 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
     if (!levels) continue;
     const starts = new Map<number, number>();
     for (const override of elements(num, "w:lvlOverride")) {
-      const start = child(override, "w:startOverride")?.attrs["w:val"];
-      if (start !== undefined) starts.set(Number(override.attrs["w:ilvl"]), Number(start) || 1);
+      const level = intIn(override.attrs["w:ilvl"], 0, 8);
+      const start = intIn(child(override, "w:startOverride")?.attrs["w:val"], 0, MAX_LIST_START);
+      if (level !== null && start !== null) starts.set(level, start);
     }
     nums.set(num.attrs["w:numId"] ?? "", { levels, starts });
   }
@@ -756,14 +785,28 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
   );
   const blocks = builder.blocksOf(body, 0);
 
-  // Notes, numbered in the order the text first refers to them.
-  const noteParts = { footnote: await load("footnotes"), endnote: await load("endnotes") };
-  const notes: DocxDocument["notes"] = [];
-  builder.noteOrder.forEach(({ kind, id }, index) => {
-    const root = noteParts[kind];
-    const note = root && elements(root, `w:${kind}`).find((each) => each.attrs["w:id"] === id);
-    if (note) notes.push({ number: index + 1, blocks: builder.blocksOf(note, 1) });
-  });
+  // Notes, numbered in the order the text first refers to them. Each note part has relationships
+  // of its own: a note's pictures and links are looked up there, never in the main part's.
+  const notes: Array<{ number: number; blocks: Block[] }> = [];
+  for (const kind of ["footnote", "endnote"] as const) {
+    const wanted = builder.noteOrder.flatMap((each, index) =>
+      each.kind === kind ? [{ id: each.id, number: index + 1 }] : [],
+    );
+    const name = named(`${kind}s`);
+    if (!wanted.length || !name) continue;
+    const root = await partOf(zip, name);
+    if (!root) continue;
+    // Each note found by its id once, not by a search per reference.
+    const byId = new Map<string, XmlNode>();
+    for (const note of elements(root, `w:${kind}`))
+      if (!byId.has(note.attrs["w:id"] ?? "")) byId.set(note.attrs["w:id"] ?? "", note);
+    builder.readPart(name, await relsOf(zip, name));
+    for (const { id, number } of wanted) {
+      const note = byId.get(id);
+      if (note) notes.push({ number, blocks: builder.blocksOf(note, 1) });
+    }
+  }
+  notes.sort((a, b) => a.number - b.number);
 
   // The pictures inside the file, each only as a type a picture is drawn as, within its bound.
   const pictures: DocxDocument["pictures"] = [];

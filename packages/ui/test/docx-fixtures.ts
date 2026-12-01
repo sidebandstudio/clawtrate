@@ -205,7 +205,7 @@ export function docxFiles({
       ? [
           {
             name: "word/footnotes.xml",
-            data: `<?xml version="1.0" encoding="UTF-8"?><w:footnotes ${W}><w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>${footnotes}</w:footnotes>`,
+            data: `<?xml version="1.0" encoding="UTF-8"?><w:footnotes ${W} ${R} ${DRAWING}><w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>${footnotes}</w:footnotes>`,
           },
         ]
       : []),

@@ -7,7 +7,7 @@
 // their namespace's address (`w:`, `r:`, `a:`…), whatever prefix the file chose; an element in a
 // namespace not on the list keeps `?:` and is never drawn.
 
-import { MAX_DOCX_XML_DEPTH } from "@clawtrate/core";
+import { MAX_DOCX_XML_ATTRIBUTES, MAX_DOCX_XML_DEPTH, MAX_DOCX_XML_NODES } from "@clawtrate/core";
 
 export type XmlNode = {
   name: string;
@@ -47,24 +47,29 @@ const NAMESPACES: Record<string, string> = {
 
 const NAMED: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
 
+/** Whether `code` is a character XML allows: tab, the line ends, and the ranges from space up. */
+export const isXmlChar = (code: number) =>
+  code === 0x9 ||
+  code === 0xa ||
+  code === 0xd ||
+  (code >= 0x20 && code <= 0xd7ff) ||
+  (code >= 0xe000 && code <= 0xfffd) ||
+  (code >= 0x10000 && code <= 0x10ffff);
+
 /** The text with its references read; throws on any other reference. */
 function unescape(text: string): string {
   if (!text.includes("&")) return text;
   return text.replace(/&([^;&\s]{1,10});|&/g, (whole, ref: string | undefined) => {
     if (ref === undefined) throw new XmlRefused("bare ampersand");
     if (ref in NAMED) return NAMED[ref]!;
-    const code = ref.startsWith("#x")
-      ? Number.parseInt(ref.slice(2), 16)
-      : ref.startsWith("#")
-        ? Number.parseInt(ref.slice(1), 10)
-        : Number.NaN;
-    if (
-      !Number.isInteger(code) ||
-      code < 1 ||
-      code > 0x10ffff ||
-      (code >= 0xd800 && code <= 0xdfff)
-    )
-      throw new XmlRefused(`reference ${whole.slice(0, 12)}`);
+    // A whole number, decimal or hexadecimal, of a character XML allows; nothing after its digits.
+    const digits = /^#(?:x([0-9A-Fa-f]{1,6})|([0-9]{1,7}))$/.exec(ref);
+    const code = digits
+      ? digits[1] !== undefined
+        ? Number.parseInt(digits[1], 16)
+        : Number.parseInt(digits[2]!, 10)
+      : Number.NaN;
+    if (!isXmlChar(code)) throw new XmlRefused(`reference ${whole.slice(0, 12)}`);
     return String.fromCodePoint(code);
   });
 }
@@ -82,6 +87,12 @@ export function parseXml(text: string): XmlNode {
     { node: root, raw: "#root", scope: new Map() },
   ];
   let at = 0;
+  // Elements and pieces of text, counted before each is kept.
+  let nodes = 0;
+  const keep = () => {
+    nodes += 1;
+    if (nodes > MAX_DOCX_XML_NODES) throw new XmlRefused("too many nodes");
+  };
   const canonical = (raw: string, scope: Map<string, string>, isAttribute: boolean) => {
     const colon = raw.indexOf(":");
     if (colon < 0) {
@@ -103,8 +114,10 @@ export function parseXml(text: string): XmlNode {
     }
     if (open > at) {
       const piece = text.slice(at, open);
-      if (stack.length > 1) top.node.children.push(unescape(piece));
-      else if (piece.trim()) throw new XmlRefused("text outside the root");
+      if (stack.length > 1) {
+        keep();
+        top.node.children.push(unescape(piece));
+      } else if (piece.trim()) throw new XmlRefused("text outside the root");
     }
     if (text.startsWith("<!--", open)) {
       const close = text.indexOf("-->", open + 4);
@@ -117,6 +130,7 @@ export function parseXml(text: string): XmlNode {
     } else if (text.startsWith("<![CDATA[", open)) {
       const close = text.indexOf("]]>", open + 9);
       if (close < 0 || stack.length === 1) throw new XmlRefused("cdata");
+      keep();
       top.node.children.push(text.slice(open + 9, close));
       at = close + 3;
     } else if (text.startsWith("</", open)) {
@@ -133,12 +147,16 @@ export function parseXml(text: string): XmlNode {
       TAG.lastIndex = open + 1;
       const raw = TAG.exec(text)?.[0];
       if (!raw || !NAME.test(raw)) throw new XmlRefused("start tag");
+      // Its depth, self-closing or not, and its count, before anything of it is kept.
+      if (stack.length > MAX_DOCX_XML_DEPTH) throw new XmlRefused("too deep");
+      keep();
       let cursor = TAG.lastIndex;
       const rawAttrs: Array<[string, string]> = [];
       for (;;) {
         ATTR.lastIndex = cursor;
         const match = ATTR.exec(text);
         if (!match) break;
+        if (rawAttrs.length >= MAX_DOCX_XML_ATTRIBUTES) throw new XmlRefused("too many attributes");
         rawAttrs.push([match[1]!, unescape(match[2] ?? match[3] ?? "")]);
         cursor = ATTR.lastIndex;
       }
@@ -152,6 +170,8 @@ export function parseXml(text: string): XmlNode {
         if (name === "xmlns" || name.startsWith("xmlns:")) {
           if (scope === top.scope) scope = new Map(scope);
           scope.set(name === "xmlns" ? "" : name.slice(6), value);
+          // Copied for each element that declares one: never more than an element's attributes.
+          if (scope.size > MAX_DOCX_XML_ATTRIBUTES) throw new XmlRefused("too many namespaces");
         }
       }
       const attrs: Record<string, string> = {};
@@ -162,10 +182,7 @@ export function parseXml(text: string): XmlNode {
       if (stack.length === 1 && root.children.some((child) => typeof child !== "string"))
         throw new XmlRefused("two roots");
       top.node.children.push(node);
-      if (!selfClosing) {
-        if (stack.length > MAX_DOCX_XML_DEPTH) throw new XmlRefused("too deep");
-        stack.push({ node, raw, scope });
-      }
+      if (!selfClosing) stack.push({ node, raw, scope });
     }
   }
   if (stack.length !== 1) throw new XmlRefused("unclosed");

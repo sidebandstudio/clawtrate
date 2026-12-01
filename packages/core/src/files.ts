@@ -564,6 +564,12 @@ export const MAX_DOCX_ENTRY_BYTES = 16_777_216;
 export const MAX_DOCX_UNPACKED_BYTES = 33_554_432;
 /** The deepest a Word document's XML nests: deeper, it isn't read. */
 export const MAX_DOCX_XML_DEPTH = 256;
+/** The most elements and pieces of text one part of a Word document's XML may have. */
+export const MAX_DOCX_XML_NODES = 1_000_000;
+/** The most attributes one element of a Word document's XML may have. */
+export const MAX_DOCX_XML_ATTRIBUTES = 64;
+/** How long a Word document's read may take, in milliseconds: past it, it shows no preview. */
+export const MAX_DOCX_READ_MS = 20_000;
 /** The most blocks (headings, paragraphs, list items, tables, page breaks) the pane draws of one. */
 export const MAX_DOCX_BLOCKS = 5_000;
 /** The most table cells the pane draws of one, all its tables together. */

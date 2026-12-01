@@ -79,11 +79,14 @@ function List({ list, pictures }: { list: ListBlock; pictures: Array<string | nu
   );
 }
 
+const HEADINGS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
+
 function Blocks({ blocks, pictures }: { blocks: Block[]; pictures: Array<string | null> }) {
   return blocks.map((block, index) => {
     switch (block.kind) {
       case "heading": {
-        const Tag = `h${block.level}` as const;
+        // One of the six heading elements, by lookup: never a name built from the file.
+        const Tag = HEADINGS[block.level - 1] ?? "h6";
         return (
           <Tag key={index} className={block.title ? "docx-title" : undefined}>
             <Inlines content={block.content} pictures={pictures} />
