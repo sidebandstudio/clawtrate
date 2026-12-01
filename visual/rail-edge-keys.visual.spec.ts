@@ -1,0 +1,120 @@
+// The sidebar's edge and the keyboard (#1410): Escape during a drag ends it and keeps nothing,
+// and Enter during a drag goes back to the default and ends the drag too.
+import { test, type Page } from "@playwright/test";
+import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+
+const WIDE = SIZES.find((size) => size.name === "1440")!;
+
+const edge = (page: Page) => page.getByRole("separator", { name: "Sidebar width" });
+const rail = (page: Page) => page.getByRole("navigation", { name: "Bots" });
+const railWidth = async (page: Page) => Math.round((await rail(page).boundingBox())!.width);
+const kept = (page: Page) => page.evaluate(() => localStorage.getItem("clawtrate.railWidth"));
+const ownRail = (page: Page) =>
+  page.evaluate(() =>
+    (document.querySelector(".shell") as HTMLElement).style.getPropertyValue("--rail"),
+  );
+
+/** Press on the edge's middle and move the pointer to `to`, in steps, holding the button. */
+async function press(page: Page, to: number) {
+  const box = (await edge(page).boundingBox())!;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + box.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(to, y, { steps: 12 });
+  return y;
+}
+
+/** What the pointer's moves land on from now: the edge while it holds the pointer. */
+const watchMoves = (page: Page) =>
+  page.evaluate(() => {
+    const seen: string[] = [];
+    (window as unknown as { moves: string[] }).moves = seen;
+    window.addEventListener(
+      "pointermove",
+      (event) => seen.push((event.target as Element).closest(".rail-edge") ? "edge" : "other"),
+      true,
+    );
+  });
+const moves = (page: Page) => page.evaluate(() => (window as unknown as { moves: string[] }).moves);
+
+test.describe("the sidebar's edge and the keyboard, desktop", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("#1410: Escape during a drag ends it where it began and keeps nothing; the pointer is the conversation's again before it is let go", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    const y = await press(page, 360);
+    await expect.poll(() => railWidth(page)).toBe(360);
+    await expect(page.locator(".shell")).toHaveAttribute("data-resizing", "true");
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".shell")).not.toHaveAttribute("data-resizing");
+    await expect(edge(page)).toHaveAttribute("aria-valuenow", "280");
+    expect(await railWidth(page)).toBe(280);
+    // The default is the stylesheet's again.
+    expect(await ownRail(page)).toBe("");
+    // The button is still down: the edge no longer has the pointer, and its moves resize nothing.
+    await watchMoves(page);
+    await page.mouse.move(700, y, { steps: 6 });
+    expect(await moves(page)).not.toContain("edge");
+    expect(await railWidth(page)).toBe(280);
+    await page.mouse.up();
+    expect(await railWidth(page)).toBe(280);
+    expect(await kept(page)).toBeNull();
+    await page.reload();
+    await page.locator(".app").waitFor();
+    expect(await railWidth(page)).toBe(280);
+  });
+
+  test("#1410: Escape during a drag that reached the rail of pictures goes back to the width kept before it", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await press(page, 312);
+    await page.mouse.up();
+    expect(await kept(page)).toBe("312");
+    await press(page, 100);
+    await expect.poll(() => railWidth(page)).toBe(72);
+    await expect(rail(page)).toHaveAttribute("data-width", "pictures");
+    await page.keyboard.press("Escape");
+    await expect(rail(page)).not.toHaveAttribute("data-width");
+    await expect.poll(() => railWidth(page)).toBe(312);
+    await expect(edge(page)).toHaveAttribute("aria-valuenow", "312");
+    expect(await ownRail(page)).toBe("312px");
+    await page.mouse.move(40, 400, { steps: 4 });
+    await page.mouse.up();
+    expect(await railWidth(page)).toBe(312);
+    expect(await kept(page)).toBe("312");
+    // Escape again, with no drag, changes nothing.
+    await edge(page).focus();
+    await page.keyboard.press("Escape");
+    expect(await railWidth(page)).toBe(312);
+    expect(await kept(page)).toBe("312");
+  });
+
+  test("#1410: Enter during a drag goes back to the default and ends the drag; letting go then keeps nothing", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await press(page, 312);
+    await page.mouse.up();
+    expect(await kept(page)).toBe("312");
+    const y = await press(page, 360);
+    await expect.poll(() => railWidth(page)).toBe(360);
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".shell")).not.toHaveAttribute("data-resizing");
+    await expect(edge(page)).toHaveAttribute("aria-valuenow", "280");
+    expect(await railWidth(page)).toBe(280);
+    expect(await kept(page)).toBeNull();
+    expect(await ownRail(page)).toBe("");
+    await watchMoves(page);
+    await page.mouse.move(380, y, { steps: 6 });
+    expect(await moves(page)).not.toContain("edge");
+    await page.mouse.up();
+    expect(await railWidth(page)).toBe(280);
+    expect(await kept(page)).toBeNull();
+    await page.reload();
+    await page.locator(".app").waitFor();
+    expect(await railWidth(page)).toBe(280);
+  });
+});

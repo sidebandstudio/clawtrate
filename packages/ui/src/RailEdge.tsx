@@ -11,9 +11,9 @@ import {
 /**
  * The sidebar's edge (#792): a separator a person drags, or moves with the arrow keys, Home and
  * End, between the rail of pictures and the widest width. A double-click, or Enter, goes back to
- * the default. While it is dragged the width is written to the shell's `--rail` at most once a
- * frame, without a render; the shell renders again only where the rail of pictures begins or ends,
- * and when the drag ends.
+ * the default, Enter ending a drag in progress first; Escape ends a drag and keeps nothing. While it
+ * is dragged the width is written to the shell's `--rail` at most once a frame, without a render;
+ * the shell renders again only where the rail of pictures begins or ends, and when the drag ends.
  */
 export function RailEdge({
   width,
@@ -79,19 +79,35 @@ export function RailEdge({
     });
   };
 
-  const end = (event: PointerEvent<HTMLDivElement>) => {
+  /** The drag ends where the pointer is, or with `keep` false where it began. */
+  const stop = (keep: boolean) => {
     const current = drag.current;
-    if (!current || current.pointer !== event.pointerId) return;
+    if (!current) return;
     drag.current = null;
     cancelAnimationFrame(frame.current);
     frame.current = 0;
     shellRef.current?.removeAttribute("data-resizing");
+    const next = keep ? current.now : current.from;
     // Where it was let go, even if the last frame hadn't been drawn.
-    show(current.now);
-    if (current.now !== current.from) return onChange(current.now);
+    show(next);
+    if (next !== current.from) return onChange(next);
     // Back where it began: nothing is kept, and the default stays the stylesheet's.
     onLive(null);
     if (!kept) shellRef.current?.style.removeProperty("--rail");
+  };
+
+  const end = (event: PointerEvent<HTMLDivElement>) => {
+    if (drag.current?.pointer === event.pointerId) stop(true);
+  };
+
+  // Escape or Enter mid-drag (#1410): the drag ends where it began, and the edge lets go of the
+  // pointer, which is the conversation's again before the button is let go.
+  const cancel = () => {
+    const current = drag.current;
+    if (!current) return;
+    stop(false);
+    const edge = edgeRef.current;
+    if (edge?.hasPointerCapture(current.pointer)) edge.releasePointerCapture(current.pointer);
   };
 
   // Taken away mid-drag (the window went to one pane): nothing is kept, and nothing of the drag
@@ -110,8 +126,14 @@ export function RailEdge({
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || event.metaKey || event.ctrlKey) return;
+    if (event.key === "Escape" && drag.current) {
+      event.preventDefault();
+      cancel();
+      return;
+    }
     if (event.key === "Enter") {
       event.preventDefault();
+      cancel();
       onChange(null);
       return;
     }
