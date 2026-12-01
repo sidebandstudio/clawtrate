@@ -66,9 +66,9 @@ it("releases a late file transfer and reads no further chunks once the reader le
   const first = deferred<FileRead>();
   const send: Parameters<typeof readPreview>[0] = async <C extends BridgeCommand>(command: C) => {
     commands.push(command);
-    return (command.type === "readWorkspaceFile"
-      ? await first.promise
-      : undefined) as unknown as BridgeResultFor<C>;
+    return (
+      command.type === "readWorkspaceFile" ? await first.promise : undefined
+    ) as BridgeResultFor<C>;
   };
   let current = true;
   const result = readPreview(send, file, "task", "otto", () => current);
