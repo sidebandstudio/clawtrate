@@ -489,7 +489,7 @@ import {
   type SettingsStamp,
   type SettingValue,
 } from "./gateway-settings.ts";
-import { changeRefusal, type SettingsSearch } from "./gateway-schema.ts";
+import { changeRefusal, settingControl, type SettingsSearch } from "./gateway-schema.ts";
 import {
   UsageEngine,
   type UsageBusy,
@@ -9334,15 +9334,10 @@ export class ClawtrateClient {
     const setting = await this.gatewaySettings.listed(path, guard);
     const refused = changeRefusal(setting);
     if (refused || value === undefined) return refused;
-    // A switch takes `true` or `false`, a choice one of its listed values; nothing else.
-    return fitsControl(
-      setting!.kind === "switch"
-        ? { kind: "switch" }
-        : { kind: "choice", choices: setting!.check.choices ?? [] },
-      value,
-    )
-      ? null
-      : CANT_CHANGE_HERE;
+    // A switch takes `true` or `false`, a choice one of its listed values, a number one within
+    // its bounds; nothing else.
+    const control = settingControl(setting!);
+    return control && fitsControl(control, value) ? null : CANT_CHANGE_HERE;
   }
 
   /** Discard every waiting edit; nothing is written. */
