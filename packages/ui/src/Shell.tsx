@@ -28,7 +28,8 @@ import {
 import { useBridge, useCommand } from "./bridge.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { DOCK_FROM, ONE_PANE_BELOW, useElementWidth } from "./layout.ts";
-import { RailEdge } from "./RailEdge.tsx";
+import { panelWidthShown, PANEL_DEFAULT, readPanelWidth, writePanelWidth } from "./panel-width.ts";
+import { PanelEdge, RailEdge } from "./RailEdge.tsx";
 import {
   RAIL_PICTURES,
   railDefault,
@@ -280,6 +281,17 @@ export function Shell({
   const overlay = mainWidth !== null && mainWidth < DOCK_FROM;
   // The Routines view takes the main pane, Work included: no drawer, scrim or inert rail behind it.
   const drawerOpen = panelOpen && overlay && !routines;
+  // The Work pane's width (#1370): the one this device keeps, else the default, fitted to the main
+  // pane. Only docked: as a drawer, at phone width and in the whole window it has no width of its own.
+  const [panelKept, setPanelKept] = useState(readPanelWidth);
+  const panelWidth =
+    mainWidth === null || onePane || overlay
+      ? null
+      : panelWidthShown(panelKept ?? PANEL_DEFAULT, mainWidth, true);
+  const keepPanelWidth = useCallback((width: number | null) => {
+    setPanelKept(width);
+    writePanelWidth(width);
+  }, []);
   // While the offer of full control or a waiting device's sheet is open, its dialog keeps the
   // keyboard, not the drawer behind.
   // Settings over the shell (`inert`) keeps it too.
@@ -1280,9 +1292,14 @@ export function Shell({
         // The default width is the stylesheet's, which follows the window at once; a kept or
         // dragged width is set here.
         style={
-          railWidth === null || (railKept === null && railLive === null)
-            ? undefined
-            : ({ "--rail": `${railWidth}px` } as CSSProperties)
+          {
+            ...(railWidth === null || (railKept === null && railLive === null)
+              ? {}
+              : { "--rail": `${railWidth}px` }),
+            ...(panelWidth === null || panelKept === null
+              ? {}
+              : { "--panel-width": `${panelWidth}px` }),
+          } as CSSProperties
         }
         inert={inert}
       >
@@ -1466,6 +1483,20 @@ export function Shell({
                 onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
                 onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
                 drawer={drawerOpen}
+                edge={
+                  panelWidth !== null &&
+                  !wideShown && (
+                    <PanelEdge
+                      width={panelWidth}
+                      kept={panelKept !== null}
+                      mainWidth={mainWidth}
+                      docked
+                      shellRef={shellRef}
+                      controls="work-panel"
+                      onChange={keepPanelWidth}
+                    />
+                  )
+                }
                 onClose={() => setPanel(false)}
                 closeRef={closeRef}
                 panelRef={panelRef}

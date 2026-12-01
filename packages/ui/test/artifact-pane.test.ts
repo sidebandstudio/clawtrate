@@ -607,7 +607,7 @@ describe("F-307: what a PDF may make the app hold", () => {
     delete (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker;
     for (const total of [pages, 1_000_000]) {
       const html = renderToStaticMarkup(
-        createElement(PdfPageList, { file: fakeFile(total), name: "scans.pdf", width: 400 }),
+        createElement(PdfPageList, { file: fakeFile(total), name: "scans.pdf" }),
       );
       const items = html.match(/<li /g)?.length ?? 0;
       expect(items).toBe(Math.min(total, MAX_PDF_PAGES));
