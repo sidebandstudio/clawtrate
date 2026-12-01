@@ -7,7 +7,7 @@ import { MAX_FIND_MATCHES } from "@clawtrate/core";
 import { useCallback, useSyncExternalStore } from "react";
 import { readPreference, writePreference } from "../preferences.ts";
 import { languageOf } from "./artifact.ts";
-import type { ArtifactPhase } from "./ArtifactReader.tsx";
+import { hasViews, type ArtifactPhase } from "./ArtifactReader.tsx";
 
 type Content = Extract<ArtifactPhase, { status: "content" }>;
 
@@ -31,10 +31,7 @@ export function findScope(
 ): FindScope | null {
   if (!content || content.text === null) return null;
   // A body without Preview and Source beside it shows its text as it came.
-  const viewed =
-    content.sourceOnly || !["markdown", "html", "table", "json", "svg"].includes(content.body)
-      ? "source"
-      : view;
+  const viewed = hasViews(content) ? view : "source";
   const laidOut = content.body === "json" && viewed === "preview" && content.layout !== null;
   const partial = (laidOut ? content.layout?.cut : content.preview?.cut) != null;
   switch (content.body) {
