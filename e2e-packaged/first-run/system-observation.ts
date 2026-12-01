@@ -4,6 +4,7 @@ import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
+import type { SampleFailureId } from "./public-result.ts";
 import type { Element, Step } from "./verdict.ts";
 
 type Window = {
@@ -19,6 +20,25 @@ type Observation = { windows: Window[]; installerProcesses: Installer[] };
 type Sample = Observation & { step: Step; seconds: number };
 
 const run = promisify(execFile);
+
+/** Which part of a system sample failed, by a fixed id. Its own words stay with the error. */
+export class SampleFailure extends Error {
+  readonly id: SampleFailureId;
+  constructor(id: SampleFailureId, cause: unknown) {
+    super(`system sample failed: ${id}`, { cause });
+    this.id = id;
+  }
+}
+
+/** The command's failure as a sample failure: `execFile` marks one it stopped at its limit. */
+export const failedAs =
+  (timedOut: SampleFailureId, failed: SampleFailureId) =>
+  (error: unknown): never => {
+    throw new SampleFailure(
+      (error as { killed?: unknown })?.killed === true ? timedOut : failed,
+      error,
+    );
+  };
 const installerName = /(?:install )?command line developer tools/i;
 const permissionOwner = /^(?:UserNotificationCenter|CoreServicesUIAgent|Local Network Privacy)$/i;
 
@@ -84,8 +104,10 @@ export function observeMac(out: string) {
         "/usr/bin/osascript",
         ["-l", "JavaScript", join(import.meta.dirname, "window-server.js")],
         { timeout: 10_000 },
+      ).catch(failedAs("windows-timed-out", "windows-failed")),
+      run("/bin/ps", ["-axww", "-o", "pid=,comm="], { timeout: 5000 }).catch(
+        failedAs("processes-timed-out", "processes-failed"),
       ),
-      run("/bin/ps", ["-axww", "-o", "pid=,comm="], { timeout: 5000 }),
     ]);
     const processes = new Map<number, string>();
     for (const line of processList.stdout.split("\n")) {
@@ -96,7 +118,7 @@ export function observeMac(out: string) {
       installerName.test(name) ? [{ pid, name }] : [],
     );
     for (const process of installerProcesses) installers.set(process.pid, process);
-    const windows = (JSON.parse(windowList.stdout) as Window[]).map((window) => ({
+    const windows = windowListOf(windowList.stdout).map((window) => ({
       ...window,
       owner: window.owner ?? processes.get(window.pid) ?? null,
     }));
@@ -218,4 +240,37 @@ export function observeMac(out: string) {
   }
 
   return { confirmAudit, sample, notePrompt, finish };
+}
+
+/** The window list the window server gave, or `windows-unparsed`. */
+export function windowListOf(stdout: string): Window[] {
+  try {
+    const listed: unknown = JSON.parse(stdout);
+    if (!Array.isArray(listed)) throw new Error("the window list is not a list");
+    return listed as Window[];
+  } catch (error) {
+    throw new SampleFailure("windows-unparsed", error);
+  }
+}
+
+/**
+ * Takes a sample, and once more after `pause` when the first fails: one slow window list, right
+ * after a heavy install, does not stop a step. The second failure is thrown as it came.
+ */
+export async function sampleTwice<T>(
+  take: () => Promise<T>,
+  counts: { retries: number; recovered: number },
+  pause: () => Promise<unknown>,
+  onFirstFailure: (error: unknown) => void = () => undefined,
+): Promise<T> {
+  try {
+    return await take();
+  } catch (error) {
+    counts.retries += 1;
+    onFirstFailure(error);
+    await pause();
+    const sampled = await take();
+    counts.recovered += 1;
+    return sampled;
+  }
 }

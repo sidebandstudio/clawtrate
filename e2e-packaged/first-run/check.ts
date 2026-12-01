@@ -19,6 +19,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { INSTALL_OPENCLAW_VERSION } from "../../packages/core/src/setup.ts";
 import { appEnv } from "../desktop-driver.ts";
+import {
+  emptySaveRecord,
+  saveDuringRestart,
+  watchGatewayProcess,
+  type SaveTry,
+} from "./account-save.ts";
+import { connectionFrameReader, failedCommandOf, tagged, taggedSync } from "./command-failure.ts";
 import { SCRIPTED_REPLY, scriptedProvider, successfulScriptedRequests } from "./provider.ts";
 import {
   assertPublic,
@@ -43,7 +50,7 @@ import {
   replyAfterSend,
   REQUIRED_SCOPES,
 } from "./screens.ts";
-import { observeMac } from "./system-observation.ts";
+import { observeMac, SampleFailure, sampleTwice } from "./system-observation.ts";
 import { forbiddenKind, STEPS, type Element } from "./verdict.ts";
 
 // `out` is uploaded and gets only the sanitized result, the pictures of recognised screens and
@@ -109,7 +116,10 @@ for (const kind of ["uncaughtException", "unhandledRejection"] as const) {
 /** A stop the check explains with a fixed outcome. Its message stays on the runner. */
 class Stop extends Error {
   readonly outcome: Outcome;
-  readonly detail: Pick<RawStep, "waitingFor" | "lastHeading" | "count" | "forbidden">;
+  readonly detail: Pick<
+    RawStep,
+    "waitingFor" | "lastHeading" | "count" | "forbidden" | "observationFailure"
+  >;
   constructor(outcome: Outcome, message: string, detail: Stop["detail"] = {}) {
     super(message);
     this.outcome = outcome;
@@ -168,6 +178,9 @@ let connectedAt: number | undefined;
 let provider: Server | undefined;
 let accountSheet: RawResult["accountSheet"] = null;
 let accountProbe: RawResult["accountProbe"] = null;
+const accountSave = emptySaveRecord();
+/** Failed system samples taken again, and how many of those then worked. */
+const observation = { retries: 0, recovered: 0 };
 let notFoundAdvancedCount: number | null = null;
 
 const system = observeMac(raw);
@@ -184,6 +197,21 @@ function record(
   if (entry.kind === "press" && entry.performed) pressCounts[entry.purpose as PressPurpose] += 1;
 }
 const note = (id: FixtureNote) => record({ kind: "fixture", text: id });
+/** The moment an attempt of the account save exited, and how. */
+const noteSaveExit = (attempt: SaveTry, at: number) =>
+  record(
+    {
+      kind: "fixture",
+      text: "account-save-exited",
+      saveExit: {
+        exit: attempt.exit,
+        status: attempt.status,
+        signal: attempt.signal,
+        failure: attempt.failure,
+      },
+    },
+    start + at,
+  );
 
 /** Whether the app process the check started is still running. */
 function appAlive() {
@@ -197,11 +225,13 @@ function appAlive() {
 }
 
 function osascript(mode: string, target: string) {
-  return run(
-    "/usr/bin/osascript",
-    [join(import.meta.dirname, "window.applescript"), String(child!.pid), mode, target],
-    // A conversation is read child by child, which takes longer than a whole-window read.
-    { timeout: mode === "conversation" ? 30_000 : 12_000 },
+  return tagged("osascript", () =>
+    run(
+      "/usr/bin/osascript",
+      [join(import.meta.dirname, "window.applescript"), String(child!.pid), mode, target],
+      // A conversation is read child by child, which takes longer than a whole-window read.
+      { timeout: mode === "conversation" ? 30_000 : 12_000 },
+    ),
   ).then(({ stdout }) => stdout.trimEnd());
 }
 
@@ -259,9 +289,16 @@ function refuseForbidden(elements: Element[]) {
 
 async function sample(atStep = false) {
   try {
-    return await system.sample(active.step as (typeof STEPS)[number], child?.pid, atStep);
+    return await sampleTwice(
+      () => system.sample(active.step as (typeof STEPS)[number], child?.pid, atStep),
+      observation,
+      () => sleep(1000),
+      (error) => privately("system sample", error),
+    );
   } catch (error) {
-    throw new Stop("system-observation-failed", show(error));
+    throw new Stop("system-observation-failed", show(error), {
+      observationFailure: error instanceof SampleFailure ? error.id : "unlisted",
+    });
   }
 }
 
@@ -407,6 +444,8 @@ function fail(error: unknown) {
     Object.assign(active, error.detail);
   } else {
     active.outcome = "unexpected-error";
+    // Which of the check's own commands failed, and how: fixed ids and a number only.
+    active.failedCommand = failedCommandOf(error);
   }
 }
 
@@ -474,7 +513,9 @@ function cleanMac() {
     encoding: "utf8",
   });
   if (lookup.trim()) throw new Stop("openclaw-on-path", "OpenClaw is already on the PATH.");
-  const services = execFileSync("/bin/launchctl", ["list"], { encoding: "utf8" });
+  const services = taggedSync("launchctl", () =>
+    execFileSync("/bin/launchctl", ["list"], { encoding: "utf8" }),
+  );
   if (
     /openclaw/i.test(services) ||
     dirs.some((dir) => existsSync(dir) && readdirSync(dir).some((name) => /openclaw/i.test(name)))
@@ -528,7 +569,13 @@ const reconnecting = () =>
 async function waitForGatewayReturn(deadline: number) {
   const frame = join(temp!, "first-run-connection-sample.png");
   const reader = join(temp!, "first-run-connection-label");
-  let reportedReaderFailure = false;
+  const frameLabel = connectionFrameReader({
+    capture: (bounds) =>
+      run("/usr/sbin/screencapture", ["-x", "-R", bounds, frame], { timeout: 10_000 }),
+    read: () => run(reader, [frame], { timeout: 8000 }).then(({ stdout }) => stdout.trim()),
+    note,
+    privately: (error) => privately("connection frame", error),
+  });
   while (performance.now() < deadline) {
     await readWindow();
     if (reconnecting()) moments.sheetWaiting ??= now();
@@ -536,15 +583,7 @@ async function waitForGatewayReturn(deadline: number) {
     if (bounds) {
       // The frame's moment is when its capture starts: what it shows is no later than that.
       const frameAt = now();
-      await run("/usr/sbin/screencapture", ["-x", "-R", bounds, frame], { timeout: 10_000 });
-      const label = await run(reader, [frame], { timeout: 8000 }).then(
-        ({ stdout }) => stdout.trim(),
-        () => {
-          if (!reportedReaderFailure) note("label-reader-failed-once");
-          reportedReaderFailure = true;
-          return "";
-        },
-      );
+      const label = await frameLabel(bounds);
       if (label === "Reconnecting") moments.railReconnecting ??= frameAt;
       if (
         label === "Connected" &&
@@ -561,29 +600,62 @@ async function waitForGatewayReturn(deadline: number) {
   throw new Stop("reconnect-not-observed", "Connected was not seen after Reconnecting.");
 }
 
+/** The LaunchAgent the app installs the gateway as (`apps/desktop/src/setup/install.ts`). */
+const GATEWAY_SERVICE = "ai.openclaw.clawtrate";
+
+/** The gateway service's running process id, null when none runs; throws when it can't tell. */
+async function gatewayPid(): Promise<number | null> {
+  try {
+    const { stdout } = await run("/bin/launchctl", ["list", GATEWAY_SERVICE], { timeout: 2000 });
+    const pid = /"PID" = (\d+);/.exec(stdout)?.[1];
+    return pid === undefined ? null : Number(pid);
+  } catch (error) {
+    // launchctl exits with a status when the service is not loaded: then nothing runs.
+    if (typeof (error as { code?: unknown }).code === "number") return null;
+    throw error;
+  }
+}
+
 async function configureAccount() {
   let fixture: Awaited<ReturnType<typeof scriptedProvider>>;
   try {
-    fixture = await scriptedProvider(profile, appData!, note);
+    fixture = await scriptedProvider(profile, appData!, note, join(raw, "account-save.txt"));
     provider = fixture.server;
-    fixture.applyConfig();
   } catch (error) {
     throw new Stop("fixture-failed", show(error));
   }
-  moments.config = now();
   // The account is saved while the gateway restarts for the new config, before the app
   // sees it connected again, so the open picker has to notice the account by itself.
-  const saving = fixture.saveAccount().then(() => {
-    moments.saved = now();
-  });
-  void saving.catch(() => undefined);
-  await waitForGatewayReturn(performance.now() + 150_000);
+  const watch = watchGatewayProcess(gatewayPid, now);
+  let handOff: Awaited<ReturnType<typeof saveDuringRestart>>;
   try {
-    await saving;
+    handOff = await saveDuringRestart({
+      attempt: fixture.attemptSave,
+      applyConfig: () => {
+        fixture.applyConfig();
+        moments.config = now();
+      },
+      waitForReturn: async () => {
+        await waitForGatewayReturn(performance.now() + 150_000);
+        return moments.railConnected!;
+      },
+      oldProcessGone: watch.gone,
+      now,
+      record: accountSave,
+      onExit: noteSaveExit,
+    });
   } catch (error) {
-    throw new Stop("fixture-failed", show(error));
+    // Only the config write fails before it is written; later stops keep their own outcome.
+    throw moments.config === null ? new Stop("fixture-failed", show(error)) : error;
+  } finally {
+    await watch.stop();
+    accountSave.gatewayProcess = watch.change(moments.config);
   }
-  if (!(moments.saved! < moments.railConnected!)) {
+  moments.saved = handOff.savedAt;
+  if (handOff.stop === "account-save-failed") {
+    throw new Stop("account-save-failed", "OpenClaw did not save the scripted account.");
+  }
+  if (handOff.stop === "account-saved-after-reconnect") {
     throw new Stop("account-saved-after-reconnect", "The account was saved after Connected.");
   }
 }
@@ -855,6 +927,7 @@ try {
     appOutput: existsSync(appOutput) ? readFileSync(appOutput, "utf8") : null,
     accountSheet,
     accountProbe,
+    accountSave: accountSave.attempts.length > 0 ? accountSave : null,
     accountTiming: {
       configAt: at(moments.config),
       savedAt: at(moments.saved),
@@ -869,6 +942,7 @@ try {
     },
     pressCounts,
     accessibility,
+    observation,
     trace,
     diagnostics: {
       activeDeveloperDirectory: developerTools?.activeDirectory ?? false,

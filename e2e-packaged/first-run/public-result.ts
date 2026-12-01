@@ -3,6 +3,7 @@
 // it. `assertPublic` checks the finished object again before it is written.
 import { readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { COMMAND_FAILURES, COMMANDS } from "./command-failure.ts";
 import { isSettingsReadLine, settingsReadCounts, settingsReadLog } from "./settings-read-log.ts";
 import { PICTURE_SCREENS, REQUIRED_SCOPES, WITHHELD } from "./screens.ts";
 import { FORBIDDEN_KINDS, STEPS, verdict, type StepStatus } from "./verdict.ts";
@@ -41,6 +42,7 @@ export const OUTCOMES = [
   "no-install-button",
   "no-app-data",
   "fixture-failed",
+  "account-save-failed",
   "reconnect-not-observed",
   "account-saved-after-reconnect",
   "sheet-gateway-unavailable",
@@ -123,9 +125,40 @@ export const FIXTURE_NOTES = [
   "provider-started",
   "config-written",
   "account-saved",
+  "account-save-exited",
   "label-reader-failed-once",
+  "frame-capture-failed-once",
 ] as const;
 export type FixtureNote = (typeof FIXTURE_NOTES)[number];
+
+/** Why an attempt of the fixture's account save failed (`account-save.ts`). */
+export const SAVE_FAILURES = [
+  "gateway-owns-state",
+  "owner-unavailable",
+  "lock-timed-out",
+  "state-in-maintenance",
+  "store-busy",
+  "timed-out",
+  "not-started",
+  "other",
+] as const;
+export type SaveFailure = (typeof SAVE_FAILURES)[number];
+/** How an attempt ended: its exit code, a signal, the fixture's limit, or no start. */
+const SAVE_EXITS = ["code", "signal", "limit", "not-started"] as const;
+/** The signals an attempt is named by. Any other is "other". */
+const SAVE_SIGNALS = ["SIGTERM", "SIGKILL", "SIGINT", "SIGHUP", "SIGABRT", "SIGSEGV"] as const;
+/** The public result lists this many attempts at most (`SAVE_ATTEMPTS`). */
+const LISTED_SAVE_ATTEMPTS = 2;
+
+/** Which part of a system sample failed (`system-observation.ts`). */
+export const SAMPLE_FAILURES = [
+  "windows-timed-out",
+  "windows-failed",
+  "windows-unparsed",
+  "processes-timed-out",
+  "processes-failed",
+] as const;
+export type SampleFailureId = (typeof SAMPLE_FAILURES)[number];
 
 const SCREENSHOTS = /^0[1-6]-[a-z]+(?:-[a-z]+)*\.png$/;
 const VERSION = /^\d{4}\.\d{1,2}\.\d{1,2}$/;
@@ -148,6 +181,10 @@ export type RawStep = {
   lastHeading?: string | null;
   count?: number | null;
   forbidden?: string | null;
+  /** For `unexpected-error`: which of the check's own commands failed, and how. */
+  failedCommand?: { command: string; how: string; status: number | null } | null;
+  /** For `system-observation-failed`: which part of the sample failed. */
+  observationFailure?: string | null;
   /** The error's own message. It stays on the runner. */
   message?: string | null;
   screenshot: string | null;
@@ -178,6 +215,25 @@ export type RawResult = {
     secondsAvailable: number;
   } | null;
   accountProbe: { checkingScreenObserved: boolean; scriptedResponses: number } | null;
+  /** The fixture's account save (`account-save.ts`): each attempt, and the gateway's process. */
+  accountSave: {
+    saved: boolean;
+    attempts: {
+      startedAt: number;
+      endedAt: number;
+      exit: string;
+      status: number | null;
+      signal: string | null;
+      failure: string | null;
+    }[];
+    gatewayProcess: {
+      oldLastSeenAt: number | null;
+      newFirstSeenAt: number | null;
+      samples: number;
+    } | null;
+  } | null;
+  /** Failed system samples taken again, and how many of those then worked. */
+  observation: { retries: number; recovered: number };
   accountTiming: Record<string, number | boolean | null>;
   pressCounts: Record<string, number>;
   accessibility: { rereads: number; recovered: number; lostRead?: string | null };
@@ -186,6 +242,13 @@ export type RawResult = {
     text: string;
     purpose?: string;
     performed?: boolean;
+    /** On `account-save-exited`: how that attempt ended. */
+    saveExit?: {
+      exit: string;
+      status: number | null;
+      signal: string | null;
+      failure: string | null;
+    };
     seconds: number;
     step: string;
   }[];
@@ -220,6 +283,23 @@ const since = (from: number | null, to: number | null) =>
 
 const FAILURES = ["app-stopped", "lost-view-of-app", "step-failed"] as const;
 
+const failedCommand = (found: { command: unknown; how: unknown; status: unknown }) => ({
+  command: pick(found.command, COMMANDS, "other"),
+  how: pick(found.how, COMMAND_FAILURES, "other"),
+  status: number(found.status),
+});
+const saveExit = (found: {
+  exit: unknown;
+  status: unknown;
+  signal: unknown;
+  failure: unknown;
+}) => ({
+  exit: pick(found.exit, SAVE_EXITS, "unlisted"),
+  status: number(found.status),
+  signal: found.signal == null ? null : pick(found.signal, SAVE_SIGNALS, "other"),
+  failure: found.failure == null ? null : pick(found.failure, SAVE_FAILURES, "other"),
+});
+
 export function publicResult(raw: RawResult) {
   const pictures = raw.pictures.flatMap(({ file, screen, withheld }) =>
     SCREENSHOTS.test(file)
@@ -246,6 +326,11 @@ export function publicResult(raw: RawResult) {
       count: number(found?.count),
       forbidden:
         found?.forbidden == null ? null : pick(found.forbidden, FORBIDDEN_KINDS, "unlisted"),
+      failedCommand: found?.failedCommand == null ? null : failedCommand(found.failedCommand),
+      observationFailure:
+        found?.observationFailure == null
+          ? null
+          : pick(found.observationFailure, SAMPLE_FAILURES, "unlisted"),
       screenshot: published.has(found?.screenshot ?? "") ? found!.screenshot : null,
     };
   });
@@ -330,6 +415,23 @@ export function publicResult(raw: RawResult) {
       checkingScreenObserved: raw.accountProbe.checkingScreenObserved === true,
       scriptedResponses: number(raw.accountProbe.scriptedResponses),
     },
+    accountSave: raw.accountSave && {
+      saved: raw.accountSave.saved === true,
+      attempts: raw.accountSave.attempts.slice(0, LISTED_SAVE_ATTEMPTS).map((attempt) => ({
+        startedAt: number(attempt.startedAt),
+        endedAt: number(attempt.endedAt),
+        ...saveExit(attempt),
+      })),
+      gatewayProcess: raw.accountSave.gatewayProcess && {
+        oldLastSeenAt: number(raw.accountSave.gatewayProcess.oldLastSeenAt),
+        newFirstSeenAt: number(raw.accountSave.gatewayProcess.newFirstSeenAt),
+        samples: number(raw.accountSave.gatewayProcess.samples) ?? 0,
+      },
+    },
+    observation: {
+      retries: number(raw.observation.retries) ?? 0,
+      recovered: number(raw.observation.recovered) ?? 0,
+    },
     accountTiming: Object.fromEntries(
       [
         "configAt",
@@ -366,7 +468,15 @@ export function publicResult(raw: RawResult) {
         ];
       }
       if (entry.kind === "fixture") {
-        return [{ ...base, kind: "fixture", id: pick(entry.text, FIXTURE_NOTES, "unlisted") }];
+        const id = pick(entry.text, FIXTURE_NOTES, "unlisted");
+        return [
+          {
+            ...base,
+            kind: "fixture",
+            id,
+            ...(id === "account-save-exited" && entry.saveExit ? saveExit(entry.saveExit) : {}),
+          },
+        ];
       }
       if (entry.kind === "type") {
         return [
@@ -413,6 +523,12 @@ const ANYWHERE = new Set<string>([
   ...SCREEN_IDS,
   ...PRESSES.map(([id]) => id),
   ...FIXTURE_NOTES,
+  ...SAVE_FAILURES,
+  ...SAVE_EXITS,
+  ...SAVE_SIGNALS,
+  ...SAMPLE_FAILURES,
+  ...COMMANDS,
+  ...COMMAND_FAILURES,
   ...FORBIDDEN_KINDS,
   ...STEPS,
   ...FAILURES,
@@ -461,9 +577,15 @@ const BY_KEY: Record<string, RegExp> = {
   homeMode: /^[0-7]{3}$/,
 };
 
+/** The longest list each key may hold. */
+const LIST_LIMITS: Record<string, number> = { attempts: LISTED_SAVE_ATTEMPTS };
+
 /** Throws on any string in the result that is neither a known id nor shaped as its key allows. */
 export function assertPublic<T>(result: T): T {
   const walk = (value: unknown, key: string, path: string) => {
+    if (Array.isArray(value) && value.length > (LIST_LIMITS[key] ?? Infinity)) {
+      throw new Error(`The public result has too long a list at ${path}.`);
+    }
     if (typeof value === "string") {
       const ok =
         ANYWHERE.has(value) ||
