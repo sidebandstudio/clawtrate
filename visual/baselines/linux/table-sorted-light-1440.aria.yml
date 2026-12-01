@@ -45,18 +45,18 @@
     - toolbar "Message actions":
       - button "More"
     - paragraph: Both reviews are in this two-page draft.
-    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf 1 KB · application/pdf
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
     - button "Save reviews-draft.pdf": Save
     - status
-    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt 1 KB · text/plain
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
     - button "Save reviews.txt": Save
     - status
-    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip 6.0 MB · application/zip
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
     - status: "Too large to save here: Clawtrate saves files up to 5 MB."
-    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav 178 KB · audio/wav
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
     - button "Save voice-note.wav": Save
     - status
-    - button "gps-track.bin, File. Open in the Work pane.": gps-track.bin application/octet-stream
+    - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
     - status: The gateway didn't hand this file over, so it can't be saved.
     - toolbar "Message actions":
       - button "More"
@@ -64,14 +64,14 @@
     - paragraph: And the route as a spreadsheet?
     - toolbar "Message actions":
       - button "More"
-    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv 1 KB · text/csv
+    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
     - button "Save route.csv": Save
     - status
     - paragraph: Send the leg log as a table.
     - toolbar "Message actions":
       - button "More"
     - paragraph: Here it is.
-    - button "trail-log.csv, CSV, 507 B. Open in the Work pane.": trail-log.csv 1 KB · text/csv
+    - button "trail-log.csv, CSV, 507 B. Open in the Work pane.": trail-log.csv CSV · 507 B
     - button "Save trail-log.csv": Save
     - status
     - toolbar "Message actions":
@@ -109,7 +109,8 @@
       - tab "Source"
     - textbox "Filter rows"
     - status: 12 rows
-    - table "trail-log.csv":
+    - button "Copy table"
+    - grid "trail-log.csv":
       - rowgroup:
         - row "leg stop km climb_m surface note":
           - columnheader "leg":
@@ -126,88 +127,89 @@
             - button "note"
       - rowgroup:
         - row "L12 Lake car park 24.2 10 path Lake again":
-          - cell "L12"
-          - cell "Lake car park"
-          - cell "24.2"
-          - cell "10"
-          - cell "path"
-          - cell "Lake again"
+          - gridcell "L12"
+          - gridcell "Lake car park"
+          - gridcell "24.2"
+          - gridcell "10"
+          - gridcell "path"
+          - gridcell "Lake again"
         - row "L11 Car park 23.0 road Back where you started":
-          - cell "L11"
-          - cell "Car park"
-          - cell "23.0"
-          - cell
-          - cell "road"
-          - cell "Back where you started"
+          - gridcell "L11"
+          - gridcell "Car park"
+          - gridcell "23.0"
+          - gridcell
+          - gridcell "road"
+          - gridcell "Back where you started"
         - row "L10 Old road 21.4 15 road":
-          - cell "L10"
-          - cell "Old road"
-          - cell "21.4"
-          - cell "15"
-          - cell "road"
-          - cell
+          - gridcell "L10"
+          - gridcell "Old road"
+          - gridcell "21.4"
+          - gridcell "15"
+          - gridcell "road"
+          - gridcell
         - row "L9 Meadow 18.0 30 mud":
-          - cell "L9"
-          - cell "Meadow"
-          - cell "18.0"
-          - cell "30"
-          - cell "mud"
-          - cell
+          - gridcell "L9"
+          - gridcell "Meadow"
+          - gridcell "18.0"
+          - gridcell "30"
+          - gridcell "mud"
+          - gridcell
         - row "L8 Creek 16.1 -40 stones Low enough to cross":
-          - cell "L8"
-          - cell "Creek"
-          - cell "16.1"
-          - cell "-40"
-          - cell "stones"
-          - cell "Low enough to cross"
+          - gridcell "L8"
+          - gridcell "Creek"
+          - gridcell "16.1"
+          - gridcell "-40"
+          - gridcell "stones"
+          - gridcell "Low enough to cross"
         - row "L7 Long descent 13.8 -300 Path https://maps.example/descent":
-          - cell "L7"
-          - cell "Long descent"
-          - cell "13.8"
-          - cell "-300"
-          - cell "Path"
-          - cell "https://maps.example/descent"
+          - gridcell "L7"
+          - gridcell "Long descent"
+          - gridcell "13.8"
+          - gridcell "-300"
+          - gridcell "Path"
+          - gridcell "https://maps.example/descent"
         - row "L6 Scree 9.0 -120 scree":
-          - cell "L6"
-          - cell "Scree"
-          - cell "9.0"
-          - cell "-120"
-          - cell "scree"
-          - cell
+          - gridcell "L6"
+          - gridcell "Scree"
+          - gridcell "9.0"
+          - gridcell "-120"
+          - gridcell "scree"
+          - gridcell
         - row "L5 Summit 8.2 160 rock =SUM(C2:C6)":
-          - cell "L5"
-          - cell "Summit"
-          - cell "8.2"
-          - cell "160"
-          - cell "rock"
-          - cell "=SUM(C2:C6)"
+          - gridcell "L5"
+          - gridcell "Summit"
+          - gridcell "8.2"
+          - gridcell "160"
+          - gridcell "rock"
+          - gridcell "=SUM(C2:C6)"
         - row "L4 Saddle 7.5 -35 scree <b>loose</b> at the end":
-          - cell "L4"
-          - cell "Saddle"
-          - cell "7.5"
-          - cell "-35"
-          - cell "scree"
-          - cell "<b>loose</b> at the end"
+          - gridcell "L4"
+          - gridcell "Saddle"
+          - gridcell "7.5"
+          - gridcell "-35"
+          - gridcell "scree"
+          - gridcell "<b>loose</b> at the end"
         - row "L3 Ridge top 6.0 410 rock Best view":
-          - cell "L3"
-          - cell "Ridge top"
-          - cell "6.0"
-          - cell "410"
-          - cell "rock"
-          - cell "Best view"
+          - gridcell "L3"
+          - gridcell "Ridge top"
+          - gridcell "6.0"
+          - gridcell "410"
+          - gridcell "rock"
+          - gridcell "Best view"
         - row "L2 Fern gully 3.1 120 mud Muddy after rain":
-          - cell "L2"
-          - cell "Fern gully"
-          - cell "3.1"
-          - cell "120"
-          - cell "mud"
-          - cell "Muddy after rain"
+          - gridcell "L2"
+          - gridcell "Fern gully"
+          - gridcell "3.1"
+          - gridcell "120"
+          - gridcell "mud"
+          - gridcell "Muddy after rain"
         - row "L1 Lake car park 0 0 path Water, toilets":
-          - cell "L1"
-          - cell "Lake car park"
-          - cell "0"
-          - cell "0"
-          - cell "path"
-          - cell "Water, toilets"
+          - gridcell "L1"
+          - gridcell "Lake car park"
+          - gridcell "0"
+          - gridcell "0"
+          - gridcell "path"
+          - gridcell "Water, toilets"
+    - status
   - status
 - status

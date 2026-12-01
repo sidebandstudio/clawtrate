@@ -115,3 +115,99 @@
   font-size: var(--text-md);
   color: var(--text-muted);
 }
+
+/* A table's cells as a grid (F-636): the cell holding the tab stop is ringed when reached by
+   keyboard, a range is tinted, and "Copy cells" stands over the table's foot while it is there. */
+.table-reader .artifact-table td:focus {
+  outline: none;
+}
+
+.table-reader .artifact-table td:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -2px;
+}
+
+.table-reader .artifact-table td[aria-selected="true"] {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.table-reader table[data-selecting] tbody {
+  user-select: none;
+}
+
+.table-area,
+.table-grid {
+  position: relative;
+  min-width: 0;
+}
+
+/* A range's row has its own place under the table, never over a cell. */
+.table-selection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 12px;
+  min-height: 40px;
+  margin-top: 8px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.table-selection span {
+  min-width: 0;
+}
+
+.table-selection .button {
+  flex: none;
+}
+
+.table-copy {
+  position: relative;
+  flex: none;
+  margin-left: auto;
+}
+
+/* The choices open beside the button, over the filter row and what is above it, never the cells. */
+.table-copy-menu {
+  position: absolute;
+  bottom: 0;
+  right: calc(100% + 6px);
+  z-index: 20;
+  min-width: 220px;
+}
+
+/* A side the table can still be scrolled toward fades out over the headings and the rows alike,
+   so a cut column reads as more that way. A cell reached by keyboard is scrolled clear of it. */
+.table-grid::before,
+.table-grid::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  width: 64px;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.table-grid::before {
+  left: 0;
+  border-radius: var(--radius-md) 0 0 var(--radius-md);
+  background: linear-gradient(to right, var(--bg-bubble) 10%, transparent);
+}
+
+.table-grid::after {
+  right: 0;
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background: linear-gradient(to left, var(--bg-bubble) 10%, transparent);
+}
+
+.table-grid[data-more-left]::before,
+.table-grid[data-more-right]::after {
+  opacity: 1;
+}
+
+.table-reader .artifact-table {
+  scroll-padding: 48px 68px 0;
+}

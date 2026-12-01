@@ -89,7 +89,10 @@ describe("F-115: the row of a file a bot handed over", () => {
     const { html, states } = render([pdf, big, refused]);
     expect(states).toEqual(["ready", "too-large", "unreadable"]);
     expect(html.indexOf("reviews-draft.pdf")).toBeLessThan(html.indexOf("trail-photos.zip"));
-    expect(html).toContain("1 KB · application/pdf");
+    // Each row names its kind in words, then its size; never its media type (#1370).
+    expect(html).toContain("PDF · 861 B");
+    expect(html).toContain("ZIP archive · 5 MB");
+    expect(html).not.toContain("application/");
     expect(html).toContain('aria-label="Save reviews-draft.pdf"');
     expect(html).not.toContain('aria-label="Save trail-photos.zip"');
     expect(html).not.toContain('aria-label="Save blob.bin"');

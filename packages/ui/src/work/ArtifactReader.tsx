@@ -904,6 +904,7 @@ export function ArtifactBodyView({
           <TableView
             table={phase.table}
             name={name}
+            text={phase.text}
             partial={phase.preview?.cut != null || phase.table.totalRows > phase.table.rows.length}
           />
         </>

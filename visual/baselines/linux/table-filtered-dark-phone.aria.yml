@@ -11,18 +11,18 @@
     - toolbar "Message actions":
       - button "More"
     - paragraph: Both reviews are in this two-page draft.
-    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf 1 KB · application/pdf
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
     - button "Save reviews-draft.pdf": Save
     - status
-    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt 1 KB · text/plain
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
     - button "Save reviews.txt": Save
     - status
-    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip 6.0 MB · application/zip
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
     - status: "Too large to save here: Clawtrate saves files up to 5 MB."
-    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav 178 KB · audio/wav
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
     - button "Save voice-note.wav": Save
     - status
-    - button "gps-track.bin, File. Open in the Work pane.": gps-track.bin application/octet-stream
+    - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
     - status: The gateway didn't hand this file over, so it can't be saved.
     - toolbar "Message actions":
       - button "More"
@@ -30,14 +30,14 @@
     - paragraph: And the route as a spreadsheet?
     - toolbar "Message actions":
       - button "More"
-    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv 1 KB · text/csv
+    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
     - button "Save route.csv": Save
     - status
     - paragraph: Send the leg log as a table.
     - toolbar "Message actions":
       - button "More"
     - paragraph: Here it is.
-    - button "trail-log.csv, CSV, 507 B. Open in the Work pane.": trail-log.csv 1 KB · text/csv
+    - button "trail-log.csv, CSV, 507 B. Open in the Work pane.": trail-log.csv CSV · 507 B
     - button "Save trail-log.csv": Save
     - status
     - toolbar "Message actions":
@@ -75,7 +75,8 @@
       - tab "Source"
     - textbox "Filter rows": path
     - status: 3 of 12 rows
-    - table "trail-log.csv":
+    - button "Copy table"
+    - grid "trail-log.csv":
       - rowgroup:
         - row "leg stop km climb_m surface note":
           - columnheader "leg":
@@ -92,25 +93,26 @@
             - button "note"
       - rowgroup:
         - row "L1 Lake car park 0 0 path Water, toilets":
-          - cell "L1"
-          - cell "Lake car park"
-          - cell "0"
-          - cell "0"
-          - cell "path"
-          - cell "Water, toilets"
+          - gridcell "L1"
+          - gridcell "Lake car park"
+          - gridcell "0"
+          - gridcell "0"
+          - gridcell "path"
+          - gridcell "Water, toilets"
         - row "L7 Long descent 13.8 -300 Path https://maps.example/descent":
-          - cell "L7"
-          - cell "Long descent"
-          - cell "13.8"
-          - cell "-300"
-          - cell "Path"
-          - cell "https://maps.example/descent"
+          - gridcell "L7"
+          - gridcell "Long descent"
+          - gridcell "13.8"
+          - gridcell "-300"
+          - gridcell "Path"
+          - gridcell "https://maps.example/descent"
         - row "L12 Lake car park 24.2 10 path Lake again":
-          - cell "L12"
-          - cell "Lake car park"
-          - cell "24.2"
-          - cell "10"
-          - cell "path"
-          - cell "Lake again"
+          - gridcell "L12"
+          - gridcell "Lake car park"
+          - gridcell "24.2"
+          - gridcell "10"
+          - gridcell "path"
+          - gridcell "Lake again"
+    - status
   - status
 - status
