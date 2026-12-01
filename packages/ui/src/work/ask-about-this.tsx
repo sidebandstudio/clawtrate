@@ -171,19 +171,21 @@ export function useAskAboutThis({
       {note}
     </p>
   ) : shown ? (
-    <button
-      type="button"
-      className="button ask-about-this"
-      data-variant="primary"
-      data-size="sm"
-      data-testid="ask-about-this"
-      title={ASK_WORDS.title}
-      style={{ top: shown.top, left: shown.left }}
-      // The press keeps the selection: it is what the action quotes.
-      onPointerDown={(event) => event.preventDefault()}
-      onClick={() => ask(shown.quote)}
-    >
-      {ASK_WORDS.action}
-    </button>
+    // On a plate of the pane's own colour: nothing of the text it stands over shows at its edge.
+    <span className="ask-plate" style={{ top: shown.top - 4, left: shown.left - 4 }}>
+      <button
+        type="button"
+        className="button ask-about-this"
+        data-variant="primary"
+        data-size="sm"
+        data-testid="ask-about-this"
+        title={ASK_WORDS.title}
+        // The press keeps the selection: it is what the action quotes.
+        onPointerDown={(event) => event.preventDefault()}
+        onClick={() => ask(shown.quote)}
+      >
+        {ASK_WORDS.action}
+      </button>
+    </span>
   ) : null;
 }

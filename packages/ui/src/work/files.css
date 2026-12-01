@@ -1061,15 +1061,24 @@
   position: relative;
 }
 
-/* A ring in the pane's own colour sets it apart from the text it stands over: no letter beneath
-   shows at its rounded edge. */
-.ask-about-this,
+/* The action stands on a plate of the pane's own colour, a modest corner and 4px of room: the
+   text it stands over never shows at the button's round ends. The note at the bound takes its place. */
+.ask-plate,
 .ask-note {
   position: absolute;
   z-index: 2;
-  box-shadow:
-    0 0 0 4px var(--bg-pane),
-    var(--shadow-raised);
+}
+
+.ask-plate {
+  display: flex;
+  padding: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-pane);
+}
+
+.ask-about-this,
+.ask-note {
+  box-shadow: var(--shadow-raised);
 }
 
 .ask-note {
