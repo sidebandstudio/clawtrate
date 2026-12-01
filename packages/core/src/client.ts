@@ -236,6 +236,7 @@ import {
   type SentPictureRead,
 } from "./pictures.ts";
 import { readChatFile, type ChatFileRead } from "./chat-files.ts";
+import { listHandedFiles, type HandedFileList } from "./handed-files.ts";
 import type {
   ApprovalInstructions,
   ClawtrateHost,
@@ -11071,6 +11072,19 @@ export class ClawtrateClient {
   /** A task's files and the folder it works in, read now (`sessions.files.list`, `sessions.describe`). */
   listTaskFiles(key: string, options: FileReadOptions = {}): Promise<TaskFileList> {
     return this.fileRead((ctx) => listTaskFiles(ctx, key), options);
+  }
+
+  /**
+   * The files the bot handed over in the task, as the gateway lists them (`handed-files.ts`), read
+   * only while the host still has the gateway `stamp` names.
+   */
+  async listHandedFiles(
+    key: string,
+    options: FileReadOptions,
+    stamp: GatewayStamp,
+  ): Promise<HandedFileList> {
+    await this.requireSameGateway(stamp);
+    return this.fileRead((ctx) => listHandedFiles(ctx, key), options);
   }
 
   /** One of a task's files, from the reader its place allows (work-pane.md, section 8). */
