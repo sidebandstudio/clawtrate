@@ -140,7 +140,9 @@ export function useAskAboutThis({
 
   const ask = useCallback(
     (quote: Quote) => {
-      const result = addQuote(place, quote);
+      // The task's session as the gateway named it, as the message field reads it.
+      const sessionId = bridge.getState().transcripts[place.taskKey]?.sessionId || undefined;
+      const result = addQuote({ ...place, sessionId }, quote);
       if (result === "full") {
         setNote(ASK_WORDS.full);
         announce(ASK_WORDS.full);
@@ -153,7 +155,7 @@ export function useAskAboutThis({
       announce(ASK_WORDS.added(quote.title));
       onAsked();
     },
-    [place, announce, onAsked],
+    [bridge, place, announce, onAsked],
   );
 
   // ⌘L with the selection in the reader: here it quotes, before the window's ⌘L would paste it.

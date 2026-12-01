@@ -101,6 +101,7 @@ import {
   taskMenuItems,
 } from "./task-menu.ts";
 import { isUnread } from "./unread.ts";
+import { dropQuotes } from "./quotes.ts";
 
 /**
  * The gateway's state in words, for the footer, its menu and its accessible name; while OpenClaw
@@ -1002,6 +1003,8 @@ export function Rail({
           key: task.key,
           stamp: await screenStamp(bridge, shown),
         });
+        // Its passages quoted with "Ask about this" go with it.
+        dropQuotes(shown.gatewayId, task.key);
         setAnnouncement(TASK_SAID.deleted(task.title));
         if (listed) await afterRemoval(bot, task as Task, remaining, next);
         else {

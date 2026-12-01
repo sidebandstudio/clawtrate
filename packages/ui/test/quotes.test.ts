@@ -4,6 +4,7 @@
 // message shows them in.
 
 import {
+  MAX_MESSAGE_CHARS,
   MAX_QUOTED_DRAFTS,
   MAX_QUOTES,
   quoteOf,
@@ -14,11 +15,14 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { composedText, quotesRefusal } from "../src/Composer.tsx";
+import { composedText, leadingCommand, quotesRefusal } from "../src/Composer.tsx";
 import {
   addQuote,
+  bringBack,
+  dropQuotes,
+  recalled,
   onQuotes,
-  putQuotesBack,
+  settleQuotes,
   quotesAt,
   removeQuote,
   takeQuotes,
@@ -88,7 +92,7 @@ describe("Ask about this", () => {
     const place = placeOf();
     addQuote(place, passage("Photos: 212 GB", "line 3"));
     addQuote(place, { ...passage("total += size", "line 7"), title: "disk_sizes.py" });
-    const quoted = takeQuotes(place);
+    const quoted = takeQuotes(place)!;
     expect(composedText([], quoted, " Why so large? ")).toBe(
       [
         '> Quoting "disk-report.md", line 3:',
@@ -141,6 +145,86 @@ describe("Ask about this", () => {
     expect(quotesRefusal([skill], [quote])).toBeNull();
   });
 
+  it("treats a command typed by hand as one chosen from the menu: first on its own line, and refused when it reads only its first line (#1513)", () => {
+    const quote = passage("Photos: 212 GB", "line 3");
+    // Typed with its words on the same line and more lines after.
+    expect(composedText([], [quote], "/skill summarize Shorter\nand clearer")).toBe(
+      '/skill summarize Shorter\n\n> Quoting "disk-report.md", line 3:\n> Photos: 212 GB\n\nand clearer',
+    );
+    expect(splitQuotes(composedText([], [quote], "/weather"))).toEqual({
+      command: "/weather",
+      quotes: [quote],
+      words: "",
+    });
+    // The menu's rows tell a typed command's kind.
+    const rows = [
+      { kind: "command", name: "status", insert: "/status", description: null },
+      { kind: "skill", name: "weather", insert: "/weather", description: null },
+    ] as MenuRow[];
+    const refused =
+      "This command doesn't take quotes. Remove the command or the quotes to send it.";
+    expect(quotesRefusal([], [quote], "/status", rows)).toBe(refused);
+    expect(quotesRefusal([], [quote], "  /status now please", rows)).toBe(refused);
+    expect(quotesRefusal([], [quote], "/weather Lisbon", rows)).toBeNull();
+    expect(quotesRefusal([], [quote], "/skill summarize", null)).toBeNull();
+    // Not yet known: the composer reads the menu before it sends.
+    expect(leadingCommand([], "/status", null)?.kind).toBe("unknown");
+    // Words that only mention a command are words.
+    expect(leadingCommand([], "What does /status say?", rows)).toBeNull();
+    expect(quotesRefusal([], [quote], "What does /status say?", rows)).toBeNull();
+  });
+
+  it("brings a recalled or taken-back message's quotes back as chips, so a new task still refuses them (#1513)", () => {
+    const place = placeOf();
+    const quote = passage("Photos: 212 GB", "line 3");
+    const skill = { kind: "skill", name: "summarize", insert: "/skill summarize" } as MenuRow;
+    const sent = composedText([skill], [quote], "Shorter, please");
+    const back = recalled(sent);
+    expect(back).toEqual({ words: "/skill summarize\nShorter, please", quotes: [quote] });
+    addQuote(place, passage("added since"));
+    bringBack(place, back.quotes);
+    expect(texts(place)).toEqual(["Photos: 212 GB", "added since"]);
+    // Sent again from the field, it is the same message.
+    expect(composedText([], quotesAt(place).slice(0, 1), back.words)).toBe(sent);
+    // A message without quotes comes back as it was.
+    expect(recalled("> just a line\n\nWhy?")).toEqual({
+      words: "> just a line\n\nWhy?",
+      quotes: [],
+    });
+  });
+
+  it("lets a task's quotes go with it: deleted here, or replaced by another session with its key (#1513)", () => {
+    // Deleted here: gone at once, and a task made later with the key starts with none.
+    const place = placeOf();
+    addQuote(place, passage("one"));
+    dropQuotes(place.gatewayId, place.taskKey);
+    expect(quotesAt(place)).toEqual([]);
+    // Deleted elsewhere: the task with the same key is another session, and inherits nothing.
+    const first = { ...placeOf(), sessionId: "session-a" };
+    addQuote(first, passage("from the first"));
+    expect(texts({ ...first, sessionId: "session-b" })).toEqual([]);
+    expect(addQuote({ ...first, sessionId: "session-b" }, passage("new"))).toBe("added");
+    expect(texts({ ...first, sessionId: "session-b" })).toEqual(["new"]);
+    // Made before the history named its session, the same task keeps them once it does.
+    const early = placeOf();
+    addQuote(early, passage("early"));
+    expect(texts({ ...early, sessionId: "session-c" })).toEqual(["early"]);
+  });
+
+  it("holds Send when a quote takes a message past the text's own bounds (#1513)", () => {
+    const quote = passage("Photos: 212 GB");
+    const tooLong = "This message is too long to send. Shorten it or remove a quote.";
+    // Words that fit alone, and don't with the quote.
+    const words = "a".repeat(MAX_MESSAGE_CHARS - 20);
+    expect(quotesRefusal([], [], words)).toBeNull();
+    expect(quotesRefusal([], [quote], words)).toBe(tooLong);
+    // Within the characters, past them once written as JSON: every quotation mark counts twice.
+    const marks = '"'.repeat(17_000);
+    expect(marks.length).toBeLessThan(MAX_MESSAGE_CHARS);
+    expect(quotesRefusal([], [quote], marks)).toBe(tooLong);
+    expect(quotesRefusal([], [quote], "Why so large?")).toBeNull();
+  });
+
   it("keeps passages with the task and the gateway they were made in", () => {
     const place = placeOf("agent:otto:disk");
     addQuote(place, passage("Photos: 212 GB"));
@@ -165,18 +249,18 @@ describe("Ask about this", () => {
     // The same gateway again: the same passages.
     expect(texts({ gatewayId: place.gatewayId, taskKey: place.taskKey })).toEqual(["one", "two"]);
     // A send that didn't go puts its passages back in front of one added since.
-    const sent = takeQuotes(place);
+    const sent = takeQuotes(place)!;
     addQuote(place, passage("three"));
-    putQuotesBack(place, sent);
+    settleQuotes(place, sent);
     expect(texts(place)).toEqual(["one", "two", "three"]);
   });
 
   it("keeps every quote when a full send fails while more were added, and says how many to remove", () => {
     const place = placeOf();
     for (let at = 0; at < MAX_QUOTES; at += 1) addQuote(place, passage(`sent ${at}`));
-    const sent = takeQuotes(place);
+    const sent = takeQuotes(place)!;
     for (let at = 0; at < 3; at += 1) addQuote(place, passage(`new ${at}`));
-    putQuotesBack(place, sent);
+    settleQuotes(place, sent);
     expect(texts(place)).toEqual([...sent.map((quote) => quote.text), "new 0", "new 1", "new 2"]);
     // Nothing more can be added, and the message can't go until three are removed.
     expect(addQuote(place, passage("one more"))).toBe("full");
@@ -190,6 +274,28 @@ describe("Ask about this", () => {
       `<p class="quote-note" data-tone="danger" data-testid="quote-refusal">${refusal}</p>`,
     );
     expect(quotesRefusal([], sent)).toBeNull();
+  });
+
+  it("sends one message's quotes at a time, so failed sends across a task switch drop nothing (#1513)", () => {
+    const place = placeOf();
+    const added: string[] = [];
+    const add = (text: string) => {
+      if (addQuote(place, passage(text)) === "added") added.push(text);
+    };
+    for (let at = 0; at < MAX_QUOTES; at += 1) add(`first ${at}`);
+    const first = takeQuotes(place)!;
+    // Away and back, the composer is new; five more, and Send again while the first is out.
+    for (let at = 0; at < MAX_QUOTES; at += 1) add(`second ${at}`);
+    const second = takeQuotes(place);
+    for (let at = 0; at < 3; at += 1) add(`third ${at}`);
+    // Both sends fail.
+    settleQuotes(place, first);
+    if (second) settleQuotes(place, second);
+    // Every passage that was taken in is still there.
+    expect([...texts(place)].sort()).toEqual([...added].sort());
+    // The second was held back while the first was out, and goes once it has settled.
+    expect(second).toBeNull();
+    expect(takeQuotes(place)).toHaveLength(2 * MAX_QUOTES);
   });
 
   it("tells the composer and the pane where a passage was added, and forgets the places left longest past the bound", () => {
