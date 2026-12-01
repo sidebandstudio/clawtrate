@@ -131,6 +131,9 @@
     - button "Copy the text of plan.json"
     - button "Show in the whole window"
     - paragraph: JSON · 315 B
+    - button "Previous file"
+    - text: 8 of 14
+    - button "Next file"
     - paragraph:
       - text: Sent by Otto at 5:22 PM
       - button "Show in chat"

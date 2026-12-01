@@ -75,6 +75,9 @@
     - heading "gps-track.bin" [level=3]
     - button "Show in the whole window"
     - paragraph: File
+    - button "Previous file"
+    - text: 5 of 10
+    - button "Next file"
     - paragraph:
       - text: Sent by Otto at 5:20 PM
       - button "Show in chat"

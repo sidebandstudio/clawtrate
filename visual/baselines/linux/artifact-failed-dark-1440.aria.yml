@@ -108,6 +108,9 @@
     - heading "reviews.txt" [level=3]
     - button "Show in the whole window"
     - paragraph: Text · 55 B
+    - button "Previous file"
+    - text: 2 of 10
+    - button "Next file"
     - paragraph:
       - text: Sent by Otto at 5:20 PM
       - button "Show in chat"

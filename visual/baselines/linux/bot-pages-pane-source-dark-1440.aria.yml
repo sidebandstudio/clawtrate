@@ -116,6 +116,9 @@
     - button "Copy the text of ridge-loop.html"
     - button "Show in the whole window"
     - paragraph: HTML · 1.2 KB
+    - button "Previous file" [disabled]
+    - text: 1 of 5
+    - button "Next file"
     - paragraph:
       - text: Sent by Otto at 5:20 PM
       - button "Show in chat"

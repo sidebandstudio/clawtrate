@@ -109,6 +109,9 @@
     - button "Download voice-note.wav"
     - button "Show in the whole window"
     - paragraph: Recording · 178 KB
+    - button "Previous file"
+    - text: 4 of 10
+    - button "Next file"
     - paragraph:
       - text: Sent by Otto at 5:20 PM
       - button "Show in chat"

@@ -1,0 +1,56 @@
+/* Previous and Next in a handed-over file's head, the place between them (F-633). They sit at
+   the end of the line of the file's kind and size, so the name above keeps the head's width. */
+
+.reader-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.reader-meta-row .reader-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.reader-steps {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin: -4px 0;
+}
+
+.reader-steps .icon-button[data-variant="quiet"] {
+  width: 28px;
+  height: 28px;
+}
+
+.reader-steps .icon-button .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.reader-steps .icon-button[data-step="previous"] .icon {
+  transform: rotate(-90deg);
+}
+
+.reader-steps .icon-button[data-step="next"] .icon {
+  transform: rotate(90deg);
+}
+
+/* Off at the first or the last file: still in the page, so focus stays on it. */
+.reader-steps .icon-button[aria-disabled="true"] {
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0.4;
+  cursor: default;
+}
+
+.reader-place {
+  min-width: 3.5em;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  text-align: center;
+  white-space: nowrap;
+}
