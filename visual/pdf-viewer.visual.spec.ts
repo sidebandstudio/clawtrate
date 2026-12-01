@@ -610,4 +610,48 @@ test.describe("pdf viewer behaviour", () => {
     await reader(page).getByTestId("pdf-page-input").press("Enter");
     await expect(first.locator(".pdf-text span")).toHaveCount(0);
   });
+
+  test("F-307: a selection across three pages keeps its text when they are let go, and copies whole", async ({
+    page,
+  }) => {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await openGuide(page);
+    const item = (index: number) => reader(page).locator(`.pdf-page[data-page="${index}"]`);
+    const scroll = reader(page).getByTestId("pdf-scroll");
+    // In the middle of page 2, so the pages either side are drawn with their text.
+    await scroll.evaluate((element) => {
+      const second = element.querySelector<HTMLElement>('.pdf-page[data-page="1"]')!;
+      element.scrollTop = second.offsetTop + second.offsetHeight / 2 - element.clientHeight / 2;
+    });
+    for (const index of [0, 1, 2])
+      await expect(item(index).locator(".pdf-text span").first()).toBeAttached({ timeout: 20_000 });
+    // From page 1's heading to page 3's, as a person selects with the pointer or Shift.
+    const passage = await page.evaluate(() => {
+      const heading = (page: number) =>
+        [...document.querySelectorAll(`.pdf-page[data-page="${page}"] .pdf-text span`)].find(
+          (span) => /^\d+\. /.test(span.textContent ?? ""),
+        )!.firstChild!;
+      const end = heading(2);
+      getSelection()!.setBaseAndExtent(heading(0), 0, end, end.textContent!.length);
+      return getSelection()!.toString();
+    });
+    expect(passage).toContain("1. Before you set out");
+    expect(passage).toContain("2. Reading the trail markers");
+    expect(passage).toContain("3. Water and where to find it");
+    // Scrolled on far past them: they give their pixels back and keep their text.
+    await scroll.evaluate((element) => {
+      element.scrollTop = element.querySelector<HTMLElement>(
+        '.pdf-page[data-page="29"]',
+      )!.offsetTop;
+    });
+    await expect(item(0).locator("canvas")).toHaveJSProperty("width", 0);
+    await expect(item(2).locator("canvas")).toHaveJSProperty("width", 0);
+    await expect(item(29)).toHaveAttribute("data-drawn", "true", { timeout: 20_000 });
+    expect(await page.evaluate(() => getSelection()!.toString())).toBe(passage);
+    await page.keyboard.press("ControlOrMeta+c");
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(passage);
+    // Once the selection goes, so does their text.
+    await page.evaluate(() => getSelection()!.removeAllRanges());
+    await expect(item(0).locator(".pdf-text span")).toHaveCount(0);
+  });
 });
