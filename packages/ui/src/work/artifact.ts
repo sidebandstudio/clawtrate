@@ -570,3 +570,16 @@ const listed = (pages: readonly number[]) =>
   pages.length < 2
     ? String(pages[0] ?? "")
     : `${pages.slice(0, -1).join(", ")} and ${pages.at(-1)}`;
+
+/**
+ * A file's own digest: FNV-1a over its bytes, with its length. A changed file is another content
+ * even at the same length, so a reading place kept for one is never used for the other (F-634).
+ */
+export function contentDigest(bytes: Uint8Array): string {
+  let hash = 0x811c9dc5;
+  for (let at = 0; at < bytes.length; at += 1) {
+    hash ^= bytes[at]!;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return `${bytes.length}:${hash.toString(16)}`;
+}
