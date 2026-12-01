@@ -21,6 +21,7 @@ import {
   findScope,
   isFindKey,
   PART_SHOWN,
+  useWrapLines,
   type Found,
 } from "./reader-find.ts";
 import "./reader-find.css";
@@ -42,8 +43,10 @@ const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "")
 export type ReaderTools = {
   /** The Find button for the reader's head; null when nothing drawn can be found. */
   button: ReactNode;
-  /** The Find bar, over the text, while it is open. */
+  /** Wrap lines and the Find bar, over the text; null when neither applies. */
   bar: ReactNode;
+  /** Whether the lines drawn wrap. */
+  wrap: boolean;
   /** ⌘F (Ctrl+F) inside the reader: true when Find took it. */
   onKeyDown: (event: KeyboardEvent) => boolean;
 };
@@ -60,6 +63,7 @@ export function useReaderTools({
   bodyRef: RefObject<HTMLDivElement | null>;
 }): ReaderTools {
   const scope = findScope(content, view, name);
+  const [wrap, setWrap] = useWrapLines(scope?.lines ?? null);
   const [open, setOpen] = useState(false);
   const finding = open && scope !== null;
   const opener = useRef<HTMLElement | null>(null);
@@ -110,21 +114,31 @@ export function useReaderTools({
     </button>
   );
 
-  const bar = finding && (
+  const bar = scope && (scope.lines !== null || finding) && (
     <>
+      {scope.lines !== null && (
+        <button
+          type="button"
+          className="link-button reader-wrap"
+          aria-pressed={wrap}
+          onClick={() => setWrap(!wrap)}
+        >
+          Wrap lines
+        </button>
+      )}
       {finding && (
         <ReaderFindBar
           bodyRef={bodyRef}
           fieldRef={fieldRef}
           partial={scope.partial}
-          layout={view}
+          layout={`${view}:${wrap}`}
           onClose={close}
         />
       )}
     </>
   );
 
-  return { button, bar, onKeyDown };
+  return { button, bar, wrap, onKeyDown };
 }
 
 /** The text Find searches: the code or the rendered report, never the sentence over it. */

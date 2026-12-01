@@ -4,6 +4,8 @@
 // so what Copy and a selection give, and the code's colouring, stay as they are.
 
 import { MAX_FIND_MATCHES } from "@clawtrate/core";
+import { useCallback, useSyncExternalStore } from "react";
+import { readPreference, writePreference } from "../preferences.ts";
 import { languageOf } from "./artifact.ts";
 import type { ArtifactPhase } from "./ArtifactReader.tsx";
 
@@ -200,4 +202,34 @@ export function bringIntoView(range: Range, top = 0): void {
         box.scrollTop += at.top - edge.top - top - (box.clientHeight - top) / 3;
     }
   }
+}
+
+// Wrap lines: one choice for code and one for plain text, kept on this device with the app's
+// other choices (`preferences.ts`), and in memory when the device keeps nothing. Each starts off,
+// as the reader drew both before there was a choice.
+const wrapKey = (lines: "code" | "text") => `wrapLines.${lines}`;
+const wrapMemory = new Map<string, boolean>();
+const wrapListeners = new Set<() => void>();
+const wrapsNow = (lines: "code" | "text") =>
+  wrapMemory.get(lines) ?? readPreference(wrapKey(lines)) === "on";
+
+/** Whether `lines` wrap, and the setter that keeps the choice on this device. */
+export function useWrapLines(lines: "code" | "text" | null): [boolean, (wrapped: boolean) => void] {
+  const wrapped = useSyncExternalStore(
+    (listener) => {
+      wrapListeners.add(listener);
+      return () => wrapListeners.delete(listener);
+    },
+    () => lines !== null && wrapsNow(lines),
+  );
+  const choose = useCallback(
+    (next: boolean) => {
+      if (lines === null) return;
+      wrapMemory.set(lines, next);
+      writePreference(wrapKey(lines), next ? "on" : null);
+      for (const listener of wrapListeners) listener();
+    },
+    [lines],
+  );
+  return [wrapped, choose];
 }

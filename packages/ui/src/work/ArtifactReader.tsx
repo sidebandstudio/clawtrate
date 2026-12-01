@@ -504,7 +504,13 @@ export function ArtifactView({
           tabIndex={0}
           aria-label={`${name}, ${hasViews(content) && view === "preview" ? "preview" : "content"}`}
         >
-          <ArtifactBodyView phase={content} name={name} view={view} onCannotDraw={onCannotDraw} />
+          <ArtifactBodyView
+            phase={content}
+            name={name}
+            view={view}
+            wrap={tools?.wrap ?? false}
+            onCannotDraw={onCannotDraw}
+          />
         </div>
       )}
     </>
@@ -640,11 +646,13 @@ function ArtifactBodyView({
   phase,
   name,
   view,
+  wrap,
   onCannotDraw,
 }: {
   phase: Extract<ArtifactPhase, { status: "content" }>;
   name: string;
   view: "preview" | "source";
+  wrap: boolean;
   onCannotDraw: () => void;
 }) {
   const { body, data, mimeType } = phase;
@@ -696,7 +704,7 @@ function ArtifactBodyView({
   const source = (
     <>
       {note}
-      <CodeView text={text ?? ""} wrap={false} lines={lines} />
+      <CodeView text={text ?? ""} wrap={wrap} lines={lines} />
     </>
   );
   switch (body) {
@@ -711,17 +719,17 @@ function ArtifactBodyView({
               <p className="reader-why artifact-cut" data-testid="artifact-source-only">
                 {ARTIFACT_WORDS.markdownNesting}
               </p>
-              <CodeView text={text ?? ""} wrap={false} lines={lines} />
+              <CodeView text={text ?? ""} wrap={wrap} lines={lines} />
             </>
           ) : view === "preview" ? (
             // Whatever the renderer throws ends here, with the source shown.
-            <MarkdownBoundary source={<CodeView text={text ?? ""} wrap={false} lines={lines} />}>
+            <MarkdownBoundary source={<CodeView text={text ?? ""} wrap={wrap} lines={lines} />}>
               <div className="reader-preview">
                 <Markdown text={text ?? ""} />
               </div>
             </MarkdownBoundary>
           ) : (
-            <CodeView text={text ?? ""} wrap={false} lines={lines} />
+            <CodeView text={text ?? ""} wrap={wrap} lines={lines} />
           )}
         </>
       );
@@ -739,7 +747,7 @@ function ArtifactBodyView({
           <p className="reader-why artifact-cut" data-testid="artifact-source-only">
             {ARTIFACT_WORDS.jsonNesting}
           </p>
-          <CodeView text={text ?? ""} wrap={false} lines={lines} />
+          <CodeView text={text ?? ""} wrap={wrap} lines={lines} />
         </>
       ) : (
         source
