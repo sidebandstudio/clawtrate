@@ -142,4 +142,20 @@ test.describe("diagrams behaviour", () => {
     await page.keyboard.type("Registry");
     await expect(reader(page).locator(".reader-find")).toContainText(/of [1-9]/);
   });
+
+  test("F-639: a diagram whose reader can't load shows its source in its place; the message and panel stay", async ({
+    page,
+  }) => {
+    // The diagram's own chunk is refused, as a failed download would be.
+    await page.route(/MermaidBlock/, (route) => route.abort());
+    await open(page);
+    const message = page.locator(".msg-unit").filter({ hasText: "Like this:" });
+    await expect(message).toBeVisible();
+    await expect(message.locator(".md-diagram-why")).toHaveText(
+      "This diagram couldn't be drawn here, so its source is shown.",
+    );
+    await expect(message.locator("code").first()).toContainText("sequenceDiagram");
+    await expect(message).toContainText("And the report:");
+    await expect(page.getByText("How does signing in reach the gateway?")).toBeVisible();
+  });
 });

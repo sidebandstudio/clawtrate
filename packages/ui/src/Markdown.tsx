@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense } from "react";
+import { Component, lazy, memo, Suspense, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ReplyCodeBlock } from "./work/CodeBlock.tsx";
@@ -32,6 +32,31 @@ function numberDiagrams() {
     visit(tree);
   };
 }
+/**
+ * A diagram's block that couldn't be drawn at all (its reader's chunk didn't load, or it threw):
+ * its source and one sentence, in its own place, never the message or panel around it.
+ */
+export class DiagramBoundary extends Component<
+  { children: ReactNode; source: string },
+  { failed: boolean }
+> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  override render(): ReactNode {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="md-diagram-refused">
+        <p className="md-diagram-why">{MERMAID_WORDS.why.failed}</p>
+        <ReplyCodeBlock text={this.props.source} language="mermaid" />
+      </div>
+    );
+  }
+}
+
 const textOf = (node: Node): string =>
   node.type === "text" ? (node.value ?? "") : (node.children ?? []).map(textOf).join("");
 
@@ -65,16 +90,19 @@ const components: Components = {
     // A diagram: drawn by the app's own reader, off the page's thread (F-639).
     if (named === "language-mermaid") {
       const index = code.properties?.dataDiagram;
+      const source = textOf(code);
       return (
-        <Suspense
-          fallback={
-            <p className="md-diagram-drawing" role="status">
-              {MERMAID_WORDS.drawing}
-            </p>
-          }
-        >
-          <MermaidBlock source={textOf(code)} index={typeof index === "number" ? index : 0} />
-        </Suspense>
+        <DiagramBoundary source={source}>
+          <Suspense
+            fallback={
+              <p className="md-diagram-drawing" role="status">
+                {MERMAID_WORDS.drawing}
+              </p>
+            }
+          >
+            <MermaidBlock source={source} index={typeof index === "number" ? index : 0} />
+          </Suspense>
+        </DiagramBoundary>
       );
     }
     return <ReplyCodeBlock text={textOf(code)} language={named.slice("language-".length)} />;
