@@ -76,7 +76,7 @@ jobs:
       # The development gateway runs only the program OPENCLAW_BIN names, of a version it lists.
       - run: echo "OPENCLAW_BIN=$(npm prefix --global)/bin/openclaw" >> "$GITHUB_ENV"
       # The computer checks start the Chromium that Playwright installs.
-      - run: pnpm exec playwright install --with-deps chromium
+      - run: bash .github/scripts/install-browser.sh
       - run: pnpm scenarios
       # The routine editor's croner must be the one this OpenClaw runs (test/croner-gateway.test.ts).
       - if: ${{ !cancelled() }}
@@ -106,7 +106,7 @@ jobs:
       - run: openclaw --version
       # The development gateway runs only the program OPENCLAW_BIN names, of a version it lists.
       - run: echo "OPENCLAW_BIN=$(npm prefix --global)/bin/openclaw" >> "$GITHUB_ENV"
-      - run: pnpm exec playwright install --with-deps chromium
+      - run: bash .github/scripts/install-browser.sh
       - run: node e2e/shards.ts ${{ matrix.shard }} | tee "$RUNNER_TEMP/e2e-shard.txt"
       - run: xvfb-run --auto-servernum pnpm e2e --test-list "$RUNNER_TEMP/e2e-shard.txt"
       - if: failure()
