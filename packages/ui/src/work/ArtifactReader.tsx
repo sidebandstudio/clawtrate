@@ -89,6 +89,8 @@ export type ArtifactRequest = {
   openedOn: ShownStamp;
   /** Grows with every request, so the same file asked twice opens twice. */
   nonce: number;
+  /** Opened from "Sent in chat" in Files (F-635): Previous and Next follow that list. */
+  list?: "files";
 };
 
 /**

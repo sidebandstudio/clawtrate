@@ -1,0 +1,199 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - list "Otto's tasks":
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+        - listitem:
+          - button "Disk almost full on the media box"
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+        - listitem:
+          - button "Certificate renewal warning"
+        - listitem:
+          - button "Router firmware"
+        - listitem:
+          - button "Printer offline again"
+        - listitem:
+          - button "Show all 14"
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Both reviews are in this two-page draft.
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
+    - button "Save reviews-draft.pdf": Save
+    - status
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
+    - button "Save reviews.txt": Save
+    - status
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
+    - status: "Too large to save here: Clawtrate saves files up to 5 MB."
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
+    - button "Save voice-note.wav": Save
+    - status
+    - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
+    - status: The gateway didn't hand this file over, so it can't be saved.
+    - toolbar "Message actions":
+      - button "More"
+    - group: 1 action
+    - paragraph: And the route as a spreadsheet?
+    - toolbar "Message actions":
+      - button "More"
+    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+    - button "Save route.csv": Save
+    - status
+    - paragraph: Send the loop as a table, the plan, the map and the recordings.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Here they are.
+    - button "loop-stops.csv, CSV, 219 B. Open in the Work pane.": loop-stops.csv CSV · 219 B
+    - button "Save loop-stops.csv": Save
+    - status
+    - button "plan.json, JSON, 315 B. Open in the Work pane.": plan.json JSON · 315 B
+    - button "Save plan.json": Save
+    - status
+    - text: Loading plan.json…
+    - button "draft-plan.json, JSON, 82 B. Open in the Work pane.": draft-plan.json JSON · 82 B
+    - button "Save draft-plan.json": Save
+    - status
+    - text: "{ \"route\": \"Ridge loop\", \"km\": 12.4, \"legs\": [ { \"from\": \"Lake car park\""
+    - button "Copy the text of draft-plan.json": Copy
+    - button "Open draft-plan.json in the Work pane": Open in the pane
+    - button "nested.json, JSON, 148 B. Open in the Work pane.": nested.json JSON · 148 B
+    - button "Save nested.json": Save
+    - status
+    - text: "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[\"bottom\"]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]"
+    - button "Copy the text of nested.json": Copy
+    - button "Open nested.json in the Work pane": Open in the pane
+    - button "loop-map.svg, Picture, 910 B. Open in the Work pane.": loop-map.svg Picture · 910 B
+    - button "Save loop-map.svg": Save
+    - status
+    - text: "<?xml version=\"1.0\" encoding=\"UTF-8\"?> <?xml-stylesheet href=\"https://styles.example/outside.css\"?> <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 320 200\" width=\"320\" height=\"200\"> <style>@import url(\"https://styles.example/import.css\"); .path { fill: none; stroke: #e8d9a8; stroke-width: 5; stroke-linecap: round; }</style> <script>document.title = \"ran\"; new Image().src = \"https://pictures.example/ran.png\";</script> <rect width=\"320\" height=\"200\" fill=\"#1f4e45\"/> <ellipse cx=\"70\" cy=\"150\" rx=\"46\" ry=\"22\" fill=\"#3e8fb0\"/> <path class=\"path\" d=\"M70 150 C 110 90, 150 60, 200 50 S 280 90, 250 150 S 120 180, 70 150\"/> <circle cx=\"200\" cy=\"50\" r=\"9\" fill=\"#f3f0e6\" onload=\"document.title = 'ran'\"/> <image href=\"https://pictures.example/outside.png\" x=\"0\" y=\"0\" width=\"1\" height=\"1\"/> <text x=\"210\" y=\"40\" fill=\"#f3f0e6\" font-family=\"sans-serif\" font-size=\"14\">Ridge top</text> </svg>"
+    - button "Copy the text of loop-map.svg": Copy
+    - button "Open loop-map.svg in the Work pane": Open in the pane
+    - button "trail-tone.wav, Recording, 12 KB. Open in the Work pane.": trail-tone.wav Recording · 12 KB
+    - button "Save trail-tone.wav": Save
+    - status
+    - button "ridge-clip.webm, Video, 2.1 KB. Open in the Work pane.": ridge-clip.webm Video · 2.1 KB
+    - button "Save ridge-clip.webm": Save
+    - status
+    - button "readings.csv, CSV, 96 KB. Open in the Work pane.": readings.csv CSV · 96 KB
+    - button "Save readings.csv": Save
+    - status
+    - toolbar "Message actions":
+      - button "More"
+    - group: Worked 1 action
+    - group: Worked 3 actions
+    - status
+  - region "Access":
+    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
+  - status
+- complementary "Work":
+  - separator "Work pane width"
+  - button "Close work panel"
+  - heading "Otto" [level=2]
+  - button "About changing Otto's name"
+  - paragraph: home server operations
+  - tablist "Work":
+    - tab "Details"
+    - tab "Files" [selected]
+    - tab "Computer"
+    - tab "Settings"
+  - tabpanel "Files":
+    - text: Checked 5:36 PM
+    - button "Refresh the file list"
+    - searchbox "Filter this task's files by name"
+    - heading "Sent in chat" [level=3]
+    - list "Sent in chat":
+      - listitem:
+        - button "loop-stops.csv, sent 5:22 PM, CSV · 219 B": loop-stops.csv 5:22 PM CSV · 219 B
+      - listitem:
+        - button "plan.json, sent 5:22 PM, JSON · 315 B": plan.json 5:22 PM JSON · 315 B
+      - listitem:
+        - button "draft-plan.json, sent 5:22 PM, JSON · 82 B": draft-plan.json 5:22 PM JSON · 82 B
+      - listitem:
+        - button "nested.json, sent 5:22 PM, JSON · 148 B": nested.json 5:22 PM JSON · 148 B
+      - listitem:
+        - button "loop-map.svg, sent 5:22 PM, Picture · 910 B": loop-map.svg 5:22 PM Picture · 910 B
+      - listitem:
+        - button "trail-tone.wav, sent 5:22 PM, Recording · 12 KB": trail-tone.wav 5:22 PM Recording · 12 KB
+      - listitem:
+        - button "ridge-clip.webm, sent 5:22 PM, Video · 2.1 KB": ridge-clip.webm 5:22 PM Video · 2.1 KB
+      - listitem:
+        - button "readings.csv, sent 5:22 PM, CSV · 96 KB": readings.csv 5:22 PM CSV · 96 KB
+      - listitem:
+        - button "route.csv, sent 5:21 PM, CSV · 1.2 KB": route.csv 5:21 PM CSV · 1.2 KB
+      - listitem:
+        - button "reviews-draft.pdf, sent 5:20 PM, PDF · 861 B": reviews-d raft.pdf 5:20 PM PDF · 861 B
+      - listitem:
+        - button "reviews.txt, sent 5:20 PM, Text · 55 B": reviews.txt 5:20 PM Text · 55 B
+      - listitem:
+        - 'button "trail-photos.zip, sent 5:20 PM, Too large to save here: Clawtrate saves files up to 5 MB."':
+          - text: trail-photos.zip 5:20 PM
+          - emphasis: "Too large to save here: Clawtrate saves files up to 5 MB."
+      - listitem:
+        - button "voice-note.wav, sent 5:20 PM, Recording · 178 KB": voice-note.wav 5:20 PM Recording · 178 KB
+      - listitem:
+        - button "gps-track.bin, sent 5:20 PM, The gateway didn't hand this file over, so it can't be saved.":
+          - text: gps-track.bin 5:20 PM
+          - emphasis: The gateway didn't hand this file over, so it can't be saved.
+    - heading "Changed" [level=3]
+    - list "Changed":
+      - listitem:
+        - button "usage.png, in charts, 169 KB, changed 5:37 PM": usage.png 5:37 PM charts · 169 KB
+      - listitem:
+        - button "disk-2026-11-16.md, in notes, 293 B, changed 5:36 PM, changed last run":
+          - text: disk-2026- 11-16.md 5:36 PM notes · 293 B
+          - strong: · Changed last run
+      - listitem:
+        - button "media-box.md, in notes, 34 B, changed Yesterday": media-box.md Yesterday notes · 34 B
+    - heading "Read" [level=3]
+    - list "Read":
+      - listitem:
+        - button "transcode.log, in logs, 3.4 MB, changed 5:29 PM": transcode.log 5:29 PM logs · 3.4 MB
+      - listitem:
+        - button "cache-walkthrough.mp4, in notes, 14 MB, changed 5:10 PM": cache-walkthr ough.mp4 5:10 PM notes · 14 MB
+      - listitem:
+        - button "voice-memo.wav, in notes, 7.9 KB, changed 5:00 PM": voice-memo.wav 5:00 PM notes · 7.9 KB
+      - listitem:
+        - button "rack-clip.webm, in notes, 736 B, changed 4:55 PM": rack-clip.webm 4:55 PM notes · 736 B
+      - listitem:
+        - button "scan.heic, in charts, 2 KB, changed 4:50 PM": scan.heic 4:50 PM charts · 2 KB
+      - listitem:
+        - button "receipts.pdf, in notes, 47 KB, changed Sat": receipts.pdf Sat notes · 47 KB
+      - listitem:
+        - button "AGENTS.md, 189 B, changed Fri": AGENTS.md Fri 189 B
+      - listitem:
+        - button "inventory.md, 235 B, changed Nov 9": inventory.md Nov 9 235 B
+    - heading "Workspace" [level=3]
+    - list:
+      - listitem:
+        - button "Otto's workspace, all files, by folder": Otto's workspace All files, by folder
+  - status
+- status

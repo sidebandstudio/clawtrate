@@ -155,23 +155,23 @@ The top level of Files is the open task. It answers "what did this task touch?" 
 ```
 files-fresh          "Checked 5:36 PM"                 refresh
 filter               (only when there are more than 12 files)
-Changed              small grey word
+Sent in chat         small grey word
+  file row ...
+Changed
   file-row ...
 Read
   file-row ...
-Sent in chat         (Part 2)
-  artifact row ...
 Workspace            small grey word
   Otto's workspace   a row that opens the workspace (section 5)
 ```
 
 **Groups.** Each group is headed by a small grey word and lists its rows newest first by modified time. A group with no rows is not shown.
 
-| Group        | What is in it                                                 | From                                              |
-| ------------ | ------------------------------------------------------------- | ------------------------------------------------- |
-| Changed      | Files the task created or changed                             | `sessions.files.list`, entries of kind `modified` |
-| Read         | Files the task read and did not change                        | the same, kind `read`                             |
-| Sent in chat | Files and media the bot attached to its messages in this task | `artifacts.list` for the task (section 13)        |
+| Group        | What is in it                                                 | From                                                |
+| ------------ | ------------------------------------------------------------- | --------------------------------------------------- |
+| Sent in chat | Files and media the bot attached to its messages in this task | the conversation, and `artifacts.list` (section 13) |
+| Changed      | Files the task created or changed                             | `sessions.files.list`, entries of kind `modified`   |
+| Read         | Files the task read and did not change                        | the same, kind `read`                               |
 
 A file the task both read and changed is in Changed only.
 
@@ -529,7 +529,7 @@ Choosing a card opens it in Files, in the reader's frame (section 6), with the i
 
 ```
 files-head     [Back]  disk-report.md (i)     [Find] [Download] [Copy] [Whole window]
-source         Show in chat                     [Previous] 2 of 7 [Next]
+source         Show in chat                     [Previous] File 2 of 7 [Next]
 body           …
 foot           Raw
 ```
@@ -537,7 +537,7 @@ foot           Raw
 - **The head** (#1370) is one row that never wraps: Back, the item's name on one line (cut with "…" to fit, the whole name in its tooltip), its "i", then its actions. The name is the record's title, which the gateway gives as the bot's own name for the item. Its facts sit behind the "i", one press away: Name, Type, Size and Sent ("By Otto, Today 5:37 PM"). At phone width the row is the same, the name cut shorter. **When there is little room** the rule is the head's own, for every kind of file and any number of actions (`head-fold.ts`): Back, the name, its "i" and the whole-window button never fold, and the name keeps at least 120 px (about fourteen letters). As room runs out, the actions fold into one "More" button and its menu, least used first: Copy, Download, Outline, Find, then for a PDF the page field and, last, the zoom. An action no list names folds before all of them. A folded page field shows in its row under the pages; folded zoom is three items in More: "Zoom out", "Fit width", "Zoom in". At the pane's 360 px and at phone width, a PDF's head is Back, the name, its "i", More and the whole window. The facts behind the "i" open over nothing: the viewer under them is fitted again, so the page field stays on the screen.
 - **Source line**: "Show in chat", one quiet link, which scrolls to the message and fills its card for 1.6 s, as section 10 does for a step. In a drawer, the drawer closes first.
 - **Reading width** (#1370). While a file is open in a reader (this one or the workspace's, section 6) and the pane is docked, the pane is at a reading width: by default half of the room beside the sidebar, never under the pane's own 360 px, never leaving the conversation under its 440 px. Dragging the divider while a file is open keeps that as the reading width on this device, apart from the pane's own width for its lists and other tabs; going back to the list or to another tab gives the pane its own width again. A double-click or Enter on the divider resets whichever width shows. The change is not animated. As a drawer nothing changes.
-- **Previous and Next** (F-633), at the right of the row under the head, beside "Show in chat", move through the files the bot handed over in this task's conversation, in the order the conversation shows them, with the place between them ("2 of 7"). Previous is off at the first file and Next at the last; they don't wrap round, and each keeps focus where it is. The list is the task's history the pane already holds: nothing is read to make it, and another task's file is never in it. A file that arrives moves the place, not the open file; when the open file leaves the list the controls go and the file stays open. A list of one file shows none. A move keeps the docked pane or the whole window, announces the new file and its place, and Back still returns to this task's files.
+- **Previous and Next** (F-633), at the right of the row under the head, beside "Show in chat", move through the files the bot handed over in this task's conversation, in the order the conversation shows them, with the place between them ("File 2 of 7"). Previous is off at the first file and Next at the last; they don't wrap round, and each keeps focus where it is. The list is the task's history the pane already holds: nothing is read to make it, and another task's file is never in it. A file that arrives moves the place, not the open file; when the open file leaves the list the controls go and the file stays open. A list of one file shows none. A move keeps the docked pane or the whole window, announces the new file and its place, and Back still returns to this task's files.
 - **Body**, by what the device can make of the bytes:
 
 | The item                                                   | Body                                                                                                                                                               |
@@ -590,7 +590,7 @@ foot           Raw
 | JSON nested too deeply to lay out        | The code view of its source, under "This file is shown as its source: it nests deeper than 64 levels, more than the preview lays out."                                                                                                                               |
 | Markdown nested too deeply to render     | The code view of its source, under "This file is shown as its source: it nests deeper than 32 levels, more than the preview draws." Download and Copy as usual; a file the renderer fails on says "This file is shown as its source: its preview couldn't be drawn." |
 
-**"Sent in chat"** in the Files tab (section 3) lists the task's artifacts newest first, as file rows: the kind's icon (or a 32 px thumbnail for a picture whose preview was fetched), the title, and "Sent 5:37 PM · 37 KB". A page is listed with its type, "Page"; an item at another address with "from help.library.example". They come from the same one query as the cards (section 11), so the list and the cards always agree.
+**"Sent in chat"** in the Files tab (section 3, F-635) is the tab's first group: the files the bot handed over in this task, newest first, as file rows with the kind's icon, the name, when it was sent and its size. They come from the conversation the pane holds, newest message first and each message's files in their order; while the conversation's older part isn't loaded, the gateway's own list (`artifacts.list` for the task with `messageRole: "assistant"`, a read a read-only connection makes) adds the files the conversation doesn't hold yet, older than the rest and with no time. A file the gateway never handed over, or one over the size limit, is listed with the sentence its row in the conversation shows, opens in the reader, which says why, and is passed by by Previous and Next. A row opens the reader; Back comes back to the row, and Previous and Next follow the group: Next is the row below, the next older file. At most `MAX_HANDED_FILES` rows; past them one line says "The newest 200 of 340 files sent in chat are listed here." The filter, where it shows, covers the group by name. Pictures stay in the conversation and its viewer.
 
 ### Drawing a bot's HTML
 
