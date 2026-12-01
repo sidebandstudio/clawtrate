@@ -119,6 +119,9 @@
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
+    - button "Previous file" [disabled]
+    - text: 1 of 10
+    - button "Next file"
     - list:
       - listitem "Page 1 of 2": Lake loop review
       - listitem "Page 2 of 2": Ridge path review

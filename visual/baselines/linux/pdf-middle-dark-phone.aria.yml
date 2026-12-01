@@ -70,6 +70,9 @@
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
+    - button "Previous file"
+    - text: 7 of 7
+    - button "Next file" [disabled]
     - list:
       - listitem "Page 1 of 40"
       - listitem "Page 2 of 40"

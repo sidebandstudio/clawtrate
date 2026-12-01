@@ -67,13 +67,15 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "trail-report.docx" [level=3]
+    - button "About trail-report.docx"
     - button "Find in this file"
     - button "Download trail-report.docx"
     - button "Show in the whole window"
-    - paragraph: Word document · 178 KB
     - paragraph:
-      - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
+    - button "Previous file"
+    - text: 7 of 9
+    - button "Next file"
     - button "Outline"
     - heading "Trail maintenance report" [level=1]
     - paragraph:

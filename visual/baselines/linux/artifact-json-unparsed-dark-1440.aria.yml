@@ -135,6 +135,9 @@
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
+    - button "Previous file"
+    - text: 9 of 14
+    - button "Next file"
     - button "Wrap lines"
     - text: "{ \"route\": \"Ridge loop\", \"km\": 12.4, \"legs\": [ { \"from\": \"Lake car park\""
   - status

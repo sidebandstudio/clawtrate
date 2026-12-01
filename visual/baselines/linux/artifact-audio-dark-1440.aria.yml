@@ -133,6 +133,9 @@
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
+    - button "Previous file"
+    - text: 12 of 14
+    - button "Next file"
     - button "Playback speed, 1×": 1×
   - status
 - status

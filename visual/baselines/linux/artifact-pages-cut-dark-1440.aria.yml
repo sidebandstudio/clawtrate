@@ -110,6 +110,9 @@
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
+    - button "Previous file"
+    - text: 7 of 8
+    - button "Next file"
     - paragraph: This preview shows the first 100 of 120 pages, the most it shows; Download gives the whole file.
     - list:
       - listitem "Page 1 of 120": Survey sheet 1

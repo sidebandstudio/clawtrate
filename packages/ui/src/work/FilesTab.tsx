@@ -28,6 +28,8 @@ import { shownFolder } from "./files-format.ts";
 import type { FileRequest } from "./links.tsx";
 import { ArtifactReader, artifactBelongs, type ArtifactRequest } from "./ArtifactReader.tsx";
 import { Reader, type View } from "./Reader.tsx";
+import { placeOf, placeWords, steppedRequest, type ReaderPlace } from "./reader-steps.ts";
+import { ReaderSteps, type Step } from "./ReaderSteps.tsx";
 import {
   gatewayOf,
   keepOpen,
@@ -66,6 +68,9 @@ whenEmptied(() => places.clear());
 /** Requests already applied: each opens its file once, so a file closed on purpose stays closed. */
 const applied = new WeakSet<object>();
 
+/** The file a request moved to with Previous and Next: Files shows it again when it opens again. */
+const stepped = new WeakMap<ArtifactRequest, ArtifactRequest>();
+
 /**
  * The levels of `stack` that stand: a handed-over file's only while it is `current`, or the one
  * kept open in the task when the person left it (`reopened`, F-634).
@@ -79,7 +84,8 @@ export function shownLevels(
     (level) =>
       level.kind !== "artifact" ||
       level.request.nonce === current?.nonce ||
-      level.request === reopened,
+      // The kept-open file, or the file a move from it landed on: the same request number.
+      (reopened !== null && level.request.nonce === reopened.nonce),
   );
   return kept.length > 0 ? kept : [{ kind: "task" }];
 }
@@ -237,8 +243,36 @@ export function FilesTab({
     handledArtifact.current = artifactRequest.nonce;
     applied.add(artifactRequest);
     focusNext.current = "heading";
-    setStack([{ kind: "task" }, { kind: "artifact", request: artifactRequest, from: null }]);
+    setStack([
+      { kind: "task" },
+      { kind: "artifact", request: stepped.get(artifactRequest) ?? artifactRequest, from: null },
+    ]);
   }, [artifactRequest, taskKey]);
+
+  // The whole window ends when the handed-over file is closed; Previous and Next keep it.
+  const reading = level.kind === "artifact";
+  useEffect(() => {
+    if (reading) return () => onWide(false);
+  }, [reading, onWide]);
+
+  // Previous and Next move through the files handed over in this task's conversation (F-633).
+  const place =
+    level.kind === "artifact" && level.request.taskKey === taskKey
+      ? placeOf(transcript, level.request)
+      : null;
+  const stepFocus = useRef<Step | null>(null);
+  const step = (from: ReaderPlace, to: Step) => {
+    const target = to === "previous" ? from.previous : from.next;
+    // A reader restored with the task has no request in the pane: the move is kept as the open one.
+    if (!target || level.kind !== "artifact") return;
+    const moved = steppedRequest(level.request, target);
+    if (artifactRequest) stepped.set(artifactRequest, moved);
+    stepFocus.current = to;
+    focusNext.current = null;
+    setStack((raw) => raw.map((each) => (each === level ? { ...level, request: moved } : each)));
+    const at = from.at + (to === "previous" ? -1 : 1);
+    announce(`${target.file.name}, ${placeWords({ at, count: from.count })}`);
+  };
 
   // After a level changes: its scroll back, and focus where it belongs. A
   // folder's rows arrive after it mounts, so it asks again once they render.
@@ -363,7 +397,7 @@ export function FilesTab({
       )}
       {level.kind === "artifact" && (
         <ArtifactReader
-          key={`${level.request.rowId}:${level.request.nonce}`}
+          key={`${level.request.rowId}:${level.request.nonce}:${fileKey(level.request.file)}`}
           bridge={bridge}
           request={level.request}
           bot={bot}
@@ -374,11 +408,20 @@ export function FilesTab({
           headingRef={headingRef}
           wide={wide}
           onWide={onWide}
+          steps={
+            place && (
+              <ReaderSteps place={place} onStep={(to) => step(place, to)} focusRef={stepFocus} />
+            )
+          }
         />
       )}
     </div>
   );
 }
+
+/** One handed-over file among the others: the reader opens afresh for each. */
+const fileKey = (file: ArtifactRequest["file"]) =>
+  `${file.messageId ?? ""}:${file.artifactId ?? ""}:${file.name}`;
 
 function backLabel(stack: Level[]): string {
   const above = stack.at(-2);

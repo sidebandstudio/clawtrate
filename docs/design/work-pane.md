@@ -528,7 +528,7 @@ Choosing a card opens it in Files, in the reader's frame (section 6), with the i
 
 ```
 files-head     [Back]  disk-report.md (i)     [Find] [Download] [Copy] [Whole window]
-source         Show in chat
+source         Show in chat                     [Previous] 2 of 7 [Next]
 body           …
 foot           Raw
 ```
@@ -536,6 +536,7 @@ foot           Raw
 - **The head** (#1370) is one row that never wraps: Back, the item's name on one line (cut with "…" to fit, the whole name in its tooltip), its "i", then its actions. The name is the record's title, which the gateway gives as the bot's own name for the item. Its facts sit behind the "i", one press away: Name, Type, Size and Sent ("By Otto, Today 5:37 PM"). At phone width the row is the same, the name cut shorter.
 - **Source line**: "Show in chat", one quiet link, which scrolls to the message and fills its card for 1.6 s, as section 10 does for a step. In a drawer, the drawer closes first.
 - **Reading width** (#1370). While a file is open in a reader (this one or the workspace's, section 6) and the pane is docked, the pane is at a reading width: by default half of the room beside the sidebar, never under the pane's own 360 px, never leaving the conversation under its 440 px. Dragging the divider while a file is open keeps that as the reading width on this device, apart from the pane's own width for its lists and other tabs; going back to the list or to another tab gives the pane its own width again. A double-click or Enter on the divider resets whichever width shows. The change is not animated. As a drawer nothing changes.
+- **Previous and Next** (F-633), at the right of the row under the head, beside "Show in chat", move through the files the bot handed over in this task's conversation, in the order the conversation shows them, with the place between them ("2 of 7"). Previous is off at the first file and Next at the last; they don't wrap round, and each keeps focus where it is. The list is the task's history the pane already holds: nothing is read to make it, and another task's file is never in it. A file that arrives moves the place, not the open file; when the open file leaves the list the controls go and the file stays open. A list of one file shows none. A move keeps the docked pane or the whole window, announces the new file and its place, and Back still returns to this task's files.
 - **Body**, by what the device can make of the bytes:
 
 | The item                                                   | Body                                                                                                                                                               |

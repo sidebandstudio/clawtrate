@@ -111,6 +111,9 @@
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
+    - button "Previous file"
+    - text: 10 of 10
+    - button "Next file" [disabled]
     - term: Name
     - definition: cleanup.log
     - term: Type

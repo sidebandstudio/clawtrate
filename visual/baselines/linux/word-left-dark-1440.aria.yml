@@ -101,13 +101,15 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "crew-rota.docx" [level=3]
+    - button "About crew-rota.docx"
     - button "Find in this file"
     - button "Download crew-rota.docx"
     - button "Show in the whole window"
-    - paragraph: Word document · 5.9 KB
     - paragraph:
-      - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
+    - button "Previous file"
+    - text: 8 of 9
+    - button "Next file"
     - paragraph: Tracked changes are shown as accepted. This preview leaves out its comments, text boxes and charts.
     - heading "Crew rota for June" [level=1]
     - paragraph: Each crew works one Saturday. Bring gloves and water.

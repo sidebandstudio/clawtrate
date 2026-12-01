@@ -101,6 +101,9 @@
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
+    - button "Previous file"
+    - text: 8 of 14
+    - button "Next file"
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"

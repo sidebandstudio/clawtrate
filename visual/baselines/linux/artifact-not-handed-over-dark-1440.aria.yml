@@ -111,6 +111,9 @@
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
+    - button "Previous file"
+    - text: 5 of 10
+    - button "Next file"
     - term: Name
     - definition: gps-track.bin
     - term: Type

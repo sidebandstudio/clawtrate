@@ -242,6 +242,7 @@ export function ArtifactReader({
   headingRef,
   wide,
   onWide,
+  steps,
 }: {
   bridge: ClawtrateBridge;
   request: ArtifactRequest;
@@ -253,6 +254,7 @@ export function ArtifactReader({
   headingRef: React.RefObject<HTMLHeadingElement | null>;
   wide: boolean;
   onWide: (wide: boolean) => void;
+  steps?: ReactNode;
 }) {
   // While it is open, the docked pane is at its reading width (#1370).
   useReading();
@@ -281,8 +283,6 @@ export function ArtifactReader({
       generation.current += 1;
     };
   }, [load]);
-  // The whole window ends when the file is closed.
-  useEffect(() => () => onWide(false), [onWide]);
 
   const [actionNote, setActionNote] = useState<string | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -384,6 +384,7 @@ export function ArtifactReader({
         onPdfSlot={setSlot}
         onShowInChat={() => onShowInChat(request.rowId)}
         tools={tools}
+        steps={steps}
         onCannotDraw={() =>
           setPhase((now) =>
             now.status === "content"
@@ -428,6 +429,7 @@ export function ArtifactView({
   pdfScale = 1,
   onPdfSlot,
   tools,
+  steps,
 }: {
   file: ChatFile;
   bot: string;
@@ -455,6 +457,7 @@ export function ArtifactView({
   onPdfSlot?: (slot: HTMLElement | null) => void;
   /** Find and Wrap lines, where the file open has text to find (`ReaderFind.tsx`). */
   tools?: ReaderTools;
+  steps?: ReactNode;
 }) {
   const name = file.name;
   const factsId = `artifact-facts-${useId()}`;
@@ -521,11 +524,14 @@ export function ArtifactView({
       <InfoCard id={factsId} block>
         <ArtifactFacts file={file} sentAt={sentAt} bot={bot} />
       </InfoCard>
-      <p className="reader-source">
-        <button type="button" className="link-button" onClick={onShowInChat}>
-          Show in chat
-        </button>
-      </p>
+      <div className="reader-source-row">
+        <p className="reader-source">
+          <button type="button" className="link-button" onClick={onShowInChat}>
+            Show in chat
+          </button>
+        </p>
+        {steps}
+      </div>
       {actionNote && (
         <p className="files-alert" role="status">
           {actionNote}

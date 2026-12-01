@@ -101,12 +101,14 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "old-minutes.docx" [level=3]
+    - button "About old-minutes.docx"
     - button "Download old-minutes.docx"
     - button "Show in the whole window"
-    - paragraph: Word document · 41 B
     - paragraph:
-      - text: Sent by Otto at 5:22 PM
       - button "Show in chat"
+    - button "Previous file"
+    - text: 9 of 9
+    - button "Next file" [disabled]
     - term: Name
     - definition: old-minutes.docx
     - term: Type
