@@ -143,7 +143,7 @@ export const hasViews = (content: Extract<ArtifactPhase, { status: "content" }>)
 
 /** The phase a read's bytes give: the body they make, and their text when it is shown. */
 export function contentPhase(
-  file: ChatFile,
+  file: Pick<ChatFile, "name" | "mimeType">,
   mimeType: string | null,
   data: Uint8Array,
 ): ArtifactPhase {
@@ -657,7 +657,7 @@ function ArtifactFacts({
   );
 }
 
-function ArtifactBodyView({
+export function ArtifactBodyView({
   phase,
   name,
   view,
