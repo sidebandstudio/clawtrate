@@ -3,11 +3,9 @@
 //
 // A view is the picture's scale and the frame pixel its top left corner sits on. It starts fitted:
 // the whole picture in the frame (or across its width, in the Work pane), never enlarged past its
-// own size. It never goes smaller than that, and never larger than 800% or than a drawn page of a
-// PDF may be (`MAX_CANVAS_SIDE` a side, `MAX_CANVAS_PIXELS` in all, in device pixels), whichever
-// is less; a picture whose fit is already past that bound stays at its fit.
-
-import { MAX_CANVAS_PIXELS, MAX_CANVAS_SIDE } from "@clawtrate/core";
+// own size. It never goes smaller than that, and never larger than 800% of its own size, whatever
+// that size is: the browser scales the decoded picture as it draws it, so a larger zoom allocates
+// nothing more.
 
 export type Size = { width: number; height: number };
 export type Point = { x: number; y: number };
@@ -40,21 +38,9 @@ function fitOf(picture: Size, frame: Size, acrossWidth: boolean): number {
   return fit > 0 && Number.isFinite(fit) ? fit : 1;
 }
 
-/** The smallest and largest scale of `picture` in `frame`, at `pixelRatio` device pixels a pixel. */
-export function zoomLimits(
-  picture: Size,
-  frame: Size,
-  pixelRatio: number,
-  acrossWidth = false,
-): Limits {
-  const fit = fitOf(picture, frame, acrossWidth);
-  const ratio = pixelRatio > 0 ? pixelRatio : 1;
-  const bound = Math.min(
-    MAX_ZOOM,
-    MAX_CANVAS_SIDE / (Math.max(picture.width, picture.height) * ratio),
-    Math.sqrt(MAX_CANVAS_PIXELS / (picture.width * picture.height)) / ratio,
-  );
-  return { fit, max: Math.max(fit, bound) };
+/** The smallest and largest scale of `picture` in `frame`: fit, and 800% of its own size. */
+export function zoomLimits(picture: Size, frame: Size, acrossWidth = false): Limits {
+  return { fit: fitOf(picture, frame, acrossWidth), max: MAX_ZOOM };
 }
 
 /**

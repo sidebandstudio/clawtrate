@@ -68,6 +68,13 @@
   cursor: pointer;
 }
 
+.picture-zoom-controls .picture-zoom-open {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  padding: 0;
+}
+
 .picture-zoom-controls button:hover {
   background: var(--bg-hover);
 }

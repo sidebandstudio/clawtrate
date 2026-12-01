@@ -95,6 +95,40 @@ for (const size of [WIDE, PHONE]) {
       );
     });
 
+    test("F-117: the wheel zooms around the pointer up to 800% of the screenshot's own size", async ({
+      page,
+    }) => {
+      await inPane(page);
+      await body(page).focus();
+      await page.keyboard.press("Enter");
+      const picture = viewer(page).getByRole("img", { name: NAME });
+      const box = (await picture.boundingBox())!;
+      // On a "Clear" in the table's Plan column, a 10 px word in the 1600 by 1000 screenshot.
+      await page.mouse.move(box.x + (box.width * 1275) / 1600, box.y + (box.height * 230) / 1000);
+      for (let turn = 0; turn < 6; turn++) await page.mouse.wheel(0, -400);
+      await expect(level(page, "viewer")).toHaveText("800%");
+      await page.mouse.wheel(0, -400);
+      await expect(level(page, "viewer")).toHaveText("800%");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`picture-zoom-max-dark-${size.name}.png`);
+    });
+
+    test("F-117: Open larger in the Work pane's zoom group opens the large view, and focus comes back", async ({
+      page,
+    }) => {
+      await inPane(page);
+      const open = body(page).getByRole("button", { name: "Open larger", exact: true });
+      await expect(open).toHaveAttribute("aria-haspopup", "dialog");
+      await open.click();
+      await expect(viewer(page)).toBeVisible();
+      await expect(viewer(page).getByRole("button", { name: "Close" })).toBeFocused();
+      // The large view is already larger: its group has no such button.
+      await expect(viewer(page).getByRole("button", { name: "Open larger" })).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(viewer(page)).toHaveCount(0);
+      await expect(body(page)).toBeFocused();
+    });
+
     test("F-117: the Work pane's picture zoomed in where it is", async ({ page }) => {
       await inPane(page);
       const picture = body(page).locator("img");

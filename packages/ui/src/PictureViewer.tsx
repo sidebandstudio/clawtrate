@@ -321,8 +321,9 @@ export function PictureViewer({
 /**
  * The Work pane's picture body (F-117): the picture zooms and pans where it is, fitted to the
  * pane's width at first. It is one stop for the keyboard, named by the picture's text: `+`, `-`,
- * `0` and the arrows act on it, Enter opens it larger, and Shift+F10 or the Menu key opens its
- * menu. At fit the arrows and the wheel scroll the pane as before.
+ * `0` and the arrows act on it, Enter opens it larger (so does Open larger in its zoom group, for
+ * a pointer), and Shift+F10 or the Menu key opens its menu. At fit the arrows and the wheel scroll
+ * the pane as before.
  */
 function PanePicture({
   url,
@@ -350,6 +351,7 @@ function PanePicture({
     url,
     alt,
     acrossWidth: true,
+    onOpen,
     imageRef: image,
     onLoad,
     onError,

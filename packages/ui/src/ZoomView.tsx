@@ -28,6 +28,7 @@ import {
   type Size,
   type View,
 } from "./zoom.ts";
+import { ExpandIcon } from "./icons.tsx";
 import "./styles/zoom.css";
 
 type Gesture =
@@ -46,6 +47,7 @@ export function useZoom({
   onError,
   onBackground,
   onImageMenu,
+  onOpen,
 }: {
   url: string;
   alt: string;
@@ -57,6 +59,8 @@ export function useZoom({
   /** A click on the frame beside the picture, not after a drag. */
   onBackground?: () => void;
   onImageMenu?: ((event: MouseEvent) => void) | undefined;
+  /** Open the picture larger, from a button in the group: the Work pane's, where a click zooms. */
+  onOpen?: (() => void) | undefined;
 }) {
   const frameRef = useRef<HTMLDivElement>(null);
   const [picture, setPicture] = useState<Size | null>(null);
@@ -78,8 +82,7 @@ export function useZoom({
 
   const ready = picture !== null && room.width > 0 && (acrossWidth || room.height > 0);
   const frame = ready ? zoomFrame(picture, room, acrossWidth) : null;
-  const limits =
-    ready && frame ? zoomLimits(picture, frame, window.devicePixelRatio || 1, acrossWidth) : null;
+  const limits = ready && frame ? zoomLimits(picture, frame, acrossWidth) : null;
   const view =
     picture && frame && limits
       ? chosen
@@ -292,6 +295,19 @@ export function useZoom({
       >
         Actual size
       </button>
+      {onOpen && (
+        <button
+          type="button"
+          className="picture-zoom-open"
+          tabIndex={-1}
+          aria-label="Open larger"
+          title="Open larger"
+          aria-haspopup="dialog"
+          onClick={onOpen}
+        >
+          <ExpandIcon />
+        </button>
+      )}
     </div>
   );
 

@@ -1,8 +1,7 @@
 // F-117: a picture zooms and pans in the large view and in the Work pane's body. It starts at
-// fit, never goes smaller, and never larger than 800% or a drawn page's bounds; the point under
+// fit, never goes smaller, and never larger than 800% of its own size; the point under
 // the pointer stays under it; a zoomed picture leaves no gap at an edge; the arrow keys move
 // between pictures at fit and pan once zoomed in.
-import { MAX_CANVAS_SIDE } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
   atFit,
@@ -21,7 +20,7 @@ import {
 /** A made-up screenshot, larger than its window. */
 const SHOT = { width: 1600, height: 1000 };
 const WINDOW = { width: 800, height: 600 };
-const limits = zoomLimits(SHOT, WINDOW, 1);
+const limits = zoomLimits(SHOT, WINDOW);
 const start = fitted(SHOT, WINDOW, limits);
 /** The picture pixel under a frame pixel. */
 const under = (view: View, at: { x: number; y: number }) => ({
@@ -34,7 +33,7 @@ describe("a picture's zoom", () => {
     expect(limits.fit).toBe(0.5);
     expect(start).toEqual({ scale: 0.5, x: 0, y: 50 });
     const small = { width: 200, height: 100 };
-    const own = zoomLimits(small, WINDOW, 1);
+    const own = zoomLimits(small, WINDOW);
     expect(own.fit).toBe(1);
     expect(fitted(small, WINDOW, own)).toEqual({ scale: 1, x: 300, y: 250 });
   });
@@ -42,34 +41,27 @@ describe("a picture's zoom", () => {
   it("F-117: + and - step through the zoom, from fit and never below it, up to the bound", () => {
     const up: number[] = [];
     for (let scale = limits.fit; up.length < 12;) up.push((scale = stepScale(scale, 1, limits)));
-    expect(up.slice(0, 5)).toEqual([0.75, 1, 1.5, 2, limits.max]);
-    expect(new Set(up.slice(4))).toEqual(new Set([limits.max]));
+    expect(up.slice(0, 8)).toEqual([0.75, 1, 1.5, 2, 3, 4, 6, 8]);
+    expect(new Set(up.slice(7))).toEqual(new Set([limits.max]));
     const down: number[] = [];
     for (let scale = limits.max; down.length < 8;)
       down.push((scale = stepScale(scale, -1, limits)));
-    expect(down.slice(0, 4)).toEqual([2, 1.5, 1, 0.75]);
-    expect(new Set(down.slice(4))).toEqual(new Set([limits.fit]));
+    expect(down.slice(0, 7)).toEqual([6, 4, 3, 2, 1.5, 1, 0.75]);
+    expect(new Set(down.slice(7))).toEqual(new Set([limits.fit]));
     // `0` fits again from anywhere.
     const zoomed = zoomAt(start, 2, { x: 100, y: 100 }, SHOT, WINDOW, limits);
     expect(zoomKey("0", zoomed, SHOT, WINDOW, limits)).toEqual({ view: start });
   });
 
-  it("F-117: the bound is 800%, or less where a drawn page's canvas bounds say so", () => {
-    expect(zoomLimits({ width: 100, height: 80 }, WINDOW, 1).max).toBe(8);
-    // 1600 × 1000 at 2.29 is the 8,388,608 pixels a drawn page may have.
-    expect(limits.max).toBeCloseTo(Math.sqrt(8_388_608 / 1_600_000), 6);
-    // At two device pixels a pixel, half as far.
-    expect(zoomLimits(SHOT, WINDOW, 2).max).toBeCloseTo(limits.max / 2, 6);
-    // A long strip meets the side's bound first.
-    expect(zoomLimits({ width: 4000, height: 20 }, WINDOW, 1).max).toBeCloseTo(
-      MAX_CANVAS_SIDE / 4000,
-      6,
-    );
-    // A picture already past the bound at fit stays at fit: zoom never draws more.
-    const huge = zoomLimits({ width: 9000, height: 9000 }, { width: 2400, height: 2400 }, 2);
-    expect(huge.max).toBe(huge.fit);
-    // Asked for more, the scale stops at the bound.
-    expect(zoomAt(start, 50, { x: 0, y: 0 }, SHOT, WINDOW, limits).scale).toBe(limits.max);
+  it("F-117: the bound is 800% of the picture's own size, whatever its size", () => {
+    expect(limits.max).toBe(8);
+    expect(zoomLimits({ width: 100, height: 80 }, WINDOW).max).toBe(8);
+    // A 4K screenshot and a long strip zoom as far: the browser scales what it has decoded.
+    expect(zoomLimits({ width: 3840, height: 2160 }, WINDOW).max).toBe(8);
+    expect(zoomLimits({ width: 4000, height: 20 }, WINDOW).max).toBe(8);
+    expect(zoomLimits({ width: 9000, height: 9000 }, { width: 2400, height: 2400 }).max).toBe(8);
+    // Asked for more, the scale stops at the bound; asked for less, at fit.
+    expect(zoomAt(start, 50, { x: 0, y: 0 }, SHOT, WINDOW, limits).scale).toBe(8);
     expect(zoomAt(start, 0.01, { x: 0, y: 0 }, SHOT, WINDOW, limits).scale).toBe(limits.fit);
   });
 
@@ -134,10 +126,10 @@ describe("a picture's zoom", () => {
     const pane = { width: 500, height: 400 };
     const frame = zoomFrame(tall, pane, true);
     expect(frame).toEqual({ width: 500, height: 1500 });
-    const own = zoomLimits(tall, frame, 1, true);
+    const own = zoomLimits(tall, frame, true);
     expect(own.fit).toBe(0.5);
     expect(fitted(tall, frame, own)).toEqual({ scale: 0.5, x: 0, y: 0 });
     // The large view fits the same picture whole.
-    expect(zoomLimits(tall, pane, 1).fit).toBeCloseTo(400 / 3000, 9);
+    expect(zoomLimits(tall, pane).fit).toBeCloseTo(400 / 3000, 9);
   });
 });
