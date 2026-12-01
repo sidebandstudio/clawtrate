@@ -238,8 +238,10 @@ function SlideView({
           // Only a click on the card's own page: a click in a dialog it opened (a picture's, over
           // the app) reaches it through React too, and opens nothing.
           if (!event.currentTarget.contains(event.target as Node)) return;
-          if ((event.target as Element).closest("button, a")) return;
+          // Any later click on the card cancels the one waiting, a picture's included, so a
+          // picture opened right after a click on the slide opens alone.
           settle();
+          if ((event.target as Element).closest("button, a")) return;
           if (event.detail > 1) return;
           pending.current = window.setTimeout(() => {
             pending.current = null;
