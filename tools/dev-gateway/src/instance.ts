@@ -105,6 +105,14 @@ export function runDirFor(name: string | null, toolRunDir: string): string {
   return name === null ? toolRunDir : join(toolRunDir, "instances", validateInstanceName(name));
 }
 
+/** The iOS workflow's RAM disk, shared by the check driver and its dev-gateway subprocesses. */
+export function iosCheckInstancePaths(name: string | null): { home?: string; runRoot?: string } {
+  const root = process.env.CLAWTRATE_IOS_GATEWAY_ROOT;
+  if (!root || process.env.GITHUB_ACTIONS !== "true" || !name || !/^ios-[a-f0-9]{12}$/.test(name))
+    return {};
+  return { home: root, runRoot: join(root, "run") };
+}
+
 /** The state folder name back to its instance, or undefined when it is not one. */
 export function instanceFromStateDirName(entry: string): string | null | undefined {
   if (entry === ".openclaw-dev") return null;

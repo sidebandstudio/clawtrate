@@ -22,7 +22,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readDevConnection } from "../../desktop/src/host/runtime.ts";
-import { openInstance } from "../../../tools/dev-gateway/src/cli.ts";
+import { iosCheckInstancePaths } from "../../../tools/dev-gateway/src/instance.ts";
 import { saveDevLogs } from "../simulator/harness.ts";
 import { bootDevice, installApp, type SimctlRun } from "./boot.ts";
 import { APP_PATH, BUILD_DIR, BUNDLE_ID } from "./build.ts";
@@ -308,7 +308,10 @@ export async function main(): Promise<number> {
     }
     if (started.status !== 0)
       throw new Error("pnpm dev-gateway start failed; its output above says which step.");
-    const gateway = readDevConnection(REPO, { instance: record.instance });
+    const gateway = readDevConnection(REPO, {
+      instance: record.instance,
+      ...iosCheckInstancePaths(record.instance),
+    });
     if (!gateway) throw new Error(`The instance ${record.instance} is not running.`);
     const driverEnv = maestroEnv(await closedPort());
     if (stopping) return 130;
@@ -343,11 +346,6 @@ export async function main(): Promise<number> {
     return stopping ? 130 : code;
   } finally {
     saveDevLogs(record.instance, record.run);
-    if (process.env.GITHUB_ACTIONS === "true") {
-      const { stateDir, runDir } = openInstance(record.instance);
-      const dirs = [stateDir, runDir].filter((dir) => existsSync(dir));
-      if (dirs.length > 0) spawnSync("du", ["-sk", ...dirs], { stdio: "inherit" });
-    }
     if (!clean(record, env)) process.exitCode = 1;
   }
 }

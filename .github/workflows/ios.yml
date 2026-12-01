@@ -178,9 +178,26 @@ jobs:
           echo "MAESTRO=$RUNNER_TEMP/maestro/bin/maestro" >> "$GITHUB_ENV"
           echo "JAVA_HOME=$JAVA_HOME_21_arm64" >> "$GITHUB_ENV"
       - run: pnpm mobile:build
+      - name: Create the gateway RAM disk
+        id: gateway_disk
+        run: |
+          volume="Clawtrate-iOS-Gateway-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root="/Volumes/$volume"
+          test ! -e "$root"
+          # A complete baseline job used 50 MiB. Keep the disk under 2% of the runner's 7 GiB.
+          size_mib=128
+          attached=$(hdiutil attach -nomount "ram://$((size_mib * 2048))")
+          read -r disk _ <<< "$attached"
+          [[ "$disk" =~ ^/dev/disk[0-9]+$ ]]
+          echo "device=$disk" >> "$GITHUB_OUTPUT"
+          diskutil erasevolume APFS "$volume" "$disk"
+          test -w "$root"
+          df -k "$root"
+          echo "root=$root" >> "$GITHUB_OUTPUT"
       - env:
           ONE_CHECK: ${{ steps.one.outputs.pattern }}
           CLAWTRATE_IOS_SHOTS: ${{ inputs.shots && format('{0}/ios-shots', runner.temp) || '' }}
+          CLAWTRATE_IOS_GATEWAY_ROOT: ${{ steps.gateway_disk.outputs.root }}
         run: |
           if [ -n "$ONE_CHECK" ]; then
             pattern=$ONE_CHECK
@@ -189,20 +206,16 @@ jobs:
           else
             pattern=$(node apps/mobile/simulator/jobs.ts ${{ matrix.job }})
           fi
-          sysctl hw.memsize hw.ncpu
-          df -h /
-          diskutil info /
-          (
-            while true; do
-              date -u
-              vm_stat
-              sysctl vm.swapusage
-              sleep 60
-            done
-          ) &
-          sampler=$!
-          trap 'kill "$sampler" 2>/dev/null || true' EXIT
           pnpm mobile:check --bail=1 --reporter=verbose --testNamePattern="$pattern"
+      # check.ts copies the redacted gateway logs out of the instance before it resets it.
+      - name: Detach the gateway RAM disk
+        if: always()
+        env:
+          DEVICE: ${{ steps.gateway_disk.outputs.device }}
+        run: |
+          if [ -n "$DEVICE" ]; then
+            hdiutil detach "$DEVICE"
+          fi
       # Keep the screenshots, screen hierarchies and redacted development logs for a few days.
       # Each Maestro flow, command list and log can hold the token it typed.
       - if: failure()
@@ -216,13 +229,12 @@ jobs:
             apps/mobile/build/maestro/logs/provider.log
           include-hidden-files: true
           retention-days: 3
-      - if: success()
+      # Hand-started runs can compare gateway timings from jobs that pass, too.
+      - if: success() && github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7
         with:
           name: ios-gateway-logs-${{ matrix.job }}
-          path: |
-            apps/mobile/build/maestro/logs/gateway.log
-            apps/mobile/build/maestro/logs/provider.log
+          path: apps/mobile/build/maestro/logs/gateway.log
           retention-days: 3
       # A run started by hand with shots on keeps the checks' pictures for 3 days, also when a
       # check fails. Only shoot() in apps/mobile/simulator/harness.ts reads CLAWTRATE_IOS_SHOTS,

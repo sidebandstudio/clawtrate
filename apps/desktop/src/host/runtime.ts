@@ -44,7 +44,7 @@ export function devRunDir(repoRoot: string, instance: string | null = null): str
  */
 export function readDevConnection(
   repoRoot: string,
-  options: { instance?: string | null; home?: string; identify?: Identify } = {},
+  options: { instance?: string | null; home?: string; runRoot?: string; identify?: Identify } = {},
 ): DevGatewayConnection | null {
   // The name is validated before any path is built from it.
   const instance = options.instance == null ? null : validateInstanceName(options.instance);
@@ -57,7 +57,7 @@ export function readDevConnection(
   const proof = provenEndpoint({
     instance,
     home: options.home ?? homedir(),
-    runDir: devRunDir(repoRoot, instance),
+    runDir: options.runRoot ? runDirFor(instance, options.runRoot) : devRunDir(repoRoot, instance),
     checkout,
     ...(options.identify ? { identify: options.identify } : {}),
   });

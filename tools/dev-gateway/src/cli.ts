@@ -102,6 +102,7 @@ import {
   BROWSER_PORT_OFFSET,
   PAGES_PORT_OFFSET,
   PROVIDER_PORT_OFFSET,
+  iosCheckInstancePaths,
   isNamedInstancePort,
   profileArgs,
   selectInstance,
@@ -238,11 +239,10 @@ export function openInstance(
     spawn?: typeof spawn;
   } = {},
 ): DevInstance {
-  const home = options.home ?? homedir();
-  const paths = instancePaths(name, {
-    home,
-    ...(options.runRoot ? { runRoot: options.runRoot } : {}),
-  });
+  const iosPaths = iosCheckInstancePaths(name);
+  const home = options.home ?? iosPaths.home ?? homedir();
+  const runRoot = options.runRoot ?? iosPaths.runRoot;
+  const paths = instancePaths(name, { home, ...(runRoot ? { runRoot } : {}) });
   const checkout = options.checkout ?? CHECKOUT_DIR;
   const identify = options.identify ?? processIdentity;
   const runner =

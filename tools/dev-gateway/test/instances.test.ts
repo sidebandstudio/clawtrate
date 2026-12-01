@@ -7,7 +7,16 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { devConfig, list, prune, reset, sandboxProblems, start, stop } from "../src/cli.ts";
+import {
+  devConfig,
+  list,
+  openInstance,
+  prune,
+  reset,
+  sandboxProblems,
+  start,
+  stop,
+} from "../src/cli.ts";
 import { guardArgs, OpenclawRunner, openclawEnv, providerEnv } from "../src/env.ts";
 import {
   INSTANCE_ENV,
@@ -243,6 +252,25 @@ describe("instance names", () => {
 });
 
 describe("per-instance folders, markers and the spawn boundary", () => {
+  it("puts only CI's Simulator instances under the workflow's RAM disk (#1437)", () => {
+    const root = tempDir("clawtrate-ios-gateway-");
+    const name = "ios-123456789abc";
+    try {
+      vi.stubEnv("CLAWTRATE_IOS_GATEWAY_ROOT", root);
+      vi.stubEnv("GITHUB_ACTIONS", undefined);
+      expect(openInstance(name).home).toBe(homedir());
+
+      vi.stubEnv("GITHUB_ACTIONS", "true");
+      const instance = openInstance(name);
+      expect(instance.stateDir).toBe(join(root, ".openclaw-clawtrate-dev-ios-123456789abc"));
+      expect(instance.runDir).toBe(join(root, "run/instances", name));
+      expect(openInstance(null).home).toBe(homedir());
+      expect(openInstance("alpha").home).toBe(homedir());
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("gives each instance its own state folder, run folder and marker", () => {
     const home = tempDir("clawtrate-home-");
     const runRoot = tempDir("clawtrate-run-");

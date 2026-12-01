@@ -38,6 +38,7 @@ const workflow = yaml.load(TEXT) as {
   } & Record<string, Job>;
 };
 const PATHS = workflow.on.pull_request.paths;
+const trackedScripts = new Set(tracked(":(glob)**/*.ts", ":(glob)**/*.mts"));
 const covered = new Set(tracked(...PATHS.map((path) => `:(glob)${path}`)));
 const SCRIPTS = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).scripts as Record<
   string,
@@ -72,7 +73,7 @@ function startedBy(file: string): string[] {
     .map((path) => path.split("\\").join("/"));
   for (const [, path] of text.matchAll(/"((?:apps|tools|e2e|plugins|scripts)\/[^"\s]+\.m?ts)"/g))
     found.push(path!);
-  return found.filter((path) => tracked(path).length > 0);
+  return found.filter((path) => trackedScripts.has(path));
 }
 
 /** Every file the checks reach outside packages/, following imports and files started by path. */
@@ -315,7 +316,7 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     expect(body).toContain("screenshot(join(dir, `${name}-${appearance}.png`));");
   });
 
-  it("keeps the Maestro screenshots, hierarchies and development logs for 3 days on failure", () => {
+  it("keeps failure diagnostics and successful hand-started jobs' gateway logs for 3 days", () => {
     expect(steps.filter((step) => String(step.with?.path).includes("build/maestro"))).toEqual([
       {
         if: "failure()",
@@ -333,6 +334,51 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
           "retention-days": 3,
         },
       },
+      {
+        if: "success() && github.event_name == 'workflow_dispatch'",
+        uses: "actions/upload-artifact@v7",
+        with: {
+          name: "ios-gateway-logs-${{ matrix.job }}",
+          path: "apps/mobile/build/maestro/logs/gateway.log",
+          "retention-days": 3,
+        },
+      },
     ]);
+  });
+});
+
+describe("the iOS workflow's gateway RAM disk (#1437)", () => {
+  const { steps } = workflow.jobs.simulator;
+  const create = steps.findIndex((step) => step.id === "gateway_disk");
+  const checks = steps.findIndex((step) => step.run?.includes("pnpm mobile:check"));
+  const detach = steps.findIndex((step) => step.name === "Detach the gateway RAM disk");
+
+  it("mounts a new APFS RAM disk before the checks and passes the mount only to that step", () => {
+    expect(create).toBeGreaterThan(steps.findIndex((step) => step.run === "pnpm mobile:build"));
+    expect(create).toBe(checks - 1);
+    expect(steps[create]!.run).toContain('hdiutil attach -nomount "ram://');
+    expect(steps[create]!.run).toContain('diskutil erasevolume APFS "$volume" "$disk"');
+    expect(steps[create]!.run).toContain('echo "device=$disk" >> "$GITHUB_OUTPUT"');
+    expect(steps[create]!.run).toContain('echo "root=$root" >> "$GITHUB_OUTPUT"');
+    expect(steps[checks]!.env?.CLAWTRATE_IOS_GATEWAY_ROOT).toBe(
+      "${{ steps.gateway_disk.outputs.root }}",
+    );
+    const settings = Object.values(workflow.jobs).flatMap((job) => [
+      job.env,
+      ...job.steps.map((step) => step.env),
+    ]);
+    expect(settings.filter((env) => env && "CLAWTRATE_IOS_GATEWAY_ROOT" in env)).toEqual([
+      steps[checks]!.env,
+    ]);
+  });
+
+  it("always detaches the attached device after check.ts has copied the logs", () => {
+    expect(detach).toBe(checks + 1);
+    expect(steps[detach]).toMatchObject({
+      if: "always()",
+      env: { DEVICE: "${{ steps.gateway_disk.outputs.device }}" },
+    });
+    expect(steps[detach]!.run).toContain('hdiutil detach "$DEVICE"');
+    expect(detach).toBeLessThan(steps.findIndex((step) => step.if === "failure()"));
   });
 });
