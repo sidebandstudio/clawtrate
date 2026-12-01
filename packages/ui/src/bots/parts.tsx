@@ -612,22 +612,21 @@ export function JobField({
   const empty = !jobGiven(value);
   return (
     <>
-      <label className="b-label b-job-label" htmlFor={id}>
-        What is it for?
+      <label className="b-field">
+        <span>What is it for?</span>
+        <textarea
+          className="input b-job"
+          rows={2}
+          maxLength={MAX_BOT_JOB_CHARS}
+          placeholder={JOB_EXAMPLE}
+          value={value}
+          disabled={disabled}
+          data-testid={testId}
+          aria-invalid={empty || undefined}
+          aria-describedby={empty ? `${id}-error` : undefined}
+          onChange={(event) => onChange(event.target.value)}
+        />
       </label>
-      <textarea
-        className="input b-job"
-        id={id}
-        rows={2}
-        maxLength={MAX_BOT_JOB_CHARS}
-        placeholder={JOB_EXAMPLE}
-        value={value}
-        disabled={disabled}
-        data-testid={testId}
-        aria-invalid={empty || undefined}
-        aria-describedby={empty ? `${id}-error` : undefined}
-        onChange={(event) => onChange(event.target.value)}
-      />
       {empty && (
         <p className="b-field-error" id={`${id}-error`}>
           {NEEDS_A_JOB}
