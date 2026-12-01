@@ -7,14 +7,44 @@
   z-index: 2;
   display: flex;
   justify-content: flex-end;
-  margin: 0 0 4px;
+  margin: 0 0 6px;
   padding: 2px 0;
   background: var(--bg-pane);
+  /* Covers the reader's own top padding, so no text shows above the row while it is held. */
+  box-shadow: 0 -8px 0 var(--bg-pane);
   user-select: none;
+}
+
+/* Text scrolling under the row fades into it rather than being cut at its edge. */
+.reader-outline::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  height: 8px;
+  background: linear-gradient(var(--bg-pane), transparent);
+  pointer-events: none;
+}
+
+.reader-outline-button {
+  gap: 4px;
+  padding: 0 8px 0 12px;
+}
+
+.reader-outline-button .icon {
+  width: 14px;
+  height: 14px;
+  transform: rotate(90deg);
+}
+
+.reader-outline-button[aria-expanded="true"] .icon {
+  transform: rotate(-90deg);
 }
 
 .reader-outline-list {
   position: absolute;
+  z-index: 1;
   top: calc(100% + 4px);
   right: 0;
   width: min(360px, 100%);

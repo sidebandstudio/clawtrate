@@ -5,6 +5,7 @@
 // scrolls it to the top of the reader and gives it focus. What is listed is in `outline.ts`.
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { ChevronIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
 import {
   currentEntry,
@@ -29,8 +30,8 @@ function scrollerOf(from: HTMLElement): HTMLElement {
   return (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
 }
 
-/** Room between the control's row and a heading the outline jumped to, in pixels. */
-const GAP = 4;
+/** Room between the control's row and a heading the outline jumped to, past the row's fade, in pixels. */
+const GAP = 10;
 
 const reducedMotion = () =>
   globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
@@ -209,6 +210,7 @@ function OutlineControl({
         onClick={toggle}
       >
         Outline
+        <ChevronIcon />
       </button>
       {open && (
         <ul

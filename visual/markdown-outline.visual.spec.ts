@@ -183,8 +183,8 @@ test.describe("markdown outline behaviour", () => {
       return { top: target.getBoundingClientRect().top - row.bottom, scrolled: scroller.scrollTop };
     });
     expect(at.scrolled).toBeGreaterThan(0);
-    expect(at.top).toBeGreaterThanOrEqual(2);
-    expect(at.top).toBeLessThanOrEqual(6);
+    expect(at.top).toBeGreaterThanOrEqual(8);
+    expect(at.top).toBeLessThanOrEqual(12);
     await expect(list(page)).toBeHidden();
     await expect(control(page)).toHaveAttribute("aria-expanded", "false");
     await expect(heading(page, "Rain barrel")).toBeFocused();
@@ -217,7 +217,7 @@ test.describe("markdown outline behaviour", () => {
     await page.keyboard.press("Space");
     await expect(list(page)).toBeHidden();
     await expect(heading(page, "North bed")).toBeFocused();
-    expect(await belowRow(page, "North bed")).toBeLessThanOrEqual(6);
+    expect(await belowRow(page, "North bed")).toBeLessThanOrEqual(12);
   });
 
   test("F-632: Escape, or a press outside, closes the list with nothing changed and focus back on Outline", async ({
