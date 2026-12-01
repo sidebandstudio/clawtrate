@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import { ARTIFACT_WORDS } from "../src/work/artifact.ts";
 import { canvasSize, readText, releasePage } from "../src/work/pdf.ts";
 import { drawBudget } from "../src/work/pdf-view.ts";
+import { keepPage, keepPlace, keptPage } from "../src/work/read-places.ts";
 
 /** A made-up page's text stream: `chunks` of items, recording what it was asked and if it was cancelled. */
 function textPage(chunks: Array<Array<{ str: string }>>) {
@@ -156,5 +157,31 @@ describe("#1370 F-307: a page's text is read in a stream, with limits", () => {
     expect(ARTIFACT_WORDS.pdfTextCut([3, 7, 12])).toBe(
       "Pages 3, 7 and 12 have more text than Clawtrate lays over a page, so only the first part of each can be selected.",
     );
+  });
+});
+
+describe("#1370 F-307: a PDF reopens at the page it was read at", () => {
+  const where = {
+    gateway: { target: 7, gatewayId: "gateway-pdf" },
+    taskKey: "agent:otto:guide",
+    fileKey: "artifact:row-8:guide",
+  };
+
+  it("F-307: its page is kept with the file's place, for the content the place was kept for only", () => {
+    keepPlace(where, { version: "1000", view: "preview", top: null });
+    keepPage(where, "1000", { at: 19, within: 0.25 });
+    expect(keptPage(where, "1000")).toEqual({ at: 19, within: 0.25 });
+    // Another content: no page, and nothing kept for it.
+    expect(keptPage(where, "2000")).toBeNull();
+    keepPage(where, "2000", { at: 3, within: 0 });
+    expect(keptPage(where, "1000")).toEqual({ at: 19, within: 0.25 });
+    // The reader keeping its own place again keeps the page with it.
+    keepPlace(where, {
+      version: "1000",
+      view: "preview",
+      top: null,
+      page: keptPage(where, "1000")!,
+    });
+    expect(keptPage(where, "1000")).toEqual({ at: 19, within: 0.25 });
   });
 });

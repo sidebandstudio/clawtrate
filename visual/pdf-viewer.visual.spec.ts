@@ -337,6 +337,23 @@ test.describe("pdf viewer behaviour", () => {
     );
   });
 
+  test("F-307: a PDF reopens at the page it was read at", async ({ page }) => {
+    await openGuide(page);
+    await indicator(page).fill("20");
+    await indicator(page).press("Enter");
+    await expect(indicator(page)).toHaveValue("20");
+    await page.waitForTimeout(300);
+    await reader(page).getByRole("button", { name: /^Back/ }).first().click();
+    await expect(reader(page)).toHaveCount(0);
+    const opener = page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText(GUIDE, { exact: true }) })
+      .locator(".bot-file-open");
+    await opener.click();
+    await expect(viewer(page)).toBeVisible({ timeout: 20_000 });
+    await expect(indicator(page)).toHaveValue("20");
+  });
+
   test("F-307: a page asked for by number stays the one shown when two short pages both fit", async ({
     page,
   }) => {
