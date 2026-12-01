@@ -60,6 +60,7 @@ export function useReaderTools({
   view,
   drawn,
   bodyRef,
+  headingRef,
 }: {
   /** What the reader's view draws: `findScope` or `workspaceScope`. */
   scope: FindScope | null;
@@ -68,9 +69,11 @@ export function useReaderTools({
   /** What the body is drawn from: it changes whenever other text is drawn. */
   drawn: unknown;
   bodyRef: RefObject<HTMLDivElement | null>;
+  /** The reader's name in its head: the title row it is held in. */
+  headingRef: RefObject<HTMLHeadingElement | null>;
 }): ReaderTools {
   const outline = useOutline({ bodyRef, on: scope?.outline === true, drawn });
-  useHeldHead(bodyRef, drawn);
+  useHeldHead(headingRef, drawn);
   const [wrap, setWrap] = useWrapLines(scope?.lines ?? null);
   const [open, setOpen] = useState(false);
   const finding = open && scope !== null;

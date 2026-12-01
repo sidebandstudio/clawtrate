@@ -270,6 +270,7 @@ export function ArtifactReader({
     view,
     drawn: content,
     bodyRef,
+    headingRef,
   });
 
   const copy = async () => {

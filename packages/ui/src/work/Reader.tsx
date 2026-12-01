@@ -217,6 +217,7 @@ export function Reader({
     view: current ?? "",
     drawn: shown,
     bodyRef,
+    headingRef,
   });
 
   const facts = shown?.facts ?? (outcome && "facts" in outcome ? outcome.facts : null);
