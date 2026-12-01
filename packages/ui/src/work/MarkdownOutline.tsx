@@ -6,12 +6,14 @@
 // is listed is in `outline.ts`.
 
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
+  type MutableRefObject,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -87,8 +89,10 @@ export function MarkdownOutline({ children }: { text: string; children: ReactNod
 /**
  * Outline while `on` (a rendered Markdown preview is drawn in `bodyRef`), read from the headings
  * drawn there once they are drawn: its button for the reader's head, and the place its list opens
- * in, just above the text, which it moves down while it is open, so it covers none of it. Both
- * null with fewer than two headings. `drawn` changes whenever the body is drawn from other text.
+ * in, just above the text, which it moves down while it is open, so it covers none of it; and
+ * `start`, which opens the list as the button does (from the head's "More" menu, when the button
+ * has folded into it). Both null with fewer than two headings. `drawn` changes whenever the body
+ * is drawn from other text.
  */
 export function useOutline({
   bodyRef,
@@ -98,8 +102,12 @@ export function useOutline({
   bodyRef: RefObject<HTMLDivElement | null>;
   on: boolean;
   drawn: unknown;
-}): { button: ReactNode; list: ReactNode } {
+}): { button: ReactNode; list: ReactNode; start: () => void } {
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  // Kept here, not in the button: the button can fold into "More" while the list stays usable.
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const toggleRef = useRef<() => void>(() => {});
   const [found, setFound] = useState<{ outline: Outline; elements: HTMLElement[] } | null>(null);
   useLayoutEffect(() => {
     const preview = on ? bodyRef.current?.querySelector<HTMLElement>(".reader-preview") : null;
@@ -112,17 +120,45 @@ export function useOutline({
     );
     setFound(outline ? { outline, elements } : null);
   }, [on, drawn, bodyRef]);
-  if (!found) return { button: null, list: null };
+  const start = useCallback(() => {
+    if (!open) toggleRef.current();
+  }, [open]);
+  if (!found) return { button: null, list: null, start };
   return {
     button: (
-      <OutlineControl
-        outline={found.outline}
-        elements={found.elements}
-        bodyRef={bodyRef}
-        slot={slot}
-      />
+      <span className="reader-outline">
+        <button
+          ref={buttonRef}
+          type="button"
+          className="icon-button"
+          data-variant="quiet"
+          aria-label="Outline"
+          title="Outline"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          data-testid="reader-outline"
+          onClick={() => toggleRef.current()}
+        >
+          <OutlineIcon />
+        </button>
+      </span>
     ),
-    list: <div className="reader-outline-slot" ref={setSlot} />,
+    list: (
+      <>
+        <div className="reader-outline-slot" ref={setSlot} />
+        <OutlineControl
+          outline={found.outline}
+          elements={found.elements}
+          bodyRef={bodyRef}
+          slot={slot}
+          open={open}
+          setOpen={setOpen}
+          buttonRef={buttonRef}
+          toggleRef={toggleRef}
+        />
+      </>
+    ),
+    start,
   };
 }
 
@@ -164,22 +200,37 @@ function OutlineControl({
   elements,
   bodyRef,
   slot,
+  open,
+  setOpen,
+  buttonRef,
+  toggleRef,
 }: {
   outline: Outline;
   elements: HTMLElement[];
   bodyRef: RefObject<HTMLDivElement | null>;
   /** Where the list opens: above the text, apart from the button in the head. */
   slot: HTMLElement | null;
+  /** Whether the list is open, kept by `useOutline` with the button it labels. */
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  /** The head's Outline button; null while it has folded into "More". */
+  buttonRef: RefObject<HTMLButtonElement | null>;
+  /** Set to this list's open and close, for the button and "More". */
+  toggleRef: MutableRefObject<() => void>;
 }) {
-  const [open, setOpen] = useState(false);
   /**
    * Where the open list is: in the text's flow, above it, while that place is in view; else (the
    * reader scrolled past it, as after a jump) under the held title row, over the text.
    */
   const [over, setOver] = useState<HTMLElement | null>(null);
   const [current, setCurrent] = useState<number | null>(null);
-  const buttonRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  // Focus goes back to Outline, or to "More" while Outline has folded into it.
+  const focusBack = () =>
+    (
+      buttonRef.current ??
+      headOf(bodyRef.current)?.querySelector<HTMLElement>('[data-testid="reader-more"]')
+    )?.focus();
   const noteId = useId();
   const cut = outlineCut(outline);
 
@@ -239,7 +290,7 @@ function OutlineControl({
         const active = document.activeElement;
         const selected = !(document.getSelection()?.isCollapsed ?? true);
         if (!selected && (!(active instanceof HTMLElement) || !active.matches(INTERACTIVE)))
-          buttonRef.current?.focus();
+          focusBack();
       });
     };
     document.addEventListener("pointerdown", onDown, true);
@@ -266,10 +317,11 @@ function OutlineControl({
     }
     setOpen(!open);
   };
+  toggleRef.current = toggle;
 
   const close = () => {
     setOpen(false);
-    buttonRef.current?.focus();
+    focusBack();
   };
 
   const choose = (index: number) => {
@@ -308,21 +360,7 @@ function OutlineControl({
   };
 
   return (
-    <span className="reader-outline">
-      <button
-        ref={buttonRef}
-        type="button"
-        className="icon-button"
-        data-variant="quiet"
-        aria-label="Outline"
-        title="Outline"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        data-testid="reader-outline"
-        onClick={toggle}
-      >
-        <OutlineIcon />
-      </button>
+    <>
       {open &&
         (over ?? slot) &&
         createPortal(
@@ -359,6 +397,6 @@ function OutlineControl({
           </ul>,
           (over ?? slot)!,
         )}
-    </span>
+    </>
   );
 }

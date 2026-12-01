@@ -1,11 +1,4 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  type KeyboardEvent,
-  type PointerEvent,
-  type RefObject,
-} from "react";
+import { useEffect, useRef, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
 import {
   RAIL_PICTURES,
   RAIL_WIDEST,
@@ -20,6 +13,15 @@ import {
   panelWidthShown,
   panelWidthWords,
 } from "./panel-width.ts";
+
+/**
+ * The shell's variables for the widths its edges size: the width kept, and while a drag is held,
+ * the width under the pointer over it. app.css reads each as `var(<live>, var(<kept>))`.
+ */
+export const EDGE_WIDTHS = {
+  rail: { kept: "--rail", live: "--rail-live" },
+  panel: { kept: "--panel-width", live: "--panel-width-live" },
+} as const;
 
 /**
  * An edge a person drags to size a column of the shell (#792, #1370): a separator dragged, or
@@ -37,7 +39,6 @@ export function DragEdge({
   words,
   widthAt,
   afterKey,
-  kept,
   shellRef,
   controls,
   label,
@@ -49,8 +50,8 @@ export function DragEdge({
 }: {
   /** Which side of its column the edge is on: dragging away from the column widens it. */
   side: "end" | "start";
-  /** The shell's variable it writes while dragged. */
-  variable: string;
+  /** The shell's variable it writes while dragged, over the width kept. */
+  variable: (typeof EDGE_WIDTHS)[keyof typeof EDGE_WIDTHS]["live"];
   /** The width shown now. */
   width: number;
   min: number;
@@ -61,8 +62,6 @@ export function DragEdge({
   widthAt: (asked: number) => number;
   /** The width a key moves to, or null for a key the edge doesn't take. */
   afterKey: (width: number, key: string, shift: boolean) => number | null;
-  /** Whether the width is this device's, set on the shell, rather than the stylesheet's default. */
-  kept: boolean;
   shellRef: RefObject<HTMLElement | null>;
   /** The id of the column it sizes. */
   controls: string;
@@ -84,6 +83,7 @@ export function DragEdge({
     const shell = shellRef.current;
     const edge = edgeRef.current;
     if (!shell || !edge) return;
+    // Only the live override is written: the width kept is the shell's own, and stays as it was.
     shell.style.setProperty(variable, `${next}px`);
     edge.setAttribute("aria-valuenow", String(next));
     edge.setAttribute("aria-valuetext", words(next));
@@ -122,30 +122,22 @@ export function DragEdge({
     cancelAnimationFrame(frame.current);
     frame.current = 0;
     shellRef.current?.removeAttribute("data-resizing");
-    // Where it was let go, even if the last frame hadn't been drawn.
-    show(current.now);
-    if (current.now !== current.from) return onChange(current.now);
-    // Back where it began: nothing is kept, and the default stays the stylesheet's.
-    onLive?.(null);
-    if (!kept) shellRef.current?.style.removeProperty(variable);
+    // The width it was let go at becomes the shell's own; the live override goes either way.
+    if (current.now !== current.from) onChange(current.now);
+    else onLive?.(null);
+    shellRef.current?.style.removeProperty(variable);
   };
 
-  // Taken away mid-drag (the pane closed with the keyboard): nothing is kept, and the shell has
-  // the width it had before the drag again, the kept one or the stylesheet's.
-  const before = useRef({ width, kept });
-  useLayoutEffect(() => {
-    before.current = { width, kept };
-  });
+  // Taken away mid-drag (the pane closed with the keyboard, or turned into a drawer): nothing is
+  // kept, and only the live override goes, so the shell is at whatever width it has now.
   useEffect(
     () => () => {
       cancelAnimationFrame(frame.current);
-      const current = drag.current;
-      if (!current) return;
+      if (!drag.current) return;
       drag.current = null;
       const shell = shellRef.current;
       shell?.removeAttribute("data-resizing");
-      if (before.current.kept) shell?.style.setProperty(variable, `${current.from}px`);
-      else shell?.style.removeProperty(variable);
+      shell?.style.removeProperty(variable);
       onLive?.(null);
     },
     [shellRef, onLive, variable],
@@ -197,7 +189,6 @@ export function DragEdge({
  */
 export function RailEdge({
   width,
-  kept,
   windowWidth,
   shellRef,
   controls,
@@ -205,7 +196,6 @@ export function RailEdge({
   onChange,
 }: {
   width: number;
-  kept: boolean;
   windowWidth: number | null;
   shellRef: RefObject<HTMLElement | null>;
   controls: string;
@@ -215,14 +205,13 @@ export function RailEdge({
   return (
     <DragEdge
       side="end"
-      variable="--rail"
+      variable={EDGE_WIDTHS.rail.live}
       width={width}
       min={RAIL_PICTURES}
       max={railWidthShown(RAIL_WIDEST, windowWidth)}
       words={railWidthWords}
       widthAt={(asked) => railWidthShown(railWidthAt(asked), windowWidth)}
       afterKey={railWidthAfterKey}
-      kept={kept}
       shellRef={shellRef}
       controls={controls}
       label="Sidebar width"
@@ -241,7 +230,6 @@ export function RailEdge({
  */
 export function PanelEdge({
   width,
-  kept,
   mainWidth,
   docked,
   shellRef,
@@ -249,7 +237,6 @@ export function PanelEdge({
   onChange,
 }: {
   width: number;
-  kept: boolean;
   mainWidth: number | null;
   docked: boolean;
   shellRef: RefObject<HTMLElement | null>;
@@ -260,14 +247,13 @@ export function PanelEdge({
   return (
     <DragEdge
       side="start"
-      variable="--panel-width"
+      variable={EDGE_WIDTHS.panel.live}
       width={width}
       min={PANEL_DEFAULT}
       max={widest}
       words={panelWidthWords}
       widthAt={(asked) => panelWidthShown(asked, mainWidth, docked)}
       afterKey={(now, key, shift) => panelWidthAfterKey(now, key, shift, widest)}
-      kept={kept}
       shellRef={shellRef}
       controls={controls}
       label="Work pane width"

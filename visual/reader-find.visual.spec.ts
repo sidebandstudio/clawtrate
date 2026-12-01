@@ -370,7 +370,7 @@ test.describe("reader find behaviour", () => {
     expect(both.all).toBeGreaterThan(0);
   });
 
-  test("F-629 F-630: neither Find nor Wrap lines is offered for a picture, a PDF or a page, and ⌘F there finds in the conversation", async ({
+  test("F-629 F-630: neither Find nor Wrap lines is offered for a picture or a page, and ⌘F there finds in the conversation; a PDF has Find over its pages and no Wrap lines", async ({
     page,
   }) => {
     await open(page);
@@ -395,7 +395,8 @@ test.describe("reader find behaviour", () => {
     await expect(wrapLines(page)).toBeVisible();
     await open(page, "artifact-pane");
     await show(page, "reviews-draft.pdf", "pdf");
-    await none();
+    await expect(findButton(page)).toBeVisible();
+    await expect(wrapLines(page)).toHaveCount(0);
   });
 
   test("F-630: Wrap lines is kept on this device for code and for plain text, each starting as before, with line numbers beside their lines", async ({

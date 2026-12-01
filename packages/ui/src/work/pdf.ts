@@ -250,9 +250,12 @@ export function readText(
 export async function releasePage(
   page: { cleanup: () => boolean },
   tasks: Array<{ done: Promise<unknown>; cancel: () => void } | null>,
+  /** Asked right before `cleanup`: false once the page came back to be drawn again meanwhile. */
+  stillGone: () => boolean = () => true,
 ): Promise<boolean> {
   for (const task of tasks) task?.cancel();
   await Promise.allSettled(tasks.map((task) => task?.done));
+  if (!stillGone()) return false;
   return page.cleanup();
 }
 
