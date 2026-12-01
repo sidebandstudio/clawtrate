@@ -156,4 +156,23 @@ test.describe("reader compare behaviour", () => {
       Math.abs((await pane.evaluate((element) => element.scrollTop)) - read),
     ).toBeLessThanOrEqual(1);
   });
+
+  test("F-638: Find left open finds again in what shows: the comparison as it opens, the file as it closes", async ({
+    page,
+  }) => {
+    await openNotes(page);
+    await page.keyboard.press("ControlOrMeta+f");
+    const field = reader(page).getByRole("textbox", { name: /^Find/ });
+    const count = reader(page).locator(".find-count");
+    await field.fill("yourselves");
+    await expect(count).toHaveText("1 of 1");
+    await compareWith(page);
+    await choice(page, 1).click();
+    await expect(reader(page).getByTestId("compare")).toBeVisible();
+    // The removed line and the added one both hold the word.
+    await expect(count).toHaveText("1 of 2");
+    await reader(page).getByTestId("compare-close").click();
+    await expect(reader(page).getByTestId("compare")).toHaveCount(0);
+    await expect(count).toHaveText("1 of 1");
+  });
 });
