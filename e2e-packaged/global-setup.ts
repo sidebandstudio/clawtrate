@@ -651,8 +651,8 @@ async function windowsSetup(outputDirs: string[]) {
     // only what is left, a pause of 200 ms only what is left after it, and neither starts
     // once nothing is. What is still listed then, finish reports. A list that cannot be
     // read, in time or at all, ends the wait, said so by its code alone, and finish still runs.
+    const deadline = performance.now() + 10_000;
     try {
-      const deadline = performance.now() + 10_000;
       for (;;) {
         const look = Math.floor(deadline - performance.now());
         if (look < 1 || processesUsing(userData, look).length === 0) break;
@@ -661,8 +661,14 @@ async function windowsSetup(outputDirs: string[]) {
         await sleep(Math.min(200, pause));
       }
     } catch (error) {
+      // A look given only what was left, and ended at that limit, ran out with the 10 seconds.
+      const spent =
+        (error as NodeJS.ErrnoException).code === "ETIMEDOUT" &&
+        Math.floor(deadline - performance.now()) < 1;
       problems.push(
-        `the wait for the app's helpers to quit stopped early: the process list could not be read${codeOf(error)}`,
+        spent
+          ? `the wait for the app's helpers to quit ran its 10 seconds: its last look at the process list did not finish in the time left${codeOf(error)}`
+          : `the wait for the app's helpers to quit stopped early: the process list could not be read${codeOf(error)}`,
       );
     }
     problems.push(...finish());
