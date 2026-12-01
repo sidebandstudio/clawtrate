@@ -11,7 +11,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { ARTIFACT_WORDS } from "../src/work/artifact.ts";
 import { canvasSize, readText, releasePage } from "../src/work/pdf.ts";
-import { drawBudget } from "../src/work/pdf-view.ts";
+import { drawAfter, drawBudget, pageLayout } from "../src/work/pdf-view.ts";
 import { keepPage, keepPlace, keptPage } from "../src/work/read-places.ts";
 
 /** A made-up page's text stream: `chunks` of items, recording what it was asked and if it was cancelled. */
@@ -183,5 +183,18 @@ describe("#1370 F-307: a PDF reopens at the page it was read at", () => {
       page: keptPage(where, "1000")!,
     });
     expect(keptPage(where, "1000")).toEqual({ at: 19, within: 0.25 });
+  });
+});
+
+describe("#1370 F-307: the pages draw at the zoom chosen while they were loading", () => {
+  const layout = pageLayout([{ width: 612, height: 792 }], 1.5);
+  it("F-307: the first width measured draws at once, even when it doesn't change a chosen zoom's layout", () => {
+    // A numeric zoom was chosen before the first measurement: the layout is the same object.
+    expect(drawAfter({ layout, measured: false }, layout, 0, 120)).toBeNull();
+    expect(drawAfter({ layout, measured: false }, layout, 580, 120)).toBe(0);
+    // Later changes settle first; nothing new is not drawn again.
+    const other = pageLayout([{ width: 612, height: 792 }], 2);
+    expect(drawAfter({ layout, measured: true }, other, 580, 120)).toBe(120);
+    expect(drawAfter({ layout, measured: true }, layout, 580, 120)).toBeNull();
   });
 });

@@ -59,7 +59,7 @@ import { MediaPlayer } from "./MediaPlayer.tsx";
 import { PageFrame, usePreparedPage } from "./PageFrame.tsx";
 import { PdfPages, type PdfZoom } from "./PdfPages.tsx";
 import { useReading } from "./reading.ts";
-import { zoomIn, zoomKey, zoomOut, zoomWords, type Zoom } from "./pdf-view.ts";
+import { zoomAfter, zoomIn, zoomKey, zoomOut, zoomWords, type Zoom } from "./pdf-view.ts";
 import { CodeView } from "./Reader.tsx";
 import { useReaderTools, type ReaderTools } from "./ReaderFind.tsx";
 import { tableOf, type Table } from "./table.ts";
@@ -339,9 +339,7 @@ export function ArtifactReader({
         const key = content?.body === "pdf" ? zoomKey(event) : null;
         if (key) {
           event.preventDefault();
-          setZoom(
-            key === "fit" ? "fit" : ((key === "in" ? zoomIn(scale) : zoomOut(scale)) ?? scale),
-          );
+          setZoom((now) => zoomAfter(now, scale, key));
           return;
         }
         if (tools.onKeyDown(event)) return;

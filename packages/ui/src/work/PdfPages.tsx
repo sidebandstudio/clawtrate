@@ -23,6 +23,7 @@ import type { PDFPageProxy } from "pdfjs-dist";
 import { MAX_CANVAS_PIXELS, MAX_PDF_DRAWN_PIXELS, MAX_PDF_PAGES } from "@clawtrate/core";
 import { drawPage, drawText, openPdf, releasePage, screenRatio, type PdfFile } from "./pdf.ts";
 import {
+  drawAfter,
   drawBudget,
   fitScale,
   indicatorPlace,
@@ -217,11 +218,9 @@ export function PdfPageList({
   // measured is drawn at once.
   const [drawn, setDrawn] = useState({ layout, measured: view.width > 0 });
   useEffect(() => {
-    if (drawn.layout === layout || view.width === 0) return;
-    const timer = setTimeout(
-      () => setDrawn({ layout, measured: true }),
-      drawn.measured ? SETTLE_MS : 0,
-    );
+    const wait = drawAfter(drawn, layout, view.width, SETTLE_MS);
+    if (wait === null) return;
+    const timer = setTimeout(() => setDrawn({ layout, measured: true }), wait);
     return () => clearTimeout(timer);
   }, [layout, drawn, view.width]);
 
@@ -484,7 +483,8 @@ function PageWhere({
         onChange={(event) => setDraft(event.currentTarget.value)}
         onBlur={commit}
         onKeyDown={(event) => {
-          if (event.key === "Enter") {
+          // An input method's own Enter, which confirms what it composed, isn't a jump.
+          if (event.key === "Enter" && !event.nativeEvent.isComposing) {
             event.preventDefault();
             commit();
           } else if (event.key === "Escape" && draft !== null) {

@@ -228,3 +228,30 @@ export function drawBudget(
   }
   return plan;
 }
+
+/**
+ * The zoom after one of its keys or buttons: Fit for "fit"; else the next step in or out from the
+ * scale drawn. With no step that way (at 400%, or out from a fit below 50%) the zoom stays as it
+ * was, Fit included.
+ */
+export function zoomAfter(zoom: Zoom, scale: number, key: "in" | "out" | "fit"): Zoom {
+  if (key === "fit") return "fit";
+  return (key === "in" ? zoomIn(scale) : zoomOut(scale)) ?? zoom;
+}
+
+/**
+ * How long to wait before the pages are drawn at `layout`, or null when there is nothing to draw
+ * again: none before the view has a width; at once for the first width measured, whatever the
+ * layout (a zoom chosen while the pages' sizes were loading has a layout the width doesn't
+ * change); `settle` milliseconds for a later width or zoom.
+ */
+export function drawAfter(
+  drawn: { layout: Layout; measured: boolean },
+  layout: Layout,
+  viewWidth: number,
+  settle: number,
+): number | null {
+  if (viewWidth <= 0) return null;
+  if (!drawn.measured) return 0;
+  return drawn.layout === layout ? null : settle;
+}

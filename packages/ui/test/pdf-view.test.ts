@@ -34,6 +34,7 @@ import {
   scrollKeeping,
   ZOOM_MAX,
   ZOOM_MIN,
+  zoomAfter,
   zoomIn,
   zoomKey,
   zoomOut,
@@ -70,6 +71,14 @@ describe("#1370: the PDF viewer's zoom", () => {
     expect(scaleOf(1.5, fit)).toBe(1.5);
     expect(fitScale([], 400)).toBe(1);
     expect(fitScale([letter], 0)).toBe(1);
+  });
+
+  it("#1370: a key with no step that way leaves the zoom as it was, Fit included", () => {
+    // A fit below the smallest step: Zoom out has nowhere to go, so the zoom stays at Fit.
+    expect(zoomAfter("fit", 0.39, "out")).toBe("fit");
+    expect(zoomAfter("fit", 0.39, "in")).toBe(0.5);
+    expect(zoomAfter(4, 4, "in")).toBe(4);
+    expect(zoomAfter(1.5, 1.5, "fit")).toBe("fit");
   });
 
   it("#1370: its button says Fit, or the share drawn", () => {
