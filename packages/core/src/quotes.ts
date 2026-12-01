@@ -46,6 +46,10 @@ export const QUOTE_CUT_WORDS = `cut to its first ${written(MAX_QUOTE_CHARS)} cha
 export const linesWhere = (first: number, last: number): string =>
   first === last ? `line ${first}` : `lines ${first}–${last}`;
 
+/** The pages of a PDF a passage spans, counted from 1. */
+export const pagesWhere = (first: number, last: number): string =>
+  first === last ? `page ${first}` : `pages ${first}–${last}`;
+
 // Control characters other than a tab and a line break, which the gateway takes out anyway.
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
@@ -123,7 +127,7 @@ export function quotedMessage(quotes: readonly Quote[], words: string, command =
 }
 
 const HEAD =
-  /^> Quoting "(.+)"(?:, (lines? \d+(?:–\d+)?|page \d+))?(, cut to its first [\d,]+ characters)?:$/;
+  /^> Quoting "(.+)"(?:, ((?:lines?|pages?) \d+(?:–\d+)?))?(, cut to its first [\d,]+ characters)?:$/;
 
 /**
  * A message's command, passages and the person's words, read back from its text as
