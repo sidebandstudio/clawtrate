@@ -109,7 +109,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: 7 of 7
+    - text: File 5 of 5
     - button "Next file" [disabled]
     - list:
       - listitem "Page 1 of 3": Turned a quarter Take a bearing at the saddle before the cloud comes in. Cross at the ford only while the water is below the knee. Leave the cairns as you found them; build no new ones. Take a bearing at the saddle before the cloud comes in. bearing

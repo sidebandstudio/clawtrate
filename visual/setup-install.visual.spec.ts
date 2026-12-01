@@ -98,7 +98,7 @@ test.describe("behaviour", () => {
     const info = page.getByRole("button", { name: "About setting up OpenClaw" });
     await info.focus();
     await expect(details).toHaveText(
-      "Clawtrate downloads OpenClaw 2026.11.12 from npm and Node.js 24.22.1 from nodejs.org. It checks both against fingerprints built into this version. OpenClaw's installer then fetches dependencies from npm. Clawtrate doesn't verify those downloads. Their code runs with your account's permissions. The program goes in the openclaw folder in Clawtrate's app data. The gateway uses the clawtrate profile in your home folder and starts when you log in. Clawtrate connects this Mac with full control. The gateway listens only on this Mac, with network discovery and Tailscale access off. Other devices won't find it automatically unless you enable discovery. To remove OpenClaw, run bin/openclaw --profile clawtrate uninstall from the openclaw folder in Clawtrate's app data. By default, the command removes only the gateway service. Your bots' files stay in the .openclaw-clawtrate folder in your home folder, and the program stays in the openclaw folder in Clawtrate's app data. You can move those folders and the openclaw-install.json file in Clawtrate's app data to the Trash yourself.",
+      "Clawtrate downloads OpenClaw 2026.11.13 from npm and Node.js 24.22.1 from nodejs.org. It checks both against fingerprints built into this version. OpenClaw's installer then fetches dependencies from npm. Clawtrate doesn't verify those downloads. Their code runs with your account's permissions. The program goes in the openclaw folder in Clawtrate's app data. The gateway uses the clawtrate profile in your home folder and starts when you log in. Clawtrate connects this Mac with full control. The gateway listens only on this Mac, with network discovery and Tailscale access off. Other devices won't find it automatically unless you enable discovery. To remove OpenClaw, run bin/openclaw --profile clawtrate uninstall from the openclaw folder in Clawtrate's app data. By default, the command removes only the gateway service. Your bots' files stay in the .openclaw-clawtrate folder in your home folder, and the program stays in the openclaw folder in Clawtrate's app data. You can move those folders and the openclaw-install.json file in Clawtrate's app data to the Trash yourself.",
     );
     await expect(info).toBeFocused();
     await page.keyboard.press("Escape");
@@ -125,7 +125,7 @@ test.describe("behaviour", () => {
     await openFixture(page, "setup=install-ready", "dark");
     await page.getByRole("button", { name: "Set up OpenClaw here" }).click();
     await expect(page.getByRole("list", { name: "Steps" }).getByRole("listitem")).toHaveText([
-      "Download and check OpenClaw 2026.11.12",
+      "Download and check OpenClaw 2026.11.13",
       "Install Node.js and OpenClaw",
       "Set up the gateway",
       "Start and check",

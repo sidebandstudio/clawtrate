@@ -259,6 +259,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_DRAWN_PAGE_BYTES` 262,144: the bytes of a page a bot handed over that a frame draws, and of code shown under its message (a larger one shows its facts and the limit)
   - `MAX_FIND_MATCHES` 1,000: matches Find marks and counts in a text, code or Markdown file open in the Work pane; past them it counts "of the first 1,000"
   - `MAX_FULL_READS` 4: whole reads from history in flight
+  - `MAX_HANDED_FILES` 200: files a bot handed over in a task that the Files tab lists under "Sent in chat", newest first; past it one line says how many of how many
   - `MAX_HIGHLIGHT_NESTING` 32: levels of the highlighter's spans that carry their classes in code a bot handed over or a fenced block; a deeper span keeps the classes at the bound, and its text stays whole
   - `MAX_JSON_NESTING` 64: levels of nesting of a handed-over JSON file the Work pane lays out; deeper, it shows the source
   - `MAX_LIVE_PAGE_FRAMES` 3: frames drawing a bot's pages alive at once in one conversation (one far from the view is not alive)
@@ -293,6 +294,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_QUOTES` 5: passages one message can quote with "Ask about this"; one more is refused, and the reader says so. A send that fails while more were added brings its own back ahead of them, every one, up to twice this, and the composer says how many to remove before it sends
   - `MAX_QUOTE_CHARS` 1,000: characters of one quoted passage; a longer selection is cut to its start, and the message and the composer say so
   - `MAX_QUOTE_TITLE_CHARS` 120: characters of the item's name a quoted passage carries, cut with "…"
+  - `MAX_RAW_FILE_NAME_CHARS` 8,192: characters of a name a gateway gives a file that are read; a longer one is cut first, then read
   - `MAX_READ_PLACE_FILES` 20: files of a task whose place (view and the line at the top) the Work pane keeps for the session, in memory only, the least recently read going first
   - `MAX_READ_PLACE_TASKS` 50: tasks whose files' places, and the handed-over file open when the person left, the Work pane keeps for the session, in memory only, the least recently read going first
   - `MAX_SETUP_CODE_TEXT_CHARS` 8,192: the text pasted as a setup code that the bridge takes to the host, the parser's own limit (refused when longer, never cut)

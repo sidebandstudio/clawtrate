@@ -1,5 +1,5 @@
 // Previous and Next in the head of a handed-over file's reader, with the place
-// between them ("2 of 7"; F-633). At the first file Previous is off, at the
+// between them ("File 2 of 7"; F-633). At the first file Previous is off, at the
 // last Next is off: they stay in the page and keep focus, and do nothing.
 
 import { useLayoutEffect, useRef } from "react";

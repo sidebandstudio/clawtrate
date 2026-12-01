@@ -92,6 +92,8 @@ export type ArtifactRequest = {
   openedOn: ShownStamp;
   /** Grows with every request, so the same file asked twice opens twice. */
   nonce: number;
+  /** Opened from "Sent in chat" in Files (F-635): Previous and Next follow that list. */
+  list?: "files";
 };
 
 /**
@@ -168,7 +170,7 @@ export const hasViews = (content: Extract<ArtifactPhase, { status: "content" }>)
 
 /** The phase a read's bytes give: the body they make, and their text when it is shown. */
 export function contentPhase(
-  file: ChatFile,
+  file: Pick<ChatFile, "name" | "mimeType">,
   mimeType: string | null,
   data: Uint8Array,
 ): ArtifactPhase {
@@ -957,7 +959,7 @@ function ZoomGroup({ zoom, scale }: { zoom: PdfZoom; scale: number }) {
   );
 }
 
-function ArtifactBodyView({
+export function ArtifactBodyView({
   phase,
   name,
   view,
