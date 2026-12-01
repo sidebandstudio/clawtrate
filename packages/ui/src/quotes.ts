@@ -4,7 +4,7 @@
 // never sees them; a reconnect to the same gateway finds them where they were, and while no
 // gateway has named itself there are none to show or send.
 
-import { MAX_QUOTED_DRAFTS, MAX_QUOTES, type Quote } from "@clawtrate/core";
+import { MAX_QUOTED_DRAFTS, MAX_QUOTES, splitQuotes, type Quote } from "@clawtrate/core";
 import { useCallback, useSyncExternalStore } from "react";
 
 /** Where a passage belongs: the gateway, by its identity, and the task. */
@@ -75,6 +75,29 @@ export function putQuotesBack(place: QuotePlace, quotes: readonly HeldQuote[]): 
   if (!keyOf(place) || quotes.length === 0) return;
   const back = [...quotes, ...quotesAt(place).filter((each) => !quotes.includes(each))];
   store(place, back.slice(0, 2 * MAX_QUOTES), false);
+}
+
+/**
+ * A sent message brought back to be written again (Up in an empty field, or Edit on a held
+ * message): its words for the field, a command it began with on their first line, and its passages,
+ * which go back as chips (`bringBack`), never as text.
+ */
+export function recalled(text: string): { words: string; quotes: Quote[] } {
+  const { command, quotes, words } = splitQuotes(text);
+  if (quotes.length === 0) return { words: text, quotes: [] };
+  // The command keeps its own line, so the message sent again is the same message.
+  return { words: [command, words.trim()].filter(Boolean).join("\n"), quotes };
+}
+
+/** A recalled message's passages, back in `place` ahead of any there, as a failed send's are. */
+export function bringBack(place: QuotePlace, quotes: readonly Quote[]): void {
+  putQuotesBack(
+    place,
+    quotes.map((quote) => {
+      made += 1;
+      return { ...quote, id: `quote-${made}` };
+    }),
+  );
 }
 
 /** Told of every change; `added` is the place a passage was just added to. */

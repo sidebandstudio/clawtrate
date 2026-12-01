@@ -17,6 +17,8 @@ import { describe, expect, it } from "vitest";
 import { composedText, leadingCommand, quotesRefusal } from "../src/Composer.tsx";
 import {
   addQuote,
+  bringBack,
+  recalled,
   onQuotes,
   putQuotesBack,
   quotesAt,
@@ -168,6 +170,25 @@ describe("Ask about this", () => {
     // Words that only mention a command are words.
     expect(leadingCommand([], "What does /status say?", rows)).toBeNull();
     expect(quotesRefusal([], [quote], "What does /status say?", rows)).toBeNull();
+  });
+
+  it("brings a recalled or taken-back message's quotes back as chips, so a new task still refuses them (#1513)", () => {
+    const place = placeOf();
+    const quote = passage("Photos: 212 GB", "line 3");
+    const skill = { kind: "skill", name: "summarize", insert: "/skill summarize" } as MenuRow;
+    const sent = composedText([skill], [quote], "Shorter, please");
+    const back = recalled(sent);
+    expect(back).toEqual({ words: "/skill summarize\nShorter, please", quotes: [quote] });
+    addQuote(place, passage("added since"));
+    bringBack(place, back.quotes);
+    expect(texts(place)).toEqual(["Photos: 212 GB", "added since"]);
+    // Sent again from the field, it is the same message.
+    expect(composedText([], quotesAt(place).slice(0, 1), back.words)).toBe(sent);
+    // A message without quotes comes back as it was.
+    expect(recalled("> just a line\n\nWhy?")).toEqual({
+      words: "> just a line\n\nWhy?",
+      quotes: [],
+    });
   });
 
   it("keeps passages with the task and the gateway they were made in", () => {

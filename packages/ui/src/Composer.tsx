@@ -49,7 +49,15 @@ import {
 } from "./menu-rows.ts";
 import { drawable, previewOf } from "./picture-preview.ts";
 import { OpenableAttachment } from "./PictureViewer.tsx";
-import { onQuotes, putQuotesBack, removeQuote, takeQuotes, useQuotes } from "./quotes.ts";
+import {
+  bringBack,
+  onQuotes,
+  putQuotesBack,
+  recalled,
+  removeQuote,
+  takeQuotes,
+  useQuotes,
+} from "./quotes.ts";
 import { QuoteChips, QUOTE_WORDS } from "./SentQuotes.tsx";
 
 export { messageRefusal, refusalFor, size } from "./file-limits.ts";
@@ -761,9 +769,13 @@ export function Composer({
       )?.trim();
       if (last) {
         event.preventDefault();
-        setText(last);
+        // Its passages come back as chips, so they stay this task's (Start as new task refuses them).
+        const back = recalled(last);
+        setText(back.words);
+        bringBack(place, back.quotes);
         const field = event.currentTarget;
-        requestAnimationFrame(() => field.setSelectionRange(last.length, last.length));
+        const end = back.words.length;
+        requestAnimationFrame(() => field.setSelectionRange(end, end));
         onAnnounce("Last message back in the field");
         return;
       }
@@ -900,9 +912,12 @@ export function Composer({
         asking={asking}
         act={act}
         onTakenBack={(back) => {
+          // Its passages come back as chips, ahead of any added since.
+          const taken = recalled(back.text);
+          bringBack(place, taken.quotes);
           // Unsent words are never lost: an existing draft keeps its place above them.
           setTextState((current) => {
-            const next = current.trim() ? `${current}\n${back.text}` : back.text;
+            const next = current.trim() ? `${current}\n${taken.words}` : taken.words;
             writeDraft(draftKey, next);
             return next;
           });
