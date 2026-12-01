@@ -8,6 +8,7 @@
 // belongs to the gateway and connection it opened on.
 
 import {
+  cleanJob,
   copyName,
   gatewayStamp,
   MAX_BOT_FILE_BYTES,
@@ -57,7 +58,8 @@ import {
   WITHOUT_MODEL,
 } from "./file-words.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { AdminBar, Note, Wait } from "./parts.tsx";
+import { AdminBar, JobField, Note, Wait } from "./parts.tsx";
+import { jobGiven } from "./setup-ask.ts";
 
 type Chosen = { fileName: string; bytes: Uint8Array; file: BotFile };
 type Phase =
@@ -112,6 +114,8 @@ export function ImportBot({
   const bridge = useBridge();
   const [phase, setPhase] = useState<Phase>({ at: "choose", refused: null });
   const [name, setName] = useState("");
+  // What the new bot is for: the file's, or empty for a file without one; the person can change it.
+  const [job, setJob] = useState("");
   const [said, setSaid] = useState("");
   const [over, setOver] = useState(false);
   // The person chose to go on without the file's model, the gateway's models unread.
@@ -172,6 +176,7 @@ export function ImportBot({
     if (!live.current) return;
     const chosen = { fileName: picked.name, bytes, file: read.file };
     setName(read.file.name);
+    setJob(read.file.job ?? "");
     setShown(new Set());
     setSaid("Showing what the file would create");
     checkModel(chosen);
@@ -236,7 +241,7 @@ export function ImportBot({
   // Add Bot: the file handed to the host, which reads it again; sent once.
   const add = async (chosen: Chosen) => {
     const named = copyName(name);
-    if (named === null) return;
+    if (named === null || !jobGiven(job)) return;
     setPhase({ at: "adding", chosen });
     try {
       const buffer = new ArrayBuffer(chosen.bytes.length);
@@ -252,6 +257,7 @@ export function ImportBot({
         stamp,
         name: named,
         ...(checked.current?.model === "unknown" && withoutModel ? { withoutModel: true } : {}),
+        job: cleanJob(job),
       });
       ended(chosen, outcome);
     } catch {
@@ -442,6 +448,7 @@ export function ImportBot({
       !adding &&
       offer === "ready" &&
       named !== null &&
+      jobGiven(job) &&
       check !== null &&
       (check.model !== "unknown" || withoutModel) &&
       sameStamp(gatewayStamp(connection), stamp);
@@ -462,6 +469,7 @@ export function ImportBot({
             onChange={(event) => setName(event.target.value)}
           />
         </label>
+        <JobField value={job} onChange={setJob} disabled={adding} testId="import-job" />
         {phase.at === "review" && phase.note && (
           <Note tone="danger" testId="import-note">
             <p>

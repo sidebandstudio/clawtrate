@@ -64,6 +64,8 @@ const test = base.extend<{
       rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }),
     );
     const resume = Promise.withResolvers<void>();
+    // Set when the start or the after-test capture throws. That error is reported, not cleanup's.
+    let failed = false;
     try {
       const server = await feedServer();
       cleanup.defer(() => server.close());
@@ -194,6 +196,9 @@ const test = base.extend<{
           hostReading(page),
         );
       }
+    } catch (error) {
+      failed = true;
+      throw error;
     } finally {
       // A locked or unreadable diagnostic must not skip the cleanup.
       try {
@@ -204,7 +209,11 @@ const test = base.extend<{
         console.error("Update folder diagnostic unreadable:", error);
       }
       resume.resolve();
-      await cleanup.disposeAsync();
+      await cleanup.disposeAsync().catch((error: unknown) => {
+        if (!failed) throw error;
+        // Printed on its own, so the first error still fails the test.
+        console.error("Cleanup after the failure also failed:", error);
+      });
     }
   },
 });

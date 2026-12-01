@@ -207,9 +207,8 @@ async function showComputer(page: Page) {
   await page.getByRole("tab", { name: /^Computer/ }).click();
 }
 
-/** Watch, and wait for a picture: the canvas has the page's frame. */
+/** The view starts by itself when the tab is shown (#1453): wait for its picture. */
 async function watch(page: Page) {
-  await panel(page).getByRole("button", { name: "Watch Pip's browser" }).click({ timeout: 30_000 });
   await expect
     .poll(
       () =>
@@ -283,7 +282,7 @@ const watchTask = () =>
     return key;
   }));
 
-test("F-139 F-142: a bot opens a scripted loopback page in its own browser; the Computer tab shows nothing until Watch, then the page live, full window on Open", async ({
+test("F-139 F-142: a bot opens a scripted loopback page in its own browser; opening the Computer tab shows the page live by itself, full window on Open", async ({
   browser,
 }) => {
   await watchTask();
@@ -302,7 +301,6 @@ test("F-139 F-142: a bot opens a scripted loopback page in its own browser; the 
     await expect(panel(page).getByTestId("computer-caption")).toContainText(
       "Scripted sign-in · 127.0.0.1:",
     );
-    await expect(panel(page).locator("canvas")).toHaveCount(0);
     await watch(page);
     await shoot(page, "watching-1440");
     // The scripted page is quiet: its screencast sends no frame while nothing changes, and after
@@ -326,7 +324,7 @@ test("F-139 F-142: a bot opens a scripted loopback page in its own browser; the 
     await page.keyboard.press("Escape");
     await expect(full(page)).toHaveCount(0);
     await panel(page).getByRole("button", { name: "Stop watching" }).click();
-    await expect(panel(page).getByRole("button", { name: "Watch Pip's browser" })).toBeVisible();
+    await expect(panel(page).getByRole("button", { name: "Try again" })).toBeVisible();
   } finally {
     await close();
   }
@@ -673,7 +671,7 @@ test("F-142 F-150: a dropped connection ends the view and control at once, and o
     // The view does not come back by itself; watching again is the person's choice.
     await expect(panel(page)).toContainText("The view ended when the connection dropped.");
     await expect(panel(page).getByTestId("computer-elsewhere")).toHaveCount(0);
-    await panel(page).getByRole("button", { name: "Watch again" }).click();
+    await panel(page).getByRole("button", { name: "Try again" }).click();
     await expect
       .poll(
         () =>

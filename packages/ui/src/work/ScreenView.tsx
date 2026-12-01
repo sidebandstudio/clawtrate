@@ -372,7 +372,7 @@ export function ScreenView(props: ScreenViewProps) {
                 {words.viewEndLine(name, view.end ?? "gateway-ended", view.error)}
               </p>
               <button type="button" className="screen-watch" onClick={props.onWatch}>
-                Watch again
+                Try again
               </button>
             </>
           ) : view ? (
@@ -385,7 +385,7 @@ export function ScreenView(props: ScreenViewProps) {
             <>
               <p role="status">{words.noViewLine}</p>
               <button type="button" className="screen-watch" onClick={props.onWatch}>
-                Watch
+                Try again
               </button>
             </>
           )}

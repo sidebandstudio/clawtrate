@@ -244,6 +244,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_CANVAS_PIXELS` 8,388,608: pixels of one drawn page of a PDF a bot handed over, a larger page drawn smaller, and of a picture zoomed in, in device pixels, which zooms no further
   - `MAX_CANVAS_SIDE` 4,096: the longest side, in pixels, of one drawn page of a PDF a bot handed over, and, in device pixels, of a picture zoomed in
   - `MAX_DRAWN_PAGE_BYTES` 262,144: the bytes of a page a bot handed over that a frame draws, and of code shown under its message (a larger one shows its facts and the limit)
+  - `MAX_FIND_MATCHES` 1,000: matches Find marks and counts in a text, code or Markdown file open in the Work pane; past them it counts "of the first 1,000"
   - `MAX_FULL_READS` 4: whole reads from history in flight
   - `MAX_HIGHLIGHT_NESTING` 32: levels of the highlighter's spans that carry their classes in code a bot handed over or a fenced block; a deeper span keeps the classes at the bound, and its text stays whole
   - `MAX_JSON_NESTING` 64: levels of nesting of a handed-over JSON file the Work pane lays out; deeper, it shows the source
@@ -262,12 +263,16 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_OPENED_PICTURE_PIXELS` 67,108,864: pixels, width times height, of a picture the desktop host writes to open in the default app
   - `MAX_OPENED_PICTURE_SIDE` 16,384: the width and the height, each, of a picture the desktop host writes to open in the default app
   - `MAX_OUTCOME_LOOKUPS` 16: outcome lookups in flight
+  - `MAX_OUTLINE_HEADINGS` 200: headings the outline of a handed-over Markdown file open in the Work pane lists; past them it says "First 200 of N headings"
+  - `MAX_OUTLINE_HEADING_CHARS` 120: characters of one heading in that outline; a longer one is cut with an ellipsis
   - `MAX_PAGE_CLEAN_WORK` 524,288: characters the cleaning of one handed-over page's styles may look at, each once (a page that spends it is not drawn, and says so)
   - `MAX_PDF_IMAGE_PIXELS` 4,194,304: pixels of one picture inside a handed-over PDF that pdf.js decodes; a larger one is left out of the page
   - `MAX_PDF_PAGES` 100: pages of a PDF a bot handed over that the Work pane lists and draws
   - `MAX_PHONE_CODE_LIFE_MS` 660,000: how far ahead a phone code's expiry may be when it is taken, in milliseconds (OpenClaw's codes live 10 minutes)
   - `MAX_PREVIEW_CHARS` 262,144: characters of a handed-over text file the Work pane draws, cut before Markdown or lines are built
   - `MAX_PREVIEW_LINES` 5,000: lines of a handed-over text file the Work pane draws
+  - `MAX_READ_PLACE_FILES` 20: files of a task whose place (view and the line at the top) the Work pane keeps for the session, in memory only, the least recently read going first
+  - `MAX_READ_PLACE_TASKS` 50: tasks whose files' places, and the handed-over file open when the person left, the Work pane keeps for the session, in memory only, the least recently read going first
   - `MAX_SETUP_CODE_TEXT_CHARS` 8,192: the text pasted as a setup code that the bridge takes to the host, the parser's own limit (refused when longer, never cut)
   - `MAX_STREAMS_PER_TASK` 2: streaming runs whose text is kept per task
   - `MAX_TABLE_COLUMNS` 50: columns of a handed-over table file (CSV, TSV) the Work pane draws
