@@ -82,13 +82,16 @@ const ATTACHED = [
 
 describe("F-115: a file a bot attaches, in history", () => {
   it("F-115: each attachment block is a file of the message that carried it, in its order, with the gateway's name, type and size, and its address is never kept", () => {
-    const turn = mapHistory(run(ATTACHED)).at(-1)!;
+    const rows = run(ATTACHED);
+    const sentAt = 1_784_000_000_000;
+    const turn = mapHistory([...rows.slice(0, -1), { ...rows.at(-1), timestamp: sentAt }]).at(-1)!;
     expect(turn.files).toEqual([
       {
         artifactId: PDF,
         name: "reviews-draft.pdf",
         mimeType: "application/pdf",
         sizeBytes: 861,
+        sentAt,
         messageId: ROW,
       },
       {
@@ -96,6 +99,7 @@ describe("F-115: a file a bot attaches, in history", () => {
         name: "reviews.txt",
         mimeType: "text/plain",
         sizeBytes: 55,
+        sentAt,
         messageId: ROW,
       },
     ]);
