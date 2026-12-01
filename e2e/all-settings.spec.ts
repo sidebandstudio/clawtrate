@@ -29,6 +29,12 @@ const SWITCH = "diagnostics.enabled";
  * nearby devices about itself.
  */
 const CHOICE = "discovery.mdns.mode";
+/**
+ * A number outside those subtrees, so offered, that OpenClaw 2026.10.6 applies at once (its reload
+ * rules name `attachments.ttlHours` hot) and that nothing here uses: how many hours kept media
+ * files stay before a sweep removes them.
+ */
+const NUMBER = "attachments.ttlHours";
 
 test.describe.configure({ mode: "serial" });
 
@@ -37,10 +43,15 @@ let page: Page;
 let admin: OperatorSession;
 let initial: { set: boolean; value: unknown } | null = null;
 let initialChoice: { set: boolean; value: unknown } | null = null;
+let initialNumber: { set: boolean; value: unknown } | null = null;
 
 type ConfigRead = {
   hash: string;
-  config: { diagnostics?: { enabled?: unknown }; discovery?: { mdns?: { mode?: unknown } } };
+  config: {
+    diagnostics?: { enabled?: unknown };
+    discovery?: { mdns?: { mode?: unknown } };
+    attachments?: { ttlHours?: unknown };
+  };
 };
 
 async function approve(): Promise<void> {
@@ -75,6 +86,11 @@ async function current(): Promise<unknown> {
   return read.config.diagnostics?.enabled ?? null;
 }
 
+async function currentNumber(): Promise<unknown> {
+  const read = await admin.request<ConfigRead>("config.get", {});
+  return read.config.attachments?.ttlHours ?? null;
+}
+
 async function currentChoice(): Promise<unknown> {
   const read = await admin.request<ConfigRead>("config.get", {});
   return read.config.discovery?.mdns?.mode ?? null;
@@ -95,6 +111,11 @@ test.beforeAll(async ({ accountsInstance, browser }) => {
   initial = {
     set: diagnostics !== undefined && Object.hasOwn(diagnostics, "enabled"),
     value: diagnostics?.enabled ?? null,
+  };
+  const attachments = read.config.attachments;
+  initialNumber = {
+    set: attachments !== undefined && Object.hasOwn(attachments, "ttlHours"),
+    value: attachments?.ttlHours ?? null,
   };
   const mdns = read.config.discovery?.mdns;
   initialChoice = {
@@ -128,6 +149,16 @@ test.afterAll(async () => {
       await admin.request("config.patch", {
         raw: JSON.stringify({
           diagnostics: { enabled: initial.set ? initial.value : null },
+        }),
+        baseHash: read.hash,
+      });
+    }
+    // And so does the number.
+    if (admin && initialNumber && (await currentNumber()) !== initialNumber.value) {
+      const read = await admin.request<ConfigRead>("config.get", {});
+      await admin.request("config.patch", {
+        raw: JSON.stringify({
+          attachments: { ttlHours: initialNumber.set ? initialNumber.value : null },
         }),
         baseHash: read.hash,
       });
@@ -168,7 +199,7 @@ test("F-623: the gateway's whole schema is listed, and only a switch or a choice
   expect(shown.length).toBeGreaterThan(50);
   expect(shown.map((each) => each.path)).toContain(SWITCH);
   for (const each of shown) {
-    expect(["switch", "choice"], each.path).toContain(each.kind);
+    expect(["switch", "choice", "number"], each.path).toContain(each.kind);
     expect(each.secret || each.owner !== null || sensitiveSettingPath(each.path), each.path).toBe(
       false,
     );
@@ -234,5 +265,31 @@ test("F-623: an option of a choice that applies at once is chosen from the part 
     { timeout: 30_000 },
   );
   await expect(control).toContainText(next, { timeout: 30_000 });
+  await page.keyboard.press("Escape");
+});
+
+test("F-623: a number that applies at once is set from the part with Enter and read back", async () => {
+  test.setTimeout(120_000);
+  const before = await currentNumber();
+  const next = before === 48 ? 72 : 48;
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  // Settings may still be open from the check before.
+  if (!(await settings.isVisible())) await page.keyboard.press("ControlOrMeta+,");
+  await settings.getByRole("button", { name: "OpenClaw", exact: true }).click();
+  await settings.getByRole("tab", { name: "All OpenClaw settings" }).click();
+  await settings.getByRole("searchbox", { name: "Search OpenClaw's settings" }).fill(NUMBER);
+  const field = settings.getByTestId(`all-${NUMBER.replace(/\./g, "-")}-control`);
+  await expect(field).toBeVisible({ timeout: 30_000 });
+  await field.fill(String(next));
+  // Typing alone sends nothing.
+  await page.waitForTimeout(500);
+  expect(await currentNumber()).toBe(before);
+  await field.press("Enter");
+  await expect.poll(currentNumber, { timeout: 30_000 }).toBe(next);
+  await expect(settings.getByTestId("settings-foot").getByRole("status")).toContainText(
+    ` is now ${next}.`,
+    { timeout: 30_000 },
+  );
+  await expect(field).toHaveValue(String(next), { timeout: 30_000 });
   await page.keyboard.press("Escape");
 });
