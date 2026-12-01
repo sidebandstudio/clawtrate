@@ -18,6 +18,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { PdfFind } from "./PdfFind.tsx";
+import { PdfStrip } from "./PdfStrip.tsx";
 import type { PdfFindControl } from "./ReaderFind.tsx";
 import { ARTIFACT_WORDS } from "./artifact.ts";
 import { keepPage, keptPage, type PlaceWhere, type Top } from "./read-places.ts";
@@ -45,6 +46,7 @@ import {
   pinchScale,
   scaleOf,
   scrollKeeping,
+  stripShown,
   textLayerTransform,
   type Layout,
   type PageSize,
@@ -79,6 +81,8 @@ export type PdfZoom = {
   place?: { where: PlaceWhere; version: string } | null;
   /** The reader's Find, whose bar the viewer draws over its pages. */
   find?: PdfFindControl | null;
+  /** The reader is in the whole window: a strip of the pages shows beside them, room allowing. */
+  strip?: boolean;
 };
 
 export function PdfPages({
@@ -184,7 +188,15 @@ export function PdfPageList({
   file,
   name,
   sizes,
-  zoom: { zoom, onZoom, onScale, slot = null, place = null, find = null } = OWN_ZOOM,
+  zoom: {
+    zoom,
+    onZoom,
+    onScale,
+    slot = null,
+    place = null,
+    find = null,
+    strip: wholeWindow = false,
+  } = OWN_ZOOM,
 }: {
   file: PdfFile;
   name: string;
@@ -201,6 +213,15 @@ export function PdfPageList({
   const viewerRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   useFillHeight(viewerRef);
+  // The viewer's own width, strip and pages together: whether the strip of pages has room.
+  const [viewerWidth, setViewerWidth] = useState(0);
+  useLayoutEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    const observer = new ResizeObserver(() => setViewerWidth(viewer.clientWidth));
+    observer.observe(viewer);
+    return () => observer.disconnect();
+  }, []);
 
   // What the scroll shows: where it is, and how much room the pages have.
   const [view, setView] = useState({ top: 0, height: 0, width: 0, end: false });
@@ -480,32 +501,37 @@ export function PdfPageList({
         {find && (
           <PdfFind file={file} pages={shown} control={find} scrollerRef={scrollerRef} onGo={go} />
         )}
-        <div
-          className="pdf-scroll"
-          ref={scrollerRef}
-          tabIndex={0}
-          aria-label={`${name}, ${total} pages`}
-          onScroll={onScroll}
-          onKeyDown={onKeyDown}
-          data-testid="pdf-scroll"
-        >
-          <ol className="pdf-pages" style={{ minWidth: layout.width }}>
-            {pages.map((_, index) => (
-              <PdfPage
-                key={index}
-                file={file}
-                number={index + 1}
-                total={total}
-                width={layout.widths[index]!}
-                height={layout.heights[index]!}
-                drawWidth={drawn.layout.widths[index] ?? 0}
-                pixels={plan.get(index) ?? 0}
-                holdText={!textGoes(index, held)}
-                onTextCut={onTextCut}
-                onTextChars={onTextChars}
-              />
-            ))}
-          </ol>
+        <div className="pdf-body">
+          {stripShown(wholeWindow, viewerWidth) && (
+            <PdfStrip file={file} sizes={pages} current={current} onGo={go} />
+          )}
+          <div
+            className="pdf-scroll"
+            ref={scrollerRef}
+            tabIndex={0}
+            aria-label={`${name}, ${total} pages`}
+            onScroll={onScroll}
+            onKeyDown={onKeyDown}
+            data-testid="pdf-scroll"
+          >
+            <ol className="pdf-pages" style={{ minWidth: layout.width }}>
+              {pages.map((_, index) => (
+                <PdfPage
+                  key={index}
+                  file={file}
+                  number={index + 1}
+                  total={total}
+                  width={layout.widths[index]!}
+                  height={layout.heights[index]!}
+                  drawWidth={drawn.layout.widths[index] ?? 0}
+                  pixels={plan.get(index) ?? 0}
+                  holdText={!textGoes(index, held)}
+                  onTextCut={onTextCut}
+                  onTextChars={onTextChars}
+                />
+              ))}
+            </ol>
+          </div>
         </div>
         {/* The page you are on never covers a page: in the head when it has room, else a row here. */}
         {indicatorPlace(view.width) === "head" && slot ? (

@@ -287,6 +287,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_PDF_SEARCH_CHARS` 2,097,152: characters of a handed-over PDF's text a search in it keeps, all its pages together; past them no more pages are read, and the search says which pages it covers
   - `MAX_PDF_TEXT_CHARS` 262,144: characters of one PDF page's text laid over it to select; past them its text is cut, and one sentence says so
   - `MAX_PDF_TEXT_ITEMS` 20,000: text items of one PDF page laid over it to select; past them its text is cut
+  - `MAX_PDF_THUMB_PIXELS` 1,048,576: pixels of all a handed-over PDF's page thumbnails drawn together, in the whole window's strip of pages; past them the thumbnails furthest from the page being read are let go
   - `MAX_PHONE_CODE_LIFE_MS` 660,000: how far ahead a phone code's expiry may be when it is taken, in milliseconds (OpenClaw's codes live 10 minutes)
   - `MAX_PREVIEW_CHARS` 262,144: characters of a handed-over text file the Work pane draws, cut before Markdown or lines are built
   - `MAX_PREVIEW_LINES` 5,000: lines of a handed-over text file the Work pane draws
