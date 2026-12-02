@@ -191,6 +191,8 @@ export function useBotActions({
         op: "section",
         botId: bot.id,
         section: choice.kind === "remove" ? null : choice.name,
+        ...(choice.kind === "existing" && { requireExisting: true }),
+        ...(choice.kind === "remove" && { fromSection: choice.name }),
       };
     } else {
       change = isMove(action) ? move : changeFor(action, bot.id);

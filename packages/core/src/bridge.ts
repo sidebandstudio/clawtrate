@@ -1505,10 +1505,19 @@ function sidebarChange(value: unknown): SidebarChange {
     case "section": {
       const section = change.section;
       if (section !== null && typeof section !== "string") throw new Error("invalid section");
+      if (section === null && change.requireExisting !== undefined)
+        throw new Error("invalid section");
+      const fromSection = change.fromSection;
+      if (fromSection !== undefined && typeof fromSection !== "string")
+        throw new Error("invalid section");
       return {
         op: "section",
         botId: botId(change.botId),
         section: section === null ? null : sectionName(section),
+        ...(change.requireExisting === undefined
+          ? {}
+          : { requireExisting: flag(change.requireExisting) }),
+        ...(fromSection === undefined ? {} : { fromSection: sectionName(fromSection) }),
       };
     }
     default:

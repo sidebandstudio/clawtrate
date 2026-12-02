@@ -711,6 +711,43 @@ describe("moving bots on Home", () => {
     expect(prefsSet(made)).toEqual([]);
   });
 
+  it.each([
+    {
+      choice: "Move to Planning",
+      before: [{ name: "Planning", bots: ["pip"] }],
+      after: [],
+      reason: "That section no longer exists.",
+    },
+    {
+      choice: "Remove from Planning",
+      before: [{ name: "Planning", bots: ["pip", "otto"] }],
+      after: [
+        { name: "Planning", bots: ["pip"] },
+        { name: "Research", bots: ["otto"] },
+      ],
+      reason: "The bot is no longer in that section.",
+    },
+  ])(
+    "F-016: $choice preserves the other device's edit when the first write conflicts",
+    async ({ choice, before, after, reason }) => {
+      const made = await phone({ prefs: { sections: before } });
+      const drawn = await draw(made.client);
+      await choose((await hold(drawn, "bot-otto"))!, "Move to…");
+      const concurrent = { sections: after, order: ["pip", "otto"], rev: 1 };
+      const set = made.gateway.handlers["users.prefs.set"]!;
+      made.gateway.handlers["users.prefs.set"] = (params) => {
+        made.gateway.handlers["users.prefs.set"] = set;
+        made.kept.prefs = concurrent;
+        return set(params);
+      };
+
+      await press(button(drawn, choice));
+      expect(made.kept.prefs).toEqual(concurrent);
+      expect(prefsSet(made)).toHaveLength(1);
+      expect(textOf(one(drawn, "task-notice-text"))).toContain(reason);
+    },
+  );
+
   it("F-624: a VoiceOver move retries a conflict without losing another device's changes", async () => {
     const made = await phone({ prefs: { pins: [], sections: [], hidden: [], order: [] } });
     const set = made.gateway.handlers["users.prefs.set"]!;
