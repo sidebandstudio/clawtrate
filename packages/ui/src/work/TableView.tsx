@@ -33,6 +33,8 @@ import {
   type CellRange,
 } from "./table-copy.ts";
 import { filterRows, nextSort, NO_ROWS, rowCount, sortRows, type Sort } from "./table-order.ts";
+import { columnKinds, firstChoice, type ChartChoice } from "./chart.ts";
+import { TableChart } from "./TableChart.tsx";
 import "./table-view.css";
 
 /** Said after the range's size when the reader shows only part of the file. */
@@ -62,6 +64,18 @@ export function TableView({
   const width = table.columns;
   const body = useMemo(() => table.rows.slice(1), [table]);
   const [sort, setSort] = useState<Sort>(null);
+  // The table, or the chart drawn from the rows it shows (F-640): the choice is kept while the
+  // file is open, each column's kind read from all the rows, so a filter never changes what
+  // a column may be.
+  const [seen, setSeen] = useState<"table" | "chart">("table");
+  const kinds = useMemo(() => columnKinds(body, width), [body, width]);
+  const [choice, setChoice] = useState<ChartChoice | null>(() => firstChoice(kinds));
+  const tableTabRef = useRef<HTMLButtonElement>(null);
+  // Escape in the chart with nothing to clear: back to the table, focus on its tab.
+  const leaveChart = () => {
+    setSeen("table");
+    queueMicrotask(() => tableTabRef.current?.focus());
+  };
   const [query, setQuery] = useState("");
   /** The cell that holds the table's one tab stop; row -1 is the heading's. */
   const [active, setActive] = useState<CellAt>({ row: -1, column: 0 });
@@ -336,6 +350,21 @@ export function TableView({
             spellCheck={false}
           />
         </label>
+        <div className="seg table-seen" role="tablist" aria-label="See as">
+          {(["table", "chart"] as const).map((each) => (
+            <button
+              key={each}
+              ref={each === "table" ? tableTabRef : undefined}
+              type="button"
+              role="tab"
+              aria-selected={seen === each}
+              onClick={() => setSeen(each)}
+              data-testid={`table-seen-${each}`}
+            >
+              {each === "table" ? "Table" : "Chart"}
+            </button>
+          ))}
+        </div>
         <span className="table-count" role="status" aria-live="polite">
           {rowCount(shown.length, body.length, query !== "", partial)}
         </span>
@@ -369,7 +398,18 @@ export function TableView({
           )}
         </div>
       </div>
-      <div className="table-area" ref={gridRef}>
+      {seen === "chart" && (
+        <TableChart
+          head={head}
+          rows={shownRows}
+          kinds={kinds}
+          choice={choice}
+          onChoice={setChoice}
+          name={name}
+          onLeave={leaveChart}
+        />
+      )}
+      <div className="table-area" ref={gridRef} hidden={seen === "chart"}>
         <div
           className="table-grid"
           data-more-left={more.left || undefined}

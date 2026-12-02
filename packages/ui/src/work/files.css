@@ -90,7 +90,8 @@
   cursor: pointer;
 }
 
-.seg button[aria-selected="true"] {
+.seg button[aria-selected="true"],
+.seg button[aria-checked="true"] {
   background: var(--bg-raised);
   box-shadow: var(--shadow-button);
   color: var(--text);
