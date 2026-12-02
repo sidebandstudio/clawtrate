@@ -45,6 +45,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { shownSource } from "../markdown.ts";
+import type { ChatShownRow } from "../presentation/questions.ts";
 import {
   CUT_WORDS,
   messageOf,
@@ -421,34 +422,39 @@ export function useMessageActions({
   return {
     env,
     threads,
-    thread: thread && thread.visit === visit && !left && !covered && (
-      <ReplyThread
-        messageId={thread.id}
-        thread={threads.get(thread.id)}
-        botName={botName}
-        connected={connection.status === "connected"}
-        hasMore={transcript?.hasMore ?? false}
-        prepareRead={(id, text, key) => {
-          const read = prepareRead(id, text, key);
-          return read && "read" in read ? read : null;
-        }}
-        onClose={() => setThread(null)}
-        onReply={
-          writes
-            ? (target) => {
-                if (
-                  latest.current.visit !== visit ||
-                  !env?.writable() ||
-                  !messageAtPress(target.messageId, undefined)
-                )
-                  return;
-                env.reply(target);
-                setThread(null);
-              }
-            : null
-        }
-      />
-    ),
+    renderThread: (rows: readonly ChatShownRow[]) =>
+      thread &&
+      thread.visit === visit &&
+      !left &&
+      !covered && (
+        <ReplyThread
+          chatRows={rows}
+          messageId={thread.id}
+          thread={threads.get(thread.id)}
+          botName={botName}
+          connected={connection.status === "connected"}
+          hasMore={transcript?.hasMore ?? false}
+          prepareRead={(id, text, key) => {
+            const read = prepareRead(id, text, key);
+            return read && "read" in read ? read : null;
+          }}
+          onClose={() => setThread(null)}
+          onReply={
+            writes
+              ? (target) => {
+                  if (
+                    latest.current.visit !== visit ||
+                    !env?.writable() ||
+                    !messageAtPress(target.messageId, undefined)
+                  )
+                    return;
+                  env.reply(target);
+                  setThread(null);
+                }
+              : null
+          }
+        />
+      ),
     /** The message the composer replies to, where the connection writes. */
     replying: writes && replying && replying.draft === here() ? replying.target : null,
     /** A reply went into the outbox as this message, naming what was chosen as Send was pressed. */

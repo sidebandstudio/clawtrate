@@ -1412,6 +1412,33 @@ describe("touching and holding a message on iPhone (#54)", () => {
     expect(textOf(one(drawn, "thread-outgoing"))).toBe("Keep my draft");
   });
 
+  it("F-067: an error shown as a card gains no browser link when opened from a reply", async () => {
+    const reason = "Read the [status page](https://example.com/status).";
+    const { client } = await opened({
+      rows: [
+        HISTORY[0],
+        {
+          role: "assistant",
+          content: [{ type: "text", text: reason }],
+          stopReason: "error",
+          errorMessage: reason,
+          __openclaw: { id: "failed", seq: 2, runId: "failed-run" },
+        },
+        {
+          role: "user",
+          content: "What happened?",
+          __openclaw: { id: "follow", seq: 3, replyToId: "failed" },
+        },
+      ],
+    });
+    const drawn = await draw(client);
+    expect(all(drawn, "turn-bot")).toHaveLength(0);
+    await press(one(drawn, "reply-quote"));
+    const parent = one(drawn, "thread-parent");
+    expect(parent.findAllByProps({ accessibilityRole: "link" })).toHaveLength(0);
+    expect(textOf(parent)).toContain(reason);
+  });
+
   it("F-067: a bot reply with two text blocks counts once and replies without IDs stay separate", async () => {
     const delivery = { replyToId: "b1" };
     const { client } = await opened({

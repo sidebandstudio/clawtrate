@@ -1831,7 +1831,7 @@ export function Chat({
         </ScrollView>
       )}
       {actions.sheet}
-      {actions.thread}
+      {actions.renderThread(rows)}
     </SafeAreaView>
   );
 

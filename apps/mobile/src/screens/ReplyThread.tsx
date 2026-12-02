@@ -19,6 +19,7 @@ import {
 } from "../presentation/reply-thread.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
+import type { ChatShownRow } from "../presentation/questions.ts";
 import type { ReplyTarget } from "../presentation/message-actions.ts";
 
 // One expanded message at a time. The same guarded whole read serves Copy and Select Text.
@@ -83,6 +84,7 @@ function Message({
 }
 
 export function ReplyThread({
+  chatRows,
   messageId,
   thread,
   botName,
@@ -92,6 +94,7 @@ export function ReplyThread({
   onReply,
   onClose,
 }: {
+  chatRows: readonly ChatShownRow[];
   messageId: string;
   thread: Thread | undefined;
   botName: string;
@@ -110,6 +113,11 @@ export function ReplyThread({
     read: WholeRead;
     result: { text: string; failure?: string } | null;
   } | null>(null);
+  // Chat can replace an assistant text block with a failure card. Only its actual bubbles offer links.
+  const botBubbles = new Map<string, string>();
+  for (const row of chatRows) {
+    if (row.kind === "bot") botBubbles.set(row.id, row.text);
+  }
   const line = (row: ThreadRow, testID: string) => {
     const { text, files, shortened } = threadRowWords(row, redact, redactExcerpt);
     const block = row.block === undefined ? undefined : row.item.blocks[row.block];
@@ -143,7 +151,7 @@ export function ReplyThread({
           author={author(row)}
           role={row.item.role === "user" ? "user" : "assistant"}
           text={body}
-          markdown={row.item.role === "assistant" && !whole}
+          markdown={row.item.role === "assistant" && !whole && botBubbles.get(row.key) === body}
           files={files}
           note={note}
         />
