@@ -142,7 +142,8 @@ const numberOf = (text: string): number =>
 /**
  * A number's field: the current number, and Set beside it once the field differs. Typing sends
  * nothing; Enter or Set sends; Escape, or leaving the field without either, puts the shown number
- * back. The schema's range is said beside it.
+ * back, and so does a read that shows the setting with another value. The schema's range is said
+ * beside it.
  */
 function NumberField({
   id,
@@ -159,6 +160,14 @@ function NumberField({
 }) {
   const shown = value === null ? "" : String(value);
   const [draft, setDraft] = useState<string | null>(null);
+  // A draft is typed over the value its row was read with, and Enter or Set sends it as typed over
+  // the row's newest read (#1485): when a read shows another value, the draft goes.
+  const read = `${String(row.set)} ${String(row.value)}`;
+  const [draftOver, setDraftOver] = useState(read);
+  if (draftOver !== read) {
+    setDraftOver(read);
+    setDraft(null);
+  }
   const text = draft ?? shown;
   const changed = draft !== null && draft !== shown;
   const range = rangeWords(row.check);
