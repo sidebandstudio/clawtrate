@@ -1,4 +1,5 @@
 import ExpoModulesCore
+import PDFKit
 import QuickLook
 import QuickLookThumbnailing
 import UniformTypeIdentifiers
@@ -29,7 +30,13 @@ public final class ClawtratePreviewModule: Module {
       guard QLPreviewController.canPreview(copy.url as NSURL) else {
         return promise.resolve("unsupported")
       }
-      let preview = DocumentController(copy: copy, time: time)
+      let preview: UIViewController
+      if copy.url.pathExtension.lowercased() == "pdf",
+        let document = PDFDocument(url: copy.url), !document.isLocked, document.pageCount > 0 {
+        preview = PDFReaderController(document: document, url: copy.url)
+      } else {
+        preview = DocumentController(copy: copy)
+      }
       let navigation = PreviewNavigationController(rootViewController: preview)
       navigation.modalPresentationStyle = .fullScreen
       navigation.onEnd = { [weak self] shown in
@@ -37,12 +44,12 @@ public final class ClawtratePreviewModule: Module {
         self?.activeID = nil
         promise.resolve(shown ? "closed" : "no-screen")
       }
-      preview.closePreview = { [weak navigation] in navigation?.close() }
+      navigation.installControls(for: preview, copy: copy, time: time)
       self.activeID = id
       self.active = navigation
       presenter.present(navigation, animated: !UIAccessibility.isReduceMotionEnabled) { [weak navigation] in
         navigation?.didPresent()
-        preview.focusControls()
+        UIAccessibility.post(notification: .screenChanged, argument: preview.navigationItem.leftBarButtonItem)
       }
     }.runOnQueue(.main)
 
@@ -127,15 +134,10 @@ private final class DocumentItem: NSObject, QLPreviewItem {
 
 private final class DocumentController: QLPreviewController, QLPreviewControllerDataSource,
   QLPreviewControllerDelegate {
-  let copy: PreviewCopy
   let item: DocumentItem
-  let time: String?
-  var closePreview: (() -> Void)?
 
-  init(copy: PreviewCopy, time: String?) {
-    self.copy = copy
+  init(copy: PreviewCopy) {
     self.item = DocumentItem(url: copy.url)
-    self.time = time
     super.init(nibName: nil, bundle: nil)
     dataSource = self
     delegate = self
@@ -146,33 +148,6 @@ private final class DocumentController: QLPreviewController, QLPreviewController
   override func viewDidLoad() {
     super.viewDidLoad()
     edgesForExtendedLayout = []
-    let close = UIBarButtonItem(title: "Close", style: .plain, target: self, action: #selector(closeTapped))
-    close.accessibilityIdentifier = "document-preview-close"
-    navigationItem.leftBarButtonItem = close
-    let info = UIBarButtonItem(image: UIImage(systemName: "info.circle"), style: .plain,
-                               target: self, action: #selector(showInfo))
-    info.accessibilityLabel = "File information"
-    info.accessibilityIdentifier = "document-preview-info"
-    navigationItem.rightBarButtonItems = (navigationItem.rightBarButtonItems ?? []) + [info]
-  }
-
-  @objc private func closeTapped() { closePreview?() }
-
-  func focusControls() {
-    UIAccessibility.post(notification: .screenChanged, argument: navigationItem.leftBarButtonItem)
-  }
-
-  override func accessibilityPerformEscape() -> Bool {
-    closeTapped()
-    return true
-  }
-
-  @objc private func showInfo() {
-    let size = ByteCountFormatter.string(fromByteCount: Int64(copy.size), countStyle: .file)
-    let details = [copy.url.lastPathComponent, size, time].compactMap { $0 }.joined(separator: "\n")
-    let info = UIAlertController(title: "File information", message: details, preferredStyle: .alert)
-    info.addAction(UIAlertAction(title: "Done", style: .default))
-    present(info, animated: !UIAccessibility.isReduceMotionEnabled)
   }
 
   func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
@@ -193,6 +168,75 @@ private final class DocumentController: QLPreviewController, QLPreviewController
   ) -> Bool { false }
 }
 
+private final class PDFReaderController: UIViewController, PDFViewDelegate {
+  private let pdf = PDFView()
+  private let url: URL
+
+  init(document: PDFDocument, url: URL) {
+    self.url = url
+    super.init(nibName: nil, bundle: nil)
+    title = "PDF"
+    pdf.displayMode = .singlePageContinuous
+    pdf.displayDirection = .vertical
+    pdf.pageBreakMargins = UIEdgeInsets(top: 0, left: 0, bottom: 4, right: 0)
+    pdf.document = document
+    pdf.delegate = self
+    pdf.isFindInteractionEnabled = true
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    edgesForExtendedLayout = []
+    view.backgroundColor = .systemBackground
+    pdf.backgroundColor = .systemBackground
+    view.addSubview(pdf)
+    let find = UIBarButtonItem(barButtonSystemItem: .search, target: self, action: #selector(findText))
+    let share = UIBarButtonItem(barButtonSystemItem: .action, target: self, action: #selector(shareFile(_:)))
+    share.accessibilityLabel = "Share"
+    toolbarItems = [find, UIBarButtonItem(systemItem: .flexibleSpace), share]
+    navigationController?.setToolbarHidden(false, animated: false)
+    NotificationCenter.default.addObserver(self, selector: #selector(scaleChanged),
+                                           name: .PDFViewScaleChanged, object: pdf)
+  }
+
+  @objc private func scaleChanged() { view.setNeedsLayout() }
+
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    let bounds = view.safeAreaLayoutGuide.layoutFrame
+    guard bounds.width > 0, bounds.height > 0 else { return }
+    if pdf.bounds.width != bounds.width {
+      pdf.frame = bounds
+      pdf.autoScales = true
+      pdf.layoutIfNeeded()
+    }
+    // PDFKit centers a short document vertically. Give it only the height of its
+    // pages at the current zoom, up to the full viewport for scrolling.
+    if let pages = pdf.documentView {
+      let height = ceil(pdf.convert(pages.bounds, from: pages).height)
+      if height > 0 {
+        pdf.frame = CGRect(origin: bounds.origin,
+                           size: CGSize(width: bounds.width, height: min(height, bounds.height)))
+      }
+    }
+  }
+
+  @objc private func findText() {
+    pdf.findInteraction.presentFindNavigator(showingReplace: false)
+  }
+
+  @objc private func shareFile(_ sender: UIBarButtonItem) {
+    let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    sheet.popoverPresentationController?.barButtonItem = sender
+    present(sheet, animated: !UIAccessibility.isReduceMotionEnabled)
+  }
+
+  // Keep links in a handed-over file from opening another app.
+  func pdfViewWillClick(onLink sender: PDFView, with url: URL) {}
+}
+
 private final class PreviewNavigationController: UINavigationController {
   var onEnd: ((Bool) -> Void)?
   private var shown = false
@@ -208,12 +252,35 @@ private final class PreviewNavigationController: UINavigationController {
     navigationBar.scrollEdgeAppearance = appearance
   }
 
+  func installControls(for reader: UIViewController, copy: PreviewCopy, time: String?) {
+    reader.loadViewIfNeeded()
+    let close = UIBarButtonItem(title: "Close", style: .plain, target: self, action: #selector(close))
+    close.accessibilityIdentifier = "document-preview-close"
+    reader.navigationItem.leftBarButtonItem = close
+    let info = UIBarButtonItem(image: UIImage(systemName: "info.circle"), primaryAction: UIAction {
+      [weak reader] _ in
+      let size = ByteCountFormatter.string(fromByteCount: Int64(copy.size), countStyle: .file)
+      let details = [copy.url.lastPathComponent, size, time].compactMap { $0 }.joined(separator: "\n")
+      let alert = UIAlertController(title: "File information", message: details, preferredStyle: .alert)
+      alert.addAction(UIAlertAction(title: "Done", style: .default))
+      reader?.present(alert, animated: !UIAccessibility.isReduceMotionEnabled)
+    })
+    info.accessibilityLabel = "File information"
+    info.accessibilityIdentifier = "document-preview-info"
+    reader.navigationItem.rightBarButtonItems = (reader.navigationItem.rightBarButtonItems ?? []) + [info]
+  }
+
+  override func accessibilityPerformEscape() -> Bool {
+    close()
+    return true
+  }
+
   func didPresent() {
     shown = true
     if closing { dismissPreview() }
   }
 
-  func close() {
+  @objc func close() {
     if closing { return }
     closing = true
     if shown { dismissPreview() }

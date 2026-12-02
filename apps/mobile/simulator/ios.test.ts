@@ -3880,7 +3880,21 @@ describe("the iOS app", () => {
         notSee("reviews-draft.*"),
       ]);
       await shoot("pdf-reader");
+      const at = await layout("Lake loop review");
+      const line = at.get("Lake loop review")![0]!;
+      const closeButton = at.get(close.id)![0]!;
+      const infoButton = at.get(info.id)![0]!;
+      // The fixture is 300 PDF points wide. Its first 14-point line has a baseline
+      // 80 points below the paper's top edge. Allow for font metrics and the bar's inset.
+      const width = infoButton.x2 + closeButton.x1;
+      const gap = line.y1 - closeButton.y2 - (70 * width) / 300;
+      expect(gap).toBeGreaterThan(-12);
+      expect(gap).toBeLessThan(32);
       await steps("preview-file-info-and-return", [
+        tap("Share"),
+        waitFor("Save to Files", SHARE_SHEET_MS),
+        waitFor("reviews-draft", SHARE_SHEET_MS),
+        ...tapUntilGone({ point: "75%,11%" }, "Save to Files", "Close the reader’s share sheet"),
         tap(info),
         waitFor("Done"),
         see("(?s).*reviews-draft\\.pdf.*"),
