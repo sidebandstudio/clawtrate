@@ -7,9 +7,10 @@
 // Back finds its query, scope, results and scroll as they were; so does a chat under the task its
 // Messaged card opened, so Back finds it where it was, the card still open.
 
-import type { ConnectionError } from "@clawtrate/core";
+import { gatewayStamp, sameStamp, type ConnectionError } from "@clawtrate/core";
 import { canWrite } from "../../../packages/ui/src/access.ts";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { sendSetup, type SetupAsk } from "../../../packages/ui/src/bots/setup-ask.ts";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   ActivityIndicator,
   AppState,
@@ -86,7 +87,7 @@ function useMinuteClock(): number {
 
 function Screens() {
   const state = useClawtrateState();
-  const { gateways, reads, setupCodes } = useRuntime();
+  const { client, gateways, reads, send, setupCodes } = useRuntime();
   const entries = useSyncExternalStore(gateways.store.subscribe, gateways.store.entries);
   const gatewayStatus = useGatewayStatus();
   const [adding, setAdding] = useState(false);
@@ -102,6 +103,8 @@ function Screens() {
   const [codeProblem, setCodeProblem] = useState<SetupCodeProblem | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [newBotOpen, setNewBotOpen] = useState(false);
+  const [setupAsk, setSetupAsk] = useState<SetupAsk | null>(null);
+  const takenAsks = useRef(new WeakSet<SetupAsk>());
   const botDraft = useNewBotDraft(state.connection.gatewayId);
   const settingsInBar = useVerticalBar(settingsOpen);
   const [mismatch, setMismatch] = useState<ConnectionError | null>(null);
@@ -151,6 +154,7 @@ function Screens() {
     setAddressOpen(true);
     setSettingsOpen(false);
     setNewBotOpen(false);
+    setSetupAsk(null);
     setRoute(HOME);
     setKeptBot(null);
     setSearching(false);
@@ -621,6 +625,24 @@ function Screens() {
     (shown.name === "task" || (shown.name === "new" && shown.key !== null)) &&
     bot &&
     task;
+  const setup =
+    task?.isMain && setupAsk?.botId === bot?.id && sameStamp(setupAsk?.stamp, state.connection)
+      ? setupAsk
+      : null;
+  const askSetup = (key: string, ask: SetupAsk) => {
+    if (ask.state === "sending" || takenAsks.current.has(ask)) return;
+    const now = client.store.get().connection;
+    takenAsks.current.add(ask);
+    if (!sameStamp(ask.stamp, now)) {
+      setSetupAsk((current) => (current === ask ? { ...ask, state: "unasked" } : current));
+      return;
+    }
+    const sending: SetupAsk = { ...ask, state: "sending" };
+    setSetupAsk(sending);
+    void sendSetup(ask, key, gatewayStamp(now), send).then((next) =>
+      setSetupAsk((current) => (current === sending ? next : current)),
+    );
+  };
   const chat =
     show.chat === "task" && shown.name === "new" && !shown.key && bot ? (
       <SwipeBack page={`new:${bot.id}`} left={chatLeft} onBack={onChatBack} preview={chatPreview}>
@@ -649,6 +671,7 @@ function Screens() {
         at={searchAt?.key === task.key ? searchAt : null}
         arrive={arrive?.key === task.key ? arrive : null}
         onOpenTask={openFromMessage}
+        setupAsk={setup ? { state: setup.state, ask: () => askSetup(task.key, setup) } : null}
         onTasks={
           task.isMain && !split
             ? () => {
@@ -829,8 +852,9 @@ function Screens() {
           state={state}
           draftState={botDraft}
           onClose={() => setNewBotOpen(false)}
-          onCreated={(botId) => {
+          onCreated={(botId, ask) => {
             setNewBotOpen(false);
+            setSetupAsk(ask ?? null);
             openBot(botId);
           }}
         />

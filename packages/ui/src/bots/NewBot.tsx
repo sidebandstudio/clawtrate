@@ -26,6 +26,7 @@ import {
   CREATE_AND_SET_UP,
   JOB_EXAMPLE,
   jobGiven,
+  JOB_PROMPT,
   setupAskFor as setupFor,
   type SetupAsk,
 } from "./setup-ask.ts";
@@ -1063,7 +1064,7 @@ export function NewBot({
           }}
         />
         <label className="b-label b-job-label" htmlFor="b-job">
-          What is it for?
+          {JOB_PROMPT}
         </label>
         <textarea
           ref={jobRef}

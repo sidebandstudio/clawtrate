@@ -1,6 +1,7 @@
 import {
   INSTRUCTION_FILES,
   ROOT_MEMORY,
+  sameStamp,
   type Bot,
   type ClawtrateState,
   type GatewayStamp,
@@ -14,6 +15,7 @@ import { levelWord } from "../../../../packages/ui/src/bots/words.ts";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
 import { Avatar } from "../components/Avatar.tsx";
+import { BotJob } from "../components/BotJob.tsx";
 import { ChevronIcon } from "../components/icons.tsx";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
@@ -320,6 +322,8 @@ export function BotProfile({
               active={visible && detail === null}
             />
             <ScrollView
+              automaticallyAdjustKeyboardInsets
+              keyboardShouldPersistTaps="handled"
               contentContainerStyle={content}
               refreshControl={
                 <RefreshControl refreshing={pull} onRefresh={refresh} tintColor={c["text-muted"]} />
@@ -340,6 +344,20 @@ export function BotProfile({
                   />
                 )}
               </View>
+              <BotJob
+                key={scope}
+                bot={bot}
+                connection={state.connection}
+                scope={scope}
+                load={() =>
+                  ask("job", async () => {
+                    const result = await send({ type: "readBotJob", botId: bot.id });
+                    if (!sameStamp(stamp, result.stamp))
+                      throw new Error("The bot profile's connection changed.");
+                    return result;
+                  })
+                }
+              />
               <View style={{ gap: gap }}>
                 <Row name="Routines" onPress={onRoutines} id="profile-routines" />
                 <Row name="Usage" onPress={onUsage} id="profile-usage" />
