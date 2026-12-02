@@ -611,6 +611,108 @@
   white-space: pre;
 }
 
+/* A comparison's lines (F-638): wrapped by default, each long line inside its row with its
+   number and its sign at the row's first line; unwrapped, one sideways scroll for the whole
+   comparison, the numbers and signs kept in view, and a fade at an edge with more past it. */
+.compare-scroll {
+  position: relative;
+  min-width: 0;
+}
+
+.compare-scroll::before,
+.compare-scroll::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  width: 28px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+
+.compare-scroll::before {
+  left: 48px; /* past the pinned numbers and signs */
+  background: linear-gradient(to right, var(--bg-bubble), transparent);
+}
+
+.compare-scroll::after {
+  right: 0;
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background: linear-gradient(to left, var(--bg-bubble), transparent);
+}
+
+.compare-scroll[data-more-left]::before,
+.compare-scroll[data-more-right]::after {
+  opacity: 1;
+}
+
+.compare-lines {
+  overflow-x: auto;
+}
+
+.compare-lines[data-wrap] {
+  overflow-x: hidden;
+}
+
+/* Unwrapped, the rows are as wide as the widest of them (and never narrower than the list): every
+   row is the full scrollable width, so a short row's pinned number and sign have room to stay. */
+.compare-lines:not([data-wrap]) .compare-rows {
+  width: max-content;
+  min-width: 100%;
+}
+
+/* A chunk of rows far from the view isn't laid out or drawn, and keeps the size it last had:
+   a chunk is taller than the view, so the one being read never flips in and out of being drawn. */
+.compare-chunk {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 2000px;
+}
+
+/* A folded stretch's words stay in view too, as the numbers do. */
+.compare-fold-words {
+  position: sticky;
+  left: 12px;
+  z-index: 3; /* over the left edge's fade */
+}
+
+.compare-lines .diff-line {
+  min-width: 0;
+}
+
+.compare-lines[data-wrap] .lc {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The numbers and signs are pinned in both modes: wrapped there is nothing to scroll, and
+   turning wrapping off changes no more than the text's own layout. */
+.compare-lines .diff-line .ln,
+.compare-lines .diff-line .sign {
+  position: sticky;
+  z-index: 1;
+  background: var(--bg-bubble);
+}
+
+.compare-lines .diff-line .ln {
+  left: 0;
+}
+
+.compare-lines .diff-line .sign {
+  left: 30px;
+}
+
+.compare-lines .diff-line[data-kind="add"] :is(.ln, .sign) {
+  background: linear-gradient(var(--diff-add), var(--diff-add)), var(--bg-bubble);
+}
+
+.compare-lines .diff-line[data-kind="del"] :is(.ln, .sign) {
+  background: linear-gradient(var(--diff-del), var(--diff-del)), var(--bg-bubble);
+}
+
 /* Two handed-over files compared (F-638, ReaderCompare.tsx): the files to choose from, then the
    lines in the diff's own look. A changed word is struck through or underlined as well as
    tinted, so a change never rests on colour alone. */
