@@ -191,6 +191,23 @@ const under = (element: HTMLElement | null): Point => {
   return rect ? { x: rect.right - MENU_WIDTH, y: rect.bottom + 4 } : { x: 8, y: 8 };
 };
 
+/** Whether a key or a context menu event comes from inside a picture's open menu. */
+const inMenu = (event: { target: EventTarget }) =>
+  event.target instanceof Element && event.target.closest(".picture-menu") !== null;
+
+/**
+ * Where focus goes back to in the large view `view` as its menu closes: `from`, what had focus as
+ * the menu opened, while it is still one of the view's own buttons that Tab reaches; else Close.
+ */
+const backInView = (view: HTMLElement | null, from: Element | null) =>
+  from instanceof HTMLButtonElement &&
+  from.isConnected &&
+  !from.disabled &&
+  from.tabIndex >= 0 &&
+  view?.contains(from)
+    ? from
+    : view?.querySelector<HTMLElement>(".picture-viewer-close");
+
 /** The picture's menu, at `at`, kept inside the window, over everything (the view included). */
 function PictureMenu({
   at,
@@ -230,6 +247,7 @@ export function PictureViewer({
   onMenu,
   menu,
   announcer,
+  view,
 }: {
   url?: string;
   /** Instead of a picture, an element of a given size, zoomed as one: a deck's slide (F-652). */
@@ -243,6 +261,8 @@ export function PictureViewer({
   /** The menu while it is open, and the line that says what an item did. */
   menu?: ReactNode;
   announcer?: ReactNode;
+  /** Set to the view's element while it is open. */
+  view?: RefObject<HTMLDivElement | null>;
 }) {
   const close = useRef<HTMLButtonElement>(null);
   const more = useRef<HTMLButtonElement>(null);
@@ -282,8 +302,10 @@ export function PictureViewer({
         at === -1 ? null : stops[(at + (event.shiftKey ? -1 : 1) + stops.length) % stops.length];
       (next ?? close.current)?.focus();
     } else if (onMenu && asksForMenu(event)) {
+      // Asked again from inside the open menu, it stays as it is, with its focused item and what it
+      // was opened from; the browser's own menu never opens.
       event.preventDefault();
-      onMenu(under(more.current), more.current);
+      if (!inMenu(event)) onMenu(under(more.current), more.current);
     } else if (plainKey(event)) {
       const { handled, step } = zoom.onKey(event.key);
       if (handled || (step && onStep)) event.preventDefault();
@@ -299,7 +321,13 @@ export function PictureViewer({
       // A click on the picture keeps focus inside, so Escape still closes it.
       tabIndex={-1}
       data-testid="picture-viewer"
+      ref={view}
       onKeyDown={onKey}
+      onContextMenu={(event) => {
+        // Windows sends the Menu key's own context menu event as the key comes up, at the item the
+        // menu opened on: the browser's menu never opens over the picture's.
+        if (inMenu(event)) event.preventDefault();
+      }}
     >
       {/* The backdrop is for a pointer; Close is the named way out. */}
       <div className="picture-viewer-scrim" aria-hidden="true" onClick={onClose} />
@@ -443,8 +471,9 @@ export function OpenablePicture({
   // The menu and More only once the picture has decoded: its items draw from what is shown.
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const loaded = loadedUrl === url;
-  /** What had focus as the menu opened. */
+  /** What had focus as the menu opened, and the large view while it is open. */
   const menuFrom = useRef<Element | null>(null);
+  const view = useRef<HTMLDivElement>(null);
   const closeMenu = useCallback(
     (refocus: boolean) => {
       setMenu(null);
@@ -452,8 +481,7 @@ export function OpenablePicture({
       // or else to Close, which takes the focus a click on the picture gave the view.
       if (refocus)
         (open
-          ? (menuFrom.current?.closest<HTMLElement>(".picture-viewer button") ??
-            document.querySelector<HTMLElement>(".picture-viewer-close"))
+          ? backInView(view.current, menuFrom.current)
           : inPane
             ? stop.current
             : button.current
@@ -513,6 +541,7 @@ export function OpenablePicture({
       onMenu={loaded ? openMenu : undefined}
       menu={shownMenu}
       announcer={announcer}
+      view={view}
       onClose={() => {
         setMenu(null);
         setOpen(false);

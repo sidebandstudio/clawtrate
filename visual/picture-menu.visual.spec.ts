@@ -219,6 +219,48 @@ test.describe("a picture's menu", () => {
     await expect(picture(page, MINE)).toBeFocused();
   });
 
+  test("#1572: Shift+F10 or the Menu key inside the menu opened from More changes nothing there, and focus still goes back to More", async ({
+    page,
+  }) => {
+    await open(page, "pictures-sent");
+    await drawn(page, MINE);
+    // Each context menu event the page sees, true where it left the browser's own menu to open.
+    await page.evaluate(() => {
+      const seen: boolean[] = [];
+      (window as unknown as { browserMenus: boolean[] }).browserMenus = seen;
+      window.addEventListener("contextmenu", (event) => seen.push(!event.defaultPrevented));
+    });
+    const browserMenus = () =>
+      page.evaluate(() => (window as unknown as { browserMenus: boolean[] }).browserMenus);
+    await picture(page, MINE).focus();
+    await page.keyboard.press("Enter");
+    const view = viewer(page, MINE);
+    const more = view.getByRole("button", { name: "More" });
+    await expect(view.getByRole("button", { name: "Fit" })).toBeVisible();
+    // Tab to More, past Fit and Actual size.
+    for (let press = 0; press < 3; press++) await page.keyboard.press("Tab");
+    await expect(more).toBeFocused();
+    let saved = 0;
+    for (const key of ["Shift+F10", "ContextMenu"]) {
+      for (const end of ["Escape", "Save image…"]) {
+        await page.keyboard.press("Enter");
+        await page.keyboard.press("ArrowDown");
+        await expect(item(page, MINE, "Save image…")).toBeFocused();
+        // Asked again inside it: the same menu, its item still focused, no browser menu.
+        await page.keyboard.press(key);
+        await expect(menu(page, MINE)).toHaveCount(1);
+        await expect(items(page, MINE)).toHaveText(ALL.slice(1));
+        await expect(item(page, MINE, "Save image…")).toBeFocused();
+        expect(await browserMenus()).not.toContain(true);
+        await page.keyboard.press(end === "Escape" ? "Escape" : "Enter");
+        if (end !== "Escape")
+          await expect.poll(async () => (await host(page)).saved.length).toBe(++saved);
+        await expect(menu(page, MINE)).toHaveCount(0);
+        await expect(more).toBeFocused();
+      }
+    }
+  });
+
   test("#1385: the menu's keys are the app's menus' keys, and Open opens the view", async ({
     page,
   }) => {
