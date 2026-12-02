@@ -50,6 +50,44 @@ export const linesWhere = (first: number, last: number): string =>
 export const pagesWhere = (first: number, last: number): string =>
   first === last ? `page ${first}` : `pages ${first}–${last}`;
 
+/** Characters of a sheet's name a cells passage carries; a sheet's own name is at most 31. */
+export const MAX_QUOTE_SHEET_CHARS = 31;
+
+/**
+ * Where a passage of a table's cells is. Its rows by the file's own count ("rows 3–5", the heading
+ * row 1) only while `rows` says the table shows the file's rows in the file's order; otherwise how
+ * many rows, as they are shown ("3 rows as shown, sorted"), so a place the file doesn't have is
+ * never given. A sheet is named first, its name on one line, without commas or colons.
+ */
+export function cellsWhere(where: {
+  sheet?: string | null | undefined;
+  rows: { first: number; last: number } | { count: number; filtered: boolean; sorted: boolean };
+}): string {
+  const sheet = (where.sheet ?? "")
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f,:"]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, MAX_QUOTE_SHEET_CHARS)
+    .trim();
+  const { rows } = where;
+  let place: string;
+  if ("first" in rows)
+    place = rows.first === rows.last ? `row ${rows.first}` : `rows ${rows.first}–${rows.last}`;
+  else {
+    const how =
+      rows.filtered && rows.sorted
+        ? "filtered and sorted"
+        : rows.filtered
+          ? "filtered"
+          : rows.sorted
+            ? "sorted"
+            : null;
+    place = `${rows.count} ${rows.count === 1 ? "row" : "rows"}${how ? ` as shown, ${how}` : ""}`;
+  }
+  return sheet ? `sheet ${sheet}, ${place}` : place;
+}
+
 // Control characters other than a tab and a line break, which the gateway takes out anyway.
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
@@ -127,7 +165,7 @@ export function quotedMessage(quotes: readonly Quote[], words: string, command =
 }
 
 const HEAD =
-  /^> Quoting "(.+)"(?:, ((?:lines?|pages?) \d+(?:–\d+)?))?(, cut to its first [\d,]+ characters)?:$/;
+  /^> Quoting "(.+)"(?:, ((?:lines?|pages?) \d+(?:–\d+)?|(?:sheet [^,:]+, )?(?:rows? \d+(?:–\d+)?|\d+ rows?(?: as shown, (?:filtered and sorted|filtered|sorted))?)))?(, cut to its first [\d,]+ characters)?:$/;
 
 /**
  * A message's command, passages and the person's words, read back from its text as

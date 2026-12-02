@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { goesUnmarked } from "../src/send-marker.ts";
 import {
+  cellsWhere,
   firstWords,
   linesWhere,
   MAX_QUOTE_CHARS,
@@ -166,5 +167,51 @@ describe("the form a passage is sent in", () => {
       quotes: [],
       words: "/skill summarize\n\nWhy?",
     });
+  });
+});
+
+describe("where a table's cells are", () => {
+  it("names the file's own rows only in the file's order, and says how many as shown otherwise", () => {
+    expect(cellsWhere({ rows: { first: 3, last: 3 } })).toBe("row 3");
+    expect(cellsWhere({ rows: { first: 3, last: 5 } })).toBe("rows 3–5");
+    const shown = { count: 3, filtered: false, sorted: false };
+    expect(cellsWhere({ rows: shown })).toBe("3 rows");
+    expect(cellsWhere({ rows: { ...shown, count: 1 } })).toBe("1 row");
+    expect(cellsWhere({ rows: { ...shown, filtered: true } })).toBe("3 rows as shown, filtered");
+    expect(cellsWhere({ rows: { ...shown, sorted: true } })).toBe("3 rows as shown, sorted");
+    expect(cellsWhere({ rows: { ...shown, filtered: true, sorted: true } })).toBe(
+      "3 rows as shown, filtered and sorted",
+    );
+  });
+
+  it("names a sheet first, on one line, without what would end the place, and bounded", () => {
+    const rows = { count: 2, filtered: false, sorted: false };
+    expect(cellsWhere({ sheet: "Q3 totals", rows })).toBe("sheet Q3 totals, 2 rows");
+    expect(cellsWhere({ sheet: ' Trail, "north":\nline\u0007 ', rows })).toBe(
+      "sheet Trail north line, 2 rows",
+    );
+    expect(cellsWhere({ sheet: "x".repeat(40), rows })).toBe(`sheet ${"x".repeat(31)}, 2 rows`);
+    // A name of nothing but what is taken out names no sheet.
+    expect(cellsWhere({ sheet: ' ,:" ', rows })).toBe("2 rows");
+  });
+
+  it("is read back from the message in every form it takes", () => {
+    for (const where of [
+      cellsWhere({ rows: { first: 2, last: 2 } }),
+      cellsWhere({ rows: { first: 2, last: 9 } }),
+      cellsWhere({ sheet: "Trail log", rows: { count: 1, filtered: false, sorted: false } }),
+      cellsWhere({ sheet: "Trail log", rows: { count: 4, filtered: true, sorted: true } }),
+      cellsWhere({ rows: { count: 4, filtered: false, sorted: true } }),
+    ]) {
+      const quote: Quote = { title: "trail-log.csv", where, text: "Day\tMiles\n1\t12", cut: true };
+      expect(splitQuotes(quotedMessage([quote], "Which day?")), where).toEqual({
+        command: "",
+        quotes: [quote],
+        words: "Which day?",
+      });
+    }
+    // A place in no form a passage is written in is words.
+    const text = '> Quoting "trail-log.csv", sheet a, b, rows 1–2:\n> Day';
+    expect(splitQuotes(text).quotes).toEqual([]);
   });
 });
