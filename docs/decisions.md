@@ -309,6 +309,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_PPTX_PICTURES` 100: pictures of a presentation the Work pane draws, each at most `MAX_PICTURE_BYTES`
   - `MAX_PPTX_SHAPES` 500: shapes of one slide the Work pane draws, its groups' included
   - `MAX_PPTX_SLIDES` 200: slides of a presentation the Work pane draws; past them one sentence says how many of how many
+  - `MAX_PPTX_THUMBS` 12: slide thumbnails a presentation's strip of slides draws at once, those near the strip's view; the others are numbered boxes until scrolled near
   - `MAX_PREVIEW_CHARS` 262,144: characters of a handed-over text file the Work pane draws, cut before Markdown or lines are built
   - `MAX_PREVIEW_LINES` 5,000: lines of a handed-over text file the Work pane draws
   - `MAX_QUOTED_DRAFTS` 16: conversations whose unsent "Ask about this" passages one window keeps, in memory only; past it, the one left alone longest loses them

@@ -630,6 +630,11 @@ export const MAX_XLSX_MERGES = 1_000;
 // What the pane draws of a presentation a bot handed over (F-652), through the same readers.
 /** The most slides of a presentation the pane draws: past them it says how many of how many. */
 export const MAX_PPTX_SLIDES = 200;
+/**
+ * The most slide thumbnails a presentation's strip of slides draws at once (F-652): those near the
+ * strip's view; the rest are numbered boxes until scrolled near. Never a second whole deck.
+ */
+export const MAX_PPTX_THUMBS = 12;
 /** The most shapes the pane draws of one slide, its groups' included. */
 export const MAX_PPTX_SHAPES = 500;
 /** The most characters of text the pane draws of a presentation. */
