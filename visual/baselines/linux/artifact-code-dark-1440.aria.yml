@@ -109,6 +109,7 @@
     - heading "disk_sizes.py" [level=3]
     - button "About disk_sizes.py"
     - button "Find in this file"
+    - button "Compare disk_sizes.py with another file"
     - button "Download disk_sizes.py"
     - button "Copy the text of disk_sizes.py"
     - button "Show in the whole window"

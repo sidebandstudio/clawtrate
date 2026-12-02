@@ -30,13 +30,17 @@ import type { FileRequest } from "./links.tsx";
 import { ArtifactReader, artifactBelongs, type ArtifactRequest } from "./ArtifactReader.tsx";
 import { Reader, type View } from "./Reader.tsx";
 import {
+  handedFiles,
+  opens,
   placeIn,
   placeOf,
   placeWords,
   rowOf,
+  sameFile,
   steppedRequest,
   type ReaderPlace,
 } from "./reader-steps.ts";
+import { comparableName } from "./artifact.ts";
 import { ReaderSteps, type Step } from "./ReaderSteps.tsx";
 import {
   gatewayOf,
@@ -315,6 +319,16 @@ export function FilesTab({
         ? placeIn(sent.rows, level.request.file)
         : placeOf(transcript, level.request)
       : null;
+  // The other text files handed over in this task, to compare the open one with (F-638).
+  const others =
+    level.kind === "artifact" && level.request.taskKey === taskKey && transcript
+      ? handedFiles(transcript).filter(
+          (each) =>
+            !sameFile(each.file, level.request.file) &&
+            opens(each.file) &&
+            comparableName(each.file.name, each.file.mimeType),
+        )
+      : [];
   const stepFocus = useRef<Step | null>(null);
   const step = (from: ReaderPlace, to: Step) => {
     const target = to === "previous" ? from.previous : from.next;
@@ -465,6 +479,7 @@ export function FilesTab({
           headingRef={headingRef}
           wide={wide}
           onWide={onWide}
+          others={others}
           steps={
             place && (
               <ReaderSteps place={place} onStep={(to) => step(place, to)} focusRef={stepFocus} />
