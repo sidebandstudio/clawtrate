@@ -8,6 +8,7 @@
 import {
   AttachmentStore,
   createBridgeSession,
+  createStore,
   type BridgeCommand,
   type ClawtrateClient,
   type ClawtrateState,
@@ -1285,13 +1286,24 @@ describe("files follow their draft", () => {
       set: (key, value) => void kept.set(key, value),
     });
     const remove = vi.fn(async () => {
+      const save = {
+        gatewayId: "gw",
+        botId: "otto",
+        before: null,
+        avatar: "pending",
+        sending: false,
+      };
+      const other = { ...save, gatewayId: "gw-other" };
+      const profilePictures = createStore<readonly (typeof save)[]>([save, other]);
       await eraseLocalGateway("gw", {
+        profilePictures,
         attached,
         arrangements,
         drafts,
         reads,
         questions: createQuestionDrafts(),
       });
+      expect(profilePictures.get()).toEqual([other]);
       return true;
     });
     const runtime = { gateways: { remove } } as unknown as Runtime;

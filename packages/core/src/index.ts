@@ -41,6 +41,7 @@ export * from "./routines.ts";
 export * from "./search.ts";
 export {
   AdminNeededError,
+  PictureSaveRefused,
   isActive as isSignInActive,
   type CreateBotInput,
   type CreatedBot,

@@ -1,8 +1,10 @@
 import {
   choiceFromPicture,
+  createStore,
   firstChoice,
   initialState,
   pictureWithChoice,
+  PictureSaveRefused,
   renamedElsewhere,
   type Bot,
   type BridgeCommand,
@@ -14,6 +16,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { creaturePng } from "./fixtures/creature-png.ts";
 import type * as Picker from "../src/components/CreaturePicker.tsx";
 import { ProfileIdentity } from "../src/components/ProfileIdentity.tsx";
+import type { ProfilePictureSave } from "../src/runtime.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
 const { capture, runtime, dimensions } = vi.hoisted(() => ({
@@ -67,6 +70,7 @@ async function profile(avatarUrl: string | null = null) {
   const send = vi.fn<(command: BridgeCommand) => Promise<unknown>>();
   const refreshProfileBot = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
   runtime.mockReturnValue({
+    profilePictures: createStore<readonly ProfilePictureSave[]>([]),
     client: { store: { get: () => state }, refreshProfileBot },
     send,
     redact: (s: string) => s.replaceAll("sensitive", "•••"),
@@ -265,6 +269,56 @@ it("F-037: after a lost reply, reading the old picture again keeps checks read-o
   const [submitted] = ui.send.mock.calls[0]!;
   if (submitted.type !== "setBotPicture") throw new Error("Expected a picture save");
   ui.change({ bots: [{ ...ui.bot, avatarUrl: submitted.avatar }] });
+  await ui.press("profile-edit-save");
+  expect(ui.send).toHaveBeenCalledTimes(1);
+  expect(capture).toHaveBeenCalledTimes(1);
+  expect(ui.text()).not.toContain("profile-edit-save");
+});
+
+it("F-037: an explicit picture refusal leaves the choice editable for a fresh save", async () => {
+  const ui = await profile();
+  await ui.press("profile-change-picture");
+  await ui.press("creature-lantern");
+  ui.send.mockRejectedValueOnce(new PictureSaveRefused("Picture uploads are disabled."));
+  await ui.press("profile-edit-save");
+  expect(ui.text()).toContain("Picture uploads are disabled.");
+  expect(ui.host("profile-edit-save").props.accessibilityLabel).toBe("Save");
+  await ui.press("creature-pink");
+  ui.send.mockResolvedValueOnce({ confirmed: true });
+  await ui.press("profile-edit-save");
+  const [second] = ui.send.mock.calls[1]!;
+  if (second.type !== "setBotPicture") throw new Error("Expected a picture save");
+  expect(choiceFromPicture(second.avatar)?.color).toBe("pink");
+  expect(ui.refreshProfileBot).toHaveBeenCalledTimes(2);
+  expect(ui.text()).not.toContain("profile-edit-save");
+});
+
+it("F-037: a remounted profile keeps an outstanding save through a lost reply, cancellation and a late confirmation", async () => {
+  const ui = await profile();
+  const reply = Promise.withResolvers<never>();
+  ui.send.mockReturnValueOnce(reply.promise);
+  await ui.press("profile-change-picture");
+  await ui.press("creature-lantern");
+  await ui.press("profile-edit-save");
+  const other = { ...ui.bot, id: "coral" };
+  ui.change({ bots: [other] });
+  await ui.show(other);
+  await ui.press("profile-change-picture");
+  expect(ui.host("profile-edit-save").props.accessibilityLabel).toBe("Save");
+  await ui.show(ui.bot);
+  ui.change({ bots: [ui.bot] });
+  await ui.press("profile-change-picture");
+  expect(ui.host("profile-edit-save").props.disabled).toBe(true);
+  await act(async () => reply.reject(new Error("Reply lost.")));
+  expect(ui.host("profile-edit-save").props.accessibilityLabel).toBe("Check picture");
+  await ui.press("profile-edit-cancel");
+  await ui.press("profile-change-picture");
+  expect(ui.host("creature-lantern").props.accessibilityState.checked).toBe(true);
+  await ui.press("profile-edit-save");
+  expect(ui.text()).toContain("The gateway still shows the previous picture.");
+  const [first] = ui.send.mock.calls[0]!;
+  if (first.type !== "setBotPicture") throw new Error("Expected a picture save");
+  ui.change({ bots: [{ ...ui.bot, avatarUrl: first.avatar }] });
   await ui.press("profile-edit-save");
   expect(ui.send).toHaveBeenCalledTimes(1);
   expect(capture).toHaveBeenCalledTimes(1);

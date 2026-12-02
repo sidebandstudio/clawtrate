@@ -1,19 +1,22 @@
 import {
+  AdminNeededError,
   avatarFor,
+  choiceFromPicture,
   defaultAvatar,
   encodeAvatarChoice,
   renamedElsewhere,
   MAX_BOT_NAME_CHARS,
+  PictureSaveRefused,
   plainName,
   type Bot,
 } from "@clawtrate/core";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Modal, Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type Svg from "react-native-svg";
 import { editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { drawBotPicture, PICTURE_FAILED } from "../presentation/new-bot.ts";
-import { useRuntime } from "../runtime.ts";
+import { useRuntime, type ProfilePictureSave } from "../runtime.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { Avatar } from "./Avatar.tsx";
 import { capturePicture, CreaturePicker, PictureForCapture } from "./CreaturePicker.tsx";
@@ -89,7 +92,7 @@ export function ProfileIdentity({
 
 function Editor({ opened, close }: { opened: Opened; close: () => void }) {
   const { bot, field, name, shown } = opened;
-  const { client, send, redact } = useRuntime();
+  const { client, send, redact, profilePictures } = useRuntime();
   const { c, scheme } = useTheme();
   const stackTitle = stacked(useWindowDimensions().fontScale);
   const [original] = useState(() => avatarFor(bot));
@@ -99,15 +102,22 @@ function Editor({ opened, close }: { opened: Opened; close: () => void }) {
   const [draft, setDraft] = useState(name === bot.name ? name : "");
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [submittedPicture, setSubmittedPicture] = useState<string | null>(null);
+  const pictureForBot = (save: ProfilePictureSave) =>
+    save.gatewayId === shown.gatewayId && save.botId === bot.id;
+  const submitted = useSyncExternalStore(profilePictures.subscribe, profilePictures.get).find(
+    pictureForBot,
+  );
   const seen = useRef(bot.name);
   const pending = useRef(false);
   const active = useRef(false);
   const svg = useRef<Svg>(null);
   const isName = field === "name";
   const changedPicture =
-    picked &&
-    (original.kind === "image" || encodeAvatarChoice(choice) !== encodeAvatarChoice(initialChoice));
+    !!submitted ||
+    (picked &&
+      (original.kind === "image" ||
+        encodeAvatarChoice(choice) !== encodeAvatarChoice(initialChoice)));
+  const displayedChoice = (submitted && choiceFromPicture(submitted.avatar)) || choice;
   useLayoutEffect(() => {
     active.current = true;
     return () => {
@@ -125,17 +135,35 @@ function Editor({ opened, close }: { opened: Opened; close: () => void }) {
   };
   const savePicture = async () => {
     const avatar =
-      submittedPicture ?? (await drawBotPicture(choice, () => capturePicture(svg.current)));
+      submitted?.avatar ?? (await drawBotPicture(choice, () => capturePicture(svg.current)));
     if (!active.current) return;
     if (!avatar) throw new Error(PICTURE_FAILED);
     await client.refreshProfileBot(bot.id, checkedProfile().stamp, "edit");
     if (!active.current) return;
     const current = checkedProfile();
-    if (current.picture === avatar) return;
-    if (current.picture !== opened.avatarBefore)
-      throw new Error("The picture changed. Open it again to edit the current picture.");
-    if (submittedPicture !== null)
+    if (profilePictures.get().find(pictureForBot) !== submitted)
+      throw new Error("The picture save changed. Check the current picture again.");
+    if (current.picture === avatar) {
+      if (submitted)
+        profilePictures.update((saves) => saves.filter((entry) => entry !== submitted));
+      return;
+    }
+    if (current.picture !== (submitted ? submitted.before : opened.avatarBefore))
+      throw new Error(
+        submitted
+          ? "The picture changed. The gateway hasn't confirmed your picture."
+          : "The picture changed. Open it again to edit the current picture.",
+      );
+    if (submitted)
       throw new Error("The gateway still shows the previous picture. You can check again.");
+    const attempt: ProfilePictureSave = {
+      gatewayId: current.stamp.gatewayId!,
+      botId: bot.id,
+      avatar,
+      before: current.picture,
+      sending: true,
+    };
+    profilePictures.update((saves) => [...saves, attempt]);
     try {
       const result = await send({
         type: "setBotPicture",
@@ -144,13 +172,18 @@ function Editor({ opened, close }: { opened: Opened; close: () => void }) {
         stamp: current.stamp,
       });
       if (!result.confirmed) throw new Error("The gateway hasn't confirmed this picture yet.");
+      profilePictures.update((saves) => saves.filter((entry) => entry !== attempt));
     } catch (error) {
-      if (active.current) setSubmittedPicture(avatar);
+      profilePictures.update((saves) =>
+        error instanceof PictureSaveRefused || error instanceof AdminNeededError
+          ? saves.filter((entry) => entry !== attempt)
+          : saves.map((entry) => (entry === attempt ? { ...attempt, sending: false } : entry)),
+      );
       throw error;
     }
   };
   const save = async () => {
-    if (pending.current || !active.current) return;
+    if (pending.current || !active.current || (!isName && submitted?.sending)) return;
     pending.current = true;
     setBusy(true);
     setProblem(null);
@@ -194,8 +227,9 @@ function Editor({ opened, close }: { opened: Opened; close: () => void }) {
       {isName ? "Edit profile" : "Bot picture"}
     </Txt>
   );
-  const saveLabel = isName ? "Done" : submittedPicture ? "Check picture" : "Save";
-  const busyLabel = submittedPicture ? "Checking…" : "Saving…";
+  const saveLabel = isName ? "Done" : submitted ? "Check picture" : "Save";
+  const busyLabel = !isName && submitted && !submitted.sending ? "Checking…" : "Saving…";
+  const saving = busy || (!isName && !!submitted?.sending);
   return (
     <Modal
       visible
@@ -226,11 +260,11 @@ function Editor({ opened, close }: { opened: Opened; close: () => void }) {
             />
             {!stackTitle && title}
             <Button
-              label={busy ? busyLabel : saveLabel}
+              label={saving ? busyLabel : saveLabel}
               testID="profile-edit-save"
               variant="primary"
-              busy={busy}
-              disabled={busy || (!isName && !changedPicture)}
+              busy={saving}
+              disabled={saving || (!isName && !changedPicture)}
               onPress={() => void save()}
             />
           </View>
@@ -282,21 +316,21 @@ function Editor({ opened, close }: { opened: Opened; close: () => void }) {
           ) : (
             <>
               <View style={{ alignItems: "center" }}>
-                {original.kind === "image" && !picked ? (
+                {original.kind === "image" && !picked && !submitted ? (
                   <Avatar bot={bot} size={104} />
                 ) : (
-                  <PictureForCapture choice={choice} size={104} svg={svg} />
+                  <PictureForCapture choice={displayedChoice} size={104} svg={svg} />
                 )}
               </View>
               <View
-                pointerEvents={busy || submittedPicture !== null ? "none" : "auto"}
-                accessibilityElementsHidden={busy || submittedPicture !== null}
+                pointerEvents={busy || submitted ? "none" : "auto"}
+                accessibilityElementsHidden={busy || !!submitted}
                 style={{ gap: S["space-3"] }}
               >
                 <CreaturePicker
-                  choice={choice}
+                  choice={displayedChoice}
                   onChoose={(next) => {
-                    if (!pending.current && submittedPicture === null) {
+                    if (!pending.current && !submitted) {
                       setPicked(true);
                       setChoice(next);
                       setProblem(null);

@@ -66,6 +66,7 @@ import { ConnectErrorDetailCodes } from "@openclaw/gateway-protocol/connect-erro
 import {
   AccountsEngine,
   AdminNeededError,
+  PictureSaveRefused,
   type CreateBotInput,
   type CreatedBot,
   isCertainRefusal,
@@ -9604,7 +9605,10 @@ export class ClawtrateClient {
     stamp?: GatewayStamp,
   ): Promise<{ confirmed: boolean }> {
     if (stamp === undefined) return this.accounts.setBotPicture(botId, avatar);
-    return this.accounts.setBotPicture(botId, avatar, await this.requireSameGateway(stamp));
+    const binding = await this.requireSameGateway(stamp).catch((error: unknown) => {
+      throw new PictureSaveRefused(error);
+    });
+    return this.accounts.setBotPicture(botId, avatar, binding);
   }
 
   /**
