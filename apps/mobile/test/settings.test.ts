@@ -1085,6 +1085,7 @@ it("F-526: the saved gateway menu names only the address shown, including with V
     renderer.root.find((node) => typeof node.type === "string" && node.props.testID === id);
   const row = () => element("saved-gateway-0");
   const field = () => element("gateway-name-field");
+  const pressEvent = { nativeEvent: {} };
   const viaVoiceOver = () =>
     act(() => row().props.onAccessibilityAction({ nativeEvent: { actionName: "rename" } }));
   const fill = (value: string) => act(() => field().props.onChangeText(value));
@@ -1097,7 +1098,11 @@ it("F-526: the saved gateway menu names only the address shown, including with V
       name: "rename",
       label: "Rename gateway",
     });
-    act(() => row().props.onPress());
+    act(() => row().props.onLongPress(pressEvent));
+    const [heldMenu, cancel] = native.sheet.mock.calls.at(-1)!;
+    expect(heldMenu.options).toContain("Rename gateway…");
+    act(() => cancel(heldMenu.options.indexOf("Cancel")));
+    act(() => row().props.onPress(pressEvent));
     const [options, choose] = native.sheet.mock.calls.at(-1)!;
     expect(options.title).toBe("Studio");
     act(() => choose(options.options.indexOf("Rename gateway…")));
@@ -1106,10 +1111,10 @@ it("F-526: the saved gateway menu names only the address shown, including with V
     expect(field().props).toMatchObject({ value: "Studio", accessibilityLabel: "Gateway name" });
     fill("  My studio  ");
     send.mockRejectedValueOnce(new Error("storage unavailable"));
-    await act(async () => element("gateway-name-save").props.onPress());
+    await act(async () => element("gateway-name-save").props.onPress(pressEvent));
     expect(field().props.value).toBe("  My studio  ");
     expect(byRole(renderer, "alert", "Couldn't save the gateway name. Try again.")).toHaveLength(1);
-    await act(async () => element("gateway-name-save").props.onPress());
+    await act(async () => element("gateway-name-save").props.onPress(pressEvent));
     expect(send).toHaveBeenLastCalledWith({
       type: "nameGateway",
       gatewayUrl: a,
@@ -1126,7 +1131,7 @@ it("F-526: the saved gateway menu names only the address shown, including with V
     const oldSave = element("gateway-name-save").props.onPress;
     // A new selection is already live while the screen still shows the old snapshot.
     connection = { ...connection, gatewayUrl: b, gatewayName: "Second", target: 2 };
-    await act(async () => oldSave());
+    await act(async () => oldSave(pressEvent));
     await act(async () => renderer.update(tree()));
     connection = {
       ...connection,
@@ -1137,7 +1142,7 @@ it("F-526: the saved gateway menu names only the address shown, including with V
     };
     await act(async () => renderer.update(tree()));
     expect(textOf(row())).toBe("StudioDisconnected");
-    await act(async () => oldSave());
+    await act(async () => oldSave(pressEvent));
     viaVoiceOver();
     expect(field().props.value).toBe("Studio");
     fill("Draft before switching");
@@ -1155,7 +1160,7 @@ it("F-526: the saved gateway menu names only the address shown, including with V
     entries = entries.slice(1);
     busy = false;
     await act(async () => renderer.update(tree()));
-    await act(async () => removedSave());
+    await act(async () => removedSave(pressEvent));
     expect(send).not.toHaveBeenCalled();
   } finally {
     await act(async () => renderer.unmount());

@@ -232,7 +232,7 @@ export function GatewaysPage({
                 }}
                 disabled={busy}
                 delayLongPress={HOLD_MS}
-                onLongPress={menu}
+                onLongPress={() => menu()}
                 onPress={() => {
                   if (swiped) return setSwiped(null);
                   if (selected) return menu();
