@@ -146,6 +146,13 @@ test.describe("pdf narrow fits 320", () => {
         true,
       );
       expect(await inside(page, bar.getByRole("button", { name: "Zoom in" }))).toBe(true);
+      if (line) {
+        await page.mouse.move(0, 0);
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+        await expect(note).toHaveText(/^Page 110/);
+        await settle(page);
+        await expect(page).toHaveScreenshot("pdf-narrow-note-dark-320.png");
+      }
     });
 
   test("F-652: a deck asked for a slide past its last goes there and says nothing of pages", async ({
