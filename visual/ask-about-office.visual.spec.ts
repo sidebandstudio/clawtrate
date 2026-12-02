@@ -183,16 +183,35 @@ test.describe("ask about office files behaviour", () => {
       paragraph(page, 2, "Old mill"),
       slide(page, 2).locator(".pptx-notes p", { hasText: "Photos" }),
     );
+    // From slide 2's last bullet to the very start of slide 3's title, nothing of it selected:
+    // slide 2 alone.
+    const [start, end] = [
+      await paragraph(page, 2, "Old mill").elementHandle(),
+      await paragraph(page, 3, "Work, in order").elementHandle(),
+    ];
+    await page.evaluate(
+      ([start, end]) => {
+        const range = document.createRange();
+        range.setStart(start!, 0);
+        const walk = document.createTreeWalker(end!, NodeFilter.SHOW_TEXT);
+        range.setEnd(walk.nextNode()!, 0);
+        getSelection()!.removeAllRanges();
+        getSelection()!.addRange(range);
+      },
+      [start, end] as const,
+    );
+    await action(page).click();
     await expect(chips(page).locator("span")).toHaveText([
       "notes of slide 2",
       "slides 2–3",
+      "slide 2",
       "slide 2",
     ]);
     // A deck of 210 slides drawn to its 200th: the last drawn is the deck's slide 200.
     await show(page, "gauge-readings.pptx", "pptx");
     await quote(page, paragraph(page, 200, "Reading 200"));
-    await expect(chips(page).nth(3).locator("span")).toHaveText("slide 200");
-    await expect(chips(page).nth(3)).toContainText("Reading 200");
+    await expect(chips(page).nth(4).locator("span")).toHaveText("slide 200");
+    await expect(chips(page).nth(4)).toContainText("Reading 200");
   });
 
   test("#1370: a Word document names the heading over a passage and a table it is in; none without a heading above, or in its notes", async ({
