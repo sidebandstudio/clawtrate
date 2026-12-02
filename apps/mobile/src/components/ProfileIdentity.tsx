@@ -1,0 +1,287 @@
+import {
+  avatarFor,
+  defaultAvatar,
+  encodeAvatarChoice,
+  renamedElsewhere,
+  MAX_BOT_NAME_CHARS,
+  plainName,
+  type Bot,
+} from "@clawtrate/core";
+import { useLayoutEffect, useRef, useState } from "react";
+import { Modal, Pressable, ScrollView, TextInput, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import type Svg from "react-native-svg";
+import { editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { drawBotPicture, PICTURE_FAILED } from "../presentation/new-bot.ts";
+import { useRuntime } from "../runtime.ts";
+import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { Avatar } from "./Avatar.tsx";
+import { capturePicture, CreaturePicker, PictureForCapture } from "./CreaturePicker.tsx";
+import { Button, Txt } from "./ui.tsx";
+
+type Field = "name" | "picture";
+type Opened = {
+  field: Field;
+  bot: Bot;
+  avatarBefore: string | null;
+  name: string;
+  shown: ShownStamp;
+};
+
+export function ProfileIdentity({
+  bot,
+  name,
+  label,
+  shown,
+}: {
+  bot: Bot;
+  name: string;
+  label: string | null;
+  shown: ShownStamp | null;
+}) {
+  const [opened, setOpened] = useState<Opened | null>(null);
+  const { redact } = useRuntime();
+  const safeBot =
+    bot.avatarUrl && redact(bot.avatarUrl) !== bot.avatarUrl ? { ...bot, avatarUrl: null } : bot;
+  const picture = <Avatar bot={safeBot} size={S["avatar-hero"]} primary={bot.isDefault} />;
+  const open = (field: Field) => {
+    if (shown) setOpened({ field, bot: safeBot, avatarBefore: bot.avatarUrl, name, shown });
+  };
+  return (
+    <>
+      <View
+        style={{
+          flexDirection: "row",
+          alignSelf: "stretch",
+          alignItems: "center",
+          justifyContent: "space-between",
+        }}
+      >
+        {shown ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Change ${name}'s picture`}
+            testID="profile-change-picture"
+            onPress={() => open("picture")}
+            style={{
+              minWidth: TOUCH.roundButton,
+              minHeight: TOUCH.roundButton,
+              justifyContent: "center",
+            }}
+          >
+            {picture}
+          </Pressable>
+        ) : (
+          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            {picture}
+          </View>
+        )}
+        {shown && <Button label="Edit" testID="profile-edit" onPress={() => open("name")} />}
+      </View>
+      <Txt testID="profile-name" accessibilityRole="header" weight="strong" size={S["text-lg"]}>
+        {name}
+      </Txt>
+      {label && <Txt color="text-muted">{label}</Txt>}
+      {shown && opened && <Editor opened={opened} close={() => setOpened(null)} />}
+    </>
+  );
+}
+
+function Editor({ opened, close }: { opened: Opened; close: () => void }) {
+  const { bot, field, name, shown } = opened;
+  const { client, send, redact } = useRuntime();
+  const { c, scheme } = useTheme();
+  const [original] = useState(() => avatarFor(bot));
+  const initialChoice = original.kind === "creature" ? original.choice : defaultAvatar(bot.id);
+  const [choice, setChoice] = useState(initialChoice);
+  const [picked, setPicked] = useState(false);
+  const [draft, setDraft] = useState(name === bot.name ? name : "");
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const seen = useRef(bot.name);
+  const pending = useRef(false);
+  const active = useRef(false);
+  const svg = useRef<Svg>(null);
+  const isName = field === "name";
+  const changedPicture =
+    picked &&
+    (original.kind === "image" || encodeAvatarChoice(choice) !== encodeAvatarChoice(initialChoice));
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+
+  const checkedStamp = () => {
+    const state = client.store.get();
+    const stamp = editStamp(state, shown);
+    if (!state.connection.canAdmin) throw new Error("Editing this profile needs admin access.");
+    const listed = state.bots.find((each) => each.id === bot.id);
+    if (!listed) throw new Error("This bot is no longer on the gateway.");
+    if (!isName && listed.avatarUrl !== opened.avatarBefore)
+      throw new Error("The picture changed. Open it again to edit the current picture.");
+    return stamp;
+  };
+  const save = async () => {
+    if (pending.current || !active.current) return;
+    pending.current = true;
+    setBusy(true);
+    setProblem(null);
+    try {
+      const stamp = checkedStamp();
+      if (isName) {
+        const next = plainName(draft);
+        if (!next) throw new Error("A bot needs a name.");
+        if (next !== seen.current)
+          await send({ type: "renameBot", botId: bot.id, name: next, seen: seen.current, stamp });
+      } else {
+        if (!changedPicture) return;
+        const avatar = await drawBotPicture(choice, () => capturePicture(svg.current));
+        if (!active.current) return;
+        if (!avatar) throw new Error(PICTURE_FAILED);
+        const result = await send({
+          type: "setBotPicture",
+          botId: bot.id,
+          avatar,
+          stamp: checkedStamp(),
+        });
+        if (!result.confirmed) throw new Error("The gateway hasn't confirmed this picture yet.");
+      }
+      if (active.current) close();
+    } catch (error) {
+      if (!active.current) return;
+      const current = client.store.get().bots.find((each) => each.id === bot.id);
+      if (
+        isName &&
+        current &&
+        error instanceof Error &&
+        error.message === renamedElsewhere(seen.current, current.name)
+      ) {
+        seen.current = current.name;
+        setProblem(`The bot is now called ${redact(current.name)}. Tap Done to use your name.`);
+      } else {
+        setProblem(
+          error instanceof Error && error.message
+            ? redact(error.message)
+            : "Couldn't save the change.",
+        );
+      }
+    } finally {
+      pending.current = false;
+      if (active.current) setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      visible
+      animationType="slide"
+      presentationStyle="pageSheet"
+      onRequestClose={() => {
+        if (!pending.current) close();
+      }}
+    >
+      <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: S["space-3"],
+          }}
+        >
+          <Button
+            label="Cancel"
+            testID="profile-edit-cancel"
+            variant="quiet"
+            disabled={busy}
+            onPress={close}
+          />
+          <Txt weight="strong" accessibilityRole="header" size={S["text-lg"]}>
+            {isName ? "Edit profile" : "Bot picture"}
+          </Txt>
+          <Button
+            label={busy ? "Saving…" : isName ? "Done" : "Save"}
+            testID="profile-edit-save"
+            variant="primary"
+            busy={busy}
+            disabled={busy || (!isName && !changedPicture)}
+            onPress={() => void save()}
+          />
+        </View>
+        {problem && (
+          <Txt
+            accessibilityRole="alert"
+            color="danger"
+            testID="profile-edit-error"
+            style={{ paddingHorizontal: S["space-4"] }}
+          >
+            {problem}
+          </Txt>
+        )}
+        <ScrollView
+          automaticallyAdjustKeyboardInsets
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ padding: S["space-4"], gap: S["space-3"] }}
+        >
+          {isName ? (
+            <>
+              <Txt weight="medium">Name</Txt>
+              <TextInput
+                testID="profile-name-field"
+                accessibilityLabel="Name"
+                autoFocus
+                selectTextOnFocus
+                keyboardAppearance={scheme}
+                returnKeyType="done"
+                onSubmitEditing={() => void save()}
+                maxLength={MAX_BOT_NAME_CHARS}
+                editable={!busy}
+                value={draft}
+                onChangeText={(next) => {
+                  setDraft(next);
+                  setProblem(null);
+                }}
+                style={{
+                  minHeight: TOUCH.roundButton,
+                  borderRadius: S["radius-md"],
+                  paddingHorizontal: S["space-3"],
+                  color: c.text,
+                  backgroundColor: c["bg-inset"],
+                  fontFamily: FONTS.regular,
+                  fontSize: S["text-base"],
+                }}
+              />
+            </>
+          ) : (
+            <>
+              <View style={{ alignItems: "center" }}>
+                {original.kind === "image" && !picked ? (
+                  <Avatar bot={bot} size={104} />
+                ) : (
+                  <PictureForCapture choice={choice} size={104} svg={svg} />
+                )}
+              </View>
+              <View
+                pointerEvents={busy ? "none" : "auto"}
+                accessibilityElementsHidden={busy}
+                style={{ gap: S["space-3"] }}
+              >
+                <CreaturePicker
+                  choice={choice}
+                  onChoose={(next) => {
+                    if (!pending.current) {
+                      setPicked(true);
+                      setChoice(next);
+                      setProblem(null);
+                    }
+                  }}
+                />
+              </View>
+            </>
+          )}
+        </ScrollView>
+      </SafeAreaView>
+    </Modal>
+  );
+}

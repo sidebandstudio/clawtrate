@@ -50,6 +50,7 @@ vi.mock("react-native", async () => ({
 }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("../src/components/Top.tsx", () => ({ BackButton: "BackButton" }));
+vi.mock("../src/components/Creature.tsx", () => ({ Creature: "Creature" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/icons.tsx", () => ({ ChevronIcon: "ChevronIcon", EyeIcon: "EyeIcon" }));
 vi.mock("../src/screens/Usage.tsx", () => ({ Usage: "Usage" }));
