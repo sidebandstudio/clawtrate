@@ -2,9 +2,12 @@
 // phone width: the cell is drawn as before, and Copy cells and Cmd or Ctrl+C hand the app's
 // clipboard write the cell's `\r\n` as the file has it, the rows ending at `\n`; a `\r` alone stays
 // the `\n` the cell draws as a break. What the clipboard gives back is checked apart from what the
-// app wrote: on Windows, Chromium writes every line end as `\r\n` (`SystemClipboard::
-// WritePlainText`), so there the two forms read back the same. A CSV, and the same file served as
-// TSV, take the place of the artifact-table scene's file; the content is made up.
+// app wrote, once the write has landed: the app's call is recorded before the system's write
+// settles. On Windows, Chromium writes every line end as `\r\n` (`SystemClipboard::
+// WritePlainText`), so there a `\r\n` and a `\n` read back, and paste, the same. The fallback copy
+// for a page that isn't a secure context goes through a textarea, whose value turns every line end
+// into `\n`; it isn't checked here. A CSV, and the same file served as TSV, take the place of the
+// artifact-table scene's file; the content is made up.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
 
@@ -33,18 +36,23 @@ const grid = (page: Page) => reader(page).getByRole("grid");
 const cell = (page: Page, row: number, column: number) =>
   reader(page).locator(`[data-cell="${row}:${column}"]`);
 const pill = (page: Page) => reader(page).getByTestId("table-selection");
+const said = (page: Page) => reader(page).locator(".table-reader > .visually-hidden");
 const clipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
+
+/** The page's hooks: what the app handed the clipboard, and a hold on the system's write. */
+type Hooks = { written: string[]; held: Promise<void> | null; letGo: () => void };
 
 /**
  * The artifact-table scene with `text` read for its file, and every text the app hands
- * `navigator.clipboard.writeText` kept, exactly as handed.
+ * `navigator.clipboard.writeText` kept, exactly as handed, at the call. While `held` is set the
+ * system's write waits for it.
  */
 async function open(page: Page, text: string, mimeType: string) {
   await openFixture(page, `scene=artifact-table&${OTTO_DISK}&panel=closed`, "dark");
   await page.evaluate(
     ({ text, mimeType }) => {
       type Fixture = { invoke: (command: { type: string }) => Promise<unknown> };
-      const w = window as unknown as { clawtrateFixture: Fixture; written: string[] };
+      const w = window as unknown as { clawtrateFixture: Fixture } & Hooks;
       const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
       w.clawtrateFixture.invoke = async (command) =>
         command.type === "readChatFile"
@@ -56,10 +64,11 @@ async function open(page: Page, text: string, mimeType: string) {
             }
           : invoke(command);
       w.written = [];
+      w.held = null;
       const write = Clipboard.prototype.writeText;
       Clipboard.prototype.writeText = function (this: Clipboard, data: string) {
         w.written.push(data);
-        return write.call(this, data);
+        return w.held ? w.held.then(() => write.call(this, data)) : write.call(this, data);
       };
     },
     { text, mimeType },
@@ -75,8 +84,16 @@ async function open(page: Page, text: string, mimeType: string) {
 }
 
 /** What the app handed the clipboard, in order. */
-const written = (page: Page) =>
-  page.evaluate(() => (window as unknown as { written: string[] }).written.slice());
+const written = (page: Page) => page.evaluate(() => (window as unknown as Hooks).written.slice());
+
+/** Wait until the clipboard reads back `text`: a write lands after the call that made it. */
+const landed = (page: Page, text: string) => expect.poll(() => clipboard(page)).toBe(text);
+
+/** A text the app never writes, on the clipboard before a copy, so a stale read can't pass. */
+async function sentinel(page: Page) {
+  await page.evaluate(() => navigator.clipboard.writeText("sentinel"));
+  await landed(page, "sentinel");
+}
 
 /** The rows of the range L1 to L4, both columns, as Copy cells gives them. */
 const COPIED =
@@ -108,20 +125,21 @@ for (const size of [WIDE, PHONE]) {
         expect(cr).toEqual(crlf);
         expect(crlf!.height).toBeGreaterThan(one!.height * 1.5);
 
-        // Copied: the app's own write first, then what the clipboard gives back, past a sentinel.
+        // Copied: the app's own call exactly, then what the clipboard gives back once it lands,
+        // each past a sentinel.
         await cell(page, 0, 0).click();
         await cell(page, 3, 1).click({ modifiers: ["Shift"] });
         await expect(pill(page)).toContainText("4 rows, 2 columns");
-        await page.evaluate(() => navigator.clipboard.writeText("sentinel"));
+        await sentinel(page);
         await pill(page).getByRole("button", { name: "Copy cells" }).click();
         await expect.poll(() => written(page)).toEqual(["sentinel", COPIED]);
-        expect(await clipboard(page)).toBe(readBack(COPIED));
+        await landed(page, readBack(COPIED));
 
-        await page.evaluate(() => navigator.clipboard.writeText("sentinel"));
+        await sentinel(page);
         await cell(page, 3, 1).focus();
         await page.keyboard.press("ControlOrMeta+C");
         await expect.poll(() => written(page)).toEqual(["sentinel", COPIED, "sentinel", COPIED]);
-        expect(await clipboard(page)).toBe(readBack(COPIED));
+        await landed(page, readBack(COPIED));
 
         // The cells hold what was read: the `\r\n` as it came, a `\r` alone as `\n`.
         await expect(cell(page, 0, 1)).toHaveJSProperty(
@@ -138,29 +156,52 @@ for (const size of [WIDE, PHONE]) {
 test.describe("table embedded line ends: the other copies and Source", () => {
   test.use({ ...contextFor(WIDE, "dark"), permissions: ["clipboard-read", "clipboard-write"] });
 
+  test("F-636: the clipboard is read once the system's write lands, not when the app's call is made", async ({
+    page,
+  }) => {
+    const { mimeType, text } = KINDS[0]!;
+    await open(page, text, mimeType);
+    await cell(page, 0, 0).click();
+    await cell(page, 3, 1).click({ modifiers: ["Shift"] });
+    await sentinel(page);
+    // The system's write held: the app's call is recorded, and nothing has reached the clipboard.
+    await page.evaluate(() => {
+      const w = window as unknown as Hooks;
+      w.held = new Promise((go) => (w.letGo = go));
+    });
+    await pill(page).getByRole("button", { name: "Copy cells" }).click();
+    await expect.poll(() => written(page)).toEqual(["sentinel", COPIED]);
+    expect(await clipboard(page)).toBe("sentinel");
+    await expect(said(page)).toHaveText("4 rows, 2 columns selected");
+    await page.evaluate(() => (window as unknown as Hooks).letGo());
+    await landed(page, readBack(COPIED));
+    await expect(said(page)).toHaveText("Copied 4 rows, 2 columns");
+  });
+
   test("F-636: Copy as Markdown table and Copy as CSV are as before, and Source numbers the file's lines", async ({
     page,
   }) => {
     const { mimeType, text } = KINDS[0]!;
     await open(page, text, mimeType);
+    const markdown = [
+      "| leg | note |",
+      "| --- | --- |",
+      "| L1 | Gate shut<br>Use the stile |",
+      "| L2 | Gate shut<br>Use the stile |",
+      "| L3 | Gate shut<br>Use the stile |",
+      "| L4 | plain |",
+    ].join("\n");
     const copyTable = reader(page).getByRole("button", { name: "Copy table" });
+    await sentinel(page);
     await copyTable.click();
     await page.getByRole("menuitem", { name: /Copy as Markdown table/ }).click();
+    await expect.poll(() => written(page)).toEqual(["sentinel", markdown]);
+    await landed(page, readBack(markdown));
+    await sentinel(page);
     await copyTable.click();
     await page.getByRole("menuitem", { name: /Copy as CSV/ }).click();
-    await expect
-      .poll(() => written(page))
-      .toEqual([
-        [
-          "| leg | note |",
-          "| --- | --- |",
-          "| L1 | Gate shut<br>Use the stile |",
-          "| L2 | Gate shut<br>Use the stile |",
-          "| L3 | Gate shut<br>Use the stile |",
-          "| L4 | plain |",
-        ].join("\n"),
-        text,
-      ]);
+    await expect.poll(() => written(page)).toEqual(["sentinel", markdown, "sentinel", text]);
+    await landed(page, readBack(text));
     await reader(page).getByRole("tab", { name: "Source" }).click();
     const lines = reader(page).locator(".code-line");
     await expect(lines).toHaveCount(8);
