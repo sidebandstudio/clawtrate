@@ -425,7 +425,7 @@ export function thumbPlan(
  * is; anything else is Fit.
  */
 export function reopenedZoom(kept: { kind: string; zoom?: unknown } | null): Zoom {
-  if (!kept || kept.kind !== "pdf" || kept.zoom === "fit") return "fit";
+  if (!kept || kept.kind !== "pdf") return "fit";
   const share = kept.zoom;
   if (typeof share !== "number" || !Number.isFinite(share)) return "fit";
   return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, share));

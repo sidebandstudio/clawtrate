@@ -11,8 +11,11 @@ import {
   handedFileKey,
   keepOpen,
   keepPlace,
+  keepRead,
+  keepZoom,
   keptOpen,
   keptPlace,
+  keptZoom,
   placesOn,
   sameGateway,
   whenEmptied,
@@ -20,6 +23,8 @@ import {
   type PlaceWhere,
 } from "../src/work/read-places.ts";
 import { contentStep, scrollToTop, topOf } from "../src/work/useReadPlace.ts";
+import { reopenedZoom, ZOOM_MAX, ZOOM_MIN } from "../src/work/pdf-view.ts";
+import { clampView, reopenedView, zoomFrame, zoomLimits } from "../src/zoom.ts";
 
 const A = { target: 1, gatewayId: "gateway-a" };
 const B = { target: 1, gatewayId: "gateway-b" };
@@ -204,6 +209,87 @@ describe("F-634: a file reopens at the same place", () => {
       );
       expect(source).not.toMatch(/\.invoke\(|\.send\(|useCommand/);
     }
+  });
+});
+
+describe("F-634: a file reopens at the zoom it was read at", () => {
+  const pdf = where("artifact:row-8:guide");
+  const shot = where("artifact:row-9:shot");
+  const read = (at: PlaceWhere, version: string) =>
+    keepPlace(at, { version, view: "preview", top: null });
+
+  it("F-634: a PDF read at 150% reopens at 150%", () => {
+    start();
+    read(pdf, "v1");
+    expect(reopenedZoom(keptZoom(pdf, "v1"))).toBe("fit");
+    keepZoom(pdf, "v1", { kind: "pdf", zoom: 1.5 });
+    expect(reopenedZoom(keptZoom(pdf, "v1"))).toBe(1.5);
+  });
+
+  it("F-634: a PDF read at Fit reopens at Fit, the choice and not the share it drew at", () => {
+    start();
+    read(pdf, "v1");
+    keepZoom(pdf, "v1", { kind: "pdf", zoom: 1.5 });
+    keepZoom(pdf, "v1", { kind: "pdf", zoom: "fit" });
+    expect(keptZoom(pdf, "v1")).toEqual({ kind: "pdf", zoom: "fit" });
+    expect(reopenedZoom(keptZoom(pdf, "v1"))).toBe("fit");
+  });
+
+  it("F-634: the pane's picture reopens at the view it was read at; at fit, at fit", () => {
+    start();
+    read(shot, "p1");
+    const view = { scale: 1, x: -640, y: -210 };
+    keepZoom(shot, "p1", { kind: "picture", view });
+    const kept = keptZoom(shot, "p1");
+    expect(kept?.kind === "picture" && reopenedView(kept.view)).toEqual(view);
+    keepZoom(shot, "p1", { kind: "picture", view: null });
+    const fit = keptZoom(shot, "p1");
+    expect(fit?.kind === "picture" && reopenedView(fit.view)).toBeNull();
+    // A PDF's zoom is not a picture's view, nor the other way round.
+    expect(reopenedZoom(keptZoom(shot, "p1"))).toBe("fit");
+  });
+
+  it("F-634: a file whose bytes changed opens fresh, at fit", () => {
+    start();
+    read(pdf, "v1");
+    keepZoom(pdf, "v1", { kind: "pdf", zoom: 2 });
+    expect(keptZoom(pdf, "v2")).toBeNull();
+    // Nothing is kept for content the place was not kept for.
+    keepZoom(pdf, "v2", { kind: "pdf", zoom: 3 });
+    expect(keptZoom(pdf, "v1")).toEqual({ kind: "pdf", zoom: 2 });
+    // The reader keeping its own place keeps the zoom, for the same content only.
+    keepRead(pdf, { version: "v1", view: "preview", top: { at: 4, within: 0 } });
+    expect(keptZoom(pdf, "v1")).toEqual({ kind: "pdf", zoom: 2 });
+    keepRead(pdf, { version: "v2", view: "preview", top: null });
+    expect(keptZoom(pdf, "v2")).toBeNull();
+  });
+
+  it("F-634: the zoom is the task's and the gateway's it was read in", () => {
+    start();
+    read(pdf, "v1");
+    keepZoom(pdf, "v1", { kind: "pdf", zoom: 2 });
+    expect(keptZoom(where(pdf.fileKey, "agent:otto:backup"), "v1")).toBeNull();
+    // On another gateway none of it is read, and the memory is emptied on the change.
+    expect(keptZoom(where(pdf.fileKey, KEY, B), "v1")).toBeNull();
+    expect(keptZoom(pdf, "v1")).toBeNull();
+  });
+
+  it("F-634: a zoom past the rules now is clamped as a typed or pinched one is", () => {
+    // A PDF: from 50% to 400%; anything that is not a share opens at Fit.
+    expect(reopenedZoom({ kind: "pdf", zoom: 9 })).toBe(ZOOM_MAX);
+    expect(reopenedZoom({ kind: "pdf", zoom: 0.1 })).toBe(ZOOM_MIN);
+    expect(reopenedZoom({ kind: "pdf", zoom: Number.NaN })).toBe("fit");
+    // A picture's view read at 50% in a narrow pane, reopened in a wider one whose fit is past
+    // it: at fit, never smaller.
+    const picture = { width: 1600, height: 1000 };
+    const kept = reopenedView({ scale: 0.5, x: -200, y: -50 })!;
+    const frame = zoomFrame(picture, { width: 1000, height: 0 }, true);
+    const limits = zoomLimits(picture, frame, true);
+    expect(limits.fit).toBe(0.625);
+    expect(clampView(kept, picture, frame, limits)).toEqual({ scale: limits.fit, x: 0, y: 0 });
+    // Not a view: fit.
+    expect(reopenedView({ scale: 0, x: 0, y: 0 })).toBeNull();
+    expect(reopenedView({ scale: 2, x: Number.POSITIVE_INFINITY, y: 0 })).toBeNull();
   });
 });
 
