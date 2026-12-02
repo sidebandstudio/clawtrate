@@ -269,9 +269,9 @@ export function PictureViewer({
       event.preventDefault();
       onClose();
     } else if (event.key === "Tab") {
-      // Focus goes round the view's controls, Fit and Actual size to Close, and never leaves it;
-      // from anywhere else in it (its menu, the picture) Tab goes to Close. Tab with Control, Alt
-      // or Command moves nothing: no shortcut acts behind the view.
+      // Focus goes round the view's controls, Fit, Actual size and More to Close, and never
+      // leaves it; from anywhere else in it (its menu, the picture) Tab goes to Close. Tab with
+      // Control, Alt or Command moves nothing: no shortcut acts behind the view.
       event.preventDefault();
       if (event.ctrlKey || event.altKey || event.metaKey) return;
       const stops = [
@@ -308,7 +308,7 @@ export function PictureViewer({
       <div className="picture-viewer-bar">
         <div className="picture-viewer-zoom">{zoom.controls}</div>
         <div className="picture-viewer-controls">
-          {/* For a pointer and touch; a keyboard has Shift+F10 or the Menu key. */}
+          {/* A Tab stop too (#1572); Shift+F10 or the Menu key opens its menu from anywhere. */}
           {onMenu && (
             <button
               type="button"
@@ -317,7 +317,6 @@ export function PictureViewer({
               aria-label="More"
               title="More"
               aria-haspopup="menu"
-              tabIndex={-1}
               onClick={(event) => onMenu(under(event.currentTarget), event.currentTarget)}
             >
               <MoreIcon />
@@ -444,13 +443,17 @@ export function OpenablePicture({
   // The menu and More only once the picture has decoded: its items draw from what is shown.
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const loaded = loadedUrl === url;
+  /** What had focus as the menu opened. */
+  const menuFrom = useRef<Element | null>(null);
   const closeMenu = useCallback(
     (refocus: boolean) => {
       setMenu(null);
-      // Back to the picture; in the view, to its Close, which takes the focus it had.
+      // Back to the picture; in the view, to the button it was opened from (More, Close, Fit),
+      // or else to Close, which takes the focus a click on the picture gave the view.
       if (refocus)
         (open
-          ? document.querySelector<HTMLElement>(".picture-viewer-close")
+          ? (menuFrom.current?.closest<HTMLElement>(".picture-viewer button") ??
+            document.querySelector<HTMLElement>(".picture-viewer-close"))
           : inPane
             ? stop.current
             : button.current
@@ -459,7 +462,8 @@ export function OpenablePicture({
     [open, inPane],
   );
   // The items are read as the menu opens: what the picture holds and what the host offers then.
-  const openMenu = (at: Point, trigger: HTMLElement | null) =>
+  const openMenu = (at: Point, trigger: HTMLElement | null) => {
+    menuFrom.current = document.activeElement;
     setMenu({
       at,
       trigger,
@@ -478,6 +482,7 @@ export function OpenablePicture({
             },
       ),
     });
+  };
   const shownMenu = menu && (
     <PictureMenu
       at={menu.at}

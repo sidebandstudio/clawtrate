@@ -135,7 +135,7 @@ for (const size of [WIDE, PHONE]) {
       await expect(open).toBeFocused();
     });
 
-    test("F-117: Tab reaches the zoom group's buttons, and in the large view goes round them and Close", async ({
+    test("F-117: Tab reaches the zoom group's buttons, and in the large view goes round them, More and Close", async ({
       page,
     }) => {
       await inPane(page);
@@ -153,15 +153,20 @@ for (const size of [WIDE, PHONE]) {
       await body(page).focus();
       await page.keyboard.press("Enter");
       const close = viewer(page).getByRole("button", { name: "Close" });
+      const more = viewer(page).getByRole("button", { name: "More" });
       await expect(close).toBeFocused();
       await expect(viewer(page).getByRole("button", { name: "Fit" })).toBeVisible();
-      // From Close, the last control, Tab goes round to Fit, then Actual size; Shift+Tab back.
+      // From Close, the last control, Tab goes round to Fit, Actual size and More; Shift+Tab back.
       await page.keyboard.press("Tab");
       await expect(viewer(page).getByRole("button", { name: "Fit" })).toBeFocused();
       await page.keyboard.press("Tab");
       await expect(viewer(page).getByRole("button", { name: "Actual size" })).toBeFocused();
       await page.keyboard.press("Tab");
+      await expect(more).toBeFocused();
+      await page.keyboard.press("Tab");
       await expect(close).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+      await expect(more).toBeFocused();
       await page.keyboard.press("Shift+Tab");
       await expect(viewer(page).getByRole("button", { name: "Actual size" })).toBeFocused();
       // Zoomed to 200%, Escape still closes it, and focus goes back to the picture.
