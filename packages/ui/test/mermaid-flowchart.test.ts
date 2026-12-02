@@ -472,13 +472,20 @@ describe("everything a flowchart draws", () => {
       }
   });
 
-  it("F-639: circles or crosses at both ends draw one at each box the edge joins, and one end draws one, at the box it points to", () => {
-    /** Each end the picture draws, by the box it touches, read from its SVG. Every box is a rectangle. */
-    const endsDrawn = (source: string): string[] => {
-      const answer = drawDiagram(source, {}, measure);
-      if (!answer.drawn) throw new Error(`refused: ${answer.why}`);
+  it("F-639: each mark is drawn at its own edge's own end: circles or crosses at both ends of o--o and x--x, one where --o, --x and --> point, none at a bare end", () => {
+    type Point = [number, number];
+    const apart = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    /**
+     * Each line a drawn flowchart shows, read from its SVG alone, as the label of the box at each
+     * of its ends with the marks there (`none` for a bare end), and whatever doesn't read as one
+     * mark at one end. A box is an outlined rectangle with its label inside. A mark belongs to the
+     * one line end it sits on: on that end's stretch of line, within 8 of the end. A loop's two
+     * ends both meet its box, so for a loop this says what each end holds, not which is its source.
+     */
+    const marksByLine = (svg: string) => {
+      const problems: string[] = [];
       const tags = (name: string) =>
-        [...answer.svg.matchAll(new RegExp(`<${name} [^>]*/>`, "g"))].map(
+        [...svg.matchAll(new RegExp(`<${name} [^>]*/>`, "g"))].map(
           ([tag]) =>
             Object.fromEntries(
               [...tag.matchAll(/ ([a-z][a-z0-9-]*)="([^"]*)"/g)].map(([, key, value]) => [
@@ -487,103 +494,165 @@ describe("everything a flowchart draws", () => {
               ]),
             ) as Record<string, string>,
         );
-      const ids = parseFlowchart(source).nodes.map((each) => each.id);
-      const boxes = tags("rect").filter((each) => each["stroke-width"] === "1.2");
-      expect(boxes).toHaveLength(ids.length);
-      /** The box nearest a point, and how far outside its outline the point lies. */
-      const nearest = (x: number, y: number) =>
-        boxes
-          .map((box, at) => {
-            const [bx, by] = [Number(box.x), Number(box.y)];
-            const [bw, bh] = [Number(box.width), Number(box.height)];
-            const dx = Math.max(bx - x, 0, x - bx - bw);
-            const dy = Math.max(by - y, 0, y - by - bh);
-            return { id: ids[at]!, apart: Math.hypot(dx, dy) };
-          })
-          .sort((a, b) => a.apart - b.apart)[0]!;
-      // Each line's two ends, each with the point after it: on a box's outline, or short of it
-      // under an arrowhead.
-      type Point = [number, number];
-      const lineEnds = tags("polyline").flatMap(({ points }): Array<[Point, Point]> => {
-        const all = points!.split(" ").map((pair) => pair.split(",").map(Number) as Point);
-        return [
+      const pointsOf = (list: string) =>
+        list.split(" ").map((pair) => pair.split(",").map(Number) as Point);
+      const labels = [...svg.matchAll(/<tspan x="([^"]*)" y="([^"]*)">([^<]*)<\/tspan>/g)].map(
+        ([, x, y, text]) => ({ x: Number(x), y: Number(y), text: text! }),
+      );
+      const boxes = tags("rect")
+        .filter((each) => each.stroke !== undefined && each["stroke-dasharray"] === undefined)
+        .map((each) => {
+          const [x, y, w, h] = ["x", "y", "width", "height"].map((key) => Number(each[key])) as [
+            number,
+            number,
+            number,
+            number,
+          ];
+          const held = labels.filter((at) => at.x > x && at.x < x + w && at.y > y && at.y < y + h);
+          if (held.length !== 1) problems.push(`the box at ${x},${y} holds ${held.length} labels`);
+          return { x, y, w, h, label: held[0]?.text ?? "?" };
+        });
+      type Box = (typeof boxes)[number];
+      /** How far outside a box a point lies, less than nothing inside it. */
+      const outside = (box: Box, [px, py]: Point) => {
+        const dx = Math.max(box.x - px, px - box.x - box.w);
+        const dy = Math.max(box.y - py, py - box.y - box.h);
+        return dx > 0 || dy > 0 ? Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) : Math.max(dx, dy);
+      };
+      // Each line's two ends: where it ends, which way it runs from there, the box it meets.
+      const lines = tags("polyline").map(({ points }) => pointsOf(points!));
+      const ends = lines.flatMap((all, line) =>
+        [
           [all[0]!, all[1]!],
           [all.at(-1)!, all.at(-2)!],
-        ];
-      });
-      /** The box of the line end nearest a mark, and where the mark lies along that line and off it. */
-      const atEnd = (x: number, y: number) => {
-        const away = ([ex, ey]: Point) => Math.hypot(ex - x, ey - y);
-        const [[ex, ey], [nx, ny]] = [...lineEnds].sort((a, b) => away(a[0]) - away(b[0]))[0]!;
-        const box = nearest(ex, ey);
-        expect(box.apart).toBeLessThan(0.2);
-        const [dx, dy] = [nx - ex, ny - ey];
-        const length = Math.hypot(dx, dy);
-        return {
-          id: box.id,
-          along: ((x - ex) * dx + (y - ey) * dy) / length,
-          off: Math.abs((x - ex) * dy - (y - ey) * dx) / length,
-        };
-      };
-      const ends: string[] = [];
-      // A circle of radius 4 on its line, its rim at the line's end.
-      for (const each of tags("circle")) {
-        expect(each.r).toBe("4");
-        const { id, along, off } = atEnd(Number(each.cx), Number(each.cy));
-        expect(
-          [Math.abs(along - 4), off].every((each) => each < 0.2),
-          `circle at ${id}: ${along} along, ${off} off`,
-        ).toBe(true);
-        ends.push(`circle at ${id}`);
-      }
-      // A cross: two strokes 8 by 8 through one middle, on its line 5 from the line's end.
-      const strokes = tags("line").map((each) =>
-        ["x1", "y1", "x2", "y2"].map((key) => Number(each[key])),
+        ].map(([point, next]) => {
+          const near = boxes.filter(
+            (box) => outside(box, point!) > -0.3 && outside(box, point!) <= 8,
+          );
+          if (near.length !== 1)
+            problems.push(`the line end at ${point!.join(",")} meets ${near.length} boxes`);
+          const length = apart(point!, next!);
+          const way: Point = [(next![0] - point![0]) / length, (next![1] - point![1]) / length];
+          return { line, point: point!, way, box: near[0], marks: [] as string[] };
+        }),
       );
-      expect(strokes.length % 2).toBe(0);
-      for (let at = 0; at < strokes.length; at += 2) {
-        const [[ax1, ay1, ax2, ay2], [bx1, by1, bx2, by2]] = [strokes[at]!, strokes[at + 1]!];
-        const [mx, my] = [(ax1! + ax2!) / 2, (ay1! + ay2!) / 2];
-        expect([(bx1! + bx2!) / 2, (by1! + by2!) / 2]).toEqual([mx, my]);
-        expect(
-          [ax2! - ax1!, ay2! - ay1!, bx2! - bx1!, by2! - by1!].map((each) => Math.round(each)),
-        ).toEqual([8, 8, 8, -8]);
-        const { id, along, off } = atEnd(mx, my);
-        expect(
-          [Math.abs(along - 5), off].every((each) => each < 0.2),
-          `cross at ${id}: ${along} along, ${off} off`,
-        ).toBe(true);
-        ends.push(`cross at ${id}`);
+      if (problems.length) return { lines: [], problems };
+      type End = (typeof ends)[number];
+      const named = (end: End) => `the ${end.box!.label} end at ${end.point.join(",")}`;
+      /** The one line end a mark at `p` sits on, and how far along the line from that end it lies. */
+      const owner = (kind: string, p: Point) => {
+        const on = ends.flatMap((end) => {
+          const [dx, dy] = [p[0] - end.point[0], p[1] - end.point[1]];
+          const along = dx * end.way[0] + dy * end.way[1];
+          const off = Math.abs(dx * end.way[1] - dy * end.way[0]);
+          return off < 0.5 && Math.abs(along) <= 8 ? [{ end, along }] : [];
+        });
+        if (on.length === 1) {
+          on[0]!.end.marks.push(kind);
+          return on[0]!;
+        }
+        problems.push(
+          `the ${kind} at ${p.join(",")} sits at ${on.length} line ends: ${on.map(({ end }) => named(end)).join("; ")}`,
+        );
+        return null;
+      };
+      // A circle: its rim through its line's end, which is on the box's outline.
+      for (const each of tags("circle")) {
+        const centre: Point = [Number(each.cx), Number(each.cy)];
+        const at = owner("circle", centre);
+        if (
+          at &&
+          !(
+            Math.abs(at.along - Number(each.r)) < 0.3 &&
+            Math.abs(outside(at.end.box!, at.end.point)) < 0.3
+          )
+        )
+          problems.push(
+            `the circle at ${centre.join(",")} is ${at.along} along from ${named(at.end)}`,
+          );
       }
-      // An arrowhead: its point, the middle of its three, on the box's outline.
+      // A cross: two strokes at right angles through one middle, on its line's side of the end,
+      // which is on the box's outline, every tip clear of the box.
+      const strokes = tags("line").map((each): [Point, Point] => [
+        [Number(each.x1), Number(each.y1)],
+        [Number(each.x2), Number(each.y2)],
+      ]);
+      const middle = ([a, b]: [Point, Point]): Point => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      const paired = new Set<number>();
+      strokes.forEach((stroke, i) => {
+        if (paired.has(i)) return;
+        const through = strokes.flatMap((other, j) =>
+          j !== i && !paired.has(j) && apart(middle(other), middle(stroke)) < 0.2 ? [j] : [],
+        );
+        if (through.length !== 1) {
+          problems.push(
+            `the stroke through ${middle(stroke).join(",")} crosses ${through.length} others`,
+          );
+          return;
+        }
+        paired.add(i).add(through[0]!);
+        const [[a1, a2], [b1, b2]] = [stroke, strokes[through[0]!]!];
+        const square = (a2[0] - a1[0]) * (b2[0] - b1[0]) + (a2[1] - a1[1]) * (b2[1] - b1[1]);
+        const at = owner("cross", middle(stroke));
+        if (
+          at &&
+          !(
+            Math.abs(square) < 0.5 &&
+            at.along > 0 &&
+            Math.abs(outside(at.end.box!, at.end.point)) < 0.3 &&
+            [a1, a2, b1, b2].every((tip) => outside(at.end.box!, tip) > -0.3)
+          )
+        )
+          problems.push(
+            `the cross at ${middle(stroke).join(",")} is ${at.along} along from ${named(at.end)}`,
+          );
+      });
+      // An arrowhead: its point, the corner across from its shortest side, on the box's outline
+      // past the end of its line.
       for (const each of tags("polygon")) {
-        const tip = each.points!.split(" ")[1]!.split(",").map(Number);
-        const { id, apart } = nearest(tip[0]!, tip[1]!);
-        expect(apart).toBeLessThan(0.2);
-        ends.push(`arrow at ${id}`);
+        const corners = pointsOf(each.points!);
+        const side = (i: number) => apart(corners[(i + 1) % 3]!, corners[(i + 2) % 3]!);
+        const tip = corners[[0, 1, 2].sort((a, b) => side(a) - side(b))[0]!]!;
+        const at = owner("arrow", tip);
+        if (at && !(at.along < 0 && Math.abs(outside(at.end.box!, tip)) < 0.3))
+          problems.push(`the arrow at ${tip.join(",")} is ${at.along} along from ${named(at.end)}`);
       }
-      return ends.sort();
+      const byLine = lines.map((_, line) =>
+        ends
+          .filter((end) => end.line === line)
+          .map((end) => `${end.box!.label} ${end.marks.sort().join(" ") || "none"}`)
+          .sort()
+          .join(", "),
+      );
+      return { lines: byLine.sort(), problems };
     };
+    // Each line by the boxes it joins and what each of its ends holds, worked out from the source.
     const charts: Array<[string, string[]]> = [
-      ["A[Sensor] o--o B[Hub]", ["circle at A", "circle at B"]],
-      ["A[Sensor] x--x B[Hub]", ["cross at A", "cross at B"]],
+      ["A[Sensor] o--o B[Hub]", ["Hub circle, Sensor circle"]],
+      ["A[Sensor] x--x B[Hub]", ["Hub cross, Sensor cross"]],
       [
-        "A[Poll] o--o A\nA x--x B[Done]",
-        ["circle at A", "circle at A", "cross at A", "cross at B"],
+        "A[Sensor] --o B[Hub]\nB --x C[Store]",
+        ["Hub circle, Sensor none", "Hub none, Store cross"],
       ],
-      ["A[Sensor] --o B[Hub]\nB --x C[Store]", ["circle at B", "cross at C"]],
-      // Drawn against its direction, from a loop back: its one end still at the box it points to.
+      // Loops to themselves: one mark at each end of an o--o or x--x loop, one at one end of --x.
+      ["A[Poll] o--o A\nA x--x B[Done]", ["Done cross, Poll cross", "Poll circle, Poll circle"]],
+      [
+        "A[Poll] x--x A\nB[Wait] --x B\nA --o B",
+        ["Poll cross, Poll cross", "Poll none, Wait circle", "Wait cross, Wait none"],
+      ],
+      // B --o A runs against the layout's direction, from a loop back, beside A --> B.
       [
         "A[Start] --> B[Check]\nB --o A\nB x--x C[Stop]",
-        ["arrow at B", "circle at A", "cross at B", "cross at C"],
+        ["Check arrow, Start none", "Check cross, Stop cross", "Check none, Start circle"],
       ],
-      ["A[Sensor] <--> B[Hub]", ["arrow at A", "arrow at B"]],
+      ["A[Sensor] <--> B[Hub]", ["Hub arrow, Sensor arrow"]],
     ];
     for (const direction of ["TB", "BT", "LR", "RL"])
-      for (const [chart, ends] of charts)
-        expect(endsDrawn(`flowchart ${direction}\n${chart}`), `${direction}: ${chart}`).toEqual(
-          ends,
-        );
+      for (const [chart, lines] of charts) {
+        const answer = drawDiagram(`flowchart ${direction}\n${chart}`, {}, measure);
+        if (!answer.drawn) throw new Error(`${direction}: ${chart}: refused, ${answer.why}`);
+        expect(marksByLine(answer.svg), `${direction}: ${chart}`).toEqual({ lines, problems: [] });
+      }
   });
 
   it("F-639: an edge with a clear way is one straight line, and a label sits on its own line", () => {
