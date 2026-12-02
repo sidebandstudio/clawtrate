@@ -96,8 +96,7 @@ describe("the hooks", () => {
     expect(versionKnown("2026.11.12")).toBe(true);
     expect(versionKnown("2026.11.13")).toBe(true);
     expect(versionKnown("2026.11.14")).toBe(false);
-    expect(versionKnown("2026.12.1")).toBe(true);
-    expect(versionKnown("2026.12.2")).toBe(false);
+    expect(versionKnown("2026.12.1")).toBe(false);
     expect(versionKnown(undefined)).toBe(false);
   });
 
@@ -179,7 +178,7 @@ describe("the hooks", () => {
   });
 
   it("on a version this build doesn't know, runs.get knows no run", async () => {
-    const h = host({ version: "2026.12.2" });
+    const h = host({ version: "2026.12.1" });
     h.fire("before_prompt_build", {}, typed);
     expect(await h.runGet("r1")).toEqual({ runId: "r1", known: false, why: "version" });
   });
