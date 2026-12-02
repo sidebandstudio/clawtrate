@@ -7,6 +7,7 @@ import {
   renamedElsewhere,
   MAX_BOT_NAME_CHARS,
   PictureSaveRefused,
+  pictureDigest,
   plainName,
   type Bot,
 } from "@clawtrate/core";
@@ -169,6 +170,7 @@ function Editor({ opened, close }: { opened: Opened; close: () => void }) {
         type: "setBotPicture",
         botId: bot.id,
         avatar,
+        expected: pictureDigest(current.picture),
         stamp: current.stamp,
       });
       if (!result.confirmed) throw new Error("The gateway hasn't confirmed this picture yet.");
