@@ -8,6 +8,7 @@
 // drawn as text, and the clipboard is written only on a press or a key of the person's.
 
 import {
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -35,6 +36,8 @@ import {
 import { filterRows, nextSort, NO_ROWS, rowCount, sortRows, type Sort } from "./table-order.ts";
 import { columnKinds, firstChoice, type ChartChoice } from "./chart.ts";
 import { TableChart } from "./TableChart.tsx";
+import { AskCells, cellsQuote } from "./cells-quote.ts";
+import { ASK_WORDS } from "./ask-about-this.tsx";
 import "./table-view.css";
 
 /** Said after the range's size when the reader shows only part of the file. */
@@ -52,9 +55,12 @@ export function TableView({
   name,
   text = null,
   partial = false,
+  sheet = null,
 }: {
   table: Table;
   name: string;
+  /** The sheet this table is, in a spreadsheet: a quote of its cells names it. */
+  sheet?: string | null;
   /** The file's whole text, for "Copy as CSV": the file as it is. */
   text?: string | null;
   /** The reader draws only the first rows of the file: the count says "shown". */
@@ -189,6 +195,7 @@ export function TableView({
   };
   const select = (next: CellRange | null) => {
     setRange(next);
+    setAskNote(null);
     setSaid(next ? `${rangeWords(next)} selected` : "");
   };
 
@@ -201,6 +208,26 @@ export function TableView({
     const { top, bottom, left, right } = rectOf(range);
     if (tooManyCells(bottom - top + 1, right - left + 1)) return setSaid(TOO_MANY_CELLS);
     void write(rangeText(shownRows, range), `Copied ${rangeWords(range)}`);
+  };
+  // "Ask about this" (#1370): the selected cells as a passage above the message field, where the
+  // reader offers it.
+  const askCells = useContext(AskCells);
+  const [askNote, setAskNote] = useState<string | null>(null);
+  const askRange = () => {
+    if (!range || !askCells) return;
+    const quote = cellsQuote({
+      title: askCells.title,
+      sheet,
+      head,
+      rows: shownRows,
+      range,
+      filtered: query !== "",
+      sorted: sort !== null,
+    });
+    if (!quote) return;
+    const result = askCells.ask(quote);
+    if (result === "full") setAskNote(ASK_WORDS.full);
+    else if (result === "added") select(null);
   };
   const copyMarkdown = () => {
     if (tooManyCells(shownRows.length + 1, width)) return setSaid(TOO_MANY_CELLS);
@@ -220,6 +247,13 @@ export function TableView({
           anchor: { row: 0, column: 0 },
           focus: { row: shown.length - 1, column: width - 1 },
         });
+      return;
+    }
+    if (command && !event.altKey && !event.shiftKey && key.toLowerCase() === "l") {
+      if (!range || !askCells) return;
+      // Here it quotes the cells, before the window's ⌘L would paste a text selection.
+      event.preventDefault();
+      askRange();
       return;
     }
     if (command && !event.altKey && !event.shiftKey && key.toLowerCase() === "c") {
@@ -496,6 +530,22 @@ export function TableView({
             <button type="button" className="button" onClick={copyRange}>
               Copy cells
             </button>
+            {askCells && (
+              <button
+                type="button"
+                className="button"
+                data-variant="primary"
+                data-testid="ask-about-cells"
+                title={ASK_WORDS.title}
+                onClick={askRange}
+              >
+                {ASK_WORDS.action}
+              </button>
+            )}
+            {askNote && (
+              // Said aloud by the reader's own action; here it stays in sight.
+              <span data-testid="ask-cells-note">{askNote}</span>
+            )}
           </div>
         )}
       </div>
