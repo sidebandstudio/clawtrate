@@ -20,6 +20,15 @@ export const MERMAID_WORDS = {
     title
       ? `Sequence diagram: ${title}`
       : `Sequence diagram between ${listed(participants.slice(0, 6))}${participants.length > 6 ? " and others" : ""}`,
+  pieLabel: (title: string | null, slices: string[]): string =>
+    title
+      ? `Pie chart: ${title}`
+      : `Pie chart of ${listed(slices.slice(0, 5))}${slices.length > 5 ? " and others" : ""}`,
+  /** How a pie's slices are read by keyboard, and what each says. */
+  pieKeys: "Arrow keys go through its slices.",
+  pieSlice: (at: number, count: number, label: string, value: string, share: string) =>
+    `Slice ${at + 1} of ${count}: ${label}, ${value}, ${share}`,
+  pieTable: { label: "Slice", value: "Value", share: "Share" },
   flowchartLabel: (title: string | null, nodes: string[]): string =>
     title
       ? `Flowchart: ${title}`

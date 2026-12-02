@@ -9,6 +9,7 @@
 }
 
 .md-diagram-open {
+  position: relative;
   display: block;
   max-width: 100%;
   padding: 0;
@@ -49,6 +50,23 @@
   margin: 8px 0 4px;
   color: var(--text-muted);
   font-size: var(--text-sm);
+}
+
+/* The pie slice being read by keyboard, and its legend line, outlined over the picture. */
+.md-pie-mark {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.md-pie-mark path,
+.md-pie-mark rect {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 2.5;
+  vector-effect: non-scaling-stroke;
 }
 
 /* On Source's line, at the picture's end: Source's code opens under both. */

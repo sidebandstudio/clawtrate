@@ -676,6 +676,10 @@ export const MAX_MERMAID_MESSAGES = 300;
 export const MAX_MERMAID_NODES = 100;
 /** The most edges a flowchart may have, each edge of a chain or a fan (`A --> B & C`) one. */
 export const MAX_MERMAID_EDGES = 200;
+/** The most slices a pie chart may have: as many as its colours tell apart. */
+export const MAX_MERMAID_SLICES = 8;
+/** The longest label a pie chart's slice may have, in characters. */
+export const MAX_MERMAID_LABEL_CHARS = 80;
 /** The deepest a diagram's blocks may nest (`loop` inside `alt` inside `par`…). */
 export const MAX_MERMAID_NESTING = 8;
 /** The longest picture a diagram's worker may hand the page, in characters of SVG. */
