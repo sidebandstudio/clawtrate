@@ -493,7 +493,20 @@ export function TableView({
         {range && (
           <div className="table-selection" data-testid="table-selection">
             <span>{sizeWords}</span>
-            <button type="button" className="button" onClick={copyRange}>
+            <button
+              type="button"
+              className="button"
+              onClick={copyRange}
+              onKeyDown={(event) => {
+                // Escape here ends the range, as in the table, with focus back on the active cell;
+                // the reader's own Escape waits for the next press.
+                if (event.key !== "Escape") return;
+                event.preventDefault();
+                event.stopPropagation();
+                select(null);
+                moveTo(here);
+              }}
+            >
               Copy cells
             </button>
           </div>

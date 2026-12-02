@@ -191,6 +191,69 @@ test.describe("table copy cells behaviour", () => {
     await expect(selected(page)).toHaveCount(0);
   });
 
+  test("F-636: Escape on Copy cells clears the range with focus back on its cell, and the next Escape is the reader's, beside the conversation and in the whole window", async ({
+    page,
+  }) => {
+    const copyCells = () => pill(page).getByRole("button", { name: "Copy cells" });
+    const focusShows = () => cell(page, 1, 1).evaluate((each) => each.matches(":focus-visible"));
+    for (const whole of [false, true]) {
+      await open(page);
+      await show(page, "trail-log.csv");
+      if (whole) {
+        await reader(page).getByRole("button", { name: "Show in the whole window" }).click();
+        await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
+      }
+      await drag(page, [1, 1], [3, 2]);
+      await expect(cell(page, 1, 1)).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(copyCells()).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(selected(page)).toHaveCount(0);
+      await expect(pill(page)).toHaveCount(0);
+      await expect(cell(page, 1, 1)).toBeFocused();
+      expect(await focusShows()).toBe(true);
+      await expect(grid(page).locator('[tabindex="0"]')).toHaveCount(1);
+      await expect(reader(page)).toBeVisible();
+      if (whole) await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
+      // Nothing left to clear: the reader's Escape, the window given back first, else Back.
+      await page.keyboard.press("Escape");
+      if (whole) {
+        await expect(page.locator(".shell")).not.toHaveAttribute("data-wide", "true");
+        await expect(reader(page)).toBeVisible();
+      } else {
+        await expect(reader(page)).toHaveCount(0);
+      }
+    }
+  });
+
+  test("F-636: Cmd or Ctrl+C in the table copies only a range, and outside the table the copy is the page's own", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "trail-log.csv");
+    // Every row's leg holds an L, so the filter keeps them all, in the file's order.
+    await filter(page).fill("L");
+    await drag(page, [1, 1], [3, 2]);
+    await page.evaluate(() => navigator.clipboard.writeText("sentinel"));
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Escape");
+    await expect(cell(page, 1, 1)).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+C");
+    expect(await clipboard(page)).toBe("sentinel");
+    await page.keyboard.press("Shift+ArrowDown");
+    await page.keyboard.press("ControlOrMeta+C");
+    // Windows' clipboard gives the line breaks back as CRLF.
+    expect((await clipboard(page)).replace(/\r\n/g, "\n")).toBe(
+      `${fileRows[1]![1]}\n${fileRows[2]![1]}`,
+    );
+    // With the range still selected, the filter's own text copies as the browser copies it.
+    await filter(page).focus();
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.press("ControlOrMeta+C");
+    expect(await clipboard(page)).toBe("L");
+    await expect(pill(page)).toContainText("2 rows, 1 column");
+  });
+
   test("F-636: a heading press sorts and selects nothing, and a range does not outlive a new order", async ({
     page,
   }) => {
