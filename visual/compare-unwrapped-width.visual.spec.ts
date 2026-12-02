@@ -1,5 +1,6 @@
 // A comparison unwrapped scrolls sideways only as far as its lines reach (#1608, F-638): the rows
-// the browser hasn't drawn yet add no width of their own. The 1,600-line pair of short lines
+// the browser hasn't drawn yet add no width of their own, and Find still brings a match on a long
+// line there into view. The 1,600-line pair of short lines
 // (apps/desktop/src/fixture/bot-compare.ts), and the same pair with one far line made long here.
 // Dark, at 1440 and phone width.
 import { test, type Locator, type Page } from "@playwright/test";
@@ -107,6 +108,58 @@ const reach = (lines: Locator) =>
 function noWiderThan(seen: { scrollWidth: number; clientWidth: number }, widest: number) {
   expect(seen.scrollWidth).toBeLessThanOrEqual(Math.max(seen.clientWidth, widest) + 1);
 }
+
+/**
+ * Find's current match as drawn: its words, its row, whether it is inside the list's clip past the
+ * pinned numbers and signs, and whether it is inside the pane below the Find bar.
+ */
+const currentMatch = (page: Page) =>
+  page.evaluate(() => {
+    const [range] = [...(CSS.highlights.get("clawtrate-reader-find-current") ?? [])] as Range[];
+    if (!range) return null;
+    const at = range.getBoundingClientRect();
+    const list = document.querySelector<HTMLElement>('[data-testid="compare-lines"]')!;
+    const box = list.getBoundingClientRect();
+    const bar = document.querySelector('[data-testid="reader-find"]')!.getBoundingClientRect();
+    const pane = document.querySelector(".work-sections")!.getBoundingClientRect();
+    return {
+      words: range.toString(),
+      row: range.startContainer.parentElement?.closest(".diff-line")?.getAttribute("data-kind"),
+      across: at.left >= box.left + 48 && at.right <= box.left + list.clientWidth,
+      down: at.top >= bar.bottom && at.bottom <= pane.bottom,
+    };
+  });
+
+/**
+ * "summit" typed into the open Find bar and `key` pressed there by one script, so both land before
+ * a frame can draw the far long line's chunk. Says whether the first match was marked, the list's
+ * sideways scroll then, whether the key took effect, and whether the chunk was still undrawn.
+ */
+const typedThen = (page: Page, key: "Enter" | "Escape") =>
+  page.evaluate(async (key) => {
+    const settled = async (done: () => boolean) => {
+      for (let turn = 0; turn < 20 && !done(); turn++) await Promise.resolve();
+      return done();
+    };
+    const bar = () => document.querySelector('[data-testid="reader-find"]');
+    const field = bar()!.querySelector("input")!;
+    const list = document.querySelector('[data-testid="compare-lines"]')!;
+    const row = [...list.querySelectorAll('.diff-line[data-kind="del"]')].find((line) =>
+      line.textContent!.includes("summit"),
+    )!;
+    const value = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!;
+    value.set!.call(field, "summit");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    const marked = await settled(() => CSS.highlights.has("clawtrate-reader-find-current"));
+    const left = list.scrollLeft;
+    field.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    const took = await settled(() =>
+      key === "Escape"
+        ? bar() === null
+        : bar()?.querySelector(".find-count")?.textContent === "2 of 2",
+    );
+    return { marked, left, took, drawn: row.checkVisibility({ contentVisibilityAuto: true }) };
+  }, key);
 
 /**
  * Wheel turns over the middle of the rows on screen, `dx` and `dy` a turn, until the list and the
@@ -250,5 +303,77 @@ for (const size of [WIDE, PHONE])
         };
       });
       expect(Math.abs(end.word - end.right)).toBeLessThanOrEqual(2);
+    });
+
+    test("F-638: unwrapped, Find's first match on a long line far down is brought into view sideways as well as down, with nothing more pressed", async ({
+      page,
+    }) => {
+      await openGauge(page, farLongLine);
+      const lines = await compareGauges(page);
+      const wrap = reader(page).getByTestId("compare-wrap");
+      await wrap.click();
+      await expect(wrap).toHaveAttribute("aria-pressed", "false");
+      // The long line's chunk isn't drawn yet; nothing in it is measured to say so.
+      const long = lines.locator('.diff-line[data-kind="del"]').filter({ hasText: "summit" });
+      expect(
+        await long.evaluate((row) => row.checkVisibility({ contentVisibilityAuto: true })),
+      ).toBe(false);
+
+      // Typed once: the first match, on the removed line, in view across and down.
+      await page.keyboard.press("ControlOrMeta+f");
+      const field = reader(page).getByRole("textbox", { name: /^Find/ });
+      await field.fill("summit");
+      const count = reader(page).locator(".find-count");
+      await expect(count).toHaveText("1 of 2");
+      await expect
+        .poll(() => currentMatch(page))
+        .toEqual({ words: "summit", row: "del", across: true, down: true });
+      await expect(field).toHaveValue("summit");
+      await expect(count).toHaveText("1 of 2");
+    });
+
+    test("F-638: unwrapped, the next match chosen before a long line far down is drawn is the one brought into view", async ({
+      page,
+    }) => {
+      await openGauge(page, farLongLine);
+      await compareGauges(page);
+      const wrap = reader(page).getByTestId("compare-wrap");
+      await wrap.click();
+      await expect(wrap).toHaveAttribute("aria-pressed", "false");
+      await page.keyboard.press("ControlOrMeta+f");
+      const field = reader(page).getByRole("textbox", { name: /^Find/ });
+      await expect(field).toBeFocused();
+
+      const next = await typedThen(page, "Enter");
+      expect(next).toMatchObject({ marked: true, took: true, drawn: false });
+      await expect
+        .poll(() => currentMatch(page))
+        .toEqual({ words: "summit", row: "add", across: true, down: true });
+      await expect(field).toHaveValue("summit");
+      await expect(reader(page).locator(".find-count")).toHaveText("2 of 2");
+    });
+
+    test("F-638: unwrapped, Find closed before a long line far down is drawn leaves the sideways scroll where it was", async ({
+      page,
+    }) => {
+      await openGauge(page, farLongLine);
+      const lines = await compareGauges(page);
+      const wrap = reader(page).getByTestId("compare-wrap");
+      await wrap.click();
+      await expect(wrap).toHaveAttribute("aria-pressed", "false");
+      // Opened from the head's button, so closing gives focus back without scrolling.
+      await reader(page).getByRole("button", { name: "Find in this file" }).click();
+      await expect(reader(page).getByRole("textbox", { name: /^Find/ })).toBeFocused();
+
+      const closed = await typedThen(page, "Escape");
+      expect(closed).toMatchObject({ marked: true, took: true, drawn: false });
+
+      // The chunk is drawn after that, and the sideways scroll stays put.
+      const long = lines.locator('.diff-line[data-kind="del"]').filter({ hasText: "summit" });
+      await expect
+        .poll(() => long.evaluate((row) => row.checkVisibility({ contentVisibilityAuto: true })))
+        .toBe(true);
+      await settle(page);
+      expect(await lines.evaluate((list) => list.scrollLeft)).toBe(closed.left);
     });
   });
