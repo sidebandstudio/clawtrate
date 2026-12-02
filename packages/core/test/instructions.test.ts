@@ -290,6 +290,42 @@ describe("F-040: a bot's instructions", () => {
     }
   });
 
+  it("F-040: what follows an end marker with no line break after it, from a lone CR on, stays the person's text, and an unchanged save sends the file as read", async () => {
+    for (const [guide, rest, written, after] of [
+      [
+        GUIDES_SECTION.slice(0, -1),
+        "\rKeep recordings.\n",
+        "\nKeep recordings.\nAnd notes.\n",
+        "Keep recordings.\nAnd notes.\n",
+      ],
+      [
+        crlf(GUIDES_SECTION).slice(0, -2),
+        "\rKeep recordings.\r\n",
+        "\r\n\r\n\nKeep recordings.\nAnd notes.\n",
+        "\nKeep recordings.\nAnd notes.\n",
+      ],
+    ] as const) {
+      const gw = gateway({ "AGENTS.md": guide + rest, "SOUL.md": null });
+      const [agents] = await readInstructions(gw.request, "pip");
+      expect(agents).toMatchObject({ guide, text: rest, lines: 1 });
+      expect(instructionContent(agents!, agents!.text)).toBe(guide + rest);
+      // A text field gives the CR back as "\n"; the section keeps its own kind of line break.
+      const saved = await writeInstruction(
+        gw.request,
+        "pip",
+        "AGENTS.md",
+        instructionContent(agents!, "\nKeep recordings.\nAnd notes.\n"),
+        agents!.hash,
+        gw.options,
+      );
+      expect(gw.state.files["AGENTS.md"]).toBe(guide + written);
+      expect(saved.outcome === "written" && saved.file).toMatchObject({
+        guide: guide + written.slice(0, -after.length),
+        text: after,
+      });
+    }
+  });
+
   it("F-040: a guide-only AGENTS.md that ends on its end marker: new text goes after a line break and a blank line, the section kept as read", async () => {
     for (const [guide, eol] of [
       [GUIDES_SECTION.slice(0, -1), "\n"],

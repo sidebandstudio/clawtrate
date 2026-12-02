@@ -54,9 +54,9 @@ const MARKER_LINE = /^<!-- clawtrate:guides\b[^\n]*(?:\n|$)/gm;
 
 /**
  * Split Clawtrate's own section off an `AGENTS.md`: only one intact at the top is Clawtrate's. It
- * is the file's first two marker lines and what lies between, so a marker the person wrote further
- * down stays theirs; with Windows line breaks on every line of it, it is read with "\n" ones, and
- * kept as its own bytes.
+ * is looked for in the file's first two marker lines and what lies between, so a marker the person
+ * wrote further down stays theirs; with Windows line breaks on every line of it, it is read with
+ * "\n" ones. It ends where `findSection` ends it, and is kept as its own bytes.
  */
 function splitGuide(name: InstructionFile, content: string): { guide: string; text: string } {
   if (name !== "AGENTS.md") return { guide: "", text: content };
@@ -65,12 +65,15 @@ function splitGuide(name: InstructionFile, content: string): { guide: string; te
   const second = [...content.slice(bom).matchAll(MARKER_LINE)][1];
   if (!second) return { guide: "", text: content };
   const head = content.slice(0, bom + second.index + second[0].length);
-  const lf =
-    /\r\n/.test(head) && !/(?:^|[^\r])\n/.test(head) ? head.replaceAll("\r\n", "\n") : head;
-  if (findSection(lf).kind !== "ours") return { guide: "", text: content };
+  const crlf = /\r\n/.test(head) && !/(?:^|[^\r])\n/.test(head);
+  const lf = crlf ? head.replaceAll("\r\n", "\n") : head;
+  const found = findSection(lf);
+  if (found.kind !== "ours") return { guide: "", text: content };
+  // Back in the file's own line breaks: each "\n" before the end was "\r\n".
+  const stop = crlf ? found.end + (lf.slice(0, found.end).match(/\n/g)?.length ?? 0) : found.end;
   // The blank line Clawtrate puts after it goes with it, so the text starts where the person's does.
-  const gap = /^\r?\n/.exec(content.slice(head.length))?.[0] ?? "";
-  const end = head.length + gap.length;
+  const gap = /^\r?\n/.exec(content.slice(stop))?.[0] ?? "";
+  const end = stop + gap.length;
   return { guide: content.slice(0, end), text: content.slice(end) };
 }
 
@@ -128,11 +131,14 @@ export async function readInstructions(
 
 /**
  * The whole file a save sends: Clawtrate's section as it was read, then the person's text. A
- * section that ends the file on its end marker gets a line break and a blank line, in its own kind
- * of line break, before any text, so the marker stays a line of its own.
+ * section whose end marker has no line break after it gets one and a blank line, in its own kind
+ * of line break, before text that would otherwise cost it the section, so the marker stays a line
+ * of its own. Text the section is still read before, as the file had it, goes as it is.
  */
 export function instructionContent(read: Pick<InstructionRead, "guide">, text: string): string {
-  if (read.guide === "" || text === "" || read.guide.endsWith("\n")) return read.guide + text;
+  const joined = read.guide + text;
+  if (read.guide === "" || text === "" || read.guide.endsWith("\n")) return joined;
+  if (splitGuide("AGENTS.md", joined).guide.startsWith(read.guide)) return joined;
   const eol = read.guide.includes("\r\n") ? "\r\n" : "\n";
   return read.guide + eol + eol + text;
 }
