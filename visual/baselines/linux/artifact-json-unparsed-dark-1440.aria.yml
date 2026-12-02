@@ -130,6 +130,7 @@
     - heading "draft-plan.json" [level=3]
     - button "About draft-plan.json"
     - button "Find in this file"
+    - button "Compare draft-plan.json with another file"
     - button "Download draft-plan.json"
     - button "Copy the text of draft-plan.json"
     - button "Show in the whole window"
