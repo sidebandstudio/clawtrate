@@ -111,7 +111,7 @@ describe("the hooks", () => {
       block: true,
       blockReason: SAID.notDone,
     });
-    const newer = host({ version: "2026.12.1" });
+    const newer = host({ version: "2026.12.2" });
     newer.fire("before_prompt_build", {}, typed);
     expect(await newer.fire("before_tool_call", add, toolCtx)).toMatchObject({ block: true });
     // With conversation access off the gateway never calls before_prompt_build: no run is known.

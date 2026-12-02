@@ -12,6 +12,7 @@ export const OPENCLAW_VERSIONS = [
   "2026.11.11",
   "2026.11.12",
   "2026.11.13",
+  "2026.12.1",
 ] as const;
 export type OpenclawVersion = (typeof OPENCLAW_VERSIONS)[number];
 export const PINNED_OPENCLAW: OpenclawVersion = OPENCLAW_VERSIONS[0];
@@ -229,6 +230,12 @@ const SHAPES: Record<OpenclawVersion, Shape> = {
   "2026.11.13": {
     ...SHAPE_2026_11_10,
     version: "2026.11.13",
+    resendStoppedRefused: true,
+    pictureSentTurn: true,
+  },
+  "2026.12.1": {
+    ...SHAPE_2026_11_10,
+    version: "2026.12.1",
     resendStoppedRefused: true,
     pictureSentTurn: true,
   },
