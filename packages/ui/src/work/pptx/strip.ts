@@ -11,9 +11,13 @@ export const THUMB_WIDTH = 96;
 export const THUMB_GAP = 10;
 export const THUMB_NUMBER = 18;
 
-/** The room one thumbnail takes along the strip: down a column, or across a row. */
+/**
+ * The room one thumbnail takes along the strip: down a column, or across a row. Down a column a
+ * thumbnail is as tall as the deck's shape makes it, seldom a whole number of pixels (an A4
+ * slide's is 66.46), so this is not rounded: a whole step drifts from the drawn thumbnails.
+ */
 export const thumbStep = (aspect: number, across: boolean): number =>
-  across ? THUMB_WIDTH + THUMB_GAP : Math.round(THUMB_WIDTH / aspect) + THUMB_NUMBER + THUMB_GAP;
+  across ? THUMB_WIDTH + THUMB_GAP : THUMB_WIDTH / aspect + THUMB_NUMBER + THUMB_GAP;
 
 /**
  * The thumbnails drawn: those the strip's view shows from `start` over `view` pixels, then those
