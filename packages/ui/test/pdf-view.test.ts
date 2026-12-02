@@ -221,6 +221,11 @@ describe("#1370: moving through the document", () => {
     expect(askedNote(deck, undefined, "slide")).toBeNull();
     // Given its count, a deck's words are of slides.
     expect(askedNote(deck, 3, "slide")).toBe("This file has 3 slides.");
+    // A cut deck: past its preview, in slides.
+    expect(askedNote(pageAsked("205", 200, 210), 210, "slide")).toBe(
+      "Slide 205 is past this preview, which shows the first 200 slides.",
+    );
+    expect(askedNote(pageAsked("205", 200, 210), 210, "slide")).not.toMatch(/page/i);
   });
 });
 

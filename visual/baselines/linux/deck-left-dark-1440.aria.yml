@@ -111,7 +111,9 @@
     - button "Back to this task's files"
     - heading "volunteers-launch.pptx" [level=3]
     - button "About volunteers-launch.pptx"
-    - textbox "Slide": "1"
+    - button "Slides"
+    - text: Go to slide
+    - textbox "Go to slide of 2": "1"
     - text: of 2
     - button "Find in this file"
     - button "Download volunteers-launch.pptx"

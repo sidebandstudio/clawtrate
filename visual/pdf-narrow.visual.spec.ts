@@ -155,7 +155,7 @@ test.describe("pdf narrow fits 320", () => {
       }
     });
 
-  test("F-652: a deck asked for a slide past its last goes there and says nothing of pages", async ({
+  test("F-652: a deck asked for a slide past its last goes there and says so in slides, never pages", async ({
     page,
   }) => {
     await openFixture(page, `scene=artifact-deck&${OTTO_DISK}&panel=closed`, "dark");
@@ -172,6 +172,6 @@ test.describe("pdf narrow fits 320", () => {
     await page.keyboard.type("9");
     await page.keyboard.press("Enter");
     await expect(slide).toHaveValue("3");
-    await expect(reader(page).getByTestId("pdf-where-note")).toHaveText("");
+    await expect(reader(page).getByTestId("pdf-where-note")).toHaveText("This file has 3 slides.");
   });
 });
