@@ -3391,8 +3391,8 @@ export class AccountsEngine {
       if (error instanceof WriteRetired || !answerLost(error)) throw error;
     }
     // The gateway took the picture. A list that can't be read now leaves it unconfirmed, not unsaved.
-    // The gateway applies its written settings a moment later (2026.11.13), so a list that doesn't
-    // show the picture yet is read again a few times before it is said to be unconfirmed.
+    // Each OpenClaw after 2026.10.6 applies its written settings up to a second or two later, so
+    // a list that doesn't show the picture yet is read again a few times before it is unconfirmed.
     for (let read = 1; ; read += 1) {
       try {
         await ctx.refreshBots();

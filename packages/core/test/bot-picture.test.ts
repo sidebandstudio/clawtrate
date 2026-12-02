@@ -174,10 +174,10 @@ describe("F-037: changing a bot's picture", () => {
     const { client, fake } = await accountsClient();
     fake.keepNoPicture = true;
     expect(await client.setBotPicture("otto", PICTURE, null)).toEqual({ confirmed: false });
-    // In order: the picture, then the list read again.
+    // In order: the picture, then the list read again, each time (`PICTURE_READS`, 7.5 s in all).
     expect(fake.gateway.calls(PICTURE_METHOD)).toHaveLength(1);
     client.stop();
-  });
+  }, 15_000);
 
   it("reads the list again while the gateway hasn't applied the picture yet, and confirms it once shown", async () => {
     const { client, fake } = await accountsClient();
