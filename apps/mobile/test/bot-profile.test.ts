@@ -134,6 +134,36 @@ it("F-040 F-042 F-043 F-242: refreshes identity and reads confirmed settings and
   }
 });
 
+it("F-037: a picture edit refuses a roster reply overtaken by a config-change refresh", async () => {
+  const { gateway, client, open } = fixture();
+  try {
+    const stamp = await open();
+    const pending = deferred<unknown>();
+    const started = deferred<void>();
+    gateway.handlers["agents.list"] = () => {
+      started.resolve();
+      return pending.promise;
+    };
+    const checking = client.refreshProfileBot(botId, stamp, "edit");
+    await started.promise;
+    gateway.handlers["agents.list"] = () => ({
+      agents: [{ id: botId, identity: { name: "Pip", theme: "New label" } }],
+    });
+    gateway.emit("config.changed", { path: "openclaw.json", hash: "h2", ts: 2 });
+    await until(() => client.state.bots[0]?.theme === "New label");
+    pending.resolve({
+      agents: [
+        { id: botId, identity: { name: "Pip", avatarUrl: "https://example.org/replacement.png" } },
+      ],
+    });
+    await expect(checking).rejects.toThrow("The bot list changed while checking the picture.");
+    expect(client.state.bots[0]?.avatarUrl).toBeNull();
+    expect(gateway.calls("agents.update")).toHaveLength(0);
+  } finally {
+    client.stop();
+  }
+});
+
 it("F-199 F-361: reports the bot's skill availability and reads its own card by key", async () => {
   const { gateway, client, open } = fixture();
   gateway.handlers["skills.status"] = () => ({

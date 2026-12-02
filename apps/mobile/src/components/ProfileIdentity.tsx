@@ -128,7 +128,7 @@ function Editor({ opened, close }: { opened: Opened; close: () => void }) {
       submittedPicture ?? (await drawBotPicture(choice, () => capturePicture(svg.current)));
     if (!active.current) return;
     if (!avatar) throw new Error(PICTURE_FAILED);
-    await client.refreshProfileBot(bot.id, checkedProfile().stamp);
+    await client.refreshProfileBot(bot.id, checkedProfile().stamp, "edit");
     if (!active.current) return;
     const current = checkedProfile();
     if (current.picture === avatar) return;

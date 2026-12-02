@@ -266,6 +266,25 @@ it("F-037: a lost reply and a failed verification keep the draft until the gatew
   expect(ui.text()).not.toContain("profile-edit-save");
 });
 
+it("F-037: a superseded picture check keeps an initial save from writing and an unconfirmed save in check-only mode", async () => {
+  const ui = await profile();
+  await ui.press("profile-change-picture");
+  await ui.press("creature-lantern");
+  const changed = new Error("The bot list changed while checking the picture.");
+  ui.refreshProfileBot.mockRejectedValueOnce(changed);
+  await ui.press("profile-edit-save");
+  expect(ui.refreshProfileBot).toHaveBeenLastCalledWith(ui.bot.id, { gatewayId, target }, "edit");
+  expect(ui.send).not.toHaveBeenCalled();
+  ui.send.mockResolvedValueOnce({ confirmed: false });
+  await ui.press("profile-edit-save");
+  ui.refreshProfileBot.mockRejectedValueOnce(changed);
+  await ui.press("profile-edit-save");
+  expect(ui.refreshProfileBot).toHaveBeenLastCalledWith(ui.bot.id, { gatewayId, target }, "edit");
+  expect(ui.host("profile-edit-save").props.accessibilityLabel).toBe("Check picture");
+  expect(ui.text()).toContain(changed.message);
+  expect(ui.send).toHaveBeenCalledTimes(1);
+});
+
 it("F-037: the editor sends nothing if the gateway changes during its pre-save picture read", async () => {
   const ui = await profile();
   await ui.press("profile-change-picture");
