@@ -8,7 +8,7 @@
 // bar is held in view, clear of the range's last row; and two chips from one file are told apart
 // by their rows (#1593). The scenes are apps/desktop/src/fixture/bot-tables.ts, bot-kinds.ts and the
 // spreadsheets of packages/ui/test/xlsx-fixtures.ts, all made up.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import { KINDS_TABLE } from "../apps/desktop/src/fixture/bot-kinds.ts";
 import { TRAIL_LOG } from "../apps/desktop/src/fixture/bot-tables.ts";
 import { tableOf } from "../packages/ui/src/work/table.ts";
@@ -277,6 +277,94 @@ for (const size of [PHONE, NARROW]) {
     });
   });
 }
+
+/** `inner`'s box wholly within `outer`'s, sideways. */
+async function within(inner: Locator, outer: Locator, what: string) {
+  const [a, b] = [(await inner.boundingBox())!, (await outer.boundingBox())!];
+  expect(a.x, `${what}: left edge`).toBeGreaterThanOrEqual(b.x - 0.5);
+  expect(a.x + a.width, `${what}: right edge`).toBeLessThanOrEqual(b.x + b.width + 0.5);
+}
+
+for (const size of [PHONE, NARROW]) {
+  test.describe(`table bar held ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#1593 F-636: with a long count, Copy table stays within the table's bar and the pane", async ({
+      page,
+    }) => {
+      await open(page, "artifact-kinds");
+      await show(page, "readings.csv");
+      await filter(page).fill("1");
+      await expect(reader(page).locator(".table-count")).toContainText(" of ");
+      const tools = reader(page).locator(".table-tools");
+      await within(copyTable(page), tools, "Copy table in its bar");
+      await within(copyTable(page), reader(page).locator(".table-filter"), "Copy table in the row");
+      await within(copyTable(page), reader(page), "Copy table in the pane");
+      await within(tools, reader(page), "the bar in the pane");
+    });
+
+    test("#1593 F-636: a pressed cell stays where it was pressed: under the headings, above the range's bar, and the press reaches it", async ({
+      page,
+    }) => {
+      await openWriting(page);
+      await show(page, "trail-log.csv");
+      for (const [row, column] of [
+        [0, 1],
+        [1, 1],
+      ] as const) {
+        await cell(page, row, column).click();
+        await expect(pill(page)).toContainText("1 row, 1 column");
+        const at = (await cell(page, row, column).boundingBox())!;
+        const head = (await grid(page).locator("thead").boundingBox())!;
+        const bar = (await pill(page).boundingBox())!;
+        expect(at.y, "under the headings").toBeGreaterThanOrEqual(head.y + head.height - 0.5);
+        expect(at.y + at.height, "above the bar").toBeLessThanOrEqual(bar.y + 0.5);
+        // What a press at the cell's middle reaches is the cell itself.
+        const reached = await page.evaluate(
+          ([x, y]) =>
+            document.elementFromPoint(x!, y!)?.closest("[data-cell]")?.getAttribute("data-cell"),
+          [at.x + at.width / 2, at.y + at.height / 2],
+        );
+        expect(reached).toBe(`${row}:${column}`);
+      }
+    });
+  });
+}
+
+test.describe("sheet quote chips 320", () => {
+  test.use(contextFor(NARROW, "dark"));
+
+  test("#1593 F-636: a filtered, and a filtered and sorted, sheet's chip keeps Remove inside it and inside the message field", async ({
+    page,
+  }) => {
+    await openWriting(page, "artifact-sheet");
+    const quoteNorth = async (sort: boolean) => {
+      await opener(page, "trail-budget.xlsx").scrollIntoViewIfNeeded();
+      await opener(page, "trail-budget.xlsx").click();
+      await expect(reader(page)).toHaveAttribute("data-body", "xlsx");
+      await reader(page).getByRole("tab", { name: "Hours" }).click();
+      await filter(page).fill("North");
+      if (sort) await heading(page, "Crew").getByRole("button").click();
+      await cell(page, 0, 1).click();
+      await ask(page).click();
+    };
+    await quoteNorth(false);
+    await quoteNorth(true);
+    await expect(chips(page).locator("span")).toHaveText([
+      "sheet Hours, 1 row as shown, filtered",
+      "sheet Hours, 1 row as shown, filtered and sorted",
+    ]);
+    const composer = page.getByTestId("composer");
+    for (const chip of await chips(page).all()) {
+      const remove = chip.getByRole("button");
+      await within(remove, chip, "Remove in its chip");
+      await within(remove, composer, "Remove in the message field");
+      await expect(remove).toBeInViewport({ ratio: 1 });
+    }
+    await still(page);
+    await expect(page).toHaveScreenshot("table-ask-sheet-dark-320.png");
+  });
+});
 
 test.describe("table copy cells light 1440", () => {
   test.use(contextFor(WIDE, "light"));

@@ -196,7 +196,8 @@ export function TableView({
   };
   // The range's bar is held at the foot of the view while the table goes on below it (its CSS):
   // when it stands over the range's last row, that row is brought up clear of it, by the table's
-  // own scroll first and then the pane's. A last row out of the table's sight is left there.
+  // own scroll first and then the pane's, each only as far as the row stays below the headings.
+  // A last row out of the table's sight is left there.
   useLayoutEffect(() => {
     const bar = barRef.current;
     const box = scrollRef.current;
@@ -207,9 +208,17 @@ export function TableView({
     if (!last || last.getBoundingClientRect().top >= box.getBoundingClientRect().bottom) return;
     const under = () => last.getBoundingClientRect().bottom + 8 - bar.getBoundingClientRect().top;
     if (under() <= 0) return;
-    box.scrollTop += under();
+    // The headings stay at the table's top as it scrolls: the row goes no higher than under them.
+    const heading = box.querySelector("thead")?.getBoundingClientRect();
+    const roomInBox = last.getBoundingClientRect().top - (heading?.bottom ?? 0);
+    box.scrollTop += Math.max(0, Math.min(under(), roomInBox));
     for (let pane = bar.parentElement; pane && under() > 0; pane = pane.parentElement) {
-      if (/auto|scroll/.test(getComputedStyle(pane).overflowY)) pane.scrollTop += under();
+      if (!/auto|scroll/.test(getComputedStyle(pane).overflowY)) continue;
+      const room =
+        last.getBoundingClientRect().top -
+        pane.getBoundingClientRect().top -
+        (heading?.height ?? 0);
+      pane.scrollTop += Math.max(0, Math.min(under(), room));
     }
   }, [range]);
   const select = (next: CellRange | null) => {

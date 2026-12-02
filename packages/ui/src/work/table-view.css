@@ -65,7 +65,9 @@
    filter leaves them no room they take the next row, the whole of it. */
 .table-tools {
   display: flex;
-  flex: 1 0 auto;
+  /* Never wider than the bar: where its controls don't fit, they wrap within it. */
+  flex: 1 1 auto;
+  max-width: 100%;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 10px;

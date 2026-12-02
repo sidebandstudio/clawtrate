@@ -793,7 +793,20 @@ div.status-line:hover {
   max-width: 45%;
 }
 
+/* A long place (a filtered or sorted sheet's) wraps inside the chip, word by word, rather than
+   pushing Remove out of it; the chip grows to hold it. */
+.quote-chip {
+  height: auto;
+  min-height: 28px;
+  padding-block: 3px;
+}
+
 .quote-chip span {
+  flex: 0 1 auto;
+  white-space: normal;
+}
+
+.quote-chip .chip-remove {
   flex: none;
 }
 
