@@ -2,8 +2,8 @@
 // rendered Markdown as the reader drew them and jumps to one. It shows only while a preview with
 // two or more headings is drawn, in either reader (`ReaderFind.tsx` places it). The list is a
 // menu: arrows move, Enter or Space chooses, Escape or a press outside closes it with focus back
-// on the button. Choosing a heading scrolls it to the top of the reader and gives it focus. What
-// is listed is in `outline.ts`.
+// on the button, and Tab closes it and goes on from the button. Choosing a heading scrolls it to
+// the top of the reader and gives it focus. What is listed is in `outline.ts`.
 
 import {
   useCallback,
@@ -349,7 +349,9 @@ function OutlineControl({
 
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
     if (event.key === "Escape" || event.key === "Tab") {
-      event.preventDefault();
+      // Tab is left to the browser: from Outline (or "More"), where focus is back, it goes on to
+      // the next control (Shift+Tab, the one before) as it does with the list closed.
+      if (event.key === "Escape") event.preventDefault();
       event.stopPropagation();
       close();
       return;
