@@ -128,7 +128,8 @@ function copyClean(event: ClipboardEvent) {
   if (!selection || selection.rangeCount !== 1 || selection.isCollapsed) return;
   const range = selection.getRangeAt(0);
   const at = range.commonAncestorContainer;
-  const md = (at instanceof Element ? at : at.parentElement)?.closest(".md");
+  // This component's own Markdown: the Word and presentation readers draw with `.md` too.
+  const md = (at instanceof Element ? at : at.parentElement)?.closest("[data-markdown]");
   if (!md || !md.checkVisibility()) return;
   let plain: string;
   let html: string | null;
@@ -164,7 +165,7 @@ function useCleanCopy() {
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   useCleanCopy();
   return (
-    <div className="md">
+    <div className="md" data-markdown="">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[numberDiagrams]}

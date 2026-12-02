@@ -478,8 +478,11 @@ export function ArtifactReader({
   const copy = async () => {
     if (content?.text == null) return;
     // A Markdown file in Preview: its clean form beside its text, so a paste keeps its form, when
-    // it is ready; the press never waits for it.
-    const html = content.body === "markdown" && view === "preview" ? copyForm(content.text) : null;
+    // it is ready; the press never waits for it. Not while a comparison shows in its place.
+    const html =
+      content.body === "markdown" && view === "preview" && !comparing
+        ? copyForm(content.text)
+        : null;
     const result = await copyText(content.text, html);
     if (result === "copied") {
       setActionNote(null);

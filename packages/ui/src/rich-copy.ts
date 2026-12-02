@@ -341,8 +341,8 @@ function numberOf(list: Element, node: Node): number {
 
 /**
  * A selection's plain text as the browser's own copy writes it: as `Selection.toString()`, but
- * with each picture's text alternative where the picture is. The alternatives are put in for the
- * moment it is read and taken out again.
+ * with each picture's text alternative where the picture is, and a no-break space as a space. The
+ * alternatives are put in for the moment it is read and taken out again.
  */
 export function plainOfSelection(selection: Selection): string {
   const range = selection.rangeCount === 1 ? selection.getRangeAt(0) : null;
@@ -359,7 +359,8 @@ export function plainOfSelection(selection: Selection): string {
     return text;
   });
   try {
-    return selection.toString();
+    // A no-break space is a space, as the browser's own copy writes it.
+    return selection.toString().replaceAll("\u00a0", " ");
   } finally {
     for (const text of stand) text.remove();
   }
