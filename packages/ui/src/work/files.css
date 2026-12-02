@@ -1031,9 +1031,45 @@
 .pdf-where-row {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: center;
+  gap: 4px 12px;
   padding: 6px;
   border-top: 1px solid var(--border);
+}
+
+/* What the field says of a page past the preview: under it in the head, over it in the bar. */
+.pdf-where {
+  position: relative;
+}
+
+.pdf-where-note {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 5;
+  width: max-content;
+  max-width: min(260px, 80vw);
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
+  font-size: var(--text-xs);
+  white-space: normal;
+}
+
+.pdf-where-note:empty {
+  display: none;
+}
+
+.pdf-where-row .pdf-where-note {
+  top: auto;
+  right: auto;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
 }
 
 .pdf-page-input {

@@ -291,6 +291,10 @@ export function PdfPageList({
     top: 0,
   });
   const pointer = useRef<{ x: number; y: number } | null>(null);
+  /** Where the last jump to a page left the scroll: a scroll event there is the jump's own. */
+  const jumped = useRef<number | null>(null);
+  /** The page asked for by number, while that holds. */
+  const askedNow = useRef<number | null>(null);
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
     const was = keptScroll.current;
@@ -299,6 +303,8 @@ export function PdfPageList({
       const next = scrollKeeping(was.layout, layout, scroller.clientWidth, was, at);
       scroller.scrollLeft = next.left;
       scroller.scrollTop = next.top;
+      // A zoom isn't the person scrolling on: a page asked for by number still holds.
+      if (askedNow.current !== null) jumped.current = scroller.scrollTop;
     }
     pointer.current = null;
     keptScroll.current = {
@@ -312,8 +318,9 @@ export function PdfPageList({
   // A page asked for by number stays the one shown until the person scrolls on: two short pages
   // that both fit can't scroll the second one up to where it would count.
   const [asked, setAsked] = useState<number | null>(null);
-  /** Where the last jump to a page left the scroll: a scroll event there is the jump's own. */
-  const jumped = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    askedNow.current = asked;
+  });
   const restored = useRef(false);
   const placeRef = useRef(place);
   useLayoutEffect(() => {
@@ -506,6 +513,12 @@ export function PdfPageList({
     const to = Math.max(0, Math.min(shown - 1, index));
     scroller.scrollTop = pageTop(layout, to);
     jumped.current = scroller.scrollTop;
+    // The place is the jump's at once, before its scroll event: a zoom right after keeps it.
+    keptScroll.current = {
+      layout: keptScroll.current.layout,
+      left: scroller.scrollLeft,
+      top: scroller.scrollTop,
+    };
     setAsked(to);
     // Kept now: a jump the scroll can't follow sends no scroll event to keep it by.
     const at = placeRef.current;
