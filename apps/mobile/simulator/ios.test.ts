@@ -4216,7 +4216,8 @@ describe("the iOS app", () => {
           scrollTo({ id: "new-bot-gateway-choice" }, "DOWN"),
           tap({ id: "new-bot-gateway-choice" }),
           tap({ id: "new-bot-create", text: "Create and set up" }),
-          waitGone({ id: "new-bot" }, 60_000),
+          // Hosted agents.create can take 55s before the config write and first task.
+          waitGone({ id: "new-bot" }, 120_000),
           waitFor({ id: "transcript" }),
           see({ id: "title-pill", text: lit(name) }),
           scrollTo({ id: "ask-to-set-up", text: lit(`Ask ${name} to set up`) }, "DOWN", 90_000),
