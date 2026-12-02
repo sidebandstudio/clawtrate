@@ -128,8 +128,7 @@
           - paragraph:
             - strong: Total 111.60
     - button "Slides" [expanded]
-    - text: Go to slide
-    - textbox "Go to slide of 2": "2"
+    - textbox "Go to slide": "2"
     - text: of 2
   - status
 - status

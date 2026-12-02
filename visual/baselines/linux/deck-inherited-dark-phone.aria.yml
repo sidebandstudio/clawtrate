@@ -108,8 +108,7 @@
           - paragraph: • Screws
           - paragraph: – Ask for the long ones
     - button "Slides"
-    - text: Go to slide
-    - textbox "Go to slide of 3": "1"
+    - textbox "Go to slide": "1"
     - text: of 3
   - status
 - status

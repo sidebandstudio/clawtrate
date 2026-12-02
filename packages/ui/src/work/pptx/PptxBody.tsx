@@ -581,7 +581,14 @@ export function PptxBody({
           <SlidesIcon />
         </button>
       )}
-      <PageWhere current={current} shown={shown} onGo={go} label={PPTX_WORDS.slide} />
+      <PageWhere
+        current={current}
+        shown={shown}
+        total={deck.totalSlides}
+        onGo={go}
+        label={PPTX_WORDS.slide}
+        noun="slide"
+      />
     </span>
   );
   return (

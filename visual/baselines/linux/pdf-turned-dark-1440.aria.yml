@@ -96,8 +96,7 @@
     - button "Back to this task's files"
     - heading "map-notes.pdf" [level=3]
     - button "About map-notes.pdf"
-    - text: Page
-    - textbox "Page of 3": "1"
+    - textbox "Go to page": "1"
     - text: of 3
     - button "Find in this file"
     - button "Download map-notes.pdf"
