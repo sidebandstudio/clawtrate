@@ -71,6 +71,15 @@ for (const size of [WIDE, PHONE]) {
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`compare-lines-dark-${size.name}.png`);
+      // Unwrapped: one sideways scroll, the numbers kept, a fade at the right edge.
+      await reader(page).getByTestId("compare-wrap").click();
+      await expect(reader(page).locator(".compare-scroll")).toHaveAttribute(
+        "data-more-right",
+        "true",
+      );
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`compare-lines-unwrapped-dark-${size.name}.png`);
     });
 
     test("F-638: two files that are the same, and two too long to compare, say so and match their baselines", async ({
