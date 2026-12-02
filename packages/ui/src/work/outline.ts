@@ -14,15 +14,27 @@ export type Outline = {
   total: number;
 };
 
-/** A heading's text on one line, cut with an ellipsis past `MAX_OUTLINE_HEADING_CHARS`. */
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/**
+ * A heading's text on one line, cut with an ellipsis past `MAX_OUTLINE_HEADING_CHARS` code
+ * points, after the last whole character a reader sees within them: never between a letter and
+ * its accent, or inside a joined emoji or a flag. A first character longer than that is cut inside
+ * itself, so the text stays within the bound.
+ */
 export function headingText(text: string): string {
   const line = text.replace(/\s+/g, " ").trim();
   const chars = [...line];
   if (chars.length <= MAX_OUTLINE_HEADING_CHARS) return line;
-  return `${chars
-    .slice(0, MAX_OUTLINE_HEADING_CHARS - 1)
-    .join("")
-    .trimEnd()}…`;
+  const kept = chars.slice(0, MAX_OUTLINE_HEADING_CHARS - 1).join("");
+  // Only what is kept and the code point after it are read: that one says whether the cut falls
+  // between two characters.
+  let end = 0;
+  for (const { index, segment } of graphemes.segment(kept + chars[MAX_OUTLINE_HEADING_CHARS - 1])) {
+    if (index + segment.length > kept.length) break;
+    end = index + segment.length;
+  }
+  return `${(end > 0 ? kept.slice(0, end) : kept).trimEnd()}…`;
 }
 
 /**
