@@ -24,7 +24,7 @@ export type NewBotDraft = {
   step: "look" | "account";
   name: string;
   job: string;
-  submittedJob: { text: string; stamp: GatewayStamp } | null;
+  submittedJob: { text: string; gatewayId: string; name: string; botId: string | null } | null;
   picture: AvatarChoice | null;
   account: string | null;
 };

@@ -183,9 +183,14 @@ function NewBot({
     const now = client.store.get().connection;
     return active.current && now.status === "connected" && now.canAdmin && sameStamp(stamp, now);
   };
-  const submittedJob = sameStamp(stamp, draft.submittedJob?.stamp)
-    ? draft.submittedJob?.text
-    : undefined;
+  const submitted = draft.submittedJob;
+  const retainedSubmission =
+    submitted &&
+    submitted.gatewayId === stamp.gatewayId &&
+    submitted.name === creation?.name &&
+    (submitted.botId === null || submitted.botId === creation.botId)
+      ? submitted
+      : null;
   const showCreated = (botId: string, name: string, job: string | undefined, automatic = false) => {
     if (handledCreation.current) return;
     handledCreation.current = true;
@@ -203,7 +208,7 @@ function NewBot({
       creation.botId &&
       bots.some((bot) => bot.id === creation.botId)
     ) {
-      showCreated(creation.botId, creation.name, submittedJob);
+      showCreated(creation.botId, creation.name, retainedSubmission?.text);
     }
   });
   const changeStep = (step: NewBotDraft["step"]) => {
@@ -224,7 +229,13 @@ function NewBot({
     if (!pending.current && !foot.busy) onClose();
   };
   const create = async (finish?: string) => {
-    if (pending.current || !live() || (finish === undefined && (foot.disabled || !plan))) return;
+    if (
+      !live() ||
+      stamp.gatewayId === null ||
+      pending.current ||
+      (finish === undefined && (foot.disabled || !plan))
+    )
+      return;
     pending.current = true;
     setWorking(true);
     setProblem(null);
@@ -243,21 +254,31 @@ function NewBot({
         if (!live()) return;
       }
       announce("Creating the bot");
-      const job = finish || creation?.uncertain ? submittedJob : cleanJob(draft.job);
-      if (!finish && job) setDraft({ submittedJob: { text: job, stamp } });
+      const resuming = finish !== undefined || creation?.uncertain;
+      const submission = resuming
+        ? retainedSubmission
+        : { text: cleanJob(draft.job), gatewayId: stamp.gatewayId, name, botId: null };
+      if (!resuming) setDraft({ submittedJob: submission });
       const result = finish
         ? await send({ type: "finishBot", botId: finish, stamp })
         : await send({
             type: "createBot",
             name: draft.name.trim(),
-            job: job ?? cleanJob(draft.job),
+            job: submission?.text ?? cleanJob(draft.job),
             avatar,
             ...plan!,
             stamp,
           });
       const now = client.store.get().connection;
-      if (active.current && sameStamp(stamp, now) && result.missing.length === 0) {
-        showCreated(result.botId, name, job, finish === undefined);
+      if (active.current && sameStamp(stamp, now)) {
+        if (result.missing.length === 0)
+          showCreated(
+            result.botId,
+            submission?.name ?? name,
+            submission?.text,
+            finish === undefined,
+          );
+        else if (submission) setDraft({ submittedJob: { ...submission, botId: result.botId } });
       }
     } catch {
       if (live()) {
@@ -532,7 +553,9 @@ function NewBot({
                               showCreated(
                                 partial.botId!,
                                 partial.name,
-                                partial.missing.includes("job") ? undefined : submittedJob,
+                                partial.missing.includes("job")
+                                  ? undefined
+                                  : retainedSubmission?.text,
                               );
                           }}
                         />

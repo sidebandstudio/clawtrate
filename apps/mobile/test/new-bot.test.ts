@@ -209,6 +209,15 @@ async function sheet(defaultModel: string, admin = true) {
     creation: (next: Promise<{ botId: string; missing: BotCreationState["missing"] }>) => {
       creation = next;
     },
+    reconnect: (gatewayId: string) => {
+      const connection = { ...state.connection, gatewayId, target: state.connection.target + 1 };
+      state = {
+        ...state,
+        connection,
+        accounts: { ...state.accounts, readOn: { ...stamp, ...gatewayStamp(connection) } },
+      };
+      return revise();
+    },
     coreCreation: (next: BotCreationState | null) => {
       state = { ...state, accounts: { ...state.accounts, creation: next } };
       return revise();
@@ -284,6 +293,13 @@ describe("New bot on iPhone", () => {
       asks.reconcile();
       asks.keep(newBotSetup(second.botId, "Sorts books.", current, false)!);
       expect(asks.forTask(second, client.state)?.state).toBe("unasked");
+      const replacement = { ...task, key: "agent:first:replacement" };
+      expect(
+        asks.forTask(replacement, {
+          ...client.state,
+          tasksByBot: { ...client.state.tasksByBot, first: [replacement] },
+        }),
+      ).toBeNull();
       const retry = asks.forTask(task, client.state)!;
       expect(retry.state).toBe("unasked");
       await first.ask();
@@ -304,6 +320,32 @@ describe("New bot on iPhone", () => {
     } finally {
       client.stop();
     }
+  });
+
+  it("F-627: an unsent setup follows the listed main key and a stale button sends nothing", async () => {
+    const fallback = botMainConversation("first", undefined);
+    const listed = { ...fallback, key: "agent:first:primary", sessionId: "listed-session" };
+    let state: ClawtrateState = {
+      ...initialState,
+      connection: { ...initialState.connection, ...stamp },
+    };
+    const send = vi.fn().mockResolvedValue({ messageId: "queued-id" });
+    const asks = createSetupAsks(() => state, send, vi.fn());
+    asks.keep(newBotSetup("first", JOB, stamp, true)!);
+    const early = asks.forTask(fallback, state)!;
+    state = { ...state, tasksByBot: { first: [listed] } };
+    await early.ask();
+    expect(send).not.toHaveBeenCalled();
+    expect(asks.forTask(fallback, state)).toBeNull();
+    const current = asks.forTask(listed, state);
+    expect(current?.state).toBe("send");
+    await current!.ask();
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      type: "sendSetupMessage",
+      key: listed.key,
+      text: setupMessage(JOB),
+      stamp,
+    });
   });
 
   it("F-627: a pre-queue refusal waits for a press on the original gateway and main session", async () => {
@@ -436,34 +478,46 @@ describe("New bot on iPhone", () => {
     );
   });
 
-  it("F-627: a partially created bot keeps its original job through reopening and Finish", async () => {
-    const ui = await sheet("openai/model");
-    await ui.job();
-    await ui.press("new-bot-next");
-    await ui.press("new-bot-gateway-choice");
-    const partial: BotCreationState = {
-      name: "Test bot",
-      botId: "test-bot",
-      missing: ["job"],
-      status: "partial",
-      error: null,
-      slow: false,
-      uncertain: false,
-    };
-    ui.creation(Promise.resolve({ botId: "test-bot", missing: ["job"] }));
-    await ui.press("new-bot-create");
-    await ui.coreCreation(partial);
-    await ui.setOpen(false);
-    await ui.setOpen(true);
-    expect(ui.text()).not.toContain("new-bot-back");
-    expect(ui.text()).not.toContain("new-bot-job");
-    ui.creation(Promise.resolve({ botId: "test-bot", missing: [] }));
-    await ui.press("new-bot-finish");
-    expect(ui.created).toHaveBeenCalledExactlyOnceWith(
-      "test-bot",
-      expect.objectContaining({ state: "unasked", text: setupMessage(JOB) }),
-    );
-  });
+  it.each([
+    { gatewayId: stamp.gatewayId, botId: "test-bot", match: true },
+    { gatewayId: "another-gateway", botId: "test-bot", match: false },
+    { gatewayId: stamp.gatewayId, botId: "another-bot", match: false },
+  ])(
+    "F-627: Finish identifies the submitted job after reconnecting to $gatewayId with $botId",
+    async ({ gatewayId, botId, match }) => {
+      const ui = await sheet("openai/model");
+      await ui.type("Test bot");
+      await ui.job();
+      const editDraft = ui.host("new-bot-job").props.onChangeText;
+      await ui.press("new-bot-next");
+      await ui.press("new-bot-gateway-choice");
+      const partial: BotCreationState = {
+        name: "Test bot",
+        botId: "test-bot",
+        missing: ["job"],
+        status: "partial",
+        error: null,
+        slow: false,
+        uncertain: false,
+      };
+      ui.creation(Promise.resolve({ botId: "test-bot", missing: ["job"] }));
+      await ui.press("new-bot-create");
+      await ui.coreCreation(partial);
+      await ui.setOpen(false);
+      await act(async () => editDraft("Changed since Create."));
+      await ui.reconnect(gatewayId);
+      await ui.coreCreation({ ...partial, botId });
+      await ui.setOpen(true);
+      expect(ui.text()).not.toContain("new-bot-back");
+      expect(ui.text()).not.toContain("new-bot-job");
+      ui.creation(Promise.resolve({ botId, missing: [] }));
+      await ui.press("new-bot-finish");
+      const ask = match
+        ? newBotSetup("test-bot", JOB, { gatewayId, target: stamp.target + 1 }, false)
+        : undefined;
+      expect(ui.created).toHaveBeenCalledExactlyOnceWith(botId, ask);
+    },
+  );
 
   it("F-034 F-035: Back and reopening keep the draft. A successful Create clears it", async () => {
     const ui = await sheet("openai/model");
