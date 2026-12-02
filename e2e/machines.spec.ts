@@ -508,9 +508,9 @@ test("F-274: admin chooses a new workspace folder for Otto; the gateway creates 
   const refusal = page.locator("#m-workspace-error");
   await expect(refusal).toContainText("ENOTDIR", { timeout: 30_000 });
   // The gateway's error names the folder it tried, under the instance's own: that path isn't written out.
-  await expect(refusal).toContainText("naming a path on its machine that isn't shown here.");
+  await expect(refusal).toContainText("[not shown]");
   await expect(refusal).toContainText(
-    "The gateway now lists the workspace as a path other than the one you entered.",
+    "The path the gateway now lists for the workspace isn't spelled the way you entered it.",
   );
   await expect(page.getByTestId("runs-on-page")).not.toContainText(moved);
   await expect(field).toHaveValue(join(file, "child"));
