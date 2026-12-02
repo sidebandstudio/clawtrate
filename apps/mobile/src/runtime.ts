@@ -8,10 +8,12 @@ import {
   batchSnapshots,
   ClawtrateClient,
   createBridgeSession,
+  createStore,
   type BridgeCommand,
   type BridgeResultFor,
   type BridgeSession,
   type ClawtrateState,
+  type Store,
   type TranscriptItem,
 } from "@clawtrate/core";
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
@@ -34,7 +36,16 @@ import { createReadsForget, hasRead, type ReadsForget } from "./reads.ts";
 import { createSetupCodes, type SetupCodes } from "./setup-code.ts";
 import { createSwitchSaves, type SwitchSaves } from "./switch-saves.ts";
 
+export type ProfilePictureSave = {
+  gatewayId: string;
+  botId: string;
+  before: string | null;
+  avatar: string;
+  sending: boolean;
+};
+
 export type Runtime = {
+  profilePictures: Store<readonly ProfilePictureSave[]>;
   client: ClawtrateClient;
   gateways: Gateways;
   session: BridgeSession;
@@ -81,6 +92,7 @@ export async function eraseLocalGateway(
     questions: Pick<QuestionDrafts, "forgetGateway">;
     arrangements: Pick<Arrangements, "forget">;
     reads: Pick<ReadsForget, "forget">;
+    profilePictures: Runtime["profilePictures"];
   },
 ) {
   await local.drafts.forgetGateway(id);
@@ -88,6 +100,7 @@ export async function eraseLocalGateway(
   local.questions.forgetGateway(id);
   local.arrangements.forget(id);
   local.reads.forget(id);
+  local.profilePictures.update((saves) => saves.filter((save) => save.gatewayId !== id));
 }
 
 let runtime: Runtime | null = null;
@@ -149,16 +162,26 @@ export function startRuntime(): Runtime {
   const questions = createQuestionDrafts(client.store);
   const arrangements = createArrangements(READS_STORE);
   const phoneReads = createReadsForget(READS_STORE);
+  const profilePictures = createStore<readonly ProfilePictureSave[]>([]);
   const gateways = manageGateways(
     gatewayStore,
     client,
     installedBefore,
     markInstalled,
-    (id) => eraseLocalGateway(id, { drafts, attached, questions, arrangements, reads: phoneReads }),
+    (id) =>
+      eraseLocalGateway(id, {
+        drafts,
+        attached,
+        questions,
+        arrangements,
+        reads: phoneReads,
+        profilePictures,
+      }),
     drafts.reload,
   );
   client.store.subscribe(gateways.observe);
   runtime = {
+    profilePictures,
     client,
     gateways,
     session,

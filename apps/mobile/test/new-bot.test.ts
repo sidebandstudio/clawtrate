@@ -34,6 +34,7 @@ import {
   useNewBotDraft,
 } from "../src/presentation/new-bot.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import { creaturePng } from "./fixtures/creature-png.ts";
 import { NewBotSheet } from "../src/screens/NewBot.tsx";
 import { BotJob } from "../src/components/BotJob.tsx";
 import { BotJobInput } from "../src/components/BotJobInput.tsx";
@@ -473,11 +474,7 @@ describe("New bot on iPhone", () => {
   });
 
   it("F-035 F-520: sends no untouched picture and embeds a chosen creature in a PNG", async () => {
-    // A 128 px PNG, as returned by the native capture callback.
-    const capture = vi.fn(
-      async () =>
-        "iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAABSklEQVR4nO3SMQEAAAiAMPuX1hgebAk4mCVtvgP4ZYA4A8QZIM4AcQaIM0CcAeIMEGeAOAPEGSDOAHEGiDNAnAHiDBBngDgDxBkgzgBxBogzQJwB4gwQZ4A4A8QZIM4AcQaIM0CcAeIMEGeAOAPEGSDOAHEGiDNAnAHiDBBngDgDxBkgzgBxBogzQJwB4gwQZ4A4A8QZIM4AcQaIM0CcAeIMEGeAOAPEGSDOAHEGiDNAnAHiDBBngDgDxBkgzgBxBogzQJwB4gwQZ4A4A8QZIM4AcQaIM0CcAeIMEGeAOAPEGSDOAHEGiDNAnAHiDBBngDgDxBkgzgBxBogzQJwB4gwQZ4A4A8QZIM4AcQaIM0CcAeIMEGeAOAPEGSDOAHEGiDNAnAHiDBBngDgDxBkgzgBxBogzQJwB4gwQZ4A4A8QZIM4AcQaIM0DcAa0TDvKxsgmiAAAAAElFTkSuQmCC",
-    );
+    const capture = vi.fn(async () => creaturePng);
     expect(await drawBotPicture(null, capture)).toBeNull();
     expect(capture).not.toHaveBeenCalled();
     const choice = firstChoice("shellfolk", "pink");

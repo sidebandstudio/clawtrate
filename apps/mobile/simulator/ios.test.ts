@@ -3663,6 +3663,126 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-037 F-038: on iPhone, an admin edits a bot's name and creature from its profile", async () => {
+    const name = "Meadow";
+    const renamed = "Coral";
+    const { agentId } = await gatewayCall<{ agentId: string }>("agents.create", {
+      name,
+      workspace: workspaceFor("profile-meadow"),
+      model: "scripted/dev-1",
+    });
+    onTestFinished(() =>
+      gatewayCall("agents.delete", { agentId, deleteFiles: true }).then(() => {}),
+    );
+    const writes: unknown[] = [];
+    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
+      fromPhone(frame) {
+        if (frame.method === "agents.update") writes.push((frame as { params?: unknown }).params);
+        return null;
+      },
+    });
+    try {
+      launch({ fresh: true, devGateway: front.url });
+      await steps("profile-edit-pair", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      const phone = await until("the phone's pairing request", async () =>
+        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+      );
+      devGateway("approve");
+      await steps("profile-before-admin", [
+        waitFor({ id: `bot-${agentId}` }, 120_000),
+        ...tapUntilShown({ id: `bot-${agentId}` }, { id: "conversation-tasks" }, "Open Meadow"),
+        tap({ id: "conversation-tasks" }),
+        tap({ id: "bot-name", text: name }),
+        waitFor({ id: "profile-name", text: name }),
+        notSee({ id: "profile-edit" }),
+        notSee({ id: "profile-change-picture" }),
+      ]);
+      const phoneFrame = (await layout()).get("bot-profile")![0]!;
+      const checkLargeHeader = async (shot: string) => {
+        textSize("accessibility-extra-extra-extra-large");
+        const controls = await until("both editor actions below the large title", async () => {
+          const at = await layout();
+          const title = at.get("profile-edit-title")?.[0];
+          const cancel = at.get("profile-edit-cancel")?.[0];
+          const save = at.get("profile-edit-save")?.[0];
+          return title && cancel && save && Math.min(cancel.y1, save.y1) >= title.y2 - 1
+            ? [cancel, save]
+            : null;
+        });
+        for (const control of controls) {
+          expect(control.x1).toBeGreaterThanOrEqual(phoneFrame.x1);
+          expect(control.x2).toBeLessThanOrEqual(phoneFrame.x2);
+          expect(control.y2).toBeLessThanOrEqual(phoneFrame.y2);
+        }
+        await shoot(shot);
+      };
+      await shoot("profile-before");
+      await steps("profile-ask-admin", [
+        scrollTo({ id: "bot-job-access-ask" }, "DOWN"),
+        tap({ id: "bot-job-access-ask" }),
+      ]);
+      await until("the phone's admin request", async () =>
+        (await devices()).pending.find(
+          (r) => r.deviceId === phone.deviceId && r.scopes?.includes("operator.admin"),
+        ),
+      );
+      devGateway("approve");
+      await steps("profile-name", [
+        scrollTo({ id: "profile-edit" }, "UP", 120_000),
+        tap({ id: "profile-edit" }),
+        typeInto("profile-name-field", renamed),
+      ]);
+      await shoot("profile-name-editor");
+      await checkLargeHeader("profile-name-editor-largest");
+      await steps("profile-rename", [
+        tap({ id: "profile-edit-save", text: "Done" }),
+        waitFor({ id: "profile-name", text: renamed }, 60_000),
+      ]);
+      textSize("large");
+      await steps("profile-change-shape", [
+        tap({ id: "profile-change-picture" }),
+        tap({ id: "creature-shellfolk" }),
+        tap({ id: "creature-shell-turret" }),
+        scrollTo({ id: "creature-pink" }, "DOWN"),
+        tap({ id: "creature-pink" }),
+      ]);
+      await shoot("profile-picture-editor");
+      await checkLargeHeader("profile-picture-editor-largest");
+      await steps("profile-confirm", [
+        tap({ id: "profile-edit-save", text: "Save" }),
+        waitGone({ id: "profile-edit-save" }, 60_000),
+        see({ id: "profile-change-picture", text: `Change ${renamed}'s picture` }),
+        see({ id: "profile-name", text: renamed }),
+      ]);
+      textSize("large");
+      await shoot("profile-after");
+      const { config } = await gatewayCall<{
+        config: { agents: { entries: Record<string, { identity?: { avatar?: string } }> } };
+      }>("config.get", {});
+      const avatar = config.agents.entries[agentId]?.identity?.avatar ?? "";
+      expect(choiceFromPicture(avatar)).toEqual({
+        family: "shellfolk",
+        shell: "turret",
+        color: "pink",
+      });
+      expect(writes).toEqual([
+        { agentId, name: renamed },
+        { agentId, avatar },
+      ]);
+    } finally {
+      try {
+        textSize("large");
+      } finally {
+        await front.close();
+      }
+    }
+  });
+
   it("F-040 F-042 F-242: on iPhone, the bot header opens its profile and its instructions", async () => {
     await readSteps("bot-profile", [
       ...openBotTasks("pip"),
