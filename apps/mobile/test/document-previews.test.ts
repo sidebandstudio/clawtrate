@@ -124,7 +124,7 @@ describe("F-115 document previews", () => {
   });
 
   it.skipIf(process.platform !== "darwin")(
-    "F-115: PDF form fields are read-only and the file offered for sharing keeps its original bytes",
+    "F-115: previews check eligibility before PDFKit, keep forms read-only, and can open while cancelled reads finish",
     () => {
       const reader = readFileSync(
         new URL("../modules/clawtrate-preview/ios/ReadOnlyPDF.swift", import.meta.url),
@@ -142,8 +142,11 @@ describe("F-115 document previews", () => {
         "read-only fields [true, true] Original value",
         "cancelled true",
         "non-PDF skipped true",
+        "ineligible PDF skipped true",
         "original bytes true",
         "original fields [false, false]",
+        "opened during cancellation true",
+        "parser available again true",
       ]);
     },
     35_000,

@@ -9,12 +9,7 @@ public final class ClawtratePreviewModule: Module {
   private weak var active: PreviewNavigationController?
   private var activeID: String?
   private var preparing: (operation: BlockOperation, promise: Promise)?
-  private let fileQueue: OperationQueue = {
-    let queue = OperationQueue()
-    queue.maxConcurrentOperationCount = 1
-    queue.qualityOfService = .userInitiated
-    return queue
-  }()
+  private let files = PreviewPreparation()
 
   public func definition() -> ModuleDefinition {
     Name("ClawtratePreview")
@@ -34,11 +29,17 @@ public final class ClawtratePreviewModule: Module {
       operation.addExecutionBlock { [weak operation, weak presenter] in
         guard let operation, !operation.isCancelled else { return }
         let copy = try? PreviewCopy(name: name, base64: base64)
-        let document = copy.flatMap { readOnlyPDF(at: $0.url, cancelled: { operation.isCancelled }) }
+        let preview = copy.map { copy in
+          self.files.prepare(at: copy.url, canPreview: {
+            DispatchQueue.main.sync {
+              !operation.isCancelled && QLPreviewController.canPreview(copy.url as NSURL)
+            }
+          }, cancelled: { operation.isCancelled })
+        }
         DispatchQueue.main.async {
           guard self.preparing?.operation === operation else { return }
           self.preparing = nil
-          guard let copy else {
+          guard let copy, let preview else {
             self.activeID = nil
             return promise.resolve("failed")
           }
@@ -46,14 +47,14 @@ public final class ClawtratePreviewModule: Module {
             self.activeID = nil
             return promise.resolve("no-screen")
           }
-          guard QLPreviewController.canPreview(copy.url as NSURL) else {
+          guard preview.supported else {
             self.activeID = nil
             return promise.resolve("unsupported")
           }
-          self.present(copy, document: document, time: time, from: presenter, promise: promise)
+          self.present(copy, document: preview.document, time: time, from: presenter, promise: promise)
         }
       }
-      self.fileQueue.addOperation(operation)
+      self.files.queue.addOperation(operation)
     }.runOnQueue(.main)
 
     AsyncFunction("cancel") { (id: String) in
