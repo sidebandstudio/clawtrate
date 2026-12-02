@@ -818,7 +818,8 @@ div.status-line:hover {
   white-space: normal;
 }
 
-.quote-chip .chip-remove {
+/* Over the touch rule that gives every Remove its wider touch area (`position: relative`). */
+.chip.quote-chip .chip-remove {
   position: absolute;
   top: 4px;
   right: 4px;
