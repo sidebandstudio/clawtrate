@@ -324,7 +324,12 @@ test("F-563: an API client's session and a scheduled run stay out of a bot's tas
     .getByRole("button", { name: /Nightly sync/ })
     .first()
     .click();
-  await view.getByTestId("run-row").first().click();
+  // The run started above, once it has finished. While it runs, its row is a placeholder listed
+  // first, which opens nothing.
+  await view
+    .getByTestId("run-row")
+    .and(view.getByRole("button", { name: /, started by hand, / }))
+    .click();
   await view.getByRole("button", { name: "Open conversation" }).click();
   await expect(page.getByTestId("transcript")).toContainText("Here is a plain reply", {
     timeout: 30_000,
