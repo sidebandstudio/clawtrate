@@ -81,6 +81,7 @@ vi.mock("react-native", async () => {
       createElement("TextInput", { ...props, ref }),
     ),
     KeyboardAvoidingView: "KeyboardAvoidingView",
+    Keyboard: { dismiss: () => {} },
     Linking: { openURL: async () => {} },
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
     ActionSheetIOS: {
@@ -433,7 +434,7 @@ const longRow = (text = LONG, role = "assistant", clipped = false) => ({
   __openclaw: { id: "long", seq: 1, ...(clipped ? { truncated: true } : {}) },
 });
 
-async function longMessage(role = "assistant", rows = [longRow(LONG, role)]) {
+async function longMessage(role = "assistant", rows: unknown[] = [longRow(LONG, role)]) {
   const openedTask = await opened({ rows });
   const { client, gateway } = openedTask;
   const drawn = await draw(client);
@@ -682,6 +683,34 @@ describe("F-243: a shortened message on iPhone", () => {
     });
     expect(all(drawn, "select-text-done")).toHaveLength(0);
     expect(native.copied).toEqual([]);
+  });
+
+  it("F-067: a shortened parent opens on its excerpt and Show all reads only that message", async () => {
+    const follow = {
+      role: "user",
+      content: "Continue here",
+      __openclaw: { id: "follow", replyToId: "long" },
+    };
+    const { drawn, reads, read, requested } = await longMessage("assistant", [longRow(), follow]);
+    await press(one(drawn, "reply-quote"));
+    expect(textOf(one(drawn, "thread-parent"))).toContain(START);
+    expect(textOf(one(drawn, "reply-thread"))).toContain(
+      "Only the start of this message is shown.",
+    );
+    expect(reads()).toHaveLength(0);
+    await press(one(drawn, "thread-show-all"));
+    await requested();
+    expect(reads()).toHaveLength(1);
+    await act(async () => {
+      read.resolve({ messages: [longRow(), follow] });
+      await read.promise;
+    });
+    await settle(() => all(drawn, "thread-show-all").length === 0);
+    const whole = textOf(one(drawn, "thread-parent"));
+    expect(whole).toContain(END);
+    expect(whole).toContain(REDACTED);
+    expect(whole).not.toContain(SECRET);
+    expect(textOf(one(drawn, "thread-reply"))).toBe("Continue here");
   });
 
   it("F-067: Reply still names the shortened message and its excerpt without a whole read", async () => {
@@ -1068,9 +1097,9 @@ describe("touching and holding a message on iPhone (#54)", () => {
       await choose("Reply");
       await type(drawn, words);
       await press(one(drawn, "send"));
-      await settle(() => transcript().outbox.length === index + 1);
+      // Its acknowledgement starts a run and changes what the next Send means.
+      await settle(() => transcript().outbox[index]?.status === "sent");
     }
-    await settle(() => transcript().outbox.every((each) => each.status === "sent"));
     expect(all(drawn, "reply-quote").map((node) => node.props.accessibilityLabel)).toEqual([
       `Replying to Otto: ${first}`,
       `Replying to Otto: ${second}`,
@@ -1299,6 +1328,149 @@ describe("touching and holding a message on iPhone (#54)", () => {
     await settle(() => client.state.connection.gatewayId === "gateway-test");
     expect(all(drawn, "reply-bar")).toHaveLength(1);
     client.stop();
+  });
+
+  it("F-067: the quote, the parent count and the bot's own reply open the same thread without changing the draft", async () => {
+    const answer = (id: string, text: string, replyToId?: string) => ({
+      role: "assistant",
+      content: text,
+      __openclaw: { id, runId: "one-run" },
+      ...(replyToId ? { openclawDelivery: { replyToId } } : {}),
+    });
+    const { client, gateway } = await opened({
+      rows: [
+        ...HISTORY,
+        { role: "user", content: "Which volume?", __openclaw: { id: "u2", replyToId: "b1" } },
+        {
+          ...answer("progress", `Checking both volumes.${GATEWAY_CUT_NOTE}`),
+          __openclaw: { id: "progress", runId: "one-run", truncated: true },
+        },
+        answer("a1", "The first volume.", "b1"),
+        answer("a2", "A different answer.", "u1"),
+      ],
+    });
+    const drawn = await draw(client);
+    const quote = one(drawn, "reply-quote");
+    expect(quote.props.accessibilityRole).toBe("button");
+    expect(quote.props.accessibilityLabel).toContain("Replying to Otto:");
+    await hold(drawn, all(drawn, "turn-user")[0]!);
+    await choose("Reply");
+    await type(drawn, "Keep my draft");
+    const bar = textOf(one(drawn, "reply-bar"));
+    const showsThread = () => {
+      expect(textOf(one(drawn, "thread-parent"))).toContain("It is 91% full. See the report");
+      expect(all(drawn, "thread-reply").map(textOf)).toEqual([
+        "Which volume?",
+        "The first volume.",
+      ]);
+      expect(textOf(one(drawn, "reply-thread"))).toContain("2 replies");
+      expect(textOf(one(drawn, "reply-thread"))).not.toContain("Truncated by the gateway");
+    };
+    await press(quote);
+    showsThread();
+    const modal = drawn.renderer.root.findByType("Modal" as never);
+    expect(modal.props.allowSwipeDismissal).toBe(true);
+    await act(async () => modal.props.onRequestClose());
+    expect(all(drawn, "reply-thread")).toHaveLength(0);
+    expect(field(drawn).props.value).toBe("Keep my draft");
+    expect(textOf(one(drawn, "reply-bar"))).toBe(bar);
+    await press(
+      all(drawn, "thread-count-link").find(
+        (node) => node.props.accessibilityLabel === "2 replies",
+      )!,
+    );
+    showsThread();
+    await press(one(drawn, "thread-close"));
+    await press(all(drawn, "bot-reply-thread")[0]!);
+    showsThread();
+    await press(one(drawn, "thread-write"));
+    expect(textOf(one(drawn, "reply-bar-text"))).toBe(BOT_TEXT);
+    expect(field(drawn).props.value).toBe("Keep my draft");
+    // Choosing Reply again on the same parent focuses the composer after the sheet put the keyboard away.
+    await press(quote);
+    native.focused = [];
+    await press(one(drawn, "thread-write"));
+    expect(native.focused).toContain(input);
+    await press(one(drawn, "send"));
+    await settle(() => gateway.calls("chat.send").length === 1);
+    expect(gateway.calls("chat.send")[0]).toMatchObject({
+      message: "Keep my draft",
+      replyToId: "b1",
+    });
+    // A reply this phone just sent opens from its outbox quote, before history holds it.
+    await press(all(drawn, "reply-quote").at(-1)!);
+    expect(textOf(one(drawn, "thread-parent"))).toContain("It is 91% full. See the report");
+    expect(textOf(one(drawn, "thread-outgoing"))).toBe("Keep my draft");
+  });
+
+  it("F-067: a reply on its way opens on a file-only parent and counts only once the gateway accepts it", async () => {
+    const { client, gateway, transcript } = await opened({ rows: [sentRow("m1", "", [NOTES])] });
+    const ack = deferred<unknown>();
+    gateway.handlers["chat.send"] = () => ack.promise;
+    const drawn = await draw(client);
+    await hold(drawn, one(drawn, "turn-user-files"));
+    await choose("Reply");
+    await type(drawn, "Please read this file");
+    await press(one(drawn, "send"));
+    await settle(() => gateway.calls("chat.send").length === 1);
+    expect(all(drawn, "thread-count-link")).toHaveLength(0);
+    await press(one(drawn, "reply-quote"));
+    expect(textOf(one(drawn, "thread-parent"))).toBe("notes.txt");
+    expect(textOf(one(drawn, "thread-outgoing"))).toBe("Please read this file");
+    expect(textOf(one(drawn, "reply-thread"))).toContain("0 replies");
+    await act(async () => {
+      ack.resolve({ runId: "accepted-file-reply" });
+      await ack.promise;
+    });
+    await settle(() => transcript().outbox[0]?.status === "sent");
+    expect(textOf(one(drawn, "reply-thread"))).toContain("1 reply");
+    await press(one(drawn, "thread-close"));
+    expect(one(drawn, "thread-count-link").props.accessibilityLabel).toBe("1 reply");
+  });
+
+  it("F-067: read-only threads label missing parents, previews and shortened replies, and close on leaving the chat", async () => {
+    const fragment = EXCERPT_TOKEN.slice(0, 17);
+    const { client } = await opened({
+      readOnly: true,
+      rows: [
+        {
+          role: "user",
+          content: "Reply with a preview",
+          __openclaw: {
+            id: "one",
+            replyToId: "older",
+            replyToPreview: { senderLabel: "Otto", text: `The reference ends with ${fragment}` },
+          },
+        },
+        {
+          role: "user",
+          content: "Reply without a preview",
+          __openclaw: { id: "two", replyToId: "absent" },
+        },
+        {
+          ...longRow(`Only this start ${fragment}${GATEWAY_CUT_NOTE}`, "assistant", true),
+          openclawDelivery: { replyToId: "older" },
+        },
+      ],
+    });
+    const drawn = await draw(client);
+    await press(all(drawn, "reply-quote")[0]!);
+    expect(all(drawn, "thread-parent")).toHaveLength(0);
+    expect(all(drawn, "thread-write")).toHaveLength(0);
+    expect(textOf(one(drawn, "thread-preview"))).toBe(`The reference ends with ${REDACTED}`);
+    const words = textOf(one(drawn, "reply-thread"));
+    expect(words).toContain("Quoted excerpt");
+    expect(words).toContain("no longer in the loaded history");
+    expect(words).toContain("Only the start of this message is shown.");
+    expect(words).not.toContain(fragment);
+    await press(one(drawn, "thread-close"));
+    await press(all(drawn, "reply-quote")[1]!);
+    expect(all(drawn, "thread-preview")).toHaveLength(0);
+    expect(textOf(one(drawn, "thread-reply"))).toBe("Reply without a preview");
+    await drawn.update({ covered: true });
+    await drawn.update({});
+    expect(all(drawn, "reply-thread")).toHaveLength(0);
+    expect(drawn.commands.some((command) => command.type === "sendMessage")).toBe(false);
   });
 
   it("a reply from any device shows the message it answers above it, in the gateway's words, scrubbed", async () => {

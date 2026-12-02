@@ -150,6 +150,7 @@ import { scrollToShow } from "../presentation/status-line.ts";
 import { failureInChat, refreshNoteShown, refreshNoteWords } from "../presentation/strip.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { liveFlags } from "../../../../packages/ui/src/live-flags.ts";
+import { replyCount } from "../presentation/reply-thread.ts";
 import { chatRows, runningActionRow, runningWords } from "../transcript.ts";
 import {
   OUTBOX_WORDS,
@@ -450,7 +451,7 @@ function RowView({
             {ringed}
           </HeldMessage>
         );
-      const quote = row.replyTo && <ReplyQuote reference={row.replyTo} />;
+      const quote = row.replyTo && <ReplyQuote reference={row.replyTo} env={actions} />;
       const caption = row.steered && (
         <Txt
           testID="turn-steer"
@@ -1425,6 +1426,9 @@ export function Chat({
           </View>
         )}
         {rows.map((row, index) => {
+          const parentId = (row.kind === "user" || row.kind === "bot") && row.messageId;
+          const count = parentId ? (actions.threads.get(parentId)?.count ?? 0) : 0;
+          const botReplyTo = row.kind === "bot" && row.replyToId;
           const previous = rows[index - 1];
           const next = rows[index + 1];
           const above = inColumn(previous);
@@ -1447,6 +1451,14 @@ export function Chat({
               style={{ marginTop: changes ? 12 : 0 }}
               onLayout={(event) => measure(rowKey(row), event)}
             >
+              {botReplyTo && (
+                <Button
+                  label="View thread"
+                  variant="quiet"
+                  testID="bot-reply-thread"
+                  onPress={() => actions.env?.openThread(botReplyTo)}
+                />
+              )}
               {row.kind === "question" ? (
                 <QuestionCard
                   card={row.card}
@@ -1477,6 +1489,9 @@ export function Chat({
                     files?.drawnOn,
                     files?.canLoad,
                     row.kind === "action" ? cards?.drawn : actions.env?.drawn,
+                    row.kind === "user" &&
+                      row.replyTo?.text === null &&
+                      actions.threads.get(row.replyTo.id)?.parent[0]?.item,
                     above,
                     below,
                     // The status line, again only when what it draws beside its words changes.
@@ -1510,6 +1525,19 @@ export function Chat({
                     />
                   ),
                 )
+              )}
+              {parentId && count > 0 && (
+                <Button
+                  label={replyCount(count)}
+                  hint="Opens the thread"
+                  variant="quiet"
+                  testID="thread-count-link"
+                  style={{
+                    alignSelf: row.kind === "user" ? "flex-end" : "flex-start",
+                    minHeight: TOUCH.taskRow,
+                  }}
+                  onPress={() => actions.env?.openThread(parentId)}
+                />
               )}
             </View>
           );
@@ -1803,6 +1831,7 @@ export function Chat({
         </ScrollView>
       )}
       {actions.sheet}
+      {actions.thread}
     </SafeAreaView>
   );
 
