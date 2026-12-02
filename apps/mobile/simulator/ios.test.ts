@@ -2482,6 +2482,94 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-526: name one saved gateway on iPhone, disconnect, relaunch and clear its name", async () => {
+    const name = "Print studio";
+    let receivedRosterRead = false;
+    let receivedRename = false;
+    const second = await relay(env.gateway, {
+      fromPhone(frame) {
+        if (frame.method === "agents.list") receivedRosterRead = true;
+        if (frame.method === "nameGateway" || JSON.stringify(frame).includes(name))
+          receivedRename = true;
+        return null;
+      },
+    });
+    const address = second.url;
+    const firstRow = { id: "saved-gateway-0" };
+    const secondRow = { id: "saved-gateway-1" };
+    const open = [
+      tap({ id: "settings-button" }),
+      waitFor({ id: "settings" }, 20_000),
+      scrollTo({ id: "gateways-open" }, "DOWN", SETTINGS_SCROLL_MS),
+      tap({ id: "gateways-open" }),
+      waitFor(firstRow),
+    ];
+    const edit = [
+      tap(secondRow),
+      tap(lit("Rename gateway…")),
+      waitFor({ id: "gateway-name-address", text: lit(address) }),
+    ];
+    try {
+      await steps("gateway-name-add", [
+        ...open,
+        tap({ id: "add-gateway" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(address, env.token),
+        waitFor({ id: "home" }, 120_000),
+        ...open,
+        see({ ...secondRow, text: lit(`${address}. Connected`) }),
+      ]);
+      await shoot("gateway-name-before");
+      await steps("gateway-name-edit", [...edit, typeInto("gateway-name-field", name)]);
+      await shoot("gateway-name-dialog");
+      await steps("gateway-name-save", [
+        tap({ id: "gateway-name-save" }),
+        waitFor({ ...secondRow, text: lit(`${name}. ${address}. Connected`) }),
+        see({ ...firstRow, text: lit(gateway) }),
+      ]);
+      await shoot("gateway-name-after");
+      await steps("gateway-name-disconnect", [
+        tap({ id: "gateways-back" }),
+        scrollTo({ id: "disconnect" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "disconnect" }),
+        waitFor({ id: "reconnect", text: lit(`Reconnect to ${name}`) }),
+      ]);
+      launch({ devGateway: gateway, switcherProbePort: Number(new URL(browserUrl).port) });
+      await steps("gateway-name-relaunch", [
+        waitFor({ id: "reconnect-saved", text: lit(`Reconnect to ${name}`) }),
+        tap({ id: "connect-gateways" }),
+        waitFor({ ...secondRow, text: lit(`${name}. Disconnected`) }),
+        see({ ...firstRow, text: lit(gateway) }),
+        ...edit,
+        see({ id: "gateway-name-field", text: lit(name) }),
+        tap({ id: "gateway-name-field" }),
+        { eraseText: 80 },
+        tap({ id: "gateway-name-save" }),
+        waitFor({ ...secondRow, text: lit(`${address}. Disconnected`) }),
+        tap({ id: "gateways-back" }),
+        waitFor({ id: "reconnect-saved", text: lit(`Reconnect to ${new URL(address).host}`) }),
+      ]);
+      // Return to the suite's original address and leave its pairing in place.
+      await steps("gateway-name-original", [
+        tap({ id: "connect-gateways" }),
+        tap(firstRow),
+        waitFor({ id: "home" }, 120_000),
+        ...open,
+        see({ ...firstRow, text: lit(`${gateway}. Connected`) }),
+        { longPressOn: secondRow },
+        tap(lit("Remove")),
+        waitGone(secondRow),
+        tap({ id: "gateways-back" }),
+        tap({ id: "settings-close" }),
+        waitFor({ id: "home" }),
+      ]);
+      expect(receivedRosterRead).toBe(true);
+      expect(receivedRename).toBe(false);
+    } finally {
+      await second.close();
+    }
+  });
+
   it("on iPhone, Use another gateway lets go of what this phone read on that gateway: connected to it again, a task read before is unread again (#1200)", async () => {
     const { key, title } = await gatewayTask("pip", "Forget reads");
     await inject(key, "A note to read before forgetting.");

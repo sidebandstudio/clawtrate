@@ -1,9 +1,9 @@
 // The copy and setup steps for the iOS connection and pairing screens.
 
 import type { SetupCodeProblem } from "../setup-code.ts";
-import { GATEWAY_SWITCH_WAITING, type ConnectionState } from "@clawtrate/core";
+import { gatewayAddress, GATEWAY_SWITCH_WAITING, type ConnectionState } from "@clawtrate/core";
 import { GATEWAY_LIMIT } from "../host/gateways.ts";
-import { gatewayLabel } from "../../../../packages/ui/src/format.ts";
+import { gatewayLabel, gatewayTitle } from "../../../../packages/ui/src/format.ts";
 
 export const PRODUCT_NAME = "Clawtrate";
 export const SLOGAN = "Your OpenClaw agents, orchestrated.";
@@ -159,10 +159,21 @@ export function scopeWords(scope: string): string {
   return SCOPE_WORDS[scope] ?? scope;
 }
 
+export function pairingGateway(connection: Pick<ConnectionState, "gatewayUrl" | "gatewayName">) {
+  const { gatewayUrl, gatewayName } = connection;
+  if (!gatewayName || !gatewayUrl) return gatewayLabel(gatewayUrl);
+  return `${gatewayName} (${gatewayAddress(gatewayUrl) ?? gatewayLabel(gatewayUrl)})`;
+}
+
 /** The pairing screen's sentence under its title. */
-export function pairingLede(gatewayUrl: string | null, automatic = true): string {
+export function pairingLede(
+  gatewayUrl: string | null,
+  automatic = true,
+  gatewayName: string | null = null,
+): string {
+  const gateway = pairingGateway({ gatewayUrl, gatewayName });
   const retry = automatic ? ` and ${PRODUCT_NAME} will retry the connection` : "";
-  return `${gatewayLabel(gatewayUrl)} requires approval for this device. Approve it on the gateway's machine${retry}.`;
+  return `${gateway} requires approval for this device. Approve it on the gateway's machine${retry}.`;
 }
 
 /** The seconds until the host's next retry, after the waiting words: " in 4s", or " now". */
@@ -175,10 +186,10 @@ export function countdownWords(until: number | null, now: number): string {
 
 /** The protocol notice's sentence: both versions, and what to do. */
 export function protocolLede(
-  gatewayUrl: string | null,
+  connection: ConnectionState,
   protocol: { gateway: number | null; client: number } | undefined,
 ): string {
-  const gateway = gatewayLabel(gatewayUrl);
+  const gateway = gatewayTitle(connection);
   return `${
     protocol?.gateway === null || protocol?.gateway === undefined
       ? `${gateway} does not speak protocol ${protocol?.client ?? ""}, the one this version of ${PRODUCT_NAME} speaks.`
@@ -201,7 +212,7 @@ export type SetupStep = {
  * loading its bots (F-003). The app opens as soon as the bots have loaded.
  */
 export function setupSteps(connection: ConnectionState, loadingBots: boolean): SetupStep[] {
-  const gateway = gatewayLabel(connection.gatewayUrl);
+  const gateway = pairingGateway(connection);
   const pairing = connection.status === "pairing";
   const reached = pairing || loadingBots;
   return [

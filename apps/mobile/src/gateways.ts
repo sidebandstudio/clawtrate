@@ -82,7 +82,6 @@ export function manageGateways(
       connection.target,
       connection.gatewayUrl,
       connection.gatewayId,
-      connection.gatewayName,
     ]);
     if (observed === confirmation) return;
     confirmation = observed;
