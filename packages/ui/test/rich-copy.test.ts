@@ -386,6 +386,8 @@ describe("the head's Copy's form, built off the page's thread", () => {
   });
 
   it("F-641: on files slow to parse and to draw, the press compares and the build is handed to the worker, each within 50 ms", async () => {
+    // The proof of the press's bound: no page is needed, and a page that draws such a file is too
+    // busy on a slow machine to take a press steadily (visual/copy-keeps-its-form.visual.spec.ts).
     // Parsed on the page's thread these take seconds (14.7 s and about 10 s here).
     for (const text of [
       Array.from({ length: 3_970 }, () => "- ".repeat(32) + "x").join("\n"),
