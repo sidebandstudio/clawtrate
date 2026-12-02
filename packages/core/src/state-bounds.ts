@@ -1564,6 +1564,7 @@ const botCreation = object<BotCreationState>()({
   accountChecked: ID,
   missing: list(6, ENUM),
   uncertain: FLAG,
+  pendingRemoval: ID,
 });
 const accountWrite = object<AccountWrite>()({
   what: ENUM,

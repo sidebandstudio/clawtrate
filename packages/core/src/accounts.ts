@@ -574,6 +574,11 @@ export type BotCreationState = {
    * bot of that name was found: the next Create looks for it again first.
    */
   uncertain: boolean;
+  /**
+   * The gateway refused the bot because a bot of the same id is still being removed
+   * (`deletion-pending`, #1648): that id, which Finish removing names before Create again.
+   */
+  pendingRemoval?: string;
 };
 
 /** The last write to a bot's settings or an account, for the line that says how it went. */

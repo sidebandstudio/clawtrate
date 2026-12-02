@@ -8,7 +8,11 @@
 // (`failed`) or say it couldn't clear the task records (`purgeFailed`). The
 // gateway journals the delete, but neither its answer nor the journal gives an
 // id a second request could name, and the list proves no absence (OpenClaw
-// 2026.10.6): so nothing is ever sent again. What is left is the gateway's.
+// 2026.10.6): so a delete is not sent again on its own. From 2026.11 the gateway
+// answers a cleanup it couldn't finish as a refusal, the bot already gone from
+// its settings (#1648): that is the person's to finish, once, with a second
+// `agents.delete` the gateway takes for a bot whose removal is unfinished.
+// Before the delete is sent, what the bot is doing is stopped (`settleWork`).
 //
 // Every read and the delete go through one connection to one gateway, named
 // by its identity: the host binds the context before anything here runs.
@@ -20,6 +24,7 @@ import {
   GatewayProtocolRequestTimeoutError,
 } from "@openclaw/gateway-client/browser";
 import { AdminNeededError } from "./accounts-engine.ts";
+export { deletionPendingOf } from "./accounts-engine.ts";
 import { sha256Hex, utf8Bytes } from "./bytes.ts";
 import { asRecord, mapAgents, type RawRecord } from "./mapping.ts";
 import { MAX_PATH_CHARS, MAX_REASON_CHARS, workspacePath } from "./machines.ts";
@@ -36,6 +41,13 @@ export const MAX_DELETE_RESULT_CHARS = 131_072;
 export const MAX_SHARED_NAMES = 8;
 /** A name shown in the dialog; a longer one is cut for display, and confirmed by the bot's id. */
 export const MAX_SHOWN_NAME_CHARS = 256;
+/**
+ * How long a delete waits, after stopping the bot's running turns, for the gateway to report them
+ * ended; past it nothing is deleted. The task archive's own wait (`STOP_SETTLE_MS`).
+ */
+export const BOT_STOP_SETTLE_MS = 15_000;
+/** The bot's tasks read for running turns before a delete: the gateway's `sessions.list` page. */
+export const BOT_STOP_TASKS = 100;
 
 /**
  * Whether the bot's workspace folder may be offered for removal. `shared`: another bot the
@@ -125,6 +137,25 @@ export type BotDeleteOutcome =
       listed: boolean | null;
       listedAs?: string;
     }
+  /**
+   * The gateway removed the bot from its settings and refused the rest: its cleanup is unfinished
+   * (OpenClaw 2026.11 and later, "deletion cleanup is still pending"). `again` after Finish
+   * removing; `conversations` when its stored conversations are what is left; `detail` is the
+   * gateway's message, the home folder shortened.
+   */
+  | {
+      kind: "unfinished";
+      deleteFiles: boolean;
+      again: boolean;
+      conversations: boolean;
+      failed: FailedPath[];
+      failedOmitted: number;
+      detail: string;
+      listed: boolean | null;
+      listedAs?: string;
+    }
+  /** Finish removing ended it: what was left is gone, or nothing was left to remove. */
+  | { kind: "finished"; nothingLeft: boolean }
   /** The gateway answered `ok: true` for the bot asked about: the one evidence of a delete. */
   | {
       kind: "answered";
@@ -179,6 +210,12 @@ export type BotDeleteContext = {
   sending(): void;
   /** The gateway answered `ok` for this bot: what this host still held for it goes, at once. */
   deleted(botId: string): void;
+  /**
+   * Stop what the bot is doing (its running turns in every task the gateway lists for it) and
+   * wait, within `BOT_STOP_SETTLE_MS`, for the gateway to report them ended: null when they have,
+   * else why nothing more is sent. Absent, nothing is stopped first.
+   */
+  settleWork?: ((botId: string) => Promise<string | null>) | undefined;
 };
 
 export type DeleteRequest = {
@@ -216,6 +253,32 @@ const failureWords = (error: unknown, late: string, cut: string) =>
     : error instanceof GatewayProtocolRequestTimeoutError
       ? late
       : cut;
+
+/** A home folder at the start of a path, on macOS, Linux or Windows. */
+const HOME_FOLDER =
+  /(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^/\\\s"'`:;]+|\/root(?=[/\s"'`:;]|$)/g;
+
+/** Text with every home folder in it shortened to `~`: no account name is shown or shared. */
+export const shortHome = (value: string): string => value.replace(HOME_FOLDER, "~");
+
+/**
+ * The gateway's refusal of a delete whose cleanup it couldn't finish, the bot already removed from
+ * its settings: `UNAVAILABLE`, "deletion cleanup is still pending" (2026.11: "was removed from
+ * configuration, but…"; 2026.12.1: "is no longer configured, but…"), with the delete's own result
+ * as the answer's payload. Null for any other failure.
+ */
+export function cleanupPendingOf(error: unknown): {
+  answer: ReturnType<typeof readDeleteAnswer>;
+  detail: string;
+} | null {
+  if (
+    !(error instanceof GatewayProtocolRequestError) ||
+    error.gatewayCode !== "UNAVAILABLE" ||
+    !/\bdeletion cleanup is still pending\b/.test(error.message)
+  )
+    return null;
+  return { answer: readDeleteAnswer(error.responsePayload), detail: shortHome(errorText(error)) };
+}
 
 /**
  * A folder path compared loosely: either slash, no trailing one, any case. A case alias on a
@@ -460,8 +523,7 @@ export async function deleteBot(
   ctx: BotDeleteContext,
   request: DeleteRequest,
 ): Promise<BotDeleteOutcome> {
-  const { botId, deleteFiles, reviewed } = request;
-  let before: { result: unknown; current(): boolean };
+  const { botId, deleteFiles } = request;
   try {
     if (!ctx.admin()) throw new AdminNeededError("Deleting a bot");
     if (!sameStamp(request.stamp, ctx.stamp))
@@ -469,6 +531,89 @@ export async function deleteBot(
   } catch (error) {
     return { kind: "not-sent", message: errorText(error) };
   }
+  // Everything is checked before the bot's work is stopped, so a delete that won't be sent stops
+  // nothing; then checked again, since stopping takes time, with nothing awaited before the send.
+  const first = await checkBeforeSend(ctx, request);
+  if (first !== null) return first;
+  if (ctx.settleWork) {
+    let unsettled: string | null;
+    try {
+      unsettled = await ctx.settleWork(botId);
+    } catch (error) {
+      unsettled = `Clawtrate couldn't stop what the bot is doing (${errorText(error).replace(/\.$/, "")}).`;
+    }
+    if (unsettled !== null)
+      return { kind: "not-sent", message: `${unsettled} Nothing was deleted.` };
+    const again = await checkBeforeSend(ctx, request);
+    if (again !== null) return again;
+  }
+  ctx.sending();
+  let sent: Promise<unknown>;
+  try {
+    sent = ctx.request("agents.delete", { agentId: botId, deleteFiles });
+  } catch (error) {
+    return { kind: "not-sent", message: errorText(error) };
+  }
+  let answer: unknown;
+  let failure: unknown = null;
+  try {
+    answer = await sent;
+  } catch (error) {
+    failure = error;
+  }
+  // The client never sent it: the connection had gone. Certain, so nothing to read back.
+  if (neverSent(failure))
+    return {
+      kind: "not-sent",
+      message: "The connection changed before the delete was sent, so nothing was sent.",
+    };
+  // Only `ok: true` for the bot asked about says the gateway deleted it, or its refusal that the
+  // cleanup is unfinished, which comes once the bot is out of its settings.
+  const pending = cleanupPendingOf(failure);
+  const confirmed =
+    (failure === null && rec(answer).ok === true && rec(answer).agentId === botId) ||
+    pending !== null;
+  if (confirmed) ctx.deleted(botId);
+  const { listed, listedAs } = await readListed(ctx, botId);
+  const after = { listed, ...(listedAs === undefined ? {} : { listedAs }) };
+  if (pending) return unfinished(pending, deleteFiles, false, after);
+  // Whatever failed once the request left, only reading the list follows: an error doesn't
+  // establish what the gateway did.
+  if (failure !== null)
+    return {
+      kind: "unconfirmed",
+      message: failureWords(
+        failure,
+        "it didn't answer in time",
+        "the connection changed before it answered",
+      ),
+      deleteFiles,
+      ...after,
+    };
+  if (!confirmed)
+    return {
+      kind: "unconfirmed",
+      message: "its answer didn't say this bot was deleted",
+      deleteFiles,
+      ...after,
+    };
+  return fitAnswer({ kind: "answered", deleteFiles, ...readDeleteAnswer(answer), ...after });
+}
+
+/**
+ * The checks before the send: the bot list read, whole and still the newest the host has shown,
+ * on the connection still open (`unread` otherwise); the gateway's default bot refused before
+ * anything else; everything the dialog showed of the bot unchanged; the folder removed only when
+ * it is the bot's own and the gateway keeps a creation record; what was typed the bot's
+ * `ConfirmTarget` in this read; the window still there; the caller's own last word. Null when the
+ * delete may be sent: nothing is awaited after the read, so this is the check at the point of send.
+ */
+async function checkBeforeSend(
+  ctx: BotDeleteContext,
+  request: DeleteRequest,
+): Promise<BotDeleteOutcome | null> {
+  const { botId, deleteFiles, reviewed } = request;
+  let before: { result: unknown; current(): boolean };
   try {
     before = await ctx.readBots();
   } catch (error) {
@@ -511,52 +656,122 @@ export async function deleteBot(
     };
   const refused = ctx.refusal?.() ?? null;
   if (refused !== null) return { kind: "not-sent", message: refused };
-  ctx.sending();
-  let sent: Promise<unknown>;
+  return null;
+}
+
+/** An unfinished cleanup, as the gateway's refusal and the list read after it say. */
+function unfinished(
+  pending: NonNullable<ReturnType<typeof cleanupPendingOf>>,
+  deleteFiles: boolean,
+  again: boolean,
+  after: { listed: boolean | null; listedAs?: string },
+): BotDeleteOutcome {
+  const { answer, detail } = pending;
+  return {
+    kind: "unfinished",
+    deleteFiles,
+    again,
+    // The gateway names the conversations it couldn't clear (`purgeFailed`), and a folder it
+    // couldn't move as a path; with neither named, its stored conversations are what it keeps.
+    conversations: answer.purgeFailed || (answer.failed.length === 0 && answer.failedOmitted === 0),
+    failed: answer.failed.map((each) => ({
+      path: shortHome(each.path),
+      reason: shortHome(each.reason),
+    })),
+    failedOmitted: answer.failedOmitted,
+    detail,
+    ...after,
+  };
+}
+
+/** What Finish removing names: the bot, where its delete was asked, and its folder choice. */
+export type FinishRequest = { botId: string; stamp: GatewayStamp };
+
+/**
+ * Finish removing a bot whose cleanup the gateway left unfinished: one more `agents.delete`, which
+ * the gateway takes for a bot it no longer lists while its removal is unfinished, and resumes the
+ * cleanup with the folder choice the first delete made (its journal's, whatever this one says).
+ * It names no folder removal of its own (`deleteFiles: false`). Sent only while the gateway lists
+ * no bot under the id, on the gateway the delete was asked on. `unfinished` with `again` when the
+ * gateway refuses the same way; `finished` when it answers `ok`, or says it has no such bot (the
+ * cleanup ended meanwhile, as at a gateway start).
+ */
+export async function finishBotDelete(
+  ctx: BotDeleteContext,
+  request: FinishRequest,
+): Promise<BotDeleteOutcome> {
+  const { botId } = request;
   try {
-    sent = ctx.request("agents.delete", { agentId: botId, deleteFiles });
+    if (!ctx.admin()) throw new AdminNeededError("Finishing a bot's removal");
+    if (!sameStamp(request.stamp, ctx.stamp))
+      throw new Error("This was asked for another gateway, so nothing was sent.");
   } catch (error) {
     return { kind: "not-sent", message: errorText(error) };
   }
+  let read: { result: unknown; current(): boolean };
+  let listed: boolean;
+  try {
+    read = await ctx.readBots();
+    listed = deleteFacts(read.result, botId, ctx.stamp).listed;
+  } catch (error) {
+    return {
+      kind: "not-sent",
+      message: `Clawtrate couldn't read the gateway's bot list (${errorText(error).replace(/\.$/, "")}), so nothing was sent.`,
+    };
+  }
+  if (!read.current())
+    return { kind: "not-sent", message: `${STALE_ERROR} Nothing was sent. Try once more.` };
+  // A bot listed under the id is another bot now, or the same one back: never removed from here.
+  if (listed)
+    return {
+      kind: "not-sent",
+      message: "The gateway lists a bot under the same id again, so nothing was sent.",
+    };
+  if (!ctx.wanted())
+    return { kind: "not-sent", message: "The window that asked closed. Nothing was sent." };
+  ctx.sending();
   let answer: unknown;
   let failure: unknown = null;
   try {
-    answer = await sent;
+    answer = await ctx.request("agents.delete", { agentId: botId, deleteFiles: false });
   } catch (error) {
     failure = error;
   }
-  // The client never sent it: the connection had gone. Certain, so nothing to read back.
   if (neverSent(failure))
     return {
       kind: "not-sent",
-      message: "The connection changed before the delete was sent, so nothing was sent.",
+      message: "The connection changed before anything was sent, so nothing was sent.",
     };
-  // Only `ok: true` for the bot asked about says the gateway deleted it.
-  const confirmed = failure === null && rec(answer).ok === true && rec(answer).agentId === botId;
-  if (confirmed) ctx.deleted(botId);
-  const { listed, listedAs } = await readListed(ctx, botId);
-  const after = { listed, ...(listedAs === undefined ? {} : { listedAs }) };
-  // Whatever failed once the request left, only reading the list follows: an error doesn't
-  // establish what the gateway did.
-  if (failure !== null)
-    return {
-      kind: "unconfirmed",
-      message: failureWords(
-        failure,
-        "it didn't answer in time",
-        "the connection changed before it answered",
-      ),
-      deleteFiles,
-      ...after,
-    };
-  if (!confirmed)
-    return {
-      kind: "unconfirmed",
-      message: "its answer didn't say this bot was deleted",
-      deleteFiles,
-      ...after,
-    };
-  return fitAnswer({ kind: "answered", deleteFiles, ...readDeleteAnswer(answer), ...after });
+  const pending = cleanupPendingOf(failure);
+  if (pending) {
+    const after = await readListed(ctx, botId);
+    return unfinished(pending, false, true, after);
+  }
+  if (failure === null && rec(answer).ok === true && rec(answer).agentId === botId) {
+    ctx.deleted(botId);
+    return { kind: "finished", nothingLeft: false };
+  }
+  // Its "not found": no bot, and no removal left unfinished under the id.
+  if (
+    failure instanceof GatewayProtocolRequestError &&
+    /\bnot found\b/i.test(failure.message) &&
+    failure.gatewayCode !== "UNAVAILABLE"
+  )
+    return { kind: "finished", nothingLeft: true };
+  const after = await readListed(ctx, botId);
+  return {
+    kind: "unconfirmed",
+    message:
+      failure === null
+        ? "its answer didn't say this bot was removed"
+        : failureWords(
+            failure,
+            "it didn't answer in time",
+            "the connection changed before it answered",
+          ),
+    deleteFiles: false,
+    ...after,
+  };
 }
 
 type Answered = Extract<BotDeleteOutcome, { kind: "answered" }>;

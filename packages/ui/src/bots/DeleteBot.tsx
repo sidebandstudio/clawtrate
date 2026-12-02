@@ -46,13 +46,18 @@ type Phase =
   | { at: "read-failed"; message: string }
   | { at: "confirm"; read: BotDeleteRead; note: string | null; tone: "warn" | "danger" }
   | { at: "deleting"; read: BotDeleteRead }
-  /** `checking`: the bot list is being read again, the outcome kept; `checkError`: that read failed. */
+  /**
+   * `checking`: the bot list is being read again, the outcome kept; `checkError`: that read failed.
+   * `finishing`: Finish removing is under way; `finishError`: it sent nothing, and why.
+   */
   | {
       at: "result";
       read: BotDeleteRead;
       outcome: BotDeleteOutcome;
       checking?: boolean;
       checkError?: string;
+      finishing?: boolean;
+      finishError?: string;
     };
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -148,7 +153,12 @@ export function DeleteBot({
   // Check again after a result only reads the bot list. An answer that never came is followed
   // by a fresh confirmation while the bot is listed; otherwise the outcome stays, with the list.
   const recheck = (facts: BotDeleteRead, outcome: BotDeleteOutcome) => {
-    if (outcome.kind === "changed" || outcome.kind === "not-sent" || outcome.kind === "unread")
+    if (
+      outcome.kind === "changed" ||
+      outcome.kind === "not-sent" ||
+      outcome.kind === "unread" ||
+      outcome.kind === "finished"
+    )
       return;
     setPhase({ at: "result", read: facts, outcome, checking: true });
     const newest = beginRead();
@@ -179,6 +189,30 @@ export function DeleteBot({
         if (!live.current || !newest()) return;
         setPhase({ at: "result", read: facts, outcome, checkError: message(error) });
         setSaid(`Couldn't read the gateway's bot list: ${message(error)}`);
+      },
+    );
+  };
+
+  // Finish removing (#1648): the gateway left the cleanup unfinished, and is asked once more. A
+  // refusal before anything was sent keeps the outcome there was, with why.
+  const finish = (facts: BotDeleteRead, outcome: BotDeleteOutcome) => {
+    setPhase({ at: "result", read: facts, outcome, finishing: true });
+    const name = nameOf(facts);
+    const kept = (why: string) => {
+      setPhase({ at: "result", read: facts, outcome, finishError: why });
+      setSaid(`Couldn't finish removing ${name}: ${why}`);
+    };
+    bridge.invoke({ type: "finishBotDelete", botId: bot.id, stamp: facts.stamp }).then(
+      (next) => {
+        if (!live.current) return;
+        if (next.kind === "not-sent" || next.kind === "unread" || next.kind === "changed")
+          return kept("message" in next ? next.message : "Nothing was sent.");
+        setPhase({ at: "result", read: facts, outcome: next });
+        const view = resultView(name, next);
+        if (view) setSaid([view.title, ...view.lines.map((line) => line.text)].join(" "));
+      },
+      (error: unknown) => {
+        if (live.current) kept(message(error));
       },
     );
   };
@@ -334,9 +368,22 @@ export function DeleteBot({
           </li>
         ))}
         {phase.checking && <li>Reading the gateway&apos;s bot list again…</li>}
+        {phase.finishing && <li>Asking the gateway to finish removing {name}…</li>}
         {phase.checkError && (
           <li data-tone="warn">
             Couldn&apos;t read the gateway&apos;s bot list: {phase.checkError}
+          </li>
+        )}
+        {phase.finishError && (
+          <li data-tone="warn">
+            Couldn&apos;t finish removing {name}: {phase.finishError}
+          </li>
+        )}
+        {view.detail !== undefined && (
+          <li className="b-delete-detail">
+            The gateway&apos;s message{" "}
+            <InfoTip id="b-delete-detail" about="the gateway's message" />
+            <InfoCard id="b-delete-detail">{view.detail}</InfoCard>
           </li>
         )}
       </ul>
@@ -346,11 +393,23 @@ export function DeleteBot({
         <button
           type="button"
           className="button"
-          data-variant={view.check ? "quiet" : undefined}
+          data-variant={view.check || view.finish ? "quiet" : undefined}
+          disabled={phase.finishing}
           onClick={close}
         >
           Close
         </button>
+        {view.finish && (
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            disabled={phase.finishing || phase.checking}
+            onClick={() => finish(phase.read, phase.outcome)}
+          >
+            Finish removing
+          </button>
+        )}
         {view.check && (
           <button
             type="button"
