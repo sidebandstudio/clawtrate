@@ -179,6 +179,58 @@ describe("a flowchart's source", () => {
     ]);
   });
 
+  it("F-639: it takes circles and crosses at both ends too, and a name starting with o or x stays a name", () => {
+    const chart = parseFlowchart(
+      [
+        "flowchart LR",
+        "A o--o B",
+        "A x--x B",
+        "A o--o|Paired| B",
+        "ops o--o xray",
+        "ops --o oven",
+        "xray --x exit",
+        "o --> x",
+        "x x--x o",
+      ].join("\n"),
+    );
+    const names = (at: number) => chart.nodes[at]!.id;
+    expect(
+      chart.edges.map(
+        (each) => `${names(each.from)} ${each.line} ${each.head} ${each.both} ${names(each.to)}`,
+      ),
+    ).toEqual([
+      "A solid circle true B",
+      "A solid cross true B",
+      "A solid circle true B",
+      "ops solid circle true xray",
+      "ops solid circle false oven",
+      "xray solid cross false exit",
+      "o solid arrow false x",
+      "x solid cross true o",
+    ]);
+    expect(chart.edges[2]!.label).toEqual(["Paired"]);
+    expect(chart.nodes.map((each) => each.id)).toEqual([
+      "A",
+      "B",
+      "ops",
+      "xray",
+      "oven",
+      "exit",
+      "o",
+      "x",
+    ]);
+    // Ends that differ, or a circle or a cross apart from its line, are still refused.
+    for (const statement of [
+      "A o--x B",
+      "A x--o B",
+      "A o--> B",
+      "A <--o B",
+      "A o-- B",
+      "A o --o B",
+    ])
+      expect(refused(`flowchart LR\n${statement}`), statement).toEqual({ why: "parse", line: 2 });
+  });
+
   it("F-639: a chain, a fan with &, a quoted label holding a bracket, and lines with <br>", () => {
     const chart = parseFlowchart(
       'flowchart LR\nA --> B --> C\nA & B --> D & E\nF["Wait ] here"] -->|One<br/>two| G;',
@@ -418,6 +470,120 @@ describe("everything a flowchart draws", () => {
           expect(Math.hypot(c[0] - d[0], c[1] - d[1])).toBeGreaterThan(4);
         }
       }
+  });
+
+  it("F-639: circles or crosses at both ends draw one at each box the edge joins, and one end draws one, at the box it points to", () => {
+    /** Each end the picture draws, by the box it touches, read from its SVG. Every box is a rectangle. */
+    const endsDrawn = (source: string): string[] => {
+      const answer = drawDiagram(source, {}, measure);
+      if (!answer.drawn) throw new Error(`refused: ${answer.why}`);
+      const tags = (name: string) =>
+        [...answer.svg.matchAll(new RegExp(`<${name} [^>]*/>`, "g"))].map(
+          ([tag]) =>
+            Object.fromEntries(
+              [...tag.matchAll(/ ([a-z][a-z0-9-]*)="([^"]*)"/g)].map(([, key, value]) => [
+                key!,
+                value!,
+              ]),
+            ) as Record<string, string>,
+        );
+      const ids = parseFlowchart(source).nodes.map((each) => each.id);
+      const boxes = tags("rect").filter((each) => each["stroke-width"] === "1.2");
+      expect(boxes).toHaveLength(ids.length);
+      /** The box nearest a point, and how far outside its outline the point lies. */
+      const nearest = (x: number, y: number) =>
+        boxes
+          .map((box, at) => {
+            const [bx, by] = [Number(box.x), Number(box.y)];
+            const [bw, bh] = [Number(box.width), Number(box.height)];
+            const dx = Math.max(bx - x, 0, x - bx - bw);
+            const dy = Math.max(by - y, 0, y - by - bh);
+            return { id: ids[at]!, apart: Math.hypot(dx, dy) };
+          })
+          .sort((a, b) => a.apart - b.apart)[0]!;
+      // Each line's two ends, each with the point after it: on a box's outline, or short of it
+      // under an arrowhead.
+      type Point = [number, number];
+      const lineEnds = tags("polyline").flatMap(({ points }): Array<[Point, Point]> => {
+        const all = points!.split(" ").map((pair) => pair.split(",").map(Number) as Point);
+        return [
+          [all[0]!, all[1]!],
+          [all.at(-1)!, all.at(-2)!],
+        ];
+      });
+      /** The box of the line end nearest a mark, and where the mark lies along that line and off it. */
+      const atEnd = (x: number, y: number) => {
+        const away = ([ex, ey]: Point) => Math.hypot(ex - x, ey - y);
+        const [[ex, ey], [nx, ny]] = [...lineEnds].sort((a, b) => away(a[0]) - away(b[0]))[0]!;
+        const box = nearest(ex, ey);
+        expect(box.apart).toBeLessThan(0.2);
+        const [dx, dy] = [nx - ex, ny - ey];
+        const length = Math.hypot(dx, dy);
+        return {
+          id: box.id,
+          along: ((x - ex) * dx + (y - ey) * dy) / length,
+          off: Math.abs((x - ex) * dy - (y - ey) * dx) / length,
+        };
+      };
+      const ends: string[] = [];
+      // A circle of radius 4 on its line, its rim at the line's end.
+      for (const each of tags("circle")) {
+        expect(each.r).toBe("4");
+        const { id, along, off } = atEnd(Number(each.cx), Number(each.cy));
+        expect(
+          [Math.abs(along - 4), off].every((each) => each < 0.2),
+          `circle at ${id}: ${along} along, ${off} off`,
+        ).toBe(true);
+        ends.push(`circle at ${id}`);
+      }
+      // A cross: two strokes 8 by 8 through one middle, on its line 5 from the line's end.
+      const strokes = tags("line").map((each) =>
+        ["x1", "y1", "x2", "y2"].map((key) => Number(each[key])),
+      );
+      expect(strokes.length % 2).toBe(0);
+      for (let at = 0; at < strokes.length; at += 2) {
+        const [[ax1, ay1, ax2, ay2], [bx1, by1, bx2, by2]] = [strokes[at]!, strokes[at + 1]!];
+        const [mx, my] = [(ax1! + ax2!) / 2, (ay1! + ay2!) / 2];
+        expect([(bx1! + bx2!) / 2, (by1! + by2!) / 2]).toEqual([mx, my]);
+        expect(
+          [ax2! - ax1!, ay2! - ay1!, bx2! - bx1!, by2! - by1!].map((each) => Math.round(each)),
+        ).toEqual([8, 8, 8, -8]);
+        const { id, along, off } = atEnd(mx, my);
+        expect(
+          [Math.abs(along - 5), off].every((each) => each < 0.2),
+          `cross at ${id}: ${along} along, ${off} off`,
+        ).toBe(true);
+        ends.push(`cross at ${id}`);
+      }
+      // An arrowhead: its point, the middle of its three, on the box's outline.
+      for (const each of tags("polygon")) {
+        const tip = each.points!.split(" ")[1]!.split(",").map(Number);
+        const { id, apart } = nearest(tip[0]!, tip[1]!);
+        expect(apart).toBeLessThan(0.2);
+        ends.push(`arrow at ${id}`);
+      }
+      return ends.sort();
+    };
+    const charts: Array<[string, string[]]> = [
+      ["A[Sensor] o--o B[Hub]", ["circle at A", "circle at B"]],
+      ["A[Sensor] x--x B[Hub]", ["cross at A", "cross at B"]],
+      [
+        "A[Poll] o--o A\nA x--x B[Done]",
+        ["circle at A", "circle at A", "cross at A", "cross at B"],
+      ],
+      ["A[Sensor] --o B[Hub]\nB --x C[Store]", ["circle at B", "cross at C"]],
+      // Drawn against its direction, from a loop back: its one end still at the box it points to.
+      [
+        "A[Start] --> B[Check]\nB --o A\nB x--x C[Stop]",
+        ["arrow at B", "circle at A", "cross at B", "cross at C"],
+      ],
+      ["A[Sensor] <--> B[Hub]", ["arrow at A", "arrow at B"]],
+    ];
+    for (const direction of ["TB", "BT", "LR", "RL"])
+      for (const [chart, ends] of charts)
+        expect(endsDrawn(`flowchart ${direction}\n${chart}`), `${direction}: ${chart}`).toEqual(
+          ends,
+        );
   });
 
   it("F-639: an edge with a clear way is one straight line, and a label sits on its own line", () => {
