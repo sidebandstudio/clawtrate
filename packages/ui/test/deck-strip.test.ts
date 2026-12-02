@@ -36,20 +36,10 @@ const slide = (words: string): Slide => ({
           align: "left",
           level: 0,
           bullet: null,
-          runs: [
-            {
-              text: words,
-              size: 0.05,
-              bold: false,
-              italic: false,
-              underline: false,
-              strike: false,
-              color: "#000000",
-            },
-          ],
+          runs: [{ text: words, size: 0.05, color: "#000000" }],
         },
       ],
-    } as Slide["shapes"][number],
+    },
   ],
 });
 
