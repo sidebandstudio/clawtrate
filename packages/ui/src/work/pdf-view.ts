@@ -418,3 +418,15 @@ export function thumbPlan(
     budget,
   );
 }
+
+/**
+ * The zoom a PDF reopens at, from the one kept with its place: Fit stays Fit (the choice, which
+ * follows the pane's width, never the share it drew at); a share is kept to 50%–400% as a pinch
+ * is; anything else is Fit.
+ */
+export function reopenedZoom(kept: { kind: string; zoom?: unknown } | null): Zoom {
+  if (!kept || kept.kind !== "pdf") return "fit";
+  const share = kept.zoom;
+  if (typeof share !== "number" || !Number.isFinite(share)) return "fit";
+  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, share));
+}

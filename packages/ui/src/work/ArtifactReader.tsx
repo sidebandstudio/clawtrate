@@ -29,7 +29,8 @@ import {
 import { flushSync } from "react-dom";
 import { copyText, selectContents } from "../clipboard.ts";
 import { stampTime } from "../format.ts";
-import { OpenablePicture } from "../PictureViewer.tsx";
+import { OpenablePicture, type PicturePlace } from "../PictureViewer.tsx";
+import { reopenedView } from "../zoom.ts";
 import {
   BackIcon,
   CollapseIcon,
@@ -80,6 +81,7 @@ import { PdfPages, ZoomGroup, type PdfZoom } from "./PdfPages.tsx";
 import { useReading } from "./reading.ts";
 import {
   headPdfControls,
+  reopenedZoom,
   zoomAfter,
   zoomIn,
   zoomKey,
@@ -95,6 +97,7 @@ import type { Handed } from "./reader-steps.ts";
 import { tableOf, type Table } from "./table.ts";
 import { TableView } from "./TableView.tsx";
 import { artifactWhere, useReadPlace } from "./useReadPlace.ts";
+import { keepZoom, keptZoom } from "./read-places.ts";
 
 /** What "Open in the Work pane" on a handed-over file asks the pane to show. */
 export type ArtifactRequest = {
@@ -360,6 +363,32 @@ export function ArtifactReader({
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   // The content's own digest, so a changed file of the same length doesn't take its place (F-634).
   const version = useMemo(() => (content ? contentDigest(content.data) : null), [content]);
+  // A PDF reopens at the zoom it was read at, for the same content (F-634): set as its content
+  // arrives, in the same render, so no page is drawn at another zoom first; and kept as it
+  // changes. `zoomOf` is the content the zoom was set for, so another file's is never kept for it.
+  const zoomWhere = useMemo(() => artifactWhere(request), [request]);
+  const [zoomOf, setZoomOf] = useState<string | null>(null);
+  const isPdf = content?.body === "pdf";
+  if (isPdf && version !== null && zoomOf !== version) {
+    const reopened = reopenedZoom(keptZoom(zoomWhere, version));
+    setZoomOf(version);
+    setZoom(reopened);
+    // A share is the scale drawn, so the zoom says it from the first; Fit's waits for the width.
+    if (reopened !== "fit") setScale(reopened);
+  }
+  useEffect(() => {
+    if (!isPdf || version === null || zoomOf !== version) return;
+    keepZoom(zoomWhere, version, { kind: "pdf", zoom });
+  }, [isPdf, version, zoomWhere, zoomOf, zoom]);
+  // The pane's picture opens at the view it was read at, for the same content, and keeps each.
+  const picturePlace = useMemo((): PicturePlace | undefined => {
+    if (version === null) return undefined;
+    const kept = keptZoom(zoomWhere, version);
+    return {
+      initial: kept?.kind === "picture" ? reopenedView(kept.view) : null,
+      onView: (view) => keepZoom(zoomWhere, version, { kind: "picture", view }),
+    };
+  }, [version, zoomWhere]);
   // Where it was read last in this session, and in which view (F-634).
   const [view, setView] = useReadPlace<"preview" | "source">(
     artifactWhere(request),
@@ -508,6 +537,7 @@ export function ArtifactReader({
           onCopy={() => void copy()}
           onRetry={load}
           pdfZoom={pdfZoom}
+          {...(picturePlace ? { picturePlace } : {})}
           pdfScale={scale}
           pdfPlace={pdfPlace}
           onPdfSlot={setSlot}
@@ -570,6 +600,7 @@ export function ArtifactView({
   onShowInChat,
   onCannotDraw,
   pdfZoom,
+  picturePlace,
   pdfScale = 1,
   pdfPlace = "head",
   onPdfSlot,
@@ -598,6 +629,8 @@ export function ArtifactView({
   onCannotDraw: () => void;
   /** A PDF's zoom, which the head's zoom group shows and sets. */
   pdfZoom?: PdfZoom;
+  /** Where the pane's picture was read last, to open at again (F-634). */
+  picturePlace?: PicturePlace;
   /** The scale a PDF draws at now. */
   pdfScale?: number;
   /** Where the PDF's page field and zoom stand: the head holds them only when they stand there. */
@@ -837,6 +870,7 @@ export function ArtifactView({
             wrap={tools?.wrap ?? false}
             onCannotDraw={onCannotDraw}
             {...(pdfZoom ? { pdfZoom } : {})}
+            {...(picturePlace ? { picturePlace } : {})}
           />
         </div>
       )}
@@ -1069,6 +1103,7 @@ export function ArtifactBodyView({
   wrap,
   onCannotDraw,
   pdfZoom,
+  picturePlace,
 }: {
   phase: Extract<ArtifactPhase, { status: "content" }>;
   name: string;
@@ -1076,6 +1111,8 @@ export function ArtifactBodyView({
   wrap: boolean;
   onCannotDraw: () => void;
   pdfZoom?: PdfZoom;
+  /** Where the pane's picture was read last, to open at again (F-634). */
+  picturePlace?: PicturePlace;
 }) {
   const { body, data, mimeType } = phase;
   // JSON's preview is its layout; every other text shows the preview of the text as it came.
@@ -1225,7 +1262,13 @@ export function ArtifactBodyView({
     case "picture":
       return (
         <div className="reader-image">
-          <OpenablePicture url={url!} alt={name} onError={onCannotDraw} inPane />
+          <OpenablePicture
+            url={url!}
+            alt={name}
+            onError={onCannotDraw}
+            inPane
+            {...(picturePlace ? { place: picturePlace } : {})}
+          />
         </div>
       );
     case "pptx":

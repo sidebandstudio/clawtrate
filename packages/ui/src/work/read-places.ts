@@ -31,7 +31,14 @@ export type KeptPlace = {
   top: Top | null;
   /** A PDF's page at the top of its viewer and how far into it (#1370). */
   page?: Top;
+  /** The zoom it was read at: a PDF's ("fit" or a share), or the pane's picture's view (null is fit). */
+  zoom?: KeptZoom;
 };
+
+/** The zoom a file was read at: one small field, two numbers' worth at most. */
+export type KeptZoom =
+  | { kind: "pdf"; zoom: "fit" | number }
+  | { kind: "picture"; view: { scale: number; x: number; y: number } | null };
 
 /** Where a file is kept: the gateway, the task and the file. */
 export type PlaceWhere = { gateway: PlaceGateway; taskKey: string; fileKey: string };
@@ -115,7 +122,31 @@ export function keepPage(where: PlaceWhere, version: string, page: Top) {
   files.set(where.fileKey, { ...place, page });
 }
 
+/** The zoom kept for this content, or null; read without making the file the newest. */
+export function keptZoom(where: PlaceWhere, version: string): KeptZoom | null {
+  const place = taskOf(where.gateway, where.taskKey, false)?.files.get(where.fileKey);
+  return place?.version === version ? (place.zoom ?? null) : null;
+}
+
+/** Keep the zoom with its file's place, for the content the place was kept for only. */
+export function keepZoom(where: PlaceWhere, version: string, zoom: KeptZoom) {
+  const files = taskOf(where.gateway, where.taskKey, false)?.files;
+  const place = files?.get(where.fileKey);
+  if (!files || place?.version !== version) return;
+  files.set(where.fileKey, { ...place, zoom });
+}
+
 /** Forget a file's place: its content is not the content it was kept for. */
+/**
+ * The reader's own place kept again, its view and top: the page and the zoom kept with it stay,
+ * for the same content only; another content's place starts without them.
+ */
+export function keepRead(where: PlaceWhere, place: Omit<KeptPlace, "page" | "zoom">) {
+  const page = keptPage(where, place.version);
+  const zoom = keptZoom(where, place.version);
+  keepPlace(where, { ...place, ...(page ? { page } : {}), ...(zoom ? { zoom } : {}) });
+}
+
 export function dropPlace(where: PlaceWhere) {
   taskOf(where.gateway, where.taskKey, false)?.files.delete(where.fileKey);
 }
