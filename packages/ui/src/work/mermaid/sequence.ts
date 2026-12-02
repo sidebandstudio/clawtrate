@@ -66,7 +66,8 @@ const labelOf = (raw: string): string[] =>
     .split(/<br\s*\/?>/i)
     .map((part) => part.trim());
 
-const ID = String.raw`[\p{L}\p{N}_.]+`;
+const NAME = String.raw`[\p{L}\p{N}_.]`;
+const ID = `${NAME}+`;
 // Longest first, so `-->>` is never read as `-->` and `>`.
 const ARROWS: Array<[string, Arrow]> = [
   ["<<-->>", { dotted: true, head: "arrow", both: true }],
@@ -88,8 +89,9 @@ const NOTE = new RegExp(
   "iu",
 );
 const ACTIVATION = new RegExp(`^(activate|deactivate)\\s+(${ID})$`, "iu");
-const BLOCK = /^(loop|alt|opt|par)\b\s*(.*)$/i;
-const SECTION = /^(else|and)\b\s*(.*)$/i;
+// A keyword only where no name goes on past it: `loop.job` and `else.job` are participants.
+const BLOCK = new RegExp(`^(loop|alt|opt|par)(?!${NAME})\\s*(.*)$`, "iu");
+const SECTION = new RegExp(`^(else|and)(?!${NAME})\\s*(.*)$`, "iu");
 
 /** Read a sequence diagram's source, its first statement `sequenceDiagram`. */
 export function parseSequence(source: string): Sequence {
