@@ -45,6 +45,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { shownSource } from "../markdown.ts";
+import { draftKey } from "../drafts.ts";
 import type { ChatShownRow } from "../presentation/questions.ts";
 import {
   CUT_WORDS,
@@ -281,6 +282,7 @@ export function useMessageActions({
     messageId: string,
     bubbleText: string,
     bubbleKey: string | undefined,
+    priority?: "low",
   ): MessageRead | { text: string } | null => {
     const at = latest.current;
     const message = messageAtPress(messageId, bubbleKey);
@@ -327,7 +329,13 @@ export function useMessageActions({
         if (!current()) return null;
         try {
           const text = await wholeMessageText(message, {
-            read: (itemId) => send({ type: "readHistoryItem", key: at.taskKey, itemId }),
+            read: (itemId) =>
+              send({
+                type: "readHistoryItem",
+                key: at.taskKey,
+                itemId,
+                ...(priority ? { priority } : {}),
+              }),
           });
           return current() ? { text: shownSource(text, redact) } : null;
         } catch (error: unknown) {
@@ -429,13 +437,14 @@ export function useMessageActions({
       !covered && (
         <ReplyThread
           chatRows={rows}
+          taskReadKey={draftKey(opened, taskKey)}
           messageId={thread.id}
           thread={threads.get(thread.id)}
           botName={botName}
           connected={connection.status === "connected"}
           hasMore={transcript?.hasMore ?? false}
           prepareRead={(id, text, key) => {
-            const read = prepareRead(id, text, key);
+            const read = prepareRead(id, text, key, "low");
             return read && "read" in read ? read : null;
           }}
           onClose={() => setThread(null)}

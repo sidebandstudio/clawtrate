@@ -45,8 +45,8 @@ export type ProfilePictureSave = {
 };
 
 export type Runtime = {
-  /** A full-history read started by Show all can outlive its thread sheet. */
-  threadReadPending: Store<boolean>;
+  /** Gateway and task keys with a Show all read still in flight, even after its sheet closes. */
+  threadReads: Store<readonly string[]>;
   profilePictures: Store<readonly ProfilePictureSave[]>;
   client: ClawtrateClient;
   gateways: Gateways;
@@ -183,7 +183,7 @@ export function startRuntime(): Runtime {
   );
   client.store.subscribe(gateways.observe);
   runtime = {
-    threadReadPending: createStore(false),
+    threadReads: createStore<readonly string[]>([]),
     profilePictures,
     client,
     gateways,

@@ -8823,7 +8823,11 @@ export class ClawtrateClient {
    * request, never asked again here: a failure is said in Clawtrate's words, and another read is
    * the person's.
    */
-  async readHistoryItem(key: string, itemId: string): Promise<TranscriptItem | null> {
+  async readHistoryItem(
+    key: string,
+    itemId: string,
+    priority?: "low",
+  ): Promise<TranscriptItem | null> {
     if (!this.state.transcripts[key]) return null;
     const epoch = this.epoch;
     const target = this.target;
@@ -8842,7 +8846,7 @@ export class ClawtrateClient {
     let history: RawRecord | null;
     try {
       // The length needed is not known here: the most the gateway gives. An item it still cut says so.
-      history = await this.readHistoryWhole(key, MAX_HISTORY_READ_CHARS);
+      history = await this.readHistoryWhole(key, MAX_HISTORY_READ_CHARS, priority);
     } catch (error) {
       if (!current()) throw new Error(WHOLE_READ_CONNECTION_CHANGED, { cause: error });
       if (error instanceof GatewayProtocolRequestTimeoutError)
@@ -8893,17 +8897,24 @@ export class ClawtrateClient {
    * A history page read for a whole value, at most `MAX_FULL_READS` at once,
    * asking the gateway for text up to `maxChars` (it cuts to 8,000 otherwise).
    */
-  private async readHistoryWhole(key: string, maxChars: number): Promise<RawRecord | null> {
+  private async readHistoryWhole(
+    key: string,
+    maxChars: number,
+    priority?: "low",
+  ): Promise<RawRecord | null> {
     return asRecord(
-      await this.wholeRead(() =>
-        this.request("chat.history", { sessionKey: key, limit: HISTORY_LIMIT, maxChars }),
+      await this.wholeRead(
+        () => this.request("chat.history", { sessionKey: key, limit: HISTORY_LIMIT, maxChars }),
+        priority,
       ),
     );
   }
 
   /** One whole read (history or an approval list), at most `MAX_FULL_READS` at once; past it, refused. */
-  private async wholeRead<T>(read: () => Promise<T>): Promise<T> {
-    if (this.fullReads >= MAX_FULL_READS)
+  private async wholeRead<T>(read: () => Promise<T>, priority?: "low"): Promise<T> {
+    // An optional expansion leaves the last slot available for reads such as an approval.
+    const limit = priority === "low" ? MAX_FULL_READS - 1 : MAX_FULL_READS;
+    if (this.fullReads >= limit)
       throw new Error("Other whole texts are being read; try again in a moment.");
     this.fullReads += 1;
     try {

@@ -279,7 +279,7 @@ async function draw(client: ClawtrateClient, screen: Screen = {}): Promise<Drawn
     secrets.learn("connection", JSON.stringify({ token }));
   const runtime = {
     client,
-    threadReadPending: createStore(false),
+    threadReads: createStore<readonly string[]>([]),
     send: (command: BridgeCommand) => {
       commands.push(command);
       return session.apply(command);
@@ -761,6 +761,46 @@ describe("F-243: a shortened message on iPhone", () => {
       expect(reads()).toHaveLength(2);
     },
   );
+
+  it("F-067: an unfinished expansion in a closed task leaves another task free to read", async () => {
+    const follow = {
+      role: "user",
+      content: "Continue here",
+      __openclaw: { id: "follow", replyToId: "long" },
+    };
+    const firstRows = [longRow(), follow];
+    const secondRows = [longRow(`${START} Backup task tail.`), follow];
+    const { client, drawn, reads, read, requested, gateway } = await longMessage(
+      "assistant",
+      firstRows,
+    );
+    const firstTaskHistory = gateway.handlers["chat.history"]!;
+    gateway.handlers["chat.history"] = (params) =>
+      (params as { sessionKey: string }).sessionKey === OTHER.key
+        ? { messages: secondRows }
+        : firstTaskHistory(params);
+    client.openSession(OTHER.key);
+    await settle(() => client.state.transcripts[OTHER.key]?.status === "ready");
+    await press(one(drawn, "reply-quote"));
+    await press(one(drawn, "thread-show-all"));
+    await requested();
+    await press(one(drawn, "thread-close"));
+    await drawn.update({ task: OTHER });
+    await press(one(drawn, "reply-quote"));
+    const expand = one(drawn, "thread-show-all");
+    expect(expand.props.disabled).toBe(false);
+    await press(expand);
+    await settle(() => textOf(one(drawn, "thread-parent")).includes("Backup task tail."));
+    expect(reads()).toMatchObject([
+      { key: KEY, priority: "low" },
+      { key: OTHER.key, priority: "low" },
+    ]);
+    await act(async () => {
+      read.resolve({ messages: firstRows });
+      await read.promise;
+    });
+    expect(textOf(one(drawn, "thread-parent"))).not.toContain(END);
+  });
 
   it("F-067: Reply still names the shortened message and its excerpt without a whole read", async () => {
     const { drawn, reads, chooseOnMessage, gateway } = await longMessage();

@@ -525,6 +525,60 @@ describe("private owners hold only what is bounded (A8)", () => {
     }
   }, 30_000);
 
+  it("a low-priority history read leaves the last whole-read slot available for approval text", async () => {
+    const gateway = grantingGateway();
+    const messages = [{ role: "user", content: "Read the report", __openclaw: { id: "u1" } }];
+    gateway.handlers["chat.history"] = () => ({ messages });
+    gateway.handlers["exec.approval.list"] = () => [
+      {
+        id: "pending",
+        request: {
+          sessionKey: KEY,
+          command: "c".repeat(100_000),
+          allowedDecisions: ["allow-once", "deny"],
+        },
+        createdAtMs: 1,
+        expiresAtMs: 9e12,
+      },
+    ];
+    const { client, transcript } = await openTask({ gateway });
+    const viewer = createBridgeSession(client);
+    const held = deferred<unknown>();
+    try {
+      await viewer.apply({ type: "openSession", key: KEY });
+      await until(() => transcript().approvals.length === 1);
+      const itemId = transcript().items[0]!.id;
+      const before = gateway.calls("chat.history").length;
+      gateway.handlers["chat.history"] = () => held.promise;
+      const command = { type: "readHistoryItem" as const, key: KEY, itemId };
+      const readers = Array.from({ length: MAX_FULL_READS - 1 }, (_, index) =>
+        viewer.apply(index === 0 ? { ...command, priority: "low" } : command),
+      );
+      await until(() => gateway.calls("chat.history").length === before + readers.length);
+      const extra = viewer.apply({ ...command, priority: "low" }).then(
+        () => "",
+        (error: unknown) => String(error),
+      );
+      try {
+        const approval = await viewer.apply({
+          type: "readApprovalText",
+          key: KEY,
+          approvalId: "pending",
+        });
+        expect(approval.text.command).toEqual("c".repeat(100_000));
+        expect(gateway.calls("chat.history")).toHaveLength(before + readers.length);
+      } finally {
+        held.resolve({ messages });
+        await Promise.all(readers);
+      }
+      expect(await extra).toContain("being read");
+    } finally {
+      held.resolve({ messages });
+      viewer.dispose();
+      client.stop();
+    }
+  });
+
   it("whole approval reads share the gate of the other whole reads", async () => {
     const gateway = grantingGateway();
     const record = {

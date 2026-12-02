@@ -85,6 +85,7 @@ function Message({
 
 export function ReplyThread({
   chatRows,
+  taskReadKey,
   messageId,
   thread,
   botName,
@@ -95,6 +96,7 @@ export function ReplyThread({
   onClose,
 }: {
   chatRows: readonly ChatShownRow[];
+  taskReadKey: string;
   messageId: string;
   thread: Thread | undefined;
   botName: string;
@@ -105,8 +107,10 @@ export function ReplyThread({
   onClose: () => void;
 }) {
   const { c } = useTheme();
-  const { redact, redactExcerpt = redact, threadReadPending } = useRuntime();
-  const busy = useSyncExternalStore(threadReadPending.subscribe, threadReadPending.get);
+  const { redact, redactExcerpt = redact, threadReads } = useRuntime();
+  const busy = useSyncExternalStore(threadReads.subscribe, () =>
+    threadReads.get().includes(taskReadKey),
+  );
   const reduce = useReduceMotion(true);
   const author = (row: ThreadRow) => (row.item.role === "user" ? "You" : redact(botName));
   const [expanded, setExpanded] = useState<{
@@ -136,11 +140,11 @@ export function ReplyThread({
     else if (!whole && row.item.role === "user" && row.item.truncated)
       note = CONVERSATION_WORDS.truncated;
     const readAll = async () => {
-      if (!id || threadReadPending.get()) return;
+      if (!id || threadReads.get().includes(taskReadKey)) return;
       const read = prepareRead(id, text, row.block === undefined ? undefined : row.key);
       if (!read || !read.current()) return;
       const pending = { key: row.key, read, result: null };
-      threadReadPending.set(true);
+      threadReads.update((keys) => [...keys, taskReadKey]);
       try {
         setExpanded(pending);
         const answer = await read.read();
@@ -148,7 +152,7 @@ export function ReplyThread({
           now !== pending ? now : answer ? { ...pending, result: answer } : null,
         );
       } finally {
-        threadReadPending.set(false);
+        threadReads.update((keys) => keys.filter((key) => key !== taskReadKey));
       }
     };
     return (
