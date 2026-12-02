@@ -1,11 +1,11 @@
-/* A diagram written in Markdown (F-639): its picture at its own size, shrunk to the text beside
-   it but never below three fifths, so a wide one scrolls sideways; opening larger on a click;
-   its source behind a small "Source" under it. The padding keeps the focus ring inside the
-   scrolling block, and the margin takes it back so the picture sits where the text does. */
+/* A diagram written in Markdown (F-639): its picture at its own size, or shrunk whole to the text
+   beside it, never cut and never scrolled; opening larger on a click; its source behind a small
+   "Source" under it, and beside that, when the picture is drawn small, a named "Open larger". The
+   padding keeps the focus ring clear of what is around it, and the margin takes it back so the
+   picture sits where the text does. */
 .md-diagram {
   margin: 4px -4px 8px;
   padding: 4px;
-  overflow-x: auto;
 }
 
 .md-diagram-open {
@@ -29,8 +29,12 @@
   height: auto;
 }
 
-.md-diagram-source {
+.md-diagram-actions {
+  position: relative;
   margin-top: 4px;
+}
+
+.md-diagram-source {
   color: var(--text-muted);
   font-size: var(--text-sm);
 }
@@ -45,4 +49,36 @@
   margin: 8px 0 4px;
   color: var(--text-muted);
   font-size: var(--text-sm);
+}
+
+/* On Source's line, at the picture's end: Source's code opens under both. */
+.md-diagram-larger {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: zoom-in;
+}
+
+.md-diagram-larger:hover {
+  color: var(--text);
+}
+
+.md-diagram-larger:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+
+.md-diagram-larger .icon {
+  width: 14px;
+  height: 14px;
 }
