@@ -61,6 +61,19 @@
   font-size: var(--text-lg);
 }
 
+/* Table or Chart, the count and Copy table, kept together; Copy table at the row's end. Where the
+   filter leaves them no room they take the next row, the whole of it. */
+.table-tools {
+  display: flex;
+  /* Never wider than the bar: where its controls don't fit, they wrap within it. */
+  flex: 1 1 auto;
+  max-width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-width: 0;
+}
+
 .table-count {
   flex: none;
   font-size: var(--text-xs);
@@ -143,17 +156,37 @@
   min-width: 0;
 }
 
-/* A range's row has its own place under the table, never over a cell. */
+/* A range's row has its own place under the table, never over a cell, and while the table goes on
+   below the view it is held at the view's foot, on the pane's own colour; the range's last row is
+   brought up clear of it (TableView.tsx). */
 .table-selection {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 4px 12px;
   min-height: 40px;
-  margin-top: 8px;
+  margin-top: 2px;
+  padding: 6px 0;
+  background: var(--bg-pane);
   font-size: var(--text-sm);
   color: var(--text-muted);
+}
+
+/* Held at the foot, the bar stands on the pane's padding: the strip under it is the pane's colour
+   too, so no row shows through below it. */
+.table-selection::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  height: 24px;
+  background: var(--bg-pane);
+  pointer-events: none;
 }
 
 .table-selection span {
@@ -170,11 +203,12 @@
   margin-left: auto;
 }
 
-/* The choices open beside the button, over the filter row and what is above it, never the cells. */
+/* The choices open above the button, its right edge on the button's, over the filter row and what
+   is above it: never over the cells, and within the pane at any width. */
 .table-copy-menu {
   position: absolute;
-  bottom: 0;
-  right: calc(100% + 6px);
+  bottom: calc(100% + 6px);
+  right: 0;
   z-index: 20;
   min-width: 220px;
 }
