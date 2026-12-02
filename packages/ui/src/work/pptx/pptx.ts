@@ -21,8 +21,8 @@ import {
   pictureTypeOf,
 } from "@clawtrate/core";
 import { intIn, resolveTarget, type DocxPicture } from "../docx/docx.ts";
-import { elements, parseXml, xmlText, type XmlNode } from "../docx/xml.ts";
-import { openZip, type Zip } from "../docx/zip.ts";
+import { elements, parseXml, xmlText, XmlRefused, type XmlNode } from "../docx/xml.ts";
+import { openZip, ZipRefused, type Zip } from "../docx/zip.ts";
 
 export type Run = {
   text: string;
@@ -311,9 +311,14 @@ class Reader {
 
   private async readLook(masterPart: string | null): Promise<Look> {
     const master = masterPart ? await this.part(masterPart) : null;
-    const own = masterPart ? relOf(await this.rels(masterPart), "theme") : undefined;
+    // The theme only gives colours. The master's links or a theme the file refuses (past a bound,
+    // not text, or XML not read here) are read as absent, as missing ones are, and its slides are
+    // still drawn. The refusal stays with that part's own read, wherever else it is read.
+    const own = masterPart
+      ? relOf(await orAbsent(this.rels(masterPart), new Map<string, Rel>()), "theme")
+      : undefined;
     const themePart = own ? resolveTarget(masterPart!, own.target) : this.presentationTheme;
-    const themeRoot = themePart ? await this.part(themePart) : null;
+    const themeRoot = themePart ? await orAbsent(this.part(themePart), null) : null;
     const colors = new Map<string, string>();
     const scheme = find(themeRoot ?? undefined, "clrScheme");
     for (const each of scheme ? elements(scheme) : []) {
@@ -694,6 +699,18 @@ async function relsOf(zip: Zip, part: string): Promise<Map<string, Rel>> {
 
 const relOf = (rels: Map<string, Rel>, kind: string) =>
   [...rels.values()].find((rel) => relKind(rel.type) === kind && !rel.external);
+
+/** What `read` gives, or `absent` when the file refuses the part; any other failure still throws. */
+const orAbsent = <T>(read: Promise<T>, absent: T): Promise<T> =>
+  read.catch((error: unknown) => {
+    if (
+      error instanceof ZipRefused ||
+      error instanceof XmlRefused ||
+      error instanceof PptxUnreadable
+    )
+      return absent;
+    throw error;
+  });
 
 /** The presentation in `bytes`, read; throws `PptxUnreadable` when it can't be read at all. */
 export async function readPptx(bytes: Uint8Array): Promise<Deck> {
