@@ -106,7 +106,7 @@
       - text: "trail-report.docx under What we found •Ridge top: the trail sign is gone."
       - button "Remove the quote of under What we found from trail-report.docx"
     - listitem:
-      - text: trail-report.docx in a table under Costs Boards264.00
+      - text: trail-report.docx in a table under Costs Rail screws
       - button "Remove the quote of in a table under Costs from trail-report.docx"
   - button "Attach files"
   - textbox "Message Otto"
