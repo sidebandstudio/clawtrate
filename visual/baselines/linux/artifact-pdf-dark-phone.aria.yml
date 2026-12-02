@@ -74,7 +74,8 @@
     - button "Back to this task's files"
     - heading "reviews-draft.pdf" [level=3]
     - button "About reviews-draft.pdf"
-    - button "More actions"
+    - button "Find in this file"
+    - button "Download reviews-draft.pdf"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
@@ -84,8 +85,11 @@
     - list:
       - listitem "Page 1 of 2": Lake loop review
       - listitem "Page 2 of 2": Ridge path review
-    - text: Page
-    - textbox "Page of 2": "1"
+    - group "Zoom":
+      - button "Zoom out"
+      - 'button "Zoom: fit width"': Fit
+      - button "Zoom in"
+    - textbox "Go to page": "1"
     - text: of 2
   - status
 - status

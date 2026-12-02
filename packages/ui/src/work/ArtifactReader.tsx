@@ -37,9 +37,7 @@ import {
   CopyIcon,
   DownloadIcon,
   ExpandIcon,
-  MinusIcon,
   MoreIcon,
-  PlusIcon,
 } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { Markdown } from "../Markdown.tsx";
@@ -78,9 +76,17 @@ import { XLSX_WORDS } from "./xlsx/words.ts";
 import { foldHead } from "./head-fold.ts";
 import { MediaPlayer } from "./MediaPlayer.tsx";
 import { PageFrame, usePreparedPage } from "./PageFrame.tsx";
-import { PdfPages, type PdfZoom } from "./PdfPages.tsx";
+import { PdfPages, ZoomGroup, type PdfZoom } from "./PdfPages.tsx";
 import { useReading } from "./reading.ts";
-import { zoomAfter, zoomIn, zoomKey, zoomOut, zoomWords, type Zoom } from "./pdf-view.ts";
+import {
+  headPdfControls,
+  zoomAfter,
+  zoomIn,
+  zoomKey,
+  zoomOut,
+  zoomWords,
+  type Zoom,
+} from "./pdf-view.ts";
 import { CodeView } from "./Reader.tsx";
 import { findScope } from "./reader-find.ts";
 import { FIND_NAME, useReaderTools, type ReaderTools } from "./ReaderFind.tsx";
@@ -348,6 +354,8 @@ export function ArtifactReader({
   // A PDF's zoom: Fit width until the person chooses another, and the scale it draws at.
   const [zoom, setZoom] = useState<Zoom>("fit");
   const [scale, setScale] = useState(1);
+  // Where the PDF's page field and zoom stand: in the head, or in the bar under the pages.
+  const [pdfPlace, setPdfPlace] = useState<"head" | "row">("head");
   // Where the page indicator goes when the head has room for it (`PdfPages` puts it there).
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   // The content's own digest, so a changed file of the same length doesn't take its place (F-634).
@@ -407,6 +415,7 @@ export function ArtifactReader({
           ? { open: pdfOpen, fieldRef: pdfField, onClose: pdfClose }
           : null,
       strip: wide,
+      onPlace: setPdfPlace,
     }),
     [zoom, slot, version, request, pdfOpen, pdfField, pdfClose, wide],
   );
@@ -500,6 +509,7 @@ export function ArtifactReader({
           onRetry={load}
           pdfZoom={pdfZoom}
           pdfScale={scale}
+          pdfPlace={pdfPlace}
           onPdfSlot={setSlot}
           onShowInChat={() => onShowInChat(request.rowId)}
           tools={tools}
@@ -561,6 +571,7 @@ export function ArtifactView({
   onCannotDraw,
   pdfZoom,
   pdfScale = 1,
+  pdfPlace = "head",
   onPdfSlot,
   tools,
   steps,
@@ -589,6 +600,8 @@ export function ArtifactView({
   pdfZoom?: PdfZoom;
   /** The scale a PDF draws at now. */
   pdfScale?: number;
+  /** Where the PDF's page field and zoom stand: the head holds them only when they stand there. */
+  pdfPlace?: "head" | "row";
   /** The head's place for a PDF's page indicator. */
   onPdfSlot?: (slot: HTMLElement | null) => void;
   /** Find and Wrap lines, where the file open has text to find (`ReaderFind.tsx`). */
@@ -616,8 +629,13 @@ export function ArtifactView({
     headObserver.current = observer;
   }, []);
   const pdf = content?.body === "pdf" && pdfZoom ? pdfZoom : null;
+  // In a narrow viewer a PDF's page field and zoom stand in the bar under its pages, where they
+  // act: the head holds neither, and neither is folded into More.
+  const pdfControls = headPdfControls(pdfPlace);
   // A deck's slide field takes the PDF's page field's place in the head, and folds as it does.
-  const paged = pdf || (pdfZoom && (content?.pptx?.slides.length ?? 0) > 1);
+  const paged =
+    (pdf && pdfControls.includes("page")) ||
+    (!pdf && pdfZoom && (content?.pptx?.slides.length ?? 0) > 1);
   const headActions: HeadItem[] = [];
   if (paged)
     headActions.push({
@@ -695,7 +713,7 @@ export function ArtifactView({
       ),
       entries: [{ kind: "item", label: "Copy text", onSelect: onCopy }],
     });
-  if (pdf) {
+  if (pdf && pdfControls.includes("zoom")) {
     const out = zoomOut(pdfScale);
     const into = zoomIn(pdfScale);
     headActions.push({
@@ -1041,49 +1059,6 @@ function HeadActions({ actions, width }: { actions: HeadItem[]; width: number | 
         </span>
       )}
     </>
-  );
-}
-
-/** A PDF's zoom in the head: out, the zoom (which goes back to fit width), and in. */
-function ZoomGroup({ zoom, scale }: { zoom: PdfZoom; scale: number }) {
-  const out = zoomOut(scale);
-  const into = zoomIn(scale);
-  const words = zoomWords(zoom.zoom, scale);
-  return (
-    <div className="pdf-zoom" role="group" aria-label="Zoom">
-      <button
-        type="button"
-        className="icon-button"
-        data-variant="quiet"
-        aria-label="Zoom out"
-        title="Zoom out (⌘−)"
-        disabled={out === null}
-        onClick={() => out !== null && zoom.onZoom(out)}
-      >
-        <MinusIcon />
-      </button>
-      <button
-        type="button"
-        className="pdf-zoom-level"
-        aria-label={zoom.zoom === "fit" ? "Zoom: fit width" : `Zoom: ${words}. Fit width`}
-        title="Fit width (⌘0)"
-        onClick={() => zoom.onZoom("fit")}
-        data-testid="pdf-zoom-level"
-      >
-        {words}
-      </button>
-      <button
-        type="button"
-        className="icon-button"
-        data-variant="quiet"
-        aria-label="Zoom in"
-        title="Zoom in (⌘+)"
-        disabled={into === null}
-        onClick={() => into !== null && zoom.onZoom(into)}
-      >
-        <PlusIcon />
-      </button>
-    </div>
   );
 }
 
