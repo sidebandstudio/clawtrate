@@ -36,11 +36,11 @@ export const endSlack = (duration: number): number => Math.min(3, duration / 10)
 
 /**
  * Where a recording opens, in seconds, from the position kept for it: there, unless that is not a
- * position, is past its length, or is at its end (`endSlack`), when it opens from the start.
+ * position, its length is unknown, or it is at its end (`endSlack`) or past it, when it opens
+ * from the start.
  */
 export function reopenedAt(kept: number | null, duration: number): number {
-  if (kept === null || !Number.isFinite(kept) || kept <= 0) return 0;
-  if (!Number.isFinite(duration) || kept > duration) return 0;
+  if (kept === null || !Number.isFinite(kept) || kept <= 0 || !Number.isFinite(duration)) return 0;
   return kept >= duration - endSlack(duration) ? 0 : kept;
 }
 
