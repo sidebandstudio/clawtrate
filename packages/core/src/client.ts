@@ -9602,13 +9602,14 @@ export class ClawtrateClient {
   async setBotPicture(
     botId: string,
     avatar: string,
+    expected: string | null,
     stamp?: GatewayStamp,
   ): Promise<{ confirmed: boolean }> {
-    if (stamp === undefined) return this.accounts.setBotPicture(botId, avatar);
+    if (stamp === undefined) return this.accounts.setBotPicture(botId, avatar, expected);
     const binding = await this.requireSameGateway(stamp).catch((error: unknown) => {
       throw new PictureSaveRefused(error);
     });
-    return this.accounts.setBotPicture(botId, avatar, binding);
+    return this.accounts.setBotPicture(botId, avatar, expected, binding);
   }
 
   /**

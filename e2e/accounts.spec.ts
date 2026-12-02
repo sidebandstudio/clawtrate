@@ -306,7 +306,17 @@ test("F-034 F-472: New bot asks for admin access, then creates a bot on the seco
   expect(requests.every((each) => each.account === "acme:home")).toBe(true);
 });
 
-test("F-037: Edit picture saves a new creature on the gateway with agents.update, and it reads back", async () => {
+test("F-037: Edit picture saves a new creature in the bot's settings only, its IDENTITY.md byte for byte as it was, and it reads back", async () => {
+  // The bot keeps an IDENTITY.md written its own way: a name of its own, CRLF and a byte-order mark.
+  await admin.request("agents.files.set", {
+    agentId: "second",
+    name: "IDENTITY.md",
+    content:
+      "\ufeff# IDENTITY.md - Who Am I?\r\n\r\n- **Name:** Vale\r\n- **Creature:** a lantern moth\r\n" +
+      "- **Theme:** dusk\r\n\r\nI wrote this myself. Keep it.\r\n",
+  });
+  const file = await workspaceFile("second", "IDENTITY.md");
+  const identity = entry(await config(), "second")!.identity as Json;
   // The bot just created is open; its picture in the Work pane opens Edit picture on admin.
   await page.keyboard.press("ControlOrMeta+\\");
   await page.getByRole("button", { name: "Change Second's picture" }).click();
@@ -316,9 +326,10 @@ test("F-037: Edit picture saves a new creature on the gateway with agents.update
   await edit.getByRole("radio", { name: "Reach" }).click();
   await edit.getByRole("button", { name: "Save" }).click();
   await expect(edit).toHaveCount(0, { timeout: 30_000 });
-  const kept = String(
-    (entry(await config(), "second")!.identity as Json | undefined)?.avatar ?? "",
-  );
+  expect(await workspaceFile("second", "IDENTITY.md")).toEqual(file);
+  const after = entry(await config(), "second")!.identity as Json;
+  expect({ ...after, avatar: null }).toEqual({ ...identity, avatar: null });
+  const kept = String(after.avatar ?? "");
   expect(choiceFromPicture(kept)).toEqual({
     family: "lantern",
     body: "round",

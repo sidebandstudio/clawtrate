@@ -9,7 +9,12 @@ import { describe, expect, it } from "vitest";
 import { isPng, PICTURE_MAX_CHARS, SAID } from "../lib/picture.js";
 import { load } from "./harness.ts";
 
-type Json = Record<string, any>;
+type Json = Record<string, unknown>;
+/** The part of the gateway's settings the method reads and writes. */
+type Settings = {
+  agents: { entries: Record<string, { name: string; identity?: Json; model?: string }> };
+  gateway?: { uploads: { enabled: boolean } };
+};
 
 const crc = (bytes: Buffer) => {
   let c = ~0;
@@ -42,20 +47,23 @@ const CHOSEN = png(200);
 const OTHER = png(99);
 
 /** The gateway's settings and the `mutateConfigFile` that writes them. */
-function settings(initial: Json) {
+function settings(initial: Settings) {
   const host = {
     value: structuredClone(initial),
     version: 0,
+    /** Mutations begun, and published. */
+    mutations: 0,
     published: 0,
     /** Runs before the snapshot is taken, and between the mutation and publication. */
     beforeSnapshot: async () => {},
     beforePublication: async () => {},
     current: () => host.value,
     async mutateConfigFile(params: {
-      mutate: (draft: Json) => unknown;
+      mutate: (draft: Settings) => unknown;
       writeOptions?: { assertCurrent?: () => void };
       afterWrite?: unknown;
     }) {
+      host.mutations += 1;
       await host.beforeSnapshot();
       const snapshot = host.version;
       const draft = structuredClone(host.value);
@@ -72,7 +80,7 @@ function settings(initial: Json) {
       return { afterWrite: params.afterWrite };
     },
     /** Another writer: another admin's picture, or a setting. */
-    elsewhere(change: (value: Json) => void) {
+    elsewhere(change: (value: Settings) => void) {
       change(host.value);
       host.version += 1;
     },
@@ -93,7 +101,7 @@ const CONFIG = {
   },
 };
 
-function plugin(initial: Json = CONFIG) {
+function plugin(initial: Settings = CONFIG) {
   const config = settings(initial);
   const host = load({ runtimeConfig: config });
   const set = (params: Json, extra: Json = {}) => host.call("picture.set", params, { extra });
@@ -122,7 +130,7 @@ describe("clawtrate-bots.picture.set", () => {
   it("refuses when another admin changed the picture before the snapshot", async () => {
     const { config, set } = plugin();
     config.beforeSnapshot = async () =>
-      config.elsewhere((value) => (value.agents.entries.pip.identity.avatar = OTHER));
+      config.elsewhere((value) => (value.agents.entries.pip!.identity!.avatar = OTHER));
     const answer = await set({ bot: "pip", expected: sha(SHOWN), avatar: CHOSEN });
     expect(answer.ok).toBe(false);
     expect(answer.error).toMatchObject({
@@ -130,27 +138,28 @@ describe("clawtrate-bots.picture.set", () => {
       details: { reason: "picture-changed" },
     });
     expect(config.published).toBe(0);
-    expect(config.value.agents.entries.pip.identity.avatar).toBe(OTHER);
+    expect(config.value.agents.entries.pip!.identity!.avatar).toBe(OTHER);
   });
 
   it("refuses when the settings changed between the snapshot and publication", async () => {
     const { config, set } = plugin();
     config.beforePublication = async () =>
-      config.elsewhere((value) => (value.agents.entries.pip.identity.avatar = OTHER));
+      config.elsewhere((value) => (value.agents.entries.pip!.identity!.avatar = OTHER));
     const answer = await set({ bot: "pip", expected: sha(SHOWN), avatar: CHOSEN });
     expect(answer.error).toMatchObject({
       message: SAID.conflict,
       details: { reason: "config-changed" },
     });
     expect(config.published).toBe(0);
-    expect(config.value.agents.entries.pip.identity.avatar).toBe(OTHER);
+    expect(config.value.agents.entries.pip!.identity!.avatar).toBe(OTHER);
   });
 
   it("refuses when uploads are off, at admission or just before publication", async () => {
     const off = plugin({ ...CONFIG, gateway: { uploads: { enabled: false } } });
     const refused = await off.set({ bot: "pip", expected: sha(SHOWN), avatar: CHOSEN });
     expect(refused.error).toMatchObject({ details: { reason: "uploads-disabled" } });
-    expect(off.config.published).toBe(0);
+    // Refused at admission: no mutation is begun.
+    expect(off.config.mutations).toBe(0);
     // Turned off after admission, before the write is published: nothing is written.
     const late = plugin();
     late.config.beforePublication = async () => {
@@ -183,6 +192,8 @@ describe("clawtrate-bots.picture.set", () => {
     expect((await set({ bot: "wren", expected: null, avatar: CHOSEN })).error).toMatchObject({
       details: { reason: "bot" },
     });
+    // A bot the gateway doesn't list is refused at admission.
+    expect(config.mutations).toBe(0);
     // Listed by the gateway (main), but with no entry of its own named in the settings: none made.
     const bare = plugin({ agents: { entries: { pip: { name: "Pip" } } } });
     expect((await bare.set({ bot: "main", expected: null, avatar: CHOSEN })).error).toMatchObject({
@@ -235,7 +246,17 @@ describe("clawtrate-bots.picture.set", () => {
       isPng(`data:image/png;base64,${Buffer.concat([bytes, Buffer.from([0])]).toString("base64")}`),
     ).toBe(false);
     expect(isPng(`data:image/jpeg;base64,${bytes.toString("base64")}`)).toBe(false);
-    const big = `data:image/png;base64,${"A".repeat(PICTURE_MAX_CHARS)}`;
-    expect(isPng(big)).toBe(false);
+    // Well formed, with a text chunk that takes it just past the limit.
+    const sized = (filler: number) => {
+      const whole = pngBytes(5);
+      const end = whole.length - 12;
+      const text = chunk("tEXt", Buffer.alloc(filler, 0x61));
+      return `data:image/png;base64,${Buffer.concat([whole.subarray(0, end), text, whole.subarray(end)]).toString("base64")}`;
+    };
+    const longest = Math.floor((PICTURE_MAX_CHARS - 22) / 4) * 3 - pngBytes(5).length - 12;
+    expect(sized(longest).length).toBeLessThanOrEqual(PICTURE_MAX_CHARS);
+    expect(isPng(sized(longest))).toBe(true);
+    expect(sized(longest + 3).length).toBeGreaterThan(PICTURE_MAX_CHARS);
+    expect(isPng(sized(longest + 3))).toBe(false);
   });
 });

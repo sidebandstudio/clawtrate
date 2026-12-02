@@ -29,6 +29,7 @@ export * from "./chat-files.ts";
 export * from "./handed-files.ts";
 export * from "./bot-names.ts";
 export * from "./bot-label.ts";
+export * from "./bot-picture.ts";
 export * from "./instructions.ts";
 export * from "./bot-job.ts";
 export * from "./bot-requests.ts";
