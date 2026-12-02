@@ -112,8 +112,7 @@
           - paragraph: • Put up a new sign at the ridge top
           - paragraph: • Walk the loop again in July
     - button "Slides"
-    - text: Go to slide
-    - textbox "Go to slide of 3": "2"
+    - textbox "Go to slide": "2"
     - text: of 3
   - status
 - status
