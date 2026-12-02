@@ -1,9 +1,11 @@
 // A Word table whose row or cell sits in more content controls and custom XML than the reader
 // opens (F-650, #1558): the rows and cells before that wrapper are drawn, then nothing more, under
 // the sentence that says the preview shows the document's first part. Wrapped exactly as deep as
-// the reader opens, the table is drawn whole, with no such sentence. At 1440 and phone width. The
-// documents are made up here in plain code (packages/ui/test/docx-fixtures.ts) and handed over as
-// the bytes of the `artifact-word` scene's site-notes.docx.
+// the reader opens, the table is drawn whole, with no such sentence. A wrapper past that depth with
+// no row of its own draws nothing and cuts nothing. A table cut inside a cell ends its row at that
+// cell. At 1440 and phone width. The documents are made up here in plain code
+// (packages/ui/test/docx-fixtures.ts) and handed over as the bytes of the `artifact-word` scene's
+// site-notes.docx.
 import { test, type Page } from "@playwright/test";
 import { MAX_DOCX_NESTING } from "../packages/core/src/index.ts";
 import { DOCX_WORDS } from "../packages/ui/src/work/docx/words.ts";
@@ -47,6 +49,28 @@ const rota = (middle: string) =>
         para(run("Spring crew rota"), "Heading1") +
         para(run(INTRO)) +
         `<w:tbl>${[HEAD, ...BEFORE].map(row).join("")}${middle}${row(AFTER)}</w:tbl>` +
+        para(run(OUTRO)),
+    }),
+  );
+
+/** Past the nesting, wrappers with no row of their own: an empty control, custom XML's properties. */
+const EMPTY = [
+  "<w:sdt><w:sdtContent>\n    \n  </w:sdtContent></w:sdt>",
+  '<w:customXml w:element="crew">\n  <w:customXmlPr><w:attr w:name="id" w:val="7"/></w:customXmlPr>\n</w:customXml>',
+].map((each) => wrapped(each, MAX_DOCX_NESTING));
+
+const spanned = (text: string, span: number) =>
+  `<w:tc><w:tcPr><w:gridSpan w:val="${span}"/></w:tcPr>${para(run(text))}</w:tc>`;
+/** Crews: a table whose second row starts with a cell holding a line and a table, `middle` its second row. */
+const crews = (middle: string) =>
+  zip(
+    docxFiles({
+      body:
+        para(run("Spring crew rota"), "Heading1") +
+        para(run(INTRO)) +
+        `<w:tbl><w:tr>${cell("Trail")}${spanned("Crew", 2)}</w:tr>` +
+        `<w:tr><w:tc>${para(run("Ridge loop"))}<w:tbl>${row(["Bridge", "Boards"])}${middle}${row(["Sign", "Post"])}</w:tbl></w:tc>${spanned("North", 2)}</w:tr>` +
+        `<w:tr>${cell("Fern gully")}${spanned("East", 2)}</w:tr></w:tbl>` +
         para(run(OUTRO)),
     }),
   );
@@ -110,6 +134,20 @@ const rowsOf = (page: Page) =>
       rows.map((each) => [...each.children].map((one) => one.textContent ?? "")),
     );
 
+/** The document's own table, its rows' cells: each one's span, lines and the rows of a table in it. */
+const outerOf = (page: Page) =>
+  doc(page).evaluate((element) =>
+    [...element.querySelectorAll(":scope > .table-wrap > table > tbody > tr")].map((tr) =>
+      [...(tr as HTMLTableRowElement).cells].map((cell) => ({
+        span: cell.colSpan,
+        lines: [...cell.querySelectorAll(":scope > p")].map((p) => p.textContent ?? ""),
+        table: [...cell.querySelectorAll(":scope > .table-wrap > table > tbody > tr")].map((sub) =>
+          [...(sub as HTMLTableRowElement).cells].map((one) => one.textContent ?? ""),
+        ),
+      })),
+    ),
+  );
+
 for (const size of [WIDE, PHONE]) {
   test.describe(`word table wrapped past the nesting ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
@@ -154,6 +192,61 @@ for (const size of [WIDE, PHONE]) {
       );
       await expect(doc(page).getByText(OUTRO)).toBeVisible();
       expect(await rowsOf(page)).toEqual([HEAD, ...BEFORE, MIDDLE, MIDDLE, AFTER]);
+      await expect(reader(page).getByTestId("artifact-cut")).toHaveCount(0);
+    });
+
+    test("F-650: past the nesting, wrappers with no row of their own cut nothing; every row and the line after show", async ({
+      page,
+    }) => {
+      await show(page, rota(EMPTY.join("") + row(MIDDLE)));
+      await expect(doc(page).getByText(OUTRO)).toBeVisible();
+      expect(await rowsOf(page)).toEqual([HEAD, ...BEFORE, MIDDLE, AFTER]);
+      await expect(reader(page).getByTestId("artifact-cut")).toHaveCount(0);
+    });
+
+    test("F-650: a table cut inside a cell says the preview is cut and ends its row at that cell", async ({
+      page,
+    }) => {
+      await show(page, crews(wrapped(row(["Rail", "Screws"]), MAX_DOCX_NESTING + 1)));
+      await expect(reader(page).getByTestId("artifact-cut")).toHaveText(DOCX_WORDS.cut);
+      // The cell keeps its line and the inner table's first row; North, two columns wide, is gone.
+      expect(await outerOf(page)).toEqual([
+        [
+          { span: 1, lines: ["Trail"], table: [] },
+          { span: 2, lines: ["Crew"], table: [] },
+        ],
+        [{ span: 1, lines: ["Ridge loop"], table: [["Bridge", "Boards"]] }],
+      ]);
+      await expect(doc(page)).not.toContainText(OUTRO);
+    });
+
+    test("F-650: a table in a cell wrapped as deep as the reader opens leaves its row whole, with no cut", async ({
+      page,
+    }) => {
+      await show(page, crews(wrapped(row(["Rail", "Screws"]), MAX_DOCX_NESTING)));
+      await expect(doc(page).getByText(OUTRO)).toBeVisible();
+      expect(await outerOf(page)).toEqual([
+        [
+          { span: 1, lines: ["Trail"], table: [] },
+          { span: 2, lines: ["Crew"], table: [] },
+        ],
+        [
+          {
+            span: 1,
+            lines: ["Ridge loop"],
+            table: [
+              ["Bridge", "Boards"],
+              ["Rail", "Screws"],
+              ["Sign", "Post"],
+            ],
+          },
+          { span: 2, lines: ["North"], table: [] },
+        ],
+        [
+          { span: 1, lines: ["Fern gully"], table: [] },
+          { span: 2, lines: ["East"], table: [] },
+        ],
+      ]);
       await expect(reader(page).getByTestId("artifact-cut")).toHaveCount(0);
     });
   });
