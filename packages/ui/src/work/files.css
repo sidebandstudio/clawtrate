@@ -663,6 +663,12 @@
   min-width: 100%;
 }
 
+/* A folded stretch's words stay in view too, as the numbers do. */
+.compare-fold-words {
+  position: sticky;
+  left: 12px;
+}
+
 .compare-lines .diff-line {
   min-width: 0;
 }

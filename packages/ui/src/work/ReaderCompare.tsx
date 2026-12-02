@@ -351,7 +351,7 @@ export function CompareLines({ rows, wrap = true }: { rows: readonly Row[]; wrap
                     aria-expanded="false"
                     onClick={() => setOpened((now) => new Set(now).add(at))}
                   >
-                    {foldWords(item.rows.length)}
+                    <span className="compare-fold-words">{foldWords(item.rows.length)}</span>
                   </button>
                 </div>
               )

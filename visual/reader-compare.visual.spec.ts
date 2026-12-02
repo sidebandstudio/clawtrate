@@ -362,6 +362,16 @@ for (const size of [WIDE, PHONE])
       });
       expect(Math.abs(gutter.number)).toBeLessThanOrEqual(2);
       expect(Math.abs(gutter.sign - 30)).toBeLessThanOrEqual(2);
+      // And a folded stretch's words.
+      const fold = await lines
+        .locator(".compare-fold-words")
+        .first()
+        .evaluate((words) => {
+          const list = words.closest(".compare-lines")!.getBoundingClientRect();
+          return words.getBoundingClientRect().left - list.left;
+        });
+      expect(fold).toBeGreaterThanOrEqual(0);
+      expect(fold).toBeLessThanOrEqual(24);
       await expect(short.locator(".ln")).toHaveText("5");
       await expect(short.locator(".sign")).toHaveText("+");
     });
