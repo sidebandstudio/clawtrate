@@ -176,17 +176,22 @@ function NewBot({
   const plan = currentRead ? accountPlan(accounts, draft.account) : null;
   const creation = same ? accounts.creation : null;
   const partial = creation?.status === "partial" ? creation : null;
+  // Finish and a check after an uncertain Create use the original creation plan.
+  const canGoBack = !partial && !creation?.uncertain;
   const foot = newBotFoot(creation, working, problem === "create", admin && !!plan && hasJob);
   const live = () => {
     const now = client.store.get().connection;
     return active.current && now.status === "connected" && now.canAdmin && sameStamp(stamp, now);
   };
-  const showCreated = (botId: string, name: string, automatic = false) => {
+  const submittedJob = sameStamp(stamp, draft.submittedJob?.stamp)
+    ? draft.submittedJob?.text
+    : undefined;
+  const showCreated = (botId: string, name: string, job: string | undefined, automatic = false) => {
     if (handledCreation.current) return;
     handledCreation.current = true;
     void send({ type: "dismissBotCreation" }).catch(() => {});
     announce(`Created ${redact(name)}`);
-    onCreated(botId, newBotSetup(botId, draft.job, stamp, automatic));
+    onCreated(botId, job ? newBotSetup(botId, job, stamp, automatic) : undefined);
   };
   useEffect(() => {
     // Core keeps a settled creation across a reconnect to the same gateway.
@@ -198,11 +203,11 @@ function NewBot({
       creation.botId &&
       bots.some((bot) => bot.id === creation.botId)
     ) {
-      showCreated(creation.botId, creation.name);
+      showCreated(creation.botId, creation.name, submittedJob);
     }
   });
   const changeStep = (step: NewBotDraft["step"]) => {
-    if (foot.busy) return;
+    if (foot.busy || (step === "look" && !canGoBack)) return;
     if (step === "account" && !hasJob) {
       setJobMissing(true);
       const field = jobField.current;
@@ -238,19 +243,21 @@ function NewBot({
         if (!live()) return;
       }
       announce("Creating the bot");
+      const job = finish || creation?.uncertain ? submittedJob : cleanJob(draft.job);
+      if (!finish && job) setDraft({ submittedJob: { text: job, stamp } });
       const result = finish
         ? await send({ type: "finishBot", botId: finish, stamp })
         : await send({
             type: "createBot",
             name: draft.name.trim(),
-            job: cleanJob(draft.job),
+            job: job ?? cleanJob(draft.job),
             avatar,
             ...plan!,
             stamp,
           });
       const now = client.store.get().connection;
       if (active.current && sameStamp(stamp, now) && result.missing.length === 0) {
-        showCreated(result.botId, name, finish === undefined);
+        showCreated(result.botId, name, job, finish === undefined);
       }
     } catch {
       if (live()) {
@@ -318,7 +325,7 @@ function NewBot({
       >
         <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
           <View style={{ flexDirection: "row", gap: 12, alignItems: "center", padding: 16 }}>
-            {onAccount && !foot.busy && (
+            {onAccount && !foot.busy && canGoBack && (
               <RoundButton label="Back" testID="new-bot-back" onPress={() => changeStep("look")}>
                 <BackIcon color={c.text} />
               </RoundButton>
@@ -508,6 +515,7 @@ function NewBot({
                       {redact(partial.error ?? "")}
                     </Txt>
                     <Button
+                      testID="new-bot-finish"
                       label={`Finish ${redact(partial.name)}`}
                       variant="primary"
                       large
@@ -520,7 +528,12 @@ function NewBot({
                           label={`Open ${redact(partial.name)} as it is`}
                           disabled={foot.busy}
                           onPress={() => {
-                            if (live()) showCreated(partial.botId!, partial.name);
+                            if (live())
+                              showCreated(
+                                partial.botId!,
+                                partial.name,
+                                partial.missing.includes("job") ? undefined : submittedJob,
+                              );
                           }}
                         />
                       )}

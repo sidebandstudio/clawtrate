@@ -3907,12 +3907,29 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-034 F-035 F-472 F-520 F-627: on iPhone, New bot saves the chosen creature and job and sends the first message", async () => {
+  it("F-034 F-035 F-472 F-520 F-627: on iPhone, New bot saves the chosen creature and job and retries its refused first message once", async () => {
     const name = "Copper Lantern";
     const id = "copper-lantern";
     const job = "Keeps my reading list and tells me what to read next.";
     const key = botMainConversationKey(id, undefined);
-    const front = await protectedFront(Number(new URL(env.gateway).port));
+    const attempts: unknown[] = [];
+    let allow = false;
+    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
+      fromPhone(frame) {
+        const params = (frame as { params?: { sessionKey?: string; idempotencyKey?: string } })
+          .params;
+        if (frame.method !== "chat.send" || params?.sessionKey !== key || !frame.id) return null;
+        attempts.push(params.idempotencyKey);
+        return allow
+          ? null
+          : {
+              type: "res",
+              id: frame.id,
+              ok: false,
+              error: { code: "INVALID_REQUEST", message: "Setup message refused" },
+            };
+      },
+    });
     try {
       launch({ fresh: true, devGateway: front.url });
       await steps("new-bot-pair", [
@@ -3964,6 +3981,18 @@ describe("the iOS app", () => {
           waitGone({ id: "new-bot" }, 60_000),
           waitFor({ id: "transcript" }),
           see({ id: "title-pill", text: lit(name) }),
+          scrollTo({ id: "ask-to-set-up", text: lit(`Ask ${name} to set up`) }, "DOWN", 90_000),
+        ],
+        front.rpcReport,
+      );
+      expect(attempts).toEqual([expect.any(String)]);
+      await shoot("new-bot-setup-refused");
+      allow = true;
+      await readSteps(
+        "new-bot-retry-setup",
+        [
+          tap({ id: "ask-to-set-up" }),
+          waitGone({ id: "ask-to-set-up" }),
           waitFor({ text: `(?s).*${lit(`What you're for: ${job}`)}.*` }, 90_000),
           waitFor({ text: `${lit(NO_REPLY_WRITTEN)}.*` }, 180_000),
         ],
@@ -3978,6 +4007,7 @@ describe("the iOS app", () => {
         return user.length ? user.map((message) => contentText(message.content)) : undefined;
       });
       expect(history).toEqual([setupMessage(job)]);
+      expect(attempts).toEqual([attempts[0], attempts[0]]);
       await steps("new-bot-home", [
         tap({ id: "back", text: "Back to bots" }),
         waitFor({ id: `bot-${id}` }),
