@@ -111,8 +111,9 @@
     - button "Back to this task's files"
     - heading "repairs-report.pptx" [level=3]
     - button "About repairs-report.pptx"
-    - text: Slide
-    - textbox "Slide of 2": "2"
+    - button "Slides"
+    - text: Go to slide
+    - textbox "Go to slide of 2": "2"
     - text: of 2
     - button "Find in this file"
     - button "Download repairs-report.pptx"
