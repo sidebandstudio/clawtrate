@@ -71,7 +71,7 @@ describe("F-637: a workspace file opens with the same preview as a handed-over o
     );
     // Its sorting, "Filter rows" and "Copy table" come with it, as handed over.
     expect(html).toContain('aria-label="Filter rows"');
-    expect(html).toContain('aria-label="Copy table"');
+    expect(html).toMatch(/<\/svg>Copy table<\/button>/);
     expect(html).toMatch(/<td [^>]*>Moved, &quot;old&quot;<\/td>/);
     // Named a table by its type alone, or by its extension under plain text, as handed over.
     expect(drawn("disk.txt", "text/csv", CSV).body).toBe("table");
