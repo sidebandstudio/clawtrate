@@ -103,6 +103,8 @@ export function useReaderTools({
   useHeldHead(headingRef, drawn);
   const [wrap, setWrap] = useWrapLines(scope?.lines ?? null);
   const [open, setOpen] = useState(false);
+  // A view with nothing to find (Changes) closes Find: back in Source, it opens only when asked.
+  if (open && scope === null) setOpen(false);
   const finding = open && scope !== null;
   const opener = useRef<HTMLElement | null>(null);
   const fieldRef = useRef<HTMLInputElement>(null);
