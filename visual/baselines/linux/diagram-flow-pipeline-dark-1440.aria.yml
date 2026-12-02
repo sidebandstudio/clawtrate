@@ -76,7 +76,7 @@
         - img "Sequence diagram between Person, App and Gateway"
       - group: Source
     - paragraph: "And the report:"
-    - button "deploy-report.md, Markdown, 613 B. Open in the Work pane.": deploy-report.md Markdown · 613 B
+    - button "deploy-report.md, Markdown, 1.1 KB. Open in the Work pane.": deploy-report.md Markdown · 1.1 KB
     - button "Save deploy-report.md": Save
     - status
     - button "disk-flowcharts.md, Markdown, 702 B. Open in the Work pane.": disk-flowcharts.md Markdown · 702 B

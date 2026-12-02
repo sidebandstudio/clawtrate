@@ -8,16 +8,25 @@ import {
   MAX_MERMAID_SVG_CHARS,
 } from "@clawtrate/core";
 import { drawFlowchart, layoutFlowchart, parseFlowchart, problemsOf } from "./flowchart.ts";
+import { drawPie, layoutPie, parsePie, pieData, pieProblems, type PieData } from "./pie.ts";
 import { DiagramRefused, drawSequence, layoutSequence, parseSequence } from "./sequence.ts";
 import { checkedColours, type Colours, type Measure } from "./svg.ts";
 import { MERMAID_WORDS } from "./words.ts";
 
 export type DiagramAnswer =
-  | { drawn: true; svg: string; width: number; height: number; label: string }
+  | {
+      drawn: true;
+      svg: string;
+      width: number;
+      height: number;
+      label: string;
+      /** A pie chart's slices, for the page to say and to show which is being read. */
+      pie?: PieData;
+    }
   | { drawn: false; why: "kind" | "parse" | "bound" | "layout"; line: number | null };
 
 /** The kinds of diagram the app draws, by their first statement. */
-const DRAWN = new Set(["sequenceDiagram", "flowchart", "graph"]);
+const DRAWN = new Set(["sequenceDiagram", "flowchart", "graph", "pie"]);
 
 /**
  * The source without a leading front matter block (`---` … `---`), its lines kept as blank lines
@@ -72,6 +81,7 @@ export function drawDiagram(
   if (kind === null) return { drawn: false, why: "parse", line: null };
   if (!DRAWN.has(kind)) return { drawn: false, why: "kind", line: null };
   try {
+    if (kind === "pie") return drawnPie(source, colours, measure);
     if (kind !== "sequenceDiagram") return drawnFlowchart(source, colours, measure);
     const parsed = parseSequence(withoutFrontMatter(source));
     const titled = frontMatterTitle(source);
@@ -89,6 +99,33 @@ export function drawDiagram(
     if (error instanceof DiagramRefused) return { drawn: false, why: error.why, line: error.line };
     return { drawn: false, why: "parse", line: null };
   }
+}
+
+/** A pie chart drawn, when nothing in its picture lies outside it or on another. */
+function drawnPie(
+  source: string,
+  colours: Partial<Record<keyof Colours, unknown>>,
+  measure: Measure,
+): DiagramAnswer {
+  const parsed = parsePie(withoutFrontMatter(source));
+  const pie = parsed.title === null ? { ...parsed, title: frontMatterTitle(source) } : parsed;
+  const layout = layoutPie(pie, measure);
+  if (tooLarge(layout)) return { drawn: false, why: "bound", line: null };
+  if (pieProblems(layout).length > 0) return { drawn: false, why: "layout", line: null };
+  const label = MERMAID_WORDS.pieLabel(
+    layout.title?.lines.join(" ") ?? null,
+    layout.slices.map((each) => each.label),
+  );
+  const svg = drawPie(layout, checkedColours(colours), label);
+  if (svg.length > MAX_MERMAID_SVG_CHARS) return { drawn: false, why: "bound", line: null };
+  return {
+    drawn: true,
+    svg,
+    width: layout.width,
+    height: layout.height,
+    label,
+    pie: pieData(layout),
+  };
 }
 
 /**
