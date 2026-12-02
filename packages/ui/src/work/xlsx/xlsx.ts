@@ -357,6 +357,20 @@ async function read(bytes: Uint8Array): Promise<Workbook> {
 // A sheet --------------------------------------------------------------------------------------
 
 const ROW = /<((?:[A-Za-z_][\w.-]*:)?row)\b([^>]*?)\/?>/g;
+/** One attribute and its value, in either quote, as the XML reader reads it (docx/xml.ts). */
+const ATTR = /\s*([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/y;
+
+/**
+ * A row tag's own `r`, its attributes taken one by one as the XML reader takes them: never from
+ * another attribute's name or value.
+ */
+function rowNumberOf(attrs: string): string | undefined {
+  let r: string | undefined;
+  ATTR.lastIndex = 0;
+  for (let match = ATTR.exec(attrs); match; match = ATTR.exec(attrs))
+    if (match[1] === "r") r = match[2] ?? match[3];
+  return r;
+}
 
 /**
  * The sheet's XML up to the rows the table view draws, closed so it parses, and the last row
@@ -369,7 +383,7 @@ export function sheetHead(text: string): { text: string; lastRow: number; merges
   ROW.lastIndex = 0;
   for (let match = ROW.exec(text); match; match = ROW.exec(text)) {
     count += 1;
-    const row = intIn(/\br="(\d{1,7})"/.exec(match[2]!)?.[1], 1, SHEET_ROWS);
+    const row = intIn(rowNumberOf(match[2]!), 1, SHEET_ROWS);
     lastRow = Math.max(lastRow, row ?? lastRow + 1);
     if (count === MAX_TABLE_ROWS + 1) cutAt = match.index;
   }
