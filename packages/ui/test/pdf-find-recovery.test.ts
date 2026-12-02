@@ -13,8 +13,11 @@ import {
   type SearchState,
 } from "../src/work/pdf-find.ts";
 
-/** Made-up pages, each read recorded; the pages in `failOnce` can't be read the first time. */
-function pages(texts: string[], failOnce: number[] = []) {
+/**
+ * Made-up pages, each read recorded; the pages in `failOnce` can't be read the first time, and
+ * those in `cut` come back cut at a page's limit.
+ */
+function pages(texts: string[], failOnce: number[] = [], cut: number[] = []) {
   const reads: number[] = [];
   const read = (page: number): PageRead => {
     const first = !reads.includes(page);
@@ -23,7 +26,7 @@ function pages(texts: string[], failOnce: number[] = []) {
       done:
         first && failOnce.includes(page)
           ? Promise.reject(new Error("unreadable"))
-          : Promise.resolve({ text: texts[page]!, cut: false }),
+          : Promise.resolve({ text: texts[page]!, cut: cut.includes(page) }),
       cancel: () => {},
     };
   };
@@ -130,5 +133,45 @@ describe("#1546 F-307: Find keeps the pages it has when a page it couldn't read 
       expect(search.size).toBe(100);
     }
     expect(reads).toEqual([0, 1, 0]);
+  });
+});
+
+describe("#1546 F-307: a page is said to be searched in part only when its text is kept", () => {
+  it("F-307: page 1 read again cut at a page's limit, and past the budget beside page 2, is said to be left out, not searched in part", async () => {
+    const { read } = pages(["z".repeat(70), BIRDS], [0], [0]);
+    const search = new PdfSearch(2, read, 100);
+    await settled(search, "bird");
+    const again = await settled(search, "bird");
+    expect(again.matches).toHaveLength(8);
+    expect(again.leftOut).toEqual([1]);
+    expect(again.pagesCut).toEqual([]);
+    expect(again.covered).toBeNull();
+    expect(searchNote(again)).toBe(
+      "Page 1 is past the text Clawtrate reads of a document, so it isn't searched.",
+    );
+  });
+
+  it("F-307: a page cut at a page's limit and past the budget on a first search isn't said to be searched in part", async () => {
+    const { read } = pages(["z".repeat(70), BIRDS], [], [1]);
+    const state = await settled(new PdfSearch(2, read, 100), "bird");
+    expect(state.covered).toBe(1);
+    expect(state.pagesCut).toEqual([]);
+    expect(searchNote(state)).toBe(
+      "The search covers pages 1 to 1 of 2: the rest is past the text Clawtrate reads of a document.",
+    );
+  });
+
+  it("F-307: page 1 read again cut at a page's limit that fits is searched, and said to be searched in part", async () => {
+    const { read } = pages(["bird " + "z".repeat(45), BIRDS], [0], [0]);
+    const search = new PdfSearch(2, read, 100);
+    const first = await settled(search, "bird");
+    expect(first.pagesCut).toEqual([]);
+    const again = await settled(search, "bird");
+    expect(again.matches.map((match) => match.page)).toEqual([0, 1, 1, 1, 1, 1, 1, 1, 1]);
+    expect(again.leftOut).toEqual([]);
+    expect(again.pagesCut).toEqual([1]);
+    expect(searchNote(again)).toBe(
+      "The search covers the first part of page 1's text, as much as Clawtrate reads of a page.",
+    );
   });
 });

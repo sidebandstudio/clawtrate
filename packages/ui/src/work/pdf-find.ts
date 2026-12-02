@@ -165,7 +165,6 @@ export class PdfSearch {
             continue;
           }
           text = foldCase(got.text);
-          if (got.cut) this.cut.add(page);
           if (this.kept + text.length > this.budget) {
             // A page read again that doesn't fit now, before the cut or before a page kept with no
             // cut yet, is left out alone: the cut stays where it was, or isn't made, and the pages
@@ -190,6 +189,9 @@ export class PdfSearch {
           }
           this.texts[page] = text;
           this.kept += text.length;
+          // Searched in part only once its text is kept: a cut page left out or past the budget
+          // isn't searched at all.
+          if (got.cut) this.cut.add(page);
         }
         if (text.length > 0) anyText = true;
         if (!state.more)
