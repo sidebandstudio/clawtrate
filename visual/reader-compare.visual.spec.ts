@@ -242,7 +242,7 @@ test.describe("reader compare behaviour", () => {
       const list = row.closest(".compare-lines")!.getBoundingClientRect();
       return row.querySelector(".ln")!.getBoundingClientRect().left - list.left;
     });
-    expect(pinned).toBeLessThanOrEqual(2);
+    expect(Math.abs(pinned)).toBeLessThanOrEqual(2);
     // The choice is kept: closed and compared again, and after a reload.
     await reader(page).getByTestId("compare-close").click();
     await compareWith(page);
