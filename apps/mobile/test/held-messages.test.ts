@@ -7,6 +7,7 @@
 import {
   AttachmentStore,
   createBridgeSession,
+  createStore,
   GATEWAY_CUT_NOTE,
   MAX_TEXT_BLOCK_CHARS,
   type BridgeCommand,
@@ -278,6 +279,7 @@ async function draw(client: ClawtrateClient, screen: Screen = {}): Promise<Drawn
     secrets.learn("connection", JSON.stringify({ token }));
   const runtime = {
     client,
+    threadReadPending: createStore(false),
     send: (command: BridgeCommand) => {
       commands.push(command);
       return session.apply(command);
@@ -718,6 +720,47 @@ describe("F-243: a shortened message on iPhone", () => {
     expect(whole).not.toContain(SECRET);
     expect(textOf(one(drawn, "thread-reply"))).toBe("Continue here");
   });
+
+  it.each(["success", "refusal"])(
+    "F-067: only one Show all read runs across rows and a reopened thread until %s",
+    async (outcome) => {
+      const parent = longRow();
+      const reply = {
+        ...longRow(`${START} Second message tail.`, "user"),
+        __openclaw: { id: "follow", seq: 2, replyToId: "long" },
+      };
+      const messages = [parent, reply];
+      const { drawn, reads, gateway, read, requested } = await longMessage("assistant", messages);
+      await press(one(drawn, "reply-quote"));
+      const buttons = () => all(drawn, "thread-show-all");
+      expect(buttons()).toHaveLength(2);
+      const [first, second] = buttons();
+      await act(async () => {
+        first!.props.onPress({ nativeEvent: {} });
+        second!.props.onPress({ nativeEvent: {} });
+      });
+      await requested();
+      expect(reads()).toHaveLength(1);
+      expect(buttons().every((button) => button.props.disabled)).toBe(true);
+      await press(one(drawn, "thread-close"));
+      await press(one(drawn, "reply-quote"));
+      expect(buttons().every((button) => button.props.disabled)).toBe(true);
+      await press(buttons()[1]!);
+      expect(reads()).toHaveLength(1);
+      gateway.handlers["chat.history"] = () => ({ messages });
+      await act(async () => {
+        if (outcome === "refusal") read.reject(new Error("Gateway busy"));
+        else read.resolve({ messages });
+        await read.promise.catch(() => {});
+      });
+      await settle(() => buttons().every((button) => !button.props.disabled));
+      expect(buttons()).toHaveLength(2);
+      expect(textOf(one(drawn, "thread-parent"))).not.toContain(END);
+      await press(buttons()[1]!);
+      await settle(() => textOf(one(drawn, "thread-reply")).includes("Second message tail."));
+      expect(reads()).toHaveLength(2);
+    },
+  );
 
   it("F-067: Reply still names the shortened message and its excerpt without a whole read", async () => {
     const { drawn, reads, chooseOnMessage, gateway } = await longMessage();

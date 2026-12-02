@@ -1,6 +1,6 @@
 // A reply thread is a view of this task's loaded history. Its native sheet keeps the chat and
 // its draft mounted, and iOS handles a swipe to dismiss the same way as the close button.
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Modal, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
@@ -105,7 +105,8 @@ export function ReplyThread({
   onClose: () => void;
 }) {
   const { c } = useTheme();
-  const { redact, redactExcerpt = redact } = useRuntime();
+  const { redact, redactExcerpt = redact, threadReadPending } = useRuntime();
+  const busy = useSyncExternalStore(threadReadPending.subscribe, threadReadPending.get);
   const reduce = useReduceMotion(true);
   const author = (row: ThreadRow) => (row.item.role === "user" ? "You" : redact(botName));
   const [expanded, setExpanded] = useState<{
@@ -125,6 +126,8 @@ export function ReplyThread({
     const reading = expanded?.key === row.key && expanded.read.current() ? expanded : null;
     const result = reading?.result;
     const whole = result && !result.failure;
+    const busyLabel = reading && !result ? "Reading…" : "Waiting…";
+    const idleLabel = result?.failure ? "Try again" : CUT_WORDS.showAll;
     const body = whole ? shownSource(result.text, redact) : text;
     // A bot item groups several rows. Its item-level truncation can belong to another reply or tool.
     let note: string | undefined;
@@ -132,17 +135,21 @@ export function ReplyThread({
     else if (!whole && shortened) note = CUT_WORDS.notice;
     else if (!whole && row.item.role === "user" && row.item.truncated)
       note = CONVERSATION_WORDS.truncated;
-    const readAll = () => {
-      if (!id) return;
+    const readAll = async () => {
+      if (!id || threadReadPending.get()) return;
       const read = prepareRead(id, text, row.block === undefined ? undefined : row.key);
       if (!read || !read.current()) return;
       const pending = { key: row.key, read, result: null };
-      setExpanded(pending);
-      void read.read().then((answer) => {
+      threadReadPending.set(true);
+      try {
+        setExpanded(pending);
+        const answer = await read.read();
         setExpanded((now) =>
           now !== pending ? now : answer ? { ...pending, result: answer } : null,
         );
-      });
+      } finally {
+        threadReadPending.set(false);
+      }
     };
     return (
       <View key={row.key}>
@@ -159,11 +166,9 @@ export function ReplyThread({
           <Button
             variant="quiet"
             testID="thread-show-all"
-            label={
-              reading && !result ? "Reading…" : result?.failure ? "Try again" : CUT_WORDS.showAll
-            }
-            disabled={!!reading && !result}
-            onPress={readAll}
+            label={busy ? busyLabel : idleLabel}
+            disabled={busy}
+            onPress={() => void readAll()}
           />
         )}
       </View>
