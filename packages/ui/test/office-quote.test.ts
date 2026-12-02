@@ -24,9 +24,9 @@ describe("a passage from a presentation or a Word document", () => {
       quoteOf("Ask the north crew about the rail.", "crew-talk.pptx", slidesWhere(2, 2, true)),
     ]);
     expect(html).toContain(
-      "<b>crew-talk.pptx</b><span>slide 3</span><q>Replace the cracked boards</q>",
+      '<b>crew-talk.pptx</b><span title="slide 3">slide 3</span><q>Replace the cracked boards</q>',
     );
-    expect(html).toContain("<span>notes of slide 2</span>");
+    expect(html).toContain('<span title="notes of slide 2">notes of slide 2</span>');
     expect(html).toContain('aria-label="Remove the quote of slide 3 from crew-talk.pptx"');
     expect(html).toContain('aria-label="Remove the quote of notes of slide 2 from crew-talk.pptx"');
     expect(html.match(/data-repeated="true"/g)).toHaveLength(2);
@@ -36,7 +36,7 @@ describe("a passage from a presentation or a Word document", () => {
     const where = headingWhere("<b>Costs</b> ‮B2‬", true);
     const quote = quoteOf("Boards\t2\t64.00", "trail-report.docx", where)!;
     expect(chips([quote])).toContain(
-      "<span>in a table under &lt;b&gt;Costs&lt;/b&gt; ⟨U+202E⟩B2⟨U+202C⟩</span>",
+      '<span title="in a table under &lt;b&gt;Costs&lt;/b&gt; ⟨U+202E⟩B2⟨U+202C⟩">in a table under &lt;b&gt;Costs&lt;/b&gt; ⟨U+202E⟩B2⟨U+202C⟩</span>',
     );
     const sent = renderToStaticMarkup(
       createElement(QuotedText, {

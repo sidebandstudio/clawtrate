@@ -1,7 +1,8 @@
 // "Ask about this" in a presentation and in a Word document (#1370): a passage names its slide,
 // its slide's notes, the slides it runs across, or, in a Word document, the heading over it and
 // whether it is in a table. A slide's chip, a Word document's chips and the sent message, dark at
-// 1440 and phone width; a long place at 320, inside the message field; then where each place
+// 1440 and phone width; a long place at 390 and 320, two lines at most beside a readable name and
+// the first words, inside the message field; then where each place
 // comes from. The scenes are `artifact-deck` and `artifact-word`
 // (apps/desktop/src/fixture/bot-files.ts), their files made up (packages/ui/test/pptx-fixtures.ts,
 // docx-fixtures.ts).
@@ -121,48 +122,92 @@ for (const size of [WIDE, PHONE]) {
   });
 }
 
-test.describe("ask about office files 320", () => {
-  test.use(contextFor(NARROW, "dark"));
+/** The width `text` takes in `element`'s own font. */
+const widthOf = (element: Locator, text: string) =>
+  element.evaluate((each, text) => {
+    const context = document.createElement("canvas").getContext("2d")!;
+    context.font = getComputedStyle(each).font;
+    return context.measureText(text).width;
+  }, text);
 
-  test("#1370: a long heading's place wraps inside its chip, Remove inside the message field, and matches its baseline", async ({
-    page,
-  }) => {
-    await open(page, "artifact-word");
-    await show(page, "site-notes.docx", "docx");
-    await quote(
+for (const size of [PHONE, NARROW]) {
+  test.describe(`ask about office files long place ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#1370: a long heading's chip keeps the name readable, shows the first words, and gives the place at most two lines, Remove inside the message field", async ({
       page,
-      doc(page).locator("td", { hasText: "Boards" }),
-      doc(page).locator("td", { hasText: "Two cracked" }),
-    );
-    const place = chips(page).first().locator("span");
-    const heading =
-      "Bridge ‮B2‬ at the fern gully: its boards, rail and footings as found after the storm in May";
-    await expect(place).toHaveText(headingWhere(heading, true)!);
-    await expect(place).toContainText("⟨U+202E⟩B2⟨U+202C⟩");
-    const chip = (await chips(page).first().boundingBox())!;
-    const remove = (await chips(page).first().getByRole("button").boundingBox())!;
-    const composer = (await page.getByTestId("composer").boundingBox())!;
-    for (const [inner, outer, what] of [
-      [remove, chip, "Remove in its chip"],
-      [chip, composer, "the chip in the message field"],
-      [remove, composer, "Remove in the message field"],
-    ] as const) {
-      expect(inner.x, `${what}: left`).toBeGreaterThanOrEqual(outer.x - 0.5);
-      expect(inner.x + inner.width, `${what}: right`).toBeLessThanOrEqual(
-        outer.x + outer.width + 0.5,
+    }) => {
+      await open(page, "artifact-word");
+      await show(page, "site-notes.docx", "docx");
+      await quote(
+        page,
+        doc(page).locator("td", { hasText: "Boards" }),
+        doc(page).locator("td", { hasText: "Two cracked" }),
       );
-      expect(inner.y, `${what}: top`).toBeGreaterThanOrEqual(outer.y - 0.5);
-      expect(inner.y + inner.height, `${what}: foot`).toBeLessThanOrEqual(
-        outer.y + outer.height + 0.5,
+      const chip = chips(page).first();
+      const [name, place, words, remove] = [
+        chip.locator("b"),
+        chip.locator("span"),
+        chip.locator("q"),
+        chip.getByRole("button"),
+      ];
+      const heading =
+        "Bridge \u202eB2\u202c at the fern gully: its boards, rail and footings as found after the storm in May";
+      const where = headingWhere(heading, true)!;
+      // The whole place stays in the chip's text, its title and Remove's name.
+      await expect(place).toHaveText(where);
+      await expect(place).toContainText("⟨U+202E⟩B2⟨U+202C⟩");
+      await expect(place).toHaveAttribute("title", where);
+      await expect(remove).toHaveAccessibleName(
+        `Remove the quote of ${where} from site-notes.docx`,
       );
-    }
-    // The place wraps: never wider than its room, nothing of it hidden.
-    expect(await place.evaluate((span) => span.scrollWidth <= span.clientWidth)).toBe(true);
-    await expect(chips(page).first().getByRole("button")).toBeInViewport({ ratio: 1 });
-    await still(page);
-    await expect(page).toHaveScreenshot("ask-word-long-dark-320.png");
+      // The place: at most two lines high.
+      const lines = await place.evaluate((span) => {
+        const probe = span.cloneNode() as HTMLElement;
+        probe.textContent = "x";
+        span.after(probe);
+        const one = probe.getBoundingClientRect().height;
+        probe.remove();
+        return span.getBoundingClientRect().height / one;
+      });
+      expect(lines, "the place's lines").toBeLessThanOrEqual(2.05);
+      // The name: at least its first eight characters shown.
+      expect((await name.boundingBox())!.width, "the name's room").toBeGreaterThanOrEqual(
+        (await widthOf(name, "site-not…")) - 0.5,
+      );
+      // The first words: shown, at least their first few characters.
+      await expect(words).toBeInViewport({ ratio: 1 });
+      expect((await words.boundingBox())!.width, "the first words' room").toBeGreaterThanOrEqual(
+        await widthOf(words, "“Boar…"),
+      );
+      const box = async (each: Locator) => (await each.boundingBox())!;
+      const [inChip, inField, field] = [
+        await box(chip),
+        await box(remove),
+        await box(page.getByTestId("composer")),
+      ];
+      for (const [inner, outer, what] of [
+        [inField, inChip, "Remove in its chip"],
+        [inChip, field, "the chip in the message field"],
+        [inField, field, "Remove in the message field"],
+      ] as const) {
+        expect(inner.x, `${what}: left`).toBeGreaterThanOrEqual(outer.x - 0.5);
+        expect(inner.x + inner.width, `${what}: right`).toBeLessThanOrEqual(
+          outer.x + outer.width + 0.5,
+        );
+        expect(inner.y, `${what}: top`).toBeGreaterThanOrEqual(outer.y - 0.5);
+        expect(inner.y + inner.height, `${what}: foot`).toBeLessThanOrEqual(
+          outer.y + outer.height + 0.5,
+        );
+      }
+      await expect(remove).toBeInViewport({ ratio: 1 });
+      if (size === NARROW) {
+        await still(page);
+        await expect(page).toHaveScreenshot("ask-word-long-dark-320.png");
+      }
+    });
   });
-});
+}
 
 test.describe("ask about office files behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
