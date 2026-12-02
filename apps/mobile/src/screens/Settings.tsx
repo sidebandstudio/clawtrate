@@ -292,7 +292,7 @@ export function Settings({
           <ChevronIcon color={c["text-faint"]} />
         </Pressable>
         <Txt size={S["text-sm"]} color="text-faint">
-          {W.gateway}
+          {connection.gatewayName ? redact(connection.gatewayName) : W.gateway}
         </Txt>
         <View
           style={{
@@ -366,7 +366,11 @@ export function Settings({
         <View style={{ gap: S["space-2"] }}>
           {actions.reconnect && (
             <Button
-              label={W.reconnect}
+              label={
+                connection.gatewayName
+                  ? `Reconnect to ${redact(connection.gatewayName)}`
+                  : W.reconnect
+              }
               variant="primary"
               large
               onPress={() => void send({ type: "retry" })}

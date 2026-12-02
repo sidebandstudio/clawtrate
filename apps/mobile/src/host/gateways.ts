@@ -1,5 +1,9 @@
 import {
+  gatewayNameFor,
+  GATEWAY_NAMES_KEY,
+  readGatewayNames,
   validateGatewayUrl,
+  type GatewayNames,
   type ConnectionSettings,
   type ConnectionState,
   type KeyValueStore,
@@ -34,6 +38,9 @@ function parseCatalog(raw: string): Catalog {
   if (!Array.isArray(kept.entries) || kept.entries.length > MAX_GATEWAYS)
     throw new Error("Invalid saved gateways.");
   for (const entry of kept.entries) {
+    // Earlier catalogs cached the name from the last connected hello. An
+    // offline rename or clear must survive a relaunch without that old copy.
+    entry.name = null;
     settingsOf(JSON.stringify(entry.settings));
     if (!Array.isArray(entry.identities) || !entry.identities.every((id) => typeof id === "string"))
       throw new Error("Invalid saved gateway identities.");
@@ -50,6 +57,8 @@ function parseCatalog(raw: string): Catalog {
 /** One Keychain item holds the list and its last selection. Core sees only its current record. */
 export function createGatewayStore(keychain: KeyValueStore) {
   let catalog: Catalog = { last: null, entries: [] };
+  let names: GatewayNames = [];
+  let namesRevision = 0;
   let current: ConnectionSettings | null = null;
   let loaded = false;
   let writable = true;
@@ -62,7 +71,10 @@ export function createGatewayStore(keychain: KeyValueStore) {
     return result;
   };
   const publish = () => {
-    entries = catalog.entries.map(({ settings, name }) => ({ url: settings.url, name }));
+    entries = catalog.entries.map(({ settings }) => ({
+      url: settings.url,
+      name: gatewayNameFor(names, settings.url),
+    }));
     for (const listener of listeners) listener();
   };
   const selected = (list: Catalog) =>
@@ -141,12 +153,29 @@ export function createGatewayStore(keychain: KeyValueStore) {
       publish();
     });
   const storage: KeyValueStore = {
-    get: (key) =>
-      key === CONNECTION
-        ? ordered(async () => (current ? JSON.stringify(current) : null))
-        : keychain.get(key),
-    set: (key, value) =>
-      key === CONNECTION
+    get: async (key) => {
+      if (key === CONNECTION)
+        return ordered(async () => (current ? JSON.stringify(current) : null));
+      if (key !== GATEWAY_NAMES_KEY) return keychain.get(key);
+      // Core may abandon a slow startup read and start again. A late answer
+      // must not replace names from a newer read or a completed rename.
+      const revision = ++namesRevision;
+      const raw = await keychain.get(key);
+      if (revision === namesRevision) {
+        names = readGatewayNames(raw);
+        publish();
+      }
+      return raw;
+    },
+    set: async (key, value) => {
+      if (key === GATEWAY_NAMES_KEY) {
+        await keychain.set(key, value);
+        namesRevision++;
+        names = readGatewayNames(value);
+        publish();
+        return;
+      }
+      return key === CONNECTION
         ? ordered(async () => {
             if (!writable) throw unavailable();
             const settings = settingsOf(value);
@@ -164,7 +193,8 @@ export function createGatewayStore(keychain: KeyValueStore) {
             // The address and any typed bootstrap token stay in memory until a paired hello.
             current = settings;
           })
-        : keychain.set(key, value),
+        : keychain.set(key, value);
+    },
     delete: (key) =>
       key === CONNECTION
         ? ordered(async () => {
@@ -195,16 +225,16 @@ export function createGatewayStore(keychain: KeyValueStore) {
       );
       return (find(url)?.identities ?? []).filter((id) => !others.has(id));
     },
-    confirm(connection: Pick<ConnectionState, "gatewayUrl" | "gatewayId" | "gatewayName">) {
+    confirm(connection: Pick<ConnectionState, "gatewayUrl" | "gatewayId">) {
       return ordered(async () => {
         if (!writable || !current || current.url !== connection.gatewayUrl) return;
-        const { gatewayId, gatewayName } = connection;
+        const { gatewayId } = connection;
         const existing = find(current.url);
         const identities = existing?.identities ?? [];
         const nextIdentities =
           gatewayId && !identities.includes(gatewayId) ? [...identities, gatewayId] : identities;
-        if (existing && existing.name === gatewayName && nextIdentities === identities) return;
-        const entry = { settings: current, identities: nextIdentities, name: gatewayName };
+        if (existing && nextIdentities === identities) return;
+        const entry = { settings: current, identities: nextIdentities, name: null };
         await save({
           last: current.url,
           entries: existing

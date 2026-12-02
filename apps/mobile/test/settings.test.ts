@@ -10,6 +10,7 @@ import {
   parseLimits,
   type BridgeCommand,
   type ClawtrateState,
+  type ConnectionState,
   type UsageReport,
 } from "@clawtrate/core";
 import { createElement, type ReactNode } from "react";
@@ -21,6 +22,7 @@ import {
   type DeviceSwitch,
 } from "../src/presentation/gateway-state.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import { GatewaysPage } from "../src/screens/Gateways.tsx";
 import { Settings } from "../src/screens/Settings.tsx";
 import { Access } from "../src/components/Access.tsx";
 import { CLEARTEXT_WORDS } from "../src/presentation/connect-words.ts";
@@ -34,6 +36,10 @@ import type { Panes, WindowShape } from "../src/presentation/panes.ts";
 
 const native = vi.hoisted(() => ({
   focus: vi.fn(),
+  sheet:
+    vi.fn<
+      (options: { title: string; options: string[] }, choose: (index: number) => void) => void
+    >(),
   app: {
     currentState: "active",
     addEventListener: vi.fn(() => ({ remove: () => {} })),
@@ -43,6 +49,9 @@ const native = vi.hoisted(() => ({
 vi.mock("react-native", async () => {
   const { createElement } = await import("react");
   return {
+    ActionSheetIOS: { showActionSheetWithOptions: native.sheet, dismissActionSheet: () => {} },
+    ActivityIndicator: "ActivityIndicator",
+    TextInput: "TextInput",
     View: "View",
     Text: "Text",
     ScrollView: "ScrollView",
@@ -1021,4 +1030,134 @@ describe("Usage in iPhone Settings", () => {
       native.app.currentState = "active";
     }
   });
+});
+
+it("F-526: the saved gateway menu names only the address shown, including with VoiceOver", async () => {
+  const a = "wss://example.test:8443/one/?ticket=private-query";
+  const b = "wss://example.test:8443/two";
+  let entries = [
+    { url: a, name: "Studio" },
+    { url: b, name: "Second" },
+  ];
+  let busy = false;
+  let connection: ConnectionState = {
+    ...initialState.connection,
+    gatewayUrl: a,
+    gatewayName: "Studio",
+    status: "connected",
+    target: 1,
+  };
+  const client = {
+    get state() {
+      return { connection };
+    },
+  };
+  const send = vi.fn(async (_command: BridgeCommand) => {});
+  const subscribe = () => () => {};
+  const runtime = {
+    client,
+    send,
+    redact: (s: string) => s,
+    gateways: {
+      store: { entries: () => entries, subscribe },
+      subscribe,
+      status: () => (busy ? working : idle),
+    },
+  } as unknown as Runtime;
+  const idle = { busy: false };
+  const working = { busy: true };
+  const tree = () =>
+    createElement(
+      RuntimeContext.Provider,
+      { value: runtime },
+      createElement(GatewaysPage, {
+        connection,
+        onBack: () => {},
+        onSwitch: () => {},
+        onAdd: () => {},
+      }),
+    );
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(tree());
+  });
+  const element = (id: string) =>
+    renderer.root.find((node) => typeof node.type === "string" && node.props.testID === id);
+  const row = () => element("saved-gateway-0");
+  const field = () => element("gateway-name-field");
+  const viaVoiceOver = () =>
+    act(() => row().props.onAccessibilityAction({ nativeEvent: { actionName: "rename" } }));
+  const fill = (value: string) => act(() => field().props.onChangeText(value));
+  try {
+    expect(row().props.accessibilityActions).toContainEqual({
+      name: "rename",
+      label: "Rename gateway",
+    });
+    expect(element("saved-gateway-1").props.accessibilityActions).not.toContainEqual({
+      name: "rename",
+      label: "Rename gateway",
+    });
+    act(() => row().props.onPress());
+    const [options, choose] = native.sheet.mock.calls.at(-1)!;
+    expect(options.title).toBe("Studio");
+    act(() => choose(options.options.indexOf("Rename gateway…")));
+    expect(textOf(element("gateway-name-address"))).toBe("wss://example.test:8443/one");
+    expect(JSON.stringify(renderer.toJSON())).not.toContain("private-query");
+    expect(field().props).toMatchObject({ value: "Studio", accessibilityLabel: "Gateway name" });
+    fill("  My studio  ");
+    send.mockRejectedValueOnce(new Error("storage unavailable"));
+    await act(async () => element("gateway-name-save").props.onPress());
+    expect(field().props.value).toBe("  My studio  ");
+    expect(byRole(renderer, "alert", "Couldn't save the gateway name. Try again.")).toHaveLength(1);
+    await act(async () => element("gateway-name-save").props.onPress());
+    expect(send).toHaveBeenLastCalledWith({
+      type: "nameGateway",
+      gatewayUrl: a,
+      name: "My studio",
+    });
+    viaVoiceOver();
+    fill("   ");
+    await act(async () => field().props.onSubmitEditing());
+    expect(send).toHaveBeenLastCalledWith({ type: "nameGateway", gatewayUrl: a, name: "" });
+
+    send.mockClear();
+    viaVoiceOver();
+    fill("Obsolete");
+    const oldSave = element("gateway-name-save").props.onPress;
+    // A new selection is already live while the screen still shows the old snapshot.
+    connection = { ...connection, gatewayUrl: b, gatewayName: "Second", target: 2 };
+    await act(async () => oldSave());
+    await act(async () => renderer.update(tree()));
+    connection = {
+      ...connection,
+      gatewayUrl: a,
+      gatewayName: "Studio",
+      target: 3,
+      status: "disconnected",
+    };
+    await act(async () => renderer.update(tree()));
+    expect(textOf(row())).toBe("StudioDisconnected");
+    await act(async () => oldSave());
+    viaVoiceOver();
+    expect(field().props.value).toBe("Studio");
+    fill("Draft before switching");
+    connection = { ...connection, gatewayUrl: b, gatewayName: "Second", target: 4 };
+    await act(async () => renderer.update(tree()));
+    expect(renderer.root.findAllByProps({ testID: "gateway-name-field" })).toHaveLength(0);
+    connection = { ...connection, gatewayUrl: a, gatewayName: "Studio", target: 5 };
+    await act(async () => renderer.update(tree()));
+    viaVoiceOver();
+    expect(field().props.value).toBe("Studio");
+    fill("Removed");
+    const removedSave = element("gateway-name-save").props.onPress;
+    busy = true;
+    await act(async () => renderer.update(tree()));
+    entries = entries.slice(1);
+    busy = false;
+    await act(async () => renderer.update(tree()));
+    await act(async () => removedSave());
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => renderer.unmount());
+  }
 });
