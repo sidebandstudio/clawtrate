@@ -1480,7 +1480,11 @@ textarea {
   flex-direction: column;
   width: min(var(--panel-width-live, var(--panel-width)), calc(100% - 56px));
   min-height: 0;
-  overflow: hidden;
+  /* Clipped, never scrolled: only its sections scroll. A text kept for a screen reader lies
+     against the drawer, deep in a long file, past its bottom; a jump that brings something into
+     view (Find, the outline, reopening at a place) would scroll a hidden overflow to it and take
+     the pane's header and the reader's head off the top (#1370). */
+  overflow: clip;
   border-radius: var(--radius-lg) 0 0 var(--radius-lg);
   background: var(--bg-pane);
   box-shadow: var(--shadow-pop);
