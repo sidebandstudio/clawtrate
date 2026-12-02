@@ -656,7 +656,14 @@
   overflow-x: hidden;
 }
 
-.compare-lines[data-wrap] .diff-line {
+/* Unwrapped, the rows are as wide as the widest of them (and never narrower than the list): every
+   row is the full scrollable width, so a short row's pinned number and sign have room to stay. */
+.compare-lines:not([data-wrap]) .compare-rows {
+  width: max-content;
+  min-width: 100%;
+}
+
+.compare-lines .diff-line {
   min-width: 0;
 }
 
@@ -667,26 +674,28 @@
   overflow-wrap: anywhere;
 }
 
-.compare-lines:not([data-wrap]) .diff-line .ln,
-.compare-lines:not([data-wrap]) .diff-line .sign {
+/* The numbers and signs are pinned in both modes: wrapped there is nothing to scroll, and
+   turning wrapping off changes no more than the text's own layout. */
+.compare-lines .diff-line .ln,
+.compare-lines .diff-line .sign {
   position: sticky;
   z-index: 1;
   background: var(--bg-bubble);
 }
 
-.compare-lines:not([data-wrap]) .diff-line .ln {
+.compare-lines .diff-line .ln {
   left: 0;
 }
 
-.compare-lines:not([data-wrap]) .diff-line .sign {
+.compare-lines .diff-line .sign {
   left: 30px;
 }
 
-.compare-lines:not([data-wrap]) .diff-line[data-kind="add"] :is(.ln, .sign) {
+.compare-lines .diff-line[data-kind="add"] :is(.ln, .sign) {
   background: linear-gradient(var(--diff-add), var(--diff-add)), var(--bg-bubble);
 }
 
-.compare-lines:not([data-wrap]) .diff-line[data-kind="del"] :is(.ln, .sign) {
+.compare-lines .diff-line[data-kind="del"] :is(.ln, .sign) {
   background: linear-gradient(var(--diff-del), var(--diff-del)), var(--bg-bubble);
 }
 

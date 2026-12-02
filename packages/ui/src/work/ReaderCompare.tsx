@@ -333,32 +333,33 @@ export function CompareLines({ rows, wrap = true }: { rows: readonly Row[]; wrap
     >
       <div
         className="diff compare-lines"
-        role="list"
         ref={scrollRef}
         onScroll={measure}
         data-wrap={wrap || undefined}
         data-testid="compare-lines"
       >
-        {shown.slice(0, drawn).map((item, at) =>
-          item.kind === "fold" ? (
-            opened.has(at) ? (
-              item.rows.map((row, line) => <Line key={`${at}-${line}`} row={row} />)
+        <div className="compare-rows" role="list">
+          {shown.slice(0, drawn).map((item, at) =>
+            item.kind === "fold" ? (
+              opened.has(at) ? (
+                item.rows.map((row, line) => <Line key={`${at}-${line}`} row={row} />)
+              ) : (
+                <div role="listitem" key={at}>
+                  <button
+                    type="button"
+                    className="diff-hunk compare-fold"
+                    aria-expanded="false"
+                    onClick={() => setOpened((now) => new Set(now).add(at))}
+                  >
+                    {foldWords(item.rows.length)}
+                  </button>
+                </div>
+              )
             ) : (
-              <div role="listitem" key={at}>
-                <button
-                  type="button"
-                  className="diff-hunk compare-fold"
-                  aria-expanded="false"
-                  onClick={() => setOpened((now) => new Set(now).add(at))}
-                >
-                  {foldWords(item.rows.length)}
-                </button>
-              </div>
-            )
-          ) : (
-            <Line key={at} row={item} />
-          ),
-        )}
+              <Line key={at} row={item} />
+            ),
+          )}
+        </div>
       </div>
     </div>
   );

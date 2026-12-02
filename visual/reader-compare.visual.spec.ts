@@ -246,12 +246,6 @@ test.describe("reader compare behaviour", () => {
     await expect(scroll).toHaveAttribute("data-more-right", "true");
     await lines.evaluate((list) => (list.scrollLeft = 400));
     await expect(scroll).toHaveAttribute("data-more-left", "true");
-    // The numbers stay in view as it scrolls.
-    const pinned = await long.evaluate((row) => {
-      const list = row.closest(".compare-lines")!.getBoundingClientRect();
-      return row.querySelector(".ln")!.getBoundingClientRect().left - list.left;
-    });
-    expect(Math.abs(pinned)).toBeLessThanOrEqual(2);
     // The choice is kept: closed and compared again, and after a reload.
     await reader(page).getByTestId("compare-close").click();
     await compareWith(page);
@@ -295,4 +289,72 @@ test.describe("reader compare behaviour", () => {
     console.log("LONGEST-LINE TASKS", JSON.stringify(tasks));
     expect(Math.max(0, ...tasks)).toBeLessThan(200);
   });
+
+  test("F-638: the longest lines inside the bounds wrap and unwrap with no long task", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 340, height: 740 });
+    await openFixture(page, `scene=artifact-compare-long&${OTTO_DISK}&panel=closed`, "dark");
+    const opener = page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText("gauge-log.txt", { exact: true }) })
+      .nth(1)
+      .locator(".bot-file-open");
+    await opener.scrollIntoViewIfNeeded();
+    await opener.click();
+    await expect(reader(page).locator(".reader-body")).toBeVisible({ timeout: 20_000 });
+    await compareWith(page);
+    await choice(page, 0).click();
+    const lines = reader(page).getByTestId("compare-lines");
+    await expect(lines.locator(".diff-line")).toHaveCount(2_400, { timeout: 20_000 });
+    await page.locator(".work-sections").evaluate((pane) => pane.scrollTo(0, pane.scrollHeight));
+    await page.waitForTimeout(500);
+    await page.evaluate(() => {
+      const w = window as unknown as { tasks: number[] };
+      w.tasks = [];
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) w.tasks.push(Math.round(entry.duration));
+      }).observe({ type: "longtask" });
+    });
+    // Turning Wrap lines off, then on: each a task of its own.
+    const wrap = reader(page).getByTestId("compare-wrap");
+    await wrap.click();
+    await expect(wrap).toHaveAttribute("aria-pressed", "false");
+    await page.waitForTimeout(500);
+    await wrap.click();
+    await expect(wrap).toHaveAttribute("aria-pressed", "true");
+    await page.waitForTimeout(500);
+    const tasks = await page.evaluate(() => (window as unknown as { tasks: number[] }).tasks);
+    console.log("TOGGLE TASKS", JSON.stringify(tasks));
+    expect(Math.max(0, ...tasks)).toBeLessThan(150);
+  });
 });
+
+for (const size of [WIDE, PHONE])
+  test.describe(`reader compare pinned ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("F-638: unwrapped and scrolled fully right, a short row keeps its number and sign in view", async ({
+      page,
+    }) => {
+      if (size === WIDE)
+        await page.addInitScript(() => localStorage.setItem("clawtrate.readingWidth", "360"));
+      await openNotes(page);
+      await compareWith(page);
+      await choice(page, 1).click();
+      await reader(page).getByTestId("compare-wrap").click();
+      const lines = reader(page).getByTestId("compare-lines");
+      await lines.evaluate((list) => (list.scrollLeft = list.scrollWidth));
+      const short = lines.locator('.diff-line[data-kind="add"]', { hasText: "Start before 6:30" });
+      const gutter = await short.evaluate((row) => {
+        const list = row.closest(".compare-lines")!.getBoundingClientRect();
+        const number = row.querySelector(".ln")!.getBoundingClientRect();
+        const sign = row.querySelector(".sign")!.getBoundingClientRect();
+        return { number: number.left - list.left, sign: sign.left - list.left };
+      });
+      expect(Math.abs(gutter.number)).toBeLessThanOrEqual(2);
+      expect(Math.abs(gutter.sign - 30)).toBeLessThanOrEqual(2);
+      await expect(short.locator(".ln")).toHaveText("5");
+      await expect(short.locator(".sign")).toHaveText("+");
+    });
+  });

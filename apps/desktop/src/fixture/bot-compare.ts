@@ -185,6 +185,13 @@ export function compareAnswer(artifactId: string): ChatFileRead | null {
 /** Two files of one line each, as long as a comparison takes, a word apart (F-638). */
 const LONG_A = "artifact_managed_media_f7a8b9c0-d1e2-4f3a-b4c5-d6e7f8091a2b";
 const LONG_B = "artifact_managed_media_a8b9c0d1-e2f3-4a4b-c5d6-e7f8091a2b3c";
+const BUSY_A = "artifact_managed_media_b9c0d1e2-f3a4-4b5c-d6e7-f8091a2b3c4d";
+const BUSY_B = "artifact_managed_media_c0d1e2f3-a4b5-4c6d-e7f8-091a2b3c4d5e";
+/** 1,600 lines, every other one changed in each of its 32 words (F-638). */
+const busy = (letter: string) =>
+  Array.from({ length: 1_600 }, (_, at) =>
+    at % 2 === 1 ? `keep ${at}` : `${`${letter} ! `.repeat(16)}${at}`,
+  ).join("\n");
 const longLine = (word: string) =>
   `${"cairn ridge saddle ford ".repeat(5_400)}${word} ${"ridge ".repeat(200)}`.trimEnd();
 
@@ -206,6 +213,8 @@ export function longRows(
         { type: "text", text: "Here they are." },
         attachment(LONG_A, "route-log.txt", "text/plain", longLine("north").length),
         attachment(LONG_B, "route-log.txt", "text/plain", longLine("south").length),
+        attachment(BUSY_A, "gauge-log.txt", "text/plain", busy("A").length),
+        attachment(BUSY_B, "gauge-log.txt", "text/plain", busy("B").length),
       ],
       timestamp: start + 122 * SECOND,
       model: "scripted/dev-1",
@@ -216,6 +225,8 @@ export function longRows(
 
 /** The two logs' bytes. */
 export function longAnswer(artifactId: string): ChatFileRead | null {
+  if (artifactId === BUSY_A || artifactId === BUSY_B)
+    return compareText(busy(artifactId === BUSY_A ? "A" : "B"), "text/plain");
   if (artifactId !== LONG_A && artifactId !== LONG_B) return null;
   return compareText(longLine(artifactId === LONG_A ? "north" : "south"), "text/plain");
 }
