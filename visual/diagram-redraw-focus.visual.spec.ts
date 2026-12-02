@@ -1,16 +1,21 @@
 // Closing a diagram's large view while the diagram draws again (#1592, F-639): the second of the
 // flowchart report's diagrams is open larger, the theme changes, and Escape or Close closes the
 // view while every block says "Drawing the diagram…". Focus goes back to what opened it, that
-// diagram's picture or its Open larger, once it is drawn again; focus put somewhere in the
-// meantime stays there, and a block that left the page gives nothing focus. The diagram workers'
-// answers are held until the check lets them through, so the view closes while the blocks are
-// drawing. The scene is `artifact-diagram` (apps/desktop/src/fixture/bot-files.ts).
+// diagram's picture or its Open larger (its picture where Open larger is gone once measured),
+// once it is drawn again. Focus moved or the page pressed in the meantime keeps it from coming
+// back, as does a refused drawing, and a block that left the page gives nothing focus. The diagram
+// workers' answers and their 3-second deadlines are held in the page until the check lets them
+// through or runs them, so the view closes while the blocks are drawing and no deadline ends a
+// read on its own. The scene is `artifact-diagram` (apps/desktop/src/fixture/bot-files.ts).
 import { test, type Locator, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
 const DRAWING = "Drawing the diagram…";
+const TOO_LONG = "This diagram took too long to draw, so its source is shown.";
+/** A diagram's read deadline, `MAX_MERMAID_READ_MS`, as the page sets it. */
+const DEADLINE_MS = 3_000;
 
 const reader = (page: Page) => page.getByTestId("artifact-reader");
 const opener = (page: Page, name: string) =>
@@ -48,21 +53,42 @@ async function flowcharts(page: Page) {
   return { md: reader(page).locator(".md"), first: first!, second: second! };
 }
 
-type Held = { holding: boolean; answers: Array<() => void> };
+type Held = {
+  holding: boolean;
+  answers: Array<() => void>;
+  deadlines: Map<number, { run: () => void; ms: number }>;
+};
 
 /**
  * From now on, each diagram worker's answer waits in the page until `letThrough`: a block drawing
- * again stays "Drawing the diagram…" however fast its worker is.
+ * again stays "Drawing the diagram…" however fast its worker is. Each read's deadline, the first
+ * timer it sets once its worker is made, is kept too: it never fires on its own, and
+ * `runDeadlines` runs it.
  */
 const holdAnswers = (page: Page) =>
   page.evaluate(() => {
-    const held: Held = { holding: true, answers: [] };
+    const held: Held = { holding: true, answers: [], deadlines: new Map() };
     (window as unknown as { held: Held }).held = held;
+    let made = false;
+    let id = 1e9;
+    const setTimer = window.setTimeout;
+    const clearTimer = window.clearTimeout;
+    window.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => {
+      if (!made) return setTimer.call(window, run, ms, ...rest);
+      made = false;
+      held.deadlines.set(++id, { run, ms: ms ?? 0 });
+      return id;
+    }) as typeof window.setTimeout;
+    window.clearTimeout = ((handle?: number) => {
+      if (handle === undefined || !held.deadlines.delete(handle)) clearTimer.call(window, handle);
+    }) as typeof window.clearTimeout;
     const Real = window.Worker;
     window.Worker = class extends Real {
       constructor(url: string | URL, options?: WorkerOptions) {
         super(url, options);
-        if (options?.name !== "diagram") return;
+        if (options?.name !== "diagram" || !held.holding) return;
+        made = true;
+        queueMicrotask(() => (made = false));
         // The reader's own handler, set as `onmessage`, has each answer once it is let through.
         let handler: ((event: MessageEvent) => void) | null = null;
         Object.defineProperty(this, "onmessage", {
@@ -79,11 +105,22 @@ const holdAnswers = (page: Page) =>
   });
 const heldAnswers = (page: Page) =>
   page.evaluate(() => (window as unknown as { held: Held }).held.answers.length);
+const heldDeadlines = (page: Page) =>
+  page.evaluate(() =>
+    [...(window as unknown as { held: Held }).held.deadlines.values()].map((each) => each.ms),
+  );
 const letThrough = (page: Page) =>
   page.evaluate(() => {
     const { held } = window as unknown as { held: Held };
     held.holding = false;
     for (const deliver of held.answers.splice(0)) deliver();
+  });
+const runDeadlines = (page: Page) =>
+  page.evaluate(() => {
+    const { held } = window as unknown as { held: Held };
+    const due = [...held.deadlines.values()];
+    held.deadlines.clear();
+    for (const each of due) each.run();
   });
 
 /**
@@ -99,15 +136,30 @@ async function redraw(page: Page, md: Locator) {
   return page.getByText(DRAWING, { exact: true }).count();
 }
 
-/** Every block's answer is in, then let through: the blocks are drawn again. */
+/** Every block's answer is in, its deadline still held, then let through: drawn again. */
 async function drawnAgain(page: Page, md: Locator, drawing: number) {
   await expect.poll(() => heldAnswers(page)).toBe(drawing);
+  expect(await heldDeadlines(page)).toEqual(Array<number>(drawing).fill(DEADLINE_MS));
   await letThrough(page);
   await expect(md.locator(".md-diagram img")).toHaveCount(3);
   await expect(page.getByText(DRAWING, { exact: true })).toHaveCount(0);
 }
 
 const onBody = (page: Page) => page.evaluate(() => document.activeElement === document.body);
+
+/** From now on, count the page's calls to focus a diagram's picture or Open larger, on the page or not. */
+const countDiagramFocus = (page: Page) =>
+  page.evaluate(() => {
+    const seen = window as unknown as { diagramFocus: number };
+    seen.diagramFocus = 0;
+    const focus = HTMLElement.prototype.focus;
+    HTMLElement.prototype.focus = function (this: HTMLElement, options?: FocusOptions) {
+      if (this.matches(".md-diagram-open, .md-diagram-larger")) seen.diagramFocus++;
+      focus.call(this, options);
+    };
+  });
+const diagramFocus = (page: Page) =>
+  page.evaluate(() => (window as unknown as { diagramFocus: number }).diagramFocus);
 
 test.describe("diagram redraw focus", () => {
   test.use(contextFor(WIDE, "dark"));
@@ -168,7 +220,104 @@ test.describe("diagram redraw focus", () => {
     await expect(box).toBeFocused();
   });
 
-  test("F-639: a report left while its diagrams draw again gives nothing focus when the next one's are drawn", async ({
+  test("F-639: focus put in Find and back on the page while the diagrams draw again isn't taken by the diagram", async ({
+    page,
+  }) => {
+    const { md, second } = await flowcharts(page);
+    await picture(md, second).click();
+    await expect(view(page)).toBeVisible();
+    const drawing = await redraw(page, md);
+    await page.keyboard.press("Escape");
+    await expect(view(page)).toHaveCount(0);
+    await countDiagramFocus(page);
+    await reader(page).getByRole("button", { name: "Find in this file", exact: true }).click();
+    await expect(page.getByTestId("reader-find").getByRole("textbox")).toBeFocused();
+    // A click on text that takes no focus: focus is back on the page itself before the answers.
+    await page
+      .getByRole("complementary", { name: "Work" })
+      .getByText("home server operations", { exact: true })
+      .click();
+    expect(await onBody(page)).toBe(true);
+    await drawnAgain(page, md, drawing);
+    await expect(picture(md, second)).toBeVisible();
+    await settle(page);
+    expect(await onBody(page)).toBe(true);
+    expect(await diagramFocus(page)).toBe(0);
+  });
+
+  test("F-639: focus moved by script and taken away again while the diagrams draw again isn't taken by the diagram", async ({
+    page,
+  }) => {
+    const { md, second } = await flowcharts(page);
+    await picture(md, second).click();
+    await expect(view(page)).toBeVisible();
+    const drawing = await redraw(page, md);
+    await page.keyboard.press("Escape");
+    await expect(view(page)).toHaveCount(0);
+    await countDiagramFocus(page);
+    // Focus moves with no press on the page, then leaves: only the move is seen.
+    const find = reader(page).getByRole("button", { name: "Find in this file", exact: true });
+    await find.focus();
+    await expect(find).toBeFocused();
+    await find.blur();
+    expect(await onBody(page)).toBe(true);
+    await drawnAgain(page, md, drawing);
+    await expect(picture(md, second)).toBeVisible();
+    await settle(page);
+    expect(await onBody(page)).toBe(true);
+    expect(await diagramFocus(page)).toBe(0);
+  });
+
+  test("F-639: a press on the page's text while the diagrams draw again keeps the diagram from taking focus", async ({
+    page,
+  }) => {
+    const { md, second } = await flowcharts(page);
+    await picture(md, second).click();
+    await expect(view(page)).toBeVisible();
+    const drawing = await redraw(page, md);
+    await page.keyboard.press("Escape");
+    await expect(view(page)).toHaveCount(0);
+    await countDiagramFocus(page);
+    // Focus never leaves the page itself: only the press is seen.
+    await page
+      .getByRole("complementary", { name: "Work" })
+      .getByText("home server operations", { exact: true })
+      .click();
+    expect(await onBody(page)).toBe(true);
+    await drawnAgain(page, md, drawing);
+    await expect(picture(md, second)).toBeVisible();
+    await settle(page);
+    expect(await onBody(page)).toBe(true);
+    expect(await diagramFocus(page)).toBe(0);
+  });
+
+  test("F-639: a view closed once its redraw was refused gives nothing focus when a later redraw is drawn", async ({
+    page,
+  }) => {
+    const { md, second } = await flowcharts(page);
+    await picture(md, second).click();
+    await expect(view(page)).toBeVisible();
+    const drawing = await redraw(page, md);
+    // Every read reaches its deadline: each block shows its source and why.
+    await expect.poll(() => heldDeadlines(page)).toEqual(Array<number>(drawing).fill(DEADLINE_MS));
+    await runDeadlines(page);
+    await expect(md.getByText(TOO_LONG, { exact: true })).toHaveCount(3);
+    await expect(view(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(view(page)).toHaveCount(0);
+    expect(await onBody(page)).toBe(true);
+    await countDiagramFocus(page);
+    // The theme changes back and every block is drawn: an unrelated redraw.
+    await letThrough(page);
+    await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
+    await expect(md.locator(".md-diagram img")).toHaveCount(3);
+    await expect(picture(md, second)).toBeVisible();
+    await settle(page);
+    expect(await onBody(page)).toBe(true);
+    expect(await diagramFocus(page)).toBe(0);
+  });
+
+  test("F-639: a view closed while its redraw is under way, which is then refused, gives nothing focus when a later redraw is drawn", async ({
     page,
   }) => {
     const { md, second } = await flowcharts(page);
@@ -178,17 +327,42 @@ test.describe("diagram redraw focus", () => {
     await page.keyboard.press("Escape");
     await expect(view(page)).toHaveCount(0);
     expect(await onBody(page)).toBe(true);
-    expect(drawing).toBeGreaterThan(0);
-    // The deploy report opens in the flowcharts' place, by a click that moves no focus.
+    await countDiagramFocus(page);
+    // Every read reaches its deadline after the view has closed.
+    await expect.poll(() => heldDeadlines(page)).toEqual(Array<number>(drawing).fill(DEADLINE_MS));
+    await runDeadlines(page);
+    await expect(md.getByText(TOO_LONG, { exact: true })).toHaveCount(3);
+    await letThrough(page);
+    await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
+    await expect(md.locator(".md-diagram img")).toHaveCount(3);
+    await expect(picture(md, second)).toBeVisible();
+    await settle(page);
+    expect(await onBody(page)).toBe(true);
+    expect(await diagramFocus(page)).toBe(0);
+  });
+
+  test("F-639: a report left while its diagrams draw again gives nothing focus when the next one's are drawn", async ({
+    page,
+  }) => {
+    const { md, second } = await flowcharts(page);
+    await picture(md, second).click();
+    await expect(view(page)).toBeVisible();
+    await redraw(page, md);
+    await page.keyboard.press("Escape");
+    await expect(view(page)).toHaveCount(0);
+    expect(await onBody(page)).toBe(true);
+    // The deploy report opens in the flowcharts' place, by a click that moves no focus; the
+    // reader puts focus on its heading, and that is taken away before any answer.
     await opener(page, "deploy-report.md").evaluate((button: HTMLElement) => button.click());
+    const heading = reader(page).getByRole("heading", { name: "deploy-report.md", exact: true });
+    await expect(heading).toBeFocused();
     await expect(
       reader(page).getByRole("heading", { name: "Deploy report", exact: true }),
     ).toBeVisible();
     await expect(picture(md, second)).toHaveCount(0);
-    await settle(page);
-    await page.evaluate(() => {
-      (window as unknown as { before: Element | null }).before = document.activeElement;
-    });
+    await heading.blur();
+    expect(await onBody(page)).toBe(true);
+    await countDiagramFocus(page);
     await letThrough(page);
     await expect(
       reader(page).getByRole("img", {
@@ -197,12 +371,8 @@ test.describe("diagram redraw focus", () => {
       }),
     ).toBeVisible();
     await settle(page);
-    expect(
-      await page.evaluate(
-        () => document.activeElement === (window as unknown as { before: Element | null }).before,
-      ),
-    ).toBe(true);
-    await expect(page.locator(".md-diagram-open:focus, .md-diagram-larger:focus")).toHaveCount(0);
+    expect(await onBody(page)).toBe(true);
+    expect(await diagramFocus(page)).toBe(0);
   });
 });
 
@@ -222,6 +392,32 @@ test.describe("diagram redraw focus on a phone", () => {
     await drawnAgain(page, md, drawing);
     await expect(larger(md, second)).toBeFocused();
     await expect(picture(md, second)).not.toBeFocused();
+    await expect(picture(md, first)).not.toBeFocused();
+  });
+});
+
+test.describe("diagram redraw focus in a docked pane that widens", () => {
+  // A docked pane follows the window up to the width kept for it; as a drawer, a resize gives
+  // the drawer focus, which is a move of its own.
+  test.use(contextFor({ name: "1280", width: 1280, height: 900 }, "dark"));
+
+  test("F-639: opened from Open larger and drawn again wider, so Open larger goes once measured, focus goes back to the second one's picture", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => localStorage.setItem("clawtrate.panelWidth", "900"));
+    const { md, first, second } = await flowcharts(page);
+    await larger(md, second).click();
+    await expect(view(page)).toBeVisible();
+    const drawing = await redraw(page, md);
+    await page.keyboard.press("Escape");
+    await expect(view(page)).toHaveCount(0);
+    // The window widens while the blocks are drawing: drawn again, the pipeline fits well enough
+    // that its Open larger goes once the figure is measured.
+    await page.setViewportSize({ width: 1600, height: 900 });
+    expect(await onBody(page)).toBe(true);
+    await drawnAgain(page, md, drawing);
+    await expect(larger(md, second)).toHaveCount(0);
+    await expect(picture(md, second)).toBeFocused();
     await expect(picture(md, first)).not.toBeFocused();
   });
 });
