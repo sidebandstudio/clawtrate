@@ -6,7 +6,7 @@
 // comes from. The scenes are `artifact-deck` and `artifact-word`
 // (apps/desktop/src/fixture/bot-files.ts), their files made up (packages/ui/test/pptx-fixtures.ts,
 // docx-fixtures.ts).
-import { headingWhere } from "../packages/core/src/quotes.ts";
+import { headingWhere, MAX_QUOTE_HEADING_CHARS } from "../packages/core/src/quotes.ts";
 import { test, type Locator, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
@@ -205,6 +205,76 @@ for (const size of [PHONE, NARROW]) {
         await still(page);
         await expect(page).toHaveScreenshot("ask-word-long-dark-320.png");
       }
+    });
+
+    test("#1370: an unbroken word in the place, the name or the quoted words stays inside its box and ends in “…”", async ({
+      page,
+    }) => {
+      await open(page, "artifact-word");
+      await show(page, "site-notes.docx", "docx");
+      // Under a heading of 92 Ws, a cell of one long identifier.
+      await quote(page, doc(page).locator("td", { hasText: "handle_quote_selection_bounds" }));
+      const chip = chips(page).first();
+      const [name, place, words, remove] = [
+        chip.locator("b"),
+        chip.locator("span"),
+        chip.locator("q"),
+        chip.getByRole("button"),
+      ];
+      await expect(place).toHaveText(
+        `in a table under ${"W".repeat(MAX_QUOTE_HEADING_CHARS - 1)}…`,
+      );
+      // The name, one unbroken word too, as a long file name is.
+      await name.evaluate((each) => {
+        each.textContent = `site_notes_${"x".repeat(80)}.docx`;
+      });
+      const fit = (each: Locator) =>
+        each.evaluate((element) => {
+          const style = getComputedStyle(element);
+          return {
+            wide: element.scrollWidth <= element.clientWidth + 1,
+            cut:
+              element.scrollWidth > element.clientWidth + 1 ||
+              element.scrollHeight > element.clientHeight + 1,
+            ellipsis:
+              style.textOverflow === "ellipsis" ||
+              (style.webkitLineClamp === "2" && style.overflowY === "hidden"),
+            hidden: style.overflowX === "hidden",
+          };
+        });
+      // The place breaks the word over its two lines, which end in "…".
+      expect(await fit(place), "the place").toEqual({
+        wide: true,
+        cut: true,
+        ellipsis: true,
+        hidden: true,
+      });
+      // The name and the words stay on their line, cut with "…".
+      for (const [each, what] of [
+        [name, "the name"],
+        [words, "the words"],
+      ] as const) {
+        const got = await fit(each);
+        expect(got.cut && got.ellipsis && got.hidden, `${what}: cut with “…”`).toBe(true);
+      }
+      const box = async (each: Locator) => (await each.boundingBox())!;
+      const outer = await box(chip);
+      for (const [each, what] of [
+        [name, "the name"],
+        [place, "the place"],
+        [words, "the words"],
+        [remove, "Remove"],
+      ] as const) {
+        const inner = await box(each);
+        expect(inner.x, `${what}: left`).toBeGreaterThanOrEqual(outer.x - 0.5);
+        expect(inner.x + inner.width, `${what}: right`).toBeLessThanOrEqual(
+          outer.x + outer.width + 0.5,
+        );
+      }
+      const field = await box(page.getByTestId("composer"));
+      expect(outer.x + outer.width, "the chip in the message field").toBeLessThanOrEqual(
+        field.x + field.width + 0.5,
+      );
     });
   });
 }

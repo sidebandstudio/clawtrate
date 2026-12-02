@@ -8,6 +8,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { QuoteChips, QuotedText } from "../src/SentQuotes.tsx";
+import { slidesOf } from "../src/work/office-quote.ts";
 
 const chips = (quotes: ReturnType<typeof quoteOf>[]) =>
   renderToStaticMarkup(
@@ -49,5 +50,23 @@ describe("a passage from a presentation or a Word document", () => {
     );
     expect(sent).not.toContain("<b>Costs");
     expect(sent).not.toContain("‮");
+  });
+
+  it("#1370: the slides of a selection's pieces, however many: 8 slides of 18,500 runs each", () => {
+    const pieces = Array.from({ length: 8 * 18_500 }, (_, at) => ({
+      slide: 3 + Math.floor(at / 18_500),
+      notes: false,
+    }));
+    expect(slidesOf(pieces)).toBe("slides 3–10");
+    expect(slidesOf(pieces.slice(0, 18_500).map((piece) => ({ ...piece, notes: true })))).toBe(
+      "notes of slide 3",
+    );
+    expect(
+      slidesOf([
+        { slide: 4, notes: true },
+        { slide: 4, notes: false },
+      ]),
+    ).toBe("slide 4");
+    expect(slidesOf([])).toBeNull();
   });
 });

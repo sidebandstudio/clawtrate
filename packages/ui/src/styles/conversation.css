@@ -816,6 +816,8 @@ div.status-line:hover {
   -webkit-line-clamp: 2;
   line-clamp: 2;
   white-space: normal;
+  /* An unbroken word (a long name, an identifier) breaks too, so the two lines end in "…". */
+  overflow-wrap: anywhere;
 }
 
 /* Over the touch rule that gives every Remove its wider touch area (`position: relative`). */

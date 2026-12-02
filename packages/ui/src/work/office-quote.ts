@@ -26,19 +26,33 @@ function selectedTexts(root: Element, range: Range): Text[] {
   return texts;
 }
 
+/**
+ * The place of the selected pieces of a deck, each its slide (counted from 1) and whether it is in
+ * that slide's notes: its slides, or "notes of slide 3" when every piece is in one slide's notes.
+ * The least and greatest slide are kept as they go, however many pieces a selection holds.
+ */
+export function slidesOf(pieces: Iterable<{ slide: number; notes: boolean }>): string | null {
+  let first = Infinity;
+  let last = -Infinity;
+  let notes = true;
+  for (const piece of pieces) {
+    if (piece.slide < first) first = piece.slide;
+    if (piece.slide > last) last = piece.slide;
+    if (!piece.notes) notes = false;
+  }
+  return first <= last ? slidesWhere(first, last, notes) : null;
+}
+
 /** The slides a selection in a deck spans ("slide 3", "notes of slide 3", "slides 3–4"), or null. */
 export function deckWhere(deck: Element, range: Range): string | null {
-  const slides: number[] = [];
-  let notes = true;
-  for (const text of selectedTexts(deck, range)) {
-    const slide = text.parentElement?.closest<HTMLElement>(".pptx-slide[data-slide]");
-    const index = Number(slide?.dataset.slide);
-    if (!slide || !Number.isInteger(index)) continue;
-    slides.push(index + 1);
-    if (!text.parentElement?.closest(".pptx-notes")) notes = false;
-  }
-  if (slides.length === 0) return null;
-  return slidesWhere(Math.min(...slides), Math.max(...slides), notes);
+  return slidesOf(
+    selectedTexts(deck, range).flatMap((text) => {
+      const slide = text.parentElement?.closest<HTMLElement>(".pptx-slide[data-slide]");
+      const index = Number(slide?.dataset.slide);
+      if (!slide || !Number.isInteger(index)) return [];
+      return [{ slide: index + 1, notes: !!text.parentElement?.closest(".pptx-notes") }];
+    }),
+  );
 }
 
 const HEADINGS = "h1, h2, h3, h4, h5, h6";
