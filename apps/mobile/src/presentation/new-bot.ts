@@ -24,6 +24,7 @@ export type NewBotDraft = {
   step: "look" | "account";
   name: string;
   job: string;
+  submittedJob: { text: string; gatewayId: string; name: string; botId: string | null } | null;
   picture: AvatarChoice | null;
   account: string | null;
 };
@@ -32,6 +33,7 @@ export const freshNewBot = (): NewBotDraft => ({
   step: "look",
   name: "",
   job: "",
+  submittedJob: null,
   picture: null,
   account: null,
 });
@@ -47,7 +49,8 @@ export function useNewBotDraft(gatewayId: string | null) {
   const [gateway, setGateway] = useState(gatewayId);
   if (gatewayId !== null && gatewayId !== gateway) {
     setGateway(gatewayId);
-    if (gateway !== null) setDraft((current) => ({ ...current, account: null }));
+    if (gateway !== null)
+      setDraft((current) => ({ ...current, account: null, submittedJob: null }));
   }
   return {
     draft,

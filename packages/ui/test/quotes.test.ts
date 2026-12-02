@@ -50,7 +50,7 @@ describe("Ask about this", () => {
     const html = chips(place);
     expect(html).toContain(`aria-label="${QUOTE_WORDS.list}"`);
     expect(html).toContain(
-      "<b>disk-report.md</b><span>lines 3–4</span><q>Photos: 212 GB Backups: 96 GB</q>",
+      '<b>disk-report.md</b><span title="lines 3–4">lines 3–4</span><q>Photos: 212 GB Backups: 96 GB</q>',
     );
     expect(html).toContain('aria-label="Remove the quote of lines 3–4 from disk-report.md"');
     // A passage from rendered Markdown has no lines to name.
