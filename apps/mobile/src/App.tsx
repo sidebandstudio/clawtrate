@@ -106,8 +106,10 @@ function Screens() {
   const [, updateSetup] = useReducer((version: number) => version + 1, 0);
   const [setupAsks] = useState(() => createSetupAsks(() => client.store.get(), send, updateSetup));
   useEffect(() => {
+    // Observe a removal even if React renders only after the ID has been reused.
     setupAsks.reconcile();
-  }, [setupAsks, state]);
+    return client.store.subscribe(setupAsks.reconcile);
+  }, [client, setupAsks]);
   const botDraft = useNewBotDraft(state.connection.gatewayId);
   const settingsInBar = useVerticalBar(settingsOpen);
   const [mismatch, setMismatch] = useState<ConnectionError | null>(null);
@@ -838,7 +840,7 @@ function Screens() {
           onClose={() => setNewBotOpen(false)}
           onCreated={(botId, ask) => {
             setNewBotOpen(false);
-            if (ask) setupAsks.keep(ask);
+            setupAsks.created(botId, ask);
             openBot(botId);
           }}
         />

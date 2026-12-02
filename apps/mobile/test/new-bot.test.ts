@@ -6,6 +6,7 @@ import {
   firstChoice,
   initialAccountsState,
   initialState,
+  mapAgents,
   NEEDS_A_JOB,
   setupMessage,
   type Bot,
@@ -19,7 +20,11 @@ import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSetupAsks } from "../src/setup-asks.ts";
-import { openTask, sentTexts } from "../../../packages/core/test/client-harness.ts";
+import {
+  grantingGateway,
+  openTask,
+  sentTexts,
+} from "../../../packages/core/test/client-harness.ts";
 import { GatewayError, until } from "../../../packages/core/test/fake-gateway.ts";
 import { GATEWAY_CHOICE } from "../../../packages/ui/src/bots/words.ts";
 import {
@@ -112,6 +117,15 @@ describe("the account a new bot runs on", () => {
     });
   });
 });
+
+function setupState(): ClawtrateState {
+  return {
+    ...initialState,
+    connection: { ...initialState.connection, ...stamp, status: "connected" },
+    bots: mapAgents({ agents: [{ id: "first" }, { id: "second" }] }),
+    discovery: { ...initialState.discovery, botsRead: stamp },
+  };
+}
 
 async function sheet(defaultModel: string, admin = true) {
   let state: ClawtrateState = {
@@ -276,13 +290,15 @@ describe("New bot on iPhone", () => {
   it("F-627: a refused setup retries the original outbox message once after creating another bot", async () => {
     const task = botMainConversation("first", undefined);
     const second = botMainConversation("second", undefined);
-    const { client, gateway, transcript } = await openTask({ key: task.key });
+    const server = grantingGateway();
+    server.handlers["agents.list"] = () => ({ agents: [{ id: task.botId }, { id: second.botId }] });
+    const { client, gateway, transcript } = await openTask({ key: task.key, gateway: server });
     try {
       const bridge = createBridgeSession(client);
       await bridge.apply({ type: "openSession", key: task.key });
       const asks = createSetupAsks(client.store.get, (command) => bridge.apply(command), vi.fn());
       const current = gatewayStamp(client.state.connection);
-      asks.keep(newBotSetup(task.botId, JOB, current, true)!);
+      asks.created(task.botId, newBotSetup(task.botId, JOB, current, true));
       const first = asks.forTask(task, client.state)!;
       expect(first.state).toBe("send");
       gateway.handlers["chat.send"] = () => {
@@ -291,7 +307,7 @@ describe("New bot on iPhone", () => {
       await Promise.all([first.ask(), first.ask()]);
       await until(() => transcript().outbox[0]?.status === "failed");
       asks.reconcile();
-      asks.keep(newBotSetup(second.botId, "Sorts books.", current, false)!);
+      asks.created(second.botId, newBotSetup(second.botId, "Sorts books.", current, false));
       expect(asks.forTask(second, client.state)?.state).toBe("unasked");
       const replacement = { ...task, key: "agent:first:replacement" };
       expect(
@@ -322,16 +338,57 @@ describe("New bot on iPhone", () => {
     }
   });
 
+  it.each([true, false])(
+    "F-627: a replacement bot cannot inherit the removed bot's setup (automatic: %s)",
+    async (automatic) => {
+      const task = botMainConversation("first", undefined);
+      const other = botMainConversation("second", undefined);
+      const original = setupState();
+      let state = original;
+      const send = vi.fn().mockResolvedValue({ messageId: "queued-id" });
+      const asks = createSetupAsks(() => state, send, vi.fn());
+      asks.created(task.botId, newBotSetup(task.botId, JOB, stamp, automatic));
+      asks.created(other.botId, newBotSetup(other.botId, "Sorts books.", stamp, false));
+      const stale = asks.forTask(task, state)!;
+
+      state = { ...original, bots: [], discovery: { ...original.discovery, botsRead: null } };
+      asks.reconcile();
+      expect(asks.forTask(task, state)).toBeNull();
+      await stale.ask();
+      state = original;
+      expect(asks.forTask(task, state)?.state).toBe(automatic ? "send" : "unasked");
+
+      state = { ...original, bots: original.bots.filter((bot) => bot.id !== task.botId) };
+      asks.reconcile();
+      state = { ...original, bots: original.bots.map((bot) => ({ ...bot })) };
+      asks.reconcile();
+      expect(asks.forTask(task, state)).toBeNull();
+      await stale.ask();
+      expect(send).not.toHaveBeenCalled();
+      expect(asks.forTask(other, state)?.state).toBe("unasked");
+    },
+  );
+
+  it("F-627: completing another creation with the same ID and no setup retires the old button", async () => {
+    const state = setupState();
+    const task = botMainConversation("first", undefined);
+    const send = vi.fn();
+    const asks = createSetupAsks(() => state, send, vi.fn());
+    asks.created(task.botId, newBotSetup(task.botId, JOB, stamp, true));
+    const stale = asks.forTask(task, state)!;
+    asks.created(task.botId);
+    await stale.ask();
+    expect(send).not.toHaveBeenCalled();
+    expect(asks.forTask(task, state)).toBeNull();
+  });
+
   it("F-627: an unsent setup follows the listed main key and a stale button sends nothing", async () => {
     const fallback = botMainConversation("first", undefined);
     const listed = { ...fallback, key: "agent:first:primary", sessionId: "listed-session" };
-    let state: ClawtrateState = {
-      ...initialState,
-      connection: { ...initialState.connection, ...stamp },
-    };
+    let state = setupState();
     const send = vi.fn().mockResolvedValue({ messageId: "queued-id" });
     const asks = createSetupAsks(() => state, send, vi.fn());
-    asks.keep(newBotSetup("first", JOB, stamp, true)!);
+    asks.created("first", newBotSetup("first", JOB, stamp, true));
     const early = asks.forTask(fallback, state)!;
     state = { ...state, tasksByBot: { first: [listed] } };
     await early.ask();
@@ -351,13 +408,12 @@ describe("New bot on iPhone", () => {
   it("F-627: a pre-queue refusal ignores presses from a stale task or another gateway", async () => {
     const task = { ...botMainConversation("first", undefined), sessionId: "original" };
     let state = {
-      ...initialState,
-      connection: { ...initialState.connection, ...stamp },
+      ...setupState(),
       tasksByBot: { first: [task] },
     };
     const send = vi.fn().mockRejectedValue(new Error("Access refused"));
     const asks = createSetupAsks(() => state, send, vi.fn());
-    asks.keep(newBotSetup(task.botId, JOB, stamp, true)!);
+    asks.created(task.botId, newBotSetup(task.botId, JOB, stamp, true));
     await asks.forTask(task, state)!.ask();
     const retry = asks.forTask(task, state)!;
     expect(retry.state).toBe("unasked");
@@ -389,8 +445,7 @@ describe("New bot on iPhone", () => {
     const original = { ...botMainConversation("first", undefined), sessionId: "original-session" };
     const replacement = { ...original, key: "agent:first:primary", sessionId: "new-session" };
     let state = {
-      ...initialState,
-      connection: { ...initialState.connection, ...stamp },
+      ...setupState(),
       tasksByBot: { first: [original] },
     };
     const send = vi
@@ -398,7 +453,7 @@ describe("New bot on iPhone", () => {
       .mockRejectedValueOnce(new Error("Access refused"))
       .mockResolvedValue({ messageId: "queued-id" });
     const asks = createSetupAsks(() => state, send, vi.fn());
-    asks.keep(newBotSetup(original.botId, JOB, stamp, true)!);
+    asks.created(original.botId, newBotSetup(original.botId, JOB, stamp, true));
     await asks.forTask(original, state)!.ask();
     const stale = asks.forTask(original, state)!;
     state = { ...state, tasksByBot: { first: [replacement] } };

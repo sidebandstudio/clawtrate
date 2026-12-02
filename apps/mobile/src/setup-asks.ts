@@ -1,5 +1,6 @@
 import { botMainConversation, sameStamp, type ClawtrateState, type Task } from "@clawtrate/core";
 import type { SetupAsk } from "../../../packages/ui/src/bots/setup-ask.ts";
+import { botListStamp } from "../../../packages/ui/src/stamp.ts";
 import type { Runtime } from "./runtime.ts";
 
 type Pending = SetupAsk & {
@@ -8,6 +9,12 @@ type Pending = SetupAsk & {
   messageId: string | null;
 };
 
+/** A cached roster from a different connection cannot confirm either presence or removal. */
+function botListed(state: ClawtrateState, botId: string): boolean | null {
+  if (!botListStamp(state.connection, state.discovery)) return null;
+  return state.bots.some((bot) => bot.id === botId);
+}
+
 function available(ask: Pending, state: ClawtrateState, key: string, sessionId: string | null) {
   const main = botMainConversation(ask.botId, state.tasksByBot[ask.botId]);
   const historySession = state.transcripts[key]?.sessionId;
@@ -15,6 +22,7 @@ function available(ask: Pending, state: ClawtrateState, key: string, sessionId: 
   return (
     ask.state !== "sending" &&
     sameStamp(ask.stamp, state.connection) &&
+    botListed(state, ask.botId) === true &&
     main.key === key &&
     (ask.key === null || ask.key === key) &&
     (!main.sessionId || main.sessionId === session) &&
@@ -36,9 +44,13 @@ export function createSetupAsks(
 ) {
   const pending = new Map<string, Pending>();
   return {
-    keep(ask: SetupAsk) {
+    created(botId: string, ask?: SetupAsk) {
       const state = read();
-      if (!sameStamp(ask.stamp, state.connection)) return;
+      if (ask && (ask.botId !== botId || !sameStamp(ask.stamp, state.connection))) return;
+      if (!ask || botListed(state, botId) === false) {
+        if (pending.delete(botId)) changed();
+        return;
+      }
       // The gateway may list the main conversation after Create returns.
       pending.set(ask.botId, { ...ask, key: null, sessionId: null, messageId: null });
       changed();
@@ -48,11 +60,13 @@ export function createSetupAsks(
       const state = read();
       for (const ask of pending.values()) {
         const status = outgoing(ask, state)?.status;
+        const settled =
+          ask.messageId !== null &&
+          (!status || status === "sent" || status === "handled" || status === "cancelled");
         if (
           ask.stamp?.target !== state.connection.target ||
-          (ask.messageId &&
-            sameStamp(ask.stamp, state.connection) &&
-            (!status || status === "sent" || status === "handled" || status === "cancelled"))
+          (sameStamp(ask.stamp, state.connection) &&
+            (settled || botListed(state, ask.botId) === false))
         ) {
           pending.delete(ask.botId);
           changed();
