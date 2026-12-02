@@ -525,7 +525,7 @@ describe("private owners hold only what is bounded (A8)", () => {
     }
   }, 30_000);
 
-  it("a low-priority history read leaves the last whole-read slot available for approval text", async () => {
+  it("a pending thread read keeps the fourth slot available for approval even when another history read arrives first", async () => {
     const gateway = grantingGateway();
     const messages = [{ role: "user", content: "Read the report", __openclaw: { id: "u1" } }];
     gateway.handlers["chat.history"] = () => ({ messages });
@@ -555,10 +555,10 @@ describe("private owners hold only what is bounded (A8)", () => {
         viewer.apply(index === 0 ? { ...command, priority: "low" } : command),
       );
       await until(() => gateway.calls("chat.history").length === before + readers.length);
-      const extra = viewer.apply({ ...command, priority: "low" }).then(
-        () => "",
-        (error: unknown) => String(error),
-      );
+      const contenders = Promise.allSettled([
+        viewer.apply({ ...command, priority: "low" }),
+        viewer.apply(command),
+      ]);
       try {
         const approval = await viewer.apply({
           type: "readApprovalText",
@@ -571,7 +571,17 @@ describe("private owners hold only what is bounded (A8)", () => {
         held.resolve({ messages });
         await Promise.all(readers);
       }
-      expect(await extra).toContain("being read");
+      const refused = {
+        status: "rejected",
+        reason: new Error("Other whole texts are being read; try again in a moment."),
+      };
+      expect(await contenders).toEqual([refused, refused]);
+      const ordinaryReads = await Promise.allSettled(
+        Array.from({ length: MAX_FULL_READS }, () => viewer.apply(command)),
+      );
+      expect(ordinaryReads.map((result) => result.status)).toEqual(
+        Array(MAX_FULL_READS).fill("fulfilled"),
+      );
     } finally {
       held.resolve({ messages });
       viewer.dispose();

@@ -2350,8 +2350,9 @@ export class ClawtrateClient {
   private readonly listApplied = new Map<string, number>();
   /** Per task: its `tools.effective` read in flight, and whether another was asked for meanwhile. */
   private readonly toolReads = new Map<string, { again: boolean }>();
-  /** Whole reads from history in flight (`MAX_FULL_READS`). */
+  /** Whole reads in flight, including low-priority history reads. */
   private fullReads = 0;
+  private lowPriorityReads = 0;
   /** File content on its way to viewers, in chunks (`files.ts`): nothing else of a file is kept. */
   private readonly fileTransfers = new FileTransfers(() => this.now());
   /** File lists and reads in flight (`MAX_FILE_READS`). */
@@ -8768,7 +8769,7 @@ export class ClawtrateClient {
     if (!approval) throw new Error("That approval is not in this task.");
     const source = APPROVAL_SOURCES.find((each) => each.kind === approval.kind)!;
     // A whole read like the others: it shares their gate, so viewers cannot hold many lists at once.
-    const value = await this.wholeRead(() => this.request(source.method, {}));
+    const value = await this.wholeRead(() => this.request(source.method, {}), "approval");
     const record = asRecord(value);
     const items = Array.isArray(value)
       ? value
@@ -8911,16 +8912,20 @@ export class ClawtrateClient {
   }
 
   /** One whole read (history or an approval list), at most `MAX_FULL_READS` at once; past it, refused. */
-  private async wholeRead<T>(read: () => Promise<T>, priority?: "low"): Promise<T> {
-    // An optional expansion leaves the last slot available for reads such as an approval.
-    const limit = priority === "low" ? MAX_FULL_READS - 1 : MAX_FULL_READS;
+  private async wholeRead<T>(read: () => Promise<T>, priority?: "low" | "approval"): Promise<T> {
+    // While a thread expansion is in flight, only an approval can take the last slot.
+    const reserveForApproval =
+      priority !== "approval" && (priority === "low" || this.lowPriorityReads > 0);
+    const limit = reserveForApproval ? MAX_FULL_READS - 1 : MAX_FULL_READS;
     if (this.fullReads >= limit)
       throw new Error("Other whole texts are being read; try again in a moment.");
     this.fullReads += 1;
+    if (priority === "low") this.lowPriorityReads += 1;
     try {
       return await read();
     } finally {
       this.fullReads -= 1;
+      if (priority === "low") this.lowPriorityReads -= 1;
     }
   }
 
