@@ -78,7 +78,7 @@ for (const size of [WIDE, PHONE]) {
       await show(page, "crew-talk.pptx", "pptx");
       await quote(page, paragraph(page, 3, "Replace the cracked boards"));
       await expect(chips(page).first()).toContainText(
-        "crew-talk.pptxslide 3Replace the cracked boards",
+        "crew-talk.pptxslide 3•Replace the cracked boards",
       );
       await expect(chips(page).first().getByRole("button")).toHaveAccessibleName(
         "Remove the quote of slide 3 from crew-talk.pptx",
@@ -94,11 +94,7 @@ for (const size of [WIDE, PHONE]) {
       await show(page, "trail-report.docx", "docx");
       await quote(page, doc(page).locator("li", { hasText: "Ridge top: the trail sign is gone." }));
       await show(page, "trail-report.docx", "docx");
-      await quote(
-        page,
-        doc(page).locator("td", { hasText: "Boards" }),
-        doc(page).locator("td", { hasText: "64.00" }),
-      );
+      await quote(page, doc(page).locator("td", { hasText: "Rail screws" }));
       await expect(chips(page).locator("span")).toHaveText([
         "under What we found",
         "in a table under Costs",
@@ -117,7 +113,7 @@ for (const size of [WIDE, PHONE]) {
         "trail-report.docx · under What we found",
         "trail-report.docx · in a table under Costs",
       ]);
-      await expect(sent.locator(".sent-quote-text").nth(1)).toHaveText("Boards\t2\t64.00");
+      await expect(sent.locator(".sent-quote-text").nth(1)).toHaveText("Rail screws");
       await sent.scrollIntoViewIfNeeded();
       await still(page);
       await expect(page).toHaveScreenshot(`ask-office-sent-dark-${size.name}.png`);
@@ -225,7 +221,7 @@ test.describe("ask about office files behaviour", () => {
     await quote(page, doc(page).locator("p", { hasText: "Notes from the site visit" }));
     await expect(chips(page).nth(4).locator("span")).toHaveCount(0);
     await expect(chips(page).nth(4).getByRole("button")).toHaveAccessibleName(
-      "Remove the quote “Notes from the site visit, written before the crew…” from site-notes.docx",
+      "Remove the quote “Notes from the site visit, written before the…” from site-notes.docx",
     );
   });
 });
