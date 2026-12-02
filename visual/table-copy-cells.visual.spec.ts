@@ -4,7 +4,9 @@
 // phone width and the range in light; and what each rule keeps. On a connection that can send, a
 // range is also quoted above the message field ("Ask about this", #1370): the action, the chip and
 // the sent message dark at 1440 and phone width, and its place when filtered, sorted or in a
-// sheet. The scenes are apps/desktop/src/fixture/bot-tables.ts, bot-kinds.ts and the
+// sheet. At phone width and 320 the table's own Copy, named, shares the filter's bar; the range's
+// bar is held in view, clear of the range's last row; and two chips from one file are told apart
+// by their rows (#1593). The scenes are apps/desktop/src/fixture/bot-tables.ts, bot-kinds.ts and the
 // spreadsheets of packages/ui/test/xlsx-fixtures.ts, all made up.
 import { test, type Page } from "@playwright/test";
 import { KINDS_TABLE } from "../apps/desktop/src/fixture/bot-kinds.ts";
@@ -14,6 +16,7 @@ import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fix
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
+const NARROW = { name: "320", width: 320, height: 568, phone: true };
 
 const open = (page: Page, scene = "artifact-table", theme: "dark" | "light" = "dark") =>
   openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed`, theme);
@@ -63,6 +66,20 @@ async function drag(page: Page, from: [number, number], to: [number, number]) {
 /** The places of the selected cells, "row:column". */
 const places = (page: Page) =>
   selected(page).evaluateAll((cells) => cells.map((each) => each.getAttribute("data-cell")));
+
+/** The range's bar wholly in view, and the range's last row, at `row`, wholly above it. */
+async function barClear(page: Page, row: number, column: number) {
+  const bar = (await pill(page).boundingBox())!;
+  const last = (await cell(page, row, column).boundingBox())!;
+  const height = page.viewportSize()!.height;
+  expect(bar.y, "the bar's top in view").toBeGreaterThanOrEqual(0);
+  expect(bar.y + bar.height, "the bar's foot in view").toBeLessThanOrEqual(height + 0.5);
+  expect(last.y + last.height, "the last row clear of the bar").toBeLessThanOrEqual(bar.y + 0.5);
+  expect(last.y, "the last row in view").toBeGreaterThanOrEqual(0);
+  await expect(pill(page).getByRole("button", { name: "Copy cells" })).toBeInViewport({
+    ratio: 1,
+  });
+}
 
 /** Nothing hovered, and the frame drawn; focus is kept, so a range keeps its look. */
 async function still(page: Page) {
@@ -127,7 +144,7 @@ for (const size of [WIDE, PHONE]) {
         "trail-log.csvrows 5–7surface note rock Best view scree <b>loose</b>…",
       );
       await expect(chips(page).first().getByRole("button")).toHaveAccessibleName(
-        "Remove the quote from trail-log.csv",
+        "Remove the quote of rows 5–7 from trail-log.csv",
       );
       // The range is quoted and gone; the field has focus.
       await expect(selected(page)).toHaveCount(0);
@@ -149,6 +166,113 @@ for (const size of [WIDE, PHONE]) {
       await sent.scrollIntoViewIfNeeded();
       await still(page);
       await expect(page).toHaveScreenshot(`table-ask-sent-dark-${size.name}.png`);
+    });
+  });
+}
+
+test.describe("table bar 320", () => {
+  test.use(contextFor(NARROW, "dark"));
+
+  test("#1593 F-636: the table's bar and a range at 320 match their baselines, every control whole", async ({
+    page,
+  }) => {
+    await openWriting(page);
+    await show(page, "trail-log.csv");
+    const width = page.viewportSize()!.width;
+    for (const control of await reader(page)
+      .locator(".table-filter :is(input, button), .table-count")
+      .all()) {
+      const at = (await control.boundingBox())!;
+      expect(at.x).toBeGreaterThanOrEqual(0);
+      expect(at.x + at.width).toBeLessThanOrEqual(width);
+    }
+    await expect(copyTable(page)).toHaveText("Copy table");
+    await still(page);
+    await expect(page).toHaveScreenshot("table-bar-dark-320.png");
+
+    await cell(page, 3, 4).click();
+    await cell(page, 5, 5).click({ modifiers: ["Shift"] });
+    await expect(pill(page)).toContainText("3 rows, 2 columns");
+    await barClear(page, 5, 5);
+    await expect(ask(page)).toBeInViewport({ ratio: 1 });
+    await still(page);
+    await expect(page).toHaveScreenshot("table-range-dark-320.png");
+  });
+});
+
+for (const size of [WIDE, PHONE, NARROW]) {
+  test.describe(`two quotes of one file ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#1593 F-636: two chips from one file are told apart by their rows, and match their baseline", async ({
+      page,
+    }) => {
+      await openWriting(page);
+      await show(page, "trail-log.csv");
+      await cell(page, 1, 1).click();
+      await cell(page, 2, 2).click({ modifiers: ["Shift"] });
+      await ask(page).click();
+      await show(page, "trail-log.csv");
+      await cell(page, 7, 1).click();
+      await ask(page).click();
+      await expect(chips(page)).toHaveCount(2);
+      // The rows are each chip's whole and strong part; Remove carries them in its name.
+      const rows = chips(page).locator("span");
+      await expect(rows).toHaveText(["rows 3–4", "row 9"]);
+      for (const each of await rows.all()) {
+        expect(await each.evaluate((span) => span.scrollWidth <= span.clientWidth)).toBe(true);
+        await expect(each).toBeInViewport({ ratio: 1 });
+      }
+      const removes = chips(page).getByRole("button");
+      await expect(removes.first()).toHaveAccessibleName(
+        "Remove the quote of rows 3–4 from trail-log.csv",
+      );
+      await expect(removes.nth(1)).toHaveAccessibleName(
+        "Remove the quote of row 9 from trail-log.csv",
+      );
+      await expect(chips(page).first()).toHaveAttribute("data-repeated", "true");
+      await still(page);
+      await expect(page).toHaveScreenshot(`table-ask-two-dark-${size.name}.png`);
+    });
+  });
+}
+
+for (const size of [PHONE, NARROW]) {
+  test.describe(`range bar in view ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#1593 F-636: the range's bar stays in view, clear of the range's last row, by keyboard and by a press at the view's foot", async ({
+      page,
+    }) => {
+      await openWriting(page);
+      await show(page, "trail-log.csv");
+      // A range grown downward by keyboard, row by row, past where the view first ended.
+      await cell(page, 0, 1).click();
+      for (let row = 1; row <= 9; row += 1) {
+        await page.keyboard.press("Shift+ArrowDown");
+        await expect(pill(page)).toContainText(`${row + 1} rows, 1 column`);
+        await barClear(page, row, 1);
+      }
+      // A press on the last row wholly in view, where the bar then stands: it is brought up clear.
+      await page.keyboard.press("Escape");
+      await reader(page).evaluate((box) => box.closest(".reader")?.scrollIntoView());
+      await cell(page, 0, 1).scrollIntoViewIfNeeded();
+      const foot = await reader(page)
+        .locator('[data-cell$=":1"]')
+        .evaluateAll(
+          (cells, height) =>
+            cells
+              .map((each) => ({
+                row: Number(each.getAttribute("data-cell")!.split(":")[0]),
+                box: each.getBoundingClientRect(),
+              }))
+              .filter(({ box }) => box.top >= 0 && box.bottom <= height)
+              .at(-1)!.row,
+          page.viewportSize()!.height,
+        );
+      await cell(page, foot, 1).click();
+      await expect(pill(page)).toContainText("1 row, 1 column");
+      await barClear(page, foot, 1);
     });
   });
 }
@@ -397,6 +521,7 @@ test.describe("table copy cells behaviour", () => {
     await copyTable(page).click();
     const menu = await page.getByRole("menu", { name: "Copy table" }).boundingBox();
     expect(menu!.y + menu!.height).toBeLessThanOrEqual(table!.y);
+    expect(menu!.x).toBeGreaterThanOrEqual(0);
   });
 });
 
