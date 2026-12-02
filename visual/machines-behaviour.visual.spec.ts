@@ -562,12 +562,11 @@ test("F-274: a UNC or root-relative workspace is never written out: Change opens
     await field.fill(path);
     await page.getByRole("button", { name: "Save folder" }).click();
     await expect(announcer(page)).toHaveText(said);
-    // What is sent is the path as typed, never the words the page shows for a folder.
-    expect((await sent(page)).filter((c) => c.type === "setBotWorkspace").at(-1)).toEqual({
-      type: "setBotWorkspace",
-      botId: "otto",
-      path,
-    });
+    // What is sent is the path as typed, never the words the page shows for a folder. Polled: two
+    // saves in a row can announce the same words.
+    await expect
+      .poll(async () => (await sent(page)).filter((c) => c.type === "setBotWorkspace").at(-1))
+      .toEqual({ type: "setBotWorkspace", botId: "otto", path });
   };
   const rooted = async (path: string) => {
     await save(path, "Saved. Otto's workspace is the path you entered.");
@@ -590,6 +589,48 @@ test("F-274: a UNC or root-relative workspace is never written out: Change opens
   await page.getByRole("button", { name: "Change…" }).click();
   await expect(field).toHaveValue("workspaces/otto-2");
   await rooted("\\Users\\sentinel\\otto");
+  // A drive with no slash after it: rooted("…") above waits for Copy folder to give it back.
+  await rooted("D:sentinel\\otto");
+});
+
+test("F-274: a save listed in another spelling says only that the spelling differs; the path sent and Copy folder stay exact (#1495)", async ({
+  page,
+}) => {
+  await openFixture(page, `${PANE}&access=admin&machine=gatewayhost`, "light");
+  await openRunsOn(page);
+  // As a gateway that writes the folder with forward slashes: D:/… for a typed D:\…, which may be
+  // the same folder.
+  await page.evaluate(() => {
+    const probe = window as unknown as { clawtrateFixture: Fixture; workspaceSends: unknown[] };
+    const original = probe.clawtrateFixture.invoke.bind(probe.clawtrateFixture);
+    probe.workspaceSends = [];
+    probe.clawtrateFixture.invoke = async (command) => {
+      const result = await original(command);
+      const { path, part } = command as { path?: string; part?: string };
+      if (command.type === "setBotWorkspace") {
+        probe.workspaceSends.push(path);
+        return { workspace: "D:/Workspaces/Otto", asTyped: false };
+      }
+      return command.type === "readPlacement" && part === "workspace"
+        ? { ...(result as object), workspace: "D:/Workspaces/Otto" }
+        : result;
+    };
+  });
+  await page.getByRole("button", { name: "Change…" }).click();
+  const field = page.getByRole("textbox", { name: /path on the gateway's machine/ });
+  await field.fill("D:\\Workspaces\\Otto");
+  await page.getByRole("button", { name: "Save folder" }).click();
+  await expect(announcer(page)).toHaveText(
+    "The gateway accepted the workspace change. The path it now lists for Otto's workspace isn't spelled the way you entered it.",
+  );
+  expect(
+    await page.evaluate(() => (window as unknown as { workspaceSends: unknown[] }).workspaceSends),
+  ).toEqual(["D:\\Workspaces\\Otto"]);
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText("Otto's workspace");
+  await expect(page.getByTestId("runs-on-page")).not.toContainText("Workspaces");
+  await expect.poll(() => copiedFolder(page)).toBe("D:/Workspaces/Otto");
+  await page.getByRole("button", { name: "Change…" }).click();
+  await expect(field).toHaveValue("");
 });
 
 test("F-274: a refused workspace says the gateway's reason without the path its answer names, keeps what was typed, and Copy folder still gives the folder (#1495)", async ({
@@ -612,14 +653,15 @@ test("F-274: a refused workspace says the gateway's reason without the path its 
   const field = page.getByRole("textbox", { name: /path on the gateway's machine/ });
   await field.fill("workspaces/otto-2/child");
   await page.getByRole("button", { name: "Save folder" }).click();
-  // The fixture's file error names /var/sentinel/…, neither the path typed nor Otto's folder.
+  // The fixture's file error names “D:sentinel\…”, neither the path typed nor Otto's folder, then
+  // advice; the advice stays, and nothing claims what the left-out words were.
   const refusal =
-    "The gateway answered: ENOTDIR: not a directory, mkdir, naming a path on its machine that isn't shown here. It may have created the folder or files before answering. The gateway now lists the workspace as a path other than the one you entered.";
+    "The gateway answered: EACCES: permission denied, mkdir [not shown] / check folder permissions. It may have created the folder or files before answering. The path the gateway now lists for the workspace isn't spelled the way you entered it.";
   await expect(page.locator("#m-workspace-error")).toHaveText(refusal);
   await expect(field).toHaveAccessibleDescription(refusal);
   await expect(field).toHaveValue("workspaces/otto-2/child");
-  await expect(page.getByTestId("runs-on-page")).not.toContainText(/sentinel|\/srv\//);
-  await expect(announcer(page)).not.toContainText(/sentinel|\/srv\//);
+  await expect(page.getByTestId("runs-on-page")).not.toContainText(/sentinel|\/srv\/|D:|“|”/);
+  await expect(announcer(page)).not.toContainText(/sentinel|\/srv\/|D:/);
   expect(
     await page.evaluate(() => (window as unknown as { workspaceSends: unknown[] }).workspaceSends),
   ).toEqual(["workspaces/otto-2/child"]);
