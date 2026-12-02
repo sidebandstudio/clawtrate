@@ -617,6 +617,59 @@ describe("a Word document's tree, bounded", () => {
       });
     }
   });
+
+  it("F-650: past the nesting, a wrapper with no row, cell or wrapper of its own draws nothing and cuts nothing", async () => {
+    for (const empty of [
+      "<w:sdt><w:sdtContent/></w:sdt>",
+      "<w:sdt><w:sdtContent>\n          \n        </w:sdtContent></w:sdt>",
+      '<w:sdt><w:sdtPr><w:alias w:val="Crew"/></w:sdtPr></w:sdt>',
+      '<w:sdt><w:sdtContent><w:bookmarkStart w:id="0" w:name="rota"/><w:bookmarkEnd w:id="0"/></w:sdtContent></w:sdt>',
+      '<w:customXml w:element="crew"/>',
+      '<w:customXml w:element="crew">\n  <w:customXmlPr><w:attr w:name="id" w:val="7"/></w:customXmlPr>\n</w:customXml>',
+    ]) {
+      // Between rows: the rows after it and the line after the table still show.
+      const between = await rota(
+        wrapped(empty, MAX_DOCX_NESTING) + row("Old mill", "South", "Tuesday"),
+      );
+      expect(between.cut, empty).toBe(false);
+      expect(drawn(between), empty).toEqual({
+        lines: ["The spring crews, by trail.", "Tools are in the shed."],
+        rows: [
+          ["Trail", "Crew", "Day"],
+          ["Ridge loop", "North", "Monday"],
+          ["Old mill", "South", "Tuesday"],
+          ["Fern gully", "East", "Wednesday"],
+        ],
+      });
+      // Between cells: the cell after it too.
+      const inRow = await rota(
+        `<w:tr>${cell("Old mill")}${wrapped(empty, MAX_DOCX_NESTING)}${cell("Tuesday")}</w:tr>`,
+      );
+      expect(inRow.cut, empty).toBe(false);
+      expect(drawn(inRow).rows, empty).toEqual([
+        ["Trail", "Crew", "Day"],
+        ["Ridge loop", "North", "Monday"],
+        ["Old mill", "Tuesday"],
+        ["Fern gully", "East", "Wednesday"],
+      ]);
+    }
+  });
+
+  it("F-650: past the nesting, a wrapper that holds another wrapper is cut unopened, however empty that one is", async () => {
+    for (const inside of ["<w:customXml/>", "<w:sdt><w:sdtContent/></w:sdt>"]) {
+      const doc = await rota(
+        wrapped(`<w:sdt><w:sdtContent>${inside}</w:sdtContent></w:sdt>`, MAX_DOCX_NESTING),
+      );
+      expect(doc.cut, inside).toBe(true);
+      expect(drawn(doc), inside).toEqual({
+        lines: ["The spring crews, by trail."],
+        rows: [
+          ["Trail", "Crew", "Day"],
+          ["Ridge loop", "North", "Monday"],
+        ],
+      });
+    }
+  });
 });
 
 describe("a Word document in the reader", () => {

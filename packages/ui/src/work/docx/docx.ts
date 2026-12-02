@@ -130,11 +130,18 @@ export function safeHref(target: string): string | null {
   }
 }
 
+/** Whether a wrapper's content holds a `name` element or another wrapper as a child of its own. */
+const holds = (content: XmlNode, name: string) =>
+  elements(content).some(
+    (each) => each.name === name || each.name === "w:sdt" || each.name === "w:customXml",
+  );
+
 /**
  * The `name` children of `node`, those inside its content controls and custom XML too, as Word
- * shows them: a table's rows, a row's cells, put in `out`. Nested at most `MAX_DOCX_NESTING` deep:
- * the walk stops at a wrapper deeper than that, unopened, and returns false; `out` keeps what came
- * before it.
+ * shows them: a table's rows, a row's cells, put in `out`. Nested at most `MAX_DOCX_NESTING` deep.
+ * A wrapper deeper than that isn't opened: when its own children hold a `name` element or another
+ * wrapper, the walk stops there and returns false, `out` keeping what came before it; one whose
+ * children hold neither shows nothing, and the walk goes on past it.
  */
 function within(node: XmlNode, name: string, out: XmlNode[], depth = 0): boolean {
   for (const each of elements(node)) {
@@ -142,7 +149,9 @@ function within(node: XmlNode, name: string, out: XmlNode[], depth = 0): boolean
     if (each.name === name) out.push(each);
     else if (each.name === "w:sdt") inner = child(each, "w:sdtContent");
     else if (each.name === "w:customXml") inner = each;
-    if (inner && (depth >= MAX_DOCX_NESTING || !within(inner, name, out, depth + 1))) return false;
+    if (!inner) continue;
+    if (depth < MAX_DOCX_NESTING ? !within(inner, name, out, depth + 1) : holds(inner, name))
+      return false;
   }
   return true;
 }
