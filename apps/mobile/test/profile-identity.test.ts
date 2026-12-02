@@ -245,7 +245,7 @@ it("F-037: checking an unconfirmed save preserves another admin's newer picture 
   expect(ui.text()).toContain("The picture changed.");
 });
 
-it("F-037: a lost reply and a failed verification keep the draft until the gateway shows the previous picture and the admin explicitly saves again", async () => {
+it("F-037: after a lost reply, reading the old picture again keeps checks read-only until the submitted picture appears", async () => {
   const ui = await profile();
   await ui.press("profile-change-picture");
   await ui.press("creature-lantern");
@@ -258,11 +258,16 @@ it("F-037: a lost reply and a failed verification keep the draft until the gatew
   expect(ui.host("profile-edit-save").props.accessibilityLabel).toBe("Check picture");
   await ui.press("profile-edit-save");
   expect(ui.text()).toContain("The gateway still shows the previous picture.");
-  expect(ui.host("profile-edit-save").props.accessibilityLabel).toBe("Save");
-  expect(ui.send).toHaveBeenCalledTimes(1);
-  ui.send.mockResolvedValueOnce({ confirmed: true });
+  expect(ui.host("profile-edit-save").props.accessibilityLabel).toBe("Check picture");
   await ui.press("profile-edit-save");
-  expect(ui.send).toHaveBeenCalledTimes(2);
+  expect(ui.host("profile-edit-save").props.accessibilityLabel).toBe("Check picture");
+  expect(ui.send).toHaveBeenCalledTimes(1);
+  const [submitted] = ui.send.mock.calls[0]!;
+  if (submitted.type !== "setBotPicture") throw new Error("Expected a picture save");
+  ui.change({ bots: [{ ...ui.bot, avatarUrl: submitted.avatar }] });
+  await ui.press("profile-edit-save");
+  expect(ui.send).toHaveBeenCalledTimes(1);
+  expect(capture).toHaveBeenCalledTimes(1);
   expect(ui.text()).not.toContain("profile-edit-save");
 });
 

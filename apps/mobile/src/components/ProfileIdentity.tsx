@@ -134,10 +134,8 @@ function Editor({ opened, close }: { opened: Opened; close: () => void }) {
     if (current.picture === avatar) return;
     if (current.picture !== opened.avatarBefore)
       throw new Error("The picture changed. Open it again to edit the current picture.");
-    if (submittedPicture !== null) {
-      setSubmittedPicture(null);
-      throw new Error("The gateway still shows the previous picture. Tap Save to try again.");
-    }
+    if (submittedPicture !== null)
+      throw new Error("The gateway still shows the previous picture. You can check again.");
     try {
       const result = await send({
         type: "setBotPicture",
