@@ -85,6 +85,7 @@ function gateway(files: Record<string, string | null>) {
 const RULES = "# Pip\n\nBe brief. Ask before deleting anything.\n";
 /** The same text with Windows line breaks. */
 const crlf = (text: string) => text.replaceAll("\n", "\r\n");
+const BOM = "\uFEFF";
 
 describe("F-040: a bot's instructions", () => {
   it("F-040: both files are read; Clawtrate's own section stays out of AGENTS.md's text", async () => {
@@ -247,11 +248,45 @@ describe("F-040: a bot's instructions", () => {
     for (const [file, guide, text] of [
       [`${GUIDES_SECTION}\n${mine}`, `${GUIDES_SECTION}\n`, mine],
       [crlf(`${GUIDES_SECTION}\n${mine}`), `${crlf(GUIDES_SECTION)}\r\n`, crlf(mine)],
+      [`${BOM}${GUIDES_SECTION}\n${mine}`, `${BOM}${GUIDES_SECTION}\n`, mine],
+      [
+        `${BOM}${crlf(`${GUIDES_SECTION}\n${mine}`)}`,
+        `${BOM}${crlf(GUIDES_SECTION)}\r\n`,
+        crlf(mine),
+      ],
     ] as const) {
       const gw = gateway({ "AGENTS.md": file, "SOUL.md": null });
       const [agents] = await readInstructions(gw.request, "pip");
       expect(agents).toMatchObject({ guide, text });
       expect(instructionContent(agents!, agents!.text)).toBe(file);
+    }
+  });
+
+  it("F-040: an AGENTS.md that starts with a byte-order mark: Clawtrate's section stays out of the text, and a save keeps the mark and the section as read", async () => {
+    for (const [file, guide, text] of [
+      [withSection(`${BOM}# My rules\n`), `${BOM}${GUIDES_SECTION}\n`, "# My rules\n"],
+      [
+        crlf(withSection(`${BOM}# My rules\n`)),
+        `${BOM}${crlf(GUIDES_SECTION)}\r\n`,
+        "# My rules\r\n",
+      ],
+    ] as const) {
+      const gw = gateway({ "AGENTS.md": file, "SOUL.md": null });
+      const [agents] = await readInstructions(gw.request, "pip");
+      expect(agents).toMatchObject({ guide, text, lines: 1 });
+      const saved = await writeInstruction(
+        gw.request,
+        "pip",
+        "AGENTS.md",
+        instructionContent(agents!, "# My rules\n\nBe brief.\n"),
+        agents!.hash,
+        gw.options,
+      );
+      expect(gw.state.files["AGENTS.md"]).toBe(`${guide}# My rules\n\nBe brief.\n`);
+      expect(saved.outcome === "written" && saved.file).toMatchObject({
+        guide,
+        text: "# My rules\n\nBe brief.\n",
+      });
     }
   });
 
@@ -281,10 +316,10 @@ describe("F-040: a bot's instructions", () => {
     }
   });
 
-  it("F-040: with Windows line breaks too, a section that isn't Clawtrate's intact one at the top stays in the text, as read", async () => {
+  it("F-040: with Windows line breaks or a byte-order mark too, a section that isn't Clawtrate's intact one at the top stays in the text, as read", async () => {
     const section = crlf(GUIDES_SECTION);
     const rules = crlf(RULES);
-    for (const file of [
+    const shapes = [
       // Edited inside its markers.
       `${section.replace("\r\n<!-- clawtrate:guides end -->", "\r\nMine.\r\n<!-- clawtrate:guides end -->")}\r\n${rules}`,
       // Line breaks of both kinds inside it.
@@ -294,7 +329,8 @@ describe("F-040: a bot's instructions", () => {
       `\r\n${section}\r\n${rules}`,
       // A first marker out of shape.
       `${section.replace(/sha256=[a-f0-9]{64}/, "sha256=0")}\r\n${rules}`,
-    ]) {
+    ];
+    for (const file of [...shapes, ...shapes.map((shape) => BOM + shape)]) {
       const gw = gateway({ "AGENTS.md": file, "SOUL.md": null });
       const [agents] = await readInstructions(gw.request, "pip");
       expect(agents).toMatchObject({ guide: "", text: file });

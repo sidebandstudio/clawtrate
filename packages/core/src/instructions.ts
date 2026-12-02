@@ -60,9 +60,11 @@ const MARKER_LINE = /^<!-- clawtrate:guides\b[^\n]*(?:\n|$)/gm;
  */
 function splitGuide(name: InstructionFile, content: string): { guide: string; text: string } {
   if (name !== "AGENTS.md") return { guide: "", text: content };
-  const second = [...content.matchAll(MARKER_LINE)][1];
+  // A leading byte-order mark stands before the first line, as `findSection` reads it.
+  const bom = content.startsWith("\uFEFF") ? 1 : 0;
+  const second = [...content.slice(bom).matchAll(MARKER_LINE)][1];
   if (!second) return { guide: "", text: content };
-  const head = content.slice(0, second.index + second[0].length);
+  const head = content.slice(0, bom + second.index + second[0].length);
   const lf =
     /\r\n/.test(head) && !/(?:^|[^\r])\n/.test(head) ? head.replaceAll("\r\n", "\n") : head;
   if (findSection(lf).kind !== "ours") return { guide: "", text: content };
