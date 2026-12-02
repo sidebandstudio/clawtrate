@@ -51,12 +51,11 @@ export function documentWhere(doc: Element, range: Range): string | null {
   if (!first || !last) return null;
   // The notes at the end belong to the places that cite them, not to the heading over the end.
   if (first.parentElement?.closest(".docx-notes")) return null;
-  // The heading it starts in, or the last one before it.
-  let heading: Element | null = first.parentElement?.closest(HEADINGS) ?? null;
-  if (!heading)
-    for (const each of doc.querySelectorAll(HEADINGS))
-      if (each.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING) heading = each;
-      else break;
+  // The last heading before where it starts: the one it starts in counts, as its text follows it.
+  let heading: Element | null = null;
+  for (const each of doc.querySelectorAll(HEADINGS))
+    if (each.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING) heading = each;
+    else break;
   const table = first.parentElement?.closest("table");
   const inTable = !!table && doc.contains(table) && last.parentElement?.closest("table") === table;
   return headingWhere(heading?.textContent ?? null, inTable);
