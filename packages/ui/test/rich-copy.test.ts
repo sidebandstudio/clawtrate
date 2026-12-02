@@ -4,10 +4,10 @@
 // A selection's form is built from what the reader drew, so a browser proves it
 // (visual/copy-keeps-its-form.visual.spec.ts).
 import { MAX_COPY_BUILD_MS, MAX_COPY_FORM_MS, MAX_COPY_HTML_CHARS } from "@clawtrate/core";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { copyText } from "../src/clipboard.ts";
 import type * as Chart from "../src/work/chart.ts";
-import { buildInWorker } from "../src/work/copy-form.ts";
+import { buildInWorker, formFor } from "../src/work/copy-form.ts";
 import type { OfficeWorker } from "../src/work/docx/worker.ts";
 import {
   htmlOfMarkdown,
@@ -194,6 +194,10 @@ describe("the clean form's own bound", () => {
 });
 
 describe("a table's cells' clean form", () => {
+  // The clock held still: only the form, not the build's time, decides here.
+  beforeEach(() => void vi.spyOn(performance, "now").mockReturnValue(0));
+  afterEach(() => vi.restoreAllMocks());
+
   it("F-636 F-641: cells copied are a table beside their tab-separated text, a heading row when the copy has one", () => {
     expect(
       htmlTable(null, [
@@ -381,6 +385,27 @@ describe("the head's Copy's form, built off the page's thread", () => {
     expect(seen.ended).toBe(1);
   });
 
+  it("F-641: on files slow to parse and to draw, the press compares and the build is handed to the worker, each within 50 ms", async () => {
+    // Parsed on the page's thread these take seconds (14.7 s and about 10 s here).
+    for (const text of [
+      Array.from({ length: 3_970 }, () => "- ".repeat(32) + "x").join("\n"),
+      "*a ".repeat(5_000) + "x" + " a*".repeat(5_000),
+    ]) {
+      const { make, seen } = worker(() => "never");
+      let began = performance.now();
+      const form = buildInWorker(text, () => false, make);
+      expect(performance.now() - began, "handing the text to the worker, in ms").toBeLessThan(50);
+      expect(seen.text).toBe(text);
+      // The press: the form kept for exactly this text, or none; nothing is built.
+      began = performance.now();
+      expect(formFor(null, text)).toBeNull();
+      expect(formFor({ text: `${text} `, html: "<p>other</p>" }, text)).toBeNull();
+      expect(formFor({ text, html: "<p>kept</p>" }, text)).toBe("<p>kept</p>");
+      expect(performance.now() - began, "the press's decision, in ms").toBeLessThan(50);
+      void form;
+    }
+  });
+
   it("F-641: past the length the preview is parsed at, no worker is started", async () => {
     const { make, seen } = worker(() => ({ ok: true, doc: "<p>x</p>" }));
     expect(await buildInWorker("a".repeat(MAX_RICH_COPY_CHARS + 1), () => true, make)).toBeNull();
@@ -393,7 +418,9 @@ describe("a clean form built on the page's thread", () => {
 
   it("F-641: a table's cells' form taking longer than its time is none, and the copy is its text", async () => {
     const rows = Array.from({ length: 100 }, (_, at) => [`row ${at}`, "2"]);
+    const still = vi.spyOn(performance, "now").mockReturnValue(0);
     expect(htmlTable(null, rows)).toMatch(/^<table>/);
+    still.mockRestore();
     // A clock that moves on by a millisecond each time it is read.
     let now = 0;
     vi.spyOn(performance, "now").mockImplementation(() => (now += 1));
@@ -418,7 +445,9 @@ describe("a clean form built on the page's thread", () => {
       const childNodes = Array.from({ length: count }, (_, at) => paragraph(at));
       return { nodeType: 11, firstChild: childNodes[0], childNodes } as unknown as DocumentFragment;
     };
+    const still = vi.spyOn(performance, "now").mockReturnValue(0);
     expect(htmlOfSelection(part(100), "Line")).toMatch(/^<p>Line 0<\/p>/);
+    still.mockRestore();
     let now = 0;
     vi.spyOn(performance, "now").mockImplementation(() => (now += 1));
     expect(htmlOfSelection(part(MAX_COPY_BUILD_MS - 2), "Line")).toMatch(/^<p>Line 0<\/p>/);

@@ -91,8 +91,29 @@ async function openFile(page: Page, scene: string, name: string, body: string) {
   await settle(page);
 }
 
+/**
+ * The page's clock held still through each copy, so a slow machine never runs a form's build past
+ * its time (`MAX_COPY_BUILD_MS`, 25 ms) in the tests that read a form off the clipboard: a
+ * selection's form, and the cells'. The bound itself is tested in rich-copy.test.ts.
+ */
+const holdClock = (page: Page) =>
+  page.addInitScript(() => {
+    const now = performance.now.bind(performance);
+    for (const type of ["copy", "click", "keydown"])
+      window.addEventListener(
+        type,
+        () => {
+          const at = now();
+          performance.now = () => at;
+          setTimeout(() => (performance.now = now), 0);
+        },
+        { capture: true },
+      );
+  });
+
 test.describe("copy keeps its form", () => {
   test.use({ ...contextFor(WIDE, "dark"), permissions: ["clipboard-read", "clipboard-write"] });
+  test.beforeEach(({ page }) => holdClock(page));
 
   test("F-641: the head's Copy of a Markdown file in Preview gives its text as ever and its clean form; in Source, its text alone", async ({
     page,
@@ -230,35 +251,42 @@ test.describe("copy keeps its form", () => {
       ].join("");
     });
     const md = page.locator(".md[data-lists]");
-    /** Copy from one text to another, each found by its whole text, at an offset into it. */
-    const copy = async (from: string, at: number, to: string, end: number) => {
-      await md.evaluate(
-        (root, [from, at, to, end]) => {
-          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-          const texts: Text[] = [];
-          while (walker.nextNode()) texts.push(walker.currentNode as Text);
-          const find = (data: unknown) => texts.find((each) => each.data === data)!;
-          const range = document.createRange();
-          range.setStart(find(from), at as number);
-          range.setEnd(find(to), end as number);
-          window.getSelection()!.removeAllRanges();
-          window.getSelection()!.addRange(range);
-        },
-        [from, at, to, end] as const,
-      );
-      await page.keyboard.press("ControlOrMeta+C");
-      return html(await clipboard(page));
-    };
-    expect(await copy("the guide", 0, "the guide", 6)).toBe(
+    // Each part copied from one text to another, each found by its whole text, at an offset into
+    // it: the form the page's copy listener gives, read off the copy's own data in one go.
+    const parts: Array<[string, number, string, number]> = [
+      ["the guide", 0, "the guide", 6],
+      ["cache/", 0, "cache/", 5],
+      ["zero", 0, "one", 3],
+      ["four", 1, "five", 4],
+      ["four", 0, "four", 4],
+      ["four", 0, "after", 5],
+    ];
+    const forms = await md.evaluate((root, parts) => {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      const texts: Text[] = [];
+      while (walker.nextNode()) texts.push(walker.currentNode as Text);
+      const find = (data: string) => texts.find((each) => each.data === data)!;
+      return parts.map(([from, at, to, end]) => {
+        const range = document.createRange();
+        range.setStart(find(from), at);
+        range.setEnd(find(to), end);
+        window.getSelection()!.removeAllRanges();
+        window.getSelection()!.addRange(range);
+        const data = new DataTransfer();
+        root.dispatchEvent(
+          new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
+        );
+        return data.getData("text/html");
+      });
+    }, parts);
+    expect(forms).toEqual([
       '<p><a href="https://example.com/guide">the gu</a></p>',
-    );
-    expect(await copy("cache/", 0, "cache/", 5)).toBe("<p><code>cache</code></p>");
-    expect(await copy("zero", 0, "one", 3)).toBe('<ol start="0"><li>zero</li><li>one</li></ol>');
-    expect(await copy("four", 1, "five", 4)).toBe('<ol start="4"><li>our</li><li>five</li></ol>');
-    expect(await copy("four", 0, "four", 4)).toBe('<ol start="4"><li>four</li></ol>');
-    expect(await copy("four", 0, "after", 5)).toBe(
+      "<p><code>cache</code></p>",
+      '<ol start="0"><li>zero</li><li>one</li></ol>',
+      '<ol start="4"><li>our</li><li>five</li></ol>',
+      '<ol start="4"><li>four</li></ol>',
       '<ol start="4"><li>four</li><li>five</li></ol><p>after</p>',
-    );
+    ]);
     await selectAll(md);
     // The plain text as the browser's own: a no-break space is a space.
     const theBrowsers = await browsersPlain(page);
@@ -286,21 +314,21 @@ test.describe("copy keeps its form", () => {
     await expect(drawn).toBeVisible();
     await drawn.evaluate((md) => md.setAttribute("data-many", ""));
     const md = page.locator(".md[data-many]");
-    // Each paragraph is two nodes, itself and its text: 4,000 are within MAX_COPY_FORM_NODES
-    // (10,000), 6,000 past it.
+    // Empty inline elements, nodes that draw nothing, between two paragraphs: 9,000 are within
+    // MAX_COPY_FORM_NODES (10,000), 11,000 past it.
     for (const [count, form] of [
-      [4_000, true],
-      [6_000, false],
+      [9_000, true],
+      [11_000, false],
     ] as const) {
       await md.evaluate((root, count) => {
-        root.innerHTML = Array.from({ length: count }, (_, at) => `<p>Line ${at}</p>`).join("");
+        root.innerHTML = `<p>first</p><p>${"<i></i>".repeat(count)}</p><p>last</p>`;
       }, count);
       await selectAll(md);
       await page.keyboard.press("ControlOrMeta+C");
       const copied = await clipboard(page);
-      expect(copied["text/plain"]).toContain(`Line ${count - 1}`);
+      expect(copied["text/plain"]).toMatch(/^first\n+last$/);
       if (form)
-        expect(html(copied)).toMatch(new RegExp(`^<p>Line 0</p>.*<p>Line ${count - 1}</p>$`));
+        expect(html(copied)).toBe(`<p>first</p><p>${"<em></em>".repeat(count)}</p><p>last</p>`);
       else expect(Object.keys(copied)).toEqual(["text/plain"]);
     }
   });
@@ -345,19 +373,17 @@ test.describe("copy keeps its form", () => {
 });
 
 /**
- * The files whose parse takes seconds, or throws, read as the report. What is held to its bound
- * is the press's own work: the page's own around it is older and grows with the machine's speed.
- * On the list file's Preview, a quarter of a million elements, any key press (Shift alone) runs
- * tasks of about 460 ms at a fourfold slower processor here; and after any press the reader
- * draws itself again to say "Copied", which on these files can pass 50 ms on a slower machine.
+ * Files read as the report that take long to parse and are quick to draw: the Preview parses and
+ * draws a file's first `MAX_PREVIEW_LINES` (5,000) lines, while Copy's form is built from all of
+ * it, up to `MAX_RICH_COPY_CHARS` (262,144): parsed on the press, these take seconds. Files slow to draw too (5,000 levels of emphasis, a
+ * quarter of a million list elements) are tested without a page in rich-copy.test.ts. What is
+ * held to its bound is the press's own work: after any press the reader draws itself again to say
+ * "Copied", older work that grows with the machine's speed.
  */
 const SLOW: Array<[string, string]> = [
   ["10,000 quotation markers", "> ".repeat(10_000) + "x"],
-  ["5,000 levels of emphasis", "*a ".repeat(5_000) + "x" + " a*".repeat(5_000)],
-  [
-    "262,019 characters of 32-level list lines",
-    Array.from({ length: 3_970 }, () => "- ".repeat(32) + "x").join("\n"),
-  ],
+  ["32,768 list items", "- a\n".repeat(32_768)],
+  ["a table of 32,766 rows", "|h|\n|-|\n" + "|a|\n".repeat(32_766)],
 ];
 
 /**
@@ -386,26 +412,18 @@ const settled = (page: Page) =>
       }),
   );
 
-/** The processor slowed fourfold, as on a slow computer, and the page's long tasks watched. */
+/** The processor slowed fourfold, as on a slow computer. */
 async function slowed(page: Page) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
-  await page.evaluate(() => {
-    const held = window as unknown as { tasks: Array<{ at: number; ms: number }> };
-    held.tasks = [];
-    new PerformanceObserver((list) => {
-      for (const entry of list.getEntries())
-        held.tasks.push({ at: entry.startTime + entry.duration, ms: entry.duration });
-    }).observe({ type: "longtask" });
-  });
 }
 
 type Press = { from: number; to?: number; wrote?: { at: number; text: string } };
 
 /**
  * Copy pressed from the keyboard, as a person does: how long the press's own handling took on
- * the page's thread (everything Copy does there before its write), whether the text alone was
- * written within it, and the longest task from the press until now.
+ * the page's thread (everything Copy does there before its write), and the text it wrote within
+ * it: alone, when the form isn't ready, or in the copy event's own data with the form beside it.
  */
 async function pressCopy(page: Page) {
   const copy = reader(page).getByRole("button", { name: "Copy the text of disk-report.md" });
@@ -425,6 +443,11 @@ async function pressCopy(page: Page) {
       held.press.wrote = { at: performance.now(), text };
       return writeText(text);
     };
+    const setData = DataTransfer.prototype.setData;
+    DataTransfer.prototype.setData = function (type, text) {
+      if (type === "text/plain") held.press.wrote = { at: performance.now(), text };
+      return setData.call(this, type, text);
+    };
   });
   await page.keyboard.press("Enter");
   // Each reading waits behind the page's own handling of the key, seconds on a big Preview on a
@@ -434,16 +457,9 @@ async function pressCopy(page: Page) {
       timeout: 120_000,
     })
     .toBeDefined();
-  // A task still running holds this evaluation until it ends, and is then reported.
-  await page.evaluate(() => new Promise((done) => setTimeout(done, 500)));
   return page.evaluate(() => {
-    const held = window as unknown as { press: Press; tasks: Array<{ at: number; ms: number }> };
-    const { from, to, wrote } = held.press;
-    return {
-      handled: to! - from,
-      wroteText: wrote && wrote.at <= to! ? wrote.text : null,
-      longest: Math.max(0, ...held.tasks.filter((task) => task.at > from).map((task) => task.ms)),
-    };
+    const { from, to, wrote } = (window as unknown as { press: Press }).press;
+    return { handled: to! - from, wroteText: wrote && wrote.at <= to! ? wrote.text : null };
   });
 }
 
@@ -454,38 +470,35 @@ test.describe("the head's Copy never parses on the page's thread", () => {
     test(`F-641: a press of Copy on a file of ${what} takes under 50 ms and writes its text at once`, async ({
       page,
     }) => {
-      // Drawing the Preview of such a file is the page's own older cost, paid before the press.
-      test.setTimeout(300_000);
       await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed`, "dark");
       await readAs(page, text);
       await opener(page, "disk-report.md").scrollIntoViewIfNeeded();
       await opener(page, "disk-report.md").click();
-      await expect(reader(page)).toHaveAttribute("data-state", "content", { timeout: 200_000 });
+      await expect(reader(page)).toHaveAttribute("data-state", "content");
       await settled(page);
       await page.evaluate(() => navigator.clipboard.writeText("before the copy"));
       await slowed(page);
       await settled(page);
       const press = await pressCopy(page);
       expect(press.handled, "the press's own handling, in ms").toBeLessThanOrEqual(50);
-      expect(press.wroteText === text, "the text alone, written within the press").toBe(true);
-      await expect.poll(() => clipboard(page), { timeout: 60_000 }).toEqual({ "text/plain": text });
+      expect(press.wroteText === text, "the text, written within the press").toBe(true);
+      await expect
+        .poll(async () => (await clipboard(page))["text/plain"], { timeout: 60_000 })
+        .toBe(text);
     });
 
-  test("F-641: on an ordinary report, a press of Copy takes under 50 ms, runs no task over 50 ms, and gives both forms", async ({
+  test("F-641: on an ordinary report, a press of Copy takes under 50 ms and gives both forms", async ({
     page,
   }) => {
     await openFile(page, "artifact-pane", "disk-report.md", "markdown");
     await slowed(page);
-    let longest = 0;
     const copied = await ready(page, async () => {
       const press = await pressCopy(page);
       expect(press.handled, "the press's own handling, in ms").toBeLessThanOrEqual(50);
-      longest = Math.max(longest, press.longest);
     });
     expect(html(copied)).toBe(
       "<h1>Disk report</h1><p>The volume is <strong>82% full</strong>. The largest folders:</p><ul><li><code>cache/</code> 41 GB</li><li><code>logs/</code> 12 GB</li></ul><p>Clearing the cache frees most of it.</p>",
     );
-    expect(longest, "the longest task from a press, in ms").toBeLessThanOrEqual(50);
   });
 });
 

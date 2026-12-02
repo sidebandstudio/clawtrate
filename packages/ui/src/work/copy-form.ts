@@ -28,13 +28,23 @@ export function buildInWorker(
   );
 }
 
+/** A form built, and the text it was built from. */
+export type KeptForm = { text: string; html: string | null };
+
+/**
+ * What a press of Copy puts beside `copied`: the form kept, when it was built from exactly that
+ * text; otherwise none. It compares; it never builds.
+ */
+export const formFor = (kept: KeptForm | null, copied: string): string | null =>
+  kept?.text === copied ? kept.html : null;
+
 /**
  * The open Markdown file's clean form, built from `text` once it is open (null: none wanted):
  * the returned function gives it for the text a press copies, when it is ready for exactly that
  * text, and null otherwise. A new text, or none, drops the form kept and ends a build under way.
  */
 export function useCopyForm(text: string | null): (copied: string) => string | null {
-  const kept = useRef<{ text: string; html: string | null } | null>(null);
+  const kept = useRef<KeptForm | null>(null);
   useEffect(() => {
     kept.current = null;
     if (text === null) return;
@@ -47,5 +57,5 @@ export function useCopyForm(text: string | null): (copied: string) => string | n
       kept.current = null;
     };
   }, [text]);
-  return useCallback((copied) => (kept.current?.text === copied ? kept.current.html : null), []);
+  return useCallback((copied) => formFor(kept.current, copied), []);
 }
