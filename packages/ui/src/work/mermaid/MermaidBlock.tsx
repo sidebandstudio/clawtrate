@@ -17,6 +17,8 @@ import { PictureViewer } from "../../PictureViewer.tsx";
 import { ReplyCodeBlock } from "../CodeBlock.tsx";
 import { readInWorker, type OfficeWorker } from "../docx/worker.ts";
 import type { DiagramAnswer } from "./diagram.ts";
+import { checkedPie, usePieInspect } from "./PieInspect.tsx";
+import type { PieData } from "./pie.ts";
 import type { Colours } from "./svg.ts";
 import { MERMAID_WORDS } from "./words.ts";
 import "./mermaid.css";
@@ -44,6 +46,14 @@ const TOKENS: Record<keyof Colours, string> = {
   noteLine: "--accent-line",
   accent: "--accent",
   onAccent: "--bg",
+  chart1: "--chart-1",
+  chart2: "--chart-2",
+  chart3: "--chart-3",
+  chart4: "--chart-4",
+  chart5: "--chart-5",
+  chart6: "--chart-6",
+  chart7: "--chart-7",
+  chart8: "--chart-8",
 };
 
 /** The app's colours as `rgb()` values, read through a probe that uses each token. */
@@ -81,7 +91,15 @@ function useColours(): string {
 }
 
 type Drawn =
-  | { status: "drawn"; url: string; width: number; label: string }
+  | {
+      status: "drawn";
+      url: string;
+      width: number;
+      height: number;
+      label: string;
+      /** A pie chart's slices, read by keyboard; nothing for the other kinds. */
+      pie: PieData | null;
+    }
   | { status: "refused"; why: string };
 
 /** What a read in the worker comes to: a picture, or the sentence for why there is none. */
@@ -123,9 +141,20 @@ export async function drawInWorker(
     !answer.svg.startsWith("<svg ")
   )
     return { status: "refused", why: MERMAID_WORDS.why.bound };
+  // A pie's slices only as a pie's are: else the picture is refused with them.
+  const pie = answer.pie === undefined ? null : checkedPie(answer.pie, answer.width, answer.height);
+  if (answer.pie !== undefined && pie === null)
+    return { status: "refused", why: MERMAID_WORDS.why.bound };
   // Its own picture, as it was made: a picture only, which an `<img>` never runs or loads from.
   const url = `data:image/svg+xml;base64,${toBase64(new TextEncoder().encode(answer.svg))}`;
-  return { status: "drawn", url, width: answer.width, label: answer.label };
+  return {
+    status: "drawn",
+    url,
+    width: answer.width,
+    height: answer.height,
+    label: answer.label,
+    pie,
+  };
 }
 
 /**
@@ -173,6 +202,14 @@ export default function MermaidBlock({ source, index }: { source: string; index:
     />
   );
 
+  // A pie's slices, read by keyboard on its picture.
+  const pictured = early === null && drawn?.key === key ? drawn.result : null;
+  const inspect = usePieInspect(
+    pictured?.status === "drawn" ? pictured.pie : null,
+    pictured?.status === "drawn" ? pictured.width : 0,
+    pictured?.status === "drawn" ? pictured.height : 0,
+  );
+
   if (early !== null) return <Refused why={early} source={source} />;
   const result = drawn?.key === key ? drawn.result : null;
   if (result === null)
@@ -201,9 +238,12 @@ export default function MermaidBlock({ source, index }: { source: string; index:
         title={MERMAID_WORDS.openLarger}
         style={{ width: result.width, minWidth: Math.round(result.width * LEAST_SCALE) }}
         onClick={() => setShown({ url: result.url, label: result.label })}
+        {...inspect.button}
       >
         <img src={result.url} alt={result.label} />
+        {inspect.mark}
       </button>
+      {inspect.values}
       <details className="md-diagram-source">
         <summary>{MERMAID_WORDS.source}</summary>
         <ReplyCodeBlock text={source} language="mermaid" />

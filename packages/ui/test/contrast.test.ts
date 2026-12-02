@@ -97,11 +97,18 @@ describe("text contrast (C6)", () => {
 
   // A chart's series (F-640) are marks, not text: each reaches 3:1 on the chart's own surface and
   // on the pane its legend sits on, in each theme, the system's light included; and no two are one.
+  // Past four (a pie's slices, F-639), the same four a lightness step apart: each of the second
+  // four is told from its own first by a contrast of 1.5:1 or more, besides its number.
   const charts = { ...themes, system: block(':root[data-theme="system"]') };
   for (const [name, tokens] of Object.entries(charts)) {
-    it(`${name} chart series reach 3:1 on the chart and the pane, and are four colours`, () => {
-      const series = [1, 2, 3, 4].map((at) => tokens[`chart-${at}`]!);
-      expect(new Set(series).size).toBe(4);
+    it(`${name} chart series reach 3:1 on the chart and the pane, and are eight colours, the second four a step from the first`, () => {
+      const series = [1, 2, 3, 4, 5, 6, 7, 8].map((at) => tokens[`chart-${at}`]!);
+      expect(new Set(series).size).toBe(8);
+      for (let at = 0; at < 4; at += 1)
+        expect(
+          contrast(parse(series[at]!, [0, 0, 0]), parse(series[at + 4]!, [0, 0, 0])),
+          `chart-${at + 5} from chart-${at + 1}`,
+        ).toBeGreaterThanOrEqual(1.5);
       for (const surface of ["bg-bubble", "bg-pane"]) {
         const ground = parse(tokens[surface]!, [0, 0, 0]);
         for (const [at, color] of series.entries())
