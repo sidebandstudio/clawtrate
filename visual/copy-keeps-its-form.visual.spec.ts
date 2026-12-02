@@ -57,6 +57,32 @@ function clean(form: string) {
   expect(form).not.toMatch(/rgb\(|font-family|class=|style=|<img|<span|<div|<button/);
 }
 
+/** Press until a press gives both forms, then what it gave. */
+async function ready(page: Page, press: () => Promise<void>) {
+  let copied: Record<string, string> = {};
+  await expect
+    .poll(
+      async () => {
+        await press();
+        copied = await clipboard(page);
+        return Object.keys(copied).sort();
+      },
+      { timeout: 15_000 },
+    )
+    .toEqual(["text/html", "text/plain"]);
+  return copied;
+}
+
+/** The report's bytes read as `text` instead, when it is opened next. */
+const readAs = (page: Page, text: string) =>
+  page.evaluate((text) => {
+    const decode = TextDecoder.prototype.decode;
+    TextDecoder.prototype.decode = function (...args) {
+      const read = decode.apply(this, args);
+      return read.startsWith("# Disk report") ? text : read;
+    };
+  }, text);
+
 async function openFile(page: Page, scene: string, name: string, body: string) {
   await openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed`, "dark");
   await opener(page, name).scrollIntoViewIfNeeded();
@@ -74,8 +100,10 @@ test.describe("copy keeps its form", () => {
     await openFile(page, "artifact-pane", "disk-report.md", "markdown");
     const source =
       "# Disk report\n\nThe volume is **82% full**. The largest folders:\n\n- `cache/` 41 GB\n- `logs/` 12 GB\n\nClearing the cache frees most of it.\n";
-    await reader(page).getByRole("button", { name: "Copy the text of disk-report.md" }).click();
-    const copied = await clipboard(page);
+    // The form is built off the page's thread once the file is open; a press before it is ready
+    // copies the text alone.
+    const copy = reader(page).getByRole("button", { name: "Copy the text of disk-report.md" });
+    const copied = await ready(page, () => copy.click());
     expect(Object.keys(copied).sort()).toEqual(["text/html", "text/plain"]);
     expect(copied["text/plain"]).toBe(source);
     expect(html(copied)).toBe(
@@ -175,13 +203,7 @@ test.describe("copy keeps its form", () => {
     await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed`, "dark");
     // The report's bytes read as a text of 10,000 quotation markers: parsed, it throws.
     const deep = "> ".repeat(10_000) + "x";
-    await page.evaluate((deep) => {
-      const decode = TextDecoder.prototype.decode;
-      TextDecoder.prototype.decode = function (...args) {
-        const text = decode.apply(this, args);
-        return text.startsWith("# Disk report") ? deep : text;
-      };
-    }, deep);
+    await readAs(page, deep);
     await opener(page, "disk-report.md").scrollIntoViewIfNeeded();
     await opener(page, "disk-report.md").click();
     await expect(reader(page)).toHaveAttribute("data-body", "markdown");
@@ -248,6 +270,33 @@ test.describe("copy keeps its form", () => {
     );
   });
 
+  test("F-641: a selection of more nodes than a form is built from copies as its text alone, counted before anything is copied", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=artifact-diagram&${OTTO_DISK}&panel=closed`, "dark");
+    const drawn = page.locator(".msg-unit .md").filter({ hasText: "Like this:" });
+    await expect(drawn).toBeVisible();
+    await drawn.evaluate((md) => md.setAttribute("data-many", ""));
+    const md = page.locator(".md[data-many]");
+    // Each paragraph is two nodes, itself and its text: 4,000 are within MAX_COPY_FORM_NODES
+    // (10,000), 6,000 past it.
+    for (const [count, form] of [
+      [4_000, true],
+      [6_000, false],
+    ] as const) {
+      await md.evaluate((root, count) => {
+        root.innerHTML = Array.from({ length: count }, (_, at) => `<p>Line ${at}</p>`).join("");
+      }, count);
+      await selectAll(md);
+      await page.keyboard.press("ControlOrMeta+C");
+      const copied = await clipboard(page);
+      expect(copied["text/plain"]).toContain(`Line ${count - 1}`);
+      if (form)
+        expect(html(copied)).toMatch(new RegExp(`^<p>Line 0</p>.*<p>Line ${count - 1}</p>$`));
+      else expect(Object.keys(copied)).toEqual(["text/plain"]);
+    }
+  });
+
   test("F-636 F-641: cells copied are their tab-separated text as ever and a table beside it", async ({
     page,
   }) => {
@@ -273,6 +322,122 @@ test.describe("copy keeps its form", () => {
     expect(html(copied)).toBe(
       `<table><tbody>${rows.map((row) => `<tr>${row.map((each) => `<td>${each}</td>`).join("")}</tr>`).join("")}</tbody></table>`,
     );
+  });
+});
+
+/**
+ * The files whose parse takes seconds, or throws, read as the report, and whether the page shows
+ * them quietly: on the list file's Preview, a quarter of a million elements, the page's own
+ * handling of any key press (Shift alone) takes about 460 ms at a fourfold slower processor, so
+ * there the press's own work is what is held to its bound.
+ */
+const SLOW: Array<[string, string, boolean]> = [
+  ["10,000 quotation markers", "> ".repeat(10_000) + "x", true],
+  ["5,000 levels of emphasis", "*a ".repeat(5_000) + "x" + " a*".repeat(5_000), true],
+  [
+    "262,019 characters of 32-level list lines",
+    Array.from({ length: 3_970 }, () => "- ".repeat(32) + "x").join("\n"),
+    false,
+  ],
+];
+
+/** The processor slowed fourfold, as on a slow computer, and the page's long tasks watched. */
+async function slowed(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+  await page.evaluate(() => {
+    const held = window as unknown as { tasks: Array<{ at: number; ms: number }> };
+    held.tasks = [];
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries())
+        held.tasks.push({ at: entry.startTime + entry.duration, ms: entry.duration });
+    }).observe({ type: "longtask" });
+  });
+}
+
+type Press = { from: number; to?: number; wrote?: { at: number; text: string } };
+
+/**
+ * Copy pressed from the keyboard, as a person does: how long the press's own handling took on
+ * the page's thread (everything Copy does there before its write), whether the text alone was
+ * written within it, and the longest task from the press until now.
+ */
+async function pressCopy(page: Page) {
+  const copy = reader(page).getByRole("button", { name: "Copy the text of disk-report.md" });
+  await copy.focus();
+  await page.evaluate(() => {
+    const held = window as unknown as { press: Press; watched?: boolean };
+    held.press = { from: Infinity };
+    if (held.watched) return;
+    held.watched = true;
+    window.addEventListener("click", () => (held.press.from = performance.now()), {
+      capture: true,
+    });
+    window.addEventListener("click", () => (held.press.to = performance.now()));
+    const clipboard = navigator.clipboard;
+    const writeText = clipboard.writeText.bind(clipboard);
+    clipboard.writeText = (text) => {
+      held.press.wrote = { at: performance.now(), text };
+      return writeText(text);
+    };
+  });
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { press: Press }).press.to))
+    .toBeDefined();
+  // A task still running holds this evaluation until it ends, and is then reported.
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 500)));
+  return page.evaluate(() => {
+    const held = window as unknown as { press: Press; tasks: Array<{ at: number; ms: number }> };
+    const { from, to, wrote } = held.press;
+    return {
+      handled: to! - from,
+      wroteText: wrote && wrote.at <= to! ? wrote.text : null,
+      longest: Math.max(0, ...held.tasks.filter((task) => task.at > from).map((task) => task.ms)),
+    };
+  });
+}
+
+test.describe("the head's Copy never parses on the page's thread", () => {
+  test.use({ ...contextFor(WIDE, "dark"), permissions: ["clipboard-read", "clipboard-write"] });
+
+  for (const [what, text, quiet] of SLOW)
+    test(`F-641: a press of Copy on a file of ${what} takes under 50 ms and writes its text at once`, async ({
+      page,
+    }) => {
+      // Drawing the Preview of such a file is the page's own older cost, paid before the press.
+      test.setTimeout(300_000);
+      await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed`, "dark");
+      await readAs(page, text);
+      await opener(page, "disk-report.md").scrollIntoViewIfNeeded();
+      await opener(page, "disk-report.md").click();
+      await expect(reader(page)).toHaveAttribute("data-state", "content", { timeout: 200_000 });
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done(null))));
+      await page.evaluate(() => navigator.clipboard.writeText("before the copy"));
+      await slowed(page);
+      const press = await pressCopy(page);
+      expect(press.handled, "the press's own handling, in ms").toBeLessThanOrEqual(50);
+      expect(press.wroteText === text, "the text alone, written within the press").toBe(true);
+      if (quiet)
+        expect(press.longest, "the longest task from the press, in ms").toBeLessThanOrEqual(50);
+      await expect.poll(() => clipboard(page), { timeout: 60_000 }).toEqual({ "text/plain": text });
+    });
+
+  test("F-641: on an ordinary report, a press of Copy takes under 50 ms, runs no task over 50 ms, and gives both forms", async ({
+    page,
+  }) => {
+    await openFile(page, "artifact-pane", "disk-report.md", "markdown");
+    await slowed(page);
+    let longest = 0;
+    const copied = await ready(page, async () => {
+      const press = await pressCopy(page);
+      expect(press.handled, "the press's own handling, in ms").toBeLessThanOrEqual(50);
+      longest = Math.max(longest, press.longest);
+    });
+    expect(html(copied)).toBe(
+      "<h1>Disk report</h1><p>The volume is <strong>82% full</strong>. The largest folders:</p><ul><li><code>cache/</code> 41 GB</li><li><code>logs/</code> 12 GB</li></ul><p>Clearing the cache frees most of it.</p>",
+    );
+    expect(longest, "the longest task from a press, in ms").toBeLessThanOrEqual(50);
   });
 });
 

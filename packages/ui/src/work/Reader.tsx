@@ -18,11 +18,11 @@ import {
 } from "@clawtrate/core";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { copyText, selectContents } from "../clipboard.ts";
-import { htmlOfMarkdown } from "../rich-copy.ts";
 import { clockTime, stampTime } from "../format.ts";
 import { BackIcon, CopyIcon, DownloadIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { collect, isShown, type Shown } from "./content.ts";
+import { useCopyForm } from "./copy-form.ts";
 import { downloadBytes } from "./download.ts";
 import type { Line } from "./highlight.ts";
 import { formatSize, limitSentence, shownFolder } from "./files-format.ts";
@@ -234,11 +234,14 @@ export function Reader({
   });
 
   const facts = shown?.facts ?? (outcome && "facts" in outcome ? outcome.facts : null);
+  // A Markdown file's clean form for Copy, built off the page's thread once it is open.
+  const copyForm = useCopyForm(isMarkdown(name) ? (shown?.text ?? null) : null);
 
   const copy = async () => {
     if (!shown?.text) return;
-    // A Markdown file in Preview: its clean form beside its text, so a paste keeps its form.
-    const html = isMarkdown(name) && current === "preview" ? htmlOfMarkdown(shown.text) : null;
+    // A Markdown file in Preview: its clean form beside its text, so a paste keeps its form, when
+    // it is ready; the press never waits for it.
+    const html = isMarkdown(name) && current === "preview" ? copyForm(shown.text) : null;
     const result = await copyText(shown.text, html);
     if (result === "copied") {
       setActionNote(null);

@@ -3,10 +3,12 @@
 // nothing else; its bound; and the clipboard given both forms, or the plain text exactly as ever.
 // A selection's form is built from what the reader drew, so a browser proves it
 // (visual/copy-keeps-its-form.visual.spec.ts).
-import { MAX_COPY_HTML_CHARS } from "@clawtrate/core";
+import { MAX_COPY_BUILD_MS, MAX_COPY_FORM_MS, MAX_COPY_HTML_CHARS } from "@clawtrate/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { copyText } from "../src/clipboard.ts";
 import type * as Chart from "../src/work/chart.ts";
+import { buildInWorker } from "../src/work/copy-form.ts";
+import type { OfficeWorker } from "../src/work/docx/worker.ts";
 import {
   htmlOfMarkdown,
   htmlOfSelection,
@@ -175,10 +177,13 @@ describe("a Markdown file nested deeper than the preview draws", () => {
 
 describe("the clean form's own bound", () => {
   it("F-641: a clean form longer than one copy carries is none, and the copy is its plain text", () => {
-    // A table of one cell is 48 characters of markup around the cell's text.
+    // A table of one cell is 48 characters of markup around the cell's text. The clock held
+    // still, so only this bound, not the build's time, decides.
     const at = "a".repeat(MAX_COPY_HTML_CHARS - 48);
+    const still = vi.spyOn(performance, "now").mockReturnValue(0);
     expect(htmlTable(null, [[at]])).toHaveLength(MAX_COPY_HTML_CHARS);
     expect(htmlTable(null, [[`${at}a`]])).toBeNull();
+    still.mockRestore();
     // A table of many small cells: its source within what is read, its form past what is carried.
     const rows = Array.from({ length: 56_000 }, () => "|a|").join("\n");
     const source = `|h|\n|-|\n${rows}`;
@@ -321,5 +326,102 @@ describe("the clipboard", () => {
     expect(Object.keys(given.items!).sort()).toEqual(["text/html", "text/plain"]);
     expect(await given.items!["text/plain"]!.text()).toBe("# Disk report");
     expect(await given.items!["text/html"]!.text()).toBe("<h1>Disk report</h1>");
+  });
+});
+
+describe("the head's Copy's form, built off the page's thread", () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** A worker that answers as told, and says whether it was ended. */
+  function worker(answer: (text: string) => { ok: boolean; doc?: string | null } | "never") {
+    const seen = { made: 0, ended: 0, text: "" };
+    const make = (): OfficeWorker<string | null> => {
+      seen.made += 1;
+      const stand: OfficeWorker<string | null> = {
+        onmessage: null,
+        onmessageerror: null,
+        onerror: null,
+        postMessage(message) {
+          seen.text = new TextDecoder().decode(message);
+          const said = answer(seen.text);
+          if (said !== "never")
+            queueMicrotask(() =>
+              stand.onmessage?.({ data: said } as MessageEvent<{
+                ok: boolean;
+                doc?: string | null;
+              }>),
+            );
+        },
+        terminate: () => void (seen.ended += 1),
+      };
+      return stand;
+    };
+    return { make, seen };
+  }
+
+  it("F-641: is the worker's answer for the text, and the worker is ended", async () => {
+    const { make, seen } = worker((text) => ({ ok: true, doc: htmlOfMarkdown(text) }));
+    expect(await buildInWorker("# Disk report", () => true, make)).toBe("<h1>Disk report</h1>");
+    expect(seen).toEqual({ made: 1, ended: 1, text: "# Disk report" });
+  });
+
+  it("F-641: is none when the worker fails, has no form, or passes its deadline, and the worker is ended", async () => {
+    for (const said of [{ ok: false }, { ok: true, doc: null }]) {
+      const { make, seen } = worker(() => said);
+      expect(await buildInWorker("# Disk report", () => true, make)).toBeNull();
+      expect(seen.ended).toBe(1);
+    }
+    vi.useFakeTimers();
+    const { make, seen } = worker(() => "never");
+    const form = buildInWorker("# Disk report", () => true, make);
+    await vi.advanceTimersByTimeAsync(MAX_COPY_FORM_MS - 1);
+    expect(seen.ended).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await form).toBeNull();
+    expect(seen.ended).toBe(1);
+  });
+
+  it("F-641: past the length the preview is parsed at, no worker is started", async () => {
+    const { make, seen } = worker(() => ({ ok: true, doc: "<p>x</p>" }));
+    expect(await buildInWorker("a".repeat(MAX_RICH_COPY_CHARS + 1), () => true, make)).toBeNull();
+    expect(seen.made).toBe(0);
+  });
+});
+
+describe("a clean form built on the page's thread", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("F-641: a table's cells' form taking longer than its time is none, and the copy is its text", async () => {
+    const rows = Array.from({ length: 100 }, (_, at) => [`row ${at}`, "2"]);
+    expect(htmlTable(null, rows)).toMatch(/^<table>/);
+    // A clock that moves on by a millisecond each time it is read.
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => (now += 1));
+    expect(htmlTable(null, rows.slice(0, MAX_COPY_BUILD_MS - 2))).toMatch(/^<table>/);
+    expect(htmlTable(null, rows)).toBeNull();
+  });
+
+  it("F-641: a selection's form taking longer than its time is none, and the copy is its text", () => {
+    // A selected part of 100 paragraphs, as the page's nodes give them.
+    const paragraph = (at: number) => {
+      const text = { nodeType: 3, textContent: `Line ${at}`, parentNode: null };
+      return {
+        nodeType: 1,
+        tagName: "P",
+        getAttribute: () => null,
+        hasAttribute: () => false,
+        classList: { contains: () => false },
+        childNodes: [text],
+      };
+    };
+    const part = (count: number) => {
+      const childNodes = Array.from({ length: count }, (_, at) => paragraph(at));
+      return { nodeType: 11, firstChild: childNodes[0], childNodes } as unknown as DocumentFragment;
+    };
+    expect(htmlOfSelection(part(100), "Line")).toMatch(/^<p>Line 0<\/p>/);
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => (now += 1));
+    expect(htmlOfSelection(part(MAX_COPY_BUILD_MS - 2), "Line")).toMatch(/^<p>Line 0<\/p>/);
+    expect(htmlOfSelection(part(100), "Line")).toBeNull();
   });
 });

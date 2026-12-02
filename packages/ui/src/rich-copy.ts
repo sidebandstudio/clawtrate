@@ -8,7 +8,13 @@
 // picture becomes its text alternative, a diagram its source as code. A character that would turn
 // the direction of what follows is written as its code (`⟨U+202E⟩`), as the app shows it.
 
-import { MAX_COPY_HTML_CHARS, MAX_MARKDOWN_NESTING, MAX_PREVIEW_CHARS } from "@clawtrate/core";
+import {
+  MAX_COPY_BUILD_MS,
+  MAX_COPY_FORM_NODES,
+  MAX_COPY_HTML_CHARS,
+  MAX_MARKDOWN_NESTING,
+  MAX_PREVIEW_CHARS,
+} from "@clawtrate/core";
 import type { Nodes, Parent, Root } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
@@ -22,16 +28,28 @@ import { shownText } from "./work/chart.ts";
  */
 export const MAX_RICH_COPY_CHARS = MAX_PREVIEW_CHARS;
 
+/** When a build on the page's thread must be done by (`performance.now()`), while one runs. */
+let until = Infinity;
+
+/** Stop a build on the page's thread that has run past its time. */
+function inTime() {
+  if (performance.now() > until) throw new Error("past its time");
+}
+
 /**
- * A clean form as built, or null when building it fails or it is longer than one copy carries
- * (`MAX_COPY_HTML_CHARS`): a copy is then its plain text alone, as ever. Copy never fails for it.
+ * A clean form as built, or null when building it fails, takes longer than `ms`, or is longer
+ * than one copy carries (`MAX_COPY_HTML_CHARS`): a copy is then its plain text alone, as ever.
+ * Copy never fails for it.
  */
-function built(build: () => string): string | null {
+function built(build: () => string, ms = Infinity): string | null {
+  until = performance.now() + ms;
   try {
     const html = build();
     return html.length > MAX_COPY_HTML_CHARS ? null : html;
   } catch {
     return null;
+  } finally {
+    until = Infinity;
   }
 }
 
@@ -274,6 +292,7 @@ function fromDom(node: Node, inCell = false): string {
   if (node.nodeType === FRAGMENT)
     return [...node.childNodes].map((child) => fromDom(child, inCell)).join("");
   if (!isElement(node) || hidden(node)) return "";
+  inTime();
   const name = node.tagName.toUpperCase();
   const inner = () => [...node.childNodes].map((child) => fromDom(child, inCell)).join("");
   // A picture is its text alternative. (A diagram's picture is in a button, never copied; its
@@ -348,8 +367,8 @@ export function plainOfSelection(selection: Selection): string {
 
 /**
  * A selected part of rendered Markdown's clean form: its plain kinds as the reader drew them,
- * or null past `MAX_RICH_COPY_CHARS` of plain text, or when building it fails. `within`: the
- * selection's range in the page and the rendered Markdown's box.
+ * or null past `MAX_RICH_COPY_CHARS` of plain text, past `MAX_COPY_BUILD_MS`, or when building it
+ * fails. `within`: the selection's range in the page and the rendered Markdown's box.
  */
 export function htmlOfSelection(
   fragment: DocumentFragment,
@@ -390,7 +409,38 @@ export function htmlOfSelection(
       else if (KINDS[name]) html = tag(KINDS[name], html);
     }
     return html;
-  });
+  }, MAX_COPY_BUILD_MS);
+}
+
+/**
+ * The clean form of what a range selects in rendered Markdown (`root`): none for a selection of
+ * more than `MAX_COPY_FORM_NODES` nodes, counted before anything is copied, so the copy that is
+ * built stays within its time; otherwise as `htmlOfSelection`.
+ */
+export function formOfSelection(range: Range, plain: string, root: Node): string | null {
+  if (plain.length > MAX_RICH_COPY_CHARS) return null;
+  const { startContainer, startOffset } = range;
+  const start =
+    startContainer.nodeType === TEXT
+      ? startContainer
+      : (startContainer.childNodes[startOffset] ?? startContainer);
+  // Where it ends: its last node, or the first node after it. Each is found once, so the count
+  // costs a step a node.
+  const { endContainer, endOffset } = range;
+  let last: Node | null = null;
+  let after: Node | null = null;
+  if (endContainer.nodeType === TEXT || !endContainer.hasChildNodes()) last = endContainer;
+  else if (endOffset < endContainer.childNodes.length) after = endContainer.childNodes[endOffset]!;
+  else for (last = endContainer; last.lastChild;) last = last.lastChild;
+  const walker = root.ownerDocument!.createTreeWalker(range.commonAncestorContainer);
+  walker.currentNode = start;
+  let count = 0;
+  for (let node: Node | null = start; node && node !== after; node = walker.nextNode()) {
+    count += 1;
+    if (count > MAX_COPY_FORM_NODES) return null;
+    if (node === last) break;
+  }
+  return htmlOfSelection(range.cloneContents(), plain, { range, root });
 }
 
 // From a table's cells ---------------------------------------------------------------------
@@ -399,17 +449,21 @@ export function htmlOfSelection(
 const cellOf = (cell: string) => textOf(cell).replace(/\r\n|\r|\n/g, "<br>");
 
 /**
- * Cells as a table, a heading row first when there is one; null past `MAX_COPY_HTML_CHARS`, or
- * when building it fails.
+ * Cells as a table, a heading row first when there is one; null past `MAX_COPY_HTML_CHARS`, past
+ * `MAX_COPY_BUILD_MS`, or when building it fails.
  */
 export function htmlTable(head: string[] | null, rows: string[][]): string | null {
-  const row = (cells: string[], cell: "th" | "td") =>
-    tag("tr", cells.map((each) => tag(cell, cellOf(each))).join(""));
-  return built(() =>
-    tag(
-      "table",
-      (head ? tag("thead", row(head, "th")) : "") +
-        tag("tbody", rows.map((each) => row(each, "td")).join("")),
-    ),
+  const row = (cells: string[], cell: "th" | "td") => {
+    inTime();
+    return tag("tr", cells.map((each) => tag(cell, cellOf(each))).join(""));
+  };
+  return built(
+    () =>
+      tag(
+        "table",
+        (head ? tag("thead", row(head, "th")) : "") +
+          tag("tbody", rows.map((each) => row(each, "td")).join("")),
+      ),
+    MAX_COPY_BUILD_MS,
   );
 }

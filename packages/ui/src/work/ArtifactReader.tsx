@@ -28,7 +28,6 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { copyText, selectContents } from "../clipboard.ts";
-import { htmlOfMarkdown } from "../rich-copy.ts";
 import { stampTime } from "../format.ts";
 import { OpenablePicture, type PicturePlace } from "../PictureViewer.tsx";
 import { reopenedView } from "../zoom.ts";
@@ -60,6 +59,7 @@ import {
 } from "./artifact.ts";
 import type { ArtifactBody, Kind, Preview } from "./artifact.ts";
 import { collectBytes } from "./content.ts";
+import { useCopyForm } from "./copy-form.ts";
 import { downloadBytes } from "./download.ts";
 import { useAskAboutThis } from "./ask-about-this.tsx";
 import { AskCells } from "./cells-quote.ts";
@@ -355,6 +355,8 @@ export function ArtifactReader({
   const [actionNote, setActionNote] = useState<string | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const content = phase.status === "content" ? phase : null;
+  // A Markdown file's clean form for Copy, built off the page's thread once it is open.
+  const copyForm = useCopyForm(content?.body === "markdown" ? content.text : null);
   // A PDF's zoom: Fit width until the person chooses another, and the scale it draws at.
   const [zoom, setZoom] = useState<Zoom>("fit");
   const [scale, setScale] = useState(1);
@@ -475,9 +477,9 @@ export function ArtifactReader({
 
   const copy = async () => {
     if (content?.text == null) return;
-    // A Markdown file in Preview: its clean form beside its text, so a paste keeps its form.
-    const html =
-      content.body === "markdown" && view === "preview" ? htmlOfMarkdown(content.text) : null;
+    // A Markdown file in Preview: its clean form beside its text, so a paste keeps its form, when
+    // it is ready; the press never waits for it.
+    const html = content.body === "markdown" && view === "preview" ? copyForm(content.text) : null;
     const result = await copyText(content.text, html);
     if (result === "copied") {
       setActionNote(null);

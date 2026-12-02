@@ -2,7 +2,7 @@ import { Component, lazy, memo, Suspense, useEffect, type ReactNode } from "reac
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ReplyCodeBlock } from "./work/CodeBlock.tsx";
-import { htmlOfSelection, plainOfSelection } from "./rich-copy.ts";
+import { formOfSelection, plainOfSelection } from "./rich-copy.ts";
 import { MERMAID_WORDS } from "./work/mermaid/words.ts";
 
 // A diagram's reader, loaded only when a document has one (F-639).
@@ -134,7 +134,7 @@ function copyClean(event: ClipboardEvent) {
   let html: string | null;
   try {
     plain = plainOfSelection(selection);
-    html = htmlOfSelection(range.cloneContents(), plain, { range, root: md });
+    html = formOfSelection(range, plain, md);
   } catch {
     // Anything here failing leaves the copy the browser's own.
     return;

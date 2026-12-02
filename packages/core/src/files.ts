@@ -604,6 +604,18 @@ export const MAX_COPY_CELLS = 50_000;
  * in characters: past it, the copy is its plain text alone.
  */
 export const MAX_COPY_HTML_CHARS = 1_048_576;
+/**
+ * How long the worker that builds a Markdown file's clean form for the head's Copy may take, in
+ * milliseconds: past it, the file copies as its text alone.
+ */
+export const MAX_COPY_FORM_MS = 5_000;
+/**
+ * How long building a selection's or a table's cells' clean form may take on the page's thread, in
+ * milliseconds: past it, the copy is its text alone.
+ */
+export const MAX_COPY_BUILD_MS = 25;
+/** The most nodes a selection's clean form is built from, counted before it is copied. */
+export const MAX_COPY_FORM_NODES = 10_000;
 /** The deepest nesting of a handed-over JSON file the pane formats; deeper, it shows its source. */
 export const MAX_JSON_NESTING = 64;
 /** The most of a task's handed-over files the Files tab lists ("Sent in chat"), newest first. */
