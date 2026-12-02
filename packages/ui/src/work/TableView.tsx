@@ -195,7 +195,6 @@ export function TableView({
   };
   const select = (next: CellRange | null) => {
     setRange(next);
-    setAskNote(null);
     setSaid(next ? `${rangeWords(next)} selected` : "");
   };
 
@@ -212,7 +211,9 @@ export function TableView({
   // "Ask about this" (#1370): the selected cells as a passage above the message field, where the
   // reader offers it.
   const askCells = useContext(AskCells);
-  const [askNote, setAskNote] = useState<string | null>(null);
+  // At the bound, the sentence that says so, for the range it was said for: any other range,
+  // however it was made, drops it.
+  const [askNote, setAskNote] = useState<{ range: CellRange; words: string } | null>(null);
   const askRange = () => {
     if (!range || !askCells) return;
     const quote = cellsQuote({
@@ -226,7 +227,7 @@ export function TableView({
     });
     if (!quote) return;
     const result = askCells.ask(quote);
-    if (result === "full") setAskNote(ASK_WORDS.full);
+    if (result === "full") setAskNote({ range, words: ASK_WORDS.full });
     else if (result === "added") select(null);
   };
   const copyMarkdown = () => {
@@ -542,9 +543,9 @@ export function TableView({
                 {ASK_WORDS.action}
               </button>
             )}
-            {askNote && (
+            {askNote?.range === range && (
               // Said aloud by the reader's own action; here it stays in sight.
-              <span data-testid="ask-cells-note">{askNote}</span>
+              <span data-testid="ask-cells-note">{askNote.words}</span>
             )}
           </div>
         )}

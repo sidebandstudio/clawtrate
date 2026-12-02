@@ -110,8 +110,10 @@ for (const size of [WIDE, PHONE]) {
     }) => {
       await openWriting(page);
       await show(page, "trail-log.csv");
-      // A formula and markup among them: both go as the text they are.
-      await drag(page, [3, 4], [5, 5]);
+      // A formula and markup among them: both go as the text they are. A press and a Shift-press,
+      // which bring each cell into view at phone width too.
+      await cell(page, 3, 4).click();
+      await cell(page, 5, 5).click({ modifiers: ["Shift"] });
       await expect(pill(page)).toContainText("3 rows, 2 columns");
       await expect(ask(page)).toBeVisible();
       await still(page);
