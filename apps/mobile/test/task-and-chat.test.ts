@@ -331,7 +331,7 @@ async function draw(
         openKey,
         onBack: () => {},
         onProfile: () => {},
-        onOpenTask: () => {},
+        onOpenTask: setOpenKey,
         onTaskGone: (key: string) => setOpenKey((now) => (now === key ? null : now)),
       }),
       task &&
@@ -385,6 +385,50 @@ const entryOf = (drawn: Drawn, client: ClawtrateClient) =>
   drawn.runtime.questions.get(
     questionKey(draftKey(gatewayStamp(client.state.connection), KEY), ASKED),
   );
+
+it("F-059: the open task needs both context counts of its own, and its header follows later runs", async () => {
+  const { client, gateway } = await phone();
+  try {
+    const drawn = await draw(client);
+    async function report(key: string, updatedAt: number, counts: object) {
+      await act(async () => {
+        gateway.emit("sessions.changed", {
+          sessionKey: key,
+          session: { key, updatedAt, ...counts },
+        });
+        await until(
+          () =>
+            client.state.tasksByBot.otto?.find((task) => task.key === key)?.updatedAt === updatedAt,
+        );
+      });
+    }
+    expect(all(drawn, "task-context")).toHaveLength(0);
+    await report(KEY, 21, { totalTokens: 120 });
+    await report(BACKUPS, 22, { totalTokens: 400, contextTokens: 32_000 });
+    expect(all(drawn, "task-context")).toHaveLength(0);
+    await report(KEY, 23, { totalTokens: null, contextTokens: 128_000 });
+    expect(all(drawn, "task-context")).toHaveLength(0);
+    const window = (128_000).toLocaleString();
+    await report(KEY, 24, { totalTokens: 0 });
+    expect(one(drawn, "task-context").children).toEqual([
+      `Context: ${(0).toLocaleString()} of ${window} tokens`,
+    ]);
+    await report(KEY, 25, { totalTokens: 1_234 });
+    expect(one(drawn, "task-context").children).toEqual([
+      `Context: ${(1_234).toLocaleString()} of ${window} tokens`,
+    ]);
+    await report(KEY, 26, { totalTokens: 2_345, totalTokensFresh: false });
+    expect(one(drawn, "task-context").children).toEqual([
+      `Context: about ${(2_345).toLocaleString()} of ${window} tokens`,
+    ]);
+    await act(async () => one(drawn, `task-${BACKUPS}`).props.onPress({ nativeEvent: {} }));
+    expect(one(drawn, "task-context").children).toEqual([
+      `Context: ${(400).toLocaleString()} of ${(32_000).toLocaleString()} tokens`,
+    ]);
+  } finally {
+    await act(async () => client.stop());
+  }
+});
 
 it("F-627: the setup button can be pressed beside the bot's existing reply", async () => {
   const { client } = await phone();

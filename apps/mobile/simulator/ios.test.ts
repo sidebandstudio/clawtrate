@@ -192,6 +192,9 @@ type SessionRow = {
   isMain?: boolean;
   hasActiveRun?: boolean;
   status?: string;
+  totalTokens?: number;
+  contextTokens?: number;
+  totalTokensFresh?: boolean;
 };
 
 const isMainRow = (row: SessionRow) => row.isMain ?? /^agent:[^:]+:main$/.test(row.key);
@@ -5107,6 +5110,82 @@ describe("the iOS app", () => {
             console.error(`Couldn't remove the check's task ${key}:`, cleanup);
           },
         );
+    }
+  });
+
+  it("F-059: on iPhone, a new task shows no context line until the gateway reports both counts, then its header shows the counts after each run", async ({
+    annotate,
+  }) => {
+    await firstRun("otto", annotate);
+    const { key, title } = await gatewayTask("otto", "Backup schedule");
+    onTestFinished(async () => {
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true });
+    });
+    const row = async () => (await sessions()).find((session) => session.key === key);
+    const heading = { id: "task-line", text: lit(title) };
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    try {
+      launch({ fresh: true, devGateway: front.url });
+      await steps("context-connect", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      await until("the iPhone's pairing request", async () =>
+        (await devices()).pending.find((device) => device.displayName === "Clawtrate iPhone"),
+      );
+      devGateway("approve");
+      const empty = await row();
+      expect(empty).toBeDefined();
+      expect(empty?.totalTokens).toBeUndefined();
+      await steps("context-empty", [
+        waitFor({ id: "bot-otto" }, 120_000),
+        ...openBotTasks("otto"),
+        waitFor({ id: `task-${lit(key)}` }),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor(heading),
+        notSee({ id: "task-context" }),
+        notSee("Context: .*"),
+      ]);
+      await shoot("task-context-empty");
+
+      for (const [name, message, reply] of [
+        ["first", "Please reply in plain text.", "Here is a plain reply"],
+        ["next", "Think before you answer.", "I thought it over first"],
+      ] as const) {
+        await answered(`context-${name}-reply`, key, [
+          typeInto("composer-field", message),
+          tap({ id: "send" }),
+          waitFor({ text: `${lit(reply)}.*` }, 180_000),
+          waitGone({ id: "stop" }),
+        ]);
+        const words = await until("the completed task's context counts", async () => {
+          const reported = await row();
+          if (
+            reported?.hasActiveRun ||
+            reported?.totalTokens === undefined ||
+            !reported.contextTokens
+          )
+            return null;
+          const used = reported.totalTokens.toLocaleString("en-US");
+          const window = reported.contextTokens.toLocaleString("en-US");
+          return `Context: ${reported.totalTokensFresh === false ? "about " : ""}${used} of ${window} tokens`;
+        });
+        await annotate(`The gateway reported "${words}" after the ${name} run.`);
+        await steps(`context-${name}-header`, [
+          scrollTo(heading, "UP", TRANSCRIPT_SCROLL_MS),
+          // A row under the floating controls counts as visible to Maestro. Drag the
+          // transcript to its top to dismiss the keyboard and uncover the whole heading.
+          { swipe: { start: "50%,35%", end: "50%,70%", duration: 450 } },
+          still,
+          see(heading),
+          waitFor({ id: "task-context", text: lit(words) }),
+        ]);
+        await shoot(`task-context-${name}`);
+      }
+    } finally {
+      await front.close();
     }
   });
 
