@@ -71,8 +71,8 @@
     - heading "disk-flowcharts.md" [level=3]
     - button "About disk-flowcharts.md"
     - button "Find in this file"
-    - button "Download disk-flowcharts.md"
-    - button "Copy the text of disk-flowcharts.md"
+    - button "Compare disk-flowcharts.md with another file"
+    - button "More actions"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"

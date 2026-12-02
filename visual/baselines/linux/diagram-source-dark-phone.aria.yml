@@ -71,8 +71,8 @@
     - heading "deploy-report.md" [level=3]
     - button "About deploy-report.md"
     - button "Find in this file"
-    - button "Download deploy-report.md"
-    - button "Copy the text of deploy-report.md"
+    - button "Compare deploy-report.md with another file"
+    - button "More actions"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
