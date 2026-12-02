@@ -648,6 +648,41 @@ afterEach(({ task }) => {
   if (startsOnItsOwn(task.name) && !task.name.startsWith(PAIRING)) deviceId = "";
 });
 
+/** Another device of the same user, for reading back and changing the shared arrangement. */
+async function arrangementDevice(name: string) {
+  const other = await operator(name, ["operator.read", "operator.write"]);
+  onTestFinished(() => other.close());
+  const read = async () => {
+    const held = await other.request<{ entries?: Record<string, unknown> }>("users.prefs.get", {
+      keys: [SIDEBAR_PREF_KEY],
+    });
+    return held.entries?.[SIDEBAR_PREF_KEY] ?? null;
+  };
+  const keep = async (value: unknown, expected: unknown) => {
+    const answer = await other.request<{ status?: string }>("users.prefs.set", {
+      entries: { [SIDEBAR_PREF_KEY]: value },
+      expectedEntries: { [SIDEBAR_PREF_KEY]: expected },
+    });
+    expect(answer.status).toBe("ok");
+  };
+  return { read, keep };
+}
+
+/** Pair a fresh phone with write access to the check's protected gateway. */
+async function pairArrangementPhone(url: string) {
+  launch({ fresh: true, devGateway: url });
+  await steps("arrangement-connect", [
+    waitFor({ id: "welcome" }),
+    tap({ id: "connect-a-gateway" }),
+    ...typeAddress(url, env.token),
+    waitFor({ id: "pairing" }, 90_000),
+  ]);
+  await until("the app's pairing request", async () =>
+    (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+  );
+  devGateway("approve");
+}
+
 describe("the iOS app", () => {
   it("F-001 F-009 F-263: on iPhone, the first screen is the welcome with the mark, the tagline and setup choices; an empty address, a gateway nobody answers and one on another protocol each get the desktop's words and a way on, and Retry repeats only the handshake", async ({
     annotate,
@@ -2197,22 +2232,91 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-016: iPhone Home creates a named section, moves bots in and out, and shows another device's section change", async () => {
+    const { read, keep } = await arrangementDevice("Clawtrate section check");
+    const before = await read();
+    const seeded = {
+      pins: [MAIN_BOT],
+      order: ["marlow", "pip"],
+      hidden: ["otto"],
+      sections: [],
+      rev: (parseSidebar(before).rev ?? 0) + 1,
+    };
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    onTestFinished(() => front.close());
+    const openMove = (bot: string) => [
+      { longPressOn: { id: `bot-${bot}` } },
+      waitFor("Move to…"),
+      tap("Move to…"),
+      waitFor({ id: "section-name" }),
+    ];
+    const expectKept = async (revision: number, bots: string[]) => {
+      const prefs = await until("the phone's section change on the gateway", async () => {
+        const value = parseSidebar(await read());
+        return value.rev === revision ? value : undefined;
+      });
+      expect(prefs).toEqual({ ...seeded, sections: [{ name: "Planning", bots }], rev: revision });
+      return prefs;
+    };
+    const expectHomeOrder = async (first: string, second: string, third: string) => {
+      const at = await layout();
+      const y = (id: string) => {
+        const row = at.get(id)?.[0];
+        expect(row, id).toBeDefined();
+        return row!.y1;
+      };
+      expect(y(first)).toBeLessThan(y(second));
+      expect(y(second)).toBeLessThan(y(third));
+    };
+    const header = { id: "section-Planning" };
+    await keep(seeded, before);
+    try {
+      await pairArrangementPhone(front.url);
+      await steps("sections-home", [
+        waitFor({ id: "bot-pip" }),
+        see({ id: "bot-marlow" }),
+        see({ id: `pin-${MAIN_BOT}` }),
+        notSee(header),
+      ]);
+      await shoot("sections-before");
+      await steps("sections-create", [
+        ...openMove("pip"),
+        tap({ id: "section-name" }),
+        { inputText: "Planning" },
+        tap("Create section"),
+        waitFor(header),
+        see({ id: "bot-pip" }),
+      ]);
+      await expectKept(seeded.rev + 1, ["pip"]);
+      await steps("sections-destinations", openMove("marlow"));
+      await shoot("sections-destinations");
+      await steps("sections-join", [tap("Move to Planning"), waitFor(header)]);
+      await expectKept(seeded.rev + 2, ["pip", "marlow"]);
+      await expectHomeOrder(header.id, "bot-marlow", "bot-pip");
+      await shoot("sections-after");
+      await steps("sections-remove", [
+        ...openMove("pip"),
+        tap("Remove from Planning"),
+        waitFor(header),
+      ]);
+      const kept = await expectKept(seeded.rev + 3, ["marlow"]);
+      await expectHomeOrder("bot-pip", header.id, "bot-marlow");
+      await keep(
+        { ...kept, sections: [{ name: "Research", bots: ["pip"] }], rev: seeded.rev + 4 },
+        kept,
+      );
+      await steps("sections-from-other-device", [
+        waitFor({ id: "section-Research" }),
+        notSee(header),
+      ]);
+      await expectHomeOrder("bot-marlow", "section-Research", "bot-pip");
+    } finally {
+      await keep(before, await read());
+    }
+  });
+
   it("F-624: iPhone Home reads the shared bot order and keeps each row or tile move on the gateway", async () => {
-    const other = await operator("Clawtrate bot order check", ["operator.read", "operator.write"]);
-    onTestFinished(() => other.close());
-    const read = async () => {
-      const held = await other.request<{ entries?: Record<string, unknown> }>("users.prefs.get", {
-        keys: [SIDEBAR_PREF_KEY],
-      });
-      return held.entries?.[SIDEBAR_PREF_KEY] ?? null;
-    };
-    const keep = async (value: unknown, expected: unknown) => {
-      const answer = await other.request<{ status?: string }>("users.prefs.set", {
-        entries: { [SIDEBAR_PREF_KEY]: value },
-        expectedEntries: { [SIDEBAR_PREF_KEY]: expected },
-      });
-      expect(answer.status).toBe("ok");
-    };
+    const { read, keep } = await arrangementDevice("Clawtrate bot order check");
     const before = await read();
     const seeded = {
       pins: ["otto", MAIN_BOT],
@@ -2225,17 +2329,7 @@ describe("the iOS app", () => {
     onTestFinished(() => front.close());
     await keep(seeded, before);
     try {
-      launch({ fresh: true, devGateway: front.url });
-      await steps("bot-order-connect", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(front.url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      await until("the app's pairing request", async () =>
-        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
-      );
-      devGateway("approve");
+      await pairArrangementPhone(front.url);
       const pip = { id: "bot-pip" };
       const marlow = { id: "bot-marlow" };
       const otto = { id: "pin-otto" };
