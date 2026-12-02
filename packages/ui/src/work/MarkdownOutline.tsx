@@ -195,14 +195,29 @@ function sectionAt(placed: ReturnType<typeof placement>): number | null {
   return (tops[0] ?? Infinity) < placed.scroller.getBoundingClientRect().bottom ? 0 : null;
 }
 
-/** Focus back on Outline, or on "More" while Outline has folded into it. */
+/**
+ * Focus back on what opened the list (`from`: Outline, or "More"), while Tab still reaches it in
+ * this reader's head; once the head has folded it away, on Outline as the head is now, or on
+ * "More" while Outline has folded into it.
+ */
 function focusBack(
+  from: Element | null,
   buttonRef: RefObject<HTMLButtonElement | null>,
   bodyRef: RefObject<HTMLDivElement | null>,
 ): void {
+  const head = headOf(bodyRef.current);
+  const opener =
+    from instanceof HTMLElement &&
+    head?.contains(from) &&
+    from.tabIndex >= 0 &&
+    !from.matches(":disabled") &&
+    from.checkVisibility()
+      ? from
+      : null;
   (
+    opener ??
     buttonRef.current ??
-    headOf(bodyRef.current)?.querySelector<HTMLElement>('[data-testid="reader-more"]')
+    head?.querySelector<HTMLElement>('[data-testid="reader-more"]')
   )?.focus();
 }
 
@@ -236,6 +251,9 @@ function OutlineControl({
   const [over, setOver] = useState<HTMLElement | null>(null);
   const [current, setCurrent] = useState<number | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  // What had focus as the list opened: Outline, or "More" when it was chosen there. The head can
+  // fold differently while the list is open, so focus goes back to it, not to what shows now.
+  const fromRef = useRef<Element | null>(null);
   const noteId = useId();
   const cut = outlineCut(outline);
 
@@ -295,7 +313,7 @@ function OutlineControl({
         const active = document.activeElement;
         const selected = !(document.getSelection()?.isCollapsed ?? true);
         if (!selected && (!(active instanceof HTMLElement) || !active.matches(INTERACTIVE)))
-          focusBack(buttonRef, bodyRef);
+          focusBack(fromRef.current, buttonRef, bodyRef);
       });
     };
     document.addEventListener("pointerdown", onDown, true);
@@ -310,6 +328,7 @@ function OutlineControl({
 
   const toggle = () => {
     if (!open) {
+      fromRef.current = document.activeElement;
       setCurrent(sectionAt(placed()));
       const now = placed();
       const head = headOf(bodyRef.current);
@@ -329,7 +348,7 @@ function OutlineControl({
 
   const close = () => {
     setOpen(false);
-    focusBack(buttonRef, bodyRef);
+    focusBack(fromRef.current, buttonRef, bodyRef);
   };
 
   const choose = (index: number) => {

@@ -2,8 +2,9 @@
 // on to the control after Outline in the reader's head, and Shift+Tab to the one before, in one
 // press each, leaving focus and the view where the same key leaves them from Outline with the list
 // closed; Escape still gives focus back to Outline. Where Outline has folded into "More", the
-// same holds around More. The keys are the browser's own, trusted and not cancelled, so Tab's
-// move is Chromium's. The scene is apps/desktop/src/fixture/bot-outline.ts, all made up.
+// same holds around More, and when the window is resized with the list open, around what opened
+// it while the head still has it. The keys are the browser's own, trusted and not cancelled, so
+// Tab's move is Chromium's. The scene is apps/desktop/src/fixture/bot-outline.ts, all made up.
 import { test, type Locator, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
@@ -26,6 +27,9 @@ async function show(page: Page) {
   await file.scrollIntoViewIfNeeded();
   await file.click();
   await expect(reader(page)).toHaveAttribute("data-body", "markdown");
+  // Keys only from here: the pointer goes where no card opens under it. About's card, opened by
+  // focus, stays open while the pointer is over it, and an open card takes the next Escape.
+  await page.mouse.move(0, 0);
   await page.evaluate(() => {
     const seen: KeyboardEvent[] = [];
     (window as unknown as { keysSeen: KeyboardEvent[] }).keysSeen = seen;
@@ -200,3 +204,102 @@ test.describe("markdown outline Tab after a jump", () => {
     }
   });
 });
+
+/** The names of the head's own buttons, in order: not the list's, opened under the head. */
+const inHead = (page: Page) =>
+  head(page)
+    .locator("button")
+    .evaluateAll((all) =>
+      all
+        .filter((each) => !each.closest(".reader-outline-list"))
+        .map((each) => each.getAttribute("aria-label")),
+    );
+
+/**
+ * The list opened at one width and the window then resized while a heading in it has focus, so
+ * the head folds again: focus goes back to what opened it while the head still has it, else to
+ * Outline or More as the head is now. Widths of the window: at 320 Outline is in More, at 390
+ * Outline and Find show beside More, and at 440 nothing folds.
+ */
+const RESIZES = [
+  {
+    title: "opened from More, then widened until Outline shows beside More: back to More",
+    open: { width: 320, opener: "More actions" },
+    then: { width: 390, outline: true, more: true },
+    back: {
+      opener: "More actions",
+      previous: "Find in this file",
+      next: "Show in the whole window",
+    },
+  },
+  {
+    title: "opened from Outline, then narrowed until Outline folds into More: back to More",
+    open: { width: 390, opener: "Outline" },
+    then: { width: 320, outline: false, more: true },
+    back: {
+      opener: "More actions",
+      previous: "About garden-plan.md",
+      next: "Show in the whole window",
+    },
+  },
+  {
+    title: "opened from More, then widened until More goes: back to Outline",
+    open: { width: 320, opener: "More actions" },
+    then: { width: 440, outline: true, more: false },
+    back: { opener: "Outline", previous: "About garden-plan.md", next: "Find in this file" },
+  },
+];
+
+for (const phone of [true, false])
+  test.describe(`markdown outline Tab across a resize${phone ? " phone" : ""}`, () => {
+    test.use({
+      ...contextFor({ name: "320", width: 320, height: 568, phone }, "dark"),
+      reducedMotion: "reduce",
+    });
+
+    for (const { title, open, then, back } of RESIZES)
+      for (const key of ["Tab", "Shift+Tab", "Escape"] as const)
+        test(`F-632: ${title}, by ${key}`, async ({ page }) => {
+          await show(page);
+          const control = (name: string) => head(page).getByRole("button", { name, exact: true });
+          const resize = async (width: number) => {
+            await page.setViewportSize({ width, height: 568 });
+            await settle(page);
+          };
+          // At the width it ends at, with every list closed: the head as it folds there, and
+          // where Tab and Shift+Tab go from the control focus goes back to.
+          await resize(then.width);
+          const shown = await inHead(page);
+          expect([shown.includes("Outline"), shown.includes("More actions")]).toEqual([
+            then.outline,
+            then.more,
+          ]);
+          const reached = await around(page, control(back.opener));
+          expect([reached.Tab!.focused, reached["Shift+Tab"]!.focused]).toEqual([
+            back.next,
+            back.previous,
+          ]);
+
+          await resize(open.width);
+          await openList(page, control(open.opener));
+          await page.keyboard.press("ArrowDown");
+          await page.keyboard.press("ArrowDown");
+          const heading = list(page).getByRole("menuitem", { name: "North bed, level 3" });
+          await expect(heading).toBeFocused();
+          await resize(then.width);
+          expect(await inHead(page)).toEqual(shown);
+          await expect(heading).toBeFocused();
+          await keysSeen(page);
+          await page.keyboard.press(key);
+          await closed(page);
+          if (key === "Escape") {
+            await expect(control(back.opener)).toBeFocused();
+            expect(await keysSeen(page)).toEqual([
+              { key: "Escape", shift: false, trusted: true, cancelled: true, on: "menuitem" },
+            ]);
+          } else {
+            expect(await after(page)).toEqual(reached[key]);
+            expect(await keysSeen(page)).toEqual(tabbed(key));
+          }
+        });
+  });
