@@ -124,13 +124,13 @@
         - radio "Bars"
         - radio "Line" [checked]
       - text: Along
-      - combobox "Along":
+      - combobox "Along the horizontal axis":
         - option "Ordered" [selected]
         - option "Count"
         - option "Cost"
-      - group "Values":
-        - button "Count"
-        - button "Cost" [pressed]
+      - group "Values drawn":
+        - button "Count values": Count
+        - button "Cost values" [pressed]: Cost
       - group "Chart of Cost by Ordered. Arrow keys go through the values."
       - status
       - 'table "trail-budget.xlsx, Costs: Cost by Ordered"':

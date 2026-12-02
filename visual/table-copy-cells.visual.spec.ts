@@ -259,17 +259,18 @@ for (const size of [PHONE, NARROW]) {
       await cell(page, 0, 1).scrollIntoViewIfNeeded();
       const foot = await reader(page)
         .locator('[data-cell$=":1"]')
-        .evaluateAll(
-          (cells, height) =>
-            cells
-              .map((each) => ({
-                row: Number(each.getAttribute("data-cell")!.split(":")[0]),
-                box: each.getBoundingClientRect(),
-              }))
-              .filter(({ box }) => box.top >= 0 && box.bottom <= height)
-              .at(-1)!.row,
-          page.viewportSize()!.height,
-        );
+        .evaluateAll((cells, height) => {
+          // In sight: within the view, and within the table's own box, which scrolls too.
+          const table = cells[0]!.closest(".artifact-table")!.getBoundingClientRect();
+          const [top, bottom] = [Math.max(0, table.top), Math.min(height, table.bottom)];
+          return cells
+            .map((each) => ({
+              row: Number(each.getAttribute("data-cell")!.split(":")[0]),
+              box: each.getBoundingClientRect(),
+            }))
+            .filter(({ box }) => box.top >= top && box.bottom <= bottom)
+            .at(-1)!.row;
+        }, page.viewportSize()!.height);
       await cell(page, foot, 1).click();
       await expect(pill(page)).toContainText("1 row, 1 column");
       await barClear(page, foot, 1);
