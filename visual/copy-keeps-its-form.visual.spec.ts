@@ -322,6 +322,17 @@ test.describe("copy keeps its form", () => {
     expect(html(copied)).toBe(
       `<table><tbody>${rows.map((row) => `<tr>${row.map((each) => `<td>${each}</td>`).join("")}</tr>`).join("")}</tbody></table>`,
     );
+    // Copy as Markdown table: the rows shown as a Markdown table, and as a table with its heading row.
+    await reader(page).getByRole("button", { name: "Copy table" }).click();
+    await page.getByRole("menuitem", { name: /Copy as Markdown table/ }).click();
+    await expect.poll(async () => (await clipboard(page))["text/plain"]).toMatch(/^\| leg \|/);
+    const table = await clipboard(page);
+    const lines = table["text/plain"]!.trim().split("\n");
+    expect(html(table)).toMatch(
+      /^<table><thead><tr><th>leg<\/th><th>stop<\/th><th>km<\/th><th>climb_m<\/th><th>surface<\/th><th>note<\/th><\/tr><\/thead><tbody><tr><td>L1<\/td><td>Lake car park<\/td>/,
+    );
+    // Its heading row and one row for each of the Markdown table's, past its separator line.
+    expect(html(table).match(/<tr>/g)).toHaveLength(lines.length - 1);
   });
 });
 
