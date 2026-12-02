@@ -5183,6 +5183,27 @@ describe("the iOS app", () => {
           waitFor({ id: "task-context", text: lit(words) }),
         ]);
         await shoot(`task-context-${name}`);
+        if (name === "next") {
+          textSize("accessibility-extra-extra-extra-large");
+          try {
+            await steps("context-largest-text", [
+              scrollTo(heading, "UP", LARGEST_TEXT_SCROLL_MS),
+              { swipe: { start: "50%,35%", end: "50%,70%", duration: 450 } },
+              still,
+              see(heading),
+              waitFor({ id: "task-context", text: lit(words) }),
+            ]);
+            await shoot("task-context-se-largest-text");
+            const positions = await layout();
+            const titleBounds = positions.get("task-line")?.[0];
+            const context = positions.get("task-context")?.[0];
+            expect(titleBounds?.text).toBe(title);
+            expect(context?.text).toBe(words);
+            expect(context!.y1).toBeGreaterThanOrEqual(titleBounds!.y2 - 1);
+          } finally {
+            textSize("large");
+          }
+        }
       }
     } finally {
       await front.close();

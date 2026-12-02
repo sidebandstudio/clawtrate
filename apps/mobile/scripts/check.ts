@@ -263,7 +263,7 @@ export async function main(): Promise<number> {
   // Record the full device name before create and its identifier as soon as create returns.
   writeRecord(RECORD, record);
   try {
-    const choice = chooseDevice(env);
+    const choice = chooseDevice({ ...env, CLAWTRATE_IOS_DEVICE_TYPE: "iPhone SE (3rd generation)" });
     record.device = simctl(env, "create", name, choice.type, choice.runtime).trim();
     writeRecord(RECORD, record);
     console.log(`Device: ${name} (${choice.label}), ${record.device}`);
