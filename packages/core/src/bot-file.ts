@@ -272,9 +272,10 @@ export function readBotFile(bytes: Uint8Array): BotFileRead {
     if (!/^[^/\s]+\/\S+$/.test(model)) return refuse("Its model isn't written as provider/model.");
   }
   // The job, by a job's own rules (`bot-job.ts`): text, bounded, with no control or direction
-  // character; empty is none.
+  // character; empty is none. An older file leaves it out; Export never writes it as null, so a
+  // null is refused like any other job that isn't text.
   let job: string | null = null;
-  if (bot.job !== undefined && bot.job !== null) {
+  if (bot.job !== undefined) {
     if (typeof bot.job !== "string") return refuse(`Its job is ${kind(bot.job)}, not text.`);
     if (Array.from(bot.job).length > MAX_BOT_FILE_JOB_CHARS)
       return refuse(`Its job is longer than ${MAX_BOT_FILE_JOB_CHARS} characters.`);
