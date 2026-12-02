@@ -71,6 +71,10 @@ export const IDENTITY_TEMPLATE =
 
 const sha256 = (text: string) => sha256Hex(utf8Bytes(text));
 
+/** OpenClaw 2026.12.1's words for a bot's status read refused while it rebuilds its catalogue. */
+export const supersededWords = (agentId: string) =>
+  `Error: prepared model runtime catalog generation was superseded for /s/agents/${agentId}/agent`;
+
 export class AccountsGateway {
   readonly gateway = new FakeGateway();
   admin = true;
@@ -180,6 +184,11 @@ export class AccountsGateway {
   refuseCancel = false;
   /** Fail `models.authStatus` for this bot. */
   failStatusFor: string | null = null;
+  /**
+   * Refuse this many of a bot's next `models.authStatus` reads, as OpenClaw 2026.12.1 does while
+   * its worker rebuilds the model catalogue after a sign-in.
+   */
+  supersede: Record<string, number> = {};
   /**
    * Answer `models.authStatus` for this bot with `answer` in place of its status: no payload at
    * all (`undefined`), or a record with no `providers` list.
@@ -338,6 +347,10 @@ export class AccountsGateway {
       const { agentId } = params as { agentId: string };
       if (agentId === this.failStatusFor)
         throw new GatewayError({ code: "UNAVAILABLE", message: "status unavailable" });
+      if ((this.supersede[agentId] ?? 0) > 0) {
+        this.supersede[agentId]! -= 1;
+        throw new GatewayError({ code: "UNAVAILABLE", message: supersededWords(agentId) });
+      }
       if (agentId === this.blankStatus?.agentId) return this.blankStatus.answer;
       if (this.unavailable)
         return { providers: [], unavailable: { code: "PREPARED_MODEL_AUTH_UNAVAILABLE" } };

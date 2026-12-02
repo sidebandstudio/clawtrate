@@ -688,6 +688,7 @@ describe("a Claude plan's setup token (#932)", () => {
         return Promise.resolve().then(() => g.handlers[method]!(params));
       },
       readAgain: (read) => read(),
+      supersededAgain: (read) => read(),
       get: () => state,
       update: (change) => {
         state = change(state);

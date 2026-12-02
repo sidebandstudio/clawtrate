@@ -154,6 +154,11 @@ export type AccountsContext = {
     current: () => boolean,
     options?: ReadAgainOptions<T>,
   ): Promise<T>;
+  /**
+   * Read, and ask again only while the gateway refuses it as superseded and `current()` holds
+   * (`askedAgainWhenSuperseded`, with the client's wait).
+   */
+  supersededAgain<T>(read: () => Promise<T>, current: () => boolean): Promise<T>;
   /** How long a Refresh may take from the press, whole: `REFRESH_MODELS_MS` unless a test sets it. */
   refreshMs?: number;
   /** The monotonic clock a Refresh's deadline is measured on: `performance.now()` unless a test sets it. */
@@ -951,8 +956,16 @@ export class AccountsEngine {
           settings.catch(() => {});
           return Promise.allSettled(
             chunk.map((agentId) =>
+              // A read refused while the gateway rebuilds its catalogue is asked again (2026.12.1).
               this.ctx
-                .request("models.authStatus", { ...(agentId ? { agentId } : {}), refresh: true })
+                .supersededAgain(
+                  () =>
+                    this.ctx.request("models.authStatus", {
+                      ...(agentId ? { agentId } : {}),
+                      refresh: true,
+                    }),
+                  current,
+                )
                 .then(async (answer) => {
                   const read = await settings;
                   const entry = entryOf(read, agentId);
@@ -1283,7 +1296,11 @@ export class AccountsEngine {
     const on = ctx.readStamp();
     const { seq, out } = this.statusRead(ctx, [botId], () =>
       Promise.all([
-        ctx.request("models.authStatus", { agentId: botId, refresh: true }),
+        // Asked again while the gateway refuses it as superseded (2026.12.1), on this connection.
+        ctx.supersededAgain(
+          () => ctx.request("models.authStatus", { agentId: botId, refresh: true }),
+          () => ctx.connected(),
+        ),
         ctx.request("config.get", {}).then(asRecord),
       ]),
     );

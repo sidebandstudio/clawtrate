@@ -55,7 +55,7 @@ import {
   until,
 } from "./fake-gateway.ts";
 import { GatewayProtocolRequestError } from "@openclaw/gateway-client/browser";
-import { readAgain } from "../src/read-again.ts";
+import { readAgain, SUPERSEDED_TRIES } from "../src/read-again.ts";
 
 const binding = (state: ClawtrateState["accounts"], botId: string) =>
   state.bindings.find((each) => each.botId === botId)!;
@@ -260,6 +260,7 @@ describe("the Model menu's lists", () => {
       request: (method, params) =>
         Promise.resolve().then(() => fake.gateway.handlers[method]!(params)),
       readAgain: options.readAgain ?? ((read) => read()),
+      supersededAgain: (read) => read(),
       get: () => state,
       update: (change) => {
         state = change(state);
@@ -3356,6 +3357,75 @@ describe("the bounds", () => {
     const { client } = await accountsClient({ gateway: fake });
     const engine = (client as unknown as { accounts: { kinds: Map<string, unknown> } }).accounts;
     expect(engine.kinds.size).toBeLessThanOrEqual(MAX_ACCOUNTS);
+    client.stop();
+  });
+});
+
+describe("#1631: an account read OpenClaw refuses while it rebuilds its catalogue is asked again", () => {
+  /** How many `models.authStatus` reads the fake took for `agentId`. */
+  const reads = (fake: AccountsGateway, agentId: string) =>
+    (fake.gateway.calls("models.authStatus") as Array<{ agentId?: string }>).filter(
+      (each) => each.agentId === agentId,
+    ).length;
+
+  it("a bot's read refused once is asked again: its accounts are listed and no read failed", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    const before = reads(fake, "otto");
+    fake.supersede = { otto: 1 };
+    await client.refreshAccounts();
+    expect(reads(fake, "otto") - before).toBe(2);
+    expect(binding(accounts(), "otto").evidence.status).not.toBe("failed");
+    expect(accounts().accounts.find((each) => each.id === "acme:studio")?.keptBy).toBe("otto");
+    client.stop();
+  });
+
+  it("Check now refused once is asked again, and confirms the lock", async () => {
+    const fake = new AccountsGateway();
+    fake.orders.otto = { acme: ["acme:work"] };
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    fake.supersede = { otto: 1 };
+    await client.checkLock("otto");
+    expect(binding(accounts(), "otto").evidence.status).toBe("matched");
+    client.stop();
+  });
+
+  it("a sign-in's lock check refused once is asked again: the lock is kept, never unchecked", async () => {
+    const fake = new AccountsGateway();
+    fake.orders.pip = { acme: ["acme:home"] };
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    await client.startSignIn(CHOICES.device, null);
+    fake.supersede = { pip: 1 };
+    fake.answerDevice();
+    await until(() => accounts().signIn?.stage === "connected");
+    expect(accounts().signIn?.result?.locks).toEqual([
+      { botId: "pip", account: "acme:home", outcome: "kept" },
+    ]);
+    client.stop();
+  });
+
+  it(`refused ${1 + SUPERSEDED_TRIES} times, the read fails with the gateway's words, as any failed read`, async () => {
+    const fake = new AccountsGateway();
+    fake.orders.otto = { acme: ["acme:work"] };
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    const before = reads(fake, "otto");
+    fake.supersede = { otto: 1 + SUPERSEDED_TRIES };
+    await client.checkLock("otto");
+    expect(reads(fake, "otto") - before).toBe(1 + SUPERSEDED_TRIES);
+    const evidence = binding(accounts(), "otto").evidence;
+    expect(evidence.status).toBe("failed");
+    expect(evidence.error).toMatch(/catalog generation was superseded/);
+    client.stop();
+  });
+
+  it("any other refusal is not asked again", async () => {
+    const fake = new AccountsGateway();
+    fake.orders.otto = { acme: ["acme:work"] };
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    const before = reads(fake, "otto");
+    fake.failStatusFor = "otto";
+    await client.checkLock("otto");
+    expect(reads(fake, "otto") - before).toBe(1);
+    expect(binding(accounts(), "otto").evidence.status).toBe("failed");
     client.stop();
   });
 });

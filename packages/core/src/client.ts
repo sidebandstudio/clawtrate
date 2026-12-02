@@ -53,8 +53,10 @@ import { isRefusedDecision } from "./approval-refusals.ts";
 import {
   answerKind,
   askedAgain,
+  askedAgainWhenSuperseded,
   readAgain,
   READ_AGAIN_TRIES,
+  SUPERSEDED_WAIT_MS,
   type ReadAgainOptions,
 } from "./read-again.ts";
 import { fromBase64, randomId, sha256Hex, toBase64, utf8Bytes } from "./bytes.ts";
@@ -1083,6 +1085,8 @@ export type ClientOptions = {
   creationCheckMs?: number;
   /** First wait before a read answered as passing is asked again; `READ_AGAIN_MS` unless a test shortens it. */
   readAgainMs?: number;
+  /** The wait before an account read refused as superseded is asked again; `SUPERSEDED_WAIT_MS` unless a test shortens it. */
+  supersededMs?: number;
   /** OpenClaw's settings' read-back waits (`gateway-settings.ts`), unless a test shortens them. */
   settingsWaits?: { restartMs: number; pauseMs: number };
   /** How long a device that didn't send a run waits before applying a name its bot wrote (`CLAIM_DELAY_MS`). */
@@ -2382,6 +2386,11 @@ export class ClawtrateClient {
       return this.protocol.request(method, params, options);
     },
     readAgain: (read, current, options) => this.readAgain(read, current, undefined, options),
+    supersededAgain: (read, current) =>
+      askedAgainWhenSuperseded(read, current, {
+        waitMs: this.options.supersededMs ?? SUPERSEDED_WAIT_MS,
+        ended: this.connectionEnded.signal,
+      }),
     get: () => this.state.accounts,
     update: (change) =>
       this.store.update((state) => ({ ...state, accounts: change(state.accounts) })),
