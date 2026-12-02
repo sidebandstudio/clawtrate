@@ -92,6 +92,7 @@ export function TableView({
   const fieldRef = useRef<HTMLInputElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
   /** The sides the table can still be scrolled toward: each has a fade, so a cut column reads as more. */
   const [more, setMore] = useState({ left: false, right: false });
   const dragging = useRef(false);
@@ -193,6 +194,20 @@ export function TableView({
     // Scrolled into view clear of the fades and the heading (the table's scroll padding).
     element?.scrollIntoView({ block: "nearest", inline: "nearest" });
   };
+  // The range's bar is held at the foot of the view while the table goes on below it (its CSS):
+  // when it stands over the range's last row, that row is brought up clear of it.
+  useLayoutEffect(() => {
+    const bar = barRef.current;
+    if (!range || !bar) return;
+    const last = scrollRef.current?.querySelector<HTMLElement>(
+      `[data-cell="${rectOf(range).bottom}:${range.focus.column}"]`,
+    );
+    if (!last) return;
+    const [row, over] = [last.getBoundingClientRect(), bar.getBoundingClientRect()];
+    if (row.bottom <= over.top || row.top >= over.bottom) return;
+    last.style.scrollMarginBottom = `${over.height + 8}px`;
+    last.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [range]);
   const select = (next: CellRange | null) => {
     setRange(next);
     setSaid(next ? `${rangeWords(next)} selected` : "");
@@ -385,52 +400,55 @@ export function TableView({
             spellCheck={false}
           />
         </label>
-        <div className="seg table-seen" role="tablist" aria-label="See as">
-          {(["table", "chart"] as const).map((each) => (
+        {/* What is seen and what is copied, together: wrapped, they take a row of their own. */}
+        <div className="table-tools">
+          <div className="seg table-seen" role="tablist" aria-label="See as">
+            {(["table", "chart"] as const).map((each) => (
+              <button
+                key={each}
+                ref={each === "table" ? tableTabRef : undefined}
+                type="button"
+                role="tab"
+                aria-selected={seen === each}
+                onClick={() => setSeen(each)}
+                data-testid={`table-seen-${each}`}
+              >
+                {each === "table" ? "Table" : "Chart"}
+              </button>
+            ))}
+          </div>
+          <span className="table-count" role="status" aria-live="polite">
+            {rowCount(shown.length, body.length, query !== "", partial)}
+          </span>
+          <div className="table-copy">
+            {/* Named by its words, so it is never taken for the reader's Copy of the file's text. */}
             <button
-              key={each}
-              ref={each === "table" ? tableTabRef : undefined}
               type="button"
-              role="tab"
-              aria-selected={seen === each}
-              onClick={() => setSeen(each)}
-              data-testid={`table-seen-${each}`}
-            >
-              {each === "table" ? "Table" : "Chart"}
-            </button>
-          ))}
-        </div>
-        <span className="table-count" role="status" aria-live="polite">
-          {rowCount(shown.length, body.length, query !== "", partial)}
-        </span>
-        <div className="table-copy">
-          <button
-            type="button"
-            className="icon-button"
-            data-variant="quiet"
-            aria-label="Copy table"
-            title="Copy table"
-            aria-haspopup="menu"
-            aria-expanded={menu !== null}
-            onClick={(event) => {
-              const from = event.currentTarget;
-              setMenu((now) => (now ? null : from));
-            }}
-          >
-            <CopyIcon />
-          </button>
-          {menu && (
-            <Menu
-              label="Copy table"
-              className="table-copy-menu"
-              trigger={menu}
-              entries={copyEntries}
-              onClose={(refocus) => {
-                if (refocus) menu.focus();
-                setMenu(null);
+              className="button"
+              data-size="sm"
+              aria-haspopup="menu"
+              aria-expanded={menu !== null}
+              onClick={(event) => {
+                const from = event.currentTarget;
+                setMenu((now) => (now ? null : from));
               }}
-            />
-          )}
+            >
+              <CopyIcon />
+              Copy table
+            </button>
+            {menu && (
+              <Menu
+                label="Copy table"
+                className="table-copy-menu"
+                trigger={menu}
+                entries={copyEntries}
+                onClose={(refocus) => {
+                  if (refocus) menu.focus();
+                  setMenu(null);
+                }}
+              />
+            )}
+          </div>
         </div>
       </div>
       {seen === "chart" && (
@@ -526,7 +544,7 @@ export function TableView({
           </div>
         </div>
         {range && (
-          <div className="table-selection" data-testid="table-selection">
+          <div className="table-selection" data-testid="table-selection" ref={barRef}>
             <span>{sizeWords}</span>
             <button type="button" className="button" onClick={copyRange}>
               Copy cells

@@ -163,7 +163,11 @@ describe("F-636: the table is a grid", () => {
     // Every cell is selectable and none is selected (the Table and Chart tabs aside).
     expect(html.match(/data-cell="[^"]*" aria-selected="false"/g)).toHaveLength(12 * 6);
     expect(html.match(/tabindex="0"/g)).toHaveLength(1);
-    expect(html).toContain('aria-label="Copy table"');
+    // Copy table is named by its words, beside Table and Chart, never an icon alone.
+    expect(html).toMatch(
+      /<div class="table-tools"><div class="seg table-seen".*<button type="button" class="button" data-size="sm" aria-haspopup="menu" aria-expanded="false"><svg[^]*?<\/svg>Copy table<\/button>/,
+    );
+    expect(html).not.toContain('aria-label="Copy table"');
     // No range yet: no Copy cells.
     expect(html).not.toContain("Copy cells");
   });

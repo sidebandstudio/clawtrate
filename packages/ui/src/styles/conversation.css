@@ -780,17 +780,30 @@ div.status-line:hover {
 }
 
 /* Passages from "Ask about this" (#1370), above the words they are sent with: the item, where in
-   it, and the passage's first words, which give way first. */
+   it, and the passage's first words, which give way first, and wholly, before the item's name.
+   Where one item is quoted more than once, the place is what tells the chips apart: it is never
+   cut and is drawn as strongly as the name, which gives way before it. */
 .composer-quotes {
   padding: 3px 4px 8px;
 }
 
 .quote-chip b {
   flex: 0 1 auto;
+  min-width: 3em;
   max-width: 45%;
 }
 
+.quote-chip span {
+  flex: none;
+}
+
+.quote-chip[data-repeated] span {
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
 .quote-chip q {
+  flex: 1 1 0;
   overflow: hidden;
   min-width: 0;
   white-space: nowrap;
