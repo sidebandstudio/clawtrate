@@ -52,8 +52,9 @@ const KINDS: Kind[] = [
     body: "markdown",
     nth: 1,
     then: async (page) => {
+      // At 320 Compare is always in More; wider, it stands in the head.
       const button = reader(page).getByTestId("reader-compare");
-      if (await button.isVisible()) await button.click();
+      if (page.viewportSize()!.width > 320 && (await button.isVisible())) await button.click();
       else {
         await reader(page).getByTestId("reader-more").click();
         await page.getByRole("menuitem", { name: "Compare with…" }).click();
@@ -115,9 +116,35 @@ async function jump(page: Page, to: "middle" | "end") {
     for (const [at, each] of all.entries())
       if (Math.abs(tops[at]! - goal) < Math.abs(target.getBoundingClientRect().top - goal))
         target = each;
-    target.scrollIntoView({ block: where === "end" ? "end" : "start" });
+    target.scrollIntoView({ block: "start" });
+    // Where it landed, as the jump left it: a PDF's viewer draws its pages again once they are in
+    // view, so the element itself may not outlast the jump.
+    const box = target.getBoundingClientRect();
+    const held = root.querySelector(":scope > .files-head")!.getBoundingClientRect();
+    const pane = document.querySelector<HTMLElement>(".work-sections")!;
+    (window as unknown as { landed: unknown }).landed = {
+      top: box.top,
+      bottom: held.bottom,
+      end: pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1,
+    };
   }, to);
   await settle(page);
+}
+
+/** A line of text: how far below the head a jump's target may land. */
+const LINE = 24;
+
+/**
+ * That the jump's target lies at or below the head's bottom, and within a line of it unless the
+ * pane has scrolled as far as it goes.
+ */
+async function landsUnderHead(page: Page, where: string) {
+  const { top, bottom, end } = await page.evaluate(
+    () => (window as unknown as { landed: { top: number; bottom: number; end: boolean } }).landed,
+  );
+  expect(top, `${where}: the target is below the head`).toBeGreaterThanOrEqual(bottom - 0.5);
+  if (!end)
+    expect(top, `${where}: the target is within a line of the head`).toBeLessThan(bottom + LINE);
 }
 
 /** What the pane shows of the file: its scrolling area, cut to the drawer and the window. */
@@ -173,6 +200,7 @@ for (const size of [NARROW, PHONE])
         for (const to of ["middle", "end"] as const) {
           await jump(page, to);
           await headWhole(page, to);
+          await landsUnderHead(page, to);
         }
         // What is left for the file under the head, in a short window: said, not held to a bound.
         if (size === NARROW) {
@@ -194,20 +222,49 @@ for (const size of [NARROW, PHONE])
       await openKind(page, KINDS[0]!);
       await reader(page)
         .getByRole("heading", { name: "Costs" })
-        .evaluate((heading) => heading.scrollIntoView({ block: "start" }));
+        .evaluate((heading) => {
+          heading.scrollIntoView({ block: "start" });
+          const pane = document.querySelector<HTMLElement>(".work-sections")!;
+          (window as unknown as { landed: unknown }).landed = {
+            top: heading.getBoundingClientRect().top,
+            bottom: document
+              .querySelector('[data-testid="artifact-reader"] > .files-head')!
+              .getBoundingClientRect().bottom,
+            end: pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1,
+          };
+        });
       await settle(page);
       await headWhole(page, "the table");
+      // Costs lands just under the head, and its table's head and first row are whole in view.
+      await landsUnderHead(page, "Costs");
+      const { head, area } = await shown(page);
+      for (const name of ["Item", "Boards"]) {
+        const cell = await reader(page)
+          .getByRole("cell", { name, exact: true })
+          .or(reader(page).getByRole("columnheader", { name, exact: true }))
+          .first()
+          .boundingBox();
+        expect(cell!.y, `${name} below the head`).toBeGreaterThanOrEqual(head.bottom - 0.5);
+        expect(cell!.y + cell!.height, `${name} in view`).toBeLessThanOrEqual(area.bottom + 0.5);
+      }
       await expect(page).toHaveScreenshot(`reader-head-word-dark-${size.name}.png`);
     });
 
-    for (const [name, at] of [
-      ["chart", 7],
-      ["comparison", 8],
+    // Each jumped to its own row of controls, which lands whole under the head.
+    for (const [name, at, row] of [
+      ["chart", 7, (page: Page) => page.getByRole("radiogroup", { name: "Kind of chart" })],
+      ["comparison", 8, (page: Page) => reader(page).getByTestId("compare-close").locator("..")],
     ] as const)
-      test(`#1370: a ${name} scrolled to its end keeps its head whole`, async ({ page }) => {
+      test(`#1370: a ${name} jumped to its controls keeps its head whole`, async ({ page }) => {
         await openKind(page, KINDS[at]!);
-        await jump(page, "end");
-        await headWhole(page, "the end");
+        await row(page).evaluate((controls) => controls.scrollIntoView({ block: "start" }));
+        await settle(page);
+        await headWhole(page, "its controls");
+        const box = await row(page).boundingBox();
+        const { head } = await shown(page);
+        expect(box!.y, "its controls whole under the head").toBeGreaterThanOrEqual(
+          head.bottom - 0.5,
+        );
         await expect(page).toHaveScreenshot(`reader-head-${name}-dark-${size.name}.png`);
       });
   });
