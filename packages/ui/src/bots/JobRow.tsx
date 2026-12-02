@@ -16,6 +16,7 @@ import { useBridge } from "../bridge.tsx";
 import { InPlaceField } from "./InPlace.tsx";
 import {
   askWords,
+  canChangeJob,
   JOB_ROW,
   noteJobSaved,
   NOT_SET_YET,
@@ -63,7 +64,7 @@ export function JobRow({
   }, [bridge, bot.id, at, visible, online]);
   // A read counts for the bot and the connection it was made on.
   const shown = read?.botId === bot.id && read.at === at ? read : null;
-  const canEdit = connection.canAdmin && online && !info.readOnly && shown !== null;
+  const canEdit = canChangeJob(connection, info.readOnly) && shown !== null;
   const value = shown?.job ?? null;
   const ask = firstJob?.botId === bot.id && shown ? firstJob : null;
   return (

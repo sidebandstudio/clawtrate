@@ -96,7 +96,10 @@ it("F-480: Connect an account waits for the right bot's provider screen and focu
   const drawn = (selector: string) => (selector === "[data-bs-connect]" ? "usable" : null);
   expect(settlement(request, "other", drawn)).toBeNull();
   expect(settlement(request, "juniper", () => null)).toBeNull();
-  expect(settlement(request, "juniper", drawn)).toEqual({ focus: "[data-bs-connect]" });
+  expect(settlement(request, "juniper", drawn)).toEqual({
+    focus: "[data-bs-connect]",
+    press: false,
+  });
 });
 
 it("F-504: setup resumes only after its interrupted sign-in reads back one shared account", () => {

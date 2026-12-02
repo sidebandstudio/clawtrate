@@ -128,16 +128,15 @@ for (const size of [WIDE, PHONE]) {
       await settle(page);
       await expect(page).toHaveScreenshot(`bot-job-no-job-line-dark-${size.name}.png`);
 
+      // One press and the person can type: the job's field open, with the cursor in it (#1647).
       await line.getByRole("button", { name: "Set what it's for" }).click();
       const row = page.getByTestId("bot-job");
-      await expect(row).toContainText("Not set yet");
-      const empty = row.getByRole("button", { name: "What it's for: Not set yet. Change" });
-      await expect(empty).toBeFocused();
+      const field = page.getByRole("textbox", { name: "What Marlow is for" });
+      await expect(field).toBeFocused();
+      await expect(field).toBeInViewport();
       await settle(page);
       await expect(page).toHaveScreenshot(`bot-job-not-set-dark-${size.name}.png`);
 
-      await empty.click();
-      const field = page.getByRole("textbox", { name: "What Marlow is for" });
       await field.fill(JOB);
       await field.press("Enter");
       await expect(row).toContainText(JOB);

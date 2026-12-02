@@ -275,6 +275,19 @@ export function BotSettings({
         rootRef.current?.querySelector<HTMLElement>(selector)?.focus();
     });
   }, []);
+  // A request's control pressed as a person would press it, in view first: what it opens (a
+  // field, a menu, a page) opens there.
+  const pressIn = useCallback((selector: string) => {
+    const forBot = drawnBot.current;
+    requestAnimationFrame(() => {
+      if (drawnBot.current !== forBot) return;
+      const control = rootRef.current?.querySelector<HTMLElement>(selector);
+      if (!control) return;
+      control.scrollIntoView?.({ block: "nearest" });
+      control.focus();
+      control.click();
+    });
+  }, []);
   // Where the accounts Change account offers were read (`AccountsState.readOn`): its choices come
   // from that read and go with its stamp. After a reconnect the accounts stay until read again, and
   // the identity that answered can be known first. When they are read on another connection, a
@@ -305,8 +318,9 @@ export function BotSettings({
     focusIn(focus);
   };
 
-  // "Change model" or "Change account" under a message the gateway couldn't run (#663): the
-  // model on the first page, or the Account page, shown once.
+  // "Change model", "Change account" or "Connect an account" under a message the gateway couldn't
+  // run (#663), or "Set what it's for" (#1444): the model menu or the job's field on the first page,
+  // the Account page, or the Connect page, shown once.
   const request = useBotSettingsRequest();
   const [requestShown, setRequestShown] = useState(0);
   // Another bot: a request still open for the bot left is applied again when its page is back.
@@ -332,7 +346,7 @@ export function BotSettings({
     });
     if (!done) return;
     settleBotSettingsRequest(request);
-    if (done.focus) focusIn(done.focus);
+    if (done.focus) (done.press ? pressIn : focusIn)(done.focus);
   });
 
   // The evidence: read when the Account page opens, every 4 seconds while it
