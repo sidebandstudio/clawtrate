@@ -117,7 +117,13 @@ import {
   GatewayProtocolRequestTimeoutError,
 } from "@openclaw/gateway-client/browser";
 import { isKeepablePicture } from "./avatar.ts";
-import { PICTURE_METHOD, PICTURE_REFUSED, pictureRefusal } from "./bot-picture.ts";
+import {
+  PICTURE_METHOD,
+  PICTURE_READ_MS,
+  PICTURE_READS,
+  PICTURE_REFUSED,
+  pictureRefusal,
+} from "./bot-picture.ts";
 import { answerLost } from "./task-actions.ts";
 import {
   allowAddition,
@@ -3385,12 +3391,19 @@ export class AccountsEngine {
       if (error instanceof WriteRetired || !answerLost(error)) throw error;
     }
     // The gateway took the picture. A list that can't be read now leaves it unconfirmed, not unsaved.
-    try {
-      await ctx.refreshBots();
-    } catch {
-      return { confirmed: false };
+    // The gateway applies its written settings a moment later (2026.11.13), so a list that doesn't
+    // show the picture yet is read again a few times before it is said to be unconfirmed.
+    for (let read = 1; ; read += 1) {
+      try {
+        await ctx.refreshBots();
+      } catch {
+        return { confirmed: false };
+      }
+      if (ctx.bots().find((bot) => bot.id === botId)?.avatarUrl === avatar)
+        return { confirmed: true };
+      if (read >= PICTURE_READS) return { confirmed: false };
+      await new Promise<void>((resolve) => setTimeout(resolve, PICTURE_READ_MS * 2 ** (read - 1)));
     }
-    return { confirmed: ctx.bots().find((bot) => bot.id === botId)?.avatarUrl === avatar };
   }
 
   /**

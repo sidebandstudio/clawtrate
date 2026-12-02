@@ -9,6 +9,10 @@ import { sha256Hex, utf8Bytes } from "./bytes.ts";
 import { asRecord } from "./mapping.ts";
 
 export const PICTURE_METHOD = "clawtrate-bots.picture.set";
+/** Reads of the bot list after a picture is taken, until it shows it: the first at once. */
+export const PICTURE_READS = 4;
+/** The wait before the second read, doubled before each after it (0.5, 1 and 2 s). */
+export const PICTURE_READ_MS = 500;
 
 /** What the person is told when a picture was refused: each time, nothing was written. */
 export const PICTURE_REFUSED = {

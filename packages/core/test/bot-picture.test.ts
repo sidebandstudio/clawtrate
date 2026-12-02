@@ -14,6 +14,8 @@ import { GatewayError, deferred, tokenKey, until } from "./fake-gateway.ts";
 import { stampOn, URL_A, URL_B } from "./client-harness.ts";
 import { SLOW_CREATE_MS } from "../src/accounts.ts";
 
+type Json = Record<string, unknown>;
+
 /** A 2×2 PNG, a person's own picture. */
 const PLAIN =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGP4z8DAAMIM/4EAAB/uBfsL2WiLAAAAAElFTkSuQmCC";
@@ -173,6 +175,34 @@ describe("F-037: changing a bot's picture", () => {
     fake.keepNoPicture = true;
     expect(await client.setBotPicture("otto", PICTURE, null)).toEqual({ confirmed: false });
     // In order: the picture, then the list read again.
+    expect(fake.gateway.calls(PICTURE_METHOD)).toHaveLength(1);
+    client.stop();
+  });
+
+  it("reads the list again while the gateway hasn't applied the picture yet, and confirms it once shown", async () => {
+    const { client, fake } = await accountsClient();
+    const list = fake.gateway.handlers["agents.list"]!;
+    const take = fake.gateway.handlers[PICTURE_METHOD]!;
+    // The settings are written, and the gateway's list shows the old picture for two more reads.
+    let behind = 0;
+    fake.gateway.handlers[PICTURE_METHOD] = (params) => {
+      const answer = take(params);
+      behind = 2;
+      return answer;
+    };
+    fake.gateway.handlers["agents.list"] = (params) => {
+      const listed = list(params) as { agents: Array<{ id: string; identity: Json }> };
+      if (behind === 0) return listed;
+      behind -= 1;
+      return {
+        ...listed,
+        agents: listed.agents.map((each) =>
+          each.id === "otto" ? { ...each, identity: { name: "Otto" } } : each,
+        ),
+      };
+    };
+    expect(await client.setBotPicture("otto", PICTURE, null)).toEqual({ confirmed: true });
+    expect(behind).toBe(0);
     expect(fake.gateway.calls(PICTURE_METHOD)).toHaveLength(1);
     client.stop();
   });
