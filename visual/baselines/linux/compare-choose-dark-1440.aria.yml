@@ -71,7 +71,7 @@
     - toolbar "Message actions":
       - button "More"
     - paragraph: Here are the notes and the list.
-    - button "trail-notes.md, Markdown, 1.2 KB. Open in the Work pane.": trail-notes.md Markdown · 1.2 KB
+    - button "trail-notes.md, Markdown, 1.4 KB. Open in the Work pane.": trail-notes.md Markdown · 1.4 KB
     - button "Save trail-notes.md": Save
     - status
     - button "packing-list.txt, Text, 212 B. Open in the Work pane.": packing-list.txt Text · 212 B
@@ -83,7 +83,7 @@
     - toolbar "Message actions":
       - button "More"
     - paragraph: Done. Here are the notes again.
-    - button "trail-notes.md, Markdown, 1.3 KB. Open in the Work pane.": trail-notes.md Markdown · 1.3 KB
+    - button "trail-notes.md, Markdown, 1.5 KB. Open in the Work pane.": trail-notes.md Markdown · 1.5 KB
     - button "Save trail-notes.md": Save
     - status
     - toolbar "Message actions":
@@ -95,7 +95,7 @@
     - button "camp-log.txt, Text, 219 KB. Open in the Work pane.": camp-log.txt Text · 219 KB
     - button "Save camp-log.txt": Save
     - status
-    - button "trail-notes.md, Markdown, 1.3 KB. Open in the Work pane.": trail-notes.md Markdown · 1.3 KB
+    - button "trail-notes.md, Markdown, 1.5 KB. Open in the Work pane.": trail-notes.md Markdown · 1.5 KB
     - button "Save trail-notes.md": Save
     - status
     - toolbar "Message actions":
@@ -133,9 +133,9 @@
     - paragraph: Choose a file to compare with trail-notes.md
     - list "Choose a file to compare with trail-notes.md":
       - listitem:
-        - button "trail-notes.md Today 5:28 PM · 1.3 KB"
+        - button "trail-notes.md Today 5:28 PM · 1.5 KB"
       - listitem:
-        - button "trail-notes.md Today 5:22 PM · 1.2 KB"
+        - button "trail-notes.md Today 5:22 PM · 1.4 KB"
       - listitem:
         - button "camp-log.txt Today 5:28 PM · 219 KB"
       - listitem:
