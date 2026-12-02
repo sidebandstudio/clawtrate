@@ -348,7 +348,7 @@ describe("New bot on iPhone", () => {
     });
   });
 
-  it("F-627: a pre-queue refusal waits for a press on the original gateway and main session", async () => {
+  it("F-627: a pre-queue refusal ignores presses from a stale task or another gateway", async () => {
     const task = { ...botMainConversation("first", undefined), sessionId: "original" };
     let state = {
       ...initialState,
@@ -380,6 +380,38 @@ describe("New bot on iPhone", () => {
     expect(send).toHaveBeenLastCalledWith({
       type: "sendSetupMessage",
       key: task.key,
+      text: setupMessage(JOB),
+      stamp,
+    });
+  });
+
+  it("F-627: after a pre-queue refusal only a fresh press can send to a replacement main conversation", async () => {
+    const original = { ...botMainConversation("first", undefined), sessionId: "original-session" };
+    const replacement = { ...original, key: "agent:first:primary", sessionId: "new-session" };
+    let state = {
+      ...initialState,
+      connection: { ...initialState.connection, ...stamp },
+      tasksByBot: { first: [original] },
+    };
+    const send = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Access refused"))
+      .mockResolvedValue({ messageId: "queued-id" });
+    const asks = createSetupAsks(() => state, send, vi.fn());
+    asks.keep(newBotSetup(original.botId, JOB, stamp, true)!);
+    await asks.forTask(original, state)!.ask();
+    const stale = asks.forTask(original, state)!;
+    state = { ...state, tasksByBot: { first: [replacement] } };
+    asks.reconcile();
+    await stale.ask();
+    expect(send).toHaveBeenCalledTimes(1);
+    const button = asks.forTask(replacement, state);
+    expect(button?.state).toBe("unasked");
+    await Promise.all([button!.ask(), button!.ask()]);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenLastCalledWith({
+      type: "sendSetupMessage",
+      key: replacement.key,
       text: setupMessage(JOB),
       stamp,
     });

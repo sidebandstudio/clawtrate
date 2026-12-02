@@ -93,7 +93,8 @@ export function createSetupAsks(
             // A bridge refusal leaves the same ask available for a press.
           } finally {
             if (pending.get(task.botId) === sending) {
-              const bound = messageId !== null || sessionId !== null ? sending : ask;
+              // Only a queued message belongs to the conversation where it was sent.
+              const bound = messageId !== null ? sending : ask;
               pending.set(task.botId, { ...bound, state: "unasked", messageId });
               changed();
             }
