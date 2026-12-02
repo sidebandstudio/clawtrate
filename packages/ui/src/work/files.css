@@ -1005,7 +1005,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  min-height: 240px; /* SHORTEST in PdfPages.tsx */
+  min-height: 120px; /* SHORTEST in PdfPages.tsx */
   overflow: hidden;
   border-radius: var(--radius-md);
   background: var(--bg-bubble);
@@ -1029,6 +1029,7 @@
 }
 
 .pdf-where-row {
+  position: relative;
   flex: none;
   display: flex;
   flex-wrap: wrap;
@@ -1064,12 +1065,18 @@
   display: none;
 }
 
+/* In the bar the sentence is the bar's, over its whole width, never past the window's sides. */
+.pdf-where-row .pdf-where {
+  position: static;
+}
+
 .pdf-where-row .pdf-where-note {
   top: auto;
-  right: auto;
+  right: 8px;
   bottom: calc(100% + 6px);
-  left: 50%;
-  transform: translateX(-50%);
+  left: 8px;
+  width: auto;
+  max-width: none;
 }
 
 .pdf-page-input {

@@ -201,6 +201,17 @@ export function beyondWords(
 }
 
 /**
+ * What the field says of a number asked for: the words for one past what the viewer holds, only
+ * when its caller gave the file's own count (a PDF); otherwise (a deck) it only goes to the
+ * nearest, and says nothing, so a deck never speaks of pages.
+ */
+export const askedNote = (
+  asked: ReturnType<typeof pageAsked>,
+  total: number | undefined,
+  noun: "page" | "slide" = "page",
+): string | null => (asked?.beyond && total !== undefined ? beyondWords(asked.beyond, noun) : null);
+
+/**
  * The point a zoom keeps in place: the pointer's for a pinch; otherwise, for a key or a button,
  * the top of the view across its middle, so the line being read stays at the top.
  */

@@ -27,6 +27,7 @@ import {
   pageAt,
   pageAsked,
   beyondWords,
+  askedNote,
   pageLayout,
   pagesNear,
   pageTop,
@@ -207,6 +208,19 @@ describe("#1370: moving through the document", () => {
     expect(beyondWords(outside.beyond!)).toBe("This file has 40 pages.");
     expect(beyondWords({ asked: 5, shown: 3, total: 3 }, "slide")).toBe("This file has 3 slides.");
     expect(beyondWords({ asked: 2, shown: 1, total: 1 })).toBe("This file has 1 page.");
+  });
+
+  it("#1370: the field answers in words only when its caller gives the file's count: a deck never speaks of pages", () => {
+    // A PDF gives its count: the answer.
+    expect(askedNote(pageAsked("99", 40, 40), 40)).toBe("This file has 40 pages.");
+    expect(askedNote(pageAsked("12", 40, 40), 40)).toBeNull();
+    // A deck gives none: slide 9 of three goes to the third and says nothing.
+    const deck = pageAsked("9", 3, 3);
+    expect(deck?.page).toBe(3);
+    expect(askedNote(deck, undefined)).toBeNull();
+    expect(askedNote(deck, undefined, "slide")).toBeNull();
+    // Given its count, a deck's words are of slides.
+    expect(askedNote(deck, 3, "slide")).toBe("This file has 3 slides.");
   });
 });
 

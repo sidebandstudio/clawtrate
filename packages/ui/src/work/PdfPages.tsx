@@ -47,7 +47,7 @@ import {
   fitScale,
   indicatorPlace,
   PAGE_GAP,
-  beyondWords,
+  askedNote,
   pageAsked,
   pageAt,
   pageLayout,
@@ -73,9 +73,10 @@ const PLACEHOLDER: PageSize = { width: 612, height: 792 };
 const SETTLE_MS = 120;
 /**
  * The viewer is never shorter than this, in CSS pixels, however little room the pane has: low
- * enough that on a small phone (320 by 568) the bar under the pages stays in the window.
+ * enough that on a small phone (320 by 568), a line over the pages included, it takes only the
+ * height it has and the bar under the pages stays in the window.
  */
-const SHORTEST = 240;
+const SHORTEST = 120;
 
 /** The nearest ancestor that scrolls, or null for the window. */
 function scrollerOf(element: HTMLElement): HTMLElement | null {
@@ -672,14 +673,17 @@ function topOf(layout: Layout, page: Top): number {
 export function PageWhere({
   current,
   shown,
-  total = shown,
+  total,
   onGo,
   label = "Go to page",
   noun = "page",
 }: {
   current: number;
   shown: number;
-  /** The file's own count, which may be more than the preview shows. */
+  /**
+   * The file's own count, which may be more than the preview shows. Given, a number past what the
+   * preview holds is answered in words; not given (a deck's slides), it only goes to the nearest.
+   */
   total?: number;
   onGo: (index: number) => void;
   label?: string;
@@ -691,10 +695,10 @@ export function PageWhere({
   const [note, setNote] = useState<string | null>(null);
   const countId = `pdf-of-${useId()}`;
   const commit = () => {
-    const asked = draft === null ? null : pageAsked(draft, shown, total);
+    const asked = draft === null ? null : pageAsked(draft, shown, total ?? shown);
     setDraft(null);
     if (asked === null) return;
-    setNote(asked.beyond ? beyondWords(asked.beyond, noun) : null);
+    setNote(askedNote(asked, total, noun));
     onGo(asked.page - 1);
   };
   return (

@@ -94,3 +94,77 @@ for (const size of [PHONE, SMALL]) {
     });
   });
 }
+
+/** Whether every part of an element lies inside the window. */
+async function inside(page: Page, locator: ReturnType<Page["locator"]>) {
+  const box = (await locator.boundingBox())!;
+  const view = page.viewportSize()!;
+  return (
+    box.x >= 0 &&
+    box.y >= 0 &&
+    box.x + box.width <= view.width + 0.5 &&
+    box.y + box.height <= view.height + 0.5
+  );
+}
+
+test.describe("pdf narrow fits 320", () => {
+  test.use(contextFor(SMALL, "dark"));
+
+  for (const [scene, name, line] of [
+    ["artifact-guide", "lake-and-ridge-field-guide.pdf", false],
+    ["artifact-limits", "survey-scans.pdf", true],
+  ] as const)
+    test(`F-307: at 320 × 568 the bar's every control${line ? ", with the preview's line over the pages," : ""} and the whole sentence lie inside the window`, async ({
+      page,
+    }) => {
+      await openPdf(page, scene, name);
+      if (line) await expect(reader(page).getByTestId("artifact-cut")).toBeVisible();
+      // Nothing scrolled: the bar is in the window as the file opens.
+      const bar = row(page);
+      for (const control of [
+        bar.getByRole("button", { name: "Zoom out" }),
+        bar.getByTestId("pdf-zoom-level"),
+        bar.getByRole("button", { name: "Zoom in" }),
+        field(page),
+        bar.locator(".pdf-of"),
+      ])
+        expect(await inside(page, control)).toBe(true);
+      // A number past what the file or its preview holds: the whole sentence, in the window.
+      await field(page).focus();
+      await page.keyboard.press("ControlOrMeta+a");
+      await page.keyboard.type(line ? "110" : "99");
+      await page.keyboard.press("Enter");
+      const note = reader(page).getByTestId("pdf-where-note");
+      await expect(note).toHaveText(
+        line
+          ? "Page 110 is past this preview, which shows the first 100 pages."
+          : "This file has 40 pages.",
+      );
+      expect(await inside(page, note)).toBe(true);
+      // Its every line whole: nothing of it is cut by the viewer around it.
+      expect(await note.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(
+        true,
+      );
+      expect(await inside(page, bar.getByRole("button", { name: "Zoom in" }))).toBe(true);
+    });
+
+  test("F-652: a deck asked for a slide past its last goes there and says nothing of pages", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=artifact-deck&${OTTO_DISK}&panel=closed`, "dark");
+    const opener = page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText("crew-talk.pptx", { exact: true }) })
+      .locator(".bot-file-open");
+    await opener.scrollIntoViewIfNeeded();
+    await opener.click();
+    await expect(reader(page)).toHaveAttribute("data-body", "pptx");
+    const slide = reader(page).getByTestId("pdf-page-input");
+    await slide.focus();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("9");
+    await page.keyboard.press("Enter");
+    await expect(slide).toHaveValue("3");
+    await expect(reader(page).getByTestId("pdf-where-note")).toHaveText("");
+  });
+});
