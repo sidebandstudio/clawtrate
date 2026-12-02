@@ -121,13 +121,15 @@ export async function readAgain<T>(
 }
 
 /**
- * OpenClaw's refusal of an account read while its worker rebuilds the prepared model runtime the
- * read began on: `UNAVAILABLE`, not marked retryable, no reason, with the words "prepared model
- * runtime catalog generation was superseded for <the bot's folder>" (2026.12.1, for about a
- * quarter of a second after a sign-in saves) or "prepared model runtime publication was superseded
- * for …" (2026.11). It means the same read asked again is answered.
+ * OpenClaw 2026.12.1's refusal of an account read while its worker rebuilds the model catalogue
+ * the read began on, for about a quarter of a second after a sign-in saves: `UNAVAILABLE`, not
+ * marked retryable, no reason, in the words "prepared model runtime catalog generation was
+ * superseded for <the bot's folder>". The same read asked again is answered. 2026.11's
+ * "prepared model runtime publication was superseded" is not this: 2026.11.11 and 2026.11.12
+ * keep refusing it for minutes after a sign-in (docs/decisions.md, #1008), so it is not asked
+ * again.
  */
-const SUPERSEDED = /\bprepared model runtime (?:catalog generation|publication) was superseded\b/;
+const SUPERSEDED = /\bprepared model runtime catalog generation was superseded\b/;
 
 export function supersededRefusal(error: unknown): boolean {
   return (

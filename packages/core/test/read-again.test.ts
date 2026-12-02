@@ -673,7 +673,7 @@ describe("#1631: a read OpenClaw refuses as superseded is asked again, a few tim
     message:
       "Error: prepared model runtime catalog generation was superseded for /s/agents/main/agent",
   };
-  /** 2026.11's refusal of the same kind. */
+  /** 2026.11's refusal that lasts minutes after a sign-in (#1008): not asked again. */
   const PUBLICATION = {
     code: "UNAVAILABLE",
     message: "Error: prepared model runtime publication was superseded for /s/agents/pip/agent",
@@ -690,15 +690,11 @@ describe("#1631: a read OpenClaw refuses as superseded is asked again, a few tim
     return { read, calls: () => calls };
   };
 
-  for (const shape of [CATALOG, PUBLICATION]) {
-    it(`refused once ("${shape.message.slice(7, 60)}…"), it is read again and answered`, async () => {
-      const { read, calls } = refusedThen(shape, 1);
-      await expect(askedAgainWhenSuperseded(read, () => true, { waitMs: 1 })).resolves.toBe(
-        "answer",
-      );
-      expect(calls()).toBe(2);
-    });
-  }
+  it("refused once as superseded, it is read again and answered", async () => {
+    const { read, calls } = refusedThen(CATALOG, 1);
+    await expect(askedAgainWhenSuperseded(read, () => true, { waitMs: 1 })).resolves.toBe("answer");
+    expect(calls()).toBe(2);
+  });
 
   it(`it is asked ${SUPERSEDED_TRIES} more times, ${SUPERSEDED_WAIT_MS} ms apart, then the refusal is thrown`, async () => {
     expect([SUPERSEDED_TRIES, SUPERSEDED_WAIT_MS]).toEqual([3, 500]);
@@ -717,6 +713,7 @@ describe("#1631: a read OpenClaw refuses as superseded is asked again, a few tim
   it("any other refusal passes straight through, after one read", async () => {
     for (const other of [
       { code: "UNAVAILABLE", message: "status unavailable" },
+      PUBLICATION,
       REGISTRY_CHANGING,
       STARTING,
       { ...CATALOG, code: "INVALID_REQUEST" },
