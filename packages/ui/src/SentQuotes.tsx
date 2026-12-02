@@ -48,7 +48,7 @@ export function QuoteChips({
             data-repeated={repeated(quote.title) || undefined}
           >
             <b>{quote.title}</b>
-            {quote.where && <span>{quote.where}</span>}
+            {quote.where && <span title={quote.where}>{quote.where}</span>}
             <q>{firstWords(quote.text)}</q>
             <button
               type="button"
