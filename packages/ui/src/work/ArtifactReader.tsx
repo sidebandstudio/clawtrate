@@ -60,6 +60,7 @@ import type { ArtifactBody, Kind, Preview } from "./artifact.ts";
 import { collectBytes } from "./content.ts";
 import { downloadBytes } from "./download.ts";
 import { useAskAboutThis } from "./ask-about-this.tsx";
+import { AskCells } from "./cells-quote.ts";
 import { whenNotSelecting } from "./selection-hold.ts";
 import { formatSize } from "./files-format.ts";
 import type { Line } from "./highlight.ts";
@@ -425,7 +426,7 @@ export function ArtifactReader({
     [openedOn.gatewayId, taskKey],
   );
   const asked = useCallback(() => onWide(false), [onWide]);
-  const ask = useAskAboutThis({
+  const { action: ask, ask: askQuote } = useAskAboutThis({
     bridge,
     bodyRef,
     title: file.name,
@@ -459,85 +460,92 @@ export function ArtifactReader({
     announce(result.announcement);
   };
 
+  // A table's selected cells are quoted the same way (`AskCells`).
+  const cells = useMemo(
+    () => (askQuote ? { title: file.name, ask: askQuote } : null),
+    [askQuote, file.name],
+  );
   return (
-    <div
-      className="reader artifact-reader"
-      data-testid="artifact-reader"
-      data-state={phase.status}
-      data-body={content?.body}
-      data-zoom={content?.body === "pdf" ? zoomWords(zoom, scale) : undefined}
-      onKeyDown={(event) => {
-        // A PDF's zoom keys, from anywhere in the reader: ⌘ or Ctrl with +, - and 0.
-        const key = content?.body === "pdf" ? zoomKey(event) : null;
-        if (key) {
-          event.preventDefault();
-          setZoom((now) => zoomAfter(now, scale, key));
-          return;
-        }
-        if (tools.onKeyDown(event)) return;
-        // Escape gives the window back first; Back is the next Escape.
-        if (event.key === "Escape" && wide) {
-          event.preventDefault();
-          event.stopPropagation();
-          onWide(false);
-        }
-      }}
-    >
-      <ArtifactView
-        file={file}
-        bot={bot}
-        sentAt={request.sentAt}
-        phase={phase}
-        view={view}
-        onView={setView}
-        wide={wide}
-        backLabel={backLabel}
-        actionNote={actionNote}
-        headingRef={headingRef}
-        bodyRef={bodyRef}
-        onBack={onBack}
-        onWide={onWide}
-        onDownload={() => void download()}
-        onCopy={() => void copy()}
-        onRetry={load}
-        pdfZoom={pdfZoom}
-        pdfScale={scale}
-        pdfPlace={pdfPlace}
-        onPdfSlot={setSlot}
-        onShowInChat={() => onShowInChat(request.rowId)}
-        tools={tools}
-        steps={steps}
-        {...(canCompare ? { onCompare: startCompare } : {})}
-        compare={
-          comparing && content?.preview ? (
-            <ReaderCompare
-              bridge={bridge}
-              request={request}
-              text={content.preview.cut ? null : content.preview.text}
-              others={others}
-              rootRef={compareRef}
-              onClose={closeCompare}
-            />
-          ) : null
-        }
-        onCannotDraw={() =>
-          setPhase((now) =>
-            now.status === "content"
-              ? {
-                  ...now,
-                  body: "none",
-                  text: null,
-                  preview: null,
-                  sourceOnly: false,
-                  table: null,
-                  layout: null,
-                }
-              : now,
-          )
-        }
-      />
-      {ask}
-    </div>
+    <AskCells.Provider value={cells}>
+      <div
+        className="reader artifact-reader"
+        data-testid="artifact-reader"
+        data-state={phase.status}
+        data-body={content?.body}
+        data-zoom={content?.body === "pdf" ? zoomWords(zoom, scale) : undefined}
+        onKeyDown={(event) => {
+          // A PDF's zoom keys, from anywhere in the reader: ⌘ or Ctrl with +, - and 0.
+          const key = content?.body === "pdf" ? zoomKey(event) : null;
+          if (key) {
+            event.preventDefault();
+            setZoom((now) => zoomAfter(now, scale, key));
+            return;
+          }
+          if (tools.onKeyDown(event)) return;
+          // Escape gives the window back first; Back is the next Escape.
+          if (event.key === "Escape" && wide) {
+            event.preventDefault();
+            event.stopPropagation();
+            onWide(false);
+          }
+        }}
+      >
+        <ArtifactView
+          file={file}
+          bot={bot}
+          sentAt={request.sentAt}
+          phase={phase}
+          view={view}
+          onView={setView}
+          wide={wide}
+          backLabel={backLabel}
+          actionNote={actionNote}
+          headingRef={headingRef}
+          bodyRef={bodyRef}
+          onBack={onBack}
+          onWide={onWide}
+          onDownload={() => void download()}
+          onCopy={() => void copy()}
+          onRetry={load}
+          pdfZoom={pdfZoom}
+          pdfScale={scale}
+          pdfPlace={pdfPlace}
+          onPdfSlot={setSlot}
+          onShowInChat={() => onShowInChat(request.rowId)}
+          tools={tools}
+          steps={steps}
+          {...(canCompare ? { onCompare: startCompare } : {})}
+          compare={
+            comparing && content?.preview ? (
+              <ReaderCompare
+                bridge={bridge}
+                request={request}
+                text={content.preview.cut ? null : content.preview.text}
+                others={others}
+                rootRef={compareRef}
+                onClose={closeCompare}
+              />
+            ) : null
+          }
+          onCannotDraw={() =>
+            setPhase((now) =>
+              now.status === "content"
+                ? {
+                    ...now,
+                    body: "none",
+                    text: null,
+                    preview: null,
+                    sourceOnly: false,
+                    table: null,
+                    layout: null,
+                  }
+                : now,
+            )
+          }
+        />
+        {ask}
+      </div>
+    </AskCells.Provider>
   );
 }
 
