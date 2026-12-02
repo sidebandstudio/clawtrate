@@ -76,7 +76,7 @@ import type { DocxDocument } from "./docx/docx.ts";
 import { DOCX_WORDS } from "./docx/words.ts";
 import { XLSX_WORDS } from "./xlsx/words.ts";
 import { foldHead } from "./head-fold.ts";
-import { MediaPlayer } from "./MediaPlayer.tsx";
+import { MediaPlayer, type MediaPlace } from "./MediaPlayer.tsx";
 import { PageFrame, usePreparedPage } from "./PageFrame.tsx";
 import { PdfPages, ZoomGroup, type PdfZoom } from "./PdfPages.tsx";
 import { useReading } from "./reading.ts";
@@ -98,7 +98,7 @@ import type { Handed } from "./reader-steps.ts";
 import { tableOf, type Table } from "./table.ts";
 import { TableView } from "./TableView.tsx";
 import { artifactWhere, useReadPlace } from "./useReadPlace.ts";
-import { keepZoom, keptZoom } from "./read-places.ts";
+import { keepPlayed, keepZoom, keptPlayed, keptZoom } from "./read-places.ts";
 
 /** What "Open in the Work pane" on a handed-over file asks the pane to show. */
 export type ArtifactRequest = {
@@ -390,6 +390,14 @@ export function ArtifactReader({
       onView: (view) => keepZoom(zoomWhere, version, { kind: "picture", view }),
     };
   }, [version, zoomWhere]);
+  // A recording or video opens where it was paused or closed, for the same content.
+  const mediaPlace = useMemo((): MediaPlace | undefined => {
+    if (version === null) return undefined;
+    return {
+      at: keptPlayed(zoomWhere, version),
+      onPlayed: (seconds) => keepPlayed(zoomWhere, version, seconds),
+    };
+  }, [version, zoomWhere]);
   // Where it was read last in this session, and in which view (F-634).
   const [view, setView] = useReadPlace<"preview" | "source">(
     artifactWhere(request),
@@ -542,6 +550,7 @@ export function ArtifactReader({
           onRetry={load}
           pdfZoom={pdfZoom}
           {...(picturePlace ? { picturePlace } : {})}
+          {...(mediaPlace ? { mediaPlace } : {})}
           pdfScale={scale}
           pdfPlace={pdfPlace}
           onPdfSlot={setSlot}
@@ -605,6 +614,7 @@ export function ArtifactView({
   onCannotDraw,
   pdfZoom,
   picturePlace,
+  mediaPlace,
   pdfScale = 1,
   pdfPlace = "head",
   onPdfSlot,
@@ -635,6 +645,8 @@ export function ArtifactView({
   pdfZoom?: PdfZoom;
   /** Where the pane's picture was read last, to open at again (F-634). */
   picturePlace?: PicturePlace;
+  /** Where a recording or video was paused or closed, to open at again (F-634). */
+  mediaPlace?: MediaPlace;
   /** The scale a PDF draws at now. */
   pdfScale?: number;
   /** Where the PDF's page field and zoom stand: the head holds them only when they stand there. */
@@ -875,6 +887,7 @@ export function ArtifactView({
             onCannotDraw={onCannotDraw}
             {...(pdfZoom ? { pdfZoom } : {})}
             {...(picturePlace ? { picturePlace } : {})}
+            {...(mediaPlace ? { mediaPlace } : {})}
           />
         </div>
       )}
@@ -1108,6 +1121,7 @@ export function ArtifactBodyView({
   onCannotDraw,
   pdfZoom,
   picturePlace,
+  mediaPlace,
 }: {
   phase: Extract<ArtifactPhase, { status: "content" }>;
   name: string;
@@ -1117,6 +1131,8 @@ export function ArtifactBodyView({
   pdfZoom?: PdfZoom;
   /** Where the pane's picture was read last, to open at again (F-634). */
   picturePlace?: PicturePlace;
+  /** Where a recording or video was paused or closed, to open at again (F-634). */
+  mediaPlace?: MediaPlace;
 }) {
   const { body, data, mimeType } = phase;
   // JSON's preview is its layout; every other text shows the preview of the text as it came.
@@ -1292,7 +1308,15 @@ export function ArtifactBodyView({
       return phase.docx ? <DocxBody doc={phase.docx} drawn={String(phase.data.length)} /> : null;
     case "audio":
     case "video":
-      return <MediaPlayer kind={body} url={url!} name={name} onError={onCannotDraw} />;
+      return (
+        <MediaPlayer
+          kind={body}
+          url={url!}
+          name={name}
+          onError={onCannotDraw}
+          {...(mediaPlace ? { place: mediaPlace } : {})}
+        />
+      );
     case "none":
       return null;
   }

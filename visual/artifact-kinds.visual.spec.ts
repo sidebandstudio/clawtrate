@@ -269,3 +269,122 @@ test.describe("artifact kinds behaviour", () => {
     expect(await video.evaluate((media: HTMLMediaElement) => media.autoplay)).toBe(false);
   });
 });
+
+test.describe("artifact kinds recording reopened", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  const tone = (page: Page) => reader(page).locator("audio");
+  const now = (page: Page) =>
+    tone(page).evaluate((media: HTMLMediaElement) => ({
+      at: media.currentTime,
+      paused: media.paused,
+    }));
+  const back = async (page: Page) => {
+    await reader(page).getByRole("button", { name: /^Back/ }).first().click();
+    await expect(reader(page)).toHaveCount(0);
+  };
+  /** From here on, every position the player shows while it can be seen, frame by frame. */
+  const watch = (page: Page) =>
+    page.evaluate(() => {
+      const seen: number[] = [];
+      (window as unknown as { shown: number[] }).shown = seen;
+      const frame = () => {
+        const media = document.querySelector<HTMLMediaElement>(
+          '[data-testid="artifact-reader"] audio',
+        );
+        if (media && getComputedStyle(media).visibility !== "hidden") seen.push(media.currentTime);
+        requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    });
+  const shown = (page: Page) =>
+    page.evaluate(() => (window as unknown as { shown: number[] }).shown);
+
+  test("F-634: a recording reopens where it was paused or closed, paused, from the conversation and from Sent in chat; played to its end, from the start", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "trail-tone.wav", "audio");
+    await loaded(page);
+    // Played a little from 0.4 s, then paused.
+    await tone(page).evaluate(async (media: HTMLMediaElement) => {
+      media.currentTime = 0.4;
+      await media.play();
+      await new Promise((done) => setTimeout(done, 200));
+      media.pause();
+    });
+    const paused = (await now(page)).at;
+    expect(paused).toBeGreaterThan(0.4);
+    await back(page);
+
+    // From its row in the conversation: there, paused, never shown at the start first.
+    await watch(page);
+    await opener(page, "trail-tone.wav").click();
+    await expect.poll(() => shown(page).then((seen) => seen.length)).toBeGreaterThan(5);
+    expect(await now(page)).toEqual({ at: paused, paused: true });
+    expect(Math.min(...(await shown(page)))).toBe(paused);
+
+    // Closed while it plays: it reopens where it was closed, paused, from Sent in chat too.
+    await tone(page).evaluate(async (media: HTMLMediaElement) => {
+      media.currentTime = 0.2;
+      await media.play();
+      await new Promise((done) => setTimeout(done, 150));
+    });
+    await back(page);
+    const row = page
+      .getByTestId("sent-in-chat")
+      .locator(".file-row")
+      .filter({ hasText: "trail-tone.wav" })
+      .first();
+    await row.click();
+    await loaded(page);
+    await expect.poll(() => now(page).then((state) => state.at)).toBeGreaterThan(0.2);
+    const closed = await now(page);
+    expect(closed.paused).toBe(true);
+    expect(closed.at).toBeLessThan(paused);
+
+    // Played to its end: it opens from the start.
+    await tone(page).evaluate(async (media: HTMLMediaElement) => {
+      media.currentTime = 1.2;
+      const ended = new Promise((done) => media.addEventListener("ended", done, { once: true }));
+      await media.play();
+      await ended;
+    });
+    await back(page);
+    await opener(page, "trail-tone.wav").click();
+    await loaded(page);
+    await page.waitForTimeout(300);
+    expect(await now(page)).toEqual({ at: 0, paused: true });
+  });
+
+  test("F-634: a video reopens where it was paused, its frame there from the first", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "ridge-clip.webm", "video");
+    const video = await loaded(page);
+    const length = await video.evaluate((media: HTMLMediaElement) => media.duration);
+    expect(Number.isFinite(length)).toBe(true);
+    const at = await video.evaluate(async (media: HTMLMediaElement) => {
+      media.currentTime = media.duration * 0.4;
+      await new Promise((done) => media.addEventListener("seeked", done, { once: true }));
+      media.pause();
+      return media.currentTime;
+    });
+    await back(page);
+    await opener(page, "ridge-clip.webm").click();
+    await loaded(page);
+    await expect
+      .poll(() =>
+        reader(page)
+          .locator("video")
+          .evaluate((media: HTMLMediaElement) => getComputedStyle(media).visibility),
+      )
+      .toBe("visible");
+    expect(
+      await reader(page)
+        .locator("video")
+        .evaluate((media: HTMLMediaElement) => ({ at: media.currentTime, paused: media.paused })),
+    ).toEqual({ at, paused: true });
+  });
+});
