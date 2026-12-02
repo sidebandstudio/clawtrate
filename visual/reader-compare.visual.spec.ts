@@ -77,6 +77,14 @@ for (const size of [WIDE, PHONE]) {
         "data-more-right",
         "true",
       );
+      // Scrolled fully right: the short rows' numbers and signs stay pinned at the left.
+      await reader(page)
+        .getByTestId("compare-lines")
+        .evaluate((list) => (list.scrollLeft = list.scrollWidth));
+      await expect(reader(page).locator(".compare-scroll")).toHaveAttribute(
+        "data-more-left",
+        "true",
+      );
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`compare-lines-unwrapped-dark-${size.name}.png`);
