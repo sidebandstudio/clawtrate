@@ -1,8 +1,12 @@
 import {
+  botMainConversation,
   choiceFromPicture,
+  createBridgeSession,
+  gatewayStamp,
   firstChoice,
   initialAccountsState,
   initialState,
+  mapAgents,
   NEEDS_A_JOB,
   setupMessage,
   type Bot,
@@ -15,7 +19,13 @@ import { AccessibilityInfo } from "react-native";
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { sendSetup } from "../../../packages/ui/src/bots/setup-ask.ts";
+import { createSetupAsks } from "../src/setup-asks.ts";
+import {
+  grantingGateway,
+  openTask,
+  sentTexts,
+} from "../../../packages/core/test/client-harness.ts";
+import { GatewayError, until } from "../../../packages/core/test/fake-gateway.ts";
 import { GATEWAY_CHOICE } from "../../../packages/ui/src/bots/words.ts";
 import {
   accountPlan,
@@ -108,6 +118,15 @@ describe("the account a new bot runs on", () => {
   });
 });
 
+function setupState(): ClawtrateState {
+  return {
+    ...initialState,
+    connection: { ...initialState.connection, ...stamp, status: "connected" },
+    bots: mapAgents({ agents: [{ id: "first" }, { id: "second" }] }),
+    discovery: { ...initialState.discovery, botsRead: stamp },
+  };
+}
+
 async function sheet(defaultModel: string, admin = true) {
   let state: ClawtrateState = {
     ...initialState,
@@ -141,12 +160,12 @@ async function sheet(defaultModel: string, admin = true) {
     },
   };
   let open = true;
-  let creation: Promise<{ botId: string; missing: [] }> = Promise.resolve({
+  let creation: Promise<{ botId: string; missing: BotCreationState["missing"] }> = Promise.resolve({
     botId: "test-bot",
     missing: [],
   });
   const send = vi.fn(async (command: BridgeCommand) =>
-    command.type === "createBot" ? creation : undefined,
+    command.type === "createBot" || command.type === "finishBot" ? creation : undefined,
   );
   const created = vi.fn();
   const focus = vi.fn();
@@ -201,8 +220,17 @@ async function sheet(defaultModel: string, admin = true) {
       open = next;
       return revise();
     },
-    creation: (next: Promise<{ botId: string; missing: [] }>) => {
+    creation: (next: Promise<{ botId: string; missing: BotCreationState["missing"] }>) => {
       creation = next;
+    },
+    reconnect: (gatewayId: string) => {
+      const connection = { ...state.connection, gatewayId, target: state.connection.target + 1 };
+      state = {
+        ...state,
+        connection,
+        accounts: { ...state.accounts, readOn: { ...stamp, ...gatewayStamp(connection) } },
+      };
+      return revise();
     },
     coreCreation: (next: BotCreationState | null) => {
       state = { ...state, accounts: { ...state.accounts, creation: next } };
@@ -259,25 +287,189 @@ describe("New bot on iPhone", () => {
     expect(ui.text()).not.toContain(NEEDS_A_JOB);
   });
 
-  it("F-627: Finish waits for a press, and a refused automatic ask also waits for a press", async () => {
-    const automatic = newBotSetup("test-bot", JOB, stamp, true)!;
-    const finished = newBotSetup("test-bot", JOB, stamp, false)!;
-    expect(finished).toMatchObject({ state: "unasked", stamp, text: setupMessage(JOB) });
-    const send = vi
-      .fn()
-      .mockRejectedValueOnce(new Error("Access refused"))
-      .mockResolvedValueOnce({});
-    const key = "agent:test-bot:main";
-    const refused = await sendSetup(automatic, key, null, send);
+  it("F-627: a refused setup retries the original outbox message once after creating another bot", async () => {
+    const task = botMainConversation("first", undefined);
+    const second = botMainConversation("second", undefined);
+    const server = grantingGateway();
+    server.handlers["agents.list"] = () => ({ agents: [{ id: task.botId }, { id: second.botId }] });
+    const { client, gateway, transcript } = await openTask({ key: task.key, gateway: server });
+    try {
+      const bridge = createBridgeSession(client);
+      await bridge.apply({ type: "openSession", key: task.key });
+      const asks = createSetupAsks(client.store.get, (command) => bridge.apply(command), vi.fn());
+      const current = gatewayStamp(client.state.connection);
+      asks.created(task.botId, newBotSetup(task.botId, JOB, current, true));
+      const first = asks.forTask(task, client.state)!;
+      expect(first.state).toBe("send");
+      gateway.handlers["chat.send"] = () => {
+        throw new GatewayError({ code: "INVALID_REQUEST", message: "Setup message refused" });
+      };
+      await Promise.all([first.ask(), first.ask()]);
+      await until(() => transcript().outbox[0]?.status === "failed");
+      asks.reconcile();
+      asks.created(second.botId, newBotSetup(second.botId, "Sorts books.", current, false));
+      expect(asks.forTask(second, client.state)?.state).toBe("unasked");
+      const replacement = { ...task, key: "agent:first:replacement" };
+      expect(
+        asks.forTask(replacement, {
+          ...client.state,
+          tasksByBot: { ...client.state.tasksByBot, first: [replacement] },
+        }),
+      ).toBeNull();
+      const retry = asks.forTask(task, client.state)!;
+      expect(retry.state).toBe("unasked");
+      await first.ask();
+      expect(sentTexts(gateway)).toEqual([setupMessage(JOB)]);
+      const id = transcript().outbox[0]!.id;
+      gateway.handlers["chat.send"] = () => ({ runId: id, status: "started" });
+      await Promise.all([retry.ask(), retry.ask()]);
+      await until(() => transcript().outbox[0]?.status === "sent");
+      asks.reconcile();
+      await retry.ask();
+      expect(sentTexts(gateway)).toEqual([setupMessage(JOB), setupMessage(JOB)]);
+      expect(gateway.calls("chat.send")).toEqual([
+        expect.objectContaining({ idempotencyKey: id }),
+        expect.objectContaining({ idempotencyKey: id }),
+      ]);
+      expect(asks.forTask(task, client.state)).toBeNull();
+      expect(asks.forTask(second, client.state)?.state).toBe("unasked");
+    } finally {
+      client.stop();
+    }
+  });
+
+  it.each([true, false])(
+    "F-627: a replacement bot cannot inherit the removed bot's setup (automatic: %s)",
+    async (automatic) => {
+      const task = botMainConversation("first", undefined);
+      const other = botMainConversation("second", undefined);
+      const original = setupState();
+      let state = original;
+      const send = vi.fn().mockResolvedValue({ messageId: "queued-id" });
+      const asks = createSetupAsks(() => state, send, vi.fn());
+      asks.created(task.botId, newBotSetup(task.botId, JOB, stamp, automatic));
+      asks.created(other.botId, newBotSetup(other.botId, "Sorts books.", stamp, false));
+      const stale = asks.forTask(task, state)!;
+
+      state = { ...original, bots: [], discovery: { ...original.discovery, botsRead: null } };
+      asks.reconcile();
+      expect(asks.forTask(task, state)).toBeNull();
+      await stale.ask();
+      state = original;
+      expect(asks.forTask(task, state)?.state).toBe(automatic ? "send" : "unasked");
+
+      state = { ...original, bots: original.bots.filter((bot) => bot.id !== task.botId) };
+      asks.reconcile();
+      state = { ...original, bots: original.bots.map((bot) => ({ ...bot })) };
+      asks.reconcile();
+      expect(asks.forTask(task, state)).toBeNull();
+      await stale.ask();
+      expect(send).not.toHaveBeenCalled();
+      expect(asks.forTask(other, state)?.state).toBe("unasked");
+    },
+  );
+
+  it("F-627: completing another creation with the same ID and no setup retires the old button", async () => {
+    const state = setupState();
+    const task = botMainConversation("first", undefined);
+    const send = vi.fn();
+    const asks = createSetupAsks(() => state, send, vi.fn());
+    asks.created(task.botId, newBotSetup(task.botId, JOB, stamp, true));
+    const stale = asks.forTask(task, state)!;
+    asks.created(task.botId);
+    await stale.ask();
+    expect(send).not.toHaveBeenCalled();
+    expect(asks.forTask(task, state)).toBeNull();
+  });
+
+  it("F-627: an unsent setup follows the listed main key and a stale button sends nothing", async () => {
+    const fallback = botMainConversation("first", undefined);
+    const listed = { ...fallback, key: "agent:first:primary", sessionId: "listed-session" };
+    let state = setupState();
+    const send = vi.fn().mockResolvedValue({ messageId: "queued-id" });
+    const asks = createSetupAsks(() => state, send, vi.fn());
+    asks.created("first", newBotSetup("first", JOB, stamp, true));
+    const early = asks.forTask(fallback, state)!;
+    state = { ...state, tasksByBot: { first: [listed] } };
+    await early.ask();
+    expect(send).not.toHaveBeenCalled();
+    expect(asks.forTask(fallback, state)).toBeNull();
+    const current = asks.forTask(listed, state);
+    expect(current?.state).toBe("send");
+    await current!.ask();
     expect(send).toHaveBeenCalledExactlyOnceWith({
       type: "sendSetupMessage",
-      key,
+      key: listed.key,
       text: setupMessage(JOB),
       stamp,
     });
-    expect(refused).toEqual(finished);
-    expect(await sendSetup(refused!, key, stamp, send)).toBeNull();
+  });
+
+  it("F-627: a pre-queue refusal ignores presses from a stale task or another gateway", async () => {
+    const task = { ...botMainConversation("first", undefined), sessionId: "original" };
+    let state = {
+      ...setupState(),
+      tasksByBot: { first: [task] },
+    };
+    const send = vi.fn().mockRejectedValue(new Error("Access refused"));
+    const asks = createSetupAsks(() => state, send, vi.fn());
+    asks.created(task.botId, newBotSetup(task.botId, JOB, stamp, true));
+    await asks.forTask(task, state)!.ask();
+    const retry = asks.forTask(task, state)!;
+    expect(retry.state).toBe("unasked");
+    expect(asks.forTask({ ...task, isMain: false }, state)).toBeNull();
+    const original = state;
+    for (const swapped of [
+      { ...original, connection: { ...original.connection, gatewayId: "other" } },
+      { ...original, connection: { ...original.connection, target: stamp.target + 1 } },
+      { ...original, tasksByBot: { first: [{ ...task, sessionId: "another" }] } },
+      { ...original, tasksByBot: { first: [{ ...task, key: "another" }] } },
+    ]) {
+      state = swapped;
+      expect(asks.forTask(task, state)).toBeNull();
+      await retry.ask();
+    }
+    expect(send).toHaveBeenCalledTimes(1);
+    state = original;
+    await retry.ask();
     expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenLastCalledWith({
+      type: "sendSetupMessage",
+      key: task.key,
+      text: setupMessage(JOB),
+      stamp,
+    });
+  });
+
+  it("F-627: after a pre-queue refusal only a fresh press can send to a replacement main conversation", async () => {
+    const original = { ...botMainConversation("first", undefined), sessionId: "original-session" };
+    const replacement = { ...original, key: "agent:first:primary", sessionId: "new-session" };
+    let state = {
+      ...setupState(),
+      tasksByBot: { first: [original] },
+    };
+    const send = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Access refused"))
+      .mockResolvedValue({ messageId: "queued-id" });
+    const asks = createSetupAsks(() => state, send, vi.fn());
+    asks.created(original.botId, newBotSetup(original.botId, JOB, stamp, true));
+    await asks.forTask(original, state)!.ask();
+    const stale = asks.forTask(original, state)!;
+    state = { ...state, tasksByBot: { first: [replacement] } };
+    asks.reconcile();
+    await stale.ask();
+    expect(send).toHaveBeenCalledTimes(1);
+    const button = asks.forTask(replacement, state);
+    expect(button?.state).toBe("unasked");
+    await Promise.all([button!.ask(), button!.ask()]);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenLastCalledWith({
+      type: "sendSetupMessage",
+      key: replacement.key,
+      text: setupMessage(JOB),
+      stamp,
+    });
   });
 
   it("F-035 F-520: sends no untouched picture and embeds a chosen creature in a PNG", async () => {
@@ -372,6 +564,47 @@ describe("New bot on iPhone", () => {
       newBotSetup("test-bot", JOB, { gatewayId: stamp.gatewayId, target: stamp.target }, true),
     );
   });
+
+  it.each([
+    { gatewayId: stamp.gatewayId, botId: "test-bot", match: true },
+    { gatewayId: "another-gateway", botId: "test-bot", match: false },
+    { gatewayId: stamp.gatewayId, botId: "another-bot", match: false },
+  ])(
+    "F-627: Finish identifies the submitted job after reconnecting to $gatewayId with $botId",
+    async ({ gatewayId, botId, match }) => {
+      const ui = await sheet("openai/model");
+      await ui.type("Test bot");
+      await ui.job();
+      const editDraft = ui.host("new-bot-job").props.onChangeText;
+      await ui.press("new-bot-next");
+      await ui.press("new-bot-gateway-choice");
+      const partial: BotCreationState = {
+        name: "Test bot",
+        botId: "test-bot",
+        missing: ["job"],
+        status: "partial",
+        error: null,
+        slow: false,
+        uncertain: false,
+      };
+      ui.creation(Promise.resolve({ botId: "test-bot", missing: ["job"] }));
+      await ui.press("new-bot-create");
+      await ui.coreCreation(partial);
+      await ui.setOpen(false);
+      await act(async () => editDraft("Changed since Create."));
+      await ui.reconnect(gatewayId);
+      await ui.coreCreation({ ...partial, botId });
+      await ui.setOpen(true);
+      expect(ui.text()).not.toContain("new-bot-back");
+      expect(ui.text()).not.toContain("new-bot-job");
+      ui.creation(Promise.resolve({ botId, missing: [] }));
+      await ui.press("new-bot-finish");
+      const ask = match
+        ? newBotSetup("test-bot", JOB, { gatewayId, target: stamp.target + 1 }, false)
+        : undefined;
+      expect(ui.created).toHaveBeenCalledExactlyOnceWith(botId, ask);
+    },
+  );
 
   it("F-034 F-035: Back and reopening keep the draft. A successful Create clears it", async () => {
     const ui = await sheet("openai/model");

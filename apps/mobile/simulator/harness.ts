@@ -3259,7 +3259,15 @@ export async function protectedFront(
   gatewayPort: number,
   answer: FrontAnswer = () => null,
   readGatewayLog: () => string | null = gatewayLog,
-  { trust = true, redirectUpgrade }: { trust?: boolean; redirectUpgrade?: string } = {},
+  {
+    trust = true,
+    redirectUpgrade,
+    fromPhone,
+  }: {
+    trust?: boolean;
+    redirectUpgrade?: string;
+    fromPhone?: (frame: RelayFrame) => RelayFrame | null;
+  } = {},
 ): Promise<Omit<Front, "port"> & { url: string }> {
   const address = ownAddress();
   const dir = mkdtempSync(join(tmpdir(), "clawtrate-front-"));
@@ -3312,6 +3320,7 @@ export async function protectedFront(
     answer,
     readGatewayLog,
     redirectUpgrade,
+    fromPhone,
   );
   return {
     ...front,
@@ -3366,6 +3375,7 @@ export async function serveFront(
   answer: FrontAnswer = () => null,
   readGatewayLog: () => string | null = () => "",
   redirectUpgrade?: string,
+  fromPhone?: (frame: RelayFrame) => RelayFrame | null,
 ): Promise<Front> {
   const requests: FrontRequest[] = [];
   const sockets = new Set<Socket>();
@@ -3432,6 +3442,13 @@ export async function serveFront(
             params?: { auth?: { bootstrapToken?: unknown } };
           };
           if (typeof frame.params?.auth?.bootstrapToken === "string") bootstrapFrames += 1;
+          const reply = fromPhone?.(frame as RelayFrame);
+          if (reply) {
+            const response = JSON.stringify(reply);
+            record.trace.reply(response);
+            phone.send(response);
+            return;
+          }
         } catch {
           // The relay passes through non-JSON messages as before.
         }
