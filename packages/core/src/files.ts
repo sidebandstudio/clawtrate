@@ -582,6 +582,17 @@ export const MAX_PDF_TEXT_CHARS = 262_144;
  * being read are drawn smaller, then let go; the one being read never is.
  */
 export const MAX_PDF_DRAWN_PIXELS = 16_777_216;
+/**
+ * The most characters of one category label a chart of a table keeps (F-640): a longer one is cut
+ * with an ellipsis, and is whole in the chart's inspection and its text alternative.
+ */
+export const MAX_CHART_LABEL_CHARS = 64;
+/** The most values a chart of a table draws, all its series together: past them, fewer rows. */
+export const MAX_CHART_POINTS = 1_000;
+/** The most rows of a table a chart draws; past them one sentence says how many more there are. */
+export const MAX_CHART_ROWS = 500;
+/** The most columns of numbers one chart of a table draws, each a series. */
+export const MAX_CHART_SERIES = 4;
 /** The most rows of a table file (CSV, TSV) the pane draws, its first row among them. */
 export const MAX_TABLE_ROWS = 500;
 /** The most columns of a table file the pane draws: past them it says how many of how many. */

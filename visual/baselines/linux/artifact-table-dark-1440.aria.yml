@@ -141,6 +141,9 @@
       - tab "Preview" [selected]
       - tab "Source"
     - textbox "Filter rows"
+    - tablist "See as":
+      - tab "Table" [selected]
+      - tab "Chart"
     - status: 5 rows
     - button "Copy table"
     - grid "loop-stops.csv":
