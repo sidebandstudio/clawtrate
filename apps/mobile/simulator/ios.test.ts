@@ -3880,7 +3880,24 @@ describe("the iOS app", () => {
         notSee("reviews-draft.*"),
       ]);
       await shoot("pdf-reader");
+      const at = await layout("Lake loop review");
+      const line = at.get("Lake loop review")![0]!;
+      const closeButton = at.get(close.id)![0]!;
+      const infoButton = at.get(info.id)![0]!;
+      // The fixture is 300 PDF points wide. Its first 14-point line has a baseline
+      // 80 points below the paper's top edge. Allow for font metrics and the bar's inset.
+      const width = infoButton.x2 + closeButton.x1;
+      const gap = line.y1 - closeButton.y2 - (70 * width) / 300;
+      expect(gap).toBeGreaterThan(-12);
+      expect(gap).toBeLessThan(32);
+      await steps("preview-share", [
+        tap("Share"),
+        waitFor("Save to Files", SHARE_SHEET_MS),
+        waitFor("reviews-draft", SHARE_SHEET_MS),
+      ]);
+      expect(containerHits([reviewsDraftPdf()])[0]).toBeGreaterThan(0);
       await steps("preview-file-info-and-return", [
+        ...tapUntilGone({ point: "75%,11%" }, "Save to Files", "Close the reader’s share sheet"),
         tap(info),
         waitFor("Done"),
         see("(?s).*reviews-draft\\.pdf.*"),
@@ -3898,6 +3915,10 @@ describe("the iOS app", () => {
         waitFor({ id: "task-handed-over-files" }),
         waitFor(pdf, 30_000),
       ]);
+      await until(
+        "the preview copy deleted after Close",
+        async () => containerHits([reviewsDraftPdf()])[0] === 0,
+      );
       await shoot("handed-over-files");
     } finally {
       await front.close();
@@ -3907,12 +3928,29 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-034 F-035 F-472 F-520 F-627: on iPhone, New bot saves the chosen creature and job and sends the first message", async () => {
+  it("F-034 F-035 F-472 F-520 F-627: on iPhone, New bot saves the chosen creature and job and retries its refused first message once", async () => {
     const name = "Copper Lantern";
     const id = "copper-lantern";
     const job = "Keeps my reading list and tells me what to read next.";
     const key = botMainConversationKey(id, undefined);
-    const front = await protectedFront(Number(new URL(env.gateway).port));
+    const attempts: unknown[] = [];
+    let allow = false;
+    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
+      fromPhone(frame) {
+        const params = (frame as { params?: { sessionKey?: string; idempotencyKey?: string } })
+          .params;
+        if (frame.method !== "chat.send" || params?.sessionKey !== key || !frame.id) return null;
+        attempts.push(params.idempotencyKey);
+        return allow
+          ? null
+          : {
+              type: "res",
+              id: frame.id,
+              ok: false,
+              error: { code: "INVALID_REQUEST", message: "Setup message refused" },
+            };
+      },
+    });
     try {
       launch({ fresh: true, devGateway: front.url });
       await steps("new-bot-pair", [
@@ -3964,6 +4002,18 @@ describe("the iOS app", () => {
           waitGone({ id: "new-bot" }, 60_000),
           waitFor({ id: "transcript" }),
           see({ id: "title-pill", text: lit(name) }),
+          scrollTo({ id: "ask-to-set-up", text: lit(`Ask ${name} to set up`) }, "DOWN", 90_000),
+        ],
+        front.rpcReport,
+      );
+      expect(attempts).toEqual([expect.any(String)]);
+      await shoot("new-bot-setup-refused");
+      allow = true;
+      await readSteps(
+        "new-bot-retry-setup",
+        [
+          tap({ id: "ask-to-set-up" }),
+          waitGone({ id: "ask-to-set-up" }),
           waitFor({ text: `(?s).*${lit(`What you're for: ${job}`)}.*` }, 90_000),
           waitFor({ text: `${lit(NO_REPLY_WRITTEN)}.*` }, 180_000),
         ],
@@ -3978,6 +4028,7 @@ describe("the iOS app", () => {
         return user.length ? user.map((message) => contentText(message.content)) : undefined;
       });
       expect(history).toEqual([setupMessage(job)]);
+      expect(attempts).toEqual([attempts[0], attempts[0]]);
       await steps("new-bot-home", [
         tap({ id: "back", text: "Back to bots" }),
         waitFor({ id: `bot-${id}` }),
