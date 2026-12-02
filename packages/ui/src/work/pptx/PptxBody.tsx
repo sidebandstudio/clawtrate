@@ -322,7 +322,7 @@ export function DeckStrip({
     setView((now) => (now.start === next.start && now.size === next.size ? now : next));
   };
   useLayoutEffect(measure);
-  const window = thumbWindow(view.start, view.size, step, shown);
+  const window = thumbWindow(view.start, view.size, step, shown, current);
   const buttonOf = (index: number) =>
     scrollRef.current?.querySelector<HTMLButtonElement>(`[data-thumb="${index}"]`) ?? null;
   // The slide you are on stays in the strip's view, which scrolls by itself alone: by where its

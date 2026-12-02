@@ -93,6 +93,30 @@ describe("#1370 F-652: a presentation's strip of slides", () => {
     expect(html).not.toContain("<details");
   });
 
+  it("F-652: a view that shows more than MAX_PPTX_THUMBS draws its middle ones, and the slide you are on while it is in view (#1591)", () => {
+    const step = thumbStep(16 / 9, false);
+    // A 1000-pixel view at the end of 200 slides: 200 steps and the strip's 10 px of padding,
+    // less the view, is 15,410 px down, where it shows 13 thumbnails.
+    const end = 200 * step + 10 - 1000;
+    const atEnd = thumbWindow(end, 1000, step, 200);
+    expect(atEnd.to - atEnd.from + 1).toBe(MAX_PPTX_THUMBS);
+    // The last slide, wholly in view, is drawn; the sliver at the top is the box.
+    expect(atEnd).toEqual({ from: 188, to: 199 });
+    // The slide you are on is drawn at either end of the view, still within the bound.
+    for (const current of [187, 199]) {
+      const kept = thumbWindow(end, 1000, step, 200, current);
+      expect(kept.to - kept.from + 1).toBe(MAX_PPTX_THUMBS);
+      expect(drawn(current, kept)).toBe(true);
+    }
+    // Out of view, it moves nothing: the view decides what is drawn.
+    expect(thumbWindow(7_410, 1000, step, 200, 24)).toEqual(thumbWindow(7_410, 1000, step, 200));
+    expect(drawn(24, thumbWindow(7_410, 1000, step, 200, 24))).toBe(false);
+    // In an ordinary view it changes nothing.
+    expect(thumbWindow(100 * step, 400, step, 200, 102)).toEqual(
+      thumbWindow(100 * step, 400, step, 200),
+    );
+  });
+
   it("F-652: the arrows go a slide on or back, Home and End to the ends; a modified key does nothing", () => {
     expect(thumbKey("ArrowDown", false, 2, 10)).toBe(3);
     expect(thumbKey("ArrowRight", false, 2, 10)).toBe(3);
