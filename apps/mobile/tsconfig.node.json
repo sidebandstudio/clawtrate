@@ -28,6 +28,7 @@
     "test/search-screen.test.ts",
     "test/routines.test.ts",
     "test/bot-profile.test.ts",
+    "test/profile-identity.test.ts",
     "test/run-endings.test.ts",
     "test/messaged.test.ts",
     "test/swipe-back.test.ts",

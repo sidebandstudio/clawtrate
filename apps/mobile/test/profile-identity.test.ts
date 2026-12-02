@@ -1,0 +1,218 @@
+import {
+  choiceFromPicture,
+  firstChoice,
+  initialState,
+  pictureWithChoice,
+  renamedElsewhere,
+  type Bot,
+  type BridgeCommand,
+  type ClawtrateState,
+} from "@clawtrate/core";
+import { createElement } from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, expect, it, vi } from "vitest";
+import { creaturePng } from "./fixtures/creature-png.ts";
+import type * as Picker from "../src/components/CreaturePicker.tsx";
+import { ProfileIdentity } from "../src/components/ProfileIdentity.tsx";
+import { ThemeContext, themeFor } from "../src/theme/index.ts";
+
+const { capture, runtime } = vi.hoisted(() => ({ capture: vi.fn(), runtime: vi.fn() }));
+vi.mock("react-native", () => ({
+  View: "View",
+  Text: "Text",
+  Modal: "Modal",
+  TextInput: "TextInput",
+  Pressable: "Pressable",
+  ScrollView: "ScrollView",
+  useWindowDimensions: () => ({ scale: 3 }),
+}));
+vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
+vi.mock("../src/components/Creature.tsx", () => ({ Creature: "Creature" }));
+vi.mock("../src/components/CreaturePicker.tsx", async (load) => ({
+  ...(await load<typeof Picker>()),
+  capturePicture: capture,
+}));
+vi.mock("../src/runtime.ts", () => ({ useRuntime: runtime }));
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const shown = { gatewayId: "gateway", target: 1, connectedAt: 12 };
+const { gatewayId, target } = shown;
+let view: ReactTestRenderer;
+afterEach(async () => {
+  await act(async () => view.unmount());
+});
+
+async function profile(avatarUrl: string | null = null) {
+  const bot: Bot = {
+    id: "meadow",
+    name: "Meadow",
+    avatarUrl,
+    theme: "Gardening",
+    emoji: null,
+    model: "demo/one",
+    isDefault: false,
+  };
+  let state: ClawtrateState = {
+    ...initialState,
+    connection: { ...initialState.connection, ...shown, status: "connected", canAdmin: true },
+    discovery: { ...initialState.discovery, botsRead: shown },
+    bots: [bot],
+  };
+  const send = vi.fn<(command: BridgeCommand) => Promise<unknown>>();
+  runtime.mockReturnValue({
+    client: { store: { get: () => state } },
+    send,
+    redact: (s: string) => s.replaceAll("sensitive", "•••"),
+  });
+  capture.mockReset().mockResolvedValue(creaturePng);
+  const render = (listed: Bot, admin: boolean) =>
+    createElement(
+      ThemeContext.Provider,
+      { value: themeFor("dark") },
+      createElement(ProfileIdentity, {
+        key: admin ? listed.id : "readonly",
+        bot: listed,
+        name: listed.name,
+        label: listed.theme,
+        shown: admin ? shown : null,
+      }),
+    );
+  await act(async () => {
+    view = create(render(bot, true));
+  });
+  const host = (id: string) =>
+    view.root.find((n) => typeof n.type === "string" && n.props.testID === id);
+  return {
+    send,
+    bot,
+    host,
+    press: (id: string) => act(async () => host(id).props.onPress({ nativeEvent: {} })),
+    type: (value: string) => act(async () => host("profile-name-field").props.onChangeText(value)),
+    text: () => JSON.stringify(view.toJSON()),
+    change: (patch: Partial<ClawtrateState>) => {
+      state = { ...state, ...patch };
+    },
+    state: () => state,
+    show: (listed: Bot, admin = true) => act(async () => view.update(render(listed, admin))),
+  };
+}
+
+it("F-038: Edit, Name, Done validates the name and carries only the seen name and its gateway; a refused rename keeps the draft", async () => {
+  const ui = await profile("https://example.org/picture.png");
+  await ui.press("profile-edit");
+  expect(ui.host("profile-name-field").props.value).toBe("Meadow");
+  await ui.type(" ");
+  await ui.press("profile-edit-save");
+  expect(ui.text()).toContain("A bot needs a name.");
+  expect(ui.send).not.toHaveBeenCalled();
+  await ui.type("Coral");
+  ui.send.mockRejectedValueOnce(new Error("Refused: sensitive"));
+  await ui.press("profile-edit-save");
+  expect(ui.text()).toContain("Refused: •••");
+  expect(ui.host("profile-name-field").props.value).toBe("Coral");
+  const other = { ...ui.bot, name: "Aster" };
+  ui.change({ bots: [other] });
+  ui.send.mockRejectedValueOnce(new Error(renamedElsewhere("Meadow", "Aster")));
+  await ui.press("profile-edit-save");
+  expect(ui.text()).toContain("The bot is now called Aster. Tap Done to use your name.");
+  ui.send.mockResolvedValueOnce(undefined);
+  await ui.press("profile-edit-save");
+  expect(ui.send.mock.calls.map(([cmd]) => cmd)).toEqual(
+    ["Meadow", "Meadow", "Aster"].map((seen) => ({
+      type: "renameBot",
+      botId: ui.bot.id,
+      name: "Coral",
+      seen,
+      stamp: { gatewayId, target },
+    })),
+  );
+  expect(ui.text()).not.toContain("profile-name-field");
+  expect(capture).not.toHaveBeenCalled();
+});
+
+it("F-037: the picker opens on the saved outfit, keeps accessories through a family change and stays open until the gateway confirms the picture", async () => {
+  const outfit = {
+    ...firstChoice("lantern", "sky"),
+    head: "beanie" as const,
+    trim: "yellow" as const,
+  };
+  const ui = await profile(pictureWithChoice(`data:image/png;base64,${creaturePng}`, outfit));
+  await ui.press("profile-change-picture");
+  expect(ui.host("creature-lantern").props.accessibilityState.checked).toBe(true);
+  expect(ui.host("creature-sky").props.accessibilityState.checked).toBe(true);
+  expect(ui.host("profile-edit-save").props.disabled).toBe(true);
+  await ui.press("creature-shellfolk");
+  await ui.press("creature-shell-turret");
+  await ui.press("creature-pink");
+  ui.send.mockResolvedValueOnce({ confirmed: false }).mockResolvedValueOnce({ confirmed: true });
+  await ui.press("profile-edit-save");
+  expect(ui.text()).toContain("The gateway hasn't confirmed this picture yet.");
+  await ui.press("profile-edit-save");
+  const [cmd] = ui.send.mock.lastCall!;
+  expect(cmd).toEqual({
+    type: "setBotPicture",
+    botId: ui.bot.id,
+    stamp: { gatewayId, target },
+    avatar: expect.any(String),
+  });
+  expect(cmd.type === "setBotPicture" && choiceFromPicture(cmd.avatar)).toEqual({
+    family: "shellfolk",
+    shell: "turret",
+    color: "pink",
+    head: "beanie",
+    trim: "yellow",
+  });
+  expect(ui.text()).not.toContain("profile-edit-save");
+});
+
+it.each(["gateway", "access", "removed bot", "replaced picture", "closed profile"] as const)(
+  "F-037: a pending picture capture sends nothing after a change to the %s",
+  async (change) => {
+    const ui = await profile();
+    await ui.press("profile-change-picture");
+    await ui.press("creature-lantern");
+    const drawing = Promise.withResolvers<string>();
+    capture.mockReturnValueOnce(drawing.promise);
+    await ui.press("profile-edit-save");
+    if (change === "gateway")
+      ui.change({ connection: { ...ui.state().connection, target: target + 1 } });
+    if (change === "access")
+      ui.change({ connection: { ...ui.state().connection, canAdmin: false } });
+    if (change === "removed bot") ui.change({ bots: [] });
+    if (change === "replaced picture")
+      ui.change({ bots: [{ ...ui.bot, avatarUrl: "https://example.org/new.png" }] });
+    if (change === "closed profile") await ui.show({ ...ui.bot, id: "coral" });
+    await act(async () => drawing.resolve(creaturePng));
+    expect(ui.send).not.toHaveBeenCalled();
+  },
+);
+
+it("F-038: a stale bot list sends no rename, and a profile below admin shows neither edit control", async () => {
+  const ui = await profile();
+  await ui.press("profile-edit");
+  await ui.type("Coral");
+  ui.change({ discovery: { ...ui.state().discovery, botsRead: null } });
+  await ui.press("profile-edit-save");
+  expect(ui.text()).toContain("connection changed");
+  expect(ui.send).not.toHaveBeenCalled();
+  await ui.show(ui.bot, false);
+  expect(ui.text()).not.toContain("profile-edit");
+  expect(ui.text()).not.toContain("profile-change-picture");
+  expect(ui.text()).toContain("Meadow");
+});
+
+it("F-037: opening and cancelling keeps a photo; a failed capture never sends a replacement", async () => {
+  const ui = await profile("https://example.org/photo.png");
+  await ui.press("profile-change-picture");
+  expect(ui.host("profile-edit-save").props.disabled).toBe(true);
+  await ui.press("profile-edit-cancel");
+  expect(capture).not.toHaveBeenCalled();
+  await ui.press("profile-change-picture");
+  await ui.press("creature-shellfolk");
+  capture.mockRejectedValueOnce(new Error("Couldn't draw that picture."));
+  await ui.press("profile-edit-save");
+  expect(ui.text()).toContain("Couldn't draw that picture.");
+  expect(ui.host("creature-shellfolk").props.accessibilityState.checked).toBe(true);
+  expect(ui.send).not.toHaveBeenCalled();
+});
