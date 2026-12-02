@@ -32,8 +32,13 @@ export function heldHeight(inside: Element | null | undefined): number {
 
 /**
  * The reader's title row while it is shown (`headingRef`, its name): its hairline while text is
- * under it, and its height, so Find's bar is held just under it. `drawn` changes whenever the
- * reader draws other content.
+ * under it, and its height, so Find's bar is held just under it and anything of the file brought
+ * into view (a plain jump, a link to a part of it, the browser's own) stops below it, by the
+ * `scroll-margin-top` `reader-head.css` gives the body's content (`--reader-jump`). Only the
+ * file's content has it: what is held at the top (the row, Find's bar, the outline) has none, so
+ * focusing it never scrolls. Find's match and the outline place themselves by hand and reopening
+ * restores its own place; none of those reads the margin, so nothing adds up. `drawn` changes
+ * whenever the reader draws other content.
  */
 export function useHeldHead(
   headingRef: RefObject<HTMLHeadingElement | null>,
@@ -53,6 +58,9 @@ export function useHeldHead(
     };
     const update = () => {
       reader.style.setProperty("--reader-head", `${head.offsetHeight}px`);
+      // The row is held at the top of the scroller's padding: a jump stops at its foot.
+      const padding = parseFloat(getComputedStyle(scroller).paddingTop || "0");
+      reader.style.setProperty("--reader-jump", `${padding + head.offsetHeight}px`);
       held();
     };
     update();
@@ -64,6 +72,7 @@ export function useHeldHead(
       resized.disconnect();
       head.removeAttribute("data-held");
       reader.style.removeProperty("--reader-head");
+      reader.style.removeProperty("--reader-jump");
     };
   }, [headingRef, drawn]);
 }
