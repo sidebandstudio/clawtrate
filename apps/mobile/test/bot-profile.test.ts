@@ -50,6 +50,7 @@ vi.mock("react-native", async () => ({
 }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("../src/components/Top.tsx", () => ({ BackButton: "BackButton" }));
+vi.mock("../src/components/Creature.tsx", () => ({ Creature: "Creature" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/icons.tsx", () => ({ ChevronIcon: "ChevronIcon", EyeIcon: "EyeIcon" }));
 vi.mock("../src/screens/Usage.tsx", () => ({ Usage: "Usage" }));
@@ -128,6 +129,36 @@ it("F-040 F-042 F-043 F-242: refreshes identity and reads confirmed settings and
     );
     expect(gateway.calls("agents.files.set")).toHaveLength(0);
     expect(gateway.calls("config.patch")).toHaveLength(0);
+  } finally {
+    client.stop();
+  }
+});
+
+it("F-037: a picture edit refuses a roster reply overtaken by a config-change refresh", async () => {
+  const { gateway, client, open } = fixture();
+  try {
+    const stamp = await open();
+    const pending = deferred<unknown>();
+    const started = deferred<void>();
+    gateway.handlers["agents.list"] = () => {
+      started.resolve();
+      return pending.promise;
+    };
+    const checking = client.refreshProfileBot(botId, stamp, "edit");
+    await started.promise;
+    gateway.handlers["agents.list"] = () => ({
+      agents: [{ id: botId, identity: { name: "Pip", theme: "New label" } }],
+    });
+    gateway.emit("config.changed", { path: "openclaw.json", hash: "h2", ts: 2 });
+    await until(() => client.state.bots[0]?.theme === "New label");
+    pending.resolve({
+      agents: [
+        { id: botId, identity: { name: "Pip", avatarUrl: "https://example.org/replacement.png" } },
+      ],
+    });
+    await expect(checking).rejects.toThrow("The bot list changed while checking the picture.");
+    expect(client.state.bots[0]?.avatarUrl).toBeNull();
+    expect(gateway.calls("agents.update")).toHaveLength(0);
   } finally {
     client.stop();
   }
@@ -331,6 +362,75 @@ it("F-040 F-361: an instruction excerpt hides a credential piece at the core bou
       ),
     ).toBe("A ••• label");
   } finally {
+    client.stop();
+  }
+});
+
+it("F-038: the profile shows a confirmed rename's recording warning only for the current name and gateway", async () => {
+  const { client, open } = fixture();
+  let view: ReactTestRenderer | undefined;
+  try {
+    const stamp = await open();
+    const state = client.state;
+    const bot = state.bots[0]!;
+    const line = {
+      botId: bot.id,
+      from: "Old",
+      to: bot.name,
+      stamp,
+      run: "rename",
+      whose: "person",
+      source: null,
+      status: "renamed",
+      reason: null,
+      after: null,
+      error: "Undo and the rename count may be missing.",
+    } as const;
+    const reader = createProfileReader();
+    const secrets = createSecrets();
+    const session = createBridgeSession(client);
+    runtime.mockReturnValue({
+      client,
+      send: session.apply.bind(session),
+      redact: secrets.redact,
+      redactExcerpt: secrets.excerpt,
+    });
+    const draw = (names: NonNullable<ClawtrateState["botNames"]>) =>
+      createElement(
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
+        createElement(BotProfile, {
+          bot,
+          state: { ...state, botNames: names },
+          stamp,
+          reader,
+          visible: true,
+          left: 0,
+          preview: null,
+          onBack: vi.fn(),
+          onRoutines: vi.fn(),
+          onUsage: vi.fn(),
+          onFiles: vi.fn(),
+        }),
+      );
+    await act(async () => {
+      view = create(draw([line]));
+    });
+    const warnings = () =>
+      view!.root.findAll(
+        (n) => typeof n.type === "string" && n.props.testID === "profile-rename-warning",
+      );
+    expect(warnings()[0]?.props.children).toBe(line.error);
+    for (const unrelated of [
+      { ...line, to: "Other" },
+      { ...line, stamp: { ...stamp, target: stamp.target + 1 } },
+      { ...line, error: null },
+    ]) {
+      await act(async () => view!.update(draw([unrelated])));
+      expect(warnings()).toHaveLength(0);
+    }
+  } finally {
+    if (view) await act(async () => view!.unmount());
     client.stop();
   }
 });

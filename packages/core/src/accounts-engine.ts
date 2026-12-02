@@ -311,6 +311,14 @@ export class AdminNeededError extends Error {
   }
 }
 
+/** The picture write never went out, or the gateway denied it before publication. */
+export class PictureSaveRefused extends Error {
+  constructor(reason: unknown) {
+    super(errorText(reason), { cause: reason });
+    this.name = "PictureSaveRefused";
+  }
+}
+
 export type CreateBotInput = {
   name: string;
   /** A `data:image/png` picture: the chosen creature with its choice inside (`avatar.ts`), or an uploaded one. */
@@ -2988,6 +2996,7 @@ export class AccountsEngine {
   private async boundTo<T>(
     binding: WriteBinding | undefined,
     run: (ctx: AccountsContext, mark: WriteMark) => Promise<T>,
+    dispatching?: () => void,
   ): Promise<T> {
     const base = this.ctx;
     // This write's own mark and context: another write, refused or not, never touches them.
@@ -3020,6 +3029,7 @@ export class AccountsEngine {
       ...base,
       request: async (method, params, options) => {
         await check();
+        dispatching?.();
         return base.request(method, params, options);
       },
       refreshBots: async () => {
@@ -3326,7 +3336,19 @@ export class AccountsEngine {
     avatar: string,
     binding?: WriteBinding,
   ): Promise<{ confirmed: boolean }> {
-    return this.boundTo(binding, (ctx) => this.writePicture(ctx, botId, avatar));
+    let dispatched = false;
+    try {
+      return await this.boundTo(
+        binding,
+        (ctx) => this.writePicture(ctx, botId, avatar),
+        () => {
+          dispatched = true;
+        },
+      );
+    } catch (error) {
+      if (!dispatched && !(error instanceof AdminNeededError)) throw new PictureSaveRefused(error);
+      throw error;
+    }
   }
 
   private async writePicture(
@@ -3336,7 +3358,20 @@ export class AccountsEngine {
   ): Promise<{ confirmed: boolean }> {
     this.requireAdmin("Changing a bot's picture");
     if (!isKeepablePicture(avatar)) throw new Error("That picture can't be kept.");
-    await ctx.request("agents.update", { agentId: botId, avatar });
+    try {
+      await ctx.request("agents.update", { agentId: botId, avatar });
+    } catch (error) {
+      // Both denials happen before publication. A later config failure can follow a workspace write.
+      const code = error instanceof GatewayProtocolRequestError && asRecord(error.details)?.code;
+      if (
+        (error instanceof GatewayProtocolRequestError &&
+          error.gatewayCode === "FORBIDDEN" &&
+          (code === "MISSING_SCOPE" || code === "UPLOADS_DISABLED")) ||
+        (error instanceof Error && error.name === "NotSentError")
+      )
+        throw new PictureSaveRefused(error);
+      throw error;
+    }
     // The gateway took the picture. A list that can't be read now leaves it unconfirmed, not unsaved.
     try {
       await ctx.refreshBots();

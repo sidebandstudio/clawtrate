@@ -95,8 +95,17 @@ export type SidebarChange =
       restart?: boolean;
       known?: string[];
     }
-  /** Move a bot into a section, made when new; null takes it out of every section. */
-  | { op: "section"; botId: string; section: string | null };
+  /**
+   * A named move creates its destination unless requireExisting is set. Null removes the bot.
+   * When fromSection is set the bot must still belong to that section at the time of the write.
+   */
+  | {
+      op: "section";
+      botId: string;
+      section: string | null;
+      requireExisting?: boolean;
+      fromSection?: string;
+    };
 
 const BOT_ID = /^[\w.-]{1,128}$/;
 
@@ -220,6 +229,11 @@ export function applySidebarChange(prefs: SidebarPrefs, change: SidebarChange): 
       return parseSidebar(change.pinned ? { ...prefs, pins: next } : { ...prefs, order: next });
     }
     case "section": {
+      if (change.fromSection !== undefined) {
+        const from = sectionName(change.fromSection);
+        if (!prefs.sections.some((s) => s.name === from && s.bots.includes(change.botId)))
+          throw new Error("The bot is no longer in that section.");
+      }
       const sections = prefs.sections.map((section) => ({
         name: section.name,
         bots: without(section.bots, change.botId),
@@ -229,6 +243,7 @@ export function applySidebarChange(prefs: SidebarPrefs, change: SidebarChange): 
         const existing = sections.find((section) => section.name === name);
         if (existing) existing.bots.push(change.botId);
         else {
+          if (change.requireExisting) throw new Error("That section no longer exists.");
           if (sections.filter((section) => section.bots.length > 0).length >= MAX_SIDEBAR_SECTIONS)
             throw new Error(`There can be at most ${MAX_SIDEBAR_SECTIONS} sections.`);
           sections.push({ name, bots: [change.botId] });

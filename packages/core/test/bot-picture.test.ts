@@ -7,6 +7,7 @@ import { gatewayStamp } from "../src/types.ts";
 import { avatarFor, pictureWithChoice } from "../src/avatar.ts";
 import { INTERACTIVE_SCOPES } from "../src/scopes.ts";
 import { AccountsGateway, accountsClient } from "./accounts-fake.ts";
+import { PictureSaveRefused } from "../src/accounts-engine.ts";
 import { GatewayError, deferred, tokenKey, until } from "./fake-gateway.ts";
 import { stampOn, URL_A, URL_B } from "./client-harness.ts";
 import { SLOW_CREATE_MS } from "../src/accounts.ts";
@@ -130,6 +131,32 @@ describe("F-037: changing a bot's picture", () => {
     expect(await client.setBotPicture("otto", PICTURE)).toEqual({ confirmed: false });
     expect(fake.gateway.calls("agents.update")).toHaveLength(1);
     client.stop();
+  });
+
+  it("distinguishes pre-send and gateway policy refusals from an ambiguous update error", async () => {
+    const { client, fake } = await accountsClient();
+    onTestFinished(() => client.stop());
+    await expect(
+      client.setBotPicture("otto", PICTURE, stampOn("elsewhere", client)),
+    ).rejects.toBeInstanceOf(PictureSaveRefused);
+    await expect(client.setBotPicture("otto", "invalid")).rejects.toBeInstanceOf(
+      PictureSaveRefused,
+    );
+    expect(fake.gateway.calls("agents.update")).toHaveLength(0);
+    for (const code of ["MISSING_SCOPE", "UPLOADS_DISABLED"]) {
+      fake.gateway.handlers["agents.update"] = () => {
+        throw new GatewayError({ code: "FORBIDDEN", message: "Denied", details: { code } });
+      };
+      await expect(client.setBotPicture("otto", PICTURE)).rejects.toBeInstanceOf(
+        PictureSaveRefused,
+      );
+    }
+    fake.gateway.handlers["agents.update"] = () => {
+      throw new GatewayError({ code: "UNAVAILABLE", message: "Unconfirmed" });
+    };
+    await expect(client.setBotPicture("otto", PICTURE)).rejects.not.toBeInstanceOf(
+      PictureSaveRefused,
+    );
   });
 
   it("answers unconfirmed when the gateway took it but its bot list does not show the picture", async () => {
@@ -337,6 +364,19 @@ describe("a bot write is bound to its gateway to the end", () => {
     expect(client.state.accounts.creation).toMatchObject({ status: "created", botId: "viral" });
     expect(fake.gateway.calls("agents.create")).toHaveLength(1);
     client.stop();
+  });
+
+  it("F-037: a connection retired after the gateway took the picture cannot make that write retryable", async () => {
+    const { client, fake } = await accountsClient();
+    onTestFinished(() => client.stop());
+    const reply = deferred<unknown>();
+    fake.gateway.handlers["agents.update"] = () => reply.promise;
+    const saving = client.setBotPicture("otto", PICTURE, stampOn("gateway-a", client));
+    await until(() => fake.gateway.calls("agents.update").length === 1);
+    resetCreation(client);
+    reply.resolve({ ok: true });
+    await expect(saving).rejects.not.toBeInstanceOf(PictureSaveRefused);
+    expect(fake.gateway.calls("agents.update")).toHaveLength(1);
   });
 
   it("isn't disturbed by another session's picture saved while it is out, and leaves no guard behind", async () => {

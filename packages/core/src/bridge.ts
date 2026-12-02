@@ -26,6 +26,7 @@ import { hostLimit, MAX_MESSAGE_CHARS, type ClawtrateClient } from "./client.ts"
 import type { CheckoutDiff, FileRead, TaskFileList, WorkspacePage } from "./files.ts";
 import type { HandedFileList } from "./handed-files.ts";
 import type { ChatPictureRead, SentPictureRead } from "./pictures.ts";
+import { PictureSaveRefused } from "./accounts-engine.ts";
 import type { ChatFileRead } from "./chat-files.ts";
 import { MAX_BOT_LABEL_CHARS } from "./bot-label.ts";
 import { INSTRUCTION_FILES, type InstructionFile } from "./bot-profile.ts";
@@ -1505,10 +1506,19 @@ function sidebarChange(value: unknown): SidebarChange {
     case "section": {
       const section = change.section;
       if (section !== null && typeof section !== "string") throw new Error("invalid section");
+      if (section === null && change.requireExisting !== undefined)
+        throw new Error("invalid section");
+      const fromSection = change.fromSection;
+      if (fromSection !== undefined && typeof fromSection !== "string")
+        throw new Error("invalid section");
       return {
         op: "section",
         botId: botId(change.botId),
         section: section === null ? null : sectionName(section),
+        ...(change.requireExisting === undefined
+          ? {}
+          : { requireExisting: flag(change.requireExisting) }),
+        ...(fromSection === undefined ? {} : { fromSection: sectionName(fromSection) }),
       };
     }
     default:
@@ -3136,7 +3146,11 @@ class ViewerSession implements BridgeSession {
 
   private async run(command: BridgeCommand): Promise<unknown> {
     const { client, policy, owner } = this;
-    if (this.disposed) throw new Error("this viewer has disconnected");
+    if (this.disposed) {
+      if (command.type === "setBotPicture")
+        throw new PictureSaveRefused("this viewer has disconnected");
+      throw new Error("this viewer has disconnected");
+    }
     switch (command.type) {
       case "connect":
         return client.connect({ url: command.url, token: command.token ?? null });
@@ -3902,6 +3916,7 @@ class ViewerSession implements BridgeSession {
   apply<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> {
     if (this.inFlight >= MAX_VIEWER_PENDING_COMMANDS) {
       const busy = "Too many requests are waiting; try again when they finish.";
+      if (command.type === "setBotPicture") return Promise.reject(new PictureSaveRefused(busy));
       // A delete refused here never reached the host's client: its outcome says nothing was
       // sent, as the host's other refusals do, so the viewer doesn't take it for a lost answer.
       if (

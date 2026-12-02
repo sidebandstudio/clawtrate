@@ -14,7 +14,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { levelWord } from "../../../../packages/ui/src/bots/words.ts";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
-import { Avatar } from "../components/Avatar.tsx";
+import { botListStamp } from "../../../../packages/ui/src/stamp.ts";
+import { ProfileIdentity } from "../components/ProfileIdentity.tsx";
 import { BotJob } from "../components/BotJob.tsx";
 import { ChevronIcon } from "../components/icons.tsx";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
@@ -284,10 +285,18 @@ export function BotProfile({
   const name = clean(bot.name, bot.cut?.includes("name"));
   const label = bot.theme ? clean(bot.theme, bot.cut?.includes("theme")) : null;
   const model = bot.model ? clean(bot.model, bot.cut?.includes("model")) : null;
-  const avatar =
-    bot.avatarUrl && runtime.redact(bot.avatarUrl) !== bot.avatarUrl
-      ? { ...bot, avatarUrl: null }
-      : bot;
+  const identityStamp =
+    visible && detail === null && scope !== null && state.connection.canAdmin
+      ? botListStamp(state.connection, state.discovery)
+      : null;
+  const renameWarning = state.botNames?.find(
+    (line) =>
+      line.botId === bot.id &&
+      line.whose === "person" &&
+      line.status === "renamed" &&
+      line.to === bot.name &&
+      sameStamp(line.stamp, stamp),
+  )?.error;
   const instruction = (file: InstructionFile) => (file === "AGENTS.md" ? agents : soul);
   const retryInstruction = (file: InstructionFile) =>
     file === "AGENTS.md" ? retryAgents : retrySoul;
@@ -330,13 +339,18 @@ export function BotProfile({
               }
             >
               <View style={{ gap: S["space-2"], alignItems: "flex-start" }}>
-                <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-                  <Avatar bot={avatar} size={S["avatar-hero"]} primary={bot.isDefault} />
-                </View>
-                <Txt accessibilityRole="header" weight="strong" size={S["text-lg"]}>
-                  {name}
-                </Txt>
-                {label && <Txt color="text-muted">{label}</Txt>}
+                <ProfileIdentity
+                  key={identityStamp ? scope : null}
+                  bot={bot}
+                  name={name}
+                  label={label}
+                  shown={identityStamp}
+                />
+                {scope && renameWarning && (
+                  <Txt accessibilityRole="alert" testID="profile-rename-warning">
+                    {clean(renameWarning)}
+                  </Txt>
+                )}
                 {identity.status === "error" && (
                   <Problem
                     text={profileIssue(identity.error, "bot details")}

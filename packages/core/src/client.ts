@@ -66,6 +66,7 @@ import { ConnectErrorDetailCodes } from "@openclaw/gateway-protocol/connect-erro
 import {
   AccountsEngine,
   AdminNeededError,
+  PictureSaveRefused,
   type CreateBotInput,
   type CreatedBot,
   isCertainRefusal,
@@ -9604,7 +9605,10 @@ export class ClawtrateClient {
     stamp?: GatewayStamp,
   ): Promise<{ confirmed: boolean }> {
     if (stamp === undefined) return this.accounts.setBotPicture(botId, avatar);
-    return this.accounts.setBotPicture(botId, avatar, await this.requireSameGateway(stamp));
+    const binding = await this.requireSameGateway(stamp).catch((error: unknown) => {
+      throw new PictureSaveRefused(error);
+    });
+    return this.accounts.setBotPicture(botId, avatar, binding);
   }
 
   /**
@@ -10751,8 +10755,15 @@ export class ClawtrateClient {
     return answer;
   }
 
-  async refreshProfileBot(botId: string, stamp: GatewayStamp): Promise<void> {
-    await this.profileRead(botId, stamp, () => this.refreshBots());
+  async refreshProfileBot(
+    botId: string,
+    stamp: GatewayStamp,
+    purpose: "display" | "edit" = "display",
+  ): Promise<void> {
+    const bots = await this.profileRead(botId, stamp, () => this.refreshBots());
+    // A later list can serve the profile display. A picture edit must verify its own read.
+    if (purpose === "edit" && bots === null)
+      throw new Error("The bot list changed while checking the picture. Try again.");
   }
 
   readProfileSettings(botId: string, stamp: GatewayStamp) {
