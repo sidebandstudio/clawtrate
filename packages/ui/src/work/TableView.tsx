@@ -195,18 +195,22 @@ export function TableView({
     element?.scrollIntoView({ block: "nearest", inline: "nearest" });
   };
   // The range's bar is held at the foot of the view while the table goes on below it (its CSS):
-  // when it stands over the range's last row, that row is brought up clear of it.
+  // when it stands over the range's last row, that row is brought up clear of it, by the table's
+  // own scroll first and then the pane's. A last row out of the table's sight is left there.
   useLayoutEffect(() => {
     const bar = barRef.current;
-    if (!range || !bar) return;
-    const last = scrollRef.current?.querySelector<HTMLElement>(
+    const box = scrollRef.current;
+    if (!range || !bar || !box) return;
+    const last = box.querySelector<HTMLElement>(
       `[data-cell="${rectOf(range).bottom}:${range.focus.column}"]`,
     );
-    if (!last) return;
-    const [row, over] = [last.getBoundingClientRect(), bar.getBoundingClientRect()];
-    if (row.bottom <= over.top || row.top >= over.bottom) return;
-    last.style.scrollMarginBottom = `${over.height + 8}px`;
-    last.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (!last || last.getBoundingClientRect().top >= box.getBoundingClientRect().bottom) return;
+    const under = () => last.getBoundingClientRect().bottom + 8 - bar.getBoundingClientRect().top;
+    if (under() <= 0) return;
+    box.scrollTop += under();
+    for (let pane = bar.parentElement; pane && under() > 0; pane = pane.parentElement) {
+      if (/auto|scroll/.test(getComputedStyle(pane).overflowY)) pane.scrollTop += under();
+    }
   }, [range]);
   const select = (next: CellRange | null) => {
     setRange(next);

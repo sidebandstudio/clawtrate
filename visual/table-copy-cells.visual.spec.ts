@@ -509,15 +509,14 @@ test.describe("table copy cells behaviour", () => {
     await expect.poll(fades).toEqual({ left: "0", right: "0" });
   });
 
-  test("F-636: the range's row has its own place under the table, in view, and Copy table opens clear of the cells", async ({
+  test("F-636: the range's row is in view and never over the range, and Copy table opens clear of the cells", async ({
     page,
   }) => {
     await open(page, "artifact-kinds");
     await show(page, "readings.csv");
     await drag(page, [1, 1], [3, 2]);
-    const [table, bar] = [await scroller(page).boundingBox(), await pill(page).boundingBox()];
-    expect(bar!.y).toBeGreaterThanOrEqual(table!.y + table!.height);
-    expect(bar!.y + bar!.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+    await barClear(page, 3, 2);
+    const table = await scroller(page).boundingBox();
     await copyTable(page).click();
     const menu = await page.getByRole("menu", { name: "Copy table" }).boundingBox();
     expect(menu!.y + menu!.height).toBeLessThanOrEqual(table!.y);
