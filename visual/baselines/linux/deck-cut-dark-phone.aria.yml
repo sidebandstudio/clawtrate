@@ -1086,8 +1086,7 @@
           - paragraph:
             - strong: Reading 200
           - paragraph: • The gauge read 2 cm.
-    - text: Slide
-    - textbox "Slide of 200": "1"
+    - textbox "Slide": "1"
     - text: of 200
   - status
 - status

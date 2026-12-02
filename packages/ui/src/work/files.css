@@ -1005,7 +1005,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  min-height: 320px;
+  min-height: 240px; /* SHORTEST in PdfPages.tsx */
   overflow: hidden;
   border-radius: var(--radius-md);
   background: var(--bg-bubble);

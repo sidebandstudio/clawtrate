@@ -188,31 +188,27 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`pdf-find-none-dark-${size.name}.png`);
     });
 
-    test("F-307: the head at the pane's narrowest, its actions in More, matches its baseline", async ({
+    test("F-307: the head at the pane's narrowest holds its actions, the zoom and the page field under the pages, and matches its baseline", async ({
       page,
     }) => {
       await page.addInitScript(() => localStorage.setItem("clawtrate.readingWidth", "360"));
       await openGuide(page);
-      const menu = await more(page);
-      await expect(menu.getByRole("menuitem")).toHaveText([
-        "Find in this file",
-        "Download",
-        "Zoom out",
-        "Fit width",
-        "Zoom in",
-      ]);
+      // The zoom and the page field stand in the bar under the pages, where they act: the head
+      // has room for its own actions, and nothing goes to More.
+      const bar = reader(page).getByTestId("pdf-where-row");
+      await expect(bar.getByRole("group", { name: "Zoom" })).toBeVisible();
+      await expect(bar.getByRole("textbox", { name: "Go to page" })).toBeVisible();
+      await expect(reader(page).getByTestId("reader-more")).toHaveCount(0);
+      await expect(reader(page).getByRole("button", { name: "Find in this file" })).toBeVisible();
       // Back, the name, its "i" and the whole window never fold.
       await expect(reader(page).getByRole("heading", { name: GUIDE })).toBeVisible();
       await expect(reader(page).getByRole("button", { name: `About ${GUIDE}` })).toBeVisible();
       await expect(reader(page).getByTestId("artifact-wide")).toBeVisible();
       const name = await reader(page).getByRole("heading", { name: GUIDE }).boundingBox();
       expect(name!.width).toBeGreaterThanOrEqual(120);
-      // It opens under the row below the head: "Show in chat" and the file stepper stay clear.
-      const row = (await reader(page).locator(".reader-source-row").boundingBox())!;
-      expect((await menu.boundingBox())!.y).toBeGreaterThanOrEqual(row.y + row.height);
       await page.mouse.move(0, 0);
       await settle(page);
-      await expect(page).toHaveScreenshot(`pdf-more-dark-${size.name}.png`);
+      await expect(page).toHaveScreenshot(`pdf-narrowest-dark-${size.name}.png`);
     });
 
     test("F-307: a 40-page guide in its middle matches its baseline", async ({ page }) => {

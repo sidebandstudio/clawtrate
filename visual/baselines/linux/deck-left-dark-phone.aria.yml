@@ -99,8 +99,7 @@
             - img "The ridge walk"
           - button "More"
           - status
-    - text: Slide
-    - textbox "Slide of 2": "1"
+    - textbox "Slide": "1"
     - text: of 2
   - status
 - status

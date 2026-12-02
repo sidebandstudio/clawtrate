@@ -71,8 +71,11 @@ import {
 const PLACEHOLDER: PageSize = { width: 612, height: 792 };
 /** How long a width or a zoom must hold before the pages are drawn again at it. */
 const SETTLE_MS = 120;
-/** The viewer is never shorter than this, in CSS pixels, however little room the pane has. */
-const SHORTEST = 320;
+/**
+ * The viewer is never shorter than this, in CSS pixels, however little room the pane has: low
+ * enough that on a small phone (320 by 568) the bar under the pages stays in the window.
+ */
+const SHORTEST = 240;
 
 /** The nearest ancestor that scrolls, or null for the window. */
 function scrollerOf(element: HTMLElement): HTMLElement | null {
