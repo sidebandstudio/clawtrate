@@ -238,6 +238,8 @@ const SHAPES: Record<OpenclawVersion, Shape> = {
     version: "2026.12.1",
     resendStoppedRefused: true,
     pictureSentTurn: true,
+    // The gateway's own `session_project`, outside the tools the instance allows.
+    addedGatewayTools: [...SHAPE_2026_11_10.addedGatewayTools, "session_project"],
   },
 };
 
