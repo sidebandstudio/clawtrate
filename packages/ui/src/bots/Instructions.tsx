@@ -302,9 +302,11 @@ export function BotInstructions({
       const now = files.find((each) => each.name === file)!;
       const draft = drafts[file];
       setReads(files);
-      // The file holds what Save sent: Clawtrate's section as read, then the person's text.
+      // The file holds what Save sent: Clawtrate's section as read, then the person's text. A file
+      // too long to edit is read only in part, so it never confirms a save.
       if (
         draft &&
+        !now.tooLong &&
         instructionContent(now, now.text) === instructionContent(draft.base, draft.text)
       ) {
         setDraft(file, { text: now.text, base: now });
