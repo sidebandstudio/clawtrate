@@ -401,3 +401,88 @@ test.describe("table copy cells behaviour", () => {
     expect(menu!.y + menu!.height).toBeLessThanOrEqual(table!.y);
   });
 });
+
+// Escape held down: its first keydown clears the range, the repeats that follow on the cell go no
+// further, and only a fresh press once it is let go is the reader's: Back, the window given back,
+// or the phone's drawer closed.
+const HELD = [
+  { place: "on Copy cells beside the conversation", size: WIDE, whole: false, bar: true },
+  { place: "on Copy cells in the whole window", size: WIDE, whole: true, bar: true },
+  { place: "on Copy cells in the phone drawer", size: PHONE, whole: false, bar: true },
+  { place: "in the table beside the conversation", size: WIDE, whole: false, bar: false },
+];
+
+for (const { place, size, whole, bar } of HELD) {
+  test.describe(`table copy cells Escape held ${place}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test(`F-636: Escape held ${place} only clears the range, and the reader's Escape waits for a fresh press`, async ({
+      page,
+    }) => {
+      await open(page);
+      await show(page, "trail-log.csv");
+      if (whole) {
+        await reader(page).getByRole("button", { name: "Show in the whole window" }).click();
+        await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
+      }
+      await drag(page, [1, 1], [3, 2]);
+      await expect(cell(page, 1, 1)).toBeFocused();
+      if (bar) {
+        await page.keyboard.press("Tab");
+        await expect(pill(page).getByRole("button", { name: "Copy cells" })).toBeFocused();
+      }
+      // Each Escape keydown the page gets: a press or a repeat, and where it lands.
+      await page.evaluate(() => {
+        const seen: string[] = [];
+        Object.assign(window, { escapes: seen });
+        window.addEventListener(
+          "keydown",
+          (event) => {
+            if (event.key !== "Escape") return;
+            const at = event.target as HTMLElement;
+            const where = at.dataset.cell ?? (at === document.body ? "body" : at.textContent);
+            seen.push(`${event.repeat ? "repeat" : "press"} ${where}`);
+          },
+          true,
+        );
+      });
+      const escapes = () =>
+        page.evaluate(() => (window as unknown as { escapes: string[] }).escapes);
+      const focusShows = () => cell(page, 1, 1).evaluate((each) => each.matches(":focus-visible"));
+      const cleared = async () => {
+        await expect(selected(page)).toHaveCount(0);
+        await expect(pill(page)).toHaveCount(0);
+        await expect(cell(page, 1, 1)).toBeFocused();
+        expect(await focusShows()).toBe(true);
+        await expect(grid(page).locator('[tabindex="0"]')).toHaveCount(1);
+        await expect(reader(page)).toBeVisible();
+        await expect(page.locator(".shell")).toHaveAttribute("data-panel", "open");
+        if (whole) await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
+      };
+      // One press held: Playwright sends each later keydown of a key still down as a repeat.
+      for (let each = 0; each < 4; each += 1) await page.keyboard.down("Escape");
+      expect(await escapes()).toEqual([
+        `press ${bar ? "Copy cells" : "1:1"}`,
+        "repeat 1:1",
+        "repeat 1:1",
+        "repeat 1:1",
+      ]);
+      await settle(page);
+      await cleared();
+      await page.keyboard.up("Escape");
+      await settle(page);
+      await cleared();
+      // A fresh press, with nothing left to clear, is the reader's.
+      await page.keyboard.press("Escape");
+      if (whole) {
+        await expect(page.locator(".shell")).not.toHaveAttribute("data-wide", "true");
+        await expect(reader(page)).toBeVisible();
+      } else if (size.phone) {
+        await expect(page.locator(".shell")).toHaveAttribute("data-panel", "closed");
+      } else {
+        await expect(reader(page)).toHaveCount(0);
+        await expect(page.locator(".shell")).toHaveAttribute("data-panel", "open");
+      }
+    });
+  });
+}
