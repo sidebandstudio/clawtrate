@@ -253,12 +253,16 @@ export function useAskAboutThis({
   );
 
   // ⌘L with the selection in the reader: here it quotes, before the window's ⌘L would paste it.
+  // In a table with selected cells it is the table's (`TableView.tsx`), which quotes the cells:
+  // this listener hears the key first, so it leaves it.
   useEffect(() => {
     const body = bodyRef.current;
     if (!body || !shown) return;
     const onKey = (event: KeyboardEvent) => {
       if (!command(event) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "l")
         return;
+      const target = event.target;
+      if (target instanceof Element && target.closest("table[data-selecting]")) return;
       event.preventDefault();
       ask(shown.quote);
     };
