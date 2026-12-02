@@ -214,11 +214,17 @@ export function TableView({
     box.scrollTop += Math.max(0, Math.min(under(), roomInBox));
     for (let pane = bar.parentElement; pane && under() > 0; pane = pane.parentElement) {
       if (!/auto|scroll/.test(getComputedStyle(pane).overflowY)) continue;
-      const room =
-        last.getBoundingClientRect().top -
-        pane.getBoundingClientRect().top -
-        (heading?.height ?? 0);
-      pane.scrollTop += Math.max(0, Math.min(under(), room));
+      // The bar may stand somewhere else once the pane has moved (held, or back in its place):
+      // measured again until the row is clear or the pane goes no further.
+      for (let step = 0; step < 3 && under() > 0; step += 1) {
+        const room =
+          last.getBoundingClientRect().top -
+          pane.getBoundingClientRect().top -
+          (heading?.height ?? 0);
+        const before = pane.scrollTop;
+        pane.scrollTop += Math.max(0, Math.min(under(), room));
+        if (pane.scrollTop === before) break;
+      }
     }
   }, [range]);
   const select = (next: CellRange | null) => {
