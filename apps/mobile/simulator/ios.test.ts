@@ -73,6 +73,16 @@ import { DETAIL_SHOWN_CHARS, detailText } from "../../../packages/ui/src/strip-d
 import { addressWords, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
 import { WebSocket, WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
+import { checkPicture, pictureInHistory } from "./bot-pictures.ts";
+import { issuedPath } from "../../../packages/core/src/pictures.ts";
+import { instanceForm, openInstance } from "../../../tools/dev-gateway/src/cli.ts";
+import {
+  IMAGE_PROMPT,
+  SEND_PICTURE_TEXT,
+  SEND_PICTURE_AFTER,
+} from "../../../tools/dev-gateway/src/scenarios.ts";
+import { scriptedPicture } from "../../../tools/dev-gateway/src/scripted-images.ts";
+import { trailMap } from "../../../tools/dev-gateway/src/seed-files.ts";
 import { scriptedRoutine } from "../../../tools/dev-gateway/src/routines.ts";
 import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
 import { NO_REPLY_WRITTEN } from "../../../tools/dev-gateway/src/scripts.ts";
@@ -3547,6 +3557,81 @@ describe("the iOS app", () => {
     } finally {
       await avatarGateway.close();
     }
+  });
+
+  it("F-535: on iPhone, a generated picture and a picture sent with the message tool appear with their messages, and a failed download can be retried", async () => {
+    const made = await gatewayTask("pip", "Hill illustration");
+    const sent = await gatewayTask("pip", "Trail map");
+    const form = instanceForm(openInstance(env.instance));
+    await openclaw(["agent", "--agent", "pip", "--session-key", made.key, "--message", "#image"]);
+    const hill = await pictureInHistory(made.key, false, scriptedPicture());
+    if (form.pictureTurn) expect(hill.caption).toContain("Here is the picture you asked for.");
+    await gatewayCall("chat.send", {
+      sessionKey: sent.key,
+      message: "#send-picture",
+      idempotencyKey: sent.key,
+    });
+    const map = await pictureInHistory(sent.key, true, trailMap());
+    expect(map.caption).toBe(SEND_PICTURE_TEXT);
+
+    // The first map download fails. Every request from the phone must be one of
+    // these two ticketed downloads, including its second attempt at the map.
+    let failMap = true;
+    const front = await protectedFront(Number(new URL(env.gateway).port), (url) => {
+      if (failMap && issuedPath(sent.key, map.id, url.pathname + url.search)) {
+        failMap = false;
+        return { status: 503, headers: {} };
+      }
+      return null;
+    });
+    onTestFinished(() => front.close());
+    await pairArrangementPhone(front.url);
+    const open = (key: string) => [
+      waitFor({ id: `task-${lit(key)}` }),
+      tap({ id: `task-${lit(key)}` }),
+      waitFor({ id: "transcript" }),
+    ];
+    await steps("bot-picture-task", [
+      waitFor({ id: "bot-pip" }, 120_000),
+      ...openBotTasks("pip"),
+      ...open(made.key),
+    ]);
+
+    await checkPicture(
+      "bot-picture-made",
+      `Picture made from the description: ${IMAGE_PROMPT}`,
+      hill.caption,
+      scriptedPicture(),
+    );
+    await steps("bot-picture-sent-task", [tap({ id: "back" }), ...open(sent.key)]);
+    await steps("bot-picture-retry", [
+      waitFor({ id: "bot-picture-error", text: ".*The gateway answered 503 for this picture.*" }),
+      tap({ id: "bot-picture-retry" }),
+    ]);
+    await checkPicture(
+      "bot-picture-sent",
+      "A picture the bot handed over",
+      map.caption,
+      trailMap(),
+      form.messageSendEndsTurn ? undefined : SEND_PICTURE_AFTER,
+    );
+    expect(
+      front.requests.map((request) => [
+        issuedPath(made.key, hill.id, request.url)
+          ? "made"
+          : issuedPath(sent.key, map.id, request.url)
+            ? "sent"
+            : "unexpected path",
+        request.method,
+        request.status,
+        request.authorizations,
+        request.cookie !== undefined,
+      ]),
+    ).toEqual([
+      ["made", "GET", 200, 0, false],
+      ["sent", "GET", 503, 0, false],
+      ["sent", "GET", 200, 0, false],
+    ]);
   });
 
   it("F-557: on iPhone, a picture you sent from another device shows in your message when the gateway's address is protected, read back with this device's token in one header and no cookie, and a redirect isn't followed; at a loopback ws:// address the message says this connection can't load it and nothing is asked for", async ({

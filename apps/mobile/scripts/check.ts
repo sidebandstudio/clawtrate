@@ -292,7 +292,16 @@ export async function main(): Promise<number> {
     console.log(
       `Starting the development gateway instance ${record.instance} (it seeds its bots; a few minutes)…`,
     );
-    const start = () => devGateway("start", "--instance", record.instance, "--run-id", run);
+    const start = () =>
+      devGateway(
+        "start",
+        "--instance",
+        record.instance,
+        "--run-id",
+        run,
+        "--with-images",
+        "--with-message-tool",
+      );
     let started = start();
     // These are the gateway health wait's two failures (startProblem in the dev tool).
     if (

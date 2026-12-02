@@ -115,6 +115,7 @@ describe("the Simulator check stopped early", () => {
       `ios-${run.slice(0, 12)}`,
       "--run-id",
       run,
+      ...(action === "start" ? ["--with-images", "--with-message-tool"] : []),
     ],
   ];
   const calls = () => io.spawnSync.mock.calls.map((call) => (call as unknown[]).slice(0, 2));

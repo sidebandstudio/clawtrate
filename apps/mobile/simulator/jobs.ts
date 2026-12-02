@@ -63,6 +63,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "on iPhone, a paired gateway that repeats", // 12 (8 to 16)
     "on iPhone, a long bot name", // 16 (11 to 24)
     "F-017:", // 13 (10 to 21)
+    "F-535:",
     "F-557:", // 12 (8 to 15)
     "F-115: on iPhone, a file a bot attaches", // 13 (8 to 16)
     "F-115: on iPhone, tapping a PDF",
@@ -113,6 +114,7 @@ export const OWN_START: readonly string[] = [
   "F-507: on iPhone, a device without a camera", // launches fresh to check camera fallback
   "F-507: setup sends no credential", // launches fresh to check TLS and redirects
   "F-507 F-509:", // pairs from a code at a protected address
+  "F-535:", // pairs at a protected address of its own
   "F-115: on iPhone, a file a bot attaches", // pairs at a protected address of its own
   "F-115: on iPhone, tapping a PDF", // pairs at a protected address of its own
   "F-002:", // pairs with write at a protected address of its own
@@ -171,6 +173,11 @@ export const VERSION_SENSITIVE: readonly VersionSensitive[] = [
     check: "F-115: on iPhone, tapping a PDF",
     versions: "2026.11.10 and later",
     why: "Preview reads through the same ticketed download as Save",
+  },
+  {
+    check: "F-535:",
+    versions: "2026.11.10 and later",
+    why: "the gateway delivers a generated picture without a caption and the message tool can end its own turn",
   },
   {
     check: null,
