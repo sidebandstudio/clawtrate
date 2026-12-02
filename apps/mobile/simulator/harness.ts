@@ -557,10 +557,10 @@ async function hierarchy(
   }
 }
 
-/** Where each element with an id is on screen now, in points, from Maestro's view of the app. */
-export async function layout(): Promise<
-  Map<string, Array<{ x1: number; y1: number; x2: number; y2: number; text: string }>>
-> {
+/** Bounds in points, keyed by element id, or by the requested accessible text for system views. */
+export async function layout(
+  accessibleText?: string,
+): Promise<Map<string, Array<{ x1: number; y1: number; x2: number; y2: number; text: string }>>> {
   const stdout = await hierarchy();
   const tree = JSON.parse(stdout.slice(stdout.indexOf("{"))) as Node;
   const found = new Map<
@@ -570,8 +570,10 @@ export async function layout(): Promise<
   const walk = (node: Node) => {
     const a = node.attributes ?? {};
     const m = BOUNDS.exec(a.bounds ?? "");
-    if (a["resource-id"] && m) {
-      const list = found.get(a["resource-id"]) ?? [];
+    const key =
+      accessibleText && a.accessibilityText === accessibleText ? accessibleText : a["resource-id"];
+    if (key && m) {
+      const list = found.get(key) ?? [];
       list.push({
         x1: +m[1]!,
         y1: +m[2]!,
@@ -579,7 +581,7 @@ export async function layout(): Promise<
         y2: +m[4]!,
         text: a.accessibilityText ?? "",
       });
-      found.set(a["resource-id"], list);
+      found.set(key, list);
     }
     for (const child of node.children ?? []) walk(child);
   };
