@@ -67,26 +67,35 @@ export function parsePie(source: string): Pie {
   return { title, slices };
 }
 
+/** A count as written, in whole millionths: exact, as a Number past 2^53 isn't. */
+const millionths = (value: string): bigint => {
+  const [whole, fraction = ""] = value.split(".");
+  return BigInt(whole! + fraction.padEnd(6, "0"));
+};
+
 /**
- * Each slice's share in tenths of a percent, adding up to exactly 1,000: each its exact share
- * rounded down, the tenths left given to the largest remainders, earliest first; and a slice of
- * more than nothing shown as at least 0.1%, its tenth taken from the largest share.
+ * Each slice's share in tenths of a percent, from its count as written, adding up to exactly
+ * 1,000: each its exact share rounded down, the tenths left given to the largest remainders,
+ * earliest first; and a slice of more than nothing shown as at least 0.1%, its tenth taken from
+ * the largest share. The remainders are whole numbers out of the total, so two are equal only
+ * when the shares' fractions are.
  */
-export function sharesOf(amounts: number[]): number[] {
-  const total = amounts.reduce((sum, each) => sum + each, 0);
-  const exact = amounts.map((each) => (each / total) * 1000);
-  const tenths = exact.map(Math.floor);
+export function sharesOf(values: string[]): number[] {
+  const amounts = values.map(millionths);
+  const total = amounts.reduce((sum, each) => sum + each, 0n);
+  const tenths = amounts.map((each) => Number((each * 1000n) / total));
+  const rests = amounts.map((each) => (each * 1000n) % total);
   let left = 1000 - tenths.reduce((sum, each) => sum + each, 0);
-  const order = exact
-    .map((each, at) => ({ at, rest: each - Math.floor(each) }))
-    .sort((a, b) => b.rest - a.rest || a.at - b.at);
+  const order = rests
+    .map((rest, at) => ({ at, rest }))
+    .sort((a, b) => (a.rest === b.rest ? a.at - b.at : a.rest > b.rest ? -1 : 1));
   for (const { at } of order) {
     if (left <= 0) break;
     tenths[at]! += 1;
     left -= 1;
   }
   amounts.forEach((each, at) => {
-    if (each > 0 && tenths[at] === 0) {
+    if (each > 0n && tenths[at] === 0) {
       const largest = tenths.indexOf(Math.max(...tenths));
       tenths[largest]! -= 1;
       tenths[at] = 1;
@@ -168,7 +177,7 @@ export function layoutPie(pie: Pie, measure: Measure): PieLayout {
   const title =
     pie.title === null ? null : wrap(shownText(pie.title), 320, (t) => measure(t, true));
   const titleH = title ? title.length * LINE_HEIGHT + 8 : 0;
-  const shares = sharesOf(pie.slices.map((each) => each.amount));
+  const shares = sharesOf(pie.slices.map((each) => each.value));
   const entries = pie.slices.map((each, at) => {
     const labelLines = wrap(shownText(each.label), LABEL_WIDTH, plain);
     const valueLine = `${each.value} · ${shareText(shares[at]!)}`;
