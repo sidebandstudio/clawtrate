@@ -98,6 +98,7 @@ function Editor({ opened, close }: { opened: Opened; close: () => void }) {
   const [draft, setDraft] = useState(name === bot.name ? name : "");
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [submittedPicture, setSubmittedPicture] = useState<string | null>(null);
   const seen = useRef(bot.name);
   const pending = useRef(false);
   const active = useRef(false);
@@ -113,15 +114,41 @@ function Editor({ opened, close }: { opened: Opened; close: () => void }) {
     };
   }, []);
 
-  const checkedStamp = () => {
+  const checkedProfile = () => {
     const state = client.store.get();
     const stamp = editStamp(state, shown);
     if (!state.connection.canAdmin) throw new Error("Editing this profile needs admin access.");
     const listed = state.bots.find((each) => each.id === bot.id);
     if (!listed) throw new Error("This bot is no longer on the gateway.");
-    if (!isName && listed.avatarUrl !== opened.avatarBefore)
+    return { stamp, picture: listed.avatarUrl };
+  };
+  const savePicture = async () => {
+    const avatar =
+      submittedPicture ?? (await drawBotPicture(choice, () => capturePicture(svg.current)));
+    if (!active.current) return;
+    if (!avatar) throw new Error(PICTURE_FAILED);
+    await client.refreshProfileBot(bot.id, checkedProfile().stamp);
+    if (!active.current) return;
+    const current = checkedProfile();
+    if (current.picture === avatar) return;
+    if (current.picture !== opened.avatarBefore)
       throw new Error("The picture changed. Open it again to edit the current picture.");
-    return stamp;
+    if (submittedPicture !== null) {
+      setSubmittedPicture(null);
+      throw new Error("The gateway still shows the previous picture. Tap Save to try again.");
+    }
+    try {
+      const result = await send({
+        type: "setBotPicture",
+        botId: bot.id,
+        avatar,
+        stamp: current.stamp,
+      });
+      if (!result.confirmed) throw new Error("The gateway hasn't confirmed this picture yet.");
+    } catch (error) {
+      if (active.current) setSubmittedPicture(avatar);
+      throw error;
+    }
   };
   const save = async () => {
     if (pending.current || !active.current) return;
@@ -129,7 +156,7 @@ function Editor({ opened, close }: { opened: Opened; close: () => void }) {
     setBusy(true);
     setProblem(null);
     try {
-      const stamp = checkedStamp();
+      const { stamp } = checkedProfile();
       if (isName) {
         const next = plainName(draft);
         if (!next) throw new Error("A bot needs a name.");
@@ -137,16 +164,7 @@ function Editor({ opened, close }: { opened: Opened; close: () => void }) {
           await send({ type: "renameBot", botId: bot.id, name: next, seen: seen.current, stamp });
       } else {
         if (!changedPicture) return;
-        const avatar = await drawBotPicture(choice, () => capturePicture(svg.current));
-        if (!active.current) return;
-        if (!avatar) throw new Error(PICTURE_FAILED);
-        const result = await send({
-          type: "setBotPicture",
-          botId: bot.id,
-          avatar,
-          stamp: checkedStamp(),
-        });
-        if (!result.confirmed) throw new Error("The gateway hasn't confirmed this picture yet.");
+        await savePicture();
       }
       if (active.current) close();
     } catch (error) {
@@ -172,6 +190,8 @@ function Editor({ opened, close }: { opened: Opened; close: () => void }) {
       if (active.current) setBusy(false);
     }
   };
+  const saveLabel = isName ? "Done" : submittedPicture ? "Check picture" : "Save";
+  const busyLabel = submittedPicture ? "Checking…" : "Saving…";
   return (
     <Modal
       visible
@@ -201,7 +221,7 @@ function Editor({ opened, close }: { opened: Opened; close: () => void }) {
             {isName ? "Edit profile" : "Bot picture"}
           </Txt>
           <Button
-            label={busy ? "Saving…" : isName ? "Done" : "Save"}
+            label={busy ? busyLabel : saveLabel}
             testID="profile-edit-save"
             variant="primary"
             busy={busy}
@@ -263,14 +283,14 @@ function Editor({ opened, close }: { opened: Opened; close: () => void }) {
                 )}
               </View>
               <View
-                pointerEvents={busy ? "none" : "auto"}
-                accessibilityElementsHidden={busy}
+                pointerEvents={busy || submittedPicture !== null ? "none" : "auto"}
+                accessibilityElementsHidden={busy || submittedPicture !== null}
                 style={{ gap: S["space-3"] }}
               >
                 <CreaturePicker
                   choice={choice}
                   onChoose={(next) => {
-                    if (!pending.current) {
+                    if (!pending.current && submittedPicture === null) {
                       setPicked(true);
                       setChoice(next);
                       setProblem(null);

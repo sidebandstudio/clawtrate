@@ -60,8 +60,9 @@ async function profile(avatarUrl: string | null = null) {
     bots: [bot],
   };
   const send = vi.fn<(command: BridgeCommand) => Promise<unknown>>();
+  const refreshProfileBot = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
   runtime.mockReturnValue({
-    client: { store: { get: () => state } },
+    client: { store: { get: () => state }, refreshProfileBot },
     send,
     redact: (s: string) => s.replaceAll("sensitive", "•••"),
   });
@@ -85,6 +86,7 @@ async function profile(avatarUrl: string | null = null) {
     view.root.find((n) => typeof n.type === "string" && n.props.testID === id);
   return {
     send,
+    refreshProfileBot,
     bot,
     host,
     press: (id: string) => act(async () => host(id).props.onPress({ nativeEvent: {} })),
@@ -145,18 +147,25 @@ it("F-037: the picker opens on the saved outfit, keeps accessories through a fam
   await ui.press("creature-shellfolk");
   await ui.press("creature-shell-turret");
   await ui.press("creature-pink");
-  ui.send.mockResolvedValueOnce({ confirmed: false }).mockResolvedValueOnce({ confirmed: true });
+  ui.send.mockResolvedValueOnce({ confirmed: false });
   await ui.press("profile-edit-save");
   expect(ui.text()).toContain("The gateway hasn't confirmed this picture yet.");
-  await ui.press("profile-edit-save");
+  expect(ui.host("profile-edit-save").props.accessibilityLabel).toBe("Check picture");
   const [cmd] = ui.send.mock.lastCall!;
+  if (cmd.type !== "setBotPicture") throw new Error("Expected a picture save");
+  ui.refreshProfileBot.mockImplementationOnce(async () => {
+    ui.change({ bots: [{ ...ui.bot, avatarUrl: cmd.avatar }] });
+  });
+  await ui.press("profile-edit-save");
+  expect(capture).toHaveBeenCalledTimes(1);
+  expect(ui.send).toHaveBeenCalledTimes(1);
   expect(cmd).toEqual({
     type: "setBotPicture",
     botId: ui.bot.id,
     stamp: { gatewayId, target },
     avatar: expect.any(String),
   });
-  expect(cmd.type === "setBotPicture" && choiceFromPicture(cmd.avatar)).toEqual({
+  expect(choiceFromPicture(cmd.avatar)).toEqual({
     family: "shellfolk",
     shell: "turret",
     color: "pink",
@@ -164,6 +173,63 @@ it("F-037: the picker opens on the saved outfit, keeps accessories through a fam
     trim: "yellow",
   });
   expect(ui.text()).not.toContain("profile-edit-save");
+});
+
+it("F-037: checking an unconfirmed save preserves another admin's newer picture while the phone still shows the old one", async () => {
+  const ui = await profile();
+  let gatewayPicture = ui.bot.avatarUrl;
+  ui.refreshProfileBot.mockImplementation(async () => {
+    ui.change({ bots: [{ ...ui.bot, avatarUrl: gatewayPicture }] });
+  });
+  ui.send.mockImplementation(async (command) => {
+    if (command.type !== "setBotPicture") throw new Error("Unexpected command");
+    gatewayPicture = command.avatar;
+    return { confirmed: false };
+  });
+  await ui.press("profile-change-picture");
+  await ui.press("creature-lantern");
+  await ui.press("profile-edit-save");
+  expect(ui.send).toHaveBeenCalledTimes(1);
+  const newer = "https://example.org/newer.png";
+  gatewayPicture = newer;
+  expect(ui.state().bots[0]?.avatarUrl).toBeNull();
+  await ui.press("profile-edit-save");
+  expect(gatewayPicture).toBe(newer);
+  expect(ui.send).toHaveBeenCalledTimes(1);
+  expect(ui.text()).toContain("The picture changed.");
+});
+
+it("F-037: a lost reply and a failed verification keep the draft until the gateway shows the previous picture and the admin explicitly saves again", async () => {
+  const ui = await profile();
+  await ui.press("profile-change-picture");
+  await ui.press("creature-lantern");
+  ui.send.mockRejectedValueOnce(new Error("Reply lost."));
+  await ui.press("profile-edit-save");
+  expect(ui.text()).toContain("Reply lost.");
+  ui.refreshProfileBot.mockRejectedValueOnce(new Error("Couldn't read the bot list."));
+  await ui.press("profile-edit-save");
+  expect(ui.text()).toContain("Couldn't read the bot list.");
+  expect(ui.host("profile-edit-save").props.accessibilityLabel).toBe("Check picture");
+  await ui.press("profile-edit-save");
+  expect(ui.text()).toContain("The gateway still shows the previous picture.");
+  expect(ui.host("profile-edit-save").props.accessibilityLabel).toBe("Save");
+  expect(ui.send).toHaveBeenCalledTimes(1);
+  ui.send.mockResolvedValueOnce({ confirmed: true });
+  await ui.press("profile-edit-save");
+  expect(ui.send).toHaveBeenCalledTimes(2);
+  expect(ui.text()).not.toContain("profile-edit-save");
+});
+
+it("F-037: the editor sends nothing if the gateway changes during its pre-save picture read", async () => {
+  const ui = await profile();
+  await ui.press("profile-change-picture");
+  await ui.press("creature-lantern");
+  ui.refreshProfileBot.mockImplementationOnce(async () => {
+    ui.change({ connection: { ...ui.state().connection, target: target + 1 } });
+  });
+  await ui.press("profile-edit-save");
+  expect(ui.text()).toContain("connection changed");
+  expect(ui.send).not.toHaveBeenCalled();
 });
 
 it.each(["gateway", "access", "removed bot", "replaced picture", "closed profile"] as const)(
