@@ -82,7 +82,7 @@
       - radio "Bars" [checked]
       - radio "Line"
     - text: By
-    - combobox "By":
+    - combobox "By category":
       - option "leg" [selected]
       - option "stop"
       - option "km"
@@ -90,9 +90,9 @@
       - option "surface"
       - option "note"
       - option "Row number"
-    - group "Values":
-      - button "km" [pressed]
-      - button "climb_m"
+    - group "Values drawn":
+      - button "km values" [pressed]: km
+      - button "climb_m values": climb_m
     - group "Chart of km by leg. Arrow keys go through the values."
     - status
     - 'table "trail-log.csv: km by leg"':
