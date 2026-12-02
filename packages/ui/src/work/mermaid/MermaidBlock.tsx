@@ -205,11 +205,18 @@ export default function MermaidBlock({ source, index }: { source: string; index:
   }, [early, source, colours, key]);
   // The picture open in the viewer, kept as it was opened until Close: a redraw (a message still
   // arriving, the theme changing) neither closes, reopens nor remounts it, so its zoom stays.
-  // Close gives focus back to what opened it: the picture, or Open larger.
+  // Close gives focus back to what opened it: the picture, or Open larger. Closed while the block
+  // draws again, when neither is there, it gives focus back once they are, unless focus was put
+  // somewhere in the meantime.
   const [shown, setShown] = useState<{ url: string; label: string } | null>(null);
   const picture = useRef<HTMLButtonElement>(null);
   const larger = useRef<HTMLButtonElement>(null);
   const openedBy = useRef<"picture" | "larger">("picture");
+  const opener = useCallback(
+    () => (openedBy.current === "larger" && larger.current) || picture.current,
+    [],
+  );
+  const refocus = useRef(false);
   const [measured, room] = useRoom();
   const viewer = shown && (
     <PictureViewer
@@ -217,11 +224,18 @@ export default function MermaidBlock({ source, index }: { source: string; index:
       alt={shown.label}
       onClose={() => {
         setShown(null);
-        ((openedBy.current === "larger" && larger.current) || picture.current)?.focus();
+        const by = opener();
+        if (by) by.focus();
+        else refocus.current = true;
       }}
     />
   );
   const result = early === null && drawn?.key === key ? drawn.result : null;
+  useEffect(() => {
+    if (!refocus.current || result === null) return;
+    refocus.current = false;
+    if (document.activeElement === document.body) opener()?.focus();
+  }, [result, opener]);
   const open = (by: "picture" | "larger") => {
     if (result?.status !== "drawn") return;
     openedBy.current = by;
