@@ -8,6 +8,13 @@ import UIKit
 public final class ClawtratePreviewModule: Module {
   private weak var active: PreviewNavigationController?
   private var activeID: String?
+  private var preparing: (operation: BlockOperation, promise: Promise)?
+  private let fileQueue: OperationQueue = {
+    let queue = OperationQueue()
+    queue.maxConcurrentOperationCount = 1
+    queue.qualityOfService = .userInitiated
+    return queue
+  }()
 
   public func definition() -> ModuleDefinition {
     Name("ClawtratePreview")
@@ -18,43 +25,47 @@ public final class ClawtratePreviewModule: Module {
 
     AsyncFunction("open") { (id: String, name: String, base64: String, time: String?, promise: Promise) in
       guard self.activeID == nil else { return promise.resolve("busy") }
-      guard let presenter = self.appContext?.utilities?.currentViewController(),
-        presenter.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive,
-        presenter.presentedViewController == nil,
-        !presenter.isBeingPresented, !presenter.isBeingDismissed
-      else { return promise.resolve("no-screen") }
+      guard let presenter = self.presenter() else { return promise.resolve("no-screen") }
       guard Self.supports(name) else { return promise.resolve("unsupported") }
-      guard let copy = try? PreviewCopy(name: name, base64: base64) else {
-        return promise.resolve("failed")
-      }
-      guard QLPreviewController.canPreview(copy.url as NSURL) else {
-        return promise.resolve("unsupported")
-      }
-      let preview: UIViewController
-      if copy.url.pathExtension.lowercased() == "pdf",
-        let document = PDFDocument(url: copy.url), !document.isLocked, document.pageCount > 0 {
-        preview = PDFReaderController(document: document, url: copy.url)
-      } else {
-        preview = DocumentController(copy: copy)
-      }
-      let navigation = PreviewNavigationController(rootViewController: preview)
-      navigation.modalPresentationStyle = .fullScreen
-      navigation.onEnd = { [weak self] shown in
-        copy.remove()
-        self?.activeID = nil
-        promise.resolve(shown ? "closed" : "no-screen")
-      }
-      navigation.installControls(for: preview, copy: copy, time: time)
+
+      let operation = BlockOperation()
       self.activeID = id
-      self.active = navigation
-      presenter.present(navigation, animated: !UIAccessibility.isReduceMotionEnabled) { [weak navigation] in
-        navigation?.didPresent()
-        UIAccessibility.post(notification: .screenChanged, argument: preview.navigationItem.leftBarButtonItem)
+      self.preparing = (operation, promise)
+      operation.addExecutionBlock { [weak operation, weak presenter] in
+        guard let operation, !operation.isCancelled else { return }
+        let copy = try? PreviewCopy(name: name, base64: base64)
+        let document = copy.flatMap { readOnlyPDF(at: $0.url, cancelled: { operation.isCancelled }) }
+        DispatchQueue.main.async {
+          guard self.preparing?.operation === operation else { return }
+          self.preparing = nil
+          guard let copy else {
+            self.activeID = nil
+            return promise.resolve("failed")
+          }
+          guard let presenter, self.presenter() === presenter else {
+            self.activeID = nil
+            return promise.resolve("no-screen")
+          }
+          guard QLPreviewController.canPreview(copy.url as NSURL) else {
+            self.activeID = nil
+            return promise.resolve("unsupported")
+          }
+          self.present(copy, document: document, time: time, from: presenter, promise: promise)
+        }
       }
+      self.fileQueue.addOperation(operation)
     }.runOnQueue(.main)
 
     AsyncFunction("cancel") { (id: String) in
-      if self.activeID == id { self.active?.close() }
+      guard self.activeID == id else { return }
+      if let loading = self.preparing {
+        self.preparing = nil
+        self.activeID = nil
+        loading.operation.cancel()
+        loading.promise.resolve("closed")
+      } else {
+        self.active?.close()
+      }
     }.runOnQueue(.main)
 
     AsyncFunction("thumbnail") { (name: String, base64: String, promise: Promise) in
@@ -71,6 +82,36 @@ public final class ClawtratePreviewModule: Module {
         let png = result?.uiImage.pngData()?.base64EncodedString()
         promise.resolve(png)
       }
+    }
+  }
+
+  private func presenter() -> UIViewController? {
+    guard let presenter = appContext?.utilities?.currentViewController(),
+      presenter.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive,
+      presenter.presentedViewController == nil, !presenter.isBeingPresented, !presenter.isBeingDismissed
+    else { return nil }
+    return presenter
+  }
+
+  private func present(_ copy: PreviewCopy, document: PDFDocument?, time: String?,
+                       from presenter: UIViewController, promise: Promise) {
+    let reader: UIViewController
+    if let document {
+      reader = PDFReaderController(document: document)
+    } else {
+      reader = DocumentController(copy: copy)
+    }
+    let navigation = PreviewNavigationController(rootViewController: reader)
+    navigation.modalPresentationStyle = .fullScreen
+    navigation.onEnd = { [weak self] shown in
+      self?.activeID = nil
+      promise.resolve(shown ? "closed" : "no-screen")
+    }
+    navigation.installControls(for: reader, copy: copy, time: time)
+    active = navigation
+    presenter.present(navigation, animated: !UIAccessibility.isReduceMotionEnabled) { [weak navigation] in
+      navigation?.didPresent()
+      UIAccessibility.post(notification: .screenChanged, argument: reader.navigationItem.leftBarButtonItem)
     }
   }
 
@@ -170,10 +211,8 @@ private final class DocumentController: QLPreviewController, QLPreviewController
 
 private final class PDFReaderController: UIViewController, PDFViewDelegate {
   private let pdf = PDFView()
-  private let url: URL
 
-  init(document: PDFDocument, url: URL) {
-    self.url = url
+  init(document: PDFDocument) {
     super.init(nibName: nil, bundle: nil)
     title = "PDF"
     pdf.displayMode = .singlePageContinuous
@@ -228,7 +267,10 @@ private final class PDFReaderController: UIViewController, PDFViewDelegate {
   }
 
   @objc private func shareFile(_ sender: UIBarButtonItem) {
-    let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    guard let copy = (navigationController as? PreviewNavigationController)?.previewCopy else { return }
+    let sheet = UIActivityViewController(activityItems: [copy.url], applicationActivities: nil)
+    // The activity can still need the file when a gateway change closes the reader.
+    sheet.completionWithItemsHandler = { [copy] _, _, _, _ in withExtendedLifetime(copy) {} }
     sheet.popoverPresentationController?.barButtonItem = sender
     present(sheet, animated: !UIAccessibility.isReduceMotionEnabled)
   }
@@ -239,6 +281,7 @@ private final class PDFReaderController: UIViewController, PDFViewDelegate {
 
 private final class PreviewNavigationController: UINavigationController {
   var onEnd: ((Bool) -> Void)?
+  private(set) var previewCopy: PreviewCopy?
   private var shown = false
   private var closing = false
 
@@ -253,12 +296,14 @@ private final class PreviewNavigationController: UINavigationController {
   }
 
   func installControls(for reader: UIViewController, copy: PreviewCopy, time: String?) {
+    previewCopy = copy
     reader.loadViewIfNeeded()
     let close = UIBarButtonItem(title: "Close", style: .plain, target: self, action: #selector(close))
     close.accessibilityIdentifier = "document-preview-close"
     reader.navigationItem.leftBarButtonItem = close
     let info = UIBarButtonItem(image: UIImage(systemName: "info.circle"), primaryAction: UIAction {
-      [weak reader] _ in
+      [weak reader, weak copy] _ in
+      guard let copy else { return }
       let size = ByteCountFormatter.string(fromByteCount: Int64(copy.size), countStyle: .file)
       let details = [copy.url.lastPathComponent, size, time].compactMap { $0 }.joined(separator: "\n")
       let alert = UIAlertController(title: "File information", message: details, preferredStyle: .alert)
@@ -294,6 +339,7 @@ private final class PreviewNavigationController: UINavigationController {
     super.viewDidDisappear(animated)
     // Quick Look may cover the preview with Share.
     if isBeingDismissed || presentingViewController == nil {
+      previewCopy = nil
       let end = onEnd
       onEnd = nil
       end?(shown)

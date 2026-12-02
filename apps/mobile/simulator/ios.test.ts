@@ -3890,10 +3890,13 @@ describe("the iOS app", () => {
       const gap = line.y1 - closeButton.y2 - (70 * width) / 300;
       expect(gap).toBeGreaterThan(-12);
       expect(gap).toBeLessThan(32);
-      await steps("preview-file-info-and-return", [
+      await steps("preview-share", [
         tap("Share"),
         waitFor("Save to Files", SHARE_SHEET_MS),
         waitFor("reviews-draft", SHARE_SHEET_MS),
+      ]);
+      expect(containerHits([reviewsDraftPdf()])[0]).toBeGreaterThan(0);
+      await steps("preview-file-info-and-return", [
         ...tapUntilGone({ point: "75%,11%" }, "Save to Files", "Close the reader’s share sheet"),
         tap(info),
         waitFor("Done"),
@@ -3912,6 +3915,10 @@ describe("the iOS app", () => {
         waitFor({ id: "task-handed-over-files" }),
         waitFor(pdf, 30_000),
       ]);
+      await until(
+        "the preview copy deleted after Close",
+        async () => containerHits([reviewsDraftPdf()])[0] === 0,
+      );
       await shoot("handed-over-files");
     } finally {
       await front.close();
