@@ -144,30 +144,39 @@ describe("F-037: changing a bot's picture", () => {
     client.stop();
   });
 
-  it("distinguishes pre-send and gateway policy refusals from an ambiguous update error", async () => {
+  it("distinguishes pre-send and gateway policy refusals from an ambiguous error", async () => {
     const { client, fake } = await accountsClient();
     onTestFinished(() => client.stop());
     await expect(
-      client.setBotPicture("otto", PICTURE, stampOn("elsewhere", client)),
+      client.setBotPicture("otto", PICTURE, null, stampOn("elsewhere", client)),
     ).rejects.toBeInstanceOf(PictureSaveRefused);
-    await expect(client.setBotPicture("otto", "invalid")).rejects.toBeInstanceOf(
+    await expect(client.setBotPicture("otto", "invalid", null)).rejects.toBeInstanceOf(
       PictureSaveRefused,
     );
-    expect(fake.gateway.calls("agents.update")).toHaveLength(0);
-    for (const code of ["MISSING_SCOPE", "UPLOADS_DISABLED"]) {
-      fake.gateway.handlers["agents.update"] = () => {
-        throw new GatewayError({ code: "FORBIDDEN", message: "Denied", details: { code } });
+    expect(fake.gateway.calls(PICTURE_METHOD)).toHaveLength(0);
+    // Each refused before anything is written: the plugin's reasons, its absence, a missing scope.
+    const refusals = [
+      { code: "INVALID_REQUEST", message: "refused", details: { reason: "uploads-disabled" } },
+      { code: "INVALID_REQUEST", message: "refused", details: { reason: "picture-changed" } },
+      { code: "INVALID_REQUEST", message: `unknown method: ${PICTURE_METHOD}` },
+      { code: "FORBIDDEN", message: "Denied", details: { code: "MISSING_SCOPE" } },
+    ];
+    for (const shape of refusals) {
+      fake.gateway.handlers[PICTURE_METHOD] = () => {
+        throw new GatewayError(shape);
       };
-      await expect(client.setBotPicture("otto", PICTURE)).rejects.toBeInstanceOf(
-        PictureSaveRefused,
-      );
+      await expect(
+        client.setBotPicture("otto", PICTURE, null),
+        shape.message,
+      ).rejects.toBeInstanceOf(PictureSaveRefused);
     }
-    fake.gateway.handlers["agents.update"] = () => {
+    fake.gateway.handlers[PICTURE_METHOD] = () => {
       throw new GatewayError({ code: "UNAVAILABLE", message: "Unconfirmed" });
     };
-    await expect(client.setBotPicture("otto", PICTURE)).rejects.not.toBeInstanceOf(
+    await expect(client.setBotPicture("otto", PICTURE, null)).rejects.not.toBeInstanceOf(
       PictureSaveRefused,
     );
+    expect(fake.gateway.calls("agents.update")).toEqual([]);
   });
 
   it("answers unconfirmed when the gateway took it but its bot list does not show the picture", async () => {
@@ -526,13 +535,13 @@ describe("a bot write is bound to its gateway to the end", () => {
     const { client, fake } = await accountsClient();
     onTestFinished(() => client.stop());
     const reply = deferred<unknown>();
-    fake.gateway.handlers["agents.update"] = () => reply.promise;
-    const saving = client.setBotPicture("otto", PICTURE, stampOn("gateway-a", client));
-    await until(() => fake.gateway.calls("agents.update").length === 1);
+    fake.gateway.handlers[PICTURE_METHOD] = () => reply.promise;
+    const saving = client.setBotPicture("otto", PICTURE, null, stampOn("gateway-a", client));
+    await until(() => fake.gateway.calls(PICTURE_METHOD).length === 1);
     resetCreation(client);
-    reply.resolve({ ok: true });
+    reply.resolve({ bot: "otto" });
     await expect(saving).rejects.not.toBeInstanceOf(PictureSaveRefused);
-    expect(fake.gateway.calls("agents.update")).toHaveLength(1);
+    expect(fake.gateway.calls(PICTURE_METHOD)).toHaveLength(1);
   });
 
   it("isn't disturbed by another session's picture saved while it is out, and leaves no guard behind", async () => {
