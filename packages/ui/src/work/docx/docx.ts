@@ -379,6 +379,8 @@ class Builder {
       const tcs: XmlNode[] = [];
       const wholeRow = within(tr, "w:tc", tcs);
       for (const tc of tcs) {
+        // Cut inside a cell before this one (a table in it, its text): the row ends at that cell.
+        if (this.cut) break;
         if (this.cells >= MAX_DOCX_CELLS) {
           this.cut = true;
           break;

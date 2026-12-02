@@ -670,6 +670,90 @@ describe("a Word document's tree, bounded", () => {
       });
     }
   });
+
+  it("F-650: a table cut inside a cell ends its row at that cell, which keeps what it drew", async () => {
+    const spanned = (text: string, span: number) =>
+      `<w:tc><w:tcPr><w:gridSpan w:val="${span}"/></w:tcPr>${para(run(text))}</w:tc>`;
+    /** Crews: a table whose second row's first cell holds a line and a table, `middle` its second row. */
+    const crews = (middle: string) =>
+      readDocx(
+        zip(
+          docxFiles({
+            body:
+              para(run("The spring crews, by trail.")) +
+              `<w:tbl><w:tr>${cell("Trail")}${spanned("Crew", 2)}</w:tr>` +
+              `<w:tr><w:tc>${para(run("Ridge loop"))}<w:tbl>${row("Bridge", "Boards")}${middle}${row("Sign", "Post")}</w:tbl></w:tc>${spanned("North", 2)}</w:tr>` +
+              `<w:tr>${cell("Fern gully")}${spanned("East", 2)}</w:tr></w:tbl>` +
+              para(run("Tools are in the shed.")),
+            deflate,
+          }),
+        ),
+      );
+    /** The lines outside the table; each of its rows' cells, with its span and its blocks. */
+    const shape = (doc: DocxDocument) => ({
+      lines: doc.blocks
+        .filter((block) => block.kind === "paragraph")
+        .map((block) => textOf([block])),
+      rows: doc.blocks.flatMap((block) =>
+        block.kind === "table"
+          ? block.rows.map((each) =>
+              each.cells.map((one) => ({
+                span: one.span,
+                blocks: one.blocks.map((inner) =>
+                  inner.kind === "table"
+                    ? inner.rows.map((sub) => sub.cells.map((c) => textOf(c.blocks)))
+                    : textOf([inner]),
+                ),
+              })),
+            )
+          : [],
+      ),
+    });
+
+    const cut = await crews(wrapped(row("Rail", "Screws"), MAX_DOCX_NESTING + 1));
+    expect(cut.cut).toBe(true);
+    // The cell that met the cut keeps its line and the inner table's first row; North isn't drawn.
+    expect(shape(cut)).toEqual({
+      lines: ["The spring crews, by trail."],
+      rows: [
+        [
+          { span: 1, blocks: ["Trail"] },
+          { span: 2, blocks: ["Crew"] },
+        ],
+        [{ span: 1, blocks: ["Ridge loop", [["Bridge", "Boards"]]] }],
+      ],
+    });
+
+    const whole = await crews(wrapped(row("Rail", "Screws"), MAX_DOCX_NESTING));
+    expect(whole.cut).toBe(false);
+    expect(shape(whole)).toEqual({
+      lines: ["The spring crews, by trail.", "Tools are in the shed."],
+      rows: [
+        [
+          { span: 1, blocks: ["Trail"] },
+          { span: 2, blocks: ["Crew"] },
+        ],
+        [
+          {
+            span: 1,
+            blocks: [
+              "Ridge loop",
+              [
+                ["Bridge", "Boards"],
+                ["Rail", "Screws"],
+                ["Sign", "Post"],
+              ],
+            ],
+          },
+          { span: 2, blocks: ["North"] },
+        ],
+        [
+          { span: 1, blocks: ["Fern gully"] },
+          { span: 2, blocks: ["East"] },
+        ],
+      ],
+    });
+  });
 });
 
 describe("a Word document in the reader", () => {
