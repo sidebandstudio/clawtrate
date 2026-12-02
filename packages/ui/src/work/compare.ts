@@ -250,6 +250,36 @@ export function compareTexts(
   return { status: "compared", rows, added, removed, marksCut };
 }
 
+/**
+ * The comparison seen from the other side, as Swap shows it: the same lines kept and paired, what
+ * was removed added and what was added removed, each run of changes still its removed lines
+ * first. Made from the comparison, not the texts again: the other way round, lines that tie can
+ * pair otherwise and take other steps, so swapping could change whether it can be shown.
+ */
+export function swapped(result: Comparison): Comparison {
+  if (result.status !== "compared") return result;
+  const rows: Row[] = [];
+  let at = 0;
+  while (at < result.rows.length) {
+    const row = result.rows[at]!;
+    if (row.kind === "same") {
+      rows.push({ kind: "same", text: row.text, left: row.right, right: row.left });
+      at += 1;
+      continue;
+    }
+    const out: Row[] = [];
+    const into: Row[] = [];
+    for (; at < result.rows.length && result.rows[at]!.kind !== "same"; at += 1) {
+      const change = result.rows[at] as Extract<Row, { kind: "removed" | "added" }>;
+      const { text, parts } = change;
+      if (change.kind === "removed") into.push({ kind: "added", text, right: change.left, parts });
+      else out.push({ kind: "removed", text, left: change.right, parts });
+    }
+    rows.push(...out, ...into);
+  }
+  return { ...result, rows, added: result.removed, removed: result.added };
+}
+
 /** A stretch of unchanged lines folded away, to be opened. */
 export type Fold = { kind: "fold"; rows: Row[] };
 
