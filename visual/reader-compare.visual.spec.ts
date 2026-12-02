@@ -175,4 +175,115 @@ test.describe("reader compare behaviour", () => {
     await expect(reader(page).getByTestId("compare")).toHaveCount(0);
     await expect(count).toHaveText("1 of 1");
   });
+
+  test("F-638: a long changed line wraps inside its row by default, its number and sign at its first line and its marked words on their words; unwrapped, the comparison scrolls sideways as one with the numbers kept and a fade at the edge; the choice is kept", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => localStorage.setItem("clawtrate.readingWidth", "360"));
+    await openNotes(page);
+    await compareWith(page);
+    await choice(page, 1).click();
+    const lines = reader(page).getByTestId("compare-lines");
+    const wrap = reader(page).getByTestId("compare-wrap");
+    await expect(wrap).toHaveAttribute("aria-pressed", "true");
+    const long = lines.locator('.diff-line[data-kind="add"]', { hasText: "farmer's tractor" });
+    // Wrapped: nothing past the rows' right edge, the row taller than one line.
+    const geometry = () =>
+      long.evaluate((row) => {
+        const box = row.getBoundingClientRect();
+        const list = row.closest(".compare-lines")!;
+        const number = row.querySelector(".ln")!.getBoundingClientRect();
+        const sign = row.querySelector(".sign")!.getBoundingClientRect();
+        const text = row.querySelector(".lc")!.getBoundingClientRect();
+        const marks = [...row.querySelectorAll("ins")];
+        return {
+          rowTop: box.top,
+          rowHeight: box.height,
+          numberTop: number.top,
+          signTop: sign.top,
+          textRight: text.right,
+          listRight: list.getBoundingClientRect().right,
+          scrolls: list.scrollWidth > list.clientWidth + 1,
+          marks: marks.map((mark) => mark.textContent),
+          markInside: marks.every((mark) =>
+            [...mark.getClientRects()].every(
+              (rect) => rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1,
+            ),
+          ),
+        };
+      });
+    const wrapped = await geometry();
+    expect(wrapped.scrolls).toBe(false);
+    expect(wrapped.textRight).toBeLessThanOrEqual(wrapped.listRight + 1);
+    expect(wrapped.rowHeight).toBeGreaterThan(40);
+    expect(Math.abs(wrapped.numberTop - wrapped.rowTop)).toBeLessThanOrEqual(2);
+    expect(Math.abs(wrapped.signTop - wrapped.rowTop)).toBeLessThanOrEqual(2);
+    expect(wrapped.marks).toEqual(["farmer", "tractor"]);
+    expect(wrapped.markInside).toBe(true);
+    // Find still finds in it, across the wrap.
+    await page.keyboard.press("ControlOrMeta+f");
+    const field = reader(page).getByRole("textbox", { name: /^Find/ });
+    await field.fill("farmer's tractor");
+    await expect(reader(page).locator(".find-count")).toHaveText("1 of 1");
+    await field.press("Escape");
+    // Unwrapped: one sideways scroll for the whole comparison, a fade saying there is more.
+    await wrap.click();
+    await expect(wrap).toHaveAttribute("aria-pressed", "false");
+    const unwrapped = await geometry();
+    expect(unwrapped.scrolls).toBe(true);
+    expect(await lines.evaluate((list) => getComputedStyle(list).overflowX)).toBe("auto");
+    expect(await long.evaluate((row) => getComputedStyle(row).overflowX)).toBe("visible");
+    const scroll = reader(page).locator(".compare-scroll");
+    await expect(scroll).toHaveAttribute("data-more-right", "true");
+    await lines.evaluate((list) => (list.scrollLeft = 400));
+    await expect(scroll).toHaveAttribute("data-more-left", "true");
+    // The numbers stay in view as it scrolls.
+    const pinned = await long.evaluate((row) => {
+      const list = row.closest(".compare-lines")!.getBoundingClientRect();
+      return row.querySelector(".ln")!.getBoundingClientRect().left - list.left;
+    });
+    expect(pinned).toBeLessThanOrEqual(2);
+    // The choice is kept: closed and compared again, and after a reload.
+    await reader(page).getByTestId("compare-close").click();
+    await compareWith(page);
+    await choice(page, 1).click();
+    await expect(reader(page).getByTestId("compare-wrap")).toHaveAttribute("aria-pressed", "false");
+    await page.reload();
+    await openNotes(page);
+    await compareWith(page);
+    await choice(page, 1).click();
+    await expect(reader(page).getByTestId("compare-wrap")).toHaveAttribute("aria-pressed", "false");
+  });
+
+  test("F-638: the longest line a comparison takes, wrapped, draws with no long task", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=artifact-compare-long&${OTTO_DISK}&panel=closed`, "dark");
+    const opener = page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText("route-log.txt", { exact: true }) })
+      .nth(1)
+      .locator(".bot-file-open");
+    await opener.scrollIntoViewIfNeeded();
+    await opener.click();
+    await expect(reader(page).locator(".reader-body")).toBeVisible({ timeout: 20_000 });
+    await compareWith(page);
+    await page.evaluate(() => {
+      const w = window as unknown as { tasks: number[] };
+      w.tasks = [];
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) w.tasks.push(Math.round(entry.duration));
+      }).observe({ type: "longtask" });
+    });
+    await choice(page, 0).click();
+    const lines = reader(page).getByTestId("compare-lines");
+    await expect(lines.locator('.diff-line[data-kind="add"]')).toHaveCount(1, { timeout: 20_000 });
+    await expect(reader(page).getByTestId("compare-wrap")).toHaveAttribute("aria-pressed", "true");
+    // Scrolled through, so every part of it is laid out and drawn.
+    await page.locator(".work-sections").evaluate((pane) => pane.scrollTo(0, pane.scrollHeight));
+    await page.waitForTimeout(800);
+    const tasks = await page.evaluate(() => (window as unknown as { tasks: number[] }).tasks);
+    console.log("LONGEST-LINE TASKS", JSON.stringify(tasks));
+    expect(Math.max(0, ...tasks)).toBeLessThan(200);
+  });
 });
