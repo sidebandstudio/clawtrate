@@ -11,8 +11,10 @@ export const MERMAID_WORDS = {
   drawing: "Drawing the diagram…",
   /** The disclosure that shows a drawn diagram's source. */
   source: "Source",
-  /** The picture's tooltip: a click opens it in the picture viewer. */
+  /** The picture's tooltip and the control beside Source: each opens it in the picture viewer. */
   openLarger: "Open larger",
+  /** The control's full name, which diagram it opens: its visible words first. */
+  openLargerName: (label: string) => `Open larger: ${label}`,
   /** The picture's text, for a screen reader and the larger view. */
   sequenceLabel: (title: string | null, participants: string[]): string =>
     title

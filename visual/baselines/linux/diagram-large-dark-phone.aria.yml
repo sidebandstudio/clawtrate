@@ -41,6 +41,7 @@
       - button "Sequence diagram between Person, App and Gateway":
         - img "Sequence diagram between Person, App and Gateway"
       - group: Source
+      - 'button "Open larger: Sequence diagram between Person, App and Gateway"': Open larger
     - paragraph: "And the report:"
     - button "deploy-report.md, Markdown, 1.1 KB. Open in the Work pane.": deploy-report.md Markdown · 1.1 KB
     - button "Save deploy-report.md": Save
@@ -71,8 +72,8 @@
     - heading "deploy-report.md" [level=3]
     - button "About deploy-report.md"
     - button "Find in this file"
-    - button "Download deploy-report.md"
-    - button "Copy the text of deploy-report.md"
+    - button "Compare deploy-report.md with another file"
+    - button "More actions"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
@@ -88,6 +89,7 @@
       - button "Sequence diagram between Build server, Registry and Home server":
         - img "Sequence diagram between Build server, Registry and Home server"
       - group: Source
+      - 'button "Open larger: Sequence diagram between Build server, Registry and Home server"': Open larger
     - paragraph: "Where the disk goes:"
     - figure:
       - 'button "Pie chart: Disk use"':
@@ -113,12 +115,12 @@
       - group: Source
     - paragraph: "And by folder:"
     - figure:
-      - 'button "Pie chart: Where the space goes, by folder"':
-        - 'img "Pie chart: Where the space goes, by folder"'
+      - 'button "Pie chart: Where the space goes on the archive server, by folder and year"':
+        - 'img "Pie chart: Where the space goes on the archive server, by folder and year"'
       - text: Arrow keys go through its slices.
       - status
-      - table "Where the space goes, by folder":
-        - caption: Where the space goes, by folder
+      - table "Where the space goes on the archive server, by folder and year":
+        - caption: Where the space goes on the archive server, by folder and year
         - rowgroup:
           - row "Slice Value Share":
             - columnheader "Slice"

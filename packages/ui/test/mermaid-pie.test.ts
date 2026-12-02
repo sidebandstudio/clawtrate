@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OfficeWorker } from "../src/work/docx/worker.ts";
 import { drawDiagram, type DiagramAnswer } from "../src/work/mermaid/diagram.ts";
 import { drawInWorker } from "../src/work/mermaid/MermaidBlock.tsx";
+import { fitScale, offersLarger } from "../src/work/mermaid/fit.ts";
 import {
   layoutPie,
   parsePie,
@@ -42,7 +43,7 @@ const refused = (source: string) => {
 const DISK = 'pie title Disk use\n    "Logs" : 40\n    "Images" : 35';
 const FOLDERS = [
   "pie showData",
-  "    title Where the space goes, by folder",
+  "    title Where the space goes on the archive server, by folder and year",
   '    "Photos from the family archive, sorted by year" : 212',
   '    "Old system backups kept for a rollback" : 148',
   '    "Downloads" : 61',
@@ -62,7 +63,9 @@ describe("a pie chart's source", () => {
         { label: "Images", value: "35", amount: 35 },
       ],
     });
-    expect(parsePie(FOLDERS).title).toBe("Where the space goes, by folder");
+    expect(parsePie(FOLDERS).title).toBe(
+      "Where the space goes on the archive server, by folder and year",
+    );
     expect(parsePie(FOLDERS).slices.map((each) => each.value)).toEqual([
       "212",
       "148",
@@ -338,7 +341,9 @@ describe("a pie chart's picture", () => {
     const first = drawDiagram(FOLDERS, colours, measure);
     expect(drawDiagram(FOLDERS, colours, measure)).toEqual(first);
     if (!first.drawn) throw new Error("drawn");
-    expect(first.label).toBe("Pie chart: Where the space goes, by folder");
+    expect(first.label).toBe(
+      "Pie chart: Where the space goes on the archive server, by folder and year",
+    );
     expect(first.svg).toContain('fill="rgb(1, 2, 3)"');
     expect(first.svg).toContain('fill="rgb(4, 5, 6)"');
     // A colour that isn't an rgb() value is the app's own.
@@ -347,6 +352,25 @@ describe("a pie chart's picture", () => {
     expect(untitled.drawn && untitled.label).toBe("Pie chart of Logs and Images");
     const fronted = drawDiagram('---\ntitle: Disk use\n---\npie\n"Logs" : 1', {}, measure);
     expect(fronted.drawn && fronted.label).toBe("Pie chart: Disk use");
+  });
+});
+
+describe("a pie chart under the fit rule", () => {
+  it("F-639: a pie is shown whole like any diagram, and offers Open larger where that draws its words small", () => {
+    // A pie whose title fills the width it wraps at is the widest a pie draws: at a phone's 342
+    // pixels it reads at its size, at 320's 272 it falls below the line and offers Open larger. The
+    // report's two-slice pie never does.
+    const width = (source: string) => {
+      const answer = drawDiagram(source, {}, measure);
+      if (!answer.drawn) throw new Error("drawn");
+      return answer.width;
+    };
+    const wide = 'pie title Space on the archive server, by the year\n"Logs" : 40\n"Images" : 35';
+    expect(offersLarger(fitScale(width(DISK), 272))).toBe(false);
+    expect(offersLarger(fitScale(width(FOLDERS), 530))).toBe(false);
+    expect(offersLarger(fitScale(width(wide), 342))).toBe(false);
+    expect(offersLarger(fitScale(width(wide), 272))).toBe(true);
+    expect(width(wide) * fitScale(width(wide), 272)).toBeCloseTo(272);
   });
 });
 

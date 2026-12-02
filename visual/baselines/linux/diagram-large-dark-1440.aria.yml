@@ -105,6 +105,7 @@
     - heading "deploy-report.md" [level=3]
     - button "About deploy-report.md"
     - button "Find in this file"
+    - button "Compare deploy-report.md with another file"
     - button "Download deploy-report.md"
     - button "Copy the text of deploy-report.md"
     - button "Show in the whole window"
@@ -147,12 +148,12 @@
       - group: Source
     - paragraph: "And by folder:"
     - figure:
-      - 'button "Pie chart: Where the space goes, by folder"':
-        - 'img "Pie chart: Where the space goes, by folder"'
+      - 'button "Pie chart: Where the space goes on the archive server, by folder and year"':
+        - 'img "Pie chart: Where the space goes on the archive server, by folder and year"'
       - text: Arrow keys go through its slices.
       - status
-      - table "Where the space goes, by folder":
-        - caption: Where the space goes, by folder
+      - table "Where the space goes on the archive server, by folder and year":
+        - caption: Where the space goes on the archive server, by folder and year
         - rowgroup:
           - row "Slice Value Share":
             - columnheader "Slice"

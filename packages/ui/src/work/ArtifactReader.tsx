@@ -20,6 +20,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -32,6 +33,7 @@ import { OpenablePicture } from "../PictureViewer.tsx";
 import {
   BackIcon,
   CollapseIcon,
+  CompareIcon,
   CopyIcon,
   DownloadIcon,
   ExpandIcon,
@@ -60,6 +62,7 @@ import type { ArtifactBody, Kind, Preview } from "./artifact.ts";
 import { collectBytes } from "./content.ts";
 import { downloadBytes } from "./download.ts";
 import { useAskAboutThis } from "./ask-about-this.tsx";
+import { AskCells } from "./cells-quote.ts";
 import { whenNotSelecting } from "./selection-hold.ts";
 import { formatSize } from "./files-format.ts";
 import type { Line } from "./highlight.ts";
@@ -81,6 +84,8 @@ import { zoomAfter, zoomIn, zoomKey, zoomOut, zoomWords, type Zoom } from "./pdf
 import { CodeView } from "./Reader.tsx";
 import { findScope } from "./reader-find.ts";
 import { FIND_NAME, useReaderTools, type ReaderTools } from "./ReaderFind.tsx";
+import { COMPARE_WORDS, ReaderCompare } from "./ReaderCompare.tsx";
+import type { Handed } from "./reader-steps.ts";
 import { tableOf, type Table } from "./table.ts";
 import { TableView } from "./TableView.tsx";
 import { artifactWhere, useReadPlace } from "./useReadPlace.ts";
@@ -125,6 +130,16 @@ export function artifactBelongs(
     opened.connectedAt !== null &&
     opened.connectedAt === connection.connectedAt
   );
+}
+
+/** The pane's scroll, as the reading place keeps it (`useReadPlace.ts`). */
+const paneScroller = (body: HTMLElement) => body.closest<HTMLElement>(".work-sections");
+
+/** The pane scrolled back to where the file was read, and focus on its text. */
+function readBack(body: HTMLElement | null, top: number) {
+  const scroller = body && paneScroller(body);
+  if (scroller) scroller.scrollTop = top;
+  body?.focus({ preventScroll: true });
 }
 
 /** Where an opened file is: what the pane shows for it. */
@@ -283,6 +298,7 @@ export function ArtifactReader({
   wide,
   onWide,
   steps,
+  others = [],
 }: {
   bridge: ClawtrateBridge;
   request: ArtifactRequest;
@@ -295,6 +311,8 @@ export function ArtifactReader({
   wide: boolean;
   onWide: (wide: boolean) => void;
   steps?: ReactNode;
+  /** The other text files handed over in this task, to compare this one with (F-638). */
+  others?: readonly Handed[];
 }) {
   // While it is open, the docked pane is at its reading width (#1370).
   useReading();
@@ -342,12 +360,36 @@ export function ArtifactReader({
     version,
     bodyRef,
   );
+  // "Compare with…" (F-638): the comparison takes the body's place while it shows; the file's own
+  // body stays drawn underneath, hidden, and the pane goes back to where it was read on Close.
+  const [comparing, setComparing] = useState(false);
+  const compareRef = useRef<HTMLDivElement>(null);
+  const readAt = useRef<number | null>(null);
+  const canCompare =
+    content !== null &&
+    (content.body === "markdown" || content.body === "code") &&
+    content.preview !== null &&
+    others.length > 0;
+  const startCompare = () => {
+    const body = bodyRef.current;
+    const scroller = body && paneScroller(body);
+    if (!comparing) readAt.current = scroller?.scrollTop ?? null;
+    setComparing(false);
+    queueMicrotask(() => setComparing(true));
+  };
+  const closeCompare = () => setComparing(false);
+  useLayoutEffect(() => {
+    if (comparing || readAt.current === null) return;
+    readBack(bodyRef.current, readAt.current);
+    readAt.current = null;
+  }, [comparing]);
+  // Find searches the comparison while it shows, the file's own text otherwise.
   const tools = useReaderTools({
     scope: findScope(content, view, file.name),
     pdf: content?.body === "pdf",
     view,
     drawn: content,
-    bodyRef,
+    bodyRef: comparing ? compareRef : bodyRef,
     headingRef,
   });
   const pdfOpen = tools.pdf?.open ?? null;
@@ -375,7 +417,7 @@ export function ArtifactReader({
     [openedOn.gatewayId, taskKey],
   );
   const asked = useCallback(() => onWide(false), [onWide]);
-  const ask = useAskAboutThis({
+  const { action: ask, ask: askQuote } = useAskAboutThis({
     bridge,
     bodyRef,
     title: file.name,
@@ -409,71 +451,91 @@ export function ArtifactReader({
     announce(result.announcement);
   };
 
+  // A table's selected cells are quoted the same way (`AskCells`).
+  const cells = useMemo(
+    () => (askQuote ? { title: file.name, ask: askQuote } : null),
+    [askQuote, file.name],
+  );
   return (
-    <div
-      className="reader artifact-reader"
-      data-testid="artifact-reader"
-      data-state={phase.status}
-      data-body={content?.body}
-      data-zoom={content?.body === "pdf" ? zoomWords(zoom, scale) : undefined}
-      onKeyDown={(event) => {
-        // A PDF's zoom keys, from anywhere in the reader: ⌘ or Ctrl with +, - and 0.
-        const key = content?.body === "pdf" ? zoomKey(event) : null;
-        if (key) {
-          event.preventDefault();
-          setZoom((now) => zoomAfter(now, scale, key));
-          return;
-        }
-        if (tools.onKeyDown(event)) return;
-        // Escape gives the window back first; Back is the next Escape.
-        if (event.key === "Escape" && wide) {
-          event.preventDefault();
-          event.stopPropagation();
-          onWide(false);
-        }
-      }}
-    >
-      <ArtifactView
-        file={file}
-        bot={bot}
-        sentAt={request.sentAt}
-        phase={phase}
-        view={view}
-        onView={setView}
-        wide={wide}
-        backLabel={backLabel}
-        actionNote={actionNote}
-        headingRef={headingRef}
-        bodyRef={bodyRef}
-        onBack={onBack}
-        onWide={onWide}
-        onDownload={() => void download()}
-        onCopy={() => void copy()}
-        onRetry={load}
-        pdfZoom={pdfZoom}
-        pdfScale={scale}
-        onPdfSlot={setSlot}
-        onShowInChat={() => onShowInChat(request.rowId)}
-        tools={tools}
-        steps={steps}
-        onCannotDraw={() =>
-          setPhase((now) =>
-            now.status === "content"
-              ? {
-                  ...now,
-                  body: "none",
-                  text: null,
-                  preview: null,
-                  sourceOnly: false,
-                  table: null,
-                  layout: null,
-                }
-              : now,
-          )
-        }
-      />
-      {ask}
-    </div>
+    <AskCells.Provider value={cells}>
+      <div
+        className="reader artifact-reader"
+        data-testid="artifact-reader"
+        data-state={phase.status}
+        data-body={content?.body}
+        data-zoom={content?.body === "pdf" ? zoomWords(zoom, scale) : undefined}
+        onKeyDown={(event) => {
+          // A PDF's zoom keys, from anywhere in the reader: ⌘ or Ctrl with +, - and 0.
+          const key = content?.body === "pdf" ? zoomKey(event) : null;
+          if (key) {
+            event.preventDefault();
+            setZoom((now) => zoomAfter(now, scale, key));
+            return;
+          }
+          if (tools.onKeyDown(event)) return;
+          // Escape gives the window back first; Back is the next Escape.
+          if (event.key === "Escape" && wide) {
+            event.preventDefault();
+            event.stopPropagation();
+            onWide(false);
+          }
+        }}
+      >
+        <ArtifactView
+          file={file}
+          bot={bot}
+          sentAt={request.sentAt}
+          phase={phase}
+          view={view}
+          onView={setView}
+          wide={wide}
+          backLabel={backLabel}
+          actionNote={actionNote}
+          headingRef={headingRef}
+          bodyRef={bodyRef}
+          onBack={onBack}
+          onWide={onWide}
+          onDownload={() => void download()}
+          onCopy={() => void copy()}
+          onRetry={load}
+          pdfZoom={pdfZoom}
+          pdfScale={scale}
+          onPdfSlot={setSlot}
+          onShowInChat={() => onShowInChat(request.rowId)}
+          tools={tools}
+          steps={steps}
+          {...(canCompare ? { onCompare: startCompare } : {})}
+          compare={
+            comparing && content?.preview ? (
+              <ReaderCompare
+                bridge={bridge}
+                request={request}
+                text={content.preview.cut ? null : content.preview.text}
+                others={others}
+                rootRef={compareRef}
+                onClose={closeCompare}
+              />
+            ) : null
+          }
+          onCannotDraw={() =>
+            setPhase((now) =>
+              now.status === "content"
+                ? {
+                    ...now,
+                    body: "none",
+                    text: null,
+                    preview: null,
+                    sourceOnly: false,
+                    table: null,
+                    layout: null,
+                  }
+                : now,
+            )
+          }
+        />
+        {ask}
+      </div>
+    </AskCells.Provider>
   );
 }
 
@@ -502,6 +564,8 @@ export function ArtifactView({
   onPdfSlot,
   tools,
   steps,
+  onCompare,
+  compare = null,
 }: {
   file: ChatFile;
   bot: string;
@@ -530,6 +594,10 @@ export function ArtifactView({
   /** Find and Wrap lines, where the file open has text to find (`ReaderFind.tsx`). */
   tools?: ReaderTools;
   steps?: ReactNode;
+  /** Opens "Compare with…", where the file open can be compared (F-638). */
+  onCompare?: () => void;
+  /** The comparison, in the body's place while it shows. */
+  compare?: ReactNode;
 }) {
   const name = file.name;
   const factsId = `artifact-facts-${useId()}`;
@@ -571,6 +639,25 @@ export function ArtifactView({
       width: 36,
       node: tools.find,
       entries: [{ kind: "item", label: FIND_NAME, onSelect: tools.start }],
+    });
+  if (onCompare)
+    headActions.push({
+      id: "compare",
+      width: 36,
+      node: (
+        <button
+          type="button"
+          className="icon-button"
+          data-variant="quiet"
+          aria-label={COMPARE_WORDS.actionLabel(name)}
+          title={COMPARE_WORDS.action}
+          onClick={onCompare}
+          data-testid="reader-compare"
+        >
+          <CompareIcon />
+        </button>
+      ),
+      entries: [{ kind: "item", label: COMPARE_WORDS.action, onSelect: onCompare }],
     });
   if (content)
     headActions.push({
@@ -681,7 +768,7 @@ export function ArtifactView({
           {actionNote}
         </p>
       )}
-      {content && hasViews(content) && (
+      {content && hasViews(content) && compare === null && (
         <div className="seg reader-views" role="tablist" aria-label="View">
           {(["preview", "source"] as const).map((each) => (
             <button
@@ -721,6 +808,7 @@ export function ArtifactView({
         <div
           className="reader-body"
           ref={bodyRef}
+          hidden={compare !== null}
           tabIndex={0}
           aria-label={`${name}, ${hasViews(content) && view === "preview" ? "preview" : "content"}`}
         >
@@ -734,6 +822,7 @@ export function ArtifactView({
           />
         </div>
       )}
+      {compare}
     </>
   );
 }
