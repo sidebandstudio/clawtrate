@@ -16,6 +16,17 @@ export const reachLine = (bot: string) =>
 
 export const captionLine = (bot: string) => `${bot}'s browser, used by all of its tasks`;
 
+/**
+ * On the gateway's own route (no computer plugin): the tab is in the gateway's default browser,
+ * which every bot without a browser of its own shares, so it is never called this bot's own.
+ */
+export const nativeCaptionLine = "The gateway's browser, shared by its bots: watching only";
+export const nativeFirstWatchLine = (bot: string) =>
+  `This tab is one ${bot} opened in this task, in the gateway's own browser. Other bots on the gateway may use the same browser, and it may be signed in to sites. What you see here is live: anyone who can see your screen sees it too. Clawtrate only watches it here.`;
+/** No plugin, and the gateway's own route needs admin, which this device doesn't hold: no request. */
+export const needsAdminLine = (bot: string) =>
+  `Watching ${bot}'s browser needs full control on this gateway, which this device doesn't have.`;
+
 export const firstWatchLine = (bot: string) =>
   `This is ${bot}'s browser, used by all of ${bot}'s tasks. It may be signed in to sites, and what you see here is live: anyone who can see your screen sees it too.`;
 
@@ -32,6 +43,10 @@ export function viewEndLine(bot: string, end: ViewEnd, error: string | null): st
       return "The view ended when the connection dropped.";
     case "failed":
       return error ? `Couldn't open the view. ${error}` : "Couldn't open the view.";
+    case "blocked":
+      return "The view ended: the gateway's browser rules don't allow the page this tab went to.";
+    case "unsupported":
+      return `The gateway can't show ${bot}'s browser live.`;
     case "gateway-ended":
     case "stopped":
       return "The view ended.";

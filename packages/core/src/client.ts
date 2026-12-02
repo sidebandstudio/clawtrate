@@ -2686,6 +2686,11 @@ export class ClawtrateClient {
       this.state.connection.status === "connected" &&
       this.state.connection.canWrite &&
       !this.options.readOnly,
+    // Admin already held on this connection, as Delete reads it: never requested for watching.
+    canAdmin: () =>
+      this.state.connection.status === "connected" &&
+      this.state.connection.canAdmin &&
+      !this.options.readOnly,
     online: () => this.state.connection.status === "connected",
     now: () => this.now(),
     get: () => this.state.computer ?? initialComputerState,
