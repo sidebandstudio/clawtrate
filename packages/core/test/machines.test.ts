@@ -20,6 +20,7 @@ import {
   readInventoryAccounts,
   readNodes,
   readToolServers,
+  withoutPaths,
   type MachinesContext,
 } from "../src/machines.ts";
 import { NotSentError } from "../src/client.ts";
@@ -942,7 +943,7 @@ describe("where a bot runs: the engine", () => {
     const gw = gateway();
     gw.refuse.set("agents.update", "workspace path is not absolute");
     await expect(engine(gw, { admin: true }).setWorkspace("otto", "relative")).rejects.toThrow(
-      "The gateway answered: workspace path is not absolute. It may have created the folder or files before answering. The gateway now lists the workspace as a path other than the one you entered.",
+      "The gateway answered: workspace path is not absolute. It may have created the folder or files before answering. The path the gateway now lists for the workspace isn't spelled the way you entered it.",
     );
     expect(gw.calls.map(([m]) => m)).toEqual(["agents.update", "agents.list"]);
   });
@@ -992,7 +993,7 @@ describe("where a bot runs: the engine", () => {
       "/var/sentinel/otto",
     ]) {
       expect(await refusedWith(now, "workspaces/otto-2")).toBe(
-        `${refused} The gateway now lists the workspace as a path other than the one you entered.`,
+        `${refused} The path the gateway now lists for the workspace isn't spelled the way you entered it.`,
       );
       expect(await refusedWith(now, now)).toBe(
         `${refused} The gateway now lists the workspace as the path you entered.`,
@@ -1015,28 +1016,41 @@ describe("where a bot runs: the engine", () => {
       return said;
     };
     const after =
-      " It may have created the folder or files before answering. The gateway now lists the workspace as a path other than the one you entered.";
-    const hidden = "naming a path on its machine that isn't shown here.";
+      " It may have created the folder or files before answering. The path the gateway now lists for the workspace isn't spelled the way you entered it.";
     for (const resolved of [
-      "\\\\sentinel-host\\share\\resolved\\child",
-      "\\\\?\\C:\\Users\\sentinel\\resolved\\child",
-      "\\Users\\sentinel\\resolved\\child",
-      "C:\\Users\\sentinel\\resolved\\child",
+      "'\\\\sentinel-host\\share\\resolved\\child'",
+      "'\\\\?\\C:\\Users\\sentinel\\resolved\\child'",
+      "'\\Users\\sentinel\\resolved\\child'",
+      "'C:\\Users\\sentinel\\resolved\\child'",
+      "'D:sentinel\\resolved\\child'",
+      "“C:\\Users\\sentinel\\resolved\\child”",
+      "‘D:sentinel\\resolved\\child’",
+      "«/var/sentinel/resolved/child»",
+      '"/var/sentinel/resolved/child"',
+      "'~/resolved/child'",
+      "D:sentinel\\resolved\\child",
       "/var/sentinel/resolved/child",
-      "~/resolved/child",
     ]) {
-      const said = await refusedWith(`ENOTDIR: not a directory, mkdir '${resolved}'`);
-      expect(said).toBe(`The gateway answered: ENOTDIR: not a directory, mkdir, ${hidden}${after}`);
+      const said = await refusedWith(`ENOTDIR: not a directory, mkdir ${resolved}`);
+      expect(said, resolved).toBe(
+        `The gateway answered: ENOTDIR: not a directory, mkdir [not shown].${after}`,
+      );
       expect(said).not.toMatch(/sentinel|resolved/);
     }
     expect(
       await refusedWith('EACCES: permission denied, rename "/var/sentinel/a" -> "/var/sentinel/b"'),
-    ).toBe(`The gateway answered: EACCES: permission denied, rename, ${hidden}${after}`);
-    expect(await refusedWith("cannot create /var/sentinel/resolved: busy")).toBe(
-      `The gateway answered: cannot create, ${hidden}${after}`,
+    ).toBe(
+      `The gateway answered: EACCES: permission denied, rename [not shown] -> [not shown].${after}`,
+    );
+    // The words around a path stay, its marks too.
+    expect(await refusedWith("cannot create /var/sentinel/resolved: busy, retry later")).toBe(
+      `The gateway answered: cannot create [not shown]: busy, retry later.${after}`,
     );
     expect(await refusedWith("/var/sentinel/resolved is not a folder")).toBe(
-      `The gateway answered with a path on its machine that isn't shown here.${after}`,
+      `The gateway answered: [not shown] is not a folder.${after}`,
+    );
+    expect(await refusedWith("no access to (D:sentinel\\otto); check folder permissions")).toBe(
+      `The gateway answered: no access to ([not shown]); check folder permissions.${after}`,
     );
     // A typed path from a root stays in the field, not in the refusal.
     expect(
@@ -1044,11 +1058,65 @@ describe("where a bot runs: the engine", () => {
         "ENOTDIR: not a directory, mkdir 'D:\\sentinel\\child'",
         "D:\\sentinel\\child",
       ),
-    ).toBe(`The gateway answered: ENOTDIR: not a directory, mkdir, ${hidden}${after}`);
+    ).toBe(`The gateway answered: ENOTDIR: not a directory, mkdir [not shown].${after}`);
     // Words that name no path from a root are the gateway's whole answer, a relative path included.
-    expect(await refusedWith("workspaces/otto-2/child is not usable, see logs: 2 errors")).toBe(
-      `The gateway answered: workspaces/otto-2/child is not usable, see logs: 2 errors.${after}`,
+    for (const words of [
+      "Access denied / check folder permissions",
+      "workspaces/otto-2/child is not usable, see logs: 2 errors",
+      "read/write and/or step a: done, retry in ~5 s",
+    ])
+      expect(await refusedWith(words), words).toBe(`The gateway answered: ${words}.${after}`);
+  });
+
+  it("#1495: a path from a root in a message is left out whole, quoted, smart-quoted or bare; other words and marks stay", () => {
+    const left = (text: string) => withoutPaths(text);
+    // Found, as the Folder line and Change find them.
+    expect(left("mkdir D:projects\\otto")).toBe("mkdir [not shown]");
+    expect(left("open “C:\\Users\\sentinel\\otto” now")).toBe("open [not shown] now");
+    expect(left("open ‘\\\\sentinel-host\\share’, then retry")).toBe(
+      "open [not shown], then retry",
     );
+    expect(left("at „/var/sentinel/otto“.")).toBe("at [not shown].");
+    expect(left("'C:\\Program Files\\sentinel\\otto' is busy")).toBe("[not shown] is busy");
+    expect(left("'/var/sentinel/o'brien/x' is busy")).toBe("[not shown] is busy");
+    expect(left("C:\\Program Files\\sentinel\\otto: busy")).toBe("[not shown]: busy");
+    expect(left("path=/var/sentinel/otto")).toBe("path=[not shown]");
+    expect(left("~sentinel/otto, ~/otto")).toBe("[not shown], [not shown]");
+    expect(left("'/var/sentinel/otto")).toBe("[not shown]");
+    // Not paths: kept word for word.
+    for (const words of [
+      "Access denied / check folder permissions",
+      "read/write and/or",
+      "step a: done",
+      "retry in ~5 s",
+      "ENOTDIR: not a directory",
+      "workspaces/otto is relative",
+      "a quote ‘like this’ and “this”",
+    ])
+      expect(left(words), words).toBe(words);
+  });
+
+  it("#1495: a path listed in another spelling than the one typed is said as spelled differently, not as another folder", async () => {
+    const normalizing = gateway();
+    normalizing.handlers["agents.update"] = (params) => {
+      const entries = (normalizing.config().agents as Json).entries as Record<string, Json>;
+      entries[params.agentId as string]!.workspace = (params.workspace as string).replaceAll(
+        "\\",
+        "/",
+      );
+      return { ok: true };
+    };
+    expect(
+      await engine(normalizing, { admin: true }).setWorkspace("otto", "D:\\Workspaces\\Otto"),
+    ).toEqual({ workspace: "D:/Workspaces/Otto", asTyped: false });
+    normalizing.refuse.set("agents.update", "workspace refused");
+    const said = await engine(normalizing, { admin: true })
+      .setWorkspace("otto", "D:\\Workspaces\\Otto")
+      .catch((error: Error) => error.message);
+    expect(said).toBe(
+      "The gateway answered: workspace refused. It may have created the folder or files before answering. The path the gateway now lists for the workspace isn't spelled the way you entered it.",
+    );
+    expect(said).not.toMatch(/other|another|different folder|Workspaces/);
   });
 
   it("F-274: a workspace the gateway can't be read back for is unconfirmed, never no workspace", async () => {
@@ -1487,13 +1555,13 @@ describe("#848: a machine write whose answer was lost is never said as the gatew
         `${lost} The current workspace could not be confirmed.`,
       );
     expect(await said(cutOff(gateway(), "agents.update", timedOut("agents.update")))).toBe(
-      `${lost} The gateway now lists the workspace as a path other than the one you entered.`,
+      `${lost} The path the gateway now lists for the workspace isn't spelled the way you entered it.`,
     );
     expect(
       await said(cutOff(gateway(), "agents.update", timedOut("agents.update"), { applied: true })),
     ).toEqual({ workspace: "/srv/claw/otto-2", asTyped: true });
     expect(await said(cutOff(gateway(), "agents.update", refused()))).toBe(
-      "The gateway answered: node busy. It may have created the folder or files before answering. The gateway now lists the workspace as a path other than the one you entered.",
+      "The gateway answered: node busy. It may have created the folder or files before answering. The path the gateway now lists for the workspace isn't spelled the way you entered it.",
     );
     expect(await said(cutOff(gateway(), "agents.update", new NotSentError()))).toBe(
       "Clawtrate isn't connected to the gateway, so the workspace wasn't sent. Nothing changed.",
