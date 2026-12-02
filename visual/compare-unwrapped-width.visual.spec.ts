@@ -1,0 +1,254 @@
+// A comparison unwrapped scrolls sideways only as far as its lines reach (#1608, F-638): the rows
+// the browser hasn't drawn yet add no width of their own. The 1,600-line pair of short lines
+// (apps/desktop/src/fixture/bot-compare.ts), and the same pair with one far line made long here.
+// Dark, at 1440 and phone width.
+import { test, type Locator, type Page } from "@playwright/test";
+import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+
+const WIDE = SIZES.find((size) => size.name === "1440")!;
+const PHONE = SIZES.find((size) => size.phone)!;
+
+const reader = (page: Page) => page.getByTestId("artifact-reader");
+
+/** "Compare with…": in the head when it has room, else in More. */
+async function compareWith(page: Page) {
+  const button = reader(page).getByTestId("reader-compare");
+  if (await button.isVisible()) await button.click();
+  else {
+    await reader(page).getByTestId("reader-more").click();
+    await page.getByRole("menuitem", { name: "Compare with…" }).click();
+  }
+  await expect(reader(page).getByTestId("compare-choose")).toBeVisible();
+}
+
+/** The other gauge log chosen, and all 2,400 rows there. */
+async function compareGauges(page: Page) {
+  await compareWith(page);
+  await reader(page).locator(".compare-choice").nth(0).click();
+  const lines = reader(page).getByTestId("compare-lines");
+  await expect(lines.locator(".diff-line")).toHaveCount(2_400, { timeout: 20_000 });
+  return lines;
+}
+
+/** The long-lines scene with a gauge log open in the reader. */
+async function openGauge(page: Page, prepare?: (page: Page) => Promise<void>) {
+  await openFixture(page, `scene=artifact-compare-long&${OTTO_DISK}&panel=closed`, "dark");
+  await prepare?.(page);
+  const opener = page
+    .getByTestId("bot-file")
+    .filter({ has: page.getByText("gauge-log.txt", { exact: true }) })
+    .nth(1)
+    .locator(".bot-file-open");
+  await opener.scrollIntoViewIfNeeded();
+  await opener.click();
+  await expect(reader(page).locator(".reader-body")).toBeVisible({ timeout: 20_000 });
+}
+
+/** Line 1,501 of each gauge log as the host hands it over, 30 words long and ending "summit". */
+async function farLongLine(page: Page) {
+  await page.evaluate(() => {
+    type Read = { status: string; bytes: number; transfer: { data: string } };
+    type Bridge = { invoke: (command: { type: string }) => Promise<unknown> };
+    const bridge = (window as unknown as { clawtrateFixture: Bridge }).clawtrateFixture;
+    const invoke = bridge.invoke;
+    bridge.invoke = async (command) => {
+      const read = (await invoke(command)) as Read | null;
+      if (command.type !== "readChatFile" || read?.status !== "content") return read;
+      const lines = atob(read.transfer.data).split("\n");
+      const letter = /^([AB]) ! /.exec(lines[1_500] ?? "")?.[1];
+      if (lines.length !== 1_600 || !letter) return read;
+      lines[1_500] = `${letter} ${"ridge ".repeat(30)}summit`;
+      const text = lines.join("\n");
+      return { ...read, bytes: text.length, transfer: { ...read.transfer, data: btoa(text) } };
+    };
+  });
+}
+
+/**
+ * The list's sideways scroll, and how far its drawn rows reach: a chunk the browser hasn't drawn
+ * is passed over, never read, so reading doesn't lay it out.
+ */
+const reach = (lines: Locator) =>
+  lines.evaluate((list) => {
+    const box = list.getBoundingClientRect();
+    const start = box.left - list.scrollLeft;
+    const pane = document.querySelector(".work-sections")!.getBoundingClientRect();
+    let needed = 0;
+    let textInView = false;
+    const drawn = [...list.querySelectorAll(".compare-chunk")].map((chunk) => {
+      const on = (chunk.firstElementChild as HTMLElement).checkVisibility({
+        contentVisibilityAuto: true,
+      });
+      if (on)
+        for (const row of chunk.querySelectorAll(".diff-line")) {
+          const text = row.querySelector(".lc")!.getBoundingClientRect();
+          needed = Math.max(
+            needed,
+            text.right - start + parseFloat(getComputedStyle(row).paddingRight),
+          );
+          // On screen, its text past the pinned number and sign.
+          if (text.bottom > pane.top && text.top < pane.bottom && text.right > box.left + 49)
+            textInView = true;
+        }
+      return on;
+    });
+    return {
+      scrollWidth: list.scrollWidth,
+      clientWidth: list.clientWidth,
+      scrollLeft: list.scrollLeft,
+      needed: Math.ceil(needed),
+      textInView,
+      first: drawn[0],
+      last: drawn[drawn.length - 1],
+    };
+  });
+
+/** The sideways scroll no wider than the widest row drawn, or than the list if each is narrower. */
+function noWiderThan(seen: { scrollWidth: number; clientWidth: number }, widest: number) {
+  expect(seen.scrollWidth).toBeLessThanOrEqual(Math.max(seen.clientWidth, widest) + 1);
+}
+
+/**
+ * Wheel turns over the middle of the rows on screen, `dx` and `dy` a turn, until the list and the
+ * pane stop moving or `each` says to stop.
+ */
+async function wheel(
+  page: Page,
+  lines: Locator,
+  dx: number,
+  dy: number,
+  each?: () => Promise<boolean | void>,
+) {
+  const shown = await lines.evaluate((list) => {
+    const box = list.getBoundingClientRect();
+    const pane = document.querySelector(".work-sections")!.getBoundingClientRect();
+    const top = Math.max(box.top, pane.top);
+    return { x: box.left + box.width / 2, y: (top + Math.min(box.bottom, pane.bottom)) / 2 };
+  });
+  await page.mouse.move(shown.x, shown.y);
+  const place = () =>
+    page.evaluate(() => {
+      const list = document.querySelector('[data-testid="compare-lines"]')!;
+      return `${list.scrollLeft} ${document.querySelector(".work-sections")!.scrollTop}`;
+    });
+  for (let turn = 0, before = await place(); turn < 200; turn++) {
+    await page.mouse.wheel(dx, dy);
+    await settle(page);
+    if (await each?.()) return;
+    const after = await place();
+    if (after === before) return;
+    before = after;
+  }
+  throw new Error("still scrolling after 200 turns");
+}
+
+for (const size of [WIDE, PHONE])
+  test.describe(`compare unwrapped width ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("F-638: unwrapped, a comparison of short lines scrolls sideways only as far as its lines reach: as it opens, by wheel, down through it and back, and compared again", async ({
+      page,
+    }) => {
+      test.setTimeout(120_000);
+      await openGauge(page);
+      const lines = await compareGauges(page);
+      const wrap = reader(page).getByTestId("compare-wrap");
+      await expect(wrap).toHaveAttribute("aria-pressed", "true");
+      const wrapped = await reach(lines);
+      expect(wrapped.scrollWidth).toBe(wrapped.clientWidth);
+
+      // Wrap lines off: as wide as the rows drawn, the far ones still left undrawn.
+      await wrap.click();
+      await expect(wrap).toHaveAttribute("aria-pressed", "false");
+      const opened = await reach(lines);
+      expect([opened.first, opened.last]).toEqual([true, false]);
+      noWiderThan(opened, opened.needed);
+      expect(opened.scrollWidth).toBeGreaterThanOrEqual(opened.needed - 1);
+
+      // Turned right as far as it goes: the rows' ends in view, not an empty stretch past them.
+      await wheel(page, lines, 600, 0);
+      const right = await reach(lines);
+      expect(right.scrollLeft).toBeGreaterThanOrEqual(right.scrollWidth - right.clientWidth - 1);
+      expect(right.textInView).toBe(true);
+      await wheel(page, lines, -600, 0);
+      expect((await reach(lines)).scrollLeft).toBe(0);
+
+      // Down to the last line and back: never wider than the widest row drawn on the way.
+      let widest = opened.needed;
+      const step = async () => {
+        const now = await reach(lines);
+        widest = Math.max(widest, now.needed);
+        noWiderThan(now, widest);
+      };
+      await wheel(page, lines, 0, 1_500, step);
+      await expect(lines.locator(".diff-line").last().locator(".ln")).toHaveText("1600");
+      await expect(lines.locator(".diff-line").last()).toBeInViewport();
+      await wheel(page, lines, 0, -1_500, step);
+      expect(await page.locator(".work-sections").evaluate((pane) => pane.scrollTop)).toBe(0);
+
+      // Find a line far down from the top: brought into view.
+      await page.keyboard.press("ControlOrMeta+f");
+      const field = reader(page).getByRole("textbox", { name: /^Find/ });
+      await field.fill("keep 1597");
+      await expect(reader(page).locator(".find-count")).toHaveText("1 of 1");
+      await expect(
+        lines.locator(".diff-line").filter({ hasText: "keep 1597" }).locator(".lc"),
+      ).toBeInViewport();
+      await field.press("Escape");
+
+      // Compared again, unwrapped from the start: the same.
+      await reader(page).getByTestId("compare-close").click();
+      const again = await compareGauges(page);
+      await expect(wrap).toHaveAttribute("aria-pressed", "false");
+      const reopened = await reach(again);
+      noWiderThan(reopened, reopened.needed);
+    });
+
+    test("F-638: unwrapped, a long line far down a comparison of short lines scrolls sideways to its end once it is reached, and no further", async ({
+      page,
+    }) => {
+      test.setTimeout(120_000);
+      await openGauge(page, farLongLine);
+      const lines = await compareGauges(page);
+      const wrap = reader(page).getByTestId("compare-wrap");
+      await wrap.click();
+      await expect(wrap).toHaveAttribute("aria-pressed", "false");
+      const opened = await reach(lines);
+      expect(opened.last).toBe(false);
+      noWiderThan(opened, opened.needed);
+
+      // Down to the long line by wheel: the scroll as wide as it is.
+      const long = lines.locator('.diff-line[data-kind="add"]').filter({ hasText: "summit" });
+      const drawn = () =>
+        long.evaluate((row) => row.checkVisibility({ contentVisibilityAuto: true }));
+      const onScreen = () =>
+        long.evaluate((row) => {
+          if (!row.checkVisibility({ contentVisibilityAuto: true })) return false;
+          const box = row.getBoundingClientRect();
+          const pane = document.querySelector(".work-sections")!.getBoundingClientRect();
+          return box.top > pane.top && box.bottom < pane.bottom;
+        });
+      // Long turns until its chunk is drawn, still below the view; then turns shorter than the
+      // pane, so none passes over the line.
+      await wheel(page, lines, 0, 1_500, drawn);
+      const pane = await page.locator(".work-sections").evaluate((box) => box.clientHeight);
+      await wheel(page, lines, 0, Math.floor(pane * 0.6), onScreen);
+      expect(await onScreen()).toBe(true);
+      const there = await reach(lines);
+      expect(there.needed).toBeGreaterThan(1_000);
+      noWiderThan(there, there.needed);
+      expect(there.scrollWidth).toBeGreaterThanOrEqual(there.needed - 1);
+
+      // Turned right as far as it goes: its last word at the right edge, still in view.
+      await wheel(page, lines, 600, 0);
+      const end = await long.evaluate((row) => {
+        const list = row.closest(".compare-lines")!.getBoundingClientRect();
+        const word = row.querySelector(".lc")!.getBoundingClientRect();
+        return {
+          word: word.right,
+          right: list.right - parseFloat(getComputedStyle(row).paddingRight),
+        };
+      });
+      expect(Math.abs(end.word - end.right)).toBeLessThanOrEqual(2);
+    });
+  });
