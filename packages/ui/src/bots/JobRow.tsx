@@ -14,12 +14,18 @@ import {
 import { useEffect, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { InPlaceField } from "./InPlace.tsx";
-import { askWords, noteJobSaved, NOT_SET_YET, requestSetupAsk, setupAskFor } from "./setup-ask.ts";
-
-/** The row's name. */
-export const JOB_ROW = "What it's for";
+import {
+  askWords,
+  JOB_ROW,
+  noteJobSaved,
+  NOT_SET_YET,
+  requestSetupAsk,
+  setupAskFor,
+} from "./setup-ask.ts";
 
 type Read = { botId: string; at: number | null; job: string | null; stamp: GatewayStamp };
+
+export { JOB_ROW } from "./setup-ask.ts";
 
 export function JobRow({
   bot,

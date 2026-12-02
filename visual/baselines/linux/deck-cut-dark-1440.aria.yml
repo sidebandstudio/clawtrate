@@ -111,8 +111,8 @@
     - button "Back to this task's files"
     - heading "gauge-readings.pptx" [level=3]
     - button "About gauge-readings.pptx"
-    - text: Slide
-    - textbox "Slide of 200": "1"
+    - button "Slides"
+    - textbox "Go to slide": "1"
     - text: of 200
     - button "Find in this file"
     - button "Download gauge-readings.pptx"

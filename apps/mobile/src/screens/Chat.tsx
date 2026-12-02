@@ -81,6 +81,11 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { writeView } from "../../../../packages/ui/src/actions/view-state.ts";
+import {
+  askWords,
+  notAskedWords,
+  type SetupAsk,
+} from "../../../../packages/ui/src/bots/setup-ask.ts";
 import { BotFiles } from "../components/BotFiles.tsx";
 import { Composer } from "../components/Composer.tsx";
 import { useOutside } from "../components/ComposerMenu.tsx";
@@ -682,7 +687,7 @@ function Empty({
       testID="chat-empty"
       style={{ alignItems: "center", gap: S["space-2"], paddingTop: S["space-10"] }}
     >
-      <Txt weight="medium" accessibilityRole="header">
+      <Txt weight="medium" accessibilityRole="header" style={{ textAlign: "center" }}>
         {title}
       </Txt>
       {body && (
@@ -746,6 +751,7 @@ export function Chat({
   onTasks,
   arrive = null,
   covered = false,
+  setupAsk = null,
   backSwipe,
 }: {
   state: ClawtrateState;
@@ -768,6 +774,7 @@ export function Chat({
   arrive?: { runId: string } | null;
   /** Under the chat it opened, unseen: nothing is marked read. */
   covered?: boolean;
+  setupAsk?: { state: SetupAsk["state"]; ask: () => void } | null;
   backSwipe?: SwipeBackProps;
 }) {
   const runtime = useRuntime();
@@ -837,6 +844,10 @@ export function Chat({
       void send({ type: "closeSession", key: task.key }).catch(() => {});
     };
   }, [send, task.key]);
+  useEffect(() => {
+    if (!covered && taskOpen && transcript?.status === "ready" && setupAsk?.state === "send")
+      setupAsk.ask();
+  }, [covered, setupAsk, taskOpen, transcript?.status]);
 
   // What is on screen has been read: on the gateway too, once the connection writes (F-022).
   const ready = transcript?.status === "ready";
@@ -1385,7 +1396,15 @@ export function Chat({
       </View>
     );
   } else if (rows.length === 0) {
-    body = <Empty title={W.emptyTitle} body={redact(emptyBody(bot.name, task.isMain))} />;
+    const name = redact(bot.name);
+    body =
+      setupAsk?.state === "unasked" ? (
+        <Empty title={notAskedWords(name)} body={null}>
+          <Button label={askWords(name)} disabled={!writes} onPress={setupAsk.ask} />
+        </Empty>
+      ) : (
+        <Empty title={W.emptyTitle} body={redact(emptyBody(bot.name, task.isMain))} />
+      );
   } else {
     body = (
       <View

@@ -1,8 +1,11 @@
 // A range of cells in a table open in the reader, selected and copied, and the table copied as CSV
 // or as a Markdown table (work-pane.md, section 13; F-636); and the fade at a side the table can
 // still be scrolled toward. A range with Copy cells and the Copy table choices, dark at 1440 and
-// phone width and the range in light; and what each rule keeps. The scenes are
-// apps/desktop/src/fixture/bot-tables.ts and bot-kinds.ts, all made up.
+// phone width and the range in light; and what each rule keeps. On a connection that can send, a
+// range is also quoted above the message field ("Ask about this", #1370): the action, the chip and
+// the sent message dark at 1440 and phone width, and its place when filtered, sorted or in a
+// sheet. The scenes are apps/desktop/src/fixture/bot-tables.ts, bot-kinds.ts and the
+// spreadsheets of packages/ui/test/xlsx-fixtures.ts, all made up.
 import { test, type Page } from "@playwright/test";
 import { KINDS_TABLE } from "../apps/desktop/src/fixture/bot-kinds.ts";
 import { TRAIL_LOG } from "../apps/desktop/src/fixture/bot-tables.ts";
@@ -14,6 +17,9 @@ const PHONE = SIZES.find((size) => size.phone)!;
 
 const open = (page: Page, scene = "artifact-table", theme: "dark" | "light" = "dark") =>
   openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed`, theme);
+/** The same scene on a connection that can send: the reader offers "Ask about this". */
+const openWriting = (page: Page, scene = "artifact-table") =>
+  openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed&access=write`, "dark");
 const opener = (page: Page, name: string) =>
   page
     .getByTestId("bot-file")
@@ -33,6 +39,9 @@ const said = (page: Page) => reader(page).locator(".table-reader > .visually-hid
 const copyTable = (page: Page) => reader(page).getByRole("button", { name: "Copy table" });
 const filter = (page: Page) => reader(page).getByRole("textbox", { name: "Filter rows" });
 const clipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
+const ask = (page: Page) => pill(page).getByRole("button", { name: "Ask about this" });
+const chips = (page: Page) => page.getByTestId("quote-chip");
+const field = (page: Page) => page.getByTestId("composer-input");
 
 async function show(page: Page, name: string) {
   await opener(page, name).scrollIntoViewIfNeeded();
@@ -88,6 +97,58 @@ for (const size of [WIDE, PHONE]) {
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`table-copy-menu-dark-${size.name}.png`);
+    });
+  });
+}
+
+for (const size of [WIDE, PHONE]) {
+  test.describe(`ask about cells ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#1370, F-636: cells selected with Ask about this, the chip and the sent message match their baselines", async ({
+      page,
+    }) => {
+      await openWriting(page);
+      await show(page, "trail-log.csv");
+      // A formula and markup among them: both go as the text they are. A press and a Shift-press,
+      // which bring each cell into view at phone width too.
+      await cell(page, 3, 4).click();
+      await cell(page, 5, 5).click({ modifiers: ["Shift"] });
+      await expect(pill(page)).toContainText("3 rows, 2 columns");
+      await expect(ask(page)).toBeVisible();
+      // At phone width the row wraps under the table: the reader scrolls to it.
+      await ask(page).scrollIntoViewIfNeeded();
+      await still(page);
+      await expect(page).toHaveScreenshot(`table-ask-action-dark-${size.name}.png`);
+
+      await ask(page).click();
+      await expect(chips(page)).toHaveCount(1);
+      await expect(chips(page).first()).toContainText(
+        "trail-log.csvrows 5–7surface note rock Best view scree <b>loose</b>…",
+      );
+      await expect(chips(page).first().getByRole("button")).toHaveAccessibleName(
+        "Remove the quote from trail-log.csv",
+      );
+      // The range is quoted and gone; the field has focus.
+      await expect(selected(page)).toHaveCount(0);
+      await expect(field(page)).toBeFocused();
+      await still(page);
+      await expect(page).toHaveScreenshot(`table-ask-chip-dark-${size.name}.png`);
+
+      await field(page).fill("Why is the summit a formula?");
+      await page.keyboard.press("Enter");
+      await expect(chips(page)).toHaveCount(0);
+      const sent = page.getByTestId("outgoing").last();
+      await expect(sent.locator(".sent-quote-from")).toHaveText("trail-log.csv · rows 5–7");
+      await expect(sent.locator(".sent-quote-text")).toHaveText(
+        "surface\tnote\nrock\tBest view\nscree\t<b>loose</b> at the end\nrock\t=SUM(C2:C6)",
+      );
+      await expect(sent.locator(".sent-quote-text b, .sent-quote-text a")).toHaveCount(0);
+      await expect(sent.locator(".bubble")).toHaveText("Why is the summit a formula?");
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await sent.scrollIntoViewIfNeeded();
+      await still(page);
+      await expect(page).toHaveScreenshot(`table-ask-sent-dark-${size.name}.png`);
     });
   });
 }
@@ -486,3 +547,99 @@ for (const { place, size, whole, bar } of HELD) {
     });
   });
 }
+
+test.describe("ask about cells behaviour", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("#1370, F-636: a range selected by keyboard is quoted with Cmd or Ctrl+L, and nothing is pasted", async ({
+    page,
+  }) => {
+    await openWriting(page);
+    await show(page, "trail-log.csv");
+    await copyTable(page).focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Shift+ArrowDown");
+    await page.keyboard.press("Shift+ArrowRight");
+    await expect(said(page)).toHaveText("2 rows, 2 columns selected");
+    await page.keyboard.press("ControlOrMeta+l");
+    await expect(chips(page)).toHaveCount(1);
+    await expect(chips(page).first()).toContainText(
+      "trail-log.csvrows 2–3stop km Lake car park 0 Fern gully 3.1",
+    );
+    // The window's Cmd or Ctrl+L, which pastes selected text into the field, did nothing more.
+    await expect(field(page)).toHaveValue("");
+    // Quoted, the range is cleared.
+    await expect(selected(page)).toHaveCount(0);
+  });
+
+  test("#1370, F-636: filtered or sorted, a range says how many rows, as shown, never the file's rows", async ({
+    page,
+  }) => {
+    await openWriting(page);
+    await show(page, "trail-log.csv");
+    // "rock" keeps the file's rows 5 and 7; shown, they are the first two.
+    await filter(page).fill("rock");
+    await drag(page, [0, 1], [1, 2]);
+    await ask(page).click();
+    await expect(chips(page).nth(0)).toContainText(
+      "trail-log.csv2 rows as shown, filteredstop km Ridge top 6.0 Summit 8.2",
+    );
+    await filter(page).fill("");
+    await heading(page, "km").getByRole("button").click();
+    await heading(page, "km").getByRole("button").click();
+    await drag(page, [0, 1], [0, 2]);
+    await ask(page).click();
+    await expect(chips(page).nth(1)).toContainText(
+      "trail-log.csv1 row as shown, sortedstop km Lake car park 24.2",
+    );
+    // Neither names a row of the file.
+    await expect(chips(page).nth(0)).not.toContainText(/\brows? \d/);
+    await expect(chips(page).nth(1)).not.toContainText(/\brows? \d/);
+  });
+
+  test("#1370, F-636: a sheet's range names its sheet and counts its rows", async ({ page }) => {
+    await openWriting(page, "artifact-sheet");
+    await opener(page, "trail-budget.xlsx").scrollIntoViewIfNeeded();
+    await opener(page, "trail-budget.xlsx").click();
+    await expect(reader(page)).toHaveAttribute("data-body", "xlsx");
+    await reader(page).getByRole("tab", { name: "Hours" }).click();
+    await drag(page, [0, 1], [1, 3]);
+    await ask(page).click();
+    await expect(chips(page).first()).toContainText(
+      "trail-budget.xlsxsheet Hours, 2 rowsCrew Start Hours North",
+    );
+  });
+
+  test("#1370, F-636: at the bound the range stays and the row says why; read-only, nothing is offered", async ({
+    page,
+  }) => {
+    await openWriting(page);
+    await show(page, "trail-log.csv");
+    for (let row = 0; row < 5; row += 1) {
+      await cell(page, row, 1).click();
+      await ask(page).click();
+    }
+    await expect(chips(page)).toHaveCount(5);
+    await cell(page, 6, 1).click();
+    await ask(page).click();
+    await expect(chips(page)).toHaveCount(5);
+    await expect(pill(page)).toContainText(
+      "One message can quote 5 passages. Send it, or remove one, to quote more.",
+    );
+    await expect(selected(page)).toHaveCount(1);
+    // A new range takes the sentence away.
+    await cell(page, 7, 1).click();
+    await expect(pill(page)).not.toContainText("One message can quote");
+
+    // Where the connection only reads there is no message field, and no action.
+    await open(page);
+    await show(page, "trail-log.csv");
+    await cell(page, 1, 1).click();
+    await expect(pill(page)).toContainText("1 row, 1 column");
+    await expect(ask(page)).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+l");
+    await expect(selected(page)).toHaveCount(1);
+  });
+});

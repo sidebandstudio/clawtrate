@@ -540,6 +540,24 @@ export const MAX_MARKDOWN_NESTING = 32;
 /** The most pixels of one picture inside a PDF that pdf.js decodes: a larger one is left out. */
 export const MAX_PDF_IMAGE_PIXELS = 4_194_304;
 /**
+ * The most characters of two handed-over text files compared line by line, both together: past
+ * them they are not compared, and one sentence says so (F-638).
+ */
+export const MAX_COMPARE_CHARS = 262_144;
+/** The most lines of two handed-over text files compared line by line, both together. */
+export const MAX_COMPARE_LINES = 5_000;
+/**
+ * The most steps comparing two handed-over text files may take, their lines and the words inside
+ * changed lines together: past them the comparison stops, and one sentence says the files are too
+ * different to compare.
+ */
+export const MAX_COMPARE_WORK = 2_000_000;
+/**
+ * The most pieces of changed lines a comparison draws word by word, all its lines together:
+ * past them a changed line is marked whole, and one sentence says so (F-638).
+ */
+export const MAX_COMPARE_MARKS = 2_000;
+/**
  * The most characters of a PDF's text a search in it keeps, all its pages together: past them no
  * more pages are read, and the search says which pages it covers.
  */
@@ -630,6 +648,11 @@ export const MAX_XLSX_MERGES = 1_000;
 // What the pane draws of a presentation a bot handed over (F-652), through the same readers.
 /** The most slides of a presentation the pane draws: past them it says how many of how many. */
 export const MAX_PPTX_SLIDES = 200;
+/**
+ * The most slide thumbnails a presentation's strip of slides draws at once (F-652): those near the
+ * strip's view; the rest are numbered boxes until scrolled near. Never a second whole deck.
+ */
+export const MAX_PPTX_THUMBS = 12;
 /** The most shapes the pane draws of one slide, its groups' included. */
 export const MAX_PPTX_SHAPES = 500;
 /** The most characters of text the pane draws of a presentation. */

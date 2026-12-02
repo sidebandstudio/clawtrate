@@ -99,8 +99,7 @@
     - button "Back to this task's files"
     - heading "loop-sketch.pdf" [level=3]
     - button "About loop-sketch.pdf"
-    - text: Page
-    - textbox "Page of 1": "1"
+    - textbox "Go to page": "1"
     - text: of 1
     - button "Find in this file"
     - button "Download loop-sketch.pdf"

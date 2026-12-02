@@ -111,8 +111,8 @@
     - button "Back to this task's files"
     - heading "crew-talk.pptx" [level=3]
     - button "About crew-talk.pptx"
-    - text: Slide
-    - textbox "Slide of 3": "2"
+    - button "Slides"
+    - textbox "Go to slide": "2"
     - text: of 3
     - button "Find in this file"
     - button "Download crew-talk.pptx"

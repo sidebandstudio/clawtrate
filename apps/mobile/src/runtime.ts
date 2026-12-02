@@ -133,6 +133,7 @@ export function startRuntime(): Runtime {
       gateways.status().busy &&
       (command.type === "connect" ||
         command.type === "sendMessage" ||
+        command.type === "sendSetupMessage" ||
         command.type === "createTask" ||
         command.type === "retryMessage" ||
         command.type === "sendAgain" ||

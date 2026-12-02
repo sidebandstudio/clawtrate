@@ -107,8 +107,8 @@
           - paragraph: • Saw and drill
           - paragraph: • Screws
           - paragraph: – Ask for the long ones
-    - text: Slide
-    - textbox "Slide of 3": "1"
+    - button "Slides"
+    - textbox "Go to slide": "1"
     - text: of 3
   - status
 - status

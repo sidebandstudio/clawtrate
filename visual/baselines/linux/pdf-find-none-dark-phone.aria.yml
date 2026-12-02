@@ -65,7 +65,8 @@
     - button "Back to this task's files"
     - heading "loop-sketch.pdf" [level=3]
     - button "About loop-sketch.pdf"
-    - button "More actions"
+    - button "Find in this file"
+    - button "Download loop-sketch.pdf"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
@@ -81,8 +82,11 @@
       - paragraph: This PDF has no text to search.
     - list:
       - listitem "Page 1 of 1"
-    - text: Page
-    - textbox "Page of 1": "1"
+    - group "Zoom":
+      - button "Zoom out" [disabled]
+      - 'button "Zoom: fit width"': Fit
+      - button "Zoom in"
+    - textbox "Go to page": "1"
     - text: of 1
   - status
 - status

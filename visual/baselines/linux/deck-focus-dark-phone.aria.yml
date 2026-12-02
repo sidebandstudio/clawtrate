@@ -108,8 +108,8 @@
           - paragraph: – Two boards of the same width
           - paragraph: • Put up a new sign at the ridge top
           - paragraph: • Walk the loop again in July
-    - text: Slide
-    - textbox "Slide of 3": "1"
+    - button "Slides"
+    - textbox "Go to slide": "1"
     - text: of 3
   - status
 - status
