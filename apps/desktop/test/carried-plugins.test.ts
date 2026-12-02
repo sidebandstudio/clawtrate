@@ -262,6 +262,16 @@ describe("the plugins the app carries", () => {
     );
   });
 
+  it("records voice 0.1.0 on OpenClaw 2026.12.1 with the digest its gateway reported", () => {
+    // plugins.setEnabled's runtime.sourceDigests on a development gateway of 2026.12.1, the same
+    // digest every earlier listed version reported for this packing.
+    const record = readRecord();
+    expect(record.openclaw).toContain("2026.12.1");
+    expect(record.plugins["clawtrate-voice"]!.sourceDigests["2026.12.1"]).toBe(
+      "99dfd0ed8aedfd66ca983024dc0bd56510358a3236b8530d1943eb722556c760",
+    );
+  });
+
   it("records every capability group the voice plugin's manifest declares", () => {
     const out = temp();
     const [voice] = packCarried(out).plugins;
