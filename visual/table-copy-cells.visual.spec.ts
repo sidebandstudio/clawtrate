@@ -116,6 +116,8 @@ for (const size of [WIDE, PHONE]) {
       await cell(page, 5, 5).click({ modifiers: ["Shift"] });
       await expect(pill(page)).toContainText("3 rows, 2 columns");
       await expect(ask(page)).toBeVisible();
+      // At phone width the row wraps under the table: the reader scrolls to it.
+      await ask(page).scrollIntoViewIfNeeded();
       await still(page);
       await expect(page).toHaveScreenshot(`table-ask-action-dark-${size.name}.png`);
 
