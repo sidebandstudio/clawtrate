@@ -33,38 +33,43 @@ function Message({
   note,
   testID,
   role,
+  markdown = false,
+  files = [],
 }: {
   role?: "user" | "assistant";
+  markdown?: boolean;
+  files?: string[];
   author: string;
   text: string;
   note?: string | undefined;
   testID: string;
 }) {
   const { c } = useTheme();
+  // Only a loaded bot bubble has interactive Markdown. Whole reads and file names stay literal.
+  const formatted = markdown && text.length > 0;
+  const plain = [formatted ? "" : text, ...files].filter(Boolean).join("\n\n");
   return (
     <View style={{ gap: S["space-1"] }}>
       <Txt size={S["text-sm"]} weight="strong" color="text-muted">
         {author}
       </Txt>
       <View
+        testID={testID}
         style={{
+          gap: S["space-2"],
           backgroundColor: c[role === "user" ? "bubble-user" : "bg-bubble"],
           borderRadius: S["radius-lg"],
           padding: S["space-3"],
         }}
       >
-        {role === "assistant" && text ? (
-          <View testID={testID}>
-            <Markdown text={text} />
-          </View>
-        ) : (
+        {formatted && <Markdown text={text} />}
+        {(plain.length > 0 || !formatted) && (
           <Txt
-            testID={testID}
             color={role === "user" ? "bubble-user-text" : "text"}
             size={TOUCH.bodyText}
             selectable
           >
-            {text || "No message text available."}
+            {plain || "No message text available."}
           </Txt>
         )}
       </View>
@@ -137,7 +142,9 @@ export function ReplyThread({
           testID={testID}
           author={author(row)}
           role={row.item.role === "user" ? "user" : "assistant"}
-          text={[body, ...files].filter(Boolean).join("\n\n")}
+          text={body}
+          markdown={row.item.role === "assistant" && !whole}
+          files={files}
           note={note}
         />
         {shortened && !whole && id && connected && (
@@ -214,12 +221,8 @@ export function ReplyThread({
                 testID="thread-outgoing"
                 author="You"
                 role="user"
-                text={[
-                  shownSource(row.text, redact),
-                  ...row.files.map((file) => redactExcerpt(file.fileName)),
-                ]
-                  .filter(Boolean)
-                  .join("\n\n")}
+                text={shownSource(row.text, redact)}
+                files={row.files.map((file) => redactExcerpt(file.fileName))}
                 note={row.caption ?? row.status}
               />
             );

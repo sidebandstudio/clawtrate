@@ -691,7 +691,9 @@ describe("F-243: a shortened message on iPhone", () => {
       content: "Continue here",
       __openclaw: { id: "follow", replyToId: "long" },
     };
-    const { drawn, reads, read, requested } = await longMessage("assistant", [longRow(), follow]);
+    const tail = "[Archive](https://example.com/archive)";
+    const row = longRow(`${LONG} ${tail}`);
+    const { drawn, reads, read, requested } = await longMessage("assistant", [row, follow]);
     await press(one(drawn, "reply-quote"));
     expect(textOf(one(drawn, "thread-parent"))).toContain(START);
     expect(textOf(one(drawn, "reply-thread"))).toContain(
@@ -702,11 +704,15 @@ describe("F-243: a shortened message on iPhone", () => {
     await requested();
     expect(reads()).toHaveLength(1);
     await act(async () => {
-      read.resolve({ messages: [longRow(), follow] });
+      read.resolve({ messages: [row, follow] });
       await read.promise;
     });
     await settle(() => all(drawn, "thread-show-all").length === 0);
     const whole = textOf(one(drawn, "thread-parent"));
+    expect(whole).toContain(tail);
+    expect(one(drawn, "thread-parent").findAllByProps({ accessibilityRole: "link" })).toHaveLength(
+      0,
+    );
     expect(whole).toContain(END);
     expect(whole).toContain(REDACTED);
     expect(whole).not.toContain(SECRET);
@@ -1359,6 +1365,9 @@ describe("touching and holding a message on iPhone (#54)", () => {
     const bar = textOf(one(drawn, "reply-bar"));
     const showsThread = () => {
       expect(textOf(one(drawn, "thread-parent"))).toContain("It is 91% full. See the report");
+      expect(
+        one(drawn, "thread-parent").findAllByProps({ accessibilityRole: "link" }).length,
+      ).toBeGreaterThan(0);
       expect(all(drawn, "thread-reply").map(textOf)).toEqual([
         "Which volume?",
         "The first volume.",
@@ -1439,7 +1448,10 @@ describe("touching and holding a message on iPhone (#54)", () => {
   });
 
   it("F-067: a reply on its way opens on a file-only parent and counts only once the gateway accepts it", async () => {
-    const { client, gateway, transcript } = await opened({ rows: [sentRow("m1", "", [NOTES])] });
+    const fileName = "[notes](https://example.com/notes).txt";
+    const { client, gateway, transcript } = await opened({
+      rows: [sentRow("m1", "", [{ ...NOTES, fileName }])],
+    });
     const ack = deferred<unknown>();
     gateway.handlers["chat.send"] = () => ack.promise;
     const drawn = await draw(client);
@@ -1450,7 +1462,10 @@ describe("touching and holding a message on iPhone (#54)", () => {
     await settle(() => gateway.calls("chat.send").length === 1);
     expect(all(drawn, "thread-count-link")).toHaveLength(0);
     await press(one(drawn, "reply-quote"));
-    expect(textOf(one(drawn, "thread-parent"))).toBe("notes.txt");
+    expect(textOf(one(drawn, "thread-parent"))).toBe(fileName);
+    expect(one(drawn, "thread-parent").findAllByProps({ accessibilityRole: "link" })).toHaveLength(
+      0,
+    );
     expect(textOf(one(drawn, "thread-outgoing"))).toBe("Please read this file");
     expect(textOf(one(drawn, "reply-thread"))).toContain("0 replies");
     await act(async () => {
