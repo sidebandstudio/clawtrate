@@ -25,7 +25,10 @@ import {
   indicatorPlace,
   PAGE_GAP,
   pageAt,
-  pageFromInput,
+  pageAsked,
+  beyondWords,
+  headPdfControls,
+  zoomAnchor,
   pageLayout,
   pagesNear,
   pageTop,
@@ -182,13 +185,30 @@ describe("#1370: moving through the document", () => {
   });
 
   it("#1370: a typed page number is kept to the pages there are; anything else names none", () => {
-    expect(pageFromInput("12", 40)).toBe(12);
-    expect(pageFromInput(" 7 ", 40)).toBe(7);
-    expect(pageFromInput("0", 40)).toBe(1);
-    expect(pageFromInput("99", 40)).toBe(40);
-    expect(pageFromInput("", 40)).toBeNull();
-    expect(pageFromInput("3a", 40)).toBeNull();
-    expect(pageFromInput("-2", 40)).toBeNull();
+    expect(pageAsked("12", 40, 40)?.page).toBe(12);
+    expect(pageAsked(" 7 ", 40, 40)?.page).toBe(7);
+    expect(pageAsked("0", 40, 40)?.page).toBe(1);
+    expect(pageAsked("99", 40, 40)?.page).toBe(40);
+    expect(pageAsked("", 40, 40)).toBeNull();
+    expect(pageAsked("3a", 40, 40)).toBeNull();
+    expect(pageAsked("-2", 40, 40)).toBeNull();
+  });
+
+  it("#1370: a page asked for past what the preview holds goes to the nearest it has, and says so in words", () => {
+    // Within the preview: nothing to say.
+    expect(pageAsked("40", 40, 40)?.beyond).toBeNull();
+    // Past the preview, inside the file.
+    const past = pageAsked("110", 100, 120)!;
+    expect(past.page).toBe(100);
+    expect(beyondWords(past.beyond!)).toBe(
+      "Page 110 is past this preview, which shows the first 100 pages.",
+    );
+    // Past the file itself.
+    const outside = pageAsked("99", 40, 40)!;
+    expect(outside.page).toBe(40);
+    expect(beyondWords(outside.beyond!)).toBe("This file has 40 pages.");
+    expect(beyondWords({ asked: 5, shown: 3, total: 3 }, "slide")).toBe("This file has 3 slides.");
+    expect(beyondWords({ asked: 2, shown: 1, total: 1 })).toBe("This file has 1 page.");
   });
 });
 

@@ -9,6 +9,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -17,6 +18,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import { MinusIcon, PlusIcon } from "../icons.tsx";
 import { PdfFind } from "./PdfFind.tsx";
 import { PdfStrip } from "./PdfStrip.tsx";
 import type { PdfFindControl } from "./ReaderFind.tsx";
@@ -45,8 +47,9 @@ import {
   fitScale,
   indicatorPlace,
   PAGE_GAP,
+  beyondWords,
+  pageAsked,
   pageAt,
-  pageFromInput,
   pageLayout,
   pagesNear,
   pageTop,
@@ -55,6 +58,10 @@ import {
   scrollKeeping,
   stripShown,
   textLayerTransform,
+  zoomAnchor,
+  zoomIn,
+  zoomOut,
+  zoomWords,
   type Layout,
   type PageSize,
   type Zoom,
@@ -90,6 +97,11 @@ export type PdfZoom = {
   find?: PdfFindControl | null;
   /** The reader is in the whole window: a strip of the pages shows beside them, room allowing. */
   strip?: boolean;
+  /**
+   * Where the viewer puts its page field, and with it the zoom: in the head when it is wide enough
+   * (the head then holds both), else in the bar under the pages.
+   */
+  onPlace?: (place: "head" | "row") => void;
 };
 
 export function PdfPages({
@@ -203,6 +215,7 @@ export function PdfPageList({
     place = null,
     find = null,
     strip: wholeWindow = false,
+    onPlace,
   } = OWN_ZOOM,
 }: {
   file: PdfFile;
@@ -282,7 +295,7 @@ export function PdfPageList({
     const scroller = scrollerRef.current;
     const was = keptScroll.current;
     if (scroller && was.layout !== layout) {
-      const at = pointer.current ?? { x: scroller.clientWidth / 2, y: 0 };
+      const at = zoomAnchor(pointer.current, scroller.clientWidth);
       const next = scrollKeeping(was.layout, layout, scroller.clientWidth, was, at);
       scroller.scrollLeft = next.left;
       scroller.scrollTop = next.top;
@@ -499,6 +512,17 @@ export function PdfPageList({
     if (at && restored.current) keepPage(at.where, at.version, { at: to, within: 0 });
   };
 
+  // Where the page field goes, and the zoom with it: the head is told, so it holds neither when
+  // they stand in the bar here.
+  const where = indicatorPlace(view.width);
+  const placeRef2 = useRef(onPlace);
+  useLayoutEffect(() => {
+    placeRef2.current = onPlace;
+  });
+  useEffect(() => {
+    if (view.width > 0) placeRef2.current?.(where);
+  }, [where, view.width]);
+
   // Page by page, and to the ends, from the pages themselves (the pill types its own).
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target !== scrollerRef.current || event.altKey || event.metaKey || event.ctrlKey)
@@ -571,12 +595,14 @@ export function PdfPageList({
             </ol>
           </div>
         </div>
-        {/* The page you are on never covers a page: in the head when it has room, else a row here. */}
-        {indicatorPlace(view.width) === "head" && slot ? (
-          createPortal(<PageWhere current={current} shown={shown} onGo={go} />, slot)
+        {/* The page you are on never covers a page: in the head when it has room, else in a bar
+            here under the pages, with the zoom beside it, where both act (never folded into More). */}
+        {where === "head" && slot ? (
+          createPortal(<PageWhere current={current} shown={shown} total={total} onGo={go} />, slot)
         ) : (
-          <div className="pdf-where-row">
-            <PageWhere current={current} shown={shown} onGo={go} />
+          <div className="pdf-where-row" data-testid="pdf-where-row">
+            {where === "row" && <ZoomGroup zoom={{ zoom, onZoom }} scale={scale} />}
+            <PageWhere current={current} shown={shown} total={total} onGo={go} />
           </div>
         )}
       </div>
@@ -622,38 +648,54 @@ function topOf(layout: Layout, page: Top): number {
 }
 
 /**
- * The page you are on, as a number that can be typed to go there, and how many there are. A
- * deck's slides use it too (F-652), named "Slide".
+ * The page you are on, as a number that can be typed to go there, and how many there are. Its
+ * name is what it does ("Go to page"; a deck's "Go to slide", F-652), the count told apart from
+ * it. A number past what the preview holds goes to the nearest page it has, and says so in words
+ * where it was typed, for a screen reader too.
  */
 export function PageWhere({
   current,
   shown,
+  total = shown,
   onGo,
-  label = "Page",
+  label = "Go to page",
+  noun = "page",
 }: {
   current: number;
   shown: number;
+  /** The file's own count, which may be more than the preview shows. */
+  total?: number;
   onGo: (index: number) => void;
   label?: string;
+  noun?: "page" | "slide";
 }) {
   // What is being typed; the page shown otherwise.
   const [draft, setDraft] = useState<string | null>(null);
+  // What was said of the last number asked for, until the next.
+  const [note, setNote] = useState<string | null>(null);
+  const countId = `pdf-of-${useId()}`;
   const commit = () => {
-    const page = draft === null ? null : pageFromInput(draft, shown);
+    const asked = draft === null ? null : pageAsked(draft, shown, total);
     setDraft(null);
-    if (page !== null) onGo(page - 1);
+    if (asked === null) return;
+    setNote(asked.beyond ? beyondWords(asked.beyond, noun) : null);
+    onGo(asked.page - 1);
   };
   return (
-    <label className="pdf-where">
-      <span className="visually-hidden">{label}</span>
+    <span className="pdf-where">
       <input
         className="pdf-page-input"
         type="text"
         inputMode="numeric"
+        aria-label={label}
+        aria-describedby={countId}
         value={draft ?? String(current + 1)}
         size={Math.max(1, String(shown).length)}
         onFocus={(event) => event.currentTarget.select()}
-        onChange={(event) => setDraft(event.currentTarget.value)}
+        onChange={(event) => {
+          setDraft(event.currentTarget.value);
+          setNote(null);
+        }}
         onBlur={commit}
         onKeyDown={(event) => {
           // An input method's own Enter, which confirms what it composed, isn't a jump.
@@ -668,8 +710,62 @@ export function PageWhere({
         }}
         data-testid="pdf-page-input"
       />
-      <span className="pdf-of">of {shown}</span>
-    </label>
+      <span className="pdf-of" id={countId}>
+        of {shown}
+      </span>
+      <span className="pdf-where-note" role="status" data-testid="pdf-where-note">
+        {note}
+      </span>
+    </span>
+  );
+}
+
+/** A PDF's zoom: out, the zoom (which goes back to fit width), and in; in the head or the bar. */
+export function ZoomGroup({
+  zoom,
+  scale,
+}: {
+  zoom: Pick<PdfZoom, "zoom" | "onZoom">;
+  scale: number;
+}) {
+  const out = zoomOut(scale);
+  const into = zoomIn(scale);
+  const words = zoomWords(zoom.zoom, scale);
+  return (
+    <div className="pdf-zoom" role="group" aria-label="Zoom">
+      <button
+        type="button"
+        className="icon-button"
+        data-variant="quiet"
+        aria-label="Zoom out"
+        title="Zoom out (⌘−)"
+        disabled={out === null}
+        onClick={() => out !== null && zoom.onZoom(out)}
+      >
+        <MinusIcon />
+      </button>
+      <button
+        type="button"
+        className="pdf-zoom-level"
+        aria-label={zoom.zoom === "fit" ? "Zoom: fit width" : `Zoom: ${words}. Fit width`}
+        title="Fit width (⌘0)"
+        onClick={() => zoom.onZoom("fit")}
+        data-testid="pdf-zoom-level"
+      >
+        {words}
+      </button>
+      <button
+        type="button"
+        className="icon-button"
+        data-variant="quiet"
+        aria-label="Zoom in"
+        title="Zoom in (⌘+)"
+        disabled={into === null}
+        onClick={() => into !== null && zoom.onZoom(into)}
+      >
+        <PlusIcon />
+      </button>
+    </div>
   );
 }
 
