@@ -148,9 +148,16 @@ describe("a sequence diagram's source", () => {
       ]);
     }
     // In capitals, or going on in a letter past ASCII, it is still a name.
-    const other = parseSequence("sequenceDiagram\nLoop.Job->>B: check\naltér->>B: check");
-    expect(other.participants.map((each) => each.id)).toEqual(["Loop.Job", "B", "altér"]);
-    expect(other.items.map((item) => item.kind)).toEqual(["message", "message"]);
+    const other = parseSequence(
+      "sequenceDiagram\nLoop.Job->>B: check\nELSE.job->>B: check\naltér->>B: check",
+    );
+    expect(other.participants.map((each) => each.id)).toEqual([
+      "Loop.Job",
+      "B",
+      "ELSE.job",
+      "altér",
+    ]);
+    expect(other.items.map((item) => item.kind)).toEqual(["message", "message", "message"]);
     // Inside the blocks they would have opened or divided: a message in that block's section.
     type Shape = [number, number] | string | { type: string; sections: unknown[] };
     const shape = (items: Item[]): Shape[] =>
@@ -266,6 +273,76 @@ describe("a sequence diagram's source", () => {
       ["sequenceDiagram", ...Array(count).fill("loop.job->>B: x")].join("\n");
     expect(refused(many(MAX_MERMAID_MESSAGES))).toBeNull();
     expect(refused(many(MAX_MERMAID_MESSAGES + 1))?.why).toBe("bound");
+  });
+
+  it("F-639: a block or section keyword is read in ASCII letters only, so `else` spelled with a long s is a participant and `ELSE` a section", () => {
+    // `el`, U+017F LATIN SMALL LETTER LONG S, `e`: a name, kept as written.
+    const longS = `el${String.fromCodePoint(0x17f)}e`;
+    const message = (from: number, to: number, text: string) =>
+      expect.objectContaining({ kind: "message", from, to, text: [text] });
+    const top = parseSequence(`sequenceDiagram\n${longS}->>B: ping`);
+    expect(top.participants.map((each) => each.id)).toEqual([longS, "B"]);
+    expect(top.items).toEqual([message(0, 1, "ping")]);
+    // Inside a loop: both messages in its one section, and no second section.
+    const inLoop = parseSequence(
+      `sequenceDiagram\nloop retry\nA->>B: ready\n${longS}->>B: ping\nend`,
+    );
+    expect(inLoop.participants.map((each) => each.id)).toEqual(["A", "B", longS]);
+    expect(inLoop.items).toEqual([
+      {
+        kind: "block",
+        type: "loop",
+        sections: [{ label: ["retry"], items: [message(0, 1, "ready"), message(2, 1, "ping")] }],
+      },
+    ]);
+    // Dotted, or where a section's label would follow, it is never a keyword either.
+    const dotted = parseSequence(`sequenceDiagram\n${longS}.job->>B: ping`);
+    expect(dotted.participants.map((each) => each.id)).toEqual([`${longS}.job`, "B"]);
+    expect(dotted.items).toEqual([message(0, 1, "ping")]);
+    expect(refused(`sequenceDiagram\nalt ok\nA->>B: x\n${longS} no\nend`)).toEqual({
+      why: "parse",
+      line: 4,
+    });
+    // In ASCII capitals or mixed case each is still a keyword, after a space, a tab, a mark or
+    // nothing, with a real alternative nested in a loop.
+    const caps = parseSequence(
+      "sequenceDiagram\nLOOP retry\nAlt ok\nA->>B: x\nELSE no\nA->>B: y\neLsE\nA->>B: z\nEnd\nend\nPAR\tone\nA->>B: a\nAND two\nA->>B: b\nend\nOPT(late)\nA->>B: c\nend",
+    );
+    expect(caps.items).toEqual([
+      {
+        kind: "block",
+        type: "loop",
+        sections: [
+          {
+            label: ["retry"],
+            items: [
+              {
+                kind: "block",
+                type: "alt",
+                sections: [
+                  { label: ["ok"], items: [message(0, 1, "x")] },
+                  { label: ["no"], items: [message(0, 1, "y")] },
+                  { label: [""], items: [message(0, 1, "z")] },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        kind: "block",
+        type: "par",
+        sections: [
+          { label: ["one"], items: [message(0, 1, "a")] },
+          { label: ["two"], items: [message(0, 1, "b")] },
+        ],
+      },
+      {
+        kind: "block",
+        type: "opt",
+        sections: [{ label: ["(late)"], items: [message(0, 1, "c")] }],
+      },
+    ]);
   });
 
   it("F-639: a front matter block's title is the diagram's, as plain text; its other keys are never read", () => {

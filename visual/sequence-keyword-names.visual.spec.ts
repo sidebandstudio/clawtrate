@@ -1,15 +1,19 @@
 // Sequence diagrams whose participants' names start with a block or section keyword (F-639,
 // #1580): `loop.job` and `else.job` send messages drawn between their own lifelines, read neither
 // as a `loop` nor as an `else`, at the top and inside an `alt`. Beside them an ordinary loop and
-// alternative are still blocks, and a line that isn't a message is refused at its own line. The
-// scene is `artifact-diagram` with its deploy report's read answered by a report of this spec's
-// own, so the diagrams go through the real reader and worker; the diagrams are made up.
+// alternative are still blocks, and a line that isn't a message is refused at its own line. A
+// keyword is read in ASCII letters only: `else` spelled with a long s sends messages, at the top
+// and inside a loop, and `ALT` with `ELSE` beside it is a real alternative. The scene is
+// `artifact-diagram` with its deploy report's read answered by a report of this spec's own, so the
+// diagrams go through the real reader and worker; the diagrams are made up.
 import { test, type Locator, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
 const REPORT = "deploy-report.md";
+/** `el`, U+017F LATIN SMALL LETTER LONG S, `e`: a participant's name, not `else`. */
+const LONG_S = `el${String.fromCodePoint(0x17f)}e`;
 
 const diagram = (...lines: string[]) => ["```mermaid", "sequenceDiagram", ...lines, "```", ""];
 const JOBS = [
@@ -55,6 +59,28 @@ const JOBS = [
   "A line that isn't a message.",
   "",
   ...diagram("    participant B as Backup server", "    loop.job check B", "    B->>B: wait"),
+  "A job whose name only looks like else.",
+  "",
+  ...diagram(
+    "    participant B as Backup server",
+    `    ${LONG_S}->>B: ping`,
+    `    B-->>${LONG_S}: pong`,
+  ),
+  "The same job retried, beside a real alternative in capitals.",
+  "",
+  ...diagram(
+    "    participant A as Runner",
+    "    participant B as Backup server",
+    "    loop retry",
+    "        A->>B: ready",
+    `        ${LONG_S}->>B: ping`,
+    "        ALT Space left",
+    "            B-->>A: ok",
+    "        ELSE",
+    "            B--xA: full",
+    "        END",
+    "    end",
+  ),
 ].join("\n");
 
 const reader = (page: Page) => page.getByTestId("artifact-reader");
@@ -107,9 +133,9 @@ async function open(page: Page) {
   await opener.scrollIntoViewIfNeeded();
   await opener.click();
   await expect(reader(page)).toHaveAttribute("data-body", "markdown");
-  // Each of the four is drawn or refused, in the report's order.
+  // Each of the six is drawn or refused, in the report's order.
   const blocks = reader(page).locator(".md").locator(".md-diagram, .md-diagram-refused");
-  await expect(blocks).toHaveCount(4);
+  await expect(blocks).toHaveCount(6);
   await expect(reader(page).locator(".md-diagram-drawing")).toHaveCount(0);
   return blocks;
 }
@@ -245,5 +271,39 @@ for (const size of [WIDE, PHONE])
         "This diagram couldn't be read at line 3, so its source is shown.",
       );
       await expect(refused).toContainText("loop.job check B");
+    });
+
+    test("F-639: `else` spelled with a long s, a name, sends and gets its messages at the top", async ({
+      page,
+    }) => {
+      const blocks = await open(page);
+      expect(await drawnOf(blocks.nth(4))).toEqual({
+        label: `Sequence diagram between Backup server and ${LONG_S}`,
+        participants: ["Backup server", LONG_S],
+        messages: [
+          [LONG_S, "Backup server", "ping"],
+          ["Backup server", LONG_S, "pong"],
+        ],
+        tags: [],
+        brackets: [],
+      });
+    });
+
+    test("F-639: inside a loop, `else` spelled with a long s sends a message in the loop's one section, and `ALT` with `ELSE` is a real alternative", async ({
+      page,
+    }) => {
+      const blocks = await open(page);
+      expect(await drawnOf(blocks.nth(5))).toEqual({
+        label: `Sequence diagram between Runner, Backup server and ${LONG_S}`,
+        participants: ["Runner", "Backup server", LONG_S],
+        messages: [
+          ["Runner", "Backup server", "ready"],
+          [LONG_S, "Backup server", "ping"],
+          ["Backup server", "Runner", "ok"],
+          ["Backup server", "Runner", "full"],
+        ],
+        tags: ["loop", "alt"],
+        brackets: ["[retry]", "[Space left]"],
+      });
     });
   });

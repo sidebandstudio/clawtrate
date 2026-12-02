@@ -89,9 +89,13 @@ const NOTE = new RegExp(
   "iu",
 );
 const ACTIVATION = new RegExp(`^(activate|deactivate)\\s+(${ID})$`, "iu");
-// A keyword only where no name goes on past it: `loop.job` and `else.job` are participants.
-const BLOCK = new RegExp(`^(loop|alt|opt|par)(?!${NAME})\\s*(.*)$`, "iu");
-const SECTION = new RegExp(`^(else|and)(?!${NAME})\\s*(.*)$`, "iu");
+// A keyword in ASCII letters of either case, and only where no name goes on past it: `ELSE` is
+// `else`, but `loop.job`, `else.job` and `else` spelled with a long s (U+017F) are participants.
+// Not the `i` flag: with `u` it folds a long s to `s`.
+const keyword = (...words: string[]) =>
+  words.map((word) => word.replace(/[a-z]/g, (each) => `[${each}${each.toUpperCase()}]`)).join("|");
+const BLOCK = new RegExp(`^(${keyword("loop", "alt", "opt", "par")})(?!${NAME})\\s*(.*)$`, "u");
+const SECTION = new RegExp(`^(${keyword("else", "and")})(?!${NAME})\\s*(.*)$`, "u");
 
 /** Read a sequence diagram's source, its first statement `sequenceDiagram`. */
 export function parseSequence(source: string): Sequence {
