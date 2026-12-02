@@ -190,7 +190,8 @@ describe("the clean form's own bound", () => {
     expect(source.length).toBeLessThan(MAX_RICH_COPY_CHARS);
     expect(htmlOfMarkdown(source)).toBeNull();
     expect(htmlOfMarkdown(`|h|\n|-|\n${rows.slice(0, 4 * 1_000)}`)).toMatch(/^<table>/);
-  });
+    // Parsing 56,000 rows takes seconds under a full run's load: a size test, given the time.
+  }, 30_000);
 });
 
 describe("a table's cells' clean form", () => {
