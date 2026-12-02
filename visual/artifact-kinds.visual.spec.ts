@@ -356,4 +356,35 @@ test.describe("artifact kinds recording reopened", () => {
     await page.waitForTimeout(300);
     expect(await now(page)).toEqual({ at: 0, paused: true });
   });
+
+  test("F-634: a video reopens where it was paused, its frame there from the first", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "ridge-clip.webm", "video");
+    const video = await loaded(page);
+    const length = await video.evaluate((media: HTMLMediaElement) => media.duration);
+    expect(Number.isFinite(length)).toBe(true);
+    const at = await video.evaluate(async (media: HTMLMediaElement) => {
+      media.currentTime = media.duration * 0.4;
+      await new Promise((done) => media.addEventListener("seeked", done, { once: true }));
+      media.pause();
+      return media.currentTime;
+    });
+    await back(page);
+    await opener(page, "ridge-clip.webm").click();
+    await loaded(page);
+    await expect
+      .poll(() =>
+        reader(page)
+          .locator("video")
+          .evaluate((media: HTMLMediaElement) => getComputedStyle(media).visibility),
+      )
+      .toBe("visible");
+    expect(
+      await reader(page)
+        .locator("video")
+        .evaluate((media: HTMLMediaElement) => ({ at: media.currentTime, paused: media.paused })),
+    ).toEqual({ at, paused: true });
+  });
 });
