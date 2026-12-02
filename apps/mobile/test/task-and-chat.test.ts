@@ -13,7 +13,14 @@ import {
   type BridgeCommand,
   type ClawtrateClient,
 } from "@clawtrate/core";
-import { createElement, Fragment, useState, useSyncExternalStore, type ReactElement } from "react";
+import {
+  createElement,
+  Fragment,
+  useState,
+  useSyncExternalStore,
+  type ComponentProps,
+  type ReactElement,
+} from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -268,7 +275,10 @@ type Drawn = {
 };
 
 /** The list and, beside it, the open task's chat, which goes when the list says its task went. */
-async function draw(client: ClawtrateClient): Promise<Drawn> {
+async function draw(
+  client: ClawtrateClient,
+  setupAsk: ComponentProps<typeof Chat>["setupAsk"] = null,
+): Promise<Drawn> {
   const store = new AttachmentStore({ newId: () => "file" });
   const session = createBridgeSession(client, { attachments: store });
   // The system's pickers: each gives what the test sets, once `wait` lets it, and each copy the
@@ -326,6 +336,7 @@ async function draw(client: ClawtrateClient): Promise<Drawn> {
       }),
       task &&
         createElement(Chat, {
+          setupAsk,
           key: task.key,
           state,
           bot,
@@ -374,6 +385,22 @@ const entryOf = (drawn: Drawn, client: ClawtrateClient) =>
   drawn.runtime.questions.get(
     questionKey(draftKey(gatewayStamp(client.state.connection), KEY), ASKED),
   );
+
+it("F-627: the setup button can be pressed beside the bot's existing reply", async () => {
+  const { client } = await phone();
+  try {
+    const ask = vi.fn();
+    const drawn = await draw(client, { state: "unasked", ask });
+    expect(one(drawn, "turn-bot")).toBeDefined();
+    const button = one(drawn, "ask-to-set-up");
+    expect(button.props.disabled).toBe(false);
+    expect(ask).not.toHaveBeenCalled();
+    await act(async () => button.props.onPress({ nativeEvent: {} }));
+    expect(ask).toHaveBeenCalledOnce();
+  } finally {
+    client.stop();
+  }
+});
 
 describe("a task deleted while its chat is open beside the list", () => {
   it("F-278: the chat goes once the list no longer has the task, its message sheet with it, and a late choice on that sheet does nothing", async () => {

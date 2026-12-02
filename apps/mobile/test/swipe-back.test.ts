@@ -1,5 +1,5 @@
 import { Animated } from "react-native";
-import { initialState, type Bot, type ClawtrateState, type Task } from "@clawtrate/core";
+import { createStore, initialState, type Bot, type Task } from "@clawtrate/core";
 import { createElement, useState, type ComponentProps } from "react";
 import { act, create, type ReactTestRenderer, type ReactTestInstance } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -16,9 +16,10 @@ import type { NewTask } from "../src/screens/NewTask.tsx";
 import type { Routines } from "../src/screens/Routines.tsx";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 
+const client = { store: createStore(initialState) };
+
 const native = vi.hoisted(() => ({
   shape: null as WindowShape | null,
-  state: null as ClawtrateState | null,
   reduce: true,
   read: vi.fn(),
   gateways: [] as { url: string }[],
@@ -56,11 +57,12 @@ vi.mock("../src/runtime.ts", async () => ({
   useRuntime: (() => {
     const setupCodes = { cancel: native.cancelSetup };
     return () => ({
+      client,
       setupCodes,
       gateways: { store: { entries: () => native.gateways, subscribe: () => () => {} } },
     });
   })(),
-  useClawtrateState: () => native.state,
+  useClawtrateState: () => client.store.get(),
 }));
 vi.mock("../src/window-shape.tsx", () => ({
   WindowShapeProvider: "WindowShapeProvider",
@@ -84,9 +86,10 @@ vi.mock("../src/screens/Gateways.tsx", () => ({
 }));
 vi.mock("../src/components/ui.tsx", () => ({ Button: "Button" }));
 vi.mock("../src/screens/Home.tsx", () => ({
-  Home: ({ onOpenBot, onSearch, onNewTask, onProfile }: ComponentProps<typeof Home>) =>
+  Home: ({ onOpenBot, onNewBot, onSearch, onNewTask, onProfile }: ComponentProps<typeof Home>) =>
     createElement("Home", {
       onPress: () => onOpenBot("spruce"),
+      onNewBot,
       onSearch,
       onNew: () => onNewTask("spruce"),
       onProfile: () => onProfile("spruce"),
@@ -135,6 +138,7 @@ vi.mock("../src/screens/Chat.tsx", () => ({
     onBack,
     backSwipe,
     onOpenTask,
+    setupAsk,
     onTasks,
   }: ComponentProps<typeof Chat>) => {
     const [place] = useState(() => ({}));
@@ -143,6 +147,7 @@ vi.mock("../src/screens/Chat.tsx", () => ({
       { ...backSwipe!, onBack: covered ? undefined : onBack, children: null },
       createElement("Chat", {
         name: task.key,
+        setupAsk,
         place,
         covered,
         onTasks,
@@ -226,13 +231,13 @@ async function draw(element: ReturnType<typeof createElement> = createElement(Ap
 
 function shell(shape: WindowShape | null = null) {
   native.shape = shape;
-  native.state = {
+  client.store.set({
     ...initialState,
     connection: { ...initialState.connection, status: "connected" },
     discovery: { ...initialState.discovery, status: "ready" },
     bots: [bot],
     tasksByBot: { [bot.id]: [first, second] },
-  };
+  });
   return draw();
 }
 
@@ -250,10 +255,38 @@ async function goBack(front: ReactTestInstance, x = 8) {
 afterEach(async () => {
   await act(async () => trees.splice(0).forEach((tree) => tree.unmount()));
   native.shape = null;
-  native.state = null;
+  client.store.set(initialState);
   native.reduce = true;
   native.gateways = [];
   native.cancelSetup.mockClear();
+});
+
+it("F-627: the app retires a setup when the bot disappears and returns before React renders", async () => {
+  const stamp = { target: 1, gatewayId: "gateway", connectedAt: 2 };
+  const state = {
+    ...initialState,
+    connection: { ...initialState.connection, ...stamp, status: "connected" as const },
+    discovery: { ...initialState.discovery, status: "ready" as const, botsRead: stamp },
+    bots: [bot],
+  };
+  client.store.set(state);
+  const { root, update } = await draw();
+  await press(host(root, "Home")[0]!, "onNewBot");
+  await act(async () =>
+    host(root, "NewBotSheet")[0]!.props.onCreated(bot.id, {
+      botId: bot.id,
+      text: "Original job",
+      state: "unasked",
+      stamp,
+    }),
+  );
+  expect(host(root, "Chat")[0]!.props.setupAsk?.state).toBe("unasked");
+  await act(async () => {
+    client.store.set({ ...state, bots: [] });
+    client.store.set({ ...state, bots: [{ ...bot }] });
+    update(createElement(App, {}));
+  });
+  expect(host(root, "Chat")[0]!.props.setupAsk).toBeNull();
 });
 
 describe("F-618: the left-edge back gesture", () => {
@@ -397,7 +430,7 @@ describe("F-618: the left-edge back gesture", () => {
   });
 
   it("goes Back from a new task and has no gesture on the connection screens", async () => {
-    native.state = initialState;
+    client.store.set(initialState);
     const connect = await draw();
     expect(host(connect.root, "Welcome")).toHaveLength(1);
     expect(swipeHandlers(connect.root)).toHaveLength(0);
@@ -434,7 +467,7 @@ describe("F-618: the left-edge back gesture", () => {
   });
 
   it("F-507: background cancels an active code attempt and returns to Welcome", async () => {
-    native.state = initialState;
+    client.store.set(initialState);
     const { root } = await draw();
     await act(async () => host(root, "Welcome")[0]!.props.onCode("paste"));
     await press(host(root, "SetupCodeEntry")[0]!, "onConnect");
@@ -446,15 +479,15 @@ describe("F-618: the left-edge back gesture", () => {
   });
 
   it("F-507: the pairing edge swipe cancels the active code attempt", async () => {
-    native.state = initialState;
+    client.store.set(initialState);
     const renderer = await draw();
     const { root } = renderer;
     await act(async () => host(root, "Welcome")[0]!.props.onCode("paste"));
     await press(host(root, "SetupCodeEntry")[0]!, "onConnect");
-    native.state = {
+    client.store.set({
       ...initialState,
       connection: { ...initialState.connection, target: 1, status: "connecting" },
-    };
+    });
     await act(async () => renderer.update(createElement(App, {})));
     expect(host(root, "Setup")).toHaveLength(1);
     await goBack(swipeHandlers(root)[0]!);
@@ -463,7 +496,7 @@ describe("F-618: the left-edge back gesture", () => {
   });
 
   it("F-507: the saved-pairing outcome goes to the gateway list", async () => {
-    native.state = initialState;
+    client.store.set(initialState);
     native.gateways = [{ url: "wss://gateway.example.test" }];
     const { root } = await draw();
     await act(async () => host(root, "Welcome")[0]!.props.onCode("paste"));
@@ -475,10 +508,10 @@ describe("F-618: the left-edge back gesture", () => {
   });
 
   it("F-230 F-507: Connect keeps its Gateways link alongside the setup choices", async () => {
-    native.state = {
+    client.store.set({
       ...initialState,
       connection: { ...initialState.connection, status: "disconnected" },
-    };
+    });
     native.gateways = [{ url: "wss://gateway.example.test" }];
     const { root } = await draw();
     const welcome = host(root, "Welcome")[0]!;
