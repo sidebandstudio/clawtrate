@@ -53,7 +53,11 @@ export function folderWords(path: string, botName: string): string {
   return isRootedPath(path) ? `${botName}'s workspace` : path;
 }
 
-/** What a workspace save that the gateway accepted is announced as, the path only when shown. */
+/**
+ * What a workspace save that the gateway accepted is announced as, the path only when shown. A
+ * rooted path listed differently from the typed one is said as spelled differently, never as
+ * another folder: `D:/Workspaces/Otto` and `D:\Workspaces\Otto` may be the same one.
+ */
 export function savedWords(
   saved: { workspace: string | null; asTyped: boolean },
   botName: string,
@@ -65,7 +69,9 @@ export function savedWords(
       : `Saved. ${botName}'s workspace: ${shown}`;
   if (saved.workspace === null)
     return "The gateway accepted the workspace change. The current workspace could not be confirmed.";
-  return `The gateway accepted the workspace change. It now lists ${botName}'s workspace as ${shown ?? "a path other than the one you entered"}.`;
+  return shown === null
+    ? `The gateway accepted the workspace change. The path it now lists for ${botName}'s workspace isn't spelled the way you entered it.`
+    : `The gateway accepted the workspace change. It now lists ${botName}'s workspace as ${shown}.`;
 }
 
 /** The folder in mono only when it is a path; the bot's workspace is words. */

@@ -13,6 +13,7 @@ const ROOTED = [
   "\\\\?\\C:\\Users\\sentinel\\otto",
   "\\Users\\sentinel\\otto",
   "C:\\Users\\sentinel\\otto",
+  "D:projects\\otto",
   "/var/sentinel/otto",
   "~/otto",
 ];
@@ -94,9 +95,15 @@ describe("the machines' words", () => {
         "Saved. Otto's workspace is the path you entered.",
       );
       expect(savedWords({ workspace: path, asTyped: false }, "Otto")).toBe(
-        "The gateway accepted the workspace change. It now lists Otto's workspace as a path other than the one you entered.",
+        "The gateway accepted the workspace change. The path it now lists for Otto's workspace isn't spelled the way you entered it.",
       );
     }
+    // D:/Workspaces/Otto for a typed D:\Workspaces\Otto may be the same folder: only the spelling is said.
+    const respelled = savedWords({ workspace: "D:/Workspaces/Otto", asTyped: false }, "Otto");
+    expect(respelled).toBe(
+      "The gateway accepted the workspace change. The path it now lists for Otto's workspace isn't spelled the way you entered it.",
+    );
+    expect(respelled).not.toMatch(/other|another|different folder|Workspaces/);
     expect(savedWords({ workspace: null, asTyped: false }, "Otto")).toBe(
       "The gateway accepted the workspace change. The current workspace could not be confirmed.",
     );
