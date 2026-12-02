@@ -16,7 +16,11 @@ import type * as Picker from "../src/components/CreaturePicker.tsx";
 import { ProfileIdentity } from "../src/components/ProfileIdentity.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
-const { capture, runtime } = vi.hoisted(() => ({ capture: vi.fn(), runtime: vi.fn() }));
+const { capture, runtime, dimensions } = vi.hoisted(() => ({
+  capture: vi.fn(),
+  runtime: vi.fn(),
+  dimensions: { width: 402, height: 874, scale: 3, fontScale: 1 },
+}));
 vi.mock("react-native", () => ({
   View: "View",
   Text: "Text",
@@ -24,7 +28,7 @@ vi.mock("react-native", () => ({
   TextInput: "TextInput",
   Pressable: "Pressable",
   ScrollView: "ScrollView",
-  useWindowDimensions: () => ({ scale: 3 }),
+  useWindowDimensions: () => dimensions,
 }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
@@ -41,6 +45,7 @@ const { gatewayId, target } = shown;
 let view: ReactTestRenderer;
 afterEach(async () => {
   await act(async () => view.unmount());
+  dimensions.fontScale = 1;
 });
 
 async function profile(avatarUrl: string | null = null) {
@@ -99,6 +104,47 @@ async function profile(avatarUrl: string | null = null) {
     show: (listed: Bot, admin = true) => act(async () => view.update(render(listed, admin))),
   };
 }
+
+it.each([
+  ["F-038", "profile-edit", "Edit profile", "Done"],
+  ["F-037", "profile-change-picture", "Bot picture", "Save"],
+])(
+  "%s: %s places its title above the actions at the largest text size",
+  async (_, opener, title, action) => {
+    dimensions.fontScale = 3.12;
+    const ui = await profile();
+    await ui.press(opener);
+    const heading = view.root.find(
+      (node) =>
+        typeof node.type === "string" &&
+        node.props.accessibilityRole === "header" &&
+        node.props.children === title,
+    );
+    const cancel = ui.host("profile-edit-cancel");
+    const save = ui.host("profile-edit-save");
+    const parents = (node: typeof heading) => {
+      const views = [];
+      for (let p = node.parent; p; p = p.parent) if (String(p.type) === "View") views.push(p);
+      return views;
+    };
+    const [actions, header] = parents(save);
+    expect(parents(cancel)[0]).toBe(actions);
+    expect(parents(heading)[0]).toBe(header);
+    expect(header!.children.indexOf(actions!)).toBeGreaterThan(0);
+    expect(actions!.props.style).toMatchObject({ flexDirection: "row", flexWrap: "wrap" });
+    expect(save.props.accessibilityLabel).toBe(action);
+    if (opener === "profile-change-picture") {
+      const familyRow = parents(ui.host("creature-shellfolk"))[0]!;
+      expect(familyRow.props.style).toMatchObject({ flexWrap: "wrap" });
+      await ui.press("creature-lantern");
+    } else {
+      await ui.type("Coral");
+    }
+    ui.send.mockResolvedValueOnce({ confirmed: true });
+    await ui.press("profile-edit-save");
+    expect(ui.send).toHaveBeenCalledTimes(1);
+  },
+);
 
 it("F-038: Edit, Name, Done validates the name and carries only the seen name and its gateway; a refused rename keeps the draft", async () => {
   const ui = await profile("https://example.org/picture.png");

@@ -3608,6 +3608,25 @@ describe("the iOS app", () => {
         notSee({ id: "profile-edit" }),
         notSee({ id: "profile-change-picture" }),
       ]);
+      const phoneFrame = (await layout()).get("bot-profile")![0]!;
+      const checkLargeHeader = async (shot: string) => {
+        textSize("accessibility-extra-extra-extra-large");
+        const controls = await until("both editor actions below the large title", async () => {
+          const at = await layout();
+          const title = at.get("profile-edit-title")?.[0];
+          const cancel = at.get("profile-edit-cancel")?.[0];
+          const save = at.get("profile-edit-save")?.[0];
+          return title && cancel && save && Math.min(cancel.y1, save.y1) >= title.y2 - 1
+            ? [cancel, save]
+            : null;
+        });
+        for (const control of controls) {
+          expect(control.x1).toBeGreaterThanOrEqual(phoneFrame.x1);
+          expect(control.x2).toBeLessThanOrEqual(phoneFrame.x2);
+          expect(control.y2).toBeLessThanOrEqual(phoneFrame.y2);
+        }
+        await shoot(shot);
+      };
       await shoot("profile-before");
       await steps("profile-ask-admin", [
         scrollTo({ id: "bot-job-access-ask" }, "DOWN"),
@@ -3625,9 +3644,13 @@ describe("the iOS app", () => {
         typeInto("profile-name-field", renamed),
       ]);
       await shoot("profile-name-editor");
-      await steps("profile-rename-and-shape", [
+      await checkLargeHeader("profile-name-editor-largest");
+      await steps("profile-rename", [
         tap({ id: "profile-edit-save", text: "Done" }),
         waitFor({ id: "profile-name", text: renamed }, 60_000),
+      ]);
+      textSize("large");
+      await steps("profile-change-shape", [
         tap({ id: "profile-change-picture" }),
         tap({ id: "creature-shellfolk" }),
         tap({ id: "creature-shell-turret" }),
@@ -3635,12 +3658,14 @@ describe("the iOS app", () => {
         tap({ id: "creature-pink" }),
       ]);
       await shoot("profile-picture-editor");
+      await checkLargeHeader("profile-picture-editor-largest");
       await steps("profile-confirm", [
         tap({ id: "profile-edit-save", text: "Save" }),
         waitGone({ id: "profile-edit-save" }, 60_000),
         see({ id: "profile-change-picture", text: `Change ${renamed}'s picture` }),
         see({ id: "profile-name", text: renamed }),
       ]);
+      textSize("large");
       await shoot("profile-after");
       const { config } = await gatewayCall<{
         config: { agents: { entries: Record<string, { identity?: { avatar?: string } }> } };
@@ -3656,7 +3681,11 @@ describe("the iOS app", () => {
         { agentId, avatar },
       ]);
     } finally {
-      await front.close();
+      try {
+        textSize("large");
+      } finally {
+        await front.close();
+      }
     }
   });
 

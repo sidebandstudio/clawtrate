@@ -8,13 +8,13 @@ import {
   type Bot,
 } from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState } from "react";
-import { Modal, Pressable, ScrollView, TextInput, View } from "react-native";
+import { Modal, Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type Svg from "react-native-svg";
 import { editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { drawBotPicture, PICTURE_FAILED } from "../presentation/new-bot.ts";
 import { useRuntime } from "../runtime.ts";
-import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { Avatar } from "./Avatar.tsx";
 import { capturePicture, CreaturePicker, PictureForCapture } from "./CreaturePicker.tsx";
 import { Button, Txt } from "./ui.tsx";
@@ -91,6 +91,7 @@ function Editor({ opened, close }: { opened: Opened; close: () => void }) {
   const { bot, field, name, shown } = opened;
   const { client, send, redact } = useRuntime();
   const { c, scheme } = useTheme();
+  const stackTitle = stacked(useWindowDimensions().fontScale);
   const [original] = useState(() => avatarFor(bot));
   const initialChoice = original.kind === "creature" ? original.choice : defaultAvatar(bot.id);
   const [choice, setChoice] = useState(initialChoice);
@@ -190,6 +191,11 @@ function Editor({ opened, close }: { opened: Opened; close: () => void }) {
       if (active.current) setBusy(false);
     }
   };
+  const title = (
+    <Txt testID="profile-edit-title" weight="strong" accessibilityRole="header" size={S["text-lg"]}>
+      {isName ? "Edit profile" : "Bot picture"}
+    </Txt>
+  );
   const saveLabel = isName ? "Done" : submittedPicture ? "Check picture" : "Save";
   const busyLabel = submittedPicture ? "Checking…" : "Saving…";
   return (
@@ -202,32 +208,34 @@ function Editor({ opened, close }: { opened: Opened; close: () => void }) {
       }}
     >
       <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-            padding: S["space-3"],
-          }}
-        >
-          <Button
-            label="Cancel"
-            testID="profile-edit-cancel"
-            variant="quiet"
-            disabled={busy}
-            onPress={close}
-          />
-          <Txt weight="strong" accessibilityRole="header" size={S["text-lg"]}>
-            {isName ? "Edit profile" : "Bot picture"}
-          </Txt>
-          <Button
-            label={busy ? busyLabel : saveLabel}
-            testID="profile-edit-save"
-            variant="primary"
-            busy={busy}
-            disabled={busy || (!isName && !changedPicture)}
-            onPress={() => void save()}
-          />
+        <View style={{ padding: S["space-3"], gap: S["space-2"] }}>
+          {stackTitle && title}
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: S["space-2"],
+            }}
+          >
+            <Button
+              label="Cancel"
+              testID="profile-edit-cancel"
+              variant="quiet"
+              disabled={busy}
+              onPress={close}
+            />
+            {!stackTitle && title}
+            <Button
+              label={busy ? busyLabel : saveLabel}
+              testID="profile-edit-save"
+              variant="primary"
+              busy={busy}
+              disabled={busy || (!isName && !changedPicture)}
+              onPress={() => void save()}
+            />
+          </View>
         </View>
         {problem && (
           <Txt

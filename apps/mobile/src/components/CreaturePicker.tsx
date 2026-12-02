@@ -109,7 +109,10 @@ export function CreaturePicker({
         {label}
       </Txt>
       {rows.map((row, index) => (
-        <View key={index} style={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
+        <View
+          key={index}
+          style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8 }}
+        >
           {row}
         </View>
       ))}
