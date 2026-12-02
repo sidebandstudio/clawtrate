@@ -359,3 +359,32 @@ export function reviewedDocx(deflate?: (bytes: Uint8Array) => Uint8Array) {
   ].join("");
   return zip(docxFiles({ body, deflate }));
 }
+
+/**
+ * Notes with no heading over their first paragraph, then a heading longer than a quote names, with
+ * a character in it that turns the direction of what follows, and a table under it; then a heading
+ * of one unbroken word, over a table whose cell is one too.
+ */
+export function siteNotesDocx(deflate?: (bytes: Uint8Array) => Uint8Array) {
+  const body = [
+    para(run("Notes from the site visit, written before the crew met.")),
+    para(
+      run(
+        "Bridge \u202eB2\u202c at the fern gully: its boards, rail and footings as found after the storm in May",
+      ),
+      "Heading1",
+    ),
+    table([
+      ["Part", "State"],
+      ["Boards", "Two cracked"],
+      ["Rail", "Loose at the left post"],
+    ]),
+    para(run("The footings are sound.")),
+    para(run("W".repeat(92)), "Heading2"),
+    table([
+      ["Key", "Value"],
+      ["handle_quote_selection_bounds_for_the_gauge_readings_of_the_fern_gully_bridge", "12"],
+    ]),
+  ].join("");
+  return zip(docxFiles({ body, deflate }));
+}

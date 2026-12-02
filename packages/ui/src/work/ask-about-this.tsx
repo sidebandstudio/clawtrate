@@ -19,6 +19,7 @@ import { canWrite } from "../access.ts";
 import { command } from "../Composer.tsx";
 import { addQuote, type QuotePlace } from "../quotes.ts";
 import { pdfQuote, type PagePiece } from "./pdf-quote.ts";
+import { officeWhere } from "./office-quote.ts";
 
 export const ASK_WORDS = {
   action: "Ask about this",
@@ -106,7 +107,9 @@ export function selectionQuote(body: Element, range: Range, title: string): Quot
     return quoteOf(text, title, where);
   }
   const preview = element?.closest(".reader-preview");
-  if (preview && body.contains(preview)) return quoteOf(range.toString(), title, null);
+  // A presentation names its slide and a Word document its heading; rendered Markdown, nothing.
+  if (preview && body.contains(preview))
+    return quoteOf(range.toString(), title, officeWhere(preview, range) ?? null);
   const pieces = pdfPieces(body, range);
   if (pieces) return pdfQuote(pieces, title);
   return null;

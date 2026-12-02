@@ -557,10 +557,10 @@ async function hierarchy(
   }
 }
 
-/** Where each element with an id is on screen now, in points, from Maestro's view of the app. */
-export async function layout(): Promise<
-  Map<string, Array<{ x1: number; y1: number; x2: number; y2: number; text: string }>>
-> {
+/** Bounds in points, keyed by element id, or by the requested accessible text for system views. */
+export async function layout(
+  accessibleText?: string,
+): Promise<Map<string, Array<{ x1: number; y1: number; x2: number; y2: number; text: string }>>> {
   const stdout = await hierarchy();
   const tree = JSON.parse(stdout.slice(stdout.indexOf("{"))) as Node;
   const found = new Map<
@@ -570,8 +570,10 @@ export async function layout(): Promise<
   const walk = (node: Node) => {
     const a = node.attributes ?? {};
     const m = BOUNDS.exec(a.bounds ?? "");
-    if (a["resource-id"] && m) {
-      const list = found.get(a["resource-id"]) ?? [];
+    const key =
+      accessibleText && a.accessibilityText === accessibleText ? accessibleText : a["resource-id"];
+    if (key && m) {
+      const list = found.get(key) ?? [];
       list.push({
         x1: +m[1]!,
         y1: +m[2]!,
@@ -579,7 +581,7 @@ export async function layout(): Promise<
         y2: +m[4]!,
         text: a.accessibilityText ?? "",
       });
-      found.set(a["resource-id"], list);
+      found.set(key, list);
     }
     for (const child of node.children ?? []) walk(child);
   };
@@ -3259,7 +3261,15 @@ export async function protectedFront(
   gatewayPort: number,
   answer: FrontAnswer = () => null,
   readGatewayLog: () => string | null = gatewayLog,
-  { trust = true, redirectUpgrade }: { trust?: boolean; redirectUpgrade?: string } = {},
+  {
+    trust = true,
+    redirectUpgrade,
+    fromPhone,
+  }: {
+    trust?: boolean;
+    redirectUpgrade?: string;
+    fromPhone?: (frame: RelayFrame) => RelayFrame | null;
+  } = {},
 ): Promise<Omit<Front, "port"> & { url: string }> {
   const address = ownAddress();
   const dir = mkdtempSync(join(tmpdir(), "clawtrate-front-"));
@@ -3312,6 +3322,7 @@ export async function protectedFront(
     answer,
     readGatewayLog,
     redirectUpgrade,
+    fromPhone,
   );
   return {
     ...front,
@@ -3366,6 +3377,7 @@ export async function serveFront(
   answer: FrontAnswer = () => null,
   readGatewayLog: () => string | null = () => "",
   redirectUpgrade?: string,
+  fromPhone?: (frame: RelayFrame) => RelayFrame | null,
 ): Promise<Front> {
   const requests: FrontRequest[] = [];
   const sockets = new Set<Socket>();
@@ -3432,6 +3444,13 @@ export async function serveFront(
             params?: { auth?: { bootstrapToken?: unknown } };
           };
           if (typeof frame.params?.auth?.bootstrapToken === "string") bootstrapFrames += 1;
+          const reply = fromPhone?.(frame as RelayFrame);
+          if (reply) {
+            const response = JSON.stringify(reply);
+            record.trace.reply(response);
+            phone.send(response);
+            return;
+          }
         } catch {
           // The relay passes through non-JSON messages as before.
         }
