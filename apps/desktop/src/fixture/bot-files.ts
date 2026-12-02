@@ -30,7 +30,7 @@ import {
 } from "./bot-kinds.ts";
 import { fieldGuidePdf, sketchPdf } from "./bot-guide.ts";
 import { turnedPdf } from "./bot-turned.ts";
-import { compareAnswer, compareRows } from "./bot-compare.ts";
+import { compareAnswer, compareRows, longAnswer, longRows } from "./bot-compare.ts";
 import { outlineAnswer, outlineRows } from "./bot-outline.ts";
 import { cacheScreenshot } from "./bot-screenshot.ts";
 import { rotaAnswer, rotaRows, tableAnswer, tableRows } from "./bot-tables.ts";
@@ -72,6 +72,7 @@ import { chartPicture } from "./files.ts";
 // isn't a workbook (F-651).
 // `artifact-word` instead adds an answer with Word documents: a report, one with tracked changes, a
 // comment, a text box and a chart, and one that isn't a document (F-650).
+// `artifact-compare-long` instead adds two one-line logs at the comparison's bound (F-638).
 // `artifact-compare` instead adds answers with the same-named notes three times, a packing list
 // and a long camp log (`bot-compare.ts`), for "Compare with…" in the reader (F-638).
 // `artifact-turned` instead adds an answer with a PDF of turned pages and a page of two-point
@@ -95,6 +96,7 @@ export const BOT_FILE_SCENES = [
   "artifact-picture",
   "artifact-turned",
   "artifact-compare",
+  "artifact-compare-long",
 ] as const;
 export type BotFileScene = (typeof BOT_FILE_SCENES)[number];
 
@@ -985,6 +987,7 @@ export function botFileScene(
     ...(scene === "artifact-picture" ? pictureRows(start) : []),
     ...(scene === "artifact-turned" ? turnedRows(start) : []),
     ...(scene === "artifact-compare" ? compareRows(start, attachment) : []),
+    ...(scene === "artifact-compare-long" ? longRows(start, attachment) : []),
   ];
   const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
   const transcript = base.transcripts[OPEN_TASK]!;
@@ -1009,6 +1012,7 @@ export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
   const kind =
     kindAnswer(command.artifactId) ??
     compareAnswer(command.artifactId) ??
+    longAnswer(command.artifactId) ??
     readAnswer(command.artifactId) ??
     outlineAnswer(command.artifactId) ??
     wordAnswer(command.artifactId) ??
