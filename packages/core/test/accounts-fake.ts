@@ -128,13 +128,13 @@ export class AccountsGateway {
   readonly typed: unknown[] = [];
   /** Fail the next `config.patch` with this message. */
   failPatch: string | null = null;
-  /** Answer `agents.update` but list the bot without the picture, as a gateway that dropped it. */
+  /** Take a picture but list the bot without it, as a gateway that dropped it. */
   keepNoPicture = false;
   /** The gateway's identity (`gateway.identity.get`); empty for a gateway that names none. */
   identity = "gateway-a";
   /** An answer to `gateway.identity.get` the test settles when it chooses. */
   identityReply: Promise<unknown> | null = null;
-  /** Fail `agents.list` once an `agents.update` has been taken. */
+  /** Fail `agents.list` once an `agents.update` or a picture has been taken. */
   failListAfterUpdate = false;
   /** The default bot's picker (`models.list {agentId}`) is answered once this settles. */
   holdPicker: Promise<void> | null = null;
@@ -280,6 +280,33 @@ export class AccountsGateway {
       }
       this.updated = true;
       return { ok: true, agentId };
+    };
+    // The bots plugin's picture method (plugins/clawtrate-bots/lib/picture.js): the picture in the
+    // bot's settings only, while they hold the one the person saw (`expected`). No file is touched.
+    g.handlers["clawtrate-bots.picture.set"] = (params) => {
+      const {
+        bot: botId,
+        expected,
+        avatar,
+      } = params as {
+        bot: string;
+        expected: string | null;
+        avatar: string;
+      };
+      const refused = (reason: string) =>
+        new GatewayError({
+          code: "INVALID_REQUEST",
+          message: `refused: ${reason}`,
+          details: { reason },
+        });
+      const bot = this.bots.find((each) => each.id === botId);
+      if (!bot) throw refused("bot");
+      const now = bot.avatar?.trim() || null;
+      if ((now === null ? null : sha256Hex(utf8Bytes(now))) !== expected)
+        throw refused("picture-changed");
+      if (!this.keepNoPicture) bot.avatar = avatar;
+      this.updated = true;
+      return { bot: bot.id, avatar: sha256Hex(utf8Bytes(avatar)) };
     };
     g.handlers["config.get"] = () => ({
       config: JSON.parse(JSON.stringify(this.config)) as Json,

@@ -3,6 +3,7 @@ import {
   createStore,
   firstChoice,
   initialState,
+  pictureDigest,
   pictureWithChoice,
   PictureSaveRefused,
   renamedElsewhere,
@@ -214,6 +215,7 @@ it("F-037: the picker opens on the saved outfit, keeps accessories through a fam
     botId: ui.bot.id,
     stamp: { gatewayId, target },
     avatar: expect.any(String),
+    expected: pictureDigest(ui.bot.avatarUrl),
   });
   expect(choiceFromPicture(cmd.avatar)).toEqual({
     family: "shellfolk",

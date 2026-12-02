@@ -118,6 +118,14 @@ import {
 } from "@openclaw/gateway-client/browser";
 import { isKeepablePicture } from "./avatar.ts";
 import {
+  PICTURE_METHOD,
+  PICTURE_READ_MS,
+  PICTURE_READS,
+  PICTURE_REFUSED,
+  pictureRefusal,
+} from "./bot-picture.ts";
+import { answerLost } from "./task-actions.ts";
+import {
   allowAddition,
   allowRemoval,
   botModelRef,
@@ -3344,20 +3352,22 @@ export class AccountsEngine {
   }
 
   /**
-   * Change a bot's picture (bots.md section 8), in this order: check access
-   * and the picture, `agents.update` with it, the bot list read again, and a
-   * comparison. `confirmed` is whether that list shows the picture sent.
+   * Change a bot's picture (bots.md section 8; `bot-picture.ts`), in this order: check access
+   * and the picture, `clawtrate-bots.picture.set` with it and `expected`, the digest of the
+   * picture Edit picture showed, the bot list read again, and a comparison. `confirmed` is
+   * whether that list shows the picture sent. A refusal is said in the person's words.
    */
   async setBotPicture(
     botId: string,
     avatar: string,
+    expected: string | null,
     binding?: WriteBinding,
   ): Promise<{ confirmed: boolean }> {
     let dispatched = false;
     try {
       return await this.boundTo(
         binding,
-        (ctx) => this.writePicture(ctx, botId, avatar),
+        (ctx) => this.writePicture(ctx, botId, avatar, expected),
         () => {
           dispatched = true;
         },
@@ -3372,30 +3382,45 @@ export class AccountsEngine {
     ctx: AccountsContext,
     botId: string,
     avatar: string,
+    expected: string | null,
   ): Promise<{ confirmed: boolean }> {
     this.requireAdmin("Changing a bot's picture");
     if (!isKeepablePicture(avatar)) throw new Error("That picture can't be kept.");
     try {
-      await ctx.request("agents.update", { agentId: botId, avatar });
+      await ctx.request(PICTURE_METHOD, { bot: botId, expected, avatar });
     } catch (error) {
-      // Both denials happen before publication. A later config failure can follow a workspace write.
-      const code = error instanceof GatewayProtocolRequestError && asRecord(error.details)?.code;
+      // Each of these is a refusal before anything is written: the plugin's own (its reason said
+      // in the person's words), a gateway without the method, a missing scope, or never sent.
+      const said = pictureRefusal(error);
+      if (said !== null) {
+        // The list read again, so the pane shows the picture it was changed to.
+        if (said === PICTURE_REFUSED["picture-changed"]) await ctx.refreshBots().catch(() => null);
+        throw new PictureSaveRefused(new Error(said, { cause: error }));
+      }
       if (
         (error instanceof GatewayProtocolRequestError &&
           error.gatewayCode === "FORBIDDEN" &&
-          (code === "MISSING_SCOPE" || code === "UPLOADS_DISABLED")) ||
+          asRecord(error.details)?.code === "MISSING_SCOPE") ||
         (error instanceof Error && error.name === "NotSentError")
       )
         throw new PictureSaveRefused(error);
-      throw error;
+      // Sent and unanswered: it may be saved, so the list read below says whether it shows it.
+      if (error instanceof WriteRetired || !answerLost(error)) throw error;
     }
     // The gateway took the picture. A list that can't be read now leaves it unconfirmed, not unsaved.
-    try {
-      await ctx.refreshBots();
-    } catch {
-      return { confirmed: false };
+    // Each OpenClaw after 2026.10.6 applies its written settings up to a second or two later, so
+    // a list that doesn't show the picture yet is read again a few times before it is unconfirmed.
+    for (let read = 1; ; read += 1) {
+      try {
+        await ctx.refreshBots();
+      } catch {
+        return { confirmed: false };
+      }
+      if (ctx.bots().find((bot) => bot.id === botId)?.avatarUrl === avatar)
+        return { confirmed: true };
+      if (read >= PICTURE_READS) return { confirmed: false };
+      await new Promise<void>((resolve) => setTimeout(resolve, PICTURE_READ_MS * 2 ** (read - 1)));
     }
-    return { confirmed: ctx.bots().find((bot) => bot.id === botId)?.avatarUrl === avatar };
   }
 
   /**
