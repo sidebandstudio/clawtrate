@@ -14,11 +14,14 @@ import { describe, expect, it } from "vitest";
 import {
   changedWords,
   compareChoices,
+  COMPARE_LIMITS,
   compareTexts,
   countWords,
+  editScript,
   folded,
   foldWords,
   FOLD_CONTEXT,
+  MAX_LINE_WORDS,
   visibleText,
   type Row,
 } from "../src/work/compare.ts";
@@ -33,6 +36,9 @@ import { wrapFromStored, wrapsFirst, wrapToStore } from "../src/work/reader-find
 
 const lines = (count: number, word = "line") =>
   Array.from({ length: count }, (_, at) => `${word} ${at + 1}`).join("\n");
+/** `count` lines of `length` signs each, every sign a piece of the line's words. */
+const signs = (sign: string, count: number, length = 380) =>
+  Array.from({ length: count }, () => sign.repeat(length)).join("\n");
 const compared = (first: string, second: string) => {
   const result = compareTexts(first, second);
   if (result.status !== "compared") throw new Error(`not compared: ${result.status}`);
@@ -126,6 +132,52 @@ describe("#1370 F-638: two text files compared line by line", () => {
     expect(COMPARE_WORDS.tooDifferent).toBe(
       "These files are too different to compare line by line.",
     );
+  });
+
+  it("F-638: when the words inside changed lines spend the comparison's steps, it stops and says the files are too different, not a comparison with lines left unmarked", () => {
+    expect(380).toBeLessThan(MAX_LINE_WORDS);
+    // One pair of 380 signs against 380 others takes well within the steps; twelve take more.
+    const budget = { left: MAX_COMPARE_WORK };
+    changedWords("+".repeat(380), "-".repeat(380), budget);
+    const pair = MAX_COMPARE_WORK - budget.left;
+    expect(pair).toBeLessThan(MAX_COMPARE_WORK / 6);
+    expect(12 * pair).toBeGreaterThan(MAX_COMPARE_WORK);
+    expect(compareTexts(signs("+", 12), signs("-", 12))).toEqual({ status: "too-different" });
+    // One pair is compared, each line marked as changed throughout.
+    const one = compared(signs("+", 1), signs("-", 1));
+    expect(one.rows.map((row) => (row.kind === "same" ? null : row.parts))).toEqual([
+      [{ text: "+".repeat(380), changed: true }],
+      [{ text: "-".repeat(380), changed: true }],
+    ]);
+  });
+
+  it("F-638: the steps run out only past them: a comparison that takes exactly its steps marks every pair, one step fewer is too different, and fewer than the lines take stops before any word", () => {
+    const lineBudget = { left: MAX_COMPARE_WORK };
+    editScript([0, 0, 0], [1, 1, 1], lineBudget);
+    const wordBudget = { left: MAX_COMPARE_WORK };
+    changedWords("+".repeat(40), "-".repeat(40), wordBudget);
+    const forLines = MAX_COMPARE_WORK - lineBudget.left;
+    const steps = forLines + 3 * (MAX_COMPARE_WORK - wordBudget.left);
+    const at = (work: number) =>
+      compareTexts(signs("+", 3, 40), signs("-", 3, 40), { ...COMPARE_LIMITS, work });
+    const exact = at(steps);
+    if (exact.status !== "compared") throw new Error(exact.status);
+    expect(exact.rows.map((row) => row.kind !== "same" && row.parts !== null)).toEqual(
+      Array(6).fill(true),
+    );
+    expect(at(steps - 1)).toEqual({ status: "too-different" });
+    expect(at(forLines - 1)).toEqual({ status: "too-different" });
+  });
+
+  it("F-638: a line past MAX_LINE_WORDS is marked whole and takes none of the steps, and past MAX_COMPARE_MARKS no more words are matched, so neither makes the files too different", () => {
+    const long = compared(signs("+", 12, MAX_LINE_WORDS + 1), signs("-", 12, MAX_LINE_WORDS + 1));
+    expect(long.rows.map((row) => row.kind !== "same" && row.parts)).toEqual(Array(24).fill(null));
+    expect(long.marksCut).toBe(false);
+    // The twelve pairs that spend the steps, with marks for one pair: the rest marked whole.
+    const cut = compareTexts(signs("+", 12), signs("-", 12), { ...COMPARE_LIMITS, marks: 2 });
+    if (cut.status !== "compared") throw new Error(cut.status);
+    expect(cut.marksCut).toBe(true);
+    expect(cut.rows.filter((row) => row.kind !== "same" && row.parts)).toHaveLength(2);
   });
 
   it("F-638: text that looks like markup stays text: drawn as written, never as elements", () => {

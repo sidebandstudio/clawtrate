@@ -184,7 +184,8 @@ export function changedWords(
 
 /**
  * The two texts compared line by line. The same text says so; past the lines or characters of
- * `limits` (both texts together) nothing is compared; past its steps the comparison stops.
+ * `limits` (both texts together) nothing is compared; past its steps, on the lines or the words
+ * inside them, the comparison stops.
  */
 export function compareTexts(
   first: string,
@@ -230,6 +231,8 @@ export function compareTexts(
       const was = out[pair] as Extract<Row, { kind: "removed" }>;
       const now = into[pair] as Extract<Row, { kind: "added" }>;
       const words = changedWords(was.text, now.text, budget);
+      // The words spent the steps the lines share: too different, as past them on the lines.
+      if (budget.left < 0) return { status: "too-different" };
       if (!words) continue;
       const pieces = words.removed.length + words.added.length;
       if (marks + pieces > limits.marks) {
