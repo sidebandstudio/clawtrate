@@ -176,17 +176,27 @@ function NewBot({
   const plan = currentRead ? accountPlan(accounts, draft.account) : null;
   const creation = same ? accounts.creation : null;
   const partial = creation?.status === "partial" ? creation : null;
+  // Finish and a check after an uncertain Create use the original creation plan.
+  const canGoBack = !partial && !creation?.uncertain;
   const foot = newBotFoot(creation, working, problem === "create", admin && !!plan && hasJob);
   const live = () => {
     const now = client.store.get().connection;
     return active.current && now.status === "connected" && now.canAdmin && sameStamp(stamp, now);
   };
-  const showCreated = (botId: string, name: string, automatic = false) => {
+  const submitted = draft.submittedJob;
+  const retainedSubmission =
+    submitted &&
+    submitted.gatewayId === stamp.gatewayId &&
+    submitted.name === creation?.name &&
+    (submitted.botId === null || submitted.botId === creation.botId)
+      ? submitted
+      : null;
+  const showCreated = (botId: string, name: string, job: string | undefined, automatic = false) => {
     if (handledCreation.current) return;
     handledCreation.current = true;
     void send({ type: "dismissBotCreation" }).catch(() => {});
     announce(`Created ${redact(name)}`);
-    onCreated(botId, newBotSetup(botId, draft.job, stamp, automatic));
+    onCreated(botId, job ? newBotSetup(botId, job, stamp, automatic) : undefined);
   };
   useEffect(() => {
     // Core keeps a settled creation across a reconnect to the same gateway.
@@ -198,11 +208,11 @@ function NewBot({
       creation.botId &&
       bots.some((bot) => bot.id === creation.botId)
     ) {
-      showCreated(creation.botId, creation.name);
+      showCreated(creation.botId, creation.name, retainedSubmission?.text);
     }
   });
   const changeStep = (step: NewBotDraft["step"]) => {
-    if (foot.busy) return;
+    if (foot.busy || (step === "look" && !canGoBack)) return;
     if (step === "account" && !hasJob) {
       setJobMissing(true);
       const field = jobField.current;
@@ -219,7 +229,13 @@ function NewBot({
     if (!pending.current && !foot.busy) onClose();
   };
   const create = async (finish?: string) => {
-    if (pending.current || !live() || (finish === undefined && (foot.disabled || !plan))) return;
+    if (
+      !live() ||
+      stamp.gatewayId === null ||
+      pending.current ||
+      (finish === undefined && (foot.disabled || !plan))
+    )
+      return;
     pending.current = true;
     setWorking(true);
     setProblem(null);
@@ -238,19 +254,31 @@ function NewBot({
         if (!live()) return;
       }
       announce("Creating the bot");
+      const resuming = finish !== undefined || creation?.uncertain;
+      const submission = resuming
+        ? retainedSubmission
+        : { text: cleanJob(draft.job), gatewayId: stamp.gatewayId, name, botId: null };
+      if (!resuming) setDraft({ submittedJob: submission });
       const result = finish
         ? await send({ type: "finishBot", botId: finish, stamp })
         : await send({
             type: "createBot",
             name: draft.name.trim(),
-            job: cleanJob(draft.job),
+            job: submission?.text ?? cleanJob(draft.job),
             avatar,
             ...plan!,
             stamp,
           });
       const now = client.store.get().connection;
-      if (active.current && sameStamp(stamp, now) && result.missing.length === 0) {
-        showCreated(result.botId, name, finish === undefined);
+      if (active.current && sameStamp(stamp, now)) {
+        if (result.missing.length === 0)
+          showCreated(
+            result.botId,
+            submission?.name ?? name,
+            submission?.text,
+            finish === undefined,
+          );
+        else if (submission) setDraft({ submittedJob: { ...submission, botId: result.botId } });
       }
     } catch {
       if (live()) {
@@ -318,7 +346,7 @@ function NewBot({
       >
         <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
           <View style={{ flexDirection: "row", gap: 12, alignItems: "center", padding: 16 }}>
-            {onAccount && !foot.busy && (
+            {onAccount && !foot.busy && canGoBack && (
               <RoundButton label="Back" testID="new-bot-back" onPress={() => changeStep("look")}>
                 <BackIcon color={c.text} />
               </RoundButton>
@@ -508,6 +536,7 @@ function NewBot({
                       {redact(partial.error ?? "")}
                     </Txt>
                     <Button
+                      testID="new-bot-finish"
                       label={`Finish ${redact(partial.name)}`}
                       variant="primary"
                       large
@@ -520,7 +549,14 @@ function NewBot({
                           label={`Open ${redact(partial.name)} as it is`}
                           disabled={foot.busy}
                           onPress={() => {
-                            if (live()) showCreated(partial.botId!, partial.name);
+                            if (live())
+                              showCreated(
+                                partial.botId!,
+                                partial.name,
+                                partial.missing.includes("job")
+                                  ? undefined
+                                  : retainedSubmission?.text,
+                              );
                           }}
                         />
                       )}

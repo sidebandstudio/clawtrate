@@ -1396,13 +1396,8 @@ export function Chat({
       </View>
     );
   } else if (rows.length === 0) {
-    const name = redact(bot.name);
     body =
-      setupAsk?.state === "unasked" ? (
-        <Empty title={notAskedWords(name)} body={null}>
-          <Button label={askWords(name)} disabled={!writes} onPress={setupAsk.ask} />
-        </Empty>
-      ) : (
+      setupAsk?.state === "unasked" ? null : (
         <Empty title={W.emptyTitle} body={redact(emptyBody(bot.name, task.isMain))} />
       );
   } else {
@@ -1703,6 +1698,16 @@ export function Chat({
             <TaskLine title={task.isMain ? bot.name : task.title} />
           </View>
           {body}
+          {setupAsk?.state === "unasked" && (
+            <Empty title={notAskedWords(redact(bot.name))} body={null}>
+              <Button
+                testID="ask-to-set-up"
+                label={askWords(redact(bot.name))}
+                disabled={!online || !writes || !taskOpen}
+                onPress={setupAsk.ask}
+              />
+            </Empty>
+          )}
         </ScrollView>
         {!atEnd && contentHeight > viewHeight && (
           <JumpToLatest
