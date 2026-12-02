@@ -1403,6 +1403,41 @@ describe("touching and holding a message on iPhone (#54)", () => {
     expect(textOf(one(drawn, "thread-outgoing"))).toBe("Keep my draft");
   });
 
+  it("F-067: a bot reply with two text blocks counts once and replies without IDs stay separate", async () => {
+    const delivery = { replyToId: "b1" };
+    const { client } = await opened({
+      rows: [
+        ...HISTORY,
+        {
+          role: "assistant",
+          __openclaw: { id: "report", runId: "one-run" },
+          openclawDelivery: delivery,
+          content: [
+            { type: "text", text: "The first volume is full." },
+            { type: "text", text: "The second volume has room." },
+          ],
+        },
+        ...["Checking the backup.", "The backup is complete."].map((content) => ({
+          role: "assistant",
+          __openclaw: { runId: "one-run" },
+          openclawDelivery: delivery,
+          content,
+        })),
+      ],
+    });
+    const drawn = await draw(client);
+    const count = one(drawn, "thread-count-link");
+    expect(count.props.accessibilityLabel).toBe("3 replies");
+    await press(count);
+    expect(textOf(one(drawn, "reply-thread"))).toContain("3 replies");
+    expect(all(drawn, "thread-reply").map(textOf)).toEqual([
+      "The first volume is full.",
+      "The second volume has room.",
+      "Checking the backup.",
+      "The backup is complete.",
+    ]);
+  });
+
   it("F-067: a reply on its way opens on a file-only parent and counts only once the gateway accepts it", async () => {
     const { client, gateway, transcript } = await opened({ rows: [sentRow("m1", "", [NOTES])] });
     const ack = deferred<unknown>();

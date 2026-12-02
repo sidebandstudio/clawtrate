@@ -22,6 +22,7 @@ export const replyCount = (count: number) => (count === 1 ? "1 reply" : `${count
 
 export function replyThreads(items: TranscriptItem[], outbox: OutgoingMessage[]) {
   const threads = new Map<string, ReplyThread>();
+  const countedReplyIds = new Map<string, Set<string>>();
   function thread(id: string) {
     let found = threads.get(id);
     if (!found) {
@@ -35,6 +36,13 @@ export function replyThreads(items: TranscriptItem[], outbox: OutgoingMessage[])
     if (parentId) {
       const target = thread(parentId);
       target.replies.push(row);
+      // A gateway row can supply several bubbles. Without its ID, each reference stands alone.
+      if (id) {
+        const counted = countedReplyIds.get(parentId);
+        if (counted?.has(id)) return;
+        if (counted) counted.add(id);
+        else countedReplyIds.set(parentId, new Set([id]));
+      }
       target.count++;
     }
   }
