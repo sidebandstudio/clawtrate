@@ -253,21 +253,21 @@ export function useAskAboutThis({
   );
 
   // ⌘L with the selection in the reader: here it quotes, before the window's ⌘L would paste it.
-  // In a table with selected cells it is the table's (`TableView.tsx`), which quotes the cells:
-  // this listener hears the key first, so it leaves it.
+  // A key in the reader's body is heard on the document, once the body's own handlers have had
+  // it: a table whose selected cells make a passage quotes them and takes the key
+  // (`TableView.tsx`).
   useEffect(() => {
     const body = bodyRef.current;
     if (!body || !shown) return;
     const onKey = (event: KeyboardEvent) => {
       if (!command(event) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "l")
         return;
-      const target = event.target;
-      if (target instanceof Element && target.closest("table[data-selecting]")) return;
+      if (event.defaultPrevented || !body.contains(event.target as Node | null)) return;
       event.preventDefault();
       ask(shown.quote);
     };
-    body.addEventListener("keydown", onKey);
-    return () => body.removeEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
   }, [bodyRef, shown, ask]);
 
   // At the bound, the sentence that says so stands where the action was.
