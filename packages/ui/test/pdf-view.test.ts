@@ -27,8 +27,6 @@ import {
   pageAt,
   pageAsked,
   beyondWords,
-  headPdfControls,
-  zoomAnchor,
   pageLayout,
   pagesNear,
   pageTop,

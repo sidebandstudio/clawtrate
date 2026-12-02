@@ -83,12 +83,6 @@ async function stripRest(page: Page) {
   await page.waitForTimeout(200);
 }
 
-/** Open the head's "More" menu. */
-const more = async (page: Page) => {
-  await reader(page).getByTestId("reader-more").click();
-  return page.getByRole("menu", { name: "More actions" });
-};
-
 for (const size of [WIDE, PHONE]) {
   test.describe(`pdf viewer ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
