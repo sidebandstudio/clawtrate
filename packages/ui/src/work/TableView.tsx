@@ -233,7 +233,7 @@ export function TableView({
     setSaid(next ? `${rangeWords(next)} selected` : "");
   };
 
-  const write = async (copied: string, done: string, html?: string) => {
+  const write = async (copied: string, done: string, html?: string | null) => {
     const result = await copyText(copied, html);
     setSaid(result === "copied" ? done : "Couldn't copy.");
   };

@@ -24,20 +24,23 @@ function copyWithSelection(text: string): boolean {
 /** A copy of both forms through the page's own copy event, where the async clipboard isn't. */
 function copyWithEvent(text: string, html: string): boolean {
   if (typeof document === "undefined") return false;
-  const put = (event: ClipboardEvent) => {
+  // Copied only if this listener put both forms: a copy the page wasn't given leaves nothing.
+  let put = false;
+  const take = (event: ClipboardEvent) => {
     if (!event.clipboardData) return;
     event.clipboardData.setData("text/plain", text);
     event.clipboardData.setData("text/html", html);
     event.preventDefault();
     event.stopImmediatePropagation();
+    put = true;
   };
-  document.addEventListener("copy", put, { capture: true });
+  document.addEventListener("copy", take, { capture: true });
   try {
-    return document.execCommand("copy");
+    return document.execCommand("copy") && put;
   } catch {
     return false;
   } finally {
-    document.removeEventListener("copy", put, { capture: true });
+    document.removeEventListener("copy", take, { capture: true });
   }
 }
 

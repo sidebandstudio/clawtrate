@@ -1,4 +1,4 @@
-// What a person copies from rendered Markdown pastes with its form (#1370), read off the clipboard
+// What a person copies from rendered Markdown pastes with its form (#1370, F-641), read off the clipboard
 // as a pasting app reads it: the reader head's Copy of a Markdown file in Preview, a selection
 // in the pane and in a bot's message, and cells of a table, each giving its plain text as ever
 // and beside it a clean HTML form, never the app's colours, fonts or classes. The scenes are
@@ -68,7 +68,7 @@ async function openFile(page: Page, scene: string, name: string, body: string) {
 test.describe("copy keeps its form", () => {
   test.use({ ...contextFor(WIDE, "dark"), permissions: ["clipboard-read", "clipboard-write"] });
 
-  test("#1370: the head's Copy of a Markdown file in Preview gives its text as ever and its clean form; in Source, its text alone", async ({
+  test("F-641: the head's Copy of a Markdown file in Preview gives its text as ever and its clean form; in Source, its text alone", async ({
     page,
   }) => {
     await openFile(page, "artifact-pane", "disk-report.md", "markdown");
@@ -87,7 +87,7 @@ test.describe("copy keeps its form", () => {
     expect(await clipboard(page)).toEqual({ "text/plain": source });
   });
 
-  test("#1370: a selection of rendered Markdown in the pane gives the browser's own text and the selected part's clean form", async ({
+  test("F-641: a selection of rendered Markdown in the pane gives the browser's own text and the selected part's clean form", async ({
     page,
   }) => {
     await openFile(page, "artifact-pane", "disk-report.md", "markdown");
@@ -116,7 +116,7 @@ test.describe("copy keeps its form", () => {
     expect(html(part)).toBe("<p>volume is <strong>82%</strong></p>");
   });
 
-  test("#1370: a selection in a bot's message gives its clean form, a diagram as its source and a code block without its line numbers", async ({
+  test("F-641: a selection in a bot's message gives its clean form, a diagram as its source and a code block without its line numbers", async ({
     page,
   }) => {
     await openFixture(page, `scene=artifact-diagram&${OTTO_DISK}&panel=closed`, "dark");
@@ -134,7 +134,7 @@ test.describe("copy keeps its form", () => {
     expect(form).not.toMatch(/Source|Open larger|Sequence diagram between/);
   });
 
-  test("#1370: what isn't a plain kind never reaches the clean form: a script, a style, a handler, pictures, a frame, a bad address, a nested table, a direction control", async ({
+  test("F-641: what isn't a plain kind never reaches the clean form: a script, a style, a handler, pictures, a frame, a bad address, a nested table, a direction control", async ({
     page,
   }) => {
     await openFixture(page, `scene=artifact-diagram&${OTTO_DISK}&panel=closed`, "dark");
@@ -169,7 +169,7 @@ test.describe("copy keeps its form", () => {
     );
   });
 
-  test("#1370: cells copied are their tab-separated text as ever and a table beside it", async ({
+  test("F-636 F-641: cells copied are their tab-separated text as ever and a table beside it", async ({
     page,
   }) => {
     await openFile(page, "artifact-table", "trail-log.csv", "table");
@@ -194,5 +194,117 @@ test.describe("copy keeps its form", () => {
     expect(html(copied)).toBe(
       `<table><tbody>${rows.map((row) => `<tr>${row.map((each) => `<td>${each}</td>`).join("")}</tr>`).join("")}</tbody></table>`,
     );
+  });
+});
+
+/**
+ * What a copy puts on the clipboard, and that it is exactly what the browser itself puts there
+ * for the same copy, with no listener of the app's own hearing it.
+ */
+async function asTheBrowser(page: Page, act: () => Promise<void>) {
+  const before = () => page.evaluate(() => navigator.clipboard.writeText("before the copy"));
+  await before();
+  await page.evaluate(() => {
+    const leave = (event: Event) => event.stopImmediatePropagation();
+    window.addEventListener("copy", leave, { capture: true, once: true });
+  });
+  await act();
+  const theBrowsers = await clipboard(page);
+  await before();
+  await act();
+  const copied = await clipboard(page);
+  expect(copied).toEqual(theBrowsers);
+  return copied;
+}
+
+test.describe("the clean copy does nothing anywhere else", () => {
+  test.use({ ...contextFor(WIDE, "dark"), permissions: ["clipboard-read", "clipboard-write"] });
+
+  test("F-641: copying in the message field is the browser's own", async ({ page }) => {
+    await openFixture(
+      page,
+      `scene=artifact-diagram&${OTTO_DISK}&panel=closed&access=write`,
+      "dark",
+    );
+    // The message's diagram drawn first, so each copy is of the same page.
+    await expect(
+      page.locator(".msg-unit .md").filter({ hasText: "Like this:" }).locator(".md-diagram img"),
+    ).toBeVisible();
+    const field = page.getByTestId("composer-input");
+    await field.fill("Make it **bold** and `short`");
+    // Rendered Markdown in a message selected too: the field's own copy still wins.
+    await selectAll(page.locator(".msg-unit .md").filter({ hasText: "Like this:" }));
+    await field.selectText();
+    const copied = await asTheBrowser(page, () => page.keyboard.press("ControlOrMeta+C"));
+    expect(copied["text/plain"]).toBe("Make it **bold** and `short`");
+    // The field keeping focus while a message's Markdown is selected: still the browser's copy.
+    await field.focus();
+    await selectAll(page.locator(".msg-unit .md").filter({ hasText: "Like this:" }));
+    await expect(field).toBeFocused();
+    const kept = await asTheBrowser(page, () => page.keyboard.press("ControlOrMeta+C"));
+    expect(kept["text/html"] ?? "").not.toMatch(/^<p>Like this:<\/p><pre>/);
+  });
+
+  test("F-641: copying in a settings field is the browser's own", async ({ page }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`, "dark");
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "OpenClaw", exact: true }).click();
+    await settings.getByRole("tab", { name: "All OpenClaw settings" }).click();
+    const field = settings.getByRole("textbox").first();
+    await expect(field).toBeVisible();
+    await field.fill("Otto, home server");
+    await field.selectText();
+    const copied = await asTheBrowser(page, () => page.keyboard.press("ControlOrMeta+C"));
+    expect(copied["text/plain"]).toBe("Otto, home server");
+  });
+
+  test("F-641: a selection in Source view and a code block's own Copy are as they were", async ({
+    page,
+  }) => {
+    await openFile(page, "artifact-pane", "disk-report.md", "markdown");
+    await reader(page).getByRole("tab", { name: "Source" }).click();
+    await selectAll(reader(page).locator(".code-view"));
+    const source = await asTheBrowser(page, () => page.keyboard.press("ControlOrMeta+C"));
+    expect(source["text/plain"]).toContain("# Disk report");
+    // A reply's code block, by its own Copy: the code alone, as ever.
+    await openFixture(page, `scene=bot-pages&${OTTO_DISK}&panel=closed`, "dark");
+    const block = page.getByTestId("reply-code");
+    await block.scrollIntoViewIfNeeded();
+    const code = await asTheBrowser(page, async () => {
+      await block.getByRole("button", { name: "Copy the code" }).click();
+      await expect(page.getByTestId("announcer")).toHaveText("Copied");
+    });
+    expect(Object.keys(code)).toEqual(["text/plain"]);
+    expect(code["text/plain"]).toContain("for leg in legs(STOPS, parts=3):");
+  });
+
+  test("F-641: a selection inside Markdown that isn't shown is never read", async ({ page }) => {
+    // A file's Preview, hidden behind its comparison while that is open, and still drawn.
+    await openFixture(page, `scene=artifact-compare&${OTTO_DISK}&panel=closed`, "dark");
+    const opener = page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText("trail-notes.md", { exact: true }) })
+      .nth(1)
+      .locator(".bot-file-open");
+    await opener.scrollIntoViewIfNeeded();
+    await opener.click();
+    await expect(reader(page)).toHaveAttribute("data-body", "markdown");
+    const md = reader(page).locator(".reader-body .md");
+    await expect(md).toBeVisible();
+    const compare = reader(page).getByTestId("reader-compare");
+    if (await compare.isVisible()) await compare.click();
+    else {
+      await reader(page).getByTestId("reader-more").click();
+      await page.getByRole("menuitem", { name: "Compare with…" }).click();
+    }
+    await reader(page).locator(".compare-choice").nth(1).click();
+    await expect(reader(page).getByTestId("compare")).toBeVisible();
+    await expect(md).toBeHidden();
+    await expect(md).toHaveCount(1);
+    await selectAll(md);
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    const copied = await asTheBrowser(page, () => page.keyboard.press("ControlOrMeta+C"));
+    expect(copied["text/html"] ?? "").not.toMatch(/^<h1>/);
   });
 });

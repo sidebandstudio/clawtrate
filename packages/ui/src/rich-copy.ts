@@ -8,7 +8,7 @@
 // picture becomes its text alternative, a diagram its source as code. A character that would turn
 // the direction of what follows is written as its code (`⟨U+202E⟩`), as the app shows it.
 
-import { MAX_PREVIEW_CHARS } from "@clawtrate/core";
+import { MAX_COPY_HTML_CHARS, MAX_PREVIEW_CHARS } from "@clawtrate/core";
 import type { Nodes, Parent, Root } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
@@ -20,6 +20,9 @@ import { shownText } from "./work/chart.ts";
  * preview. Past it, a copy is its plain text alone, which is the whole of it.
  */
 export const MAX_RICH_COPY_CHARS = MAX_PREVIEW_CHARS;
+
+/** A clean form as built, or null when it is longer than one copy carries (`MAX_COPY_HTML_CHARS`). */
+const carried = (html: string): string | null => (html.length > MAX_COPY_HTML_CHARS ? null : html);
 
 /** Text as HTML character data, a direction-turning character written as its code. */
 const textOf = (text: string) =>
@@ -130,7 +133,7 @@ export function htmlOfMarkdown(markdown: string): string | null {
     extensions: [gfm()],
     mdastExtensions: [gfmFromMarkdown()],
   });
-  return fromNode(tree);
+  return carried(fromNode(tree));
 }
 
 // From a selection of what the reader drew -----------------------------------------------------
@@ -310,7 +313,7 @@ export function htmlOfSelection(
     const kind = KINDS[holder.tagName.toUpperCase()];
     if (kind && kind !== "code") html = tag(kind, html);
   }
-  return html;
+  return carried(html);
 }
 
 // From a table's cells ---------------------------------------------------------------------
@@ -318,13 +321,15 @@ export function htmlOfSelection(
 /** A cell's text in the clean form: its line breaks kept. */
 const cellOf = (cell: string) => textOf(cell).replace(/\r\n|\r|\n/g, "<br>");
 
-/** Cells as a table, a heading row first when there is one. */
-export function htmlTable(head: string[] | null, rows: string[][]): string {
+/** Cells as a table, a heading row first when there is one; null past `MAX_COPY_HTML_CHARS`. */
+export function htmlTable(head: string[] | null, rows: string[][]): string | null {
   const row = (cells: string[], cell: "th" | "td") =>
     tag("tr", cells.map((each) => tag(cell, cellOf(each))).join(""));
-  return tag(
-    "table",
-    (head ? tag("thead", row(head, "th")) : "") +
-      tag("tbody", rows.map((each) => row(each, "td")).join("")),
+  return carried(
+    tag(
+      "table",
+      (head ? tag("thead", row(head, "th")) : "") +
+        tag("tbody", rows.map((each) => row(each, "td")).join("")),
+    ),
   );
 }

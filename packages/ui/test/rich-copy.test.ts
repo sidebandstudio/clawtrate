@@ -1,8 +1,9 @@
-// What a person copies from rendered Markdown pastes with its form (#1370): the clean HTML form
+// What a person copies from rendered Markdown pastes with its form (#1370, F-641): the clean HTML form
 // built from the parsed Markdown and from a table's cells, a fixed list of plain kinds and
 // nothing else; its bound; and the clipboard given both forms, or the plain text exactly as ever.
 // A selection's form is built from what the reader drew, so a browser proves it
 // (visual/copy-keeps-its-form.visual.spec.ts).
+import { MAX_COPY_HTML_CHARS } from "@clawtrate/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { copyText } from "../src/clipboard.ts";
 import {
@@ -52,7 +53,7 @@ const HOSTILE = [
 ].join("\n");
 
 describe("a Markdown file's clean form", () => {
-  it("#1370: it is the plain kinds alone: no script, style, handler, picture, frame or address but a checked web one", () => {
+  it("F-641: it is the plain kinds alone: no script, style, handler, picture, frame or address but a checked web one", () => {
     expect(htmlOfMarkdown(HOSTILE)).toBe(
       [
         "<h1>Disk report</h1>",
@@ -81,7 +82,7 @@ describe("a Markdown file's clean form", () => {
     );
   });
 
-  it("#1370: headings, lists in order with their start, nested ones, tight and loose items, and code by its language", () => {
+  it("F-641: headings, lists in order with their start, nested ones, tight and loose items, and code by its language", () => {
     expect(htmlOfMarkdown("## Two\n\n###### Six")).toBe("<h2>Two</h2><h6>Six</h6>");
     expect(htmlOfMarkdown("3. three\n4. four")).toBe(
       '<ol start="3"><li>three</li><li>four</li></ol>',
@@ -97,7 +98,7 @@ describe("a Markdown file's clean form", () => {
     );
   });
 
-  it("#1370: a link keeps only a whole http or https address, with no user name or password", () => {
+  it("F-641: a link keeps only a whole http or https address, with no user name or password", () => {
     expect(webAddress("https://example.com/x")).toBe("https://example.com/x");
     expect(webAddress("http://example.org")).toBe("http://example.org/");
     for (const each of [
@@ -117,7 +118,7 @@ describe("a Markdown file's clean form", () => {
     );
   });
 
-  it("#1370: past the length the preview is parsed at, there is no clean form and a copy is its whole plain text", () => {
+  it("F-641: past the length the preview is parsed at, there is no clean form and a copy is its whole plain text", () => {
     const at = "a".repeat(MAX_RICH_COPY_CHARS);
     expect(htmlOfMarkdown(at)).toBe(`<p>${at}</p>`);
     expect(htmlOfMarkdown(`${at}b`)).toBeNull();
@@ -125,8 +126,23 @@ describe("a Markdown file's clean form", () => {
   });
 });
 
+describe("the clean form's own bound", () => {
+  it("F-641: a clean form longer than one copy carries is none, and the copy is its plain text", () => {
+    // A table of one cell is 48 characters of markup around the cell's text.
+    const at = "a".repeat(MAX_COPY_HTML_CHARS - 48);
+    expect(htmlTable(null, [[at]])).toHaveLength(MAX_COPY_HTML_CHARS);
+    expect(htmlTable(null, [[`${at}a`]])).toBeNull();
+    // A table of many small cells: its source within what is read, its form past what is carried.
+    const rows = Array.from({ length: 56_000 }, () => "|a|").join("\n");
+    const source = `|h|\n|-|\n${rows}`;
+    expect(source.length).toBeLessThan(MAX_RICH_COPY_CHARS);
+    expect(htmlOfMarkdown(source)).toBeNull();
+    expect(htmlOfMarkdown(`|h|\n|-|\n${rows.slice(0, 4 * 1_000)}`)).toMatch(/^<table>/);
+  });
+});
+
 describe("a table's cells' clean form", () => {
-  it("#1370: cells copied are a table beside their tab-separated text, a heading row when the copy has one", () => {
+  it("F-636 F-641: cells copied are a table beside their tab-separated text, a heading row when the copy has one", () => {
     expect(
       htmlTable(null, [
         ["Boards", "2"],
@@ -170,7 +186,7 @@ describe("the clipboard", () => {
     return given;
   }
 
-  it("#1370: a copy without a clean form is its plain text alone, exactly as ever", async () => {
+  it("F-641: a copy without a clean form is its plain text alone, exactly as ever", async () => {
     const given = stand();
     expect(await copyText("# Disk report\n\nThe volume")).toBe("copied");
     expect(given).toEqual({ text: "# Disk report\n\nThe volume" });
@@ -179,7 +195,52 @@ describe("the clipboard", () => {
     expect(none).toEqual({ text: "plain" });
   });
 
-  it("#1370: with a clean form, both go: the plain text unchanged, the HTML beside it", async () => {
+  it("F-641: when the write with both forms rejects, the plain text still lands, as ever", async () => {
+    const given = stand();
+    vi.stubGlobal("navigator", {
+      clipboard: {
+        writeText: async (text: string) => void (given.text = text),
+        write: async () => {
+          throw new DOMException("refused", "NotAllowedError");
+        },
+      },
+    });
+    expect(await copyText("# Disk report", "<h1>Disk report</h1>")).toBe("copied");
+    expect(given).toEqual({ text: "# Disk report" });
+  });
+
+  it("F-641: a copy event the page's listener never heard leaves nothing taken as copied", async () => {
+    const given = stand();
+    // A page whose copy runs but never reaches the listener (a copy to another document, say).
+    vi.stubGlobal("document", {
+      addEventListener() {},
+      removeEventListener() {},
+      execCommand: () => true,
+    });
+    expect(await copyText("# Disk report", "<h1>Disk report</h1>")).toBe("copied");
+    expect(Object.keys(given.items!).sort()).toEqual(["text/html", "text/plain"]);
+    // Heard, it is the copy: both forms in the event's own data, nothing else written.
+    const data: Record<string, string> = {};
+    const heard = stand();
+    let listener: ((event: unknown) => void) | null = null;
+    vi.stubGlobal("document", {
+      addEventListener: (_: string, each: (event: unknown) => void) => (listener = each),
+      removeEventListener() {},
+      execCommand: () => {
+        listener?.({
+          clipboardData: { setData: (type: string, value: string) => (data[type] = value) },
+          preventDefault() {},
+          stopImmediatePropagation() {},
+        });
+        return true;
+      },
+    });
+    expect(await copyText("# Disk report", "<h1>Disk report</h1>")).toBe("copied");
+    expect(data).toEqual({ "text/plain": "# Disk report", "text/html": "<h1>Disk report</h1>" });
+    expect(heard).toEqual({});
+  });
+
+  it("F-641: with a clean form, both go: the plain text unchanged, the HTML beside it", async () => {
     const given = stand();
     expect(await copyText("# Disk report", "<h1>Disk report</h1>")).toBe("copied");
     expect(given.text).toBeUndefined();

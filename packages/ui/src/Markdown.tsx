@@ -115,24 +115,33 @@ const components: Components = {
 /**
  * A selection copied from rendered Markdown, wholly inside one: its plain text as the browser
  * would give it, and beside it the selected part's clean form (`rich-copy.ts`), never the page's
- * own markup with its colours, fonts and classes. A selection reaching past it is left alone.
- * Heard on the document, whatever has focus: the browser sends a copy to the focused element,
- * which needn't be the Markdown that is selected.
+ * own markup with its colours, fonts and classes. Heard on the document, since the browser sends
+ * a copy to the focused element, which needn't be the Markdown that is selected; so it does
+ * nothing anywhere else: a selection reaching past the Markdown, Markdown not shown (a closed
+ * pane's, a hidden view's), and any copy while a field has focus or is the copy's target, are
+ * the browser's own.
  */
 function copyClean(event: ClipboardEvent) {
   if (event.defaultPrevented || !event.clipboardData) return;
+  if (editable(event.target) || editable(document.activeElement)) return;
   const selection = window.getSelection();
   if (!selection || selection.rangeCount !== 1 || selection.isCollapsed) return;
   const range = selection.getRangeAt(0);
   const at = range.commonAncestorContainer;
   const md = (at instanceof Element ? at : at.parentElement)?.closest(".md");
-  if (!md) return;
+  if (!md || !md.checkVisibility()) return;
   const plain = plainOfSelection(selection);
   const html = htmlOfSelection(range.cloneContents(), plain, { at, root: md });
   event.preventDefault();
   event.clipboardData.setData("text/plain", plain);
   if (html !== null) event.clipboardData.setData("text/html", html);
 }
+
+/** A field a person types in: its own copy is the browser's. */
+const editable = (node: EventTarget | null) =>
+  node instanceof Element &&
+  node.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !==
+    null;
 
 let listening = false;
 /** The one listener for copies of rendered Markdown, set when the first is drawn. */

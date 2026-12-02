@@ -599,6 +599,11 @@ export const MAX_TABLE_ROWS = 500;
 export const MAX_TABLE_COLUMNS = 50;
 /** The most cells one copy from a table takes, a range or the rows shown: past them nothing is copied. */
 export const MAX_COPY_CELLS = 50_000;
+/**
+ * The longest clean HTML form one copy from rendered Markdown or a table carries beside its text,
+ * in characters: past it, the copy is its plain text alone.
+ */
+export const MAX_COPY_HTML_CHARS = 1_048_576;
 /** The deepest nesting of a handed-over JSON file the pane formats; deeper, it shows its source. */
 export const MAX_JSON_NESTING = 64;
 /** The most of a task's handed-over files the Files tab lists ("Sent in chat"), newest first. */
