@@ -141,6 +141,7 @@ import {
   scrollTo,
   see,
   shoot,
+  simctlRead,
   stampPattern,
   steps,
   still,
@@ -5188,6 +5189,132 @@ describe("the iOS app", () => {
       await front.close();
     }
   });
+
+  if (process.env.CLAWTRATE_IOS_DEVICE_TYPE === "iPhone SE (3rd generation)") {
+    it("F-059: on iPhone SE at the largest text size, the task title and confirmed context counts fit together", async () => {
+      const { key, title } = await gatewayTask("otto", "Backup schedule");
+      onTestFinished(async () => {
+        await gatewayCall("sessions.delete", { key, deleteTranscript: true });
+      });
+      await gatewayCall("chat.send", {
+        sessionKey: key,
+        message: "Please reply in plain text.",
+        idempotencyKey: key,
+      });
+      const reported = await until(
+        "the completed task and both context counts on the gateway",
+        async () => {
+          const row = (await sessions()).find((session) => session.key === key);
+          if (
+            row?.hasActiveRun ||
+            row?.status === "running" ||
+            !row?.totalTokens ||
+            !row.contextTokens
+          )
+            return null;
+          return {
+            label: row.label,
+            used: row.totalTokens,
+            window: row.contextTokens,
+            fresh: row.totalTokensFresh,
+          };
+        },
+        FIRST_RUN_S * 1000,
+      );
+      expect(reported.label).toBe(title);
+      const used = reported.used.toLocaleString("en-US");
+      const window = reported.window.toLocaleString("en-US");
+      const words = `Context: ${reported.fresh === false ? "about " : ""}${used} of ${window} tokens`;
+      console.log("F-059 sessions.list", JSON.stringify(reported));
+
+      const heading = { id: "task-line", text: lit(title) };
+      const headerTop: Step[] = [
+        scrollTo(heading, "UP", LARGEST_TEXT_SCROLL_MS),
+        // A title behind the floating controls can already satisfy scrollUntilVisible.
+        { swipe: { start: "50%,35%", end: "50%,70%", duration: 450 } },
+        still,
+      ];
+      const headerFrames = async () => {
+        const at = await layout();
+        return {
+          title: at.get("task-line")?.[0],
+          context: at.get("task-context")?.[0],
+          view: at.get("transcript")?.[0],
+          pill: at.get("title-pill")?.[0],
+          back: at.get("back")?.[0],
+          stamp: at.get("stamp")?.[0],
+        };
+      };
+      const front = await protectedFront(Number(new URL(env.gateway).port));
+      const largest = "accessibility-extra-extra-extra-large";
+      try {
+        await pairArrangementPhone(front.url);
+        await steps("context-se-open", [
+          waitFor({ id: "bot-otto" }, 120_000),
+          ...tapUntilShown({ id: "bot-otto" }, { id: "conversation-tasks" }, "open Otto"),
+          tap({ id: "conversation-tasks" }),
+          waitFor({ id: `task-${lit(key)}` }),
+          tap({ id: `task-${lit(key)}` }),
+          waitFor({ id: "transcript" }),
+          ...headerTop,
+          see(heading),
+          waitFor({ id: "task-context", text: lit(words) }),
+        ]);
+        const regular = await headerFrames();
+        expect(simctlRead(["ui", env.device, "content_size"]).trim()).toBe("large");
+        console.log("F-059 regular frames", JSON.stringify(regular));
+
+        textSize(largest);
+        const shots: Array<{
+          appearance: string;
+          size: string;
+          style: string;
+          frames: Awaited<ReturnType<typeof headerFrames>>;
+        }> = [];
+        try {
+          await steps("context-se-largest", headerTop);
+        } finally {
+          // Keep the device images even if a clipped title defeats the scroll or a bounds check.
+          await shoot("task-context-se-ax5", async (appearance) => {
+            const size = simctlRead(["ui", env.device, "content_size"]).trim();
+            const style = simctlRead(["ui", env.device, "appearance"]).trim();
+            const frames = await headerFrames();
+            console.log(
+              "F-059 captured frames",
+              JSON.stringify({ appearance, size, style, frames }),
+            );
+            shots.push({ appearance, size, style, frames });
+          });
+        }
+        expect(shots).toHaveLength(2);
+        for (const { appearance, size, style, frames } of shots) {
+          expect(size).toBe(largest);
+          expect(style).toBe(appearance);
+          expect(frames.title?.text).toBe(title);
+          expect(frames.context?.text).toBe(words);
+          const view = frames.view!;
+          expect(view.x2 - view.x1).toBe(375);
+          for (const id of ["title", "context"] as const) {
+            const box = frames[id]!;
+            const baseline = regular[id]!;
+            expect(box.y2 - box.y1).toBeGreaterThan(1.5 * (baseline.y2 - baseline.y1));
+            expect(box.x1).toBeGreaterThanOrEqual(view.x1);
+            expect(box.x2).toBeLessThanOrEqual(view.x2);
+            expect(box.y1).toBeGreaterThanOrEqual(view.y1);
+            expect(box.y2).toBeLessThanOrEqual(view.y2);
+          }
+          expect(frames.title!.y1).toBeGreaterThanOrEqual(
+            Math.max(frames.back!.y2, frames.pill!.y2),
+          );
+          expect(frames.context!.y1).toBeGreaterThanOrEqual(frames.title!.y2 - 1);
+          if (frames.stamp) expect(frames.stamp.y1).toBeGreaterThanOrEqual(frames.context!.y2 - 1);
+        }
+      } finally {
+        textSize("large");
+        await front.close();
+      }
+    });
+  }
 
   it("F-044 F-045: on iPhone, a chat's model change appears once and the next run records the chosen model", async () => {
     const { key } = await gatewayTask("otto", "Chat model");

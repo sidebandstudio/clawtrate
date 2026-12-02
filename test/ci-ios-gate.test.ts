@@ -182,6 +182,7 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
       "if: inputs.check",
       "CHECK: ${{ inputs.check }}",
       `job: \${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '[1, 2, 3, 4, 5, 6]' || '[1, 2, 3, 4, 5, 6, "duo"]')) }}`,
+      "startsWith(needs.resolve.outputs.check, 'F-059: on iPhone SE')",
       "if: matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622')",
       "if: needs.resolve.outputs.check",
       "CHECK: ${{ needs.resolve.outputs.check }}",
@@ -239,7 +240,12 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     );
     // Resolve selects the device before Vitest lists the checks for it. The selection
     // step only writes fixed values and probes the runner's inventory.
-    expect(steps[one - 2]!.run).toBe("pnpm install --frozen-lockfile");
+    expect(steps[one - 3]!.run).toBe("pnpm install --frozen-lockfile");
+    expect(steps[one - 2]).toEqual({
+      name: "Select iPhone SE for the context layout check",
+      if: "startsWith(needs.resolve.outputs.check, 'F-059: on iPhone SE')",
+      run: 'echo "CLAWTRATE_IOS_DEVICE_TYPE=iPhone SE (3rd generation)" >> "$GITHUB_ENV"',
+    });
     expect(steps[one - 1]).toEqual({
       name: "Select iPhone Duo on iOS 27.1",
       if: "matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622')",

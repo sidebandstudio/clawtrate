@@ -3938,14 +3938,18 @@ export async function deadPort(): Promise<number> {
  * A screenshot is evidence for the report, never an assertion; the wait after
  * changing the appearance only lets the screen redraw.
  */
-export async function shoot(name: string) {
+export async function shoot(
+  name: string,
+  afterShot?: (appearance: "light" | "dark") => Promise<void>,
+) {
   const dir = process.env.CLAWTRATE_IOS_SHOTS;
   if (!dir) return;
   mkdirSync(dir, { recursive: true });
-  for (const appearance of ["light", "dark"]) {
+  for (const appearance of ["light", "dark"] as const) {
     simctl("ui", env.device, "appearance", appearance);
     await new Promise((resolve) => setTimeout(resolve, 1500));
     screenshot(join(dir, `${name}-${appearance}.png`));
+    await afterShot?.(appearance);
   }
   simctl("ui", env.device, "appearance", "light");
   await new Promise((resolve) => setTimeout(resolve, 1000));
