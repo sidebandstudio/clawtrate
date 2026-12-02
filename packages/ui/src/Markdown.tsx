@@ -1,7 +1,8 @@
-import { Component, lazy, memo, Suspense, type ReactNode } from "react";
+import { Component, lazy, memo, Suspense, useEffect, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ReplyCodeBlock } from "./work/CodeBlock.tsx";
+import { htmlOfSelection, plainOfSelection } from "./rich-copy.ts";
 import { MERMAID_WORDS } from "./work/mermaid/words.ts";
 
 // A diagram's reader, loaded only when a document has one (F-639).
@@ -111,8 +112,41 @@ const components: Components = {
   img: ({ alt }) => <span>{alt ? `[image: ${alt}]` : "[image]"}</span>,
 };
 
+/**
+ * A selection copied from rendered Markdown, wholly inside one: its plain text as the browser
+ * would give it, and beside it the selected part's clean form (`rich-copy.ts`), never the page's
+ * own markup with its colours, fonts and classes. A selection reaching past it is left alone.
+ * Heard on the document, whatever has focus: the browser sends a copy to the focused element,
+ * which needn't be the Markdown that is selected.
+ */
+function copyClean(event: ClipboardEvent) {
+  if (event.defaultPrevented || !event.clipboardData) return;
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount !== 1 || selection.isCollapsed) return;
+  const range = selection.getRangeAt(0);
+  const at = range.commonAncestorContainer;
+  const md = (at instanceof Element ? at : at.parentElement)?.closest(".md");
+  if (!md) return;
+  const plain = plainOfSelection(selection);
+  const html = htmlOfSelection(range.cloneContents(), plain, { at, root: md });
+  event.preventDefault();
+  event.clipboardData.setData("text/plain", plain);
+  if (html !== null) event.clipboardData.setData("text/html", html);
+}
+
+let listening = false;
+/** The one listener for copies of rendered Markdown, set when the first is drawn. */
+function useCleanCopy() {
+  useEffect(() => {
+    if (listening) return;
+    listening = true;
+    document.addEventListener("copy", copyClean);
+  }, []);
+}
+
 /** Model output rendered as GitHub-flavored markdown. Raw HTML is not rendered. */
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
+  useCleanCopy();
   return (
     <div className="md">
       <ReactMarkdown

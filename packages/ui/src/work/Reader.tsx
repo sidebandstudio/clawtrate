@@ -18,6 +18,7 @@ import {
 } from "@clawtrate/core";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { copyText, selectContents } from "../clipboard.ts";
+import { htmlOfMarkdown } from "../rich-copy.ts";
 import { clockTime, stampTime } from "../format.ts";
 import { BackIcon, CopyIcon, DownloadIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
@@ -236,7 +237,9 @@ export function Reader({
 
   const copy = async () => {
     if (!shown?.text) return;
-    const result = await copyText(shown.text);
+    // A Markdown file in Preview: its clean form beside its text, so a paste keeps its form.
+    const html = isMarkdown(name) && current === "preview" ? htmlOfMarkdown(shown.text) : null;
+    const result = await copyText(shown.text, html);
     if (result === "copied") {
       setActionNote(null);
       announce(`Copied ${name}`);

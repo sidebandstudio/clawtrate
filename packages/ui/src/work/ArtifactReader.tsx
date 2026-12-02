@@ -28,6 +28,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { copyText, selectContents } from "../clipboard.ts";
+import { htmlOfMarkdown } from "../rich-copy.ts";
 import { stampTime } from "../format.ts";
 import { OpenablePicture, type PicturePlace } from "../PictureViewer.tsx";
 import { reopenedView } from "../zoom.ts";
@@ -466,7 +467,10 @@ export function ArtifactReader({
 
   const copy = async () => {
     if (content?.text == null) return;
-    const result = await copyText(content.text);
+    // A Markdown file in Preview: its clean form beside its text, so a paste keeps its form.
+    const html =
+      content.body === "markdown" && view === "preview" ? htmlOfMarkdown(content.text) : null;
+    const result = await copyText(content.text, html);
     if (result === "copied") {
       setActionNote(null);
       announce(`Copied ${file.name}`);
