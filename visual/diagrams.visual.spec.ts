@@ -1,13 +1,33 @@
 // A sequence diagram written in Markdown (F-639), drawn by the app's own reader in a worker: in a
 // bot's message and in a report opened in the Work pane, its source behind "Source", a kind the
 // app doesn't draw yet and one that doesn't read shown as their source with one sentence, and the
-// diagram opened larger. Dark at 1440 and phone width, the report also light. The scene is
+// diagram opened larger. A wide one is drawn whole, with a named Open larger beside its Source
+// when that makes its words small. Dark at 1440 and phone width, the pipeline also at 320, the
+// report also light. The scene is
 // `artifact-diagram` (apps/desktop/src/fixture/bot-files.ts); its diagrams are made up.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
+const NARROW = { name: "320", width: 320, height: 568, phone: true };
+/** A drawn diagram's named control, which says which diagram it opens. */
+const larger = (scope: ReturnType<Page["locator"]>) =>
+  scope.getByRole("button", { name: /^Open larger: / });
+
+/** That a diagram is whole in its block: none of it off the edge, nothing to scroll sideways. */
+async function whole(chart: ReturnType<Page["locator"]>) {
+  const fit = await chart.evaluate((figure: HTMLElement) => {
+    const img = figure.querySelector("img")!.getBoundingClientRect();
+    const box = figure.getBoundingClientRect();
+    return {
+      inside: img.left >= box.left - 0.5 && img.right <= box.right + 0.5,
+      scrolls: figure.scrollWidth > figure.clientWidth + 1,
+      onPage: img.right <= document.documentElement.clientWidth + 0.5,
+    };
+  });
+  expect(fit).toEqual({ inside: true, scrolls: false, onPage: true });
+}
 const REPORT = "deploy-report.md";
 const SIGN_IN = "Sequence diagram between Person, App and Gateway";
 const DEPLOY = "Sequence diagram between Build server, Registry and Home server";
@@ -81,6 +101,7 @@ for (const size of [WIDE, PHONE]) {
         await drawnCharts
           .nth(at)
           .evaluate((chart) => chart.scrollIntoView({ block: "center", inline: "nearest" }));
+        await whole(drawnCharts.nth(at));
         await rest(page);
         await expect(page).toHaveScreenshot(`diagram-flow-${name}-dark-${size.name}.png`);
       });
@@ -139,6 +160,55 @@ for (const size of [WIDE, PHONE]) {
   });
 }
 
+test.describe("diagrams 320", () => {
+  test.use(contextFor(NARROW, "dark"));
+
+  test("F-639: a wide flowchart is whole at 320, with its Open larger named beside Source", async ({
+    page,
+  }) => {
+    await open(page);
+    const charts = await flowcharts(page);
+    const pipeline = charts.nth(1);
+    await pipeline.evaluate((chart) =>
+      chart.scrollIntoView({ block: "center", inline: "nearest" }),
+    );
+    await whole(pipeline);
+    await expect(larger(pipeline)).toBeVisible();
+    await expect(larger(pipeline)).toHaveText("Open larger");
+    await rest(page);
+    await expect(page).toHaveScreenshot("diagram-flow-pipeline-dark-320.png");
+  });
+});
+
+test.describe("diagrams whole", () => {
+  for (const size of [WIDE, PHONE, NARROW])
+    test.describe(size.name, () => {
+      test.use(contextFor(size, "dark"));
+
+      test(`F-639: every diagram is whole at ${size.name}, and Open larger is named only where its words are drawn small`, async ({
+        page,
+      }) => {
+        await open(page);
+        // In the message, then the three charts in the pane, then the report's.
+        const message = page.locator(".msg-unit .md-diagram");
+        await expect(message).toHaveCount(1);
+        await whole(message);
+        const charts = await flowcharts(page);
+        for (let at = 0; at < 3; at += 1) await whole(charts.nth(at));
+        const scale = (chart: ReturnType<Page["locator"]>) =>
+          chart.evaluate((figure: HTMLElement) => {
+            const img = figure.querySelector("img") as HTMLImageElement;
+            return img.getBoundingClientRect().width / img.naturalWidth;
+          });
+        for (const chart of [message, charts.nth(0), charts.nth(1), charts.nth(2)])
+          await expect(larger(chart)).toHaveCount((await scale(chart)) * 14 < 12 ? 1 : 0);
+        // The decision fits at its own size everywhere: no control. The pipeline never does.
+        await expect(larger(charts.nth(0))).toHaveCount(0);
+        await expect(larger(charts.nth(1))).toHaveCount(1);
+      });
+    });
+});
+
 test.describe("diagrams light", () => {
   test.use(contextFor(WIDE, "light"));
 
@@ -147,6 +217,58 @@ test.describe("diagrams light", () => {
     await report(page);
     await rest(page);
     await expect(page).toHaveScreenshot("diagram-report-light-1440.png");
+  });
+});
+
+test.describe("diagrams on a phone", () => {
+  test.use(contextFor(PHONE, "dark"));
+
+  test("F-639: Open larger opens the pipeline by keyboard and by touch, and Close gives focus back to it", async ({
+    page,
+  }) => {
+    await open(page);
+    const pipeline = (await flowcharts(page)).nth(1);
+    const control = larger(pipeline);
+    await control.focus();
+    await page.keyboard.press("Enter");
+    const view = page.getByTestId("picture-viewer");
+    await expect(view).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(view).toHaveCount(0);
+    await expect(control).toBeFocused();
+    await page.keyboard.press(" ");
+    await expect(view).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(control).toBeFocused();
+    await control.tap();
+    await expect(view).toBeVisible();
+    await page.getByRole("button", { name: "Close", exact: true }).tap();
+    await expect(view).toHaveCount(0);
+    await expect(control).toBeFocused();
+  });
+
+  test("F-639: the large view keeps its zoom through a redraw: the same view, still at actual size", async ({
+    page,
+  }) => {
+    await open(page);
+    const pipeline = (await flowcharts(page)).nth(1);
+    await larger(pipeline).click();
+    const view = page.getByTestId("picture-viewer");
+    await expect(view).toBeVisible();
+    const level = view.locator(".picture-zoom-level");
+    const fit = await level.textContent();
+    await view.getByRole("button", { name: "Actual size", exact: true }).click();
+    await expect(level).toHaveText("100%");
+    expect(fit).not.toBe("100%");
+    await view.evaluate((node) => ((node as unknown as { kept: boolean }).kept = true));
+    // The theme changes while it is open: the block draws again in the new colours.
+    await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
+    await page.waitForTimeout(800);
+    expect(await view.evaluate((node) => (node as unknown as { kept?: boolean }).kept)).toBe(true);
+    await expect(level).toHaveText("100%");
+    await page.keyboard.press("Escape");
+    await expect(view).toHaveCount(0);
+    await expect(larger(pipeline)).toBeFocused();
   });
 });
 

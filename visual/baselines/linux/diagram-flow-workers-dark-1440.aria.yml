@@ -127,6 +127,7 @@
       - button "Flowchart of Source, Tests, Image, Registry and Server and others":
         - img "Flowchart of Source, Tests, Image, Registry and Server and others"
       - group: Source
+      - 'button "Open larger: Flowchart of Source, Tests, Image, Registry and Server and others"': Open larger
     - paragraph: "How the workers share the queue:"
     - figure:
       - button "Flowchart of Queue, Worker 1, Worker 2, Done? and Store result and others":
