@@ -130,8 +130,15 @@ function copyClean(event: ClipboardEvent) {
   const at = range.commonAncestorContainer;
   const md = (at instanceof Element ? at : at.parentElement)?.closest(".md");
   if (!md || !md.checkVisibility()) return;
-  const plain = plainOfSelection(selection);
-  const html = htmlOfSelection(range.cloneContents(), plain, { at, root: md });
+  let plain: string;
+  let html: string | null;
+  try {
+    plain = plainOfSelection(selection);
+    html = htmlOfSelection(range.cloneContents(), plain, { range, root: md });
+  } catch {
+    // Anything here failing leaves the copy the browser's own.
+    return;
+  }
   event.preventDefault();
   event.clipboardData.setData("text/plain", plain);
   if (html !== null) event.clipboardData.setData("text/html", html);

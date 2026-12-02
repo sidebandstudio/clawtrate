@@ -6,6 +6,7 @@
 import { MAX_COPY_HTML_CHARS } from "@clawtrate/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { copyText } from "../src/clipboard.ts";
+import type * as Chart from "../src/work/chart.ts";
 import {
   htmlOfMarkdown,
   htmlOfSelection,
@@ -13,6 +14,19 @@ import {
   MAX_RICH_COPY_CHARS,
   webAddress,
 } from "../src/rich-copy.ts";
+
+/** Whether building a clean form fails: every path writes its text through the same step. */
+const failing = vi.hoisted(() => ({ on: false }));
+vi.mock("../src/work/chart.ts", async (actual) => {
+  const chart = await actual<typeof Chart>();
+  return {
+    ...chart,
+    shownText: (text: string) => {
+      if (failing.on) throw new RangeError("Maximum call stack size exceeded");
+      return chart.shownText(text);
+    },
+  };
+});
 
 /** A report with every plain kind, and every hostile thing a bot's Markdown can hold. */
 const HOSTILE = [
@@ -98,6 +112,24 @@ describe("a Markdown file's clean form", () => {
     );
   });
 
+  it("F-641: an ordered list keeps its start, 0 too, and a reference link its definition's address, checked as any link's", () => {
+    expect(htmlOfMarkdown("0. zero\n1. one")).toBe('<ol start="0"><li>zero</li><li>one</li></ol>');
+    expect(
+      htmlOfMarkdown(
+        [
+          "[site][s], [run][r], [same] and ![chart][s]",
+          "",
+          "[s]: https://example.com/a",
+          "[r]: javascript:alert(1)",
+          "[same]: https://example.org/one",
+          "[same]: https://example.org/two",
+        ].join("\n"),
+      ),
+    ).toBe(
+      '<p><a href="https://example.com/a">site</a>, run, <a href="https://example.org/one">same</a> and chart</p>',
+    );
+  });
+
   it("F-641: a link keeps only a whole http or https address, with no user name or password", () => {
     expect(webAddress("https://example.com/x")).toBe("https://example.com/x");
     expect(webAddress("http://example.org")).toBe("http://example.org/");
@@ -123,6 +155,21 @@ describe("a Markdown file's clean form", () => {
     expect(htmlOfMarkdown(at)).toBe(`<p>${at}</p>`);
     expect(htmlOfMarkdown(`${at}b`)).toBeNull();
     expect(htmlOfSelection({} as DocumentFragment, `${at}b`)).toBeNull();
+  });
+});
+
+describe("a Markdown file nested deeper than the preview draws", () => {
+  it("F-641: has no clean form, found before it is parsed, and copies its text", async () => {
+    // Parsed, 10,000 quotation markers throw; 5,000 list markers take seconds, then throw.
+    for (const deep of ["> ".repeat(10_000) + "x", "- ".repeat(5_000) + "x"]) {
+      const began = performance.now();
+      expect(htmlOfMarkdown(deep)).toBeNull();
+      expect(performance.now() - began).toBeLessThan(1_000);
+    }
+    // At the preview's own bound, the form is built.
+    expect(htmlOfMarkdown(`${"> ".repeat(32)}x`)).toBe(
+      `${"<blockquote>".repeat(32)}<p>x</p>${"</blockquote>".repeat(32)}`,
+    );
   });
 });
 
@@ -238,6 +285,33 @@ describe("the clipboard", () => {
     expect(await copyText("# Disk report", "<h1>Disk report</h1>")).toBe("copied");
     expect(data).toEqual({ "text/plain": "# Disk report", "text/html": "<h1>Disk report</h1>" });
     expect(heard).toEqual({});
+  });
+
+  describe("when building a clean form fails", () => {
+    afterEach(() => void (failing.on = false));
+
+    it("F-641: in each of its paths, the form is none and the copy is its plain text", async () => {
+      failing.on = true;
+      // The head's Copy of a Markdown file in Preview.
+      const file = stand();
+      expect(await copyText("# Disk report", htmlOfMarkdown("# Disk report"))).toBe("copied");
+      expect(file).toEqual({ text: "# Disk report" });
+      // A selection of rendered Markdown: its text, as the page's copy of it gives it.
+      const text = { nodeType: 3, textContent: "Disk report", parentNode: null };
+      const fragment = { nodeType: 11, firstChild: text, childNodes: [text] };
+      expect(htmlOfSelection(fragment as unknown as DocumentFragment, "Disk report")).toBeNull();
+      // A table's cells.
+      const cells = stand();
+      expect(await copyText("Boards\t2", htmlTable(null, [["Boards", "2"]]))).toBe("copied");
+      expect(cells).toEqual({ text: "Boards\t2" });
+    });
+  });
+
+  it("F-641: a file nested past what the preview draws copies its text from the head's Copy", async () => {
+    const deep = "> ".repeat(10_000) + "x";
+    const given = stand();
+    expect(await copyText(deep, htmlOfMarkdown(deep))).toBe("copied");
+    expect(given).toEqual({ text: deep });
   });
 
   it("F-641: with a clean form, both go: the plain text unchanged, the HTML beside it", async () => {

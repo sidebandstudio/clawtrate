@@ -8,11 +8,12 @@
 // picture becomes its text alternative, a diagram its source as code. A character that would turn
 // the direction of what follows is written as its code (`⟨U+202E⟩`), as the app shows it.
 
-import { MAX_COPY_HTML_CHARS, MAX_PREVIEW_CHARS } from "@clawtrate/core";
+import { MAX_COPY_HTML_CHARS, MAX_MARKDOWN_NESTING, MAX_PREVIEW_CHARS } from "@clawtrate/core";
 import type { Nodes, Parent, Root } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
+import { nestingOf } from "./work/artifact.ts";
 import { shownText } from "./work/chart.ts";
 
 /**
@@ -21,8 +22,18 @@ import { shownText } from "./work/chart.ts";
  */
 export const MAX_RICH_COPY_CHARS = MAX_PREVIEW_CHARS;
 
-/** A clean form as built, or null when it is longer than one copy carries (`MAX_COPY_HTML_CHARS`). */
-const carried = (html: string): string | null => (html.length > MAX_COPY_HTML_CHARS ? null : html);
+/**
+ * A clean form as built, or null when building it fails or it is longer than one copy carries
+ * (`MAX_COPY_HTML_CHARS`): a copy is then its plain text alone, as ever. Copy never fails for it.
+ */
+function built(build: () => string): string | null {
+  try {
+    const html = build();
+    return html.length > MAX_COPY_HTML_CHARS ? null : html;
+  } catch {
+    return null;
+  }
+}
 
 /** Text as HTML character data, a direction-turning character written as its code. */
 const textOf = (text: string) =>
@@ -47,10 +58,29 @@ export function webAddress(href: string | null | undefined): string | null {
 }
 
 const tag = (name: string, inner: string) => `<${name}>${inner}</${name}>`;
+/** An ordered list's opening, its first number kept unless it is the usual 1. */
+const listOpen = (start: number) =>
+  Number.isSafeInteger(start) && start !== 1 ? `<ol start="${start}">` : "<ol>";
 const link = (href: string | null, inner: string) =>
   href ? `<a href="${textOf(href)}">${inner}</a>` : inner;
 
 // From the parsed Markdown -----------------------------------------------------------------
+
+/** The addresses the file's definitions give its reference links, while its form is built. */
+let addresses: ReadonlyMap<string, string> = new Map();
+
+/** Each definition's address by its identifier, the first of each as the reader takes it. */
+function definitionsOf(tree: Root): Map<string, string> {
+  const found = new Map<string, string>();
+  const stack: Nodes[] = [tree];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (node.type === "definition") {
+      if (!found.has(node.identifier)) found.set(node.identifier, node.url);
+    } else if ("children" in node) stack.push(...[...node.children].reverse());
+  }
+  return found;
+}
 
 const childrenOf = (node: Parent, tight = false): string =>
   node.children.map((child) => fromNode(child, tight)).join("");
@@ -78,12 +108,8 @@ function fromNode(node: Nodes, tight = false): string {
     case "code":
       return tag("pre", tag("code", textOf(node.value)));
     case "list": {
-      const start =
-        node.ordered && Number.isSafeInteger(node.start) && node.start !== 1
-          ? ` start="${node.start}"`
-          : "";
-      const name = node.ordered ? "ol" : "ul";
-      return `<${name}${start}>${node.children.map((item) => fromNode(item, !node.spread)).join("")}</${name}>`;
+      const items = node.children.map((item) => fromNode(item, !node.spread)).join("");
+      return node.ordered ? `${listOpen(node.start ?? 1)}${items}</ol>` : tag("ul", items);
     }
     case "listItem": {
       const box = node.checked === true ? "[x] " : node.checked === false ? "[ ] " : "";
@@ -111,8 +137,9 @@ function fromNode(node: Nodes, tight = false): string {
     case "image":
     case "imageReference":
       return node.alt ? textOf(node.alt) : "";
+    // A reference link's address is its definition's, checked as any link's.
     case "linkReference":
-      return childrenOf(node);
+      return link(webAddress(addresses.get(node.identifier)), childrenOf(node));
     case "footnoteReference":
       return textOf(`[${node.label ?? node.identifier}]`);
     case "footnoteDefinition":
@@ -126,14 +153,26 @@ function fromNode(node: Nodes, tight = false): string {
   }
 }
 
-/** A Markdown text's clean form, or null past `MAX_RICH_COPY_CHARS`. */
+/**
+ * A Markdown text's clean form, or null past `MAX_RICH_COPY_CHARS`, or nested deeper than the
+ * preview draws (`MAX_MARKDOWN_NESTING`, counted before anything is parsed: parsing such a text
+ * can take seconds, then fail), or when building it fails.
+ */
 export function htmlOfMarkdown(markdown: string): string | null {
   if (markdown.length > MAX_RICH_COPY_CHARS) return null;
-  const tree: Root = fromMarkdown(markdown, {
-    extensions: [gfm()],
-    mdastExtensions: [gfmFromMarkdown()],
+  if (nestingOf(markdown) > MAX_MARKDOWN_NESTING) return null;
+  return built(() => {
+    const tree: Root = fromMarkdown(markdown, {
+      extensions: [gfm()],
+      mdastExtensions: [gfmFromMarkdown()],
+    });
+    addresses = definitionsOf(tree);
+    try {
+      return fromNode(tree);
+    } finally {
+      addresses = new Map();
+    }
   });
-  return carried(fromNode(tree));
 }
 
 // From a selection of what the reader drew -----------------------------------------------------
@@ -260,11 +299,25 @@ function fromDom(node: Node, inCell = false): string {
   if (!kind) return inner();
   if (kind === "td" || kind === "th")
     return tag(kind, [...node.childNodes].map((child) => fromDom(child, true)).join(""));
-  if (kind === "ol") {
-    const start = Number(node.getAttribute("start"));
-    return `<ol${Number.isSafeInteger(start) && start > 1 ? ` start="${start}"` : ""}>${inner()}</ol>`;
-  }
+  if (kind === "ol") return `${listOpen(startOf(node))}${inner()}</ol>`;
   return tag(kind, inner());
+}
+
+/** An ordered list's first number, as its `start` gives it. */
+function startOf(list: Element): number {
+  const value = list.getAttribute("start")?.trim() ?? "";
+  return /^-?\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : 1;
+}
+
+/** The number of an ordered list's item that holds `node`: the list's start, counted on. */
+function numberOf(list: Element, node: Node): number {
+  let number = startOf(list);
+  for (const item of list.children) {
+    if (item.tagName.toUpperCase() !== "LI") continue;
+    if (item.contains(node)) return number;
+    number += 1;
+  }
+  return startOf(list);
 }
 
 /**
@@ -295,25 +348,49 @@ export function plainOfSelection(selection: Selection): string {
 
 /**
  * A selected part of rendered Markdown's clean form: its plain kinds as the reader drew them,
- * or null past `MAX_RICH_COPY_CHARS` of plain text.
+ * or null past `MAX_RICH_COPY_CHARS` of plain text, or when building it fails. `within`: the
+ * selection's range in the page and the rendered Markdown's box.
  */
 export function htmlOfSelection(
   fragment: DocumentFragment,
   plain: string,
-  within?: { at: Node; root: Node },
+  within?: { range: Range; root: Node },
 ): string | null {
   if (plain.length > MAX_RICH_COPY_CHARS) return null;
-  // What holds the selection, up to the rendered Markdown's box: its plain kinds, inner first.
-  const holders: Element[] = [];
-  for (let at: Node | null = within?.at ?? null; at && at !== within?.root; at = at.parentNode)
-    if (isElement(at)) holders.push(at);
-  const code = holders.findIndex((each) => each.tagName.toUpperCase() === "PRE");
-  let html = code === -1 ? fromDom(fragment) : tag("pre", tag("code", textOf(codeText(fragment))));
-  for (const holder of holders.slice(code + 1)) {
-    const kind = KINDS[holder.tagName.toUpperCase()];
-    if (kind && kind !== "code") html = tag(kind, html);
-  }
-  return carried(html);
+  return built(() => {
+    const at = within?.range.commonAncestorContainer ?? null;
+    const { startContainer, startOffset } = within?.range ?? {};
+    // Where the selection starts: the node there, or the text it starts in.
+    const start =
+      startContainer && startContainer.nodeType !== TEXT
+        ? (startContainer.childNodes[startOffset ?? 0] ?? startContainer)
+        : startContainer;
+    // An ordered list the selection starts inside numbers on from the item it starts at: the
+    // copied part's first lists are the copies of those around where it starts, outer first.
+    const path: Node[] = [];
+    for (let node = start ?? null; node && node !== at; node = node.parentNode) path.unshift(node);
+    let copy = fragment.firstChild;
+    for (const original of path) {
+      if (!copy || copy.nodeName !== original.nodeName) break;
+      if (isElement(original) && isElement(copy) && original.tagName.toUpperCase() === "OL")
+        copy.setAttribute("start", String(numberOf(original, start!)));
+      copy = copy.firstChild;
+    }
+    // What holds the selection, up to the rendered Markdown's box: its plain kinds, inner first.
+    const holders: Element[] = [];
+    for (let node = at; node && node !== within?.root; node = node.parentNode)
+      if (isElement(node)) holders.push(node);
+    const code = holders.findIndex((each) => each.tagName.toUpperCase() === "PRE");
+    let html =
+      code === -1 ? fromDom(fragment) : tag("pre", tag("code", textOf(codeText(fragment))));
+    for (const holder of holders.slice(code + 1)) {
+      const name = holder.tagName.toUpperCase();
+      if (name === "A") html = link(webAddress(holder.getAttribute("href")), html);
+      else if (name === "OL") html = `${listOpen(numberOf(holder, start!))}${html}</ol>`;
+      else if (KINDS[name]) html = tag(KINDS[name], html);
+    }
+    return html;
+  });
 }
 
 // From a table's cells ---------------------------------------------------------------------
@@ -321,11 +398,14 @@ export function htmlOfSelection(
 /** A cell's text in the clean form: its line breaks kept. */
 const cellOf = (cell: string) => textOf(cell).replace(/\r\n|\r|\n/g, "<br>");
 
-/** Cells as a table, a heading row first when there is one; null past `MAX_COPY_HTML_CHARS`. */
+/**
+ * Cells as a table, a heading row first when there is one; null past `MAX_COPY_HTML_CHARS`, or
+ * when building it fails.
+ */
 export function htmlTable(head: string[] | null, rows: string[][]): string | null {
   const row = (cells: string[], cell: "th" | "td") =>
     tag("tr", cells.map((each) => tag(cell, cellOf(each))).join(""));
-  return carried(
+  return built(() =>
     tag(
       "table",
       (head ? tag("thead", row(head, "th")) : "") +

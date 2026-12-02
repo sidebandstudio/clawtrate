@@ -169,6 +169,85 @@ test.describe("copy keeps its form", () => {
     );
   });
 
+  test("F-641: a Markdown file nested past what the preview draws copies its whole text from the head's Copy", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed`, "dark");
+    // The report's bytes read as a text of 10,000 quotation markers: parsed, it throws.
+    const deep = "> ".repeat(10_000) + "x";
+    await page.evaluate((deep) => {
+      const decode = TextDecoder.prototype.decode;
+      TextDecoder.prototype.decode = function (...args) {
+        const text = decode.apply(this, args);
+        return text.startsWith("# Disk report") ? deep : text;
+      };
+    }, deep);
+    await opener(page, "disk-report.md").scrollIntoViewIfNeeded();
+    await opener(page, "disk-report.md").click();
+    await expect(reader(page)).toHaveAttribute("data-body", "markdown");
+    await expect(reader(page).locator(".code-view")).toBeVisible();
+    await page.evaluate(() => navigator.clipboard.writeText("before the copy"));
+    await reader(page).getByRole("button", { name: "Copy the text of disk-report.md" }).click();
+    await expect.poll(() => clipboard(page)).toEqual({ "text/plain": deep });
+  });
+
+  test("F-641: a selection wholly inside a link or inline code keeps it, and an ordered list keeps its start and its numbering", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=artifact-diagram&${OTTO_DISK}&panel=closed`, "dark");
+    const drawn = page.locator(".msg-unit .md").filter({ hasText: "Like this:" });
+    await expect(drawn).toBeVisible();
+    await drawn.evaluate((md) => {
+      md.setAttribute("data-lists", "");
+      md.innerHTML = [
+        '<p>See <a href="https://example.com/guide">the guide</a> and <code>cache/</code> first.</p>',
+        '<ol start="0"><li>zero</li><li>one</li></ol>',
+        '<ol start="3"><li>three</li><li>four</li><li>five</li></ol>',
+        "<p>after</p>",
+      ].join("");
+    });
+    const md = page.locator(".md[data-lists]");
+    /** Copy from one text to another, each found by its whole text, at an offset into it. */
+    const copy = async (from: string, at: number, to: string, end: number) => {
+      await md.evaluate(
+        (root, [from, at, to, end]) => {
+          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+          const texts: Text[] = [];
+          while (walker.nextNode()) texts.push(walker.currentNode as Text);
+          const find = (data: unknown) => texts.find((each) => each.data === data)!;
+          const range = document.createRange();
+          range.setStart(find(from), at as number);
+          range.setEnd(find(to), end as number);
+          window.getSelection()!.removeAllRanges();
+          window.getSelection()!.addRange(range);
+        },
+        [from, at, to, end] as const,
+      );
+      await page.keyboard.press("ControlOrMeta+C");
+      return html(await clipboard(page));
+    };
+    expect(await copy("the guide", 0, "the guide", 6)).toBe(
+      '<p><a href="https://example.com/guide">the gu</a></p>',
+    );
+    expect(await copy("cache/", 0, "cache/", 5)).toBe("<p><code>cache</code></p>");
+    expect(await copy("zero", 0, "one", 3)).toBe('<ol start="0"><li>zero</li><li>one</li></ol>');
+    expect(await copy("four", 1, "five", 4)).toBe('<ol start="4"><li>our</li><li>five</li></ol>');
+    expect(await copy("four", 0, "four", 4)).toBe('<ol start="4"><li>four</li></ol>');
+    expect(await copy("four", 0, "after", 5)).toBe(
+      '<ol start="4"><li>four</li><li>five</li></ol><p>after</p>',
+    );
+    await selectAll(md);
+    await page.keyboard.press("ControlOrMeta+C");
+    expect(html(await clipboard(page))).toBe(
+      [
+        '<p>See <a href="https://example.com/guide">the guide</a> and <code>cache/</code> first.</p>',
+        '<ol start="0"><li>zero</li><li>one</li></ol>',
+        '<ol start="3"><li>three</li><li>four</li><li>five</li></ol>',
+        "<p>after</p>",
+      ].join(""),
+    );
+  });
+
   test("F-636 F-641: cells copied are their tab-separated text as ever and a table beside it", async ({
     page,
   }) => {
@@ -199,16 +278,30 @@ test.describe("copy keeps its form", () => {
 
 /**
  * What a copy puts on the clipboard, and that it is exactly what the browser itself puts there
- * for the same copy, with no listener of the app's own hearing it.
+ * for the same copy, with no listener of the app's own hearing it. `event`: whether the copy is
+ * the browser's copy event (a key press), or a button's own write, which has none.
  */
-async function asTheBrowser(page: Page, act: () => Promise<void>) {
+async function asTheBrowser(page: Page, act: () => Promise<void>, event = true) {
   const before = () => page.evaluate(() => navigator.clipboard.writeText("before the copy"));
   await before();
   await page.evaluate(() => {
-    const leave = (event: Event) => event.stopImmediatePropagation();
+    const held = window as unknown as { left?: boolean };
+    held.left = false;
+    const leave = (event: Event) => {
+      held.left = true;
+      event.stopImmediatePropagation();
+    };
     window.addEventListener("copy", leave, { capture: true, once: true });
+    (window as unknown as { leave?: typeof leave }).leave = leave;
   });
   await act();
+  // The copy kept from the app's listeners did happen, and nothing is kept from the next one.
+  const left = await page.evaluate(() => {
+    const held = window as unknown as { left?: boolean; leave?: (event: Event) => void };
+    window.removeEventListener("copy", held.leave!, { capture: true });
+    return held.left;
+  });
+  expect(left, "the copy event the app's listeners were kept from").toBe(event);
   const theBrowsers = await clipboard(page);
   await before();
   await act();
@@ -242,7 +335,8 @@ test.describe("the clean copy does nothing anywhere else", () => {
     await selectAll(page.locator(".msg-unit .md").filter({ hasText: "Like this:" }));
     await expect(field).toBeFocused();
     const kept = await asTheBrowser(page, () => page.keyboard.press("ControlOrMeta+C"));
-    expect(kept["text/html"] ?? "").not.toMatch(/^<p>Like this:<\/p><pre>/);
+    // The browser's own form of the page, with its styles: a clean form never has one.
+    expect(kept["text/html"]).toMatch(/^<p style="/);
   });
 
   test("F-641: copying in a settings field is the browser's own", async ({ page }) => {
@@ -271,10 +365,14 @@ test.describe("the clean copy does nothing anywhere else", () => {
     await openFixture(page, `scene=bot-pages&${OTTO_DISK}&panel=closed`, "dark");
     const block = page.getByTestId("reply-code");
     await block.scrollIntoViewIfNeeded();
-    const code = await asTheBrowser(page, async () => {
-      await block.getByRole("button", { name: "Copy the code" }).click();
-      await expect(page.getByTestId("announcer")).toHaveText("Copied");
-    });
+    const code = await asTheBrowser(
+      page,
+      async () => {
+        await block.getByRole("button", { name: "Copy the code" }).click();
+        await expect(page.getByTestId("announcer")).toHaveText("Copied");
+      },
+      false,
+    );
     expect(Object.keys(code)).toEqual(["text/plain"]);
     expect(code["text/plain"]).toContain("for leg in legs(STOPS, parts=3):");
   });
@@ -305,6 +403,6 @@ test.describe("the clean copy does nothing anywhere else", () => {
     await selectAll(md);
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     const copied = await asTheBrowser(page, () => page.keyboard.press("ControlOrMeta+C"));
-    expect(copied["text/html"] ?? "").not.toMatch(/^<h1>/);
+    expect(JSON.stringify(copied)).not.toMatch(/<h1|Trail notes/i);
   });
 });
