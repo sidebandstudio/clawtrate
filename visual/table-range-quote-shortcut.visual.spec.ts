@@ -37,6 +37,11 @@ const chips = (page: Page) => page.getByTestId("quote-chip");
 const field = (page: Page) => page.getByTestId("composer-input");
 const tab = (page: Page, name: "Preview" | "Source") => reader(page).getByRole("tab", { name });
 
+/** The log's lines 2 and 3, as its Source shows them. */
+const LOG_LINES = [
+  'L1,Lake car park,0,0,path,"Water, toilets"',
+  "L2,Fern gully,3.1,120,mud,Muddy after rain",
+] as const;
 /** The chip of the Source's lines 2 and 3, as the reader quotes them. */
 const TEXT_CHIP = 'trail-log.csvlines 2–3L1,Lake car park,0,0,path,"Water, toilets"';
 
@@ -98,24 +103,33 @@ async function show(page: Page) {
 
 /**
  * The file's Source, and its lines 2 and 3 selected by a drag from the first letter to the last,
- * or to the last in sight where the line runs on past the reader's edge.
+ * or to the last in sight where the line runs on past the reader's edge: a drag let go past the
+ * window's edge (as at phone width, where the line is wider than the window) selects from the
+ * pane's head instead, which the reader offers nothing for. The selected text is `lines`' first
+ * line whole and the start of the second, and is returned.
  */
-async function selectSourceLines(page: Page) {
+async function selectSourceLines(page: Page, lines: readonly [string, string] = LOG_LINES) {
   await tab(page, "Source").click();
-  const lines = reader(page).locator(".code-view .code-line .lc");
-  const from = (await lines.nth(1).boundingBox())!;
-  const to = (await lines.nth(2).boundingBox())!;
+  const shown = reader(page).locator(".code-view .code-line .lc");
+  const from = (await shown.nth(1).boundingBox())!;
+  const to = (await shown.nth(2).boundingBox())!;
   const sight = (await reader(page).locator(".reader-body").boundingBox())!;
   await page.mouse.move(from.x + 2, from.y + from.height / 2);
   await page.mouse.down();
   const end = Math.min(to.x + to.width, sight.x + sight.width) - 2;
   await page.mouse.move(end, to.y + to.height / 2, { steps: 8 });
   await page.mouse.up();
+  const text = await page.evaluate(() => getSelection()?.toString() ?? "");
+  const whole = `${lines[0]}\n${lines[1]}`;
+  expect(whole.startsWith(text) && text.length > lines[0].length + 1, `selected ${text}`).toBe(
+    true,
+  );
+  return text;
 }
 
 /** Lines selected in the Source, the reader's action shown for them, then Preview's table. */
-async function textThenTable(page: Page) {
-  await selectSourceLines(page);
+async function textThenTable(page: Page, lines: readonly [string, string] = LOG_LINES) {
+  await selectSourceLines(page, lines);
   await expect(textAction(page)).toBeVisible();
   await tab(page, "Preview").click();
   await expect(grid(page)).toBeVisible();
@@ -274,7 +288,7 @@ test.describe("table range quote shortcut", () => {
     await expect(selected(page)).toHaveCount(2);
 
     // With the reader's passage offered, it is the passage that is quoted, as with no range.
-    await textThenTable(page);
+    await textThenTable(page, ["L1,,0", "L2,,3.1"]);
     await keyRange(page);
     await bothOffered(page, ["0:1", "1:1"]);
     await quoteKey(page);
@@ -324,14 +338,12 @@ test.describe("table range quote shortcut", () => {
     await expect(selected(page)).toHaveCount(1);
 
     // Focus in the reader's head, outside its body: the window's Cmd or Ctrl+L pastes the text.
-    await selectSourceLines(page);
+    const text = await selectSourceLines(page);
     await expect(textAction(page)).toBeVisible();
     await tab(page, "Source").focus();
     await quoteKey(page);
     await expect(chips(page)).toHaveCount(3);
-    await expect(field(page)).toHaveValue(
-      'L1,Lake car park,0,0,path,"Water, toilets"\nL2,Fern gully,3.1,120,mud,Muddy after rain',
-    );
+    await expect(field(page)).toHaveValue(text);
   });
 
   test("F-636: on a connection that only reads, Ctrl+L on a range quotes nothing", async ({
