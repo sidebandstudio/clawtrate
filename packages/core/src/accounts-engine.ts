@@ -119,6 +119,14 @@ import {
 } from "@openclaw/gateway-client/browser";
 import { isKeepablePicture } from "./avatar.ts";
 import {
+  PICTURE_METHOD,
+  PICTURE_READ_MS,
+  PICTURE_READS,
+  PICTURE_REFUSED,
+  pictureRefusal,
+} from "./bot-picture.ts";
+import { answerLost } from "./task-actions.ts";
+import {
   allowAddition,
   allowRemoval,
   botModelRef,
@@ -155,6 +163,11 @@ export type AccountsContext = {
     current: () => boolean,
     options?: ReadAgainOptions<T>,
   ): Promise<T>;
+  /**
+   * Read, and ask again only while the gateway refuses it as superseded and `current()` holds
+   * (`askedAgainWhenSuperseded`, with the client's wait).
+   */
+  supersededAgain<T>(read: () => Promise<T>, current: () => boolean): Promise<T>;
   /** How long a Refresh may take from the press, whole: `REFRESH_MODELS_MS` unless a test sets it. */
   refreshMs?: number;
   /** The monotonic clock a Refresh's deadline is measured on: `performance.now()` unless a test sets it. */
@@ -309,6 +322,14 @@ export class AdminNeededError extends Error {
   constructor(what: string) {
     super(`${what} needs admin access.`);
     this.name = "AdminNeededError";
+  }
+}
+
+/** The picture write never went out, or the gateway denied it before publication. */
+export class PictureSaveRefused extends Error {
+  constructor(reason: unknown) {
+    super(errorText(reason), { cause: reason });
+    this.name = "PictureSaveRefused";
   }
 }
 
@@ -944,8 +965,16 @@ export class AccountsEngine {
           settings.catch(() => {});
           return Promise.allSettled(
             chunk.map((agentId) =>
+              // A read refused while the gateway rebuilds its catalogue is asked again (2026.12.1).
               this.ctx
-                .request("models.authStatus", { ...(agentId ? { agentId } : {}), refresh: true })
+                .supersededAgain(
+                  () =>
+                    this.ctx.request("models.authStatus", {
+                      ...(agentId ? { agentId } : {}),
+                      refresh: true,
+                    }),
+                  current,
+                )
                 .then(async (answer) => {
                   const read = await settings;
                   const entry = entryOf(read, agentId);
@@ -1276,7 +1305,11 @@ export class AccountsEngine {
     const on = ctx.readStamp();
     const { seq, out } = this.statusRead(ctx, [botId], () =>
       Promise.all([
-        ctx.request("models.authStatus", { agentId: botId, refresh: true }),
+        // Asked again while the gateway refuses it as superseded (2026.12.1), on this connection.
+        ctx.supersededAgain(
+          () => ctx.request("models.authStatus", { agentId: botId, refresh: true }),
+          () => ctx.connected(),
+        ),
         ctx.request("config.get", {}).then(asRecord),
       ]),
     );
@@ -2989,6 +3022,7 @@ export class AccountsEngine {
   private async boundTo<T>(
     binding: WriteBinding | undefined,
     run: (ctx: AccountsContext, mark: WriteMark) => Promise<T>,
+    dispatching?: () => void,
   ): Promise<T> {
     const base = this.ctx;
     // This write's own mark and context: another write, refused or not, never touches them.
@@ -3021,6 +3055,7 @@ export class AccountsEngine {
       ...base,
       request: async (method, params, options) => {
         await check();
+        dispatching?.();
         return base.request(method, params, options);
       },
       refreshBots: async () => {
@@ -3318,33 +3353,75 @@ export class AccountsEngine {
   }
 
   /**
-   * Change a bot's picture (bots.md section 8), in this order: check access
-   * and the picture, `agents.update` with it, the bot list read again, and a
-   * comparison. `confirmed` is whether that list shows the picture sent.
+   * Change a bot's picture (bots.md section 8; `bot-picture.ts`), in this order: check access
+   * and the picture, `clawtrate-bots.picture.set` with it and `expected`, the digest of the
+   * picture Edit picture showed, the bot list read again, and a comparison. `confirmed` is
+   * whether that list shows the picture sent. A refusal is said in the person's words.
    */
   async setBotPicture(
     botId: string,
     avatar: string,
+    expected: string | null,
     binding?: WriteBinding,
   ): Promise<{ confirmed: boolean }> {
-    return this.boundTo(binding, (ctx) => this.writePicture(ctx, botId, avatar));
+    let dispatched = false;
+    try {
+      return await this.boundTo(
+        binding,
+        (ctx) => this.writePicture(ctx, botId, avatar, expected),
+        () => {
+          dispatched = true;
+        },
+      );
+    } catch (error) {
+      if (!dispatched && !(error instanceof AdminNeededError)) throw new PictureSaveRefused(error);
+      throw error;
+    }
   }
 
   private async writePicture(
     ctx: AccountsContext,
     botId: string,
     avatar: string,
+    expected: string | null,
   ): Promise<{ confirmed: boolean }> {
     this.requireAdmin("Changing a bot's picture");
     if (!isKeepablePicture(avatar)) throw new Error("That picture can't be kept.");
-    await ctx.request("agents.update", { agentId: botId, avatar });
-    // The gateway took the picture. A list that can't be read now leaves it unconfirmed, not unsaved.
     try {
-      await ctx.refreshBots();
-    } catch {
-      return { confirmed: false };
+      await ctx.request(PICTURE_METHOD, { bot: botId, expected, avatar });
+    } catch (error) {
+      // Each of these is a refusal before anything is written: the plugin's own (its reason said
+      // in the person's words), a gateway without the method, a missing scope, or never sent.
+      const said = pictureRefusal(error);
+      if (said !== null) {
+        // The list read again, so the pane shows the picture it was changed to.
+        if (said === PICTURE_REFUSED["picture-changed"]) await ctx.refreshBots().catch(() => null);
+        throw new PictureSaveRefused(new Error(said, { cause: error }));
+      }
+      if (
+        (error instanceof GatewayProtocolRequestError &&
+          error.gatewayCode === "FORBIDDEN" &&
+          asRecord(error.details)?.code === "MISSING_SCOPE") ||
+        (error instanceof Error && error.name === "NotSentError")
+      )
+        throw new PictureSaveRefused(error);
+      // Sent and unanswered: it may be saved, so the list read below says whether it shows it.
+      if (error instanceof WriteRetired || !answerLost(error)) throw error;
     }
-    return { confirmed: ctx.bots().find((bot) => bot.id === botId)?.avatarUrl === avatar };
+    // The gateway took the picture. A list that can't be read now leaves it unconfirmed, not unsaved.
+    // Each OpenClaw after 2026.10.6 applies its written settings up to a second or two later, so
+    // a list that doesn't show the picture yet is read again a few times before it is unconfirmed.
+    for (let read = 1; ; read += 1) {
+      try {
+        await ctx.refreshBots();
+      } catch {
+        return { confirmed: false };
+      }
+      if (ctx.bots().find((bot) => bot.id === botId)?.avatarUrl === avatar)
+        return { confirmed: true };
+      if (read >= PICTURE_READS) return { confirmed: false };
+      await new Promise<void>((resolve) => setTimeout(resolve, PICTURE_READ_MS * 2 ** (read - 1)));
+    }
   }
 
   /**

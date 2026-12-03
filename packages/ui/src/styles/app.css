@@ -966,6 +966,13 @@ textarea {
   margin-top: 0;
 }
 
+/* A time is never drawn with nothing under it (#1670): over a bot's item that draws nothing (each
+   of its actions is in its run's line), or over another time. */
+.stamp:has(+ .turn:empty),
+.stamp:has(+ .stamp) {
+  display: none;
+}
+
 /* new: a message is a bubble. Yours on the right in the accent, the bot's on
    the left in grey. No name, avatar or time beside it. */
 .msg {

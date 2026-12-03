@@ -1,6 +1,8 @@
 import {
   INSTRUCTION_FILES,
   ROOT_MEMORY,
+  READ_SCOPE,
+  scopeSatisfied,
   sameStamp,
   type Bot,
   type ClawtrateState,
@@ -14,12 +16,14 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { levelWord } from "../../../../packages/ui/src/bots/words.ts";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
-import { Avatar } from "../components/Avatar.tsx";
+import { botListStamp } from "../../../../packages/ui/src/stamp.ts";
+import { ProfileIdentity } from "../components/ProfileIdentity.tsx";
 import { BotJob } from "../components/BotJob.tsx";
 import { ChevronIcon } from "../components/icons.tsx";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
 import { Button, Txt } from "../components/ui.tsx";
+import { sameRoutineGateway } from "../navigation.ts";
 import {
   profileConnection,
   profileIssue,
@@ -284,10 +288,28 @@ export function BotProfile({
   const name = clean(bot.name, bot.cut?.includes("name"));
   const label = bot.theme ? clean(bot.theme, bot.cut?.includes("theme")) : null;
   const model = bot.model ? clean(bot.model, bot.cut?.includes("model")) : null;
-  const avatar =
-    bot.avatarUrl && runtime.redact(bot.avatarUrl) !== bot.avatarUrl
-      ? { ...bot, avatarUrl: null }
-      : bot;
+  const connection = state.connection;
+  const roster = botListStamp(connection, state.discovery);
+  const jobScope = roster && scopeSatisfied(connection.scopes, READ_SCOPE) ? scope : null;
+  // The unsent picture belongs to this profile visit. A new socket must still confirm
+  // admin access and read the bot list before the editor can send anything.
+  const keepEditor =
+    visible &&
+    detail === null &&
+    sameRoutineGateway(stamp, connection) &&
+    (connection.status === "reconnecting" ||
+      connection.status === "connecting" ||
+      (connection.status === "connected" && connection.canAdmin));
+  const identityStamp =
+    visible && detail === null && scope !== null && connection.canAdmin ? roster : null;
+  const renameWarning = state.botNames?.find(
+    (line) =>
+      line.botId === bot.id &&
+      line.whose === "person" &&
+      line.status === "renamed" &&
+      line.to === bot.name &&
+      sameStamp(line.stamp, stamp),
+  )?.error;
   const instruction = (file: InstructionFile) => (file === "AGENTS.md" ? agents : soul);
   const retryInstruction = (file: InstructionFile) =>
     file === "AGENTS.md" ? retryAgents : retrySoul;
@@ -330,13 +352,18 @@ export function BotProfile({
               }
             >
               <View style={{ gap: S["space-2"], alignItems: "flex-start" }}>
-                <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-                  <Avatar bot={avatar} size={S["avatar-hero"]} primary={bot.isDefault} />
-                </View>
-                <Txt accessibilityRole="header" weight="strong" size={S["text-lg"]}>
-                  {name}
-                </Txt>
-                {label && <Txt color="text-muted">{label}</Txt>}
+                <ProfileIdentity
+                  key={keepEditor ? JSON.stringify([stamp.target, stamp.gatewayId, bot.id]) : null}
+                  bot={bot}
+                  name={name}
+                  label={label}
+                  shown={identityStamp}
+                />
+                {scope && renameWarning && (
+                  <Txt accessibilityRole="alert" testID="profile-rename-warning">
+                    {clean(renameWarning)}
+                  </Txt>
+                )}
                 {identity.status === "error" && (
                   <Problem
                     text={profileIssue(identity.error, "bot details")}
@@ -345,10 +372,11 @@ export function BotProfile({
                 )}
               </View>
               <BotJob
-                key={scope}
+                key={JSON.stringify([stamp.target, stamp.gatewayId, bot.id])}
+                active={visible && detail === null}
                 bot={bot}
                 connection={state.connection}
-                scope={scope}
+                scope={jobScope}
                 load={() =>
                   ask("job", async () => {
                     const result = await send({ type: "readBotJob", botId: bot.id });

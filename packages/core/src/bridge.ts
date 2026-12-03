@@ -26,6 +26,7 @@ import { hostLimit, MAX_MESSAGE_CHARS, type ClawtrateClient } from "./client.ts"
 import type { CheckoutDiff, FileRead, TaskFileList, WorkspacePage } from "./files.ts";
 import type { HandedFileList } from "./handed-files.ts";
 import type { ChatPictureRead, SentPictureRead } from "./pictures.ts";
+import { PictureSaveRefused } from "./accounts-engine.ts";
 import type { ChatFileRead } from "./chat-files.ts";
 import { MAX_BOT_LABEL_CHARS } from "./bot-label.ts";
 import { INSTRUCTION_FILES, type InstructionFile } from "./bot-profile.ts";
@@ -45,6 +46,7 @@ import {
   type ModelRefresh,
 } from "./accounts.ts";
 import { allowRefProblem, withoutProfile } from "./model-allow.ts";
+import { t3Address, type T3CodeView, type T3Outcome } from "./t3-code.ts";
 import { parseInput, type ComputerFrame, type ComputerInput } from "./computer.ts";
 import type { MachineFacts } from "./machine.ts";
 import { FULL_SCOPES } from "./scopes.ts";
@@ -69,6 +71,7 @@ import {
   MAX_MESSAGE_LINE_CHARS,
   MAX_NAME_CHARS,
   MAX_PHONE_CODE_ID_CHARS,
+  MAX_T3_ADDRESS_CHARS,
 } from "./state-bounds.ts";
 import type { ComputerUseChange } from "./not-run.ts";
 import type {
@@ -207,6 +210,8 @@ export type BridgeCommand =
    * With `failed`, the host reads only if the task is still in `error` with that error.
    */
   | { type: "reloadSession"; key: string; failed?: string }
+  /** Read the page before what an open task shows: its reader reached the top (#1670). */
+  | { type: "loadEarlier"; key: string }
   /** Ask the gateway's owner for the interactive scopes; shown in `connection.upgrade`. */
   /** Ask the gateway's owner for the interactive tier, or with `tier: "admin"` for admin with it. */
   | { type: "requestAccess"; tier?: "admin" | "pairing" }
@@ -315,7 +320,7 @@ export type BridgeCommand =
   /** Read back an approval whose last decision was refused or got no answer. */
   | { type: "checkApproval"; key: string; approvalId: string }
   /** A history item whole, read again and not kept. */
-  | { type: "readHistoryItem"; key: string; itemId: string }
+  | { type: "readHistoryItem"; key: string; itemId: string; priority?: "low" }
   /**
    * The exact raw call and result behind a step card, read whole: available,
    * or not available yet when it was too long to keep and history does not
@@ -362,7 +367,7 @@ export type BridgeCommand =
   /** The checkout's patch for one of a task's files. */
   | { type: "readCheckoutDiff"; key: string; path: string }
   /** A picture the bot handed over in the task, by the id its message gave (`ChatPictureRead`). */
-  | { type: "readChatPicture"; key: string; artifactId: string }
+  | { type: "readChatPicture"; key: string; artifactId: string; stamp?: GatewayStamp }
   /** A file that isn't a picture the bot handed over, by the id its message gave (`ChatFileRead`). */
   | {
       type: "readChatFile";
@@ -517,7 +522,7 @@ export type BridgeCommand =
   /** A bot's job, read now from its instructions (`bot-job.ts`): null when it has none. */
   | { type: "readBotJob"; botId: string }
   /** Change a bot's job, held to where Settings read it (`stamp`); read back before it counts. */
-  | { type: "setBotJob"; botId: string; job: string; stamp: GatewayStamp }
+  | { type: "setBotJob"; botId: string; job: string; stamp: GatewayStamp; expected?: string | null }
   /** Finish a bot whose creation is partial, by its id, on the gateway New bot was showing. */
   | { type: "finishBot"; botId: string; stamp: GatewayStamp; account?: string }
   /** A bot's account, model and fallbacks: `stamp` is where its settings were read. */
@@ -663,6 +668,8 @@ export type BridgeCommand =
       type: "setBotPicture";
       botId: string;
       avatar: string;
+      /** The picture Edit picture showed (`pictureDigest`): saved only while it is still that one. */
+      expected: string | null;
       /** Where Edit picture was read (`GatewayStamp`); nothing is written anywhere else. */
       stamp: GatewayStamp;
     }
@@ -787,6 +794,11 @@ export type BridgeCommand =
       baseHash: string | null;
     }
   | { type: "setBotWorkspace"; botId: string; path: string }
+  // T3 Code on the gateway (t3-code.ts). Read now, never kept; writes need admin, are bound to the
+  // gateway and connection the screen's read was made on, and are read back.
+  | { type: "readT3Code" }
+  | { type: "connectT3Code"; address: string; stamp: GatewayStamp }
+  | { type: "disconnectT3Code"; stamp: GatewayStamp }
   | {
       type: "setMachineDefaults";
       machineId: string;
@@ -927,6 +939,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   openSession: void;
   closeSession: void;
   reloadSession: void;
+  loadEarlier: void;
   requestAccess: void;
   requestFullControl: void;
   dismissFullControl: void;
@@ -1090,6 +1103,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readMachines: MachinesView;
   setCommandMachine: ConfigSave;
   setBotWorkspace: { workspace: string | null; asTyped: boolean };
+  readT3Code: T3CodeView;
+  connectT3Code: T3Outcome;
+  disconnectT3Code: T3Outcome;
   setMachineDefaults: ApprovalsFile;
   renameMachine: void;
   removeMachine: void;
@@ -1508,10 +1524,19 @@ function sidebarChange(value: unknown): SidebarChange {
     case "section": {
       const section = change.section;
       if (section !== null && typeof section !== "string") throw new Error("invalid section");
+      if (section === null && change.requireExisting !== undefined)
+        throw new Error("invalid section");
+      const fromSection = change.fromSection;
+      if (fromSection !== undefined && typeof fromSection !== "string")
+        throw new Error("invalid section");
       return {
         op: "section",
         botId: botId(change.botId),
         section: section === null ? null : sectionName(section),
+        ...(change.requireExisting === undefined
+          ? {}
+          : { requireExisting: flag(change.requireExisting) }),
+        ...(fromSection === undefined ? {} : { fromSection: sectionName(fromSection) }),
       };
     }
     default:
@@ -2167,18 +2192,31 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "dismissNewBot":
       return { type: "dismissNewBot", run: id(command.run, "run") };
     case "setBotJob":
+      if (
+        command.expected !== undefined &&
+        command.expected !== null &&
+        (typeof command.expected !== "string" || !/^[a-f0-9]{64}$/.test(command.expected))
+      )
+        throw new Error("invalid job digest");
       return {
         type: "setBotJob",
+        ...(command.expected !== undefined && { expected: command.expected }),
         botId: botId(command.botId),
         job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "setBotPicture":
+      if (
+        command.expected !== null &&
+        (typeof command.expected !== "string" || !/^[a-f0-9]{64}$/.test(command.expected))
+      )
+        throw new Error("invalid picture digest");
       return {
         type: "setBotPicture",
         stamp: gatewayStampOf(command.stamp),
         botId: botId(command.botId),
         avatar: shortText(command.avatar, 32_768, "picture"),
+        expected: command.expected,
       };
     case "changeBotAccount":
       return {
@@ -2472,6 +2510,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "readHistoryItem",
         key: sessionKey(command.key),
         itemId: id(command.itemId, "item id"),
+        ...(command.priority === "low" ? { priority: "low" } : {}),
       };
     case "retryCreation":
     case "dismissCreation":
@@ -2508,6 +2547,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           ? {}
           : { failed: shortText(command.failed, MAX_MESSAGE_LINE_CHARS, "error") }),
       };
+    case "loadEarlier":
+      return { type: "loadEarlier", key: sessionKey(command.key) };
     case "listTaskFiles":
       return { type: "listTaskFiles", key: sessionKey(command.key) };
     case "listHandedFiles":
@@ -2524,6 +2565,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "readChatPicture",
         key: sessionKey(command.key),
         artifactId: id(command.artifactId, "picture id"),
+        ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
       };
     case "readChatFile":
       return {
@@ -2880,6 +2922,16 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         botId: botId(command.botId),
         path: shortText(command.path, MAX_PATH_CHARS, "path"),
       };
+    case "readT3Code":
+      return { type: command.type };
+    case "disconnectT3Code":
+      return { type: command.type, stamp: gatewayStampOf(command.stamp) };
+    case "connectT3Code": {
+      const address = shortText(command.address, MAX_T3_ADDRESS_CHARS, "address");
+      // Refused here too, before anything is dispatched: one that could carry a secret included.
+      if ("problem" in t3Address(address)) throw new Error("invalid address");
+      return { type: "connectT3Code", address, stamp: gatewayStampOf(command.stamp) };
+    }
     case "setMachineDefaults": {
       if (!DEFAULTS_CHOICES.includes(command.choice as DefaultsChoice))
         throw new Error("invalid choice");
@@ -3145,7 +3197,11 @@ class ViewerSession implements BridgeSession {
 
   private async run(command: BridgeCommand): Promise<unknown> {
     const { client, policy, owner } = this;
-    if (this.disposed) throw new Error("this viewer has disconnected");
+    if (this.disposed) {
+      if (command.type === "setBotPicture")
+        throw new PictureSaveRefused("this viewer has disconnected");
+      throw new Error("this viewer has disconnected");
+    }
     switch (command.type) {
       case "connect":
         return client.connect({ url: command.url, token: command.token ?? null });
@@ -3208,6 +3264,9 @@ class ViewerSession implements BridgeSession {
       case "reloadSession":
         if (!this.open.has(command.key)) throw new Error(NOT_OPEN_IN_VIEW);
         return client.reloadSession(command.key, command.failed);
+      case "loadEarlier":
+        if (!this.open.has(command.key)) throw new Error(NOT_OPEN_IN_VIEW);
+        return client.loadEarlier(command.key);
       case "requestAccess":
         return client.requestAccess(command.tier ?? "interactive");
       case "requestFullControl":
@@ -3316,7 +3375,7 @@ class ViewerSession implements BridgeSession {
       case "dismissNewBot":
         return client.dismissNewBot(command.run);
       case "setBotJob":
-        return client.setBotJob(command.botId, command.job, command.stamp);
+        return client.setBotJob(command.botId, command.job, command.stamp, command.expected);
       case "dismissBotCreation":
         return client.dismissBotCreation();
       case "finishBot":
@@ -3442,7 +3501,7 @@ class ViewerSession implements BridgeSession {
       case "releaseOpenClawUpdateHold":
         return client.releaseOpenClawUpdateHold();
       case "setBotPicture":
-        return client.setBotPicture(command.botId, command.avatar, command.stamp);
+        return client.setBotPicture(command.botId, command.avatar, command.expected, command.stamp);
       case "undoSkillChange":
         return client.undoSkillChange(command.agentId, command.reviewId, command.stamp, owner);
       case "refreshCheckIns":
@@ -3595,7 +3654,7 @@ class ViewerSession implements BridgeSession {
       case "checkApproval":
         return client.checkApproval(this.mine(command.key), command.approvalId);
       case "readHistoryItem":
-        return client.readHistoryItem(this.mine(command.key), command.itemId);
+        return client.readHistoryItem(this.mine(command.key), command.itemId, command.priority);
       case "retryCreation":
         return this.created(() => client.retryCreation(command.creationId, { owner }));
       case "dismissCreation":
@@ -3621,6 +3680,7 @@ class ViewerSession implements BridgeSession {
           this.mine(command.key),
           command.artifactId,
           this.fileOptions(command.key),
+          command.stamp,
         );
       case "readChatFile":
         return client.readChatFile(
@@ -3786,6 +3846,12 @@ class ViewerSession implements BridgeSession {
         );
       case "setBotWorkspace":
         return client.setBotWorkspace(command.botId, command.path);
+      case "readT3Code":
+        return client.readT3Code();
+      case "connectT3Code":
+        return client.connectT3Code(command.address, command.stamp);
+      case "disconnectT3Code":
+        return client.disconnectT3Code(command.stamp);
       case "readBotCopy":
         return client.readBotCopy(command.botId);
       case "readBotExport":
@@ -3913,6 +3979,7 @@ class ViewerSession implements BridgeSession {
   apply<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> {
     if (this.inFlight >= MAX_VIEWER_PENDING_COMMANDS) {
       const busy = "Too many requests are waiting; try again when they finish.";
+      if (command.type === "setBotPicture") return Promise.reject(new PictureSaveRefused(busy));
       // A delete refused here never reached the host's client: its outcome says nothing was
       // sent, as the host's other refusals do, so the viewer doesn't take it for a lost answer.
       if (

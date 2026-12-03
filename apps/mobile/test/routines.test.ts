@@ -36,6 +36,7 @@ vi.mock("react-native", async () => ({
   View: "View",
   AccessibilityInfo: {
     addEventListener: () => ({ remove: () => {} }),
+    announceForAccessibilityWithOptions: vi.fn(),
     isReduceMotionEnabled: async () => true,
   },
   Text: "Text",
@@ -166,6 +167,141 @@ const labels = (text: string) =>
     (node) => node.type === nativeType("Pressable") && node.props.accessibilityLabel === text,
   );
 const EMPTY = { runs: [], nextOffset: null };
+
+it("F-351: Run once now sends one stamped start and waits for the gateway's run on a paused routine", async () => {
+  const state = fixture(true);
+  const pending = deferred<unknown>();
+  send.mockImplementation((command) =>
+    command.type === "runRoutineNow" ? pending.promise : Promise.resolve(EMPTY),
+  );
+  await render(state, paused.id);
+  const button = labels("Run once now")[0]!;
+  await act(async () => {
+    button.props.onPress({ nativeEvent: {} });
+    button.props.onPress({ nativeEvent: {} });
+  });
+  expect(send.mock.calls.filter(([c]) => c.type !== "readRoutineRuns")).toEqual([
+    [
+      {
+        type: "runRoutineNow",
+        id: paused.id,
+        listedOn: 3,
+        stamp: { gatewayId: "notes-gateway", target: 5 },
+      },
+    ],
+  ]);
+  expect(labels("Starting…")[0]?.props.accessibilityState).toMatchObject({ busy: true });
+  expect(tree()).not.toContain("Running once.");
+  await act(async () => pending.resolve({ status: "started", runId: "manual:notes:1:1" }));
+  expect(tree()).toContain("Queued");
+  expect(tree()).not.toContain("Running…");
+  const showRun = (runningAt: number | null, lastRunAt: number | null) =>
+    render(
+      {
+        ...state,
+        routines: { ...state.routines, routines: [{ ...paused, runningAt, lastRunAt }] },
+      },
+      paused.id,
+    );
+  await showRun(NOW, null);
+  expect(tree()).toContain("Running once. It stays paused.");
+  expect(tree()).not.toContain("Queued");
+  expect(switchNode().props.value).toBe(false);
+  send.mockResolvedValueOnce({ status: "already-running" });
+  await press(labels("Run once now")[0]!);
+  expect(tree()).toContain("It's already running.");
+  await showRun(null, NOW);
+  expect(tree()).not.toContain("Running once.");
+  expect(tree()).not.toContain("Queued");
+  expect(switchNode().props.value).toBe(false);
+});
+
+it("F-351: a queue reply arriving after a fast run leaves the confirmed result visible", async () => {
+  const state = fixture(true);
+  const pending = deferred<unknown>();
+  send.mockImplementation((command) =>
+    command.type === "runRoutineNow" ? pending.promise : Promise.resolve(EMPTY),
+  );
+  await render(state);
+  await press(labels("Run now")[0]!);
+  send.mockResolvedValue({ runs: [run(NOW)], nextOffset: null });
+  await render({
+    ...state,
+    routines: { ...state.routines, routines: [{ ...active, lastRunAt: NOW, lastStatus: "ok" }] },
+  });
+  await act(async () => pending.resolve({ status: "started", runId: null }));
+  expect(tree()).toContain("Succeeded");
+  expect(tree()).not.toContain("Queued");
+  expect(labels("Run now")).toHaveLength(1);
+});
+
+it("F-351: Run now offers another try after a refusal and keeps an unconfirmed start distinct", async () => {
+  const state = fixture(true);
+  send.mockResolvedValue(EMPTY);
+  await render(state);
+  for (const [result, note] of [
+    [{ status: "refused", error: secret }, `Couldn't start a run: ${REDACTED}`],
+    [{ status: "not-sent", reason: "admin" }, "Couldn't start a run: nothing was sent."],
+    [{ status: "unknown", error: secret }, `Not confirmed. ${REDACTED}`],
+  ] as const) {
+    send.mockResolvedValueOnce(result);
+    await press(labels("Run now")[0]!);
+    expect(tree()).toContain(note);
+    expect(tree()).not.toContain(secret);
+    expect(tree()).not.toContain("Running…");
+  }
+  const pending = deferred<unknown>();
+  send.mockReturnValueOnce(pending.promise);
+  await press(labels("Run now")[0]!);
+  await render({ ...state, connection: { ...state.connection, status: "disconnected" } });
+  await act(async () => pending.reject(new Error("Reply lost.")));
+  expect(tree()).toContain("Not confirmed. Reply lost.");
+  expect(labels("Run now")).toHaveLength(0);
+});
+
+it("F-351: a read-only, stale or moved routine cannot start and a late answer stays on its own connection", async () => {
+  const state = fixture(true);
+  send.mockResolvedValue(EMPTY);
+  await render(fixture(false));
+  expect(labels("Run now")).toHaveLength(0);
+  expect(tree()).toContain("Run history");
+  await render(state);
+  const start = labels("Run now")[0]!.props.onPress;
+  send.mockClear();
+  for (const patch of [
+    { canAdmin: false },
+    { gatewayId: "other" },
+    { target: 6 },
+    { connectedAt: NOW + 1 },
+    { status: "disconnected" as const },
+  ]) {
+    latest = { ...state, connection: { ...state.connection, ...patch } };
+    await act(async () => start({ nativeEvent: {} }));
+  }
+  for (const patch of [
+    { listedOn: 4 },
+    { routines: [] },
+    { routines: [{ ...active, botId: "other" }] },
+  ]) {
+    latest = { ...state, routines: { ...state.routines, ...patch } };
+    await act(async () => start({ nativeEvent: {} }));
+  }
+  expect(send).not.toHaveBeenCalled();
+  const capped = { ...state.routines, routines: [], omitted: 1, revision: 4 };
+  send.mockResolvedValueOnce({ routines: [active], omitted: 0 });
+  await render({ ...state, routines: capped });
+  latest = { ...state, routines: { ...capped, revision: 5 } };
+  await press(labels("Run now")[0]!);
+  expect(send.mock.calls.some(([c]) => c.type === "runRoutineNow")).toBe(false);
+  await render(state);
+  const pending = deferred<unknown>();
+  send.mockReturnValueOnce(pending.promise);
+  await press(labels("Run now")[0]!);
+  await render({ ...state, connection: { ...state.connection, gatewayId: "other" } });
+  await act(async () => pending.resolve({ status: "refused", error: "From earlier." }));
+  expect(tree()).not.toContain("From earlier.");
+  expect(labels("Run now")).toHaveLength(1);
+});
 
 it("F-252: a read-only bot task list offers Routines at touch size", async () => {
   const onRoutines = vi.fn();
