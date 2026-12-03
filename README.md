@@ -6,83 +6,90 @@
 
 Your OpenClaw agents, orchestrated.
 
-Clawtrate is a free, open-source desktop app for [OpenClaw](https://github.com/openclaw/openclaw). It sets up OpenClaw on your Mac or connects to an existing gateway, and puts your bots in a sidebar, with tasks under each bot, the conversation in the middle and the bot's work beside it. A run's actions sit behind one line under the reply and open to plain-words cards, while approvals, questions and messages to other bots stay in view.
+Clawtrate is a free, open-source desktop app for [OpenClaw](https://github.com/openclaw/openclaw). It sets up a local OpenClaw gateway on your Mac or connects to a gateway you already run. Your bots live in a sidebar, with tasks under each bot, the conversation in the middle and the Work pane beside it. A run's actions sit behind one line under each reply and open to plain-words cards, while approvals, questions and messages to other bots stay in view.
 
-Clawtrate is an independent project and is not affiliated with OpenClaw.
+Read the [Clawtrate docs](https://clawtrate.dev/docs/) for setup, everyday use and troubleshooting. Clawtrate is an independent project and is not affiliated with OpenClaw.
 
 ## Install the Mac beta
 
-Clawtrate is in beta on macOS 13 or later, for Apple silicon and Intel. Builds are signed with a Developer ID and notarized by Apple. Download it from [clawtrate.dev](https://clawtrate.dev), or install from Terminal:
+Clawtrate is in beta on macOS 13 or later, for Apple silicon and Intel. Builds are signed with a Developer ID and notarized by Apple. The built-in **Set up OpenClaw here** installer downloads OpenClaw 2026.11.13 and Node.js 24.22.1, whose archives do not support macOS 13.0 to 13.4, where setup is untested. Download the zip from [clawtrate.dev/download/mac/](https://clawtrate.dev/download/mac/), or install from Terminal:
 
 ```bash
 brew install --cask sidebandstudio/tap/clawtrate
 ```
 
-Or use the installer script:
+Or run the installer script:
 
 ```bash
 curl -fsSL https://clawtrate.dev/install.sh | sh
 ```
 
-If OpenClaw isn't on your Mac, choose **Set up OpenClaw here**. Clawtrate installs, starts, and connects it with nothing to type. If OpenClaw is already running on your Mac, Clawtrate finds it and connects with one click. For another computer, enter the gateway's address and token under **Advanced**. You bring your own model provider account. In Settings, check for Beta updates to download verified builds and restart into them.
+Choose **This computer** and **Set up OpenClaw here**, then approve the native confirmation to install OpenClaw in its own `clawtrate` profile and connect this Mac. If OpenClaw is already running on your Mac, Clawtrate verifies your local settings and offers **Connect** on the first screen. A gateway that has not seen this Mac asks for approval once. For another computer, choose **Advanced** with its WebSocket address and pairing token, or choose **Have a setup code?** with a limited setup code. You bring your own model provider account.
 
-Windows builds are not published yet. The iPhone app is in development in `apps/mobile` and has no release yet.
+In **Settings** → **Updates**, choose **Check for Updates**, **Download** and **Restart to Update** to install verified Beta builds. Beta is the only update track in this release. Windows builds are not published yet, and the iPhone app is still in development in `apps/mobile` with no public release yet.
 
 ## What works today
 
-- Set up OpenClaw on your Mac, connect in one click to a gateway already running there, or connect to another computer through Advanced with its address and token.
-- Sign in to a provider if the gateway has no usable account, then create your first bot, tested with one real request before the conversation opens.
-- See your bots with their avatars and unread activity.
-- Start, rename, pin, archive and delete tasks under each bot.
-- Send messages, watch replies stream in, and ask the gateway to steer or stop a run.
-- Open a run's actions from one line under the reply as plain-words cards, while approvals, questions and messages to other bots stay in view. Turn on commands and raw calls in Settings, Advanced.
-- Answer approvals and questions in place.
-- Read cards for bot-to-bot messages and for T3 Code calls that the gateway reports.
-- Browse a task's files in the Work pane beside the conversation.
-- Create a bot on an available provider account. Sign-ins stay on the gateway, and Clawtrate never sees your password.
-- Read and edit a bot's root memory.
-- Track per-bot usage with weekly budget warnings.
-- View, create, edit, pause and run routines, with run history and a week calendar.
-- Choose where each bot runs commands.
-- Watch a gateway in read-only mode.
-- Run the same interface from a checkout as a desktop app on macOS and Windows, or in a browser through the web preview host.
+- Set up OpenClaw on your Mac, connect to a local gateway, or reach another computer through **Advanced** or a setup code.
+- Sign in to model providers your gateway advertises, or add an API key. Credentials stay on the gateway.
+- Create bots with a name, job, Claw avatar or uploaded picture, provider account, model and reasoning effort.
+- Duplicate, export and import bot definitions using `.clawtrate-bot.json` files.
+- Organize bots in the sidebar with unread indicators, pins, named sections, sorting and hiding.
+- Start, rename, pin, archive, restore and delete tasks under each bot, or send a draft into a new task.
+- Send messages, stream replies, steer or stop a running turn, queue follow-ups and hold messages while a card waits.
+- Inspect plain-words action cards under each reply, and turn on **Show commands** or **Show thinking** in **Settings** → **Advanced**.
+- Answer approval requests, save standing approval rules where supported, and answer bot questions in chat.
+- Follow bot-to-bot exchanges and gateway-reported T3 Code calls in chat, and save a T3 Code **MCP URL** in gateway settings.
+- Browse task and workspace files in the Work pane, read documents and media, compare text files and quote passages into chat.
+- Watch a live, view-only browser tab opened by a bot when your gateway supports the native shared-browser route.
+- Set a model and reasoning effort per bot and per task when the account, model and gateway support them.
+- Read and edit a bot's root memory in `USER.md` and `MEMORY.md`, and read older notes under **Saved earlier**.
+- View, create, edit, pause and run routines with run history across list and calendar views, and manage gateway **Check-ins**.
+- Track usage by bot and set **Daily** or **Weekly** token warning budgets for bots and separately counted routines.
+- Search bots, tasks, messages, files, links, routines and settings with `⌘ K`, and receive desktop notifications with **Quiet hours**.
+- Choose whether each bot runs commands on the gateway machine or a node, and manage approval files in **Settings** → **Machines**.
+- Follow a gateway in read-only mode, or pair with full control and inspect exact grants in **Settings** → **Gateway**.
+- Check your device and gateway connection with **Get help**, without using a bot or provider account.
+- Run the same interface from a checkout on macOS and Windows, or in a browser through the web preview host.
 
 ## Where it is going
 
-Work in progress, not yet in the beta:
+Work in progress, not yet in the Mac beta:
 
-- Connecting to another computer over SSH in read-only mode.
-- Per-bot tool permissions (allow, ask or never).
-- A model and reasoning effort for each bot and each task.
-- Watching a bot's browser and taking control. Its plugin only runs on development gateways so far.
-- The iPhone app.
-- Plans for notifications, search and voice.
+- Connecting to another computer over SSH. Choosing **Another computer** directs you to **Use Advanced**.
+- Per-bot tool permissions to allow, ask or never run individual tools, separate from command approval files in **Settings** → **Machines**.
+- Per-bot browser watching through the Computer plugin in a published beta, and taking control of a bot's browser.
+- Claude subscription sign-in with a pasted setup token.
+- The iPhone app and published Windows builds.
+- Spoken conversation and voice controls.
 
-The plan is in [docs/roadmap.md](docs/roadmap.md), and every part of it has an issue.
+The plan lives in [docs/roadmap.md](docs/roadmap.md), and every part of it has an issue.
 
 ## Run from a checkout
 
-You need Node.js 26, pnpm 11 and the OpenClaw CLI, version 2026.10.6.
+You need Node.js 26, pnpm 11 and, for anything that talks to a gateway, the OpenClaw CLI `openclaw`, version 2026.10.6, on your `PATH`. Version 2026.10.6 is the checkout development baseline, separate from the packaged Mac app's bundled OpenClaw 2026.11.13 install.
 
 ```bash
 pnpm install
-pnpm dev-gateway start   # a throwaway gateway with a scripted model and four sample bots
+pnpm dev-gateway start   # a fresh development gateway with a scripted model and four sample bots
 pnpm preview:web         # serves the interface and prints a link with an access token
 ```
 
-Open the link, choose **Use the development gateway**, and approve the pairing:
+Open the printed link, choose **Use the development gateway**, and approve the pairing:
 
 ```bash
 pnpm dev-gateway approve
 ```
 
-`pnpm desktop` starts the Electron app instead. The development gateway keeps its state in a folder of its own and answers with a scripted model, so it never touches a gateway you use or any model provider account. [docs/development](docs/development/README.md) explains the rest.
+`pnpm desktop` builds and starts the Electron app instead. A development build does not offer **Use the development gateway**, so enter the development gateway's address and token under **Advanced**, or use the web preview above. Run `pnpm exec playwright install chromium` once before running end-to-end or visual tests. The development gateway keeps its state in a folder of its own and answers with a scripted model, so it never touches a real gateway or model provider account. [docs/development](docs/development/README.md) explains the rest.
 
 ## How it works
 
-OpenClaw runs the bots, and Clawtrate is only the client. A host process holds the gateway connection and the device key. On the desktop that host is Electron's main process, and for a browser it is the web preview host. The interface never talks to the gateway. It reads state snapshots from the host and sends it commands. Where the gateway is missing something a feature needs, the project adds an OpenClaw plugin under `plugins/`. [docs/architecture.md](docs/architecture.md) goes through the pieces.
+OpenClaw runs the bots, and Clawtrate is only the client. A host process holds the gateway connection and the device key. On the desktop that host is Electron's main process, and for a browser it is the web preview host. The interface never talks to the gateway. It reads state snapshots from the host and sends it commands. Where the gateway lacks something a feature needs, the project adds an OpenClaw plugin under `plugins/`. The Mac beta does not install plugins onto your gateway when you connect. [docs/architecture.md](docs/architecture.md) goes through the pieces.
 
 ## Documentation
+
+For using the app, read the [Clawtrate docs](https://clawtrate.dev/docs/). For changing the code, start here:
 
 | Read                                           | For                                                      |
 | ---------------------------------------------- | -------------------------------------------------------- |
@@ -95,7 +102,7 @@ OpenClaw runs the bots, and Clawtrate is only the client. A host process holds t
 
 ## Contributing
 
-Clawtrate is built in the open, and help is welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to pick something up without colliding with work in progress. Report security problems privately, as [SECURITY.md](SECURITY.md) describes.
+Clawtrate is built in the open, and help is welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to pick something up without colliding with work in progress. When filing a bug report, include the commit from **Settings** → **Updates** → **Build details** and your OpenClaw version. Report security problems privately, as [SECURITY.md](SECURITY.md) describes.
 
 ## License
 
