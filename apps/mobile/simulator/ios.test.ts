@@ -4537,10 +4537,24 @@ describe("the iOS app", () => {
     const key = botMainConversationKey(id, undefined);
     const attempts: unknown[] = [];
     let allow = false;
+    let jobReads = 0;
+    let jobWrites = 0;
     const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
       fromPhone(frame) {
-        const params = (frame as { params?: { sessionKey?: string; idempotencyKey?: string } })
-          .params;
+        const params = (
+          frame as {
+            params?: {
+              sessionKey?: string;
+              idempotencyKey?: string;
+              agentId?: string;
+              name?: string;
+            };
+          }
+        ).params;
+        if (params?.agentId === id && params.name === "AGENTS.md") {
+          if (frame.method === "agents.files.get") jobReads++;
+          if (frame.method === "agents.files.set") jobWrites++;
+        }
         if (frame.method !== "chat.send" || params?.sessionKey !== key || !frame.id) return null;
         attempts.push(params.idempotencyKey);
         return allow
@@ -4601,7 +4615,8 @@ describe("the iOS app", () => {
           scrollTo({ id: "new-bot-gateway-choice" }, "DOWN"),
           tap({ id: "new-bot-gateway-choice" }),
           tap({ id: "new-bot-create", text: "Create and set up" }),
-          waitGone({ id: "new-bot" }, 60_000),
+          // Hosted agents.create can take 55s before the config write and first task.
+          waitGone({ id: "new-bot" }, 120_000),
           waitFor({ id: "transcript" }),
           see({ id: "title-pill", text: lit(name) }),
           scrollTo({ id: "ask-to-set-up", text: lit(`Ask ${name} to set up`) }, "DOWN", 90_000),
@@ -4617,10 +4632,13 @@ describe("the iOS app", () => {
           tap({ id: "ask-to-set-up" }),
           waitGone({ id: "ask-to-set-up" }),
           waitFor({ text: `(?s).*${lit(`What you're for: ${job}`)}.*` }, 90_000),
-          waitFor({ text: `${lit(NO_REPLY_WRITTEN)}.*` }, 180_000),
         ],
         front.rpcReport,
       );
+      // The hosted gateway took over three minutes to start the model after accepting the retry.
+      await answered("new-bot-setup-reply", key, [
+        waitFor({ text: `${lit(NO_REPLY_WRITTEN)}.*` }, 300_000),
+      ]);
       await shoot("new-bot-first-message");
       const history = await until("the setup message stored in the main conversation", async () => {
         const { messages } = await gatewayCall<{
@@ -4658,18 +4676,40 @@ describe("the iOS app", () => {
         });
       expect(jobOf((await instructions()).file.content ?? "")).toBe(job);
       const changed = "Keeps my reading list and notes.";
+      const draft = "Keeps my reading list";
       await steps("new-bot-job-settings", [
         ...openBotTasks(id),
         tap({ id: "bot-name", text: lit(name) }),
-        scrollTo({ id: "bot-job-value" }, "DOWN"),
-        see({ id: "bot-job-value", text: lit(job) }),
+        // The job is below the profile header. Scrolling while it loads can carry it offscreen.
+        waitFor({ id: "bot-job-value", text: lit(job) }, 30_000),
         tap({ id: "bot-job-change" }),
+        typeInto("bot-job-field", draft),
+      ]);
+      const reads = jobReads;
+      const writes = jobWrites;
+      expect(front.dropPhones()).toBeGreaterThan(0);
+      await until(
+        "the reconnected phone reads this bot's instructions",
+        async () => jobReads > reads,
+        120_000,
+      );
+      await readSteps(
+        "new-bot-job-restored",
+        [waitFor({ id: "bot-job-field", text: lit(draft) }, 120_000)],
+        front.rpcReport,
+      );
+      expect(jobWrites).toBe(writes);
+      expect(jobOf((await instructions()).file.content ?? "")).toBe(job);
+      await shoot("new-bot-job-restored");
+      await steps("new-bot-job-save", [
         typeInto("bot-job-field", changed),
         { pressKey: "Enter" },
         tap({ id: "bot-job-save" }),
         waitFor({ id: "bot-job-value", text: lit(changed) }),
       ]);
       expect(jobOf((await instructions()).file.content ?? "")).toBe(changed);
+      expect(jobWrites).toBe(writes + 1);
+      await shoot("new-bot-job-saved");
     } finally {
       await front.close();
     }

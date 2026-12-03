@@ -3346,6 +3346,8 @@ export type Front = {
   requests: FrontRequest[];
   /** Counts for the setup check. The payload of a credential is never recorded here. */
   setupTraffic(): { upgrades: number; bootstrapFrames: number };
+  /** Drops the connected phones and leaves the front listening for their reconnect. */
+  dropPhones(): number;
   /** Which requests and replies crossed the most recent WebSockets. */
   rpcReport(from: number): string;
   /** The device token the gateway last issued over this address, or null. */
@@ -3497,6 +3499,11 @@ export async function serveFront(
     port,
     requests,
     setupTraffic: () => ({ upgrades, bootstrapFrames }),
+    dropPhones: () => {
+      const connected = [...phones.clients].filter((phone) => phone.readyState === WebSocket.OPEN);
+      for (const phone of connected) phone.terminate();
+      return connected.length;
+    },
     rpcReport: (from) =>
       rpcSockets
         .flatMap(({ openedAt, closedAt, trace }, index) => [

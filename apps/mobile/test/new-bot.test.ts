@@ -5,6 +5,7 @@ import {
   choiceFromPicture,
   createBridgeSession,
   gatewayStamp,
+  jobDigest,
   firstChoice,
   initialAccountsState,
   initialState,
@@ -711,7 +712,11 @@ it("F-627: the phone reads the job, requests admin, and saves in place on the re
   const runtime = {
     send,
     redact: (text: string) => text,
-    client: { store: { get: () => ({ connection }) } },
+    client: {
+      store: {
+        get: () => ({ connection, discovery: { botsRead: stamp }, bots: [{ id: "test-bot" }] }),
+      },
+    },
   } as unknown as Runtime;
   const bot = { id: "test-bot", name: "Test bot" } as Bot;
   const element = () =>
@@ -748,6 +753,7 @@ it("F-627: the phone reads the job, requests admin, and saves in place on the re
     type: "setBotJob",
     botId: bot.id,
     job: "Keeps my notes.",
+    expected: jobDigest(JOB),
     stamp,
   });
   expect(find("bot-job-value")[0]!.props.children).toBe("Keeps my notes.");
@@ -770,7 +776,11 @@ it("F-627: Save writes nothing until the job is changed, and a masked job opens 
     const runtime = {
       send,
       redact: (text: string) => text.replaceAll(secret, "••••"),
-      client: { store: { get: () => ({ connection }) } },
+      client: {
+        store: {
+          get: () => ({ connection, discovery: { botsRead: stamp }, bots: [{ id: "test-bot" }] }),
+        },
+      },
     } as unknown as Runtime;
     let renderer!: ReactTestRenderer;
     await act(async () => {
@@ -810,6 +820,7 @@ it("F-627: Save writes nothing until the job is changed, and a masked job opens 
     type: "setBotJob",
     botId: "test-bot",
     job: "Posts each morning.",
+    expected: jobDigest(`Posts with ${secret} each morning.`),
     stamp,
   });
   expect(JSON.stringify(send.mock.calls)).not.toContain("••••");
