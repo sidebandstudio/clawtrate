@@ -300,7 +300,11 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
     ];
     const selected = new Set<string>(
       titles.map((title) => {
-        if (title.startsWith("F-037 F-038:")) return "profile";
+        if (
+          title.startsWith("F-037 F-038:") ||
+          title.startsWith("F-037: on iPhone, the picture editor")
+        )
+          return "profile";
         if (title.startsWith("F-535:")) return "pictures";
         return "ordinary";
       }),

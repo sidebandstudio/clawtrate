@@ -197,7 +197,7 @@ import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
 import { instanceReads, ranOn } from "./openclaw-version.ts";
 import { coverWhileBlocked } from "./switcher-block.ts";
 import { checkNameSaves } from "./profile-rename.ts";
-import { checkPictureSaves, pictureRelay } from "./profile-picture.ts";
+import { checkAcceptedPicture, checkPictureSaves, pictureRelay } from "./profile-picture.ts";
 
 type SessionRow = {
   key: string;
@@ -4174,6 +4174,61 @@ describe("the iOS app", () => {
           await front.close();
         }
       }
+    },
+  );
+
+  it(
+    "F-037: on iPhone, the picture editor closes after a confirmed save",
+    { tags: ["bot-profile"], timeout: 35 * 60_000 },
+    async () => {
+      const name = "Meadow";
+      const { agentId } = await gatewayCall<{ agentId: string }>("agents.create", {
+        name,
+        workspace: workspaceFor("accepted-picture"),
+        model: "scripted/dev-1",
+      });
+      onTestFinished(() =>
+        gatewayCall("agents.delete", { agentId, deleteFiles: true }).then(() => {}),
+      );
+      const admin = await operator("Picture confirmation check", [
+        "operator.read",
+        "operator.admin",
+      ]);
+      onTestFinished(() => admin.close());
+      expect(admin.grantedScopes).toContain("operator.admin");
+      const pictures = await pictureRelay(agentId);
+      onTestFinished(() => pictures.close());
+      const front = await protectedFront(Number(new URL(pictures.url).port));
+      onTestFinished(() => front.close());
+      const phone = await pairWritingPhone(front.url);
+      await steps("accepted-picture-request-admin", [
+        waitFor({ id: `bot-${agentId}` }, 120_000),
+        ...openBotTasks(agentId),
+        tap({ id: "bot-name", text: name }),
+        scrollTo({ id: "bot-job-access-ask" }, "DOWN"),
+        tap({ id: "bot-job-access-ask" }),
+      ]);
+      const upgrade = await until("this phone's admin request", async () =>
+        (await devices()).pending.find(
+          (r) =>
+            r.deviceId === phone.deviceId && r.scopes?.includes("operator.admin") && r.requestId,
+        ),
+      );
+      await openclaw(["devices", "approve", upgrade.requestId!, "--json"]);
+      await steps("accepted-picture-choose", [
+        scrollTo({ id: "profile-change-picture" }, "UP", 120_000),
+        ...tapUntilShown(
+          { id: "profile-change-picture" },
+          { id: "profile-edit-title", text: "Bot picture" },
+          "Open the picture editor",
+        ),
+        tap({ id: "creature-shellfolk" }),
+        tap({ id: "creature-shell-turret" }),
+        scrollTo({ id: "creature-pink" }, "DOWN"),
+        tap({ id: "creature-pink" }),
+        see({ id: "profile-edit-save", text: "Save", enabled: true }),
+      ]);
+      await checkAcceptedPicture(admin, agentId, name, pictures);
     },
   );
 

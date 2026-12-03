@@ -184,6 +184,11 @@ describe.skipIf(process.platform === "win32")("the Simulator check's time zone a
   });
 
   it.each([
+    {
+      titles: ["F-037: on iPhone, the picture editor"],
+      flags: [["--with-plugin", "clawtrate-bots"]],
+      filters: [],
+    },
     { titles: ["F-037 F-038: profile"], flags: [["--with-plugin", "clawtrate-bots"]], filters: [] },
     {
       titles: ["F-535: pictures", "F-037 F-038: profile", "F-059: context use"],

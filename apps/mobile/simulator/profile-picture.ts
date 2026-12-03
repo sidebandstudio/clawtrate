@@ -7,6 +7,7 @@ import { expect } from "vitest";
 import {
   env,
   launch,
+  layout,
   lit,
   openBotTasks,
   type operator,
@@ -285,4 +286,102 @@ export async function checkPictureSaves(
   await readback("After releasing the old reply", latest);
   expect(traffic.requests).toHaveLength(6);
   await shoot("profile-picture-after-restart");
+}
+
+/** An isolated phone save. Observe how the editor settles before any further tap. */
+export async function checkAcceptedPicture(
+  admin: Awaited<ReturnType<typeof operator>>,
+  bot: string,
+  name: string,
+  pictures: Awaited<ReturnType<typeof pictureRelay>>,
+) {
+  const { traffic } = pictures;
+  const counts = () => ({
+    pictureWrites: traffic.requests.length,
+    fileAndSettingsWrites: pictures.names.writes.length,
+  });
+  expect(counts()).toEqual({ pictureWrites: 0, fileAndSettingsWrites: 0 });
+  await steps("accepted-picture-tap-save", [tap({ ...save, enabled: true })]);
+  const request = await until(
+    "the phone's picture write",
+    async () => traffic.requests[0],
+    120_000,
+  );
+  const avatar = request.params?.avatar;
+  if (typeof avatar !== "string") throw new Error("The phone sent no picture.");
+  expect(request.params?.bot).toBe(bot);
+  expect(request.params?.expected).toBeNull();
+  expect(choiceFromPicture(avatar)).toEqual({
+    family: "shellfolk",
+    shell: "turret",
+    color: "pink",
+  });
+  const digest = sha(avatar);
+  console.log(`Phone sent one picture save, sha256 ${digest}.`);
+  const reply = await until(
+    "the real gateway reply to this picture write",
+    async () => traffic.replies.find((frame) => frame.id === request.id),
+    120_000,
+  );
+  expect(reply).toMatchObject({ ok: true, payload: { bot, avatar: digest } });
+  console.log(`Gateway accepted the picture, sha256 ${digest}.`);
+  const { config } = await admin.request<{
+    config: { agents: { entries: Record<string, { identity?: { avatar?: string } }> } };
+  }>("config.get", {});
+  expect(config.agents.entries[bot]?.identity?.avatar === avatar, "independent config.get").toBe(
+    true,
+  );
+  console.log(`Independent config.get confirms sha256 ${digest}.`);
+  await until(
+    "the published picture in the independent bot list",
+    async () => {
+      const { agents } = await admin.request<{
+        agents: Array<{ id: string; identity?: { avatarUrl?: string } }>;
+      }>("agents.list", {});
+      return agents.find((a) => a.id === bot)?.identity?.avatarUrl === avatar;
+    },
+    120_000,
+  );
+  console.log(`Independent agents.list confirms sha256 ${digest}.`);
+
+  let observed = "no editor action";
+  const outcome = await until(
+    () => `the profile or Check picture after the accepted save (last action: ${observed})`,
+    async () => {
+      const at = await layout();
+      const button = at.get("profile-edit-save")?.[0]?.text;
+      observed = button ?? "no editor action";
+      if (button === "Check picture") return "check";
+      if (
+        !at.has("profile-edit-save") &&
+        at.get("profile-change-picture")?.[0]?.text === `Change ${name}'s picture`
+      )
+        return "dismissed";
+      return null;
+    },
+    120_000,
+  ).catch(async (error: unknown) => {
+    console.log(`Editor still unsettled: ${observed}, ${JSON.stringify(counts())}.`);
+    await shoot("accepted-picture-unsettled");
+    throw error;
+  });
+  const before = counts();
+  console.log(`Before any further tap: ${outcome}, ${JSON.stringify(before)}.`);
+  expect(before).toEqual({ pictureWrites: 1, fileAndSettingsWrites: 0 });
+  await shoot(`accepted-picture-${outcome}`);
+  if (outcome === "check") {
+    try {
+      await steps("accepted-picture-read-only-check", [
+        tap({ ...check, enabled: true }),
+        editorGone,
+        see({ ...change, text: `Change ${name}'s picture` }),
+      ]);
+      await shoot("accepted-picture-read-only-result");
+    } finally {
+      const after = counts();
+      console.log(`After Check picture: ${JSON.stringify(after)}.`);
+      expect(after).toEqual(before);
+    }
+  }
+  expect(outcome, "editor dismissed on its own after the accepted save").toBe("dismissed");
 }

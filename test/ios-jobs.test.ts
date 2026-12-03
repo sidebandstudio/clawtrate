@@ -47,9 +47,13 @@ describe("the iOS job lists", () => {
       expect(pictures).toHaveLength(1);
       expect(pictures).toEqual(titles.filter((title) => title.startsWith("F-535:")));
       const profile = selectedTitles(["--tagsFilter=bot-profile"]);
-      expect(profile).toHaveLength(1);
-      expect(profile).toEqual(
-        selectedTitles([`--testNamePattern=${checkPattern("F-037 F-038:", titles)}`]),
+      const profileChecks = ["F-037 F-038:", "F-037: on iPhone, the picture editor"];
+      expect(profile.sort()).toEqual(
+        profileChecks
+          .flatMap((prefix) =>
+            selectedTitles([`--testNamePattern=${checkPattern(prefix, titles)}`]),
+          )
+          .sort(),
       );
       const ordinary = selectedTitles(["--tagsFilter=!bot-profile && !bot-pictures"]);
       expect([...ordinary, ...profile, ...pictures].sort()).toEqual([...titles].sort());
