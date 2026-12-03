@@ -1,4 +1,11 @@
-import { useEffect, useRef, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type KeyboardEvent,
+  type PointerEvent,
+  type RefObject,
+} from "react";
 import {
   RAIL_PICTURES,
   RAIL_WIDEST,
@@ -165,6 +172,41 @@ export function DragEdge({
     },
     [shellRef, onLive, variable],
   );
+
+  // The window or tab changed mid-drag (#1464): the button can then be let go where the edge never
+  // hears of it. The drag ends where it is, as though let go there, and the edge lets go of the
+  // pointer, so the next press goes where it is pressed and ⌘B folds again.
+  const endDrag = useRef<(pointerId: number) => void>(() => {});
+  useLayoutEffect(() => {
+    endDrag.current = (pointerId) => {
+      // A frame of the drag may have written a width React never rendered, and a drag back where
+      // it began renders nothing, so the edge first says again the width React has. A render of
+      // the width the drag ends at writes over it.
+      const edge = edgeRef.current;
+      edge?.setAttribute("aria-valuenow", String(width));
+      edge?.setAttribute("aria-valuetext", words(width));
+      // `end` reads only the pointer's id.
+      end({ pointerId } as PointerEvent<HTMLDivElement>);
+    };
+  });
+  useEffect(() => {
+    const away = () => {
+      const current = drag.current;
+      if (!current) return;
+      endDrag.current(current.pointer);
+      const edge = edgeRef.current;
+      if (edge?.hasPointerCapture(current.pointer)) edge.releasePointerCapture(current.pointer);
+    };
+    const hidden = () => {
+      if (document.visibilityState === "hidden") away();
+    };
+    window.addEventListener("blur", away);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      window.removeEventListener("blur", away);
+      document.removeEventListener("visibilitychange", hidden);
+    };
+  }, []);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || event.metaKey || event.ctrlKey) return;
