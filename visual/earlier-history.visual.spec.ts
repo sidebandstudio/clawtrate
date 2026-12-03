@@ -52,7 +52,7 @@ for (const theme of [...THEMES].reverse()) {
             })
             .toBe(0);
           await page.evaluate(() => document.fonts.ready);
-          await expect(page).toHaveScreenshot(`history-${scene}-${theme}-${size.name}.png`);
+          await expect(page).toHaveScreenshot(`${scene}-${theme}-${size.name}.png`);
         });
       }
     });
