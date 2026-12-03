@@ -22,10 +22,14 @@ const io = vi.hoisted(() => {
   return {
     device,
     /** What the device answers for its own TZ, and whether its first command finds it shut down. */
-    simulator: { zone: ok("UTC\n"), shutDownOnce: false },
+    simulator: { zone: ok("UTC\n"), shutDownOnce: false, mixed: false },
     real: { spawnSync: null as unknown as (...args: unknown[]) => Result },
     execFileSync: vi.fn((_command: string, args: string[], _options?: object) => {
-      if (args[0] === "list") return JSON.stringify([{ name: "the iOS app > F-059: context use" }]);
+      if (args[0] === "list")
+        return JSON.stringify([
+          { name: "the iOS app > F-059: context use" },
+          ...(io.simulator.mixed ? [{ name: "the iOS app > F-535: pictures" }] : []),
+        ]);
       if (args[0] === "-o") return "Sat Nov 28 08:20:00 2026";
       if (args[1] === "list" && args[2] === "runtimes") return runtimes;
       if (args[1] === "list" && args[2] === "devices")
@@ -132,6 +136,7 @@ describe.skipIf(process.platform === "win32")("the Simulator check's time zone a
   let logged: MockInstance<typeof console.log>;
 
   beforeEach(() => {
+    io.simulator.mixed = false;
     vi.clearAllMocks();
     io.simulator.zone = { status: 0, stdout: "UTC\n", stderr: "" };
     io.simulator.shutDownOnce = false;
@@ -168,6 +173,26 @@ describe.skipIf(process.platform === "win32")("the Simulator check's time zone a
     const runs = simctlRuns();
     expect(runs.map((run) => run.args[0])).toContain("boot");
     for (const run of runs) expect(run.env?.SIMCTL_CHILD_TZ, run.args.join(" ")).toBe("UTC");
+  });
+
+  it("resets the ordinary gateway before granting the picture scenario its two tools", async () => {
+    io.simulator.mixed = true;
+    expect(await main([])).toBe(0);
+    const gateway = io.spawnSync.mock.calls
+      .filter(
+        ([command, args]) =>
+          command === process.execPath && args[0]?.endsWith("dev-gateway/src/cli.ts"),
+      )
+      .map(([, args]) => [args[1], ...args.filter((arg) => arg.startsWith("--with-"))]);
+    expect(gateway).toEqual([
+      ["start"],
+      ["reset"],
+      ["start", "--with-images", "--with-message-tool"],
+      ["reset"],
+    ]);
+    expect(
+      io.spawn.mock.calls.map(([, args]) => args.filter((arg) => arg.startsWith("--tagsFilter="))),
+    ).toEqual([["--tagsFilter=!bot-pictures"], ["--tagsFilter=bot-pictures"]]);
   });
 
   it("set the device's locale and compare both sides before the app is installed", async () => {

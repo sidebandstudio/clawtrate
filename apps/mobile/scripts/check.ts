@@ -290,63 +290,81 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
     installApp(record.device, APP_PATH, within);
     if (stopping) return 130;
 
-    console.log(
-      `Starting the development gateway instance ${record.instance} (it seeds its bots; a few minutes)…`,
-    );
     const form = choice.type === DUO ? "duo" : "phone";
     const titles = selectedTitles(vitestArgs, { ...env, ...CHECKS_ENV, CLAWTRATE_IOS_FORM: form });
-    const pictureTools = titles.some((title) => title.startsWith("F-535:"))
-      ? ["--with-images", "--with-message-tool"]
-      : [];
-    const start = () =>
-      devGateway("start", "--instance", record.instance, "--run-id", run, ...pictureTools);
-    let started = start();
-    // These are the gateway health wait's two failures (startProblem in the dev tool).
-    if (
-      !stopping &&
-      started.status === 1 &&
-      /^(?:the development gateway exited after \d+ s, before it answered|timed out after \d+ s waiting for the development gateway, which is still running)$/m.test(
-        started.stderr ?? "",
-      )
-    ) {
-      console.log("The development gateway did not answer during startup. Starting it once more.");
-      started = start();
-    }
-    if (started.status !== 0)
-      throw new Error("pnpm dev-gateway start failed; its output above says which step.");
-    const gateway = readDevConnection(REPO, { instance: record.instance });
-    if (!gateway) throw new Error(`The instance ${record.instance} is not running.`);
-    const driverEnv = maestroEnv(await closedPort());
-    if (stopping) return 130;
+    const pictures = titles.filter((title) => title.startsWith("F-535:")).length;
+    const mixed = pictures > 0 && pictures < titles.length;
+    // All checks share the installed app. Only the picture check gets a gateway with these tools.
+    const groups = mixed ? [false, true] : [pictures > 0];
+    for (const withPictures of groups) {
+      if (mixed && withPictures) {
+        if (devGateway("reset", "--instance", record.instance, "--run-id", run).status !== 0)
+          throw new Error("Could not reset the development gateway before the picture check.");
+      }
+      console.log(
+        `Starting the development gateway instance ${record.instance} (it seeds its bots; a few minutes)…`,
+      );
+      const pictureTools = withPictures ? ["--with-images", "--with-message-tool"] : [];
+      const start = () =>
+        devGateway("start", "--instance", record.instance, "--run-id", run, ...pictureTools);
+      let started = start();
+      // These are the gateway health wait's two failures (startProblem in the dev tool).
+      if (
+        !stopping &&
+        started.status === 1 &&
+        /^(?:the development gateway exited after \d+ s, before it answered|timed out after \d+ s waiting for the development gateway, which is still running)$/m.test(
+          started.stderr ?? "",
+        )
+      ) {
+        console.log(
+          "The development gateway did not answer during startup. Starting it once more.",
+        );
+        started = start();
+      }
+      if (started.status !== 0)
+        throw new Error("pnpm dev-gateway start failed; its output above says which step.");
+      const gateway = readDevConnection(REPO, { instance: record.instance });
+      if (!gateway) throw new Error(`The instance ${record.instance} is not running.`);
+      const driverEnv = maestroEnv(await closedPort());
+      if (stopping) return 130;
 
-    child = spawn(
-      join(REPO, "node_modules/.bin/vitest"),
-      // Anything after the command goes to Vitest: `pnpm mobile:check --bail=1`.
-      ["run", "--root", join(import.meta.dirname, "../simulator"), ...vitestArgs],
-      {
-        cwd: REPO,
-        stdio: "inherit",
-        detached: true,
-        env: {
-          ...env,
-          ...CHECKS_ENV,
-          ...driverEnv,
-          JAVA_HOME: javaHome,
-          CLAWTRATE_IOS_MAESTRO: maestro,
-          CLAWTRATE_IOS_DEVICE: record.device,
-          CLAWTRATE_IOS_FORM: form,
-          CLAWTRATE_IOS_BUNDLE: BUNDLE_ID,
-          CLAWTRATE_IOS_APP: APP_PATH,
-          CLAWTRATE_IOS_INSTANCE: record.instance,
-          CLAWTRATE_IOS_GATEWAY: gateway.url,
-          CLAWTRATE_IOS_TOKEN: gateway.token,
+      child = spawn(
+        join(REPO, "node_modules/.bin/vitest"),
+        // Anything after the command goes to Vitest: `pnpm mobile:check --bail=1`.
+        [
+          "run",
+          "--root",
+          join(import.meta.dirname, "../simulator"),
+          ...vitestArgs,
+          ...(mixed ? [`--tagsFilter=${withPictures ? "" : "!"}bot-pictures`] : []),
+        ],
+        {
+          cwd: REPO,
+          stdio: "inherit",
+          detached: true,
+          env: {
+            ...env,
+            ...CHECKS_ENV,
+            ...driverEnv,
+            JAVA_HOME: javaHome,
+            CLAWTRATE_IOS_MAESTRO: maestro,
+            CLAWTRATE_IOS_DEVICE: record.device,
+            CLAWTRATE_IOS_FORM: form,
+            CLAWTRATE_IOS_BUNDLE: BUNDLE_ID,
+            CLAWTRATE_IOS_APP: APP_PATH,
+            CLAWTRATE_IOS_INSTANCE: record.instance,
+            CLAWTRATE_IOS_GATEWAY: gateway.url,
+            CLAWTRATE_IOS_TOKEN: gateway.token,
+          },
         },
-      },
-    );
-    const code = await new Promise<number>((resolve) =>
-      child!.on("exit", (status) => resolve(status ?? 1)),
-    );
-    return stopping ? 130 : code;
+      );
+      const code = await new Promise<number>((resolve) =>
+        child!.on("exit", (status) => resolve(status ?? 1)),
+      );
+      child = null;
+      if (stopping || code !== 0) return stopping ? 130 : code;
+    }
+    return 0;
   } finally {
     saveDevLogs(record.instance, record.run);
     if (!clean(record, env)) process.exitCode = 1;

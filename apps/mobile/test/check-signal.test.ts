@@ -9,7 +9,11 @@ const io = vi.hoisted(() => {
   const device = "41D5162E-6110-4853-98C5-0B53076DE619";
   const name = `Clawtrate checks ${"11".repeat(24)}`;
   const simulator = { interruptCreate: false, duplicate: false };
-  const titles = ["the iOS app > F-535: bot pictures", "the iOS app > F-059: context use"];
+  const titles = [
+    "the iOS app > F-535: bot pictures",
+    "the iOS app > F-059: context use",
+    "the iOS app > F-557: sent picture",
+  ];
   const runtimes = JSON.stringify({
     runtimes: [
       {
@@ -117,7 +121,7 @@ import { main } from "../scripts/check.ts";
 
 describe("the Simulator check stopped early", () => {
   const run = "11".repeat(24);
-  const gatewayCommand = (action: "start" | "reset", withPictures = true) => [
+  const gatewayCommand = (action: "start" | "reset", withPictures = false) => [
     process.execPath,
     [
       join(import.meta.dirname, "../../../tools/dev-gateway/src/cli.ts"),
@@ -187,7 +191,7 @@ describe("the Simulator check stopped early", () => {
   it.each([
     ["the focused picture check", "F-535:", true],
     ["another focused check", "F-059:", false],
-    ["the picture shard", jobPattern(4), true],
+    ["the mixed picture shard before the picture check", jobPattern(4), false],
     ["the remaining checks shard", jobPattern(6), false],
   ] as const)(
     "starts the gateway with the tools selected for %s",
