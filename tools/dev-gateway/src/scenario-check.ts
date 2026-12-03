@@ -2915,7 +2915,8 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
           name: T3_SEND_TOOL,
           args: { threadId: T3_MISSING_THREAD, message: T3_SEND_MESSAGE, mode: "queue" },
           isError: true,
-          content: [JSON.stringify(failure)],
+          // As a returned result's: T3 Code's failure, its structured content rendered as text.
+          content: [`structuredContent:\n${toolJson(sortedKeys(failure))}`],
           details: (details: JsonRecord | undefined, where: string) =>
             same(
               [details?.mcpServer, details?.mcpTool, details?.status],
