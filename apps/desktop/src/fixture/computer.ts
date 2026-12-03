@@ -493,7 +493,8 @@ export function computerFixture(
     canWrite: () => get().connection.canWrite,
     online: () => get().connection.status === "connected",
     now: () => Date.now(),
-    get: () => get().computer ?? { plugin: null, native: null, control: [], panes: {} },
+    get: () =>
+      get().computer ?? { plugin: null, native: null, takeable: null, control: [], panes: {} },
     // The native scenes: admin already held, or not, whatever the connection's tier says.
     canAdmin: () => (native ? mode === "native" : get().connection.canAdmin),
     set: (computer: ComputerState) => set({ ...get(), computer }),
@@ -844,7 +845,13 @@ export function computerFixture(
           mode === "nopluginemptydesktop" ||
           mode === "nopluginemptyfail"
         ? []
-        : ["clawtrate-computer.tabs"],
+        : // As on a development instance, where the plugin offers taking control too.
+          [
+            "clawtrate-computer.tabs",
+            "clawtrate-computer.control.take",
+            "clawtrate-computer.control.release",
+            "clawtrate-computer.input",
+          ],
   );
   void now;
 

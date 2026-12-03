@@ -219,10 +219,12 @@ export function ComputerTab(props: ComputerTabProps) {
   // Take control is offered only while the shown tab can be asked for: no request or control
   // of someone else's on it, and nothing of this viewer's under way.
   const shownLease = pane?.tabs.find((each) => each.targetId === pane.shown)?.lease ?? null;
-  // The gateway's own route only watches: Take control stays with the plugin.
+  // The gateway's own route only watches: Take control stays with the plugin, and only one
+  // that offers it (off a development instance the plugin watches only).
   const native = pane?.route === "native";
+  const takeable = !native && computer?.takeable === true;
   const canAsk =
-    !native &&
+    takeable &&
     !(shownLease && shownLease.holder !== "this-viewer") &&
     ["none", "ended", "busy", "unsettled"].includes(status);
   const banner =
@@ -349,7 +351,7 @@ export function ComputerTab(props: ComputerTabProps) {
               )?.focus(),
             );
           }}
-          onTake={native ? undefined : take}
+          onTake={takeable ? take : undefined}
           onWatch={watch}
           onCancel={() => send({ type: "computerCancelTake" })}
           onRelease={(answer) => send({ type: "computerRelease", answer })}

@@ -123,6 +123,7 @@ export const OWN_START: readonly string[] = [
   "F-115: on iPhone, a file a bot attaches", // pairs at a protected address of its own
   "F-115: on iPhone, tapping a PDF", // pairs at a protected address of its own
   "F-002:", // pairs with write at a protected address of its own
+  "F-014:", // pairs with write to pin and unpin
   "F-016:", // pairs with write to change sections
   "F-266 F-624:", // pairs with write and checks the shared and device-only arrangements
   "F-044 F-045:", // pairs with write at a protected address of its own
