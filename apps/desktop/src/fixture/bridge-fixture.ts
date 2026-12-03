@@ -56,6 +56,9 @@ import {
   cleanJob,
   NEEDS_A_JOB,
   sameStamp,
+  helpChecks,
+  repairOutcome,
+  type HelpRead,
 } from "@clawtrate/core";
 import {
   CARD_SCENES,
@@ -1610,6 +1613,34 @@ export function createFixtureBridge(
         return;
       case "suspend":
         set(withConnection(state, { status: "disconnected", retryAt: null, error: null }));
+        return;
+      // Get help (#1649): the checks of core, from this fixture's made-up connection. A connected
+      // fixture's read answers with the gateway's own identity; otherwise nothing is sent.
+      case "helpCheck":
+      case "helpRepair": {
+        const origin = state.help?.origin ?? {
+          gatewayId: state.connection.gatewayId,
+          target: state.connection.target,
+        };
+        const read: HelpRead =
+          state.connection.status === "connected"
+            ? { kind: "answered", gatewayId: state.connection.gatewayId }
+            : { kind: "not-sent" };
+        const input = { connection: state.connection, origin, read, setup: state.setup };
+        set({
+          ...state,
+          help: {
+            status: "ready",
+            origin,
+            checks: helpChecks(input),
+            repair: command.type === "helpRepair" ? repairOutcome(input) : null,
+            checkedAt: Date.now(),
+          },
+        });
+        return;
+      }
+      case "helpClose":
+        set({ ...state, help: null });
         return;
       case "retry": {
         const { status } = state.connection;
