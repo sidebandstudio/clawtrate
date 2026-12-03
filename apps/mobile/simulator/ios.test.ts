@@ -5945,25 +5945,39 @@ describe("the iOS app", () => {
     });
     await until("the first piece of the scripted reply", async () => first, 90_000);
     expect("Here is a long answer, streamed slowly.").toContain(first);
-    const bubble = { id: "turn-bot" };
-    const marker = { id: "streaming-reply", childOf: bubble };
+    const marker = { id: "streaming-reply" };
+    // iOS exposes the bubble and its text as siblings. The text must still be inside the
+    // one visible bot bubble, both before and after the next pieces arrive.
+    const expectInsideReply = async (text: string) => {
+      const shown = await layout(text);
+      const bubbles = shown.get("turn-bot") ?? [];
+      expect(bubbles).toHaveLength(1);
+      const words = shown.get("streaming-reply")?.[0] ?? shown.get(text)?.[0];
+      expect(words).toBeDefined();
+      expect(words!.x1).toBeGreaterThanOrEqual(bubbles[0]!.x1);
+      expect(words!.y1).toBeGreaterThanOrEqual(bubbles[0]!.y1);
+      expect(words!.x2).toBeLessThanOrEqual(bubbles[0]!.x2);
+      expect(words!.y2).toBeLessThanOrEqual(bubbles[0]!.y2);
+    };
     await steps("stream-first", [
       waitFor({ ...marker, text: lit(first) + ".*" }),
-      notSee({ text: "Done\\.", childOf: bubble }),
+      notSee({ text: "Done\\." }),
       see({ id: "running" }),
     ]);
+    await expectInsideReply(first);
     holding = false;
     for (const forward of pending.splice(0)) forward();
     await steps("stream-grown", [
       waitFor({ ...marker, text: "Done\\..*" }),
-      see({ text: "Still writing, part 1 of 4.*part 4 of 4.*", childOf: bubble }),
+      see({ text: "Still writing, part 1 of 4.*part 4 of 4.*" }),
       see({ id: "running" }),
     ]);
+    await expectInsideReply("Done.");
     await shoot("streaming-reply");
     release();
     await steps("stream-complete", [
       waitGone({ id: "streaming-reply" }),
-      waitFor({ text: lit("Done."), childOf: bubble }),
+      waitFor({ text: lit("Done.") }),
       notSee({ id: "incomplete" }),
       waitGone({ id: "running" }),
     ]);
@@ -5979,7 +5993,7 @@ describe("the iOS app", () => {
     await gatewayCall("chat.abort", { sessionKey: key, runId: runId + "-stop" });
     await steps("stream-interrupted", [
       waitFor({ id: "incomplete", text: "Incomplete" }),
-      see({ text: lit(interrupted), childOf: bubble }),
+      see({ text: lit(interrupted) }),
       notSee({ id: "streaming-reply" }),
     ]);
   });
