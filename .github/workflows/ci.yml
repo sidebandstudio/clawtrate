@@ -56,9 +56,13 @@ jobs:
       visual: ${{ steps.diff.outputs.visual }}
       scenarios: ${{ steps.diff.outputs.scenarios }}
     steps:
+      # Every branch's history, for the merge base, but no file contents: the step below only
+      # compares names, and the contents of every branch (their pictures above all) took most of
+      # this job's five minutes to fetch, and at times all of them.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          filter: blob:none
       - id: diff
         env:
           BASE: ${{ github.base_ref }}

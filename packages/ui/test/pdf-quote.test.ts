@@ -27,7 +27,7 @@ describe("a passage from a PDF", () => {
       createElement(QuoteChips, { quotes: [{ ...quote, id: "q" }], onRemove: () => {} }),
     );
     expect(chip).toContain(
-      `<b>${GUIDE}</b><span>page 3</span><q>Blazes are painted at eye height A double…</q>`,
+      `<b>${GUIDE}</b><span title="page 3">page 3</span><q>Blazes are painted at eye height A double…</q>`,
     );
   });
 

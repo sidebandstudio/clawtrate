@@ -108,7 +108,7 @@ export function placeOf(
 /** Profile, New task and the choices that change the sidebar. */
 export type ArrangementAction = "pin" | "unpin" | "hide" | "unhide";
 export type MoveAction = "move-up" | "move-down";
-export type BotAction = "new" | "profile" | ArrangementAction | MoveAction;
+export type BotAction = "new" | "profile" | ArrangementAction | MoveAction | "section";
 
 export function isMove(action: BotAction): action is MoveAction {
   return action === "move-up" || action === "move-down";
@@ -164,6 +164,7 @@ export function botActions(options: {
     ...(writes ? (["new"] as const) : []),
     "profile",
     ...(editable && !hidden ? [pinned ? ("unpin" as const) : ("pin" as const)] : []),
+    ...(writes && editable && !hidden && !pinned ? (["section"] as const) : []),
     ...(writes && editable && !hidden ? moves : []),
     ...(editable ? [hidden ? ("unhide" as const) : ("hide" as const)] : []),
   ];
@@ -171,7 +172,9 @@ export function botActions(options: {
 
 /** A row's swipe: Pin or Unpin, and Hide. */
 export function swipeActions(actions: BotAction[]): ArrangementAction[] {
-  return actions.filter((action) => action !== "new" && action !== "profile" && !isMove(action));
+  return actions.filter(
+    (action) => action === "pin" || action === "unpin" || action === "hide" || action === "unhide",
+  );
 }
 
 /** The phone's words, the desktop's where it has them; iOS says Unhide (F-027). */
@@ -192,10 +195,12 @@ export const BOT_ACTION_WORDS = {
   deviceOnly: "This device only",
   hidden: (botName: string) => `${botName} is hidden. Hidden bots keep working.`,
   /** What a refusal says the phone couldn't do, as the desktop's rail says it. */
-  failed: (action: ArrangementAction | MoveAction, botName: string) =>
-    isMove(action)
-      ? `move ${botName} ${action === "move-up" ? "up" : "down"}`
-      : `${action} ${botName}`,
+  failed: (action: ArrangementAction | MoveAction | "section", botName: string) =>
+    action === "section"
+      ? `move ${botName}`
+      : isMove(action)
+        ? `move ${botName} ${action === "move-up" ? "up" : "down"}`
+        : `${action} ${botName}`,
   /** A choice whose bot, or where its arrangement is kept, changed since it was offered. */
   changed: "Home changed since this was shown, so nothing was done. Look again, then try again.",
   /** A change sent whose answer the connection lost: the gateway's next read shows what it kept. */
@@ -219,6 +224,8 @@ export function botActionWords(action: BotAction): string {
       return W.hide;
     case "unhide":
       return W.unhide;
+    case "section":
+      return "Move to…";
     case "move-up":
       return "Move up";
     case "move-down":

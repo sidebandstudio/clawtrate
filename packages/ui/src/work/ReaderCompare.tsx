@@ -5,9 +5,20 @@
 // different files. Nothing is kept once the comparison closes, and a read answered after the
 // person moved on is dropped.
 
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import type { ClawtrateBridge } from "@clawtrate/core";
 import { stampTime } from "../format.ts";
+import { CheckIcon } from "../icons.tsx";
+import { useWrapLines } from "./reader-find.ts";
 import { readArtifact, type ArtifactRequest } from "./ArtifactReader.tsx";
 import {
   compareChoices,
@@ -33,6 +44,7 @@ export const COMPARE_WORDS = {
   cancel: "Cancel",
   close: "Close comparison",
   swap: "Swap",
+  wrap: "Wrap lines",
   reading: (name: string) => `Reading ${visibleText(name)}…`,
   same: "These two files are the same.",
   lineEnds: "These two files have the same lines; only how the last one ends differs.",
@@ -144,8 +156,22 @@ export function ReaderCompare({
       rootRef.current?.focus({ preventScroll: true });
   }, [stage.kind, rootRef]);
 
+  // Long lines wrap by default, so no changed line is ever cut; the choice is kept on this device.
+  const [wrap, setWrap] = useWrapLines("compare");
   const bar = (
     <div className="compare-bar">
+      {stage.kind === "shown" && stage.result.status === "compared" && (
+        <button
+          type="button"
+          className="link-button reader-wrap"
+          aria-pressed={wrap}
+          onClick={() => setWrap(!wrap)}
+          data-testid="compare-wrap"
+        >
+          <span className="reader-wrap-box">{wrap && <CheckIcon />}</span>
+          {COMPARE_WORDS.wrap}
+        </button>
+      )}
       {stage.kind === "shown" && stage.result.status !== "same" && (
         <button type="button" className="button" data-variant="quiet" onClick={swap}>
           {COMPARE_WORDS.swap}
@@ -229,7 +255,7 @@ export function ReaderCompare({
             </p>
           )}
           {bar}
-          <CompareLines rows={result.rows} />
+          <CompareLines rows={result.rows} wrap={wrap} />
         </>
       ) : (
         <>
@@ -272,9 +298,36 @@ function Choice({ choice, onChoose }: { choice: Handed; onChoose: (choice: Hande
  */
 export const LINES_A_FRAME = 400;
 
+/** The rows in a chunk the browser may leave undrawn while it is far from the view. */
+export const CHUNK_ROWS = 100;
+
+/** The rows shown, in chunks of `CHUNK_ROWS`. */
+export const chunksOf = <T,>(items: readonly T[]): T[][] =>
+  Array.from({ length: Math.ceil(items.length / CHUNK_ROWS) }, (_, at) =>
+    items.slice(at * CHUNK_ROWS, (at + 1) * CHUNK_ROWS),
+  );
+
 /** The lines, each change marked by its sign and its words, the long unchanged stretches folded. */
-export function CompareLines({ rows }: { rows: readonly Row[] }) {
+export function CompareLines({ rows, wrap = true }: { rows: readonly Row[]; wrap?: boolean }) {
   const [opened, setOpened] = useState<ReadonlySet<number>>(() => new Set());
+  // Unwrapped, the comparison scrolls sideways as one; a fade at an edge says there is more there.
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState({ left: false, right: false });
+  const measure = useCallback(() => {
+    const box = scrollRef.current;
+    if (!box) return;
+    const left = !wrap && box.scrollLeft > 1;
+    const right = !wrap && box.scrollLeft + box.clientWidth < box.scrollWidth - 1;
+    setMore((now) => (now.left === left && now.right === right ? now : { left, right }));
+  }, [wrap]);
+  useLayoutEffect(measure);
+  useEffect(() => {
+    const box = scrollRef.current;
+    if (!box || typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, [measure]);
   const shown = useMemo(() => folded(rows), [rows]);
   const [drawn, setDrawn] = useState(LINES_A_FRAME);
   useEffect(() => {
@@ -283,32 +336,57 @@ export function CompareLines({ rows }: { rows: readonly Row[] }) {
     return () => cancelAnimationFrame(frame);
   }, [drawn, shown.length]);
   return (
-    <div className="diff compare-lines" role="list">
-      {shown.slice(0, drawn).map((item, at) =>
-        item.kind === "fold" ? (
-          opened.has(at) ? (
-            item.rows.map((row, line) => <Line key={`${at}-${line}`} row={row} />)
-          ) : (
-            <div role="listitem" key={at}>
-              <button
-                type="button"
-                className="diff-hunk compare-fold"
-                aria-expanded="false"
-                onClick={() => setOpened((now) => new Set(now).add(at))}
-              >
-                {foldWords(item.rows.length)}
-              </button>
+    <div
+      className="compare-scroll"
+      data-more-left={more.left || undefined}
+      data-more-right={more.right || undefined}
+    >
+      <div
+        className="diff compare-lines"
+        ref={scrollRef}
+        onScroll={measure}
+        data-wrap={wrap || undefined}
+        data-testid="compare-lines"
+      >
+        <div className="compare-rows" role="list">
+          {chunksOf(shown.slice(0, drawn)).map((chunk, index) => (
+            // Only the chunks near the view are laid out and drawn (`content-visibility`): turning
+            // Wrap lines on or off costs the rows near the view, not every row of the comparison.
+            <div className="compare-chunk" role="none" key={index}>
+              {chunk.map((item, offset) => {
+                const at = index * CHUNK_ROWS + offset;
+                return item.kind === "fold" ? (
+                  opened.has(at) ? (
+                    item.rows.map((row, line) => <Line key={`${at}-${line}`} row={row} />)
+                  ) : (
+                    <div role="listitem" key={at}>
+                      <button
+                        type="button"
+                        className="diff-hunk compare-fold"
+                        aria-expanded="false"
+                        onClick={() => setOpened((now) => new Set(now).add(at))}
+                      >
+                        <span className="compare-fold-words">{foldWords(item.rows.length)}</span>
+                      </button>
+                    </div>
+                  )
+                ) : (
+                  <Line key={at} row={item} />
+                );
+              })}
             </div>
-          )
-        ) : (
-          <Line key={at} row={item} />
-        ),
-      )}
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
 
-function Line({ row }: { row: Row }) {
+/**
+ * One row, drawn again only when its own row changes: turning Wrap lines on or off changes the
+ * list's own attribute alone, never 2,400 rows' worth of rendering.
+ */
+const Line = memo(function Line({ row }: { row: Row }) {
   const sign = row.kind === "removed" ? "−" : row.kind === "added" ? "+" : " ";
   const number = row.kind === "added" ? row.right : row.left;
   const parts: Part[] | null = row.kind === "same" ? null : row.parts;
@@ -343,4 +421,4 @@ function Line({ row }: { row: Row }) {
       </span>
     </div>
   );
-}
+});

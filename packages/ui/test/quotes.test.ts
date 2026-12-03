@@ -50,13 +50,17 @@ describe("Ask about this", () => {
     const html = chips(place);
     expect(html).toContain(`aria-label="${QUOTE_WORDS.list}"`);
     expect(html).toContain(
-      "<b>disk-report.md</b><span>lines 3–4</span><q>Photos: 212 GB Backups: 96 GB</q>",
+      '<b>disk-report.md</b><span title="lines 3–4">lines 3–4</span><q>Photos: 212 GB Backups: 96 GB</q>',
     );
-    expect(html).toContain('aria-label="Remove the quote from disk-report.md"');
+    expect(html).toContain('aria-label="Remove the quote of lines 3–4 from disk-report.md"');
     // A passage from rendered Markdown has no lines to name.
     const other = placeOf();
     addQuote(other, passage("Photos grew the most.", null));
     expect(chips(other)).toContain("<b>disk-report.md</b><q>Photos grew the most.</q>");
+    // Without a place, Remove is named by the passage's first words.
+    expect(chips(other)).toContain(
+      'aria-label="Remove the quote “Photos grew the most.” from disk-report.md"',
+    );
     // A long selection is cut, and the composer says so.
     const long = placeOf();
     addQuote(long, passage("x".repeat(1_200)));
@@ -75,6 +79,19 @@ describe("Ask about this", () => {
     removeQuote(place, quotesAt(place)[0]!.id);
     expect(quotesAt(place)).toEqual([]);
     expect(chips(place)).toBe("");
+  });
+
+  it("#1593: tells apart passages from one item by their places: drawn as strongly as the name, and in each Remove's name", () => {
+    const place = placeOf();
+    addQuote(place, passage("def sizes(root)", "lines 6–8"));
+    addQuote(place, passage("print(free)", "line 15"));
+    addQuote(place, { ...passage("Photos: 212 GB", null), title: "notes.md" });
+    const html = chips(place);
+    expect(html).toContain('aria-label="Remove the quote of lines 6–8 from disk-report.md"');
+    expect(html).toContain('aria-label="Remove the quote of line 15 from disk-report.md"');
+    // The item quoted twice is marked so its places stand out; the one quoted once is not.
+    expect(html.match(/data-repeated="true"/g)).toHaveLength(2);
+    expect(html).toMatch(/<li class="chip quote-chip" data-testid="quote-chip"><b>notes.md<\/b>/);
   });
 
   it("holds at most MAX_QUOTES for one message, and says so at the bound", () => {

@@ -53,6 +53,18 @@ export function zoomLimits(picture: Size, frame: Size, acrossWidth = false): Lim
 }
 
 /**
+ * A view kept from an earlier read, to open at again (clamped then by `clampView`), or null for fit
+ * when it is not a view: a scale that is not above 0, or a position that is not a number.
+ */
+export function reopenedView(kept: unknown): View | null {
+  if (typeof kept !== "object" || kept === null) return null;
+  const { scale, x, y } = kept as Record<string, unknown>;
+  const finite = (value: unknown): value is number =>
+    typeof value === "number" && Number.isFinite(value);
+  return finite(scale) && scale > 0 && finite(x) && finite(y) ? { scale, x, y } : null;
+}
+
+/**
  * `view` within its limits: the scale between fit and bound; on each axis the picture centred
  * where it is narrower than the frame, and otherwise kept from leaving a gap at either edge.
  */

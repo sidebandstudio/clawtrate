@@ -966,6 +966,13 @@ textarea {
   margin-top: 0;
 }
 
+/* A time is never drawn with nothing under it (#1670): over a bot's item that draws nothing (each
+   of its actions is in its run's line), or over another time. */
+.stamp:has(+ .turn:empty),
+.stamp:has(+ .stamp) {
+  display: none;
+}
+
 /* new: a message is a bubble. Yours on the right in the accent, the bot's on
    the left in grey. No name, avatar or time beside it. */
 .msg {
@@ -1480,7 +1487,11 @@ textarea {
   flex-direction: column;
   width: min(var(--panel-width-live, var(--panel-width)), calc(100% - 56px));
   min-height: 0;
-  overflow: hidden;
+  /* Clipped, never scrolled: only its sections scroll. A text kept for a screen reader lies
+     against the drawer, deep in a long file, past its bottom; a jump that brings something into
+     view (Find, the outline, reopening at a place) would scroll a hidden overflow to it and take
+     the pane's header and the reader's head off the top (#1370). */
+  overflow: clip;
   border-radius: var(--radius-lg) 0 0 var(--radius-lg);
   background: var(--bg-pane);
   box-shadow: var(--shadow-pop);
@@ -3860,4 +3871,85 @@ textarea {
 
 .rail[data-width="pictures"] .rail-notice[data-tone="info"] {
   --tint: var(--bg-hover);
+}
+
+/* Get help (GetHelp.tsx, #1649): one line per check, its reason behind its "i". */
+.b-dialog[data-kind="confirm"]:has(.get-help) {
+  width: min(520px, calc(100vw - 32px));
+}
+
+.get-help .b-body {
+  max-height: calc(100dvh - 200px);
+  overflow-y: auto;
+}
+
+.help-lead {
+  margin: 0 0 var(--space-4);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.help-checks {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.help-check {
+  display: grid;
+  grid-template-columns: 10px 1fr;
+  column-gap: var(--space-3);
+  align-items: baseline;
+}
+
+.help-mark {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  transform: translateY(-1px);
+}
+
+.help-check[data-outcome="ok"] .help-mark {
+  background: var(--accent);
+}
+
+.help-check[data-outcome="note"] .help-mark,
+.help-check[data-outcome="waiting"] .help-mark {
+  background: var(--warn);
+}
+
+.help-check[data-outcome="problem"] .help-mark {
+  background: var(--danger);
+}
+
+.help-line {
+  overflow-wrap: anywhere;
+}
+
+.help-check .info-tip-card {
+  grid-column: 2;
+  margin-top: var(--space-2);
+}
+
+.help-check .info-tip-card p {
+  margin: 0 0 var(--space-2);
+}
+
+.help-source,
+.help-words {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.help-words {
+  overflow-wrap: anywhere;
+}
+
+.help-status {
+  min-height: 1.4em;
+  margin: var(--space-4) 0 0;
+  font-size: var(--text-sm);
 }
