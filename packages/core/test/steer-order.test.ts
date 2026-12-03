@@ -102,7 +102,7 @@ async function steered(order: Piece[], runIdOnSteerRow: boolean, steerCount = 1)
   }
   // The joined run ends on the gateway's word, and history is read again.
   gateway.handlers["chat.history"] = () => historyAfter(steers, runIdOnSteerRow);
-  gateway.emit("agent", agentEvent("base", seq++, "lifecycle", { phase: "end" }));
+  gateway.emit("agent", agentEvent("base", seq, "lifecycle", { phase: "end" }));
   gateway.emit("chat", {
     runId: "base",
     sessionKey: KEY,
