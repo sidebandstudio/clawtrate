@@ -2408,6 +2408,150 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-014: iPhone Home saves Pin and Unpin and reads back a pin whose reply was lost", async ({
+    annotate,
+  }) => {
+    const { read, keep } = await arrangementDevice("Clawtrate pin reader");
+    const before = await read();
+    const seeded = {
+      pins: [MAIN_BOT, "pip"],
+      sections: [{ name: "Planning", bots: ["marlow"] }],
+      hidden: ["main"],
+      order: ["marlow", "otto", "pip", MAIN_BOT],
+      rev: (parseSidebar(before).rev ?? 0) + 1,
+    };
+    const pinned = { ...seeded, pins: [...seeded.pins, "otto"], rev: seeded.rev + 1 };
+    const unpinned = { ...seeded, rev: seeded.rev + 2 };
+    const lastPin = { ...pinned, rev: seeded.rev + 3 };
+
+    let writes = 0;
+    let loseNext = false;
+    let lostId: string | undefined;
+    let droppedSuccess = false;
+    let mutedNotifications = 0;
+    let relaunching = false;
+    let readOnRelaunch: unknown;
+    const wire = await relay(env.gateway, {
+      fromPhone(frame) {
+        if (frame.type === "req" && frame.method === "users.prefs.set") {
+          writes++;
+          const entries = frame.params?.entries;
+          if (
+            loseNext &&
+            entries &&
+            typeof entries === "object" &&
+            Object.hasOwn(entries, SIDEBAR_PREF_KEY)
+          ) {
+            lostId = frame.id;
+            loseNext = false;
+          }
+        }
+        return null;
+      },
+      fromGateway(frame, method) {
+        const keys = frame.payload?.keys;
+        if (
+          lostId &&
+          !relaunching &&
+          frame.type === "event" &&
+          "event" in frame &&
+          frame.event === "users.prefs.changed" &&
+          Array.isArray(keys) &&
+          keys.includes(SIDEBAR_PREF_KEY)
+        ) {
+          // Keep the event sequence intact. Until relaunch, remove just the sidebar key so
+          // its notification cannot reconcile the phone before the write times out.
+          frame.payload!.keys = keys.filter((key) => key !== SIDEBAR_PREF_KEY);
+          mutedNotifications++;
+        }
+        if (frame.type !== "res" || !frame.ok || frame.payload?.status !== "ok") return;
+        if (lostId && frame.id === lostId && method === "users.prefs.set") {
+          droppedSuccess = true;
+          return false;
+        }
+        if (relaunching && method === "users.prefs.get") {
+          const entries = frame.payload.entries as Record<string, unknown> | undefined;
+          if (entries && Object.hasOwn(entries, SIDEBAR_PREF_KEY))
+            readOnRelaunch = entries[SIDEBAR_PREF_KEY];
+        }
+      },
+    });
+    onTestFinished(() => wire.close());
+    const front = await protectedFront(Number(new URL(wire.url).port));
+    onTestFinished(() => front.close());
+
+    const row = { id: "bot-otto" };
+    const tile = { id: "pin-otto" };
+    const choose = (from: typeof row, action: "Pin" | "Unpin"): Step[] => [
+      { longPressOn: from },
+      waitFor(action),
+      notSee("This device only"),
+      tap(action),
+    ];
+    const expectStored = async (expected: typeof seeded, count: number) => {
+      const record = await until("the phone's change on the reader's connection", async () => {
+        const value = await read();
+        return parseSidebar(value).rev === expected.rev ? value : null;
+      });
+      expect(record).toEqual(expected);
+      expect(writes).toBe(count);
+    };
+
+    await keep(seeded, before);
+    try {
+      await pairWritingPhone(front.url);
+      await steps("shared-pin", [
+        waitFor({ id: "pin-pip" }, 120_000),
+        see({ id: "section-Planning" }),
+        waitFor(row),
+        ...choose(row, "Pin"),
+        waitFor(tile),
+        notSee(row),
+      ]);
+      await expectStored(pinned, 1);
+      await shoot("shared-pin");
+      await steps("shared-unpin", [...choose(tile, "Unpin"), waitFor(row), notSee(tile)]);
+      await expectStored(unpinned, 2);
+      await shoot("shared-unpin");
+
+      loseNext = true;
+      await steps("shared-pin-lost-reply", [
+        ...choose(row, "Pin"),
+        waitFor(tile),
+        waitFor(
+          {
+            id: "task-notice-text",
+            text: lit(
+              "Couldn't confirm the change to Otto. Home shows what the gateway kept once it reconnects.",
+            ),
+          },
+          120_000,
+        ),
+        see(row),
+        notSee(tile),
+      ]);
+      expect(droppedSuccess).toBe(true);
+      await expectStored(lastPin, 3);
+
+      relaunching = true;
+      launch({ devGateway: front.url });
+      await steps("shared-pin-read-back", [
+        waitFor(tile, 120_000),
+        notSee(row),
+        see({ id: "pin-pip" }),
+        see({ id: "section-Planning" }),
+      ]);
+      expect(readOnRelaunch).toEqual(lastPin);
+      await expectStored(lastPin, 3);
+      await shoot("shared-pin-read-back");
+      await annotate(
+        `The gateway accepted all ${writes} phone preference writes. The relay dropped the third write's successful reply and removed the sidebar key from ${mutedNotifications} change notifications. Home returned Otto to a row with an unconfirmed notice. The relaunch read restored his tile.`,
+      );
+    } finally {
+      await keep(before, await read());
+    }
+  });
+
   it("F-016: iPhone Home creates a named section, moves bots in and out, and shows another device's section change", async () => {
     const { read, keep } = await arrangementDevice("Clawtrate section check");
     const before = await read();
