@@ -197,6 +197,7 @@ import { PAIRING, startsOnItsOwn } from "./jobs.ts";
 import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
 import { instanceReads, ranOn } from "./openclaw-version.ts";
 import { coverWhileBlocked } from "./switcher-block.ts";
+import { checkNameSaves } from "./profile-rename.ts";
 import { checkPictureSaves, pictureRelay } from "./profile-picture.ts";
 
 type SessionRow = {
@@ -752,9 +753,13 @@ async function arrangementDevice(name: string) {
   const other = await operator(name, ["operator.read", "operator.write"]);
   onTestFinished(() => other.close());
   const read = async () => {
-    const held = await other.request<{ entries?: Record<string, unknown> }>("users.prefs.get", {
-      keys: [SIDEBAR_PREF_KEY],
-    });
+    const held = await other.request<{ status: string; entries?: Record<string, unknown> }>(
+      "users.prefs.get",
+      {
+        keys: [SIDEBAR_PREF_KEY],
+      },
+    );
+    expect(held.status).toBe("ok");
     return held.entries?.[SIDEBAR_PREF_KEY] ?? null;
   };
   const keep = async (value: unknown, expected: unknown) => {
@@ -2486,7 +2491,7 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-624: iPhone Home reads the shared bot order and keeps each row or tile move on the gateway", async () => {
+  it("F-266 F-624: iPhone Home keeps moved rows and tiles after relaunch and labels a device-only move", async () => {
     const { read, keep } = await arrangementDevice("Clawtrate bot order check");
     const before = await read();
     const seeded = {
@@ -2496,7 +2501,39 @@ describe("the iOS app", () => {
       hidden: [],
       rev: (parseSidebar(before).rev ?? 0) + 1,
     };
-    const front = await protectedFront(Number(new URL(env.gateway).port));
+    let deviceOnly = false;
+    let localReads = 0;
+    let localWrites = 0;
+    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
+      fromPhone(frame) {
+        if (!deviceOnly) return null;
+        const keys = frame.params?.keys;
+        if (
+          frame.method === "users.prefs.get" &&
+          frame.id &&
+          Array.isArray(keys) &&
+          keys.length === 1 &&
+          keys[0] === SIDEBAR_PREF_KEY
+        ) {
+          localReads++;
+          return {
+            type: "res",
+            id: frame.id,
+            ok: true,
+            payload: { status: "no_durable_identity" },
+          };
+        }
+        const entries = frame.params?.entries;
+        if (
+          frame.method === "users.prefs.set" &&
+          entries &&
+          typeof entries === "object" &&
+          Object.hasOwn(entries, SIDEBAR_PREF_KEY)
+        )
+          localWrites++;
+        return null;
+      },
+    });
     onTestFinished(() => front.close());
     await keep(seeded, before);
     try {
@@ -2549,6 +2586,19 @@ describe("the iOS app", () => {
       await precedes(juniper.id, otto.id, "x1");
       await shoot("bot-order-after");
 
+      // launch terminates the app before starting it with its saved pairing.
+      launch({ devGateway: front.url });
+      await steps("bot-order-relaunch", [
+        waitFor(juniper, 120_000),
+        waitFor(pip),
+        see(marlow),
+        see(otto),
+      ]);
+      await precedes(marlow.id, pip.id, "y1");
+      await precedes(juniper.id, otto.id, "x1");
+      expect(await read()).toEqual(next);
+      await shoot("bot-order-relaunch");
+
       textSize("accessibility-extra-extra-extra-large");
       await shoot("bot-order-large-text-home");
       await steps("bot-order-large-text", [
@@ -2564,6 +2614,57 @@ describe("the iOS app", () => {
       });
       expect(largest.pins).toEqual(seeded.pins);
       expect(largest.order).toEqual(moved.order);
+
+      // Only this phone's sidebar read receives no_durable_identity. The paired reader
+      // above still reaches the same gateway directly and can see any accidental write.
+      textSize("large");
+      deviceOnly = true;
+      launch({ devGateway: front.url });
+      const rows: [string, string, string, string] = [
+        pip.id,
+        marlow.id,
+        "bot-otto",
+        `bot-${MAIN_BOT}`,
+      ];
+      await steps("bot-order-local-home", [
+        waitFor({ id: "connection-dot-connected" }, 120_000),
+        ...rows.map((id) => waitFor({ id })),
+        notSee(otto),
+        notSee(juniper),
+      ]);
+      expect(localReads).toBeGreaterThan(0);
+      // Without a saved order Home uses recent activity, which earlier checks can change.
+      const at = await layout();
+      const [first, second] = rows.sort((a, b) => at.get(a)![0]!.y1 - at.get(b)![0]!.y1);
+      await steps("bot-order-local-menu", [
+        { longPressOn: { id: second } },
+        waitFor("Move up"),
+        see("This device only"),
+      ]);
+      await shoot("bot-order-local-menu");
+      await steps("bot-order-local-move", [tap("Move up"), waitGone("Move up")]);
+      await precedes(second, first, "y1");
+
+      const readsBeforeQuit = localReads;
+      launch({ devGateway: front.url });
+      await steps("bot-order-local-relaunch", [
+        waitFor({ id: "connection-dot-connected" }, 120_000),
+        waitFor({ id: second }),
+        see({ id: first }),
+      ]);
+      await until("the relaunched phone's sidebar read", async () => localReads > readsBeforeQuit);
+      await precedes(second, first, "y1");
+      expect(localWrites).toBe(0);
+      expect(await read()).toEqual(largest);
+      await shoot("bot-order-local-relaunch");
+
+      // Forget this gateway's local order before the next check pairs to it.
+      await steps("bot-order-local-forget", [
+        tap({ id: "settings-button" }),
+        scrollTo({ id: "forget" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "forget" }),
+        waitFor({ id: "address-field" }),
+      ]);
     } finally {
       textSize("large");
       await keep(before, await read());
@@ -4040,7 +4141,7 @@ describe("the iOS app", () => {
 
   it(
     "F-037 F-038: on iPhone, an admin edits a bot's name and creature from its profile",
-    // Pairing, the admin upgrade, picture edits and the restart share this deadline.
+    // Pairing, the admin upgrade, the competing edits and both restarts share this deadline.
     { tags: ["bot-profile"], timeout: 60 * 60_000 },
     async () => {
       const name = "Meadow";
@@ -4053,7 +4154,10 @@ describe("the iOS app", () => {
       onTestFinished(() =>
         gatewayCall("agents.delete", { agentId, deleteFiles: true }).then(() => {}),
       );
-      const pictures = await pictureRelay();
+      const reader = await operator("Profile edit check", ["operator.read", "operator.admin"]);
+      onTestFinished(() => reader.close());
+      expect(reader.grantedScopes).toContain("operator.admin");
+      const pictures = await pictureRelay(agentId);
       onTestFinished(() => pictures.close());
       const front = await protectedFront(Number(new URL(pictures.url).port));
       try {
@@ -4110,36 +4214,33 @@ describe("the iOS app", () => {
         expect([...(admin.scopes ?? [])].sort()).toEqual([...ADMIN_SCOPES].sort());
         // The phone receives its rotated token through the WebSocket this test serves.
         await openclaw(["devices", "approve", admin.requestId!, "--json"]);
+        const first = "Fern";
         await steps("profile-name", [
           scrollTo({ id: "profile-edit" }, "UP", 120_000),
           tap({ id: "profile-edit" }),
-          typeInto("profile-name-field", renamed),
+          typeInto("profile-name-field", first),
         ]);
         await shoot("profile-name-editor");
         await checkLargeHeader("profile-name-editor-largest");
-        await steps("profile-submit-name", [tap({ id: "profile-edit-save", text: "Done" })]);
-        // Check what the plugin-enabled gateway stored before timing the phone's refresh.
-        await until(
-          `agents.list shows the renamed bot ${renamed}`,
-          async () => {
-            const { agents } = await gatewayCall<{
-              agents: Array<{ id: string; name?: string; identity?: { name?: string } }>;
-            }>("agents.list", {});
-            const row = agents.find((agent) => agent.id === agentId);
-            return (row?.identity?.name ?? row?.name) === renamed;
-          },
-          120_000,
-        );
-        await steps("profile-rename", [waitFor({ id: "profile-name", text: renamed }, 60_000)]);
         textSize("large");
-        expect(pictures.traffic.updates).toEqual([{ agentId, name: renamed }]);
-        pictures.traffic.updates.length = 0;
+        const identity = await checkNameSaves(
+          reader,
+          agentId,
+          workspaceFor("profile-meadow"),
+          front.url,
+          pictures.names,
+          first,
+          renamed,
+        );
+        const nameWrites = pictures.names.writes.length;
         await checkPictureSaves(
+          reader,
           agentId,
           renamed,
           front.url,
           pictures.traffic,
           "profile-meadow",
+          identity,
           async () => {
             await steps("profile-change-shape", [
               tap({ id: "profile-change-picture" }),
@@ -4166,7 +4267,7 @@ describe("the iOS app", () => {
             await shoot("profile-picture-reconnected");
           },
         );
-        expect(pictures.traffic.updates).toEqual([]);
+        expect(pictures.names.writes).toHaveLength(nameWrites);
       } finally {
         try {
           textSize("large");

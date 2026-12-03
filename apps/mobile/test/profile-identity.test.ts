@@ -2,6 +2,7 @@ import {
   choiceFromPicture,
   createStore,
   firstChoice,
+  halfWords,
   initialState,
   pictureDigest,
   pictureWithChoice,
@@ -285,6 +286,25 @@ it("F-038: Edit, Name, Done validates the name and carries only the seen name an
   expect(capture).not.toHaveBeenCalled();
 });
 
+it("F-038: after the file saves, the name editor keeps the draft and offers Done to finish", async () => {
+  const ui = await profile();
+  await ui.press("profile-edit");
+  await ui.type("Coral");
+  ui.send.mockRejectedValueOnce(
+    new Error(halfWords("Coral", "Meadow", "enter", "settings-changed")),
+  );
+  await ui.press("profile-edit-save");
+  expect(ui.host("profile-edit-error").props.children).toBe(
+    "Its identity file names Coral, but the gateway's settings changed meanwhile, so the gateway still lists it as Meadow. Tap Done to finish.",
+  );
+  expect(ui.host("profile-name-field").props.value).toBe("Coral");
+  expect(ui.send).toHaveBeenCalledTimes(1);
+  await ui.press("profile-edit-save");
+  expect(ui.send).toHaveBeenCalledTimes(2);
+  expect(ui.send.mock.calls[1]).toEqual(ui.send.mock.calls[0]);
+  expect(ui.text()).not.toContain("profile-name-field");
+});
+
 it("F-037: the picker opens on the saved outfit, keeps accessories through a family change and stays open until the gateway confirms the picture", async () => {
   const outfit = {
     ...firstChoice("lantern", "sky"),
@@ -549,17 +569,22 @@ it.each(["gateway", "access", "removed bot", "replaced picture", "closed profile
 );
 
 it("F-038: a stale bot list sends no rename, and a profile below admin shows neither edit control", async () => {
-  const ui = await profile();
+  const ui = await profile(null, true);
+  const current = ui.state();
   await ui.press("profile-edit");
   await ui.type("Coral");
   ui.change({ discovery: { ...ui.state().discovery, botsRead: null } });
   await ui.press("profile-edit-save");
-  expect(ui.text()).toContain("connection changed");
+  expect(ui.host("profile-edit-error").props.children).toContain("connection changed");
   expect(ui.send).not.toHaveBeenCalled();
-  await ui.show(ui.bot, false);
-  expect(ui.text()).not.toContain("profile-edit");
-  expect(ui.text()).not.toContain("profile-change-picture");
-  expect(ui.text()).toContain("Meadow");
+  ui.change({
+    discovery: current.discovery,
+    connection: { ...current.connection, canAdmin: false, scopes: ["operator.read"] },
+  });
+  await ui.show(ui.bot);
+  expect(view.root.findAllByProps({ testID: "profile-edit" })).toHaveLength(0);
+  expect(view.root.findAllByProps({ testID: "profile-change-picture" })).toHaveLength(0);
+  expect(ui.host("profile-name").props.children).toBe("Meadow");
 });
 
 it("F-037: opening and cancelling keeps a photo; a failed capture never sends a replacement", async () => {
