@@ -3,6 +3,7 @@
 // case: the card says to choose another model) and for one refusing it for billing. Each check is
 // one line with its reason behind its "i"; a repair opens the bot's own settings. Dark first, at
 // 1440 and phone width. Every name here is made up.
+import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
 
@@ -70,4 +71,129 @@ test.describe("behaviour", () => {
     );
     expect(sent.filter((type) => type.startsWith("help"))).toEqual(["helpCheck", "helpClose"]);
   });
+});
+
+// From a failed routine run (#1649): Routines is open, and the bot selected is another. Each
+// repair leaves Routines, selects the run's bot and opens its part of that bot's Settings. Otto's
+// account is gone from the gateway and its model isn't in the list read, and the run's recorded
+// error is the gateway's sentence for a refused sign-in, so three repairs are offered; set to an
+// account whose sign-in is expiring, it offers Sign in again.
+const ROUTINE_REPAIRS = [
+  {
+    check: "account",
+    label: "Change account",
+    opened: async (page: Page) => {
+      const heading = page
+        .getByTestId("bot-settings")
+        .getByRole("heading", { name: "Change account", level: 3 });
+      await expect(heading).toBeVisible();
+      await expect(heading).toBeInViewport();
+    },
+  },
+  {
+    check: "model",
+    label: "Change model",
+    opened: async (page: Page) => {
+      const menu = page.getByRole("menu");
+      await expect(menu).toBeVisible();
+      await expect(menu).toBeInViewport();
+    },
+  },
+  {
+    check: "routine",
+    label: "Connect an account",
+    opened: async (page: Page) => {
+      const heading = page.getByTestId("bot-settings").locator("[data-bs-connect]");
+      await expect(heading).toBeVisible();
+      await expect(heading).toBeFocused();
+    },
+  },
+  {
+    // Otto set to the GitHub Copilot account, whose sign-in the gateway reports as expiring.
+    check: "sign-in",
+    label: "Sign in again",
+    copilot: true,
+    opened: async (page: Page) => {
+      const heading = page.getByTestId("bot-settings").locator("[data-bs-connect]");
+      await expect(heading).toBeVisible();
+      await expect(heading).toBeFocused();
+    },
+  },
+] as const;
+
+const REFUSED_SIGN_IN =
+  "Couldn't sign in to the AI service. Sign in again under Models in the Control UI or run `openclaw configure`.";
+
+test.describe("from a failed routine run", () => {
+  test.use(contextFor(SIZES[0]!, "dark"));
+
+  for (const repair of ROUTINE_REPAIRS) {
+    test(`F-654: ${repair.label} from a failed routine run leaves Routines and opens it in the run's bot's Settings`, async ({
+      page,
+    }) => {
+      await openFixture(
+        page,
+        `scene=main&${OTTO_DISK}&routines=on&access=admin&lock=none&catalog=latepicker&panel=closed`,
+        "dark",
+      );
+      await page.evaluate(
+        ({ said, copilot }) => {
+          (
+            window as unknown as {
+              clawtrateFixture: {
+                setState: (change: (s: ClawtrateState) => ClawtrateState) => void;
+              };
+            }
+          ).clawtrateFixture.setState((state) => ({
+            ...state,
+            routines: {
+              ...state.routines,
+              routines: state.routines.routines.map((each) =>
+                each.id === "routine-backup" ? { ...each, lastError: said } : each,
+              ),
+            },
+            accounts: copilot
+              ? {
+                  ...state.accounts,
+                  bindings: state.accounts.bindings.map((each) =>
+                    each.botId === "otto"
+                      ? {
+                          ...each,
+                          primary: "github-copilot/gpt-5.5@github-copilot:github",
+                          provider: "github-copilot",
+                          model: "gpt-5.5",
+                          account: "github-copilot:github",
+                          mode: "account" as const,
+                          accountMissing: false,
+                        }
+                      : each,
+                  ),
+                }
+              : state.accounts,
+          }));
+        },
+        { said: REFUSED_SIGN_IN, copilot: "copilot" in repair },
+      );
+      // Another bot selected, then Routines, the routine and its failed run.
+      await page.getByTestId("bot-list").getByRole("button", { name: /^Pip\b/ }).click();
+      await page.getByRole("button", { name: "Routines", exact: true }).click();
+      const view = page.getByTestId("routines-view");
+      await view
+        .getByRole("button", { name: /Nightly backup check/ })
+        .first()
+        .click();
+      await view.getByTestId("run-row").first().click();
+      await view.getByRole("button", { name: "Get help" }).click();
+      const panel = page.getByTestId("get-help-panel");
+      const fix = panel.getByTestId(`help-${repair.check}-fix`);
+      await expect(fix).toHaveText(repair.label);
+      await fix.click();
+      await expect(page.getByTestId("get-help-panel")).toHaveCount(0);
+      await expect(page.getByTestId("routines-view")).toHaveCount(0);
+      await expect(page.getByTestId("work-panel")).toBeVisible();
+      await repair.opened(page);
+      // The run's bot is the one selected, so the Settings shown are Otto's.
+      await expect(page.locator('.rail .bot[aria-current="true"]')).toContainText("Otto");
+    });
+  }
 });
