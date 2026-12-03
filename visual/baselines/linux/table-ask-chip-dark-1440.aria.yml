@@ -95,7 +95,7 @@
   - list "Quoted":
     - listitem:
       - text: trail-log.csv rows 5–7 surface note rock Best view scree <b>loose</b>…
-      - button "Remove the quote from trail-log.csv"
+      - button "Remove the quote of rows 5–7 from trail-log.csv"
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send"

@@ -306,7 +306,17 @@ test("F-034 F-472: New bot asks for admin access, then creates a bot on the seco
   expect(requests.every((each) => each.account === "acme:home")).toBe(true);
 });
 
-test("F-037: Edit picture saves a new creature on the gateway with agents.update, and it reads back", async () => {
+test("F-037: Edit picture saves a new creature in the bot's settings only, its IDENTITY.md byte for byte as it was, and it reads back", async () => {
+  // The bot keeps an IDENTITY.md written its own way: a name of its own, CRLF and a byte-order mark.
+  await admin.request("agents.files.set", {
+    agentId: "second",
+    name: "IDENTITY.md",
+    content:
+      "\ufeff# IDENTITY.md - Who Am I?\r\n\r\n- **Name:** Vale\r\n- **Creature:** a lantern moth\r\n" +
+      "- **Theme:** dusk\r\n\r\nI wrote this myself. Keep it.\r\n",
+  });
+  const file = await workspaceFile("second", "IDENTITY.md");
+  const identity = entry(await config(), "second")!.identity as Json;
   // The bot just created is open; its picture in the Work pane opens Edit picture on admin.
   await page.keyboard.press("ControlOrMeta+\\");
   await page.getByRole("button", { name: "Change Second's picture" }).click();
@@ -316,9 +326,10 @@ test("F-037: Edit picture saves a new creature on the gateway with agents.update
   await edit.getByRole("radio", { name: "Reach" }).click();
   await edit.getByRole("button", { name: "Save" }).click();
   await expect(edit).toHaveCount(0, { timeout: 30_000 });
-  const kept = String(
-    (entry(await config(), "second")!.identity as Json | undefined)?.avatar ?? "",
-  );
+  expect(await workspaceFile("second", "IDENTITY.md")).toEqual(file);
+  const after = entry(await config(), "second")!.identity as Json;
+  expect({ ...after, avatar: null }).toEqual({ ...identity, avatar: null });
+  const kept = String(after.avatar ?? "");
   expect(choiceFromPicture(kept)).toEqual({
     family: "lantern",
     body: "round",
@@ -501,7 +512,7 @@ test("F-552: a bot made in New bot takes a name in the chat and is renamed at on
   await page.keyboard.press("ControlOrMeta+n");
   const create = dialog("New bot");
   await expect(create.getByRole("textbox", { name: "Name" })).toBeFocused();
-  // A picture, as most bots made in New bot have: the gateway would copy it into the file.
+  // A picture, as most bots made in New bot have: a rename must not copy it into the file.
   await create.getByRole("radio", { name: "Shellfolk" }).click();
   await create.getByRole("radio", { name: "Turret" }).click();
   await create.getByRole("radio", { name: "Sky" }).click();
@@ -533,7 +544,8 @@ test("F-552: a bot made in New bot takes a name in the chat and is renamed at on
       platform: process.platform,
     },
   });
-  // Every request the second client sends, by method: it must never send a rename.
+  // Every request the second client sends, by method: it must never send a rename (the file's
+  // save or the settings' patch), nor `agents.update`, which rewrote the whole file.
   const secondSent: string[] = [];
   const second = new ClawtrateClient(
     {
@@ -555,7 +567,10 @@ test("F-552: a bot made in New bot takes a name in the chat and is renamed at on
     },
     { allowGatewayUrl: (url) => url === connection.url },
   );
-  const renames = () => secondSent.filter((method) => method === "agents.update");
+  const renames = () =>
+    secondSent.filter((method) =>
+      ["agents.update", "agents.files.set", "config.patch"].includes(method),
+    );
   // Each name check the second client begins, with its run's tag: the last one is waited for.
   const names = second["botNames"];
   const checks: Array<{ run: string | null; done: Promise<void> }> = [];
@@ -601,13 +616,22 @@ test("F-552: a bot made in New bot takes a name in the chat and is renamed at on
     };
     await field.fill("can i name u");
     await field.press("Enter");
-    await expect(transcript.getByText("It has no reply written for:")).toBeVisible({
+    // Its own reply, after the one to New bot's setup message: that one can be on screen already.
+    await expect(transcript.getByText("It has no reply written for:")).toHaveCount(2, {
       timeout: 60_000,
     });
     await expect(page.getByRole("button", { name: "Stop New bot" })).toHaveCount(0, {
       timeout: 60_000,
     });
 
+    // The bot's file as New bot made it: each change below may differ from it only in the Name.
+    const made = String((await workspaceFile("new-bot", "IDENTITY.md")).content);
+    const madeName = /^- \*\*Name:\*\* New bot$/m;
+    expect(made).toMatch(madeName);
+    const names = async () => {
+      const each = entry(await config(), "new-bot")!;
+      return { name: each.name, identity: ((each.identity ?? {}) as Json).name };
+    };
     // Renamed at once, and Undo is offered. The scripted bot reads its IDENTITY.md before it
     // edits it, and a read of that file counts as reading a file: the line is the bot's own.
     await field.fill("#take-name Johnny");
@@ -616,11 +640,11 @@ test("F-552: a bot made in New bot takes a name in the chat and is renamed at on
       "New bot renamed itself to Johnny after reading a file",
       { timeout: 60_000 },
     );
-    expect(await identity()).toBe("Johnny");
+    expect(await names()).toEqual({ name: "Johnny", identity: "Johnny" });
+    // The file is the bot's own edit of its Name line, nothing more: no picture copied in, no
+    // Theme or Emoji from the settings.
     const file = String((await workspaceFile("new-bot", "IDENTITY.md")).content);
-    expect(file).toMatch(/^- Name: Johnny$/m);
-    // The gateway wrote the picture into the file with the name; Clawtrate took it out again.
-    expect(file).not.toMatch(/^- Avatar:/m);
+    expect(file).toBe(made.replace(madeName, "- **Name:** Johnny"));
     expect(await picture()).toEqual(chosen);
     await expect(page.locator(".title-pill-name")).toHaveText("Johnny");
     // The second client shows the first one's change, and made none of its own.
@@ -637,7 +661,10 @@ test("F-552: a bot made in New bot takes a name in the chat and is renamed at on
     // lists it.
     await line.getByRole("button", { name: "Undo: back to New bot" }).click();
     await expect(line.getByRole("status")).toHaveText("Back to New bot.", { timeout: 30_000 });
-    expect(await identity()).toBe("New bot");
+    expect(await names()).toEqual({ name: "New bot", identity: "New bot" });
+    // Undo put the Name back in the file's own line, every other byte as it was.
+    expect(String((await workspaceFile("new-bot", "IDENTITY.md")).content)).toBe(made);
+    expect(await picture()).toEqual(chosen);
     await expect.poll(() => second.state.botNames?.[0]?.status, { timeout: 30_000 }).toBe("undone");
     // A fresh request for the same name is a new edit: applied again, with its line.
     await field.fill("#take-name Johnny");
