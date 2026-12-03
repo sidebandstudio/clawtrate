@@ -62,7 +62,9 @@ function phone(
   const drawnOn = { ...stamp, gatewayId };
   const connection = { ...drawnOn, status: "connected" };
   const listeners = new Set<() => void>();
+  const canDisplayPicture = vi.fn(async () => true);
   runtime.mockReturnValue({
+    previews: { canDisplayPicture },
     client: {
       store: {
         get: () => ({ connection }),
@@ -77,6 +79,7 @@ function phone(
   });
   return {
     connection,
+    canDisplayPicture,
     identify: (id: string) =>
       act(async () => {
         connection.gatewayId = id;
@@ -131,6 +134,23 @@ it("F-535: the visible image-only message reads its id once, shows the failure, 
   await act(async () => host("bot-picture-retry").props.onPress({ nativeEvent: {} }));
   expect(images()).toHaveLength(1);
   expect(() => host("bot-picture")).toThrow();
+});
+
+it("F-535: the inline image receives bytes only after the device checks their dimensions and frames", async () => {
+  const app = phone(vi.fn().mockResolvedValue(content));
+  let finish!: (allowed: boolean) => void;
+  app.canDisplayPicture.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await app.show(true);
+  expect(app.canDisplayPicture).toHaveBeenCalledWith(data, "image/png");
+  expect(images()).toHaveLength(0);
+  await act(async () => finish(false));
+  expect(images()).toHaveLength(0);
+  expect(host("bot-picture-retry")).toBeDefined();
 });
 
 it("F-535: a picture from an old connection or an unprotected route asks for no bytes", async () => {

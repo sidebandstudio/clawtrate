@@ -46,7 +46,7 @@ function VisiblePicture({
   onSize: (size: Size) => void;
   style: ReturnType<typeof pictureFrame>;
 }) {
-  const { client, send, redact } = useRuntime();
+  const { client, send, redact, previews } = useRuntime();
   const [result, setResult] = useState<Read | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [decoded, setDecoded] = useState(false);
@@ -77,9 +77,12 @@ function VisiblePicture({
       const read = await send({ type: "readChatPicture", key: taskKey, artifactId, stamp });
       if (read.status !== "content") return { error: read.message };
       const bytes = await collectPicture(send, read.transfer, read.bytes, () => !current());
-      return bytes && current()
-        ? { uri: `data:${read.mimeType};base64,${toBase64(bytes)}` }
-        : { error: "The picture's content could not be read." };
+      if (!bytes || !current()) return { error: "The picture's content could not be read." };
+      const base64 = toBase64(bytes);
+      if (!(await previews.canDisplayPicture(base64, read.mimeType)))
+        return { error: "This iPhone couldn't verify the picture's size and frames for display." };
+      if (!current()) return { error: "The connection changed. Open the task again." };
+      return { uri: `data:${read.mimeType};base64,${base64}` };
     };
     void load()
       .catch(() => ({ error: "The picture's content could not be read." }))
@@ -89,7 +92,18 @@ function VisiblePicture({
     return () => {
       visible = false;
     };
-  }, [client, send, taskKey, artifactId, gatewayId, connectedAt, target, attempt, canLoad]);
+  }, [
+    client,
+    send,
+    previews,
+    taskKey,
+    artifactId,
+    gatewayId,
+    connectedAt,
+    target,
+    attempt,
+    canLoad,
+  ]);
   const alt = picture.prompt
     ? `Picture made from the description: ${redact(picture.prompt)}`
     : "A picture the bot handed over";
