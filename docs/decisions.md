@@ -165,6 +165,8 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_CUT_PATH_CHARS` 96: each cut path
   - `MAX_ERROR_JSON_CHARS` 2,048: errors
   - `MAX_FILE_NAME_CHARS` 600: an outgoing message's file names
+  - `MAX_HELP_LINE_CHARS` 512: each of a Get help check's fixed sentences, its line, reason and source (`diagnostics.ts`, #1649)
+  - `MAX_HELP_WORDS_CHARS` 300: the gateway's own words a Get help check keeps behind its information button, credentials, tokens and home folders taken out (`gatewayWords`)
   - `MAX_ID_CHARS` 1,024: ids
   - `MAX_INLINE_RAW_CHARS` 2,048: inline raw payloads
   - `MAX_INTER_SESSION_CHARS` 2,048: inter-session text

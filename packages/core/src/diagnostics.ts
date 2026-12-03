@@ -73,7 +73,7 @@ export type HelpState = {
 /** How long the check's read may take before the gateway is said not to have answered it. */
 export const HELP_READ_MS = 10_000;
 /** How long a repair waits for the gateway's greeting on the route already chosen. */
-export const HELP_RECONNECT_MS = 20_000;
+export const HELP_RECONNECT_MS = 15_000;
 /** The most of the gateway's own words kept for one check. */
 export const MAX_HELP_WORDS_CHARS = 300;
 /** The longest of a check's fixed sentences (its line, reason or source), with a version in it. */

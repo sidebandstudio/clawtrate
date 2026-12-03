@@ -7,6 +7,7 @@ import {
   CHECKED_OPENCLAW_VERSIONS,
   gatewayWords,
   HELP_READ_MS,
+  HELP_RECONNECT_MS,
   helpChecks,
   type HelpCheck,
   type HelpInput,
@@ -293,7 +294,12 @@ describe("F-653: through the client", () => {
       "This device can't reach your gateway.",
     );
     const sockets = gateway.sockets.length;
-    await client.repairHelp();
+    // Still down: the repair waits for a greeting as long as it may, then says it isn't back.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const repairing = client.repairHelp();
+    await vi.advanceTimersByTimeAsync(HELP_RECONNECT_MS);
+    await repairing;
+    vi.useRealTimers();
     expect(client.state.help!.repair).toBe("not-restored");
     expect(gateway.sockets.length).toBeGreaterThan(sockets);
     // Only the route already chosen is dialled.

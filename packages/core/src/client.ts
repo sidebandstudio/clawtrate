@@ -3542,13 +3542,12 @@ export class ClawtrateClient {
       this.setHelp({ ...shown, status: "repairing", repair: null });
       if (this.state.connection.target === origin.target && this.settings) {
         const before = this.state.connection.hello;
-        const retryAt = this.state.connection.retryAt;
         if (this.state.connection.status === "connected" && this.protocol?.connected) {
           // Open, but not answering: the same route, opened again.
           this.quietReconnect = true;
           this.reopen();
         } else await this.retryNow();
-        await this.helpGreeting(before, retryAt, origin.target);
+        await this.helpGreeting(before, origin.target);
       }
       const read: HelpRead =
         this.state.connection.target === origin.target
@@ -3643,10 +3642,11 @@ export class ClawtrateClient {
 
   /**
    * Until the repair's reconnect ends: a new greeting (`hello` past `before`), a refusal that
-   * waits on the person (pairing, another protocol), the attempt failing (a new `retryAt`), the
-   * host pointed elsewhere, or `HELP_RECONNECT_MS`.
+   * waits on the person (pairing, another protocol), the host pointed elsewhere, or
+   * `HELP_RECONNECT_MS`. A failed attempt doesn't end it: a gateway that has just started can
+   * refuse one, and the client's own next attempt on the same route may be the one it greets.
    */
-  private helpGreeting(before: number, retryAt: number | null, target: number): Promise<void> {
+  private helpGreeting(before: number, target: number): Promise<void> {
     const ended = () => {
       const connection = this.state.connection;
       return (
@@ -3654,10 +3654,7 @@ export class ClawtrateClient {
         (connection.status === "connected" && connection.hello > before) ||
         connection.status === "pairing" ||
         connection.status === "idle" ||
-        connection.error?.code === "PROTOCOL_MISMATCH" ||
-        (connection.status !== "connected" &&
-          connection.retryAt !== null &&
-          connection.retryAt !== retryAt)
+        connection.error?.code === "PROTOCOL_MISMATCH"
       );
     };
     if (ended()) return Promise.resolve();
