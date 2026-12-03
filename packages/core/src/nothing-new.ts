@@ -90,89 +90,95 @@ export type NothingNewMark = {
   scope: string;
   runId: string;
   heard: string;
-  since: number;
   /** The run can be called quiet (`canGoQuiet`); otherwise nothing is counted for it. */
   open: boolean;
+  /** For a run first seen here, the newest time its history read gives (`newestHistoryTime`). */
+  from: number | null;
+  /** Set once, when the mark is kept: `from` (never later than then), else that time. */
+  since: number | null;
 };
 
 /**
- * The mark for the run on screen now, from the one kept before: the same mark while nothing new
- * has come, the time of `now` when something has. A run first seen here counts from the newest
- * time the history read gives for it (never later than `now`), else from `now`. A wait or a Stop
- * keeps the mark, counting nothing (`open` false). Null when no run is open.
+ * The mark for the run on screen now, from the one kept before: that same mark while nothing new
+ * has come, a new one when something has. Pure: the time is set when the mark is kept. A wait or
+ * a Stop keeps a mark, counting nothing (`open` false). Null when no run is open.
  */
 export function nothingNewMark(
   before: NothingNewMark | null,
   scope: string,
   run: Run | undefined,
   transcript: Pick<Transcript, "items" | "questions"> | undefined,
-  now: number,
 ): NothingNewMark | null {
   if (!run || !transcript || !isActive(run.state)) return null;
   const heard = heardOf(run, transcript);
   const same = before !== null && before.scope === scope && before.runId === run.id;
   if (same && before.heard === heard) return before;
-  const since = same ? now : Math.min(now, newestHistoryTime(run) ?? now);
-  return { scope, runId: run.id, heard, since, open: canGoQuiet(run, transcript) };
+  return {
+    scope,
+    runId: run.id,
+    heard,
+    open: canGoQuiet(run, transcript),
+    from: same ? null : newestHistoryTime(run),
+    since: null,
+  };
 }
 
 /** The whole minutes the run has been quiet, once that is `NOTHING_NEW_AFTER_MS` or more. */
 export function nothingNewMinutes(mark: NothingNewMark | null, now: number): number | null {
-  if (!mark?.open) return null;
+  if (!mark?.open || mark.since === null) return null;
   const quiet = now - mark.since;
   return quiet >= NOTHING_NEW_AFTER_MS ? Math.floor(quiet / MINUTE) : null;
 }
 
 /** How long until the minutes `nothingNewMinutes` gives next change: the bound, then each minute. */
-export function untilNothingNewChanges(mark: NothingNewMark, now: number): number {
-  const quiet = Math.max(0, now - mark.since);
+export function untilNothingNewChanges(since: number, now: number): number {
+  const quiet = Math.max(0, now - since);
   return quiet < NOTHING_NEW_AFTER_MS ? NOTHING_NEW_AFTER_MS - quiet : MINUTE - (quiet % MINUTE);
 }
 
 /**
- * The quiet count of the task on screen, with its one timer. `read` is pure: what the view shows
- * for the run now. `keep` takes the mark the view drew and arms the timer for the next change of
- * the minutes, or clears it: when the run ends, waits on someone, or the task or the gateway is
- * another. `stop` clears it when the view goes. Nothing is written anywhere and the gateway is
- * never asked.
+ * The quiet count of the task on screen, with its one timer. `mark` is pure: the mark for what
+ * the view draws now. `keep` takes the mark the view drew, sets its time, says its minutes
+ * (`show`), and arms the timer for their next change, or clears it: when the run ends or waits on
+ * someone, and when the task or the gateway is another. `stop` clears it when the view goes.
+ * Nothing is written anywhere and the gateway is never asked.
  */
 export class NothingNewWatch {
-  #mark: NothingNewMark | null = null;
+  #kept: NothingNewMark | null = null;
   #timer: ReturnType<typeof setTimeout> | null = null;
-  readonly #changed: () => void;
+  readonly #show: (mark: NothingNewMark | null, minutes: number | null) => void;
 
-  constructor(changed: () => void) {
-    this.#changed = changed;
+  constructor(show: (mark: NothingNewMark | null, minutes: number | null) => void) {
+    this.#show = show;
   }
 
-  read(
+  mark(
     scope: string,
     run: Run | undefined,
     transcript: Pick<Transcript, "items" | "questions"> | undefined,
-    now: number,
-  ): { mark: NothingNewMark | null; minutes: number | null } {
-    const mark = nothingNewMark(this.#mark, scope, run, transcript, now);
-    return { mark, minutes: nothingNewMinutes(mark, now) };
+  ): NothingNewMark | null {
+    return nothingNewMark(this.#kept, scope, run, transcript);
   }
 
   keep(mark: NothingNewMark | null, now: number = Date.now()): void {
-    if (mark === this.#mark && (this.#timer !== null || !mark?.open)) return;
+    if (mark === this.#kept && (this.#timer !== null || !mark?.open)) return;
     this.#clear();
-    this.#mark = mark;
-    if (!mark?.open) return;
+    if (mark && mark.since === null) mark.since = Math.min(now, mark.from ?? now);
+    this.#kept = mark;
+    this.#show(mark, nothingNewMinutes(mark, now));
+    if (!mark?.open || mark.since === null) return;
     this.#timer = setTimeout(
       () => {
         this.#timer = null;
         this.keep(mark);
-        this.#changed();
       },
-      untilNothingNewChanges(mark, now),
+      untilNothingNewChanges(mark.since, now),
     );
   }
 
   stop(): void {
     this.#clear();
-    this.#mark = null;
+    this.#kept = null;
   }
 
   #clear() {

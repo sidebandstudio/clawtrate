@@ -2,12 +2,12 @@
 // engine is driven by the frames OpenClaw sends while a run is open; the count is read as the
 // conversation reads it, with a fake clock.
 
-import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   NOTHING_NEW_AFTER_MS,
   NothingNewWatch,
   canGoQuiet,
+  type NothingNewMark,
   newestHistoryTime,
   nothingNewWords,
 } from "../src/nothing-new.ts";
@@ -63,14 +63,20 @@ function started(): View {
   return send(view, "assistant", { text: "Looking", delta: "Looking", itemId: "run-1:1" });
 }
 
-/** One watch, read and kept as each drawing of the conversation does. */
+/** One watch, its mark read as each drawing of the conversation does and kept after it. */
 function watching() {
-  const changed = vi.fn();
+  let shown: { mark: NothingNewMark | null; minutes: number | null } = {
+    mark: null,
+    minutes: null,
+  };
+  const changed = vi.fn((mark: NothingNewMark | null, minutes: number | null) => {
+    shown = { mark, minutes };
+  });
   const watch = new NothingNewWatch(changed);
   const draw = (view: View | null, scope = SCOPE) => {
-    const seen = watch.read(scope, view ? runOf(view) : undefined, view ?? undefined, Date.now());
-    watch.keep(seen.mark);
-    return seen.minutes;
+    const mark = watch.mark(scope, view ? runOf(view) : undefined, view ?? undefined);
+    watch.keep(mark);
+    return shown.mark === mark ? shown.minutes : null;
   };
   return { watch, draw, changed };
 }
@@ -91,11 +97,12 @@ describe("F-642: a run that has sent nothing for two minutes says how long it ha
     const { draw, changed } = watching();
     const view = started();
     expect(draw(view)).toBeNull();
+    expect(changed).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(NOTHING_NEW_AFTER_MS - 1);
-    expect(changed).not.toHaveBeenCalled();
+    expect(changed).toHaveBeenCalledTimes(1);
     expect(draw(view)).toBeNull();
     vi.advanceTimersByTime(1);
-    expect(changed).toHaveBeenCalledTimes(1);
+    expect(changed).toHaveBeenCalledTimes(2);
     expect(draw(view)).toBe(2);
     expect(nothingNewWords(2)).toBe("nothing new for 2 min");
   });
@@ -106,10 +113,10 @@ describe("F-642: a run that has sent nothing for two minutes says how long it ha
     draw(view);
     vi.advanceTimersByTime(3 * MINUTE + 59_000);
     expect(draw(view)).toBe(3);
-    expect(changed).toHaveBeenCalledTimes(2);
+    expect(changed).toHaveBeenCalledTimes(3);
     expect(vi.getTimerCount()).toBe(1);
     vi.advanceTimersByTime(1_000);
-    expect(changed).toHaveBeenCalledTimes(3);
+    expect(changed).toHaveBeenCalledTimes(4);
     expect(draw(view)).toBe(4);
     expect(vi.getTimerCount()).toBe(1);
   });
@@ -250,6 +257,12 @@ describe("F-642: a run that has sent nothing for two minutes says how long it ha
     const view: View = { ...emptyActivity, runs: [rebuilt!], items: [] };
     const { draw } = watching();
     expect(draw(view)).toBe(5);
+    // Then a word of the reply: counted from it, not from the history read any more.
+    seq = 10;
+    const replying = send(view, "assistant", { text: "The disk", delta: "The disk" });
+    expect(draw(replying)).toBeNull();
+    vi.advanceTimersByTime(NOTHING_NEW_AFTER_MS);
+    expect(draw(replying)).toBe(2);
     // A gateway clock ahead of this one counts from now, never from the future.
     const ahead = {
       ...rebuilt!,
@@ -308,9 +321,7 @@ describe("F-642: a run that has sent nothing for two minutes says how long it ha
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("F-642: the two minutes are one bound, registered with the app's bounds", () => {
+  it("F-642: the two minutes are one bound", () => {
     expect(NOTHING_NEW_AFTER_MS).toBe(120_000);
-    const decisions = readFileSync(new URL("../../../docs/decisions.md", import.meta.url), "utf8");
-    expect(decisions).toContain("  - `NOTHING_NEW_AFTER_MS` 120,000: ");
   });
 });

@@ -1,8 +1,8 @@
 // The quiet count of the task on screen (F-642): one `NothingNewWatch`, and so one timer, per
 // mounted conversation, given up when the conversation goes.
 
-import { NothingNewWatch, type Run, type Transcript } from "@clawtrate/core";
-import { useEffect, useReducer, useState } from "react";
+import { NothingNewWatch, type NothingNewMark, type Run, type Transcript } from "@clawtrate/core";
+import { useEffect, useLayoutEffect, useState } from "react";
 
 /**
  * The whole minutes the open run has sent nothing, once that is long enough to say; null
@@ -13,10 +13,17 @@ export function useNothingNew(
   run: Run | undefined,
   transcript: Transcript,
 ): number | null {
-  const [, changed] = useReducer((count: number) => count + 1, 0);
-  const [watch] = useState(() => new NothingNewWatch(changed));
-  const seen = watch.read(scope, run, transcript, Date.now());
-  useEffect(() => watch.keep(seen.mark), [watch, seen.mark]);
+  const [shown, setShown] = useState<{ mark: NothingNewMark | null; minutes: number | null }>({
+    mark: null,
+    minutes: null,
+  });
+  const [watch] = useState(
+    () => new NothingNewWatch((mark, minutes) => setShown({ mark, minutes })),
+  );
+  const mark = watch.mark(scope, run, transcript);
+  // Before the frame is drawn: something new clears the line at once.
+  useLayoutEffect(() => watch.keep(mark), [watch, mark]);
   useEffect(() => () => watch.stop(), [watch]);
-  return seen.minutes;
+  // Until the watch has said this mark's minutes, something new has just come: nothing to say.
+  return shown.mark === mark ? shown.minutes : null;
 }

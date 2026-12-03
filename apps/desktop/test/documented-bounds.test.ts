@@ -131,6 +131,12 @@ it("F-504: the first bot's setup documents its waiting limits", () => {
   expect(lastCell("First-bot later re-read")).toBe(written(FIRST_BOT_REREAD_SLOW_MS));
 });
 
+it("F-642: a quiet run's two minutes are registered with the app's bounds", () => {
+  expect(docs).toContain(
+    `\n  - \`NOTHING_NEW_AFTER_MS\` ${written(nothingNew.NOTHING_NEW_AFTER_MS)}: `,
+  );
+});
+
 it("#1008: a sign-in's confirmation documents its wait", () => {
   expect(lastCell("Sign-in confirmation")).toBe(written(ACCOUNT_STATUS_WAIT_MS));
   expect(lastCell("Where a sign-in landed")).toBe(written(ACCOUNT_LANDED_WAIT_MS));
