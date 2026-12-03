@@ -2153,7 +2153,10 @@
                 <ol class="steps">
                   <li>Open Clawtrate and choose <b>Advanced</b> on the first screen.</li>
                   <li>Enter your gateway's WebSocket address and pairing token.</li>
-                  <li>Choose <b>Connect a gateway</b>, then approve this Mac on the gateway.</li>
+                  <li>
+                    Choose <b>Connect a gateway</b>, and approve this Mac if the gateway requires
+                    it.
+                  </li>
                 </ol>
                 <p class="begin-more">
                   <a href="#another-computer">Connect to another computer</a>
@@ -2464,9 +2467,10 @@
             <p>
               The script requires macOS and write access to <code>/Applications</code>. It picks
               your native chip even under Rosetta, reads the Beta feed and refuses to overwrite an
-              existing app. Before and after moving the app into
-              <code>/Applications/Clawtrate.app</code>, it verifies SHA-256, layout, bundle ID,
-              version, chip, signing team and notarization.
+              existing app. Before extracting, it checks the archive's SHA-256 hash and layout.
+              Before moving the app into <code>/Applications/Clawtrate.app</code>, it verifies the
+              bundle ID, version, chip, signing identity and notarization, then rechecks the
+              installed bundle and signature in place.
             </p>
           </section>
           <section class="sec" id="first-launch" aria-labelledby="first-launch-title">
@@ -2515,8 +2519,9 @@
             <p>
               Clawtrate checks byte count and SHA-512 against the feed and verifies signing before
               handing the update to macOS. After reopening, check <b>Version</b> and
-              <b>Build details</b> on the same screen. Release notes appear under
-              <b>What's new in this build</b>.
+              <b>Build details</b> on the same screen. Clawtrate loads release notes under
+              <b>What's new in this build</b> only after you run <b>Check for Updates</b> in that
+              session.
             </p>
             <div class="note note-soon">
               <p>This beta tracks <b>Beta</b> only. <b>Stable</b> is not released yet.</p>
@@ -2579,9 +2584,11 @@
               <button class="copy" type="button" data-copy>Copy</button>
             </div>
             <p>
-              By default that removes only the service. The <code>openclaw</code> folder,
-              <code>openclaw-install.json</code> and <code>~/.openclaw-clawtrate</code> stay until
-              you delete them.
+              That command opens an interactive component picker. By default it removes only the
+              service, though selecting extra components can also remove data. Anything it leaves
+              behind, such as the <code>openclaw</code> folder,
+              <code>openclaw-install.json</code> and <code>~/.openclaw-clawtrate</code>, stays until
+              you delete it.
             </p>
           </section>
         </article>
@@ -2800,9 +2807,10 @@
             <p>
               Setup creates the <code>clawtrate</code> profile at
               <code>~/.openclaw-clawtrate</code> and a login service bound to this Mac, with network
-              discovery and Tailscale off. Once it answers, Clawtrate connects with full control.
-              Full control grants this device all six operator permissions, letting you message
-              bots, answer approvals, change gateway settings and approve other devices.
+              discovery and Tailscale off. Once it answers, Clawtrate connects and asks for full
+              control when eligible. Full control requests all six operator permissions, and the
+              gateway decides which ones to grant. When granted, they let you message bots, answer
+              approvals, change gateway settings and approve other devices.
             </p>
             <figure class="fig">
               <div class="fig-stage">
@@ -2933,8 +2941,9 @@
               Setup codes<a class="mark" href="#setup-codes" aria-label="Link to Setup codes">#</a>
             </h3>
             <p>
-              A setup code is a short-lived code made on an admin device that lets another device
-              join a gateway with limited permissions without separate approval.
+              A setup code is a short-lived code made on an admin device that starts pairing with a
+              gateway. The gateway decides which permissions to grant and may still require approval
+              when you connect from Clawtrate Desktop.
             </p>
             <h4 id="setup-codes-join-with-a-setup-code">Join with a setup code</h4>
             <ol>
@@ -2943,8 +2952,10 @@
               <li>Check the host and expiry time, then choose <b>Connect</b>.</li>
             </ol>
             <p>
-              Clawtrate accepts only limited codes pointing to an encrypted non-loopback address and
-              rejects full-access codes.
+              Clawtrate Desktop accepts eligible encrypted, non-loopback codes with limited or
+              unspecified access and rejects codes declared full access. On a new pairing it asks
+              for the four interactive scopes, covering read, write, approvals and questions. The
+              gateway decides what to grant and may still require approval.
             </p>
             <h4 id="setup-codes-make-a-phone-setup-code">Make a phone setup code</h4>
             <p>From a Mac with admin access:</p>
@@ -3012,8 +3023,9 @@
             </ul>
             <h4 id="permissions-and-approval-approve-a-new-device">Approve a new device</h4>
             <p>
-              When a gateway has not seen this Mac, Clawtrate opens "Approve this device" and
-              retries every few seconds.
+              A new device can pair by itself when the gateway allows it. Clawtrate opens "Approve
+              this device" only when the gateway leaves pairing pending, and retries every few
+              seconds.
             </p>
             <figure class="fig">
               <div class="fig-stage">
@@ -3074,8 +3086,8 @@
             </p>
             <p>
               On an eligible gateway with narrower access, open <b>Settings</b> → <b>Gateway</b>.
-              Pick <b>Give this device full control</b> or <b>Keep current access</b>. Choose
-              <b>Re-pair</b> to send an upgrade request.
+              When available, <b>Give this device full control</b> requests full control directly,
+              and <b>Re-pair</b> separately requests sending, stopping and answering permissions.
             </p>
           </section>
           <section
@@ -3758,7 +3770,7 @@
               <li>Fill in the required <b>What is it for?</b> job description.</li>
               <li>
                 Pick a Claw avatar with custom parts and one of eight colors, or choose
-                <b>Use your own picture</b> for a PNG, JPEG, WebP or GIF under 25 MB.
+                <b>Use your own picture</b> for a PNG, JPEG, WebP or GIF under 25 MiB.
                 <b>Use the creature</b> switches back.
                 <p>
                   The three creature families are <b>Clawlings</b>, <b>Shellfolk</b> and
@@ -3834,7 +3846,10 @@
                 move it back.
               </li>
               <li><b>Move to…</b> and <b>New section…</b> group bots into named sections.</li>
-              <li><b>Move up</b> and <b>Move down</b> reorder bots in manual order.</li>
+              <li>
+                <b>Move up</b> and <b>Move down</b> reorder bots in any sort and can switch the list
+                into <b>Your order</b>.
+              </li>
               <li>
                 <b>Hide from sidebar</b> moves a bot under <b>Hidden bots</b>. Choose
                 <b>Show in sidebar</b> there to restore it.
@@ -4328,12 +4343,16 @@
               </table>
             </div>
             <h4 id="send-steer-queue-and-stop-transcript-actions">Transcript actions</h4>
-            <p>Hover over a message for four actions:</p>
+            <p>
+              Hover over a message to open its toolbar. Write connections show
+              <b>Add a reaction</b> and <b>Reply in a thread</b>, and <b>More</b> holds the copy
+              actions:
+            </p>
             <ul>
-              <li><b>Copy text</b> copies the message text.</li>
-              <li><b>Copy message ID</b> copies the gateway message ID.</li>
               <li><b>Add a reaction</b> adds a reaction where supported.</li>
               <li><b>Reply in a thread</b> opens a thread reply where supported.</li>
+              <li>Under <b>More</b>, <b>Copy text</b> copies the message text.</li>
+              <li>Under <b>More</b>, <b>Copy message ID</b> copies the gateway message ID.</li>
             </ul>
             <p>
               Finished replies have no in-place edit or regenerate button, though failed sends offer
@@ -4360,8 +4379,8 @@
               >
             </h3>
             <p>
-              A run's tool calls sit behind one compact line below the reply so the transcript stays
-              clear.
+              A run's tool calls sit behind one compact summary line after everything the run adds
+              to the transcript, even when one run posts several reply blocks.
             </p>
             <p>
               That line shows elapsed time and action count, such as "Worked for 1m 12s · 14
@@ -4774,9 +4793,9 @@
               browser activity and bot settings without leaving chat.
             </p>
             <p>
-              Choose <b>Show work panel</b>, click the header pill, or press
-              <span class="keys"><kbd>⌘</kbd><kbd>\</kbd></span> to open or close Work. Drag its
-              inner edge to resize. Work has four tabs in order:
+              Click the header pill to open Work. Choose <b>Show work panel</b> or
+              <b>Hide work panel</b>, or press <span class="keys"><kbd>⌘</kbd><kbd>\</kbd></span
+              >, to open or close it. Drag its inner edge to resize. Work has four tabs in order:
             </p>
             <ul>
               <li>
@@ -4902,8 +4921,9 @@
               >
             </h3>
             <p>
-              <b>Computer</b> shows recorded browser and command activity for this task, and a
-              header button appears while the browser runs.
+              <b>Computer</b> shows recorded browser and command activity for this task. Once a task
+              has recorded computer use, a <b>Computer</b> button appears in the header and stays
+              there after the browser stops, showing an active indicator only while in use.
             </p>
             <figure class="fig">
               <div class="fig-stage">
@@ -5202,8 +5222,11 @@
               <li><b>Week</b> shows a full seven-day schedule.</li>
             </ul>
             <p>
-              Filter to one bot with <b>Bots</b>. Step across dates with <b>Previous day</b> and
-              <b>Next day</b>. Choose <b>Today</b> to jump back.
+              Filter to one bot with <b>Bots</b>. Step across dates with the previous and next
+              buttons, which read <b>Previous day</b> and <b>Next day</b> in <b>Day</b> view,
+              <b>Previous 3 days</b> and <b>Next 3 days</b> in <b>3 days</b>, and
+              <b>Previous 7 days</b> and <b>Next 7 days</b> in <b>Week</b>. Choose <b>Today</b> to
+              jump back.
             </p>
           </section>
           <section
@@ -5308,14 +5331,17 @@
               to check whether anything needs attention. Open <b>Settings</b> → <b>Check-ins</b> to
               view each bot's check-ins.
             </p>
-            <p>Where your gateway exposes editable heartbeat settings, select a bot:</p>
+            <p>
+              Where your gateway exposes editable heartbeat settings and you have admin access,
+              choose <b>Change</b> on a bot's row:
+            </p>
             <ol>
               <li>
-                Open <b>How often</b> and pick a schedule:
+                Pick a schedule:
                 <ul>
                   <li><b>Off</b> disables check-ins.</li>
                   <li><b>Daily</b> or <b>As needed</b> sets a standard cadence.</li>
-                  <li><b>Every…</b> sets a custom interval.</li>
+                  <li><b>Every…</b> lets you open <b>How often</b> to pick a custom interval.</li>
                 </ul>
               </li>
               <li>Edit <b>Prompt</b> and choose <b>Save</b>.</li>
@@ -5576,8 +5602,14 @@
               </figcaption>
             </figure>
             <ol>
-              <li>Open <b>Usage</b> in Settings or inside a bot's Work pane.</li>
-              <li>Choose <b>Add a budget</b>.</li>
+              <li>
+                Open <b>Settings</b> → <b>Usage</b>, or open <b>Usage</b> inside a bot's
+                <b>Settings</b> tab in Work.
+              </li>
+              <li>
+                Choose <b>Add a budget</b> in Settings, or <b>Set a budget</b> inside the bot's Work
+                pane.
+              </li>
               <li>Pick <b>Daily</b> or <b>Weekly</b>. New forms start on <b>Weekly</b>.</li>
               <li>Enter at least 1,000 whole tokens in <b>Tokens</b>.</li>
               <li>
@@ -5585,8 +5617,9 @@
               </li>
             </ol>
             <p>
-              At 80% of a budget, Clawtrate warns in chat. At 100%, it adds a note with
-              <b>Raise budget</b>.
+              At 80% of a bot's budget, Clawtrate warns in chat. At 100%, it adds a note in chat,
+              with <b>Raise budget</b> on an edit-capable host. Separately counted routine budgets
+              appear in <b>Usage</b>.
             </p>
             <div class="note note-note">
               <p>
@@ -5614,9 +5647,10 @@
               them.
             </p>
             <p>
-              At the top of an open conversation, Clawtrate shows how much of the model's context
-              window the latest prompt used, such as "Context: 18,432 of 128,000 tokens", once the
-              gateway supplies both numbers.
+              At the top of an open conversation, Clawtrate shows gateway-reported context use for
+              the latest run out of the model's context window, such as "Context: 18,432 of 128,000
+              tokens", once the gateway supplies both numbers. When the gateway marks that count
+              stale, the line includes "about".
             </p>
           </section>
         </article>
@@ -6100,9 +6134,10 @@
                 >.
               </li>
               <li>
-                Pictures and PDFs zoom with <code>+</code> or <code>=</code>, <code>-</code> or
-                <code>_</code>, and <code>0</code> to fit. Arrows page or pan pictures, and Page Up,
-                Page Down, <span class="keys"><kbd>Home</kbd></span> and
+                Pictures zoom with <code>+</code> or <code>=</code>, <code>-</code> or
+                <code>_</code>, and <code>0</code> to fit. PDFs use ⌘ or Ctrl with those keys while
+                the PDF reader has focus. Arrows page or pan pictures, and Page Up, Page Down,
+                <span class="keys"><kbd>Home</kbd></span> and
                 <span class="keys"><kbd>End</kbd></span> jump PDF pages.
               </li>
             </ul>
@@ -6419,8 +6454,9 @@
             <p>Open <b>Settings</b> → <b>Conversation</b> for two preferences saved on this Mac:</p>
             <ul>
               <li>
-                <b>Turn time limit</b> caps runs started by this Mac from 1 to 1,440 whole minutes.
-                The default is 50 minutes.
+                <b>Turn time limit</b> accepts 1 to 1,440 whole minutes, with a default of 50
+                minutes. At the chosen time, Clawtrate asks the gateway to stop a turn started by
+                this device.
               </li>
               <li>
                 <b>Quiet hours</b> mutes desktop alerts on this Mac's clock. It starts off, with
@@ -6729,16 +6765,17 @@
                 write access to <code>/Applications</code>.
               </li>
               <li>
-                Any SHA-256, signature or notarization stop installs nothing. Retry later or
-                download the zip.
+                A SHA-256, signature or notarization stop before placement installs nothing. A stop
+                during the final check after placement may leave a copy that the installer tells you
+                to remove. Retry later or download the zip.
               </li>
             </ul>
             <h4 id="install-and-setup-errors-built-in-openclaw-setup-errors">
               Built-in OpenClaw setup errors
             </h4>
             <p>
-              If <b>Set up OpenClaw here</b> fails, open <b>Show details</b> to inspect the failed
-              step, error and exit code:
+              If <b>Set up OpenClaw here</b> fails, <b>Show details</b> appears for eligible step
+              failures so you can inspect the failed step, error and exit code:
             </p>
             <ul>
               <li>
@@ -6751,8 +6788,9 @@
               </li>
               <li>
                 For "A clawtrate folder, service or install record already exists.", choose
-                <b>Look again</b> or <b>Advanced</b>. You can also choose
-                <b>Remove and start again</b>.
+                <b>Look again</b> or <b>Advanced</b> during inspection.
+                <b>Remove and start again</b> appears only when an incomplete install is eligible
+                for replacement.
               </li>
               <li>
                 For "macOS couldn't start the OpenClaw service." or an unanswered port, inspect
@@ -6854,15 +6892,18 @@
               under <b>Bug report</b>.
             </p>
             <p>
-              Include <b>What happened</b>, <b>Steps to reproduce</b>, and two versions from
-              Clawtrate:
+              Include <b>What happened</b>, <b>Steps to reproduce</b>, and the two version fields on
+              the form using values from Clawtrate:
             </p>
             <ul>
               <li>
-                Your <b>Clawtrate commit</b>. Open <b>Settings</b> → <b>Updates</b>. Expand
-                <b>Build details</b> to find it.
+                For <b>Clawtrate commit</b>, open <b>Settings</b> → <b>Updates</b>, expand
+                <b>Build details</b> and read <b>Commit</b>.
               </li>
-              <li>Your <b>OpenClaw version</b>. Find it under <b>Settings</b> → <b>Gateway</b>.</li>
+              <li>
+                For <b>OpenClaw version</b>, open <b>Settings</b> → <b>Gateway</b> and read the
+                version in the <b>Gateway</b> field.
+              </li>
             </ul>
             <p>
               On update errors, use <b>Copy details</b> on the Updates screen. Strip tokens, private
@@ -7244,6 +7285,6 @@
     <script src="../creatures.js" defer></script>
     <script src="../claw-draw.js" defer></script>
     <script src="../claws.js" defer></script>
-    <script src="docs.js" defer></script>
+    <script src="docs.js" defer onerror="document.documentElement.classList.remove('js')"></script>
   </body>
 </html>

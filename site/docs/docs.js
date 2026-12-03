@@ -27,12 +27,11 @@
     });
   });
 
-  // Where to begin: three tabs over the three ways, each with its steps and its screen. The
-  // choice is kept for the next visit.
+  // Where to begin: three tabs over the three ways, each with its steps and its screen.
   const begin = document.querySelector("[data-begin]");
   if (begin) {
     const tabs = [...begin.querySelectorAll("[role=tab]")];
-    const choose = (tab, keep) => {
+    const choose = (tab) => {
       tabs.forEach((each) => {
         const on = each === tab;
         each.setAttribute("aria-selected", String(on));
@@ -40,15 +39,9 @@
         document.getElementById(each.getAttribute("aria-controls")).hidden = !on;
         begin.querySelector(`.begin-pic[data-way="${each.dataset.way}"]`).hidden = !on;
       });
-      if (!keep) return;
-      try {
-        localStorage.setItem("docs-begin", tab.dataset.way);
-      } catch {
-        // Without storage the choice lasts for this visit.
-      }
     };
     tabs.forEach((tab, index) => {
-      tab.addEventListener("click", () => choose(tab, true));
+      tab.addEventListener("click", () => choose(tab));
       tab.addEventListener("keydown", (event) => {
         const last = tabs.length - 1;
         const to = {
@@ -62,17 +55,11 @@
         if (to === undefined) return;
         event.preventDefault();
         const next = tabs[(to + tabs.length) % tabs.length];
-        choose(next, true);
+        choose(next);
         next.focus();
       });
     });
-    let kept = null;
-    try {
-      kept = localStorage.getItem("docs-begin");
-    } catch {
-      // The first way, then.
-    }
-    choose(tabs.find((tab) => tab.dataset.way === kept) || tabs[0], false);
+    choose(tabs[0]);
   }
 
   // The rail follows the reading: the chapter on screen opens to its sections, and the section
@@ -146,9 +133,12 @@
 
   // The chapters' sheet on a narrow window.
   const opener = document.querySelector("[data-rail-open]");
+  const stage = document.getElementById("main");
   function sheet(open) {
     if (open) root.dataset.rail = "";
     else delete root.dataset.rail;
+    // While the sheet covers the page, the page under it takes no focus.
+    stage.inert = open;
     opener.setAttribute("aria-expanded", String(open));
     if (open)
       (rail.querySelector("[data-on] .rail-row") || rail.querySelector(".rail-row")).focus();
@@ -166,7 +156,8 @@
   function arrive() {
     const target = location.hash && document.getElementById(location.hash.slice(1));
     if (!target) return;
-    asked = places.find((place) => place.el.contains(target)) || null;
+    // A chapter's link names the chapter itself, whose first place is its heading.
+    asked = places.find((place) => place.el.contains(target) || target.contains(place.el)) || null;
     onScroll();
     const heading = target.matches("h4") ? target : target.querySelector("h2, h3");
     if (!heading) return;
@@ -183,7 +174,11 @@
         arriving.disconnect();
         mark();
       },
-      { threshold: 1 },
+      // In view means clear of the bar, which covers the top of the window.
+      {
+        threshold: 1,
+        rootMargin: `-${parseFloat(getComputedStyle(root).getPropertyValue("--bar-h")) || 0}px 0px 0px`,
+      },
     );
     arriving.observe(heading);
   }
@@ -216,7 +211,8 @@
       const large = new Image();
       large.src = shot.currentSrc || shot.src;
       large.alt = shot.alt;
-      large.style.setProperty("--natural", `${shot.naturalWidth}px`);
+      // The file is twice the size it is shown at; a picture not loaded yet has no size of its own.
+      large.style.setProperty("--natural", `${shot.naturalWidth || shot.width * 2}px`);
       room.replaceChildren(large);
       view.showModal();
     };
@@ -293,7 +289,11 @@
       `(${terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`,
       "gi",
     );
-    return esc(text).replace(pattern, "<mark>$1</mark>");
+    // Split the words themselves, so a term never matches inside an escaped character.
+    return text
+      .split(pattern)
+      .map((part, i) => (i % 2 ? `<mark>${esc(part)}</mark>` : esc(part)))
+      .join("");
   }
   function excerpt(entry, terms) {
     const hit = Math.min(
@@ -336,6 +336,7 @@
       .join("");
     list.hidden = !shown.length;
     none.hidden = !!shown.length;
+    field.setAttribute("aria-expanded", String(!!shown.length));
     if (!shown.length) none.textContent = noneWords.replace("{query}", field.value.trim());
     status.textContent = terms.length ? `${shown.length} found` : "";
     field.setAttribute("aria-activedescendant", shown.length ? "find-0" : "");
@@ -351,10 +352,15 @@
   }
   function go(id) {
     find.close();
+    const target = document.getElementById(id);
     if (location.hash === `#${id}`) {
-      document.getElementById(id).scrollIntoView();
+      target.scrollIntoView();
       arrive();
     } else location.hash = id;
+    // Reading goes on from the result: its heading takes focus, without a second scroll.
+    const heading = target.matches("h4") ? target : target.querySelector("h2, h3");
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
   }
   function openFind() {
     if (find.open) return;
