@@ -472,6 +472,10 @@ jobs:
       # test's own process and on a child of its own that exits when asked. No other PID is read.
       - name: Check the development gateway's Windows process lookup
         run: pnpm exec vitest run ./tools/dev-gateway/test/windows-native-identity.test.ts --reporter=verbose
+      # Skipped elsewhere: the update folders made by Windows PowerShell in a temporary folder of the
+      # test's own, a file downloaded into them, and each one's access list read back.
+      - name: Check the update folders' access lists on Windows
+        run: pnpm exec vitest run ./apps/desktop/test/update/windows-download-acl.test.ts --reporter=verbose
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - run: node -e "require('electron')"
         working-directory: apps/desktop
