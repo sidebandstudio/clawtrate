@@ -284,9 +284,11 @@ export function ComputerTab(props: ComputerTabProps) {
       />
     ) : null;
 
-  // Without the computer plugin, watching is offered on the gateway's own browser route when its
-  // hello lists it; with neither, the tab shows what the gateway reports.
-  const noPlugin = withoutPlugin(computer) && computer?.native !== true;
+  // Without the computer plugin, watching is offered on the gateway's own route when its hello
+  // lists it, for a task that used the browser, with a tab of its own to watch or the one
+  // sentence that this device lacks the rights. Otherwise the tab shows what the gateway reports,
+  // as before: a failed browser call, or nothing to show.
+  const noPlugin = withoutPlugin(computer) && !nativeScreen(computer, pane, use.used);
 
   return (
     <div className="computer" data-testid="computer">
@@ -588,6 +590,27 @@ function NoPluginScreen({
     <p className="computer-none" data-testid="computer-nothing">
       {noComputerLine(name)}
     </p>
+  );
+}
+
+/**
+ * Whether the screen section stands on the gateway's own route (no plugin): the hello lists it,
+ * the task used the browser, and there is a tab of the task's to watch, a view, a read under way,
+ * a read that failed, or the sentence that watching needs admin.
+ */
+export function nativeScreen(
+  computer: Pick<ComputerState, "native"> | undefined,
+  pane: ComputerPane | null,
+  used: boolean,
+): boolean {
+  if (computer?.native !== true || !used || !pane || pane.route === "plugin") return false;
+  return (
+    pane.availability === "unknown" ||
+    pane.availability === "checking" ||
+    pane.availability === "needs-admin" ||
+    pane.availability === "error" ||
+    pane.view !== null ||
+    pane.tabs.length > 0
   );
 }
 
