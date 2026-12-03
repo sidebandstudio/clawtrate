@@ -45,6 +45,25 @@ type TestApp = {
 /** The app's own limit for making an offer's folders, and a moment to send the request. */
 const folderWait = PRIVATE_DIRECTORIES_TIMEOUT_MS + 5_000;
 
+/**
+ * How long a downloaded file's check may take. On Windows each of its two read-backs is
+ * a PowerShell run that compiles a C# helper. That check usually ends within 1.5 s on a
+ * hosted runner, but sometimes stays at verifying past 5 s (#577).
+ */
+const checkWait = 30_000;
+
+/**
+ * A long wait's limit, also added to the running test's deadline. The rest of the
+ * deadline stays the spec's usual time for the app's start, clicks and short checks,
+ * so a slow run ends at this wait and its own message, not the test's (#577).
+ */
+function longWait(timeout: number) {
+  const { timeout: deadline } = test.info();
+  // No deadline, as when debugging, stays none.
+  if (deadline) test.setTimeout(deadline + timeout);
+  return { timeout };
+}
+
 type ProbeWindow = Window & {
   clawtrateHost: { desktopUpdates: DesktopUpdates };
   seenUpdates: string[];
@@ -307,7 +326,7 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   await page.keyboard.press("Enter");
   await expect(page.getByRole("group", { name: "Update status" })).toBeFocused();
   // Windows makes the offer's protected folders before it requests the first byte.
-  await expect.poll(() => server.requests, { timeout: folderWait }).toContain(filePath);
+  await expect.poll(() => server.requests, longWait(folderWait)).toContain(filePath);
   await expect
     .poll(async () => Number(await page.getByRole("progressbar").getAttribute("value")))
     .toBeGreaterThan(0);
@@ -330,7 +349,7 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
         readSteps(desktopApp.profile)?.map((each) =>
           "step" in each ? [each.step, each.endUnknown ? "running" : each.outcome] : each,
         ),
-      { timeout: 30_000 },
+      longWait(checkWait),
     )
     .toEqual([
       ["folders", "made"],
@@ -343,7 +362,7 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   // Windows reads the file back in PowerShell, which first compiles its C# helper.
   await expect(line).toHaveText(
     "Clawtrate 1.1.0 is downloaded, and its size and checksum match the update source. Ready to install.",
-    { timeout: 30_000 },
+    longWait(checkWait),
   );
   await expect(page.getByRole("button", { name: "Restart to Update" })).toBeVisible();
   const nightly = page.getByRole("radio", { name: "Beta" });
@@ -466,7 +485,7 @@ for (const stage of ["check", "download"] as const) {
         });
         expect(id).not.toBe("");
         await download.click();
-        await expect.poll(() => server.requests, { timeout: folderWait }).toContain(filePath);
+        await expect.poll(() => server.requests, longWait(folderWait)).toContain(filePath);
         await expect
           .poll(async () => Number(await page.getByRole("progressbar").getAttribute("value")))
           .toBeGreaterThan(0);
@@ -532,11 +551,12 @@ for (const stage of ["check", "download"] as const) {
       // Windows makes the offer's protected folders before it requests the file; checking it
       // has a budget of its own after that.
       await expect
-        .poll(() => server.requests.filter((path) => path === filePath).length, {
-          timeout: folderWait,
-        })
+        .poll(
+          () => server.requests.filter((path) => path === filePath).length,
+          longWait(folderWait),
+        )
         .toBeGreaterThan(fetched);
-      await expect(status).toContainText("checksum match");
+      await expect(status).toContainText("checksum match", longWait(checkWait));
       expect(await page.evaluate(() => (window as unknown as ProbeWindow).seenUpdates)).toContain(
         "verified",
       );
@@ -626,7 +646,7 @@ test("F-231 F-559 F-561: a dated beta updates to a three-numbered Beta build, wh
   await page.getByRole("button", { name: "Download", exact: true }).click();
   await expect(line(page)).toHaveText(
     "Clawtrate Beta · 0.2.0 is downloaded, and its size and checksum match the update source. Ready to install.",
-    { timeout: 30_000 },
+    longWait(checkWait),
   );
   expect(feedRequests(server)).toEqual(["/nightly", filePath]);
   // Never the same build or an older one, asked of the host so each answer is its own check's.
@@ -859,52 +879,47 @@ test.describe("unsigned build", () => {
 
 test.describe("installer refusals", () => {
   test.use({ installer: "manual" });
-  test("F-231: each unavailable installer reason withholds Restart after verification", async ({
-    desktopApp,
-  }) => {
-    const { page, resume, profile, server, filePath, rendererRequests } = desktopApp;
-    test.setTimeout(300_000);
-    resume();
-    await openUpdates(page);
-    const reasons = [
-      "no-verified-download",
-      "build-not-signed",
-      "windows-install-pending-trial",
-      "no-installer-path",
-      "artifact-changed",
-      "mac-designated-requirement",
-      "inspection-failed",
-      "running-signature-untrusted",
-      "installer-version",
-      "mac-archive",
-      "mac-bundle-identifier",
-      "mac-architecture",
-    ] as const;
-    const requests: string[] = [];
-    for (const reason of reasons) {
+  // A test for each reason, so each has its own deadline and one slow check hides no other.
+  for (const reason of [
+    "no-verified-download",
+    "build-not-signed",
+    "windows-install-pending-trial",
+    "no-installer-path",
+    "artifact-changed",
+    "mac-designated-requirement",
+    "inspection-failed",
+    "running-signature-untrusted",
+    "installer-version",
+    "mac-archive",
+    "mac-bundle-identifier",
+    "mac-architecture",
+  ] as const)
+    test(`F-231: ${reason} withholds Restart after verification`, async ({ desktopApp }) => {
+      const { page, resume, profile, server, filePath, rendererRequests } = desktopApp;
+      resume();
+      await openUpdates(page);
       writeFileSync(join(profile, "inspect-refusal"), reason);
       await page.evaluate(checkStable);
-      const fetched = server.requests.filter((path) => path === filePath).length;
       await page.getByRole("button", { name: "Download", exact: true }).click();
       // The protected folders come first on Windows, then the file, then its checks.
-      await expect
-        .poll(() => server.requests.filter((path) => path === filePath).length, {
-          timeout: folderWait,
-        })
-        .toBeGreaterThan(fetched);
+      await expect.poll(() => server.requests, longWait(folderWait)).toContain(filePath);
       // Timed, so the log says how long the host took to report it or that the wait ran out (#577).
       await observeRefusal(reason, () =>
         expect
-          .poll(() =>
-            page.evaluate(async () => {
-              const s = await (window as unknown as ProbeWindow).clawtrateHost.desktopUpdates.get();
-              return (
-                (s.state.kind === "verified" ||
-                  (s.state.kind === "failed" && s.state.reason === "artifact-changed")) &&
-                s.install.kind === "unavailable-in-this-build" &&
-                s.install.reason
-              );
-            }),
+          .poll(
+            () =>
+              page.evaluate(async () => {
+                const s = await (
+                  window as unknown as ProbeWindow
+                ).clawtrateHost.desktopUpdates.get();
+                return (
+                  (s.state.kind === "verified" ||
+                    (s.state.kind === "failed" && s.state.reason === "artifact-changed")) &&
+                  s.install.kind === "unavailable-in-this-build" &&
+                  s.install.reason
+                );
+              }),
+            longWait(checkWait),
           )
           .toBe(reason),
       );
@@ -914,10 +929,8 @@ test.describe("installer refusals", () => {
           : "its size and checksum match",
       );
       await expect(page.getByRole("button", { name: "Restart to Update" })).toHaveCount(0);
-      requests.push("/stable", filePath);
-      expect(feedRequests(server)).toEqual(requests);
-    }
-    expect(existsSync(join(profile, "restart-calls"))).toBe(false);
-    expect(rendererRequests).toEqual([]);
-  });
+      expect(feedRequests(server)).toEqual(["/stable", filePath]);
+      expect(existsSync(join(profile, "restart-calls"))).toBe(false);
+      expect(rendererRequests).toEqual([]);
+    });
 });
