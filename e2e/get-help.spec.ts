@@ -150,6 +150,8 @@ test("F-653: with the gateway answering, Get help says so, and its only read is 
   expect(line("connection")?.line).toBe("Your gateway answered.");
   expect(line("gateway")?.line).toBe("This is the gateway you asked about.");
   expect(line("version")?.outcome).toMatch(/^(ok|note)$/);
+  // Which OpenClaw this run checked, as the gateway itself reports it.
+  console.log(`gateway reports OpenClaw ${client!.state.connection.serverVersion}`);
   // Help's one read; the client's own reads after connecting may come meanwhile, none a provider's.
   expect(sent.filter((method) => method === "gateway.identity.get")).toEqual([
     "gateway.identity.get",
