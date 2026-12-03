@@ -228,7 +228,7 @@ function entriesOf(
           step &&
           step.output &&
           block.text.startsWith(step.output.text) &&
-          block.text.length === step.output.totalChars
+          (block.text.length === step.output.totalChars || item.cut?.includes(`blocks[${i}].text`))
             ? { ...segmentFromStep(step), text: block.text }
             : { id: `${item.id}:r${i}`, text: block.text, startedAt: null, endedAt: null },
       });

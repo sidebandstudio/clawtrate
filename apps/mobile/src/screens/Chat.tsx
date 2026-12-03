@@ -32,9 +32,6 @@
 // opening it there brings its card into view, open. A chat covered by the one it opened marks
 // nothing read until it shows again.
 
-import { ThoughtLine } from "../components/ThoughtLine.tsx";
-import { DetailContext } from "../conversation-details.ts";
-import { useContext } from "react";
 import {
   botMainConversationKey,
   gatewayStamp,
@@ -53,6 +50,7 @@ import {
   opensAtLatest,
 } from "../presentation/conversation-words.ts";
 import {
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -124,7 +122,9 @@ import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { BackButton, HEADER_FONT_SCALE_LIMIT, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
 import { RunLine, StopNote, TurnError, type EndingEnv } from "../components/RunEnd.tsx";
+import { ThoughtLine } from "../components/ThoughtLine.tsx";
 import { Button, Txt } from "../components/ui.tsx";
+import { DetailContext } from "../conversation-details.ts";
 import { useGatewayRead, useOpenedOn } from "../gateway-read.ts";
 import { generationOf } from "../host/secrets.ts";
 import { scrubAction } from "../presentation/action-details.ts";
@@ -184,7 +184,6 @@ function redactRow(
       reason: row.reason && redact(row.reason),
       files: row.files.map((file) => ({ ...file, fileName: redact(file.fileName) })),
     };
-  // An action's calls, scrubbed before anything reads them, and its words read from them.
   if (row.kind === "thought")
     return {
       ...row,
@@ -196,6 +195,7 @@ function redactRow(
         })),
       },
     };
+  // An action's calls, scrubbed before anything reads them, and its words read from them.
   if (row.kind === "action") return scrubAction(row, ctx, redact);
   // Only ids: its words are scrubbed as its view is made (presentation/messaged.ts).
   if (row.kind === "messaged" || row.kind === "received") return row;

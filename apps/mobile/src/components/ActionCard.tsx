@@ -23,6 +23,7 @@ import {
   type ConnectionState,
   type GatewayStamp,
   type ReadingContext,
+  type Run,
   readingContextOf,
   type Step,
   type StepRaw,
@@ -124,8 +125,18 @@ const LOADING: Read = { status: "loading" };
  * What a whole read is kept under: the task, the gateway the chat was opened on (`useOpenedOn`),
  * the run, the step and which of its results it is (`correction`).
  */
-const readKey = (taskKey: string, opened: GatewayStamp, runId: string, step: Step) =>
-  JSON.stringify([taskKey, opened.gatewayId, opened.target, runId, step.id, step.correction]);
+const readKey = (taskKey: string, opened: GatewayStamp, run: Run, step: Step) =>
+  JSON.stringify([
+    taskKey,
+    opened.gatewayId,
+    opened.target,
+    run.id,
+    step.id,
+    step.correction,
+    ...(step.kind === "reasoning"
+      ? [run.reasoningRevision, step.continuation, step.rowTimes === true]
+      : []),
+  ]);
 
 /**
  * The action cards' reading of one task: the gateway's map of tool names and the bot's
@@ -167,7 +178,7 @@ export function useActionCards(
       index.set(step.id, {
         step,
         runId: run.id,
-        key: readKey(taskKey, opened, run.id, step),
+        key: readKey(taskKey, opened, run, step),
       });
     }
   // The keys current now, for an answer that comes later, and the request each awaits.
