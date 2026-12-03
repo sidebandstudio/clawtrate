@@ -691,7 +691,8 @@ it("F-043: a mounted profile offers only the shown model's levels, guards old pr
       view!.root.findAll((n) => typeof n.type === "string" && n.props.testID === id);
     const change = () => hosts("profile-change-effort");
     const choices = () => hosts("profile-effort-choice");
-    const press = async (n: ReactTestInstance) => act(async () => n.props.onPress());
+    const press = async (n: ReactTestInstance) =>
+      act(async () => n.props.onPress({ nativeEvent: {} }));
     for (const changed of [
       { bot: { ...bot, id: "other" } },
       { stamp: { ...stamp, gatewayId: "elsewhere" } },
@@ -712,7 +713,7 @@ it("F-043: a mounted profile offers only the shown model's levels, guards old pr
       await draw(changed);
       expect(change()).toHaveLength(0);
       expect(choices()).toHaveLength(0);
-      await act(async () => stale());
+      await act(async () => stale({ nativeEvent: {} }));
       expect(send.mock.calls.filter(([c]) => c.type === "setBotEffort")).toEqual([]);
     }
     await draw();
