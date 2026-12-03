@@ -3,14 +3,14 @@
 // heads the conversation with the run's line under it. A page that begins inside the run with no
 // way to read before it shows the run's rows alone, as every such page did before; one whose
 // earlier pages couldn't be read says so in one line above it.
-import { test } from "@playwright/test";
+import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
 
 const SHOWN = SIZES.filter((size) => size.name === "1440" || size.phone);
 const SCENES = [
   {
     scene: "history-run-start",
-    ready: async (page: import("@playwright/test").Page) => {
+    ready: async (page: Page) => {
       await expect(
         page.getByTestId("transcript").locator('.msg[data-role="user"]').first(),
       ).toContainText("Please look through all the trail notes");
@@ -19,14 +19,14 @@ const SCENES = [
   },
   {
     scene: "history-earlier-not-shown",
-    ready: (page: import("@playwright/test").Page) =>
+    ready: (page: Page) =>
       expect(page.getByTestId("earlier-not-shown")).toHaveText(
         "Earlier messages aren't shown here.",
       ),
   },
   {
     scene: "history-cut-in-run",
-    ready: async (page: import("@playwright/test").Page) => {
+    ready: async (page: Page) => {
       await expect(page.getByTestId("run-line").first()).toBeVisible();
       await expect(page.getByTestId("earlier-not-shown")).toHaveCount(0);
     },
