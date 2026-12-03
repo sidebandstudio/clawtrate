@@ -1257,7 +1257,7 @@ export const COMPUTER_CHECKS: ComputerCheck[] = [
     },
   },
   {
-    name: "a task key the gateway gives a new session owns none of the old session's tabs",
+    name: "a task the gateway resets lists none of its old session's tabs, which the reset closes",
     covers: [],
     async run(ctx, world) {
       const { holder, admin } = ctx.clients;
@@ -1277,10 +1277,12 @@ export const COMPUTER_CHECKS: ComputerCheck[] = [
         !(await tabsOf(holder, key)).some((t) => t.targetId === targetId),
         "the reset task still lists the old session's tab",
       );
+      // Both versions close a reset session's tabs, so the old tab is gone from the browser: the
+      // binding to the session id (#1737, 1) is the plugin unit tests' to show, with the tab kept.
       refused(
         await call(holder, "view.open", { sessionKey: key, targetId }),
         "FORBIDDEN",
-        "tab_not_in_task",
+        "tab_not_in_bots_browser",
         "view.open of the old session's tab through the reset task",
       );
     },
