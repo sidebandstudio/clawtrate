@@ -11268,15 +11268,17 @@ export class ClawtrateClient {
       return { status: "failed", message: `The connection changed while this ${noun} waited.` };
     // A viewer that left while the picture waited asks for nothing.
     this.checkNotWithdrawn(options.owner);
-    const refused = stamp ? await refusal(stamp) : null;
-    if (refused !== null) return { status: "failed", message: refused };
-    // The refusal can wait for the gateway's identity: the viewer is checked again, last.
-    this.checkNotWithdrawn(options.owner);
     // The socket the read is asked on: one that answers after a reconnect is another's.
     const epoch = this.epoch;
     const gatewayUrl = this.state.connection.gatewayUrl ?? "";
     const answer = await this.fileRead(
-      (ctx) => read({ ...ctx, fetch: this.host.fetch ?? null, gatewayUrl }),
+      async (ctx) => {
+        // fileRead has reserved this slot. Several pictures can finish checking their stamp together.
+        const refused = stamp ? await refusal(stamp) : null;
+        if (refused !== null) return { status: "failed" as const, message: refused };
+        this.checkNotWithdrawn(options.owner);
+        return read({ ...ctx, fetch: this.host.fetch ?? null, gatewayUrl });
+      },
       { ...options, checksOwnConnection: true },
     );
     // Bytes that arrive after a switch to another gateway, or a reconnect, are the old

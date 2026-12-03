@@ -566,6 +566,37 @@ describe("F-535: the client", () => {
     client.stop();
   });
 
+  it("F-535: simultaneous stamped picture reads wait and fill each freed slot", async () => {
+    const gates: (() => void)[] = [];
+    const { client, gateway } = await open(async () => {
+      await new Promise<void>((resolve) => gates.push(resolve));
+      return png();
+    }, identifiedGateway("pictures"));
+    const stamp = { gatewayId: "pictures", target: client.state.connection.target };
+    const reads = Promise.allSettled(
+      Array.from({ length: 6 }, () => client.readChatPicture(KEY, ARTIFACT, {}, stamp)),
+    );
+    try {
+      await until(() => gates.length === 4);
+      expect(gateway.calls("artifacts.download")).toHaveLength(4);
+      gates[0]!();
+      await until(() => gates.length === 5);
+      expect(gateway.calls("artifacts.download")).toHaveLength(5);
+      gates[1]!();
+      await until(() => gates.length === 6);
+      for (const release of gates) release();
+      expect(await reads).toEqual(
+        Array(6).fill({
+          status: "fulfilled",
+          value: expect.objectContaining({ status: "content" }),
+        }),
+      );
+    } finally {
+      for (const release of gates) release();
+      client.stop();
+    }
+  });
+
   it("F-535: pictures that each need a transfer wait for one of the transfers' places too, and all show", async () => {
     const { client } = await open(async () => png());
     // Three-byte parts: each picture is a transfer its viewer reads part by part.
