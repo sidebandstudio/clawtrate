@@ -616,7 +616,8 @@ test("F-552: a bot made in New bot takes a name in the chat and is renamed at on
     };
     await field.fill("can i name u");
     await field.press("Enter");
-    await expect(transcript.getByText("It has no reply written for:")).toBeVisible({
+    // Its own reply, after the one to New bot's setup message: that one can be on screen already.
+    await expect(transcript.getByText("It has no reply written for:")).toHaveCount(2, {
       timeout: 60_000,
     });
     await expect(page.getByRole("button", { name: "Stop New bot" })).toHaveCount(0, {
