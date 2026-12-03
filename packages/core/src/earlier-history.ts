@@ -111,8 +111,12 @@ export function joinEarlier(
  * pools of blocks, pictures, files and attachments). The state keeps the newest of each and lets
  * the oldest go, so rows that make more would lose the very message they were read for.
  */
-export function fitsTranscript(messages: unknown): boolean {
-  const items = mapHistory(messages);
+export function fitsTranscript(
+  messages: unknown,
+  /** The options the transcript is mapped with, so the count is the transcript's own. */
+  mapping: Parameters<typeof mapHistory>[1] = {},
+): boolean {
+  const items = mapHistory(messages, mapping);
   const count = (of: (item: (typeof items)[number]) => readonly unknown[] | undefined) =>
     items.reduce((sum, item) => sum + (of(item)?.length ?? 0), 0);
   return (
@@ -133,15 +137,20 @@ export function fitsTranscript(messages: unknown): boolean {
 export function findHistoryItem<T extends { id: string }>(
   items: readonly T[],
   id: string,
+  /** The rows shown were joined with rows read before their page: indexes differ between reads. */
+  joined = false,
 ): T | null {
-  const exact = items.find((item) => item.id === id);
-  if (exact) return exact;
   const row = (each: string) => {
     const at = each.lastIndexOf(":");
     const head = at < 0 ? each : each.slice(0, at);
     return /^row-\d+$/.test(head) ? null : head;
   };
   const wanted = row(id);
+  // An id with no row id of the gateway's is only its place in the page: once the rows shown were
+  // joined with earlier ones, that place names another row in a read of the latest rows.
+  if (wanted === null && joined) return null;
+  const exact = items.find((item) => item.id === id);
+  if (exact) return exact;
   if (wanted === null) return null;
   const same = items.filter((item) => row(item.id) === wanted);
   return same.length === 1 ? same[0]! : null;

@@ -14,6 +14,7 @@ import {
   runCutAtStart,
 } from "../src/earlier-history.ts";
 import { MAX_HISTORY_BLOCKS } from "../src/state-bounds.ts";
+import { mapHistory } from "../src/mapping.ts";
 import type { ClawtrateClient } from "../src/client.ts";
 import { grantingGateway, KEY, openTask } from "./client-harness.ts";
 import { deferred, GatewayError, sleep, until } from "./fake-gateway.ts";
@@ -171,6 +172,31 @@ describe("the rows a page begins in (#1670)", () => {
     expect(fitsTranscript(many)).toBe(false);
   });
 
+  it("counts what fits with the transcript's own mapping: a gateway's event line is a block of its own", () => {
+    const event = {
+      role: "user",
+      content: "Exec completed (b7d41c2e, code 0, 12s):\nthe command you ran finished",
+      timestamp: T0,
+      idempotencyKey: "ev-1-key",
+      provenance: { kind: "internal_system", sourceTool: "cron" },
+      __openclaw: {
+        senderIsOwner: false,
+        transport: { channel: "webchat", messageId: "ev-1-key" },
+        id: "ev-1",
+        idempotencyKey: "ev-1-key",
+        recordTimestampMs: T0 + 100,
+        seq: 3,
+      },
+    };
+    const rows = (n: number) => [event, ...run("woken", n, "Done.")];
+    const blocks = (n: number, gatewayEvents: boolean) =>
+      mapHistory(rows(n), { gatewayEvents }).reduce((sum, item) => sum + item.blocks.length, 0);
+    const n = MAX_HISTORY_BLOCKS - blocks(0, false);
+    expect(blocks(n, true)).toBeGreaterThan(blocks(n, false));
+    expect(fitsTranscript(rows(n))).toBe(true);
+    expect(fitsTranscript(rows(n), { gatewayEvents: true })).toBe(false);
+  });
+
   it("finds a shown item in a whole read by its row, wherever the row stands", () => {
     const items = [
       { id: "m1:0" },
@@ -183,7 +209,11 @@ describe("the rows a page begins in (#1670)", () => {
     expect(findHistoryItem(items, "m1:23")).toEqual({ id: "m1:0" });
     expect(findHistoryItem(items, "run-a-a0:30")).toEqual({ id: "run-a-a0:1" });
     // A row the gateway gave no id is only ever itself, and a row id two items share names neither.
+    expect(findHistoryItem(items, "row-2:2")).toEqual({ id: "row-2:2" });
     expect(findHistoryItem(items, "row-2:5")).toBeNull();
+    // Once the rows shown were joined with earlier ones, its place names another row: not even itself.
+    expect(findHistoryItem(items, "row-2:2", true)).toBeNull();
+    expect(findHistoryItem(items, "m1:23", true)).toEqual({ id: "m1:0" });
     expect(findHistoryItem(items, "twice:9")).toBeNull();
     expect(findHistoryItem(items, "twice:4")).toEqual({ id: "twice:4" });
   });
