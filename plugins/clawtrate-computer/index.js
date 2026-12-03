@@ -816,18 +816,20 @@ export function createComputer(api, options = {}) {
       profile: bot.profile,
       browser: "running",
       // Only this task's: the tabs the bot opened in it that its browser still lists.
-      tabs: tabs.filter((tab) => openedInTask(bot, auth.target.sessionKey, tab.id)).map((tab) => {
-        const lease = state.leases.get(leaseKey(bot.profile, tab.id));
-        return {
-          targetId: tab.id,
-          url: tab.url,
-          title: tab.title,
-          lease:
-            lease && !lease.ending
-              ? { state: lease.state, mine: lease.holderConnId === caller.connId }
-              : null,
-        };
-      }),
+      tabs: tabs
+        .filter((tab) => openedInTask(bot, auth.target.sessionKey, tab.id))
+        .map((tab) => {
+          const lease = state.leases.get(leaseKey(bot.profile, tab.id));
+          return {
+            targetId: tab.id,
+            url: tab.url,
+            title: tab.title,
+            lease:
+              lease && !lease.ending
+                ? { state: lease.state, mine: lease.holderConnId === caller.connId }
+                : null,
+          };
+        }),
     });
   });
 
