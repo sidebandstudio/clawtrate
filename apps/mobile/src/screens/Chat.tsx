@@ -720,14 +720,15 @@ function Empty({
 function JumpToLatest({ phrase, onPress }: { phrase: string | null; onPress: () => void }) {
   const { c, scheme } = useTheme();
   const large = stacked(useWindowDimensions().fontScale);
+  const gutter = large ? S["space-2"] : 0;
   const label = phrase ?? W.jumpToLatest;
   return (
     <View
       pointerEvents="box-none"
       style={{
         position: "absolute",
-        left: S["space-2"],
-        right: S["space-2"],
+        left: gutter,
+        right: gutter,
         bottom: 10,
         flexDirection: "row",
         justifyContent: "center",

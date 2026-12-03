@@ -578,11 +578,11 @@ describe("#55: the status line while a bot works", () => {
   });
 
   it.each([
-    { size: "standard", fontScale: 1, lines: 1 },
-    { size: "accessibility", fontScale: 3.2, lines: undefined },
+    { size: "standard", fontScale: 1, lines: 1, query: "winter travel deals in Spain" },
+    { size: "accessibility", fontScale: 3.2, lines: undefined, query: "winter travel" },
   ])(
     "F-082: Jump to latest keeps its action and the live phrase at $size text size",
-    async ({ fontScale, lines }) => {
+    async ({ fontScale, lines, query }) => {
       native.window = { width: 375, height: 667, fontScale, scale: 2 };
       const { client, renderer, emit } = await opened(HISTORY, false);
       try {
@@ -616,11 +616,20 @@ describe("#55: the status line while a bot works", () => {
           phase: "start",
           name: "web_search",
           toolCallId: "search",
-          args: { query: "winter travel" },
+          args: { query },
         });
         const phrase = textOf(one(renderer, "running-text"));
-        expect(phrase).toBe('Searching the web for "winter travel"');
+        expect(phrase).toBe(`Searching the web for "${query}"`);
         const live = checkButton(phrase, `${phrase}. Jump to latest`);
+        const { left, right } = live.parent!.props.style;
+        if (fontScale === 1) {
+          const { maxWidth, paddingHorizontal, borderWidth } = live.props.style;
+          const buttonWidth = Math.min(native.window.width - left - right, maxWidth);
+          // Core Text measures this phrase and arrow at 334.7 pt in 14 pt Figtree Medium.
+          expect(buttonWidth - 2 * (paddingHorizontal + borderWidth)).toBeGreaterThanOrEqual(335);
+        } else {
+          expect([left, right]).toEqual([8, 8]);
+        }
         expect(native.toEnd).toBe(endCalls);
         expect(native.scrolledTo).toEqual([]);
         await act(async () => live.props.onPress({ nativeEvent: {} }));
