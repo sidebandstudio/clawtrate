@@ -76,6 +76,7 @@ import {
   KeyboardAvoidingView,
   Pressable,
   ScrollView,
+  useWindowDimensions,
   View,
   type LayoutChangeEvent,
 } from "react-native";
@@ -144,7 +145,7 @@ import {
 import { changesHere, modelChanges } from "../presentation/task-model.ts";
 import { TaskInfo } from "./TaskInfo.tsx";
 import { useRuntime } from "../runtime.ts";
-import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { canLoadFiles } from "../presentation/bot-files.ts";
 import { rowsOnScreen } from "../presentation/sent-files.ts";
 import { scrollToShow } from "../presentation/status-line.ts";
@@ -718,11 +719,19 @@ function Empty({
 /** Jump to latest (conversation.md, section 18): while a run goes on, its phrase; else the words. */
 function JumpToLatest({ phrase, onPress }: { phrase: string | null; onPress: () => void }) {
   const { c, scheme } = useTheme();
+  const large = stacked(useWindowDimensions().fontScale);
   const label = phrase ?? W.jumpToLatest;
   return (
     <View
       pointerEvents="box-none"
-      style={{ position: "absolute", left: 0, right: 0, bottom: 10, alignItems: "center" }}
+      style={{
+        position: "absolute",
+        left: S["space-2"],
+        right: S["space-2"],
+        bottom: 10,
+        flexDirection: "row",
+        justifyContent: "center",
+      }}
     >
       <Pressable
         testID="jump-to-latest"
@@ -732,8 +741,9 @@ function JumpToLatest({ phrase, onPress }: { phrase: string | null; onPress: () 
         style={{
           minHeight: TOUCH.taskRow,
           maxWidth: 380,
+          flexShrink: 1,
           paddingHorizontal: S["space-4"],
-          borderRadius: 999,
+          borderRadius: TOUCH.taskRow / 2,
           justifyContent: "center",
           backgroundColor: c["bg-raised"],
           borderWidth: 1,
@@ -744,7 +754,13 @@ function JumpToLatest({ phrase, onPress }: { phrase: string | null; onPress: () 
           shadowOffset: { width: 0, height: 12 },
         }}
       >
-        <Txt size={S["text-md"]} weight="medium" numberOfLines={1}>
+        <Txt
+          size={S["text-md"]}
+          weight="medium"
+          maxFontSizeMultiplier={HEADER_FONT_SCALE_LIMIT}
+          numberOfLines={large ? undefined : 1}
+          style={{ textAlign: "center" }}
+        >
           {`${label} ↓`}
         </Txt>
       </Pressable>

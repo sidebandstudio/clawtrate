@@ -46,6 +46,7 @@ import { LIGHT } from "../src/theme/tokens.ts";
 import { runningWords, type Link, type RunningLine } from "../src/transcript.ts";
 
 const native = vi.hoisted(() => ({
+  window: { width: 390, height: 844, fontScale: 1, scale: 3 },
   announced: [] as string[],
   /** The app's state as iOS reports it, and who listens for its changes. */
   app: "active",
@@ -77,7 +78,7 @@ vi.mock("react-native", async () => {
     ),
     KeyboardAvoidingView: "KeyboardAvoidingView",
     Linking: { openURL: async () => {} },
-    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
+    useWindowDimensions: () => native.window,
     ActionSheetIOS: { showActionSheetWithOptions: () => {}, dismissActionSheet: () => {} },
     AppState: {
       get currentState() {
@@ -146,6 +147,7 @@ vi.mock("../src/host/index.ts", () => ({
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 beforeEach(() => {
+  native.window = { width: 390, height: 844, fontScale: 1, scale: 3 };
   native.announced = [];
   native.app = "active";
   native.appListeners.clear();
@@ -575,14 +577,59 @@ describe("#55: the status line while a bot works", () => {
     client.stop();
   });
 
-  it("Jump to latest says the line's phrase while the run goes on", async () => {
-    const { client, renderer, emit } = await opened();
-    await emit("tool", { phase: "start", name: "exec", toolCallId: "c1", args: {} });
-    await lay(renderer, 0);
-    const phrase = textOf(one(renderer, "running-text"));
-    expect(textOf(one(renderer, "jump-to-latest"))).toBe(`${phrase} ↓`);
-    client.stop();
-  });
+  it.each([
+    { size: "standard", fontScale: 1, lines: 1 },
+    { size: "accessibility", fontScale: 3.2, lines: undefined },
+  ])(
+    "F-082: Jump to latest keeps its action and the live phrase at $size text size",
+    async ({ fontScale, lines }) => {
+      native.window = { width: 375, height: 667, fontScale, scale: 2 };
+      const { client, renderer, emit } = await opened(HISTORY, false);
+      try {
+        const scroll = one(renderer, "transcript");
+        await act(async () => {
+          scroll.props.onLayout(layout(0, 538, 375));
+          scroll.props.onContentSizeChange(375, 3000);
+          scroll.props.onScrollBeginDrag();
+          scroll.props.onScroll({
+            nativeEvent: {
+              contentOffset: { x: 0, y: 250 },
+              contentSize: { width: 375, height: 3000 },
+              layoutMeasurement: { width: 375, height: 538 },
+            },
+          });
+        });
+        const endCalls = native.toEnd;
+        const checkButton = (words: string, name: string) => {
+          const button = one(renderer, "jump-to-latest");
+          expect(button.props.accessibilityRole).toBe("button");
+          expect(button.props.accessibilityLabel).toBe(name);
+          expect(textOf(button)).toBe(`${words} ↓`);
+          const label = button.findByType("Text" as never);
+          expect(label.props.numberOfLines).toBe(lines);
+          expect(button.props.style).toMatchObject({ flexShrink: 1, minHeight: 44 });
+          return button;
+        };
+        checkButton("Jump to latest", "Jump to latest");
+        await emit("lifecycle", { phase: "start" });
+        await emit("tool", {
+          phase: "start",
+          name: "web_search",
+          toolCallId: "search",
+          args: { query: "winter travel" },
+        });
+        const phrase = textOf(one(renderer, "running-text"));
+        expect(phrase).toBe('Searching the web for "winter travel"');
+        const live = checkButton(phrase, `${phrase}. Jump to latest`);
+        expect(native.toEnd).toBe(endCalls);
+        expect(native.scrolledTo).toEqual([]);
+        await act(async () => live.props.onPress({ nativeEvent: {} }));
+        expect(native.toEnd).toBe(endCalls + 1);
+      } finally {
+        await act(async () => client.stop());
+      }
+    },
+  );
 });
 
 describe("the status line, alone", () => {
