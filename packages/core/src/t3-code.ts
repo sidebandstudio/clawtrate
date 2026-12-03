@@ -146,21 +146,25 @@ export function connectPatch(answer: unknown, bots: readonly string[], url: stri
   };
 }
 
-/** The patch that takes out exactly what `connectPatch` wrote: the entry, and that one deny. */
+/**
+ * The patch that takes out exactly what `connectPatch` wrote: the entry, and that one deny. The
+ * gateway takes a write that removes array entries only when it names each such array
+ * (`replacePaths`): the entry's own tool list, and each deny it shortens or removes.
+ */
 export function disconnectPatch(answer: unknown, bots: readonly string[]): T3Patch {
   const config = rec(rec(answer).config);
   const entries: RawRecord = {};
   const replacePaths: string[] = [];
+  const entry = rec(rec(rec(config.mcp).servers)[T3_SERVER]);
+  if (Array.isArray(rec(entry.toolFilter).include))
+    replacePaths.push(`mcp.servers.${T3_SERVER}.toolFilter.include`);
   for (const bot of bots) {
     const own = denyOf(config, bot);
     if (!own?.includes(T3_DENY)) continue;
     const kept = own.filter((each) => each !== T3_DENY);
-    // A list that held only that deny goes as it came; a shorter one is named, as the gateway asks.
-    if (kept.length === 0) entries[bot] = { tools: { deny: null } };
-    else {
-      entries[bot] = { tools: { deny: kept } };
-      replacePaths.push(`agents.entries.${bot}.tools.deny`);
-    }
+    // A list that held only that deny goes as it came.
+    entries[bot] = { tools: { deny: kept.length === 0 ? null : kept } };
+    replacePaths.push(`agents.entries.${bot}.tools.deny`);
   }
   return {
     patch: {

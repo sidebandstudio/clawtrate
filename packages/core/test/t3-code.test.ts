@@ -32,6 +32,19 @@ function merge(target: unknown, patch: unknown): unknown {
 
 class AnswerError extends Error {}
 
+/** The paths of arrays in `before` that `after` shortens, changes away or removes. */
+function shrunkArrays(before: unknown, after: unknown, path = ""): string[] {
+  if (Array.isArray(before)) {
+    const kept = Array.isArray(after) ? after.map((each) => JSON.stringify(each)) : [];
+    return before.every((each) => kept.includes(JSON.stringify(each))) ? [] : [path];
+  }
+  if (before === null || typeof before !== "object") return [];
+  const next = after !== null && typeof after === "object" ? (after as Json) : {};
+  return Object.entries(before as Json).flatMap(([key, value]) =>
+    shrunkArrays(value, next[key], path ? `${path}.${key}` : key),
+  );
+}
+
 /** A gateway's settings and bots, with the hashes `config.get` reports. */
 function gateway(
   config: Json,
@@ -63,7 +76,15 @@ function gateway(
       }
       if (params.baseHash !== `h${revision}`)
         throw new AnswerError("config changed since last load");
-      config = merge(config, JSON.parse(String(params.raw))) as Json;
+      const next = merge(config, JSON.parse(String(params.raw))) as Json;
+      // As OpenClaw's `config.patch`: an array that loses entries must be named.
+      const named = new Set((params.replacePaths as string[] | undefined) ?? []);
+      const shrunk = shrunkArrays(config, next).filter((path) => !named.has(path));
+      if (shrunk.length > 0)
+        throw new AnswerError(
+          `config.patch would remove entries from array path(s): ${shrunk.join(", ")}`,
+        );
+      config = next;
       revision += 1;
       if (!options.reloadOff) applied = revision;
       if (lost) {
@@ -311,8 +332,13 @@ describe("disconnecting T3 Code", () => {
         },
       },
     });
-    // A shorter list is named, as the gateway asks of a write that removes entries.
-    expect(sent.params.replacePaths).toEqual(["agents.entries.otto.tools.deny"]);
+    // Every array that loses entries is named, as the gateway asks: the entry's own tool list too.
+    expect(sent.params.replacePaths).toEqual([
+      "mcp.servers.t3code.toolFilter.include",
+      "agents.entries.main.tools.deny",
+      "agents.entries.otto.tools.deny",
+      "agents.entries.pip.tools.deny",
+    ]);
     // Every bot's own lists as they were; what is left of the entries Clawtrate made is empty.
     const entries = ((gw.config().agents as Json).entries as Json) ?? {};
     expect(entries.otto).toEqual((BEFORE.agents as Json & { entries: Json }).entries.otto);

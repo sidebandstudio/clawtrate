@@ -375,7 +375,7 @@ export const INSTRUCTION_LINE = "Always answer in one short paragraph.";
  */
 const lineArg = (after: string) => {
   const rest = after.match(/^[ \t]+([^\r\n]+)/)?.[1] ?? "";
-  const next = [...rest.matchAll(/(?:^|\s)#([a-z][a-z0-9-]*)/g)].find((m) => BY_NAME.has(m[1]!));
+  const next = [...rest.matchAll(DIRECTIVE)].find((m) => knownName(m[1]!) !== null);
   return (next ? rest.slice(0, next.index) : rest).trim() || null;
 };
 
@@ -1835,6 +1835,18 @@ export const SCENARIOS: Scenario[] = [
 ];
 
 const BY_NAME = new Map(SCENARIOS.map((scenario) => [scenario.name, scenario]));
+/** A `#` word that may be a directive: letters, digits and hyphens, after a space or at the start. */
+const DIRECTIVE = /(?:^|\s)#([a-z][a-z0-9-]*)/g;
+
+/**
+ * The scenario a `#` word names: the whole word (`#t3-send`), or else, as before a name could hold
+ * digits, the letters and hyphens it starts with (`#steps2` is `#steps`). Null for neither.
+ */
+function knownName(word: string): string | null {
+  if (BY_NAME.has(word)) return word;
+  const letters = /^[a-z][a-z-]*/.exec(word)?.[0];
+  return letters && BY_NAME.has(letters) ? letters : null;
+}
 const BY_PHRASE = [...SCENARIOS].sort((a, b) => b.phrase.length - a.phrase.length);
 
 export type Selection = {
@@ -1850,15 +1862,18 @@ export type Selection = {
  */
 export function selectScenarios(prompt: string): Selection[] {
   const selected: Selection[] = [];
-  for (const match of prompt.matchAll(/(?:^|\s)#([a-z][a-z0-9-]*)(?:\s+(\d+))?/g)) {
-    const scenario = BY_NAME.get(match[1]!);
-    if (!scenario) continue;
-    const raw = match[2] === undefined ? (scenario.defaultArg ?? 0) : Number(match[2]);
+  for (const match of prompt.matchAll(DIRECTIVE)) {
+    const name = knownName(match[1]!);
+    if (!name) continue;
+    const scenario = BY_NAME.get(name)!;
+    const at = match.index + match[0].indexOf("#") + 1 + name.length;
+    // A number directly after the name, past a space.
+    const number = /^\s+(\d+)/.exec(prompt.slice(at))?.[1];
+    const raw = number === undefined ? (scenario.defaultArg ?? 0) : Number(number);
     const arg = Math.min(
       scenario.maxArg ?? raw,
       Math.max(scenario.defaultArg === undefined ? 0 : 1, raw),
     );
-    const at = match.index + match[0].indexOf("#") + 1 + match[1]!.length;
     selected.push({ scenario, arg, rest: prompt.slice(at) });
   }
   if (selected.length > 0) return selected;
