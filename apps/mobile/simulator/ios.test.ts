@@ -74,6 +74,7 @@ import { addressWords, SETTINGS_WORDS } from "../src/presentation/gateway-state.
 import { WebSocket, WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
 import { checkPicture, pictureInHistory } from "./bot-pictures.ts";
+import { checkAppearanceChooser } from "./appearance-chooser.ts";
 import { issuedPath } from "../../../packages/core/src/pictures.ts";
 import { instanceForm, openInstance } from "../../../tools/dev-gateway/src/cli.ts";
 import {
@@ -1469,6 +1470,13 @@ describe("the iOS app", () => {
       await gatewayCall("sessions.delete", { key: long.key, deleteTranscript: true });
     }
   });
+
+  if (process.env.CLAWTRATE_IOS_DEVICE_TYPE === "iPhone SE (3rd generation)") {
+    it(
+      "F-064: on iPhone SE at AX5, both message colors can be read and selected in light and dark",
+      checkAppearanceChooser,
+    );
+  }
 
   it("F-064: on iPhone, Appearance changes your sent bubbles to neutral, keeps them after relaunch and switches them back to accent", async () => {
     const openChat = [
