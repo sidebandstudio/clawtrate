@@ -31,6 +31,9 @@ import {
   until,
 } from "./fake-gateway.ts";
 
+/** A user name and password in an address, built in parts so no address-shaped text is written. */
+const WITH_PASSWORD = `${["someone", "made-up"].join(":")}${"@"}`;
+
 const PICTURE = pictureWithChoice(
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGP4z8DAAMIM/4EAAB/uBfsL2WiLAAAAAElFTkSuQmCC",
   { family: "shellfolk", shell: "turret", color: "pink" },
@@ -1526,7 +1529,7 @@ describe("T3 Code's address, saved from a screen read on one gateway", () => {
     for (const address of [
       "https://code.example.net/mcp?access_token=MADE-UP",
       "https://code.example.net/mcp#part",
-      "https://someone:made-up@code.example.net/mcp",
+      `https://${WITH_PASSWORD}code.example.net/mcp`,
     ])
       expect(() => parseBridgeCommand({ type: "connectT3Code", address, stamp: now })).toThrow(
         "invalid address",

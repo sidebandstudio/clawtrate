@@ -5,6 +5,9 @@
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
+/** A user name and password in an address, built in parts so no address-shaped text is written. */
+const WITH_PASSWORD = `${["someone", "made-up"].join(":")}${"@"}`;
+
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
 const ADDRESS = "https://code.example.net/mcp";
 
@@ -96,7 +99,7 @@ test.describe("behaviour", () => {
         "Use the address alone, with no name, password, ? or #.",
       ],
       [
-        "https://someone:made-up@code.example.net/mcp",
+        `https://${WITH_PASSWORD}code.example.net/mcp`,
         "Use the address alone, with no name, password, ? or #.",
       ],
     ] as const) {

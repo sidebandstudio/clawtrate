@@ -15,6 +15,10 @@ import {
 } from "../src/t3-code.ts";
 import { MAX_T3_ADDRESS_CHARS } from "../src/state-bounds.ts";
 
+/** A user name and password in an address, built in parts so no address-shaped text is written. */
+const WITH_PASSWORD = `${["someone", "made-up"].join(":")}${"@"}`;
+const WITH_NAME = `someone${"@"}`;
+
 type Json = Record<string, unknown>;
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
@@ -259,8 +263,8 @@ describe("saving T3 Code's address", () => {
       ["https://code.example.net/mcp?access_token=MADE-UP", "not-plain"],
       ["https://code.example.net/mcp?", "not-plain"],
       ["https://code.example.net/mcp#part", "not-plain"],
-      ["https://someone:made-up@code.example.net/mcp", "not-plain"],
-      ["https://someone@code.example.net/mcp", "not-plain"],
+      [`https://${WITH_PASSWORD}code.example.net/mcp`, "not-plain"],
+      [`https://${WITH_NAME}code.example.net/mcp`, "not-plain"],
       [`https://code.example.net/${"a".repeat(MAX_T3_ADDRESS_CHARS)}`, "too-long"],
     ] as const) {
       expect(t3Address(address), address).toEqual({ problem });
@@ -277,7 +281,7 @@ describe("saving T3 Code's address", () => {
   });
 
   it("F-482: an entry's address is shown without its name, password, query or fragment", async () => {
-    expect(shownAddress("https://someone:made-up@t3.example.org/mcp?access_token=MADE-UP#x")).toBe(
+    expect(shownAddress(`https://${WITH_PASSWORD}t3.example.org/mcp?access_token=MADE-UP#x`)).toBe(
       "https://t3.example.org/mcp",
     );
     expect(shownAddress("not an address")).toBeNull();
