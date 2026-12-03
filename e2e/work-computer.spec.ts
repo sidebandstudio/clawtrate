@@ -687,6 +687,66 @@ test("F-142 F-150: a dropped connection ends the view and control at once, and o
   }
 });
 
+/** How many frames the tile's picture has drawn. */
+const frameOf = (page: Page) =>
+  panel(page)
+    .locator(".screen[data-state=live] canvas")
+    .evaluate((canvas: HTMLCanvasElement) => Number(canvas.dataset.frame) || 0)
+    .catch(() => 0);
+const caption = async (page: Page) =>
+  (await panel(page).getByTestId("computer-caption").textContent()) ?? "";
+
+test("F-141: with the computer plugin, a task whose bot opened no tab in it says the browser has no tabs open, though another task's tab is open in that browser; a tab it opens then appears", async ({
+  browser,
+}) => {
+  // Another task of Pip's has a tab open in Pip's browser.
+  await watchTask();
+  const label = "Computer no tab";
+  const key = await createTask("e2e-computer-no-tab", label);
+  // The task uses the browser, reading whatever page is current, but opens no tab of its own.
+  await runInTask(key, "#browse-read");
+  const { page, close } = await viewer(browser, true, label);
+  try {
+    await showComputer(page);
+    await expect(panel(page).getByTestId("computer-no-tabs")).toHaveText(
+      "Pip's browser has no tabs open. If Pip opens one, it appears here.",
+      { timeout: 30_000 },
+    );
+    await expect(panel(page).locator(".screen canvas")).toHaveCount(0);
+    await shoot(page, "no-tab-of-its-own-1440");
+    await runInTask(key, "#browse");
+    // The tab is read again as the bot's browser call ends: the task's own tab, live.
+    await expect(panel(page).getByTestId("computer-caption")).toContainText("Scripted sign-in", {
+      timeout: 30_000,
+    });
+    await watch(page);
+  } finally {
+    await close();
+  }
+});
+
+test("F-143: the live view shows the bot's navigation as it happens: the caption and the picture follow the page", async ({
+  browser,
+}) => {
+  const label = "Computer moves";
+  const key = await createTask("e2e-computer-moves", label);
+  await runInTask(key, "#browse");
+  const { page, close } = await viewer(browser, true, label);
+  try {
+    await showComputer(page);
+    await watch(page);
+    await expect(panel(page).getByTestId("computer-caption")).toContainText("Scripted sign-in");
+    const first = await frameOf(page);
+    expect(first).toBeGreaterThan(0);
+    const moving = runInTask(key, "#browse-slow");
+    await expect.poll(() => caption(page), { timeout: 60_000 }).toContain("Scripted welcome");
+    await expect.poll(() => frameOf(page), { timeout: 30_000 }).toBeGreaterThan(first);
+    await moving;
+  } finally {
+    await close();
+  }
+});
+
 test("F-141: without the computer plugin watching isn't offered or explained, and the tab shows what the gateway reports", async ({
   browser,
 }) => {
