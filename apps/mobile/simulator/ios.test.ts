@@ -6260,6 +6260,46 @@ describe("the iOS app", () => {
     ]);
   });
 
+  it("F-423 F-090 F-429: an exposed thought opens above its iPhone reply", async () => {
+    const { key } = await gatewayTask("otto", "Reasoning check");
+    onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
+    // Only the check's synthetic session is configured to expose reasoning.
+    await gatewayCall("sessions.patch", { key, reasoningLevel: "on" });
+    const front = await protectedFront(Number(new URL(gateway).port));
+    onTestFinished(() => front.close());
+    await pairWritingPhone(front.url);
+    await steps("thought-open-chat", [
+      waitFor({ id: "bot-otto" }, 120_000),
+      ...openBotTasks("otto"),
+      waitFor({ id: `task-${lit(key)}` }, 60_000),
+      tap({ id: `task-${lit(key)}` }),
+      waitFor({ id: "composer-field" }, 60_000),
+    ]);
+    await answered("thought-send", key, [
+      typeInto("composer-field", "#slow 1"),
+      waitFor({ id: "send" }),
+      tap({ id: "send" }),
+      waitFor({ text: lit("Done.") }, 120_000),
+      waitGone({ id: "running" }, 90_000),
+      still,
+    ]);
+    const history = await gatewayCall<{ messages: { role: string; content: unknown }[] }>(
+      "chat.history",
+      { sessionKey: key },
+    );
+    const answer = history.messages.find((message) => message.role === "assistant");
+    expect(answer?.content).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: "thinking",
+          thinking: "This will take a while, so I will stream it slowly.",
+        }),
+      ]),
+    );
+    await shoot("thought-before");
+    await steps("thought-closed", [see({ id: "thought-line", text: "Thought for .*" })]);
+  });
+
   it("F-091 F-093 F-293 F-429 F-430 F-431: on iPhone, an action is a card the column's width that opens where it was tapped to its readable view, with Raw a tab further, stays open after leaving the task and coming back, and touch and hold copies exactly the result it shows", async () => {
     const key = "agent:otto:disk-space";
     // The seeded task's read of Otto's own instructions, as its card's line starts.
