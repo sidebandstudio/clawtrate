@@ -7,6 +7,7 @@
 // a bot and a person wrote: it is only drawn as text.
 
 import {
+  instructionContent,
   type ConnectionState,
   type GatewayStamp,
   type HostInfo,
@@ -243,7 +244,7 @@ export function BotInstructions({
         type: "writeBotInstruction",
         botId,
         name: file,
-        content: base.guide + text,
+        content: instructionContent(base, text),
         expectedHash: base.hash,
         stamp: at,
       });
@@ -301,7 +302,13 @@ export function BotInstructions({
       const now = files.find((each) => each.name === file)!;
       const draft = drafts[file];
       setReads(files);
-      if (draft && now.text === draft.text && now.guide === draft.base.guide) {
+      // The file holds what Save sent: Clawtrate's section as read, then the person's text. A file
+      // too long to edit is read only in part, so it never confirms a save.
+      if (
+        draft &&
+        !now.tooLong &&
+        instructionContent(now, now.text) === instructionContent(draft.base, draft.text)
+      ) {
         setDraft(file, { text: now.text, base: now });
         setOutcomes((current) => ({ ...current, [file]: { kind: "written", at: Date.now() } }));
       } else if (draft && now.hash !== draft.base.hash) {
