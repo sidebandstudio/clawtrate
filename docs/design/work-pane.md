@@ -64,7 +64,7 @@ When the person asked for a particular file or the computer, focus goes to it, d
 **The pane follows the open task, and says where something belongs to the whole bot.** Details and Files are the open task's: its files, its artifacts, its steps. Computer is about the bot's computer: the browser it shows is the bot's own, and every task of that bot shares it, with its tabs and its sign-ins (section 17). The pane never presents a tab of that browser as belonging to this task.
 
 - **One rule for the chosen tab.** The chosen tab belongs to the pane, not to a task or a bot: it stays as it is when the person switches tasks, and when they switch bots, so Settings, which is about the bot, does not jump away. The pane opens on the tab last shown, and on Details the first time.
-- What the pane remembers for each task is where Files was (the folder or the file open, a file a bot handed over included, and the view) and how far each level was scrolled; coming back to a task restores it. A file opens where it was read last (F-634): the line or block that was at the top is at the top again, in a wider or narrower pane too, in the view last chosen; a PDF at the zoom it was read at (Fit stays Fit), and the pane's picture at its zoom and the part it showed, while the large picture view opens at fit; a file whose content changed since opens at its start. A file closed with Back stays closed. Nothing else is kept per task. All of it is kept in memory for the session, for the gateway it was kept on (emptied on another gateway), at most `MAX_READ_PLACE_TASKS` tasks and `MAX_READ_PLACE_FILES` files a task.
+- What the pane remembers for each task is where Files was (the folder or the file open, a file a bot handed over included, and the view) and how far each level was scrolled; coming back to a task restores it. A file opens where it was read last (F-634): the line or block that was at the top is at the top again, in a wider or narrower pane too, in the view last chosen; a PDF at the zoom it was read at (Fit stays Fit), and the pane's picture at its zoom and the part it showed, while the large picture view opens at fit; a recording or video where it was paused or closed, paused, or from the start once played to its end; a file whose content changed since opens at its start. A file closed with Back stays closed. Nothing else is kept per task. All of it is kept in memory for the session, for the gateway it was kept on (emptied on another gateway), at most `MAX_READ_PLACE_TASKS` tasks and `MAX_READ_PLACE_FILES` files a task.
 - Switching to a task the pane has not shown yet starts Files at its top.
 - With no task open, Files and Computer show one line: "Pick one of <Bot>'s tasks to see its files." and "Pick one of <Bot>'s tasks to see its computer." Details keeps its own line.
 
@@ -816,7 +816,7 @@ dock         "You have control" and its second line, full width ·
 
 ### Without the computer plugin
 
-Watching and taking control need Clawtrate's computer plugin on the gateway. The gateway's own browser view needs full admin access, which Clawtrate does not ask for (section 20). Where watching can't be offered, the tab doesn't offer it and doesn't explain why: it shows what the gateway reports (#1243). That is known only from this connection's hello, by a method list without the plugin's; a hello without a list leaves it unknown, and the tab shows the Screen section's checking tile as for any gateway it hasn't heard from yet.
+Taking control needs Clawtrate's computer plugin on the gateway. Without it, a device that already holds full admin access on the gateway watches the task's own browser tabs on the gateway's own route (`browser.request`, `POST /screencast`), watching only, exactly as the tab watches with the plugin; a device without admin is told in one sentence ("Watching <Bot>'s browser needs full control on this gateway, which this device doesn't have."), and Clawtrate never asks for admin to watch (section 20). Where watching can't be offered, the tab doesn't offer it and doesn't explain why: it shows what the gateway reports (#1243). That is known only from this connection's hello, by a method list without the plugin's; a hello without a list leaves it unknown, and the tab shows the Screen section's checking tile as for any gateway it hasn't heard from yet.
 
 - There is no screen section. When the task's newest finished browser call failed, its place holds one line on `--danger-soft`, "Juniper couldn't use the browser.", with the gateway's reason behind an "i": its whole first sentence, without a leading code, and no "i" at all when that sentence tells a person to run something, has a command anywhere in it or names a credential. Only a call whose result the gateway confirmed counts as the newest: one a stopped run closed unanswered doesn't. Nothing in the app fixes it, so nothing else is offered.
 - Otherwise the tab is one line, "Juniper has no computer to show.", and nothing else.
@@ -1000,7 +1000,7 @@ F-139, F-143, F-153 and F-275 are met as written. F-275's isolation is the plugi
 - A signal that the open task ran a command since a given time.
 - Workspace pages by folder, kept per bot.
 - File content from the right reader (section 8). Text: the list's own `.get`; a stylesheet or script over 256 KiB in an ordinary task folder: `sessions.files.assets`. A larger picture from a task: `agents.workspace.get` by `workspacePath` only when the task's row carries none of `spawnedWorkspaceDir`, `spawnedCwd`, `repositoryWorkspaceId`, `worktree` and the file list returned a `root`; otherwise `sessions.files.assets`. Recordings and videos: `sessions.files.assets`, and never for a repository-backed task. Text from `sessions.files.get` carries a hash; for the others the engine computes one from the bytes, so a reload can tell "changed" from "the same".
-- Per pane: the chosen tab, kept across tasks and bots (section 1). Per task: the Files stack and each level's scroll, the handed-over file open, and each file's view, the line at its top and its zoom (F-634). Per bot: the sort.
+- Per pane: the chosen tab, kept across tasks and bots (section 1). Per task: the Files stack and each level's scroll, the handed-over file open, and each file's view, the line at its top, its zoom and where it was paused (F-634). Per bot: the sort.
 
 ### What the gateway must supply
 
@@ -1101,7 +1101,7 @@ The shipped plugin is written from the map's "Requirements for the shipped plugi
 - keep frames out of any log on the gateway, as the client keeps them out of its own.
 - either close the routes its stated limits leave open (operator browser controls, other tools reaching the browser) or keep them documented; the control bar names them for as long as they are open, and changes only when the plugin's tests show them closed.
 
-Without the plugin, nothing in this part asks for more access: the client never requests `operator.admin` to watch a browser.
+Without the plugin, nothing in this part asks for more access: the client never requests `operator.admin` to watch a browser. It watches on the gateway's own route only with admin already held.
 
 ### Order to build Part 3
 

@@ -28,7 +28,9 @@ import {
   type Bot,
   type ReadingContext,
   activeRun,
+  canGoQuiet,
   isActive,
+  nothingNewWords,
   runningRunId,
   questionPending,
   steersInto,
@@ -119,6 +121,8 @@ export type StatusLineView = {
    * text of the reasoning the run ends on, while nothing has come after it.
    */
   thought?: string | null;
+  /** How long the run has sent nothing, once that is long enough to say (F-642); absent otherwise. */
+  nothingNew?: string;
 };
 
 /** The last characters of what a bot is thinking, from a word's start: the status line shows its end. */
@@ -160,6 +164,8 @@ export function statusLineFor(
     thinking?: boolean;
     /** How this client reads a call before it words it: the iPhone scrubs its credentials. */
     readCall?: (call: ActionCall) => ActionCall;
+    /** Whole minutes the run has sent nothing (`NothingNewWatch`), null below the bound (F-642). */
+    nothingNewFor?: number | null;
   },
 ): StatusLineView {
   let view: StatusLineView;
@@ -252,6 +258,10 @@ export function statusLineFor(
       callId: view.callId,
     };
   }
+  // Reconnecting and catching up keep their own lines, above; a run waiting on someone or stopping
+  // is never called quiet.
+  const minutes = options.nothingNewFor ?? null;
+  if (minutes !== null && canGoQuiet(run, transcript)) view.nothingNew = nothingNewWords(minutes);
   return view;
 }
 

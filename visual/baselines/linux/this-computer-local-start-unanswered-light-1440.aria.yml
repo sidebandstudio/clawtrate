@@ -10,4 +10,5 @@
     - paragraph: The gateway didn't answer in time.
   - button "Try again"
   - button "Look again"
+  - button "Get help"
   - paragraph: Starting OpenClaw

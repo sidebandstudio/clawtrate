@@ -11,10 +11,12 @@ import {
   handedFileKey,
   keepOpen,
   keepPlace,
+  keepPlayed,
   keepRead,
   keepZoom,
   keptOpen,
   keptPlace,
+  keptPlayed,
   keptZoom,
   placesOn,
   sameGateway,
@@ -25,6 +27,7 @@ import {
 import { contentStep, scrollToTop, topOf } from "../src/work/useReadPlace.ts";
 import { reopenedZoom, ZOOM_MAX, ZOOM_MIN } from "../src/work/pdf-view.ts";
 import { clampView, reopenedView, zoomFrame, zoomLimits } from "../src/zoom.ts";
+import { endSlack, playedHandlers, reopenedAt } from "../src/work/MediaPlayer.tsx";
 
 const A = { target: 1, gatewayId: "gateway-a" };
 const B = { target: 1, gatewayId: "gateway-b" };
@@ -290,6 +293,71 @@ describe("F-634: a file reopens at the zoom it was read at", () => {
     // Not a view: fit.
     expect(reopenedView({ scale: 0, x: 0, y: 0 })).toBeNull();
     expect(reopenedView({ scale: 2, x: Number.POSITIVE_INFINITY, y: 0 })).toBeNull();
+  });
+});
+
+describe("F-634: a recording reopens where it was paused", () => {
+  const voice = where("artifact:row-9:voice-note");
+  const read = (at: PlaceWhere, version: string) =>
+    keepPlace(at, { version, view: null, top: null });
+
+  it("F-634: paused at 12:40, it reopens at 12:40", () => {
+    start();
+    read(voice, "r1");
+    expect(reopenedAt(keptPlayed(voice, "r1"), 1_200)).toBe(0);
+    keepPlayed(voice, "r1", 760);
+    expect(reopenedAt(keptPlayed(voice, "r1"), 1_200)).toBe(760);
+  });
+
+  it("F-634: played to its end, or within its last few seconds, it opens from the start", () => {
+    expect(reopenedAt(1_200, 1_200)).toBe(0);
+    expect(reopenedAt(1_198, 1_200)).toBe(0);
+    expect(reopenedAt(1_196, 1_200)).toBe(1_196);
+    // A short one's end is its last tenth: a second and a half has 0.15 s of end.
+    expect(endSlack(1.5)).toBeCloseTo(0.15);
+    expect(reopenedAt(1.4, 1.5)).toBe(0);
+    expect(reopenedAt(1.3, 1.5)).toBe(1.3);
+  });
+
+  it("F-634: a position past its length, or that is not one, is ignored", () => {
+    expect(reopenedAt(1_300, 1_200)).toBe(0);
+    expect(reopenedAt(Number.NaN, 1_200)).toBe(0);
+    expect(reopenedAt(-5, 1_200)).toBe(0);
+    // Its length unknown, no position can be held to it.
+    expect(reopenedAt(30, Number.POSITIVE_INFINITY)).toBe(0);
+  });
+
+  it("F-634: a recording whose bytes changed opens from the start", () => {
+    start();
+    read(voice, "r1");
+    keepPlayed(voice, "r1", 760);
+    expect(keptPlayed(voice, "r2")).toBeNull();
+    keepPlayed(voice, "r2", 30);
+    expect(keptPlayed(voice, "r1")).toBe(760);
+    // The reader keeping its own place keeps the position, for the same content only.
+    keepRead(voice, { version: "r1", view: null, top: null });
+    expect(keptPlayed(voice, "r1")).toBe(760);
+    keepRead(voice, { version: "r2", view: null, top: null });
+    expect(keptPlayed(voice, "r2")).toBeNull();
+  });
+
+  it("F-634: the position is the task's and the gateway's it was played in", () => {
+    start();
+    read(voice, "r1");
+    keepPlayed(voice, "r1", 760);
+    expect(keptPlayed(where(voice.fileKey, "agent:otto:backup"), "r1")).toBeNull();
+    expect(keptPlayed(where(voice.fileKey, KEY, B), "r1")).toBeNull();
+    expect(keptPlayed(voice, "r1")).toBeNull();
+  });
+
+  it("F-634: it is written when it pauses or ends, never while it plays", () => {
+    const kept: number[] = [];
+    const handlers = playedHandlers((seconds) => kept.push(seconds));
+    // Only these: no time update, play or seek writes anything.
+    expect(Object.keys(handlers).sort()).toEqual(["onEnded", "onPause"]);
+    handlers.onPause({ currentTarget: { currentTime: 760 } } as never);
+    handlers.onEnded();
+    expect(kept).toEqual([760, 0]);
   });
 });
 

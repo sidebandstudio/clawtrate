@@ -307,6 +307,11 @@ export function load(
     quietWindowMs?: number;
     quietTimeoutMs?: number;
     callConfirmMs?: number;
+    /** False: watching only, as off a development instance. */
+    control?: boolean;
+    /** False: no tab is recorded as opened in a task yet. */
+    opened?: boolean;
+    frameIntervalMs?: number;
   } = {},
 ) {
   const browser = options.browser ?? new FakeBrowser();
@@ -330,7 +335,15 @@ export function load(
       (hooks.get(name) ?? hooks.set(name, []).get(name)!).push({ fn, opts }),
   };
   const state = newState();
+  // The bots' first tabs are the ones their `open` returned in their main tasks
+  // (task-tabs.test.ts proves the recording itself, through the hooks).
+  if (options.opened !== false) {
+    state.taskTabs.set(`atlas\n${ATLAS_SESSION}`, new Set([ATLAS_TAB]));
+    state.taskTabs.set(`pixel\n${PIXEL_SESSION}`, new Set([PIXEL_TAB]));
+  }
   const handle = createComputer(api, {
+    control: options.control,
+    frameIntervalMs: options.frameIntervalMs ?? 0,
     state,
     timeouts: options.timeouts ?? { discoveryMs: 300, connectMs: 300, commandMs: 300 },
     ticketTtlMs: options.ticketTtlMs,

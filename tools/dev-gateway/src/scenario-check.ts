@@ -29,6 +29,7 @@ import {
   THREAD_URL_BASE,
   TOOLS as CODING_AGENT_TOOLS,
 } from "./coding-agent-mcp.ts";
+import { T3_CODE_SERVER, T3_MISSING_THREAD, T3_THREADS, T3_TOOLS, t3Link } from "./t3-code-mcp.ts";
 import { TERMINAL_CHAT_STATES, type GatewayEvent, type OperatorSession } from "./operator.ts";
 import {
   resolveRound,
@@ -50,6 +51,8 @@ import {
   SEND_KEYED_TEXT,
   SEND_PICTURE_AFTER,
   SEND_PICTURE_TEXT,
+  T3_SEND_MESSAGE,
+  T3_SEND_TOOL,
 } from "./scenarios.ts";
 import {
   CREATE_TASK,
@@ -649,6 +652,8 @@ export type Harness = {
   images: boolean;
   /** The instance was started with `--with-message-tool`: it offers message (StartOptions.messageTool). */
   messageTool: boolean;
+  /** The instance was started with `--with-t3-code`: it runs the T3 Code stand-in (StartOptions.t3Code). */
+  t3Code: boolean;
   /** A new session key for a bot, subscribed on every client. */
   session(botId: string, tag: string): Promise<string>;
   /** Send and return the run, without waiting for it. */
@@ -1187,6 +1192,10 @@ const SCHEDULE_HISTORY_DETAILS = true;
 export const IMAGE_CHECK = "a picture from the image tool";
 export const SEND_PICTURE_CHECK = "a picture sent with the message tool";
 export const SEND_KEYED_CHECK = "a message sent with a key of the skill note's shape";
+/** The checks that run only on an instance with the T3 Code stand-in (`--with-t3-code`). */
+export const T3_SEND_CHECK = "F-132 F-133: a send to a T3 Code thread returns T3 Code's result";
+export const T3_REFUSED_CHECK = "F-314: a send T3 Code refuses is an error result, sent once";
+export const T3_CODE_CHECKS = [T3_SEND_CHECK, T3_REFUSED_CHECK];
 const IMAGE_CALL_TITLE = "Image Generation";
 
 /**
@@ -2856,6 +2865,70 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       view.expectEnd("final", `The coding agent picked it up: ${String(structured.url)}`);
     },
   },
+  // Only on an instance started with `--with-t3-code` (T3_CODE_CHECKS).
+  {
+    name: T3_SEND_CHECK,
+    covers: ["#t3-send"],
+    run: async (h) => {
+      const view = await h.run("plain", await h.session("main", "t3-send"), "#t3-send");
+      const [thread] = T3_THREADS;
+      // T3 Code's result fields, from the stand-in's seeded thread: its link is inert.
+      const sent = {
+        threadId: thread,
+        link: t3Link(thread),
+        messageId: "message-1",
+        runId: "run-1",
+        status: "queued",
+        delivery: "queued",
+      };
+      view.expectCalls([
+        {
+          name: T3_SEND_TOOL,
+          args: { threadId: thread, message: T3_SEND_MESSAGE, mode: "queue" },
+          isError: false,
+          // The structured content, rendered as text, stands for the same JSON as text.
+          content: [`structuredContent:\n${toolJson(sortedKeys(sent))}`],
+          details: {
+            mcpServer: T3_CODE_SERVER,
+            mcpTool: "t3_thread_send",
+            structuredContent: sent,
+          },
+          title: "T3code T3 Thread Send",
+        },
+      ]);
+      view.expectEnd("final", `T3 Code took it (queued): ${sent.link}`);
+    },
+  },
+  {
+    name: T3_REFUSED_CHECK,
+    covers: ["#t3-refused"],
+    run: async (h) => {
+      const view = await h.run("plain", await h.session("main", "t3-refused"), "#t3-refused");
+      const failure = {
+        _tag: "OrchestratorMcpFailure",
+        code: "thread_not_found",
+        message: `No thread ${T3_MISSING_THREAD} in this environment.`,
+      };
+      // One call, and its error: the bot says so and sends nothing again.
+      view.expectCalls([
+        {
+          name: T3_SEND_TOOL,
+          args: { threadId: T3_MISSING_THREAD, message: T3_SEND_MESSAGE, mode: "queue" },
+          isError: true,
+          // As a returned result's: T3 Code's failure, its structured content rendered as text.
+          content: [`structuredContent:\n${toolJson(sortedKeys(failure))}`],
+          details: (details: JsonRecord | undefined, where: string) =>
+            same(
+              [details?.mcpServer, details?.mcpTool, details?.status],
+              [T3_CODE_SERVER, "t3_thread_send", "error"],
+              `${where} details`,
+            ),
+          title: "T3code T3 Thread Send",
+        },
+      ]);
+      view.expectEnd("final", "T3 Code refused it (thread_not_found).");
+    },
+  },
   {
     name: "an MCP App call: its result names the app, live and in history",
     covers: ["#mcp-app"],
@@ -4009,6 +4082,12 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
           ...(h.images ? ["image_generate"] : []),
           ...(h.messageTool ? ["message"] : []),
         ].sort();
+      // One with `--with-t3-code` offers the stand-in's tools too, as it offers the coding agent's.
+      const withT3 = (tools: string[]) =>
+        [
+          ...tools,
+          ...(h.t3Code ? T3_TOOLS.map((tool) => `${T3_CODE_SERVER}__${tool.name}`) : []),
+        ].sort();
       // What the model was really offered, as the scripted server received it.
       const paired = await h.session("main", "offered");
       const pairedRun = await h.run("plain", paired, "#text");
@@ -4016,8 +4095,10 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       pairedRun.expectEnd("final", scriptedFinalText("#text"));
       same(
         await h.offeredTools(paired),
-        withImages(
-          shape().pairedAutomations ? [...offeredTools(), "automations"].sort() : offeredTools(),
+        withT3(
+          withImages(
+            shape().pairedAutomations ? [...offeredTools(), "automations"].sort() : offeredTools(),
+          ),
         ),
         "tools offered in a paired client's run",
       );
@@ -4027,7 +4108,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       ownerRun.expectEnd("final", scriptedFinalText("#text"));
       same(
         await h.offeredTools(ownerKey),
-        withImages([...offeredTools(), "automations"].sort()),
+        withT3(withImages([...offeredTools(), "automations"].sort())),
         "tools offered in an owner's run",
       );
       // What the gateway reports as available, which does not know the sender.
@@ -5075,6 +5156,8 @@ export async function runScenarioChecks(
     images?: boolean;
     /** The instance was started with `--with-message-tool` (`Harness.messageTool`). */
     messageTool?: boolean;
+    /** The instance was started with `--with-t3-code` (`Harness.t3Code`). */
+    t3Code?: boolean;
     /** The instance's gateway log, whose end a failed check prints, since the reset removes it. */
     gatewayLog?: string;
   } = {},
@@ -5086,6 +5169,7 @@ export async function runScenarioChecks(
     options.providerUrl,
     options.images ?? false,
     options.messageTool ?? false,
+    options.t3Code ?? false,
   );
   await prepareRecipient(harness);
   let passed = 0;
@@ -5129,6 +5213,7 @@ export function createHarness(
   providerUrl?: string,
   images = false,
   messageTool = false,
+  t3Code = false,
 ): Harness & { notes: string[] } {
   let counter = 0;
   const notes: string[] = [];
@@ -5137,6 +5222,7 @@ export function createHarness(
     notes,
     images,
     messageTool,
+    t3Code,
     op: (client: ClientName) => clients[client],
     async session(botId: string, tag: string) {
       counter += 1;
