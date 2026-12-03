@@ -1,0 +1,412 @@
+// T3 Code's address on the gateway (t3-code.ts): what is written (the one entry, switched off, and
+// the receipt), what is never touched, and what decides that an entry is Clawtrate's, against a
+// gateway held in memory that merges patches as `config.patch` does and keeps preferences as
+// `users.prefs` does.
+import { describe, expect, it } from "vitest";
+import {
+  connectPatch,
+  connectT3Code,
+  disconnectT3Code,
+  loadT3Code,
+  shownAddress,
+  t3Address,
+  T3_RECEIPT_KEY,
+  type T3Gateway,
+} from "../src/t3-code.ts";
+import { MAX_T3_ADDRESS_CHARS } from "../src/state-bounds.ts";
+
+/** A user name and password in an address, built in parts so no address-shaped text is written. */
+const WITH_PASSWORD = `${["someone", "made-up"].join(":")}${"@"}`;
+const WITH_NAME = `someone${"@"}`;
+
+type Json = Record<string, unknown>;
+const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+
+/** RFC 7386, as `config.patch` merges a patch: objects merge, `null` deletes, the rest replaces. */
+function merge(target: unknown, patch: unknown): unknown {
+  if (patch === null || typeof patch !== "object" || Array.isArray(patch)) return patch;
+  const out: Json =
+    target !== null && typeof target === "object" && !Array.isArray(target)
+      ? { ...(target as Json) }
+      : {};
+  for (const [key, value] of Object.entries(patch as Json)) {
+    if (value === null) delete out[key];
+    else out[key] = merge(out[key], value);
+  }
+  return out;
+}
+
+class AnswerError extends Error {}
+class Stopped extends Error {}
+
+/** The paths of arrays in `before` that `after` shortens, changes away or removes. */
+function shrunkArrays(before: unknown, after: unknown, path = ""): string[] {
+  if (Array.isArray(before)) {
+    const kept = Array.isArray(after) ? after.map((each) => JSON.stringify(each)) : [];
+    return before.every((each) => kept.includes(JSON.stringify(each))) ? [] : [path];
+  }
+  if (before === null || typeof before !== "object") return [];
+  const next = after !== null && typeof after === "object" ? (after as Json) : {};
+  return Object.entries(before as Json).flatMap(([key, value]) =>
+    shrunkArrays(value, next[key], path ? `${path}.${key}` : key),
+  );
+}
+
+/** A gateway's settings and the person's preferences, with the hashes `config.get` reports. */
+function gateway(
+  config: Json,
+  options: {
+    reloadOff?: boolean;
+    staleOnce?: boolean;
+    lostOnce?: boolean;
+    noHash?: boolean;
+    noPrefs?: boolean;
+    prefs?: Json;
+    /** Another device changes the receipt's preference just before Clawtrate writes it. */
+    prefsRaced?: boolean;
+    /** The caller's binding stops the step at this request (another gateway or connection). */
+    stopAt?: string;
+  } = {},
+) {
+  let revision = 1;
+  let applied = 1;
+  let stale = options.staleOnce === true;
+  let lost = options.lostOnce === true;
+  const prefs: Json = clone(options.prefs ?? {});
+  const calls: { method: string; params: Json }[] = [];
+  const request = async (method: string, params: Json): Promise<unknown> => {
+    if (method === options.stopAt) throw new Stopped("stopped");
+    calls.push({ method, params: clone(params) });
+    if (method === "config.get")
+      return {
+        config: clone(config),
+        ...(options.noHash ? {} : { hash: `h${revision}` }),
+        configRevisionHash: `r${revision}`,
+        appliedConfigHash: `r${applied}`,
+      };
+    if (method === "config.patch") {
+      if (stale) {
+        stale = false;
+        // Another device wrote first.
+        revision += 1;
+        applied = revision;
+        throw new AnswerError("config changed since last load; re-run config.get and retry");
+      }
+      if (params.baseHash !== `h${revision}`)
+        throw new AnswerError("config changed since last load");
+      const next = merge(config, JSON.parse(String(params.raw))) as Json;
+      // As OpenClaw's `config.patch`: an array that loses entries must be named.
+      const named = new Set((params.replacePaths as string[] | undefined) ?? []);
+      const shrunk = shrunkArrays(config, next).filter((path) => !named.has(path));
+      if (shrunk.length > 0)
+        throw new AnswerError(
+          `config.patch would remove entries from array path(s): ${shrunk.join(", ")}`,
+        );
+      config = next;
+      revision += 1;
+      if (!options.reloadOff) applied = revision;
+      if (lost) {
+        lost = false;
+        throw new Error("timed out");
+      }
+      return { ok: true };
+    }
+    if (method === "users.prefs.get") {
+      if (options.noPrefs) return { status: "no_durable_identity" };
+      const keys = (params.keys as string[] | undefined) ?? Object.keys(prefs);
+      return {
+        status: "ok",
+        entries: Object.fromEntries(keys.filter((k) => k in prefs).map((k) => [k, prefs[k]])),
+      };
+    }
+    if (method === "users.prefs.set") {
+      if (options.noPrefs) return { status: "no_durable_identity" };
+      if (options.prefsRaced) prefs[T3_RECEIPT_KEY] = { someone: "else" };
+      // As the gateway compares: null is absent; anything else must be equal.
+      for (const [key, value] of Object.entries((params.expectedEntries as Json) ?? {}))
+        if (value === null ? key in prefs : JSON.stringify(prefs[key]) !== JSON.stringify(value))
+          return { status: "conflict" };
+      for (const [key, value] of Object.entries(params.entries as Json))
+        if (value === null) delete prefs[key];
+        else prefs[key] = value;
+      return { status: "ok" };
+    }
+    throw new Error(`unexpected ${method}`);
+  };
+  let clock = 0;
+  const access: T3Gateway = {
+    request,
+    answered: (error) => error instanceof AnswerError,
+    stopped: (error) => error instanceof Stopped,
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+  };
+  return {
+    access,
+    calls,
+    config: () => config,
+    prefs: () => prefs,
+    patches: () => calls.filter((c) => c.method === "config.patch"),
+    writes: () =>
+      calls.filter((c) => c.method === "config.patch" || c.method === "users.prefs.set"),
+  };
+}
+
+const ADDRESS = "https://code.example.net/mcp";
+/** The one entry Clawtrate writes: switched off. */
+const ENTRY = {
+  enabled: false,
+  url: ADDRESS,
+  transport: "streamable-http",
+  auth: "oauth",
+  toolFilter: { include: ["t3_thread_send"] },
+};
+const BEFORE: Json = {
+  mcp: { servers: { coder: { transport: "stdio", command: "/bin/coder", args: [] } } },
+  tools: { deny: ["gateway"], allow: ["*"] },
+  agents: {
+    entries: {
+      otto: { workspace: "/w/otto", tools: { deny: ["browser", "exec", "t3code__*"] } },
+      pip: { workspace: "/w/pip" },
+    },
+  },
+};
+const OURS = { [T3_RECEIPT_KEY]: { address: ADDRESS, hash: "h2" } };
+const VIEW = { entry: "ours", url: ADDRESS, applied: true, receipts: true };
+
+describe("saving T3 Code's address", () => {
+  it("F-482: writes, in one patch held to the read's hash, the one entry switched off and nothing else, then its receipt", async () => {
+    const gw = gateway(clone(BEFORE));
+    expect(await connectT3Code(gw.access, ADDRESS)).toEqual({ status: "done", view: VIEW });
+    expect(gw.calls.map((c) => c.method)).toEqual([
+      "config.get",
+      "users.prefs.get",
+      "config.patch",
+      "config.get",
+      "users.prefs.set",
+    ]);
+    const [sent] = gw.patches();
+    expect(sent!.params.baseHash).toBe("h1");
+    expect(JSON.parse(String(sent!.params.raw))).toEqual({ mcp: { servers: { t3code: ENTRY } } });
+    expect(sent!.params.replacePaths).toBeUndefined();
+    expect(connectPatch(ADDRESS).patch).toEqual({ mcp: { servers: { t3code: ENTRY } } });
+    // Everything else as it was: other servers, the gateway's tools, every bot's own lists.
+    expect(gw.config()).toEqual({
+      ...BEFORE,
+      mcp: { servers: { ...(BEFORE.mcp as { servers: Json }).servers, t3code: ENTRY } },
+    });
+    // The receipt: the address and the settings' hash after the write, held to its absence.
+    expect(gw.calls.at(-1)!.params).toEqual({
+      entries: OURS,
+      expectedEntries: { [T3_RECEIPT_KEY]: null },
+    });
+    expect(gw.prefs()).toEqual(OURS);
+  });
+
+  it("F-487: no bot can reach T3 Code from it: the server is switched off, and no bot's settings are written", async () => {
+    const gw = gateway(clone(BEFORE));
+    await connectT3Code(gw.access, ADDRESS);
+    const written = JSON.parse(String(gw.patches()[0]!.params.raw)) as Json;
+    expect((written.mcp as { servers: { t3code: Json } }).servers.t3code.enabled).toBe(false);
+    expect(written.agents).toBeUndefined();
+    expect(written.tools).toBeUndefined();
+  });
+
+  it("F-482: an entry with no receipt, one of exactly Clawtrate's shape included, was added outside Clawtrate: nothing is written", async () => {
+    for (const theirs of [
+      ENTRY,
+      { url: "https://t3.example.org/mcp", transport: "streamable-http" },
+    ]) {
+      const config = clone(BEFORE);
+      (config.mcp as { servers: Json }).servers.t3code = clone(theirs);
+      const gw = gateway(config);
+      expect((await loadT3Code(gw.access.request)).entry).toBe("theirs");
+      expect(await connectT3Code(gw.access, ADDRESS)).toEqual({
+        status: "refused",
+        reason: "theirs",
+      });
+      expect(await disconnectT3Code(gw.access)).toEqual({ status: "refused", reason: "theirs" });
+      expect(gw.writes()).toEqual([]);
+    }
+    // A receipt for another address doesn't make it Clawtrate's either.
+    const config = clone(BEFORE);
+    (config.mcp as { servers: Json }).servers.t3code = clone(ENTRY);
+    const other = gateway(config, {
+      prefs: { [T3_RECEIPT_KEY]: { address: "https://other.example.net/mcp", hash: "h1" } },
+    });
+    expect((await loadT3Code(other.access.request)).entry).toBe("theirs");
+    expect(await disconnectT3Code(other.access)).toEqual({ status: "refused", reason: "theirs" });
+    expect(other.writes()).toEqual([]);
+  });
+
+  it("F-482: connecting never touches an entry already there, Clawtrate's own included", async () => {
+    const config = clone(BEFORE);
+    (config.mcp as { servers: Json }).servers.t3code = clone(ENTRY);
+    const gw = gateway(config, { prefs: OURS });
+    expect(await connectT3Code(gw.access, "https://code.example.net/other")).toEqual({
+      status: "refused",
+      reason: "theirs",
+    });
+    expect(gw.writes()).toEqual([]);
+  });
+
+  it("F-482: an address that isn't https, or http to the gateway's own machine, or that could carry a secret, is refused before anything is sent", async () => {
+    const gw = gateway(clone(BEFORE));
+    for (const [address, problem] of [
+      ["", "empty"],
+      ["   ", "empty"],
+      ["http://code.example.net/mcp", "not-secure"],
+      ["ftp://code.example.net/mcp", "not-an-address"],
+      ["not an address", "not-an-address"],
+      ["https://code.example.net/mcp?access_token=MADE-UP", "not-plain"],
+      ["https://code.example.net/mcp?", "not-plain"],
+      ["https://code.example.net/mcp#part", "not-plain"],
+      [`https://${WITH_PASSWORD}code.example.net/mcp`, "not-plain"],
+      [`https://${WITH_NAME}code.example.net/mcp`, "not-plain"],
+      [`https://code.example.net/${"a".repeat(MAX_T3_ADDRESS_CHARS)}`, "too-long"],
+    ] as const) {
+      expect(t3Address(address), address).toEqual({ problem });
+      expect(await connectT3Code(gw.access, address)).toEqual({
+        status: "refused",
+        reason: "address",
+        problem,
+      });
+    }
+    expect(gw.calls).toEqual([]);
+    expect(t3Address("http://127.0.0.1:8787/mcp")).toEqual({ url: "http://127.0.0.1:8787/mcp" });
+    expect(t3Address("http://localhost/mcp")).toEqual({ url: "http://localhost/mcp" });
+    expect(t3Address(" https://code.example.net/mcp ")).toEqual({ url: ADDRESS });
+  });
+
+  it("F-482: an entry's address is shown without its name, password, query or fragment", async () => {
+    expect(shownAddress(`https://${WITH_PASSWORD}t3.example.org/mcp?access_token=MADE-UP#x`)).toBe(
+      "https://t3.example.org/mcp",
+    );
+    expect(shownAddress("not an address")).toBeNull();
+    expect(shownAddress(42)).toBeNull();
+    const config = clone(BEFORE);
+    (config.mcp as { servers: Json }).servers.t3code = {
+      url: "https://t3.example.org/mcp?access_token=MADE-UP",
+      transport: "streamable-http",
+    };
+    expect((await loadT3Code(gateway(config).access.request)).url).toBe(
+      "https://t3.example.org/mcp",
+    );
+  });
+
+  it("F-482: a read without a hash writes nothing", async () => {
+    for (const hash of [undefined, "", "  "]) {
+      const gw = gateway(clone(BEFORE), { noHash: true });
+      if (hash !== undefined) {
+        const request = gw.access.request;
+        gw.access.request = async (method, params) => {
+          const answer = (await request(method, params)) as Json;
+          return method === "config.get" ? { ...answer, hash } : answer;
+        };
+      }
+      expect(await connectT3Code(gw.access, ADDRESS)).toEqual({
+        status: "refused",
+        reason: "no-hash",
+      });
+      expect(gw.writes()).toEqual([]);
+    }
+  });
+
+  it("F-482: a connection that keeps no preferences on the gateway can't keep a receipt: nothing is written", async () => {
+    const gw = gateway(clone(BEFORE), { noPrefs: true });
+    const view = await loadT3Code(gw.access.request);
+    expect(view.receipts).toBe(false);
+    expect(await connectT3Code(gw.access, ADDRESS)).toEqual({
+      status: "refused",
+      reason: "no-receipts",
+    });
+    expect(gw.writes()).toEqual([]);
+  });
+
+  it("F-482: when the gateway's settings changed meanwhile, nothing is written over them: they are read again", async () => {
+    const gw = gateway(clone(BEFORE), { staleOnce: true });
+    const outcome = await connectT3Code(gw.access, ADDRESS);
+    expect(outcome.status).toBe("changed");
+    expect(gw.patches()).toHaveLength(1);
+    expect(gw.config()).toEqual(BEFORE);
+    expect(gw.prefs()).toEqual({});
+  });
+
+  it("F-482: with reload off, a saved write the gateway hasn't applied is not shown as saved", async () => {
+    const gw = gateway(clone(BEFORE), { reloadOff: true });
+    const outcome = await connectT3Code(gw.access, ADDRESS);
+    expect(outcome).toEqual({ status: "saved", view: { ...VIEW, applied: false } });
+    // It read until its limit, never more than 100 times.
+    const reads = gw.calls.filter((c) => c.method === "config.get").length;
+    expect(reads).toBeGreaterThan(1);
+    expect(reads).toBeLessThanOrEqual(101);
+  });
+
+  it("F-482: a lost answer is read again and never sent twice; the receipt follows only a read that shows exactly this write", async () => {
+    const gw = gateway(clone(BEFORE), { lostOnce: true });
+    expect(await connectT3Code(gw.access, ADDRESS)).toEqual({ status: "done", view: VIEW });
+    expect(gw.patches()).toHaveLength(1);
+    expect(gw.prefs()).toEqual(OURS);
+  });
+
+  it("F-482: a receipt another device changed meanwhile isn't written over: the entry shows as added outside", async () => {
+    const gw = gateway(clone(BEFORE), { prefsRaced: true });
+    const outcome = await connectT3Code(gw.access, ADDRESS);
+    expect(outcome.status).toBe("unrecorded");
+    expect(gw.prefs()).toEqual({ [T3_RECEIPT_KEY]: { someone: "else" } });
+  });
+
+  it("F-482: a step the caller's binding stops ends there: nothing more is sent", async () => {
+    for (const stopAt of ["users.prefs.get", "config.patch", "users.prefs.set"]) {
+      const gw = gateway(clone(BEFORE), { stopAt });
+      await expect(connectT3Code(gw.access, ADDRESS)).rejects.toThrow("stopped");
+      const methods = gw.calls.map((c) => c.method);
+      expect(methods.indexOf(stopAt)).toBe(-1);
+      if (stopAt !== "users.prefs.set") expect(gw.writes()).toEqual([]);
+    }
+  });
+});
+
+describe("disconnecting T3 Code", () => {
+  it("F-482: removes exactly the entry Clawtrate wrote, then its receipt, and says so from a read-back", async () => {
+    const gw = gateway(clone(BEFORE));
+    await connectT3Code(gw.access, ADDRESS);
+    const outcome = await disconnectT3Code(gw.access);
+    expect(outcome).toEqual({
+      status: "done",
+      view: { entry: "none", url: null, applied: true, receipts: true },
+    });
+    const sent = gw.patches()[1]!;
+    expect(sent.params.baseHash).toBe("h2");
+    expect(JSON.parse(String(sent.params.raw))).toEqual({ mcp: { servers: { t3code: null } } });
+    // The entry's own tool list is named, as the gateway asks of an array that loses entries.
+    expect(sent.params.replacePaths).toEqual(["mcp.servers.t3code.toolFilter.include"]);
+    expect(gw.config()).toEqual(BEFORE);
+    expect(gw.calls.at(-1)!.params).toEqual({
+      entries: { [T3_RECEIPT_KEY]: null },
+      expectedEntries: OURS,
+    });
+    expect(gw.prefs()).toEqual({});
+  });
+
+  it("F-482: with nothing saved, nothing is written", async () => {
+    const gw = gateway(clone(BEFORE));
+    expect(await disconnectT3Code(gw.access)).toEqual({ status: "refused", reason: "nothing" });
+    expect(gw.writes()).toEqual([]);
+  });
+});
+
+describe("T3 Code is the person's choice", () => {
+  it("F-487: reading what is on the gateway writes nothing, and asks only the gateway", async () => {
+    const gw = gateway(clone(BEFORE));
+    expect(await loadT3Code(gw.access.request)).toEqual({
+      entry: "none",
+      url: null,
+      applied: true,
+      receipts: true,
+    });
+    expect(gw.calls.map((c) => c.method)).toEqual(["config.get", "users.prefs.get"]);
+  });
+});

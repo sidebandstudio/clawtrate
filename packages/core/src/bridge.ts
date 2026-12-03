@@ -46,6 +46,7 @@ import {
   type ModelRefresh,
 } from "./accounts.ts";
 import { allowRefProblem, withoutProfile } from "./model-allow.ts";
+import { t3Address, type T3CodeView, type T3Outcome } from "./t3-code.ts";
 import { parseInput, type ComputerFrame, type ComputerInput } from "./computer.ts";
 import type { MachineFacts } from "./machine.ts";
 import { FULL_SCOPES } from "./scopes.ts";
@@ -70,6 +71,7 @@ import {
   MAX_MESSAGE_LINE_CHARS,
   MAX_NAME_CHARS,
   MAX_PHONE_CODE_ID_CHARS,
+  MAX_T3_ADDRESS_CHARS,
 } from "./state-bounds.ts";
 import type { ComputerUseChange } from "./not-run.ts";
 import type {
@@ -792,6 +794,11 @@ export type BridgeCommand =
       baseHash: string | null;
     }
   | { type: "setBotWorkspace"; botId: string; path: string }
+  // T3 Code on the gateway (t3-code.ts). Read now, never kept; writes need admin, are bound to the
+  // gateway and connection the screen's read was made on, and are read back.
+  | { type: "readT3Code" }
+  | { type: "connectT3Code"; address: string; stamp: GatewayStamp }
+  | { type: "disconnectT3Code"; stamp: GatewayStamp }
   | {
       type: "setMachineDefaults";
       machineId: string;
@@ -1094,6 +1101,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readMachines: MachinesView;
   setCommandMachine: ConfigSave;
   setBotWorkspace: { workspace: string | null; asTyped: boolean };
+  readT3Code: T3CodeView;
+  connectT3Code: T3Outcome;
+  disconnectT3Code: T3Outcome;
   setMachineDefaults: ApprovalsFile;
   renameMachine: void;
   removeMachine: void;
@@ -2896,6 +2906,16 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         botId: botId(command.botId),
         path: shortText(command.path, MAX_PATH_CHARS, "path"),
       };
+    case "readT3Code":
+      return { type: command.type };
+    case "disconnectT3Code":
+      return { type: command.type, stamp: gatewayStampOf(command.stamp) };
+    case "connectT3Code": {
+      const address = shortText(command.address, MAX_T3_ADDRESS_CHARS, "address");
+      // Refused here too, before anything is dispatched: one that could carry a secret included.
+      if ("problem" in t3Address(address)) throw new Error("invalid address");
+      return { type: "connectT3Code", address, stamp: gatewayStampOf(command.stamp) };
+    }
     case "setMachineDefaults": {
       if (!DEFAULTS_CHOICES.includes(command.choice as DefaultsChoice))
         throw new Error("invalid choice");
@@ -3810,6 +3830,12 @@ class ViewerSession implements BridgeSession {
         );
       case "setBotWorkspace":
         return client.setBotWorkspace(command.botId, command.path);
+      case "readT3Code":
+        return client.readT3Code();
+      case "connectT3Code":
+        return client.connectT3Code(command.address, command.stamp);
+      case "disconnectT3Code":
+        return client.disconnectT3Code(command.stamp);
       case "readBotCopy":
         return client.readBotCopy(command.botId);
       case "readBotExport":

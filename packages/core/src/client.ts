@@ -252,6 +252,14 @@ import type {
 import { externalChannelOf } from "./channels.ts";
 import { isOtherToolSession } from "./origins.ts";
 import {
+  connectT3Code,
+  disconnectT3Code,
+  loadT3Code,
+  type T3CodeView,
+  type T3Gateway,
+  type T3Outcome,
+} from "./t3-code.ts";
+import {
   asRecord,
   botIdFromSessionKey,
   rowBotOf,
@@ -9958,6 +9966,57 @@ export class ClawtrateClient {
   ): Promise<{ workspace: string | null; asTyped: boolean }> {
     // The bot list carries no workspace: nothing else is read, so no late list can replace a newer one.
     return this.machines.setWorkspace(botId, path);
+  }
+
+  // T3 Code on the gateway (`t3-code.ts`; bots.md section 16) --------------------------------
+
+  /** What T3 Code is on the gateway, read now, never kept. Only the gateway talks to T3 Code. */
+  readT3Code(): Promise<T3CodeView> {
+    return loadT3Code((method, params) => this.request(method, params));
+  }
+
+  /** Save T3 Code's address on the gateway, switched off: one patch, read back, then its receipt. */
+  async connectT3Code(address: string, stamp: GatewayStamp): Promise<T3Outcome> {
+    return connectT3Code(await this.t3Gateway("Connecting T3 Code", stamp), address);
+  }
+
+  /** Take out exactly the entry Clawtrate wrote, read back, then its receipt. */
+  async disconnectT3Code(stamp: GatewayStamp): Promise<T3Outcome> {
+    return disconnectT3Code(await this.t3Gateway("Disconnecting T3 Code", stamp));
+  }
+
+  /**
+   * The gateway a T3 Code write goes to: the one the screen's read was made on (`stamp`), on the
+   * connection open now. Every request of the step, its reads, its patch and its receipt, is
+   * checked against both before it goes and again when it is answered: another gateway or
+   * connection meanwhile ends the step there, and nothing more is sent.
+   */
+  private async t3Gateway(what: string, stamp: GatewayStamp): Promise<T3Gateway> {
+    if (this.options.readOnly) throw new Error("This host only reads; it changes nothing.");
+    if (!this.holds(ADMIN_SCOPE) || !this.state.connection.scopes.includes(ADMIN_SCOPE))
+      throw new Error(`${what} needs admin access.`);
+    await this.requireSameGateway(stamp);
+    const holds = this.sameConnection(stamp);
+    const protocol = this.protocol;
+    let sent = false;
+    const check = () => {
+      holds(sent);
+      if (this.protocol !== protocol)
+        throw new Error(sent ? CONNECTION_CHANGED_AFTER_SEND : CONNECTION_CHANGED);
+    };
+    return {
+      request: async (method, params) => {
+        check();
+        if (method === "config.patch" || method === "users.prefs.set") sent = true;
+        const answer = await this.request(method, params);
+        check();
+        return answer;
+      },
+      answered: (error) => error instanceof GatewayProtocolRequestError,
+      stopped: (error) =>
+        error instanceof Error &&
+        (error.message === CONNECTION_CHANGED || error.message === CONNECTION_CHANGED_AFTER_SEND),
+    };
   }
 
   /** `owner` names the viewer that asked: once it is withdrawn, the write read first is not sent. */
