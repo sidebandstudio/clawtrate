@@ -2,12 +2,12 @@
 // recorded through the real hooks, and only while the bot's browser still
 // lists them. Watching only, as off a development instance: no way to take
 // control, no watch of the bot's browser, and the same pin. And the fixed
-// health read.
+// health read. The stream's pacing is in review.test.ts.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { FRAME_INTERVAL_MS, MAX_TASKS, MAX_TASK_TABS, VERSION } from "../index.js";
+import { MAX_TASKS, MAX_TASK_TABS, VERSION } from "../index.js";
 import { ATLAS, ATLAS_TAB, PIXEL_TAB, load, page, until } from "./harness.ts";
 
 type Harness = ReturnType<typeof load>;
@@ -184,22 +184,5 @@ describe("the health read", () => {
     ]);
     const pkg = JSON.parse(readFileSync(join(import.meta.dirname, "..", "package.json"), "utf8"));
     expect(VERSION).toBe(pkg.version);
-  });
-});
-
-describe("pacing", () => {
-  it("acknowledges a frame only after the interval, so the browser sends at most ten a second", async () => {
-    expect(FRAME_INTERVAL_MS).toBe(100);
-    const h = load({ frameIntervalMs: 200 });
-    const view = await h.call("view.open", { targetId: ATLAS_TAB });
-    await h.upgrade(String(view.payload!.wsPath));
-    await until(() => h.browser.sent("Page.startScreencast").length === 1);
-    const cdp = h.browser.tabSockets.at(-1)!;
-    const at = performance.now();
-    cdp.event("Page.screencastFrame", { data: "/9j/", sessionId: 7, metadata: {} });
-    await until(() => h.browser.sent("Page.screencastFrameAck").length === 1);
-    const acked = h.browser.sent("Page.screencastFrameAck")[0]!;
-    expect(acked.params).toEqual({ sessionId: 7 });
-    expect(acked.t - at).toBeGreaterThanOrEqual(190);
   });
 });

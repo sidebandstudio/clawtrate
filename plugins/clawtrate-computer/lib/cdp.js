@@ -5,6 +5,9 @@
 // once and never used.
 
 /** Default deadlines, in milliseconds. */
+/** The largest message read from a browser: 4 MiB of JSON, a frame's base64 within it. */
+export const MAX_MESSAGE_CHARS = 4 * 1024 * 1024;
+
 export const TIMEOUTS = Object.freeze({ discoveryMs: 3000, connectMs: 3000, commandMs: 5000 });
 
 /** The largest target list accepted from a browser. */
@@ -223,6 +226,9 @@ async function connect(url, target, options) {
   };
   ws.addEventListener("message", (event) => {
     if (closed || typeof event.data !== "string") return;
+    // Bounded before it is parsed: a message past the budget is dropped, and a reply that never
+    // comes ends at its command's deadline (#1737, 5).
+    if (event.data.length > MAX_MESSAGE_CHARS) return;
     let message;
     try {
       message = JSON.parse(event.data);

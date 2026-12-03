@@ -67,7 +67,7 @@ export const VERSION = "0.2.0";
 export const MAX_TASK_TABS = 32;
 /** The tasks whose tabs are remembered, the most recently opened in kept. */
 export const MAX_TASKS = 256;
-/** A stream sends at most one frame in this long: ten a second. */
+/** A stream writes at most one frame in this long: ten a second. */
 export const FRAME_INTERVAL_MS = 100;
 /** How long a view ticket can be used. A late or unused ticket is harmless. */
 export const TICKET_TTL_MS = 60_000;
@@ -91,8 +91,10 @@ const NAVIGATION_EVENTS = new Set([
 const SETTLE_CAP_MS = 1000;
 const MAX_STREAMS = 64;
 const MAX_STREAMS_PER_CONNECTION = 8;
-/** Frames are dropped, not queued, while this much is still unsent to a viewer. */
+/** A frame is dropped, not queued, when it would leave more than this unsent to a viewer. */
 const STREAM_BUFFER_LIMIT = 4 * 1024 * 1024;
+/** The largest screencast frame kept, as the base64 Chromium sends: 2 MiB of JPEG. */
+export const MAX_FRAME_BASE64 = Math.ceil((2 * 1024 * 1024) / 3) * 4;
 const TARGET_ID = /^[A-Za-z0-9]{8,64}$/;
 const GENERATION = /^[0-9a-f]{32}$/;
 const COORDINATE_LIMIT = 100000;
@@ -207,6 +209,18 @@ class RequestError extends Error {
     this.reason = reason;
   }
 }
+/**
+ * A message with every URL and host:port in it replaced by "<address>": what the plugin logs or
+ * throws names no debugger endpoint (#1737, 3).
+ */
+export const withoutAddresses = (text) =>
+  String(text)
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s,;)]+/gi, "<address>")
+    .replace(
+      /\[[0-9a-f:.]+\](?::\d+)?|\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b|\blocalhost(?::\d+)?\b/gi,
+      "<address>",
+    );
+
 const refuse = (code, reason, message) => {
   throw new RequestError(code, reason, message);
 };
@@ -268,7 +282,9 @@ export function createComputer(api, options = {}) {
   const env = options.env ?? process.env;
   const startProblems = browserConfigProblems(api.config, config, env);
   if (startProblems.length > 0) {
-    throw new Error(`${PLUGIN_ID}: the browser config does not match: ${startProblems.join("; ")}`);
+    throw new Error(
+      `${PLUGIN_ID}: the browser config does not match: ${startProblems.map(withoutAddresses).join("; ")}`,
+    );
   }
   const state = options.state ?? (globalThis[STATE_KEY] ??= newState());
   const timeouts = { ...TIMEOUTS, ...options.timeouts };
@@ -537,7 +553,8 @@ export function createComputer(api, options = {}) {
     if (stream.ticket) state.tickets.delete(stream.ticket);
     clearTimeout(stream.expiry);
     clearTimeout(stream.ticketExpiry);
-    clearTimeout(stream.ackTimer);
+    clearTimeout(stream.flushTimer);
+    stream.pending = null;
     for (const unbind of stream.unbind) unbind();
     stream.abort.abort(reason);
     stream.cdp?.close();
@@ -644,10 +661,13 @@ export function createComputer(api, options = {}) {
     const problems = browserConfigProblems(currentConfig(), config, env);
     if (problems.length > 0) {
       retireBot(bot, "browser-config-changed");
+      // The caller gets a fixed sentence and the reason code: which endpoint the gateway resolves
+      // is the owner's to read in the log, without its address (#1737, 3).
+      warn(`${bot.agentId}'s browser config no longer matches: ${withoutAddresses(problems[0])}`);
       refuse(
         "UNAVAILABLE",
         "browser_config_mismatch",
-        `the browser config changed: ${problems[0]}`,
+        "the gateway's browser config no longer matches this plugin's",
       );
     }
     return { auth, bot };
@@ -1143,18 +1163,14 @@ export function createComputer(api, options = {}) {
           await lease.cdp.send(name, args, { signal: lease.abort.signal });
         }
       });
-    } catch (error) {
+    } catch {
       // However the input ended (refused, failed, or its reply never came),
       // a lease whose caller has lost access is ended, not kept.
       if (!accessHolds()) {
         await endLease(lease, "revoked", "access-revoked");
         accessEnded();
       }
-      refuse(
-        "UNAVAILABLE",
-        "input_not_delivered",
-        `input not delivered: ${error?.message ?? error}`,
-      );
+      refuse("UNAVAILABLE", "input_not_delivered", "the input was not delivered");
     }
     // The last reply waited too: nothing is confirmed, and the lease is not
     // extended, unless the lease and the caller's access still hold now.
@@ -1257,38 +1273,58 @@ export function createComputer(api, options = {}) {
       socket.write(
         textFrame({ type: "ready", targetId: stream.targetId, url, title: cdp.target.title }),
       );
+      /**
+       * Write the newest frame, once the interval since the last write has passed (#1737, 4),
+       * and only when the viewer's backlog with this frame in it stays within the limit (5).
+       */
+      const flushFrame = () => {
+        if (stream.ended || !stream.pending || stream.flushTimer) return;
+        const wait = (stream.lastWrite ?? -Infinity) + frameIntervalMs - Date.now();
+        if (wait > 0) {
+          stream.flushTimer = unref(
+            setTimeout(() => {
+              stream.flushTimer = null;
+              flushFrame();
+            }, wait),
+          );
+          return;
+        }
+        const { data, metadata } = stream.pending;
+        stream.pending = null;
+        if (!current() || socket.destroyed) return;
+        const jpeg = Buffer.from(data, "base64");
+        // The built-in screencast's layout, so one decoder serves both:
+        // a 4-byte big-endian header length, the JSON header, the JPEG.
+        const header = Buffer.from(
+          JSON.stringify({
+            url,
+            cssWidth: metadata.deviceWidth,
+            cssHeight: metadata.deviceHeight,
+            scrollX: metadata.scrollOffsetX,
+            scrollY: metadata.scrollOffsetY,
+            ts: metadata.timestamp,
+          }),
+        );
+        const length = Buffer.alloc(4);
+        length.writeUInt32BE(header.length, 0);
+        const out = binaryFrame(Buffer.concat([length, header, jpeg]));
+        if (socket.writableLength + out.length > STREAM_BUFFER_LIMIT) return;
+        stream.lastWrite = Date.now();
+        socket.write(out);
+      };
       cdp.on((message) => {
         if (stream.ended) return;
         if (message.method === "Page.screencastFrame") {
           const { data, metadata = {}, sessionId } = message.params ?? {};
           if (!current()) return;
-          // Chromium sends the next frame only once this one is acknowledged, so an
-          // acknowledgement held back for the interval keeps a page that repaints without
-          // pause to ten frames a second.
-          clearTimeout(stream.ackTimer);
-          stream.ackTimer = unref(
-            setTimeout(() => {
-              if (!stream.ended)
-                void cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
-            }, frameIntervalMs),
-          );
-          if (typeof data !== "string" || socket.destroyed) return;
-          if (socket.writableLength > STREAM_BUFFER_LIMIT) return;
-          // The built-in screencast's layout, so one decoder serves both:
-          // a 4-byte big-endian header length, the JSON header, the JPEG.
-          const header = Buffer.from(
-            JSON.stringify({
-              url,
-              cssWidth: metadata.deviceWidth,
-              cssHeight: metadata.deviceHeight,
-              scrollX: metadata.scrollOffsetX,
-              scrollY: metadata.scrollOffsetY,
-              ts: metadata.timestamp,
-            }),
-          );
-          const length = Buffer.alloc(4);
-          length.writeUInt32BE(header.length, 0);
-          socket.write(binaryFrame(Buffer.concat([length, header, Buffer.from(data, "base64")])));
+          // Every frame is acknowledged at once, one dropped too: Chromium keeps up to three in
+          // flight and sends no more until they are (#1737, 4).
+          void cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
+          // Bounded before anything is decoded (#1737, 5).
+          if (typeof data !== "string" || data.length > MAX_FRAME_BASE64) return;
+          // Only the newest frame waits for its turn: one write at most every interval.
+          stream.pending = { data, metadata };
+          flushFrame();
         } else if (message.method === "Page.frameNavigated" && !message.params?.frame?.parentId) {
           if (!current()) return;
           url = String(message.params?.frame?.url ?? "").slice(0, 2048);
@@ -1580,7 +1616,8 @@ export default {
     const problem = developmentInstanceProblem();
     if (problem) {
       const say = api.logger?.info?.bind(api.logger) ?? console.info;
-      say(`clawtrate-computer: watching only, taking control is off here: ${problem}`);
+      // A fixed line: the reason names this machine's folders (#1737, 3).
+      say("clawtrate-computer: watching only; taking control is on development instances alone");
     }
     createComputer(api, { control: problem === null });
   },
