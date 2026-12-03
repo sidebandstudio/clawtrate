@@ -137,6 +137,9 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Select iPhone SE for the creature family accessibility check
+        if: startsWith(needs.resolve.outputs.check, 'F-037 on iPhone SE')
+        run: echo "CLAWTRATE_IOS_DEVICE_TYPE=iPhone SE (3rd generation)" >> "$GITHUB_ENV"
       - name: Select iPhone Duo on iOS 27.1
         if: matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622')
         run: |

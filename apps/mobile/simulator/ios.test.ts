@@ -199,6 +199,7 @@ import { instanceReads, ranOn } from "./openclaw-version.ts";
 import { coverWhileBlocked } from "./switcher-block.ts";
 import { checkNameSaves } from "./profile-rename.ts";
 import { checkPictureSaves, pictureRelay } from "./profile-picture.ts";
+import { checkCreatureFamilySize } from "./creature-family-size.ts";
 
 type SessionRow = {
   key: string;
@@ -4277,6 +4278,34 @@ describe("the iOS app", () => {
       }
     },
   );
+
+  it("F-037 on iPhone SE: each creature family fits at the largest text size and can be selected", async () => {
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    try {
+      const phone = await pairWritingPhone(front.url);
+      await steps("family-profile", [
+        waitFor({ id: "bot-pip" }, 120_000),
+        ...openBotTasks("pip"),
+        tap({ id: "bot-name", text: "Pip" }),
+        waitFor({ id: "profile-name", text: "Pip" }),
+        scrollTo({ id: "bot-job-access-ask" }, "DOWN", 120_000),
+        tap({ id: "bot-job-access-ask" }),
+      ]);
+      const request = await until("the profile admin request for this phone", async () =>
+        (await devices()).pending.find((r) => r.deviceId === phone.deviceId && r.requestId),
+      );
+      expect([...(request.scopes ?? [])].sort()).toEqual([...ADMIN_SCOPES].sort());
+      await openclaw(["devices", "approve", request.requestId!, "--json"]);
+      await steps("family-picker", [
+        scrollTo({ id: "profile-change-picture" }, "UP", 120_000),
+        tap({ id: "profile-change-picture" }),
+        waitFor({ id: "profile-edit-title", text: "Bot picture" }),
+      ]);
+      await checkCreatureFamilySize();
+    } finally {
+      await front.close();
+    }
+  });
 
   it("F-043: on iPhone, only an admin changes a bot's effort and its profile reads it back", async ({
     annotate,
