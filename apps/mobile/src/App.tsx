@@ -8,6 +8,7 @@
 // Messaged card opened, so Back finds it where it was, the card still open.
 
 import type { ConnectionError } from "@clawtrate/core";
+import { DetailContext, useConversationDetails } from "./conversation-details.ts";
 import { canWrite } from "../../../packages/ui/src/access.ts";
 import { createSetupAsks } from "./setup-asks.ts";
 import { useCallback, useEffect, useReducer, useState, useSyncExternalStore } from "react";
@@ -874,6 +875,7 @@ export function App({ switcherProbePort }: { switcherProbePort?: number }) {
   const [runtime] = useState(startRuntime);
   const scheme = useColorScheme();
   const appearance = useBubbleChoice(READS_STORE);
+  const details = useConversationDetails(READS_STORE);
   const theme = themeFor(scheme, appearance.bubbles);
   return (
     <RuntimeContext.Provider value={runtime}>
@@ -881,7 +883,9 @@ export function App({ switcherProbePort }: { switcherProbePort?: number }) {
         <SafeAreaProvider>
           <StatusBar barStyle={theme.scheme === "dark" ? "light-content" : "dark-content"} />
           <WindowShapeProvider>
-            <Screens appearance={appearance} />
+            <DetailContext.Provider value={details}>
+              <Screens appearance={appearance} />
+            </DetailContext.Provider>
           </WindowShapeProvider>
         </SafeAreaProvider>
       </ThemeContext.Provider>

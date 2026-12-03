@@ -6404,44 +6404,144 @@ describe("the iOS app", () => {
     ]);
   });
 
-  it("F-423 F-090 F-429: an exposed thought opens above its iPhone reply", async () => {
+  it("F-423 F-090 F-429: an exposed thought opens above its iPhone reply", async ({ annotate }) => {
     const { key } = await gatewayTask("otto", "Reasoning check");
-    onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
-    // Only the check's synthetic session is configured to expose reasoning.
+    onTestFinished(() =>
+      gatewayCall("sessions.delete", { key, deleteTranscript: true }).then(() => {}),
+    );
     await gatewayCall("sessions.patch", { key, reasoningLevel: "on" });
-    const front = await protectedFront(Number(new URL(gateway).port));
+    const thinking = "This will take a while, so I will stream it slowly.";
+    const line = { id: "thought-line", text: "Thought for .+" };
+    const body = { id: "thought-text", text: lit(thinking) };
+    const task = { id: `task-${lit(key)}` };
+    let event: Record<string, unknown> | undefined;
+    let reads = 0;
+    let revise = false;
+    let revised = false;
+    const historyRequests = new Set<string>();
+    // Observe what this phone actually receives, without changing the scripted frames.
+    const wire = await relay(env.gateway, {
+      fromPhone(frame) {
+        if (frame.method === "chat.history" && frame.params?.sessionKey === key && frame.id)
+          historyRequests.add(frame.id);
+        return null;
+      },
+      fromGateway(frame) {
+        if (frame.id && historyRequests.delete(frame.id) && frame.ok) {
+          reads++;
+          // The final reconnect alone adds a second synthetic reasoning block to this history
+          // reply. Core then revises the run while the first segment keeps its id.
+          if (revise && Array.isArray(frame.payload?.messages))
+            for (const row of frame.payload.messages as Array<{
+              content?: Array<{ type: string; thinking?: string }>;
+            }>) {
+              if (
+                Array.isArray(row.content) &&
+                row.content.some((block) => block.thinking === thinking)
+              ) {
+                row.content.unshift({ type: "thinking", thinking: "Check the forecast date." });
+                revised = true;
+              }
+            }
+        }
+        if (frame.payload?.sessionKey === key && frame.payload.stream === "thinking") {
+          const data = frame.payload.data as { text?: string } | undefined;
+          if (data?.text === thinking) event = frame.payload;
+        }
+      },
+    });
+    onTestFinished(() => wire.close());
+    const front = await protectedFront(Number(new URL(wire.url).port));
     onTestFinished(() => front.close());
     await pairWritingPhone(front.url);
-    await steps("thought-open-chat", [
+    await steps("thought-settings", [
       waitFor({ id: "bot-otto" }, 120_000),
+      tap({ id: "settings-button" }),
+      scrollTo({ id: "show-thinking" }, "DOWN"),
+      tap({ id: "show-thinking" }),
+      scrollTo({ id: "show-commands" }, "DOWN"),
+      tap({ id: "show-commands" }),
+      tap({ id: "settings-close" }),
       ...openBotTasks("otto"),
-      waitFor({ id: `task-${lit(key)}` }, 60_000),
-      tap({ id: `task-${lit(key)}` }),
+      waitFor(task, 60_000),
+      tap(task),
       waitFor({ id: "composer-field" }, 60_000),
     ]);
     await answered("thought-send", key, [
       typeInto("composer-field", "#slow 1"),
       waitFor({ id: "send" }),
       tap({ id: "send" }),
-      waitFor({ text: lit("Done.") }, 120_000),
+      waitFor({ text: lit("Done.") }, 180_000),
       waitGone({ id: "running" }, 90_000),
+      scrollTo(line, "UP"),
+      still,
+      notSee({ id: "thought-text" }),
+      notSee({ id: "thought-raw-toggle" }),
+    ]);
+    expect(event, "the last cumulative thinking event delivered to this phone").toBeDefined();
+    const closed = await layout();
+    expect(closed.get("thought-line")).toHaveLength(1);
+    expect(closed.get("turn-bot")).toHaveLength(1);
+    expect(closed.get("thought-line")![0]!.y2).toBeLessThanOrEqual(
+      closed.get("turn-bot")![0]!.y1 + 1,
+    );
+    for (const id of ["action-line", "run-line"]) expect(closed.has(id), id).toBe(false);
+    await annotate(closed.get("thought-line")![0]!.text, "notice");
+    await shoot("thought-closed");
+    await steps("thought-open", [
+      tap(line),
+      waitFor(body),
+      see({ id: "thought-raw-toggle" }),
       still,
     ]);
-    const history = await gatewayCall<{ messages: { role: string; content: unknown }[] }>(
-      "chat.history",
-      { sessionKey: key },
+    await shoot("thought-open");
+    await steps("thought-raw", [
+      tap({ id: "thought-raw-toggle" }),
+      scrollTo({ text: "Reasoning event as received" }, "DOWN"),
+      scrollTo({ id: "action-more" }, "DOWN"),
+      tap({ id: "action-more" }),
+      waitFor({ id: "action-raw-block-text" }),
+    ]);
+    const raw = (await layout()).get("action-raw-block-text");
+    expect(JSON.parse(raw!.map((part) => part.text).join("\n"))).toEqual(event);
+    // A different task, then the same task after a new connection to the same gateway.
+    await steps("thought-return", [
+      tap({ id: "back" }),
+      waitFor({ id: "bot-tasks-otto" }, 20_000),
+      tap({ id: `task-${lit("agent:otto:disk-space")}` }),
+      waitFor({ id: "turn-bot" }, 60_000),
+      notSee(body),
+      tap({ id: "back" }),
+      waitFor(task),
+      tap(task),
+      waitFor(body, 60_000),
+    ]);
+    const before = reads;
+    expect(front.dropPhones()).toBeGreaterThan(0);
+    await until("a new connection and history read", async () => reads > before, 90_000);
+    await steps("thought-reconnected", [waitFor(body, 60_000)]);
+    // A long note after the reply gives the reader somewhere to scroll past it.
+    await inject(
+      key,
+      Array.from({ length: 30 }, (_, i) => `Field observation ${i + 1}.`).join("\n\n"),
     );
-    const answer = history.messages.find((message) => message.role === "assistant");
-    expect(answer?.content).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          type: "thinking",
-          thinking: "This will take a while, so I will stream it slowly.",
-        }),
-      ]),
-    );
-    await shoot("thought-before");
-    await steps("thought-closed", [see({ id: "thought-line", text: "Thought for .*" })]);
+    await steps("thought-scroll", [
+      scrollTo({ text: lit("Field observation 30.") }, "DOWN", TRANSCRIPT_SCROLL_MS),
+      still,
+      notSee({ id: "thought-line" }),
+      scrollTo(body, "UP", TRANSCRIPT_SCROLL_MS),
+      still,
+      see(body),
+    ]);
+    revise = true;
+    expect(front.dropPhones()).toBeGreaterThan(0);
+    await until("the revised reasoning reached this phone", async () => revised, 90_000);
+    await steps("thought-revised", [
+      scrollTo({ id: "thought-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+      waitGone({ id: "thought-text" }),
+      tap({ id: "thought-line" }),
+      waitFor({ id: "thought-text", text: lit("Check the forecast date.") }),
+    ]);
   });
 
   it("F-091 F-093 F-293 F-429 F-430 F-431: on iPhone, an action is a card the column's width that opens where it was tapped to its readable view, with Raw a tab further, stays open after leaving the task and coming back, and touch and hold copies exactly the result it shows", async () => {

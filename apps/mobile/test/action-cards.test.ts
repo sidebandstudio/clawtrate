@@ -840,6 +840,27 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     client.stop();
   });
 
+  it("F-423 F-090: exposed reasoning and a reply have one Thought row and no action or run line", async () => {
+    const rows = [
+      { role: "user", content: "Read the forecast.", ...meta("u1", 1) },
+      assistant("a1", 2, [
+        { type: "thinking", thinking: "Check the date first." },
+        { type: "text", text: "Rain on Monday." },
+      ]),
+    ];
+    const { client, task } = await opened({ rows: () => rows });
+    const transcript = client.state.transcripts[task.key]!;
+    const projected = chatRows(task, transcript, BOT.name, AT, LINK, redact, {
+      showThinking: true,
+    });
+    expect(projected.filter((row) => row.kind !== "stamp").map((row) => row.kind)).toEqual([
+      "user",
+      "thought",
+      "bot",
+    ]);
+    client.stop();
+  });
+
   it("F-429: what was opened stays open after scrolling away and back, another task and back, and a reconnect, in its view", async () => {
     let other = "";
     const { client, gateway, task } = await opened({

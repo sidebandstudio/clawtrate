@@ -22,7 +22,8 @@ import {
   SETTINGS_WORDS as W,
   type DeviceSwitch,
 } from "../presentation/gateway-state.ts";
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { DetailContext, type Detail } from "../conversation-details.ts";
+import { useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Access } from "../components/Access.tsx";
@@ -72,6 +73,49 @@ function Fact({
       >
         {children}
       </View>
+    </View>
+  );
+}
+
+function DetailSwitch({ detail, label, hint }: { detail: Detail; label: string; hint: string }) {
+  const details = useContext(DetailContext);
+  const [failed, setFailed] = useState(false);
+  return (
+    <View style={{ gap: S["space-2"] }}>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          minHeight: TOUCH.taskRow,
+          paddingHorizontal: S["space-4"],
+        }}
+      >
+        <Txt style={{ flex: 1 }} accessibilityElementsHidden>
+          {label}
+        </Txt>
+        <Switch
+          testID={`show-${detail}`}
+          accessibilityLabel={label}
+          accessibilityHint={hint}
+          value={details[detail]}
+          onValueChange={(on) => {
+            try {
+              details.choose(detail, on);
+              setFailed(false);
+            } catch {
+              setFailed(true);
+            }
+          }}
+        />
+      </View>
+      <Txt size={S["text-sm"]} color="text-faint">
+        {hint}
+      </Txt>
+      {failed && (
+        <Txt accessibilityRole="alert" color="danger">
+          This iPhone couldn't save the setting.
+        </Txt>
+      )}
     </View>
   );
 }
@@ -449,6 +493,16 @@ export function Settings({
             shown={state[setting.stateKey] === true}
           />
         ))}
+        <DetailSwitch
+          detail="thinking"
+          label="Show thinking"
+          hint="Show folded Thought lines when the gateway shares reasoning for a reply."
+        />
+        <DetailSwitch
+          detail="commands"
+          label="Show commands"
+          hint="Offer Raw in an opened Thought line so you can read what the gateway sent."
+        />
         <Button
           label={LICENSES_TITLE}
           variant="quiet"
