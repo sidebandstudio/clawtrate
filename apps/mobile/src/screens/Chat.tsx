@@ -42,6 +42,7 @@ import {
   type ReadingContext,
   type Task,
 } from "@clawtrate/core";
+import { contextWords } from "../../../../packages/ui/src/format.ts";
 import { MESSAGE_ACTION_WORDS } from "../presentation/message-actions.ts";
 import {
   CONVERSATION_WORDS as W,
@@ -75,6 +76,7 @@ import {
   KeyboardAvoidingView,
   Pressable,
   ScrollView,
+  useWindowDimensions,
   View,
   type LayoutChangeEvent,
 } from "react-native";
@@ -143,13 +145,14 @@ import {
 import { changesHere, modelChanges } from "../presentation/task-model.ts";
 import { TaskInfo } from "./TaskInfo.tsx";
 import { useRuntime } from "../runtime.ts";
-import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { canLoadFiles } from "../presentation/bot-files.ts";
 import { rowsOnScreen } from "../presentation/sent-files.ts";
 import { scrollToShow } from "../presentation/status-line.ts";
 import { failureInChat, refreshNoteShown, refreshNoteWords } from "../presentation/strip.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { liveFlags } from "../../../../packages/ui/src/live-flags.ts";
+import { replyCount } from "../presentation/reply-thread.ts";
 import { chatRows, runningActionRow, runningWords } from "../transcript.ts";
 import {
   OUTBOX_WORDS,
@@ -450,7 +453,7 @@ function RowView({
             {ringed}
           </HeldMessage>
         );
-      const quote = row.replyTo && <ReplyQuote reference={row.replyTo} />;
+      const quote = row.replyTo && <ReplyQuote reference={row.replyTo} env={actions} />;
       const caption = row.steered && (
         <Txt
           testID="turn-steer"
@@ -541,7 +544,7 @@ function RowView({
             paddingHorizontal: 14,
           }}
         >
-          <Markdown text={row.text} />
+          <Markdown text={row.text} streaming={row.streaming === true} onScreen={onScreen} />
           {ringed}
         </HeldMessage>
       );
@@ -657,19 +660,32 @@ export function NoChat() {
   );
 }
 
-/** The task's name, the first line of every transcript. */
-function TaskLine({ title }: { title: string }) {
+/** The transcript starts with its task's name and the context use the gateway reported. */
+function TaskHeading({ title, context }: { title: string; context: Task["context"] }) {
   const { redact } = useRuntime();
+  const words = contextWords(context);
   return (
-    <Txt
-      testID="task-line"
-      accessibilityRole="header"
-      size={S["text-base"]}
-      weight="medium"
-      style={{ textAlign: "center", marginBottom: S["space-2"] }}
-    >
-      {redact(title)}
-    </Txt>
+    <>
+      <Txt
+        testID="task-line"
+        accessibilityRole="header"
+        size={S["text-base"]}
+        weight="medium"
+        style={{ textAlign: "center" }}
+      >
+        {redact(title)}
+      </Txt>
+      {words && (
+        <Txt
+          testID="task-context"
+          size={S["text-xs"]}
+          color="text-faint"
+          style={{ textAlign: "center", fontVariant: ["tabular-nums"] }}
+        >
+          {words}
+        </Txt>
+      )}
+    </>
   );
 }
 
@@ -703,11 +719,20 @@ function Empty({
 /** Jump to latest (conversation.md, section 18): while a run goes on, its phrase; else the words. */
 function JumpToLatest({ phrase, onPress }: { phrase: string | null; onPress: () => void }) {
   const { c, scheme } = useTheme();
+  const large = stacked(useWindowDimensions().fontScale);
+  const gutter = large ? S["space-2"] : 0;
   const label = phrase ?? W.jumpToLatest;
   return (
     <View
       pointerEvents="box-none"
-      style={{ position: "absolute", left: 0, right: 0, bottom: 10, alignItems: "center" }}
+      style={{
+        position: "absolute",
+        left: gutter,
+        right: gutter,
+        bottom: 10,
+        flexDirection: "row",
+        justifyContent: "center",
+      }}
     >
       <Pressable
         testID="jump-to-latest"
@@ -717,8 +742,9 @@ function JumpToLatest({ phrase, onPress }: { phrase: string | null; onPress: () 
         style={{
           minHeight: TOUCH.taskRow,
           maxWidth: 380,
+          flexShrink: 1,
           paddingHorizontal: S["space-4"],
-          borderRadius: 999,
+          borderRadius: TOUCH.taskRow / 2,
           justifyContent: "center",
           backgroundColor: c["bg-raised"],
           borderWidth: 1,
@@ -729,7 +755,13 @@ function JumpToLatest({ phrase, onPress }: { phrase: string | null; onPress: () 
           shadowOffset: { width: 0, height: 12 },
         }}
       >
-        <Txt size={S["text-md"]} weight="medium" numberOfLines={1}>
+        <Txt
+          size={S["text-md"]}
+          weight="medium"
+          maxFontSizeMultiplier={HEADER_FONT_SCALE_LIMIT}
+          numberOfLines={large ? undefined : 1}
+          style={{ textAlign: "center" }}
+        >
           {`${label} ↓`}
         </Txt>
       </Pressable>
@@ -1425,6 +1457,9 @@ export function Chat({
           </View>
         )}
         {rows.map((row, index) => {
+          const parentId = (row.kind === "user" || row.kind === "bot") && row.messageId;
+          const count = parentId ? (actions.threads.get(parentId)?.count ?? 0) : 0;
+          const botReplyTo = row.kind === "bot" && row.replyToId;
           const previous = rows[index - 1];
           const next = rows[index + 1];
           const above = inColumn(previous);
@@ -1447,6 +1482,14 @@ export function Chat({
               style={{ marginTop: changes ? 12 : 0 }}
               onLayout={(event) => measure(rowKey(row), event)}
             >
+              {botReplyTo && (
+                <Button
+                  label="View thread"
+                  variant="quiet"
+                  testID="bot-reply-thread"
+                  onPress={() => actions.env?.openThread(botReplyTo)}
+                />
+              )}
               {row.kind === "question" ? (
                 <QuestionCard
                   card={row.card}
@@ -1477,6 +1520,9 @@ export function Chat({
                     files?.drawnOn,
                     files?.canLoad,
                     row.kind === "action" ? cards?.drawn : actions.env?.drawn,
+                    row.kind === "user" &&
+                      row.replyTo?.text === null &&
+                      actions.threads.get(row.replyTo.id)?.parent[0]?.item,
                     above,
                     below,
                     // The status line, again only when what it draws beside its words changes.
@@ -1510,6 +1556,19 @@ export function Chat({
                     />
                   ),
                 )
+              )}
+              {parentId && count > 0 && (
+                <Button
+                  label={replyCount(count)}
+                  hint="Opens the thread"
+                  variant="quiet"
+                  testID="thread-count-link"
+                  style={{
+                    alignSelf: row.kind === "user" ? "flex-end" : "flex-start",
+                    minHeight: TOUCH.taskRow,
+                  }}
+                  onPress={() => actions.env?.openThread(parentId)}
+                />
               )}
             </View>
           );
@@ -1694,8 +1753,11 @@ export function Chat({
             bringTarget();
           }}
         >
-          <View onLayout={(event) => measure(TASK_LINE, event)}>
-            <TaskLine title={task.isMain ? bot.name : task.title} />
+          <View
+            onLayout={(event) => measure(TASK_LINE, event)}
+            style={{ paddingBottom: S["space-2"] }}
+          >
+            <TaskHeading title={task.isMain ? bot.name : task.title} context={task.context} />
           </View>
           {body}
           {setupAsk?.state === "unasked" && (
@@ -1803,6 +1865,7 @@ export function Chat({
         </ScrollView>
       )}
       {actions.sheet}
+      {actions.renderThread(rows)}
     </SafeAreaView>
   );
 

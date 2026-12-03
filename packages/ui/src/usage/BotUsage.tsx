@@ -7,6 +7,7 @@ import type { Bot, Task, UsagePeriod } from "@clawtrate/core";
 import { useEffect, useState, type ComponentProps } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { BotSettings } from "../bots/BotSettings.tsx";
+import { useBotSettingsRequest } from "../bots/settings-request.ts";
 import { BackIcon, ChevronIcon, WarnIcon } from "../icons.tsx";
 import { BudgetPart } from "./Budget.tsx";
 import { settleUsageRequest, useUsageRequest } from "./navigation.ts";
@@ -327,6 +328,19 @@ export function BotSettingsWithUsage(props: BotSettingsProps & { task: Task | nu
   useEffect(() => {
     if (request && request.seq === shown) settleUsageRequest(request);
   }, [request, shown]);
+  // A request for part of this bot's Settings from outside the pane ("Set what it's for", "Change
+  // model", "Change account", "Connect an account"): the Usage page closes, so the tab shows that
+  // part (#1647).
+  const settingsRequest = useBotSettingsRequest();
+  const [cleared, setCleared] = useState(0);
+  if (
+    settingsRequest &&
+    settingsRequest.seq !== cleared &&
+    settingsRequest.botId === props.bot.id
+  ) {
+    setCleared(settingsRequest.seq);
+    setPage(null);
+  }
   const open = page !== null && page.botId === props.bot.id;
   // Back focuses the Usage row or, when Usage opened over another of the tab's pages (Account,
   // say), that page's heading. Other bots' tabs stay mounted out of view, so only a shown one counts.

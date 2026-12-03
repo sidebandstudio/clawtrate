@@ -8,8 +8,10 @@ export type RunState =
   "waiting" | "failed" | "blocked" | "done-with-failures" | "working" | "stopped" | "queued";
 
 export type BotSummary = {
-  /** The task with the latest activity, across all of the bot's tasks. */
+  /** The task with the latest interaction, or reported activity on older rows. */
   latest: Task | null;
+  /** The time used to choose that task and to stamp its preview. */
+  latestAt: number | null;
   /** Any task is unread, other than the one on screen. */
   unread: boolean;
   /**
@@ -56,6 +58,11 @@ const URGENCY: RunState[] = [
   "stopped",
 ];
 
+/** An epoch in milliseconds that the phone can display. */
+function timestamp(value: number | null | undefined): number | null {
+  return typeof value === "number" && value >= 0 && value <= 8_640_000_000_000_000 ? value : null;
+}
+
 /**
  * What a bot's row says about all of its tasks. The three signals are
  * independent, so a folded bot never hides work in an older task.
@@ -68,12 +75,18 @@ export function summarize(
   unreadSeen: SeenMap = seen,
 ): BotSummary {
   let latest: Task | null = null;
+  let latestAt: number | null = null;
   for (const task of tasks) {
-    if (!latest || (task.updatedAt ?? 0) > (latest.updatedAt ?? 0)) latest = task;
+    const at = timestamp(task.lastInteractionAt) ?? timestamp(task.updatedAt);
+    if (!latest || (at ?? -1) > (latestAt ?? -1)) {
+      latest = task;
+      latestAt = at;
+    }
   }
   const states = new Set(tasks.map((task) => taskState(task, seen, onScreenKey)));
   return {
     latest,
+    latestAt,
     unread: tasks.some((task) => task.key !== onScreenKey && isUnread(task, unreadSeen)),
     // Failed and blocked share a place; failed is named first.
     state: URGENCY.find((state) => states.has(state)) ?? null,
@@ -127,16 +140,14 @@ export function waitingWords(tasks: Task[]): string | null {
 /**
  * A bot's time: since it began waiting, while a task waits for the person
  * (conversation.md, section 20); "now" while any of its tasks runs; else its
- * latest activity.
+ * latest interaction.
  */
 export function botTime(tasks: Task[], summary: BotSummary, now: number): string {
   const waiting = tasks
     .filter((task) => task.status === "waiting" && task.waitingSince !== undefined)
     .map((task) => task.waitingSince!);
   if (waiting.length > 0) return rowTime(Math.min(...waiting), now);
-  return tasks.some((task) => task.status === "running")
-    ? "now"
-    : rowTime(summary.latest?.updatedAt ?? null, now);
+  return tasks.some((task) => task.status === "running") ? "now" : rowTime(summary.latestAt, now);
 }
 
 /** A bot's line two: what it waits for, else its latest task's line, else why there is none. */

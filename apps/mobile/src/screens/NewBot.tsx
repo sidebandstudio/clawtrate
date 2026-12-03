@@ -13,7 +13,6 @@ import {
   Pressable,
   ScrollView,
   TextInput,
-  useWindowDimensions,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -34,7 +33,12 @@ import {
 import { Access } from "../components/Access.tsx";
 import { BotJobInput } from "../components/BotJobInput.tsx";
 import { Creature } from "../components/Creature.tsx";
-import { CreaturePicker, PICKER_VARIATION } from "../components/CreaturePicker.tsx";
+import {
+  capturePicture,
+  CreaturePicker,
+  PictureForCapture,
+  PICKER_VARIATION,
+} from "../components/CreaturePicker.tsx";
 import { BackIcon, CheckIcon, CloseIcon } from "../components/icons.tsx";
 import { Button, RoundButton, Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
@@ -53,23 +57,6 @@ import { FONTS, useTheme } from "../theme/index.ts";
 
 const announce = (text: string) =>
   AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
-
-function capturePicture(svg: Svg | null): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (!svg) return reject(new Error(PICTURE_FAILED));
-    // The native module may return without a callback if the view goes away.
-    const timer = setTimeout(() => reject(new Error(PICTURE_FAILED)), 2500);
-    try {
-      svg.toDataURL((base64) => {
-        clearTimeout(timer);
-        resolve(base64 ?? "");
-      });
-    } catch (error) {
-      clearTimeout(timer);
-      reject(error);
-    }
-  });
-}
 
 export function NewBotSheet({
   state,
@@ -110,8 +97,6 @@ function NewBot({
   onCreated: (botId: string, ask?: SetupAsk) => void;
 }) {
   const { c, scheme } = useTheme();
-  const { scale } = useWindowDimensions();
-  const picturePoints = 128 / scale;
   const { send, client, redact } = useRuntime();
   const { accounts, bots, connection } = state;
   const stamp = useOpenedOn(connection);
@@ -338,7 +323,8 @@ function NewBot({
         ? `Checking whether ${redact(creation.name)} was created…`
         : foot.note;
   return (
-    <Modal presentationStyle="fullScreen" visible animationType="slide" onRequestClose={close}>
+    // Keep the React Native root in the window to receive system appearance changes.
+    <Modal presentationStyle="overFullScreen" visible animationType="slide" onRequestClose={close}>
       <SafeAreaView
         testID="new-bot"
         accessibilityViewIsModal
@@ -367,22 +353,7 @@ function NewBot({
           >
             <View style={{ alignItems: "center" }}>
               {onAccount ? (
-                <View
-                  style={{
-                    height: 56,
-                    justifyContent: "center",
-                    transform: [{ scale: 56 / picturePoints }],
-                  }}
-                >
-                  {/* Keep the native bounds at 128 pixels, even when the preview is shown larger. */}
-                  <Creature
-                    choice={picture}
-                    variation={PICKER_VARIATION}
-                    size={picturePoints}
-                    animate={false}
-                    svgRef={svg}
-                  />
-                </View>
+                <PictureForCapture choice={picture} size={56} svg={svg} />
               ) : (
                 <Creature choice={picture} variation={PICKER_VARIATION} size={104} />
               )}

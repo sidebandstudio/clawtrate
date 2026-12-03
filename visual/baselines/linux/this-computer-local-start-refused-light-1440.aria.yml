@@ -10,4 +10,5 @@
     - paragraph: macOS couldn't start the OpenClaw service.
   - button "Try again"
   - button "Look again"
+  - button "Get help"
   - paragraph: Starting OpenClaw

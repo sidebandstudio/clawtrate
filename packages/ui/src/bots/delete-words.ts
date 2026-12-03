@@ -156,7 +156,20 @@ export type ResultView = {
   lines: ResultLine[];
   /** Read the bot list again; it sends nothing. */
   check: boolean;
+  /** Offer Finish removing: the gateway's cleanup is unfinished, and it hasn't been asked again. */
+  finish?: boolean;
+  /** The gateway's own message, behind the "i": the home folder already shortened. */
+  detail?: string;
 };
+
+/** Said while the gateway's cleanup is unfinished and Finish removing may still end it. */
+export const FINISH_LINE = "Finish removing asks the gateway to try once more.";
+/** After Finish removing failed the same way: only a start of OpenClaw finishes it. */
+export const restartLine = (name: string) =>
+  `OpenClaw has to restart to finish removing ${name}. Restart OpenClaw on the gateway's machine; it finishes removing ${name} as it starts.`;
+/** What is left after the gateway removed the bot from its settings and refused the rest. */
+export const conversationsLine = (name: string) =>
+  `The gateway couldn't finish removing ${name}'s stored conversations.`;
 
 /**
  * What the list read after the delete says. It establishes only whether a bot has this id, so a
@@ -187,9 +200,51 @@ const listedLine = (
 export function resultView(name: string, outcome: BotDeleteOutcome): ResultView | null {
   if (outcome.kind === "changed" || outcome.kind === "not-sent" || outcome.kind === "unread")
     return null;
+  if (outcome.kind === "finished")
+    return {
+      title: `${name} was deleted`,
+      tone: null,
+      lines: [
+        {
+          text: outcome.nothingLeft
+            ? `Nothing of ${name} was left on the gateway to remove.`
+            : `The gateway removed what was left of ${name}.`,
+        },
+      ],
+      check: false,
+    };
   const gone = outcome.listed === false;
   const listed = listedLine(name, outcome);
   switch (outcome.kind) {
+    // The gateway took the bot out of its settings and couldn't finish the rest (#1648): the
+    // outcome first, then what is left, then what can still end it. Its own words go behind the "i".
+    case "unfinished": {
+      const lines: ResultLine[] = [];
+      if (outcome.conversations) lines.push({ text: conversationsLine(name), tone: "warn" });
+      for (const each of outcome.failed)
+        lines.push({
+          text: `Couldn't move to the Trash: ${each.path}. ${each.reason}`,
+          tone: "warn",
+        });
+      if (outcome.failedOmitted > 0)
+        lines.push({
+          text: `${outcome.failedOmitted} more ${outcome.failedOmitted === 1 ? "path" : "paths"} couldn't be moved.`,
+          tone: "warn",
+        });
+      // Gone from the list is what the title says; anything else is said.
+      if (!gone) lines.push(listed);
+      const finish = !outcome.again && outcome.listed !== true;
+      if (finish) lines.push({ text: FINISH_LINE });
+      else if (outcome.again) lines.push({ text: restartLine(name), tone: "warn" });
+      return {
+        title: `${name} was deleted`,
+        tone: "warn",
+        lines,
+        check: outcome.listed === null,
+        finish,
+        detail: outcome.detail,
+      };
+    }
     // Whatever failed once the request left: the list, read again, says whether it is listed.
     case "unconfirmed":
       return {
@@ -278,7 +333,8 @@ export function resultView(name: string, outcome: BotDeleteOutcome): ResultView 
  * gateway's own answer, never on a list that merely lacks the bot.
  */
 export const deletedOnClose = (outcome: BotDeleteOutcome): boolean =>
-  outcome.kind === "answered" && outcome.listed === false;
+  ((outcome.kind === "answered" || outcome.kind === "unfinished") && outcome.listed === false) ||
+  outcome.kind === "finished";
 
 /** Why nothing was sent, said over the dialog read again. */
 export function changedLine(name: string, outcome: BotDeleteOutcome): string | null {
@@ -300,3 +356,17 @@ export function changedLine(name: string, outcome: BotDeleteOutcome): string | n
       return `Clawtrate can't remove ${name}'s folder now. Nothing was sent. Check what goes, then delete again.`;
   }
 }
+
+/**
+ * New bot, when the gateway refused the bot because a bot of the same id is still being removed
+ * (#1648): what stands in the way, and what ends it. Trying again changes nothing, so it is never
+ * offered.
+ */
+export const removalPendingLead = (name: string) =>
+  `A bot named ${name} is still being removed from the gateway.`;
+export const removalPendingLine = (name: string) =>
+  `Finish removing it, and Clawtrate creates ${name} once it is gone.`;
+export const FINISH_AND_CREATE = "Finish removing and create";
+/** Finish removing failed the same way: only a start of OpenClaw ends it. */
+export const removalAgainLine = (name: string) =>
+  `The gateway still couldn't finish removing the earlier ${name}. OpenClaw has to restart to finish; restart it on the gateway's machine, then create ${name} again.`;
