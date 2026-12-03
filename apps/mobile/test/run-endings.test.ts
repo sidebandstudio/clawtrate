@@ -451,6 +451,26 @@ describe("#55: how a run ended, in the chat's rows", () => {
     }
   });
 
+  it("F-090: a stopped action run ends with the stop note and one timed line counting its calls", async () => {
+    const { client, gateway, transcript } = await opened([person("u-1", 1, ASK)]);
+    try {
+      frames(gateway, "run-9", [...start, ...readCall("c1"), ...readCall("c2")]);
+      await until(() => transcript().runs[0]?.steps.length === 2);
+      await client.stopRun(KEY, "run-9");
+      frames(
+        gateway,
+        "run-9",
+        [["lifecycle", { phase: "end", endedAt: 13_000, aborted: true }]],
+        6,
+      );
+      await until(() => transcript().runs[0]?.state === "stopped");
+      expect(kinds(transcript()).slice(-2)).toEqual(["ending", "run-line"]);
+      expect(rowOf(transcript(), "run-line")?.text).toBe("Stopped after 12s · 2 actions");
+    } finally {
+      client.stop();
+    }
+  });
+
   it("F-419: a run that completes after Stop was pressed, before it took effect, ends completed, and its note says so", async () => {
     const { client, gateway, transcript } = await opened([person("u-1", 1, ASK)]);
     try {

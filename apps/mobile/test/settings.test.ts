@@ -23,6 +23,7 @@ import {
 } from "../src/presentation/gateway-state.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { GatewaysPage } from "../src/screens/Gateways.tsx";
+import { DetailContext, useConversationDetails } from "../src/conversation-details.ts";
 import { Settings } from "../src/screens/Settings.tsx";
 import { Access } from "../src/components/Access.tsx";
 import { CLEARTEXT_WORDS } from "../src/presentation/connect-words.ts";
@@ -128,21 +129,26 @@ function settings(
   const runtime = { send, redact, saves: createSwitchSaves(send, redact) } as unknown as Runtime;
   function Sheet({ visible, shown }: { visible: boolean; shown: Shown }) {
     const appearance = useBubbleChoice(store);
+    const details = useConversationDetails(store);
     return createElement(
       RuntimeContext.Provider,
       { value: runtime },
       createElement(
         VerticalBarHost.Provider,
         { value: { shape, BarView: NativeBar } },
-        createElement(Settings, {
-          appearance,
-          state: { ...initialState, connection, ...shown },
-          now: 0,
-          visible,
-          onClose,
-          onForget: () => {},
-          onAddGateway: () => {},
-        }),
+        createElement(
+          DetailContext.Provider,
+          { value: details },
+          createElement(Settings, {
+            appearance,
+            state: { ...initialState, connection, ...shown },
+            now: 0,
+            visible,
+            onClose,
+            onForget: () => {},
+            onAddGateway: () => {},
+          }),
+        ),
       ),
     );
   }
@@ -296,6 +302,34 @@ it("F-064: if the device cannot read or save the choice, Appearance keeps Accent
 });
 
 describe("Settings' device switches on iPhone", () => {
+  it("F-423: Show thinking and Show commands are independent device choices, both off on a fresh phone", async () => {
+    const values = new Map<string, string>();
+    const store = {
+      get: (key: string) => values.get(key) ?? null,
+      set: (key: string, value: string) => {
+        values.set(key, value);
+      },
+    };
+    const send = vi.fn();
+    const open = () => settings(send, initialState.connection, null, undefined, store).renderer;
+    let renderer = open();
+    expect(theSwitch(renderer, "Show thinking").props.value).toBe(false);
+    expect(theSwitch(renderer, "Show commands").props.value).toBe(false);
+    await flip(renderer, "Show thinking", true);
+    act(() => renderer.unmount());
+    renderer = open();
+    expect(theSwitch(renderer, "Show thinking").props.value).toBe(true);
+    expect(theSwitch(renderer, "Show commands").props.value).toBe(false);
+    await flip(renderer, "Show commands", true);
+    await flip(renderer, "Show thinking", false);
+    act(() => renderer.unmount());
+    renderer = open();
+    expect(theSwitch(renderer, "Show thinking").props.value).toBe(false);
+    expect(theSwitch(renderer, "Show commands").props.value).toBe(true);
+    expect(send).not.toHaveBeenCalled();
+    act(() => renderer.unmount());
+  });
+
   it("F-562: Settings → Advanced has the switch, found by its role and name, off by default; turning it on asks core to show the gateway's own bot", async () => {
     const send = vi.fn((_command: BridgeCommand) => Promise.resolve());
     const { renderer, show } = settings(send);

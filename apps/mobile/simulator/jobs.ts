@@ -84,6 +84,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-119 F-121 F-122 F-123 F-124 F-125 F-440:", // new, not timed yet, pairs read-only first, after Pip's and Marlow's first runs
   ],
   [
+    "F-423 F-090 F-429:",
     "F-322 F-450:", // with the job's read-only pairing
     "F-091 F-093 F-293 F-429 F-430 F-431:", // new, not timed yet, with the job's pairing
     "F-070 F-071:", // new, not timed yet
@@ -110,6 +111,7 @@ export const PAIRING = "F-002 F-003 F-009:";
  */
 export const OWN_START: readonly string[] = [
   "F-001 F-009 F-263:", // launches the app fresh
+  "F-423 F-090 F-429:", // pairs with write to send the scripted turn
   PAIRING, // starts on the address screen the welcome check leaves
   "on iPhone, a paired gateway that repeats",
   "on iPhone, a bot whose tasks the gateway failed",
