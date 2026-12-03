@@ -124,6 +124,7 @@
     - heading "disk-report.md" [level=3]
     - button "About disk-report.md"
     - button "Find in this file"
+    - button "Compare disk-report.md with another file"
     - button "Download disk-report.md"
     - button "Copy the text of disk-report.md"
     - button "Show in the whole window"

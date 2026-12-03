@@ -77,7 +77,7 @@ import {
   type SendWait,
 } from "../presentation/composer.ts";
 import { ATTACH_WORDS } from "../presentation/attachments.ts";
-import { scrubbedRow } from "../presentation/composer-menus.ts";
+import { scrubbedRow, shownRows } from "../presentation/composer-menus.ts";
 import { NOTICE_WORDS, stopNotices, type Notice } from "../presentation/endings.ts";
 import { OUTBOX_WORDS, spokenState } from "../presentation/outbox.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
@@ -99,7 +99,8 @@ import { Forgotten, type Chip } from "../attached.ts";
 import { bodyOf, named } from "../drafts.ts";
 import type { ReplyTarget } from "../presentation/message-actions.ts";
 import { AttachButton, AttachedFiles, useAttach } from "./Attach.tsx";
-import { ComposerMenu, TokenChip, useMenuRead, type Outside } from "./ComposerMenu.tsx";
+import { useComposerSkill } from "./useComposerSkill.ts";
+import { ComposerMenu, SkillLine, TokenChip, useMenuRead, type Outside } from "./ComposerMenu.tsx";
 import { ArrowUpIcon, CloseIcon } from "./icons.tsx";
 import { Button, Txt } from "./ui.tsx";
 
@@ -188,7 +189,10 @@ export function Composer({
   transcript: Transcript | undefined;
   connected: boolean;
   /** The connection: whose gateway its draft belongs to (`Drafts.place`), and what it may send. */
-  connection: Pick<ConnectionState, "gatewayId" | "target" | "sendLimits">;
+  connection: Pick<
+    ConnectionState,
+    "gatewayId" | "target" | "sendLimits" | "hello" | "status" | "canWrite"
+  >;
   /** The gateway the screen was opened on (`useOpenedOn`): the one its messages go to. */
   opened: GatewayStamp;
   /** Why Send waits, or null when it goes (`sendWait`). */
@@ -228,7 +232,9 @@ export function Composer({
   // The skill or command chosen from "/", kept with the words (`drafts.ts`).
   const chip = useSyncExternalStore(drafts.subscribe, () => drafts.chip(draftKey));
   // As the screen and VoiceOver have it (`scrubbedRow`).
-  const chipShown = chip && scrubbedRow(chip, redact);
+  const skill = useComposerSkill(taskKey, draftKey, opened, connection);
+  const visibleChip = chip ?? skill.pendingChip;
+  const chipShown = visibleChip && scrubbedRow(visibleChip, redact);
   const setText = (next: string) => drafts.set(draftKey, next);
   const [focused, setFocused] = useState(false);
   const [notice, setNotice] = useState<{ title: string; reason: string } | null>(null);
@@ -278,7 +284,7 @@ export function Composer({
   // How tall the attached files are, while any show: the "/" and "@" menus leave them room.
   const [filesHeight, setFilesHeight] = useState(0);
   const filesShown = attach.view.rows.length > 0 || attach.line !== null;
-  const hasContent = text.trim() !== "" || attach.count > 0 || chip !== null;
+  const hasContent = text.trim() !== "" || attach.count > 0 || visibleChip !== null;
   // Files go only into a named gateway's draft: one named later doesn't take them along.
   const attaches = taskKey !== null && named(draftKey);
   // What VoiceOver last said of each message sent from here, until it is Sent or taken away. A
@@ -312,7 +318,7 @@ export function Composer({
     if (!replyToId && !focusAt) return;
     field.current?.focus();
     if (field.current) AccessibilityInfo.sendAccessibilityEvent(field.current, "focus");
-  }, [replyToId, focusAt]);
+  }, [replyToId, quote, focusAt]);
 
   // The "/" and "@" menus (F-071, F-070): what the words before the caret open (`menuAt`), only
   // for a gateway that has named itself, so a list or a chip never lands under a name it may not
@@ -326,10 +332,10 @@ export function Composer({
       : null;
   const typed =
     focused && !closed && caret !== null && named(draftKey) && sameStamp(opened, connection)
-      ? menuAt(text.slice(0, caret), chip !== null)
+      ? menuAt(text.slice(0, caret), visibleChip !== null)
       : null;
   const at = typed && (typed.trigger === "@" || taskKey !== null) ? typed : null;
-  const menu = useMenuRead(taskKey, draftKey, at?.trigger ?? null);
+  const menu = useMenuRead(taskKey, draftKey, at?.trigger ?? null, skill.hello, skill.writes);
   useEffect(() => outside?.subscribe(() => setClosed(true)), [outside]);
   // Where the caret goes once the field shows the text a choice set.
   const caretAt = useRef<number | null>(null);
@@ -338,12 +344,15 @@ export function Composer({
     field.current?.setSelection(caretAt.current, caretAt.current);
     caretAt.current = null;
   });
-  const choose = (row: MenuRow) => {
-    if (at === null || caret === null) return;
+  const choose = (picked: MenuRow) => {
+    // The host may have learned a credential since this row was drawn.
+    const [row] = shownRows([picked], "", redact);
+    if (!row || at === null || caret === null || !skill.available(row)) return;
+    if (row.attach && !skill.choose(row)) return;
     const chosen = chosenText(text, at, caret, row);
     const next = chosen.caret ?? 0;
     // The words and the chip in one store change.
-    drafts.set(draftKey, chosen.text, chosen.caret === null ? row : undefined);
+    drafts.set(draftKey, chosen.text, chosen.caret === null && !row.attach ? row : undefined);
     setSelection({ start: next, end: next });
     caretAt.current = next;
     say(MENU_WORDS.added(row));
@@ -351,7 +360,8 @@ export function Composer({
   };
   const removeChip = () => {
     if (!chipShown) return;
-    drafts.setChip(draftKey, null);
+    if (skill.pendingChip) skill.removePending();
+    if (chip) drafts.setChip(draftKey, null);
     say(MENU_WORDS.removed(chipShown));
     field.current?.focus();
   };
@@ -419,8 +429,11 @@ export function Composer({
     !!currentRun(transcript) &&
     isStopNow(text);
   /** Send, as it says now, or as `as` says: an idle sheet's Send is a Send. */
+  const sendReason = skill.pendingChip
+    ? "Waiting for the gateway to confirm the skill change."
+    : attach.view.sendReason;
   const submit = (as: SendAs = pressedAs) => {
-    if (!hasContent || sending.current || attach.view.sendReason !== null) return;
+    if (!hasContent || sending.current || sendReason !== null) return;
     setClosed(true);
     if (wait !== null) {
       setAsked({ key: draftKey, text, replyTo, quote, files: attach.chips, chip, stopNow, as });
@@ -538,6 +551,7 @@ export function Composer({
       released.quote === quote &&
       released.files === attach.chips &&
       released.chip === chip &&
+      !skill.pendingChip &&
       attach.view.sendReason === null &&
       !sending.current &&
       !released.stopNow &&
@@ -553,7 +567,7 @@ export function Composer({
    * takes none, so the menu doesn't offer it with files.
    */
   const startNewTask = async () => {
-    if (!hasContent || sending.current || attach.count > 0) return;
+    if (!hasContent || sending.current || skill.pendingChip || attach.count > 0) return;
     if (wait !== null) return setNotice({ title: M.notStarted, reason: W[wait] });
     sending.current = true;
     setClosed(true);
@@ -694,6 +708,14 @@ export function Composer({
       if (item) pick(item.choice);
     },
   };
+  const skillCommand = skill.state?.insert;
+  const skillQueued =
+    !!skillCommand &&
+    transcript?.outbox.some(
+      (message) =>
+        !["sent", "handled", "cancelled"].includes(message.status) &&
+        (message.text === skillCommand || message.text.startsWith(skillCommand + " ")),
+    );
   const showMode = view.modeWord !== null && hasContent && items.length > 0;
 
   return (
@@ -794,11 +816,21 @@ export function Composer({
           )}
         </View>
       )}
+      {skill.state && (
+        <SkillLine
+          state={skill.state}
+          undo={() => {
+            if (!sending.current && !skillQueued) skill.undo();
+          }}
+          undoDisabled={!!skillQueued}
+          dismiss={skill.dismiss}
+        />
+      )}
       {at && (
         <ComposerMenu
           trigger={at.trigger}
           query={at.query}
-          rows={menu.rows}
+          rows={menu.rows?.filter(skill.available) ?? null}
           error={menu.error}
           onChoose={choose}
           onRetry={menu.retry}
@@ -929,13 +961,11 @@ export function Composer({
             testID="send"
             label={sendName(view.mode)}
             fill="bg-inverse"
-            disabled={attach.view.sendReason}
+            disabled={sendReason}
             onPress={() => submit()}
             menu={items.length > 0 ? sendMenuOf : null}
           >
-            <ArrowUpIcon
-              color={c[attach.view.sendReason === null ? "text-inverse" : "text-faint"]}
-            />
+            <ArrowUpIcon color={c[sendReason === null ? "text-inverse" : "text-faint"]} />
           </Round>
         )}
       </View>

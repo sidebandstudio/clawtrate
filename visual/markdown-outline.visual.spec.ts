@@ -216,6 +216,11 @@ for (const [size, wide] of [
 const HEAD_ACTIONS = [
   { id: "outline", button: "Outline", item: "Outline" },
   { id: "find", button: "Find in this file", item: "Find in this file" },
+  {
+    id: "compare",
+    button: "Compare garden-plan.md with another file",
+    item: "Compare with…",
+  },
   { id: "download", button: "Download garden-plan.md", item: "Download" },
   { id: "copy", button: "Copy the text of garden-plan.md", item: "Copy text" },
 ];
@@ -228,7 +233,7 @@ for (const [size, wide] of [
   test.describe(`markdown outline fold ${size.name}`, () => {
     test.use({ ...contextFor(size, "dark"), reducedMotion: "reduce" });
 
-    test("F-632: Outline and Find fold into More by the head's own order: Copy, Download, Outline, then Find", async ({
+    test("F-632: Outline and Find fold into More by the head's own order: Copy, Download, Compare, Outline, then Find", async ({
       page,
     }) => {
       await open(page);
@@ -260,9 +265,9 @@ for (const [size, wide] of [
           "item",
         ),
       );
-      // Outline folds before Find, and only after Copy and Download.
+      // Outline folds before Find, and only after Copy, Download and Compare.
       if (expected.folded.includes("outline"))
-        expect(expected.folded.slice(0, 3)).toEqual(["copy", "download", "outline"]);
+        expect(expected.folded.slice(0, 4)).toEqual(["copy", "download", "compare", "outline"]);
       expect(expected.folded.indexOf("find")).toBe(
         expected.folded.includes("find") ? expected.folded.length - 1 : -1,
       );
@@ -517,6 +522,7 @@ test.describe("markdown outline behaviour", () => {
       "About garden-plan.md",
       "Outline",
       "Find in this file",
+      "Compare garden-plan.md with another file",
       "Download garden-plan.md",
       "Copy the text of garden-plan.md",
       "Show in the whole window",

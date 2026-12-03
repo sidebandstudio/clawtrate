@@ -82,8 +82,8 @@
     - heading "trip-notes.txt" [level=3]
     - button "About trip-notes.txt"
     - button "Find in this file"
-    - button "Download trip-notes.txt"
-    - button "Copy the text of trip-notes.txt"
+    - button "Compare trip-notes.txt with another file"
+    - button "More actions"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"

@@ -33,7 +33,7 @@
     - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
     - button "Save route.csv": Save
     - status
-    - paragraph: Send the trail report, the crew rota and last month's minutes.
+    - paragraph: Send the trail report, the crew rota, last month's minutes and the site notes.
     - toolbar "Message actions":
       - button "More"
     - paragraph: Here they are.
@@ -45,6 +45,9 @@
     - status
     - button "old-minutes.docx, Word document, 41 B. Open in the Work pane.": old-minutes.docx Word document · 41 B
     - button "Save old-minutes.docx": Save
+    - status
+    - button "site-notes.docx, Word document, 5.1 KB. Open in the Work pane.": site-notes.docx Word document · 5.1 KB
+    - button "Save site-notes.docx": Save
     - status
     - toolbar "Message actions":
       - button "More"
@@ -74,7 +77,7 @@
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
-    - text: File 6 of 7
+    - text: File 6 of 8
     - button "Next file"
     - paragraph: Tracked changes are shown as accepted. This preview leaves out its comments, text boxes and charts.
     - heading "Crew rota for June" [level=1]
