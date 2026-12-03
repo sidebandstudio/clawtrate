@@ -6467,11 +6467,34 @@ describe("the iOS app", () => {
       tap(task),
       waitFor({ id: "composer-field" }, 60_000),
     ]);
-    await answered("thought-send", key, [
+    await steps("thought-send", [
       typeInto("composer-field", "#slow 1"),
       waitFor({ id: "send" }),
       tap({ id: "send" }),
-      waitFor({ text: lit("Done.") }, 180_000),
+      { swipe: { start: "50%,35%", end: "50%,70%", duration: 450 } },
+    ]);
+    const reader = await operator("Thought check", ["operator.read"]);
+    onTestFinished(() => reader.close());
+    const answer = await until(
+      "the scripted reply in this task's gateway history",
+      async () => {
+        const { messages } = await reader.request<{
+          messages: Array<{ role: string; content?: Array<{ type: string; text?: string }> }>;
+        }>("chat.history", { sessionKey: key, limit: 10 });
+        return messages.find(
+          (row) =>
+            row.role === "assistant" &&
+            Array.isArray(row.content) &&
+            row.content.some((block) => block.type === "text" && block.text?.endsWith("Done.")),
+        );
+      },
+      360_000,
+    );
+    expect(answer.content).toEqual(
+      expect.arrayContaining([expect.objectContaining({ type: "thinking", thinking })]),
+    );
+    await answered("thought-reply", key, [
+      waitFor({ id: "turn-bot" }, 120_000),
       waitGone({ id: "running" }, 90_000),
       scrollTo(line, "UP"),
       still,
