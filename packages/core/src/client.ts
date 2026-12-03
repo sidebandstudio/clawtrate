@@ -93,6 +93,8 @@ import {
   type DefaultsBackupEdit,
   type ModelList,
   type ModelRefresh,
+  type ModelRef,
+  modelEfforts,
   type OrderClear,
   parseModelRef,
 } from "./accounts.ts";
@@ -11041,6 +11043,19 @@ export class ClawtrateClient {
     return this.profileRead(botId, stamp, async () =>
       profileSettings(await this.request("config.get", {}), botId),
     );
+  }
+
+  readProfileEfforts(botId: string, stamp: GatewayStamp, ref: ModelRef): Promise<string[]> {
+    return this.profileRead(botId, stamp, async () => {
+      // The level belongs to the model. authProfileId selects a personal account and
+      // cannot name the shared account in a bot's configured model.
+      const answer = await this.request("models.list", {
+        agentId: botId,
+        provider: ref.provider,
+        includeDetails: true,
+      });
+      return modelEfforts(answer, ref.provider, ref.model);
+    });
   }
 
   readProfileInstruction(botId: string, stamp: GatewayStamp, name: InstructionFile) {
