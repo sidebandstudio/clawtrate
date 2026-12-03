@@ -6,7 +6,7 @@
 
 Your OpenClaw agents, orchestrated.
 
-Clawtrate is a free, open-source desktop app for [OpenClaw](https://github.com/openclaw/openclaw). It sets up a local OpenClaw gateway on your Mac or connects to a gateway you already run. Your bots live in a sidebar, with tasks under each bot, the conversation in the middle and the Work pane beside it. A run's actions sit behind one line under each reply and open to plain-words cards, while approvals, questions and messages to other bots stay in view.
+Clawtrate is a free, open-source desktop app for [OpenClaw](https://github.com/openclaw/openclaw). It sets up a local OpenClaw gateway on your Mac or connects to a gateway you already run. Your bots live in a sidebar, with tasks under each bot, the conversation in the middle and the Work pane beside it. A run's actions sit behind one line at the end of the run and open to plain-words cards, while approvals, questions and messages to other bots stay in view.
 
 Read the [Clawtrate docs](https://clawtrate.dev/docs/) for setup, everyday use and troubleshooting. Clawtrate is an independent project and is not affiliated with OpenClaw.
 
@@ -24,7 +24,7 @@ Or run the installer script:
 curl -fsSL https://clawtrate.dev/install.sh | sh
 ```
 
-Choose **This computer** and **Set up OpenClaw here**, then approve the native confirmation to install OpenClaw in its own `clawtrate` profile and connect this Mac. If OpenClaw is already running on your Mac, Clawtrate verifies your local settings and offers **Connect** on the first screen. A gateway that has not seen this Mac asks for approval once. For another computer, choose **Advanced** with its WebSocket address and pairing token, or choose **Have a setup code?** with a limited setup code. You bring your own model provider account.
+Choose **This computer** and **Set up OpenClaw here**, then approve the native confirmation to install OpenClaw in its own `clawtrate` profile and connect this Mac. If OpenClaw is already running on your Mac, Clawtrate verifies your local settings and offers **Connect** on the first screen. A new device can pair by itself when the gateway allows it, and Clawtrate opens "Approve this device" only when the gateway leaves pairing pending. For another computer, choose **Advanced** with its WebSocket address and pairing token, or choose **Have a setup code?** with a limited setup code. You bring your own model provider account.
 
 In **Settings** → **Updates**, choose **Check for Updates**, **Download** and **Restart to Update** to install verified Beta builds. Beta is the only update track in this release. Windows builds are not published yet, and the iPhone app is still in development in `apps/mobile` with no public release yet.
 
@@ -37,7 +37,7 @@ In **Settings** → **Updates**, choose **Check for Updates**, **Download** and 
 - Organize bots in the sidebar with unread indicators, pins, named sections, sorting and hiding.
 - Start, rename, pin, archive, restore and delete tasks under each bot, or send a draft into a new task.
 - Send messages, stream replies, steer or stop a running turn, queue follow-ups and hold messages while a card waits.
-- Inspect plain-words action cards under each reply, and turn on **Show commands** or **Show thinking** in **Settings** → **Advanced**.
+- Inspect plain-words action cards at the end of each run, and turn on **Show commands** or **Show thinking** in **Settings** → **Advanced**.
 - Answer approval requests, save standing approval rules where supported, and answer bot questions in chat.
 - Follow bot-to-bot exchanges and gateway-reported T3 Code calls in chat, and save a T3 Code **MCP URL** in gateway settings.
 - Browse task and workspace files in the Work pane, read documents and media, compare text files and quote passages into chat.
@@ -67,7 +67,7 @@ The plan lives in [docs/roadmap.md](docs/roadmap.md), and every part of it has a
 
 ## Run from a checkout
 
-You need Node.js 26, pnpm 11 and, for anything that talks to a gateway, the OpenClaw CLI `openclaw`, version 2026.10.6, on your `PATH`. Version 2026.10.6 is the checkout development baseline, separate from the packaged Mac app's bundled OpenClaw 2026.11.13 install.
+You need Node.js 26, pnpm 11 and, for anything that talks to a gateway, the OpenClaw CLI `openclaw`, version 2026.10.6, on your `PATH`. Version 2026.10.6 is the checkout development baseline, separate from OpenClaw 2026.11.13, which the packaged Mac app's built-in setup downloads when you run it.
 
 ```bash
 pnpm install
