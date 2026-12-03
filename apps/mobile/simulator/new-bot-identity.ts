@@ -195,7 +195,7 @@ export async function checkNewBotIdentity(
   await shoot("identity-first-reply");
   expect(sends).toEqual([expect.any(String)]);
   expect((await reader.terminal(String(sends[0]))).state).toBe("final");
-  const given = await firstReport(reader, key, false);
+  // Read the workspace before the operator sends any command into this conversation.
   expect((await file(reader, id, "BOOTSTRAP.md")).missing).toBe(true);
   expect((await file(reader, id, "IDENTITY.md")).content).toBe(saved);
   expect(await identity(reader)).toEqual(original);
@@ -208,6 +208,7 @@ export async function checkNewBotIdentity(
       expect(jobOf(kept ?? "")).toBe(job);
     } else expect(kept).toBe(original);
   }
+  const given = await firstReport(reader, key, false);
   expect(creates).toBe(1);
   expect(writes).toBe(2);
   const plainKey = `agent:${plain.agentId}:main`;
