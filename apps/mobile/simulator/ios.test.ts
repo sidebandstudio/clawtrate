@@ -4147,6 +4147,16 @@ describe("the iOS app", () => {
     const value = (text: string) => ({ id: "profile-effort-value", text });
     const change = { id: "profile-change-effort" };
     const high = { id: "profile-effort-choice", text: "High" };
+    // The model is already in the roster. Scrolling to Change while settings load can
+    // carry the model above the fixed header before the change button appears.
+    const showModel = {
+      scrollUntilVisible: {
+        element: { text: lit("scripted/dev-1") },
+        direction: "DOWN",
+        timeout: 30_000,
+        centerElement: true,
+      },
+    };
     try {
       const phone = await pairWritingPhone(front.url);
       await steps("effort-profile", [
@@ -4154,8 +4164,8 @@ describe("the iOS app", () => {
         ...tapUntilShown({ id: `bot-${agentId}` }, { id: "conversation-tasks" }, "Open Laurel"),
         tap({ id: "conversation-tasks" }),
         tap({ id: "bot-name", text: name }),
-        scrollTo(value("Low"), "DOWN"),
-        see("scripted/dev-1"),
+        showModel,
+        waitFor(value("Low")),
         notSee(change),
         notSee({ id: "profile-effort-choice" }),
         scrollTo({ id: "bot-job-access-ask" }, "UP"),
@@ -4169,9 +4179,9 @@ describe("the iOS app", () => {
       devGateway("approve");
       await steps("effort-admin", [
         scrollTo({ id: "profile-edit" }, "UP", 120_000),
-        scrollTo(change, "DOWN"),
-        see("scripted/dev-1"),
-        see(value("Low")),
+        showModel,
+        waitFor(value("Low")),
+        waitFor(change),
       ]);
       await shoot("profile-effort-admin");
       await steps("effort-choices", [tap(change), scrollTo(high, "DOWN"), still]);
@@ -4202,9 +4212,9 @@ describe("the iOS app", () => {
         tap({ id: "back", text: lit("Back to Laurel's tasks") }),
         waitFor({ id: `bot-tasks-${agentId}` }),
         tap({ id: "bot-name", text: name }),
-        scrollTo(change, "DOWN"),
-        see("scripted/dev-1"),
-        see(value("High")),
+        showModel,
+        waitFor(value("High")),
+        waitFor(change),
       ]);
       await shoot("profile-effort-saved");
       expect(writes).toEqual([{ agents: { entries: { [agentId]: { thinkingDefault: "high" } } } }]);
