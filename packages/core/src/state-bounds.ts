@@ -209,6 +209,10 @@ import { MAX_JUDGED_RUNS, MAX_NEW_BOT_LINES, type NewBotLine } from "./bot-reque
  * no control character left to escape (`cleanJob`), quoted.
  */
 export const MAX_NEW_BOT_JOB_CHARS = 1_024;
+/** The address a person gives to connect T3 Code to the gateway (`t3-code.ts`); never kept in state. */
+export const MAX_T3_ADDRESS_CHARS = 2_048;
+/** The settings' hash Clawtrate's T3 Code receipt holds (`t3-code.ts`); a longer one is no receipt. */
+export const MAX_T3_HASH_CHARS = 256;
 import type {
   Bot,
   ClawtrateState,
@@ -877,6 +881,8 @@ export const TRANSCRIPT: Bound = flagged<Transcript>()({
   }),
   error: text(MAX_MESSAGE_LINE_CHARS),
   hasMore: FLAG,
+  startsInRun: FLAG,
+  earlierLimit: FLAG,
   listedAs: object<ListedRow>()(listedRow),
   live: object<NonNullable<Transcript["live"]>>()({ runId: ID, text: text(MAX_RUN_TEXT_CHARS) }),
   linkedRuns: map(MAX_LINKED_RUNS, MAX_ID_CHARS, linkedRun),

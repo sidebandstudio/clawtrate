@@ -24,6 +24,7 @@ import { historyStamps } from "./bot-files.ts";
 import { PHONE_CLIENT } from "./client-options.ts";
 import { createDrafts, type Drafts } from "./drafts.ts";
 import { manageGateways, type Gateways } from "./gateways.ts";
+import { createInlinePictures } from "./inline-pictures.ts";
 import { countedHolds } from "./holds.ts";
 import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
 import { createIosHost, type IosHost } from "./host/index.ts";
@@ -45,6 +46,8 @@ export type ProfilePictureSave = {
 };
 
 export type Runtime = {
+  /** Gateway and task keys with a Show all read still in flight, even after its sheet closes. */
+  threadReads: Store<readonly string[]>;
   profilePictures: Store<readonly ProfilePictureSave[]>;
   client: ClawtrateClient;
   gateways: Gateways;
@@ -65,6 +68,7 @@ export type Runtime = {
   /** Offer a file in the system's share sheet (`host/share.ts`). */
   shareFile: ShareFile;
   previews: DocumentPreviews;
+  inlinePictures: ReturnType<typeof createInlinePictures>;
   /** The device switches' saves, kept while the app runs (`switch-saves.ts`). */
   saves: SwitchSaves;
   /** Unsent drafts, per task on each gateway, kept across launches (`drafts.ts`). */
@@ -180,7 +184,22 @@ export function startRuntime(): Runtime {
     drafts.reload,
   );
   client.store.subscribe(gateways.observe);
+  const inlinePictures = createInlinePictures();
+  let previous = client.store.get().connection;
+  client.store.subscribe(() => {
+    const connection = client.store.get().connection;
+    if (
+      previous.target !== connection.target ||
+      previous.gatewayId !== connection.gatewayId ||
+      previous.connectedAt !== connection.connectedAt ||
+      previous.status !== connection.status
+    )
+      inlinePictures.clear();
+    previous = connection;
+  });
   runtime = {
+    threadReads: createStore<readonly string[]>([]),
+    inlinePictures,
     profilePictures,
     client,
     gateways,

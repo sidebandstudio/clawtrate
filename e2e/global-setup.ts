@@ -378,13 +378,15 @@ export default async function globalSetup() {
     await startInstance(sentinel, "--no-seed");
     process.env.CLAWTRATE_E2E_OTHERS = JSON.stringify(runningOthers([name], [sentinel]));
     // Every start is a fresh, seeded gateway.
-    // With the stand-in image provider, for the pictures a bot makes (e2e/ui-pictures.spec.ts).
+    // With the stand-in image provider, for the pictures a bot makes (e2e/ui-pictures.spec.ts),
+    // and the T3 Code stand-in, for the Messaged T3 Code card (e2e/ui-cards.spec.ts).
     await startInstance(
       name,
       "--with-plugin",
       "clawtrate-memory",
       "--with-images",
       "--with-message-tool",
+      "--with-t3-code",
     );
     const mine = listInstances().find((row) => row.name === name);
     if (!mine?.gatewayRunning) throw new Error(`instance ${name} is not running`);

@@ -18,6 +18,8 @@ import { describe, expect, it } from "vitest";
 import { addressAttemptInProgress, addressSubmission } from "../src/address.ts";
 import { homeModel, keptAfterOpening, taskRows } from "../src/lists.ts";
 import { back, connectView, current, HOME, inShell, keptMismatch } from "../src/navigation.ts";
+import { pairingLede, setupSteps } from "../src/presentation/connect-words.ts";
+import { stripFor, stripText } from "../src/presentation/strip.ts";
 import { gatewayActions, gatewayState, pairingNote } from "../src/presentation/gateway-state.ts";
 import { chatRows, runningWords } from "../src/transcript.ts";
 
@@ -67,6 +69,26 @@ describe("submitting the iPhone gateway address", () => {
 });
 
 describe("iPhone gateway settings", () => {
+  it("F-526: reconnect lines use the name and pairing keeps the safe address beside it", () => {
+    const connection = {
+      ...initialState.connection,
+      gatewayName: "Print studio",
+      gatewayUrl: "wss://studio.example.test/work/?ticket=hidden",
+      status: "reconnecting" as const,
+    };
+    const gateway = "Print studio (wss://studio.example.test/work)";
+    expect(setupSteps(connection, false)[0]?.label).toBe(`Connecting to ${gateway}`);
+    expect(pairingLede(connection.gatewayUrl, true, connection.gatewayName)).toContain(
+      `${gateway} requires approval`,
+    );
+    const retry = stripFor({ ...initialState, connection }, "dropped", null)!;
+    expect(stripText(retry, 4)).toBe("Reconnecting to Print studio in 4s");
+    expect(
+      stripFor({ ...initialState, connection: { ...connection, status: "error" } }, "dropped", null)
+        ?.text,
+    ).toBe("Can't reach Print studio");
+  });
+
   it("shows a saved pairing only when the connection has confirmed one", () => {
     const closed = {
       ...initialState.connection,
@@ -577,7 +599,7 @@ describe("the iPhone chat's rows", () => {
       LIVE,
     );
     expect(rows.slice(-2)).toEqual([
-      { kind: "bot", id: "live:run-1", text: "Half a reply" },
+      { kind: "bot", id: "live:run-1", text: "Half a reply", streaming: true },
       {
         kind: "running",
         id: "running",
