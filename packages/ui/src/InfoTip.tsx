@@ -45,11 +45,17 @@ const useOpenId = () =>
 export function InfoTip({
   id,
   about,
+  describes = true,
 }: {
   /** The card's id: the control's `aria-describedby` names it too. */
   id: string;
   /** The setting's name, for the button: "About <name>". */
   about: string;
+  /**
+   * The button is described by its card even while it is closed. False for a card whose text is
+   * only for someone who opens it: closed, the button is its label alone.
+   */
+  describes?: boolean;
 }) {
   const [pinned, setPinned] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -76,7 +82,9 @@ export function InfoTip({
     if (!wanted && openId === id) setOpenId(null);
   }, [wanted, id]);
   // While its card is open: Escape, wherever focus is, puts away only the card (not the dialog
-  // or form around it); a press anywhere but the "i" puts it away too.
+  // or form around it); a press anywhere but the "i" puts it away too, once the press has ended: a
+  // card in the flow that closed as the press began would move the control under it away from
+  // the press, and the press would land on nothing.
   useEffect(() => {
     if (!open) return;
     const key = (event: KeyboardEvent) => {
@@ -85,14 +93,14 @@ export function InfoTip({
       event.stopPropagation();
       putAway();
     };
-    const away = (event: PointerEvent) => {
+    const away = (event: MouseEvent) => {
       if (!root.current?.contains(event.target as Node)) putAway();
     };
     document.addEventListener("keydown", key, true);
-    document.addEventListener("pointerdown", away);
+    document.addEventListener("click", away);
     return () => {
       document.removeEventListener("keydown", key, true);
-      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("click", away);
     };
   }, [open]);
   useEffect(
@@ -130,7 +138,7 @@ export function InfoTip({
       aria-label={`About ${about}`}
       aria-expanded={open}
       aria-controls={id}
-      aria-describedby={id}
+      aria-describedby={describes ? id : undefined}
       data-testid={`${id}-i`}
       onPointerEnter={enter}
       onPointerLeave={exit}
@@ -159,11 +167,23 @@ export function InfoTip({
   );
 }
 
-/** A setting's explanation, right after its row: shown while its "i" (`InfoTip`) is open. */
-export function InfoCard({ id, children }: { id: string; children: ReactNode }) {
+/**
+ * A setting's explanation, right after its row: shown while its "i" (`InfoTip`) is open. `block`
+ * holds more than a sentence (a facts list), so it is a `div` rather than a paragraph.
+ */
+export function InfoCard({
+  id,
+  children,
+  block = false,
+}: {
+  id: string;
+  children: ReactNode;
+  block?: boolean;
+}) {
   const open = useOpenId() === id;
+  const Tag = block ? "div" : "p";
   return (
-    <p
+    <Tag
       className="info-tip-card"
       id={id}
       role="note"
@@ -172,6 +192,6 @@ export function InfoCard({ id, children }: { id: string; children: ReactNode }) 
       onPointerLeave={(event) => hovers.get(id)?.exit(event)}
     >
       {children}
-    </p>
+    </Tag>
   );
 }

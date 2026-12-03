@@ -57,7 +57,7 @@ describe("Settings › OpenClaw", () => {
       expect(findIn(row[1], query) ?? findIn(row[2], query)).not.toBeNull();
   });
 
-  it("opens straight on Models, with its heading and no tabs while Models is the only part", () => {
+  it("opens on Models, with its heading, under the parts' tabs now that there are two", () => {
     function Section(): ReactNode {
       const view = useOpenClawSection({
         accounts: { ...initialAccountsState, status: "ready" },
@@ -72,7 +72,8 @@ describe("Settings › OpenClaw", () => {
     const html = render(createElement(Section));
     expect(OPENCLAW_SECTION_NAME).toBe("OpenClaw");
     expect(html).toContain("<h3>OpenClaw</h3>");
-    expect(html).not.toContain('role="tablist"');
+    expect(html).toContain('role="tablist"');
+    expect(html).toMatch(/aria-selected="true"[^>]*>Models<\/button>/);
     expect(html).not.toContain("coming soon");
   });
 

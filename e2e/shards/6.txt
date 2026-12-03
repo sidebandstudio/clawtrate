@@ -1,0 +1,8 @@
+# CI's sixth e2e shard: see 1.txt. It also runs every spec file that no list names.
+scenarios.spec.ts
+bot-voice.spec.ts
+usage-budgets.spec.ts
+gateway-bot.spec.ts
+quiet-answer.spec.ts
+device-approval.spec.ts
+search.spec.ts

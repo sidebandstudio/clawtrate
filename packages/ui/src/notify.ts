@@ -1,0 +1,154 @@
+// The interface's side of system notifications (docs/design/notifications.md): the host's
+// switches and the system's answer, the "i" words of a bot's Notifications row, and what a chosen
+// notification opens.
+
+import {
+  MAX_TASK_NOTIFY_CHOICES,
+  type ClawtrateState,
+  type ClockTime,
+  type ConnectionState,
+  type DesktopNotifications,
+  type NoticeTarget,
+  type NotificationsSnapshot,
+  type NotifyTask,
+  type ReadStamp,
+  type Task,
+  type TaskNotify,
+} from "@clawtrate/core";
+import { useEffect, useState } from "react";
+import { liveRead } from "./TaskModel.tsx";
+
+/** The host's switches and the system's answer, once read; null before, and where there are none. */
+export function useNotificationsSnapshot(
+  host: DesktopNotifications | undefined,
+): NotificationsSnapshot | null {
+  const [snapshot, setSnapshot] = useState<NotificationsSnapshot | null>(null);
+  useEffect(() => {
+    if (!host) return;
+    let live = true;
+    const stop = host.subscribe((next) => setSnapshot(next));
+    void host.get().then(
+      (read) => {
+        if (live) setSnapshot(read);
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [host]);
+  return host ? snapshot : null;
+}
+
+/** Where the system's own switch for Clawtrate is. */
+const SYSTEM_PLACE: Record<NotificationsSnapshot["platform"], string> = {
+  darwin: "in System Settings › Notifications › Clawtrate",
+  win32: "in Settings › System › Notifications › Clawtrate",
+  other: "in your system's settings",
+};
+
+/** What the "i" beside a bot's Notifications switch says. */
+export function notificationsNote(snapshot: Pick<NotificationsSnapshot, "system" | "platform">) {
+  const kept = "Kept on this device.";
+  return snapshot.system === "off"
+    ? `Your system has notifications off for Clawtrate. Turn them on ${SYSTEM_PLACE[snapshot.platform]}. ${kept}`
+    : kept;
+}
+
+/** What the "i" beside quiet hours says. */
+export const QUIET_HOURS_NOTE =
+  "No notifications from the start to the end time, by this device's clock. Kept on this device.";
+
+/** What the "i" beside a task's own Notifications says. */
+export const TASK_NOTIFY_NOTE = "For this task only. Quiet hours still apply. Kept on this device.";
+
+/** A change of quiet hours or of a task's own setting the host didn't keep. */
+export const NOT_KEPT = "Couldn't keep this on this device.";
+
+/** A task's own setting refused at the bound. */
+export const TASK_CHOICES_FULL = `Only ${MAX_TASK_NOTIFY_CHOICES} tasks can have their own notification setting on this device.`;
+
+/** A time as a time field shows it: "08:00". */
+export function clockText(time: ClockTime): string {
+  return `${String(time.hour).padStart(2, "0")}:${String(time.minute).padStart(2, "0")}`;
+}
+
+/** A time field's value as a time, or null while it isn't a whole one. */
+export function parseClockText(text: string): ClockTime | null {
+  const match = /^(\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/.exec(text);
+  if (!match) return null;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  return hour <= 23 && minute <= 59 ? { hour, minute } : null;
+}
+
+/**
+ * The task a choice of its own is made for: on the gateway connected now, by its identity, when
+ * the row on screen was read on this connection; null otherwise (not offered).
+ */
+export function taskNotifyTarget(
+  task: Pick<Task, "key" | "sessionId">,
+  read: ReadStamp | null,
+  connection: Pick<ConnectionState, "status" | "gatewayId" | "target" | "connectedAt">,
+): NotifyTask | null {
+  const gatewayId = liveRead(read, connection)?.gatewayId ?? null;
+  return gatewayId === null || !task.sessionId
+    ? null
+    : { gatewayId, taskKey: task.key, sessionId: task.sessionId };
+}
+
+/** The task's own setting as the host keeps it: On, Off, or its bot's own. */
+export function taskNotifyChoice(
+  snapshot: Pick<NotificationsSnapshot, "tasks">,
+  task: NotifyTask,
+): TaskNotify {
+  const own = snapshot.tasks.find(
+    (each) =>
+      each.gatewayId === task.gatewayId &&
+      each.taskKey === task.taskKey &&
+      each.sessionId === task.sessionId,
+  );
+  return own === undefined ? "bot" : own.on ? "on" : "off";
+}
+
+/**
+ * The bot whose conversation is on screen, for the host's focus rule: none while Routines or a
+ * failed conversation takes its place, while Settings covers the app, or while the one-pane
+ * layout shows the list.
+ */
+export function botOnScreen(view: {
+  botId: string | null;
+  conversationVisible: boolean;
+  covered: boolean;
+  listShown: boolean;
+}): string | null {
+  return view.conversationVisible && !view.covered && !view.listShown ? view.botId : null;
+}
+
+/**
+ * What a chosen notification opens here: that very task, only while on the gateway it came from
+ * and while its key is still that conversation's (the same session); otherwise nothing.
+ */
+export function noticeOpening(
+  target: NoticeTarget,
+  state: Pick<ClawtrateState, "connection" | "tasksByBot">,
+): NoticeTarget | null {
+  if (state.connection.gatewayId !== target.gatewayId) return null;
+  const task = state.tasksByBot[target.botId]?.find((each) => each.key === target.taskKey);
+  return task && task.sessionId === target.sessionId ? target : null;
+}
+
+// The task whose waiting card a chosen notification brings into view once it is open, once.
+let cardArrival: string | null = null;
+
+export function arriveAtCard(taskKey: string): void {
+  cardArrival = taskKey;
+}
+
+/** Whether a chosen notification asked for `taskKey`'s waiting card: true once. */
+export function takeCardArrival(taskKey: string): boolean {
+  if (cardArrival !== taskKey) return false;
+  cardArrival = null;
+  return true;
+}

@@ -221,7 +221,9 @@ vi.mock("electron", () => {
 
 // The gateway client is not what this test is about: a runtime that holds nothing,
 // and records each use of itself, its client and its policy.
-vi.mock("../src/host/runtime.ts", () => {
+vi.mock("../src/host/runtime.ts", async () => {
+  // The engine's state as it is at start, as the real client's is.
+  const { initialState } = await import("@clawtrate/core");
   const watched = <T extends object>(name: string, target: T): T =>
     new Proxy(target, {
       get(object, key, receiver) {
@@ -242,7 +244,7 @@ vi.mock("../src/host/runtime.ts", () => {
         : Promise.resolve(
             watched("runtime", {
               client: watched("client", {
-                state: {},
+                state: initialState,
                 store: { subscribe: () => () => {} },
                 stop() {},
                 setSetup() {},

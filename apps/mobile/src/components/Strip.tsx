@@ -202,7 +202,7 @@ export function StatusStrip({
       accessibilityLabel={actionWords}
       accessibilityState={{ busy: trying }}
       testID="status-strip-action"
-      onPress={onAction}
+      onPress={() => onAction()}
       hitSlop={ACTION_SLOP}
       style={{
         minHeight: STRIP_BUTTON_HEIGHT,

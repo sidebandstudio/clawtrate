@@ -8,13 +8,11 @@
 import { KIND_PHRASES, PHRASES, RUN_LINE, durationWords } from "./action-words.ts";
 import { sha256Hex, utf8Bytes } from "./bytes.ts";
 import {
-  isOpenOutcome,
   kindOf,
   lineOf,
   outcomeOf,
   problemOf,
   type ActionCall,
-  type ActionLine,
   type ReadingContext,
 } from "./actions.ts";
 import { isTerminal, type Run, type Step } from "./runs.ts";
@@ -311,8 +309,11 @@ export function callFromBlock(
     if (block.result && (call.status !== "returned" || !call.text || shortCopy)) {
       // History's text replaces the engine's short copy, its kept end and count with it.
       const { textTail: _tail, textLines: _lines, ...rest } = call;
+      // History's mark of an MCP App, which a step that hasn't ended here doesn't have yet.
+      const app = block.result.facts?.mcpApp;
       return {
         ...rest,
+        ...(app ? { details: { ...rest.details, mcpApp: app } } : {}),
         status: "returned",
         isError: block.result.isError,
         text: block.result.text,
@@ -367,11 +368,6 @@ export function phraseCall(calls: ActionCall[], ctx: ReadingContext = {}): Actio
   const latest = calls.at(-1);
   if (latest && running(latest)) return latest;
   return calls.find(running) ?? null;
-}
-
-/** The status line's phrase from an action: its running words, or "Reviewing a command". */
-export function phraseLine(call: ActionCall, ctx: ReadingContext = {}): ActionLine {
-  return lineOf(call, ctx);
 }
 
 /**
@@ -522,9 +518,4 @@ export function runLineOf(
     .filter(Boolean)
     .join(" · ");
   return { label, actions: reported, shown: drawn, failed, problems: others, text };
-}
-
-/** Whether any call is still open, so the run's actions are live. */
-export function anyOpen(calls: ActionCall[], ctx: ReadingContext = {}): boolean {
-  return calls.some((c) => isOpenOutcome(outcomeOf(c, ctx).outcome));
 }

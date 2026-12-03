@@ -1,8 +1,11 @@
 // Home (visual-language.md, section 12): the bots, pinned tiles first, then
 // rows at touch size with the avatar, the name, the newest task's line, the
-// time, the unread dot and the state mark. A row does not unfold; it is the
-// bot's summary and opens the bot's task list. Pulling the list down asks the
-// gateway for its bots and tasks again, as Retry now does.
+// time, the unread dot and the state mark, and hidden bots apart in a section
+// that folds at the foot. A row does not unfold; it is the bot's summary and
+// opens the bot's task list. Touching and holding a row or a tile offers its
+// bot's actions, and swiping a row shows Pin or Unpin and Hide
+// (components/BotActions.tsx). Pulling the list down asks the gateway for its
+// bots and tasks again, as Retry now does.
 
 import type { ClawtrateState } from "@clawtrate/core";
 import { LIST_WORDS, listNote } from "../presentation/summary.ts";
@@ -11,14 +14,23 @@ import { useState } from "react";
 import { Pressable, RefreshControl, ScrollView, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Avatar } from "../components/Avatar.tsx";
-import { SettingsButton, Top } from "../components/Top.tsx";
-import { Txt, UnreadDot } from "../components/ui.tsx";
+import { useBotActions } from "../components/BotActions.tsx";
+import { ChevronIcon } from "../components/icons.tsx";
+import { SwipeRow } from "../components/SwipeRow.tsx";
+import type { HeldRow } from "../components/TaskActions.tsx";
+import { canWrite } from "../../../../packages/ui/src/access.ts";
+import { PlusIcon } from "../components/icons.tsx";
+import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
+import { barAction } from "../presentation/vertical-bar.ts";
+import { SearchButton, SettingsButton, settingsButtonLabel, Top } from "../components/Top.tsx";
+import { Button, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
 import { StateMark } from "../components/StateMark.tsx";
 import { homeModel, type BotRow } from "../lists.ts";
+import { BOT_ACTION_WORDS, hiddenToggleWords, movesAt } from "../presentation/bot-actions.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 
-function Row({ row, onOpen }: { row: BotRow; onOpen: () => void }) {
+function Row({ row, onOpen, held }: { row: BotRow; onOpen: () => void; held: HeldRow }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
   const { fontScale } = useWindowDimensions();
@@ -81,7 +93,8 @@ function Row({ row, onOpen }: { row: BotRow; onOpen: () => void }) {
       testID={`bot-${redact(row.bot.id)}`}
       accessibilityRole="button"
       accessibilityLabel={redact(row.spoken)}
-      onPress={onOpen}
+      {...held}
+      onPress={() => onOpen()}
       style={({ pressed }) => ({
         minHeight: TOUCH.row,
         flexDirection: "row",
@@ -130,7 +143,7 @@ function Row({ row, onOpen }: { row: BotRow; onOpen: () => void }) {
   );
 }
 
-function Tile({ row, onOpen }: { row: BotRow; onOpen: () => void }) {
+function Tile({ row, onOpen, held }: { row: BotRow; onOpen: () => void; held: HeldRow }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
   // As in the rows: the name stays whole at the sizes where rows stack.
@@ -140,7 +153,8 @@ function Tile({ row, onOpen }: { row: BotRow; onOpen: () => void }) {
       testID={`pin-${redact(row.bot.id)}`}
       accessibilityRole="button"
       accessibilityLabel={redact(row.spoken)}
-      onPress={onOpen}
+      {...held}
+      onPress={() => onOpen()}
       style={({ pressed }) => ({
         width: "33.333%",
         alignItems: "center",
@@ -193,7 +207,11 @@ export function Home({
   now,
   kept,
   onOpenBot,
+  onNewBot,
+  onProfile,
+  onNewTask,
   onSettings,
+  onSearch,
 }: {
   state: ClawtrateState;
   seen: SeenMap;
@@ -201,12 +219,66 @@ export function Home({
   /** The bot the person keeps open, listed even when F-562 would leave it out. */
   kept: string | null;
   onOpenBot: (botId: string) => void;
+  onNewBot?: () => void;
+  onProfile: (botId: string) => void;
+  /** A held bot's New task: its new task's chat. */
+  onNewTask: (botId: string) => void;
   onSettings: () => void;
+  /** The round button at the top right: Search, pushed over Home. */
+  onSearch: () => void;
 }) {
   const { send, redact } = useRuntime();
   const { c } = useTheme();
   const [refreshing, setRefreshing] = useState(false);
-  const model = homeModel(state, seen, now, kept);
+  const actions = useBotActions({ state, kept, onNewTask, onProfile });
+  const vertical = useVerticalBar();
+  const model = homeModel(state, seen, now, kept, actions.arrangement);
+  // The row swiped open: one at a time, closed by a scroll or a tap on any row, and when its bot
+  // leaves the rows, as one pinned or hidden on another device does.
+  const [swiped, setSwiped] = useState<string | null>(null);
+  const listedRows = [...model.rows, ...model.sections.flatMap((section) => section.rows)];
+  if (swiped !== null && !listedRows.some((row) => row.bot.id === swiped)) setSwiped(null);
+  const [hiddenOpen, setHiddenOpen] = useState(false);
+  // The section goes with its last bot, and comes back folded.
+  if (hiddenOpen && model.hidden.length === 0) setHiddenOpen(false);
+  const everyBotHidden =
+    model.hidden.length > 0 &&
+    model.pinned.length === 0 &&
+    model.rows.length === 0 &&
+    model.sections.length === 0;
+  const open = (botId: string) => {
+    if (swiped !== null) return setSwiped(null);
+    onOpenBot(botId);
+  };
+  /** A row of the list or a section: held for its sheet, swiped for Pin or Unpin and Hide. */
+  const listed = (row: BotRow, index: number, group: BotRow[]) => {
+    const id = row.bot.id;
+    const swipe = actions.swipe(row.bot, () => setSwiped(null));
+    const drawn = (key?: string) => (
+      <Row
+        key={key}
+        row={row}
+        onOpen={() => open(id)}
+        held={actions.held(row.bot, {
+          pinned: false,
+          hidden: false,
+          moves: movesAt(index, group.length),
+        })}
+      />
+    );
+    return swipe.length === 0 ? (
+      drawn(id)
+    ) : (
+      <SwipeRow
+        key={id}
+        actions={swipe}
+        open={swiped === id}
+        onOpenChange={(opened) => setSwiped(opened ? id : null)}
+      >
+        {drawn()}
+      </SwipeRow>
+    );
+  };
   const refresh = async () => {
     setRefreshing(true);
     try {
@@ -220,16 +292,51 @@ export function Home({
   };
   // No bots: loading, a failed read (never "No bots" then), or a gateway that has none.
   const note = listNote(state.bots.length, state.discovery);
+  const newBot = !!onNewBot && canWrite(state.connection);
   return (
     <SafeAreaView edges={["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
+      {vertical && (
+        <VerticalBar
+          actions={[
+            barAction("settings-button", "slider.horizontal.3", "Settings", "leading", onSettings, {
+              label: settingsButtonLabel(state),
+            }),
+            // New bot, where the in-app header has it: only on a connection that writes.
+            ...(newBot
+              ? [barAction("new-bot-open", "plus", "New bot", "pinned", () => onNewBot?.())]
+              : []),
+            barAction("search-button", "magnifyingglass", "Search", "pinned", onSearch),
+          ]}
+        />
+      )}
       <Top
+        vertical={vertical}
         state={state}
         taskKey={null}
-        left={<SettingsButton state={state} onPress={onSettings} />}
+        left={!vertical && <SettingsButton state={state} onPress={onSettings} />}
+        right={
+          !vertical && (
+            <View style={{ flexDirection: "row", gap: 12 }}>
+              {newBot && (
+                <RoundButton label="New bot" testID="new-bot-open" onPress={onNewBot}>
+                  <PlusIcon color={c.text} />
+                </RoundButton>
+              )}
+              <SearchButton onPress={onSearch} />
+            </View>
+          )
+        }
       />
+      {/* A refused change, where it is seen however far Home is scrolled. */}
+      {actions.notice && <View style={{ paddingHorizontal: S["space-2"] }}>{actions.notice}</View>}
       <ScrollView
         testID="home"
         accessibilityLabel="Bots"
+        onScroll={() => {
+          actions.scrolled();
+          setSwiped(null);
+        }}
+        scrollEventThrottle={100}
         contentContainerStyle={{ paddingHorizontal: S["space-2"], paddingBottom: S["space-8"] }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
       >
@@ -238,28 +345,92 @@ export function Home({
             testID="pin-grid"
             style={{ flexDirection: "row", flexWrap: "wrap", marginBottom: S["space-2"] }}
           >
-            {model.pinned.map((row) => (
-              <Tile key={row.bot.id} row={row} onOpen={() => onOpenBot(row.bot.id)} />
+            {model.pinned.map((row, index, group) => (
+              <Tile
+                key={row.bot.id}
+                row={row}
+                onOpen={() => open(row.bot.id)}
+                held={actions.held(row.bot, {
+                  pinned: true,
+                  hidden: false,
+                  moves: movesAt(index, group.length),
+                })}
+              />
             ))}
           </View>
         )}
-        {model.rows.map((row) => (
-          <Row key={row.bot.id} row={row} onOpen={() => onOpenBot(row.bot.id)} />
-        ))}
+        {model.rows.map(listed)}
         {model.sections.map((section) => (
           <View key={section.name}>
             <Txt
+              accessibilityRole="header"
+              testID={`section-${redact(section.name)}`}
               size={S["text-sm"]}
               color="text-faint"
               style={{ marginTop: 14, marginBottom: 6, paddingHorizontal: 10 }}
             >
               {redact(section.name)}
             </Txt>
-            {section.rows.map((row) => (
-              <Row key={row.bot.id} row={row} onOpen={() => onOpenBot(row.bot.id)} />
-            ))}
+            {section.rows.map(listed)}
           </View>
         ))}
+        {model.hidden.length > 0 && (
+          <View testID="hidden-section" style={{ marginTop: S["space-2"] }}>
+            <Pressable
+              testID="hidden-toggle"
+              accessibilityRole="button"
+              accessibilityLabel={`${hiddenToggleWords(everyBotHidden, hiddenOpen)}, ${model.hidden.length}`}
+              accessibilityState={{ expanded: hiddenOpen }}
+              onPress={() => setHiddenOpen((was) => !was)}
+              style={({ pressed }) => ({
+                minHeight: TOUCH.taskRow,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: S["space-2"],
+                paddingHorizontal: 10,
+                borderRadius: S["radius-sm"],
+                backgroundColor: pressed ? c["bg-hover"] : "transparent",
+              })}
+            >
+              <View style={{ transform: [{ rotate: hiddenOpen ? "90deg" : "0deg" }] }}>
+                <ChevronIcon color={c["text-faint"]} />
+              </View>
+              <Txt size={S["text-base"]} color="text-muted">
+                {hiddenToggleWords(everyBotHidden, hiddenOpen)}
+              </Txt>
+              <Txt size={S["text-sm"]} color="text-faint">
+                {String(model.hidden.length)}
+              </Txt>
+            </Pressable>
+            {hiddenOpen &&
+              model.hidden.map((row) => {
+                const unhide = actions.unhide(row.bot);
+                return (
+                  <View
+                    key={row.bot.id}
+                    style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Row
+                        row={row}
+                        onOpen={() => open(row.bot.id)}
+                        held={actions.held(row.bot, { pinned: false, hidden: true })}
+                      />
+                    </View>
+                    {unhide && (
+                      <Button
+                        testID={`unhide-${redact(row.bot.id)}`}
+                        label={BOT_ACTION_WORDS.unhide}
+                        spoken={redact(`${BOT_ACTION_WORDS.unhide} ${row.name}`)}
+                        style={{ minHeight: TOUCH.taskRow }}
+                        onPress={unhide}
+                      />
+                    )}
+                  </View>
+                );
+              })}
+          </View>
+        )}
         {note && (
           <View
             testID={`list-note-${note.state}`}
@@ -278,6 +449,7 @@ export function Home({
           </Txt>
         )}
       </ScrollView>
+      {actions.sectionSheet}
     </SafeAreaView>
   );
 }

@@ -8,7 +8,7 @@ import {
   MAX_COMMAND_CHARS,
   MAX_OPTION_CHARS,
   MAX_STEP_BODY_CHARS,
-  MAX_BLOCK_CHARS,
+  MAX_TEXT_BLOCK_CHARS,
 } from "../src/state-bounds.ts";
 import { agentEvent, grantingGateway, KEY, openTask, questionRecord } from "./client-harness.ts";
 import { until } from "./fake-gateway.ts";
@@ -213,7 +213,7 @@ describe("a question option cut to its bound", () => {
 describe("history text cut to its bound", () => {
   it("is read whole on demand, and the kept item stays cut", async () => {
     const gateway = grantingGateway();
-    const long = "h".repeat(MAX_BLOCK_CHARS * 4);
+    const long = "h".repeat(MAX_TEXT_BLOCK_CHARS * 2);
     gateway.handlers["chat.history"] = () => ({
       messages: [{ role: "user", content: long, __openclaw: { id: "u1", seq: 1 } }],
       hasMore: false,

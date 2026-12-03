@@ -40,6 +40,14 @@ async function openRunsOn(page: Page) {
   await expect(page.getByTestId("runs-on-workspace")).toBeVisible();
 }
 
+/** What Copy folder copies: the folder's full path, which the page names in words (#1453). */
+async function copiedFolder(page: Page): Promise<string> {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(() => navigator.clipboard.writeText(""));
+  await page.getByTestId("runs-on-workspace").getByRole("button", { name: "Copy folder" }).click();
+  return page.evaluate(() => navigator.clipboard.readText());
+}
+
 async function openMachines(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
@@ -96,9 +104,8 @@ test("F-046: Juniper, the Main Bot, runs in a workspace of its own, not the gate
     "light",
   );
   await page.getByRole("button", { name: /^Where Juniper runs: / }).click();
-  await expect(page.getByTestId("runs-on-workspace")).toHaveText(
-    "/srv/clawtrate/workspaces/clawtrate-main-bot",
-  );
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText("Juniper's workspace");
+  expect(await copiedFolder(page)).toBe("/srv/clawtrate/workspaces/clawtrate-main-bot");
   await expect(page.getByTestId("runs-on-page")).not.toContainText("same workspace setting");
 });
 
@@ -302,7 +309,8 @@ test("F-274: after the connection's access changes, the workspace page shows no 
     };
   });
   await reconnect(page, true);
-  await expect(page.getByTestId("runs-on-workspace")).toContainText("/workspace-of-other-gateway");
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText("Otto's workspace");
+  expect(await copiedFolder(page)).toBe("/workspace-of-other-gateway");
   await expect(page.getByRole("button", { name: "Change…" })).toBeVisible();
   await expect(page.getByRole("textbox", { name: /path on the gateway's machine/ })).toHaveCount(0);
 });
@@ -385,7 +393,7 @@ test("F-046: a save whose answer never came, on a gateway that can't read its se
   await expect(announcer(page)).toHaveText("Save not confirmed");
   // The workspace's own read doesn't need the settings file, and still answers; the parts that
   // do say they couldn't be read.
-  await expect(page.getByTestId("runs-on-workspace")).toHaveText("/srv/clawtrate/workspaces/otto");
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText("Otto's workspace");
   await expect(page.getByTestId("inventory-signins")).toHaveText(
     "Couldn't read: The gateway reports that its settings file isn't valid, so it can't be read.",
   );
@@ -401,7 +409,7 @@ test("F-046 F-047: a plugin credential read that never answers leaves the rest o
   await openRunsOn(page);
   const select = page.getByTestId("runs-on-machine");
   await expect(select).toHaveAccessibleName("Otto's command machine: media-box · Connected");
-  await expect(page.getByTestId("runs-on-workspace")).toHaveText("/srv/clawtrate/workspaces/otto");
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText("Otto's workspace");
   await expect(page.getByTestId("runs-on-browser")).toHaveText("Allow: not set · Deny: browser");
   await expect(page.getByTestId("inventory-secrets")).toHaveText(
     "Names in the gateway's secret store: router-admin, nas-backup, camera-feed",
@@ -457,7 +465,7 @@ test("F-046 F-273: a browser read that fails says so and offers Try again once, 
   await expect(page.getByTestId("runs-on-machine")).toHaveAccessibleName(
     "Otto's command machine: media-box · Connected",
   );
-  await expect(page.getByTestId("runs-on-workspace")).toHaveText("/srv/clawtrate/workspaces/otto");
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText("Otto's workspace");
   await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(1);
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByTestId("runs-on-browser")).toHaveText("Allow: not set · Deny: browser");
@@ -529,9 +537,7 @@ test("F-274: a path is sent as typed for the gateway to judge, beside the bot's 
   await page.getByRole("button", { name: "Change…" }).click();
   const field = page.getByRole("textbox", { name: /path on the gateway's machine/ });
   await expect(field).toBeFocused();
-  await expect(page.locator('label[for="m-workspace"]')).toContainText(
-    "Now: /srv/clawtrate/workspaces/otto",
-  );
+  await expect(page.locator('label[for="m-workspace"]')).toContainText("Now: Otto's workspace");
   await field.fill("");
   await page.getByRole("button", { name: "Save folder" }).click();
   await expect(field).toHaveAttribute("aria-invalid", "true");
@@ -542,7 +548,9 @@ test("F-274: a path is sent as typed for the gateway to judge, beside the bot's 
   expect((await sent(page)).filter((c) => c.type === "setBotWorkspace")).toEqual([
     { type: "setBotWorkspace", botId: "otto", path: "C:\\Workspaces\\Otto" },
   ]);
-  await expect(page.getByTestId("runs-on-workspace")).toContainText("C:\\Workspaces\\Otto");
+  // An absolute Windows path is the bot's workspace in words too; Copy folder copies it.
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText("Otto's workspace");
+  await expect.poll(() => copiedFolder(page)).toBe("C:\\Workspaces\\Otto");
 });
 
 test("F-156: a machine's defaults are one radio group: one tab stop, arrows move and choose, saved only once read back", async ({
@@ -1022,11 +1030,11 @@ test("F-274: a workspace save that finishes after Back and reopening still shows
   const before = await workspaceReads(page);
   await openRunsOn(page);
   await expect.poll(() => workspaceReads(page)).toBeGreaterThan(before);
-  await expect(page.getByTestId("runs-on-workspace")).toHaveText("/srv/clawtrate/workspaces/otto");
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText("Otto's workspace");
+  expect(await copiedFolder(page)).toBe("/srv/clawtrate/workspaces/otto");
   await page.evaluate(() => (window as unknown as { answerHeld: () => void }).answerHeld());
-  await expect(page.getByTestId("runs-on-workspace")).toHaveText(
-    "/srv/clawtrate/workspaces/otto-moved",
-  );
+  await expect.poll(() => copiedFolder(page)).toBe("/srv/clawtrate/workspaces/otto-moved");
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText("Otto's workspace");
 });
 
 test("F-046: a command save still out for Otto makes Pip's command picker wait for the new revision", async ({
@@ -1301,7 +1309,7 @@ test("F-046: Otto's command save refreshes Pip's commands without re-reading Pip
     .click();
   await page.getByRole("tab", { name: "Settings" }).click();
   await page.getByRole("button", { name: /^Where Pip runs: / }).click();
-  await expect(page.getByTestId("runs-on-workspace")).toContainText("/srv/clawtrate/workspaces/");
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText("Pip's workspace");
   await expect(page.getByRole("button", { name: "Change…" })).toBeVisible();
   const select = page.getByTestId("runs-on-machine");
   await expect(select).toBeDisabled();
@@ -1317,7 +1325,7 @@ test("F-046: Otto's command save refreshes Pip's commands without re-reading Pip
   );
   await expect(select).toBeEnabled();
   expect(await pipWorkspaceReads()).toBe(before);
-  await expect(page.getByTestId("runs-on-workspace")).toContainText("/srv/clawtrate/workspaces/");
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText("Pip's workspace");
   await expect(page.getByRole("button", { name: "Change…" })).toBeVisible();
 });
 
@@ -1339,9 +1347,8 @@ test("F-046: Otto's workspace save into Pip's folder makes Pip's open page say t
     .click();
   await page.getByRole("tab", { name: "Settings" }).click();
   await page.getByRole("button", { name: /^Where Pip runs: / }).click();
-  await expect(page.getByTestId("runs-on-workspace")).toContainText(
-    "/srv/clawtrate/workspaces/pip",
-  );
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText("Pip's workspace");
+  expect(await copiedFolder(page)).toBe("/srv/clawtrate/workspaces/pip");
   await expect(page.getByTestId("runs-on-shared")).toHaveCount(0);
   await page.evaluate(() =>
     (window as unknown as { answerHeld: () => Promise<unknown> }).answerHeld(),
@@ -1389,7 +1396,8 @@ test("F-274: Otto's workspace save still refreshes after a second connection to 
   const oldPath = "/srv/clawtrate/workspaces/otto";
   const newPath = "/srv/clawtrate/workspaces/otto-moved";
   await expect(picker).toBeEnabled();
-  await expect(workspace).toHaveText(oldPath);
+  await expect(workspace).toHaveText("Otto's workspace");
+  expect(await copiedFolder(page)).toBe(oldPath);
   await page.evaluate(() => {
     const probe = window as unknown as Probe;
     const invoke = probe.clawtrateFixture.invoke.bind(probe.clawtrateFixture);
@@ -1431,16 +1439,19 @@ test("F-274: Otto's workspace save still refreshes after a second connection to 
   await releaseSave("setCommandMachine");
   await expect(picker).toHaveAccessibleName("Otto's command machine: The gateway's machine");
   await expect.poll(workspaceReads).toBe(1);
-  await expect(workspace).toHaveText(oldPath);
+  await expect(workspace).toHaveText("Otto's workspace");
+  expect(await copiedFolder(page)).toBe(oldPath);
   // A reconnect to the same gateway, with another connection key, reads the old folder again.
   const beforeReconnect = await workspaceReads();
   await patch({ connectedAt: (initial.connectedAt ?? 0) + 2 });
   await expect(page.getByRole("button", { name: "Change…" })).toBeVisible();
   await expect.poll(workspaceReads).toBeGreaterThan(beforeReconnect);
-  await expect(workspace).toHaveText(oldPath);
+  await expect(workspace).toHaveText("Otto's workspace");
+  expect(await copiedFolder(page)).toBe(oldPath);
   // The workspace save ends now: the page reads the folder again and shows the new one.
   expect(await releaseSave("setBotWorkspace")).toEqual({ workspace: newPath, asTyped: true });
-  await expect(workspace).toHaveText(newPath);
+  await expect.poll(() => copiedFolder(page)).toBe(newPath);
+  await expect(workspace).toHaveText("Otto's workspace");
 });
 
 test("F-156: Home or End onto the checked choice saves nothing and leaves the choices usable", async ({

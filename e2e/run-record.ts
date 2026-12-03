@@ -9,6 +9,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -87,6 +88,11 @@ export const INSTANCE_SUFFIXES = [
   "-gwbot",
   "-tools",
   "-path",
+  "-code",
+  "-install",
+  "-phone",
+  "-native",
+  "-help",
 ] as const;
 
 export function readRecord(path: string): RunRecord | null {
@@ -168,6 +174,17 @@ export function successorAtCleanUp(path: string, runner: Proc): Proc | undefined
 /** A temporary folder a run may have created: directly in its temporary folder, with our prefix. */
 export const isRunTempDir = (dir: unknown, root: string = tmpdir()): dir is string =>
   typeof dir === "string" && dirname(dir) === root && basename(dir).startsWith(TEMP_PREFIX);
+
+/**
+ * A folder of the run's own at the temporary root resolved, for a check that needs a path with
+ * no link on the way, with the record's `tmp` set to that root: a folder made at a root reached
+ * through a link and recorded against the link would never be removed (#1401, 13).
+ */
+export function resolvedRunDir(record: RunRecord): string {
+  const root = realpathSync(tmpdir());
+  record.tmp = root;
+  return mkdtempSync(join(root, TEMP_PREFIX));
+}
 
 /** The temporary folder a record's run made its folders in. */
 const tempRoot = (record: RunRecord) => record.tmp ?? tmpdir();

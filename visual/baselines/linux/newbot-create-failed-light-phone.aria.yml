@@ -102,6 +102,6 @@
   - paragraph: OpenAI's models, as the gateway lists them. Which ones this account may use is OpenAI's decision. Change either later in Viral's settings.
   - contentinfo:
     - paragraph: Could not create the bot. Please try again.
-    - button "Create"
+    - button "Create and set up"
   - status: Could not create the bot
 - status

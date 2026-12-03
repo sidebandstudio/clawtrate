@@ -35,6 +35,18 @@
     - button "Use another gateway"
     - button "Re-pair"
     - paragraph: gateway.example keeps this device's pairing while it is disconnected. This device reads. Re-pair to ask for sending, stopping and answering.
+    - region "T3 Code":
+      - heading "T3 Code" [level=4]
+      - term: State
+      - definition: Not connected
+      - region "Access":
+        - text: Read-only. Connecting T3 Code needs admin access.
+        - button "Request admin access"
+      - text: MCP URL
+      - button "About T3 Code's MCP URL"
+      - textbox "MCP URL About T3 Code's MCP URL" [disabled]:
+        - /placeholder: https://code.example.net/mcp
+      - button "Connect" [disabled]
   - status
 - navigation "Bots":
   - button "Routines"
@@ -61,7 +73,7 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
@@ -69,6 +81,7 @@
   - status
   - button "gateway.example, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Show work panel"

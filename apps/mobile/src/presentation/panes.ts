@@ -22,6 +22,8 @@ export type WindowShape = {
   sizeClass: "compact" | "regular";
   /** The edge where the system keeps a vertical bar, if it keeps one. */
   verticalBarEdge: "none" | "left" | "right";
+  /** The native navigation controller is installed for this window. */
+  nativeBar?: boolean;
   safeArea: { top: number; bottom: number; left: number; right: number };
   regions: Region[];
 };

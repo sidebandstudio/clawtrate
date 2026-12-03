@@ -2,7 +2,8 @@
 // mode: which files get one, that it is the picture's middle made on this device, that its name
 // and size are read rather than printed, Remove on its corner, a row of tiles and chips, that one
 // that can't be drawn stays today's chip, that its memory is let go when the tile is removed, its
-// message sent or the conversation left, and that what is sent is unchanged.
+// message sent or the conversation left, that what is sent is unchanged, and that the thumbnail
+// opens the attached picture in the conversation's viewer (#1369).
 import { crc32, deflateSync } from "node:zlib";
 import { test, type Locator, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
@@ -211,9 +212,9 @@ test.describe("an attached picture's thumbnail", () => {
     await expect(shown.locator("b")).toHaveCount(0);
     await expect(preview).toHaveAttribute("alt", "");
     await expect(preview).toHaveAttribute("title", "harbour.png, 1 KB");
-    // Exactly the chip's words as before, once: the thumbnail adds none.
+    // Exactly the chip's words as before, once, after the thumbnail's own button (#1369).
     expect(await shown.ariaSnapshot()).toBe(
-      '- listitem:\n  - text: harbour.png 1 KB\n  - button "Remove harbour.png"',
+      '- listitem:\n  - button "Open harbour.png larger"\n  - text: harbour.png 1 KB\n  - button "Remove harbour.png"',
     );
     await page.evaluate(() => (window as unknown as { letHostTake: () => void }).letHostTake());
     await expect(shown).not.toHaveAttribute("aria-busy", "true");
@@ -341,6 +342,63 @@ test.describe("an attached picture's thumbnail", () => {
     await expect(refused).toHaveAttribute("data-tone", "danger");
     await expect(refused).not.toHaveAttribute("data-preview");
     await expect(refused.locator("span")).toHaveText("No room for this file.");
+  });
+
+  test("F-074: a file the host takes while another file's settle renders is handed over once", async ({
+    page,
+  }) => {
+    await open(page);
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        clawtrateFixture: { attach: (file: { name: string }) => Promise<unknown> };
+        read: string[];
+        handed: string[];
+        releasePlan: () => void;
+      };
+      w.read = [];
+      w.handed = [];
+      // Each hand-over starts with the composer reading the file, in the same pass that decides it.
+      const read = Blob.prototype.arrayBuffer;
+      Blob.prototype.arrayBuffer = function (this: Blob) {
+        if (this instanceof File) w.read.push(this.name);
+        return read.call(this);
+      };
+      // The host holds the first two files it is handed until each is let go.
+      const fixture = w.clawtrateFixture;
+      const attachToHost = fixture.attach.bind(fixture);
+      const held = new Map<string, () => void>();
+      fixture.attach = (file) => {
+        w.handed.push(file.name);
+        if (w.handed.length > 2) return attachToHost(file);
+        return new Promise<void>((resolve) => held.set(file.name, resolve)).then(() =>
+          attachToHost(file),
+        );
+      };
+      // The host takes notes.txt the moment plan.pdf's settle is drawn, before the composer's
+      // next pass over its files.
+      w.releasePlan = () => {
+        const plan = [...document.querySelectorAll(".attachments .chip")].find((each) =>
+          each.textContent?.includes("plan.pdf"),
+        )!;
+        new MutationObserver((_, observer) => {
+          if (plan.hasAttribute("aria-busy")) return;
+          observer.disconnect();
+          held.get("notes.txt")!();
+        }).observe(plan, { attributes: true });
+        held.get("plan.pdf")!();
+      };
+    });
+    const handed = () =>
+      page.evaluate(() => (window as unknown as { handed: string[] }).handed.toSorted());
+    await attach(page, [PLAN, NOTES]);
+    await expect.poll(handed).toEqual(["notes.txt", "plan.pdf"]);
+    await page.evaluate(() => (window as unknown as { releasePlan: () => void }).releasePlan());
+    await expect(page.locator(".attachments .chip[aria-busy=true]")).toHaveCount(0);
+    // A second hand-over would have read its file by now; each file was read, and handed, once.
+    expect(
+      await page.evaluate(() => (window as unknown as { read: string[] }).read.toSorted()),
+    ).toEqual(["notes.txt", "plan.pdf"]);
+    expect(await handed()).toEqual(["notes.txt", "plan.pdf"]);
   });
 
   test("F-074: pictures added together are drawn one at a time, in order; one removed while it waits is never decoded", async ({
@@ -560,7 +618,7 @@ test.describe("an attached picture's thumbnail on a phone", () => {
       tops.add(at.y);
       expect(
         await tile
-          .getByRole("button")
+          .getByRole("button", { name: /^Remove / })
           .evaluate((button) => getComputedStyle(button, "::after").height),
       ).toBe("44px");
     }
@@ -603,6 +661,264 @@ for (const size of [WIDE, PHONE]) {
           );
         });
       }
+    });
+  }
+}
+
+// The thumbnail opens the attached picture in the conversation's own viewer (#1369).
+const viewer = (page: Page) => page.getByTestId("picture-viewer");
+const opener = (page: Page, name: string) =>
+  page.getByRole("button", { name: `Open ${name} larger`, exact: true });
+/** The attached picture itself, as the viewer draws it: its bytes, not the 112 px thumbnail. */
+const harbourAddress = `data:image/png;base64,${harbour.toString("base64")}`;
+/** A tile drawn and taken by the host, so the composer no longer holds `file` for it. */
+const attachTaken = async (page: Page, files: FileSpec[]) => {
+  await attach(page, files);
+  await expect(page.locator(".attachments .chip[aria-busy=true]")).toHaveCount(0);
+  await expect(tiles(page).getByTestId("chip-drawing")).toHaveCount(0);
+};
+/** The viewer is open on the attached picture at its own size, its Close focused. */
+const showsHarbour = async (page: Page) => {
+  await expect(viewer(page)).toBeVisible();
+  await expect(viewer(page)).toHaveAttribute("aria-label", "Your picture: harbour.png");
+  const picture = viewer(page).locator("img");
+  await expect(picture).toHaveAttribute("alt", "Your picture: harbour.png");
+  expect(await picture.getAttribute("src")).toBe(harbourAddress);
+  await expect
+    .poll(() => picture.evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight]))
+    .toEqual([240, 160]);
+  await expect(viewer(page).getByRole("button", { name: "Close" })).toBeFocused();
+};
+/** Every call the page makes of the host from now on: `invoke`, `send` and `attach`. */
+const watchHost = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as {
+      clawtrateFixture: Record<string, (...args: unknown[]) => unknown>;
+      hostCalls: string[];
+    };
+    w.hostCalls = [];
+    for (const name of ["invoke", "send", "attach"]) {
+      const call = w.clawtrateFixture[name]!.bind(w.clawtrateFixture);
+      w.clawtrateFixture[name] = (...args: unknown[]) => {
+        w.hostCalls.push(`${name} ${(args[0] as { type?: string } | undefined)?.type ?? ""}`);
+        return call(...args);
+      };
+    }
+  });
+const hostCalls = (page: Page) =>
+  page.evaluate(() => (window as unknown as { hostCalls: string[] }).hostCalls);
+
+test.describe("an attached picture opens larger", () => {
+  test.use(contextFor(WIDE));
+
+  test("#1369: a click on the thumbnail opens the attached picture in the conversation's viewer, and Close, the backdrop and Escape close it", async ({
+    page,
+  }) => {
+    await open(page);
+    await attachTaken(page, [HARBOUR]);
+    const thumbnail = opener(page, "harbour.png");
+    await expect(thumbnail).toHaveAttribute("aria-haspopup", "dialog");
+    await thumbnail.click();
+    await showsHarbour(page);
+    // The conversation's own viewer: one dialog, over the whole app.
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+    await expect(page.locator(".app > .picture-viewer")).toHaveCount(1);
+    await viewer(page).getByRole("button", { name: "Close" }).click();
+    await expect(viewer(page)).toHaveCount(0);
+    await expect(thumbnail).toBeFocused();
+    await thumbnail.click();
+    await showsHarbour(page);
+    await page.mouse.click(8, 450);
+    await expect(viewer(page)).toHaveCount(0);
+    await expect(thumbnail).toBeFocused();
+    await thumbnail.click();
+    await showsHarbour(page);
+    await page.keyboard.press("Escape");
+    await expect(viewer(page)).toHaveCount(0);
+    await expect(thumbnail).toBeFocused();
+    // The thumbnail never removes: the picture is still attached, as it was.
+    await expect(chips(page)).toHaveCount(1);
+    await expect(tiles(page).getByTestId("chip-preview")).toBeVisible();
+  });
+
+  test("#1369: Remove still removes and never opens the viewer; the thumbnail never removes", async ({
+    page,
+  }) => {
+    await open(page);
+    await attachTaken(page, [HARBOUR, SKETCH]);
+    await opener(page, "harbour.png").click();
+    await showsHarbour(page);
+    await page.keyboard.press("Escape");
+    await expect(chips(page)).toHaveCount(2);
+    await chip(page, "harbour.png").getByRole("button", { name: "Remove harbour.png" }).click();
+    await expect(chips(page)).toHaveText([/sketch\.png/]);
+    await expect(viewer(page)).toHaveCount(0);
+    // By the keyboard too.
+    await chip(page, "sketch.png").getByRole("button", { name: "Remove sketch.png" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(chips(page)).toHaveCount(0);
+    await expect(viewer(page)).toHaveCount(0);
+  });
+
+  test("#1369: the thumbnail is a button named for opening the picture; Enter and Space open it, Escape returns the focus to it, and Remove stays its own stop", async ({
+    page,
+  }) => {
+    await open(page);
+    await attachTaken(page, [HARBOUR, NOTES]);
+    const thumbnail = opener(page, "harbour.png");
+    const remove = page.getByRole("button", { name: "Remove harbour.png" });
+    // In order, back from the field: Attach files, the chip's Remove, the tile's Remove, then the
+    // thumbnail, each a stop of its own.
+    await page.getByTestId("composer-input").focus();
+    for (const name of ["Attach files", "Remove notes.txt", "Remove harbour.png"]) {
+      await page.keyboard.press("Shift+Tab");
+      await expect(page.getByRole("button", { name, exact: true })).toBeFocused();
+    }
+    await page.keyboard.press("Shift+Tab");
+    await expect(thumbnail).toBeFocused();
+    expect(await thumbnail.evaluate((button) => getComputedStyle(button).outlineStyle)).toBe(
+      "solid",
+    );
+    await page.keyboard.press("Tab");
+    await expect(remove).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    for (const key of ["Enter", "Space"]) {
+      await expect(thumbnail).toBeFocused();
+      await page.keyboard.press(key);
+      await showsHarbour(page);
+      // Focus stays inside while it is open, as in the conversation: Tab goes round the view's
+      // controls, from Close to Fit, and Shift+Tab back to Close.
+      const close = viewer(page).getByRole("button", { name: "Close" });
+      await expect(close).toBeFocused();
+      // The zoom group shows once the picture is laid out.
+      await expect(viewer(page).getByRole("button", { name: "Fit" })).toBeVisible();
+      await page.keyboard.press("Tab");
+      await expect(viewer(page).getByRole("button", { name: "Fit" })).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+      await expect(close).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(viewer(page)).toHaveCount(0);
+    }
+    await expect(thumbnail).toBeFocused();
+    await expect(chips(page)).toHaveCount(2);
+  });
+
+  test("#1369: opening the picture sends, uploads and reads nothing: it is the file attached on this device", async ({
+    page,
+  }) => {
+    await open(page);
+    await attachTaken(page, [HARBOUR]);
+    await watchHost(page);
+    await opener(page, "harbour.png").click();
+    await showsHarbour(page);
+    await page.keyboard.press("Escape");
+    await expect(viewer(page)).toHaveCount(0);
+    expect(await hostCalls(page)).toEqual([]);
+  });
+
+  test("#1369: a file the app can't draw as a picture keeps today's chip, with nothing to open", async ({
+    page,
+  }) => {
+    await open(page);
+    await attach(page, [
+      HARBOUR,
+      NOTES,
+      { name: "large.png", mimeType: "image/png", buffer: Buffer.alloc(5_242_881) },
+      { name: "broken.png", mimeType: "image/png", buffer: Buffer.from("not a picture at all") },
+    ]);
+    await expect(chips(page)).toHaveCount(4);
+    await expect(tiles(page)).toHaveCount(1);
+    await expect(tiles(page).getByTestId("chip-preview")).toBeVisible();
+    for (const name of ["notes.txt", "large.png", "broken.png"]) {
+      await expect(chip(page, name).getByRole("button")).toHaveCount(1);
+      await expect(chip(page, name).getByRole("button")).toHaveAccessibleName(`Remove ${name}`);
+      await chip(page, name).locator("b").click();
+      await expect(viewer(page)).toHaveCount(0);
+    }
+    await expect(page.getByRole("button", { name: /^Open .* larger$/ })).toHaveCount(1);
+  });
+});
+
+test.describe("an attached picture opens larger on a phone", () => {
+  test.use(contextFor(PHONE));
+
+  test("#1369: at phone width a tap opens the picture in the viewer as it is there, and Close puts the focus back", async ({
+    page,
+  }) => {
+    await open(page);
+    await attachTaken(page, [HARBOUR]);
+    const thumbnail = opener(page, "harbour.png");
+    await thumbnail.tap();
+    await showsHarbour(page);
+    const [shown, view] = [await box(viewer(page).locator("img")), await box(viewer(page))];
+    expect(view).toMatchObject({ x: 0, width: 390 });
+    expect(shown.x).toBeGreaterThanOrEqual(16);
+    expect(shown.x + shown.width).toBeLessThanOrEqual(390 - 16);
+    expect(
+      await page.evaluate(
+        () => document.scrollingElement!.scrollWidth <= document.scrollingElement!.clientWidth,
+      ),
+    ).toBe(true);
+    await viewer(page).getByRole("button", { name: "Close" }).tap();
+    await expect(viewer(page)).toHaveCount(0);
+    await expect(thumbnail).toBeFocused();
+    await expect(chips(page)).toHaveCount(1);
+  });
+
+  test("#1369: on a phone a tap anywhere on the picture opens it, even inside Remove's touch area; the disc and the touch area past the tile remove", async ({
+    page,
+  }) => {
+    await open(page);
+    await attachTaken(page, [HARBOUR, SKETCH]);
+    const tile = await box(chip(page, "harbour.png"));
+    const disc = await box(page.getByRole("button", { name: "Remove harbour.png" }));
+    // Within 44 px of the disc's middle, so inside Remove's touch area, but on the picture.
+    for (const [x, y] of [
+      [tile.width / 2, tile.height / 2],
+      [disc.x - tile.x - 4, disc.y - tile.y + disc.height + 4],
+    ] as const) {
+      await page.touchscreen.tap(tile.x + x, tile.y + y);
+      await showsHarbour(page);
+      await page.keyboard.press("Escape");
+      await expect(viewer(page)).toHaveCount(0);
+      await expect(chips(page)).toHaveCount(2);
+    }
+    // Just past the tile's corner, beside the disc: Remove.
+    await page.touchscreen.tap(tile.x + tile.width + 2, disc.y + disc.height / 2);
+    await expect(chips(page)).toHaveText([/sketch\.png/]);
+    await expect(viewer(page)).toHaveCount(0);
+    // And the disc itself.
+    await chip(page, "sketch.png").getByRole("button", { name: "Remove sketch.png" }).tap();
+    await expect(chips(page)).toHaveCount(0);
+    await expect(viewer(page)).toHaveCount(0);
+  });
+});
+
+for (const size of [WIDE, PHONE]) {
+  for (const theme of [...THEMES].reverse()) {
+    test.describe(`composer picture opens ${size.name} ${theme}`, () => {
+      test.use(contextFor(size, theme));
+
+      test("#1369: the thumbnail with keyboard focus", async ({ page }) => {
+        await open(page, theme);
+        await attachTaken(page, [HARBOUR, NOTES]);
+        await page.getByTestId("composer-input").focus();
+        for (let stop = 0; stop < 4; stop++) await page.keyboard.press("Shift+Tab");
+        await expect(opener(page, "harbour.png")).toBeFocused();
+        await settle(page);
+        await expect(page.locator(".composer")).toHaveScreenshot(
+          `composer-picture-focused-${theme}-${size.name}.png`,
+        );
+      });
+
+      test("#1369: the viewer open from the message field", async ({ page }) => {
+        await open(page, theme);
+        await attachTaken(page, [HARBOUR, NOTES]);
+        await opener(page, "harbour.png").click();
+        await showsHarbour(page);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`composer-picture-open-${theme}-${size.name}.png`);
+      });
     });
   }
 }

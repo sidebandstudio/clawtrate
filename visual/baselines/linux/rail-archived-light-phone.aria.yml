@@ -43,7 +43,7 @@
       - paragraph: Home
       - list "Home":
         - listitem:
-          - button "Marlow, 1 task, editing": Marlow editing
+          - button "Marlow, editing": Marlow editing
           - button "More for Marlow"
     - listitem:
       - paragraph: Work

@@ -5,7 +5,8 @@
 //
 // Address parameters:
 //   access=read|write|admin   what the connection may do (default: the scene's)
-//   accounts=none|loading|error   no account yet, still loading, or a failed read
+//   accounts=none|loading|error|partial   no account yet, still loading, a failed read, or
+//                             Marlow's and Pip's reads failed while the others answered
 //   lock=locked|bound|stale|gone|failed|multi|old|gateway|retained|none|watching|differs|lost|unwritten
 //        |configured|unavailable|elsewhere
 //                             the open bot's binding and evidence
@@ -23,6 +24,8 @@
 //   saved=1                   a sign-in that ended uncleanly left an account behind
 //   kept=1                    the gateway has no main bot with a shared store
 //   create=failed|slow|checking|partial|account-model   how New bot's Create goes
+//   create=pending   the gateway refuses the bot: one of the same id is still being removed
+//                    (#1648); Finish removing ends it, and Create then makes the bot
 //   finish=release|release-failed   New bot's Finish answers, or is refused, on releaseFinish()
 //   admin=grant               a request for admin access is approved after a moment, or on
 //                             release if a test holds answers
@@ -55,8 +58,9 @@
 //                             that waits for Save and restart, with the gateway's reload off) or
 //                             since (the read-back found another device's value), or refused
 //                             (a change is refused before it is sent, as for another gateway),
-//                             long (17 backups) or cut (a saved change whose earlier value was
-//                             too long to keep)
+//                             long (17 backups), cut (a saved change whose earlier value was
+//                             too long to keep) or indirect (the backups come from a file the
+//                             config includes; indirectlong: one with an 80-character name)
 //   modelsave=hold            a Models save is never answered, as while OpenClaw restarts;
 //                             fail: it fails before it is sent, and the change stays held
 //   clear=<status>            how Unlock or Clear order ends (default cleared): refused, unanswered,
@@ -70,6 +74,15 @@ import {
   INTERACTIVE_SCOPES,
   gatewayStamp,
   initialAccountsState,
+  INSTRUCTION_FILES,
+  instructionOf,
+  sha256Hex,
+  utf8Bytes,
+  withSection,
+  type InstructionFile,
+  labelChangedElsewhere,
+  renamedElsewhere,
+  runTag,
   type DefaultsValues,
   sameStamp,
   type AccountsState,
@@ -89,12 +102,23 @@ import {
 
 export type AccountParams = {
   access: "read" | "write" | "admin" | null;
-  accounts: "ready" | "none" | "loading" | "error";
+  accounts: "ready" | "none" | "loading" | "error" | "partial";
   lock: string | null;
   signin: string | null;
   saved: boolean;
   kept: boolean;
   create: string | null;
+  /** Every bot's job as Settings reads it (#1444); none when absent. */
+  job: string | null;
+  /** Every bot has no job, as one made before #1444 has none. */
+  nojob: boolean;
+  /**
+   * Juniper's main conversation after a request for a new bot (F-628): `made` (Wren made, with
+   * Open and Undo), `written` (made, and written to since), or `refused` (from a routine's run).
+   */
+  newbot: string | null;
+  /** `refused`: New bot's first message is refused, so the conversation says it wasn't sent. */
+  firstmsg: string | null;
   admin: string | null;
   bot: string | null;
   /** The gateway's default model names an account. */
@@ -114,6 +138,19 @@ export type AccountParams = {
    * answered when the page calls `releasePictureSave()`.
    */
   picturesave: "hold" | "refused" | "unconfirmed" | "release" | null;
+  /**
+   * How a name or label typed where a bot is shown is answered (bots.md section 25): never, refused
+   * by the gateway, or changed elsewhere first (the bot is then called "Juniper Two", or labelled
+   * "Writing").
+   */
+  botedit: "hold" | "refused" | "elsewhere" | null;
+  /**
+   * A bot's instructions (F-040): how a save is answered (refused as changed elsewhere, its answer
+   * lost, refused by the gateway, never), or AGENTS.md too long to edit. `unknownlanded`: the
+   * save lands but its answer is lost, and the read after it (Check again) waits for
+   * `releaseInstructionsCheck()`.
+   */
+  instructions: "changed" | "unknown" | "unknownlanded" | "refused" | "hold" | "long" | null;
   /** New bot's Finish answered, or refused, when the page calls `releaseFinish()`. */
   finish: "release" | "release-failed" | null;
   /** How "View more" and the picker load. */
@@ -135,7 +172,7 @@ export type AccountParams = {
   /** How Unlock or Clear order ends, when the address names it. */
   clear: string | null;
   /** Settings › Models' last change, when the address names one: held or since. */
-  models: "held" | "since" | "refused" | "long" | "cut" | null;
+  models: "held" | "since" | "refused" | "long" | "cut" | "indirect" | "indirectlong" | null;
   /** A Models save is never answered. */
   modelsHold: boolean;
   /** A Models save fails before it is sent, as when the connection changes. */
@@ -155,12 +192,21 @@ export function accountParams(params: URLSearchParams): AccountParams {
   return {
     access: access === "read" || access === "write" || access === "admin" ? access : null,
     accounts:
-      accounts === "none" || accounts === "loading" || accounts === "error" ? accounts : "ready",
+      accounts === "none" ||
+      accounts === "loading" ||
+      accounts === "error" ||
+      accounts === "partial"
+        ? accounts
+        : "ready",
     lock: params.get("lock"),
     signin: params.get("signin"),
     saved: params.get("saved") === "1",
     kept: params.get("kept") === "1",
     create: params.get("create"),
+    job: params.get("job"),
+    nojob: params.get("nojob") === "1",
+    newbot: params.get("newbot"),
+    firstmsg: params.get("firstmsg"),
     admin: params.get("admin"),
     bot: params.get("bot"),
     defacct: params.get("defacct") === "1",
@@ -174,6 +220,16 @@ export function accountParams(params: URLSearchParams): AccountParams {
       params.get("picturesave") === "unconfirmed" ||
       params.get("picturesave") === "release"
         ? (params.get("picturesave") as "hold" | "refused" | "unconfirmed" | "release")
+        : null,
+    instructions:
+      (["changed", "unknown", "unknownlanded", "refused", "hold", "long"] as const).find(
+        (each) => each === params.get("instructions"),
+      ) ?? null,
+    botedit:
+      params.get("botedit") === "hold" ||
+      params.get("botedit") === "refused" ||
+      params.get("botedit") === "elsewhere"
+        ? (params.get("botedit") as "hold" | "refused" | "elsewhere")
         : null,
     finish:
       params.get("finish") === "release" || params.get("finish") === "release-failed"
@@ -207,8 +263,10 @@ export function accountParams(params: URLSearchParams): AccountParams {
       ? params.get("version")
       : null,
     clear: params.get("clear"),
-    models: ["held", "since", "refused", "long", "cut"].includes(params.get("models") ?? "")
-      ? (params.get("models") as "held" | "since" | "refused" | "long" | "cut")
+    models: ["held", "since", "refused", "long", "cut", "indirect", "indirectlong"].includes(
+      params.get("models") ?? "",
+    )
+      ? (params.get("models") as AccountParams["models"])
       : null,
     modelsHold: params.get("modelsave") === "hold",
     modelsFail: params.get("modelsave") === "fail",
@@ -223,6 +281,10 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   saved: false,
   kept: false,
   create: null,
+  job: null,
+  nojob: false,
+  newbot: null,
+  firstmsg: null,
   admin: null,
   bot: null,
   defacct: false,
@@ -232,6 +294,8 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   plan: SETUP_TOKEN_SIGN_IN_ENABLED,
   keyread: false,
   picturesave: null,
+  botedit: null,
+  instructions: null,
   finish: null,
   catalog: null,
   model: null,
@@ -393,9 +457,21 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         bound("pip", "openai/gpt-5.5-mini@openai:home", "low", now),
         binding("quartermaster", {}),
       ];
+  // Two bots' reads refused as the gateway words it, with its state path (#1292); the others answered.
+  const partial = params.accounts === "partial";
+  const refused = (botId: string) =>
+    `Error: prepared model runtime publication was superseded for /made-up/state/agents/${botId}/agent`;
+  if (partial)
+    for (const [at, each] of bindings.entries())
+      if (each.botId === "marlow" || each.botId === "pip")
+        bindings[at] = {
+          ...each,
+          evidence: { ...each.evidence, status: "failed", error: refused(each.botId) },
+        };
   const state: AccountsState = {
     ...initialAccountsState,
-    status: "ready",
+    status: partial ? "error" : "ready",
+    ...(partial ? { error: refused("marlow") } : {}),
     readAt: now - READ_AGO,
     labels: params.access === "admin",
     defaultModel: params.defacct ? "openai/gpt-5.5@openai:work" : "openai/gpt-5.5",
@@ -408,9 +484,18 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
           : ["openai/gpt-5.5-mini@openai:home"],
       thinking: null,
       reloadOff: params.models === "held",
+      ...(params.models === "indirect"
+        ? { backupsFrom: { kind: "file" as const, from: "backups.json5" } }
+        : params.models === "indirectlong"
+          ? { backupsFrom: { kind: "file" as const, from: `${"b".repeat(74)}.json5` } }
+          : {}),
     },
     defaultsChange:
-      params.models === null || params.models === "refused" || params.models === "long"
+      params.models === null ||
+      params.models === "refused" ||
+      params.models === "long" ||
+      params.models === "indirect" ||
+      params.models === "indirectlong"
         ? null
         : {
             id: "fixture-models-change",
@@ -1167,6 +1252,27 @@ export function withAccess(state: ClawtrateState, params: AccountParams): Clawtr
 
 const REQUEST = "3f9a2c71-5b0e-4d6a-9c18-7e2f0a4b6d93";
 
+/** Each bot's instruction files in this fixture, made on first read: made-up text (the one too long to edit without Clawtrate's section). */
+const instructionFiles = new Map<string, Record<InstructionFile, string | null>>();
+/** Bots whose save landed with its answer lost; their next read waits (`instructions=unknownlanded`). */
+const landedUnanswered = new Set<string>();
+/** Bots whose first save met another writer's version (`instructions=changed`). */
+const changedOnce = new Set<string>();
+function fixtureInstructions(botId: string, long: boolean): Record<InstructionFile, string | null> {
+  let files = instructionFiles.get(botId);
+  if (!files) {
+    const rules = long
+      ? "Keep each answer short and say what you changed.\n".repeat(1_600)
+      : "# How you work\n\nKeep answers short. Say what you changed and what you left.\nAsk before you delete anything.\n";
+    files = {
+      "AGENTS.md": long ? rules : withSection(rules),
+      "SOUL.md": "Calm, plain and kind.\n",
+    };
+    instructionFiles.set(botId, files);
+  }
+  return files;
+}
+
 /** The read a "Check again" makes, when the read after a direct key save failed (`keyread=fail`). */
 let pendingRead: (() => void) | null = null;
 /** Sign-ins started so far: each gets an id of its own, as the gateway's do. */
@@ -1176,6 +1282,9 @@ let signIns = 0;
  * The account commands, answered on the fixture's state. Returns undefined
  * for a command that is not one of them.
  */
+/** New bot's `create=pending`: whether Finish removing has ended the earlier bot's removal. */
+let pendingFinished = false;
+
 export function accountCommand(
   command: BridgeCommand,
   get: () => ClawtrateState,
@@ -1717,6 +1826,29 @@ export function accountCommand(
             else resolve({ botId: "made-elsewhere", missing: [] });
             return;
           }
+          // The first Create only: Finish removing ends the removal, and the next one makes it.
+          if (params.create === "pending" && !pendingFinished) {
+            const pending = name
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, "-")
+              .replace(/^-|-$/g, "");
+            put((a) =>
+              a.creation
+                ? {
+                    ...a,
+                    creation: {
+                      ...a.creation,
+                      status: "failed",
+                      error: `agent "${pending}" deletion cleanup is still pending`,
+                      uncertain: false,
+                      pendingRemoval: pending,
+                    },
+                  }
+                : a,
+            );
+            reject(new Error(`agent "${pending}" deletion cleanup is still pending`));
+            return;
+          }
           if (
             check ||
             params.create === "failed" ||
@@ -1840,6 +1972,15 @@ export function accountCommand(
         };
         fixture.releaseFinish = release;
       });
+    }
+    case "finishBotDelete": {
+      if (params.create !== "pending") return undefined;
+      return new Promise((resolve) =>
+        later(400, () => {
+          pendingFinished = true;
+          resolve({ kind: "finished", nothingLeft: false });
+        }),
+      );
     }
     case "dismissBotCreation":
       put((a) => ({ ...a, creation: null }));
@@ -1976,6 +2117,156 @@ export function accountCommand(
             resolve(save());
         });
       return Promise.resolve(save());
+    }
+    case "readBotInstructions":
+    case "writeBotInstruction": {
+      if (!sameStamp(command.stamp, gatewayStamp(get().connection)))
+        return Promise.reject(
+          new Error("This bot was read on another gateway, so nothing was sent."),
+        );
+      const files = fixtureInstructions(command.botId, params.instructions === "long");
+      const read = (name: InstructionFile) =>
+        instructionOf(
+          {
+            agentId: command.botId,
+            file:
+              files[name] === null
+                ? { name, missing: true }
+                : {
+                    name,
+                    missing: false,
+                    hash: sha256Hex(utf8Bytes(files[name]!)),
+                    content: files[name],
+                    updatedAtMs: Date.now(),
+                  },
+          },
+          command.botId,
+          name,
+        );
+      if (command.type === "readBotInstructions") {
+        if (params.instructions === "unknownlanded" && landedUnanswered.delete(command.botId))
+          return new Promise((resolve) => {
+            (
+              globalThis as unknown as { releaseInstructionsCheck: () => Promise<void> }
+            ).releaseInstructionsCheck = () => {
+              resolve(INSTRUCTION_FILES.map(read));
+              return new Promise((done) => setTimeout(done, 0));
+            };
+          });
+        return Promise.resolve(INSTRUCTION_FILES.map(read));
+      }
+      if (params.instructions === "hold") return new Promise(() => {});
+      if (params.instructions === "refused")
+        return Promise.reject(
+          new Error("agents.files.set: INVALID_REQUEST (a gateway's own words)"),
+        );
+      if (params.instructions === "unknownlanded") {
+        files[command.name] = command.content;
+        landedUnanswered.add(command.botId);
+        return Promise.resolve({ outcome: "unknown", error: "The gateway didn't answer." });
+      }
+      if (params.instructions === "unknown")
+        return Promise.resolve({ outcome: "unknown", error: "The gateway didn't answer." });
+      const now = files[command.name];
+      const held =
+        command.expectedHash === null
+          ? now === null
+          : now !== null && sha256Hex(utf8Bytes(now)) === command.expectedHash;
+      if (params.instructions === "changed" && held && !changedOnce.has(command.botId)) {
+        // Another writer first: the gateway's version is someone else's now.
+        changedOnce.add(command.botId);
+        files[command.name] = `${now ?? ""}Answer in the language you were asked in.\n`;
+        return Promise.resolve({ outcome: "changed", file: read(command.name) });
+      }
+      if (!held) return Promise.resolve({ outcome: "changed", file: read(command.name) });
+      files[command.name] = command.content;
+      return Promise.resolve({ outcome: "written", file: read(command.name), at: Date.now() });
+    }
+    case "renameBot":
+    case "setBotLabel": {
+      // As the host does: nothing is sent for a gateway other than the one connected.
+      if (!sameStamp(command.stamp, gatewayStamp(get().connection)))
+        return Promise.reject(
+          new Error("This bot was read on another gateway, so nothing was sent."),
+        );
+      if (params.botedit === "hold") return new Promise(() => {});
+      const state = get();
+      const bot = state.bots.find((each) => each.id === command.botId);
+      if (!bot) return Promise.reject(new Error("This bot is no longer on the gateway."));
+      if (params.botedit === "refused")
+        return Promise.reject(
+          new Error(
+            `${command.type === "renameBot" ? "agents.update" : "config.patch"}: INVALID_REQUEST (a gateway's own words)`,
+          ),
+        );
+      if (command.type === "renameBot") {
+        const name = command.name.replace(/\s+/g, " ").trim();
+        if (params.botedit === "elsewhere" && command.seen !== "Juniper Two") {
+          set({
+            ...state,
+            bots: state.bots.map((each) =>
+              each.id === bot.id ? { ...each, name: "Juniper Two" } : each,
+            ),
+          });
+          return Promise.reject(new Error(renamedElsewhere(command.seen, "Juniper Two")));
+        }
+        const run = runTag(`fixture\n${bot.id}\n${name}`);
+        const at = Date.now();
+        set({
+          ...state,
+          bots: state.bots.map((each) => (each.id === bot.id ? { ...each, name } : each)),
+          botNames: [
+            ...(state.botNames ?? []).filter((each) => each.botId !== bot.id),
+            {
+              botId: bot.id,
+              from: bot.name,
+              to: name,
+              stamp: command.stamp,
+              run,
+              whose: "person",
+              source: null,
+              status: "renamed",
+              reason: null,
+              after: null,
+              error: null,
+            },
+          ],
+          botNameRecord: {
+            stamp: command.stamp,
+            changes: [
+              ...(state.botNameRecord?.changes ?? []),
+              {
+                bot: bot.id,
+                field: "name",
+                from: bot.name,
+                to: name,
+                at,
+                run,
+                whose: "person",
+                source: null,
+                file: runTag(bot.name),
+                done: at,
+              },
+            ],
+          },
+        });
+        return Promise.resolve();
+      }
+      const label = command.label.replace(/\s+/g, " ").trim() || null;
+      if (params.botedit === "elsewhere" && command.seen !== "Writing") {
+        set({
+          ...state,
+          bots: state.bots.map((each) =>
+            each.id === bot.id ? { ...each, theme: "Writing" } : each,
+          ),
+        });
+        return Promise.reject(new Error(labelChangedElsewhere("Writing")));
+      }
+      set({
+        ...state,
+        bots: state.bots.map((each) => (each.id === bot.id ? { ...each, theme: label } : each)),
+      });
+      return Promise.resolve({ label, confirmed: true });
     }
     case "clearBotOrder": {
       // As the engine ends a press (`clearOrder`): the state from the read after it.

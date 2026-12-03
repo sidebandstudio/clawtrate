@@ -78,6 +78,9 @@ function unnumbered(dir: string, tops: string[]): string[] {
   for (const top of tops) {
     for (const file of sources(join(dir, top))) {
       const path = relative(dir, file).split(sep).join("/");
+      // The iPhone Simulator checks' harness names methods to time what its relay sees and calls
+      // its own development gateway; nothing in it reaches the app's requests.
+      if (path.startsWith("apps/mobile/simulator/")) continue;
       const text = readFileSync(file, "utf8");
       if (!text.includes(METHOD)) continue;
       const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);

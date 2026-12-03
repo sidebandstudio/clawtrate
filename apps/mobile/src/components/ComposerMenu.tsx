@@ -1,0 +1,365 @@
+// The composer's "/" and "@" menus on iPhone (F-071, F-070; `presentation/composer-menus.ts`): the
+// list on the composer, above the keyboard, and the chip a skill or command becomes. The list is
+// core's read for the task (`readComposerMenu`), asked each time a menu opens or its trigger
+// changes; only the latest answer, for the task and gateway it was asked for, is drawn. It
+// scrolls within a quarter of the window, less where the keyboard, the reply bar and the
+// attached files leave little room (`menuMaxHeight`), its rows 44 points at least, wrapping at
+// every text size. Choosing a row keeps the keyboard up (`keyboardShouldPersistTaps`). VoiceOver
+// hears how many match as that changes and at the top of the list. What a row shows and says is
+// scrubbed of any credential this device holds before rows are matched (`shownRows`), and the
+// row chosen is the scrubbed one. The chip is one element, read with its tag, with Remove as its
+// action.
+
+import type { MenuRow } from "@clawtrate/core";
+import { useEffect, useState } from "react";
+import {
+  AccessibilityInfo,
+  Keyboard,
+  Pressable,
+  ScrollView,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import { MENU_WORDS, shown, TAG } from "../../../../packages/ui/src/menu-rows.ts";
+import type { SkillSelection } from "./useComposerSkill.ts";
+import { scrubText } from "../presentation/action-details.ts";
+import { refusalWords } from "../presentation/composer.ts";
+import {
+  chipLabel,
+  countWords,
+  MENU_PHONE_WORDS as W,
+  menuMaxHeight,
+  rowLabel,
+  shownRows,
+} from "../presentation/composer-menus.ts";
+import { useRuntime } from "../runtime.ts";
+import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { CloseIcon } from "./icons.tsx";
+import { Button, Txt } from "./ui.tsx";
+
+/** How tall the screen's keyboard is now: 0 while it is down, or a hardware keyboard is used. */
+function useKeyboardHeight(): number {
+  const [height, setHeight] = useState(() => Keyboard.metrics()?.height ?? 0);
+  useEffect(() => {
+    const shown = Keyboard.addListener("keyboardWillShow", ({ endCoordinates }) =>
+      setHeight(endCoordinates.height),
+    );
+    const hidden = Keyboard.addListener("keyboardWillHide", () => setHeight(0));
+    return () => {
+      shown.remove();
+      hidden.remove();
+    };
+  }, []);
+  return height;
+}
+
+/** Taps on the screen outside the composer: an open menu closes on one. */
+export type Outside = { tap: () => void; subscribe: (listener: () => void) => () => void };
+
+export function useOutside(): Outside {
+  const [outside] = useState<Outside>(() => {
+    const listeners = new Set<() => void>();
+    return {
+      tap: () => {
+        for (const listener of listeners) listener();
+      },
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => void listeners.delete(listener);
+      },
+    };
+  });
+  return outside;
+}
+
+type Read = { draft: string; trigger: "/" | "@"; rows: MenuRow[] | null; error: string | null };
+
+/**
+ * The open menu's rows, read from core each time it opens or its trigger changes, for the task
+ * (`taskKey`, null for a new task) and the draft's gateway (`draft`): an answer for an earlier
+ * read, a menu since closed, another task or another gateway is dropped.
+ */
+export function useMenuRead(
+  taskKey: string | null,
+  draft: string,
+  trigger: "/" | "@" | null,
+  hello: number | null,
+  skillWrites: readonly MenuRow[],
+) {
+  const { send, redact } = useRuntime();
+  const [read, setRead] = useState<Read | null>(null);
+  // Each opening, trigger and draft reads anew, shown loading until it answers; so does Try again.
+  const changing = trigger === "/" ? skillWrites : null;
+  const [asked, setAsked] = useState({ trigger, draft, hello, changing });
+  if (
+    asked.trigger !== trigger ||
+    asked.draft !== draft ||
+    asked.hello !== hello ||
+    asked.changing !== changing
+  ) {
+    setAsked({ trigger, draft, hello, changing });
+    setRead(null);
+  }
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (trigger === null) return;
+    // A read this menu no longer waits for lands nowhere.
+    let waited = true;
+    send({ type: "readComposerMenu", key: taskKey, trigger }).then(
+      (rows) => {
+        if (waited)
+          setRead({
+            draft,
+            trigger,
+            rows,
+            error: null,
+          });
+      },
+      (error: unknown) => {
+        if (waited) setRead({ draft, trigger, rows: null, error: refusalWords(error, redact) });
+      },
+    );
+    return () => {
+      waited = false;
+    };
+  }, [send, redact, taskKey, draft, trigger, attempt, hello, changing]);
+  const current = read && read.draft === draft && read.trigger === trigger ? read : null;
+  return {
+    rows: current?.rows ?? null,
+    error: current?.error ?? null,
+    retry: () => {
+      setRead(null);
+      setAttempt((count) => count + 1);
+    },
+  };
+}
+
+/** The open menu: loading, why it couldn't load with Try again, no matches, or the rows. */
+export function ComposerMenu({
+  trigger,
+  query,
+  rows,
+  error,
+  onChoose,
+  onRetry,
+  taken,
+}: {
+  trigger: "/" | "@";
+  query: string;
+  rows: MenuRow[] | null;
+  error: string | null;
+  onChoose: (row: MenuRow) => void;
+  onRetry: () => void;
+  /** The height the reply bar and the attached files take beside the keyboard's. */
+  taken: number;
+}) {
+  const { c } = useTheme();
+  const { redact } = useRuntime();
+  const { height } = useWindowDimensions();
+  const keyboard = useKeyboardHeight();
+  const listed = rows === null ? null : shownRows(rows, query, redact);
+  const count = error === null && listed !== null ? listed.length : null;
+  // VoiceOver hears how many match each time that changes, the field keeping the focus.
+  useEffect(() => {
+    if (count !== null)
+      AccessibilityInfo.announceForAccessibilityWithOptions(countWords(count), { queue: false });
+  }, [count]);
+  const note = { padding: S["space-3"], gap: S["space-2"] };
+  return (
+    <View
+      testID="composer-menu"
+      style={{
+        borderRadius: S["radius-md"],
+        borderWidth: 1,
+        borderColor: c.border,
+        backgroundColor: c["bg-raised"],
+        overflow: "hidden",
+      }}
+    >
+      {error !== null ? (
+        <View style={note}>
+          <Txt testID="composer-menu-error" accessibilityRole="alert" size={S["text-sm"]}>
+            {MENU_WORDS.failed(error)}
+          </Txt>
+          <Button testID="composer-menu-retry" label={W.tryAgain} onPress={onRetry} />
+        </View>
+      ) : listed === null ? (
+        <View style={note}>
+          <Txt testID="composer-menu-loading" size={S["text-sm"]} color="text-muted">
+            {MENU_WORDS.loading[trigger]}
+          </Txt>
+        </View>
+      ) : listed.length === 0 ? (
+        <View style={note}>
+          <Txt testID="composer-menu-empty" size={S["text-sm"]} color="text-muted">
+            {W.noMatches}
+          </Txt>
+        </View>
+      ) : (
+        <ScrollView
+          testID="composer-menu-list"
+          style={{ maxHeight: menuMaxHeight(height, keyboard + taken) }}
+          // A tap on a row chooses it; the field keeps the keyboard.
+          keyboardShouldPersistTaps="always"
+        >
+          <Txt
+            testID="composer-menu-label"
+            accessibilityRole="header"
+            accessibilityLabel={`${MENU_WORDS.label[trigger]}, ${countWords(listed.length)}`}
+            size={S["text-sm"]}
+            color="text-faint"
+            style={{ paddingHorizontal: S["space-3"], paddingTop: S["space-2"] }}
+          >
+            {MENU_WORDS.label[trigger]}
+          </Txt>
+          {listed.map((row) => (
+            <Pressable
+              key={`${row.kind}:${row.insert}`}
+              testID="composer-menu-row"
+              accessibilityRole="button"
+              accessibilityLabel={rowLabel(row)}
+              onPress={() => onChoose(row)}
+              style={({ pressed }) => ({
+                minHeight: TOUCH.taskRow,
+                justifyContent: "center",
+                paddingHorizontal: S["space-3"],
+                paddingVertical: S["space-2"],
+                backgroundColor: pressed ? c["bg-hover"] : undefined,
+              })}
+            >
+              <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: S["space-2"] }}>
+                <Txt weight="medium" style={{ flexShrink: 1 }}>
+                  {shown(row)}
+                </Txt>
+                <Txt size={S["text-sm"]} color="text-faint" style={{ alignSelf: "center" }}>
+                  {TAG[row.kind]}
+                </Txt>
+              </View>
+              {row.description && (
+                <Txt size={S["text-sm"]} color="text-muted">
+                  {row.description}
+                </Txt>
+              )}
+            </Pressable>
+          ))}
+        </ScrollView>
+      )}
+    </View>
+  );
+}
+
+/** A task attachment is undone only from its confirmation. Removing the chip just edits the draft. */
+export function SkillLine({
+  state,
+  undo,
+  undoDisabled,
+  dismiss,
+}: {
+  state: SkillSelection;
+  undo: () => void;
+  undoDisabled: boolean;
+  dismiss: () => void;
+}) {
+  const { redact } = useRuntime();
+  const name = scrubText(state.row.name, redact);
+  const lines = {
+    attaching: `Attaching ${name} to this task…`,
+    attached: `Attached ${name} to this task.`,
+    detaching: `Detaching ${name} from this task…`,
+    detached: `Detached ${name} from this task.`,
+    failed: "",
+  };
+  const line = state.error ? scrubText(state.error, redact) : lines[state.phase];
+  const busy = state.phase === "attaching" || state.phase === "detaching";
+  useEffect(() => {
+    AccessibilityInfo.announceForAccessibilityWithOptions(line, { queue: true });
+  }, [line]);
+  return (
+    <View
+      style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: S["space-1"] }}
+    >
+      <Txt testID="skill-line" size={S["text-sm"]} style={{ flexGrow: 1, flexShrink: 1 }}>
+        {line}
+      </Txt>
+      {state.phase === "attached" && (
+        <Button
+          testID="skill-undo"
+          label="Undo"
+          spoken={`Undo: attached ${name} to this task`}
+          onPress={undo}
+          disabled={undoDisabled}
+        />
+      )}
+      {!busy && (
+        <Button
+          testID="skill-dismiss"
+          label="Dismiss"
+          spoken="Dismiss skill notice"
+          variant="quiet"
+          onPress={dismiss}
+        />
+      )}
+    </View>
+  );
+}
+
+/**
+ * The skill or command chosen from "/": sent in front of the words, one element for VoiceOver.
+ * `chip` is as shown, scrubbed (`scrubbedRow`).
+ */
+export function TokenChip({ chip, onRemove }: { chip: MenuRow; onRemove: () => void }) {
+  const { c } = useTheme();
+  return (
+    <View
+      testID="token-chip"
+      accessible
+      accessibilityLabel={chipLabel(chip)}
+      accessibilityActions={[{ name: "remove", label: MENU_WORDS.remove(chip) }]}
+      onAccessibilityAction={({ nativeEvent }) => {
+        if (nativeEvent.actionName === "remove") onRemove();
+      }}
+      style={{
+        alignSelf: "flex-start",
+        maxWidth: "100%",
+        flexDirection: "row",
+        alignItems: "center",
+        paddingLeft: 10,
+        borderRadius: S["radius-md"],
+        borderWidth: 1,
+        borderColor: c.border,
+        backgroundColor: c["bg-inset"],
+      }}
+    >
+      <View
+        style={{
+          flexShrink: 1,
+          flexDirection: "row",
+          flexWrap: "wrap",
+          columnGap: S["space-2"],
+          paddingVertical: 6,
+        }}
+      >
+        <Txt size={S["text-sm"]} color="text-muted">
+          {TAG[chip.kind]}
+        </Txt>
+        <Txt size={S["text-sm"]} weight="medium" style={{ flexShrink: 1 }}>
+          {shown(chip)}
+        </Txt>
+      </View>
+      <Pressable
+        testID="token-chip-remove"
+        accessibilityRole="button"
+        accessibilityLabel={MENU_WORDS.remove(chip)}
+        onPress={() => onRemove()}
+        style={{
+          width: TOUCH.taskRow,
+          minHeight: TOUCH.taskRow,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <CloseIcon color={c["text-muted"]} />
+      </Pressable>
+    </View>
+  );
+}

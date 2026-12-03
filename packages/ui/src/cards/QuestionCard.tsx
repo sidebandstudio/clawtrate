@@ -1,8 +1,10 @@
 // Question cards (conversation.md section 13). Only an ordinary ask-user
 // record is answerable here; any other is shown readable with its Raw. An
-// answer names each chosen option by its place, as the engine gives it.
+// answer names each chosen option by its place, as the engine gives it. How an answer is put
+// together, and the words, are in question-draft.ts, which the iPhone's card shares. An answer
+// or dismissal goes stamped with where the card was drawn (question-press.ts).
 
-import type { QuestionAnswer, QuestionCard as Question, QuestionItem } from "@clawtrate/core";
+import type { QuestionCard as Question, QuestionItem } from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useCardEnv } from "./context.tsx";
 import { answeredRows, LETTERS, questionName, questionNote } from "./model.ts";
@@ -14,7 +16,31 @@ import {
   useRawDisclosure,
   type RawContent,
 } from "./parts.tsx";
+import {
+  answersAtOnce,
+  answersOf,
+  chooseOption,
+  dismissName,
+  draftOf,
+  itemCount,
+  itemTitle,
+  optionsLine,
+  ownAnswerName,
+  pendingTitle,
+  progressWords,
+  QUESTION_WORDS,
+  readsOnly,
+  readyToSend,
+  sendWords,
+  settledName,
+  typedDraft,
+  unanswerableTitle,
+  type Drafts,
+} from "./question-draft.ts";
+import { failureWords, pressQuestion, type QuestionPress, type Refusal } from "./question-press.ts";
 import { settlingRaw } from "./raw.ts";
+import { useBridge } from "../bridge.tsx";
+import { shownStamp } from "../stamp.ts";
 
 /**
  * Raw for a question: the record as the gateway sent it, which the engine keeps
@@ -52,8 +78,6 @@ function questionRaw(card: Question): RawContent {
   };
 }
 
-type Draft = { picked: number[]; own: string };
-
 export function QuestionCardView({ card, domId }: { card: Question; domId: string }) {
   const env = useCardEnv();
   const raw = useRawDisclosure();
@@ -88,13 +112,13 @@ export function QuestionCardView({ card, domId }: { card: Question; domId: strin
         data-state={card.status}
         id={domId}
         tabIndex={-1}
-        aria-label={`Question, ${card.status}: ${card.questions[0]?.question ?? ""}`}
+        aria-label={settledName(card)}
         data-testid="question-card"
         {...track}
       >
         {card.questions.map((item) => (
           <div key={item.id} className="question-settled">
-            <h3 className="request-title">{item.question || item.header}</h3>
+            <h3 className="request-title">{itemTitle(item)}</h3>
             {card.status === "answered" ? (
               answeredRows(item, card.answers?.[item.id]).map((row, index) => (
                 <div className="answer" key={index}>
@@ -131,22 +155,20 @@ export function QuestionCardView({ card, domId }: { card: Question; domId: strin
         id={domId}
         tabIndex={-1}
         role="region"
-        aria-label={`${name} asked something this app can't answer yet`}
+        aria-label={unanswerableTitle(name)}
         data-testid="question-card"
       >
-        <h3 className="request-title">{name} asked something this app can't answer yet</h3>
-        {card.questions.map((item) => (
-          <div key={item.id}>
-            <p className="request-summary">{item.question || item.header}</p>
-            {item.options.length > 0 && (
-              <p className="request-foot">
-                Options: {item.options.map((option) => option.label).join(" · ")}
-                {item.optionsOmitted > 0 ? ` and ${item.optionsOmitted} more` : ""}
-              </p>
-            )}
-          </div>
-        ))}
-        <p className="request-foot">State: pending. Nothing is sent for it from here.</p>
+        <h3 className="request-title">{unanswerableTitle(name)}</h3>
+        {card.questions.map((item) => {
+          const options = optionsLine(item);
+          return (
+            <div key={item.id}>
+              <p className="request-summary">{itemTitle(item)}</p>
+              {options !== null && <p className="request-foot">{options}</p>}
+            </div>
+          );
+        })}
+        <p className="request-foot">{QUESTION_WORDS.nothingSent}</p>
         <CardFoot disclosure={raw} raw={questionRaw(card)} />
       </section>
     );
@@ -169,71 +191,57 @@ function PendingQuestion({
   track: { onFocus: () => void; onBlur: (event: React.FocusEvent) => void };
 }) {
   const env = useCardEnv();
+  const bridge = useBridge();
   const items = card.questions;
   const several = items.length > 1;
-  const instant = !several && items[0] !== undefined && !items[0].multiSelect;
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const instant = answersAtOnce(items);
+  const [drafts, setDrafts] = useState<Drafts>({});
   const [focusIndex, setFocusIndex] = useState<Record<string, number>>({});
-  const draftOf = (id: string): Draft => drafts[id] ?? { picked: [], own: "" };
-  const readOnly = env.connected && !env.connection.canAnswer;
-  const busy = card.submitting;
+  const draftFor = (id: string) => draftOf(drafts, id);
+  const readOnly = readsOnly(env.connected, env.connection.canAnswer);
+  // Where the card was drawn: a press goes stamped with it, never with the connection at the press.
+  const [shown] = useState(() => shownStamp(env.connection));
+  const [pressing, setPressing] = useState(false);
+  // Why the last press wasn't taken, when core refused it without recording it on the card.
+  const [refused, setRefused] = useState<Refusal | null>(null);
+  const busy = card.submitting || pressing;
 
-  const answered = items.filter((item) => {
-    const draft = draftOf(item.id);
-    return draft.picked.length > 0 || draft.own.trim() !== "";
-  }).length;
-  const ready = answered === items.length;
+  const ready = readyToSend(items, drafts);
 
-  const answersOf = (next: Record<string, Draft>): Record<string, QuestionAnswer[]> =>
-    Object.fromEntries(
-      items.map((item) => {
-        const draft = next[item.id] ?? { picked: [], own: "" };
-        const typed = draft.own.trim();
-        return [
-          item.id,
-          typed !== ""
-            ? [typed]
-            : draft.picked.map((index) => ({ option: item.options[index]!.index })),
-        ];
-      }),
-    );
-
-  const submit = (next: Record<string, Draft> = drafts) => {
+  const press = (command: QuestionPress) => {
     if (busy) return;
-    void env
-      .invoke({
-        type: "answerQuestion",
-        key: env.taskKey,
-        questionId: card.id,
-        answers: answersOf(next),
-      })
-      .catch(() => undefined);
+    setPressing(true);
+    setRefused(null);
+    const over = card.error;
+    // Sent through the card's own `invoke`, which sends nothing this connection may not answer.
+    void pressQuestion(bridge, env.invoke, shown, command).then((reason) => {
+      setRefused(reason === null ? null : { words: reason, over });
+      setPressing(false);
+    });
   };
 
-  const dismiss = () => {
-    if (busy) return;
-    void env
-      .invoke({ type: "dismissQuestion", key: env.taskKey, questionId: card.id })
-      .catch(() => undefined);
-  };
+  const submit = (next: Drafts = drafts) =>
+    press({
+      type: "answerQuestion",
+      key: env.taskKey,
+      questionId: card.id,
+      answers: answersOf(items, next),
+    });
+
+  const dismiss = () => press({ type: "dismissQuestion", key: env.taskKey, questionId: card.id });
+  const failure = failureWords(refused, card.error);
 
   const choose = (item: QuestionItem, index: number) => {
     if (busy || readOnly) return;
-    const draft = draftOf(item.id);
     // Choosing an option clears the typed answer; several answers toggle.
-    const picked = item.multiSelect
-      ? draft.picked.includes(index)
-        ? draft.picked.filter((each) => each !== index)
-        : [...draft.picked, index].sort((a, b) => a - b)
-      : [index];
-    const next = { ...drafts, [item.id]: { picked, own: "" } };
+    const next = { ...drafts, [item.id]: chooseOption(item, draftFor(item.id), index) };
     setDrafts(next);
     setFocusIndex((current) => ({ ...current, [item.id]: index }));
     if (instant) submit(next);
   };
 
   const type = (item: QuestionItem, own: string) =>
-    setDrafts((current) => ({ ...current, [item.id]: { picked: [], own } }));
+    setDrafts((current) => ({ ...current, [item.id]: typedDraft(own) }));
 
   const optionRefs = useRef<Record<string, Array<HTMLButtonElement | null>>>({});
 
@@ -275,7 +283,7 @@ function PendingQuestion({
       const target = event.target as HTMLElement;
       const field = target.closest<HTMLElement>("[data-question]");
       const id = field?.dataset.question;
-      if (target instanceof HTMLInputElement && id && draftOf(id).own !== "") {
+      if (target instanceof HTMLInputElement && id && draftFor(id).own !== "") {
         type(
           items.find((item) => item.id === id)!,
           "",
@@ -302,18 +310,14 @@ function PendingQuestion({
       {...track}
     >
       <header className="request-head">
-        <h3 className="request-title">
-          {several
-            ? `${name} has ${items.length} questions`
-            : items[0]?.question || items[0]?.header}
-        </h3>
+        <h3 className="request-title">{pendingTitle(items, name)}</h3>
         {!readOnly && (
           <button
             type="button"
             className="icon-button"
             data-variant="quiet"
-            aria-label={`Dismiss ${name}'s question${several ? "s" : ""}`}
-            title="Dismiss"
+            aria-label={dismissName(name, several)}
+            title={QUESTION_WORDS.dismiss}
             aria-disabled={busy || undefined}
             onClick={dismiss}
           >
@@ -322,20 +326,18 @@ function PendingQuestion({
         )}
       </header>
       {items.map((item, number) => {
-        const draft = draftOf(item.id);
+        const draft = draftFor(item.id);
         const focused = focusIndex[item.id] ?? draft.picked[0] ?? 0;
-        const title = item.question || item.header;
+        const title = itemTitle(item);
         return (
           <div className="question" key={item.id} data-question={item.id}>
             {several && (
               <h4 className="question-title">
-                <span>
-                  {number + 1} of {items.length}
-                </span>
+                <span>{itemCount(number, items.length)}</span>
                 {title}
               </h4>
             )}
-            {item.multiSelect && <p className="request-hint">Choose all that apply.</p>}
+            {item.multiSelect && <p className="request-hint">{QUESTION_WORDS.chooseAll}</p>}
             <ul
               className="options"
               role={item.multiSelect ? "group" : "radiogroup"}
@@ -372,12 +374,10 @@ function PendingQuestion({
             </ul>
             {item.allowsOther && !readOnly && (
               <label className="own-answer">
-                <span className="visually-hidden">
-                  Type your own answer{several ? ` to question ${number + 1}` : ""}
-                </span>
+                <span className="visually-hidden">{ownAnswerName(several, number)}</span>
                 <input
                   type="text"
-                  placeholder="Type your own answer"
+                  placeholder={QUESTION_WORDS.ownAnswer}
                   value={draft.own}
                   readOnly={busy}
                   aria-disabled={busy || undefined}
@@ -401,7 +401,7 @@ function PendingQuestion({
                   <button
                     type="button"
                     className="icon-button"
-                    aria-label="Send this answer"
+                    aria-label={QUESTION_WORDS.sendOwn}
                     disabled={draft.own.trim() === ""}
                     aria-disabled={busy || undefined}
                     onClick={() => submit()}
@@ -416,9 +416,7 @@ function PendingQuestion({
       })}
       {readOnly && (
         <>
-          <p className="request-ended">
-            You can read this question but not answer it from this device.
-          </p>
+          <p className="request-ended">{QUESTION_WORDS.readOnly}</p>
           {!env.connection.fullPairing && (
             <div className="request-actions">
               <button
@@ -427,15 +425,15 @@ function PendingQuestion({
                 data-variant="primary"
                 onClick={() => void env.send({ type: "requestAccess" })}
               >
-                Request access
+                {QUESTION_WORDS.requestAccess}
               </button>
             </div>
           )}
         </>
       )}
-      {card.error && !busy && (
+      {failure && !busy && (
         <p className="standing-error" role="alert">
-          <b>Couldn't send.</b> {card.error}
+          <b>{QUESTION_WORDS.couldNotSend}</b> {failure}
         </p>
       )}
       {!instant && !readOnly && (
@@ -448,17 +446,9 @@ function PendingQuestion({
             aria-disabled={busy || undefined}
             onClick={() => submit()}
           >
-            {busy ? "Sending…" : several ? "Send answers" : "Send answer"}
+            {sendWords(busy, several)}
           </button>
-          <span className="request-foot question-count">
-            {several
-              ? `${answered} of ${items.length} answered`
-              : draftOf(items[0]!.id).picked.length > 0
-                ? `${draftOf(items[0]!.id).picked.length} chosen`
-                : draftOf(items[0]!.id).own.trim() !== ""
-                  ? "Your own answer"
-                  : "Nothing chosen yet"}
-          </span>
+          <span className="request-foot question-count">{progressWords(items, drafts)}</span>
         </div>
       )}
       <CardFoot disclosure={raw} raw={questionRaw(card)} />

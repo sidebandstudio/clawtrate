@@ -54,8 +54,6 @@ export type InstallResult = {
   lock?: { watched: boolean; beforeMs: number; afterMs: number };
 };
 
-export type RunInstallProgram = (request: InstallRequest) => Promise<InstallResult>;
-
 const STOP_GRACE_MS = 3_000;
 /** How long a group gets to be gone after SIGKILL before it is reported as lingering. */
 const KILL_WAIT_MS = 5_000;

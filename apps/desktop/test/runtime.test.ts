@@ -17,14 +17,17 @@ import {
 import WebSocket, { WebSocketServer } from "ws";
 import {
   approvalInstructionsFor,
-  DEV_GATEWAY_URL,
   devRunDir,
   readDevConnection,
   SavedGatewayRefusedError,
   startHostRuntime,
 } from "../src/host/runtime.ts";
 import { startWebHost } from "../src/web-host/server.ts";
-import { NAMED_PORT_BLOCK, NAMED_PORT_RANGE } from "../../../tools/dev-gateway/src/instance.ts";
+import {
+  DEFAULT_GATEWAY_URL,
+  NAMED_PORT_BLOCK,
+  NAMED_PORT_RANGE,
+} from "../../../tools/dev-gateway/src/instance.ts";
 import { portFree } from "../../../tools/dev-gateway/src/registry.ts";
 
 async function until(check: () => boolean, timeoutMs = 5000): Promise<void> {
@@ -64,7 +67,7 @@ async function dataDirRemembering(url: string): Promise<string> {
   return dataDir;
 }
 
-const devGateway = { url: DEV_GATEWAY_URL, token: "dev-token", instance: null };
+const devGateway = { url: DEFAULT_GATEWAY_URL, token: "dev-token", instance: null };
 
 describe("token-free development mode (A1)", () => {
   it("refuses to start when the data directory remembers another gateway", async () => {
@@ -104,7 +107,7 @@ describe("token-free development mode (A1)", () => {
         dataDir,
         client: { displayName: "Clawtrate Web", version: "test", platform: "test" },
       }),
-      { allowGatewayUrl: (url) => url === DEV_GATEWAY_URL },
+      { allowGatewayUrl: (url) => url === DEFAULT_GATEWAY_URL },
     );
     await guarded.start();
     const before = attempts;
@@ -284,7 +287,10 @@ describe("development eligibility needs proof, not two agreeing files (A1)", () 
       expect(runtime.policy.devGateway).toEqual({ url: proven.url, token: "t" });
       const before = attempts;
       // Any other gateway, including the default instance's for a named one.
-      for (const url of [otherUrl, instance === null ? "ws://127.0.0.1:19240" : DEV_GATEWAY_URL]) {
+      for (const url of [
+        otherUrl,
+        instance === null ? "ws://127.0.0.1:19240" : DEFAULT_GATEWAY_URL,
+      ]) {
         await expect(runtime.client.connect({ url, token: null })).rejects.toThrow(/not allowed/i);
       }
       // Its own gateway once that process is gone: the next (re)connection is refused
@@ -394,7 +400,7 @@ describe("development eligibility needs proof, not two agreeing files (A1)", () 
       command: "pnpm dev-gateway approve --instance alpha",
       note: null,
     });
-    expect(approvalInstructionsFor(named)(DEV_GATEWAY_URL, "req-1").command).toBe(
+    expect(approvalInstructionsFor(named)(DEFAULT_GATEWAY_URL, "req-1").command).toBe(
       "openclaw devices approve req-1",
     );
   });
@@ -402,7 +408,7 @@ describe("development eligibility needs proof, not two agreeing files (A1)", () 
 
 describe("pairing instructions (A3)", () => {
   it("shows only the dev tooling's command for the development gateway", () => {
-    expect(approvalInstructionsFor(devGateway)(DEV_GATEWAY_URL, "req-1")).toEqual({
+    expect(approvalInstructionsFor(devGateway)(DEFAULT_GATEWAY_URL, "req-1")).toEqual({
       command: "pnpm dev-gateway approve",
       note: null,
     });
@@ -411,7 +417,7 @@ describe("pairing instructions (A3)", () => {
   it("leads with the approval that needs no terminal, the command as the gateway's fallback, for any other gateway", () => {
     for (const instructions of [
       approvalInstructionsFor(devGateway)("wss://gateway.example.com", "req-1"),
-      approvalInstructionsFor(null)(DEV_GATEWAY_URL, "req-1"),
+      approvalInstructionsFor(null)(DEFAULT_GATEWAY_URL, "req-1"),
     ]) {
       expect(instructions.command).toBe("openclaw devices approve req-1");
       expect(instructions.note).toMatch(

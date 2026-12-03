@@ -26,6 +26,7 @@ import {
   recordPath,
   recordSuccessor,
   recoverDeadRuns,
+  resolvedRunDir,
   saveRecord,
   successorAtCleanUp,
   TEMP_PREFIX,
@@ -408,6 +409,26 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
       recoverDeadRuns(run.records, (name, _id, at) => void seen.push(`${name} ${at}`), run.log);
       expect(seen[0]).toBe(`e2e-${run.record.run}-path ${home}`);
       expect(run.gone()).toBe(true);
+    } finally {
+      if (saved === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = saved;
+    }
+  });
+
+  it("removes a resolved folder of a run whose temporary folder is reached through a link (#1401, 13)", () => {
+    const saved = process.env.TMPDIR;
+    const real = own(tempDir("clawtrate-tmp-real-"));
+    const link = own(join(tempDir("clawtrate-tmp-linked-"), "tmp"));
+    symlinkSync(real, link);
+    try {
+      process.env.TMPDIR = link;
+      const run = aRun(deadProcess());
+      const dir = resolvedRunDir(run.record);
+      run.record.dirs.push(dir);
+      saveRecord(run.records, run.record);
+      expect(dir.startsWith(realpathSync(real))).toBe(true);
+      expect(cleanUp(run.records, run.record, () => undefined)).toEqual([]);
+      expect(existsSync(dir)).toBe(false);
     } finally {
       if (saved === undefined) delete process.env.TMPDIR;
       else process.env.TMPDIR = saved;

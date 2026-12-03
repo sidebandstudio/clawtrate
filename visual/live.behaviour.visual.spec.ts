@@ -2534,6 +2534,21 @@ test("F-480 #988: the card says its retry and setting belong to the previous gat
   ).toHaveCount(0);
 });
 
+test("F-075 #1175: a failed turn whose gateway was replaced says so, and offers no Try again", async ({
+  page,
+}) => {
+  await open(page, "run-failed");
+  const card = page.getByTestId("turn-error");
+  await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
+  await setRun(page, { retryGatewayChanged: true });
+  await expect(
+    card.getByText("This message went to a different gateway, so it can't be retried here.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(card.getByRole("button", { name: "Try again" })).toHaveCount(0);
+});
+
 test("F-480 #988: Put back leaves at its expiry, and a read-back after a lost reply offers none", async ({
   page,
 }) => {

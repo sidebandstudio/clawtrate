@@ -3,7 +3,7 @@
 // An entry is the start of a check's title, its parity ids where it has them. Each job builds,
 // boots and seeds on its own, then runs its checks in the file's order. The lists balance the
 // checks by how long each took on GitHub's runner. Checks registered only on one device form
-// (the iPhone Duo's) stay out of the lists: CI's jobs run on an iPhone, where they don't exist.
+// stay out of those lists. The Duo job selects its own checks.
 // VERSION_SENSITIVE marks the checks whose behaviour depends on the OpenClaw version.
 //
 //   node apps/mobile/simulator/jobs.ts <job>            prints that job's Vitest --testNamePattern
@@ -28,31 +28,78 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-002 F-003 F-009:", // 17 (12 to 22), waits for a pairing request to expire
     "on iPhone, the app switcher shows the privacy cover", // 2 (1 to 4)
     "on iPhone, the app switcher covers Settings", // 4 (3 to 6)
-    "F-427:", // 5 (3 to 8)
+    "F-427:",
+    "on iPhone, a bot's Tasks list", // 5 (3 to 8)
     "on iPhone, a dropped connection", // 6 (3 to 14)
-    "F-068 F-073 F-097 F-106:", // new, not timed yet
+    "F-068 F-073 F-097 F-106:", // 16, on one run
   ],
   [
     "F-015 F-017 F-019 F-562:", // 7 (6 to 10), with the job's pairing
     "F-562:", // 2, on one run
+    "on iPhone, Search opens", // new, not timed yet, in the job's pairing after F-562
+    "F-243:", // the long-message case split from F-063 F-065
     "F-063 F-065:", // 26 (17 to 42), waits ten minutes after its first message for a stamp
     "F-020 F-323:", // 16 (9 to 20)
     "F-002:", // new, not timed yet
+    "F-044 F-045:", // pairs with write and runs one turn
+    "F-059:", // reads the task back after two turns
   ],
   [
     "on iPhone at the largest text size", // 12 (7 to 15), with the job's pairing
+    "F-507: on iPhone, a device without a camera", // no-camera and paste field
+    "F-507: setup sends no credential", // exercises the Simulator TLS and redirect policy
+    "F-507 F-509:", // pastes a code and waits for approval
     "F-519:", // 13 (8 to 21)
+    "F-014 F-027 F-244 F-399:", // new, not timed yet
+    "F-230 F-507:",
+    "F-230 F-389 F-390:",
+    "F-526:",
+    "F-064:", // with the job's read-only pairing
+    "on iPhone, Use another gateway lets go", // new, not timed yet, before Settings forgets it
+    "F-131 F-232 F-233 F-235 F-237:", // new, with the job's read-only pairing
     "on iPhone, Settings shows", // 17 (9 to 25)
     "on iPhone, a bot whose tasks the gateway failed", // 6 (5 to 10)
-    "F-557:", // 12 (8 to 15)
   ],
   [
     "on iPhone, a paired gateway that repeats", // 12 (8 to 16)
     "on iPhone, a long bot name", // 16 (11 to 24)
     "F-017:", // 13 (10 to 21)
-    "F-115:", // 13 (8 to 16)
+    "F-535:",
+    "F-557:", // 12 (8 to 15)
+    "F-115: on iPhone, a file a bot attaches", // 13 (8 to 16)
+    "F-115: on iPhone, tapping a PDF",
+    "F-043:", // pairs and requests admin for the effort change
+    "F-040 F-042 F-242:", // with the job's read pairing
+    "F-252: on iPhone, a bot's routines", // with the job's read pairing
+    "F-252: on iPhone, Next run",
+    "F-034 F-035 F-472 F-520 F-627:",
+  ],
+  [
+    "F-520:", // pairs with write and checks both first runs
+    "F-035:", // pairs with write to open New bot
+    "F-618:", // with the job's read-only pairing
+    "F-022 F-056 F-277 F-278:", // new, not timed yet
+    "F-112 F-113 F-114 F-292 F-302 F-303:", // new, not timed yet
+    "F-067 F-243 F-260 F-283:", // 25, on one slow run
+    "F-119 F-121 F-122 F-123 F-124 F-125 F-440:", // new, not timed yet, pairs read-only first, after Pip's and Marlow's first runs
+  ],
+  [
+    "F-423 F-090 F-429:",
+    "F-322 F-450:", // with the job's read-only pairing
+    "F-091 F-093 F-293 F-429 F-430 F-431:", // new, not timed yet, with the job's pairing
+    "F-070 F-071:", // new, not timed yet
+    "F-071:",
+    "F-061 F-096 F-281 F-282:", // new, not timed yet
+    "F-081 F-084 F-089:", // new, not timed yet
+    "F-090 F-102:", // new, not timed yet, with the status line check's pairing
   ],
 ];
+
+export const DUO_CHECKS = ["F-622:"] as const;
+
+export function duoPattern(): string {
+  return `^${escape(SUITE)} > (?:${DUO_CHECKS.map(escape).join("|")})`;
+}
 
 /** The pairing check: it sets the app up itself and ends in the paired session. */
 export const PAIRING = "F-002 F-003 F-009:";
@@ -64,15 +111,39 @@ export const PAIRING = "F-002 F-003 F-009:";
  */
 export const OWN_START: readonly string[] = [
   "F-001 F-009 F-263:", // launches the app fresh
+  "F-423 F-090 F-429:", // pairs with write to send the scripted turn
   PAIRING, // starts on the address screen the welcome check leaves
   "on iPhone, a paired gateway that repeats",
   "on iPhone, a bot whose tasks the gateway failed",
   "on iPhone, a long bot name",
   "F-017:",
   "F-557:", // pairs at a loopback address and at a protected one of its own
-  "F-115:", // pairs at a protected address of its own
+  "F-507: on iPhone, a device without a camera", // launches fresh to check camera fallback
+  "F-507: setup sends no credential", // launches fresh to check TLS and redirects
+  "F-507 F-509:", // pairs from a code at a protected address
+  "F-535:", // pairs at a protected address of its own
+  "F-115: on iPhone, a file a bot attaches", // pairs at a protected address of its own
+  "F-115: on iPhone, tapping a PDF", // pairs at a protected address of its own
   "F-002:", // pairs with write at a protected address of its own
+  "F-014:", // pairs with write to pin and unpin
+  "F-016:", // pairs with write to change sections
+  "F-266 F-624:", // pairs with write and checks the shared and device-only arrangements
+  "F-044 F-045:", // pairs with write at a protected address of its own
+  "F-043:", // pairs and requests admin from the profile
+  "F-037 F-038:", // pairs and requests admin from the profile
+  "F-095 F-433:", // pairs read-only through a relay that holds the first reply in place
+  "F-351:", // pairs and requests admin before running a routine
+  "F-035:", // pairs with write to open New bot
+  "F-520:", // pairs with write and requests admin
+  "F-059:", // pairs with write at a protected address of its own
+  "F-034 F-035 F-472 F-520 F-627:", // pairs with write and requests admin
   "F-068 F-073 F-097 F-106:", // pairs with write at a protected address of its own
+  "F-022 F-056 F-277 F-278:", // pairs with write at a protected address of its own
+  "F-112 F-113 F-114 F-292 F-302 F-303:", // pairs with write at a protected address of its own
+  "F-067 F-243 F-260 F-283:", // pairs with write at a protected address of its own
+  "F-070 F-071:", // pairs with write at a protected address of its own
+  "F-071:", // pairs with write to attach a library skill
+  "F-061 F-096 F-281 F-282:", // pairs with write at a protected address of its own
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */
@@ -108,9 +179,19 @@ export const VERSION_SENSITIVE: readonly VersionSensitive[] = [
     why: "its F-562 steps show agents.list's defaultId alone, then leave it out, as the check above does",
   },
   {
-    check: "F-115:",
+    check: "F-115: on iPhone, a file a bot attaches",
     versions: "2026.11.10 and later",
     why: "Save reads the file through artifacts.download, whose ticket is signed (v1.) on 2026.10.6 and a grant naming the connection on 2026.11.10 (packages/core/src/pictures.ts)",
+  },
+  {
+    check: "F-115: on iPhone, tapping a PDF",
+    versions: "2026.11.10 and later",
+    why: "Preview reads through the same ticketed download as Save",
+  },
+  {
+    check: "F-535:",
+    versions: "2026.11.10 and later",
+    why: "the gateway delivers a generated picture without a caption and the message tool can end its own turn",
   },
   {
     check: null,
@@ -249,11 +330,16 @@ export function checkPattern(start: string, titles: readonly string[], follows =
 }
 
 /** The checks' titles as Vitest collects them here for this device form, running none of them. */
-function titles(): string[] {
+export function selectedTitles(args: readonly string[] = [], env = process.env): string[] {
   const listing = execFileSync(
     join(import.meta.dirname, "../../../node_modules/.bin/vitest"),
-    ["list", "--json", "--staticParse=false", "--root", import.meta.dirname],
-    { cwd: import.meta.dirname, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+    ["list", "--root", import.meta.dirname, ...args, "--json", "--staticParse=false"],
+    {
+      cwd: join(import.meta.dirname, "../../.."),
+      env,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    },
   );
   const block = `${SUITE} > `;
   return (JSON.parse(listing) as { name: string }[])
@@ -263,10 +349,11 @@ function titles(): string[] {
 
 if (import.meta.main) {
   const [first, start] = process.argv.slice(2);
-  if (first !== "check") console.log(jobPattern(Number(first)));
+  if (first === "duo") console.log(duoPattern());
+  else if (first !== "check") console.log(jobPattern(Number(first)));
   else
     try {
-      console.log(checkPattern(start ?? "", titles()));
+      console.log(checkPattern(start ?? "", selectedTitles()));
     } catch (error) {
       console.error(error instanceof Error ? error.message : error);
       process.exitCode = 1;

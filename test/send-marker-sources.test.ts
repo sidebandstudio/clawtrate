@@ -112,6 +112,10 @@ function sites(dir: string): Record<string, number> {
 describe("what isn't a person's message never carries the mark", () => {
   it("the mark enters a frame only in chat.send's parameters, which only deliver sends", () => {
     expect(sites(root)).toEqual({
+      // The Simulator checks' proxy names the method among the replies it times; it sends nothing.
+      "apps/mobile/simulator/harness.ts: chat.send": 1,
+      // The F-520 relay records the idempotency key of each setup message it observes.
+      "apps/mobile/simulator/new-bot-identity.ts: chat.send": 1,
       // `sendParams`, and the one `chat.send`: `deliver`'s.
       "packages/core/src/client.ts: chatSendParams": 1,
       "packages/core/src/client.ts: chat.send": 1,

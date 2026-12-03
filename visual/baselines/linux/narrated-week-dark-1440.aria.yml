@@ -10,7 +10,7 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
       - button "Pip, a run failed, 4 tasks, planning" [expanded]: Pip planning
       - list "Pip's tasks":
@@ -27,6 +27,7 @@
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
   - button "Pip, Plan the week. Show details.": Pip ·Plan the week
   - button "Show work panel"
