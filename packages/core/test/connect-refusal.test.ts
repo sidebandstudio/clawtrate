@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { ClawtrateClient } from "../src/client.ts";
 import { READ_SCOPES } from "../src/scopes.ts";
-import { FAST, grantingGateway, KEY, openTask, URL_A } from "./client-harness.ts";
+import { FAST, grantingGateway, KEY as TASK, openTask, URL_A } from "./client-harness.ts";
 import { GatewayError, testHost, until } from "./fake-gateway.ts";
 
 // Every marker below is made up, and put together at run time, so the repository's own leak
@@ -87,7 +87,7 @@ describe("#1738: a refusal's words on the Connect screen", () => {
     gateway.handlers["device.scopes.requestUpgrade"] = () => {
       throw new GatewayError({ code: "UNAVAILABLE", message: FORGED });
     };
-    client.sendMessage(KEY, "hello");
+    client.sendMessage(TASK, "hello");
     await until(() => transcript().outbox[0]?.status === "failed");
     const kept = JSON.stringify({
       outbox: transcript().outbox,

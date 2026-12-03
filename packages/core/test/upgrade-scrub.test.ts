@@ -125,7 +125,7 @@ describe("an access request's answer that repeats the device token", () => {
       await until(() => client.state.connection.upgrade.status === "error");
       expect(shown(client)).not.toContain(SECRET);
       expect(client.state.connection.upgrade.error).toBe(
-        "Access could not be requested: token [credential] is not allowed here",
+        "Access could not be requested: token [removed] is not allowed here",
       );
     } finally {
       client.stop();
@@ -147,7 +147,7 @@ describe("an access request's answer that repeats the device token", () => {
       client.sendMessage(KEY, "Read the notes.");
       await until(() => transcript().outbox[0]?.status === "failed");
       expect(transcript().outbox[0]?.error).toBe(
-        "Access could not be requested: token [credential] is not allowed here",
+        "Access could not be requested: token [removed] is not allowed here",
       );
     } finally {
       client.stop();
