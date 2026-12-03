@@ -9,7 +9,7 @@ import { test, type Page } from "@playwright/test";
 import {
   contextFor,
   expect,
-  hold,
+  holdFromStart,
   openFixture,
   OTTO_DISK,
   release,
@@ -97,12 +97,15 @@ test.describe("reaching the top (#1670)", () => {
   test("#1670: reaching the top reads the messages before, the reader's place kept", async ({
     page,
   }) => {
+    // The read of the page before is held from the start. The view opens at the end, and where
+    // that is within reach of its top it asks by itself as it opens, before a hold made after
+    // the opening could catch the answer (#1716). Asked then or at the scroll below, the answer
+    // waits for the release.
+    await holdFromStart(page);
     await openFixture(page, `scene=history-load-earlier&${OTTO_DISK}&panel=closed`);
     const transcript = page.getByTestId("transcript");
     const second = transcript.locator(".msg .bubble", { hasText: "Which of the six are shaded?" });
     await expect(second).toBeVisible();
-    // The view opens at the end, its top out of view: nothing is asked until the reader scrolls.
-    await hold(page);
     expect(
       await transcript.evaluate((element) => element.scrollHeight > element.clientHeight + 100),
     ).toBe(true);
