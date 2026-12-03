@@ -23,6 +23,8 @@
 //               desktop not available with no reason)
 //             nopluginemptydesktop (no plugin, no action; the gateway's desktop isn't available)
 //             nopluginemptyfail (no plugin, no action; the first machine read fails as a whole)
+//             native (no plugin; the gateway's own browser route, and this device holds admin)
+//             nativeneedsadmin (no plugin; the gateway's own browser route, and no admin here)
 //             (complexlater: complexquestion with laterquestion's later answered card)
 //             (resized: typed text makes the page half as wide, in a frame that can't be decoded)
 //   &takerace=grant   a grant that arrives after the take was cancelled
@@ -98,6 +100,8 @@ export const COMPUTER_STATES = [
   "desktopholdok",
   "nopluginemptydesktop",
   "nopluginemptyfail",
+  "native",
+  "nativeneedsadmin",
 ] as const;
 export type ComputerMode = (typeof COMPUTER_STATES)[number];
 
@@ -350,9 +354,11 @@ export function withComputerRuns(
 const PAGE = { width: 1280, height: 720 };
 
 /** A frame as the plugin sends it: the 4-byte length, the JSON header, the JPEG. */
-async function drawPage(tab: number, typed: string): Promise<Uint8Array> {
-  const canvas = new OffscreenCanvas(PAGE.width, PAGE.height);
+async function drawPage(tab: number, typed: string, scale = 1): Promise<Uint8Array> {
+  const canvas = new OffscreenCanvas(PAGE.width * scale, PAGE.height * scale);
   const c = canvas.getContext("2d")!;
+  // The gateway's own screencast sends the picture asked for (960 × 540): the page drawn smaller.
+  c.scale(scale, scale);
   const font = (size: number, weight = 400) => `${weight} ${size}px "Figtree Variable", sans-serif`;
   if (tab === 1) {
     c.fillStyle = "#ffffff";
@@ -452,6 +458,7 @@ export function computerFixture(
   set: (state: ClawtrateState) => void,
 ) {
   const mode = params.mode;
+  const native = mode === "native" || mode === "nativeneedsadmin";
   let typed = "";
   let takes = 0;
   /** Takes the engine has applied as refused because the bot is still acting (`refusals`). */
@@ -487,7 +494,8 @@ export function computerFixture(
     online: () => get().connection.status === "connected",
     now: () => Date.now(),
     get: () => get().computer ?? { plugin: null, native: null, control: [], panes: {} },
-    canAdmin: () => get().connection.canAdmin,
+    // The native scenes: admin already held, or not, whatever the connection's tier says.
+    canAdmin: () => (native ? mode === "native" : get().connection.canAdmin),
     set: (computer: ComputerState) => set({ ...get(), computer }),
     pendingQuestion: (key) =>
       get().transcripts[key]?.questions.find((q) => q.status === "pending") ?? null,
@@ -584,6 +592,23 @@ export function computerFixture(
   async function answer(method: string, p: Record<string, unknown>): Promise<unknown> {
     await wait(120);
     switch (method) {
+      // The gateway's own browser route (native scenes): the task's tab, and a ticket for it.
+      case "browser.request": {
+        if (!native) throw new Error("unknown method: browser.request");
+        if (p.method === "GET" && p.path === "/tabs")
+          return { running: true, tabs: [{ ...TABS[0]!, type: "page" }] };
+        if (p.method === "POST" && p.path === "/screencast") {
+          const token = "0".repeat(48);
+          return {
+            token,
+            wsPath: `/browser/screencast?token=${token}`,
+            expiresAtMs: Date.now() + 60_000,
+            targetId: (p.body as Record<string, unknown>).targetId,
+            url: TABS[0]!.url,
+          };
+        }
+        throw new Error("unscripted browser request");
+      }
       case "clawtrate-computer.tabs": {
         if (mode === "unconfigured") throw refuse("UNAVAILABLE", "bot_not_configured");
         const key = String(p.sessionKey ?? "");
@@ -786,7 +811,7 @@ export function computerFixture(
       this.onclose?.({ code, reason: "" });
     }
     async frame(): Promise<void> {
-      const bytes = await drawPage(shownTab, typed);
+      const bytes = await drawPage(shownTab, typed, native ? 0.75 : 1);
       if (this.readyState === 1) this.onmessage?.({ data: bytes.buffer });
     }
     /** A frame of a page half as wide whose picture can't be decoded: it is never drawn. */
@@ -811,13 +836,15 @@ export function computerFixture(
   }
 
   engine.hello(
-    mode === "noplugin" ||
-      mode === "nopluginfailed" ||
-      mode === "nopluginempty" ||
-      mode === "nopluginemptydesktop" ||
-      mode === "nopluginemptyfail"
-      ? []
-      : ["clawtrate-computer.tabs"],
+    native
+      ? ["browser.request"]
+      : mode === "noplugin" ||
+          mode === "nopluginfailed" ||
+          mode === "nopluginempty" ||
+          mode === "nopluginemptydesktop" ||
+          mode === "nopluginemptyfail"
+        ? []
+        : ["clawtrate-computer.tabs"],
   );
   void now;
 
