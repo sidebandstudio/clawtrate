@@ -28,7 +28,12 @@ import type { HandedFileList } from "./handed-files.ts";
 import type { ChatPictureRead, SentPictureRead } from "./pictures.ts";
 import { PictureSaveRefused } from "./accounts-engine.ts";
 import type { ChatFileRead } from "./chat-files.ts";
-import type { ClaudeCodeCheck, ClaudeCodeMove, ClaudeCodeUndo } from "./claude-code.ts";
+import type {
+  ClaudeCodeCheck,
+  ClaudeCodeMade,
+  ClaudeCodeMove,
+  ClaudeCodeUndo,
+} from "./claude-code.ts";
 import { MAX_BOT_LABEL_CHARS } from "./bot-label.ts";
 import { INSTRUCTION_FILES, type InstructionFile } from "./bot-profile.ts";
 import {
@@ -479,6 +484,17 @@ export type BridgeCommand =
   | { type: "useClaudeCode"; botId: string; stamp: GatewayStamp }
   /** Undo of that move, by the id the host gave it: the host keeps what the move changed. */
   | { type: "undoClaudeCode"; id: string; stamp: GatewayStamp }
+  /**
+   * First-bot setup's and New bot's bot made on the plan: made with a Claude model the gateway
+   * lists, then moved and asked as `useClaudeCode` is. Answered only by the desktop host, as it is.
+   */
+  | {
+      type: "createClaudeCodeBot";
+      name: string;
+      avatar: string | null;
+      job?: string;
+      stamp: GatewayStamp;
+    }
   /**
    * Read one provider's full list for "View more" (bots.md section 9). The answer is this
    * command's result, kept nowhere.
@@ -1035,6 +1051,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   checkClaudeCode: ClaudeCodeCheck;
   useClaudeCode: ClaudeCodeMove;
   undoClaudeCode: ClaudeCodeUndo;
+  createClaudeCodeBot: ClaudeCodeMade;
   loadModelCatalog: ModelList;
   refreshModels: ModelRefresh;
   checkLock: void;
@@ -1987,6 +2004,19 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: "undoClaudeCode",
         id: id(command.id, "move"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "createClaudeCodeBot":
+      return {
+        type: "createClaudeCodeBot",
+        name: shortText(command.name, 128, "name"),
+        avatar:
+          command.avatar === null || command.avatar === undefined
+            ? null
+            : shortText(command.avatar, 32_768, "picture"),
+        ...(command.job === undefined
+          ? {}
+          : { job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job") }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "refreshAccounts":
@@ -3413,6 +3443,7 @@ class ViewerSession implements BridgeSession {
       // Only the desktop host makes or undoes this move, for a gateway on its own Mac.
       case "useClaudeCode":
       case "undoClaudeCode":
+      case "createClaudeCodeBot":
         throw new Error(CLAUDE_CODE_ELSEWHERE);
       case "loadModelCatalog":
         return this.fitList(await client.loadModelCatalog(command.provider));

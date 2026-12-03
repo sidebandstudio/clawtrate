@@ -9,7 +9,7 @@
 // Here: reading the program's two answers, choosing the model, the one write that points one bot
 // at Claude Code and its Undo, and whether the bot's first reply on the route has come.
 
-import { readCatalog, type CatalogModel } from "./accounts.ts";
+import { readCatalog, type CatalogModel, type MissingStep } from "./accounts.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
 import { runHasAnswer } from "./runs.ts";
 import type { Transcript } from "./types.ts";
@@ -409,6 +409,16 @@ export type ClaudeCodeMove = {
   /** The run the first reply was asked in: the host's own message, the only run that counts. */
   runId: string | null;
   askError: string | null;
+};
+
+/**
+ * A bot made on the plan (first-bot setup, New bot, #1657): the bot, what of its making did not
+ * land, and the move onto Claude Code, made only once the bot was made whole (null otherwise).
+ */
+export type ClaudeCodeMade = {
+  botId: string;
+  missing: MissingStep[];
+  move: ClaudeCodeMove | null;
 };
 
 /** Undo's answer: put back as before (read back so), and which settings were changed since. */

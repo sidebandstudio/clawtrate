@@ -4068,6 +4068,19 @@ export class AccountsEngine {
    * and `unknown` when the read after it failed. A write the gateway refused throws, with nothing
    * to undo.
    */
+  /**
+   * The model a bot made on the plan is made with (#1657): a Claude model the gateway lists, as
+   * `useClaudeCode` would choose it for a bot with none of its own. Throws when there is none.
+   */
+  async claudeModelForNewBot(): Promise<string> {
+    const model = pickClaudeModel(
+      await this.ctx.request("models.list", { view: "all", provider: CLAUDE_PROVIDER }),
+      null,
+    );
+    if (!model) throw new Error("The gateway lists no Claude models for a bot.");
+    return model;
+  }
+
   async useClaudeCode(
     botId: string,
     beforeSend?: (sent: boolean) => void,

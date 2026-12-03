@@ -534,6 +534,42 @@ describe("Undo", () => {
   });
 });
 
+describe("a bot made on the plan", () => {
+  it("F-644: is made with a Claude model the gateway lists, as a bot with none of its own is moved", async () => {
+    const fake = gateway(OTTO_ON_KEY, [
+      { provider: "anthropic", id: "claude-opus-5-5" },
+      { provider: "anthropic", id: "claude-sonnet-5-5" },
+    ]);
+    expect(await engineOn(fake).claudeModelForNewBot()).toBe("claude-sonnet-5-5");
+    const none = gateway(OTTO_ON_KEY, [{ provider: "openai", id: "gpt-5.5" }]);
+    await expect(engineOn(none).claudeModelForNewBot()).rejects.toThrow(
+      "The gateway lists no Claude models for a bot.",
+    );
+  });
+
+  it("F-644: is asked for with its name, picture and job only, and nowhere but the desktop host", () => {
+    const stamp = { gatewayId: "gateway-a", target: 1 };
+    const parsed = parseBridgeCommand({
+      type: "createClaudeCodeBot",
+      name: "Juniper",
+      avatar: null,
+      job: "Plans trips",
+      stamp,
+      // An account, a provider or a model sent along is dropped: the host chooses the model.
+      account: "anthropic:work",
+      provider: "openai",
+      model: "gpt-5.5",
+    });
+    expect(parsed).toEqual({
+      type: "createClaudeCodeBot",
+      name: "Juniper",
+      avatar: null,
+      job: "Plans trips",
+      stamp,
+    });
+  });
+});
+
 describe("the first reply", () => {
   type Shape = Parameters<typeof newRun>[1];
   /** A run as the transcript has it: its state, its own answer, and what the gateway says answered. */

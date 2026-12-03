@@ -9,25 +9,27 @@
 
 import {
   gatewayBotHidden,
-  replyCheckOf,
   type AccountsState,
   type Bot,
-  type ClaudeCodeCheck,
   type ClaudeCodeMove,
   type ClaudeCodeUndo,
   type ConnectionState,
-  type FirstReply,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CheckIcon, WarnIcon } from "../icons.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { Note, Select } from "./parts.tsx";
+import {
+  MovedNote,
+  PlanLink as Link,
+  SETUP_PAGE,
+  SIGN_IN_PAGE,
+  useClaudeCodeCheck,
+  useFirstReply,
+  useUndo,
+} from "./claude-plan-parts.tsx";
 import { CLAUDE_PLAN_WORDS as W } from "./claude-plan-words.ts";
-
-/** Anthropic's own pages for installing Claude Code and signing in to it. */
-const SETUP_PAGE = "https://code.claude.com/docs/en/setup";
-const SIGN_IN_PAGE = "https://code.claude.com/docs/en/authentication";
 
 type Step =
   | { kind: "choose" }
@@ -37,38 +39,6 @@ type Step =
   /** Nothing was moved. */
   | { kind: "failed"; message: string }
   | { kind: "undone"; bot: Bot; undo: ClaudeCodeUndo };
-
-function Link({ href, children }: { href: string; children: ReactNode }) {
-  return (
-    <a
-      className="button"
-      data-variant="quiet"
-      data-size="sm"
-      href={href}
-      target="_blank"
-      rel="noreferrer noopener"
-    >
-      {children}
-    </a>
-  );
-}
-
-/**
- * What is said of the first reply: asked, answered on the plan, answered without the gateway saying
- * how, answered by another runtime, not answered, or can't be told.
- */
-const replyWords = (name: string, reply: FirstReply) =>
-  reply === "replied"
-    ? W.replied(name)
-    : reply === "unconfirmed"
-      ? W.unconfirmed(name)
-      : reply === "other"
-        ? W.otherRuntime(name)
-        : reply === "failed"
-          ? W.noReply(name)
-          : reply === "unclear"
-            ? W.unclear(name)
-            : W.asking(name);
 
 export function ClaudePlan({
   accounts,
@@ -83,28 +53,13 @@ export function ClaudePlan({
 }) {
   const bridge = useBridge();
   const state = useClawtrateState();
-  // Each answer with the ask it answers: Check again shows the look until its own answer comes.
-  const [answer, setAnswer] = useState<{ asked: number; check: ClaudeCodeCheck } | null>(null);
-  const [asked, setAsked] = useState(0);
-  const check = answer?.asked === asked ? answer.check : null;
+  const { check, again: checkAgain } = useClaudeCodeCheck();
   const [chosen, setChosen] = useState<string | null>(null);
   const [step, setStep] = useState<Step>({ kind: "choose" });
-  const [undoing, setUndoing] = useState(false);
   const [openedOn] = useState(() => accounts.readOn ?? shownStamp(connection));
+  const { undo: undoMove, undoing } = useUndo(openedOn);
   const live = useRef(true);
   useEffect(() => () => void (live.current = false), []);
-
-  useEffect(() => {
-    let current = true;
-    bridge.invoke({ type: "checkClaudeCode" }).then(
-      (check) => current && setAnswer({ asked, check }),
-      () =>
-        current && setAnswer({ asked, check: { status: "unknown", version: null, plan: null } }),
-    );
-    return () => {
-      current = false;
-    };
-  }, [bridge, asked]);
 
   const admin = connection.canAdmin;
   // The bots a person picks from: the gateway's own stays out by the same rule as every list (F-562).
@@ -113,27 +68,13 @@ export function ClaudePlan({
   );
   const bot = pickable.find((each) => each.id === chosen) ?? pickable[0] ?? null;
   // The first reply counts only from the task the host asked it in, on the gateway the page was
-  // opened on: once another gateway (or none) is connected, it can't be said to be the one asked.
-  const replyTask = step.kind === "moved" ? step.move.key : null;
-  const sameGateway =
-    state.connection.status === "connected" &&
-    state.connection.gatewayId === openedOn.gatewayId &&
-    state.connection.target === openedOn.target;
-  const reply =
-    replyTask === null
-      ? null
-      : sameGateway
-        ? replyCheckOf(state.transcripts[replyTask], step.kind === "moved" ? step.move.runId : null)
-        : "unclear";
-  useEffect(() => {
-    if (step.kind !== "moved" || reply === null || reply === "waiting") return;
-    announce(replyWords(step.bot.name, reply));
-  }, [announce, reply, step]);
-  // The task the reply was asked in is let go when the page goes.
-  useEffect(() => {
-    if (replyTask === null) return;
-    return () => void bridge.send({ type: "closeSession", key: replyTask }).catch(() => {});
-  }, [bridge, replyTask]);
+  // opened on.
+  const reply = useFirstReply(
+    step.kind === "moved" ? step.move : null,
+    openedOn,
+    step.kind === "moved" ? step.bot.name : "",
+    announce,
+  );
 
   const use = async () => {
     if (!bot) return;
@@ -151,29 +92,20 @@ export function ClaudePlan({
     }
   };
 
-  const undo = async () => {
+  const undo = () => {
     if (step.kind !== "moved") return;
-    setUndoing(true);
-    try {
-      const stamp = await screenStamp(bridge, openedOn);
-      const done = await bridge.invoke({ type: "undoClaudeCode", id: step.move.id, stamp });
-      if (!live.current) return;
-      setStep({ kind: "undone", bot: step.bot, undo: done });
-      announce(W.undone(step.bot.name, done));
-    } catch (error) {
-      // The move stays, and so does its Undo.
-      if (live.current)
-        setStep({
-          ...step,
-          undoError: error instanceof Error ? error.message : String(error),
-        });
-    } finally {
-      if (live.current) setUndoing(false);
-    }
+    void undoMove(
+      step.move,
+      (done) => {
+        setStep({ kind: "undone", bot: step.bot, undo: done });
+        announce(W.undone(step.bot.name, done));
+      },
+      (message) => setStep({ ...step, undoError: message }),
+    );
   };
 
   const again = (
-    <button type="button" className="button" data-size="sm" onClick={() => setAsked((n) => n + 1)}>
+    <button type="button" className="button" data-size="sm" onClick={checkAgain}>
       {W.checkAgain}
     </button>
   );
@@ -244,47 +176,17 @@ export function ClaudePlan({
             {W.pointing(step.bot.name)}
           </p>
         );
-      case "moved": {
-        const { move, bot } = step;
-        const said =
-          move.applied === "no"
-            ? W.notApplied(bot.name)
-            : move.applied === "unknown"
-              ? W.unknownApplied(bot.name)
-              : move.askError !== null
-                ? W.notAsked(bot.name)
-                : replyWords(bot.name, reply ?? "waiting");
-        const good = reply === "replied";
-        const warn =
-          move.applied !== "yes" ||
-          move.askError !== null ||
-          (reply !== null && reply !== "waiting" && reply !== "replied");
+      case "moved":
         return (
-          <Note
-            tone={warn ? "warn" : undefined}
-            icon={good ? <CheckIcon /> : undefined}
-            testId="claude-plan-done"
-          >
-            <p role="status">{said}</p>
-            {move.askError !== null && <p>{move.askError}</p>}
-            {reply !== null && reply !== "waiting" && reply !== "unclear" && (
-              <p>{W.where(bot.name, reply !== "failed")}</p>
-            )}
-            {step.undoError !== null && <p role="alert">{step.undoError}</p>}
-            <div className="b-actions">
-              <button
-                type="button"
-                className="button"
-                data-size="sm"
-                disabled={undoing}
-                onClick={() => void undo()}
-              >
-                {W.undo}
-              </button>
-            </div>
-          </Note>
+          <MovedNote
+            name={step.bot.name}
+            move={step.move}
+            reply={reply}
+            undoError={step.undoError}
+            undoing={undoing}
+            onUndo={undo}
+          />
         );
-      }
       case "undone":
         return (
           <Note testId="claude-plan-done">

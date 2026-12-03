@@ -33,6 +33,7 @@ import {
   connectedHere,
   ELSEWHERE,
   isClaudeCodeCommand,
+  NO_PLAN_NOW,
   onThisMac,
   type ClaudeCodeClient,
 } from "../src/main/claude-code-commands.ts";
@@ -263,6 +264,10 @@ function host(
     taken?: number;
     connection?: ConnectionState;
     check?: boolean;
+    /** What the host's own check finds now. */
+    found?: "plan" | "signed-out" | "not-found";
+    /** What of a bot made on the plan didn't land. */
+    missing?: Array<"task" | "identity">;
   } = {},
 ) {
   const calls: string[] = [];
@@ -285,6 +290,10 @@ function host(
       if (options.ask === "refused") throw new Error("The gateway refused the new task.");
       return { key: `agent:${botId}:plan-check`, runId: `ask-${labels.length}` };
     },
+    createClaudeCodeBot: async ({ name }) => {
+      calls.push(`make ${name}`);
+      return { botId: name.toLowerCase(), missing: options.missing ?? [] };
+    },
   };
   let next = 0;
   const moves = new ClaudeCodeMoves(() => `move-${++next}`);
@@ -297,7 +306,11 @@ function host(
       check:
         options.check === false
           ? null
-          : async () => ({ status: "plan" as const, version: "2.1.120", plan: "pro" }),
+          : async () => ({
+              status: options.found ?? ("plan" as const),
+              version: "2.1.120",
+              plan: (options.found ?? "plan") === "plan" ? "pro" : null,
+            }),
       client,
       moves,
     },
@@ -307,6 +320,12 @@ function host(
 const STAMP = { gatewayId: "gateway-a", target: 1 };
 const use = (botId = "otto") => ({ type: "useClaudeCode" as const, botId, stamp: STAMP });
 const undo = (id: string, stamp = STAMP) => ({ type: "undoClaudeCode" as const, id, stamp });
+const make = (name = "Juniper") => ({
+  type: "createClaudeCodeBot" as const,
+  name,
+  avatar: null,
+  stamp: STAMP,
+});
 const page = () => true;
 
 describe("the commands on the desktop host", () => {
@@ -351,6 +370,7 @@ describe("the commands on the desktop host", () => {
     ]) {
       await expect(answerClaudeCodeCommand(use(), parts, page)).rejects.toThrow(ELSEWHERE);
       await expect(answerClaudeCodeCommand(undo("move-1"), parts, page)).rejects.toThrow(ELSEWHERE);
+      await expect(answerClaudeCodeCommand(make(), parts, page)).rejects.toThrow(ELSEWHERE);
     }
     const at = host();
     await expect(answerClaudeCodeCommand(use(), at.parts, () => false)).rejects.toThrow(ELSEWHERE);
@@ -423,6 +443,44 @@ describe("the commands on the desktop host", () => {
     const refused = host({ ask: "refused" });
     await answerClaudeCodeCommand(use(), refused.parts, page);
     expect(refused.labels).toEqual([REPLY_CHECK_LABEL]);
+  });
+
+  it("F-644: a bot is made on the plan only while this host's own check finds the plan, then moved and asked as any bot", async () => {
+    expect(isClaudeCodeCommand(make())).toBe(true);
+    for (const found of ["signed-out", "not-found"] as const) {
+      const none = host({ found });
+      await expect(answerClaudeCodeCommand(make(), none.parts, page)).rejects.toThrow(NO_PLAN_NOW);
+      expect(none.calls).toEqual([]);
+    }
+    const at = host();
+    expect(await answerClaudeCodeCommand(make(), at.parts, page)).toEqual({
+      botId: "juniper",
+      missing: [],
+      move: {
+        id: "move-1",
+        botId: "juniper",
+        applied: "yes",
+        key: "agent:juniper:plan-check",
+        runId: "ask-1",
+        askError: null,
+      },
+    });
+    expect(at.calls).toEqual(["make Juniper", "use juniper", "ask juniper true true"]);
+    // Its Undo is the host's own record of that move, as for any bot.
+    expect(await answerClaudeCodeCommand(undo("move-1"), at.parts, page)).toEqual({
+      kept: [],
+      restored: true,
+    });
+  });
+
+  it("F-644: a bot made on the plan that isn't whole is left to New bot's Finish, never moved", async () => {
+    const at = host({ missing: ["identity"] });
+    expect(await answerClaudeCodeCommand(make(), at.parts, page)).toEqual({
+      botId: "juniper",
+      missing: ["identity"],
+      move: null,
+    });
+    expect(at.calls).toEqual(["make Juniper"]);
   });
 
   it("F-644: Undo puts back only a move this host made, on the gateway it made it on", async () => {
