@@ -1,4 +1,4 @@
-name: Recheck local test failures
+name: Sidebar verification and local rechecks
 on: workflow_dispatch
 permissions:
   contents: read
@@ -8,6 +8,9 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: 15efd53deea90821c454c0b41138603e5c7210cc
+      - run: git rev-parse HEAD
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -25,6 +28,10 @@ jobs:
           apps/desktop/test/carried-plugins.test.ts
           apps/desktop/test/local-connect.test.ts
           apps/desktop/test/t3-naming.test.ts
+          apps/mobile/test/held-bots.test.ts
+          apps/mobile/test/bot-actions.test.ts
+          packages/core/test/sidebar.test.ts
+          test/ios-jobs.test.ts
           apps/mobile/test/action-cards.test.ts
           apps/mobile/test/send-modes.test.ts
           packages/core/test/avatar-accessories.test.ts
@@ -36,4 +43,4 @@ jobs:
           test/send-marker-sources.test.ts
           tools/dev-gateway/test/lifecycle.test.ts
       - run: |
-          xvfb-run --auto-servernum pnpm e2e e2e/accounts.spec.ts -g 'F-034 F-472: New bot asks for admin access'
+          xvfb-run --auto-servernum pnpm e2e e2e/preview.spec.ts e2e/accounts.spec.ts -g 'F-027: a hidden bot keeps working|F-034 F-472: New bot asks for admin access'
