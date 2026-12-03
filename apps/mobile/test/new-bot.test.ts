@@ -1,4 +1,6 @@
 import {
+  AVATAR_COLOR_NAMES,
+  AVATAR_PARTS,
   botMainConversation,
   choiceFromPicture,
   createBridgeSession,
@@ -9,6 +11,7 @@ import {
   mapAgents,
   NEEDS_A_JOB,
   setupMessage,
+  type AvatarChoice,
   type Bot,
   type BotCreationState,
   type BridgeCommand,
@@ -36,6 +39,7 @@ import {
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
 import { NewBotSheet } from "../src/screens/NewBot.tsx";
+import { Creature } from "../src/components/Creature.tsx";
 import { BotJob } from "../src/components/BotJob.tsx";
 import { BotJobInput } from "../src/components/BotJobInput.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
@@ -205,6 +209,15 @@ async function sheet(defaultModel: string, admin = true) {
     send,
     created,
     focus,
+    picture: () =>
+      renderer.root
+        .findByType(NewBotSheet)
+        .find((node) => node.type === Creature && node.props.animate !== false).props
+        .choice as AvatarChoice,
+    creatureOptions: () =>
+      renderer.root.findAll(
+        (node) => typeof node.type === "string" && node.props.testID?.startsWith("creature-"),
+      ),
     job: (text = JOB) => act(async () => host("new-bot-job").props.onChangeText(text)),
     host,
     press: (id: string) => act(async () => host(id).props.onPress({ nativeEvent: {} })),
@@ -241,6 +254,43 @@ async function sheet(defaultModel: string, admin = true) {
 }
 
 describe("New bot on iPhone", () => {
+  it("F-035: each family offers its own parts and eight colours, and every choice reaches the live picture", async () => {
+    const ui = await sheet("openai/model");
+    const families = ["clawling", "shellfolk", "lantern"] as const;
+    expect(AVATAR_COLOR_NAMES).toHaveLength(8);
+    for (const family of families) {
+      await ui.press(`creature-${family}`);
+      const parts = Object.entries(AVATAR_PARTS[family]);
+      let expected = firstChoice(family, ui.picture().color);
+      const ids = [
+        ...families,
+        ...parts.flatMap(([part, values]) => values.map((value) => `${part}-${value}`)),
+        ...AVATAR_COLOR_NAMES,
+      ];
+      expect(ui.creatureOptions().map((node) => node.props.testID)).toEqual(
+        ids.map((id) => `creature-${id}`),
+      );
+      const selected = (ids: readonly string[]) =>
+        ids.filter((id) => ui.host(`creature-${id}`).props.accessibilityState.checked);
+      expect(selected(families)).toEqual([family]);
+      for (const [part, values] of parts) {
+        for (const value of values) {
+          const id = `${part}-${value}`;
+          await ui.press(`creature-${id}`);
+          expected = { ...expected, [part]: value };
+          expect(ui.picture()).toEqual(expected);
+          expect(selected(values.map((v) => `${part}-${v}`))).toEqual([id]);
+        }
+      }
+      for (const color of AVATAR_COLOR_NAMES) {
+        await ui.press(`creature-${color}`);
+        expected = { ...expected, color };
+        expect(ui.picture()).toEqual(expected);
+        expect(selected(AVATAR_COLOR_NAMES)).toEqual([color]);
+      }
+    }
+    expect(ui.send.mock.calls.map(([command]) => command.type)).not.toContain("createBot");
+  });
   it.each(["light", "dark"] as const)(
     "F-627: the job input uses the %s theme and a Done key",
     async (scheme) => {
