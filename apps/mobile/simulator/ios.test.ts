@@ -197,6 +197,7 @@ import { PAIRING, startsOnItsOwn } from "./jobs.ts";
 import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
 import { instanceReads, ranOn } from "./openclaw-version.ts";
 import { coverWhileBlocked } from "./switcher-block.ts";
+import { checkNameSaves } from "./profile-rename.ts";
 import { checkPictureSaves, pictureRelay } from "./profile-picture.ts";
 
 type SessionRow = {
@@ -4140,7 +4141,7 @@ describe("the iOS app", () => {
 
   it(
     "F-037 F-038: on iPhone, an admin edits a bot's name and creature from its profile",
-    // Pairing, the admin upgrade, picture edits and the restart share this deadline.
+    // Pairing, the admin upgrade, the competing edits and both restarts share this deadline.
     { tags: ["bot-profile"], timeout: 60 * 60_000 },
     async () => {
       const name = "Meadow";
@@ -4153,7 +4154,10 @@ describe("the iOS app", () => {
       onTestFinished(() =>
         gatewayCall("agents.delete", { agentId, deleteFiles: true }).then(() => {}),
       );
-      const pictures = await pictureRelay();
+      const reader = await operator("Profile edit check", ["operator.read", "operator.admin"]);
+      onTestFinished(() => reader.close());
+      expect(reader.grantedScopes).toContain("operator.admin");
+      const pictures = await pictureRelay(agentId);
       onTestFinished(() => pictures.close());
       const front = await protectedFront(Number(new URL(pictures.url).port));
       try {
@@ -4210,36 +4214,33 @@ describe("the iOS app", () => {
         expect([...(admin.scopes ?? [])].sort()).toEqual([...ADMIN_SCOPES].sort());
         // The phone receives its rotated token through the WebSocket this test serves.
         await openclaw(["devices", "approve", admin.requestId!, "--json"]);
+        const first = "Fern";
         await steps("profile-name", [
           scrollTo({ id: "profile-edit" }, "UP", 120_000),
           tap({ id: "profile-edit" }),
-          typeInto("profile-name-field", renamed),
+          typeInto("profile-name-field", first),
         ]);
         await shoot("profile-name-editor");
         await checkLargeHeader("profile-name-editor-largest");
-        await steps("profile-submit-name", [tap({ id: "profile-edit-save", text: "Done" })]);
-        // Check what the plugin-enabled gateway stored before timing the phone's refresh.
-        await until(
-          `agents.list shows the renamed bot ${renamed}`,
-          async () => {
-            const { agents } = await gatewayCall<{
-              agents: Array<{ id: string; name?: string; identity?: { name?: string } }>;
-            }>("agents.list", {});
-            const row = agents.find((agent) => agent.id === agentId);
-            return (row?.identity?.name ?? row?.name) === renamed;
-          },
-          120_000,
-        );
-        await steps("profile-rename", [waitFor({ id: "profile-name", text: renamed }, 60_000)]);
         textSize("large");
-        expect(pictures.traffic.updates).toEqual([{ agentId, name: renamed }]);
-        pictures.traffic.updates.length = 0;
+        const identity = await checkNameSaves(
+          reader,
+          agentId,
+          workspaceFor("profile-meadow"),
+          front.url,
+          pictures.names,
+          first,
+          renamed,
+        );
+        const nameWrites = pictures.names.writes.length;
         await checkPictureSaves(
+          reader,
           agentId,
           renamed,
           front.url,
           pictures.traffic,
           "profile-meadow",
+          identity,
           async () => {
             await steps("profile-change-shape", [
               tap({ id: "profile-change-picture" }),
@@ -4266,7 +4267,7 @@ describe("the iOS app", () => {
             await shoot("profile-picture-reconnected");
           },
         );
-        expect(pictures.traffic.updates).toEqual([]);
+        expect(pictures.names.writes).toHaveLength(nameWrites);
       } finally {
         try {
           textSize("large");

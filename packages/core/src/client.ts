@@ -2554,6 +2554,9 @@ export class ClawtrateClient {
       return isMissingScope(error);
     },
     certainRefusal: (error) => isCertainRefusal(error),
+    // OpenClaw 2026.11.10 takes the workspace a file was read from on its save; earlier versions'
+    // closed request refuses the field. Only the version tells.
+    expectedWorkspace: () => openClawAtLeast(this.state.connection.serverVersion, 2026, 11, 10),
     now: () => this.now(),
     waitToClaim: () =>
       new Promise((resolve) =>

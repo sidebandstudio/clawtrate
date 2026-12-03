@@ -338,8 +338,8 @@ export function BotProfile({
     (line) =>
       line.botId === bot.id &&
       line.whose === "person" &&
-      line.status === "renamed" &&
-      line.to === bot.name &&
+      ((line.status === "renamed" && line.to === bot.name) ||
+        (line.status === "failed" && line.from === bot.name)) &&
       sameStamp(line.stamp, stamp),
   )?.error;
   const instruction = (file: InstructionFile) => (file === "AGENTS.md" ? agents : soul);

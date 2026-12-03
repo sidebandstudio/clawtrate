@@ -409,7 +409,7 @@ What `doing-not-asking.md` §1 says Undo is holds here. For this design's change
 
 **For how long.** Undo is offered for 7 days, or until the next change to the same field. The journal itself is kept for 90 days (the plugin's README), so after the 7 days the line and "Recent changes" still say what changed, without Undo.
 
-**What Undo does.** Clawtrate reads the field once. If it still holds what the change wrote, Clawtrate writes the previous value back under that read's precondition where the gateway has one. If it changed again since, nothing is written, and the line says so with the two side by side and **Open** for that setting. On both versions a name's Undo carries the race F-552 carries: a change another admin makes between Clawtrate's read and `agents.update` can be overwritten without anyone being told.
+**What Undo does.** Clawtrate reads the field once. If it still holds what the change wrote, Clawtrate writes the previous value back under that read's precondition where the gateway has one. If it changed again since, nothing is written, and the line says so with the two side by side and **Open** for that setting. A name's Undo writes the file's Name held to its hash and the settings held to theirs (F-552, #1646): another admin's change between Clawtrate's read and the write ends it and is said; a writer outside the gateway's queue of file saves can still land between its compare and its write.
 
 **Something that has already acted:**
 
