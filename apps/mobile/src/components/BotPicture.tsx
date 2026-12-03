@@ -1,8 +1,9 @@
 // A picture the gateway attached to a bot's message. Only a checked transfer becomes an Image.
 import { toBase64, type ChatPicture } from "@clawtrate/core";
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Image, Pressable, View } from "react-native";
 import { screenStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { DISPLAY_PIXELS, type CheckedPicture, type PictureSlot } from "../inline-pictures.ts";
 import { pictureRatio } from "../presentation/sent-files.ts";
 import { useRuntime } from "../runtime.ts";
 import { collectPicture } from "../sent-pictures.ts";
@@ -10,7 +11,7 @@ import { S, useTheme } from "../theme/index.ts";
 import { PictureViewer, pictureFrame } from "./SentFiles.tsx";
 import { Button, Txt } from "./ui.tsx";
 
-type Read = { uri: string } | { error: string };
+type Read = (CheckedPicture & { key: string }) | { error: string };
 
 type Props = {
   taskKey: string;
@@ -19,18 +20,32 @@ type Props = {
   canLoad: boolean;
 };
 type Size = { width: number; height: number };
+const offScreen = () => () => {};
 
-/** Keep its measured place when scrolled away. Only the visible row holds the image bytes. */
+/** Keep its measured place when scrolled away. The shared display budget counts each mounted image. */
 export function BotPicture({ onScreen, ...props }: Props & { onScreen: boolean }) {
   const { c } = useTheme();
   const { width, height } = props.picture;
   const [size, setSize] = useState<Size | null>(width && height ? { width, height } : null);
   const style = pictureFrame(c, size ? pictureRatio(size.width, size.height) : 4 / 3);
-  return onScreen ? (
-    <VisiblePicture {...props} size={size} onSize={setSize} style={style} />
-  ) : (
-    <View style={style} />
-  );
+  const { inlinePictures, redact } = useRuntime();
+  const slot = useMemo(() => inlinePictures.slot(), [inlinePictures]);
+  const granted = useSyncExternalStore(onScreen ? slot.subscribe : offScreen, slot.granted);
+  if (!onScreen) return <View style={style} />;
+  if (!granted)
+    return (
+      <View style={[style, { justifyContent: "center", alignItems: "center" }]}>
+        <Button
+          testID="bot-picture-show"
+          label="Show picture"
+          spoken={
+            props.picture.prompt ? `Show picture: ${redact(props.picture.prompt)}` : "Show picture"
+          }
+          onPress={slot.show}
+        />
+      </View>
+    );
+  return <VisiblePicture {...props} slot={slot} size={size} onSize={setSize} style={style} />;
 }
 
 function VisiblePicture({
@@ -40,20 +55,22 @@ function VisiblePicture({
   canLoad,
   size,
   onSize,
+  slot,
   style,
 }: Props & {
+  slot: PictureSlot;
   size: Size | null;
   onSize: (size: Size) => void;
   style: ReturnType<typeof pictureFrame>;
 }) {
-  const { client, send, redact, previews } = useRuntime();
+  const { client, send, redact, previews, inlinePictures } = useRuntime();
   const [result, setResult] = useState<Read | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [decoded, setDecoded] = useState(false);
   const [open, setOpen] = useState(false);
   const { artifactId } = picture;
   const { target, gatewayId, connectedAt } = drawnOn;
-  useEffect(() => {
+  useLayoutEffect(() => {
     let visible = true;
     const load = async (): Promise<Read> => {
       if (!canLoad) return { error: "This connection can't load pictures from the gateway." };
@@ -74,25 +91,35 @@ function VisiblePicture({
       };
       if (!current())
         return { error: "The gateway connection couldn't be confirmed. Open the task again." };
+      const key = JSON.stringify([stamp.gatewayId, target, connectedAt, taskKey, artifactId]);
+      const cached = inlinePictures.get(key);
+      if (cached) return { key, ...cached };
       const read = await send({ type: "readChatPicture", key: taskKey, artifactId, stamp });
       if (read.status !== "content") return { error: read.message };
       const bytes = await collectPicture(send, read.transfer, read.bytes, () => !current());
       if (!bytes || !current()) return { error: "The picture's content could not be read." };
       const base64 = toBase64(bytes);
-      if (!(await previews.canDisplayPicture(base64, read.mimeType)))
+      const pixels = await previews.picturePixels(base64, read.mimeType);
+      if (!Number.isSafeInteger(pixels) || pixels <= 0 || pixels > DISPLAY_PIXELS)
         return { error: "This iPhone couldn't verify the picture's size and frames for display." };
       if (!current()) return { error: "The connection changed. Open the task again." };
-      return { uri: `data:${read.mimeType};base64,${base64}` };
+      const verified = { uri: `data:${read.mimeType};base64,${base64}`, pixels };
+      inlinePictures.put(key, verified);
+      return { key, ...verified };
     };
-    void load()
-      .catch(() => ({ error: "The picture's content could not be read." }))
-      .then((read) => {
-        if (visible) setResult(read);
-      });
+    const cancel = inlinePictures.enqueue(async () => {
+      const read = await load().catch(() => ({
+        error: "The picture's content could not be read.",
+      }));
+      if (visible && slot.measure("pixels" in read ? read.pixels : 0)) setResult(read);
+    });
     return () => {
       visible = false;
+      cancel();
     };
   }, [
+    inlinePictures,
+    slot,
     client,
     send,
     previews,
@@ -148,23 +175,39 @@ function VisiblePicture({
         accessibilityRole="imagebutton"
         accessibilityLabel={alt}
         accessibilityHint="Opens it larger"
-        onPress={() => setOpen(true)}
+        onPress={() => {
+          slot.show();
+          setOpen(true);
+        }}
         style={style}
       >
-        <Image
-          source={{ uri: result.uri }}
-          resizeMode="contain"
-          style={{ width: "100%", height: "100%" }}
-          onLoad={({ nativeEvent: { source } }) => {
-            if (source.width > 0 && source.height > 0)
-              onSize({ width: source.width, height: source.height });
-            setDecoded(true);
-          }}
-          onError={() => setResult({ error: "This iPhone couldn't draw the picture." })}
-        />
+        {!open && (
+          <Image
+            source={{ uri: result.uri }}
+            resizeMode="contain"
+            style={{ width: "100%", height: "100%" }}
+            onLoad={({ nativeEvent: { source } }) => {
+              if (source.width > 0 && source.height > 0)
+                onSize({ width: source.width, height: source.height });
+              setDecoded(true);
+            }}
+            onError={() => {
+              inlinePictures.forget(result.key);
+              setResult({ error: "This iPhone couldn't draw the picture." });
+            }}
+          />
+        )}
       </Pressable>
       {open && (
-        <PictureViewer uri={result.uri} alt={alt} size={size} onClose={() => setOpen(false)} />
+        <PictureViewer
+          uri={result.uri}
+          alt={alt}
+          size={size}
+          onClose={() => {
+            setDecoded(false);
+            setOpen(false);
+          }}
+        />
       )}
     </>
   );

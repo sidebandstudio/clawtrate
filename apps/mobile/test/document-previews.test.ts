@@ -31,7 +31,7 @@ function setup() {
     sweep: vi.fn(async () => {}),
     open: vi.fn(() => opened.promise),
     cancel: vi.fn(async () => {}),
-    canDisplayPicture: vi.fn(async () => true),
+    picturePixels: vi.fn(async () => 16),
     thumbnail: vi.fn(async () => "png"),
   } satisfies NativePreview;
   const previews = createDocumentPreviews(native, () => "preview");

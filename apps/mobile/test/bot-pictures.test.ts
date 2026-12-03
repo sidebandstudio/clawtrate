@@ -5,6 +5,7 @@ import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import { BotFiles } from "../src/components/BotFiles.tsx";
+import { createInlinePictures } from "../src/inline-pictures.ts";
 import { handedOverFiles } from "../src/transcript.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
 
@@ -62,9 +63,10 @@ function phone(
   const drawnOn = { ...stamp, gatewayId };
   const connection = { ...drawnOn, status: "connected" };
   const listeners = new Set<() => void>();
-  const canDisplayPicture = vi.fn(async () => true);
+  const picturePixels = vi.fn(async () => 16);
   runtime.mockReturnValue({
-    previews: { canDisplayPicture },
+    previews: { picturePixels },
+    inlinePictures: createInlinePictures(),
     client: {
       store: {
         get: () => ({ connection }),
@@ -79,18 +81,18 @@ function phone(
   });
   return {
     connection,
-    canDisplayPicture,
+    picturePixels,
     identify: (id: string) =>
       act(async () => {
         connection.gatewayId = id;
         for (const listener of listeners) listener();
       }),
-    show: (onScreen: boolean, canLoad = true, fill = false) =>
+    show: (onScreen: boolean, canLoad = true, fill = false, attachments = files) =>
       act(async () => {
         const el = createElement(BotFiles, {
           taskKey: key,
           drawnOn,
-          files,
+          files: attachments,
           onScreen,
           canLoad,
           fill,
@@ -127,7 +129,8 @@ it("F-535: the visible image-only message reads its id once, shows the failure, 
     Array(2).fill([{ type: "readChatPicture", key, artifactId, stamp: expectedStamp }]),
   );
   await act(async () => host("bot-picture").props.onPress({ nativeEvent: {} }));
-  expect(images().map((n) => n.props.source.uri)).toEqual([uri, uri]);
+  expect(host("picture-viewer")).toBeDefined();
+  expect(images().map((n) => n.props.source.uri)).toEqual([uri]);
   await act(async () => host("picture-viewer-close").props.onPress({ nativeEvent: {} }));
   await act(async () => images()[0]!.props.onError());
   expect(JSON.stringify(host("bot-picture-error").props.children)).toContain("couldn't draw");
@@ -138,17 +141,17 @@ it("F-535: the visible image-only message reads its id once, shows the failure, 
 
 it("F-535: the inline image receives bytes only after the device checks their dimensions and frames", async () => {
   const app = phone(vi.fn().mockResolvedValue(content));
-  let finish!: (allowed: boolean) => void;
-  app.canDisplayPicture.mockImplementationOnce(
+  let finish!: (pixels: number) => void;
+  app.picturePixels.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
         finish = resolve;
       }),
   );
   await app.show(true);
-  expect(app.canDisplayPicture).toHaveBeenCalledWith(data, "image/png");
+  expect(app.picturePixels).toHaveBeenCalledWith(data, "image/png");
   expect(images()).toHaveLength(0);
-  await act(async () => finish(false));
+  await act(async () => finish(0));
   expect(images()).toHaveLength(0);
   expect(host("bot-picture-retry")).toBeDefined();
 });
@@ -227,4 +230,75 @@ it("F-535: the same picture in the task's file list keeps its file preview and S
   expect(host("bot-file-save").props.accessibilityLabel).toBe("Save trail.png");
   expect(images()).toHaveLength(0);
   expect(send).not.toHaveBeenCalled();
+});
+
+const attachments = (count: number) =>
+  Array.from({ length: count }, (_, index) => {
+    const file = files[0]!;
+    const id = artifactId.slice(0, -1) + (index + 2);
+    return {
+      ...file,
+      artifactId: id,
+      picture: { ...file.picture!, artifactId: id, prompt: `Picture ${index + 1}` },
+    };
+  });
+
+it("F-535: counts the actual canvas of each inline picture, lets the user show another and reuses the recent checked bytes on scroll", async () => {
+  const send = vi.fn().mockResolvedValue(content);
+  const app = phone(send);
+  const batch = attachments(3);
+  app.picturePixels.mockResolvedValue(8_388_608);
+  await app.show(true, true, false, batch);
+  expect(images()).toHaveLength(2);
+  expect(host("bot-picture-show").props.accessibilityLabel).toBe("Show picture: Picture 3");
+  await act(async () => host("bot-picture-show").props.onPress({ nativeEvent: {} }));
+  expect(images()).toHaveLength(2);
+  expect(host("bot-picture-show").props.accessibilityLabel).toBe("Show picture: Picture 2");
+  const reads = send.mock.calls.length;
+  await app.show(false);
+  await app.show(true, true, false, [batch[2]!]);
+  expect(images()).toHaveLength(1);
+  expect(send).toHaveBeenCalledTimes(reads);
+  await app.show(false);
+  app.connection.connectedAt++;
+  await app.show(true, true, false, [batch[2]!]);
+  expect(host("bot-picture-error")).toBeDefined();
+  expect(images()).toHaveLength(0);
+});
+
+it("F-535: limits tiny pictures too and gives the next visible one space when another leaves", async () => {
+  const app = phone(vi.fn().mockResolvedValue(content));
+  const batch = attachments(7);
+  await app.show(true, true, false, batch);
+  expect(images()).toHaveLength(6);
+  expect(host("bot-picture-show").props.accessibilityLabel).toBe("Show picture: Picture 7");
+  await app.show(true, true, false, batch.slice(1));
+  expect(images()).toHaveLength(6);
+  expect(() => host("bot-picture-show")).toThrow();
+});
+
+it("F-535: only one gateway picture transfer runs at once, and queued rows that leave never read", async () => {
+  let finish!: (value: unknown) => void;
+  const send = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValue(content);
+  const app = phone(send);
+  const batch = attachments(4);
+  await app.show(true, true, false, batch);
+  expect(send).toHaveBeenCalledTimes(1);
+  await app.show(false);
+  await app.show(true, true, false, [batch[3]!]);
+  expect(send).toHaveBeenCalledTimes(1);
+  await act(async () => finish(content));
+  expect(send.mock.calls.map(([cmd]) => cmd.artifactId)).toEqual([
+    batch[0]!.artifactId,
+    batch[3]!.artifactId,
+  ]);
+  expect(images()).toHaveLength(1);
 });

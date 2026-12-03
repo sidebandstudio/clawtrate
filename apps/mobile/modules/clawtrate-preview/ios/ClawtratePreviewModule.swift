@@ -69,8 +69,8 @@ public final class ClawtratePreviewModule: Module {
       }
     }.runOnQueue(.main)
 
-    AsyncFunction("canDisplayPicture") { (base64: String, mime: String) -> Bool in
-      PictureBudget.allows(base64, mime: mime)
+    AsyncFunction("picturePixels") { (base64: String, mime: String) -> Int in
+      PictureBudget.pixels(base64, mime: mime)
     }
 
     AsyncFunction("thumbnail") { (name: String, base64: String, promise: Promise) in

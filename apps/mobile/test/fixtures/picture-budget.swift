@@ -14,14 +14,14 @@ func picture(_ type: UTType, frames: Int = 1) -> String {
 }
 
 let png = picture(.png)
-precondition(PictureBudget.allows(png, mime: "image/png"))
-precondition(PictureBudget.allows(picture(.jpeg), mime: "image/jpeg"))
-precondition(PictureBudget.allows(picture(.gif, frames: 2), mime: "image/gif"))
+precondition(PictureBudget.pixels(png, mime: "image/png") == 16)
+precondition(PictureBudget.pixels(picture(.jpeg), mime: "image/jpeg") == 16)
+precondition(PictureBudget.pixels(picture(.gif, frames: 2), mime: "image/gif") == 32)
 // A solid two-by-two square, encoded as lossless WebP.
-precondition(PictureBudget.allows("UklGRh4AAABXRUJQVlA4TBEAAAAvAUAAAAdQmEKUp/+BiOh/AAA=", mime: "image/webp"))
-precondition(!PictureBudget.allows(png, mime: "image/gif"))
-precondition(!PictureBudget.allows(picture(.gif, frames: 129), mime: "image/gif"))
-precondition(PictureBudget.fits(width: 4096, height: 4096, frames: 1))
-precondition(!PictureBudget.fits(width: 4096, height: 4096, frames: 2))
-precondition(!PictureBudget.fits(width: 8193, height: 1, frames: 1))
+precondition(PictureBudget.pixels("UklGRh4AAABXRUJQVlA4TBEAAAAvAUAAAAdQmEKUp/+BiOh/AAA=", mime: "image/webp") == 4)
+precondition(PictureBudget.pixels(png, mime: "image/gif") == 0)
+precondition(PictureBudget.pixels(picture(.gif, frames: 129), mime: "image/gif") == 0)
+precondition(PictureBudget.cost(width: 4096, height: 4096, frames: 1) == 16777216)
+precondition(PictureBudget.cost(width: 4096, height: 4096, frames: 2) == 0)
+precondition(PictureBudget.cost(width: 8193, height: 1, frames: 1) == 0)
 print("Picture formats and budgets passed")
