@@ -13,4 +13,5 @@
     - paragraph: Set up the gateway failed. Clawtrate couldn't confirm the gateway's user service was installed. Clawtrate removed this attempt's program files and install record.
   - group: Show details
   - button "Try again"
+  - button "Get help"
   - paragraph: Setting up OpenClaw

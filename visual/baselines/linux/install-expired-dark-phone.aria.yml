@@ -11,4 +11,5 @@
   - alert:
     - paragraph: This setup confirmation expired. Try again.
   - button "Try again"
+  - button "Get help"
   - paragraph: Setting up OpenClaw

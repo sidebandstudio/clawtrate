@@ -299,6 +299,22 @@ test.describe("artifact kinds recording reopened", () => {
     });
   const shown = (page: Page) =>
     page.evaluate(() => (window as unknown as { shown: number[] }).shown);
+  /** Two positions are the same within a frame: `currentTime` is rounded after a seek. */
+  const FRAME = 0.01;
+  const near = (actual: number, expected: number) =>
+    expect(Math.abs(actual - expected), `${actual} s against ${expected} s`).toBeLessThan(FRAME);
+  /**
+   * Played at a quarter of its speed from `from`: however long a slow machine takes between steps,
+   * the tone (1.5 s, its last tenth the end) moves only a quarter of that, so two seconds' delay
+   * moves it half a second. The element's own rate: the app's speed is not changed.
+   */
+  const playFrom = (page: Page, from: number) =>
+    tone(page).evaluate(async (media: HTMLMediaElement, at: number) => {
+      media.playbackRate = 0.25;
+      media.currentTime = at;
+      await new Promise((done) => media.addEventListener("seeked", done, { once: true }));
+      await media.play();
+    }, from);
 
   test("F-634: a recording reopens where it was paused or closed, paused, from the conversation and from Sent in chat; played to its end, from the start", async ({
     page,
@@ -306,30 +322,34 @@ test.describe("artifact kinds recording reopened", () => {
     await open(page);
     await show(page, "trail-tone.wav", "audio");
     await loaded(page);
-    // Played a little from 0.4 s, then paused.
-    await tone(page).evaluate(async (media: HTMLMediaElement) => {
-      media.currentTime = 0.4;
-      await media.play();
-      await new Promise((done) => setTimeout(done, 200));
+    // Played from 0.2 s, then paused: the position kept is the one read as it paused.
+    await playFrom(page, 0.2);
+    const paused = await tone(page).evaluate((media: HTMLMediaElement) => {
       media.pause();
+      return media.currentTime;
     });
-    const paused = (await now(page)).at;
-    expect(paused).toBeGreaterThan(0.4);
+    expect(paused).toBeGreaterThanOrEqual(0.2);
+    // Short of where the second play starts, on any machine.
+    expect(paused).toBeLessThan(0.7);
     await back(page);
 
     // From its row in the conversation: there, paused, never shown at the start first.
     await watch(page);
     await opener(page, "trail-tone.wav").click();
     await expect.poll(() => shown(page).then((seen) => seen.length)).toBeGreaterThan(5);
-    expect(await now(page)).toEqual({ at: paused, paused: true });
-    expect(Math.min(...(await shown(page)))).toBe(paused);
+    const reopened = await now(page);
+    expect(reopened.paused).toBe(true);
+    near(reopened.at, paused);
+    expect(Math.min(...(await shown(page)))).toBeGreaterThan(paused - FRAME);
 
-    // Closed while it plays: it reopens where it was closed, paused, from Sent in chat too.
-    await tone(page).evaluate(async (media: HTMLMediaElement) => {
-      media.currentTime = 0.2;
-      await media.play();
-      await new Promise((done) => setTimeout(done, 150));
-    });
+    // Closed while it plays: it reopens where it was closed, paused, from Sent in chat too. It
+    // plays from 0.8 s, past anywhere the first stopped, and is read just before it closes.
+    await playFrom(page, 0.8);
+    const playing = await tone(page).evaluate((media: HTMLMediaElement) => ({
+      at: media.currentTime,
+      paused: media.paused,
+    }));
+    expect(playing.paused).toBe(false);
     await back(page);
     const row = page
       .getByTestId("sent-in-chat")
@@ -338,10 +358,14 @@ test.describe("artifact kinds recording reopened", () => {
       .first();
     await row.click();
     await loaded(page);
-    await expect.poll(() => now(page).then((state) => state.at)).toBeGreaterThan(0.2);
+    await expect.poll(() => now(page).then((state) => state.at)).toBeGreaterThan(0.8 - FRAME);
     const closed = await now(page);
     expect(closed.paused).toBe(true);
-    expect(closed.at).toBeLessThan(paused);
+    // Where it was closed: at or past the position read before it closed, never the earlier pause,
+    // and short of the end, which would open it from the start.
+    expect(closed.at).toBeGreaterThan(playing.at - FRAME);
+    expect(closed.at).toBeGreaterThan(paused + 0.1);
+    expect(closed.at).toBeLessThan(1.35);
 
     // Played to its end: it opens from the start.
     await tone(page).evaluate(async (media: HTMLMediaElement) => {
@@ -354,7 +378,9 @@ test.describe("artifact kinds recording reopened", () => {
     await opener(page, "trail-tone.wav").click();
     await loaded(page);
     await page.waitForTimeout(300);
-    expect(await now(page)).toEqual({ at: 0, paused: true });
+    const restarted = await now(page);
+    expect(restarted.paused).toBe(true);
+    near(restarted.at, 0);
   });
 
   test("F-634: a video reopens where it was paused, its frame there from the first", async ({
@@ -381,10 +407,10 @@ test.describe("artifact kinds recording reopened", () => {
           .evaluate((media: HTMLMediaElement) => getComputedStyle(media).visibility),
       )
       .toBe("visible");
-    expect(
-      await reader(page)
-        .locator("video")
-        .evaluate((media: HTMLMediaElement) => ({ at: media.currentTime, paused: media.paused })),
-    ).toEqual({ at, paused: true });
+    const reopened = await reader(page)
+      .locator("video")
+      .evaluate((media: HTMLMediaElement) => ({ at: media.currentTime, paused: media.paused }));
+    expect(reopened.paused).toBe(true);
+    near(reopened.at, at);
   });
 });

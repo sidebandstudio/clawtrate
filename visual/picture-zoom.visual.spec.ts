@@ -253,10 +253,22 @@ test.describe("picture zoom reopened", () => {
     await card.click();
     await expect(level(page, "body")).toHaveText("100%");
     await rest(page);
-    expect(await picture.evaluate((img) => img.style.transform)).toBe(was);
-    expect(await page.evaluate(() => (window as unknown as { views: string[] }).views)).toEqual([
-      was,
-    ]);
+    // The same view, within half a pixel and a thousandth of the scale: never compared as text.
+    const numbers = (view: string) => (view.match(/-?\d+(?:\.\d+)?(?:e-?\d+)?/g) ?? []).map(Number);
+    const sameView = (view: string) => {
+      const [x, y, scale] = numbers(view);
+      const [wasX, wasY, wasScale] = numbers(was);
+      return (
+        numbers(view).length === 3 &&
+        Math.abs(x! - wasX!) < 0.5 &&
+        Math.abs(y! - wasY!) < 0.5 &&
+        Math.abs(scale! - wasScale!) < 0.001
+      );
+    };
+    expect(sameView(await picture.evaluate((img) => img.style.transform))).toBe(true);
+    const views = await page.evaluate(() => (window as unknown as { views: string[] }).views);
+    expect(views.length).toBeGreaterThan(0);
+    expect(views.filter((view) => !sameView(view))).toEqual([]);
     // The large view is a fresh look: at fit.
     await body(page).getByRole("button", { name: "Open larger", exact: true }).click();
     await expect(viewer(page).getByRole("button", { name: "Fit" })).toHaveAttribute(

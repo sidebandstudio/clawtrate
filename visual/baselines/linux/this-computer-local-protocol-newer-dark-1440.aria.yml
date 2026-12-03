@@ -11,4 +11,5 @@
     - paragraph: This gateway needs a newer version of Clawtrate.
   - button "Look again"
   - button "Use Advanced"
+  - button "Get help"
   - paragraph: Connecting

@@ -241,6 +241,15 @@
   color: var(--warn);
 }
 
+/* How long the run has sent nothing (F-642): plain, after the phrase, which gives way first. */
+.status-nothing-new {
+  flex: none;
+  margin-left: -6px;
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
 .status-elapsed {
   flex: none;
   font-size: var(--text-xs);
