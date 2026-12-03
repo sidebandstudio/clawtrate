@@ -85,6 +85,7 @@ import { setUsageOpener } from "./usage/navigation.ts";
 import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { NewBot } from "./bots/NewBot.tsx";
 import { sendSetup, setSetupAskHandler, type SetupAsk } from "./bots/setup-ask.ts";
+import { askAnswered, askGoing } from "./bots/setup-offers.ts";
 import { firstBotModel } from "./bots/words.ts";
 import { FullControlOffer } from "./FullControl.tsx";
 import { DeleteBot } from "./bots/DeleteBot.tsx";
@@ -405,9 +406,14 @@ export function Shell({
     setupTaken.current = ask;
     const sending: SetupAsk = { ...ask, state: "sending" };
     setSetupAsk(sending);
+    askGoing(ask);
     void sendSetup(ask, key, gatewayStamp(state.connection), (command) =>
       setupBridge.invoke(command),
-    ).then((next) => setSetupAsk((now) => (now === sending ? next : now)));
+    ).then((next) => {
+      // An ask from a job's offer: the offer says when it wasn't sent, in any conversation.
+      const kept = askAnswered(ask, next);
+      setSetupAsk((now) => (now === sending ? kept : now));
+    });
   };
   const {
     target: firstTarget,

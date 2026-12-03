@@ -26,7 +26,7 @@ import { CloseIcon, FileIcon } from "./icons.tsx";
 import { Button, Txt } from "./ui.tsx";
 
 /** A picture's frame, the desktop's: 70% of the row and at most 280 points wide, in its proportions. */
-const frame = (c: Theme["c"], ratio: number): ViewStyle => ({
+export const pictureFrame = (c: Theme["c"], ratio: number): ViewStyle => ({
   width: "70%",
   maxWidth: 280,
   minHeight: 72,
@@ -105,7 +105,7 @@ function FileLine({
 }
 
 /** A picture over the whole app, at its own size and never larger; Close or the backdrop closes it. */
-function PictureViewer({
+export function PictureViewer({
   uri,
   alt,
   size,
@@ -240,7 +240,7 @@ function SentPicture({
         {...held}
         accessibilityLabel={`Loading ${alt}`}
         accessibilityState={{ busy: true }}
-        style={frame(c, 4 / 3)}
+        style={pictureFrame(c, 4 / 3)}
       />
     );
   if (shown.status === "shown")
@@ -254,7 +254,7 @@ function SentPicture({
           {...held}
           {...press}
           onPress={() => setOpen(true)}
-          style={frame(c, size ? pictureRatio(size.width, size.height) : 4 / 3)}
+          style={pictureFrame(c, size ? pictureRatio(size.width, size.height) : 4 / 3)}
         >
           <Image
             source={{ uri: shown.uri }}

@@ -15,7 +15,7 @@ import {
 } from "@clawtrate/core";
 import { deflateRawSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bodyOf, typeWords } from "../src/work/artifact.ts";
+import { ARTIFACT_WORDS, bodyOf, typeWords } from "../src/work/artifact.ts";
 import { contentPhase } from "../src/work/ArtifactReader.tsx";
 import { XLSX_WORDS } from "../src/work/xlsx/words.ts";
 import { readXlsxOffThread, readXlsxPhase } from "../src/work/xlsx/XlsxBody.tsx";
@@ -223,6 +223,56 @@ describe("a spreadsheet, bounded", () => {
     expect(head.lastRow).toBe(MAX_TABLE_ROWS + 5);
     expect(head.text.match(/<row /g)).toHaveLength(MAX_TABLE_ROWS);
     expect(head.text.endsWith("</sheetData></worksheet>")).toBe(true);
+  });
+
+  // Two rows, the first and one far below it: only how each row tag spells its number changes.
+  const sparse = (far: number, spell: (n: number) => string) =>
+    `<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:x14ac="http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac"><sheetData><row ${spell(1)}><c r="A1"><v>1</v></c></row><row ${spell(far)}><c r="A${far}"><v>${far}</v></c></row></sheetData></worksheet>`;
+
+  it("F-651: a row's number reads the same in either quote and with spaces around its `=`, so a row far below is drawn and counted", async () => {
+    const spellings = [
+      (n: number) => `r='${n}'`,
+      (n: number) => `r = '${n}'`,
+      (n: number) => `spans="1:1"\n\tr\t=\n"${n}"`,
+      (n: number) => `r=" ${n} "`,
+    ];
+    const doubled = (await one(sparse(10, (n) => `r="${n}"`))).sheets[0]!.table;
+    expect(doubled.rows).toEqual(
+      Array.from({ length: 10 }, (_, r) => [r === 0 ? "1" : r === 9 ? "10" : ""]),
+    );
+    expect(doubled.totalRows).toBe(10);
+    for (const spell of spellings) {
+      expect(sheetHead(sparse(10, spell)).lastRow, spell(10)).toBe(10);
+      expect((await one(sparse(10, spell))).sheets[0]!.table, spell(10)).toEqual(doubled);
+    }
+    // Past the rows the table view draws: how many the sheet has, and that Download has them.
+    for (const spell of [(n: number) => `r="${n}"`, ...spellings]) {
+      const table = (await one(sparse(701, spell))).sheets[0]!.table;
+      expect(table.rows, spell(701)).toEqual([["1"]]);
+      expect(table.totalRows, spell(701)).toBe(701);
+      expect(ARTIFACT_WORDS.tableCut(table, null, false)).toBe(
+        "This preview shows the first 499 of 700 rows, the most it shows; Download gives the whole file.",
+      );
+    }
+    // A sheet past those rows is cut at the same row, its own numbers in single quotes.
+    const long = sheetXml(Array.from({ length: MAX_TABLE_ROWS + 5 }, () => [{ n: "1" }]));
+    const quoted = (xml: string) => xml.replace(/<row r="(\d+)"/g, "<row r='$1'");
+    const single = sheetHead(quoted(long));
+    expect(single.lastRow).toBe(MAX_TABLE_ROWS + 5);
+    expect(single.text).toBe(quoted(sheetHead(long).text));
+  });
+
+  it("F-651: a row's number is never taken from another attribute, its name or its value, and stays within a sheet's rows", async () => {
+    // An r in an extension's namespace, and one inside an extension attribute's value.
+    const tags = [`r='1' x14ac:note='r="700"'`, `x14ac:r="700" r='2'`];
+    const xml = sparse(2, (n) => tags[n - 1]!);
+    expect(sheetHead(xml).lastRow).toBe(2);
+    const table = (await one(xml)).sheets[0]!.table;
+    expect(table.rows).toEqual([["1"], ["2"]]);
+    expect(table.totalRows).toBe(2);
+    // Past a sheet's last row, a number is ignored in either quote: the row follows the one before.
+    expect(sheetHead(sparse(1_048_577, (n) => `r='${n}'`)).lastRow).toBe(2);
+    expect(sheetHead(sparse(1_048_577, (n) => `r="${n}"`)).lastRow).toBe(2);
   });
 
   it("F-651: past its sheets a workbook shows the first ones and says so", async () => {

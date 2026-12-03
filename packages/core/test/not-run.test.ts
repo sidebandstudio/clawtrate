@@ -1098,6 +1098,41 @@ describe("#686: the mark is the newest run's, never the latest-written failure's
     expect(historyQueuePairs([...steered, ...queued])).toEqual([["gateway-c", "c"]]);
   });
 
+  it("a run a message from another session started is never a queued send's, whichever rows come first", () => {
+    const reply = (runId: string, id: string) => ({
+      role: "assistant",
+      content: [{ type: "text", text: "Done." }],
+      stopReason: "stop",
+      __openclaw: { id, runId },
+    });
+    const person = {
+      role: "user",
+      content: "person",
+      __openclaw: { id: "u-person", idempotencyKey: "person:user" },
+    };
+    // The other session's message: an assistant row keyed by the run it started. OpenClaw
+    // 2026.11.10 names that run on it too when the bot's runtime mirrors its rows.
+    const incoming = (named: boolean) => ({
+      role: "assistant",
+      content: "From the other task.",
+      provenance: { kind: "inter_session", sourceSessionKey: "agent:atlas:main" },
+      __openclaw: { id: "m", idempotencyKey: "bot:user", ...(named ? { runId: "bot" } : {}) },
+    });
+    for (const named of [true, false]) {
+      expect(
+        historyQueuePairs([person, incoming(named), reply("person", "r-p"), reply("bot", "r-b")]),
+      ).toEqual([]);
+      // The other run's reply first: by its place alone it would be the person's queued turn.
+      expect(
+        historyQueuePairs([person, incoming(named), reply("bot", "r-b"), reply("person", "r-p")]),
+      ).toEqual([]);
+    }
+    // The person's own queued turn still pairs, past the other run's rows.
+    expect(
+      historyQueuePairs([person, incoming(true), reply("bot", "r-b"), reply("gateway-p", "r-p")]),
+    ).toEqual([["gateway-p", "person"]]);
+  });
+
   it("the merge keeps history's word that a live failure never ran; a later reply row overrides it", () => {
     const ctx = { sessionKey: KEY, now: T0 + 1_000, raw: new RawTable() };
     // Live: the run failed with the gateway's words, nothing seen of a start.

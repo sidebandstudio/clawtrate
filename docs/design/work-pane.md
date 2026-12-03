@@ -816,7 +816,7 @@ dock         "You have control" and its second line, full width ·
 
 ### Without the computer plugin
 
-Watching and taking control need Clawtrate's computer plugin on the gateway. The gateway's own browser view needs full admin access, which Clawtrate does not ask for (section 20). Where watching can't be offered, the tab doesn't offer it and doesn't explain why: it shows what the gateway reports (#1243). That is known only from this connection's hello, by a method list without the plugin's; a hello without a list leaves it unknown, and the tab shows the Screen section's checking tile as for any gateway it hasn't heard from yet.
+Taking control needs Clawtrate's computer plugin on the gateway. Without it, a device that already holds full admin access on the gateway watches the task's own browser tabs on the gateway's own route (`browser.request`, `POST /screencast`), watching only, exactly as the tab watches with the plugin; a device without admin is told in one sentence ("Watching <Bot>'s browser needs full control on this gateway, which this device doesn't have."), and Clawtrate never asks for admin to watch (section 20). Where watching can't be offered, the tab doesn't offer it and doesn't explain why: it shows what the gateway reports (#1243). That is known only from this connection's hello, by a method list without the plugin's; a hello without a list leaves it unknown, and the tab shows the Screen section's checking tile as for any gateway it hasn't heard from yet.
 
 - There is no screen section. When the task's newest finished browser call failed, its place holds one line on `--danger-soft`, "Juniper couldn't use the browser.", with the gateway's reason behind an "i": its whole first sentence, without a leading code, and no "i" at all when that sentence tells a person to run something, has a command anywhere in it or names a credential. Only a call whose result the gateway confirmed counts as the newest: one a stopped run closed unanswered doesn't. Nothing in the app fixes it, so nothing else is offered.
 - Otherwise the tab is one line, "Juniper has no computer to show.", and nothing else.
@@ -1101,7 +1101,7 @@ The shipped plugin is written from the map's "Requirements for the shipped plugi
 - keep frames out of any log on the gateway, as the client keeps them out of its own.
 - either close the routes its stated limits leave open (operator browser controls, other tools reaching the browser) or keep them documented; the control bar names them for as long as they are open, and changes only when the plugin's tests show them closed.
 
-Without the plugin, nothing in this part asks for more access: the client never requests `operator.admin` to watch a browser.
+Without the plugin, nothing in this part asks for more access: the client never requests `operator.admin` to watch a browser. It watches on the gateway's own route only with admin already held.
 
 ### Order to build Part 3
 
