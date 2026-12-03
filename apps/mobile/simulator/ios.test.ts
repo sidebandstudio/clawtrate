@@ -90,7 +90,7 @@ import { NO_REPLY_WRITTEN } from "../../../tools/dev-gateway/src/scripts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
 import { LINK_WORDS } from "../src/markdown.ts";
-import { DARK, LIGHT, TOUCH } from "../src/theme/tokens.ts";
+import { DARK, LIGHT, SIZE_TOKENS, TOUCH } from "../src/theme/tokens.ts";
 import {
   activate,
   APP_LOG_TOTAL_MS,
@@ -205,6 +205,10 @@ type SessionRow = {
   label?: string;
   derivedTitle?: string;
   updatedAt?: number | null;
+  lastInteractionAt?: number;
+  lastActivityAt?: number;
+  createdAt?: number;
+  lastMessagePreview?: string;
   archived?: boolean;
   isMain?: boolean;
   hasActiveRun?: boolean;
@@ -230,6 +234,11 @@ async function sessions(): Promise<SessionRow[]> {
   ).sessions.filter((row) => !row.archived);
 }
 
+/** What older session rows can report when the interaction time is absent. */
+function interactionTime(row: SessionRow): number | null {
+  return row.lastInteractionAt ?? row.updatedAt ?? row.lastActivityAt ?? row.createdAt ?? null;
+}
+
 /** A task of the check's own, made on the gateway. */
 async function gatewayTask(botId: string, label: string): Promise<{ key: string; title: string }> {
   const suffix = Math.random().toString(16).slice(2, 6);
@@ -237,6 +246,57 @@ async function gatewayTask(botId: string, label: string): Promise<{ key: string;
   const key = `agent:${botId}:ios-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${suffix}`;
   await gatewayCall("sessions.create", { key, agentId: botId, label: title });
   return { key, title };
+}
+
+/** Two real turns and two later renames. The two gateway sort orders must disagree. */
+async function homeInteraction() {
+  const reader = await operator("Clawtrate Home reader", ["operator.read"]);
+  onTestFinished(() => reader.close());
+  expect(reader.grantedScopes).toEqual(["operator.read"]);
+  const first = async (sortBy: "lastInteractionAt" | "updatedAt") => {
+    const { sessions } = await reader.request<{ sessions: SessionRow[] }>("sessions.list", {
+      ...SESSION_LIST,
+      agentId: "otto",
+      sortBy,
+    });
+    return sessions[0]!;
+  };
+  const turn = async (title: string, message: string) => {
+    const { key } = await gatewayTask("otto", title);
+    onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
+    await gatewayCall("chat.send", { sessionKey: key, message, idempotencyKey: key });
+    await until(
+      `Otto's finished reply to ${title}`,
+      async () => {
+        const row = await first("lastInteractionAt");
+        return row.key === key && row.status === "done" && row.lastMessagePreview;
+      },
+      120_000,
+    );
+    return key;
+  };
+  const older = await turn("Earlier reply", "#think");
+  const latest = await turn("Latest reply", "#text");
+  const interaction = (await first("lastInteractionAt")).lastInteractionAt!;
+  expect(interaction).toBeTypeOf("number");
+  // Change both labels after the clock's minute turns. Even the right task's updatedAt
+  // would give Home the wrong stamp.
+  const nextMinute = (Math.floor(interaction / 60_000) + 1) * 60_000;
+  await pause(Math.max(0, nextMinute - Date.now()));
+  await gatewayCall("sessions.patch", { key: latest, label: "Latest conversation" });
+  await gatewayCall("sessions.patch", { key: older, label: "Earlier conversation" });
+
+  const byInteraction = await first("lastInteractionAt");
+  const byUpdate = await first("updatedAt");
+  expect(byInteraction.key).toBe(latest);
+  expect(byUpdate.key).toBe(older);
+  expect(byInteraction.lastInteractionAt).toBe(interaction);
+  expect(byInteraction.lastInteractionAt).toBeGreaterThan(byUpdate.lastInteractionAt!);
+  expect(byUpdate.updatedAt).toBeGreaterThan(byInteraction.updatedAt!);
+  expect(byInteraction.updatedAt).toBeGreaterThanOrEqual(nextMinute);
+  expect(byInteraction.lastMessagePreview).toMatch(/^Here is a plain reply/);
+  expect(byUpdate.lastMessagePreview).toMatch(/^I thought it over/);
+  return { byInteraction, byUpdate };
 }
 
 /**
@@ -1184,21 +1244,21 @@ describe("the iOS app", () => {
     const earliestClock = Date.now() - 30_000;
     const positions = await layout();
     const latestClock = Date.now();
-    // Each row's latest line and time are its newest task's.
+    // Bot arrangement uses activity. Each row's line and time use its latest interaction.
     for (const agent of agents) {
       const newest = rows
         .filter((r) => r.agentId === agent.id)
-        .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0]!;
-      expect(newest.updatedAt).toBeTypeOf("number");
+        .sort((a, b) => (interactionTime(b) ?? 0) - (interactionTime(a) ?? 0))[0]!;
+      expect(interactionTime(newest)).toBeTypeOf("number");
       const expectedTimes = [earliestClock, latestClock].map((now) =>
-        rowTime(newest.updatedAt ?? null, now).replace(/\s+/g, " "),
+        rowTime(interactionTime(newest), now).replace(/\s+/g, " "),
       );
       const time = positions.get(`bot-time-${agent.id}`)?.[0]?.text.replace(/\s+/g, " ");
       expect(expectedTimes, `latest activity for ${agent.id}`).toContain(time);
       const preview = positions.get(`bot-preview-${agent.id}`)?.[0]?.text ?? "";
       expect(preview.length).toBeGreaterThan(0);
       const lastLine =
-        (newest as { lastMessagePreview?: string }).lastMessagePreview ??
+        plainPreview(newest.lastMessagePreview ?? null) ??
         (isMainRow(newest) ? name(agent) : (newest.label ?? newest.derivedTitle ?? ""));
       expect(
         lastLine
@@ -3492,7 +3552,7 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-017: on iPhone, Home draws each bot as its creature from the shared spec, or its own picture in a circle, and a working creature moves unless Reduce Motion is on", async ({
+  it("F-017: on iPhone, Home shows the latest interaction's preview and time beside the bot's name and avatar, and a working creature moves unless Reduce Motion is on", async ({
     annotate,
   }) => {
     const photoColor = "#c71fd5";
@@ -3510,13 +3570,15 @@ describe("the iOS app", () => {
     ]);
     // The gateway's own bot, `main` on the development gateway: it has no picture.
     const { defaultId } = await gatewayCall<{ defaultId: string }>("agents.list", {});
-    let chosen = false;
+    const { byInteraction, byUpdate } = await homeInteraction();
+    let roster: "reported" | "alone" | "pictures" = "reported";
     const avatarGateway = await relay(env.gateway, {
       fromGateway: (frame, method) => {
-        if (method !== "agents.list" || !frame.ok || !frame.payload) return;
-        // Until the pictures are chosen, the gateway's own bot alone, as a gateway with no other
+        if (roster === "reported" || method !== "agents.list" || !frame.ok || !frame.payload)
+          return;
+        // Before the pictures are chosen, the gateway's own bot alone, as a gateway with no other
         // bot lists it: then Home shows it, with the primary bot's star (F-562).
-        if (!chosen) {
+        if (roster === "alone") {
           const agents = (frame.payload.agents ?? []) as Array<{ id: string }>;
           frame.payload.agents = agents.filter((agent) => agent.id === defaultId);
           return;
@@ -3542,7 +3604,41 @@ describe("the iOS app", () => {
         ...typeAddress(avatarGateway.url, env.token),
         waitFor({ id: "pairing" }, 90_000),
       ]);
+      const phone = await until("the iPhone's pairing request", async () =>
+        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+      );
+      expect(phone.scopes).toEqual(["operator.read"]);
       devGateway("approve");
+      await steps("home-interaction", [
+        waitFor({ id: "bot-name-otto", text: "Otto" }, 120_000),
+        waitFor(
+          { id: "bot-preview-otto", text: "(Here is a plain reply|I thought it over).*" },
+          60_000,
+        ),
+      ]);
+      await shoot("home-interaction");
+      const earliestClock = Date.now() - 30_000;
+      const home = await layout();
+      const preview = home.get("bot-preview-otto")![0]!;
+      const stamp = home.get("bot-time-otto")![0]!;
+      const expectedTimes = [earliestClock, Date.now()].map((now) =>
+        rowTime(byInteraction.lastInteractionAt!, now).replace(/\s+/g, " "),
+      );
+      const source = plainPreview(byInteraction.lastMessagePreview!)!;
+      const line = preview.text.replace(/…$/, "");
+      const time = stamp.text.replace(/\s+/g, " ");
+      await annotate(
+        `Home preview "${preview.text}", time "${time}". Operator: interaction ${byInteraction.lastInteractionAt}, updated ${byInteraction.updatedAt}; older interaction ${byUpdate.lastInteractionAt}, updated ${byUpdate.updatedAt}.`,
+      );
+      expect(line.length).toBeGreaterThan(15);
+      expect.soft(source.startsWith(line), `expected "${source}", saw "${line}"`).toBe(true);
+      expect(expectedTimes).toContain(time);
+      expect(preview.y2 - preview.y1).toBeLessThan(2 * SIZE_TOKENS["text-md"]);
+      expect(stamp.x1).toBeGreaterThan(home.get("bot-name-otto")![0]!.x2);
+      expect(Math.abs(home.get("bot-otto")![0]!.x2 - stamp.x2 - 10)).toBeLessThanOrEqual(2);
+
+      roster = "alone";
+      avatarGateway.drop();
       await steps("avatars-home", [
         waitFor({ id: `bot-${defaultId}` }, 120_000),
         see({ id: "primary-star", childOf: { id: `bot-${defaultId}` } }),
@@ -3601,7 +3697,7 @@ describe("the iOS app", () => {
       expect(near(read(star.x1 + 8, star.y1 + 7.7), rgb(LIGHT["text-inverse"]), 12)).toBe(true);
       expect(near(read(star.x1 + 8, star.y1 + 13.8), rgb(LIGHT["bg-inverse"]), 12)).toBe(true);
 
-      chosen = true;
+      roster = "pictures";
       avatarGateway.drop();
       await steps("avatars-updated", [
         waitFor({ id: "bot-name-otto", text: lit("Otto (avatar check)") }, 120_000),
