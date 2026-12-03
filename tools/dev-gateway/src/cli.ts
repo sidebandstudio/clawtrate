@@ -138,6 +138,7 @@ import {
   type InstancePorts,
 } from "./registry.ts";
 import { CODING_AGENT_SERVER } from "./coding-agent-mcp.ts";
+import { T3_CODE_SERVER } from "./t3-code-mcp.ts";
 import { CODING_AGENT_IDLE_MS, childrenReport, readProcessTable } from "./children.ts";
 import { IMAGE_API_KEY, IMAGE_MODEL_REF, IMAGE_PROVIDER_ID } from "./scripted-images.ts";
 import { contractProblems, matching, optional, type Contract } from "./contract.ts";
@@ -314,6 +315,8 @@ async function waitFor(label: string, check: () => Promise<boolean>, timeoutMs: 
 
 /** The stand-in coding agent, run by the gateway as a stdio MCP server. */
 export const CODING_AGENT_SCRIPT = fileURLToPath(new URL("./coding-agent-mcp.ts", import.meta.url));
+/** The stand-in for T3 Code's tool server (`--with-t3-code`), run the same way. */
+export const T3_CODE_SCRIPT = fileURLToPath(new URL("./t3-code-mcp.ts", import.meta.url));
 
 /**
  * Each bot's tool policy. Exec stays denied for every bot but the shell bot,
@@ -492,6 +495,11 @@ export type StartOptions = {
    */
   skillReview?: boolean;
   /**
+   * The stand-in for T3 Code's tool server (t3-code-mcp.ts) as `mcp.servers.t3code`, its tools
+   * offered to every bot; named instances only. The coding agent stays as it is beside it.
+   */
+  t3Code?: boolean;
+  /**
    * The plugins the desktop app carries that the start installed through its install engine
    * (`--install-plugin`, install-plugin.ts). The config doesn't name them when it is written; the
    * contract then accepts each one's entry as the engine leaves it: off or on, with its grants or
@@ -652,6 +660,7 @@ export function devConfig(
         ...form.extraAllowedTools,
         // 2026.11.10 adds skill_library beside skill_workshop itself (skillLibraryToolSplit).
         ...(options.skillReview ? form.skillReviewTools : []),
+        ...(options.t3Code ? [`${T3_CODE_SERVER}__*`] : []),
       ],
       // Denied as well, so a change to the allowlist cannot bring them back:
       // tools that reach the network, manage the gateway or its installation,
@@ -685,6 +694,16 @@ export function devConfig(
           args: [CODING_AGENT_SCRIPT],
           cwd: stateDir,
         },
+        ...(options.t3Code
+          ? {
+              [T3_CODE_SERVER]: {
+                transport: "stdio",
+                command: process.execPath,
+                args: [T3_CODE_SCRIPT],
+                cwd: stateDir,
+              },
+            }
+          : {}),
       },
     },
     // No "Recent session creations" notice queued in a bot's main task for
@@ -977,6 +996,7 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
         key !== "messageTool" &&
         key !== "httpApi" &&
         key !== "skillReview" &&
+        key !== "t3Code" &&
         key !== "installPlugins" &&
         key !== "withNpm" &&
         key !== "openclaw" &&
@@ -989,6 +1009,7 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).messageTool) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).httpApi) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).skillReview) ||
+    !["boolean", "undefined"].includes(typeof (recorded as StartOptions).t3Code) ||
     !renewChoice((recorded as StartOptions).renewTimeoutMs) ||
     !installChoice((recorded as StartOptions).installPlugins) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).withNpm) ||
@@ -1520,6 +1541,8 @@ export async function start(
     httpApi?: boolean;
     /** The background skill review (`StartOptions.skillReview`). */
     skillReview?: boolean;
+    /** The stand-in for T3 Code's tool server (`StartOptions.t3Code`). */
+    t3Code?: boolean;
     /** Plugins the desktop app carries, installed through its install engine (install-plugin.ts). */
     installPlugins?: string[];
     /** The npm beside the gateway's Node on its `PATH` (`StartOptions.withNpm`). */
@@ -1549,6 +1572,9 @@ export async function start(
   if (options.skillReview && inst.name === null) {
     throw new Error("the default instance never reviews tasks for skills; use --instance <name>");
   }
+  if (options.t3Code && inst.name === null) {
+    throw new Error("the default instance never has the T3 Code stand-in; use --instance <name>");
+  }
   if (options.installPlugins?.length && inst.name === null)
     throw new Error("the default instance loads no plugins; use --instance <name>");
   if (!renewChoice(options.renewTimeoutMs)) {
@@ -1570,6 +1596,7 @@ export async function start(
     ...(options.messageTool ? { messageTool: true } : {}),
     ...(options.httpApi ? { httpApi: true } : {}),
     ...(options.skillReview ? { skillReview: true } : {}),
+    ...(options.t3Code ? { t3Code: true } : {}),
     ...(options.installPlugins?.length
       ? { installPlugins: [...new Set(options.installPlugins)] as (typeof INSTALLABLE)[number][] }
       : {}),
@@ -3871,7 +3898,7 @@ export async function restartGateway(inst: DevInstance, account?: string): Promi
 
 const USAGE =
   "usage: pnpm dev-gateway setup   (OpenClaw 2026.10.6 for this tool; start does it when needed)\n" +
-  "       pnpm dev-gateway <start|up|seed|routines|approve [requestId]|status|stop|reset> [--instance <name>] [--no-seed] [--first-bot] [--run-id <id>] [--with-accounts] [--default-local-pairing] [--with-node] [--with-images] [--with-message-tool] [--with-http-api] [--with-skill-review] [--with-plugin <plugin>]... [--install-plugin <plugin>]... [--with-npm] [--renew-timeout-ms <ms>]\n" +
+  "       pnpm dev-gateway <start|up|seed|routines|approve [requestId]|status|stop|reset> [--instance <name>] [--no-seed] [--first-bot] [--run-id <id>] [--with-accounts] [--default-local-pairing] [--with-node] [--with-images] [--with-message-tool] [--with-http-api] [--with-skill-review] [--with-t3-code] [--with-plugin <plugin>]... [--install-plugin <plugin>]... [--with-npm] [--renew-timeout-ms <ms>]\n" +
   "       pnpm dev-gateway lock --instance <name> --agent <bot> --provider <provider> <profileId>\n" +
   "       pnpm dev-gateway unlock --instance <name> --agent <bot> --provider <provider>\n" +
   "       pnpm dev-gateway install-plugin --instance <name> <plugin>   (on a running instance; resumes an attempt it left)\n" +
@@ -3901,6 +3928,7 @@ export async function main(
       "with-message-tool": { type: "boolean", default: false },
       "with-http-api": { type: "boolean", default: false },
       "with-skill-review": { type: "boolean", default: false },
+      "with-t3-code": { type: "boolean", default: false },
       "with-npm": { type: "boolean", default: false },
       agent: { type: "string" },
       provider: { type: "string" },
@@ -3920,6 +3948,7 @@ export async function main(
       "with-message-tool",
       "with-http-api",
       "with-skill-review",
+      "with-t3-code",
       "with-npm",
       "renew-timeout-ms",
     ] as const) {
@@ -4005,6 +4034,7 @@ export async function main(
         messageTool: values["with-message-tool"],
         httpApi: values["with-http-api"],
         skillReview: values["with-skill-review"],
+        t3Code: values["with-t3-code"],
         withNpm: values["with-npm"],
         ...(renew !== undefined ? { renewTimeoutMs: Number(renew) } : {}),
       });
