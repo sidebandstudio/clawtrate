@@ -130,21 +130,30 @@ export function safeHref(target: string): string | null {
   }
 }
 
+/** Whether a wrapper's content holds a `name` element or another wrapper as a child of its own. */
+const holds = (content: XmlNode, name: string) =>
+  elements(content).some(
+    (each) => each.name === name || each.name === "w:sdt" || each.name === "w:customXml",
+  );
+
 /**
  * The `name` children of `node`, those inside its content controls and custom XML too, as Word
- * shows them: a table's rows, a row's cells. Nested at most `MAX_DOCX_NESTING` deep.
+ * shows them: a table's rows, a row's cells, put in `out`. Nested at most `MAX_DOCX_NESTING` deep.
+ * A wrapper deeper than that isn't opened: when its own children hold a `name` element or another
+ * wrapper, the walk stops there and returns false, `out` keeping what came before it; one whose
+ * children hold neither shows nothing, and the walk goes on past it.
  */
-function within(node: XmlNode, name: string, depth = 0): XmlNode[] {
-  const out: XmlNode[] = [];
+function within(node: XmlNode, name: string, out: XmlNode[], depth = 0): boolean {
   for (const each of elements(node)) {
+    let inner: XmlNode | undefined;
     if (each.name === name) out.push(each);
-    else if (depth < MAX_DOCX_NESTING && each.name === "w:sdt") {
-      const content = child(each, "w:sdtContent");
-      if (content) out.push(...within(content, name, depth + 1));
-    } else if (depth < MAX_DOCX_NESTING && each.name === "w:customXml")
-      out.push(...within(each, name, depth + 1));
+    else if (each.name === "w:sdt") inner = child(each, "w:sdtContent");
+    else if (each.name === "w:customXml") inner = each;
+    if (!inner) continue;
+    if (depth < MAX_DOCX_NESTING ? !within(inner, name, out, depth + 1) : holds(inner, name))
+      return false;
   }
-  return out;
+  return true;
 }
 
 const isOn = (node: XmlNode | undefined) =>
@@ -354,7 +363,10 @@ class Builder {
 
   private table(node: XmlNode, depth: number): Block {
     const rows: Row[] = [];
-    for (const tr of within(node, "w:tr")) {
+    // Rows and cells wrapped past the bound aren't read: those before them are, then it is cut.
+    const trs: XmlNode[] = [];
+    const whole = within(node, "w:tr", trs);
+    for (const tr of trs) {
       if (this.cut) break;
       const trPr = child(tr, "w:trPr");
       // A row deleted by a tracked change is read as accepted: gone.
@@ -364,7 +376,11 @@ class Builder {
       }
       const header = child(trPr, "w:tblHeader") !== undefined;
       const cells: Cell[] = [];
-      for (const tc of within(tr, "w:tc")) {
+      const tcs: XmlNode[] = [];
+      const wholeRow = within(tr, "w:tc", tcs);
+      for (const tc of tcs) {
+        // Cut inside a cell before this one (a table in it, its text): the row ends at that cell.
+        if (this.cut) break;
         if (this.cells >= MAX_DOCX_CELLS) {
           this.cut = true;
           break;
@@ -378,7 +394,9 @@ class Builder {
         cells.push({ span, blocks: continued ? [] : this.blocksOf(tc, depth) });
       }
       rows.push({ header, cells });
+      if (!wholeRow) this.cut = true;
     }
+    if (!whole) this.cut = true;
     return { kind: "table", rows };
   }
 
