@@ -902,12 +902,15 @@ test.describe("tool-server calls on a real gateway", () => {
   };
 
   test("F-132 F-133 F-138: a send to T3 Code's own tool is a Messaged T3 Code card with what was sent and what came back; its link opens only when chosen", async () => {
-    const t = await called("t3-send", "#t3-send");
+    // The task is open before the send, so the card is drawn from the call's live events: only
+    // they carry the result's own `details.mcpTool`, which history keeps for no tool-server call.
+    const t = await clientTask("clawtrate-main-bot", "t3-send");
+    await clients.plain.terminal(String((await clients.plain.send(t.key, "#text")).runId));
+    await openTask(page, "Juniper", t.title);
     const outbound = linkRequests(page);
     await page.context().route(`${T3_LINK_BASE}**`, (route) => route.abort());
     try {
-      await clients.plain.terminal(t.runId);
-      await openTask(page, "Juniper", t.title);
+      await clients.plain.terminal(String((await clients.plain.send(t.key, "#t3-send")).runId));
       const messaged = card(page, "t3-card");
       await expect(messaged).toHaveCount(1);
       // Folded: the mark, "T3 Code", the first line sent and the call's state.
@@ -960,15 +963,19 @@ test.describe("tool-server calls on a real gateway", () => {
         .filter((each) => each !== page))
         await opened.close();
     }
-    // The same card on a read-only page, and from history alone after a reload.
-    for (const [on, again] of [
-      [reader, () => openTask(reader, "Juniper", t.title)],
-      [page, () => reload(page, "Juniper", t.title)],
-    ] as const) {
-      await again();
-      await expect(card(on, "t3-card")).toHaveCount(1);
-      await expect(card(on, "t3-card").locator(":scope > summary .state")).toHaveText("Call made");
-    }
+    // From history alone, after a reload, the result names no tool, and the gateway's map alone
+    // never makes a call Call made: it is the call's step, in the card's words, and no card.
+    await reload(page, "Juniper", t.title);
+    await expect(transcript(page)).toContainText(
+      `T3 Code took it (queued): ${t3Link(T3_THREADS[0])}`,
+    );
+    await expect(card(page, "t3-card")).toHaveCount(0);
+    const step = page.getByTestId("tool-call").filter({ hasText: "T3 Code" });
+    await expect(step).toHaveCount(1);
+    await expect(step).toHaveAttribute("data-kind", "t3");
+    await expect(step.locator(":scope > summary")).toHaveAccessibleName(
+      `Messaging T3 Code, ${T3_SEND_MESSAGE}, call made`,
+    );
   });
 
   test("F-314: a send T3 Code refuses is the card's Failed, with T3 Code's error, and no link", async () => {
@@ -984,7 +991,7 @@ test.describe("tool-server calls on a real gateway", () => {
     ]);
     await expect(messaged.getByText("The call failed.")).toBeVisible();
     const error = messaged.locator("pre[data-tone=danger]");
-    await expect(error).toContainText('"code":"thread_not_found"');
+    await expect(error).toContainText('"code": "thread_not_found"');
     await expect(error).toContainText(`No thread ${T3_MISSING_THREAD} in this environment.`);
     await expect(messaged.getByRole("link")).toHaveCount(0);
     await shot(messaged, "t3-refused");
