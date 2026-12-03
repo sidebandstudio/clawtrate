@@ -88,6 +88,7 @@ export async function checkPictureSaves(
   address: string,
   traffic: Traffic,
   workspace: string,
+  openEditor: () => Promise<void>,
 ) {
   const admin = await operator("Profile picture check", ["operator.read", "operator.admin"]);
   try {
@@ -136,6 +137,8 @@ export async function checkPictureSaves(
     };
 
     await readback("Before picture edit", null);
+    // Pair the independent reader and seed the identity file before the phone opens its editor.
+    await openEditor();
     // These refusals are injected on the wire. The pinned gateway serializes ordinary
     // admin writes across the snapshot and publication, so neither request is forwarded.
     for (const [failure, words] of [

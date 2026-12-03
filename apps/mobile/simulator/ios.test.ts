@@ -3937,19 +3937,27 @@ describe("the iOS app", () => {
         );
         await steps("profile-rename", [waitFor({ id: "profile-name", text: renamed }, 60_000)]);
         textSize("large");
-        await steps("profile-change-shape", [
-          tap({ id: "profile-change-picture" }),
-          tap({ id: "creature-shellfolk" }),
-          tap({ id: "creature-shell-turret" }),
-          scrollTo({ id: "creature-pink" }, "DOWN"),
-          tap({ id: "creature-pink" }),
-        ]);
-        await shoot("profile-picture-editor");
-        await checkLargeHeader("profile-picture-editor-largest");
-        textSize("large");
         expect(pictures.traffic.updates).toEqual([{ agentId, name: renamed }]);
         pictures.traffic.updates.length = 0;
-        await checkPictureSaves(agentId, renamed, front.url, pictures.traffic, "profile-meadow");
+        await checkPictureSaves(
+          agentId,
+          renamed,
+          front.url,
+          pictures.traffic,
+          "profile-meadow",
+          async () => {
+            await steps("profile-change-shape", [
+              tap({ id: "profile-change-picture" }),
+              tap({ id: "creature-shellfolk" }),
+              tap({ id: "creature-shell-turret" }),
+              scrollTo({ id: "creature-pink" }, "DOWN"),
+              tap({ id: "creature-pink" }),
+            ]);
+            await shoot("profile-picture-editor");
+            await checkLargeHeader("profile-picture-editor-largest");
+            textSize("large");
+          },
+        );
         expect(pictures.traffic.updates).toEqual([]);
       } finally {
         try {
