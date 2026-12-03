@@ -170,6 +170,13 @@ export const StarIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Two files side by side, compared: arrows each way. */
+export const CompareIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M3 5.25h9.5M10 2.75l2.5 2.5L10 7.75M13 10.75H3.5M6 8.25l-2.5 2.5L6 13.25" />
+  </Icon>
+);
+
 export const DownloadIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M8 2.75v7.5M4.75 7 8 10.25 11.25 7M3 13.25h10" />
@@ -270,6 +277,13 @@ export const UnreadIcon = (props: IconProps) => (
 export const SectionIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M2.75 4.25h10.5M2.75 8h6.5M2.75 11.75h6.5M11.75 9.5v4M9.75 11.5h4" />
+  </Icon>
+);
+
+/** A document's outline: headings set in by their level. */
+export const OutlineIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M2.75 3.75h10.5M5.25 8h8M5.25 12.25h8" />
   </Icon>
 );
 

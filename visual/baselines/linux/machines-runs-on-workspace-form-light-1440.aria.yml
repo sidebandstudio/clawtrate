@@ -108,6 +108,7 @@
   - button "Send" [disabled]
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - button "Change Otto's picture"
   - heading "Otto" [level=2]:
@@ -128,12 +129,12 @@
     - heading "Workspace" [level=4]
     - term: Folder
     - definition:
-      - text: /srv/clawtrate/workspaces/otto
+      - text: Otto's workspace
       - button "Copy folder"
     - paragraph: Otto's workspace, as the gateway reports it.
     - paragraph: This control sets the bot's workspace in the gateway's settings.
-    - text: "Otto's folder, as a path on the gateway's machine. Now: /srv/clawtrate/workspaces/otto"
-    - 'textbox "Otto''s folder, as a path on the gateway''s machine. Now: /srv/clawtrate/workspaces/otto" [invalid]': workspaces/otto
+    - text: "Otto's folder, as a path on the gateway's machine. Now: Otto's workspace"
+    - 'textbox "Otto''s folder, as a path on the gateway''s machine. Now: Otto''s workspace" [invalid]': workspaces/otto
     - alert: "The gateway answered: workspace path is not usable. It may have created the folder or files before answering. It now reports the workspace as /srv/clawtrate/workspaces/otto."
     - button "Save folder"
     - button "Cancel"

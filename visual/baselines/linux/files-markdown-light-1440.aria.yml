@@ -102,6 +102,7 @@
     - button "Request access"
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - heading "Otto" [level=2]
   - button "About changing Otto's name"
@@ -114,6 +115,8 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "disk-2026-11-16.md" [level=3]
+    - button "Outline"
+    - button "Find in this file"
     - button "Download disk-2026-11-16.md"
     - button "Copy the text of disk-2026-11-16.md"
     - paragraph: notes · 293 B · Today 5:36 PM

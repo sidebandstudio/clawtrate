@@ -76,16 +76,14 @@ const SCENES: Scene[] = [
       ).toBeVisible(),
   },
   {
-    name: "computer-tile",
-    rows: "F-144",
-    query: `${COMPUTER}&computer=watching`,
-    ready: tileReady,
-  },
-  {
-    name: "computer-firstwatch",
-    rows: "F-144",
-    query: `${COMPUTER}&computer=watching&firstwatch=1`,
-    ready: (page) => expect(panel(page).getByTestId("computer-first-watch")).toBeVisible(),
+    // The view can't be shown: one line and Try again (#1453).
+    name: "computer-viewfail",
+    rows: "F-140",
+    query: `${COMPUTER}&computer=viewfail`,
+    ready: (page) =>
+      expect(
+        panel(page).locator(".screen[data-state=ended]").getByRole("button", { name: "Try again" }),
+      ).toBeVisible(),
   },
   {
     name: "computer-watching",
@@ -199,8 +197,6 @@ const SCENES: Scene[] = [
     rows: "F-142",
     query: `${COMPUTER}&computer=ended`,
     ready: async (page) => {
-      await tileReady(page);
-      await panel(page).getByRole("button", { name: "Watch Juniper's browser" }).click();
       await expect(panel(page).getByText("The view ended.", { exact: true })).toBeVisible();
     },
   },
@@ -209,8 +205,6 @@ const SCENES: Scene[] = [
     rows: "F-142",
     query: `${COMPUTER}&computer=tabclosed`,
     ready: async (page) => {
-      await tileReady(page);
-      await panel(page).getByRole("button", { name: "Watch Juniper's browser" }).click();
       await expect(panel(page).getByText("This tab was closed.")).toBeVisible();
     },
   },
@@ -266,4 +260,35 @@ for (const size of SIZES) {
       }
     });
   }
+}
+
+// The gateway's own browser route, without the plugin (#28): watching the task's tab with admin
+// already held, and the one sentence without it. Dark, at desktop and phone width.
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
+  test.describe(`native ${size.name} dark`, () => {
+    test.use(contextFor(size, "dark"));
+    test("F-140: the task's tab watched on the gateway's own route, watching only", async ({
+      page,
+    }) => {
+      await openFixture(page, `${COMPUTER}&computer=native`, "dark");
+      await tileReady(page);
+      await expect(panel(page).getByTestId("computer-caption")).toContainText(
+        "The gateway's browser, shared by its bots: watching only",
+      );
+      await expect(page.getByRole("button", { name: "Take control" })).toHaveCount(0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`computer-native-dark-${size.name}.png`);
+    });
+    test("F-141: without admin, one sentence and nothing to press", async ({ page }) => {
+      await openFixture(page, `${COMPUTER}&computer=nativeneedsadmin`, "dark");
+      await expect(panel(page).getByTestId("computer-needs-admin")).toHaveText(
+        "Watching Juniper's browser needs full control on this gateway, which this device doesn't have.",
+      );
+      await expect(panel(page).getByTestId("computer-needs-admin").getByRole("button")).toHaveCount(
+        0,
+      );
+      await settle(page);
+      await expect(page).toHaveScreenshot(`computer-native-needs-admin-dark-${size.name}.png`);
+    });
+  });
 }

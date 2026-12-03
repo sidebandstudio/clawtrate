@@ -386,6 +386,31 @@ describe("the rail's actions through the client", () => {
     expect(gateway.calls("sessions.patch")).toEqual([]);
   });
 
+  it("F-016: the bridge keeps a section choice's write conditions and accepts legacy moves", () => {
+    const command = (fields: Record<string, unknown>) => ({
+      type: "changeSidebar",
+      base: null,
+      change: { op: "section", botId: "pip", ...fields },
+    });
+    for (const fields of [
+      { section: "Planning" },
+      { section: null },
+      { section: "Planning", requireExisting: true },
+      { section: null, fromSection: "Planning" },
+    ])
+      expect(parseBridgeCommand(command(fields))).toEqual(command(fields));
+    expect(parseBridgeCommand(command({ section: null, fromSection: "  Planning  " }))).toEqual(
+      command({ section: null, fromSection: "Planning" }),
+    );
+    for (const fields of [
+      { section: "Planning", requireExisting: "yes" },
+      { section: null, requireExisting: true },
+      { section: null, fromSection: 5 },
+      { section: null, fromSection: "  " },
+    ])
+      expect(() => parseBridgeCommand(command(fields))).toThrow();
+  });
+
   it("the bridge checks each command's fields and answers a new task's key", async () => {
     expect(parseBridgeCommand({ type: "newTask", botId: "pip", label: null })).toEqual({
       type: "newTask",

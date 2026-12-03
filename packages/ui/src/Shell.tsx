@@ -28,7 +28,15 @@ import {
 import { useBridge, useCommand } from "./bridge.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { DOCK_FROM, ONE_PANE_BELOW, useElementWidth } from "./layout.ts";
-import { RailEdge } from "./RailEdge.tsx";
+import {
+  paneWidthNow,
+  readPanelWidth,
+  readReadingWidth,
+  writePanelWidth,
+  writeReadingWidth,
+} from "./panel-width.ts";
+import { ReadingContext } from "./work/reading.ts";
+import { EDGE_WIDTHS, PanelEdge, RailEdge } from "./RailEdge.tsx";
 import {
   RAIL_PICTURES,
   railDefault,
@@ -77,6 +85,7 @@ import { setUsageOpener } from "./usage/navigation.ts";
 import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { NewBot } from "./bots/NewBot.tsx";
 import { sendSetup, setSetupAskHandler, type SetupAsk } from "./bots/setup-ask.ts";
+import { askAnswered, askGoing } from "./bots/setup-offers.ts";
 import { firstBotModel } from "./bots/words.ts";
 import { FullControlOffer } from "./FullControl.tsx";
 import { DeleteBot } from "./bots/DeleteBot.tsx";
@@ -95,6 +104,7 @@ import { PlacementSavesProvider } from "./machines/RunsOn.tsx";
 import type { SettingsSection } from "./Settings.tsx";
 import { DeviceRequestPrompt, DevicesAsking } from "./DeviceApproval.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
+import { onQuotes } from "./quotes.ts";
 
 /**
  * Command for Try again on an open task: carries the failure text this view is retrying so the
@@ -254,7 +264,8 @@ export function Shell({
   useLayoutEffect(() => {
     foldKeys.current = {
       fold: () => {
-        if (railWidth === null) return;
+        // While its edge is dragged, the pointer has the width, and letting go decides it.
+        if (railWidth === null || shellRef.current?.hasAttribute("data-resizing")) return;
         const next = railFoldToggled(railWidth, railKept, railBefore);
         keepRailWidth(next.kept, next.before);
       },
@@ -278,6 +289,12 @@ export function Shell({
   const overlay = mainWidth !== null && mainWidth < DOCK_FROM;
   // The Routines view takes the main pane, Work included: no drawer, scrim or inert rail behind it.
   const drawerOpen = panelOpen && overlay && !routines;
+  // The Work pane's width (#1370): the one this device keeps, else the default, fitted to the main
+  // pane. Only docked: as a drawer, at phone width and in the whole window it has no width of its own.
+  const [panelKept, setPanelKept] = useState(readPanelWidth);
+  // While a file is open in a reader, the pane's reading width, kept apart from its own (#1370).
+  const [readingKept, setReadingKept] = useState(readReadingWidth);
+  const [readerOpen, setReaderOpen] = useState(false);
   // While the offer of full control or a waiting device's sheet is open, its dialog keeps the
   // keyboard, not the drawer behind.
   // Settings over the shell (`inert`) keeps it too.
@@ -389,9 +406,14 @@ export function Shell({
     setupTaken.current = ask;
     const sending: SetupAsk = { ...ask, state: "sending" };
     setSetupAsk(sending);
+    askGoing(ask);
     void sendSetup(ask, key, gatewayStamp(state.connection), (command) =>
       setupBridge.invoke(command),
-    ).then((next) => setSetupAsk((now) => (now === sending ? next : now)));
+    ).then((next) => {
+      // An ask from a job's offer: the offer says when it wasn't sent, in any conversation.
+      const kept = askAnswered(ask, next);
+      setSetupAsk((now) => (now === sending ? kept : now));
+    });
   };
   const {
     target: firstTarget,
@@ -1044,6 +1066,16 @@ export function Shell({
     },
     [drawerOpen, setPanel, taskKey, notInChat],
   );
+  // "Ask about this" in the pane: as a drawer it closes, so the message field can take focus.
+  useEffect(
+    () =>
+      onQuotes((added) => {
+        if (!added || !drawerOpen) return;
+        keepFocus.current = true;
+        setPanel(false);
+      }),
+    [drawerOpen, setPanel],
+  );
   // "Show in chat" on a handed-over file in the pane: its row, scrolled to and filled for 1.6 s.
   const showArtifact = useCallback(
     (rowId: string) => {
@@ -1245,6 +1277,21 @@ export function Shell({
 
   // The whole window is the pane's only while it shows a handed-over file in Files.
   const wideShown = workWide && panelOpen && !routines && workTab === "files";
+  const reading = readerOpen && workTab === "files";
+  const panelWidth =
+    mainWidth === null || onePane || overlay
+      ? null
+      : paneWidthNow(reading, { panel: panelKept, reading: readingKept }, mainWidth);
+  // The edge keeps whichever width shows: the reading width while a file is open, else the pane's.
+  const keepPanelWidth = (width: number | null) => {
+    if (reading) {
+      setReadingKept(width);
+      writeReadingWidth(width);
+    } else {
+      setPanelKept(width);
+      writePanelWidth(width);
+    }
+  };
   // Escape anywhere gives the window back (the reader's own Escape comes first, and stops there).
   useEffect(() => {
     if (!wideShown) return;
@@ -1268,9 +1315,14 @@ export function Shell({
         // The default width is the stylesheet's, which follows the window at once; a kept or
         // dragged width is set here.
         style={
-          railWidth === null || (railKept === null && railLive === null)
-            ? undefined
-            : ({ "--rail": `${railWidth}px` } as CSSProperties)
+          {
+            ...(railWidth === null || (railKept === null && railLive === null)
+              ? {}
+              : { [EDGE_WIDTHS.rail.kept]: `${railWidth}px` }),
+            ...(panelWidth === null || (panelKept === null && !reading)
+              ? {}
+              : { [EDGE_WIDTHS.panel.kept]: `${panelWidth}px` }),
+          } as CSSProperties
         }
         inert={inert}
       >
@@ -1321,7 +1373,6 @@ export function Shell({
         {railWidth !== null && !wideShown && (
           <RailEdge
             width={railWidth}
-            kept={railKept !== null}
             windowWidth={shellWidth}
             shellRef={shellRef}
             controls="bots-rail"
@@ -1422,47 +1473,62 @@ export function Shell({
               back={{ label: "Close work panel", onClick: () => setPanel(false) }}
               {...(drawerOpen ? { dialog: "Work" } : {})}
             >
-              <WorkPanel
-                bot={bot}
-                task={task}
-                transcript={transcript}
-                tab={workTab}
-                onTab={setWorkTab}
-                online={state.connection.status === "connected"}
-                connectedAt={state.connection.connectedAt}
-                fileRequest={fileRequest}
-                artifactRequest={artifactHere ? artifactRequest : null}
-                onShowInChat={showInChat}
-                onShowArtifact={showArtifact}
-                wide={wideShown}
-                onWide={setWorkWide}
-                onFilePath={setOpenFilePath}
-                computer={state.computer}
-                connection={state.connection}
-                interactive={interactive}
-                onShowStep={showStep}
-                onShowQuestion={showQuestion}
-                onRequestAccess={
-                  info.readOnly || state.connection.fullPairing
-                    ? null
-                    : () => void send({ type: "requestAccess" }).catch(() => {})
-                }
-                onOpenMachines={() => onOpenSettings("machines")}
-                onDeleteBot={(each) =>
-                  setDeleting({ id: each.id, name: each.name, isDefault: each.isDefault })
-                }
-                onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
-                onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
-                drawer={drawerOpen}
-                onClose={() => setPanel(false)}
-                closeRef={closeRef}
-                panelRef={panelRef}
-                accounts={state.accounts}
-                bots={state.bots}
-                tasks={bot ? (state.tasksByBot[bot.id] ?? []) : []}
-                transcripts={state.transcripts}
-                info={info}
-              />
+              <ReadingContext.Provider value={setReaderOpen}>
+                <WorkPanel
+                  bot={bot}
+                  task={task}
+                  transcript={transcript}
+                  tab={workTab}
+                  onTab={setWorkTab}
+                  online={state.connection.status === "connected"}
+                  connectedAt={state.connection.connectedAt}
+                  fileRequest={fileRequest}
+                  artifactRequest={artifactHere ? artifactRequest : null}
+                  onShowInChat={showInChat}
+                  onShowArtifact={showArtifact}
+                  wide={wideShown}
+                  onWide={setWorkWide}
+                  onFilePath={setOpenFilePath}
+                  computer={state.computer}
+                  connection={state.connection}
+                  interactive={interactive}
+                  onShowStep={showStep}
+                  onShowQuestion={showQuestion}
+                  onRequestAccess={
+                    info.readOnly || state.connection.fullPairing
+                      ? null
+                      : () => void send({ type: "requestAccess" }).catch(() => {})
+                  }
+                  onOpenMachines={() => onOpenSettings("machines")}
+                  onDeleteBot={(each) =>
+                    setDeleting({ id: each.id, name: each.name, isDefault: each.isDefault })
+                  }
+                  onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
+                  onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
+                  drawer={drawerOpen}
+                  edge={
+                    panelWidth !== null &&
+                    !wideShown && (
+                      <PanelEdge
+                        width={panelWidth}
+                        mainWidth={mainWidth}
+                        docked
+                        shellRef={shellRef}
+                        controls="work-panel"
+                        onChange={keepPanelWidth}
+                      />
+                    )
+                  }
+                  onClose={() => setPanel(false)}
+                  closeRef={closeRef}
+                  panelRef={panelRef}
+                  accounts={state.accounts}
+                  bots={state.bots}
+                  tasks={bot ? (state.tasksByBot[bot.id] ?? []) : []}
+                  transcripts={state.transcripts}
+                  info={info}
+                />
+              </ReadingContext.Provider>
             </PanelBoundary>
           )}
         </div>
@@ -1483,7 +1549,6 @@ export function Shell({
         {searchOpen && (
           <SearchPalette
             state={state}
-            kept={selection.kept}
             mac={mac}
             onOpen={openFromSearch}
             onClose={() => closePalette(true)}

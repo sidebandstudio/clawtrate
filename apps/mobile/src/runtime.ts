@@ -8,10 +8,12 @@ import {
   batchSnapshots,
   ClawtrateClient,
   createBridgeSession,
+  createStore,
   type BridgeCommand,
   type BridgeResultFor,
   type BridgeSession,
   type ClawtrateState,
+  type Store,
   type TranscriptItem,
 } from "@clawtrate/core";
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
@@ -22,6 +24,7 @@ import { historyStamps } from "./bot-files.ts";
 import { PHONE_CLIENT } from "./client-options.ts";
 import { createDrafts, type Drafts } from "./drafts.ts";
 import { manageGateways, type Gateways } from "./gateways.ts";
+import { createInlinePictures } from "./inline-pictures.ts";
 import { countedHolds } from "./holds.ts";
 import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
 import { createIosHost, type IosHost } from "./host/index.ts";
@@ -34,7 +37,18 @@ import { createReadsForget, hasRead, type ReadsForget } from "./reads.ts";
 import { createSetupCodes, type SetupCodes } from "./setup-code.ts";
 import { createSwitchSaves, type SwitchSaves } from "./switch-saves.ts";
 
+export type ProfilePictureSave = {
+  gatewayId: string;
+  botId: string;
+  before: string | null;
+  avatar: string;
+  sending: boolean;
+};
+
 export type Runtime = {
+  /** Gateway and task keys with a Show all read still in flight, even after its sheet closes. */
+  threadReads: Store<readonly string[]>;
+  profilePictures: Store<readonly ProfilePictureSave[]>;
   client: ClawtrateClient;
   gateways: Gateways;
   session: BridgeSession;
@@ -54,6 +68,7 @@ export type Runtime = {
   /** Offer a file in the system's share sheet (`host/share.ts`). */
   shareFile: ShareFile;
   previews: DocumentPreviews;
+  inlinePictures: ReturnType<typeof createInlinePictures>;
   /** The device switches' saves, kept while the app runs (`switch-saves.ts`). */
   saves: SwitchSaves;
   /** Unsent drafts, per task on each gateway, kept across launches (`drafts.ts`). */
@@ -81,6 +96,7 @@ export async function eraseLocalGateway(
     questions: Pick<QuestionDrafts, "forgetGateway">;
     arrangements: Pick<Arrangements, "forget">;
     reads: Pick<ReadsForget, "forget">;
+    profilePictures: Runtime["profilePictures"];
   },
 ) {
   await local.drafts.forgetGateway(id);
@@ -88,6 +104,7 @@ export async function eraseLocalGateway(
   local.questions.forgetGateway(id);
   local.arrangements.forget(id);
   local.reads.forget(id);
+  local.profilePictures.update((saves) => saves.filter((save) => save.gatewayId !== id));
 }
 
 let runtime: Runtime | null = null;
@@ -133,6 +150,7 @@ export function startRuntime(): Runtime {
       gateways.status().busy &&
       (command.type === "connect" ||
         command.type === "sendMessage" ||
+        command.type === "sendSetupMessage" ||
         command.type === "createTask" ||
         command.type === "retryMessage" ||
         command.type === "sendAgain" ||
@@ -148,16 +166,41 @@ export function startRuntime(): Runtime {
   const questions = createQuestionDrafts(client.store);
   const arrangements = createArrangements(READS_STORE);
   const phoneReads = createReadsForget(READS_STORE);
+  const profilePictures = createStore<readonly ProfilePictureSave[]>([]);
   const gateways = manageGateways(
     gatewayStore,
     client,
     installedBefore,
     markInstalled,
-    (id) => eraseLocalGateway(id, { drafts, attached, questions, arrangements, reads: phoneReads }),
+    (id) =>
+      eraseLocalGateway(id, {
+        drafts,
+        attached,
+        questions,
+        arrangements,
+        reads: phoneReads,
+        profilePictures,
+      }),
     drafts.reload,
   );
   client.store.subscribe(gateways.observe);
+  const inlinePictures = createInlinePictures();
+  let previous = client.store.get().connection;
+  client.store.subscribe(() => {
+    const connection = client.store.get().connection;
+    if (
+      previous.target !== connection.target ||
+      previous.gatewayId !== connection.gatewayId ||
+      previous.connectedAt !== connection.connectedAt ||
+      previous.status !== connection.status
+    )
+      inlinePictures.clear();
+    previous = connection;
+  });
   runtime = {
+    threadReads: createStore<readonly string[]>([]),
+    inlinePictures,
+    profilePictures,
     client,
     gateways,
     session,

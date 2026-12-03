@@ -2,6 +2,7 @@ import { FAST, openTask } from "../../../packages/core/test/client-harness.ts";
 import { until } from "../../../packages/core/test/fake-gateway.ts";
 import {
   CONNECTION_CHANGED_AFTER_SEND,
+  applySidebarChange,
   gatewayStamp,
   INTERACTIVE_SCOPES,
   READ_SCOPES,
@@ -24,10 +25,11 @@ import {
 import { initialState } from "../../../packages/core/src/types.ts";
 import { describe, expect, it, vi } from "vitest";
 import { ARRANGEMENTS_KEY, createArrangements } from "../src/arrangements.ts";
-import { homeModel } from "../src/lists.ts";
+import { homeArrangement, homeModel } from "../src/lists.ts";
 import {
   arrangementPlace,
   botActions,
+  botMove,
   botSheet,
   changeFor,
   hiddenToggleWords,
@@ -94,6 +96,7 @@ describe("a held bot's choices and the sheet", () => {
       "new",
       "profile",
       "pin",
+      "section",
       "hide",
     ]);
     expect(botActions({ writes: true, editable: true, pinned: true, hidden: false })).toEqual([
@@ -156,7 +159,7 @@ describe("a held bot's choices and the sheet", () => {
   });
 
   it("F-244 F-399: a swiped row has Pin or Unpin, and Hide", () => {
-    expect(swipeActions(["new", "pin", "hide"])).toEqual(["pin", "hide"]);
+    expect(swipeActions(["new", "pin", "section", "hide"])).toEqual(["pin", "hide"]);
     expect(swipeActions(["new", "unpin", "hide"])).toEqual(["unpin", "hide"]);
     expect(swipeActions(["new", "profile"])).toEqual([]);
   });
@@ -307,6 +310,33 @@ describe("Home's arrangement", () => {
     expect(mine.rows).toEqual([]);
     expect(mine.pinned).toEqual([]);
     expect(mine.hidden.map((row) => row.bot.id)).toEqual(["otto", "pip", "marlow"]);
+  });
+
+  it("F-624: Home uses the saved order, appends new bots, and keeps the pins in their own order", () => {
+    const ids = (rows: ReturnType<typeof homeModel>["rows"]) => rows.map((row) => row.bot.id);
+    const s = state(ok({ order: ["marlow", "pip"] }));
+    expect(ids(homeModel(s, {}, 0).rows)).toEqual(["marlow", "pip", "otto"]);
+    const prefs = parseSidebar({ order: ["marlow", "pip"], pins: ["pip", "marlow"] });
+    expect(ids(homeModel(s, {}, 0, null, prefs).pinned)).toEqual(["pip", "marlow"]);
+    expect(ids(homeModel(s, {}, 0, null, prefs).rows)).toEqual(["otto"]);
+  });
+
+  it("F-624: moving within a section keeps its membership and each other group's order", () => {
+    const prefs = parseSidebar({
+      sections: [{ name: "Planning", bots: ["otto", "marlow"] }],
+      order: ["otto", "pip", "marlow"],
+    });
+    const s = state(ok(prefs));
+    const shown = homeArrangement(s, null, prefs);
+    const known = s.bots.map((each) => each.id);
+    expect(botMove(shown, "marlow", false, "move-down", known)).toBeNull();
+    const move = botMove(shown, "marlow", false, "move-up", known);
+    expect(move).toMatchObject({ op: "move", botId: "marlow", before: "otto" });
+    const changed = applySidebarChange(prefs, move!);
+    const next = homeArrangement(s, null, changed);
+    expect(next.list.map((each) => each.id)).toEqual(["pip"]);
+    expect(next.sections[0]?.bots.map((each) => each.id)).toEqual(["marlow", "otto"]);
+    expect(changed.sections).toEqual(prefs.sections);
   });
 });
 

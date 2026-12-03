@@ -1,0 +1,88 @@
+/* Outline in the reader's head (F-632), and its list of headings above the text. */
+
+/* The button is one of the head's own controls. */
+.reader-outline {
+  display: contents;
+}
+
+/* The list opens just above the text, in its flow: the text moves down while it is open, so it
+   covers none of it and stays inside the reader at every width. As tall as there is room for in
+   view (set as it opens), it scrolls inside itself past that. */
+/* Stronger than the Files tab's own rule for its menus, which places them over the list. */
+.reader .menu.reader-outline-list {
+  position: static;
+  z-index: auto;
+  width: auto;
+  min-width: 0;
+  max-height: 420px;
+  margin: 0 0 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-shadow: var(--shadow-raised);
+}
+
+.reader-outline-item {
+  position: relative;
+}
+
+.reader-outline-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The section at the top of the view: a bar at its start and its text in full colour. */
+.reader-outline-item[aria-current="location"] {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+.reader-outline-item[aria-current="location"]::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent-line);
+}
+
+.reader-outline-item:not([aria-current="location"]) {
+  color: var(--text-muted);
+}
+
+.reader-outline-cut {
+  padding: 8px 10px 6px;
+}
+
+/* A heading the outline jumped to has focus: a ring only when chosen from the keyboard. */
+.reader-preview [tabindex="-1"]:focus {
+  outline: none;
+}
+
+.reader-preview [tabindex="-1"]:focus-visible {
+  border-radius: 4px;
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+
+/* Opened with its place above the text scrolled away: under the held title row, over the text, as
+   wide as the reader. */
+.reader > .files-head > .menu.reader-outline-list[data-over] {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  left: 0;
+  z-index: 4;
+  margin: 0;
+  box-shadow: var(--shadow-pop);
+}
+
+/* Rows remain past the last whole one shown: the scrollbar shows, so it is seen there is more. */
+.reader .menu.reader-outline-list[data-more] {
+  overflow-y: scroll;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}

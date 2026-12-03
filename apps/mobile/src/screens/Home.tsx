@@ -26,7 +26,7 @@ import { SearchButton, SettingsButton, settingsButtonLabel, Top } from "../compo
 import { Button, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
 import { StateMark } from "../components/StateMark.tsx";
 import { homeModel, type BotRow } from "../lists.ts";
-import { BOT_ACTION_WORDS, hiddenToggleWords } from "../presentation/bot-actions.ts";
+import { BOT_ACTION_WORDS, hiddenToggleWords, movesAt } from "../presentation/bot-actions.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 
@@ -230,7 +230,7 @@ export function Home({
   const { send, redact } = useRuntime();
   const { c } = useTheme();
   const [refreshing, setRefreshing] = useState(false);
-  const actions = useBotActions({ state, onNewTask, onProfile });
+  const actions = useBotActions({ state, kept, onNewTask, onProfile });
   const vertical = useVerticalBar();
   const model = homeModel(state, seen, now, kept, actions.arrangement);
   // The row swiped open: one at a time, closed by a scroll or a tap on any row, and when its bot
@@ -251,7 +251,7 @@ export function Home({
     onOpenBot(botId);
   };
   /** A row of the list or a section: held for its sheet, swiped for Pin or Unpin and Hide. */
-  const listed = (row: BotRow) => {
+  const listed = (row: BotRow, index: number, group: BotRow[]) => {
     const id = row.bot.id;
     const swipe = actions.swipe(row.bot, () => setSwiped(null));
     const drawn = (key?: string) => (
@@ -259,7 +259,11 @@ export function Home({
         key={key}
         row={row}
         onOpen={() => open(id)}
-        held={actions.held(row.bot, { pinned: false, hidden: false })}
+        held={actions.held(row.bot, {
+          pinned: false,
+          hidden: false,
+          moves: movesAt(index, group.length),
+        })}
       />
     );
     return swipe.length === 0 ? (
@@ -341,12 +345,16 @@ export function Home({
             testID="pin-grid"
             style={{ flexDirection: "row", flexWrap: "wrap", marginBottom: S["space-2"] }}
           >
-            {model.pinned.map((row) => (
+            {model.pinned.map((row, index, group) => (
               <Tile
                 key={row.bot.id}
                 row={row}
                 onOpen={() => open(row.bot.id)}
-                held={actions.held(row.bot, { pinned: true, hidden: false })}
+                held={actions.held(row.bot, {
+                  pinned: true,
+                  hidden: false,
+                  moves: movesAt(index, group.length),
+                })}
               />
             ))}
           </View>
@@ -355,6 +363,8 @@ export function Home({
         {model.sections.map((section) => (
           <View key={section.name}>
             <Txt
+              accessibilityRole="header"
+              testID={`section-${redact(section.name)}`}
               size={S["text-sm"]}
               color="text-faint"
               style={{ marginTop: 14, marginBottom: 6, paddingHorizontal: 10 }}
@@ -439,6 +449,7 @@ export function Home({
           </Txt>
         )}
       </ScrollView>
+      {actions.sectionSheet}
     </SafeAreaView>
   );
 }

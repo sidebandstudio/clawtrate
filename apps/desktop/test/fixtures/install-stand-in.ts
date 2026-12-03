@@ -2,7 +2,7 @@
 // downloads served from this computer's loopback out of a temporary folder;
 // an npm tarball whose `install-cli.sh` is a script of ours with the checked
 // installer's `install_node` and `prepare_tmpdir` word for word (from
-// OpenClaw 2026.11.12's `scripts/install-cli.sh`, MIT licensed, in
+// OpenClaw 2026.11.13's `scripts/install-cli.sh`, MIT licensed, in
 // `install-cli-6ea542f/`), and whose `dist/entry.js` is a
 // stand-in `openclaw`; a Node.js tarball whose `node` runs that stand-in and
 // whose `npm` only prints a version; and a stand-in service manager that

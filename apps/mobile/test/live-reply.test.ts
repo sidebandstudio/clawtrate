@@ -241,7 +241,7 @@ describe("#952: the reply history already holds is drawn once while its run goes
       "running",
     ]);
     expect(said(rows, ANSWER)).toBe(1);
-    expect(rows.at(-2)).toEqual({ kind: "bot", id: `live:${RUN}`, text: ANSWER });
+    expect(rows.at(-2)).toEqual({ kind: "bot", id: `live:${RUN}`, text: ANSWER, streaming: true });
   });
 });
 
@@ -280,6 +280,7 @@ describe("#952: a reply cut by this app's bounds", () => {
       kind: "bot",
       id: `live:${RUN}`,
       text: long,
+      streaming: true,
     });
     expect(after).toEqual(before);
   });

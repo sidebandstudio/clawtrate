@@ -43,6 +43,7 @@
   - button "Send" [disabled]
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - button "Change Pip's picture"
   - heading "Pip" [level=2]:
@@ -82,6 +83,10 @@
   - text: Name of the copy
   - textbox "Name of the copy": Pip copy
   - paragraph: "The gateway didn't make the copy: “agent \"pip-copy\" already exists”. Nothing was made."
+  - text: What is it for?
+  - textbox "What is it for?":
+    - /placeholder: "For example: keeps my reading list and tells me what to read next"
+    - text: Plans the week with the household and keeps the lists short.
   - heading "Copied to it About copies" [level=3]:
     - text: Copied to it
     - button "About copies"

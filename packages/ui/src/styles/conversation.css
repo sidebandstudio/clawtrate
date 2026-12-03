@@ -241,6 +241,15 @@
   color: var(--warn);
 }
 
+/* How long the run has sent nothing (F-642): plain, after the phrase, which gives way first. */
+.status-nothing-new {
+  flex: none;
+  margin-left: -6px;
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
 .status-elapsed {
   flex: none;
   font-size: var(--text-xs);
@@ -777,6 +786,131 @@ div.status-line:hover {
 .chip-remove .icon {
   width: 11px;
   height: 11px;
+}
+
+/* Passages from "Ask about this" (#1370), above the words they are sent with: the item, where in
+   it, and the passage's first words. Where they don't fit one line, the first words take a line
+   of their own: what was quoted matters more than where. The item's name keeps at least about
+   eight characters, enough to tell two files apart; the place takes at most two lines, then "…"
+   (its whole text stays in the chip's title, its text for a screen reader and Remove's name).
+   Where one item is quoted more than once, the place is drawn as strongly as the name. Remove
+   stands in the chip's corner, in its own room. */
+.composer-quotes {
+  padding: 3px 4px 8px;
+}
+
+.quote-chip {
+  position: relative;
+  flex-wrap: wrap;
+  row-gap: 2px;
+  height: auto;
+  min-height: 28px;
+  padding: 3px 28px 3px 10px;
+}
+
+.quote-chip b {
+  flex: 0 1 auto;
+  min-width: min(9ch, 100%);
+  max-width: 45%;
+}
+
+/* Never wider than what the name leaves on its line, so the two share the first one. */
+.quote-chip span {
+  display: -webkit-box;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: calc(55% - 6px);
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  white-space: normal;
+  /* An unbroken word (a long name, an identifier) breaks too, so the two lines end in "…". */
+  overflow-wrap: anywhere;
+}
+
+/* Over the touch rule that gives every Remove its wider touch area (`position: relative`). */
+.chip.quote-chip .chip-remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+}
+
+.quote-chip[data-repeated] span {
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.quote-chip q {
+  flex: 1 1 6em;
+  overflow: hidden;
+  min-width: 6em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-muted);
+}
+
+.quote-note {
+  margin: 6px 6px 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.quote-note[data-tone="danger"] {
+  color: var(--danger);
+}
+
+/* The passages a sent message quoted: one group above the words, on their side, as wide as its
+   widest, so every passage starts at one left edge. */
+.sent-quotes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: fit-content;
+  max-width: min(78%, 560px);
+  margin: 4px 0 2px auto;
+}
+
+/* One passage: a quiet block. */
+.sent-quote {
+  min-width: 0;
+  margin: 0;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--border-strong);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.sent-quote-from {
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-faint);
+}
+
+/* A quote whose first line the gateway's shortened copy ends inside: its text as it came. */
+.cut-quote {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sent-quote-text {
+  display: -webkit-box;
+  margin: 2px 0 0;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+/* From the code view: the code font, its leading spaces kept; a long line wraps in the block. */
+.sent-quote-text[data-code] {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
 }
 
 .attachments-note {
@@ -1887,8 +2021,24 @@ button.reaction {
   inset: 0;
   z-index: 50;
   display: grid;
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-  padding: 64px 16px 16px;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  gap: 16px;
+  padding: 12px 16px 16px;
+}
+
+/* The zoom at the left, More and Close at the right; at 320 pixels More and Close go to a
+   second row, at the right, and the picture starts under both. */
+.picture-viewer-bar {
+  position: relative;
+  grid-row: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.picture-viewer > .picture-zoom-frame {
+  grid-row: 2;
 }
 
 .picture-viewer-scrim {
@@ -1898,24 +2048,11 @@ button.reaction {
   cursor: zoom-out;
 }
 
-/* At its own size, never larger, and within the window, in its own proportions; the backdrop
-   around it closes the view. */
-.picture-viewer > img {
-  position: relative;
-  place-self: center;
-  max-width: 100%;
-  max-height: 100%;
-  min-height: 0;
-  object-fit: contain;
-}
-
 /* More and Close, at the view's top right. */
 .picture-viewer-controls {
-  position: absolute;
-  top: 12px;
-  right: 16px;
   display: flex;
   gap: 8px;
+  margin-left: auto;
 }
 
 .picture-viewer-more {

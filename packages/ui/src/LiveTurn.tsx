@@ -16,7 +16,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { LiveCutNotice } from "./whole-text.tsx";
+import { LiveCutNotice, PersonText } from "./whole-text.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { useAnnounce } from "./cards/parts.tsx";
 import { copyText, selectContents } from "./clipboard.ts";
@@ -113,13 +113,18 @@ export function OutgoingBubble({
       data-status={message.status}
       data-mode={message.mode}
     >
-      <div className="msg" data-role="user" data-pending={accepted ? undefined : "held"}>
-        {message.text && (
-          <div className="bubble">
-            <Markdown text={message.text} />
+      {/* Passages quoted with "Ask about this" stand above the words. */}
+      <PersonText
+        text={message.text}
+        bubble={(words) => (
+          <div className="msg" data-role="user" data-pending={accepted ? undefined : "held"}>
+            <div className="bubble">{words}</div>
           </div>
         )}
-      </div>
+      />
+      {!message.text.trim() && (
+        <div className="msg" data-role="user" data-pending={accepted ? undefined : "held"} />
+      )}
       <SentFiles taskKey={taskKey} messageKey={message.id} files={message.attachments} />
       {caption && (
         <div className="msg-caption" data-tone={message.status === "failed" ? "danger" : undefined}>

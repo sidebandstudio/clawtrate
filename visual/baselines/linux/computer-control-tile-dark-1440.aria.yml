@@ -75,6 +75,7 @@
   - button "Hold until you answer" [disabled]
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - heading "Juniper" [level=2]
   - button "About changing Juniper's name"
@@ -95,7 +96,10 @@
       - text: Live
       - button "Open Juniper's browser full window"
       - button "Stop watching"
-      - paragraph: Juniper's browser, used by all of its tasks Your account · library.example
+      - paragraph:
+        - text: Juniper's browser, used by all of its tasks
+        - button "About Juniper's browser"
+        - text: Your account · library.example
       - paragraph:
         - strong: You have control.
         - text: Juniper's new browser actions are paused. Something it already started can still change this page.
@@ -105,7 +109,5 @@
           - button "Your account library.example"
         - listitem:
           - button "Lending apps shelfwise.example"
-      - checkbox "Show live when I open Computer"
-      - text: Show live when I open Computer
   - status: You have control of Juniper's browser. Juniper's new browser actions are paused. Something it already started can still change this page.
 - status

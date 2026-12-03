@@ -13,9 +13,8 @@ import {
   type ChatFile,
   type ClawtrateBridge,
 } from "@clawtrate/core";
-import { Fragment, useContext, useId, useRef, useState } from "react";
+import { Fragment, useContext, useEffect, useId, useRef, useState } from "react";
 import { useBridge } from "./bridge.tsx";
-import { size } from "./Composer.tsx";
 import { HandedCode, HandedPage, isCodeFile, isPageFile } from "./HandedPreview.tsx";
 import { FileIcon } from "./icons.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
@@ -23,6 +22,7 @@ import { metaLine } from "./work/artifact.ts";
 import { collectBytes } from "./work/content.ts";
 import { downloadBytes } from "./work/download.ts";
 import { WorkLinksContext } from "./work/links.tsx";
+import { noteRow } from "./work/reader-steps.ts";
 
 export type Phase =
   | { status: "ready" }
@@ -86,6 +86,10 @@ export async function saveChatFile(
   }
 }
 
+/** The row's second line: its kind in the reader's own words, then its size; never its media type. */
+export const fileDetails = (file: Pick<ChatFile, "name" | "mimeType" | "sizeBytes">) =>
+  metaLine(file);
+
 /** The row's name for its open button: "reviews-draft.pdf, PDF, 861 B. Open in the Work pane." */
 export const openName = (file: ChatFile) =>
   `${[file.name, ...metaLine(file).split(" · ")].join(", ")}. Open in the Work pane.`;
@@ -102,6 +106,8 @@ function BotFile({
   const bridge = useBridge();
   const links = useContext(WorkLinksContext);
   const rowId = `bot-file-${useId().replace(/[^\w-]/g, "")}`;
+  // So Previous and Next in the pane know this file's row for "Show in chat".
+  useEffect(() => noteRow(file, rowId), [file, rowId]);
   // The gateway this row was drawn from: Save reads the file only while the host still has it.
   const [shown] = useState(() => shownStamp(bridge.getState().connection));
   const [phase, setPhase] = useState<Phase>({ status: "ready" });
@@ -134,9 +140,7 @@ function BotFile({
   };
 
   const note = fileNote(file, phase);
-  const details = [file.sizeBytes === null ? null : size(file.sizeBytes), file.mimeType]
-    .filter(Boolean)
-    .join(" · ");
+  const details = fileDetails(file);
   const text = (
     <>
       <FileIcon aria-hidden="true" />

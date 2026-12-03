@@ -38,6 +38,7 @@
     - button "Request access"
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - heading "Pip" [level=2]
   - button "About changing Pip's name"
@@ -88,6 +89,10 @@
   - definition: openai/gpt-5.5-mini · its account, Home, left out
   - term: Effort
   - definition: low
+  - term: What it's for
+  - definition:
+    - button "Hide" [expanded]
+    - text: Plans the week with the household and keeps the lists short.
   - heading "Instructions, if you choose them" [level=3]
   - list:
     - listitem:

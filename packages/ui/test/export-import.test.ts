@@ -32,6 +32,7 @@ const read = (over: Partial<BotExportRead> = {}): BotExportRead => ({
     "AGENTS.md": { state: "present", text: "# Wren\n\nShort.\n", lines: 3 },
     "SOUL.md": { state: "missing" },
   },
+  job: "Keeps the garden notes.",
   ...over,
 });
 const accounts = [
@@ -153,6 +154,7 @@ const file: BotFile = {
   picture: null,
   model: "openai/gpt-5.5",
   effort: "medium",
+  job: "Keeps the garden notes.",
   instructions: { "AGENTS.md": "# Wren\n\nShort.\n" },
 };
 const check = (over: Partial<ImportModelCheck> = {}): ImportModelCheck => ({
@@ -244,6 +246,7 @@ describe("F-265 the review's settings while the models are read, and when the re
     picture: null,
     model: "openai/gpt-5.5",
     effort: "medium",
+    job: null,
     instructions: {},
   };
   it("F-265 the Settings row is there from the start, reading", () => {
@@ -262,6 +265,14 @@ describe("F-265 the review's settings while the models are read, and when the re
     expect(row.lines[0]).toEqual({ what: "Model: openai/gpt-5.5", word: "Not checked" });
     expect(MODELS_UNREAD_LINE).toBe(
       "Clawtrate couldn't read this gateway's models, so it can't check the file's model.",
+    );
+  });
+});
+
+describe("F-627 F-049 the job in the file", () => {
+  it("F-627 a job changed on the gateway is a change to review before saving", () => {
+    expect(shownBytesKey(read(), [])).not.toBe(
+      shownBytesKey(read({ job: "Waters the plants." }), []),
     );
   });
 });

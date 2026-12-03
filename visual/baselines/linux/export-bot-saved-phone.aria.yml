@@ -45,11 +45,11 @@
       - text: Read-only. Changing Pip's settings needs admin access.
       - button "Request admin access"
   - status
-- dialog "Saved pip.clawtrate-bot.json, 341 bytes":
+- dialog "Saved pip.clawtrate-bot.json, 416 bytes":
   - banner:
-    - heading "Saved pip.clawtrate-bot.json, 341 bytes" [level=2]
+    - heading "Saved pip.clawtrate-bot.json, 416 bytes" [level=2]
     - button "Close"
   - contentinfo:
     - button "Done"
-  - status: Saved pip.clawtrate-bot.json, 341 bytes
+  - status: Saved pip.clawtrate-bot.json, 416 bytes
 - status

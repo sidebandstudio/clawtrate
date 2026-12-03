@@ -5,6 +5,7 @@
 
 import {
   isDrawnPicture,
+  pictureTypeOf,
   MAX_CHAT_FILE_BYTES,
   MAX_DRAWN_PAGE_BYTES,
   MAX_JSON_NESTING,
@@ -18,7 +19,7 @@ import {
   type ChatFile,
 } from "@clawtrate/core";
 import { formatSize } from "./files-format.ts";
-import { tableDelimiter, type Table } from "./table.ts";
+import type { Table } from "./table.ts";
 
 /** What the pane draws for a file's bytes. */
 export type ArtifactBody =
@@ -33,6 +34,12 @@ export type ArtifactBody =
   /** An SVG: drawn as a picture through an `<img>`, with Source beside it. */
   | "svg"
   | "picture"
+  /** A Word document (`.docx`, `.docm`) that is a zip: read into a tree of plain kinds (F-650). */
+  | "docx"
+  /** A spreadsheet (`.xlsx`, `.xlsm`) that is a zip: its sheets as tables (F-651). */
+  | "xlsx"
+  /** A presentation (`.pptx`, `.pptm`) that is a zip: its slides, drawn (F-652). */
+  | "pptx"
   | "audio"
   | "video"
   /** Anything else, and anything this device can't draw: its facts and Download. */
@@ -117,17 +124,6 @@ const TEXT_TYPES = new Set([
   "application/x-httpd-php",
 ]);
 
-const isMarkdownName = (name: string, mimeType: string | null) =>
-  mimeType === "text/markdown" || ["md", "markdown", "mdx"].includes(extensionOf(name));
-const isHtmlName = (name: string, mimeType: string | null) =>
-  mimeType === "text/html" || ["html", "htm"].includes(extensionOf(name));
-const isJsonName = (name: string, mimeType: string | null) =>
-  mimeType === "application/json" ||
-  (mimeType?.endsWith("+json") ?? false) ||
-  extensionOf(name) === "json";
-const isSvgName = (name: string, mimeType: string | null) =>
-  mimeType === "image/svg+xml" || extensionOf(name) === "svg";
-
 /**
  * Whether a text is an SVG document: past a byte-order mark, spaces, an XML declaration,
  * comments and a doctype, its first element is `<svg`.
@@ -138,15 +134,15 @@ export function looksLikeSvg(text: string): boolean {
   return /^<svg[\s/>]/i.test(head.slice(prolog.length));
 }
 
-/** Named as text by its media type or its extension. */
-function namedAsText(name: string, mimeType: string | null): boolean {
-  const ext = extensionOf(name);
-  return (
-    (mimeType !== null && (mimeType.startsWith("text/") || TEXT_TYPES.has(mimeType))) ||
-    ext in CODE ||
-    PLAIN.has(ext)
-  );
-}
+/** The types a Word document is served as: the document, and the one with macros. */
+const WORD_TYPES = new Set([
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.ms-word.document.macroenabled.12",
+]);
+
+/** A zip starts with its first entry's local header. */
+const looksLikeZip = (bytes: Uint8Array) =>
+  bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
 
 /** A PDF starts with `%PDF-` within its first kilobyte. */
 export function looksLikePdf(bytes: Uint8Array): boolean {
@@ -165,40 +161,219 @@ export function textOf(bytes: Uint8Array): string | null {
   return text.includes("\u0000") ? null : text;
 }
 
+/** What a file is, as the row's words and the reader's body both decide it. */
+export type Kind =
+  | "pdf"
+  | "markdown"
+  | "html"
+  | "word"
+  | "sheet"
+  | "deck"
+  | "zip"
+  | "csv"
+  | "tsv"
+  | "json"
+  | "svg"
+  | "picture"
+  | "audio"
+  | "video"
+  | "text"
+  | "code"
+  | "other";
+
+/**
+ * Media types that say nothing of what a file is: hosts send them for anything. `text/plain` says
+ * only that it is text and `application/zip` only that it is a zip, so a name that says more (a
+ * script, a report, a Word document) decides for them too (`kindOf`).
+ */
+export const GENERIC_TYPES = new Set([
+  "application/octet-stream",
+  "binary/octet-stream",
+  "application/binary",
+  "application/unknown",
+  "application/x-download",
+  "application/force-download",
+]);
+
+const PICTURE_NAMES = new Set(["avif", "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "webp"]);
+const AUDIO_NAMES = new Set(["aac", "flac", "m4a", "mp3", "oga", "ogg", "opus", "wav", "weba"]);
+const VIDEO_NAMES = new Set(["m4v", "mkv", "mov", "mp4", "ogv", "webm"]);
+
+/** What the name alone says a file is. */
+function kindOfName(name: string): Kind {
+  const ext = extensionOf(name);
+  if (ext === "pdf") return "pdf";
+  if (["md", "markdown", "mdx"].includes(ext)) return "markdown";
+  if (ext === "html" || ext === "htm") return "html";
+  if (ext === "docx" || ext === "docm") return "word";
+  if (ext === "xlsx" || ext === "xlsm") return "sheet";
+  if (ext === "pptx" || ext === "pptm") return "deck";
+  if (ext === "zip") return "zip";
+  if (ext === "csv") return "csv";
+  if (ext === "tsv") return "tsv";
+  if (ext === "json") return "json";
+  if (ext === "svg") return "svg";
+  if (PICTURE_NAMES.has(ext)) return "picture";
+  if (AUDIO_NAMES.has(ext)) return "audio";
+  if (VIDEO_NAMES.has(ext)) return "video";
+  if (PLAIN.has(ext)) return "text";
+  if (Object.hasOwn(CODE, ext) || name.toLowerCase() === "makefile") return "code";
+  return "other";
+}
+
+/** What a specific media type says a file is; null for one this app has no word for. */
+function kindOfType(type: string): Kind | null {
+  if (type === "application/pdf") return "pdf";
+  if (type === "text/markdown" || type === "text/x-markdown") return "markdown";
+  if (type === "text/html" || type === "application/xhtml+xml") return "html";
+  if (WORD_TYPES.has(type)) return "word";
+  if (SHEET_TYPES.has(type)) return "sheet";
+  if (DECK_TYPES.has(type)) return "deck";
+  if (type === "application/zip" || type === "application/x-zip-compressed") return "zip";
+  if (type === "text/csv") return "csv";
+  if (type === "text/tab-separated-values") return "tsv";
+  if (type === "application/json" || type.endsWith("+json")) return "json";
+  if (type === "image/svg+xml") return "svg";
+  // Any other XML document (a feed, a map, a manifest) is its source.
+  if (type.endsWith("+xml")) return "code";
+  if (type.startsWith("image/")) return "picture";
+  if (type.startsWith("audio/")) return "audio";
+  if (type.startsWith("video/")) return "video";
+  if (type === "text/plain") return "text";
+  if (type.startsWith("text/") || TEXT_TYPES.has(type)) return "code";
+  return null;
+}
+
+/** The kinds a name may make of a `text/plain` file, and of an `application/zip` one. */
+const TEXT_NAMED = new Set<Kind>(["markdown", "html", "csv", "tsv", "json", "svg", "code"]);
+/** The kinds a name may make of a file whose specific type this app has no word for. */
+const UNWORDED_NAMED = new Set<Kind>([...TEXT_NAMED, "text"]);
+const ZIP_NAMED = new Set<Kind>(["word", "sheet", "deck"]);
+
+/** The types a spreadsheet is served as: the workbook, and the one with macros. */
+const SHEET_TYPES = new Set([
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.ms-excel.sheet.macroenabled.12",
+]);
+
+/** The types a presentation is served as: the deck, and the one with macros. */
+const DECK_TYPES = new Set([
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/vnd.ms-powerpoint.presentation.macroenabled.12",
+]);
+
+/**
+ * What a file is, from the type the gateway served it as and its name. A specific media type wins
+ * over the name (`export.pdf` served as `application/zip` is a zip); the name decides when the type
+ * is missing or generic (`GENERIC_TYPES`), when `text/plain` names a file the name says more of
+ * (a script, a report), when `application/zip` names a Word document or a spreadsheet, and when a
+ * specific type this app has no word for (`application/x-python`, `application/vnd.ms-excel`)
+ * names a file the name says is text or code. Any other type with no word is `other`.
+ */
+export function kindOf(name: string, mimeType: string | null): Kind {
+  const type = mimeType?.toLowerCase().split(";")[0]!.trim() || null;
+  const byName = kindOfName(name);
+  if (type === null || GENERIC_TYPES.has(type)) return byName;
+  const byType = kindOfType(type);
+  if (byType === "text" && TEXT_NAMED.has(byName)) return byName;
+  if (byType === "zip" && ZIP_NAMED.has(byName)) return byName;
+  if (byType === null && UNWORDED_NAMED.has(byName)) return byName;
+  return byType ?? "other";
+}
+
+/**
+ * Whether a file is named as text the reader compares (F-638): Markdown, code or plain text; not
+ * a table, JSON, a page or an SVG, which are drawn as what they are.
+ */
+export function comparableName(name: string, mimeType: string | null): boolean {
+  const kind = kindOf(name, mimeType);
+  return kind === "markdown" || kind === "text" || kind === "code";
+}
+
 /**
  * What the pane draws, from the file's name, the type the gateway served it as (else the type
  * its message gave) and its bytes. A name or type is never enough by itself: a PDF must start as
  * one, a picture as its type does, and text must be UTF-8. A file named as nothing in particular
- * whose bytes are text is shown as text.
+ * whose bytes are text is shown as text. It is first what the row's words say (`kindOf`), when
+ * the bytes are one; when they aren't (a PDF served as a zip, a report served as a PDF), it is
+ * what the name says, when the bytes are that, so nothing the name alone opened loses its preview.
+ * With no type or a generic one, bytes that are text and none of those are shown as text, except a
+ * Word document's, a spreadsheet's or a presentation's: one that isn't a zip has no preview.
  */
 export function bodyOf(name: string, mimeType: string | null, bytes: Uint8Array): ArtifactBody {
-  const type = mimeType?.toLowerCase() ?? null;
-  if ((type === "application/pdf" || extensionOf(name) === "pdf") && looksLikePdf(bytes))
-    return "pdf";
+  // The same type the words read (`kindOf`): lower case, its parameters aside.
+  const type = mimeType?.toLowerCase().split(";")[0]!.trim() || null;
+  const kind = kindOf(name, type);
+  const body = bodyAs(kind, type, bytes);
+  const named = kindOfName(name);
+  if (body !== "none") return body;
+  const byName = named !== kind && named !== "other" ? bodyAs(named, null, bytes) : "none";
+  if (byName !== "none") return byName;
+  const unknown = type === null || GENERIC_TYPES.has(type);
+  const office = kind === "word" || kind === "sheet" || kind === "deck";
+  return unknown && !office && textOf(bytes) !== null ? "code" : "none";
+}
+
+/** What the pane draws for a file of `kind` served as `type`, from whether its bytes are one. */
+function bodyAs(kind: Kind, type: string | null, bytes: Uint8Array): ArtifactBody {
+  if (kind === "pdf" && looksLikePdf(bytes)) return "pdf";
+  if (kind === "word") return looksLikeZip(bytes) ? "docx" : "none";
+  if (kind === "sheet") return looksLikeZip(bytes) ? "xlsx" : "none";
+  if (kind === "deck") return looksLikeZip(bytes) ? "pptx" : "none";
   // An SVG is a picture made of text: drawn only when its bytes are an SVG document.
-  if (isSvgName(name, type) && (type === "image/svg+xml" || !type?.startsWith("image/"))) {
+  if (kind === "svg") {
     const text = textOf(bytes);
-    // Not one: an `image/svg+xml` goes on to the picture check below, which draws no SVG.
     if (text !== null && looksLikeSvg(text)) return "svg";
+    if (type === "image/svg+xml") return "none";
   }
-  if (type?.startsWith("image/")) return type && isDrawnPicture(type, bytes) ? "picture" : "none";
-  if (type?.startsWith("audio/")) return "audio";
-  if (type?.startsWith("video/")) return "video";
-  const named = namedAsText(name, type);
-  const unknown = type === null || type === "application/octet-stream";
-  if ((named || unknown) && textOf(bytes) !== null) {
-    if (isMarkdownName(name, type)) return "markdown";
-    if (isHtmlName(name, type)) return "html";
-    if (tableDelimiter(extensionOf(name), type) !== null) return "table";
-    if (isJsonName(name, type)) return "json";
+  if (kind === "picture") {
+    // Drawn only as the type its bytes are, whatever type it came as: a PNG served as a JPEG is
+    // drawn as the PNG it is.
+    const declared = type?.startsWith("image/") && isDrawnPicture(type, bytes) ? type : null;
+    const drawn = declared ?? pictureTypeOf(bytes);
+    return drawn && isDrawnPicture(drawn, bytes) ? "picture" : "none";
+  }
+  // A recording or a video by its type plays; by its name alone, only when its bytes are one.
+  if (kind === "audio" || kind === "video")
+    return type?.startsWith(`${kind}/`) || looksLikeMedia(bytes) ? kind : "none";
+  // Text of any kind, or a file its name and type say nothing of, shown as text when it is text.
+  const unknown = kind === "other" && (type === null || GENERIC_TYPES.has(type));
+  if ((TEXT_KINDS.has(kind) || unknown) && textOf(bytes) !== null) {
+    if (kind === "markdown") return "markdown";
+    if (kind === "html") return "html";
+    if (kind === "csv" || kind === "tsv") return "table";
+    if (kind === "json") return "json";
     return "code";
   }
   return "none";
 }
 
-/** The delimiter of a file the pane draws as a table. */
-export const delimiterOf = (name: string, mimeType: string | null): "," | "\t" =>
-  tableDelimiter(extensionOf(name), mimeType?.toLowerCase() ?? null) ?? ",";
+/**
+ * Whether bytes start as a recording or a video does: an MP3's tag or frame, AAC's frame, a WAV
+ * or AVI, an Ogg, a FLAC, an MP4 or QuickTime box, a Matroska or WebM file.
+ */
+export function looksLikeMedia(bytes: Uint8Array): boolean {
+  const at = (offset: number, text: string) =>
+    [...text].every((char, index) => bytes[offset + index] === char.charCodeAt(0));
+  if (at(0, "ID3") || at(0, "OggS") || at(0, "fLaC") || at(0, "RIFF")) return true;
+  // An MPEG audio frame (MP3, AAC's ADTS): eleven set bits.
+  if (bytes[0] === 0xff && ((bytes[1] ?? 0) & 0xe0) === 0xe0) return true;
+  if (["ftyp", "moov", "mdat", "free", "wide"].some((box) => at(4, box))) return true;
+  return bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3;
+}
+
+/** Kinds whose bytes, when they are text, are shown as text. */
+const TEXT_KINDS = new Set<Kind>(["markdown", "html", "csv", "tsv", "json", "svg", "text", "code"]);
+
+/**
+ * The delimiter of a file the pane draws as a table: from the same decision as its words and its
+ * body (`kindOf`, the type's parameters aside), else from its name, as `bodyOf` falls back to it.
+ */
+export function delimiterOf(name: string, mimeType: string | null): "," | "\t" {
+  const kind = kindOf(name, mimeType);
+  const table = kind === "csv" || kind === "tsv" ? kind : kindOfName(name);
+  return table === "tsv" ? "\t" : ",";
+}
 
 /**
  * The address a picture, a recording or a video is drawn or played from: a `data:` address made
@@ -298,7 +473,7 @@ export function nestingOf(text: string): number {
 /** The highlighter's language for a file shown as code, or null for plain text. */
 export function languageOf(name: string, mimeType: string | null): string | null {
   const ext = extensionOf(name);
-  if (ext in CODE) return CODE[ext]!;
+  if (Object.hasOwn(CODE, ext)) return CODE[ext]!;
   if (name.toLowerCase() === "makefile") return "makefile";
   switch (mimeType?.toLowerCase()) {
     case "application/json":
@@ -319,23 +494,48 @@ export function languageOf(name: string, mimeType: string | null): string | null
   }
 }
 
-/** The type in words, as a file card and the pane's meta line say it: "PDF", "Markdown", "File". */
+/**
+ * The type in words, as a file's row, the pane's meta line and its facts say it: "PDF",
+ * "Markdown", "Picture"…; a kind with no word of its own is its extension in capitals with "file"
+ * ("BIN file"), and with none, "File". A media type is never shown as it is.
+ */
 export function typeWords(name: string, mimeType: string | null): string {
-  const type = mimeType?.toLowerCase() ?? null;
   const ext = extensionOf(name);
-  if (type === "application/pdf" || ext === "pdf") return "PDF";
-  if (isMarkdownName(name, type)) return "Markdown";
-  if (isHtmlName(name, type)) return "HTML";
-  if (type === "application/zip" || ext === "zip") return "ZIP archive";
-  if (type === "text/csv" || ext === "csv") return "CSV";
-  if (type === "text/tab-separated-values" || ext === "tsv") return "TSV";
-  if (type === "application/json" || ext === "json") return "JSON";
-  if (type?.startsWith("image/") || ext === "svg") return "Picture";
-  if (type?.startsWith("audio/")) return "Recording";
-  if (type?.startsWith("video/")) return "Video";
-  if (type === "text/plain" || PLAIN.has(ext)) return "Text";
-  if (ext in CODE || (type !== null && TEXT_TYPES.has(type))) return "Code";
-  return "File";
+  switch (kindOf(name, mimeType)) {
+    case "pdf":
+      return "PDF";
+    case "markdown":
+      return "Markdown";
+    case "html":
+      return "HTML";
+    case "word":
+      return "Word document";
+    case "sheet":
+      return "Spreadsheet";
+    case "deck":
+      return "Presentation";
+    case "zip":
+      return "ZIP archive";
+    case "csv":
+      return "CSV";
+    case "tsv":
+      return "TSV";
+    case "json":
+      return "JSON";
+    case "svg":
+    case "picture":
+      return "Picture";
+    case "audio":
+      return "Recording";
+    case "video":
+      return "Video";
+    case "text":
+      return "Text";
+    case "code":
+      return "Code";
+    case "other":
+      return /^[a-z0-9]{1,8}$/.test(ext) ? `${ext.toUpperCase()} file` : "File";
+  }
 }
 
 /** "PDF · 412 KB": the type in words and the size, when the gateway gave one. */
@@ -372,6 +572,16 @@ export const ARTIFACT_WORDS = {
   /** A text preview cut at its bound: one sentence naming it. */
   textCut: (cut: NonNullable<Preview["cut"]>) =>
     `This preview shows the first ${count(cut.shown)} of ${count(cut.total)} ${cut.by === "lines" ? "lines" : "characters"}, the most it shows; Download and Copy give the whole file.`,
+  /** PDF pages whose text was longer than is laid over a page to select. */
+  pdfTextCut: (pages: readonly number[]) =>
+    pages.length === 1
+      ? `Page ${pages[0]} has more text than Clawtrate lays over a page, so only its first part can be selected.`
+      : `Pages ${listed(pages)} have more text than Clawtrate lays over a page, so only the first part of each can be selected.`,
+  /** A selection in a PDF longer than the text it may hold across pages: what copying gives. */
+  pdfSelectionCut: (from: number, to: number) =>
+    from === to
+      ? `This selection is too long to keep whole, so copying gives only what is on page ${from}.`
+      : `This selection is too long to keep whole, so copying gives only what is on pages ${from} to ${to}.`,
   /** A PDF with more pages than the pane draws. */
   pagesCut: (total: number) =>
     `This preview shows the first ${count(MAX_PDF_PAGES)} of ${count(total)} pages, the most it shows; Download gives the whole file.`,
@@ -379,21 +589,26 @@ export const ARTIFACT_WORDS = {
   markdownNesting: `This file is shown as its source: it nests deeper than ${MAX_MARKDOWN_NESTING} levels, more than the preview draws.`,
   /** JSON nested deeper than it is laid out: shown as its source. */
   jsonNesting: `This file is shown as its source: it nests deeper than ${MAX_JSON_NESTING} levels, more than the preview lays out.`,
-  /** A table cut at its bounds, or read from a text cut before it was read. */
-  tableCut: (table: Table, textCut: Preview["cut"]): string | null => {
+  /**
+   * A table cut at its bounds, or read from a text cut before it was read. `copies` is whether
+   * Copy gives the whole file too: a table file's text does, a spreadsheet has none to give.
+   */
+  tableCut: (table: Table, textCut: Preview["cut"], copies = true): string | null => {
     // A text cut before it was read holds more rows than were read, however many those are.
+    // Rows are counted under the heading, as the count beside "Filter rows" counts them.
+    const under = (records: number) => count(Math.max(records - 1, 0));
     const rows =
       textCut !== null
-        ? `${count(Math.min(table.totalRows, MAX_TABLE_ROWS))} rows`
+        ? `${under(Math.min(table.totalRows, MAX_TABLE_ROWS))} rows`
         : table.totalRows > MAX_TABLE_ROWS
-          ? `${count(MAX_TABLE_ROWS)} of ${count(table.totalRows)} rows`
+          ? `${under(MAX_TABLE_ROWS)} of ${under(table.totalRows)} rows`
           : null;
     const columns =
       table.widest > MAX_TABLE_COLUMNS
         ? `${count(MAX_TABLE_COLUMNS)} of ${count(table.widest)} columns`
         : null;
     if (rows === null && columns === null) return null;
-    return `This preview shows the first ${[rows, columns].filter(Boolean).join(" and ")}, the most it shows; Download and Copy give the whole file.`;
+    return `This preview shows the first ${[rows, columns].filter(Boolean).join(" and ")}, the most it shows; ${copies ? "Download and Copy give" : "Download gives"} the whole file.`;
   },
   /** Markdown the renderer couldn't draw: shown as its source, inside the reader. */
   markdownFailed: "This file is shown as its source: its preview couldn't be drawn.",
@@ -402,3 +617,22 @@ export const ARTIFACT_WORDS = {
 } as const;
 
 const count = (value: number) => value.toLocaleString("en-US");
+
+/** "3, 7 and 12". */
+const listed = (pages: readonly number[]) =>
+  pages.length < 2
+    ? String(pages[0] ?? "")
+    : `${pages.slice(0, -1).join(", ")} and ${pages.at(-1)}`;
+
+/**
+ * A file's own digest: FNV-1a over its bytes, with its length. A changed file is another content
+ * even at the same length, so a reading place kept for one is never used for the other (F-634).
+ */
+export function contentDigest(bytes: Uint8Array): string {
+  let hash = 0x811c9dc5;
+  for (let at = 0; at < bytes.length; at += 1) {
+    hash ^= bytes[at]!;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return `${bytes.length}:${hash.toString(16)}`;
+}

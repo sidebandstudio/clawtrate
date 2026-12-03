@@ -41,6 +41,7 @@ export const LIVE_SCENES = [
   "run-thinking",
   "run-working",
   "run-streaming",
+  "run-quiet",
   "run-waiting",
   "run-question",
   "run-queued",
@@ -50,6 +51,7 @@ export const LIVE_SCENES = [
   "run-finished-before-stop",
   "run-failed",
   "not-run-api-key",
+  "not-run-no-account",
   "not-run-other",
   "not-run-setting-up",
   "not-run-files-gone",
@@ -645,6 +647,18 @@ export function liveScene(
         }),
         steps: [],
       };
+    case "run-quiet":
+      // A reply under way that has sent nothing since (F-642): the task opened while its run went
+      // on, and the newest time its history read gives is the read's end, three minutes back.
+      return {
+        initial: withRun(base, now, {
+          origin: "history",
+          reportedStartAt: now - 250 * SECOND,
+          steps: [readStep(now - 220 * SECOND, { status: "done", endedAt: now - 190 * SECOND })],
+          text: REPLY,
+        }),
+        steps: [],
+      };
     case "run-waiting":
       return {
         initial: withRun(
@@ -926,6 +940,17 @@ export function liveScene(
             kind: null,
             raw: { holds: "chat-event", chars: 240 },
           },
+        }),
+        steps: [],
+      };
+    // One its bot has no account for (#1647): the card offers Connect an account.
+    case "not-run-no-account":
+      return {
+        initial: withRun(base, now, {
+          state: "failed",
+          reportedStartAt: null,
+          endedAt: now - 2 * SECOND,
+          error: { message: 'No API key found for provider "acme".', kind: null },
         }),
         steps: [],
       };

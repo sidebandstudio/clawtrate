@@ -1,0 +1,102 @@
+/* A diagram written in Markdown (F-639): its picture at its own size, or shrunk whole to the text
+   beside it, never cut and never scrolled; opening larger on a click; its source behind a small
+   "Source" under it, and beside that, when the picture is drawn small, a named "Open larger". The
+   padding keeps the focus ring clear of what is around it, and the margin takes it back so the
+   picture sits where the text does. */
+.md-diagram {
+  margin: 4px -4px 8px;
+  padding: 4px;
+}
+
+.md-diagram-open {
+  position: relative;
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  cursor: zoom-in;
+}
+
+.md-diagram-open:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 3px;
+}
+
+.md-diagram-open img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.md-diagram-actions {
+  position: relative;
+  margin-top: 4px;
+}
+
+.md-diagram-source {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.md-diagram-source summary {
+  width: max-content;
+  cursor: pointer;
+}
+
+.md-diagram-drawing,
+.md-diagram-why {
+  margin: 8px 0 4px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+/* The pie slice being read by keyboard, and its legend line, outlined over the picture. */
+.md-pie-mark {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.md-pie-mark path,
+.md-pie-mark rect {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 2.5;
+  vector-effect: non-scaling-stroke;
+}
+
+/* On Source's line, at the picture's end: Source's code opens under both. */
+.md-diagram-larger {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: zoom-in;
+}
+
+.md-diagram-larger:hover {
+  color: var(--text);
+}
+
+.md-diagram-larger:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+
+.md-diagram-larger .icon {
+  width: 14px;
+  height: 14px;
+}

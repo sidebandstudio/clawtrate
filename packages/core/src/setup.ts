@@ -201,7 +201,7 @@ export type SetupPhase =
   | "install-failed";
 
 /** The pinned OpenClaw release used by the desktop installer. */
-export const INSTALL_OPENCLAW_VERSION = "2026.11.12";
+export const INSTALL_OPENCLAW_VERSION = "2026.11.13";
 
 /**
  * Every OpenClaw version Clawtrate's setup installs or has installed, the pin among them: an
@@ -213,6 +213,7 @@ export const INSTALL_OPENCLAW_VERSIONS: readonly string[] = [
   "2026.11.10",
   "2026.11.11",
   "2026.11.12",
+  "2026.11.13",
 ];
 
 /** The pinned Node.js that setup installs beside OpenClaw. */

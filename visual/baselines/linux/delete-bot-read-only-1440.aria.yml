@@ -38,6 +38,7 @@
     - button "Request access"
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - heading "Pip" [level=2]
   - button "About changing Pip's name"

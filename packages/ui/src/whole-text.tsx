@@ -5,7 +5,7 @@
 // read is kept here, outside the state, for the open conversation only, at most
 // `MAX_WHOLE_ITEMS` items, and let go with the conversation.
 
-import { type TranscriptItem } from "@clawtrate/core";
+import { GATEWAY_CUT_NOTE, type TranscriptItem } from "@clawtrate/core";
 import {
   createContext,
   useContext,
@@ -18,6 +18,7 @@ import {
 import { useBridge } from "./bridge.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { CUT_WORDS, wholeOf, type CutRef } from "./message-words.ts";
+import { QuotedText } from "./SentQuotes.tsx";
 
 // A message's cut mark lives in `message-words.ts`, beside the message a Copy takes.
 export { CUT_WORDS, cutOf, wholeMessageText, type CutRef } from "./message-words.ts";
@@ -272,6 +273,62 @@ export function CutMarkdown({
     <div className="cut-text" tabIndex={-1} ref={box} data-testid="cut-text">
       <Markdown text={shown.text} />
     </div>
+  );
+}
+
+/**
+ * A person's message, the one way it is drawn wherever it is: its quoted passages as quiet blocks
+ * of text, never Markdown, then its words, which `bubble` wraps. Drawn in part or whole once read
+ * (Show all), it is the same: what is shown is split, and only the words are Markdown.
+ */
+export function PersonText({
+  text,
+  cut,
+  bubble,
+}: {
+  text: string;
+  cut?: CutRef | undefined;
+  bubble: (words: ReactNode) => ReactNode;
+}) {
+  const shown = useShown(text, "user", cut);
+  const box = useRef<HTMLDivElement>(null);
+  const reads = shown.reads;
+  const itemId = cut?.itemId;
+  useEffect(() => {
+    if (itemId && shown.whole && reads?.takeFocus(itemId))
+      box.current?.focus({ preventScroll: true });
+  }, [itemId, shown.whole, reads]);
+  // Drawn in part, it may end inside a quote, with the gateway's note on a line of its own: the
+  // note comes off (the notice under it says the rest isn't shown), so the quote cut short still
+  // reads as a quote; and words that still begin as a quote, cut inside its first line, are text.
+  // Only for a message that quotes: any other keeps the note as it always has.
+  const inPart =
+    cut !== undefined && !shown.whole && /^(?:\/\S[^\n]*\n\n)?> Quoting /.test(shown.text);
+  const drawn =
+    inPart && shown.text.endsWith(GATEWAY_CUT_NOTE)
+      ? shown.text.slice(0, -GATEWAY_CUT_NOTE.length)
+      : shown.text;
+  return (
+    <QuotedText
+      text={drawn}
+      words={(rest) => {
+        const words =
+          inPart && rest.startsWith("> Quoting ") ? (
+            <p className="cut-quote">{rest}</p>
+          ) : (
+            <Markdown text={rest} />
+          );
+        return bubble(
+          cut ? (
+            <div className="cut-text" tabIndex={-1} ref={box} data-testid="cut-text">
+              {words}
+            </div>
+          ) : (
+            words
+          ),
+        );
+      }}
+    />
   );
 }
 

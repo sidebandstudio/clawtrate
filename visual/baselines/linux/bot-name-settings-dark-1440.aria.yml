@@ -63,6 +63,7 @@
   - button "Send" [disabled]
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - button "Change Johnny's picture"
   - heading "Johnny" [level=2]:

@@ -15,7 +15,8 @@
 // whose bots Marlow and Pip have browsers of their own; and the rules checks
 // (rules-checks.ts) on a third, `e2e-<run>-rules`, started with
 // `--with-plugin clawtrate-tool-rules`; the image check on a fourth,
-// `e2e-<run>-images`, started with `--with-images`; and the bots checks
+// `e2e-<run>-images`, started with `--with-images` (with the message tool and the T3 Code
+// stand-in, whose checks run there too); and the bots checks
 // (bots-checks.ts) on a fifth, `e2e-<run>-bots`, started with
 // `--with-plugin clawtrate-bots`. Each is recorded and reset the same way.
 
@@ -60,6 +61,7 @@ import {
   IMAGE_CHECK,
   SEND_KEYED_CHECK,
   SEND_PICTURE_CHECK,
+  T3_CODE_CHECKS,
   ownerAgent,
   runScenarioChecks,
   SEQ_GAP_NOTES,
@@ -153,7 +155,8 @@ async function main(): Promise<number> {
       const { passed, failed, notes } = await runScenarioChecks(clients, {
         ownerAgent: (botId, key, message) => ownerAgent(inst, botId, key, message),
         providerUrl,
-        only: (check) => !MESSAGE_TOOL_CHECKS.includes(check.name),
+        only: (check) =>
+          !MESSAGE_TOOL_CHECKS.includes(check.name) && !T3_CODE_CHECKS.includes(check.name),
         gatewayLog: join(inst.runDir, "gateway.log"),
       });
       for (const row of FAMILY_ROWS) console.log(`family ${JSON.stringify(row)}`);
@@ -324,7 +327,7 @@ async function imageChecks(
   startInstance: (instance: string, id: string, extra: string[]) => Promise<void>,
 ): Promise<number> {
   console.log(`Starting instance ${name} for the image checks`);
-  await startInstance(name, runId, ["--with-images", "--with-message-tool"]);
+  await startInstance(name, runId, ["--with-images", "--with-message-tool", "--with-t3-code"]);
   const inst = openInstance(name);
   const ports = instancePorts(inst);
   for (const port of [ports.gatewayPort, ports.providerPort]) {
@@ -337,9 +340,11 @@ async function imageChecks(
   );
   try {
     const { passed, failed } = await runScenarioChecks(clients, {
-      only: (check) => MESSAGE_TOOL_CHECKS.includes(check.name),
+      only: (check) =>
+        MESSAGE_TOOL_CHECKS.includes(check.name) || T3_CODE_CHECKS.includes(check.name),
       images: true,
       messageTool: true,
+      t3Code: true,
       gatewayLog: join(inst.runDir, "gateway.log"),
     });
     console.log(`${passed} of ${passed + failed} image checks passed`);

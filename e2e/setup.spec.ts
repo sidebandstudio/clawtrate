@@ -448,7 +448,9 @@ test("F-307: a PDF a bot hands over draws its pages in the app's own window, its
   // Drawn by the worker, not only listed: a reader that can't start says there's no preview.
   const reader = page.getByTestId("artifact-reader");
   await expect(reader).toHaveAttribute("data-body", "pdf", { timeout: 30_000 });
-  await expect(reader.locator(".pdf-page-label")).toHaveText(["Page 1 of 2", "Page 2 of 2"]);
+  await expect(reader.locator(".pdf-page")).toHaveCount(2);
+  await expect(reader.getByTestId("pdf-page-input")).toHaveValue("1");
+  await expect(reader.locator(".pdf-page").first()).toHaveAttribute("aria-label", "Page 1 of 2");
   await expect(reader.locator(".pdf-page[data-drawn]").first()).toBeVisible({ timeout: 30_000 });
   // The first page's pixels carry its line of text: dark ink on the white page.
   const inked = await reader

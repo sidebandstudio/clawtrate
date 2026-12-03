@@ -125,7 +125,7 @@ describe("F-307: what body a handed-over file's bytes get", () => {
     expect(metaLine(pdf)).toBe("PDF · 861 B");
     expect(metaLine({ name: "disk-report.md", mimeType: null, sizeBytes: null })).toBe("Markdown");
     expect(typeWords("trail-photos.zip", "application/zip")).toBe("ZIP archive");
-    expect(typeWords("blob.bin", null)).toBe("File");
+    expect(typeWords("blob.bin", null)).toBe("BIN file");
     expect(languageOf("job.py", null)).toBe("python");
     expect(languageOf("data", "application/json")).toBe("json");
     expect(languageOf("reviews.txt", "text/plain")).toBeNull();
@@ -189,9 +189,17 @@ describe("F-307: the pane's words for each state", () => {
     expect(words(none)).toContain("Name trail-photos.zip Type ZIP archive Size 861 B");
   });
 
-  it("F-307: the head names the file, its type and size, who sent it with Show in chat, and the whole-window button", () => {
+  it('F-307 #1370: the head names the file on one line, its facts behind an "i", one Show in chat, and the whole-window button', () => {
     const html = view({ status: "loading" });
-    expect(words(html)).toContain("reviews.txt Text · 42 B Sent by Pip Show in chat");
+    // The head's row: the name, its "i"; under it the one link. The facts are in the "i"'s card.
+    expect(html).toMatch(
+      /<h3[^>]*title="reviews.txt">reviews.txt<\/h3><button[^>]*aria-label="About reviews.txt"/,
+    );
+    expect(html).toMatch(/class="info-tip-card"[^>]*hidden=""/);
+    expect(words(html)).toContain("Name reviews.txt Type Text Size 42 B Sent By Pip");
+    expect(words(html)).toContain("Show in chat");
+    expect(html).not.toContain("reader-meta");
+    expect(words(html)).not.toContain("Sent by Pip");
     expect(html).toContain('aria-label="Show in the whole window"');
     expect(html).toContain('aria-pressed="false"');
     const wide = view({ status: "loading" }, note, { wide: true });
@@ -607,7 +615,7 @@ describe("F-307: what a PDF may make the app hold", () => {
     delete (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker;
     for (const total of [pages, 1_000_000]) {
       const html = renderToStaticMarkup(
-        createElement(PdfPageList, { file: fakeFile(total), name: "scans.pdf", width: 400 }),
+        createElement(PdfPageList, { file: fakeFile(total), name: "scans.pdf" }),
       );
       const items = html.match(/<li /g)?.length ?? 0;
       expect(items).toBe(Math.min(total, MAX_PDF_PAGES));

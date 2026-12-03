@@ -10,7 +10,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { TaskModel, taskModelRef } from "./TaskModel.tsx";
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Avatar } from "./Avatar.tsx";
 import { EditPicture } from "./bots/EditPicture.tsx";
 import { HeroText } from "./bots/InPlace.tsx";
@@ -102,7 +102,10 @@ export function WorkPanel({
   tasks,
   transcripts,
   info,
+  edge = null,
 }: {
+  /** The pane's inner edge, to drag its width (`PanelEdge`); null where it has no width of its own. */
+  edge?: ReactNode;
   bot: Bot | undefined;
   task: Task | null;
   transcript: Transcript | undefined;
@@ -254,6 +257,7 @@ export function WorkPanel({
 
   return (
     <aside
+      id="work-panel"
       className="work-panel"
       aria-label="Work"
       data-testid="work-panel"
@@ -262,6 +266,7 @@ export function WorkPanel({
       role={drawer ? "dialog" : undefined}
       aria-modal={drawer ? true : undefined}
     >
+      {edge}
       <button
         type="button"
         className="icon-button work-close"
