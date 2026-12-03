@@ -3883,7 +3883,8 @@ function mergeStep(live: Step, history: Step): { step: Step; source: "live" | "h
  * Merge one run's steps by id. Reasoning ids are derived from their place
  * (`reasoningStepId`), live and from history alike, so nothing is matched.
  * Once history holds the finished run and every live tool step, its steps,
- * reasoning included, replace the live ones and its order wins. Until then
+ * reasoning included, give the order. A confirmed reasoning-only reply keeps its observed
+ * segment times and events. All other reasoning comes from history. Until then
  * history reasoning is not added. Either way no reasoning text is shown
  * twice, and none is dropped before the transcript has it.
  */

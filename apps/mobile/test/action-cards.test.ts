@@ -939,11 +939,67 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
       await settle(() => client.state.transcripts[task.key]?.items.length === 2);
       expect(line().props.accessibilityLabel).toBe("Thought for 4s");
       expect(isOpen(line())).toBe(true);
+      expect(JSON.parse(textOf(one(drawn, "action-raw-block-text")))).toEqual(thought);
       expect(all(drawn, "action-line")).toHaveLength(0);
       expect(all(drawn, "run-line")).toHaveLength(0);
       await drawn.update({ task, commandsShown: true });
       expect(all(drawn, "thought-line")).toHaveLength(0);
       expect(shownWords(drawn)).not.toContain(text);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("F-423: a whole Raw read belongs to the reasoning the gateway still holds at that place", async () => {
+    const common = "Check the date. ".repeat(220);
+    let words = common + "Monday";
+    const rows = () => [
+      { role: "user", content: "Forecast?", ...meta("u1", 1) },
+      assistant("a1", 2, [
+        { type: "thinking", thinking: words },
+        { type: "text", text: "Rain." },
+      ]),
+    ];
+    const { client, gateway, task } = await opened({ rows });
+    try {
+      const drawn = await draw(
+        client,
+        { task, thinking: true, commandsShown: true },
+        (command) => command.type === "readStepRaw",
+      );
+      await press(one(drawn, "thought-line"));
+      await press(one(drawn, "thought-raw-toggle"));
+      expect(drawn.held).toHaveLength(1);
+      const before = words;
+      const beforeStep = client.state.transcripts[task.key]!.runs[0]!.steps[0]!;
+      words = common + "Friday";
+      await act(async () => {
+        gateway.emit("session.message", { sessionKey: task.key });
+        await until(
+          () =>
+            client.state.transcripts[task.key]!.runs[0]!.steps[0]!.continuation?.a !==
+            beforeStep.continuation?.a,
+        );
+      });
+      expect(drawn.held).toHaveLength(2);
+      await drawn.held[0]!.answer({
+        status: "available",
+        raw: {
+          source: "history",
+          runId: RUN,
+          call: { type: "thinking", thinking: before },
+          result: null,
+        },
+      });
+      expect(textOf(one(drawn, "action-raw"))).not.toContain("Monday");
+      await drawn.held[1]!.release();
+      expect(textOf(one(drawn, "action-raw"))).toContain(
+        "Reasoning as the gateway's history returned it",
+      );
+      expect(JSON.parse(textOf(one(drawn, "action-raw-block-text")))).toEqual({
+        type: "thinking",
+        thinking: words,
+      });
     } finally {
       client.stop();
     }
