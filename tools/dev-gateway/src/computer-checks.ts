@@ -8,7 +8,7 @@
 // are opened and closed by the checks of a caller that leaves and of a revoked
 // viewer. Bots act through the scripted model's browser directives (#browse,
 // #browse-read, #browse-slow, #browse-download, #browse-sign-in,
-// #browse-account, #browse-outside).
+// #browse-account, #browse-busy, #browse-outside).
 
 import { spawnSync } from "node:child_process";
 import { browserProcesses, listProcesses } from "./cli.ts";
@@ -16,6 +16,7 @@ import type { OperatorSession, GatewayEvent } from "./operator.ts";
 import { drainSessions } from "./scenario-check.ts";
 import { OTHER_LOOPBACK, OUTSIDE_ADDRESS } from "./scenarios.ts";
 import {
+  BUSY_TITLE,
   PAGES_RECORD_PATH,
   REFUSED_TITLE,
   SIGNED_IN_TITLE,
@@ -1221,6 +1222,66 @@ export const COMPUTER_CHECKS: ComputerCheck[] = [
         for (const stream of streams) stream.socket.close();
         await viewer.close().catch(() => {});
       }
+    },
+  },
+  {
+    name: "a task key the gateway gives a new session owns none of the old session's tabs",
+    covers: [],
+    async run(ctx, world) {
+      const { holder } = ctx.clients;
+      const bot = ctx.bots[0]!;
+      const key = `agent:${bot.id}:computer-reset-${world.stamp}`;
+      await holder.request("sessions.messages.subscribe", { key });
+      const run = await botRun(holder, key, "#browse");
+      same(run.state, "final", "the #browse run");
+      const targetId = String(run.calls[0]?.details.targetId ?? "");
+      expect(
+        (await tabsOf(holder, key)).some((t) => t.targetId === targetId),
+        "the task does not list the tab it opened",
+      );
+      // The same key, a new session: the gateway's reset.
+      await holder.request("sessions.reset", { key });
+      expect(
+        !(await tabsOf(holder, key)).some((t) => t.targetId === targetId),
+        "the reset task still lists the old session's tab",
+      );
+      refused(
+        await call(holder, "view.open", { sessionKey: key, targetId }),
+        "FORBIDDEN",
+        "tab_not_in_task",
+        "view.open of the old session's tab through the reset task",
+      );
+    },
+  },
+  {
+    name: "a page that repaints without pause reaches a viewer at no more than ten frames a second",
+    covers: ["#browse-busy"],
+    async run(ctx, world) {
+      const { holder } = ctx.clients;
+      const bot = ctx.bots[0]!;
+      const key = `agent:${bot.id}:computer-busy-${world.stamp}`;
+      await holder.request("sessions.messages.subscribe", { key });
+      const run = await botRun(holder, key, "#browse-busy");
+      same(run.state, "final", "the #browse-busy run");
+      same(run.calls[0]?.details.title, BUSY_TITLE, "the opened page's title");
+      const targetId = String(run.calls[0]!.details.targetId);
+      const opened = answered(
+        await call(holder, "view.open", { sessionKey: key, targetId }),
+        "view.open",
+      );
+      const stream = await openStream(ctx, String(opened.wsPath));
+      try {
+        await until("a first frame", () => stream.frames.length > 0, 15_000);
+        const from = stream.frames.length;
+        await sleep(3000);
+        const count = stream.frames.length - from;
+        // Ten a second, with one interval of slack at each end.
+        expect(count <= 32, `${count} frames in 3 s`);
+        expect(count >= 5, `only ${count} frames in 3 s of a page that repaints`);
+      } finally {
+        stream.socket.close();
+      }
+      await withTimeout(stream.closed, 10_000, "the stream to close");
     },
   },
   {
