@@ -3953,3 +3953,9 @@ textarea {
   margin: var(--space-4) 0 0;
   font-size: var(--text-sm);
 }
+
+/* A check's repair (GetHelp.tsx, F-654): under its line, the app's own picker. */
+.help-fix {
+  grid-column: 2;
+  margin-top: var(--space-2);
+}

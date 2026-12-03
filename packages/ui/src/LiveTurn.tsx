@@ -4,6 +4,7 @@
 // actions are the action cards' (./actions); its approvals, questions and
 // messages between bots are the cards' own (./cards).
 
+import { GetHelpButton } from "./GetHelp.tsx";
 import {
   gatewayStamp,
   type ComputerUseChange,
@@ -400,6 +401,11 @@ export function RunEnding({
   const also =
     ending.kind === "turn-limit" ? stoppedWithLines(run, (key) => botOfSession(bots, key)) : [];
   const ways = run.retryGatewayChanged ? [] : (notRun?.ways ?? []);
+  // Get help on the failure itself (#1649, F-654): what the bot's account, sign-in and model look
+  // like, and how the gateway ended this run, with the same repairs.
+  const helpable =
+    !run.retryGatewayChanged &&
+    (ending.kind === "not-run" || ending.kind === "failed" || ending.kind === "gateway-timeout");
   const tryFirst = !repeated && (cause?.kind === "other" || cause?.kind === "computer-use-timeout");
   const wayButton = (way: (typeof ways)[number]) => (
     <button
@@ -548,6 +554,7 @@ export function RunEnding({
       {(resend ||
         requestId ||
         raw ||
+        helpable ||
         connectAccount ||
         details ||
         ways.length > 0 ||
@@ -672,6 +679,9 @@ export function RunEnding({
             >
               Copy request ID
             </button>
+          )}
+          {helpable && (
+            <GetHelpButton subject={{ botId: bot.id, run: { key: taskKey, runId: run.id } }} />
           )}
           {(requestId || raw || details) && (
             <button

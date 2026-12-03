@@ -330,14 +330,21 @@ export function Shell({
       }),
     [setPanel, setWorkTab],
   );
-  // "Change model" and "Change account" under a message the gateway couldn't run (#663).
+  // "Change model" and "Change account" under a message the gateway couldn't run (#663), and Get
+  // help's repairs (#1649). From a failed routine run, Routines is left (Work shows only without
+  // it) and the run's bot selected, so its Settings tab is the one that opens.
+  const settingsBotId = bot?.id;
   useEffect(
     () =>
-      setBotSettingsOpener(() => {
+      setBotSettingsOpener((botId) => {
+        setRoutines(null);
+        if (botId !== settingsBotId) selection.selectBot(botId);
         setPanel(true);
         setWorkTab("settings");
       }),
-    [setPanel, setWorkTab],
+    // The selection's own functions change with it; the latest is the one registered.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [setPanel, setWorkTab, settingsBotId, selection.selectBot],
   );
   // "Open file" on a step, the file the reader shows, and the way back after "Show in chat".
   const [fileRequest, setFileRequest] = useState<FileRequest | null>(null);

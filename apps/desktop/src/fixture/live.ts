@@ -53,6 +53,8 @@ export const LIVE_SCENES = [
   "not-run-api-key",
   "not-run-no-account",
   "not-run-other",
+  "not-run-sign-in",
+  "not-run-billing",
   "not-run-setting-up",
   "not-run-files-gone",
   "not-run-computer-use",
@@ -963,6 +965,39 @@ export function liveScene(
           error: {
             message: "Error: The session is being moved to another machine. Try again in a minute.",
             kind: null,
+          },
+        }),
+        steps: [],
+      };
+    // The owner's case (#1649, F-654): a message the gateway couldn't run, its words none of the
+    // card's known kinds, as OpenClaw 2026.11.10 writes a provider refusing the account's
+    // sign-in; the card says to choose another model, and Get help says what it was.
+    case "not-run-sign-in":
+      return {
+        initial: withRun(base, now, {
+          state: "failed",
+          reportedStartAt: null,
+          endedAt: now - 2 * SECOND,
+          error: {
+            message:
+              "⚠️ Couldn't sign in to the AI service. Sign in again under Models in the OpenClaw app or run `openclaw configure`.",
+            kind: null,
+          },
+        }),
+        steps: [],
+      };
+    // A run the provider refused for billing, its typed reason on the run's end (F-654).
+    case "not-run-billing":
+      return {
+        initial: withRun(base, now, {
+          state: "failed",
+          reportedStartAt: null,
+          endedAt: now - 2 * SECOND,
+          error: {
+            message:
+              "⚠️ The AI service reported a billing problem. Check your account's credit balance and usage limits before trying again.",
+            kind: null,
+            reason: "billing",
           },
         }),
         steps: [],
