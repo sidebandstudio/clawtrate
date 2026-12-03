@@ -31,6 +31,7 @@ function setup() {
     sweep: vi.fn(async () => {}),
     open: vi.fn(() => opened.promise),
     cancel: vi.fn(async () => {}),
+    picturePixels: vi.fn(async () => 16),
     thumbnail: vi.fn(async () => "png"),
   } satisfies NativePreview;
   const previews = createDocumentPreviews(native, () => "preview");
@@ -123,6 +124,28 @@ describe("F-115 document previews", () => {
     expect(swift).toContain("navigation.modalPresentationStyle = .fullScreen");
   });
 
+  it.skipIf(process.platform !== "darwin")(
+    "F-535: ImageIO checks the actual picture format, canvas and frame budget before display",
+    () => {
+      const source = readFileSync(
+        new URL("../modules/clawtrate-preview/ios/PictureBudget.swift", import.meta.url),
+        "utf8",
+      );
+      const fixtures = readFileSync(
+        new URL("./fixtures/picture-budget.swift", import.meta.url),
+        "utf8",
+      );
+      const scratch = tempDir("bot-picture-metadata-");
+      const result = execFileSync("xcrun", ["swift", "-"], {
+        env: { ...process.env, TMPDIR: scratch, TMP: scratch, TEMP: scratch },
+        input: source + "\n" + fixtures,
+        encoding: "utf8",
+        timeout: 30_000,
+      });
+      expect(result.trim()).toBe("Picture formats and budgets passed");
+    },
+    35_000,
+  );
   it.skipIf(process.platform !== "darwin")(
     "F-115: previews check eligibility before PDFKit, keep forms read-only, and can open while cancelled reads finish",
     () => {

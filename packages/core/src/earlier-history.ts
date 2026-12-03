@@ -46,6 +46,61 @@ export function runCutAtStart(messages: unknown): string | null {
   return text(meta(first).runId) ?? text(asRecord(first.openclawAbort)?.runId);
 }
 
+/**
+ * The rows from where the run `runId` starts, when they hold that start: from the last row at or
+ * above that run's first row where what is shown can begin (`runCutAtStart`), leaving out the rows
+ * of an older run above it, whose own start wasn't read. Null when no such row is among them. Rows
+ * left out leave no word on what is before: `hasMore` stays, and no cursor or offset does.
+ */
+export function fromRunStart(page: RawRecord, runId: string): RawRecord | null {
+  const rows = Array.isArray(page.messages) ? page.messages : [];
+  const runOf = (row: unknown) => {
+    const record = asRecord(row);
+    return record
+      ? (text(meta(record).runId) ?? text(asRecord(record.openclawAbort)?.runId))
+      : null;
+  };
+  const first = rows.findIndex((row) => runOf(row) === runId);
+  for (let at = first - 1; at >= 0; at--) {
+    if (runCutAtStart(rows.slice(at)) !== null) continue;
+    if (at === 0) return page;
+    const trimmed: RawRecord = { ...page, messages: rows.slice(at), hasMore: true };
+    delete trimmed.olderCursor;
+    delete trimmed.nextOffset;
+    return trimmed;
+  }
+  return null;
+}
+
+/**
+ * The rows from their earliest row, before `until`, where what is shown can begin
+ * (`runCutAtStart`), leaving out the rows above it, of a run whose start wasn't read. Null when no
+ * row after the first and before `until` is one. As `fromRunStart`, no cursor or offset stays.
+ */
+export function fromEarliestStart(page: RawRecord, until: number): RawRecord | null {
+  const rows = Array.isArray(page.messages) ? page.messages : [];
+  for (let at = 1; at < Math.min(until, rows.length); at++) {
+    if (runCutAtStart(rows.slice(at)) !== null) continue;
+    const trimmed: RawRecord = { ...page, messages: rows.slice(at), hasMore: true };
+    delete trimmed.olderCursor;
+    delete trimmed.nextOffset;
+    return trimmed;
+  }
+  return null;
+}
+
+/** The gateway's id of the row at `index`, or null. */
+export function rowIdAt(messages: unknown, index: number): string | null {
+  const row = asRecord(Array.isArray(messages) ? messages[index] : null);
+  return row ? text(meta(row).id) : null;
+}
+
+/** Where the row with the gateway's id `id` is among the rows, or -1. */
+export function rowIndexOf(messages: unknown, id: string): number {
+  const rows = Array.isArray(messages) ? messages : [];
+  return rows.findIndex((row) => text(meta(asRecord(row) ?? {}).id) === id);
+}
+
 /** How to ask for the rows just before a page, or null when it says it has none. */
 export function earlierSelector(page: RawRecord): { cursor: string } | { offset: number } | null {
   const cursor = text(page.olderCursor);

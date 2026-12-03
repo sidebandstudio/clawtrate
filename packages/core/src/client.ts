@@ -540,10 +540,14 @@ import {
 import {
   earlierSelector,
   findHistoryItem,
+  fromEarliestStart,
+  fromRunStart,
   joinEarlier,
   MAX_EARLIER_PAGES,
   keepable,
   MAX_HELD_HISTORY_CHARS,
+  rowIdAt,
+  rowIndexOf,
   runCutAtStart,
   spliceHeld,
 } from "./earlier-history.ts";
@@ -8986,34 +8990,44 @@ export class ClawtrateClient {
     const readOn = async (
       from: RawRecord,
       one: boolean,
-    ): Promise<RawRecord | "failed" | "bound"> => {
+    ): Promise<{ joined: RawRecord; outcome: "done" | "failed" | "bound" }> => {
       let joined = from;
       for (let first = one; first || runCutAtStart(joined.messages) !== null; first = false) {
         const selector = earlierSelector(joined);
         if (!selector) break;
-        if (pages === 0 || !current()) return "bound";
+        if (pages === 0 || !current()) return { joined, outcome: "bound" };
         pages -= 1;
         let earlier: RawRecord | null;
         try {
           earlier = asRecord(await this.readHistoryPage(key, selector));
         } catch (error) {
           this.logFailure("warn", "chat.history", error);
-          return "failed";
+          return { joined, outcome: "failed" };
         }
         const next = earlier && joinEarlier(earlier, joined, "offset" in selector);
-        if (!next) return "failed";
+        if (!next) return { joined, outcome: "failed" };
         joined = next;
       }
       if (runCutAtStart(joined.messages) !== null && earlierSelector(joined) !== null)
-        return "bound";
-      return keepable(joined) ? joined : "bound";
+        return { joined, outcome: "bound" };
+      return { joined, outcome: keepable(joined) ? "done" : "bound" };
     };
     let shown = base;
     let startsInRun = false;
-    if (runCutAtStart(base.messages) !== null) {
+    const target = runCutAtStart(base.messages);
+    if (target !== null) {
       const reached = await readOn(base, false);
-      if (typeof reached !== "string") shown = reached;
-      else {
+      // Reading on stopped for an older run, after the start of the run the page begins in was
+      // read: that start is kept, without the older run's rows above it, and nothing older is read.
+      const recovered =
+        reached.outcome === "done" || reached.joined === base
+          ? null
+          : fromRunStart(reached.joined, target);
+      if (reached.outcome === "done") shown = reached.joined;
+      else if (recovered && recovered !== reached.joined && keepable(recovered)) {
+        shown = recovered;
+        limit = true;
+      } else {
         shown = page;
         limit = false;
         startsInRun = earlierSelector(page) !== null;
@@ -9021,8 +9035,18 @@ export class ClawtrateClient {
     }
     if (further && !startsInRun && !limit && shown.hasMore === true) {
       const grown = await readOn(shown, true);
-      if (typeof grown !== "string") shown = grown;
-      else if (grown === "bound") limit = true;
+      if (grown.outcome === "done") shown = grown.joined;
+      else {
+        // Reading on stopped: what the page before brought, down from its earliest run start, is
+        // kept, and nothing older is read (its cursor pointed before rows not shown).
+        const first = rowIdAt(shown.messages, 0);
+        const until = first === null ? -1 : rowIndexOf(grown.joined.messages, first);
+        const kept = until > 0 ? fromEarliestStart(grown.joined, until) : null;
+        if (kept && keepable(kept)) {
+          shown = kept;
+          limit = true;
+        } else if (grown.outcome === "bound") limit = true;
+      }
     }
     const keep = shown !== page || limit ? { rows: shown, limit } : null;
     return {
@@ -11345,8 +11369,14 @@ export class ClawtrateClient {
     key: string,
     artifactId: string,
     options: FileReadOptions = {},
+    stamp?: GatewayStamp,
   ): Promise<ChatPictureRead> {
-    return this.readHandedOver("picture", options, (ctx) => readChatPicture(ctx, key, artifactId));
+    return this.readHandedOver(
+      "picture",
+      options,
+      (ctx) => readChatPicture(ctx, key, artifactId),
+      stamp,
+    );
   }
 
   /**
@@ -11360,25 +11390,7 @@ export class ClawtrateClient {
     options: FileReadOptions = {},
     stamp?: GatewayStamp,
   ): Promise<ChatFileRead> {
-    // Checked before the read waits for a place and again after: the connection can move meanwhile.
-    const refusal = async (): Promise<string | null> => {
-      if (stamp === undefined) return null;
-      try {
-        await this.requireSameGateway(stamp);
-        return null;
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return /another gateway/.test(message) ? FILE_FROM_ANOTHER_GATEWAY : message;
-      }
-    };
-    const before = await refusal();
-    if (before !== null) return { status: "failed", message: before };
-    return this.readHandedOver(
-      "file",
-      options,
-      (ctx) => readChatFile(ctx, key, artifactId),
-      refusal,
-    );
+    return this.readHandedOver("file", options, (ctx) => readChatFile(ctx, key, artifactId), stamp);
   }
 
   /** A picture or file a bot handed over, read through the download the gateway issues. */
@@ -11386,13 +11398,24 @@ export class ClawtrateClient {
     noun: string,
     options: FileReadOptions,
     read: (ctx: ChatPictureContext) => Promise<R>,
-    /** Checked once the read has its place, just before anything is asked: why not, or null. */
-    refusal?: () => Promise<string | null>,
+    stamp?: GatewayStamp,
   ): Promise<R | { status: "failed"; message: string }> {
     // A turn hands over up to four pictures and a task can hold several such turns, all drawn
     // at once: a picture waits up to 30 s for one of the file reads' places, and of the
     // transfers' that carry a picture to its viewer, instead of failing.
     const generation = this.generation;
+    // Checked before the read waits for a place and again after: the connection can move meanwhile.
+    const refusal = async (shown: GatewayStamp): Promise<string | null> => {
+      try {
+        await this.requireSameGateway(shown);
+        return null;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return /another gateway/.test(message) ? FILE_FROM_ANOTHER_GATEWAY : message;
+      }
+    };
+    const before = stamp ? await refusal(stamp) : null;
+    if (before !== null) return { status: "failed", message: before };
     for (
       let waited = 0;
       (this.fileReads >= MAX_FILE_READS || this.fileTransfers.full()) && waited < 300;
@@ -11404,15 +11427,17 @@ export class ClawtrateClient {
       return { status: "failed", message: `The connection changed while this ${noun} waited.` };
     // A viewer that left while the picture waited asks for nothing.
     this.checkNotWithdrawn(options.owner);
-    const refused = refusal ? await refusal() : null;
-    if (refused !== null) return { status: "failed", message: refused };
-    // The refusal can wait for the gateway's identity: the viewer is checked again, last.
-    this.checkNotWithdrawn(options.owner);
     // The socket the read is asked on: one that answers after a reconnect is another's.
     const epoch = this.epoch;
     const gatewayUrl = this.state.connection.gatewayUrl ?? "";
     const answer = await this.fileRead(
-      (ctx) => read({ ...ctx, fetch: this.host.fetch ?? null, gatewayUrl }),
+      async (ctx) => {
+        // fileRead has reserved this slot. Several pictures can finish checking their stamp together.
+        const refused = stamp ? await refusal(stamp) : null;
+        if (refused !== null) return { status: "failed" as const, message: refused };
+        this.checkNotWithdrawn(options.owner);
+        return read({ ...ctx, fetch: this.host.fetch ?? null, gatewayUrl });
+      },
       { ...options, checksOwnConnection: true },
     );
     // Bytes that arrive after a switch to another gateway, or a reconnect, are the old
