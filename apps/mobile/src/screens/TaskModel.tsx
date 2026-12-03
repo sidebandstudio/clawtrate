@@ -9,9 +9,9 @@ import {
   type TaskModels,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Pressable, TextInput, View } from "react-native";
+import { AccessibilityInfo, TextInput, View } from "react-native";
 import { levelWord, providerName } from "../../../../packages/ui/src/bots/words.ts";
-import { Button, Txt } from "../components/ui.tsx";
+import { Button, Choice, Txt } from "../components/ui.tsx";
 import { refusalWords } from "../presentation/composer.ts";
 import {
   chosenModelPatch,
@@ -25,52 +25,6 @@ import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 
 const TOO_OLD = "This gateway is too old to change a chat's model.";
 const FILTER_AT = 12;
-
-function Choice({
-  label,
-  selected,
-  disabled,
-  unavailable = false,
-  onPress,
-  testID,
-}: {
-  label: string;
-  selected: boolean;
-  disabled: boolean;
-  unavailable?: boolean;
-  onPress: () => void;
-  testID: string;
-}) {
-  const { c } = useTheme();
-  return (
-    <Pressable
-      accessibilityRole="radio"
-      accessibilityState={{ checked: selected, disabled }}
-      accessibilityLabel={unavailable ? `${label}, Not available` : label}
-      disabled={disabled}
-      onPress={() => onPress()}
-      testID={testID}
-      style={({ pressed }) => ({
-        backgroundColor: pressed || selected ? c["bg-selected"] : c["bg-bubble"],
-        paddingHorizontal: S["space-3"],
-        paddingVertical: S["space-2"],
-        minHeight: TOUCH.taskRow,
-        borderRadius: S["radius-md"],
-        justifyContent: "center",
-      })}
-    >
-      <Txt color={unavailable ? "text-muted" : "text"}>
-        {selected ? "✓ " : ""}
-        {label}
-      </Txt>
-      {unavailable && (
-        <Txt size={S["text-sm"]} color="text-muted">
-          Not available
-        </Txt>
-      )}
-    </Pressable>
-  );
-}
 
 type CatalogRead = TaskModels | { status: "error"; reason: string };
 

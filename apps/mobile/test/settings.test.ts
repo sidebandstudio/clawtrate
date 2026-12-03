@@ -28,7 +28,8 @@ import { Access } from "../src/components/Access.tsx";
 import { CLEARTEXT_WORDS } from "../src/presentation/connect-words.ts";
 import { createSwitchSaves } from "../src/switch-saves.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
-import { themeFor, ThemeContext } from "../src/theme/index.ts";
+import { themeFor, ThemeContext, useBubbleChoice } from "../src/theme/index.ts";
+import type { ReadsStore } from "../src/reads.ts";
 import { DARK, TOUCH } from "../src/theme/tokens.ts";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
@@ -121,17 +122,20 @@ function settings(
   connection = initialState.connection,
   shape: WindowShape | null = null,
   onClose = () => {},
+  store: ReadsStore = { get: () => null, set: () => {} },
 ) {
   const redact = (text: string) => text;
   const runtime = { send, redact, saves: createSwitchSaves(send, redact) } as unknown as Runtime;
-  const sheet = (visible: boolean, shown: Shown) =>
-    createElement(
+  function Sheet({ visible, shown }: { visible: boolean; shown: Shown }) {
+    const appearance = useBubbleChoice(store);
+    return createElement(
       RuntimeContext.Provider,
       { value: runtime },
       createElement(
         VerticalBarHost.Provider,
         { value: { shape, BarView: NativeBar } },
         createElement(Settings, {
+          appearance,
           state: { ...initialState, connection, ...shown },
           now: 0,
           visible,
@@ -141,6 +145,8 @@ function settings(
         }),
       ),
     );
+  }
+  const sheet = (visible: boolean, shown: Shown) => createElement(Sheet, { visible, shown });
   let renderer!: ReactTestRenderer;
   act(() => {
     renderer = create(sheet(true, OFF));
@@ -245,6 +251,49 @@ function press(renderer: ReactTestRenderer, testID: string) {
   );
   act(() => button.props.onPress({ nativeEvent: {} }));
 }
+
+it("F-064: Appearance reads and saves the choice on this iPhone, with Accent selected for an existing install", () => {
+  const values = new Map<string, string>();
+  const store = {
+    get: (key: string) => values.get(key) ?? null,
+    set: (key: string, value: string) => void values.set(key, value),
+  };
+  const send = vi.fn();
+  const open = () => settings(send, initialState.connection, null, undefined, store).renderer;
+  let renderer = open();
+  const radio = (name: string) => byRole(renderer, "radio", name)[0]!;
+  const checked = (neutral: boolean) => {
+    expect(radio("Accent").props.accessibilityState.checked).toBe(!neutral);
+    expect(radio("Neutral").props.accessibilityState.checked).toBe(neutral);
+  };
+  checked(false);
+  press(renderer, "bubbles-neutral");
+  checked(true);
+  act(() => renderer.unmount());
+  renderer = open();
+  checked(true);
+  press(renderer, "bubbles-accent");
+  checked(false);
+  act(() => renderer.unmount());
+  renderer = open();
+  checked(false);
+  expect(send).not.toHaveBeenCalled();
+  act(() => renderer.unmount());
+});
+
+it("F-064: if the device cannot read or save the choice, Appearance keeps Accent and reports the failed save", () => {
+  const unavailable = () => {
+    throw new Error("unavailable");
+  };
+  const { renderer } = settings(vi.fn(), initialState.connection, null, undefined, {
+    get: unavailable,
+    set: unavailable,
+  });
+  press(renderer, "bubbles-neutral");
+  expect(byRole(renderer, "radio", "Accent")[0]!.props.accessibilityState.checked).toBe(true);
+  expect(byRole(renderer, "alert", "This iPhone couldn't save the message color.")).toHaveLength(1);
+  act(() => renderer.unmount());
+});
 
 describe("Settings' device switches on iPhone", () => {
   it("F-562: Settings → Advanced has the switch, found by its role and name, off by default; turning it on asks core to show the gateway's own bot", async () => {
@@ -548,6 +597,7 @@ async function usageSettings(
           VerticalBarHost.Provider,
           { value: { shape, BarView: NativeBar } },
           createElement(Settings, {
+            appearance: { bubbles: "accent", chooseBubbles: () => {} },
             state,
             now,
             layout,
