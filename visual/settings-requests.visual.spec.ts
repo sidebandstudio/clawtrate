@@ -104,6 +104,14 @@ const START: Start[] = [
     open: (page, r) => openFixture(page, `${r.scene}&${r.at}&panel=open&tab=settings`, "dark"),
   },
   {
+    name: "the bot's Usage page open",
+    open: async (page, r) => {
+      await openFixture(page, `${r.scene}&${r.at}&panel=open&tab=settings`, "dark");
+      await page.getByTestId("bot-settings").getByTestId("usage-row").click();
+      await expect(page.getByTestId("usage-page")).toBeVisible();
+    },
+  },
+  {
     name: "another bot's Settings open",
     open: async (page, r) => {
       await openFixture(page, `${r.scene}&${PIP}&panel=open&tab=settings`, "dark");
