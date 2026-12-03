@@ -57,8 +57,10 @@ import {
   NEEDS_A_JOB,
   sameStamp,
   helpChecks,
+  initialSetupState,
   repairOutcome,
   type HelpRead,
+  type SetupState,
 } from "@clawtrate/core";
 import {
   CARD_SCENES,
@@ -1626,7 +1628,26 @@ export function createFixtureBridge(
           state.connection.status === "connected"
             ? { kind: "answered", gatewayId: state.connection.gatewayId }
             : { kind: "not-sent" };
-        const input = { connection: state.connection, origin, read, setup: state.setup };
+        // This computer as a made-up last look found it: stopped while the gateway is down and
+        // nothing announced a restart, running otherwise. A setup scene's own state wins.
+        const stopped =
+          state.connection.status !== "connected" && state.connection.restart === null;
+        const setup: SetupState = state.setup ?? {
+          ...initialSetupState,
+          look: {
+            outcome: stopped ? "stopped" : "running",
+            reason: null,
+            version: "2026.10.6",
+            profile: "clawtrate",
+            listens: "loopback",
+            service: stopped ? "launchagent-stopped" : "launchagent",
+            port: 18789,
+            authMode: null,
+            access: "paired",
+            others: [],
+          },
+        };
+        const input = { connection: state.connection, origin, read, setup };
         set({
           ...state,
           help: {

@@ -11,4 +11,5 @@
   - alert:
     - paragraph: A program an earlier setup started is still running. Clawtrate left that attempt’s files where they are.
   - button "Try again"
+  - button "Get help"
   - paragraph: Setting up OpenClaw
