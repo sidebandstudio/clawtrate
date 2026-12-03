@@ -4961,7 +4961,7 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-243 F-260 F-283: on iPhone, paired with write, touching and holding a message offers Reply, React, Copy and Select Text; Copy copies it, a reaction shows as a badge under it and goes when pressed again, a reply names the message above the composer and then above the reply, and Select Text's Add to Chat quotes it in the composer, sent as a block quote", async ({
+  it("F-067 F-243 F-260 F-283: on iPhone, a reply opens its thread from the quote and the parent's reply count, and holding a message can reply, react, copy or add selected text to the composer", async ({
     annotate,
   }) => {
     await firstRun("marlow", annotate);
@@ -5108,6 +5108,31 @@ describe("the iOS app", () => {
       });
       expect(answered.sent.__openclaw?.replyToId).toBe(answered.target.__openclaw?.id);
       await shoot("held-replied");
+
+      await steps("held-open-thread", [
+        tap({ id: "reply-quote" }),
+        waitFor({ id: "thread-close" }, 10_000),
+        see({ text: lit(answer) }),
+        waitFor({ id: "thread-reply", text: lit(reply) }, 60_000),
+        notSee({ text: lit(code) }),
+      ]);
+      await shoot("held-thread");
+      await steps("held-thread-from-parent", [
+        // Dismiss the native page sheet by its header, then open it again at the parent.
+        { swipe: { start: "50%,12%", end: "50%,85%", duration: 400 } },
+        waitGone({ id: "thread-close" }, 10_000),
+        scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+        still,
+        tap({ id: "thread-count-link" }),
+        waitFor({ id: "thread-write" }, 10_000),
+        see({ text: lit(answer) }),
+        see({ id: "thread-reply", text: lit(reply) }),
+        tap({ id: "thread-write" }),
+        waitFor({ id: "reply-clear" }, 10_000),
+        see({ text: `Replying to Marlow: ${lit(answer)}` }),
+        tap({ id: "reply-clear" }),
+        waitGone({ id: "reply-bar" }, 10_000),
+      ]);
 
       // Select Text: the text to select, and Add to Chat puts it in the composer as a quote,
       // sent as a block quote.
