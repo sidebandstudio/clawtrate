@@ -540,6 +540,24 @@ export const MAX_MARKDOWN_NESTING = 32;
 /** The most pixels of one picture inside a PDF that pdf.js decodes: a larger one is left out. */
 export const MAX_PDF_IMAGE_PIXELS = 4_194_304;
 /**
+ * The most characters of two handed-over text files compared line by line, both together: past
+ * them they are not compared, and one sentence says so (F-638).
+ */
+export const MAX_COMPARE_CHARS = 262_144;
+/** The most lines of two handed-over text files compared line by line, both together. */
+export const MAX_COMPARE_LINES = 5_000;
+/**
+ * The most steps comparing two handed-over text files may take, their lines and the words inside
+ * changed lines together: past them the comparison stops, and one sentence says the files are too
+ * different to compare.
+ */
+export const MAX_COMPARE_WORK = 2_000_000;
+/**
+ * The most pieces of changed lines a comparison draws word by word, all its lines together:
+ * past them a changed line is marked whole, and one sentence says so (F-638).
+ */
+export const MAX_COMPARE_MARKS = 2_000;
+/**
  * The most characters of a PDF's text a search in it keeps, all its pages together: past them no
  * more pages are read, and the search says which pages it covers.
  */
@@ -564,12 +582,40 @@ export const MAX_PDF_TEXT_CHARS = 262_144;
  * being read are drawn smaller, then let go; the one being read never is.
  */
 export const MAX_PDF_DRAWN_PIXELS = 16_777_216;
+/**
+ * The most characters of one category label a chart of a table keeps (F-640): a longer one is cut
+ * with an ellipsis, and is whole in the chart's inspection and its text alternative.
+ */
+export const MAX_CHART_LABEL_CHARS = 64;
+/** The most values a chart of a table draws, all its series together: past them, fewer rows. */
+export const MAX_CHART_POINTS = 1_000;
+/** The most rows of a table a chart draws; past them one sentence says how many more there are. */
+export const MAX_CHART_ROWS = 500;
+/** The most columns of numbers one chart of a table draws, each a series. */
+export const MAX_CHART_SERIES = 4;
 /** The most rows of a table file (CSV, TSV) the pane draws, its first row among them. */
 export const MAX_TABLE_ROWS = 500;
 /** The most columns of a table file the pane draws: past them it says how many of how many. */
 export const MAX_TABLE_COLUMNS = 50;
 /** The most cells one copy from a table takes, a range or the rows shown: past them nothing is copied. */
 export const MAX_COPY_CELLS = 50_000;
+/**
+ * The longest clean HTML form one copy from rendered Markdown or a table carries beside its text,
+ * in characters: past it, the copy is its plain text alone.
+ */
+export const MAX_COPY_HTML_CHARS = 1_048_576;
+/**
+ * How long the worker that builds a Markdown file's clean form for the head's Copy may take, in
+ * milliseconds: past it, the file copies as its text alone.
+ */
+export const MAX_COPY_FORM_MS = 5_000;
+/**
+ * How long building a selection's or a table's cells' clean form may take on the page's thread, in
+ * milliseconds: past it, the copy is its text alone.
+ */
+export const MAX_COPY_BUILD_MS = 25;
+/** The most nodes a selection's clean form is built from, counted before it is copied. */
+export const MAX_COPY_FORM_NODES = 10_000;
 /** The deepest nesting of a handed-over JSON file the pane formats; deeper, it shows its source. */
 export const MAX_JSON_NESTING = 64;
 /** The most of a task's handed-over files the Files tab lists ("Sent in chat"), newest first. */
@@ -619,6 +665,11 @@ export const MAX_XLSX_MERGES = 1_000;
 // What the pane draws of a presentation a bot handed over (F-652), through the same readers.
 /** The most slides of a presentation the pane draws: past them it says how many of how many. */
 export const MAX_PPTX_SLIDES = 200;
+/**
+ * The most slide thumbnails a presentation's strip of slides draws at once (F-652): those near the
+ * strip's view; the rest are numbered boxes until scrolled near. Never a second whole deck.
+ */
+export const MAX_PPTX_THUMBS = 12;
 /** The most shapes the pane draws of one slide, its groups' included. */
 export const MAX_PPTX_SHAPES = 500;
 /** The most characters of text the pane draws of a presentation. */
@@ -627,6 +678,33 @@ export const MAX_PPTX_CHARS = 1_048_576;
 export const MAX_PPTX_PICTURES = 100;
 /** The deepest groups of shapes nest in what the pane draws of a slide. */
 export const MAX_PPTX_GROUP_NESTING = 8;
+
+// Diagrams written in Markdown (F-639): a fenced `mermaid` block, drawn by the app's own reader in
+// a worker. Past a bound, a block shows its source with one sentence that says so.
+/** The longest a diagram's source may be, in characters. */
+export const MAX_MERMAID_SOURCE_CHARS = 10_000;
+/** The most diagrams drawn in one document or message; later ones show their source. */
+export const MAX_MERMAID_DIAGRAMS = 10;
+/** The most participants a sequence diagram may have. */
+export const MAX_MERMAID_PARTICIPANTS = 30;
+/** The most messages and notes a sequence diagram may have, all its blocks' included. */
+export const MAX_MERMAID_MESSAGES = 300;
+/** The most nodes a flowchart may have. */
+export const MAX_MERMAID_NODES = 100;
+/** The most edges a flowchart may have, each edge of a chain or a fan (`A --> B & C`) one. */
+export const MAX_MERMAID_EDGES = 200;
+/** The most slices a pie chart may have: as many as its colours tell apart. */
+export const MAX_MERMAID_SLICES = 8;
+/** The longest label a pie chart's slice may have, in characters. */
+export const MAX_MERMAID_LABEL_CHARS = 80;
+/** The deepest a diagram's blocks may nest (`loop` inside `alt` inside `par`…). */
+export const MAX_MERMAID_NESTING = 8;
+/** The longest picture a diagram's worker may hand the page, in characters of SVG. */
+export const MAX_MERMAID_SVG_CHARS = 1_000_000;
+/** The widest and the tallest picture a diagram's worker may draw, in pixels. */
+export const MAX_MERMAID_PICTURE_PX = 20_000;
+/** How long a diagram's drawing may take, in milliseconds: past it, it shows its source. */
+export const MAX_MERMAID_READ_MS = 3_000;
 
 /** How long a Word document's read may take, in milliseconds: past it, it shows no preview. */
 export const MAX_DOCX_READ_MS = 20_000;

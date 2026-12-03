@@ -10,4 +10,5 @@
   - alert:
     - paragraph: The one-time code didn't work. Clawtrate makes a new one when you try again.
   - button "Try again"
+  - button "Get help"
   - paragraph: Connecting

@@ -185,6 +185,15 @@ export function drawPage(
   return { done: task.promise, cancel: () => task.cancel() };
 }
 
+type TextItem = { str?: string; hasEOL?: boolean };
+
+/** A page's text as copying gives it, in characters: its pieces and a line break at each line end. */
+export function copiedChars(items: readonly TextItem[]): number {
+  let chars = 0;
+  for (const item of items) chars += (item.str?.length ?? 0) + (item.hasEOL ? 1 : 0);
+  return chars;
+}
+
 /** What reading a page's text gave: its items and styles as pdf.js's layer takes them, and
  * whether it was cut at `MAX_PDF_TEXT_ITEMS` or `MAX_PDF_TEXT_CHARS`. */
 export type PageText = {
@@ -300,10 +309,7 @@ export function drawText(
     await written.render();
     for (const named of container.querySelectorAll("[id]")) named.removeAttribute("id");
     // Its characters, for the text a selection may hold across pages.
-    let chars = 0;
-    for (const item of text.content.items as Array<{ str?: string }>)
-      chars += item.str?.length ?? 0;
-    return { cut: text.cut, chars };
+    return { cut: text.cut, chars: copiedChars(text.content.items as TextItem[]) };
   })();
   return {
     done,

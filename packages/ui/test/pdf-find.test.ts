@@ -166,6 +166,38 @@ describe("#1370 F-307: Find searches every page of a PDF", () => {
     expect(again.covered).toBe(2);
   });
 
+  it("F-307: a page read again before the cut that doesn't fit is left out alone and said so; the cut stays, and the pages kept are still searched", async () => {
+    let fail = true;
+    const texts = ["z".repeat(70), "ridge ".repeat(6) + "ridge", "c".repeat(200)];
+    const read = (page: number): PageRead => ({
+      done:
+        page === 0 && fail
+          ? Promise.reject(new Error("unreadable"))
+          : Promise.resolve({ text: texts[page]!, cut: false }),
+      cancel: () => {},
+    });
+    // Page 1 can't be read, page 2 is kept with its seven matches, page 3 is past the budget.
+    const search = new PdfSearch(3, read, 100);
+    const first = await settled(search, "ridge");
+    expect(first.matches).toHaveLength(7);
+    expect(first.covered).toBe(2);
+    // Page 1 can be read now, but doesn't fit beside page 2: it is left out, said so, and page 2
+    // is still searched, now and after.
+    fail = false;
+    for (const query of ["ridge", "ridge"]) {
+      const again = await settled(search, query);
+      expect(again.matches).toHaveLength(7);
+      expect(again.leftOut).toEqual([1]);
+      expect(again.covered).toBe(2);
+      expect(searchNote(again)).toBe(
+        "Page 1 is past the text Clawtrate reads of a document, so it isn't searched. The search covers pages 1 to 2 of 3: the rest is past the text Clawtrate reads of a document.",
+      );
+    }
+    expect(searchCount({ ...first, matches: [], unread: [], leftOut: [1] }, 0)).toBe(
+      "No matches in the pages read",
+    );
+  });
+
   it("F-307: the marks are found for the query the search matched: trimmed, its spaces one", () => {
     expect(searchedQuery("  ridge   top ")).toBe("ridge top");
     expect(searchedQuery("ridge\ttop")).toBe("ridge top");
@@ -234,6 +266,7 @@ describe("#1370 F-307: the head folds its actions into More, least used first", 
     expect(Object.keys(FOLD_ORDER)).toEqual([
       "copy",
       "download",
+      "compare",
       "outline",
       "find",
       "page",

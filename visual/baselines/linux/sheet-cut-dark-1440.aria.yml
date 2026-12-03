@@ -111,6 +111,9 @@
     - button "Next file"
     - paragraph: This preview shows the first 499 of 639 rows, the most it shows; Download gives the whole file.
     - textbox "Filter rows"
+    - tablist "See as":
+      - tab "Table" [selected]
+      - tab "Chart"
     - status: 499 rows shown
     - button "Copy table"
     - grid "gauge-log.xlsx":

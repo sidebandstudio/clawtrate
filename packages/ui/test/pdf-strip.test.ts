@@ -65,5 +65,11 @@ describe("#1370 F-307: the strip of pages in the whole window", () => {
     const drawn = near.filter((page) => (plan.get(page) ?? 0) > 0);
     expect(Math.min(...drawn)).toBeGreaterThan(30);
     expect(Math.max(...drawn)).toBeLessThan(70);
+    // A very tall page at a pixel ratio of 4, the page being read: never past the whole budget.
+    const tall = [thumbBox({ width: 612, height: 8_500 }, 612)];
+    const asked = (tall[0]!.width + 1) * (tall[0]!.height + 1) * 16;
+    expect(asked).toBeGreaterThan(MAX_PDF_THUMB_PIXELS);
+    const alone = thumbPlan([0], 0, tall, 4, MAX_PDF_THUMB_PIXELS, MAX_CANVAS_PIXELS);
+    expect(alone.get(0)).toBe(MAX_PDF_THUMB_PIXELS);
   });
 });

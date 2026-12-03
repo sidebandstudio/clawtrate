@@ -85,27 +85,30 @@
     - text: File 7 of 10
     - button "Next file"
     - list "rota-briefing.pptx, 3 slides":
-      - listitem "Slide 1 of 3":
-        - paragraph:
-          - strong: Crew rota for June
-        - paragraph: North and south crews
-      - listitem "Slide 2 of 3":
-        - paragraph:
-          - strong: Saturdays
-        - paragraph: "• 7 June: north crew, the bridge"
-        - paragraph: "• 14 June: south crew, the sign"
-        - paragraph: "• 21 June: north crew, the old mill path"
-      - listitem "Slide 3 of 3":
-        - paragraph:
-          - strong: Bring
-        - paragraph: • Gloves
-        - paragraph: • Water
-        - paragraph: • A rain shell
-        - paragraph: • Saw and drill
-        - paragraph: • Screws
-        - paragraph: – Ask for the long ones
-    - text: Slide
-    - textbox "Slide of 3": "1"
+      - listitem:
+        - group "Slide 1 of 3":
+          - paragraph:
+            - strong: Crew rota for June
+          - paragraph: North and south crews
+      - listitem:
+        - group "Slide 2 of 3":
+          - paragraph:
+            - strong: Saturdays
+          - paragraph: "• 7 June: north crew, the bridge"
+          - paragraph: "• 14 June: south crew, the sign"
+          - paragraph: "• 21 June: north crew, the old mill path"
+      - listitem:
+        - group "Slide 3 of 3":
+          - paragraph:
+            - strong: Bring
+          - paragraph: • Gloves
+          - paragraph: • Water
+          - paragraph: • A rain shell
+          - paragraph: • Saw and drill
+          - paragraph: • Screws
+          - paragraph: – Ask for the long ones
+    - button "Slides"
+    - textbox "Go to slide": "1"
     - text: of 3
   - status
 - status

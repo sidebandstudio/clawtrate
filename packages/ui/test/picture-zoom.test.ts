@@ -9,6 +9,7 @@ import {
   fitted,
   PAN_STEP,
   stepScale,
+  tallStart,
   toggleActual,
   zoomAt,
   zoomedFrame,
@@ -146,6 +147,16 @@ describe("a picture's zoom", () => {
     expect(zoomedFrame(fit, wide, 0.3, 600)).toEqual({ width: 400, height: 300 });
     // A pane shorter than the fitted picture leaves it its fitted height.
     expect(zoomedFrame(fit, wide, 1, 100)).toEqual({ width: 400, height: 250 });
+  });
+
+  it("F-652: a wide slide in a tall frame opens filling its height from its left edge; in a wide frame, at fit", () => {
+    const slide = { width: 1920, height: 1080 };
+    const phone = { width: 358, height: 760 };
+    const tall = zoomLimits(slide, phone);
+    expect(tallStart(slide, phone, tall)).toEqual({ scale: 760 / 1080, x: 0, y: 0 });
+    // A desktop window: filling its height is barely larger than fitting the slide whole.
+    const desktop = { width: 1408, height: 820 };
+    expect(tallStart(slide, desktop, zoomLimits(slide, desktop))).toBeNull();
   });
 
   it("F-117: a wheel's turn counts in pixels whether it comes in pixels, lines or pages", () => {

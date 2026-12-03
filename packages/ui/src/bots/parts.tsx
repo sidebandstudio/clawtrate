@@ -8,7 +8,7 @@ import {
   type ConnectionState,
   type HostInfo,
 } from "@clawtrate/core";
-import { JOB_EXAMPLE, jobGiven } from "./setup-ask.ts";
+import { JOB_EXAMPLE, JOB_PROMPT, jobGiven } from "./setup-ask.ts";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useCommand } from "../bridge.tsx";
 import { copyText } from "../clipboard.ts";
@@ -613,7 +613,7 @@ export function JobField({
   return (
     <>
       <label className="b-field">
-        <span>What is it for?</span>
+        <span>{JOB_PROMPT}</span>
         <textarea
           className="input b-job"
           rows={2}

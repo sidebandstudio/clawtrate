@@ -9,7 +9,8 @@
 
 import type { ConnectionError } from "@clawtrate/core";
 import { canWrite } from "../../../packages/ui/src/access.ts";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { createSetupAsks } from "./setup-asks.ts";
+import { useCallback, useEffect, useReducer, useState, useSyncExternalStore } from "react";
 import {
   ActivityIndicator,
   AppState,
@@ -71,7 +72,14 @@ import { usePhoneReads } from "./reads.ts";
 import { RuntimeContext, startRuntime, useClawtrateState, useRuntime } from "./runtime.ts";
 import { setupWindowInsets, type SetupCodeProblem, type SetupCodeSource } from "./setup-code.ts";
 import { useSwitcherProbe } from "./switcher-probe.ts";
-import { S, ThemeContext, themeFor, useTheme } from "./theme/index.ts";
+import {
+  S,
+  ThemeContext,
+  themeFor,
+  useBubbleChoice,
+  useTheme,
+  type BubblePreference,
+} from "./theme/index.ts";
 import { useWindowShape, WindowShapeProvider } from "./window-shape.tsx";
 
 /** A clock for the rows' relative times: once a minute is enough. */
@@ -84,9 +92,9 @@ function useMinuteClock(): number {
   return now;
 }
 
-function Screens() {
+function Screens({ appearance }: { appearance: BubblePreference }) {
   const state = useClawtrateState();
-  const { gateways, reads, setupCodes } = useRuntime();
+  const { client, gateways, reads, send, setupCodes } = useRuntime();
   const entries = useSyncExternalStore(gateways.store.subscribe, gateways.store.entries);
   const gatewayStatus = useGatewayStatus();
   const [adding, setAdding] = useState(false);
@@ -102,6 +110,13 @@ function Screens() {
   const [codeProblem, setCodeProblem] = useState<SetupCodeProblem | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [newBotOpen, setNewBotOpen] = useState(false);
+  const [, updateSetup] = useReducer((version: number) => version + 1, 0);
+  const [setupAsks] = useState(() => createSetupAsks(() => client.store.get(), send, updateSetup));
+  useEffect(() => {
+    // Observe a removal even if React renders only after the ID has been reused.
+    setupAsks.reconcile();
+    return client.store.subscribe(setupAsks.reconcile);
+  }, [client, setupAsks]);
   const botDraft = useNewBotDraft(state.connection.gatewayId);
   const settingsInBar = useVerticalBar(settingsOpen);
   const [mismatch, setMismatch] = useState<ConnectionError | null>(null);
@@ -649,6 +664,7 @@ function Screens() {
         at={searchAt?.key === task.key ? searchAt : null}
         arrive={arrive?.key === task.key ? arrive : null}
         onOpenTask={openFromMessage}
+        setupAsk={setupAsks.forTask(task, state)}
         onTasks={
           task.isMain && !split
             ? () => {
@@ -734,7 +750,7 @@ function Screens() {
               stamp={profile}
               left={chatLeft}
               reader={readProfile}
-              visible={profileVisible}
+              visible={profileVisible && !settingsOpen && !newBotOpen}
               preview={split ? <NoChat /> : profile.fromHome ? home : botTasks(profileBot, null)}
               {...(profile.fromHome ? { backLabel: TASK_WORDS.back } : {})}
               onBack={() => setRoute(back({ ...profile, page: "overview" }))}
@@ -829,14 +845,16 @@ function Screens() {
           state={state}
           draftState={botDraft}
           onClose={() => setNewBotOpen(false)}
-          onCreated={(botId) => {
+          onCreated={(botId, ask) => {
             setNewBotOpen(false);
+            setupAsks.created(botId, ask);
             openBot(botId);
           }}
         />
       )}
       {show.list === "home" && (
         <Settings
+          appearance={appearance}
           state={state}
           now={now}
           visible={settingsOpen}
@@ -855,14 +873,15 @@ export function App({ switcherProbePort }: { switcherProbePort?: number }) {
   useSwitcherProbe(switcherProbePort);
   const [runtime] = useState(startRuntime);
   const scheme = useColorScheme();
-  const theme = themeFor(scheme);
+  const appearance = useBubbleChoice(READS_STORE);
+  const theme = themeFor(scheme, appearance.bubbles);
   return (
     <RuntimeContext.Provider value={runtime}>
       <ThemeContext.Provider value={theme}>
         <SafeAreaProvider>
           <StatusBar barStyle={theme.scheme === "dark" ? "light-content" : "dark-content"} />
           <WindowShapeProvider>
-            <Screens />
+            <Screens appearance={appearance} />
           </WindowShapeProvider>
         </SafeAreaProvider>
       </ThemeContext.Provider>

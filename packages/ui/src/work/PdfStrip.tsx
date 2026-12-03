@@ -79,12 +79,23 @@ export function PdfStrip({
     const to = stripKey(event, current, sizes.length);
     if (to === null) return;
     event.preventDefault();
+    // Focus waits for the page to change; at an end nothing changes, and nothing waits.
+    if (to === current) return;
     focusNext.current = to;
     onGo(to);
   };
 
   return (
-    <nav className="pdf-strip" aria-label="Pages" data-testid="pdf-strip">
+    <nav
+      className="pdf-strip"
+      aria-label="Pages"
+      data-testid="pdf-strip"
+      onBlur={(event) => {
+        // Focus left the strip: a page change after it never brings focus back here.
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+          focusNext.current = null;
+      }}
+    >
       <div className="pdf-strip-scroll" ref={scrollRef}>
         <ol className="pdf-strip-pages" onKeyDown={onKeyDown}>
           {boxes.map((box, page) => (

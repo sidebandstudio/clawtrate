@@ -3,6 +3,10 @@
 import { describe, expect, it } from "vitest";
 import { goesUnmarked } from "../src/send-marker.ts";
 import {
+  cellsWhere,
+  headingWhere,
+  MAX_QUOTE_HEADING_CHARS,
+  slidesWhere,
   firstWords,
   linesWhere,
   MAX_QUOTE_CHARS,
@@ -166,5 +170,110 @@ describe("the form a passage is sent in", () => {
       quotes: [],
       words: "/skill summarize\n\nWhy?",
     });
+  });
+});
+
+describe("where a table's cells are", () => {
+  it("names the file's own rows only in the file's order, and says how many as shown otherwise", () => {
+    expect(cellsWhere({ rows: { first: 3, last: 3 } })).toBe("row 3");
+    expect(cellsWhere({ rows: { first: 3, last: 5 } })).toBe("rows 3–5");
+    const shown = { count: 3, filtered: false, sorted: false };
+    expect(cellsWhere({ rows: shown })).toBe("3 rows");
+    expect(cellsWhere({ rows: { ...shown, count: 1 } })).toBe("1 row");
+    expect(cellsWhere({ rows: { ...shown, filtered: true } })).toBe("3 rows as shown, filtered");
+    expect(cellsWhere({ rows: { ...shown, sorted: true } })).toBe("3 rows as shown, sorted");
+    expect(cellsWhere({ rows: { ...shown, filtered: true, sorted: true } })).toBe(
+      "3 rows as shown, filtered and sorted",
+    );
+  });
+
+  it("names a sheet first, on one line, without what would end the place, and bounded", () => {
+    const rows = { count: 2, filtered: false, sorted: false };
+    expect(cellsWhere({ sheet: "Q3 totals", rows })).toBe("sheet Q3 totals, 2 rows");
+    expect(cellsWhere({ sheet: ' Trail, "north":\nline\u0007 ', rows })).toBe(
+      "sheet Trail north line, 2 rows",
+    );
+    expect(cellsWhere({ sheet: "x".repeat(40), rows })).toBe(`sheet ${"x".repeat(31)}, 2 rows`);
+    // A name of nothing but what is taken out names no sheet.
+    expect(cellsWhere({ sheet: ' ,:" ', rows })).toBe("2 rows");
+  });
+
+  it("is read back from the message in every form it takes", () => {
+    for (const where of [
+      cellsWhere({ rows: { first: 2, last: 2 } }),
+      cellsWhere({ rows: { first: 2, last: 9 } }),
+      cellsWhere({ sheet: "Trail log", rows: { count: 1, filtered: false, sorted: false } }),
+      cellsWhere({ sheet: "Trail log", rows: { count: 4, filtered: true, sorted: true } }),
+      cellsWhere({ rows: { count: 4, filtered: false, sorted: true } }),
+    ]) {
+      const quote: Quote = { title: "trail-log.csv", where, text: "Day\tMiles\n1\t12", cut: true };
+      expect(splitQuotes(quotedMessage([quote], "Which day?")), where).toEqual({
+        command: "",
+        quotes: [quote],
+        words: "Which day?",
+      });
+    }
+    // A place in no form a passage is written in is words.
+    const text = '> Quoting "trail-log.csv", sheet a, b, rows 1–2:\n> Day';
+    expect(splitQuotes(text).quotes).toEqual([]);
+  });
+});
+
+describe("where a passage of a presentation or a Word document is", () => {
+  it("#1370: names a slide, the notes of a slide, and the slides a passage runs across, in the deck's own count", () => {
+    expect(slidesWhere(3, 3)).toBe("slide 3");
+    expect(slidesWhere(3, 3, true)).toBe("notes of slide 3");
+    expect(slidesWhere(3, 4)).toBe("slides 3–4");
+    // Across two slides' notes, both slides are named.
+    expect(slidesWhere(3, 4, true)).toBe("slides 3–4");
+    // A deck cut at its 200th slide still counts as the deck does.
+    expect(slidesWhere(200, 200)).toBe("slide 200");
+  });
+
+  it("#1370: names the heading over a passage in its own words, says when it is in a table, and names nothing without a heading", () => {
+    expect(headingWhere("Costs")).toBe("under Costs");
+    expect(headingWhere("Costs", true)).toBe("in a table under Costs");
+    expect(headingWhere(null)).toBeNull();
+    expect(headingWhere("  \n ")).toBeNull();
+    expect(headingWhere(null, true)).toBe("in a table");
+    // On one line.
+    expect(headingWhere("What we\nfound\t now")).toBe("under What we found now");
+  });
+
+  it("#1370: cuts a long heading to its bound, and shows a character that turns direction as its code", () => {
+    const long = `Bridge at the fern gully: ${"its boards, rail and footings ".repeat(4)}`;
+    const where = headingWhere(long)!;
+    expect(where.startsWith("under Bridge at the fern gully: its boards")).toBe(true);
+    expect(where.endsWith("…")).toBe(true);
+    expect(where.length).toBe("under ".length + MAX_QUOTE_HEADING_CHARS);
+    expect(headingWhere("Bridge \u202eB2\u202c")).toBe("under Bridge ⟨U+202E⟩B2⟨U+202C⟩");
+    expect(headingWhere("Say \u2067hi\u2069")).toBe("under Say ⟨U+2067⟩hi⟨U+2069⟩");
+  });
+
+  it("#1370: is read back from the message in every form, a heading's double quotes and colons included", () => {
+    for (const where of [
+      slidesWhere(3, 3),
+      slidesWhere(3, 3, true),
+      slidesWhere(3, 4),
+      headingWhere("Costs")!,
+      headingWhere("Costs", true)!,
+      headingWhere(null, true)!,
+      headingWhere('Say "hi": then go:')!,
+    ]) {
+      const quote: Quote = { title: "trail-report.docx", where, text: "Boards\t2", cut: false };
+      expect(splitQuotes(quotedMessage([quote], "Why?")), where).toEqual({
+        command: "",
+        quotes: [quote],
+        words: "Why?",
+      });
+    }
+    expect(headingWhere('Say "hi": then go:')).toBe("under Say ”hi”: then go:");
+    // A place in no form a passage is written in is words.
+    for (const text of [
+      '> Quoting "deck.pptx", slide three:\n> Hi',
+      '> Quoting "deck.pptx", notes of slides 3–4:\n> Hi',
+      '> Quoting "report.docx", over Costs:\n> Hi',
+    ])
+      expect(splitQuotes(text).quotes, text).toEqual([]);
   });
 });

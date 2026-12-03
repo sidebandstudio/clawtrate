@@ -8,17 +8,19 @@
 
 .table-filter {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px 10px;
   min-width: 0;
 }
 
 .table-filter-field {
   display: flex;
-  flex: 1;
+  /* Never narrower than its words: where the row has no room, the field takes a row of its own. */
+  flex: 1 1 11em;
   align-items: center;
   gap: 8px;
-  min-width: 0;
+  min-width: min(100%, 11em);
   max-width: 320px;
   height: 34px;
   padding: 0 12px;
@@ -57,6 +59,19 @@
 
 [data-input="touch"] .table-filter-field input {
   font-size: var(--text-lg);
+}
+
+/* Table or Chart, the count and Copy table, kept together; Copy table at the row's end. Where the
+   filter leaves them no room they take the next row, the whole of it. */
+.table-tools {
+  display: flex;
+  /* Never wider than the bar: where its controls don't fit, they wrap within it. */
+  flex: 1 1 auto;
+  max-width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-width: 0;
 }
 
 .table-count {
@@ -141,17 +156,37 @@
   min-width: 0;
 }
 
-/* A range's row has its own place under the table, never over a cell. */
+/* A range's row has its own place under the table, never over a cell, and while the table goes on
+   below the view it is held at the view's foot, on the pane's own colour; the range's last row is
+   brought up clear of it (TableView.tsx). */
 .table-selection {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 4px 12px;
   min-height: 40px;
-  margin-top: 8px;
+  margin-top: 2px;
+  padding: 6px 0;
+  background: var(--bg-pane);
   font-size: var(--text-sm);
   color: var(--text-muted);
+}
+
+/* Held at the foot, the bar stands on the pane's padding: the strip under it is the pane's colour
+   too, so no row shows through below it. */
+.table-selection::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  height: 24px;
+  background: var(--bg-pane);
+  pointer-events: none;
 }
 
 .table-selection span {
@@ -168,11 +203,12 @@
   margin-left: auto;
 }
 
-/* The choices open beside the button, over the filter row and what is above it, never the cells. */
+/* The choices open above the button, its right edge on the button's, over the filter row and what
+   is above it: never over the cells, and within the pane at any width. */
 .table-copy-menu {
   position: absolute;
-  bottom: 0;
-  right: calc(100% + 6px);
+  bottom: calc(100% + 6px);
+  right: 0;
   z-index: 20;
   min-width: 220px;
 }
@@ -210,4 +246,253 @@
 
 .table-reader .artifact-table {
   scroll-padding: 48px 68px 0;
+}
+
+/* A table seen as a chart (F-640, TableChart.tsx): its choices in one row over it, then the chart
+   on the table's own surface. Series are told apart by colour and by a pattern (bars) or a marker
+   (a line); the text keeps the text colours, never a series colour. */
+.table-seen {
+  flex: none;
+}
+
+.table-chart {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.chart-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.seg button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.chart-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.chart-pick select {
+  max-width: 14em;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-bubble);
+  color: var(--text);
+  font: inherit;
+}
+
+.chart-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.chart-value {
+  max-width: 14em;
+  height: 28px;
+  padding: 0 10px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.chart-value[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--bg-selected);
+  color: var(--text);
+}
+
+.chart-value:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.chart-area {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.chart-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.chart-legend li span,
+.chart-unit {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chart-legend li svg {
+  flex: none;
+}
+
+.chart-unit {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.chart-box {
+  position: relative;
+  min-width: 0;
+  padding: 8px 0;
+  border-radius: var(--radius-md);
+  background: var(--bg-bubble);
+}
+
+.chart-box:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+
+.chart-svg {
+  display: block;
+  overflow: visible;
+}
+
+.chart-grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.chart-zero {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.chart-tick {
+  fill: var(--text-faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-fill-1 {
+  fill: var(--chart-1);
+}
+
+.chart-fill-2 {
+  fill: var(--chart-2);
+}
+
+.chart-fill-3 {
+  fill: var(--chart-3);
+}
+
+.chart-fill-4 {
+  fill: var(--chart-4);
+}
+
+.chart-hatch {
+  stroke: var(--bg-bubble);
+  stroke-width: 1.6;
+}
+
+.chart-dot {
+  fill: var(--bg-bubble);
+}
+
+.chart-on {
+  stroke: var(--text);
+  stroke-width: 1.5;
+}
+
+.chart-s1 {
+  color: var(--chart-1);
+}
+
+.chart-s2 {
+  color: var(--chart-2);
+}
+
+.chart-s3 {
+  color: var(--chart-3);
+}
+
+.chart-s4 {
+  color: var(--chart-4);
+}
+
+.chart-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.chart-s1 :is(circle, rect, polygon),
+.chart-s2 :is(circle, rect, polygon),
+.chart-s3 :is(circle, rect, polygon),
+.chart-s4 :is(circle, rect, polygon) {
+  fill: currentColor;
+  stroke: var(--bg-bubble);
+  stroke-width: 1.5;
+}
+
+.chart-rule {
+  stroke: var(--text-faint);
+  stroke-dasharray: 3 3;
+}
+
+.chart-tip {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 220px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.chart-tip strong {
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.chart-none {
+  margin: 0;
 }

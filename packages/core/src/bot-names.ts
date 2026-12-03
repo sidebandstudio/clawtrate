@@ -6,7 +6,7 @@
 // which takes precedence over the file, so the edit changes nothing a person
 // sees. After each finished run of a bot whose task is open, Clawtrate reads
 // that one file. When its name line differs from the bot's name, one device
-// renames the bot with `agents.update`, keeps the name before in the record of
+// renames the bot (`bot-name-write.ts`), keeps the name before in the record of
 // changes on the gateway (`users.prefs`, `NAME_RECORD_KEY`), and the
 // conversation says what happened, with Undo. Whose ask it was is judged
 // silently: the line says the person's only when the run shows it, and Undo
@@ -20,6 +20,15 @@
 // keeps Clawtrate's own writers to one at a time; a writer outside Clawtrate
 // isn't held by it.
 
+import {
+  fileName,
+  fileRead,
+  IDENTITY_FILE,
+  settingsEntry,
+  writeName,
+  type NameWriteRefusal,
+  type NameWriteResult,
+} from "./bot-name-write.ts";
 import { sha256Hex, utf8Bytes } from "./bytes.ts";
 import { utf8Length } from "./encoding.ts";
 import type { KeyValueStore } from "./host.ts";
@@ -92,7 +101,7 @@ export const MAX_LEGACY_KEY_CHARS = 2 * 1_024 + 1;
 export const MAX_LEGACY_DECLINES = 64;
 
 const PLACEHOLDERS = new Set(["not set yet", "pick something you like"]);
-/** A picture `agents.update` copied into IDENTITY.md from the config (R38). */
+/** A picture an earlier rename's `agents.update` copied into IDENTITY.md from the config (R38). */
 const PICTURE_LINE = /^- Avatar: data:[^\n]*(\n|$)/gm;
 /**
  * The tools whose result is no outside content: asking the person, a progress card, and handing
@@ -379,9 +388,17 @@ export type NameDecline = { bot: string; name: string; file: string; at: number 
 
 /**
  * One writer's hold on a bot's name: a rename or an Undo (`undo`) of the change `run` names, by
- * the operation `op`, taken at `at`. Fresh for `CLAIM_EXPIRY_MS`.
+ * the operation `op`, taken at `at`. Fresh for `CLAIM_EXPIRY_MS`. `step` as a change's: how far a
+ * write of the file and then the settings got; absent in a claim of an earlier build's.
  */
-export type NameClaim = { bot: string; op: string; run: string; at: number; undo?: true };
+export type NameClaim = {
+  bot: string;
+  op: string;
+  run: string;
+  at: number;
+  undo?: true;
+  step?: "file" | "settings";
+};
 
 /** A record as the gateway holds it, checked entry by entry: anything malformed is dropped. */
 export type NameRecord = {
@@ -410,6 +427,8 @@ const isTime = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 8.64e15;
 const SOURCES = new Set(["web", "file", "conversation", "tool", "attachment"]);
 const WHOSE = new Set(["person", "bot", "file"]);
+const isStep = (value: unknown): value is "file" | "settings" =>
+  value === "file" || value === "settings";
 
 /**
  * The record read from `users.prefs`, believed only as far as each entry passes the checks a new
@@ -430,7 +449,7 @@ export function parseNameRecord(raw: unknown, now: number): NameRecord {
     if (!isPlainName(entry.from) || !isPlainName(entry.to) || entry.from === entry.to) continue;
     if (!recent(entry.at) || !isTag(entry.run) || !isTag(entry.file)) continue;
     if (typeof entry.whose !== "string" || !WHOSE.has(entry.whose)) continue;
-    const { done, undone, source } = entry;
+    const { done, undone, source, step } = entry;
     if (done !== undefined && !isTime(done)) continue;
     if (undone !== undefined && !isTime(undone)) continue;
     changes.push({
@@ -445,6 +464,7 @@ export function parseNameRecord(raw: unknown, now: number): NameRecord {
       file: entry.file,
       ...(done === undefined ? {} : { done }),
       ...(undone === undefined ? {} : { undone }),
+      ...(isStep(step) ? { step } : {}),
     });
   }
   const declined: NameDecline[] = [];
@@ -478,6 +498,7 @@ export function parseNameRecord(raw: unknown, now: number): NameRecord {
         run: entry.run,
         at: entry.at,
         ...(entry.undo === true ? { undo: true as const } : {}),
+        ...(isStep(entry.step) ? { step: entry.step } : {}),
       });
   return { rev, changes, declined, counts, claims };
 }
@@ -559,16 +580,29 @@ export function canUndoName(
 
 /**
  * Whether a change landed, as far as Clawtrate can tell: marked done, or its bot's latest change
- * while the bot has its name (a rename whose mark couldn't be written).
+ * while the bot has its name (a rename whose mark couldn't be written). The bot list shows only
+ * the settings: a rename whose file wasn't known to name it yet (`step: "file"`) landed only once
+ * marked done. A change an earlier build made in one request (no `step`) is read as it was.
  */
 const landed = (
   change: NameRecordChange,
   changes: readonly NameRecordChange[],
-  bots: readonly Bot[],
+  bots: readonly Pick<Bot, "id" | "name">[],
 ) =>
   change.done !== undefined ||
-  (changes.filter((other) => other.bot === change.bot).at(-1)?.run === change.run &&
+  (change.step !== "file" &&
+    changes.filter((other) => other.bot === change.bot).at(-1)?.run === change.run &&
     bots.find((bot) => bot.id === change.bot)?.name === change.to);
+
+/**
+ * A rename half made: its file names the new name, its settings didn't take it, and no claim
+ * holds it any more. Kept in the record, so it is said after a reconnect or a restart too.
+ */
+const halfMade = (change: NameRecordChange, bots: readonly Pick<Bot, "id" | "name">[]) =>
+  change.step === "settings" &&
+  change.done === undefined &&
+  change.undone === undefined &&
+  bots.find((bot) => bot.id === change.bot)?.name === change.from;
 
 /**
  * The changes a bot's settings list: those that landed, or were undone. A claim whose rename was
@@ -614,6 +648,8 @@ export type BotNamesContext = {
   missingScope: (error: unknown) => boolean;
   /** Whether an error is the gateway's own refusal, so nothing was written (`isCertainRefusal`). */
   certainRefusal: (error: unknown) => boolean;
+  /** The gateway takes `expectedWorkspace` on a file save (OpenClaw 2026.11.10 and later). */
+  expectedWorkspace: () => boolean;
   now: () => number;
   /** The wait of a device that didn't send the run before it applies a name (`CLAIM_DELAY_MS`). */
   waitToClaim: () => Promise<void>;
@@ -680,6 +716,108 @@ const RENAME_UNCONFIRMED =
   "Rename was sent, but Clawtrate couldn't read the bot list again, so it isn't confirmed.";
 const UNRECORDED =
   "Clawtrate couldn't save this rename to the gateway's record yet, so its Undo and count may be missing.";
+
+/** What stopped a name's write before anything was written (`writeName`). */
+export function unwrittenWords(reason: Exclude<NameWriteRefusal, "not-file-name">): string {
+  switch (reason) {
+    case "no-entry":
+      return "This bot isn't in the gateway's settings, so it can't be renamed here.";
+    case "no-revision":
+      return "The gateway didn't give its settings' revision, so nothing was sent.";
+    case "busy":
+      return "Clawtrate is reading too many files right now, so nothing was sent.";
+    case "unreadable":
+      return "Clawtrate couldn't read this bot's identity file exactly as it is, so nothing was changed.";
+    case "duplicate":
+      return "This bot's identity file gives its name on more than one line, so Clawtrate didn't change it.";
+    case "unrepresentable":
+      return "The gateway wouldn't read that name back from the bot's identity file, so nothing was changed.";
+    case "file-changed":
+      return "The bot's identity file changed meanwhile, so nothing was changed.";
+    case "settings-changed":
+      return "The gateway's settings changed meanwhile, so nothing was changed.";
+    case "refused":
+      return "The gateway refused, so nothing was changed.";
+  }
+}
+
+/** What a person can do to finish a half-made rename or Undo, by where it was pressed. */
+export type FinishHint = "enter" | "rename" | "undo";
+const FINISH: Record<FinishHint, string> = {
+  enter: "Press Enter to finish.",
+  rename: "Rename it again to finish.",
+  undo: "Press Undo again to finish.",
+};
+
+/**
+ * A half-made rename or Undo: the bot's identity file names `to`, its settings don't. `why` is
+ * what stopped the rest; absent when said from the record after the fact.
+ */
+export function halfWords(
+  to: string,
+  listed: string,
+  hint: FinishHint,
+  why?: "settings-changed" | "refused" | "stopped",
+): string {
+  const cause =
+    why === "settings-changed"
+      ? "the gateway's settings changed meanwhile, so "
+      : why === "refused"
+        ? "the gateway refused the rest, so "
+        : why === "stopped"
+          ? "the connection changed before the rest was sent, so "
+          : "";
+  return `Its identity file names ${to}, but ${cause}the gateway still lists it as ${listed}. ${FINISH[hint]}`;
+}
+
+/** A bot's name in each place, read again after a write: undefined where it couldn't be read. */
+export type NameReadBack = {
+  /** The name the gateway reads in IDENTITY.md; null with none. */
+  file: string | null | undefined;
+  /** The settings' `identity.name` when both name fields agree, else what each holds. */
+  saved: { name: string | null; identity: string | null } | undefined;
+  /** As the bot list shows it; undefined when it couldn't be read or doesn't list the bot. */
+  listed: string | undefined;
+  /** The whole reply's list, for checks against other bots; null when set aside. */
+  bots: readonly Pick<Bot, "id" | "name">[] | null;
+};
+
+/**
+ * Whether every place names `name`; the file too unless `file` is false (a bot's own rename,
+ * which leaves the file to the bot).
+ */
+export const allName = (seen: NameReadBack, name: string, file = true) =>
+  (!file || seen.file === name) &&
+  seen.saved?.name === name &&
+  seen.saved.identity === name &&
+  seen.listed === name;
+
+/** What each place shows, in plain words: no method names. */
+export function whatEachShows(seen: NameReadBack): string {
+  const file =
+    seen.file === undefined
+      ? "its identity file couldn't be read"
+      : seen.file === null
+        ? "its identity file gives no name"
+        : `its identity file names ${seen.file}`;
+  const savedName =
+    seen.saved === undefined
+      ? null
+      : seen.saved.name === seen.saved.identity
+        ? seen.saved.name
+        : (seen.saved.identity ?? seen.saved.name);
+  const saved =
+    seen.saved === undefined
+      ? "its settings couldn't be read"
+      : savedName === null
+        ? "its settings give no name"
+        : `its settings name ${savedName}`;
+  const listed =
+    seen.listed === undefined
+      ? "the bot list couldn't be read"
+      : `the gateway lists it as ${seen.listed}`;
+  return `Now ${file}, ${saved}, and ${listed}.`;
+}
 
 export class BotNames {
   /** Each bot's line, and when it was set here: a later change on the gateway replaces an earlier line. */
@@ -1019,8 +1157,18 @@ export class BotNames {
       whose: origin.whose,
       source: origin.source,
       file: origin.file,
+      // A name typed by hand goes into the file, then the settings: until the file is known to
+      // name it, the bot list alone doesn't say it landed. A bot's own rename never writes its
+      // file (it is held to the file naming it), so its settings are its only write.
+      ...(byHand ? { step: "file" as const } : {}),
     };
-    const claim: NameClaim = { bot: botId, op: opId, run: origin.run, at: change.at };
+    const claim: NameClaim = {
+      bot: botId,
+      op: opId,
+      run: origin.run,
+      at: change.at,
+      ...(byHand ? { step: "file" as const } : {}),
+    };
     line({ status: "renaming" });
     try {
       let sent = false;
@@ -1123,14 +1271,6 @@ export class BotNames {
           await this.release(op, opId, botId, origin.run, claimedAt);
           return stop(clash);
         }
-        // A bot's rename is held to its file once more (`fileStillNames`). A name typed by hand
-        // isn't the file's: it is held to the bot list just read, as far as the gateway allows
-        // (`agents.update` takes no precondition, R24).
-        if (
-          !byHand &&
-          !(await this.fileStillNames(botId, name, bot.name, op, opId, origin, claimedAt, epoch))
-        )
-          return;
         // Nor is a name sent that another bot has taken since.
         if (nameTaken(this.ctx.bots(), botId, name)) {
           await this.release(op, opId, botId, origin.run, claimedAt);
@@ -1141,18 +1281,37 @@ export class BotNames {
         // Typed by hand: held to the connection it was pressed on, checked as the request leaves.
         stillPressed();
         if (!this.current(op) || this.ctx.now() - claimedAt >= CLAIM_SEND_MS) continue;
-        try {
-          await this.ctx.request("agents.update", { agentId: botId, name });
-        } catch (error) {
-          // The gateway refused, so nothing was renamed: the entry and the claim go again.
-          // Otherwise its answer was lost and the rename may have landed: both stay until the
-          // claim expires, and then the bot's name as the gateway lists it says which.
-          if (this.ctx.certainRefusal(error)) {
-            await this.release(op, opId, botId, origin.run, claimedAt);
-            throw error;
+        // A bot's rename is held to its file once more: the name must still be the file's, which
+        // is then left as it is. A name typed by hand goes into the file's Name line.
+        const result = await this.writeHeld(botId, name, bot.name, op, opId, claimedAt, epoch, {
+          heldToFile: !byHand,
+          stepped: byHand,
+          entry: origin.run,
+        }).catch(async (error: unknown) => {
+          // Thrown only before anything was written: the claim and its entry go.
+          await this.release(op, opId, botId, origin.run, claimedAt);
+          throw error;
+        });
+        if (result.kind === "unsent") continue;
+        if (result.kind === "refused") {
+          await this.release(op, opId, botId, origin.run, claimedAt);
+          // Another writer put another name in the file meanwhile: not this rename's. With no
+          // file read free, a bot's own rename gives way too, as every check of its file does.
+          if (result.reason === "not-file-name" || (result.reason === "busy" && !byHand)) {
+            if (epoch === this.epoch) this.giveUp(botId);
+            return;
           }
-          this.ctx.log(`no answer to ${botId}'s rename: ${errorText(error)}`);
+          if (result.reason === "refused" && result.error !== undefined) throw result.error;
+          throw new Error(unwrittenWords(result.reason));
         }
+        if (result.kind === "partial") {
+          // The file has the name, the settings don't: the claim goes, its entry stays, so the
+          // half-made rename is said here and after a restart; nothing is sent again by itself.
+          await this.release(op, opId, botId, origin.run, null);
+          throw new Error(halfWords(name, bot.name, byHand ? "enter" : "rename", result.reason));
+        }
+        if (result.kind === "unknown")
+          this.ctx.log(`no answer to ${botId}'s rename: ${errorText(result.error)}`);
         sent = true;
         // Sent: this device keeps its own copy of what it changed, for its own Undo.
         this.keepApplied({
@@ -1171,15 +1330,26 @@ export class BotNames {
           await this.release(op, opId, botId, origin.run, heldAt);
         throw new Error(NOTHING_SENT);
       }
-      await this.keepPictureOutOfFile(botId, op);
-      // Read back and confirmed only on the connection the rename was sent on (`op`), from the
-      // list that read returned: after a reconnect, or with no list, its claim stays, for the
-      // record to settle by the name the gateway lists.
-      const reread = this.current(op) ? await this.ctx.refreshBots().catch(() => null) : null;
+      // Read back on the connection the rename was sent on (`op`): the file, the saved settings
+      // and the bot list. After a lost answer this is the check: what each shows is said, and
+      // nothing is sent again. After a reconnect, or with no list, its claim stays, for the
+      // record to settle.
+      const seen = this.current(op) ? await this.readBack(botId) : null;
       if (epoch !== this.epoch || !this.current(op)) throw new Error(CONNECTION_CHANGED_AFTER_SEND);
-      if (!reread) throw new Error(RENAME_UNCONFIRMED);
-      if (reread.find((each) => each.id === botId)?.name !== name)
-        throw new Error(`Rename was sent, but the gateway's bot list doesn't show ${name} yet.`);
+      if (!seen || seen.bots === null) throw new Error(RENAME_UNCONFIRMED);
+      // A bot's own rename left its file to the bot: what it holds now isn't this rename's.
+      if (!allName(seen, name, byHand)) {
+        // Saved in the file and the settings, not yet applied: the list follows.
+        if (
+          (!byHand || seen.file === name) &&
+          seen.saved?.name === name &&
+          seen.saved.identity === name
+        )
+          throw new Error(`Rename was sent, but the gateway's bot list doesn't show ${name} yet.`);
+        throw new Error(
+          `Rename was sent, but it doesn't all show yet. ${whatEachShows(seen)} Wait a moment, then look again.`,
+        );
+      }
       // Confirmed by the bot list: marked done and counted, and the claim let go.
       // Settling the record does this for a claim whose rename the bot list shows; counted once.
       const done = this.ctx.now();
@@ -1190,8 +1360,8 @@ export class BotNames {
         // An entry another device settled away while the rename was on its way is written again:
         // the rename landed, so it has its record, its Undo and its count.
         const changes = entry
-          ? record.changes.map((each) => (each === entry ? { ...each, done } : each))
-          : [...record.changes, { ...change, at: claimAt, done }];
+          ? record.changes.map((each) => (each === entry ? doneAt(each, done) : each))
+          : [...record.changes, doneAt({ ...change, at: claimAt }, done)];
         return withCount({ ...record, changes, claims }, botId, dayOf(claimAt));
       }).catch((error: unknown) => {
         this.ctx.log(`could not mark ${botId}'s rename done: ${errorText(error)}`);
@@ -1232,56 +1402,98 @@ export class BotNames {
   }
 
   /**
-   * Holding a bot's rename's claim: its IDENTITY.md read again just before the send. A writer since
-   * the run's end, an older rename's own write of the file included, may have put another name
-   * there; then this name isn't the file's any more, the claim goes and nothing is sent. With no
-   * file read free, nothing is sent either. Whether to send.
+   * Holding a claim (`opId`, taken at `claimedAt` on `op`'s connection): write `name` for the bot
+   * (`writeName`), each write only while that connection, admin, the claim's age, the bot's name
+   * as listed (`was`) and no other bot having `name` still hold. Once the file names it, the record says so for the claim
+   * and, for a rename, its change (`entry`), before the settings are written: `step: "settings"`
+   * when this write put the name in the file, and no step when the file already had it, which
+   * leaves the settings the only write, settled by the bot list as before.
    */
-  private async fileStillNames(
+  private writeHeld(
     botId: string,
     name: string,
     was: string,
     op: RecordOp,
     opId: string,
-    origin: RenameOrigin,
     claimedAt: number,
     epoch: number,
-  ): Promise<boolean> {
-    const reading = this.ctx.takeRead();
-    if (!reading) {
-      await this.release(op, opId, botId, origin.run, claimedAt);
-      // A gateway switched to meanwhile keeps its own line.
-      if (epoch === this.epoch) this.giveUp(botId);
-      return false;
-    }
-    let named: string | null;
-    try {
-      const file = asRecord(
-        asRecord(
-          await this.ctx.request("agents.files.get", { agentId: botId, name: "IDENTITY.md" }),
-        )?.file,
-      );
-      const content =
-        typeof file?.content === "string" ? file.content.replace(PICTURE_LINE, "") : null;
-      const raw =
-        content === null || content.length > MAX_IDENTITY_CHARS ? null : identityName(content);
-      named = raw === null ? null : plainName(raw);
-    } catch (error) {
-      await this.release(op, opId, botId, origin.run, claimedAt);
-      throw error;
-    } finally {
-      reading();
-    }
-    if (epoch !== this.epoch) throw new Error(NOTHING_SENT);
-    // The bot as listed once that read came back: gone, or renamed meanwhile (by a person,
-    // say), it isn't this rename's to change.
-    const listedNow = this.ctx.bots().find((each) => each.id === botId);
-    if (named !== name || !listedNow || listedNow.name !== was) {
-      await this.release(op, opId, botId, origin.run, claimedAt);
-      this.giveUp(botId);
-      return false;
-    }
-    return true;
+    options: { heldToFile: boolean; stepped: boolean; entry?: string },
+  ): Promise<NameWriteResult> {
+    return writeName(
+      {
+        request: (method, params) => this.ctx.request(method, params),
+        mayWrite: () =>
+          epoch === this.epoch &&
+          this.current(op) &&
+          this.ctx.canRename() &&
+          this.ctx.now() - claimedAt < CLAIM_SEND_MS &&
+          this.ctx.bots().find((each) => each.id === botId)?.name === was &&
+          !nameTaken(this.ctx.bots(), botId, name),
+        certainRefusal: (error) => this.ctx.certainRefusal(error),
+        expectedWorkspace: () => this.ctx.expectedWorkspace(),
+        takeRead: () => this.ctx.takeRead(),
+        filed: async (written) => {
+          // A claim with no step (a bot's own rename) has nothing to note.
+          if (!options.stepped) return;
+          const stepped = <T extends { step?: "file" | "settings" }>(each: T): T => {
+            const { step: _step, ...rest } = each;
+            return (written ? { ...rest, step: "settings" } : rest) as T;
+          };
+          const result = await this.writeRecord(op, (record) => ({
+            ...record,
+            changes:
+              options.entry === undefined
+                ? record.changes
+                : record.changes.map((each) =>
+                    each.run === options.entry && each.bot === botId && each.done === undefined
+                      ? stepped(each)
+                      : each,
+                  ),
+            claims: record.claims.map((each) => (each.op === opId ? stepped(each) : each)),
+          })).catch(() => "unavailable" as const);
+          // Not kept: the record stays at `file`, which only ever claims less than happened.
+          if (result !== "written") this.ctx.log(`could not note ${botId}'s file as named`);
+        },
+      },
+      botId,
+      name,
+      (raw) => raw !== null && (raw === name || plainName(raw) === name),
+      options.heldToFile,
+    );
+  }
+
+  /**
+   * A bot's name in each place, read again: its IDENTITY.md, its saved settings and a fresh bot
+   * list. Each read on its own: one that fails leaves only its own place unread.
+   */
+  private async readBack(botId: string): Promise<NameReadBack> {
+    const bots = await this.ctx.refreshBots().catch(() => null);
+    const saved = await this.ctx
+      .request("config.get", {})
+      .then((answer) => {
+        const entry = settingsEntry(answer, botId);
+        return entry.key === null ? undefined : { name: entry.name, identity: entry.identityName };
+      })
+      .catch(() => undefined);
+    let file: string | null | undefined;
+    const release = this.ctx.takeRead();
+    if (release)
+      try {
+        const read = fileRead(
+          await this.ctx.request("agents.files.get", { agentId: botId, name: IDENTITY_FILE }),
+        );
+        file =
+          read.kind === "missing"
+            ? null
+            : read.kind === "file"
+              ? plainName(fileName(read.content) ?? "")
+              : undefined;
+      } catch {
+        file = undefined;
+      } finally {
+        release();
+      }
+    return { file, saved, listed: bots?.find((each) => each.id === botId)?.name, bots };
   }
 
   /**
@@ -1359,7 +1571,7 @@ export class BotNames {
             ...current,
             claims: [
               ...current.claims.filter((each) => each.op !== opId),
-              { bot: botId, op: opId, run, at: now, undo: true as const },
+              { bot: botId, op: opId, run, at: now, undo: true as const, step: "file" as const },
             ],
           };
         });
@@ -1395,18 +1607,38 @@ export class BotNames {
           throw new Error(`Another bot is called ${change.from} now, so nothing was sent.`);
         }
         if (!this.current(op) || this.ctx.now() - claimedAt >= CLAIM_SEND_MS) continue;
-        try {
-          await this.ctx.request("agents.update", { agentId: botId, name: change.from });
-        } catch (error) {
-          // A refusal: nothing was written. Any other error: the answer was lost and the name
-          // may be back, which the read below settles.
-          // A refusal: nothing was written, and the claim goes, so Undo can be pressed again.
-          if (this.ctx.certainRefusal(error)) {
-            await this.release(op, opId, botId, run, null);
-            throw error;
-          }
-          this.ctx.log(`no answer to ${botId}'s Undo: ${errorText(error)}`);
+        // The name before goes back into the file's Name line, then the settings: the same write
+        // as a rename's, each step held to what was just read.
+        const result = await this.writeHeld(
+          botId,
+          change.from,
+          change.to,
+          op,
+          opId,
+          claimedAt,
+          epoch,
+          { heldToFile: false, stepped: true },
+        ).catch(async (error: unknown) => {
+          // Thrown only before anything was written: the claim goes, so Undo can be pressed again.
+          await this.release(op, opId, botId, run, null);
+          throw error;
+        });
+        if (result.kind === "unsent") continue;
+        if (result.kind === "refused") {
+          await this.release(op, opId, botId, run, null);
+          if (result.reason === "refused" && result.error !== undefined) throw result.error;
+          if (result.reason === "not-file-name") throw new Error(NO_LONGER);
+          throw new Error(unwrittenWords(result.reason));
         }
+        if (result.kind === "partial") {
+          // The file has the name before again, the settings don't: Undo stays offered, and
+          // pressed again it finds the file done and writes only the settings.
+          await this.release(op, opId, botId, run, null);
+          throw new Error(halfWords(change.from, change.to, "undo", result.reason));
+        }
+        // An answer lost: the name may be back, which the read below settles.
+        if (result.kind === "unknown")
+          this.ctx.log(`no answer to ${botId}'s Undo: ${errorText(result.error)}`);
         sent = true;
       }
       if (!sent) throw new Error(NOTHING_SENT);
@@ -1414,13 +1646,12 @@ export class BotNames {
       restore({ status: "renamed", error: errorText(error).slice(0, MAX_NAME_ERROR_CHARS) });
       throw error;
     }
-    await this.keepPictureOutOfFile(botId, op);
-    // What the gateway lists now, read again on the very connection Undo was sent on (`op`). A
-    // list that couldn't be read there says nothing of Undo: its claim stays, for the record to
-    // settle by the name listed.
-    const reread = this.current(op) ? await this.ctx.refreshBots().catch(() => null) : null;
+    // Each place read again on the very connection Undo was sent on (`op`). A list that couldn't
+    // be read there says nothing of Undo: its claim stays, for the record to settle.
+    const seen = this.current(op) ? await this.readBack(botId) : null;
+    const reread = seen?.bots ?? null;
     // A reply set aside, or none: nothing said of Undo, and its claim stays.
-    if (!reread || !this.current(op)) {
+    if (!seen || !reread || !this.current(op)) {
       // Undo stays offered: pressed again, it takes this claim again.
       restore({ status: "renamed", error: UNCONFIRMED });
       return;
@@ -1445,12 +1676,15 @@ export class BotNames {
     if (this.unrecorded.size > MAX_NAME_CARDS)
       this.unrecorded.delete(this.unrecorded.keys().next().value!);
     const kept = await this.flushDeclines({ stamp, generation: this.ctx.generation() });
+    // The list shows the name back; the file and the saved settings are said when they don't.
+    const elsewhere = allName(seen, change.from) ? null : whatEachShows(seen);
+    const unkept = kept
+      ? null
+      : "Clawtrate couldn't save this Undo to the gateway's record yet, so another device may still show the rename.";
     restore({
       status: "undone",
       after,
-      error: kept
-        ? null
-        : "Clawtrate couldn't save this Undo to the gateway's record yet, so another device may still show the rename.",
+      error: [elsewhere, unkept].filter((each) => each !== null).join(" ") || null,
     });
   }
 
@@ -1618,6 +1852,30 @@ export class BotNames {
       return at !== -1 && at < record.changes.indexOf(latest);
     };
     for (const bot of bots) {
+      // A rename half made, its bot's latest change: said as it is, here and after a restart.
+      const last = record.changes.findLast((each) => each.bot === bot.id);
+      if (last && halfMade(last, bots) && !this.dismissed.has(last.run)) {
+        const shown = this.lines.get(bot.id);
+        if (
+          shown &&
+          (["renaming", "undoing"].includes(shown.line.status) || shown.line.run === last.run)
+        )
+          continue;
+        this.setLine({
+          botId: bot.id,
+          from: last.from,
+          to: last.to,
+          stamp: record.stamp,
+          run: last.run,
+          whose: last.whose,
+          source: last.source,
+          status: "failed",
+          reason: null,
+          after: null,
+          error: halfWords(last.to, bot.name, "rename"),
+        });
+        continue;
+      }
       // A later claim still under way doesn't hide the line of the change before it that landed.
       const latest = record.changes.findLast(
         (each) =>
@@ -1760,65 +2018,6 @@ export class BotNames {
   }
 
   /**
-   * `agents.update` writes every identity field the config holds into IDENTITY.md, the picture
-   * as an `Avatar` line of up to 32 KB that every run would carry (R38). Take that line out
-   * again, held to the file just read, as New bot's first step does (`endFirstRun`); the picture
-   * stays in the config, which takes precedence over the file. Only a line with the config's own
-   * picture goes: a bot whose picture lives only in its file keeps it. The rename has landed
-   * whatever happens here, so a failure is only logged.
-   */
-  private async keepPictureOutOfFile(botId: string, op: RecordOp): Promise<void> {
-    // Each request only on the connection the rename or Undo was sent on, and the write only
-    // while it may still change bots.
-    const live = () => this.current(op);
-    // Within the client's file reads like every other read: with none free it is left for the
-    // next rename, which a copied picture doesn't keep from coming.
-    const release = this.ctx.takeRead();
-    if (!release) {
-      this.ctx.log(`left the picture in ${botId}'s IDENTITY.md: no file read was free`);
-      return;
-    }
-    try {
-      const configPicture = async () => {
-        const config = asRecord(await this.ctx.request("config.get", {}));
-        const entry = asRecord(asRecord(asRecord(config?.config)?.agents)?.entries)?.[botId];
-        return asRecord(asRecord(entry)?.identity)?.avatar;
-      };
-      if (!live()) return;
-      const picture = await configPicture();
-      if (!live() || typeof picture !== "string" || !picture.startsWith("data:")) return;
-      const file = asRecord(
-        asRecord(
-          await this.ctx.request("agents.files.get", { agentId: botId, name: "IDENTITY.md" }),
-        )?.file,
-      );
-      if (!live()) return;
-      const content = typeof file?.content === "string" ? file.content : null;
-      const hash =
-        typeof file?.hash === "string" && /^[a-f0-9]{64}$/i.test(file.hash) ? file.hash : null;
-      if (content === null || hash === null) return;
-      const kept = content
-        .split(/(?<=\n)/)
-        .filter((line) => line.replace(/\r?\n$/, "") !== `- Avatar: ${picture}`)
-        .join("");
-      if (kept === content) return;
-      // Read again just before the write: a picture taken out of the config meanwhile lives only
-      // in the file now, and its line stays. The gateway offers no precondition on the config.
-      if ((await configPicture()) !== picture || !live() || !this.ctx.canRename()) return;
-      await this.ctx.request("agents.files.set", {
-        agentId: botId,
-        name: "IDENTITY.md",
-        content: kept,
-        expectedHash: hash,
-      });
-    } catch (error) {
-      this.ctx.log(`could not take the picture out of ${botId}'s IDENTITY.md: ${errorText(error)}`);
-    } finally {
-      release();
-    }
-  }
-
-  /**
    * Whether an earlier build's "Not now" (`NAME_DECLINES_KEY`, `{"<gateway>\n<bot>": name}`)
    * declined this name for this bot on this gateway. Read once and kept as it is: those answers
    * carry over as declines.
@@ -1868,6 +2067,13 @@ export class BotNames {
  * none settles no rename by name.
  * A claim abandoned past `CLAIM_EXPIRY_MS` is let go too, and a rename it held that the list shows
  * never landed is taken back; with no list it is left as it is. Any other claim stays as it is.
+ *
+ * The list shows only the settings. A claim whose write of the file and then the settings hadn't
+ * got past the file (`step: "file"`) is never settled as landed by the list: the file may not
+ * name it. Let go when abandoned, its rename is kept unconfirmed while the list shows its name,
+ * and taken back otherwise. One past the file (`settings`) that the list shows never landed is
+ * kept as half made, its file naming the new name. A claim of an earlier build (no `step`) is
+ * settled by the list, as it was.
  */
 export function settled(
   record: NameRecord,
@@ -1881,7 +2087,11 @@ export function settled(
     const entry = next.changes.find((each) => each.run === claim.run && each.bot === claim.bot);
     const stale = now - claim.at >= CLAIM_EXPIRY_MS;
     const live = !!entry && entry.undone === undefined;
-    const landedHere = live && name !== undefined && name === (claim.undo ? entry.from : entry.to);
+    const landedHere =
+      live &&
+      claim.step !== "file" &&
+      name !== undefined &&
+      name === (claim.undo ? entry.from : entry.to);
     if (!landedHere && !stale) continue;
     next = { ...next, claims: next.claims.filter((each) => each !== claim) };
     if (!live) continue;
@@ -1896,18 +2106,24 @@ export function settled(
         ? withCount(
             {
               ...next,
-              changes: next.changes.map((each) => (each === entry ? { ...each, done: now } : each)),
+              changes: next.changes.map((each) => (each === entry ? doneAt(each, now) : each)),
             },
             entry.bot,
             // Counted on its claim's day, as the device that took it counts it.
             dayOf(claim.at),
           )
-        : bots
+        : bots && entry.step !== "settings" && name !== entry.to
           ? { ...next, changes: next.changes.filter((each) => each !== entry) }
           : next;
     }
   }
   return next;
+}
+
+/** A change marked done: how far its write got no longer matters. */
+function doneAt(change: NameRecordChange, done: number): NameRecordChange {
+  const { step: _step, ...rest } = change;
+  return { ...rest, done };
 }
 
 /** The record without the renames a claim still holds: none is confirmed yet. */

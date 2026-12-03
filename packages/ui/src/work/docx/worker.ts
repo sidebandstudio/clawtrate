@@ -1,4 +1,5 @@
-// A file read in a worker of its own (F-650, F-651): a Word document or a spreadsheet. The worker
+// A file read in a worker of its own (F-650, F-651, F-652, F-639): a document, a spreadsheet, a
+// presentation, or a diagram written in Markdown, which gives its own deadline. The worker
 // has no access to the page, the bridge or the gateway. However the read ends, the worker is
 // ended and the read settled once: its answer; an error posting to it, delivering its answer or
 // in it; no answer within `MAX_DOCX_READ_MS`; or the reader no longer wanting it (`wanted`,
@@ -22,6 +23,7 @@ export function readInWorker<T>(
   data: Uint8Array,
   wanted: () => boolean,
   make: () => OfficeWorker<T>,
+  deadlineMs: number = MAX_DOCX_READ_MS,
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     let worker: OfficeWorker<T> | null = null;
@@ -50,7 +52,7 @@ export function readInWorker<T>(
     worker.onmessageerror = () => end({ why: "message" });
     worker.onerror = () => end({ why: "worker" });
     // Set before anything can end the read: no handler runs before this task is done.
-    const deadline = setTimeout(() => end({ why: "deadline" }), MAX_DOCX_READ_MS);
+    const deadline = setTimeout(() => end({ why: "deadline" }), deadlineMs);
     const watch = setInterval(() => {
       if (!wanted()) end({ why: "not wanted" });
     }, WANTED_CHECK_MS);

@@ -31,3 +31,19 @@
 .reader .reader-find:not(.pdf-viewer > .reader-find) {
   top: var(--reader-head, 0px);
 }
+
+/* Anything of the file or of a comparison brought into view (a jump, a link to a part of it)
+   stops below the held row, never under it. What is held at the top itself (Find's bar, a PDF's
+   included) has no margin, so focusing it never scrolls; nor has what scrolls in a box of its own
+   inside the file (a table's grid, a PDF's pages, a deck's slides and their strips), which the
+   row is never over and which keeps its own room. `--reader-jump` is the row's real height at
+   this width, set with it (`reader-head.ts`). */
+.reader
+  > :is(.reader-body, .reader-compare)
+  :not(
+    .reader-find,
+    .reader-find *,
+    :is(.artifact-table, .pdf-scroll, .pdf-strip-scroll, .pptx-deck, .pptx-strip-scroll) *
+  ) {
+  scroll-margin-top: var(--reader-jump, 0px);
+}
