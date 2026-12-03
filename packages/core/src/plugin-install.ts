@@ -494,8 +494,10 @@ export class PluginInstaller {
     } catch (error) {
       return this.stopped(error, false);
     }
-    // The attempt under way keeps the mark in every write of its record from now on.
-    if (this.current) this.cancelling = true;
+    // Asked before the mark is loaded and saved: an attempt under way, or one that starts while
+    // this saves its mark, stops at its next check and keeps the mark in every write of its record
+    // (#1401, 10).
+    this.cancelling = true;
     try {
       await this.markTakingOff(pin);
       if (this.current) await this.current;

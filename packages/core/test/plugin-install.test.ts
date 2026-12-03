@@ -1764,6 +1764,20 @@ describe.each(VERSIONS)("on OpenClaw %s", (version) => {
       expect(ctx.records.get(ID)).toMatchObject({ takingOff: true });
     });
 
+    // 10. Take it off while another attempt starts.
+    it("10: an install pressed while Take it off saves its mark is cancelled, never run to the end first", async () => {
+      const g = at(version, "fresh");
+      const ctx = contextFor(g);
+      const engine = new PluginInstaller(ctx);
+      const off = engine.takeOff(PIN);
+      // Pressed in the same moment: Take it off is still loading its record.
+      const install = engine.install(PIN);
+      expect(await install).toMatchObject({ kind: "stopped", stop: "cancelled" });
+      expect(await off).toEqual({ kind: "nothing-installed" });
+      expect(g.writes()).toEqual([]);
+      expect(ctx.records.get(ID) ?? null).toBeNull();
+    });
+
     it("4: this pin's own Update at step 1 is left for the person's press when settling", async () => {
       const g = at(version, "older-on");
       const ctx = withRecord(g, record({ mode: "update", step: 1 }));
