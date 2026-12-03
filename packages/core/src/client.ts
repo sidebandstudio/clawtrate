@@ -587,6 +587,17 @@ import {
 } from "./computer.ts";
 import { readMachine, type MachineFacts } from "./machine.ts";
 import {
+  gatewayWords,
+  HELP_READ_MS,
+  HELP_RECONNECT_MS,
+  helpChecks,
+  repairOutcome,
+  type HelpOrigin,
+  type HelpRead,
+  type HelpRepair,
+  type HelpState,
+} from "./diagnostics.ts";
+import {
   isLoopbackOnlyRefusal,
   phoneCodeOf,
   phoneCodeUseOf,
@@ -2160,6 +2171,12 @@ export class ClawtrateClient {
   private pendingResync: CaughtUp["reason"] | null = null;
   /** The next hello follows a reconnect this client made on purpose, so it is not a resync. */
   private quietReconnect = false;
+  /** Get help's read on its way, by connection: never two at once (`helpRead`). */
+  private helpRequest: { generation: number; answer: Promise<HelpRead> } | null = null;
+  /** A Get help repair under way: a second press waits for nothing and sends nothing. */
+  private helpRepairing = false;
+  /** Moves on with each check, repair and close: only the latest one's answer is shown. */
+  private helpEpoch = 0;
   /** The user asked for write access and it is not settled yet. */
   private upgradeWanted = false;
   /**
@@ -3480,6 +3497,181 @@ export class ClawtrateClient {
       )
         void this.openclawUpdates.onHello();
     }
+  }
+
+  /**
+   * Get help with no model (#1649, `diagnostics.ts`): open the panel, or check again. The checks
+   * read the connection as it is, the host's last look at this computer, and make one read of the
+   * gateway's identity, never a second while one is in flight (`helpIdentity`). Nothing here
+   * reaches a provider, writes a setting or dials an address. The first open stamps the gateway
+   * it is about (`HelpState.origin`); checking again keeps it.
+   */
+  async checkHelp(): Promise<void> {
+    if (this.helpRepairing) return;
+    const shown = this.state.help ?? null;
+    const origin = shown?.origin ?? {
+      gatewayId: this.state.connection.gatewayId,
+      target: this.state.connection.target,
+    };
+    const epoch = (this.helpEpoch += 1);
+    this.setHelp({
+      status: "checking",
+      origin,
+      checks: shown?.checks ?? [],
+      repair: null,
+      checkedAt: shown?.checkedAt ?? null,
+    });
+    const read = await this.helpRead();
+    if (epoch !== this.helpEpoch || !this.state.help) return;
+    this.showHelpChecks(origin, read, null);
+  }
+
+  /**
+   * Get help's one repair: reconnect on the route already chosen, and read the gateway's identity
+   * again. Restored only once that read works on the gateway Help was opened about
+   * (`repairOutcome`). Pointed at another gateway since, or with no gateway chosen, nothing is
+   * reconnected. Waits at most `HELP_RECONNECT_MS` for the greeting, then says where it stands.
+   */
+  async repairHelp(): Promise<void> {
+    const shown = this.state.help ?? null;
+    if (this.helpRepairing || !shown) return;
+    this.helpRepairing = true;
+    const origin = shown.origin;
+    const epoch = (this.helpEpoch += 1);
+    try {
+      this.setHelp({ ...shown, status: "repairing", repair: null });
+      if (this.state.connection.target === origin.target && this.settings) {
+        const before = this.state.connection.hello;
+        const retryAt = this.state.connection.retryAt;
+        if (this.state.connection.status === "connected" && this.protocol?.connected) {
+          // Open, but not answering: the same route, opened again.
+          this.quietReconnect = true;
+          this.reopen();
+        } else await this.retryNow();
+        await this.helpGreeting(before, retryAt, origin.target);
+      }
+      const read: HelpRead =
+        this.state.connection.target === origin.target
+          ? await this.helpRead()
+          : { kind: "not-sent" };
+      if (epoch !== this.helpEpoch || !this.state.help) return;
+      this.showHelpChecks(
+        origin,
+        read,
+        repairOutcome({
+          connection: this.state.connection,
+          origin,
+          read,
+          setup: this.state.setup,
+        }),
+      );
+    } finally {
+      this.helpRepairing = false;
+    }
+  }
+
+  /** Close Get help: what it held goes, and a check still on its way changes nothing. */
+  closeHelp(): void {
+    this.helpEpoch += 1;
+    this.setHelp(null);
+  }
+
+  /** Each check from what is known now and the read just made, published with `repair`. */
+  private showHelpChecks(origin: HelpOrigin, read: HelpRead, repair: HelpRepair | null): void {
+    this.setHelp({
+      status: "ready",
+      origin,
+      checks: helpChecks({
+        connection: this.state.connection,
+        origin,
+        read,
+        setup: this.state.setup,
+        secrets: this.secrets(),
+      }),
+      repair,
+      checkedAt: this.now(),
+    });
+  }
+
+  private setHelp(help: HelpState | null): void {
+    this.store.update((state) => ({ ...state, help }));
+  }
+
+  /**
+   * Get help's one read: the gateway's identity, on the connection as it is, answered within
+   * `HELP_READ_MS`. A read still on its way (one that ran past that wait) is the one waited for
+   * again: never two at once. Not connected, nothing is sent.
+   */
+  private async helpRead(): Promise<HelpRead> {
+    if (this.state.connection.status !== "connected" || !this.protocol?.connected)
+      return { kind: "not-sent" };
+    const generation = this.generation;
+    const inFlight =
+      this.helpRequest?.generation === generation
+        ? this.helpRequest.answer
+        : this.request("gateway.identity.get", {}).then(
+            (result): HelpRead => {
+              const id = asRecord(result)?.deviceId;
+              return {
+                kind: "answered",
+                gatewayId:
+                  typeof id === "string" && id && jsonTextLength(id) <= MAX_ID_CHARS ? id : null,
+              };
+            },
+            (error: unknown): HelpRead =>
+              error instanceof GatewayProtocolRequestError
+                ? { kind: "refused", words: gatewayWords(error.message, this.secrets()) }
+                : { kind: "no-answer" },
+          );
+    const request = { generation, answer: inFlight };
+    this.helpRequest = request;
+    void inFlight.finally(() => {
+      if (this.helpRequest === request) this.helpRequest = null;
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<HelpRead>((resolve) => {
+      timer = setTimeout(() => resolve({ kind: "no-answer" }), HELP_READ_MS);
+    });
+    try {
+      const read = await Promise.race([inFlight, late]);
+      // An answer from an earlier connection says nothing of this one.
+      return generation === this.generation ? read : { kind: "no-answer" };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Until the repair's reconnect ends: a new greeting (`hello` past `before`), a refusal that
+   * waits on the person (pairing, another protocol), the attempt failing (a new `retryAt`), the
+   * host pointed elsewhere, or `HELP_RECONNECT_MS`.
+   */
+  private helpGreeting(before: number, retryAt: number | null, target: number): Promise<void> {
+    const ended = () => {
+      const connection = this.state.connection;
+      return (
+        connection.target !== target ||
+        (connection.status === "connected" && connection.hello > before) ||
+        connection.status === "pairing" ||
+        connection.status === "idle" ||
+        connection.error?.code === "PROTOCOL_MISMATCH" ||
+        (connection.status !== "connected" &&
+          connection.retryAt !== null &&
+          connection.retryAt !== retryAt)
+      );
+    };
+    if (ended()) return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        stop();
+        resolve();
+      };
+      const timer = setTimeout(done, HELP_RECONNECT_MS);
+      const stop = this.store.subscribe(() => {
+        if (ended()) done();
+      });
+    });
   }
 
   /**

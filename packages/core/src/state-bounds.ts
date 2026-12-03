@@ -23,6 +23,13 @@ import {
 } from "./device-approval.ts";
 import { MAX_UPDATED_RUNS, type UpdatedRun } from "./update-notice.ts";
 import {
+  HELP_CHECK_IDS,
+  MAX_HELP_LINE_CHARS,
+  MAX_HELP_WORDS_CHARS,
+  type HelpCheck,
+  type HelpState,
+} from "./diagnostics.ts";
+import {
   MAX_SKILL_NAME_CHARS,
   MAX_SKILL_NOTE_AGENT_CHARS,
   MAX_SKILL_NOTE_SKILLS,
@@ -1819,6 +1826,25 @@ export const ROUTINES: Bound = object<RoutinesState>()({
   listedOn: NUMBER,
 });
 
+/** Get help (`diagnostics.ts`): one fixed sentence per check, and the gateway's words, cut. */
+export const HELP: Bound = object<HelpState>()({
+  status: ENUM,
+  origin: object<HelpState["origin"]>()({ gatewayId: ID, target: NUMBER }),
+  checks: list(
+    HELP_CHECK_IDS.length,
+    object<HelpCheck>()({
+      id: ENUM,
+      outcome: ENUM,
+      line: text(MAX_HELP_LINE_CHARS),
+      reason: text(MAX_HELP_LINE_CHARS),
+      source: text(MAX_HELP_LINE_CHARS),
+      words: text(MAX_HELP_WORDS_CHARS),
+    }),
+  ),
+  repair: ENUM,
+  checkedAt: NUMBER,
+});
+
 /** Every part of the state but the transcripts, and the transcripts as one map. */
 export const STATE: Bound = flagged<ClawtrateState>()({
   connection,
@@ -1835,6 +1861,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   sidebar,
   computer: COMPUTER,
   setup,
+  help: HELP,
   checkIns: CHECK_INS,
   computerUseUndo: object<ComputerUseUndo>()({
     taskKey: ID,

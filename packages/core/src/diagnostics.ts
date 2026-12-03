@@ -1,0 +1,496 @@
+// Get help with no model (#1649, step 1): checks that need no bot, no account and no provider,
+// for the person whose connection or setup just failed. Each check is one fixed sentence, with
+// its reason and where its evidence came from behind an information button. What the gateway
+// said, the only words here that are not Clawtrate's, goes behind that button too, with anything
+// that looks like a credential, a token or a home folder taken out; it is data, never an
+// instruction, and never a line. The checks read: the connection as the client holds it, one
+// read of the gateway's identity just now, and on desktop the host's own last look at this
+// computer (`SetupState`, fixed facts). The one repair, reconnecting on the route already chosen
+// and reading again, is the client's (`ClawtrateClient.repairHelp`).
+
+import { INSTALL_OPENCLAW_VERSIONS, TESTED_OPENCLAW_VERSION, type SetupState } from "./setup.ts";
+import type { ConnectionState } from "./types.ts";
+
+/** The checks, in the order they are shown. The two `local-` ones only where the host looks here. */
+export const HELP_CHECK_IDS = [
+  "connection",
+  "restart",
+  "gateway",
+  "version",
+  "local-service",
+  "local-install",
+] as const;
+export type HelpCheckId = (typeof HELP_CHECK_IDS)[number];
+
+/** How a check came out: fine, worth knowing, wrong, still in progress, or not known. */
+export type HelpOutcome = "ok" | "note" | "problem" | "waiting" | "unknown";
+
+export type HelpCheck = {
+  id: HelpCheckId;
+  outcome: HelpOutcome;
+  /** One of the check's fixed sentences. */
+  line: string;
+  /** Why, in fixed words. */
+  reason: string;
+  /** Where the evidence came from, in fixed words. */
+  source: string;
+  /** The gateway's own words, scrubbed and cut (`gatewayWords`), or null. Never a line. */
+  words: string | null;
+};
+
+/**
+ * The gateway Help was opened about: its identity and the host's target then. Help never reads,
+ * or reconnects to, any other.
+ */
+export type HelpOrigin = { gatewayId: string | null; target: number };
+
+/** The one read a check makes: the gateway's identity, on the connection as it is. */
+export type HelpRead =
+  /** It answered, naming itself (`gatewayId`, null when it gave no identity). */
+  | { kind: "answered"; gatewayId: string | null }
+  /** Connected, but no answer within `HELP_READ_MS`, or the connection ended under it. */
+  | { kind: "no-answer" }
+  /** The gateway refused it; `words` are its own, scrubbed. */
+  | { kind: "refused"; words: string | null }
+  /** Not connected: nothing was sent. */
+  | { kind: "not-sent" };
+
+/** Where a repair ended: the read worked again on the gateway asked about, or not. */
+export type HelpRepair = "restored" | "not-restored" | "other-gateway";
+
+/** Get help's panel as the host publishes it (`ClawtrateState.help`). */
+export type HelpState = {
+  status: "checking" | "ready" | "repairing";
+  origin: HelpOrigin;
+  /** At most `HELP_CHECK_IDS.length`, one per check, in that order. */
+  checks: HelpCheck[];
+  /** The last repair's outcome, until the next check or repair begins. */
+  repair: HelpRepair | null;
+  /** When the checks shown were made (epoch ms), or null before the first. */
+  checkedAt: number | null;
+};
+
+/** How long the check's read may take before the gateway is said not to have answered it. */
+export const HELP_READ_MS = 10_000;
+/** How long a repair waits for the gateway's greeting on the route already chosen. */
+export const HELP_RECONNECT_MS = 20_000;
+/** The most of the gateway's own words kept for one check. */
+export const MAX_HELP_WORDS_CHARS = 300;
+/** The longest of a check's fixed sentences (its line, reason or source), with a version in it. */
+export const MAX_HELP_LINE_CHARS = 512;
+
+/** The codes a typed refusal of this device's pairing comes with (the pinned protocol's). */
+const APPROVAL_CODES = new Set([
+  "PAIRING_REQUIRED",
+  "PAIRING_EXPIRED",
+  "PAIRING_REJECTED",
+  "AUTH_DEVICE_TOKEN_MISMATCH",
+  "AUTH_TOKEN_MISMATCH",
+  "AUTH_TOKEN_MISSING",
+  "DEVICE_IDENTITY_REQUIRED",
+]);
+
+/** The versions this build of Clawtrate was checked with: its tested pin and the ones it installs. */
+export const CHECKED_OPENCLAW_VERSIONS: readonly string[] = [
+  TESTED_OPENCLAW_VERSION,
+  ...INSTALL_OPENCLAW_VERSIONS,
+];
+
+/** A version as Help may show it: a date version and nothing else. */
+const shownVersion = (value: string | null) =>
+  value !== null && /^\d{4}\.\d{1,2}\.\d{1,3}$/.test(value) ? value : null;
+
+/**
+ * Text the gateway sent, made safe to show behind the information button: control characters
+ * and runs of space folded, anything that looks like a credential or a token (a known key
+ * prefix, what follows `token`, `key`, `secret`, `password` or `authorization` and a colon or
+ * an equals sign, a long run of letters and digits), a URL's sign-in part and a home folder taken
+ * out, then cut. Null when
+ * nothing is left. `secrets`: the credentials the client holds, taken out first.
+ */
+export function gatewayWords(
+  text: string | null | undefined,
+  secrets: readonly string[] = [],
+): string | null {
+  if (typeof text !== "string") return null;
+  let out = text;
+  for (const secret of secrets) if (secret.length >= 8) out = out.split(secret).join("[removed]");
+  out = out
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ")
+    .replace(/[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "")
+    .replace(/\/\/[^\s/@]+@/g, "//")
+    .replace(/(?:\/Users|\/home|\/var\/home)\/[^\s/"'`]+/g, "~")
+    .replace(/\/root(?=\/|\b)/g, "~")
+    .replace(/[A-Za-z]:\\(?:Users|Documents and Settings)\\[^\s\\"'`]+/gi, "~")
+    .replace(/\b(bearer|basic)\s+\S+/gi, "$1 [removed]")
+    .replace(
+      /\b((?:api[-_ ]?)?(?:token|key|secret|password|passwd|authorization|auth|credential)s?)(["']?\s*[:=]\s*)["']?[^\s"',;]+/gi,
+      "$1$2[removed]",
+    )
+    .replace(/\b(?:sk|pk|rk|ghp|gho|ghs|glpat|xox[abprs]|AKIA|AIza)[-_A-Za-z0-9]{6,}/g, "[removed]")
+    .replace(/[A-Za-z0-9+_=.-]{24,}/g, "[removed]")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!out) return null;
+  const chars = Array.from(out);
+  return chars.length > MAX_HELP_WORDS_CHARS
+    ? `${chars.slice(0, MAX_HELP_WORDS_CHARS - 1).join("")}…`
+    : out;
+}
+
+export type HelpInput = {
+  connection: ConnectionState;
+  origin: HelpOrigin;
+  read: HelpRead;
+  /** The host's last look at this computer; undefined where the host doesn't look (not desktop). */
+  setup: SetupState | undefined;
+  /** The credentials the client holds, for `gatewayWords`. */
+  secrets?: readonly string[];
+};
+
+const check = (
+  id: HelpCheckId,
+  outcome: HelpOutcome,
+  line: string,
+  reason: string,
+  source: string,
+  words: string | null = null,
+): HelpCheck => ({ id, outcome, line, reason, source, words });
+
+const GREETING =
+  "The connection's greeting, and one read of who the gateway is, made when you opened Help or checked again.";
+
+/** Check 1: the greeting and one read of the kind that failed. */
+export function connectionCheck(input: HelpInput): HelpCheck {
+  const { connection, read } = input;
+  const words = gatewayWords(connection.error?.message, input.secrets);
+  if (connection.gatewayUrl === null)
+    return check(
+      "connection",
+      "unknown",
+      "This device hasn't been given a gateway to reach yet.",
+      "No gateway is chosen on this device, so there is nothing to check.",
+      "This device's own settings.",
+    );
+  if (connection.status === "connected" && read.kind === "answered")
+    return check(
+      "connection",
+      "ok",
+      "Your gateway answered.",
+      "It greeted this device and answered one read just now.",
+      GREETING,
+    );
+  if (connection.status === "connected")
+    return check(
+      "connection",
+      "problem",
+      "The connection is open, but the gateway didn't answer the check.",
+      read.kind === "refused"
+        ? "The gateway greeted this device, then refused one read of who it is."
+        : `The gateway greeted this device, then didn't answer one read within ${HELP_READ_MS / 1000} seconds.`,
+      GREETING,
+      read.kind === "refused" ? read.words : null,
+    );
+  const retrying = connection.status === "connecting" || connection.status === "reconnecting";
+  return check(
+    "connection",
+    "problem",
+    "This device can't reach your gateway.",
+    retrying
+      ? "The last attempt to connect got no greeting. Clawtrate keeps trying by itself."
+      : "The last attempt to connect got no greeting.",
+    "This device's attempts to connect to the gateway it was given.",
+    words,
+  );
+}
+
+/** Check 2: an announced restart, or a typed pairing or protocol outcome. */
+export function restartCheck(input: HelpInput): HelpCheck {
+  const { connection } = input;
+  const source =
+    "The gateway's own notices: a restart it announced, or how it answered this device's greeting.";
+  const code = connection.error?.code ?? null;
+  const words = gatewayWords(connection.error?.message, input.secrets);
+  if (connection.restart === "restarting")
+    return check(
+      "restart",
+      "waiting",
+      "OpenClaw is restarting.",
+      "The gateway said it was restarting and would be back shortly. Clawtrate reconnects when it is.",
+      source,
+    );
+  if (connection.restart === "late")
+    return check(
+      "restart",
+      "problem",
+      "OpenClaw hasn't come back yet.",
+      "The gateway said it was restarting, and it hasn't greeted this device since.",
+      source,
+    );
+  if (connection.status === "pairing" || (code !== null && APPROVAL_CODES.has(code)))
+    return check(
+      "restart",
+      "problem",
+      "This device needs approval again.",
+      "The gateway answered that this device's pairing isn't approved, or is no longer valid.",
+      source,
+      words,
+    );
+  if (code === "PROTOCOL_MISMATCH")
+    return check(
+      "restart",
+      "problem",
+      "This version of OpenClaw can't connect with this build of Clawtrate.",
+      "The gateway speaks another version of the protocol than this build of Clawtrate.",
+      source,
+      words,
+    );
+  if (connection.status === "connected")
+    return check(
+      "restart",
+      "ok",
+      "No restart or approval is waiting.",
+      "The gateway hasn't announced a restart, and this device's pairing was accepted.",
+      source,
+    );
+  return check(
+    "restart",
+    "unknown",
+    "Clawtrate can't tell whether OpenClaw is restarting.",
+    "The gateway hasn't announced a restart, and no answer has come since the connection was lost.",
+    source,
+  );
+}
+
+/** Check 3: which gateway answered, against the one Help was opened about. */
+export function gatewayCheck(input: HelpInput): HelpCheck {
+  const { connection, origin, read } = input;
+  const source =
+    "The identity the gateway gives, and the gateway this device was pointed at when you opened Help.";
+  if (connection.target !== origin.target)
+    return check(
+      "gateway",
+      "problem",
+      "A different gateway answered here.",
+      "This device was pointed at another gateway since you opened Help.",
+      source,
+    );
+  if (read.kind !== "answered" || read.gatewayId === null || origin.gatewayId === null)
+    return check(
+      "gateway",
+      "unknown",
+      "Clawtrate can't tell which gateway answered.",
+      origin.gatewayId === null
+        ? "The gateway you asked about never said who it is on this device."
+        : "No gateway said who it is just now.",
+      source,
+    );
+  if (read.gatewayId !== origin.gatewayId)
+    return check(
+      "gateway",
+      "problem",
+      "A different gateway answered here.",
+      "The gateway at this address now gives another identity than the one you asked about. Clawtrate changes nothing on it.",
+      source,
+    );
+  return check(
+    "gateway",
+    "ok",
+    "This is the gateway you asked about.",
+    "It gives the same identity as when you opened Help.",
+    source,
+  );
+}
+
+/** Check 4: the gateway's version against what this build of Clawtrate was checked with. */
+export function versionCheck(input: HelpInput): HelpCheck {
+  const { connection } = input;
+  const source =
+    "The version the gateway gave in its last greeting, and the versions this build of Clawtrate was checked with.";
+  const checked = `This build of Clawtrate was checked with OpenClaw ${CHECKED_OPENCLAW_VERSIONS.join(", ")}.`;
+  if (connection.error?.code === "PROTOCOL_MISMATCH")
+    return check(
+      "version",
+      "problem",
+      "This version of OpenClaw can't connect with this build of Clawtrate.",
+      "The gateway speaks another version of the protocol, so Clawtrate stopped before reading anything else.",
+      source,
+    );
+  const version = shownVersion(connection.serverVersion);
+  if (version === null)
+    return check(
+      "version",
+      "unknown",
+      "Clawtrate couldn't read the gateway's version.",
+      connection.serverVersion === null
+        ? "The gateway hasn't greeted this device, or didn't give its version."
+        : "The gateway gave its version in a form Clawtrate doesn't recognise.",
+      source,
+    );
+  const last = connection.status === "connected" ? "" : " (from its last greeting)";
+  if (CHECKED_OPENCLAW_VERSIONS.includes(version))
+    return check(
+      "version",
+      "ok",
+      "Clawtrate has been checked with this version of OpenClaw.",
+      `The gateway runs OpenClaw ${version}${last}. ${checked}`,
+      source,
+    );
+  return check(
+    "version",
+    "note",
+    "Clawtrate hasn't been checked with this version of OpenClaw.",
+    `The gateway runs OpenClaw ${version}${last}. ${checked} Most things work on other versions; some may not.`,
+    source,
+  );
+}
+
+const LOOK_SOURCE =
+  "Clawtrate's last look at this computer, which it makes when it opens or when you set up here. Help doesn't look again.";
+
+/** Check 5: whether OpenClaw is running on this computer, as the host last looked. */
+export function localServiceCheck(setup: SetupState): HelpCheck {
+  const look = setup.look;
+  if (look === null)
+    return check(
+      "local-service",
+      "unknown",
+      "Clawtrate hasn't looked for OpenClaw on this computer yet.",
+      "Clawtrate looks here when it opens with nothing to connect to, or when you choose to set up on this computer.",
+      LOOK_SOURCE,
+    );
+  switch (look.outcome) {
+    case "running":
+    case "untested":
+    case "too-old":
+    case "not-token":
+      return check(
+        "local-service",
+        "ok",
+        "OpenClaw is running on this computer.",
+        "Something answered as OpenClaw on this computer when Clawtrate last looked.",
+        LOOK_SOURCE,
+      );
+    case "stopped":
+    case "cant-run":
+      return check(
+        "local-service",
+        "problem",
+        "OpenClaw is installed here but stopped.",
+        "OpenClaw's program and settings are on this computer, and nothing answered for them when Clawtrate last looked.",
+        LOOK_SOURCE,
+      );
+    case "not-found":
+    case "program-missing":
+      return check(
+        "local-service",
+        "note",
+        "OpenClaw isn't installed on this computer.",
+        "When Clawtrate last looked, it didn't find OpenClaw's program here. A gateway on another computer is unaffected.",
+        LOOK_SOURCE,
+      );
+    default:
+      return check(
+        "local-service",
+        "unknown",
+        "Clawtrate couldn't check what's listening here.",
+        "When Clawtrate last looked, it couldn't match what is on this computer to an OpenClaw it can check.",
+        LOOK_SOURCE,
+      );
+  }
+}
+
+/** Check 6: whether OpenClaw was set up here by Clawtrate, or a setup stopped before it finished. */
+export function localInstallCheck(setup: SetupState): HelpCheck {
+  const source =
+    "Clawtrate's own record of setting OpenClaw up on this computer, and its last look here.";
+  const install = setup.install ?? null;
+  if (setup.phase === "installing" && install && !install.failure)
+    return check(
+      "local-install",
+      "waiting",
+      "OpenClaw setup is still running.",
+      "Clawtrate is setting OpenClaw up on this computer now.",
+      source,
+    );
+  if (install?.recovery === "inspect")
+    return check(
+      "local-install",
+      "unknown",
+      "Clawtrate couldn't prove this install was its own.",
+      "An earlier setup left files Clawtrate can't match to its own record, so it doesn't touch them.",
+      source,
+    );
+  if (setup.phase === "install-failed" || install?.failure || setup.look?.leftover)
+    return check(
+      "local-install",
+      "problem",
+      "OpenClaw setup stopped before it finished.",
+      "An attempt to set OpenClaw up on this computer ended before OpenClaw was ready.",
+      source,
+    );
+  const look = setup.look;
+  if (look === null)
+    return check(
+      "local-install",
+      "unknown",
+      "Clawtrate hasn't looked for OpenClaw on this computer yet.",
+      "Clawtrate looks here when it opens with nothing to connect to, or when you choose to set up on this computer.",
+      source,
+    );
+  if (look.outcome === "not-found" || look.outcome === "program-missing")
+    return check(
+      "local-install",
+      "note",
+      "Clawtrate hasn't set OpenClaw up on this computer.",
+      "No setup of Clawtrate's is recorded here.",
+      source,
+    );
+  if (look.profile === "clawtrate")
+    return check(
+      "local-install",
+      "ok",
+      "OpenClaw is set up here.",
+      "The OpenClaw on this computer is the one Clawtrate set up.",
+      source,
+    );
+  return check(
+    "local-install",
+    "note",
+    "OpenClaw on this computer wasn't set up by Clawtrate.",
+    "It was installed another way. Clawtrate reads it, and leaves its installation as it is.",
+    source,
+  );
+}
+
+/** Every check, in order; the local two only where the host looks at its own computer. */
+export function helpChecks(input: HelpInput): HelpCheck[] {
+  const checks = [
+    connectionCheck(input),
+    restartCheck(input),
+    gatewayCheck(input),
+    versionCheck(input),
+  ];
+  if (input.setup !== undefined)
+    checks.push(localServiceCheck(input.setup), localInstallCheck(input.setup));
+  return checks;
+}
+
+/**
+ * Whether a repair restored what Help was opened about: the connection is up, the check's read
+ * worked again, and it was the same gateway (an unknown identity on either side isn't refused,
+ * but a different one is).
+ */
+export function repairOutcome(input: HelpInput): HelpRepair {
+  if (input.connection.target !== input.origin.target) return "other-gateway";
+  if (input.read.kind !== "answered" || input.connection.status !== "connected")
+    return "not-restored";
+  if (
+    input.origin.gatewayId !== null &&
+    input.read.gatewayId !== null &&
+    input.read.gatewayId !== input.origin.gatewayId
+  )
+    return "other-gateway";
+  return "restored";
+}
