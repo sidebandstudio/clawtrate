@@ -350,7 +350,7 @@ export function T3CodeConnect({
               disabled={busy}
               onClick={() => void disconnect(view.url)}
             >
-              {busy ? "Disconnecting…" : "Disconnect"}
+              {busy ? "Disconnecting…" : "Disconnect T3 Code"}
             </button>
           )}
         </div>

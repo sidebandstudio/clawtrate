@@ -130,7 +130,7 @@ test.describe("behaviour", () => {
     const signIn = part.getByRole("link", { name: "Sign in on the gateway's page" });
     const href = await signIn.getAttribute("href");
     expect(href).toMatch(/^https?:\/\/[^/]+\/settings\/mcp$/);
-    await part.getByRole("button", { name: "Disconnect" }).click();
+    await part.getByRole("button", { name: "Disconnect T3 Code" }).click();
     await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
     await part.getByRole("textbox", { name: /MCP URL/ }).fill(ADDRESS);
     await part.getByRole("button", { name: "Connect" }).click();
@@ -148,7 +148,9 @@ test.describe("behaviour", () => {
     await expect(part.getByTestId("t3-theirs")).toHaveText(
       "This T3 Code server was added outside Clawtrate. Clawtrate leaves it as it is.",
     );
-    await expect(part.getByRole("button", { name: /Connect|Disconnect/ })).toHaveCount(0);
+    await expect(part.getByRole("button", { name: /^(Connect|Disconnect T3 Code)$/ })).toHaveCount(
+      0,
+    );
   });
 
   test("F-482: the gateway's settings changed meanwhile: nothing is written over them", async ({

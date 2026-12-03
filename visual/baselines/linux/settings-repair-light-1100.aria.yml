@@ -34,6 +34,18 @@
     - button "Disconnect"
     - button "Use another gateway"
     - paragraph: 127.0.0.1:18789 keeps this device's pairing while it is disconnected. This device reads. Re-pair to ask for sending, stopping and answering.
+    - region "T3 Code":
+      - heading "T3 Code" [level=4]
+      - term: State
+      - definition: Not connected
+      - region "Access":
+        - text: Read-only. Connecting T3 Code needs admin access.
+        - button "Request admin access"
+      - text: MCP URL
+      - button "About T3 Code's MCP URL"
+      - textbox "MCP URL About T3 Code's MCP URL" [disabled]:
+        - /placeholder: https://code.example.net/mcp
+      - button "Connect" [disabled]
   - status
 - navigation "Bots":
   - button "Routines"

@@ -1,0 +1,96 @@
+- banner: Clawtrate
+- status
+- dialog "Settings":
+  - navigation "Settings":
+    - heading "Settings" [level=2]
+    - button "Gateway"
+    - button "Accounts"
+    - button "OpenClaw"
+    - button "Conversation"
+    - button "Usage"
+    - button "Machines"
+    - button "Check-ins"
+    - button "Updates"
+    - button "Advanced"
+  - region "Gateway":
+    - button "Close settings"
+    - heading "Gateway" [level=3]
+    - term: Address
+    - definition: ws://127.0.0.1:18789
+    - term: State
+    - definition: Connected
+    - term: This device
+    - definition: Clawtrate Web · a41c9e02
+    - term: Granted scopes
+    - definition: operator.read, operator.write, operator.approvals, operator.questions, operator.admin
+    - term: Gateway
+    - definition: OpenClaw 2026.10.6 · protocol 4
+    - button "Disconnect"
+    - button "Use another gateway"
+    - paragraph: 127.0.0.1:18789 keeps this device's pairing while it is disconnected. This device holds admin access, which it asked for to change bots and accounts.
+    - region "T3 Code":
+      - heading "T3 Code" [level=4]
+      - term: State
+      - definition: Connected
+      - term: MCP URL
+      - definition: https://code.example.net/mcp
+      - paragraph:
+        - text: Otto's T3 Code call worked at 5:39 PM.
+        - button "About signing in to T3 Code"
+      - button "Disconnect T3 Code"
+  - status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "Marlow, working, 1 task, editing": Marlow editing
+    - listitem:
+      - button "Otto, working, 15 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - list "Otto's tasks":
+        - listitem:
+          - button "Tidy the transcode cache, working": Tidy the transcode cache
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+        - listitem:
+          - button "Disk almost full on the media box"
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+        - listitem:
+          - button "Certificate renewal warning"
+        - listitem:
+          - button "Router firmware"
+        - listitem:
+          - button "Show all 15"
+        - listitem:
+          - button "New task"
+        - listitem:
+          - button "Archived"
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Tidy the transcode cache. Show details.": Otto ·Tidy the transcode cache
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Tidy the transcode cache" [level=1]
+    - text: Today 5:37 PM
+    - paragraph: Check that last night's backups finished, and tidy the transcode cache on media-box if it is still in /srv/media.
+    - group: Messaged T3 Code In backup-scripts, make the weekly check skip machines that are asleep instead of failing, and add a test for it. Call made
+    - group "Otto, thinking.": Thinking
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Stop Otto"
+  - button "Request a steer" [disabled]
+  - status
+- status

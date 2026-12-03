@@ -190,7 +190,7 @@ test("F-482: the gateway's sign-in refuses Clawtrate's own connection, and is on
 
 test("F-482: Disconnect takes out exactly what Connect wrote, and says so from a read-back", async () => {
   const part = await t3Part();
-  await part.getByRole("button", { name: "Disconnect" }).click();
+  await part.getByRole("button", { name: "Disconnect T3 Code" }).click();
   await expect(part.getByTestId("t3-state")).toHaveText("Not connected", { timeout: 30_000 });
   await expect(part.getByTestId("t3-line")).toHaveText(
     "T3 Code is disconnected from the gateway. · Undo",
@@ -213,7 +213,7 @@ test("F-482: a T3 Code server entry Clawtrate didn't write is shown as it is and
   const part = await t3Part();
   await expect(part.getByTestId("t3-state")).toHaveText("Added outside Clawtrate");
   await expect(part.getByTestId("t3-url")).toHaveText(theirs.url);
-  await expect(part.getByRole("button", { name: /^(Connect|Disconnect)$/ })).toHaveCount(0);
+  await expect(part.getByRole("button", { name: /^(Connect|Disconnect T3 Code)$/ })).toHaveCount(0);
   expect((await read()).config.mcp?.servers?.t3code).toEqual(theirs);
   await page.keyboard.press("Escape");
 });
