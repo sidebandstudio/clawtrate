@@ -548,7 +548,6 @@ import {
   MAX_HELD_HISTORY_CHARS,
   rowIdAt,
   rowIndexOf,
-  runCutAtStart,
   spliceHeld,
   textRows,
 } from "./earlier-history.ts";
