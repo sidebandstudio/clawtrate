@@ -8,10 +8,18 @@
 // when there is none. It is the person's text, kept as text: bounded, cleaned of control and
 // direction characters, made one paragraph, and never run or read as anything but words.
 
+import { sha256Hex, utf8Bytes } from "./bytes.ts";
 import { changeGuideFile, findSection, GUIDES_FILE } from "./guides.ts";
 
 /** The most a job holds, in characters (code points): a sentence or two, with room to spare. */
 export const MAX_BOT_JOB_CHARS = 400;
+
+/** What the job field opened with, including any text the phone masks. */
+export function jobDigest(job: string | null): string | null {
+  return job === null ? null : sha256Hex(utf8Bytes(job));
+}
+
+export const JOB_CHANGED = "The saved job changed. Open it again to edit the new version.";
 
 /** The heading the gateway writes a bot's purpose under, which Clawtrate reads and writes too. */
 export const JOB_HEADING = "# Agent purpose";
@@ -142,10 +150,18 @@ type Request = (method: string, params: unknown) => Promise<unknown>;
  * then read back: it counts as saved only when the file read again holds that job. A missing file,
  * one that isn't plain text and a read-back that differs are refused in plain words.
  */
-export async function writeJob(request: Request, botId: string, text: string): Promise<string> {
+export async function writeJob(
+  request: Request,
+  botId: string,
+  text: string,
+  expected?: string | null,
+): Promise<string> {
   const job = cleanJob(text);
   if (job === "") throw new Error(NEEDS_A_JOB);
-  const { missing } = await changeGuideFile(request, botId, (file) => withJob(file, job));
+  const { missing } = await changeGuideFile(request, botId, (file) => {
+    if (expected !== undefined && jobDigest(jobOf(file)) !== expected) throw new Error(JOB_CHANGED);
+    return withJob(file, job);
+  });
   if (missing) throw new Error("The bot's instructions aren't there yet, so its job wasn't saved.");
   const read = (await request("agents.files.get", { agentId: botId, name: GUIDES_FILE })) as {
     file?: { content?: unknown };
