@@ -25,6 +25,7 @@ const io = vi.hoisted(() => {
     simulator: { zone: ok("UTC\n"), shutDownOnce: false },
     real: { spawnSync: null as unknown as (...args: unknown[]) => Result },
     execFileSync: vi.fn((_command: string, args: string[], _options?: object) => {
+      if (args[0] === "list") return JSON.stringify([{ name: "the iOS app > F-059: context use" }]);
       if (args[0] === "-o") return "Sat Nov 28 08:20:00 2026";
       if (args[1] === "list" && args[2] === "runtimes") return runtimes;
       if (args[1] === "list" && args[2] === "devices")
