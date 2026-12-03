@@ -116,6 +116,7 @@ export function XlsxBody({ workbook, name }: { workbook: Workbook; name: string 
             key={chosen}
             table={sheet.table}
             name={tabbed ? `${name}, ${sheet.name}` : name}
+            sheet={sheet.name}
             partial={sheet.table.totalRows > sheet.table.rows.length}
           />
         )}

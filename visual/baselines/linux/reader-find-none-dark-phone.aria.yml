@@ -81,8 +81,8 @@
     - heading "trail_stats.py" [level=3]
     - button "About trail_stats.py"
     - button "Find in this file"
-    - button "Download trail_stats.py"
-    - button "Copy the text of trail_stats.py"
+    - button "Compare trail_stats.py with another file"
+    - button "More actions"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"

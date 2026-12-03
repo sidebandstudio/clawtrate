@@ -1,10 +1,10 @@
 // Edit picture (bots.md section 8): the Work pane's picture opens the same
-// picker New bot has. Save sends the picture to the gateway with
-// `agents.update` and closes once the gateway's bot list shows it. The pane
-// owns the dialog: it opens it for one bot, and closes it when that bot, the
-// connection or admin access goes.
+// picker New bot has. Save sends the picture, with the one the dialog opened on,
+// to the gateway's bots plugin (`bot-picture.ts`) and closes once the gateway's
+// bot list shows it. The pane owns the dialog: it opens it for one bot, and
+// closes it when that bot, the connection or admin access goes.
 
-import type { Bot, GatewayStamp } from "@clawtrate/core";
+import { PICTURE_REFUSED, pictureDigest, type Bot, type GatewayStamp } from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { CloseIcon } from "../icons.tsx";
@@ -20,6 +20,14 @@ import { Dialog } from "./Dialog.tsx";
 /** What the foot says when a save did not land. Fixed words: the gateway's own stay in its log. */
 export const PICTURE_NOT_SAVED = "Couldn't save the picture. Your changes are still here.";
 export const PICTURE_NOT_CONFIRMED = "The gateway hasn't confirmed this picture yet.";
+
+const REFUSED: ReadonlySet<string> = new Set(Object.values(PICTURE_REFUSED));
+
+/** The foot's words for a save that failed: a refusal in the host's own `PICTURE_REFUSED` as it is. */
+export function pictureProblem(error: unknown): string {
+  const said = error instanceof Error ? error.message : "";
+  return REFUSED.has(said) ? said : PICTURE_NOT_SAVED;
+}
 
 const same = (a: PictureDraft, b: PictureDraft) =>
   a.upload === b.upload &&
@@ -43,6 +51,8 @@ export function EditPicture({
 }) {
   const bridge = useBridge();
   const [initial] = useState(() => draftOf(bot));
+  // The picture the dialog opened on: the save is refused if the gateway has another by then.
+  const [shown] = useState(() => bot.avatarUrl);
   const [draft, setDraft] = useState(initial);
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -82,6 +92,7 @@ export function EditPicture({
         type: "setBotPicture",
         botId: bot.id,
         avatar,
+        expected: pictureDigest(shown),
         stamp: { gatewayId: gateway.current, target },
       });
       if (!stands()) return;
@@ -92,9 +103,9 @@ export function EditPicture({
       }
       onSaved();
       onClose();
-    } catch {
+    } catch (error) {
       if (!stands()) return;
-      setProblem(PICTURE_NOT_SAVED);
+      setProblem(pictureProblem(error));
       setSaving(false);
     }
   };

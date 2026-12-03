@@ -61,6 +61,7 @@ vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
   return {
     View: "View",
+    Animated: { View: "AnimatedView", Value: class {} },
     Text: "Text",
     ScrollView: "ScrollView",
     Pressable: "Pressable",

@@ -12,11 +12,15 @@ import {
   MAX_MERMAID_SVG_CHARS,
   toBase64,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ExpandIcon } from "../../icons.tsx";
 import { PictureViewer } from "../../PictureViewer.tsx";
 import { ReplyCodeBlock } from "../CodeBlock.tsx";
 import { readInWorker, type OfficeWorker } from "../docx/worker.ts";
 import type { DiagramAnswer } from "./diagram.ts";
+import { fitScale, offersLarger } from "./fit.ts";
+import { checkedPie, usePieInspect } from "./PieInspect.tsx";
+import type { PieData } from "./pie.ts";
 import type { Colours } from "./svg.ts";
 import { MERMAID_WORDS } from "./words.ts";
 import "./mermaid.css";
@@ -26,12 +30,6 @@ const newWorker = (): OfficeWorker<DiagramAnswer> =>
 
 /** How long a block's source must stay the same before it is drawn: a message still arriving. */
 const SETTLE_MS = 300;
-
-/**
- * The least a picture is shrunk to fit beside the text, so its words stay readable: a wider one
- * keeps this size and its block scrolls sideways.
- */
-const LEAST_SCALE = 0.6;
 
 /** The app's colour tokens a diagram is drawn in. */
 const TOKENS: Record<keyof Colours, string> = {
@@ -44,6 +42,14 @@ const TOKENS: Record<keyof Colours, string> = {
   noteLine: "--accent-line",
   accent: "--accent",
   onAccent: "--bg",
+  chart1: "--chart-1",
+  chart2: "--chart-2",
+  chart3: "--chart-3",
+  chart4: "--chart-4",
+  chart5: "--chart-5",
+  chart6: "--chart-6",
+  chart7: "--chart-7",
+  chart8: "--chart-8",
 };
 
 /** The app's colours as `rgb()` values, read through a probe that uses each token. */
@@ -81,7 +87,15 @@ function useColours(): string {
 }
 
 type Drawn =
-  | { status: "drawn"; url: string; width: number; label: string }
+  | {
+      status: "drawn";
+      url: string;
+      width: number;
+      height: number;
+      label: string;
+      /** A pie chart's slices, read by keyboard; nothing for the other kinds. */
+      pie: PieData | null;
+    }
   | { status: "refused"; why: string };
 
 /** What a read in the worker comes to: a picture, or the sentence for why there is none. */
@@ -123,9 +137,20 @@ export async function drawInWorker(
     !answer.svg.startsWith("<svg ")
   )
     return { status: "refused", why: MERMAID_WORDS.why.bound };
+  // A pie's slices only as a pie's are: else the picture is refused with them.
+  const pie = answer.pie === undefined ? null : checkedPie(answer.pie, answer.width, answer.height);
+  if (answer.pie !== undefined && pie === null)
+    return { status: "refused", why: MERMAID_WORDS.why.bound };
   // Its own picture, as it was made: a picture only, which an `<img>` never runs or loads from.
   const url = `data:image/svg+xml;base64,${toBase64(new TextEncoder().encode(answer.svg))}`;
-  return { status: "drawn", url, width: answer.width, label: answer.label };
+  return {
+    status: "drawn",
+    url,
+    width: answer.width,
+    height: answer.height,
+    label: answer.label,
+    pie,
+  };
 }
 
 /**
@@ -139,7 +164,27 @@ export const refusedEarly = (source: string, index: number): string | null =>
       ? MERMAID_WORDS.why.bound
       : null;
 
-/** A diagram's block: its picture, its source behind "Source", or its source and why. */
+/** The width beside the text a diagram has to be drawn in, followed as the pane or window moves. */
+function useRoom(): [(node: HTMLElement | null) => void, number | null] {
+  const [room, setRoom] = useState<number | null>(null);
+  const observer = useRef<ResizeObserver | null>(null);
+  const ref = useCallback((node: HTMLElement | null) => {
+    observer.current?.disconnect();
+    observer.current = null;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    observer.current = new ResizeObserver((entries) => {
+      const width = entries.at(-1)?.contentRect.width;
+      if (width !== undefined) setRoom(width);
+    });
+    observer.current.observe(node);
+  }, []);
+  return [ref, room];
+}
+
+/**
+ * A diagram's block: its picture, whole, with its source behind "Source" and, when it is drawn
+ * small, a named "Open larger"; or its source and why.
+ */
 export default function MermaidBlock({ source, index }: { source: string; index: number }) {
   const colours = useColours();
   const early = refusedEarly(source, index);
@@ -159,57 +204,87 @@ export default function MermaidBlock({ source, index }: { source: string; index:
     };
   }, [early, source, colours, key]);
   // The picture open in the viewer, kept as it was opened until Close: a redraw (a message still
-  // arriving, the theme changing) neither closes nor reopens it.
+  // arriving, the theme changing) neither closes, reopens nor remounts it, so its zoom stays.
+  // Close gives focus back to what opened it: the picture, or Open larger.
   const [shown, setShown] = useState<{ url: string; label: string } | null>(null);
-  const opener = useRef<HTMLButtonElement>(null);
+  const picture = useRef<HTMLButtonElement>(null);
+  const larger = useRef<HTMLButtonElement>(null);
+  const openedBy = useRef<"picture" | "larger">("picture");
+  const [measured, room] = useRoom();
   const viewer = shown && (
     <PictureViewer
       url={shown.url}
       alt={shown.label}
       onClose={() => {
         setShown(null);
-        opener.current?.focus();
+        ((openedBy.current === "larger" && larger.current) || picture.current)?.focus();
       }}
     />
   );
+  const result = early === null && drawn?.key === key ? drawn.result : null;
+  const open = (by: "picture" | "larger") => {
+    if (result?.status !== "drawn") return;
+    openedBy.current = by;
+    setShown({ url: result.url, label: result.label });
+  };
+  // A pie's slices, read by keyboard on its picture: the arrow keys, Home and End go through
+  // them, Escape lets go, and Enter, as on any diagram, opens it larger.
+  const drawnNow = result?.status === "drawn" ? result : null;
+  const inspect = usePieInspect(drawnNow?.pie ?? null, drawnNow?.width ?? 0, drawnNow?.height ?? 0);
 
-  if (early !== null) return <Refused why={early} source={source} />;
-  const result = drawn?.key === key ? drawn.result : null;
-  if (result === null)
-    return (
-      <>
-        <p className="md-diagram-drawing" role="status">
-          {MERMAID_WORDS.drawing}
-        </p>
-        {viewer}
-      </>
+  // The viewer is always the block's second child, whatever its first is, so a redraw keeps it.
+  let body;
+  if (early !== null) body = <Refused why={early} source={source} />;
+  else if (result === null)
+    body = (
+      <p className="md-diagram-drawing" role="status">
+        {MERMAID_WORDS.drawing}
+      </p>
     );
-  if (result.status === "refused")
-    return (
-      <>
-        <Refused why={result.why} source={source} />
-        {viewer}
-      </>
+  else if (result.status === "refused") body = <Refused why={result.why} source={source} />;
+  else
+    body = (
+      <figure className="md-diagram" ref={measured}>
+        <button
+          type="button"
+          className="md-diagram-open"
+          ref={picture}
+          aria-haspopup="dialog"
+          title={MERMAID_WORDS.openLarger}
+          style={{ width: result.width }}
+          onClick={() => open("picture")}
+          {...inspect.button}
+        >
+          <img src={result.url} alt={result.label} />
+          {inspect.mark}
+        </button>
+        {inspect.values}
+        <div className="md-diagram-actions">
+          <details className="md-diagram-source">
+            <summary>{MERMAID_WORDS.source}</summary>
+            <ReplyCodeBlock text={source} language="mermaid" />
+          </details>
+          {room !== null && offersLarger(fitScale(result.width, room)) && (
+            <button
+              type="button"
+              className="md-diagram-larger"
+              ref={larger}
+              aria-haspopup="dialog"
+              aria-label={MERMAID_WORDS.openLargerName(result.label)}
+              onClick={() => open("larger")}
+            >
+              <ExpandIcon />
+              {MERMAID_WORDS.openLarger}
+            </button>
+          )}
+        </div>
+      </figure>
     );
   return (
-    <figure className="md-diagram">
-      <button
-        type="button"
-        className="md-diagram-open"
-        ref={opener}
-        aria-haspopup="dialog"
-        title={MERMAID_WORDS.openLarger}
-        style={{ width: result.width, minWidth: Math.round(result.width * LEAST_SCALE) }}
-        onClick={() => setShown({ url: result.url, label: result.label })}
-      >
-        <img src={result.url} alt={result.label} />
-      </button>
-      <details className="md-diagram-source">
-        <summary>{MERMAID_WORDS.source}</summary>
-        <ReplyCodeBlock text={source} language="mermaid" />
-      </details>
+    <>
+      {body}
       {viewer}
-    </figure>
+    </>
   );
 }
 

@@ -59,6 +59,24 @@ async function configLabel(botId: string): Promise<string | null> {
   }>("config.get", {});
   return read.config?.agents?.entries?.[botId]?.identity?.theme ?? null;
 }
+/** The bot's IDENTITY.md as the gateway reads it, and its hash. */
+async function identityFile(botId: string): Promise<{ content: string; hash: string }> {
+  const read = await admin.request<{ file: { content?: string; hash?: string } }>(
+    "agents.files.get",
+    { agentId: botId, name: "IDENTITY.md" },
+  );
+  return { content: read.file.content ?? "", hash: read.file.hash ?? "" };
+}
+/** The bot's two name fields in the gateway's settings, and its other identity fields. */
+async function configNames(botId: string) {
+  const read = await admin.request<{
+    config?: {
+      agents?: { entries?: Record<string, { name?: string; identity?: Record<string, unknown> }> };
+    };
+  }>("config.get", {});
+  const { name: identityName, ...identity } = read.config?.agents?.entries?.[botId]?.identity ?? {};
+  return { name: read.config?.agents?.entries?.[botId]?.name, identityName, identity };
+}
 async function setLabelElsewhere(botId: string, theme: string): Promise<void> {
   const read = await admin.request<{ hash: string }>("config.get", {});
   await admin.request("config.patch", {
@@ -172,8 +190,21 @@ test("F-038: a connection without the admin tier shows the name and label as tex
   });
 });
 
-test("F-026: a double-click on the name in the sidebar renames the bot on the gateway, with Undo", async () => {
+test("F-026: a double-click on the name in the sidebar renames the bot on the gateway, with Undo; its own IDENTITY.md changes only in its Name value", async () => {
   const next = `Fern Two ${STAMP}`;
+  // A file the bot wrote itself: Windows line ends, a bold Name, its own Theme, Emoji and a
+  // picture, none of them in its settings.
+  const picture =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const own = (name: string) =>
+    `# IDENTITY.md\r\n\r\n- **Name:** ${name}\r\n- Theme: tidy\r\n- Emoji: 🦀\r\n- Avatar: ${picture}\r\n\r\nMy own notes.\r\n`;
+  await admin.request("agents.files.set", {
+    agentId: fern,
+    name: "IDENTITY.md",
+    content: own(fernName),
+    expectedHash: (await identityFile(fern)).hash,
+  });
+  const before = await configNames(fern);
   await openBot(fernName);
   await botRow(fernName).locator(".bot-name").dblclick();
   const field = page.getByRole("textbox", { name: `Rename ${fernName}` });
@@ -184,8 +215,14 @@ test("F-026: a double-click on the name in the sidebar renames the bot on the ga
   await expect(botRow(next)).toHaveCount(1);
   const line = page.getByTestId("name-line");
   await expect(line.getByRole("status")).toHaveText(`Renamed to ${next}`);
-  await expect(line.getByRole("button", { name: `Undo: back to ${fernName}` })).toBeVisible();
-  fernName = next;
+  expect((await identityFile(fern)).content).toBe(own(next));
+  expect(await configNames(fern)).toEqual({ ...before, name: next, identityName: next });
+  // Undo puts the name back in the same line, every other byte as it was.
+  await line.getByRole("button", { name: `Undo: back to ${fernName}` }).click();
+  await expect(line.getByRole("status")).toHaveText(`Back to ${fernName}.`, { timeout: 30_000 });
+  expect((await identityFile(fern)).content).toBe(own(fernName));
+  expect(await configNames(fern)).toEqual(before);
+  await expect.poll(async () => (await listed(fern))?.name, { timeout: 30_000 }).toBe(fernName);
 });
 
 test("F-038: the name is renamed in place in the Work pane, and Escape sends nothing", async () => {

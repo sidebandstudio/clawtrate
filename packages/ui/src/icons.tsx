@@ -170,6 +170,13 @@ export const StarIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Two files side by side, compared: arrows each way. */
+export const CompareIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M3 5.25h9.5M10 2.75l2.5 2.5L10 7.75M13 10.75H3.5M6 8.25l-2.5 2.5L6 13.25" />
+  </Icon>
+);
+
 export const DownloadIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M8 2.75v7.5M4.75 7 8 10.25 11.25 7M3 13.25h10" />

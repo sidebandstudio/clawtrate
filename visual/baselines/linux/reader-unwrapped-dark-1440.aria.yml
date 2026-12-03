@@ -116,6 +116,7 @@
     - heading "trip-notes.txt" [level=3]
     - button "About trip-notes.txt"
     - button "Find in this file"
+    - button "Compare trip-notes.txt with another file"
     - button "Download trip-notes.txt"
     - button "Copy the text of trip-notes.txt"
     - button "Show in the whole window"

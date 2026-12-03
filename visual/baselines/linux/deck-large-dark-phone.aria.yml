@@ -121,8 +121,8 @@
                 - cell "38.00"
           - paragraph:
             - strong: Total 111.60
-    - text: Slide
-    - textbox "Slide of 2": "1"
+    - button "Slides"
+    - textbox "Go to slide": "1"
     - text: of 2
   - status
 - status

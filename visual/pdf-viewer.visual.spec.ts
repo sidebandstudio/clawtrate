@@ -83,12 +83,6 @@ async function stripRest(page: Page) {
   await page.waitForTimeout(200);
 }
 
-/** Open the head's "More" menu. */
-const more = async (page: Page) => {
-  await reader(page).getByTestId("reader-more").click();
-  return page.getByRole("menu", { name: "More actions" });
-};
-
 for (const size of [WIDE, PHONE]) {
   test.describe(`pdf viewer ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
@@ -188,31 +182,27 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`pdf-find-none-dark-${size.name}.png`);
     });
 
-    test("F-307: the head at the pane's narrowest, its actions in More, matches its baseline", async ({
+    test("F-307: the head at the pane's narrowest holds its actions, the zoom and the page field under the pages, and matches its baseline", async ({
       page,
     }) => {
       await page.addInitScript(() => localStorage.setItem("clawtrate.readingWidth", "360"));
       await openGuide(page);
-      const menu = await more(page);
-      await expect(menu.getByRole("menuitem")).toHaveText([
-        "Find in this file",
-        "Download",
-        "Zoom out",
-        "Fit width",
-        "Zoom in",
-      ]);
+      // The zoom and the page field stand in the bar under the pages, where they act: the head
+      // has room for its own actions, and nothing goes to More.
+      const bar = reader(page).getByTestId("pdf-where-row");
+      await expect(bar.getByRole("group", { name: "Zoom" })).toBeVisible();
+      await expect(bar.getByRole("textbox", { name: "Go to page" })).toBeVisible();
+      await expect(reader(page).getByTestId("reader-more")).toHaveCount(0);
+      await expect(reader(page).getByRole("button", { name: "Find in this file" })).toBeVisible();
       // Back, the name, its "i" and the whole window never fold.
       await expect(reader(page).getByRole("heading", { name: GUIDE })).toBeVisible();
       await expect(reader(page).getByRole("button", { name: `About ${GUIDE}` })).toBeVisible();
       await expect(reader(page).getByTestId("artifact-wide")).toBeVisible();
       const name = await reader(page).getByRole("heading", { name: GUIDE }).boundingBox();
       expect(name!.width).toBeGreaterThanOrEqual(120);
-      // It opens under the row below the head: "Show in chat" and the file stepper stay clear.
-      const row = (await reader(page).locator(".reader-source-row").boundingBox())!;
-      expect((await menu.boundingBox())!.y).toBeGreaterThanOrEqual(row.y + row.height);
       await page.mouse.move(0, 0);
       await settle(page);
-      await expect(page).toHaveScreenshot(`pdf-more-dark-${size.name}.png`);
+      await expect(page).toHaveScreenshot(`pdf-narrowest-dark-${size.name}.png`);
     });
 
     test("F-307: a 40-page guide in its middle matches its baseline", async ({ page }) => {
@@ -615,6 +605,78 @@ test.describe("pdf viewer behaviour", () => {
     await opener.click();
     await expect(viewer(page)).toBeVisible({ timeout: 20_000 });
     await expect(indicator(page)).toHaveValue("20");
+  });
+
+  test("F-634: a PDF reopens at the zoom and the page it was read at, never drawn at another zoom first", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    await zoomTo(page, "150%");
+    await indicator(page).fill("12");
+    await indicator(page).press("Enter");
+    await expect(indicator(page)).toHaveValue("12");
+    // A jump is kept at once; the pages drawn there, with no fixed wait.
+    await rest(page);
+    await reader(page).getByRole("button", { name: /^Back/ }).first().click();
+    await expect(reader(page)).toHaveCount(0);
+    // Every zoom the reader says from here on, from its first: none but the one it was read at.
+    await page.evaluate(() => {
+      const seen: string[] = [];
+      (window as unknown as { zooms: string[] }).zooms = seen;
+      new MutationObserver(() => {
+        const zoom = document
+          .querySelector('[data-testid="artifact-reader"]')
+          ?.getAttribute("data-zoom");
+        if (zoom && seen.at(-1) !== zoom) seen.push(zoom);
+      }).observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ["data-zoom"],
+      });
+    });
+    await page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText(GUIDE, { exact: true }) })
+      .locator(".bot-file-open")
+      .click();
+    await expect(viewer(page)).toBeVisible({ timeout: 20_000 });
+    await expect(reader(page)).toHaveAttribute("data-zoom", "150%");
+    await expect(indicator(page)).toHaveValue("12");
+    await rest(page);
+    expect(await page.evaluate(() => (window as unknown as { zooms: string[] }).zooms)).toEqual([
+      "150%",
+    ]);
+  });
+
+  test("F-634: a PDF read at Fit reopens at Fit, fitted to the pane's width as it is now", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    await zoomTo(page, "150%");
+    await reader(page).getByTestId("pdf-zoom-level").click();
+    await expect(reader(page)).toHaveAttribute("data-zoom", "Fit");
+    await rest(page);
+    const wide = (await viewer(page).locator(".pdf-page").first().boundingBox())!.width;
+    await reader(page).getByRole("button", { name: /^Back/ }).first().click();
+    await expect(reader(page)).toHaveCount(0);
+    // A narrower pane than it was read in.
+    await page.addStyleTag({ content: ".work-panel { width: 420px !important; }" });
+    await page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText(GUIDE, { exact: true }) })
+      .locator(".bot-file-open")
+      .click();
+    await expect(viewer(page)).toBeVisible({ timeout: 20_000 });
+    await expect(reader(page)).toHaveAttribute("data-zoom", "Fit");
+    await rest(page);
+    // Fit, not the share it drew at before: the page is as wide as the narrower pane fits.
+    const narrow = (await viewer(page).locator(".pdf-page").first().boundingBox())!.width;
+    expect(narrow).toBeLessThan(wide - 40);
+    const room = await viewer(page)
+      .getByTestId("pdf-scroll")
+      .evaluate((scroll) => scroll.clientWidth);
+    expect(narrow).toBeLessThanOrEqual(room);
   });
 
   test("F-307: a page asked for by number stays the one shown when two short pages both fit", async ({

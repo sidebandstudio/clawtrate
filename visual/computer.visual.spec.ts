@@ -261,3 +261,34 @@ for (const size of SIZES) {
     });
   }
 }
+
+// The gateway's own browser route, without the plugin (#28): watching the task's tab with admin
+// already held, and the one sentence without it. Dark, at desktop and phone width.
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
+  test.describe(`native ${size.name} dark`, () => {
+    test.use(contextFor(size, "dark"));
+    test("F-140: the task's tab watched on the gateway's own route, watching only", async ({
+      page,
+    }) => {
+      await openFixture(page, `${COMPUTER}&computer=native`, "dark");
+      await tileReady(page);
+      await expect(panel(page).getByTestId("computer-caption")).toContainText(
+        "The gateway's browser, shared by its bots: watching only",
+      );
+      await expect(page.getByRole("button", { name: "Take control" })).toHaveCount(0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`computer-native-dark-${size.name}.png`);
+    });
+    test("F-141: without admin, one sentence and nothing to press", async ({ page }) => {
+      await openFixture(page, `${COMPUTER}&computer=nativeneedsadmin`, "dark");
+      await expect(panel(page).getByTestId("computer-needs-admin")).toHaveText(
+        "Watching Juniper's browser needs full control on this gateway, which this device doesn't have.",
+      );
+      await expect(panel(page).getByTestId("computer-needs-admin").getByRole("button")).toHaveCount(
+        0,
+      );
+      await settle(page);
+      await expect(page).toHaveScreenshot(`computer-native-needs-admin-dark-${size.name}.png`);
+    });
+  });
+}

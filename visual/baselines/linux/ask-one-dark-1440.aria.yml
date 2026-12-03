@@ -107,7 +107,7 @@
   - list "Quoted":
     - listitem:
       - text: "disk-report.md The volume is 82% full. The largest folders:"
-      - button "Remove the quote from disk-report.md"
+      - button "Remove the quote “The volume is 82% full. The largest folders:” from disk-report.md"
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send"
@@ -128,6 +128,7 @@
     - heading "disk-report.md" [level=3]
     - button "About disk-report.md"
     - button "Find in this file"
+    - button "Compare disk-report.md with another file"
     - button "Download disk-report.md"
     - button "Copy the text of disk-report.md"
     - button "Show in the whole window"

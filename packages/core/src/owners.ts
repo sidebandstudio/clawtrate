@@ -25,6 +25,7 @@ import {
 } from "./accounts.ts";
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_PENDING_ATTACHMENTS } from "./attachments.ts";
 import { jsonLength, worstCase } from "./bounds.ts";
+import { MAX_HELD_HISTORY_CHARS } from "./earlier-history.ts";
 import {
   MAX_GATEWAY_NAME_CHARS,
   MAX_GATEWAY_NAMES,
@@ -404,10 +405,19 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
     row: "bookkeeping",
   },
   "skillVerdicts.*": { max: MAX_SKILL_VERDICTS, each: VERDICT_KEY + N, row: null },
+  // Each followed task's rows from its last history read, when they hold rows read before its
+  // latest page (#1670): raw rows of the gateway's, and whether it keeps no more before them.
+  heldHistory: {
+    max: T,
+    each: ID + MAX_HELD_HISTORY_CHARS + SHORT,
+    row: "rawPayloads",
+  },
+  // The followed tasks whose reader reached the conversation's top, for their next read.
+  earlierAsked: { max: T, each: ID, row: "bookkeeping" },
   // Each followed task's last history read, by key: the session it was read in, the connection's
   // count, the gateway that connection named and whether a title asked for it again, with the
   // names and marks of its fields and its place in the map.
-  historyReads: { max: T, each: 3 * ID + SHORT + 4 * N, row: "bookkeeping" },
+  historyReads: { max: T, each: 3 * ID + SHORT + 5 * N, row: "bookkeeping" },
   // Each outgoing message's session and connection when it entered the outbox, by message id.
   outboxOrigins: { max: T * MAX_OUTBOX, each: 2 * ID + SHORT + 2 * N, row: "bookkeeping" },
   // Tasks this client names, or waits to name from their first message with text, by key: the stage,

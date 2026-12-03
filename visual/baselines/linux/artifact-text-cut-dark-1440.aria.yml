@@ -100,6 +100,7 @@
     - heading "field-log.txt" [level=3]
     - button "About field-log.txt"
     - button "Find in this file"
+    - button "Compare field-log.txt with another file"
     - button "Download field-log.txt"
     - button "Copy the text of field-log.txt"
     - button "Show in the whole window"

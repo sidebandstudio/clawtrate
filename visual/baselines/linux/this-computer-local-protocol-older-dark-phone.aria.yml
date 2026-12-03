@@ -11,4 +11,5 @@
     - paragraph: This gateway speaks an older protocol than Clawtrate supports.
   - button "Look again"
   - button "Use Advanced"
+  - button "Get help"
   - paragraph: Connecting

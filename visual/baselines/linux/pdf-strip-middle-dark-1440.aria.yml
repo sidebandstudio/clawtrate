@@ -64,8 +64,7 @@
     - button "Back to this task's files"
     - heading "lake-and-ridge-field-guide.pdf" [level=3]
     - button "About lake-and-ridge-field-guide.pdf"
-    - text: Page
-    - textbox "Page of 40": "20"
+    - textbox "Go to page": "20"
     - text: of 40
     - button "Find in this file"
     - button "Download lake-and-ridge-field-guide.pdf"
