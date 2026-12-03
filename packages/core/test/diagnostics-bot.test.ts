@@ -203,7 +203,7 @@ describe("F-654: the bot's checks", () => {
       models: [{ ...accounts().models[0]!, available: false }],
     });
     expect(modelCheck(facts({ accounts: unavailable }))).toMatchObject({
-      line: "This account doesn't list that model.",
+      line: "This model isn't available with this bot's accounts now.",
       fix: "model",
     });
     const refused = accounts({
@@ -305,7 +305,7 @@ describe("F-654: the bot's checks", () => {
     );
     expect(checks.map((each) => each.id)).toEqual(["account", "sign-in", "model", "routine"]);
     expect(checks.find((each) => each.id === "model")?.line).toBe(
-      "This account doesn't list that model.",
+      "This model isn't available with this bot's accounts now.",
     );
   });
 });

@@ -163,7 +163,11 @@ for (const [status, model, failing, signIn, attempt] of [
     await client!.checkHelp({ botId, run: { key, runId } });
     expect(line("account")?.line).toBe("This bot has an account for its model.");
     expect(line("sign-in")?.line).toBe(signIn);
-    expect(line("model")?.outcome).toMatch(/^(ok|unknown)$/);
+    // Listed, or marked unavailable while the provider's refused accounts rest.
+    console.log(`model check: ${line("model")?.line}`);
+    expect(line("model")?.line).toMatch(
+      /^(This model is listed for the bot's account\.|This model isn't available with this bot's accounts now\.)$/,
+    );
     expect(line("attempt")?.line).toBe(attempt);
     if (status === 401) expect(line("sign-in")?.fix).toBe("connect");
     // Checked again: still nothing for the provider.

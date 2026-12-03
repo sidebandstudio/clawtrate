@@ -305,8 +305,8 @@ export function modelCheck(facts: BotFacts): HelpCheck {
     return check(
       "model",
       "problem",
-      "This account doesn't list that model.",
-      "Your gateway's model list has the model, but not as available for its accounts.",
+      "This model isn't available with this bot's accounts now.",
+      "Your gateway's model list has it, but marks it unavailable: none of its provider's accounts can be used for it now, which a refused or resting account also causes.",
       ACCOUNTS_SOURCE,
       "model",
     );
