@@ -22,6 +22,8 @@ import { stampTime } from "../../../../packages/ui/src/format.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
+import type { BotAttachment } from "../transcript.ts";
+import { BotPicture } from "./BotPicture.tsx";
 import { FileIcon } from "./icons.tsx";
 import { Button, Txt } from "./ui.tsx";
 
@@ -261,7 +263,7 @@ export function BotFiles({
   fill = false,
 }: {
   taskKey: string;
-  files: readonly ChatFile[];
+  files: readonly BotAttachment[];
   /** Where the history these rows come from was read: Save reads only from that gateway. */
   drawnOn: ShownStamp;
   /** The connection can load files from the gateway (`canLoadFiles`). */
@@ -275,17 +277,35 @@ export function BotFiles({
       testID="bot-files"
       style={{ alignSelf: "stretch", alignItems: fill ? "stretch" : "flex-start", gap: 6 }}
     >
-      {files.map((file, index) => (
-        <BotFile
-          key={`${file.artifactId ?? "none"}:${index}`}
-          taskKey={taskKey}
-          file={file}
-          drawnOn={drawnOn}
-          canLoad={canLoad}
-          onScreen={onScreen}
-          fill={fill}
-        />
-      ))}
+      {files.map((file, index) =>
+        !fill && file.picture ? (
+          <BotPicture
+            key={JSON.stringify([
+              taskKey,
+              drawnOn.target,
+              drawnOn.connectedAt,
+              drawnOn.gatewayId,
+              canLoad,
+              file.artifactId,
+            ])}
+            taskKey={taskKey}
+            picture={file.picture}
+            drawnOn={drawnOn}
+            canLoad={canLoad}
+            onScreen={onScreen}
+          />
+        ) : (
+          <BotFile
+            key={`${file.artifactId ?? "none"}:${index}`}
+            taskKey={taskKey}
+            file={file}
+            drawnOn={drawnOn}
+            canLoad={canLoad}
+            onScreen={onScreen}
+            fill={fill}
+          />
+        ),
+      )}
     </View>
   );
 }

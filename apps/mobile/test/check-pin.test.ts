@@ -20,11 +20,17 @@ const io = vi.hoisted(() => {
   type Result = { status: number | null; stdout: string; stderr: string };
   const ok = (stdout = ""): Result => ({ status: 0, stdout, stderr: "" });
   return {
+    saveDevLogs: vi.fn(),
     device,
     /** What the device answers for its own TZ, and whether its first command finds it shut down. */
-    simulator: { zone: ok("UTC\n"), shutDownOnce: false },
+    simulator: { zone: ok("UTC\n"), shutDownOnce: false, mixed: false, failPictures: false },
     real: { spawnSync: null as unknown as (...args: unknown[]) => Result },
     execFileSync: vi.fn((_command: string, args: string[], _options?: object) => {
+      if (args[0] === "list")
+        return JSON.stringify([
+          { name: "the iOS app > F-059: context use" },
+          ...(io.simulator.mixed ? [{ name: "the iOS app > F-535: pictures" }] : []),
+        ]);
       if (args[0] === "-o") return "Sat Nov 28 08:20:00 2026";
       if (args[1] === "list" && args[2] === "runtimes") return runtimes;
       if (args[1] === "list" && args[2] === "devices")
@@ -48,6 +54,8 @@ const io = vi.hoisted(() => {
       // The checks' side: Node itself, with the environment it was given.
       if (command === process.execPath && args[0] === "-e")
         return io.real.spawnSync(command, args, options);
+      if (io.simulator.failPictures && args.includes("--with-images"))
+        return { status: 1, stdout: "", stderr: "" };
       if (command !== "xcrun") return ok();
       if (args[1] === "getenv") return io.simulator.zone;
       if (args[1] === "spawn" && args[4] === "read") return ok("en_US\n");
@@ -90,7 +98,7 @@ vi.mock("node:net", () => ({
 vi.mock("../../desktop/src/host/runtime.ts", () => ({
   readDevConnection: () => ({ url: "ws://127.0.0.1:47001", token: "check-pin-token" }),
 }));
-vi.mock("../simulator/harness.ts", () => ({ saveDevLogs: () => {} }));
+vi.mock("../simulator/harness.ts", () => ({ saveDevLogs: io.saveDevLogs }));
 vi.mock("../scripts/build.ts", () => ({
   APP_PATH: "/check-pin/Clawtrate.app",
   BUILD_DIR: "/check-pin/build",
@@ -131,6 +139,8 @@ describe.skipIf(process.platform === "win32")("the Simulator check's time zone a
   let logged: MockInstance<typeof console.log>;
 
   beforeEach(() => {
+    io.simulator.mixed = false;
+    io.simulator.failPictures = false;
     vi.clearAllMocks();
     io.simulator.zone = { status: 0, stdout: "UTC\n", stderr: "" };
     io.simulator.shutDownOnce = false;
@@ -168,6 +178,48 @@ describe.skipIf(process.platform === "win32")("the Simulator check's time zone a
     expect(runs.map((run) => run.args[0])).toContain("boot");
     for (const run of runs) expect(run.env?.SIMCTL_CHILD_TZ, run.args.join(" ")).toBe("UTC");
   });
+
+  it("resets the ordinary gateway before granting the picture scenario its two tools", async () => {
+    io.simulator.mixed = true;
+    expect(await main([])).toBe(0);
+    const gateway = io.spawnSync.mock.calls
+      .filter(
+        ([command, args]) =>
+          command === process.execPath && args[0]?.endsWith("dev-gateway/src/cli.ts"),
+      )
+      .map(([, args]) => [args[1], ...args.filter((arg) => arg.startsWith("--with-"))]);
+    expect(gateway).toEqual([
+      ["start"],
+      ["reset"],
+      ["start", "--with-images", "--with-message-tool"],
+      ["reset"],
+    ]);
+    expect(
+      io.spawn.mock.calls.map(([, args]) => args.filter((arg) => arg.startsWith("--tagsFilter="))),
+    ).toEqual([["--tagsFilter=!bot-pictures"], ["--tagsFilter=bot-pictures"]]);
+  });
+
+  it.each([false, true])(
+    "archives the first gateway before resetting it, including when the picture gateway fails to start (%s)",
+    async (failPictures) => {
+      io.simulator.mixed = true;
+      io.simulator.failPictures = failPictures;
+      if (failPictures) await expect(main([])).rejects.toThrow("dev-gateway start failed");
+      else expect(await main([])).toBe(0);
+      const firstReset = io.spawnSync.mock.calls.findIndex(([, args]) => args[1] === "reset");
+      const [ordinary, final] = io.saveDevLogs.mock.invocationCallOrder;
+      expect(io.saveDevLogs.mock.calls).toEqual([
+        [
+          expect.any(String),
+          expect.any(String),
+          { output: "/check-pin/build/maestro/logs/ordinary" },
+        ],
+        [expect.any(String), expect.any(String)],
+      ]);
+      expect(ordinary).toBeLessThan(io.spawnSync.mock.invocationCallOrder[firstReset]!);
+      expect(final).toBeGreaterThan(io.spawnSync.mock.invocationCallOrder[firstReset]!);
+    },
+  );
 
   it("set the device's locale and compare both sides before the app is installed", async () => {
     expect(await main()).toBe(0);
