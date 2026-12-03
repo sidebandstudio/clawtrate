@@ -146,21 +146,50 @@ export async function checkNewBotIdentity(
   );
   devGateway("approve");
   const finish = { id: "new-bot-finish", text: lit(`Finish ${name}`) };
+  const uncertain = lit(
+    "The gateway didn't confirm whether it made your bot. Create and set up checks before trying again.",
+  );
   await steps("identity-create", [
     waitFor({ id: "new-bot-create" }, 120_000),
     scrollTo({ id: "new-bot-gateway-choice" }, "DOWN"),
     tap({ id: "new-bot-gateway-choice" }),
     tap({ id: "new-bot-create" }),
+    waitFor({ text: `(?:${finish.text}|${uncertain})` }, 180_000),
+  ]);
+  // A hosted Create took 108 seconds. When the phone offers to check, wait for the
+  // original bot to be listed first. The request count below covers either path.
+  await until(
+    "the gateway to list Cedar Shell",
+    async () => {
+      const { agents } = await reader.request<{ agents: { id: string }[] }>("agents.list");
+      return agents.some((agent) => agent.id === id);
+    },
+    180_000,
+  );
+  const checkAgain = "Check the bot the gateway already lists";
+  const result = await steps("identity-check-created", [
+    {
+      runFlow: {
+        when: { visible: uncertain },
+        commands: [tap({ id: "new-bot-create", label: checkAgain })],
+      },
+    },
     waitFor(finish, 180_000),
   ]);
+  await annotate(
+    result.includes(`${checkAgain}... COMPLETED`)
+      ? "The phone checked its uncertain Create after the gateway listed the bot."
+      : "The phone reached Finish after its first Create.",
+  );
   await shoot("identity-needs-finish");
   expect(creates).toBe(1);
   expect(writes).toBe(1);
   expect(typeof model).toBe("string");
-  const plain = await reader.request<{ agentId: string }>("agents.create", {
-    name: "Plain Shell",
-    model,
-  });
+  const plain = await reader.request<{ agentId: string }>(
+    "agents.create",
+    { name: "Plain Shell", model },
+    180_000,
+  );
   const original = await identity(reader);
   expect(original.name).toBe(name);
   expect(choiceFromPicture(original.avatar)).toEqual({
