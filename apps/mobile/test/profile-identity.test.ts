@@ -2,6 +2,7 @@ import {
   choiceFromPicture,
   createStore,
   firstChoice,
+  halfWords,
   initialState,
   pictureDigest,
   pictureWithChoice,
@@ -283,6 +284,25 @@ it("F-038: Edit, Name, Done validates the name and carries only the seen name an
   );
   expect(ui.text()).not.toContain("profile-name-field");
   expect(capture).not.toHaveBeenCalled();
+});
+
+it("F-038: after the file saves, the name editor keeps the draft and offers Done to finish", async () => {
+  const ui = await profile();
+  await ui.press("profile-edit");
+  await ui.type("Coral");
+  ui.send.mockRejectedValueOnce(
+    new Error(halfWords("Coral", "Meadow", "enter", "settings-changed")),
+  );
+  await ui.press("profile-edit-save");
+  expect(ui.host("profile-edit-error").props.children).toBe(
+    "Its identity file names Coral, but the gateway's settings changed meanwhile, so the gateway still lists it as Meadow. Tap Done to finish.",
+  );
+  expect(ui.host("profile-name-field").props.value).toBe("Coral");
+  expect(ui.send).toHaveBeenCalledTimes(1);
+  await ui.press("profile-edit-save");
+  expect(ui.send).toHaveBeenCalledTimes(2);
+  expect(ui.send.mock.calls[1]).toEqual(ui.send.mock.calls[0]);
+  expect(ui.text()).not.toContain("profile-name-field");
 });
 
 it("F-037: the picker opens on the saved outfit, keeps accessories through a family change and stays open until the gateway confirms the picture", async () => {

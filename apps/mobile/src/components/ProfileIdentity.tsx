@@ -224,10 +224,12 @@ function Editor({
         seen.current = current.name;
         setProblem(`The bot is now called ${redact(current.name)}. Tap Done to use your name.`);
       } else {
+        const message =
+          error instanceof Error && error.message ? error.message : "Couldn't save the change.";
         setProblem(
-          error instanceof Error && error.message
-            ? redact(error.message)
-            : "Couldn't save the change.",
+          redact(
+            isName ? message.replace(/ Press Enter to finish\.$/, " Tap Done to finish.") : message,
+          ),
         );
       }
     } finally {
