@@ -152,7 +152,9 @@ describe("connecting T3 Code", () => {
     });
     // A bot's own lists, every other server and the gateway's own denies stay as they were.
     const after = gw.config() as typeof BEFORE & Json;
-    expect(after.mcp).toEqual({ servers: { ...BEFORE.mcp!.servers, t3code: ENTRY } });
+    expect(after.mcp).toEqual({
+      servers: { ...((BEFORE.mcp as Json).servers as Json), t3code: ENTRY },
+    });
     expect(after.tools).toEqual(BEFORE.tools);
     expect((after.agents as Json).entries).toMatchObject({
       otto: {

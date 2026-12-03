@@ -103,10 +103,14 @@ export function T3CodeConnect({
   const connected = connection.status === "connected";
   const admin = connected && connection.canAdmin && !info.readOnly;
 
+  // Its answer, or why there is none, replaces what was shown; nothing is set before it comes.
   const read = useCallback(() => {
-    setReadFailed(null);
     bridge.invoke({ type: "readT3Code" }).then(
-      (next) => mounted.current && setView(next),
+      (next) => {
+        if (!mounted.current) return;
+        setReadFailed(null);
+        setView(next);
+      },
       (error: unknown) =>
         mounted.current && setReadFailed(error instanceof Error ? error.message : String(error)),
     );

@@ -105,10 +105,10 @@ test.beforeAll(async ({ accountsInstance, browser }) => {
   context.on("request", (request) => {
     if (!request.url().startsWith(origin)) outbound.push(request.url());
   });
-  context.on("websocket", (socket) => {
+  page = await context.newPage();
+  page.on("websocket", (socket) => {
     if (!socket.url().startsWith(origin.replace(/^http/, "ws"))) outbound.push(socket.url());
   });
-  page = await context.newPage();
   await page.goto(host.url);
   await page.getByRole("button", { name: "Use the development gateway" }).click();
   await expect(page.getByRole("heading", { name: "Approve this device" })).toBeVisible({
