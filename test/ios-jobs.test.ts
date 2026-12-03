@@ -15,6 +15,7 @@ import {
   duoPattern,
   jobPattern,
   jobProblems,
+  selectedTitles,
   startsOnItsOwn,
   unlisted,
   versionProblems,
@@ -42,6 +43,16 @@ describe("the iOS job lists", () => {
       const titles = checks.map((path) => path[1]!);
       expect(titles.length).toBeGreaterThan(10);
       expect(jobProblems(titles)).toEqual([]);
+      const pictures = selectedTitles(["--tagsFilter=bot-pictures"]);
+      expect(pictures).toHaveLength(1);
+      expect(pictures).toEqual(titles.filter((title) => title.startsWith("F-535:")));
+      const profile = selectedTitles(["--tagsFilter=bot-profile"]);
+      expect(profile).toHaveLength(1);
+      expect(profile).toEqual(
+        selectedTitles([`--testNamePattern=${checkPattern("F-037 F-038:", titles)}`]),
+      );
+      const ordinary = selectedTitles(["--tagsFilter=!bot-profile && !bot-pictures"]);
+      expect([...ordinary, ...profile, ...pictures].sort()).toEqual([...titles].sort());
       const left = unlisted(titles);
       for (const prefix of ["F-230 F-389 F-390:", "F-230 F-507:"]) {
         expect(titles.some((title) => title.startsWith(prefix))).toBe(true);

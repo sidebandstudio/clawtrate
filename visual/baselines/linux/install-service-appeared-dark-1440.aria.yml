@@ -12,4 +12,5 @@
     - paragraph: Set up the gateway failed. A Clawtrate service appeared on this computer while setting up; Clawtrate left it as it is. Clawtrate kept the gateway files in the clawtrate profile and its app data.
   - group: Show details
   - button "Try again"
+  - button "Get help"
   - paragraph: Setting up OpenClaw

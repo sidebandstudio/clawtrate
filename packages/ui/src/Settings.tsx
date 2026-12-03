@@ -57,6 +57,7 @@ import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { useForget } from "./forget.ts";
 import { thisComputer, ThisComputerStage } from "./this-computer.ts";
 import { DeviceRequestsList } from "./DeviceApproval.tsx";
+import { T3CodeConnect } from "./bots/T3CodeConnect.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { BackIcon, ChevronIcon, CloseIcon, ExternalIcon } from "./icons.tsx";
 
@@ -1233,6 +1234,8 @@ export function Settings({
                   : "This device reads. Re-pair to ask for sending, stopping and answering."}
         </p>
       )}
+      {/* T3 Code, which only the gateway talks to (bots.md section 16). */}
+      <T3CodeConnect connection={connection} info={info} announce={announce} />
     </>
   );
 
