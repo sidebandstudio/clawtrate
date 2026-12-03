@@ -607,10 +607,15 @@ describe("each bot's profile resolves, as the gateway resolves it, to the endpoi
       browser: { defaultProfile: "openclaw", profiles, cdpUrl: "http://192.0.2.1:9222" },
     });
     const answer = await h.call("tabs", {});
+    // A fixed sentence for the caller, and the owner's log names the profile but no address
+    // (#1737, 3).
     expect([answer.error?.details?.reason, answer.error?.message]).toEqual([
       "browser_config_mismatch",
-      "the browser config changed: the gateway resolves browser.profiles.bot-atlas to http://192.0.2.1:19113, not the plugin's http://127.0.0.1:19113",
+      "the gateway's browser config no longer matches this plugin's",
     ]);
+    expect(h.warnings.at(-1)).toBe(
+      "clawtrate-computer: atlas's browser config no longer matches: the gateway resolves browser.profiles.bot-atlas to <address>, not the plugin's <address>",
+    );
     expect(h.state.streams.size).toBe(0);
     expect((await h.before("atlas", "r", "c1", { action: "tabs" }))?.block).toBe(true);
     await h.stop();
