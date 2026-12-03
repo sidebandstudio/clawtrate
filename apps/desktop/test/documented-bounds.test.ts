@@ -65,6 +65,7 @@ import * as gatewaySchema from "../../../packages/core/src/gateway-schema.ts";
 import * as gatewaySettings from "../../../packages/core/src/gateway-settings.ts";
 import * as mapping from "../../../packages/core/src/mapping.ts";
 import * as notifications from "../../../packages/core/src/notifications.ts";
+import * as nothingNew from "../../../packages/core/src/nothing-new.ts";
 import * as pictures from "../../../packages/core/src/pictures.ts";
 import * as quotes from "../../../packages/core/src/quotes.ts";
 import * as runs from "../../../packages/core/src/runs.ts";
@@ -128,6 +129,12 @@ it("F-504: the first bot's setup documents its waiting limits", () => {
   expect(lastCell("First-bot setup sheet")).toBe(written(FIRST_BOT_RECONNECT_WAIT_MS));
   expect(lastCell("First-bot reconnect re-read")).toBe(written(FIRST_BOT_REREAD_MS));
   expect(lastCell("First-bot later re-read")).toBe(written(FIRST_BOT_REREAD_SLOW_MS));
+});
+
+it("F-642: a quiet run's two minutes are registered with the app's bounds", () => {
+  expect(docs).toContain(
+    `\n  - \`NOTHING_NEW_AFTER_MS\` ${written(nothingNew.NOTHING_NEW_AFTER_MS)}: `,
+  );
 });
 
 it("#1008: a sign-in's confirmation documents its wait", () => {
@@ -388,6 +395,7 @@ const constantModules = {
   gatewaySettings,
   mapping,
   notifications,
+  nothingNew,
   pictures,
   quotes,
   runs,

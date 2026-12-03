@@ -86,6 +86,7 @@ import {
   TurnPictures,
 } from "./actions/index.ts";
 import { LeavingStatusLine, StatusLine } from "./StatusLine.tsx";
+import { useNothingNew } from "./nothing-new.ts";
 import { FindBar } from "./Find.tsx";
 import { contextWords, daysAgo, fullDate, stampTime } from "./format.ts";
 import { BudgetLine, UsageNotes } from "./usage/ConversationUsage.tsx";
@@ -435,11 +436,18 @@ function TranscriptView({
   // bot thinks shows under it (7.11).
   const [commandsShown] = useShowCommands();
   const [thinkingShown] = useShowThinking();
+  // How long the open run has sent nothing (F-642): one count, for this task on this gateway.
+  const nothingNewFor = useNothingNew(
+    JSON.stringify([connection.gatewayId, connection.target, task.key]),
+    currentRun(transcript),
+    transcript,
+  );
   const live = buildLive(bot, task, transcript, {
     ...liveOptions,
     reading,
     quiet: !commandsShown,
     thinking: thinkingShown,
+    nothingNewFor,
   });
   const items = transcript.items;
   const scroller = useRef<HTMLDivElement>(null);
@@ -809,6 +817,8 @@ type LiveOptions = {
   quiet?: boolean;
   /** "Show thinking" is on (7.11). */
   thinking?: boolean;
+  /** Whole minutes the open run has sent nothing, once that is long enough to say (F-642). */
+  nothingNewFor?: number | null;
   connected: boolean;
   /** What the task shows is this connection's (`statusLineFor`): otherwise live work is last seen. */
   current: boolean;

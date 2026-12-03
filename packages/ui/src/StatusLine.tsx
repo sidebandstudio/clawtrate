@@ -35,12 +35,19 @@ export function StatusLine({
 }) {
   const now = useNow(view.startedAt !== null);
   const shown = view.startedAt !== null ? elapsed(now - view.startedAt) : null;
+  // A run that has sent nothing for a while says how long, after its phrase (F-642).
+  const said = view.nothingNew ? { ...view, phrase: `${view.phrase} · ${view.nothingNew}` } : view;
   const parts = (
     <>
       <Presence bot={bot} state={view.state} badge={view.badge} hidden />
       <span className="status-phrase" key={view.phrase} data-testid="status-phrase">
         {view.phrase}
       </span>
+      {view.nothingNew && (
+        <span className="status-nothing-new" data-testid="status-nothing-new">
+          · {view.nothingNew}
+        </span>
+      )}
       {shown && (
         <span className="status-elapsed" aria-hidden="true">
           {shown}
@@ -53,15 +60,15 @@ export function StatusLine({
     "data-state": view.state,
     "data-tone": view.tone,
     "data-testid": "status-line",
-    title: view.phrase,
+    title: said.phrase,
   };
   const line = onShow ? (
-    <button type="button" {...common} aria-label={statusLineName(bot, view, true)} onClick={onShow}>
+    <button type="button" {...common} aria-label={statusLineName(bot, said, true)} onClick={onShow}>
       {parts}
     </button>
   ) : (
     // Nothing to bring into view: a plain line, not a control (7.11).
-    <div {...common} role="group" aria-label={statusLineName(bot, view, false)}>
+    <div {...common} role="group" aria-label={statusLineName(bot, said, false)}>
       {parts}
     </div>
   );
