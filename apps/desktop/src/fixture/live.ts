@@ -41,6 +41,7 @@ export const LIVE_SCENES = [
   "run-thinking",
   "run-working",
   "run-streaming",
+  "run-quiet",
   "run-waiting",
   "run-question",
   "run-queued",
@@ -641,6 +642,18 @@ export function liveScene(
       return {
         initial: withRun(base, now, {
           steps: [readStep(now - 30 * SECOND, { status: "done", endedAt: now - 29 * SECOND })],
+          text: REPLY,
+        }),
+        steps: [],
+      };
+    case "run-quiet":
+      // A reply under way that has sent nothing since (F-642): the task opened while its run went
+      // on, and the newest time its history read gives is the read's end, three minutes back.
+      return {
+        initial: withRun(base, now, {
+          origin: "history",
+          reportedStartAt: now - 250 * SECOND,
+          steps: [readStep(now - 220 * SECOND, { status: "done", endedAt: now - 190 * SECOND })],
           text: REPLY,
         }),
         steps: [],

@@ -250,12 +250,15 @@ describe("F-642: a run that has sent nothing for two minutes says how long it ha
     const view: View = { ...emptyActivity, runs: [rebuilt!], items: [] };
     const { draw } = watching();
     expect(draw(view)).toBe(5);
-    // A clock ahead of this one never counts from the future.
+    // A gateway clock ahead of this one counts from now, never from the future.
     const ahead = {
       ...rebuilt!,
-      steps: rebuilt!.steps.map((step) => ({ ...step, startedAt: START + MINUTE })),
+      steps: rebuilt!.steps.map((step) => ({ ...step, startedAt: START + 5 * MINUTE })),
     };
-    expect(watching().draw({ ...view, runs: [ahead] })).toBeNull();
+    const later = watching();
+    expect(later.draw({ ...view, runs: [ahead] })).toBeNull();
+    vi.advanceTimersByTime(NOTHING_NEW_AFTER_MS);
+    expect(later.draw({ ...view, runs: [ahead] })).toBe(2);
   });
 
   it("F-642: a run the history read gives no time for, or one this device followed live, counts from when it began watching", () => {
