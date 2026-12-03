@@ -654,6 +654,13 @@ function ActionDetail({ call, cards }: { call: ActionCall; cards: ActionCards })
   const { c } = useTheme();
   const { redact } = useRuntime();
   const [view, setView] = useView<string>(cards.taskKey, viewKeys.view(call.id), "readable");
+  useEffect(() => {
+    console.info("raw-proof mount");
+    return () => console.info("raw-proof unmount");
+  }, []);
+  useEffect(() => {
+    console.info("raw-proof selected", view);
+  }, [view]);
   // This panel, while it stays open: what it asked for by itself is asked once.
   const [panel] = useState<RawPanel>(() => ({ asked: null }));
   const raw = rawContentOf(call, {
@@ -679,7 +686,12 @@ function ActionDetail({ call, cards }: { call: ActionCall; cards: ActionCards })
         accessibilityRole="tab"
         accessibilityLabel={label}
         accessibilityState={{ selected }}
-        onPress={() => setView(key)}
+        onPressIn={() => console.info("raw-proof press-in", key)}
+        onPressOut={() => console.info("raw-proof press-out", key)}
+        onPress={() => {
+          console.info("raw-proof press", key);
+          setView(key);
+        }}
         // A 44-point target; the tab drawn in it is 36 points tall.
         style={{ flex: 1, minHeight: TOUCH.taskRow, justifyContent: "center" }}
       >

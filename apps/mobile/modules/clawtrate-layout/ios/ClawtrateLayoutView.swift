@@ -49,8 +49,24 @@ final class ClawtrateLayoutView: ExpoView {
     #endif
   }
 
+  #if targetEnvironment(simulator)
+  private let probe = RawTouchProbe()
+  private lazy var observer: UITapGestureRecognizer = {
+    let gesture = UITapGestureRecognizer()
+    gesture.delegate = probe
+    gesture.cancelsTouchesInView = false
+    gesture.delaysTouchesBegan = false
+    gesture.delaysTouchesEnded = false
+    return gesture
+  }()
+  #endif
+
   override func didMoveToWindow() {
     super.didMoveToWindow()
+    #if targetEnvironment(simulator)
+    observer.view?.removeGestureRecognizer(observer)
+    window?.addGestureRecognizer(observer)
+    #endif
     sent = nil
     installVerticalBarWhenAttached()
     report()
@@ -132,3 +148,37 @@ final class ClawtrateLayoutView: ExpoView {
     )
   }
 }
+
+#if targetEnvironment(simulator)
+// Observation only. Declining each touch keeps the recognizer out of the gesture.
+private final class RawTouchProbe: NSObject, UIGestureRecognizerDelegate {
+  private static let log = Logger(subsystem: "dev.clawtrate.mobile", category: "raw-proof")
+
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    guard let window = gestureRecognizer.view as? UIWindow else { return false }
+    func tab(_ view: UIView) -> UIView? {
+      if view.accessibilityIdentifier == "action-tab-raw" { return view }
+      for child in view.subviews {
+        if let found = tab(child) { return found }
+      }
+      return nil
+    }
+    guard let raw = tab(window) else { return false }
+    let point = touch.location(in: window)
+    let frame = raw.convert(raw.bounds, to: window)
+    var target = touch.view
+    var path: [String] = []
+    let ids = ["action-tab-readable", "action-tab-raw", "action-result", "action-readable", "action-line", "action-body", "action-card", "transcript", "jump-to-latest", "back", "conversation-tasks", "read-only"]
+    while let item = target {
+      if let id = item.accessibilityIdentifier, ids.contains(id) { path.append(id) }
+      if let scroll = item as? UIScrollView {
+        path.append("scroll(decelerating=\(scroll.isDecelerating),offset=\(Int(scroll.contentOffset.y)))")
+      }
+      target = item.superview
+    }
+    let detail = "touch x=\(Int(point.x)) y=\(Int(point.y)) raw=\(NSStringFromCGRect(frame)) target=\(path.joined(separator: "/"))"
+    Self.log.notice("raw-proof \(detail, privacy: .public)")
+    return false
+  }
+}
+#endif

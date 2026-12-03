@@ -6467,14 +6467,52 @@ describe("the iOS app", () => {
     await shoot("action-open");
 
     // F-093: Raw, what the gateway sent, with the call's ids.
-    await steps("action-raw", [
-      scrollTo({ id: "action-tab-raw" }, "UP"),
-      still,
-      tap({ id: "action-tab-raw" }),
-      waitFor({ id: "action-raw" }, 10_000),
-      scrollTo({ text: "call_otto_read_1" }, "DOWN"),
-      see({ text: "Identifiers" }),
-    ]);
+    const since = Date.now();
+    try {
+      await steps("action-raw", [
+        scrollTo({ id: "action-tab-raw" }, "UP"),
+        still,
+        tap({ id: "action-tab-raw" }),
+        waitFor({ id: "action-raw" }, 10_000),
+        scrollTo({ text: "call_otto_read_1" }, "DOWN"),
+        see({ text: "Identifiers" }),
+      ]);
+    } finally {
+      const entries = simctlOnce([
+        "spawn",
+        env.device,
+        "log",
+        "show",
+        "--last",
+        `${Math.ceil((Date.now() - since) / 1000) + 480}s`,
+        "--info",
+        "--style",
+        "compact",
+        "--predicate",
+        'eventMessage CONTAINS "raw-proof" OR (process CONTAINS "maestro" AND eventMessage BEGINSWITH "Tapping ")',
+      ]);
+      for (const line of entries.split("\n")) {
+        const match = line.match(
+          /raw-proof (?:touch x=|selected|press|mount|unmount).*|Tapping [\d.]+, [\d.]+/,
+        );
+        if (match) console.info(match[0]);
+      }
+      const at = await layout();
+      for (const key of [
+        "action-tab-raw",
+        "action-tab-readable",
+        "action-raw",
+        "action-result",
+        "back",
+        "transcript",
+      ]) {
+        console.info(
+          "raw-proof final",
+          key,
+          at.get(key)?.map(({ x1, x2, y1, y2 }) => [x1, y1, x2, y2]),
+        );
+      }
+    }
     await shoot("action-raw");
 
     // F-429: leaving the task and coming back, it is still open, on Raw.
