@@ -11,4 +11,5 @@
   - alert:
     - paragraph: Clawtrate couldn't check whether OpenClaw was already set up. Look again.
   - button "Look again"
+  - button "Get help"
   - paragraph: Setting up OpenClaw

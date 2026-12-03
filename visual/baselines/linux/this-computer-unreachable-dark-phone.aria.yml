@@ -10,4 +10,5 @@
   - alert:
     - paragraph: Nothing answered on port 18789. The gateway may have just stopped.
   - button "Look again"
+  - button "Get help"
   - paragraph: Connecting

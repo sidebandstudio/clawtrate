@@ -56,6 +56,11 @@ import {
   cleanJob,
   NEEDS_A_JOB,
   sameStamp,
+  helpChecks,
+  initialSetupState,
+  repairOutcome,
+  type HelpRead,
+  type SetupState,
 } from "@clawtrate/core";
 import {
   CARD_SCENES,
@@ -1610,6 +1615,53 @@ export function createFixtureBridge(
         return;
       case "suspend":
         set(withConnection(state, { status: "disconnected", retryAt: null, error: null }));
+        return;
+      // Get help (#1649): the checks of core, from this fixture's made-up connection. A connected
+      // fixture's read answers with the gateway's own identity; otherwise nothing is sent.
+      case "helpCheck":
+      case "helpRepair": {
+        const origin = state.help?.origin ?? {
+          gatewayId: state.connection.gatewayId,
+          target: state.connection.target,
+        };
+        const read: HelpRead =
+          state.connection.status === "connected"
+            ? { kind: "answered", gatewayId: state.connection.gatewayId }
+            : { kind: "not-sent" };
+        // This computer as a made-up last look found it: stopped while the gateway is down and
+        // nothing announced a restart, running otherwise. A setup scene's own state wins.
+        const stopped =
+          state.connection.status !== "connected" && state.connection.restart === null;
+        const setup: SetupState = state.setup ?? {
+          ...initialSetupState,
+          look: {
+            outcome: stopped ? "stopped" : "running",
+            reason: null,
+            version: "2026.10.6",
+            profile: "clawtrate",
+            listens: "loopback",
+            service: stopped ? "launchagent-stopped" : "launchagent",
+            port: 18789,
+            authMode: null,
+            access: "paired",
+            others: [],
+          },
+        };
+        const input = { connection: state.connection, origin, read, setup };
+        set({
+          ...state,
+          help: {
+            status: "ready",
+            origin,
+            checks: helpChecks(input),
+            repair: command.type === "helpRepair" ? repairOutcome(input) : null,
+            checkedAt: Date.now(),
+          },
+        });
+        return;
+      }
+      case "helpClose":
+        set({ ...state, help: null });
         return;
       case "retry": {
         const { status } = state.connection;
