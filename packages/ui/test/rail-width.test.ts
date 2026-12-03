@@ -45,6 +45,15 @@ describe("the sidebar's width", () => {
     expect(railWidthShown(280, null)).toBe(280);
   });
 
+  it("#1410: in a window whose width isn't a whole number of pixels, is still a whole number", () => {
+    expect(railWidthShown(400, 800.796875)).toBe(360);
+    expect(railWidthShown(400, 800.5)).toBe(360);
+    expect(railWidthShown(352, 800.5)).toBe(352);
+    expect(railWidthShown(400, 1440.5)).toBe(400);
+    expect(railWidthShown(300, 690.4)).toBe(250);
+    expect(railWidthShown(RAIL_PICTURES, 700.5)).toBe(72);
+  });
+
   it("#792: defaults to 280 px, and to 248 px in a window under 900 px", () => {
     expect(railDefault(1440)).toBe(RAIL_DEFAULT);
     expect(railDefault(900)).toBe(RAIL_DEFAULT);
@@ -146,6 +155,11 @@ describe("the width this device keeps", () => {
     }
     writeRailUnfolded(null);
     expect(store.has("clawtrate.railWidthUnfolded")).toBe(false);
+  });
+
+  it("#1410: the widest width in a window of fractional width is kept and read back", () => {
+    writeRailWidth(railWidthShown(RAIL_WIDEST, 800.796875));
+    expect(readRailWidth()).toBe(360);
   });
 
   it("#792: a kept value that isn't a width the sidebar takes is ignored", () => {

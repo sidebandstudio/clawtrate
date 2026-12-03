@@ -35,7 +35,8 @@ export function railWidthAt(x: number): number {
 /** The width shown in a window this wide: the conversation keeps its room; the rail always fits. */
 export function railWidthShown(width: number, windowWidth: number | null): number {
   if (width === RAIL_PICTURES || windowWidth === null) return width;
-  return Math.max(RAIL_NARROWEST, Math.min(width, windowWidth - CONVERSATION_MIN));
+  // Whole pixels, so the width can be kept: a zoomed window's width needn't be (#1410).
+  return Math.max(RAIL_NARROWEST, Math.min(width, Math.floor(windowWidth - CONVERSATION_MIN)));
 }
 
 /** The default for a window this wide, when the person has set none. */
