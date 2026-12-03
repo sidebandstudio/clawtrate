@@ -124,8 +124,10 @@ export function gatewayWords(
     .replace(/\/root(?=\/|\b)/g, "~")
     .replace(/[A-Za-z]:\\(?:Users|Documents and Settings)\\[^\s\\"'`]+/gi, "~")
     .replace(/\b(bearer|basic)\s+\S+/gi, "$1 [removed]")
+    // A quoted value goes whole, spaces and all, to its closing quote (or to the end when it has
+    // none); an unquoted one to the next space or separator.
     .replace(
-      /\b((?:api[-_ ]?)?(?:token|key|secret|password|passwd|authorization|auth|credential)s?)(["']?\s*[:=]\s*)["']?[^\s"',;]+/gi,
+      /\b((?:api[-_ ]?)?(?:token|key|secret|password|passwd|authorization|auth|credential)s?)(["']?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?|`[^`]*`?|[^\s"',;]+)/gi,
       "$1$2[removed]",
     )
     .replace(/\b(?:sk|pk|rk|ghp|gho|ghs|glpat|xox[abprs]|AKIA|AIza)[-_A-Za-z0-9]{6,}/g, "[removed]")

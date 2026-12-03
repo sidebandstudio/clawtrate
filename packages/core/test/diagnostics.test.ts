@@ -272,6 +272,16 @@ describe("F-653: what the gateway said is data", () => {
     expect(gatewayWords(`held abcdefgh1234 here`, ["abcdefgh1234"])).toBe("held [removed] here");
     expect(gatewayWords("api_key: AIzaSyD-abcdef123")).not.toContain("AIza");
     expect(gatewayWords("password=hunter2!")).toBe("password=[removed]");
+    // A quoted value with spaces goes whole, whatever its quotes, and to the end when unclosed.
+    expect(gatewayWords('password="red blue green" then more')).toBe(
+      "password=[removed] then more",
+    );
+    expect(gatewayWords("token: 'one two three', next")).toBe("token: [removed], next");
+    expect(gatewayWords('{"secret": "alpha beta gamma", "ok": true}')).toBe(
+      '{"secret": [removed], "ok": true}',
+    );
+    expect(gatewayWords('password="never closed and more')).toBe("password=[removed]");
+    expect(gatewayWords('key="a \\"quoted\\" word" after')).toBe("key=[removed] after");
     // A bare token with no label before it: a long run of letters and digits.
     expect(gatewayWords("device 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b refused")).toBe(
       "device [removed] refused",
