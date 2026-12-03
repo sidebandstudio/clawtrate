@@ -20,6 +20,7 @@ import {
   ALLOWED_TOOLS,
   CODING_AGENT_SCRIPT,
   PLUGIN_RULE,
+  T3_CODE_SCRIPT,
   checkHistory,
   checkTurnOutcome,
   devConfig,
@@ -179,7 +180,7 @@ describe("development gateway config", () => {
       ...["clawtrate-dev-signin", "clawtrate-computer", "clawtrate-tool-rules"],
       ...["clawtrate-bots", "clawtrate-voice", "clawtrate-memory"],
     ].map((name) => loadDevPlugin(name, CHECKOUT_DIR, PLUGIN_RULE));
-    const every = { accounts: true, images: true, messageTool: true, httpApi: true };
+    const every = { accounts: true, images: true, messageTool: true, httpApi: true, t3Code: true };
     const configs = [
       config,
       devConfig("t", undefined, undefined, plugins, { ...every, skillReview: true }, "/chromium"),
@@ -296,6 +297,26 @@ describe("development gateway config", () => {
     );
     refused("mcp.servers.coder.env", { TOKEN: "x" }, /^mcp\.servers\.coder\.env is not allowed$/);
     refused("mcp.servers.coder.command", "/bin/sh", /^mcp\.servers\.coder\.command must be/);
+  });
+
+  it("runs the T3 Code stand-in beside the coding agent only on an instance started with it", () => {
+    expect(Object.keys(config.mcp.servers)).toEqual(["coder"]);
+    expect(config.tools.allow).not.toContain("t3code__*");
+    const withT3 = devConfig("t", undefined, undefined, [], { t3Code: true });
+    const servers = withT3.mcp.servers as Record<string, Record<string, unknown>>;
+    expect(Object.keys(servers)).toEqual(["coder", "t3code"]);
+    expect(servers.t3code).toEqual({
+      transport: "stdio",
+      command: process.execPath,
+      args: [T3_CODE_SCRIPT],
+      cwd: servers.coder!.cwd,
+    });
+    expect(withT3.tools.allow).toEqual([...config.tools.allow, "t3code__*"]);
+    expect(sandboxProblems(withT3, undefined, undefined, [], { t3Code: true })).toEqual([]);
+    // An instance started without it refuses the server, as any other it doesn't run.
+    expect(sandboxProblems(withT3)).toEqual(
+      expect.arrayContaining(["mcp.servers.t3code is not allowed"]),
+    );
   });
 
   it("accepts what the seed writes and nothing more", () => {
