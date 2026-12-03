@@ -1617,6 +1617,20 @@ describe.each(VERSIONS)("on OpenClaw %s", (version) => {
       },
     );
 
+    // 5. A patch that committed with its reply lost.
+    it("5: after a resume finds the lost grant applied, a second interruption resumes again, not 'taken off elsewhere'", async () => {
+      const g = at(version, "fresh");
+      // The grant commits and its reply is lost; then, resumed at step 6, its inspect is lost too.
+      g.hooks.push({ method: "config.patch", nth: 2, lose: "after" });
+      g.hooks.push({ method: "plugins.inspect", nth: 2, lose: "before" });
+      const ctx = contextFor(g);
+      expect(await new PluginInstaller(ctx).install(PIN)).toMatchObject({ stop: "lost" });
+      expect(await new PluginInstaller(ctx).resume(PIN)).toMatchObject({ stop: "lost" });
+      expect(ctx.records.get(ID)).toMatchObject({ step: 5, configHash: g.configHash });
+      expect(await new PluginInstaller(ctx).resume(PIN)).toEqual({ kind: "enabled" });
+      expect(g.calls.filter((c) => c.method === "config.patch")).toHaveLength(2);
+    });
+
     it("4: this pin's own Update at step 1 is left for the person's press when settling", async () => {
       const g = at(version, "older-on");
       const ctx = withRecord(g, record({ mode: "update", step: 1 }));

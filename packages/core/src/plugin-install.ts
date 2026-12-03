@@ -1118,7 +1118,9 @@ export class PluginInstaller {
     if (pending !== null && this.matches(read, pin, mode, pending)) {
       // A stage doesn't move the config hash (ran, both versions): a moved one is someone else's.
       if (pending === 3 && read.hash !== record.configHash) return await stopHere(read, true);
-      await save({ step: pending, pending: null });
+      // The hash the read that found it applied confirms: a later resume compares with this one
+      // (#1401, 5), never the hash from before a patch that committed with its reply lost.
+      await save({ step: pending, pending: null, configHash: read.hash });
       return { kind: "continue", from: pending + 1 };
     }
     if (pending !== null && this.matches(read, pin, mode, record.step)) {
