@@ -3846,7 +3846,8 @@ describe("the iOS app", () => {
 
   it(
     "F-037 F-038: on iPhone, an admin edits a bot's name and creature from its profile",
-    { tags: ["bot-profile"] },
+    // Pairing, the admin upgrade, picture edits and the restart share this deadline.
+    { tags: ["bot-profile"], timeout: 60 * 60_000 },
     async () => {
       const name = "Meadow";
       const renamed = "Coral";

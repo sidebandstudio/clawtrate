@@ -240,13 +240,35 @@ export async function checkPictureSaves(
       tap(change),
       tap({ id: "creature-shellfolk" }),
       tap(save),
-      editorGone,
-      see(change),
     ]);
+    const reply = await until(
+      "the gateway answered the phone's post-restart save",
+      async () => traffic.replies.find((r) => r.id === traffic.requests[5]?.id),
+      120_000,
+    );
     const latest = submitted(5, competing);
     expect(new Set([competing, unconfirmed, latest]).size).toBe(3);
-    checkedReply(5, latest);
+    if (reply.ok) {
+      checkedReply(5, latest);
+    } else {
+      // OpenClaw may write the config and then lose authority in post-write processing.
+      expect(reply).toMatchObject({
+        ok: false,
+        error: {
+          code: "UNAVAILABLE",
+          message: expect.stringMatching(/ConfigWritePostCommitError: Config was written/),
+        },
+      });
+    }
     await readback("Explicit phone save after restart", latest);
+    if (!reply.ok) {
+      await steps("profile-check-after-restart", [
+        waitFor({ ...check, enabled: true }, 120_000),
+        tap(check),
+      ]);
+    }
+    await steps("profile-restart-confirmed", [editorGone, see(change)]);
+    expect(traffic.requests).toHaveLength(6);
     traffic.releaseReply.resolve();
     await until("the old socket's held reply was released", async () => traffic.replyReleased);
     await steps("profile-reopen-after-late-reply", [
