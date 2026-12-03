@@ -1042,7 +1042,9 @@ export function NewBot({
             className="button"
             data-variant="primary"
             data-size="lg"
-            disabled={busy || preparing || !canSubmitHere || !admin}
+            // Refused while a bot of the same id is still being removed: Finish removing and create
+            // is the press that can help.
+            disabled={busy || preparing || !canSubmitHere || !admin || pendingRemoval !== null}
             onClick={() => void create()}
             data-testid="create"
           >
@@ -1392,6 +1394,7 @@ export function NewBot({
             busy ||
             preparing ||
             partial !== null ||
+            pendingRemoval !== null ||
             !draft.account ||
             !listedChoice ||
             !draft.model ||
