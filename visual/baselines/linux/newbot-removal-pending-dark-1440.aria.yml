@@ -1,0 +1,88 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - list "Otto's tasks":
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+        - listitem:
+          - button "Disk almost full on the media box"
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+        - listitem:
+          - button "Certificate renewal warning"
+        - listitem:
+          - button "Router firmware"
+        - listitem:
+          - button "Printer offline again"
+        - listitem:
+          - button "Show all 14"
+        - listitem:
+          - button "New task"
+        - listitem:
+          - button "Archived"
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto. Show details.": Otto
+  - button "Show work panel"
+  - heading "Nothing here yet" [level=1]
+  - paragraph: Ask Otto anything, or to put work in a task.
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- dialog "Account":
+  - banner:
+    - button "Back to the picture"
+    - heading "Account" [level=2]
+    - button "Close"
+  - paragraph: Choose the account Fern runs on. The sign-in stays on your gateway.
+  - radiogroup "Accounts":
+    - heading "Subscriptions" [level=4]
+    - list:
+      - listitem:
+        - radio "OpenAI · Work, Subscription, Marlow, Otto" [checked]: OpenAI · Work Subscription · Marlow, Otto
+      - listitem:
+        - radio "OpenAI · Home, Subscription, Pip": OpenAI · Home Subscription · Pip
+      - listitem:
+        - radio "xAI · Personal, Subscription, Not used yet": xAI · Personal Subscription · Not used yet
+      - listitem:
+        - radio "GitHub Copilot github-copilot:github, Subscription, Expires in 3 days, Not used yet": GitHub Copilot github-copilot:github Subscription · Expires in 3 days · Not used yet
+    - heading "API keys" [level=4]
+    - list:
+      - listitem:
+        - radio "Anthropic · Lab key, API key, Not used yet": Anthropic · Lab key API key · Not used yet
+    - paragraph: An account without a label is named by its id on the gateway. Settings → Accounts can label it.
+    - list:
+      - listitem:
+        - radio "Let the gateway choose. No fixed account. The gateway picks one of OpenAI's accounts for each run, as its account order allows, with its default model, gpt-5.5.": Let the gateway choose No fixed account. The gateway picks one of OpenAI's accounts for each run, as its account order allows, with its default model, gpt-5.5.
+  - list:
+    - listitem:
+      - button "Connect another account"
+  - heading "Model" [level=4]
+  - 'button "Model: gpt-5.5"': Model gpt-5.5
+  - 'button "Effort: Medium"': Effort Medium
+  - paragraph: OpenAI's models, as the gateway lists them. Which ones this account may use is OpenAI's decision. Change either later in Fern's settings.
+  - contentinfo:
+    - paragraph: A bot named Fern is still being removed from the gateway. Finish removing it, and Clawtrate creates Fern once it is gone.
+    - button "Finish removing and create"
+    - button "Create and set up" [disabled]
+  - status: Could not create the bot
+- status

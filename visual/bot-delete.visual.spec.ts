@@ -764,14 +764,14 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     }) => {
       await openFixture(page, `scene=main&bot=otto&access=admin&create=pending`, "dark");
       await page.keyboard.press("ControlOrMeta+n");
-      await page.getByRole("textbox", { name: "Name" }).fill("Pip");
+      await page.getByRole("textbox", { name: "Name" }).fill("Fern");
       await page.getByRole("textbox", { name: "What is it for?" }).fill("Plans the weekend.");
       await page.getByRole("button", { name: "Next" }).click();
       await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
       await page.getByTestId("create").click();
       const note = page.getByTestId("create-removal-pending");
       await expect(note).toContainText(
-        "A bot named Pip is still being removed from the gateway. Finish removing it, and Clawtrate creates Pip once it is gone.",
+        "A bot named Fern is still being removed from the gateway. Finish removing it, and Clawtrate creates Fern once it is gone.",
       );
       await expect(page.getByText("Please try again.")).toHaveCount(0);
       // The Create beside it would only be refused again.
@@ -779,7 +779,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await settle(page);
       await expect(page).toHaveScreenshot(`newbot-removal-pending-dark-${size.name}.png`);
       await note.getByRole("button", { name: "Finish removing and create" }).click();
-      await expect(page.getByRole("button", { name: /^Pip\b/ }).first()).toBeVisible({
+      await expect(page.getByRole("button", { name: /^Fern\b/ }).first()).toBeVisible({
         timeout: 10_000,
       });
     });
