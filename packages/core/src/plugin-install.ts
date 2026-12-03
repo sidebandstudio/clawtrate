@@ -1213,6 +1213,9 @@ export class PluginInstaller {
               "plugins.setEnabled",
               async () => {
                 await this.beforeWrite(epoch, pin, mode, 1, olderVersion);
+                // Again after the idle wait: a copy replaced during it, even at the same version,
+                // isn't this app's to turn off (#1401, 6).
+                await this.requireShipped(epoch, pin, olderVersion);
                 await save({ pending: 2 });
                 return { pluginId: id, enabled: false, allowlistPolicy: "preserve" };
               },
@@ -1245,6 +1248,9 @@ export class PluginInstaller {
             "plugins.install",
             async () => {
               await this.beforeWrite(epoch, pin, mode, 2, olderVersion);
+              // The disabled older copy an Update stages over is still this app's release, also
+              // after the idle wait (#1401, 6).
+              if (mode === "update") await this.requireShipped(epoch, pin, olderVersion);
               // The host's tarball, checked for this try after the idle wait, immediately before
               // the send: its path and bytes the pin's.
               const artifact = await this.verifiedArtifact(pin);

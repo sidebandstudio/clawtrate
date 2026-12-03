@@ -1631,6 +1631,47 @@ describe.each(VERSIONS)("on OpenClaw %s", (version) => {
       expect(g.calls.filter((c) => c.method === "config.patch")).toHaveLength(2);
     });
 
+    // 6. Update looks at the installed copy again after the idle wait.
+    const replacedCopy = {
+      version: "0.0.9",
+      integrity: "sha512-a-copy-this-app-never-shipped",
+      digest: OTHER_DIGEST,
+    };
+    /** At the `nth` call of `method` bots go busy; the idle wait's next read finds them done and the copy replaced. */
+    const replaceWhileBusy = (g: FakeGateway, method: string, nth: number) => {
+      let waiting = false;
+      g.hooks.push({ method, nth, before: (gw) => ((gw.busy = true), (waiting = true)) });
+      g.hooks.push({
+        method: "sessions.list",
+        before: (gw) => {
+          if (!waiting) return;
+          waiting = false;
+          gw.staged = { ...replacedCopy };
+          gw.busy = false;
+        },
+      });
+    };
+
+    it("6: a copy replaced during the disable's idle wait, at the same version, isn't turned off", async () => {
+      const g = at(version, "older-on");
+      // Busy from the shipped-release check before the disable; the copy is replaced meanwhile.
+      replaceWhileBusy(g, "plugins.inspect", 2);
+      const outcome = await new PluginInstaller(contextFor(g)).update(PIN);
+      expect(outcome).toMatchObject({ kind: "stopped", stop: "other-copy" });
+      expect(g.writes()).toEqual([]);
+      expect(g.loaded).toBe(true);
+    });
+
+    it("6: a disabled older copy replaced during the stage's idle wait isn't staged over", async () => {
+      const g = at(version, "older-on");
+      // Busy from the disable; the disabled copy is replaced before the stage's read.
+      replaceWhileBusy(g, "plugins.setEnabled", 1);
+      const outcome = await new PluginInstaller(contextFor(g)).update(PIN);
+      expect(outcome).toMatchObject({ kind: "stopped", stop: "other-copy" });
+      expect(g.writes().map((c) => c.method)).toEqual(["plugins.setEnabled"]);
+      expect(g.staged?.integrity).toBe(replacedCopy.integrity);
+    });
+
     it("4: this pin's own Update at step 1 is left for the person's press when settling", async () => {
       const g = at(version, "older-on");
       const ctx = withRecord(g, record({ mode: "update", step: 1 }));
