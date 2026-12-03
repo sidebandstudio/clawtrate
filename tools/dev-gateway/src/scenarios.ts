@@ -1799,6 +1799,28 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
+    name: "browse-sign-in",
+    phrase: "sign in to the scripted account",
+    summary:
+      "Opens the scripted account's sign-in in a new tab of the bot's own browser; the page keeps that browser signed in.",
+    bots: "a bot with a browser of its own",
+    steps: () => [
+      browserCall((origin) => ({ action: "open", url: `${origin}${PAGES}account/sign-in` })),
+      afterBrowser("Signed in to the scripted account."),
+    ],
+  },
+  {
+    name: "browse-account",
+    phrase: "open the scripted account",
+    summary:
+      "Opens the scripted account page in a new tab of the bot's own browser; its title says whether that browser is signed in.",
+    bots: "a bot with a browser of its own",
+    steps: () => [
+      browserCall((origin) => ({ action: "open", url: `${origin}${PAGES}account` })),
+      afterBrowser("Opened the scripted account."),
+    ],
+  },
+  {
     name: "browse-outside",
     phrase: "open an outside address",
     summary: `Navigates to ${OUTSIDE_ADDRESS}, then to another loopback port (${OTHER_LOOPBACK}), and reads what the tab shows; both are refused.`,
