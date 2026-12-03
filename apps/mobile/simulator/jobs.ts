@@ -124,6 +124,7 @@ export const OWN_START: readonly string[] = [
   "F-624:", // pairs with write and checks the shared arrangement
   "F-044 F-045:", // pairs with write at a protected address of its own
   "F-037 F-038:", // pairs and requests admin from the profile
+  "F-095 F-433:", // pairs read-only through a relay that holds the first reply in place
   "F-351:", // pairs and requests admin before running a routine
   "F-059:", // pairs with write at a protected address of its own
   "F-034 F-035 F-472 F-520 F-627:", // pairs with write and requests admin
