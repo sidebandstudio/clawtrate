@@ -695,10 +695,11 @@ async function pairArrangementPhone(url: string) {
     ...typeAddress(url, env.token),
     waitFor({ id: "pairing" }, 90_000),
   ]);
-  await until("the app's pairing request", async () =>
+  const phone = await until("the app's pairing request", async () =>
     (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
   );
   devGateway("approve");
+  return phone;
 }
 
 describe("the iOS app", () => {
@@ -4021,6 +4022,7 @@ describe("the iOS app", () => {
         see("Every hour"),
         see("Next run"),
         notSee({ id: "routine-active" }),
+        notSee({ id: "routine-run-now" }),
         scrollTo({ text: lit(instruction) }, "DOWN"),
         scrollTo({ text: "Run history" }, "DOWN"),
         waitFor(lit("No runs yet.")),
@@ -4038,6 +4040,85 @@ describe("the iOS app", () => {
     } finally {
       await gatewayCall("cron.remove", { id }).catch(() => {});
     }
+  });
+
+  it("F-351: on iPhone, Run once now runs a paused routine once and leaves it paused", async ({
+    annotate,
+  }) => {
+    const name = "Morning notes";
+    const sessionKey = "agent:pip:ios-morning-notes";
+    const { id } = await gatewayCall<{ id: string }>("cron.add", {
+      ...scriptedRoutine(name, "pip", "Read the morning notes. #slow 35"),
+      sessionTarget: `session:${sessionKey}`,
+      enabled: false,
+    });
+    onTestFinished(() => gatewayCall("cron.remove", { id }).then(() => {}));
+    const writes: unknown[] = [];
+    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
+      fromPhone(frame) {
+        if (frame.method === "cron.run" || frame.method === "cron.update")
+          writes.push([frame.method, (frame as { params?: unknown }).params]);
+        return null;
+      },
+    });
+    onTestFinished(() => front.close());
+    const phone = await pairArrangementPhone(front.url);
+    await steps("routine-request-admin", [
+      waitFor({ id: "bot-pip" }, 120_000),
+      ...openBotTasks("pip"),
+      tap({ id: "bot-name", text: "Pip" }),
+      scrollTo({ id: "bot-job-access-ask" }, "DOWN"),
+      tap({ id: "bot-job-access-ask" }),
+    ]);
+    await until("the phone's admin request", async () =>
+      (await devices()).pending.find(
+        (r) => r.deviceId === phone.deviceId && r.scopes?.includes("operator.admin"),
+      ),
+    );
+    devGateway("approve");
+    const row = { id: `routine-${lit(id)}` };
+    await steps("routine-paused", [
+      scrollTo({ id: "profile-edit" }, "UP", 120_000),
+      tap({ id: "back", text: lit("Back to Pip's tasks") }),
+      scrollTo({ id: "bot-routines" }, "DOWN"),
+      tap({ id: "bot-routines" }),
+      waitFor(row),
+      tap(row),
+      waitFor({ id: "routines-title", text: name }),
+      see({ id: "routine-active" }),
+    ]);
+    await shoot("routine-paused");
+    const run = { id: "routine-run-now", text: "Run once now" };
+    const release = holdStreamCompletion(sessionKey);
+    onTestFinished(release);
+    await steps("routine-run-once", [
+      see(run),
+      tap(run),
+      waitFor(lit("Running once. It stays paused.")),
+      tap(run),
+      waitFor(lit("It's already running.")),
+    ]);
+    expect(await gatewayCall("cron.get", { id })).toMatchObject({
+      id,
+      enabled: false,
+      state: { runningAtMs: expect.any(Number) },
+    });
+    release();
+    await steps("routine-finished", [
+      scrollTo({ text: "Run history" }, "DOWN"),
+      scrollTo({ id: "routine-run-.*", text: ".*started by hand, Succeeded.*" }, "DOWN", 120_000),
+    ]);
+    await shoot("routine-run-finished");
+    expect(writes).toEqual(Array(2).fill(["cron.run", { id, mode: "force" }]));
+    expect(await gatewayCall("cron.get", { id })).toMatchObject({ id, enabled: false });
+    const history = await gatewayCall<{ entries: unknown[] }>("cron.runs", { id, limit: 5 });
+    expect(history.entries).toEqual([expect.objectContaining({ jobId: id, status: "ok" })]);
+    await annotate(
+      "The gateway recorded one successful run. It reported the routine paused during the run and after it finished.",
+      "notice",
+    );
+    await gatewayCall("cron.update", { id, patch: { enabled: true } });
+    await steps("routine-now-active", [scrollTo({ id: "routine-run-now", text: "Run now" }, "UP")]);
   });
 
   it("F-252: on iPhone, Next run names the viewer's time for a cron routine without a zone", async () => {
