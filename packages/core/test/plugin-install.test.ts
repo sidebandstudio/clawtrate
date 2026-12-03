@@ -1778,6 +1778,25 @@ describe.each(VERSIONS)("on OpenClaw %s", (version) => {
       expect(ctx.records.get(ID) ?? null).toBeNull();
     });
 
+    // 11. Write permission after the idle wait.
+    it("11: a host that withdraws write permission during the turn-off's idle wait sends no disable", async () => {
+      const g = at(version, "on");
+      let admin = true;
+      // Take it off's first read finds the bots idle. The turn-off's own wait then finds them busy,
+      // and while it waits they finish and the host withdraws its permission.
+      g.hooks.push({ method: "sessions.list", nth: 2, before: (gw) => (gw.busy = true) });
+      g.hooks.push({
+        method: "sessions.list",
+        nth: 3,
+        before: (gw) => ((gw.busy = false), (admin = false)),
+      });
+      const ctx = contextFor(g, { admin: () => admin });
+      expect(await new PluginInstaller(ctx).takeOff(PIN)).toMatchObject({ kind: "stopped" });
+      expect(g.writes()).toEqual([]);
+      expect(g.loaded).toBe(true);
+      expect(ctx.records.get(ID)).toMatchObject({ takingOff: true });
+    });
+
     it("4: this pin's own Update at step 1 is left for the person's press when settling", async () => {
       const g = at(version, "older-on");
       const ctx = withRecord(g, record({ mode: "update", step: 1 }));

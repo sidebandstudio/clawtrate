@@ -1465,7 +1465,12 @@ export class PluginInstaller {
       // Take it off's ordinary turn-off waits for no run going before every try (a busy stop after
       // five minutes); only the emergency one, of a plugin that may be running unconfirmed, sends
       // whatever is running (3.3).
-      if (whenIdle) await this.idleRead(epoch, pin);
+      if (whenIdle) {
+        await this.idleRead(epoch, pin);
+        // Again after the wait: a host that withdrew write permission during it sends nothing
+        // (#1401, 11).
+        if (this.ctx.epoch() !== epoch || !this.ctx.admin() || this.cancelling) return false;
+      }
       let accepted = false;
       try {
         this.writes += 1;
