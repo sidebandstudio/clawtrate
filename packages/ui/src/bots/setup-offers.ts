@@ -7,6 +7,7 @@
 // doesn't offer again; a bot whose job is gone and is set here again has a first job again.
 
 import type { GatewayStamp } from "@clawtrate/core";
+import type { SetupAsk } from "./setup-ask.ts";
 import { useSyncExternalStore } from "react";
 import { readPreference, writePreference } from "../preferences.ts";
 import { contentDigest } from "../work/artifact.ts";
@@ -30,9 +31,15 @@ export const offerScope = (stamp: Pick<GatewayStamp, "gatewayId"> | null | undef
 const key = (scope: string) => `setup-offers:${scope}`;
 export const jobDigest = (job: string) => contentDigest(new TextEncoder().encode(job));
 
+// The same offers in this window, for when storage can't be read or written (a private window,
+// blocked site data): then they last until the app quits. One entry a gateway.
+const memory = new Map<string, Offer[]>();
+
 function read(scope: string): Offer[] {
+  const raw = readPreference(key(scope));
+  if (raw === null) return memory.get(scope) ?? [];
   try {
-    const parsed: unknown = JSON.parse(readPreference(key(scope)) ?? "[]");
+    const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed.filter(
       (each): each is Offer =>
@@ -44,6 +51,8 @@ function read(scope: string): Offer[] {
 }
 
 function write(scope: string, offers: Offer[]): void {
+  if (offers.length) memory.set(scope, offers);
+  else memory.delete(scope);
   writePreference(key(scope), offers.length ? JSON.stringify(offers) : null);
 }
 
@@ -92,6 +101,7 @@ export function useSetupOffer(
       return () => listeners.delete(listener);
     },
     () => version,
+    () => version,
   );
   return setupOffer(scope, botId, job);
 }
@@ -130,4 +140,26 @@ export function setupAsked(scope: string, botId: string, job: string, sent: bool
   write(scope, [...kept, { bot: botId, job: jobDigest(job) }].slice(-MAX_SETUP_OFFERS));
   asking.set(askingKey(scope, botId), "failed");
   changed();
+}
+
+/**
+ * Whether a job saved in Settings is offered: a first job (the bot had none), or a new text for a
+ * job whose offer still stands. A job already asked for or declined, changed, is not.
+ */
+export const offeredAfterSave = (before: string | null, offer: OfferState | null): boolean =>
+  before === null || offer === "offered" || offer === "failed";
+
+/** An ask starts its send: one from an offer takes the offer out of storage first. */
+export function askGoing(ask: SetupAsk): void {
+  if (ask.offer) askingSetup(ask.offer.scope, ask.botId);
+}
+
+/**
+ * What the shell keeps of an ask once its send is answered (`next`, null when sent): an offer's
+ * ask leaves nothing there, and its offer hears whether it went; New bot's is kept as before.
+ */
+export function askAnswered(ask: SetupAsk, next: SetupAsk | null): SetupAsk | null {
+  if (!ask.offer) return next;
+  setupAsked(ask.offer.scope, ask.botId, ask.offer.job, next === null);
+  return null;
 }

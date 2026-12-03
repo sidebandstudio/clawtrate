@@ -29,6 +29,7 @@ import {
   declineSetup,
   NOT_NOW,
   notSentWords,
+  offeredAfterSave,
   offerScope,
   offerSetup,
   useSetupOffer,
@@ -98,8 +99,7 @@ export function JobRow({
                   stamp: shown.stamp,
                 });
                 // A first job is offered; an offer still standing follows the job's new text.
-                if (scope && (shown.job === null || offer === "offered" || offer === "failed"))
-                  offerSetup(scope, bot.id, job);
+                if (scope && offeredAfterSave(shown.job, offer)) offerSetup(scope, bot.id, job);
                 setRead({ ...shown, job });
                 noteJobSaved(bot.id, job);
                 announce("Saved");
