@@ -298,6 +298,9 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
     const groups = mixed ? [false, true] : [pictures > 0];
     for (const withPictures of groups) {
       if (mixed && withPictures) {
+        saveDevLogs(record.instance, run, {
+          output: join(BUILD_DIR, "maestro", "logs", "ordinary"),
+        });
         if (devGateway("reset", "--instance", record.instance, "--run-id", run).status !== 0)
           throw new Error("Could not reset the development gateway before the picture check.");
       }
