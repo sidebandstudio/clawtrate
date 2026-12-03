@@ -417,7 +417,7 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   // Each followed task's last history read, by key: the session it was read in, the connection's
   // count, the gateway that connection named and whether a title asked for it again, with the
   // names and marks of its fields and its place in the map.
-  historyReads: { max: T, each: 3 * ID + SHORT + 4 * N, row: "bookkeeping" },
+  historyReads: { max: T, each: 3 * ID + SHORT + 5 * N, row: "bookkeeping" },
   // Each outgoing message's session and connection when it entered the outbox, by message id.
   outboxOrigins: { max: T * MAX_OUTBOX, each: 2 * ID + SHORT + 2 * N, row: "bookkeeping" },
   // Tasks this client names, or waits to name from their first message with text, by key: the stage,

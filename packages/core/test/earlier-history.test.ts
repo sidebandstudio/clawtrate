@@ -12,14 +12,26 @@ import {
   joinEarlier,
   MAX_EARLIER_PAGES,
   runCutAtStart,
+  runStartIndex,
   spliceHeld,
 } from "../src/earlier-history.ts";
 import { MAX_HISTORY_BLOCKS } from "../src/state-bounds.ts";
+import type { TranscriptItem } from "../src/types.ts";
+import { mapHistory } from "../src/mapping.ts";
 import type { ClawtrateClient } from "../src/client.ts";
 import { grantingGateway, KEY, openTask } from "./client-harness.ts";
 import { deferred, GatewayError, sleep, until } from "./fake-gateway.ts";
 
 type Row = Record<string, unknown>;
+
+/** An item as a whole read gives it, its text blocks each from the row named. */
+const item = (id: string, rows: string[] = []): TranscriptItem => ({
+  id,
+  role: "assistant",
+  timestamp: null,
+  model: null,
+  blocks: rows.map((row) => ({ kind: "text" as const, text: row, messageId: row })),
+});
 
 const T0 = Date.UTC(2026, 10, 30, 9, 0);
 let clock = 0;
@@ -172,21 +184,118 @@ describe("the rows a page begins in (#1670)", () => {
     expect(fitsTranscript(many)).toBe(false);
   });
 
+  it("counts what fits with the transcript's own mapping: a gateway's event line is a block of its own", () => {
+    const event = {
+      role: "user",
+      content: "Exec completed (b7d41c2e, code 0, 12s):\nthe command you ran finished",
+      timestamp: T0,
+      idempotencyKey: "ev-1-key",
+      provenance: { kind: "internal_system", sourceTool: "cron" },
+      __openclaw: {
+        senderIsOwner: false,
+        transport: { channel: "webchat", messageId: "ev-1-key" },
+        id: "ev-1",
+        idempotencyKey: "ev-1-key",
+        recordTimestampMs: T0 + 100,
+        seq: 3,
+      },
+    };
+    const rows = (n: number) => [event, ...run("woken", n, "Done.")];
+    const blocks = (n: number, gatewayEvents: boolean) =>
+      mapHistory(rows(n), { gatewayEvents }).reduce((sum, item) => sum + item.blocks.length, 0);
+    const n = MAX_HISTORY_BLOCKS - blocks(0, false);
+    expect(blocks(n, true)).toBeGreaterThan(blocks(n, false));
+    expect(fitsTranscript(rows(n))).toBe(true);
+    expect(fitsTranscript(rows(n), { gatewayEvents: true })).toBe(false);
+  });
+
   it("finds a shown item in a whole read by its row, wherever the row stands", () => {
     const items = [
-      { id: "m1:0" },
-      { id: "run-a-a0:1" },
-      { id: "row-2:2" },
-      { id: "twice:3" },
-      { id: "twice:4" },
+      item("m1:0"),
+      item("run-a-a0:1"),
+      item("row-2:2"),
+      item("twice:3"),
+      item("twice:4"),
     ];
-    expect(findHistoryItem(items, "m1:0")).toEqual({ id: "m1:0" });
-    expect(findHistoryItem(items, "m1:23")).toEqual({ id: "m1:0" });
-    expect(findHistoryItem(items, "run-a-a0:30")).toEqual({ id: "run-a-a0:1" });
+    expect(findHistoryItem(items, "m1:0")?.id).toBe("m1:0");
+    expect(findHistoryItem(items, "m1:23")?.id).toBe("m1:0");
+    expect(findHistoryItem(items, "run-a-a0:30")?.id).toBe("run-a-a0:1");
     // A row the gateway gave no id is only ever itself, and a row id two items share names neither.
+    expect(findHistoryItem(items, "row-2:2")?.id).toBe("row-2:2");
     expect(findHistoryItem(items, "row-2:5")).toBeNull();
     expect(findHistoryItem(items, "twice:9")).toBeNull();
-    expect(findHistoryItem(items, "twice:4")).toEqual({ id: "twice:4" });
+    expect(findHistoryItem(items, "twice:4")?.id).toBe("twice:4");
+    // Once the rows shown were joined with earlier ones, a place names another row: not even itself.
+    expect(findHistoryItem(items, "row-2:2", true)).toBeNull();
+    expect(findHistoryItem(items, "m1:23", true)?.id).toBe("m1:0");
+  });
+
+  it("once joined, an id two items share is no match, though its place matches one of them exactly", () => {
+    // Two items share a row id at places 1 and 3; two rows were joined before them, so the first
+    // is shown as `twice:3`, the second item's own place in a read of the latest rows.
+    const items = [item("a:0"), item("twice:1", ["r1"]), item("b:2"), item("twice:3", ["r3"])];
+    expect(findHistoryItem(items, "twice:3", true, ["r1"])).toBeNull();
+    expect(findHistoryItem(items, "twice:3", true, ["r3"])).toBeNull();
+  });
+
+  it("once joined, an item whose first row is on an earlier page is found by the text it shows", () => {
+    // Its first row, a tool call, came from the page before; its reply is on the latest page.
+    // A read of the latest rows: the turn begins there at a later row, with the same reply.
+    const items = [item("result-row:0", ["reply-row"]), item("m2:5", ["m2"])];
+    expect(findHistoryItem(items, "call-row:40", true, ["reply-row"])?.id).toBe("result-row:0");
+    // Not joined, or no text of the shown item in any read item: none.
+    expect(findHistoryItem(items, "gone:40", false, ["reply-row"])).toBeNull();
+    expect(findHistoryItem(items, "gone:40", true, ["elsewhere"])).toBeNull();
+  });
+
+  it("joins no page of another session, though the gateway counted as many rows for it", () => {
+    const rows = task();
+    const later = { messages: rows.slice(20), totalMessages: 100, sessionId: "s-new" };
+    expect(
+      joinEarlier(
+        { messages: rows.slice(0, 20), totalMessages: 100, sessionId: "s-old" },
+        later,
+        true,
+      ),
+    ).toBeNull();
+    expect(
+      joinEarlier(
+        { messages: rows.slice(0, 20), totalMessages: 100, sessionId: "s-new" },
+        later,
+        true,
+      ),
+    ).not.toBeNull();
+  });
+
+  it("a page that begins with a message from another conversation begins where its run starts", () => {
+    const opener = {
+      role: "assistant",
+      content: [{ type: "text", text: "Marlow asks: which trails are shaded?" }],
+      provenance: { kind: "inter_session" },
+      __openclaw: { id: "x1", idempotencyKey: "run-x:user", runId: "run-x" },
+    };
+    expect(runCutAtStart([opener, ...run("run-x", 1, "Two are.")])).toBeNull();
+  });
+
+  it("a run's own start is its keyed row, or the row after an older run: never a steer into it", () => {
+    clock = 0;
+    const steer = {
+      role: "user",
+      content: [{ type: "text", text: "Only the shaded ones, please." }],
+      timestamp: at(),
+      __openclaw: { id: "s1", idempotencyKey: "steer-1" },
+    };
+    const own = person("m1", "Please tidy the trail notes.", "run-a");
+    const calls = run("run-a", 4, "Done.").slice(0, -1);
+    // A steer above the run's rows is not its start; its keyed row is.
+    expect(runStartIndex([steer, ...calls], "run-a", false)).toBeNull();
+    expect(
+      runStartIndex([own, ...calls.slice(0, 2), steer, ...calls.slice(2)], "run-a", false),
+    ).toBe(0);
+    // With no keyed row, it starts after an older run's last row, or at the transcript's start.
+    const older = run("run-0", 2, "Sorted.");
+    expect(runStartIndex([...older, steer, ...calls], "run-a", false)).toBe(older.length);
+    expect(runStartIndex([steer, ...calls], "run-a", true)).toBe(0);
   });
 });
 
@@ -340,13 +449,14 @@ describe("a conversation read from a page that begins inside a run (#1670)", () 
       };
     });
     opened = await openTask({ gateway });
-    expect(gateway.calls("chat.history")).toHaveLength(3);
+    // The page before shows run-a's own start: nothing more is read.
+    expect(gateway.calls("chat.history")).toHaveLength(2);
     expect(texts(opened.client)[0]).toBe("Please tidy the trail notes.");
     expect(opened.transcript().startsInRun).toBeUndefined();
     expect(opened.transcript().hasMore).toBe(true);
     expect(opened.transcript().runs.find((each) => each.id === "run-0")).toBeUndefined();
-    // Nothing older is read: the page before pointed above rows not shown.
-    expect(opened.transcript().earlierLimit).toBe(true);
+    // The older run's rows are held, not shown, with the cursor above them: more can be read.
+    expect(opened.transcript().earlierLimit).toBeUndefined();
   });
 
   it("a later read that reaches the run's start no longer says earlier messages aren't shown", async () => {
@@ -367,13 +477,140 @@ describe("a conversation read from a page that begins inside a run (#1670)", () 
     opened = await openTask({ gateway });
     expect(opened.transcript().startsInRun).toBe(true);
     fail = false;
-    opened.client.closeSession(KEY);
-    opened.client.openSession(KEY);
+    // The same open task, read again.
+    opened.client.reloadSession(KEY);
     await until(
       () =>
         opened!.transcript()?.status === "ready" && opened!.transcript().items[0]?.role === "user",
     );
     expect(opened.transcript().startsInRun).toBeUndefined();
+  });
+
+  it("a steer at the top of the page before is read past, to the message that started the run", async () => {
+    const rows = task();
+    const steer = {
+      role: "user",
+      content: [{ type: "text", text: "Only the shaded ones, please." }],
+      timestamp: T0 + 500,
+      __openclaw: { id: "s1", idempotencyKey: "steer-1" },
+    };
+    // run-a's message and first rows; then a steer into it and more of its rows; then the latest page.
+    const all = [...rows.slice(0, 10), steer, ...rows.slice(10)];
+    const gateway = historyGateway((params) => {
+      if (params.cursor === "older-2") return { messages: all.slice(0, 10) };
+      if (params.cursor === "older-1")
+        return { messages: all.slice(10, 30), olderCursor: "older-2" };
+      return {
+        messages: all.slice(30),
+        hasMore: true,
+        olderCursor: "older-1",
+        totalMessages: all.length,
+      };
+    });
+    opened = await openTask({ gateway });
+    expect(gateway.calls("chat.history")).toHaveLength(3);
+    expect(texts(opened.client)[0]).toBe("Please tidy the trail notes.");
+    expect(opened.transcript().startsInRun).toBeUndefined();
+  });
+
+  it("a steer met where the pages run out is no start: the latest rows, and the line", async () => {
+    const rows = task();
+    const steer = (n: number) => ({
+      role: "user",
+      content: [{ type: "text", text: `Steer ${n}.` }],
+      timestamp: T0 + n,
+      __openclaw: { id: `s${n}`, idempotencyKey: `steer-${n}` },
+    });
+    let page = 0;
+    const gateway = historyGateway((params) => {
+      if (params.cursor === undefined)
+        return {
+          messages: rows.slice(60),
+          hasMore: true,
+          olderCursor: "older-0",
+          totalMessages: 200,
+        };
+      page += 1;
+      // Each page before begins with a steer into run-a and holds more of run-a's rows.
+      return {
+        messages: [steer(page), ...rows.slice(60 - 10 * page, 70 - 10 * page)],
+        olderCursor: `older-${page}`,
+      };
+    });
+    opened = await openTask({ gateway });
+    expect(gateway.calls("chat.history")).toHaveLength(1 + MAX_EARLIER_PAGES);
+    expect(opened.transcript().startsInRun).toBe(true);
+    expect(texts(opened.client).some((each) => each.startsWith("Steer"))).toBe(false);
+  });
+
+  it("a latest page that begins with a steer is read past, to the message that started its run", async () => {
+    const rows = task();
+    const steer = {
+      role: "user",
+      content: [{ type: "text", text: "Only the shaded ones, please." }],
+      timestamp: T0 + 500,
+      __openclaw: { id: "s1", idempotencyKey: "steer-1" },
+    };
+    const all = [...rows.slice(0, 30), steer, ...rows.slice(30)];
+    const gateway = historyGateway((params) =>
+      params.cursor === "older-1"
+        ? { messages: all.slice(0, 30) }
+        : {
+            messages: all.slice(30),
+            hasMore: true,
+            olderCursor: "older-1",
+            totalMessages: all.length,
+          },
+    );
+    opened = await openTask({ gateway });
+    expect(gateway.calls("chat.history")).toHaveLength(2);
+    expect(texts(opened.client)[0]).toBe("Please tidy the trail notes.");
+  });
+
+  it("a cursor named again is not read again", async () => {
+    const rows = task();
+    const gateway = historyGateway((params) =>
+      params.cursor === "older-1"
+        ? { messages: rows.slice(20, 30), olderCursor: "older-1" }
+        : {
+            messages: rows.slice(30),
+            hasMore: true,
+            olderCursor: "older-1",
+            totalMessages: rows.length,
+          },
+    );
+    opened = await openTask({ gateway });
+    expect(gateway.calls("chat.history")).toHaveLength(2);
+    expect(opened.transcript().startsInRun).toBe(true);
+  });
+
+  it("Show all finds the text of a bot's turn whose first row came from the page before", async () => {
+    const rows = task();
+    const gateway = historyGateway((params) =>
+      params.cursor === "older-1"
+        ? { messages: rows.slice(0, 20) }
+        : {
+            messages: rows.slice(20),
+            hasMore: true,
+            olderCursor: "older-1",
+            totalMessages: rows.length,
+          },
+    );
+    opened = await openTask({ gateway });
+    const shown = opened
+      .transcript()
+      .items.find((each) =>
+        each.blocks.some(
+          (block) => block.kind === "text" && block.text === "The trail notes are tidy.",
+        ),
+      )!;
+    expect(shown.id.startsWith("run-a-a0:")).toBe(true);
+    const whole = await opened.client.readHistoryItem(KEY, shown.id);
+    expect(
+      whole?.blocks.some(
+        (block) => block.kind === "text" && block.text === "The trail notes are tidy.",
+      ),
+    ).toBe(true);
   });
 
   it("a read the task was closed during is dropped, the pages before it included", async () => {
@@ -565,14 +802,17 @@ describe("reaching the top of a conversation (#1670)", () => {
     expect(texts(opened.client)[0]).toBe("Please tidy the trail notes.");
   });
 
-  it("a page before that begins inside an older run, the rest failing to come, shows what it brought from a run's start", async () => {
+  it("a page before that begins inside an older run shows what it brought from a run's start, and reads on from above it later", async () => {
     clock = 0;
     const older = [person("m0", "Sort the old photos.", "run-0"), ...run("run-0", 30, "Sorted.")];
     const rows = [...older, ...task()];
     const latest = older.length + 82;
+    let fail = true;
     const gateway = historyGateway((params) => {
-      if (params.cursor === "older-2")
-        throw new GatewayError({ code: "UNAVAILABLE", message: "busy" });
+      if (params.cursor === "older-2") {
+        if (fail) throw new GatewayError({ code: "UNAVAILABLE", message: "busy" });
+        return { messages: rows.slice(0, 20) };
+      }
       // Inside run-0, then run-a's message and run, up to the latest page's first row.
       if (params.cursor === "older-1")
         return { messages: rows.slice(20, latest), olderCursor: "older-2" };
@@ -587,8 +827,16 @@ describe("reaching the top of a conversation (#1670)", () => {
     expect(texts(opened.client)[0]).toBe("Now list the shaded ones.");
     await opened.client.loadEarlier(KEY);
     expect(texts(opened.client)[0]).toBe("Please tidy the trail notes.");
-    expect(opened.transcript().earlierLimit).toBe(true);
     expect(opened.transcript().runs.find((each) => each.id === "run-0")).toBeUndefined();
+    expect(opened.transcript().earlierLimit).toBeUndefined();
+    // The page above the held rows fails: nothing changes, and it can be asked again.
+    await opened.client.loadEarlier(KEY);
+    expect(texts(opened.client)[0]).toBe("Please tidy the trail notes.");
+    expect(opened.transcript().earlierLimit).toBeUndefined();
+    fail = false;
+    await opened.client.loadEarlier(KEY);
+    expect(texts(opened.client)[0]).toBe("Sort the old photos.");
+    expect(opened.transcript().hasMore).toBe(false);
   });
 
   it("a task let go and opened again starts from its latest rows", async () => {

@@ -540,8 +540,8 @@ import {
 import {
   earlierSelector,
   findHistoryItem,
-  fromEarliestStart,
-  fromRunStart,
+  earliestStart,
+  fromRow,
   joinEarlier,
   MAX_EARLIER_PAGES,
   keepable,
@@ -550,6 +550,7 @@ import {
   rowIndexOf,
   runCutAtStart,
   spliceHeld,
+  textRows,
 } from "./earlier-history.ts";
 
 export { MAX_EARLIER_PAGES, MAX_HELD_HISTORY_CHARS };
@@ -2280,7 +2281,14 @@ export class ClawtrateClient {
    */
   private readonly historyReads = new Map<
     string,
-    { session: string | null; epoch: number; gatewayId: string | null; rereading?: true }
+    {
+      session: string | null;
+      epoch: number;
+      gatewayId: string | null;
+      rereading?: true;
+      /** The rows shown were joined with rows read before the latest page (#1670). */
+      joined?: true;
+    }
   >();
   /**
    * The connection (`epoch`) whose gateway refused a history page's text length (`maxChars`): its
@@ -8922,6 +8930,8 @@ export class ClawtrateClient {
           this.skillVerdicts.get(key)?.get(verdictKey(note, text)) === true,
       }),
       itemId,
+      this.historyReads.get(key)?.joined === true,
+      textRows(this.state.transcripts[key]?.items.find((item) => item.id === itemId)),
     );
   }
 
@@ -8976,84 +8986,90 @@ export class ClawtrateClient {
     history: RawRecord | null;
     startsInRun: boolean;
     earlierLimit: boolean;
+    joined: boolean;
     keep: HeldHistory | null;
   }> {
     const page = asRecord(await this.readHistoryPage(key));
-    if (!page) return { history: page, startsInRun: false, earlierLimit: false, keep: null };
-    const before = this.heldHistory.get(key);
-    const spliced = before ? spliceHeld(before.rows, page) : null;
-    const base = spliced && keepable(spliced) ? spliced : page;
-    let limit = base === spliced && before?.limit === true;
+    const none = { startsInRun: false, earlierLimit: false, joined: false, keep: null };
+    if (!page) return { history: page, ...none };
+    const mapping = {
+      gatewayEvents: this.writesEvents(),
+      skillNotesMarked: this.marksSkillNotes(),
+    };
+    const fits = (rows: RawRecord) => keepable(rows, mapping);
+    // Every row read so far, the held rows joined to the latest page where it begins among them.
+    const held = this.heldHistory.get(key);
+    const spliced = held ? spliceHeld(held.rows, page) : null;
+    let rows = spliced ?? page;
+    let limit = spliced !== null && held?.limit === true;
+    const complete = (each: RawRecord) => earlierSelector(each) === null;
+    const startOf = (each: RawRecord) => earliestStart(each.messages, complete(each));
+    // Where a row stands among `each`, by its gateway id; the top for rows with none.
+    const placeOf = (each: RawRecord, row: string | null) =>
+      row === null ? 0 : rowIndexOf(each.messages, row);
     let pages = MAX_EARLIER_PAGES;
-    // The pages before `from` while its rows begin inside a run (and one at least when `one`): the
-    // rows once they begin where a run starts, or reach the transcript's start, and can be kept.
+    let asked = "";
+    // The pages before `from` until `done`, one at least when `one`: within the pages left, never
+    // the same cursor or offset twice.
     const readOn = async (
       from: RawRecord,
       one: boolean,
-    ): Promise<{ joined: RawRecord; outcome: "done" | "failed" | "bound" }> => {
+      done: (each: RawRecord) => boolean,
+    ): Promise<{ joined: RawRecord; failed: boolean }> => {
       let joined = from;
-      for (let first = one; first || runCutAtStart(joined.messages) !== null; first = false) {
+      for (let first = one; first || !done(joined); first = false) {
         const selector = earlierSelector(joined);
-        if (!selector) break;
-        if (pages === 0 || !current()) return { joined, outcome: "bound" };
+        if (!selector || pages === 0 || !current() || JSON.stringify(selector) === asked) break;
+        asked = JSON.stringify(selector);
         pages -= 1;
         let earlier: RawRecord | null;
         try {
           earlier = asRecord(await this.readHistoryPage(key, selector));
         } catch (error) {
           this.logFailure("warn", "chat.history", error);
-          return { joined, outcome: "failed" };
+          return { joined, failed: true };
         }
         const next = earlier && joinEarlier(earlier, joined, "offset" in selector);
-        if (!next) return { joined, outcome: "failed" };
+        if (!next) return { joined, failed: true };
         joined = next;
       }
-      if (runCutAtStart(joined.messages) !== null && earlierSelector(joined) !== null)
-        return { joined, outcome: "bound" };
-      return { joined, outcome: keepable(joined) ? "done" : "bound" };
+      return { joined, failed: false };
     };
-    let shown = base;
-    let startsInRun = false;
-    const target = runCutAtStart(base.messages);
-    if (target !== null) {
-      const reached = await readOn(base, false);
-      // Reading on stopped for an older run, after the start of the run the page begins in was
-      // read: that start is kept, without the older run's rows above it, and nothing older is read.
-      const recovered =
-        reached.outcome === "done" || reached.joined === base
-          ? null
-          : fromRunStart(reached.joined, target);
-      if (reached.outcome === "done") shown = reached.joined;
-      else if (recovered && recovered !== reached.joined && keepable(recovered)) {
-        shown = recovered;
-        limit = true;
-      } else {
-        shown = page;
-        limit = false;
-        startsInRun = earlierSelector(page) !== null;
-      }
+    // The latest page's first run has its own start among the rows (never a steer met above it):
+    // read on until it has.
+    const latestTop = rowIdAt(page.messages, 0);
+    const reaches = (each: RawRecord) => {
+      const at = startOf(each);
+      return at !== null && at <= placeOf(each, latestTop);
+    };
+    if (!reaches(rows)) rows = (await readOn(rows, false, reaches)).joined;
+    if (!reaches(rows))
+      return { history: page, ...none, startsInRun: earlierSelector(page) !== null };
+    // Shown from the earliest row every run below has its own start from; rows of an older run
+    // above it, whose start wasn't read, are held, not shown.
+    let shown = fromRow(rows, startOf(rows)!);
+    if (!fits(shown))
+      return { history: page, ...none, startsInRun: earlierSelector(page) !== null };
+    if (further && !limit && shown.hasMore === true) {
+      const top = rowIdAt(shown.messages, 0);
+      const grows = (each: RawRecord) => {
+        const at = startOf(each);
+        return at !== null && at < placeOf(each, top);
+      };
+      const grown = await readOn(rows, true, grows);
+      const more = grows(grown.joined) ? fromRow(grown.joined, startOf(grown.joined)!) : null;
+      if (more && fits(more) && fits(grown.joined)) {
+        rows = grown.joined;
+        shown = more;
+      } else if (!grown.failed) limit = true;
     }
-    if (further && !startsInRun && !limit && shown.hasMore === true) {
-      const grown = await readOn(shown, true);
-      if (grown.outcome === "done") shown = grown.joined;
-      else {
-        // Reading on stopped: what the page before brought, down from its earliest run start, is
-        // kept, and nothing older is read (its cursor pointed before rows not shown).
-        const first = rowIdAt(shown.messages, 0);
-        const until = first === null ? -1 : rowIndexOf(grown.joined.messages, first);
-        const kept = until > 0 ? fromEarliestStart(grown.joined, until) : null;
-        if (kept && keepable(kept)) {
-          shown = kept;
-          limit = true;
-        } else if (grown.outcome === "bound") limit = true;
-      }
-    }
-    const keep = shown !== page || limit ? { rows: shown, limit } : null;
+    const keep = (rows !== page || limit) && fits(rows) ? { rows, limit } : null;
     return {
       history: shown,
-      startsInRun,
+      startsInRun: false,
       earlierLimit: limit,
-      keep: keep && keepable(shown) ? keep : null,
+      joined: shown !== page,
+      keep,
     };
   }
 
@@ -14760,35 +14776,44 @@ export class ClawtrateClient {
         );
         if (stale()) return;
       }
-      const { asked, askedOutbox, endsBefore, held, history, startsInRun, earlierLimit, keep } =
-        await this.readAgain(
-          async () => {
-            // Live ends this attempt is asked after: it holds the rows the gateway wrote of those
-            // runs (#912).
-            const endsBefore = new Set(
-              (this.state.transcripts[key]?.runs ?? [])
-                .filter((run) => run.endUnread)
-                .map((run) => run.id),
-            );
-            // The row as listed as this attempt is asked: its history holds whatever made the row.
-            const held = Object.values(this.state.tasksByBot)
-              .flat()
-              .find((task) => task.key === key);
-            // The row's session as this attempt is asked: a reply that doesn't name its own is that one's.
-            const asked = sessionOfRow(this.rows.get(capId(key, MAX_ID_CHARS)));
-            // The outbox as this attempt is asked: its answer confirms by sequence number only a
-            // number a message held by then, in the session it was bound to then (`sequenceEvidence`,
-            // ids and numbers only). One a send's answer gives later is confirmed by the read that
-            // answer asks for (`deliver`), which runs once this one ends (`loadTranscript`).
-            const askedOutbox = sequenceEvidence(
-              (this.state.transcripts[key] ?? emptyActivity).outbox,
-            );
-            const read = await this.readToRunStart(key, () => !stale(), further);
-            return { asked, askedOutbox, endsBefore, held, ...read };
-          },
-          () => !stale(),
-          historyTries,
-        );
+      const {
+        asked,
+        askedOutbox,
+        endsBefore,
+        held,
+        history,
+        startsInRun,
+        earlierLimit,
+        keep,
+        joined,
+      } = await this.readAgain(
+        async () => {
+          // Live ends this attempt is asked after: it holds the rows the gateway wrote of those
+          // runs (#912).
+          const endsBefore = new Set(
+            (this.state.transcripts[key]?.runs ?? [])
+              .filter((run) => run.endUnread)
+              .map((run) => run.id),
+          );
+          // The row as listed as this attempt is asked: its history holds whatever made the row.
+          const held = Object.values(this.state.tasksByBot)
+            .flat()
+            .find((task) => task.key === key);
+          // The row's session as this attempt is asked: a reply that doesn't name its own is that one's.
+          const asked = sessionOfRow(this.rows.get(capId(key, MAX_ID_CHARS)));
+          // The outbox as this attempt is asked: its answer confirms by sequence number only a
+          // number a message held by then, in the session it was bound to then (`sequenceEvidence`,
+          // ids and numbers only). One a send's answer gives later is confirmed by the read that
+          // answer asks for (`deliver`), which runs once this one ends (`loadTranscript`).
+          const askedOutbox = sequenceEvidence(
+            (this.state.transcripts[key] ?? emptyActivity).outbox,
+          );
+          const read = await this.readToRunStart(key, () => !stale(), further);
+          return { asked, askedOutbox, endsBefore, held, ...read };
+        },
+        () => !stale(),
+        historyTries,
+      );
       if (stale()) return;
       // Asked before the history shows, so a real note is drawn folded from the start.
       const reviews = await this.readSkillReviews(key, history?.messages);
@@ -14988,6 +15013,7 @@ export class ClawtrateClient {
         session: read === null || asked?.startsWith(`${read}\u0000`) ? asked : read,
         epoch: this.epoch,
         gatewayId: this.state.connection.gatewayId,
+        ...(joined ? { joined: true as const } : {}),
       });
       const rebuilt: Transcript = {
         ...current,
