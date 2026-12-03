@@ -90,6 +90,7 @@ export const INSTANCE_SUFFIXES = [
   "-code",
   "-install",
   "-phone",
+  "-native",
 ] as const;
 
 export function readRecord(path: string): RunRecord | null {

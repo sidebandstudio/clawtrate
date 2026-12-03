@@ -219,7 +219,10 @@ export function ComputerTab(props: ComputerTabProps) {
   // Take control is offered only while the shown tab can be asked for: no request or control
   // of someone else's on it, and nothing of this viewer's under way.
   const shownLease = pane?.tabs.find((each) => each.targetId === pane.shown)?.lease ?? null;
+  // The gateway's own route only watches: Take control stays with the plugin.
+  const native = pane?.route === "native";
   const canAsk =
+    !native &&
     !(shownLease && shownLease.holder !== "this-viewer") &&
     ["none", "ended", "busy", "unsettled"].includes(status);
   const banner =
@@ -281,8 +284,11 @@ export function ComputerTab(props: ComputerTabProps) {
       />
     ) : null;
 
-  // Without the computer plugin watching can't be offered: the tab shows what the gateway reports.
-  const noPlugin = withoutPlugin(computer);
+  // Without the computer plugin, watching is offered on the gateway's own route when its hello
+  // lists it, for a task that used the browser, with a tab of its own to watch or the one
+  // sentence that this device lacks the rights. Otherwise the tab shows what the gateway reports,
+  // as before: a failed browser call, or nothing to show.
+  const noPlugin = withoutPlugin(computer) && !nativeScreen(computer, pane, use.used);
 
   return (
     <div className="computer" data-testid="computer">
@@ -343,7 +349,7 @@ export function ComputerTab(props: ComputerTabProps) {
               )?.focus(),
             );
           }}
-          onTake={take}
+          onTake={native ? undefined : take}
           onWatch={watch}
           onCancel={() => send({ type: "computerCancelTake" })}
           onRelease={(answer) => send({ type: "computerRelease", answer })}
@@ -587,6 +593,27 @@ function NoPluginScreen({
   );
 }
 
+/**
+ * Whether the screen section stands on the gateway's own route (no plugin): the hello lists it,
+ * the task used the browser, and there is a tab of the task's to watch, a view, a read under way,
+ * a read that failed, or the sentence that watching needs admin.
+ */
+export function nativeScreen(
+  computer: Pick<ComputerState, "native"> | undefined,
+  pane: ComputerPane | null,
+  used: boolean,
+): boolean {
+  if (computer?.native !== true || !used || !pane || pane.route === "plugin") return false;
+  return (
+    pane.availability === "unknown" ||
+    pane.availability === "checking" ||
+    pane.availability === "needs-admin" ||
+    pane.availability === "error" ||
+    pane.view !== null ||
+    pane.tabs.length > 0
+  );
+}
+
 /** A bot with no computer to show: the tab's one line. */
 export const noComputerLine = (name: string) => `${name} has no computer to show.`;
 
@@ -675,6 +702,16 @@ function ScreenSection(props: ScreenProps) {
         </Empty>
       </div>
     );
+  // The gateway's own route without admin: one sentence, and nothing asked for.
+  if (pane?.availability === "needs-admin")
+    return (
+      <div className="screen computer-dark" data-state="blocked" data-testid="computer-needs-admin">
+        <div className="screen-blank">
+          <EyeIcon />
+          <p>{words.needsAdminLine(name)}</p>
+        </div>
+      </div>
+    );
   if (pane?.availability === "not-allowed")
     return (
       <div data-testid="computer-not-allowed">
@@ -691,7 +728,7 @@ function ScreenSection(props: ScreenProps) {
           <div className="screen-blank">
             <EyeIcon />
             <p>{words.readOnlyLine}</p>
-            {props.onRequestAccess && (
+            {props.onRequestAccess && pane?.route !== "native" && (
               <button
                 type="button"
                 className="button"
@@ -884,7 +921,8 @@ function Tile({
     <>
       {tile}
       <p className="screen-caption" data-testid="computer-caption">
-        {words.captionLine(name)} <InfoTip id="computer-live-why" about={`${name}'s browser`} />
+        {pane.route === "native" ? words.nativeCaptionLine : words.captionLine(name)}{" "}
+        <InfoTip id="computer-live-why" about={`${name}'s browser`} />
         <br />
         <span>
           {title || "Untitled"}
@@ -930,7 +968,9 @@ function Tile({
           ))}
         </ul>
       )}
-      <InfoCard id="computer-live-why">{words.firstWatchLine(name)}</InfoCard>
+      <InfoCard id="computer-live-why">
+        {pane.route === "native" ? words.nativeFirstWatchLine(name) : words.firstWatchLine(name)}
+      </InfoCard>
     </>
   );
 }

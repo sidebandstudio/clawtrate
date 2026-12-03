@@ -1414,6 +1414,7 @@ const computerPane = object<ComputerPane>()({
   key: ID,
   botId: ID,
   availability: ENUM,
+  route: ENUM,
   error: COMPUTER_TEXT,
   browser: ENUM,
   tabs: list(MAX_COMPUTER_TABS, computerTab),
@@ -1443,6 +1444,7 @@ const controlRecord = object<ControlRecord>()({
 /** The Computer tab's part of the state. */
 export const COMPUTER = object<ComputerState>()({
   plugin: FLAG,
+  native: FLAG,
   control: list(MAX_CONTROL_RECORDS, controlRecord),
   panes: map(MAX_COMPUTER_PANES, MAX_ID_CHARS, computerPane),
 });
