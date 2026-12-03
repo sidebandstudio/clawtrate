@@ -548,6 +548,23 @@ describe("reaching the top of a conversation (#1670)", () => {
     expect(texts(opened.client)[0]).toBe("Now list the shaded ones.");
   });
 
+  it("a new connection starts from the latest rows: what one gateway gave is never joined to another's", async () => {
+    const rows = task();
+    const { gateway } = earlierGateway(rows);
+    opened = await openTask({ gateway });
+    await opened.client.loadEarlier(KEY);
+    expect(texts(opened.client)[0]).toBe("Please tidy the trail notes.");
+    const before = gateway.calls("chat.history").length;
+    gateway.dropAll();
+    await until(
+      () =>
+        gateway.calls("chat.history").length > before &&
+        opened!.transcript()?.status === "ready" &&
+        texts(opened!.client)[0] === "Now list the shaded ones.",
+      8000,
+    );
+  });
+
   it("a task with nothing before what it shows asks for nothing", async () => {
     const rows = task();
     const gateway = historyGateway(() => ({ messages: rows, hasMore: false }));
