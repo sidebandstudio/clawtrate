@@ -565,6 +565,12 @@ export type Transcript = TaskActivity & {
   error: string | null;
   hasMore: boolean;
   /**
+   * The history shown begins inside a run whose start, the message that began it, was not read
+   * (#1670): the earlier pages it took were more than a read reads, one failed, or what they held
+   * would not fit what a transcript keeps. Present and true only then.
+   */
+  startsInRun?: true;
+  /**
    * Text of the task's active run, before it lands in history. Derived from
    * `runs`; kept for views that only draw one streaming bubble.
    */
