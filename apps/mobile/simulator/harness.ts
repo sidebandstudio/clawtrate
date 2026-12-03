@@ -3346,6 +3346,8 @@ export type Front = {
   requests: FrontRequest[];
   /** Counts for the setup check. The payload of a credential is never recorded here. */
   setupTraffic(): { upgrades: number; bootstrapFrames: number };
+  /** Drops the connected phones and leaves the front listening for their reconnect. */
+  dropPhones(): number;
   /** Which requests and replies crossed the most recent WebSockets. */
   rpcReport(from: number): string;
   /** The device token the gateway last issued over this address, or null. */
@@ -3497,6 +3499,11 @@ export async function serveFront(
     port,
     requests,
     setupTraffic: () => ({ upgrades, bootstrapFrames }),
+    dropPhones: () => {
+      const connected = [...phones.clients].filter((phone) => phone.readyState === WebSocket.OPEN);
+      for (const phone of connected) phone.terminate();
+      return connected.length;
+    },
     rpcReport: (from) =>
       rpcSockets
         .flatMap(({ openedAt, closedAt, trace }, index) => [
@@ -4008,17 +4015,21 @@ export async function deadPort(): Promise<number> {
 /**
  * With CLAWTRATE_IOS_SHOTS set, the screen as it is now, in light and in dark.
  * A screenshot is evidence for the report, never an assertion; the wait after
- * changing the appearance only lets the screen redraw.
+ * changing the appearance only lets the screen redraw. Pass a drawn appearance
+ * when the caller already checked the rendered pixels in that mode.
  */
-export async function shoot(name: string) {
+export async function shoot(name: string, drawn?: "light" | "dark") {
   const dir = process.env.CLAWTRATE_IOS_SHOTS;
   if (!dir) return;
   mkdirSync(dir, { recursive: true });
-  for (const appearance of ["light", "dark"]) {
-    simctl("ui", env.device, "appearance", appearance);
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+  for (const appearance of drawn ? [drawn] : ["light", "dark"]) {
+    if (!drawn) {
+      simctl("ui", env.device, "appearance", appearance);
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
     screenshot(join(dir, `${name}-${appearance}.png`));
   }
+  if (drawn) return;
   simctl("ui", env.device, "appearance", "light");
   await new Promise((resolve) => setTimeout(resolve, 1000));
 }

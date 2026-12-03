@@ -750,7 +750,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
               stamp={profile}
               left={chatLeft}
               reader={readProfile}
-              visible={profileVisible}
+              visible={profileVisible && !settingsOpen && !newBotOpen}
               preview={split ? <NoChat /> : profile.fromHome ? home : botTasks(profileBot, null)}
               {...(profile.fromHome ? { backLabel: TASK_WORDS.back } : {})}
               onBack={() => setRoute(back({ ...profile, page: "overview" }))}

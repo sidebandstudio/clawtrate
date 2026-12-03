@@ -1,8 +1,10 @@
 import {
   INSTRUCTION_FILES,
   ROOT_MEMORY,
+  READ_SCOPE,
   formatModelRef,
   parseModelRef,
+  scopeSatisfied,
   sameStamp,
   type Bot,
   type ClawtrateState,
@@ -305,9 +307,11 @@ export function BotProfile({
   const name = clean(bot.name, bot.cut?.includes("name"));
   const label = bot.theme ? clean(bot.theme, bot.cut?.includes("theme")) : null;
   const model = bot.model ? clean(bot.model, bot.cut?.includes("model")) : null;
+  const connection = state.connection;
+  const roster = botListStamp(connection, state.discovery);
+  const jobScope = roster && scopeSatisfied(connection.scopes, READ_SCOPE) ? scope : null;
   // The unsent picture belongs to this profile visit. A new socket must still confirm
   // admin access and read the bot list before the editor can send anything.
-  const connection = state.connection;
   const keepEditor =
     visible &&
     detail === null &&
@@ -316,9 +320,7 @@ export function BotProfile({
       connection.status === "connecting" ||
       (connection.status === "connected" && connection.canAdmin));
   const identityStamp =
-    visible && detail === null && scope !== null && state.connection.canAdmin
-      ? botListStamp(state.connection, state.discovery)
-      : null;
+    visible && detail === null && scope !== null && connection.canAdmin ? roster : null;
   const configuredModel =
     settings.status === "ready" && settings.value.hasOwnModel && !settings.value.model.cut
       ? parseModelRef(settings.value.model.text)
@@ -402,10 +404,11 @@ export function BotProfile({
                 )}
               </View>
               <BotJob
-                key={scope}
+                key={JSON.stringify([stamp.target, stamp.gatewayId, bot.id])}
+                active={visible && detail === null}
                 bot={bot}
                 connection={state.connection}
-                scope={scope}
+                scope={jobScope}
                 load={() =>
                   ask("job", async () => {
                     const result = await send({ type: "readBotJob", botId: bot.id });

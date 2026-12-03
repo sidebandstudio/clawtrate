@@ -4,6 +4,8 @@
 import { describe, expect, it } from "vitest";
 import {
   cleanJob,
+  jobDigest,
+  JOB_CHANGED,
   jobOf,
   jobPlace,
   MAX_BOT_JOB_CHARS,
@@ -168,6 +170,41 @@ describe("F-627: New bot's first message", () => {
 });
 
 describe("F-627: the job in Settings", () => {
+  it("F-627: an iPhone Save refuses a job changed since opening, including on a file conflict retry", async () => {
+    const { client, fake } = await accountsClient();
+    try {
+      const viewer = createBridgeSession(client);
+      await client.createBot({ ...input, job: JOB });
+      const read = await viewer.apply({ type: "readBotJob", botId: "viral" });
+      const save = () =>
+        viewer.apply({
+          type: "setBotJob",
+          botId: "viral",
+          job: "Plans my week.",
+          stamp: read.stamp,
+          expected: jobDigest(read.job),
+        });
+      const files = fake.files.get("viral")!;
+      const file = files.get("AGENTS.md")!;
+      const changed = withJob(file, "Someone else's edit.");
+      const before = fake.gateway.calls("agents.files.set").length;
+      files.set("AGENTS.md", changed);
+      await expect(save()).rejects.toThrow(JOB_CHANGED);
+      expect(fake.gateway.calls("agents.files.set")).toHaveLength(before);
+
+      files.set("AGENTS.md", file);
+      fake.gateway.handlers["agents.files.set"] = () => {
+        files.set("AGENTS.md", changed);
+        throw new GatewayError({ code: "INVALID_REQUEST", message: "agent_file_conflict" });
+      };
+      await expect(save()).rejects.toThrow(JOB_CHANGED);
+      expect(fake.gateway.calls("agents.files.set")).toHaveLength(before + 1);
+      expect(files.get("AGENTS.md")).toBe(changed);
+    } finally {
+      client.stop();
+    }
+  });
+
   it("F-627: is read from the bot's instructions and changed by the same writer", async () => {
     const { client, fake } = await accountsClient();
     const viewer = createBridgeSession(client);

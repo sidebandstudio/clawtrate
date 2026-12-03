@@ -522,7 +522,7 @@ export type BridgeCommand =
   /** A bot's job, read now from its instructions (`bot-job.ts`): null when it has none. */
   | { type: "readBotJob"; botId: string }
   /** Change a bot's job, held to where Settings read it (`stamp`); read back before it counts. */
-  | { type: "setBotJob"; botId: string; job: string; stamp: GatewayStamp }
+  | { type: "setBotJob"; botId: string; job: string; stamp: GatewayStamp; expected?: string | null }
   /** Finish a bot whose creation is partial, by its id, on the gateway New bot was showing. */
   | { type: "finishBot"; botId: string; stamp: GatewayStamp; account?: string }
   /** A bot's account, model and fallbacks: `stamp` is where its settings were read. */
@@ -2189,8 +2189,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "dismissNewBot":
       return { type: "dismissNewBot", run: id(command.run, "run") };
     case "setBotJob":
+      if (
+        command.expected !== undefined &&
+        command.expected !== null &&
+        (typeof command.expected !== "string" || !/^[a-f0-9]{64}$/.test(command.expected))
+      )
+        throw new Error("invalid job digest");
       return {
         type: "setBotJob",
+        ...(command.expected !== undefined && { expected: command.expected }),
         botId: botId(command.botId),
         job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job"),
         stamp: gatewayStampOf(command.stamp),
@@ -3359,7 +3366,7 @@ class ViewerSession implements BridgeSession {
       case "dismissNewBot":
         return client.dismissNewBot(command.run);
       case "setBotJob":
-        return client.setBotJob(command.botId, command.job, command.stamp);
+        return client.setBotJob(command.botId, command.job, command.stamp, command.expected);
       case "dismissBotCreation":
         return client.dismissBotCreation();
       case "finishBot":

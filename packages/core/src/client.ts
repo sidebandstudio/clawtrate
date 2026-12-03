@@ -9402,7 +9402,12 @@ export class ClawtrateClient {
    * Change a bot's job, on the gateway `stamp` names, with admin access: written as New bot writes
    * it, held to the file's hash and read back, one change of a bot's instructions at a time.
    */
-  async setBotJob(botId: string, job: string, stamp: GatewayStamp): Promise<{ job: string }> {
+  async setBotJob(
+    botId: string,
+    job: string,
+    stamp: GatewayStamp,
+    expected?: string | null,
+  ): Promise<{ job: string }> {
     const bound = await this.requireSameGateway(stamp);
     if (!this.state.connection.canAdmin)
       throw new Error("Changing a bot's job needs admin access.");
@@ -9413,7 +9418,7 @@ export class ClawtrateClient {
         ? this.request(method, params)
         : Promise.reject(new Error(CONNECTION_CHANGED));
     return {
-      job: await this.oneGuidesChangeAtATime(() => writeJob(request, botId, job)),
+      job: await this.oneGuidesChangeAtATime(() => writeJob(request, botId, job, expected)),
     };
   }
 

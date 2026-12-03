@@ -4,6 +4,7 @@ import {
   ClawtrateClient,
   createBridgeSession,
   gatewayStamp,
+  type BridgeCommand,
   type ClawtrateState,
 } from "@clawtrate/core";
 import { createElement, useSyncExternalStore } from "react";
@@ -43,6 +44,7 @@ vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",
   Text: "Text",
+  TextInput: "TextInput",
   Pressable: "Pressable",
   ScrollView: "ScrollView",
   RefreshControl: "RefreshControl",
@@ -50,6 +52,7 @@ vi.mock("react-native", async () => ({
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => true,
     sendAccessibilityEvent: vi.fn(),
+    announceForAccessibilityWithOptions: vi.fn(),
   },
 }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
@@ -388,6 +391,150 @@ it("F-040 F-361: an instruction excerpt hides a credential piece at the core bou
       ),
     ).toBe("A ••• label");
   } finally {
+    client.stop();
+  }
+});
+
+it("F-034 F-627: the profile restores its draft only after the same bot and job are read on the new connection", async () => {
+  const { client, open } = fixture();
+  let view: ReactTestRenderer | undefined;
+  try {
+    const stamp = await open();
+    const first = "Plans the week.";
+    const edited = "Plans the week and the weekend.";
+    const reader = createProfileReader();
+    const slow = deferred<{ job: string; stamp: typeof stamp }>();
+    const read = vi.fn(async () => ({ job: first, stamp }));
+    const write = vi.fn(async (job: string) => ({ job }));
+    const session = createBridgeSession(client);
+    const send = (command: BridgeCommand) =>
+      command.type === "readBotJob"
+        ? read()
+        : command.type === "setBotJob"
+          ? write(command.job)
+          : session.apply(command);
+    runtime.mockReturnValue({ client, send, redact: String, redactExcerpt: String });
+    // draw supplies the roster from each hello, including the interval before the new one arrives.
+    vi.spyOn(client, "refreshProfileBot").mockResolvedValue();
+    const bot = client.state.bots[0]!;
+    const route: ProfileRoute = { ...stamp, botId: bot.id, name: "profile", page: "overview" };
+    const hello = { ...client.state.connection, scopes: ["operator.admin"], canAdmin: true };
+    const draw = async (
+      connection: typeof hello,
+      rosterAt = connection.connectedAt,
+      visible = true,
+      visiting = route,
+    ) => {
+      const listed = { ...bot, id: visiting.botId };
+      client.store.update((state) => ({
+        ...state,
+        connection,
+        bots: [listed],
+        discovery: { ...state.discovery, botsRead: { ...visiting, connectedAt: rosterAt } },
+      }));
+      expect(settled(visiting, client.state)).toBe(visiting);
+      const element = createElement(
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
+        createElement(BotProfile, {
+          bot: listed,
+          state: client.state,
+          stamp: visiting,
+          reader,
+          visible,
+          left: 0,
+          preview: null,
+          onBack: vi.fn(),
+          onRoutines: vi.fn(),
+          onUsage: vi.fn(),
+          onFiles: vi.fn(),
+        }),
+      );
+      await act(async () => {
+        if (view) view.update(element);
+        else view = create(element);
+      });
+    };
+    const find = (id: string) =>
+      view!.root.findAll((n) => typeof n.type === "string" && n.props.testID === id)[0];
+    const press = (id: string) => act(async () => find(id)!.props.onPress({ nativeEvent: {} }));
+    const field = () => find("bot-job-field");
+    await draw(hello);
+    await press("bot-job-change");
+    await act(async () => field()!.props.onChangeText(edited));
+    const oldSave = find("bot-job-save")!.props.onPress;
+    read.mockImplementationOnce(() => slow.promise);
+    await draw({ ...hello, status: "reconnecting", gatewayId: null, canAdmin: false, scopes: [] });
+    expect(field()).toBeUndefined();
+    const next = { ...hello, connectedAt: hello.connectedAt! + 1 };
+    await draw(next, hello.connectedAt);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(field()).toBeUndefined();
+    await draw(next);
+    expect(field()).toBeUndefined();
+    await act(async () => slow.resolve({ job: first, stamp }));
+    expect(field()?.props.value).toBe(edited);
+    await act(async () => oldSave({ nativeEvent: {} }));
+    expect(write).not.toHaveBeenCalled();
+    const save = find("bot-job-save")!.props.onPress;
+    await act(async () => {
+      save({ nativeEvent: {} });
+      save({ nativeEvent: {} });
+    });
+    await act(async () => save({ nativeEvent: {} }));
+    expect(write).toHaveBeenCalledExactlyOnceWith(edited);
+    expect(find("bot-job-value")?.props.children).toBe(edited);
+
+    await press("bot-job-change");
+    await act(async () => field()!.props.onChangeText("An unsaved edit."));
+    read.mockResolvedValueOnce({ job: "Someone else's change.", stamp });
+    const changed = { ...next, connectedAt: next.connectedAt + 1 };
+    await draw(changed);
+    expect(field()).toBeUndefined();
+    expect(find("bot-job-value")?.props.children).toBe("Someone else's change.");
+    await press("bot-job-change");
+    await act(async () => field()!.props.onChangeText(edited));
+    const left = find("bot-job-save")!.props.onPress;
+    await draw(changed, changed.connectedAt, false);
+    await act(async () => left({ nativeEvent: {} }));
+    await draw(changed);
+    expect(field()).toBeUndefined();
+    await press("bot-job-change");
+    await act(async () => field()!.props.onChangeText(edited));
+    await draw({ ...changed, scopes: ["operator.read"], canAdmin: false });
+    expect(field()).toBeUndefined();
+    await draw(changed);
+    expect(field()).toBeUndefined();
+    for (const visiting of [
+      { ...route, gatewayId: "another-gateway" },
+      { ...route, botId: "another-bot" },
+    ]) {
+      const prior = find("bot-job-value")!.props.children as string;
+      await press("bot-job-change");
+      await act(async () => field()!.props.onChangeText("Only in this profile."));
+      const oldField = field()!.props.onChangeText;
+      const saveHere = find("bot-job-save")!.props.onPress;
+      // Even the same saved text on the new profile cannot inherit the old field.
+      read.mockResolvedValueOnce({ job: prior, stamp: visiting });
+      await draw(
+        { ...changed, gatewayId: visiting.gatewayId },
+        changed.connectedAt,
+        true,
+        visiting,
+      );
+      expect(find("bot-job-value")?.props.children).toBe(prior);
+      expect(field()).toBeUndefined();
+      await press("bot-job-change");
+      await act(async () => {
+        oldField("Late typing.");
+        saveHere({ nativeEvent: {} });
+      });
+      expect(field()?.props.value).toBe(prior);
+      await draw(changed);
+    }
+    expect(write).toHaveBeenCalledTimes(1);
+  } finally {
+    if (view) await act(async () => view!.unmount());
     client.stop();
   }
 });

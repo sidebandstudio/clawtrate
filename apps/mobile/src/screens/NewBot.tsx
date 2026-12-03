@@ -323,7 +323,8 @@ function NewBot({
         ? `Checking whether ${redact(creation.name)} was created…`
         : foot.note;
   return (
-    <Modal presentationStyle="fullScreen" visible animationType="slide" onRequestClose={close}>
+    // Keep the React Native root in the window to receive system appearance changes.
+    <Modal presentationStyle="overFullScreen" visible animationType="slide" onRequestClose={close}>
       <SafeAreaView
         testID="new-bot"
         accessibilityViewIsModal
