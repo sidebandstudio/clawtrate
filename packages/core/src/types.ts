@@ -850,6 +850,12 @@ export type NameRecordChange = {
   file: string;
   /** When the bot list confirmed the rename; a claim without it never landed, as far as known. */
   done?: number;
+  /**
+   * How far a rename that writes its file and its settings apart got (`bot-name-write.ts`):
+   * `file` until its file is known to name it, `settings` from then on. Absent in a change an
+   * earlier build made with one request, whose bot list alone says whether it landed.
+   */
+  step?: "file" | "settings";
   /** When Undo put the name back, from any device. */
   undone?: number;
 };
