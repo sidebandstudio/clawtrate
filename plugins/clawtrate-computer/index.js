@@ -29,7 +29,7 @@
 // renewed, when its tab closes, when the session's access is revoked, or when
 // the plugin stops.
 
-import { randomBytes, randomUUID } from "node:crypto";
+import { createPublicKey, randomBytes, randomUUID, verify } from "node:crypto";
 import { developmentInstanceProblem } from "./lib/development.js";
 import {
   BOT_ACTIONS,
@@ -41,7 +41,14 @@ import {
   profileSelector,
   toolString,
 } from "./lib/config.js";
-import { CdpError, TIMEOUTS, browserEndpoint, cdpTargets, openCdp } from "./lib/cdp.js";
+import {
+  CdpError,
+  TIMEOUTS,
+  browserEndpoint,
+  cdpTargets,
+  openBrowserCdpById,
+  openCdp,
+} from "./lib/cdp.js";
 import { watchBrowser } from "./lib/watch.js";
 import {
   acceptUpgrade,
@@ -69,6 +76,40 @@ export const MAX_TASK_TABS = 32;
 export const MAX_TASKS = 256;
 /** A stream writes at most one frame in this long: ten a second. */
 export const FRAME_INTERVAL_MS = 100;
+/** How long a viewer has to answer the stream's challenge before its socket closes. */
+export const PROOF_TIMEOUT_MS = 5000;
+/**
+ * What the viewer signs with its device key, as UTF-8: this context, the view's id and the
+ * challenge, each on a line of its own. The view's id is the ticket's own, never its secret.
+ */
+export const proofPayload = (streamId, nonce) =>
+  `clawtrate-computer.view.v1\n${streamId}\n${nonce}`;
+/** Close codes of a viewer that didn't prove it is the device that opened the view. */
+export const PROOF_REFUSED = 4007;
+export const PROOF_LATE = 4008;
+/** The DER head of an Ed25519 public key, before its 32 raw bytes. */
+const ED25519_SPKI = Buffer.from("302a300506032b6570032100", "hex");
+
+/**
+ * The calling device's Ed25519 public key, from the connect parameters the gateway verified
+ * the connection with (`connect.device.publicKey`, 32 bytes in base64url), or null.
+ */
+export function deviceKeyOf(client) {
+  const encoded = client?.connect?.device?.publicKey;
+  if (typeof encoded !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(encoded)) return null;
+  const raw = Buffer.from(encoded, "base64url");
+  if (raw.length !== 32) return null;
+  try {
+    return createPublicKey({
+      key: Buffer.concat([ED25519_SPKI, raw]),
+      format: "der",
+      type: "spki",
+    });
+  } catch {
+    return null;
+  }
+}
+
 /** How long a view ticket can be used. A late or unused ticket is harmless. */
 export const TICKET_TTL_MS = 60_000;
 /**
@@ -279,7 +320,17 @@ export function inputCommands(params) {
  */
 export function createComputer(api, options = {}) {
   const control = options.control ?? true;
-  const config = parseConfig(api.pluginConfig ?? {});
+  // Nothing the config rejects reaches the log with an address in it (#1737, 3).
+  let config;
+  try {
+    config = parseConfig(api.pluginConfig ?? {});
+  } catch (error) {
+    // No cause: it would carry the rejected value this replaces.
+    // eslint-disable-next-line preserve-caught-error
+    throw new Error(
+      `${PLUGIN_ID}: ${withoutAddresses(error instanceof Error ? error.message : error)}`,
+    );
+  }
   // The gateway's environment: its port can come from there, and with it the
   // ports of the profiles it adds by itself.
   const env = options.env ?? process.env;
@@ -292,6 +343,7 @@ export function createComputer(api, options = {}) {
   const state = options.state ?? (globalThis[STATE_KEY] ??= newState());
   const timeouts = { ...TIMEOUTS, ...options.timeouts };
   const ticketTtlMs = options.ticketTtlMs ?? TICKET_TTL_MS;
+  const proofTimeoutMs = options.proofTimeoutMs ?? PROOF_TIMEOUT_MS;
   const net = {
     timeouts,
     ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
@@ -305,6 +357,8 @@ export function createComputer(api, options = {}) {
   const quietTimeoutMs = options.quietTimeoutMs ?? QUIET_TIMEOUT_MS;
   const callConfirmMs = options.callConfirmMs ?? CALL_CONFIRM_MS;
   const frameIntervalMs = options.frameIntervalMs ?? FRAME_INTERVAL_MS;
+  /** A steady clock for pacing: a wall clock set forward can't let two writes through (#1737, 4). */
+  const clock = options.clock ?? (() => performance.now());
   const logger = api.logger ?? {};
   const warn = (message) => logger.warn?.(`${PLUGIN_ID}: ${message}`);
   const registration = Symbol("registration");
@@ -549,14 +603,37 @@ export function createComputer(api, options = {}) {
 
   // ---- streams ----
 
+  /**
+   * Write to a viewer, within its budget: nothing is written when what is unsent, with this,
+   * would pass the limit (#1737, 5). Close frames are endStream's own.
+   */
+  function toViewer(stream, bytes) {
+    const { socket } = stream;
+    if (!socket || socket.destroyed || stream.ended) return false;
+    if (socket.writableLength + bytes.length > STREAM_BUFFER_LIMIT) return false;
+    socket.write(bytes);
+    return true;
+  }
+
+  /** A tab the browser says closed is no task's any longer, at once (#1737, 1). */
+  function forgetTab(bot, targetId) {
+    for (const [key, records] of state.taskTabs) {
+      if (!key.startsWith(`${bot.agentId}\n`)) continue;
+      records.delete(targetId);
+      if (records.size === 0) state.taskTabs.delete(key);
+    }
+  }
+
   function endStream(stream, code, reason) {
     if (stream.ended) return;
     stream.ended = true;
+    if (code === 4004) forgetTab(stream.bot, stream.targetId);
     state.streams.delete(stream.id);
     if (stream.ticket) state.tickets.delete(stream.ticket);
     clearTimeout(stream.expiry);
     clearTimeout(stream.ticketExpiry);
     clearTimeout(stream.flushTimer);
+    clearTimeout(stream.proofTimer);
     stream.pending = null;
     for (const unbind of stream.unbind) unbind();
     stream.abort.abort(reason);
@@ -710,7 +787,7 @@ export function createComputer(api, options = {}) {
     for (const [key, records] of state.taskTabs) {
       if (!key.startsWith(`${bot.agentId}\n`)) continue;
       for (const [targetId, record] of records)
-        if (record.browser !== browser || (record.at < began && !live.has(targetId)))
+        if (record.at < began && (record.browser !== browser || !live.has(targetId)))
           records.delete(targetId);
       if (records.size === 0) state.taskTabs.delete(key);
     }
@@ -906,12 +983,22 @@ export function createComputer(api, options = {}) {
       refuse("UNAVAILABLE", "too_many_views", "too many views are open");
     }
     if (caller.gone()) refuse("UNAVAILABLE", "connection_closed", "the connection has closed");
+    // The stream goes only to the device that opened the view: it proves so with this key on the
+    // socket (#1737, 2). A connection with no device identity can't, so it gets no ticket.
+    const deviceKey = deviceKeyOf(opts.client);
+    if (!deviceKey)
+      refuse(
+        "FORBIDDEN",
+        "device_identity_required",
+        "this connection has no device identity to prove the stream is its own",
+      );
     const ticket = randomBytes(24).toString("hex");
     const stream = {
       id: randomUUID(),
       registration,
       bot,
       targetId,
+      deviceKey,
       // The task the view was opened in, as the gateway admitted it: checked again at the attach.
       target: { sessionKey: auth.target.sessionKey, sessionId: auth.target.sessionId },
       connId: caller.connId,
@@ -1276,6 +1363,8 @@ export function createComputer(api, options = {}) {
         refuseUpgrade(socket, 401, "Unauthorized");
         return true;
       }
+      // The page is reached through this browser alone (streamTab).
+      stream.browser = browser;
       if (!acceptUpgrade(req, socket)) {
         endStream(stream, 1002, "bad_upgrade");
         refuseUpgrade(socket, 400, "Bad Request");
@@ -1283,131 +1372,213 @@ export function createComputer(api, options = {}) {
       }
       stream.socket = socket;
       socket.setNoDelay?.(true);
+      // The receiver proves it is the device that opened the view before anything of the page
+      // goes out: a fresh challenge, answered with a signature by that device's key over the
+      // view's id and the challenge (#1737, 2). The ticket alone opens nothing; a wrong, late or
+      // missing answer closes the socket, and the ticket is used up already.
+      const nonce = randomBytes(32).toString("base64url");
+      let answered = false;
+      const answer = (payload) => {
+        answered = true;
+        clearTimeout(stream.proofTimer);
+        let signature = "";
+        try {
+          signature = String(JSON.parse(payload.toString("utf8"))?.signature ?? "");
+        } catch {
+          // not an answer
+        }
+        let proved = false;
+        try {
+          proved =
+            /^[A-Za-z0-9_-]{86}$/.test(signature) &&
+            verify(
+              null,
+              Buffer.from(proofPayload(stream.id, nonce), "utf8"),
+              stream.deviceKey,
+              Buffer.from(signature, "base64url"),
+            );
+        } catch {
+          // a signature that can't be read is no proof
+        }
+        if (!proved) return endStream(stream, PROOF_REFUSED, "proof_refused");
+        // Kept on the stream, so a test can wait for the page's setup.
+        stream.begun = streamTab(stream, socket).catch(() => {
+          if (!stream.ended) endStream(stream, 1011, "browser_unavailable");
+        });
+      };
       const read = frameReader(
         ({ opcode, payload }) => {
-          if (opcode === 0x8) endStream(stream, 1000, "closed");
-          else if (opcode === 0x9 && !socket.destroyed) socket.write(frame(0xa, payload));
+          if (opcode === 0x1) answer(payload);
+          else if (opcode === 0x8) endStream(stream, 1000, "closed");
+          else if (opcode === 0x9) toViewer(stream, frame(0xa, payload));
         },
         (code, reason) => endStream(stream, code, reason),
+        () => !answered,
       );
       socket.on("data", read);
       socket.on("close", () => endStream(stream, 1000, "closed"));
-      if (head?.length) read(head);
-      let cdp;
-      try {
-        cdp = await openCdp(stream.bot, stream.targetId, { ...net, signal: stream.abort.signal });
-      } catch (error) {
-        const gone = error instanceof CdpError && error.reason === "target_gone";
-        endStream(stream, gone ? 4004 : 1011, gone ? "target_closed" : "browser_unavailable");
-        return true;
-      }
-      if (stream.ended) {
-        cdp.close();
-        return true;
-      }
-      stream.cdp = cdp;
-      let url = cdp.target.url;
-      const lost = () => {
-        if (stream.ended) return;
-        void whyClosed(stream.bot, stream.targetId).then((why) =>
-          why === "tab"
-            ? endStream(stream, 4004, "target_closed")
-            : endStream(stream, 1011, "browser_unavailable"),
-        );
-      };
-      cdp.onClose(lost);
-      // Nothing about the page goes out once the access behind the ticket
-      // has ended: not the first address and title, not a later address.
-      const current = () => {
-        try {
-          stream.retained.assertCurrent();
-          return true;
-        } catch {
-          endStream(stream, 4006, "authority_revoked");
-          return false;
-        }
-      };
-      if (!current()) return true;
-      socket.write(
-        textFrame({ type: "ready", targetId: stream.targetId, url, title: cdp.target.title }),
+      toViewer(stream, textFrame({ type: "challenge", nonce }));
+      stream.proofTimer = unref(
+        setTimeout(() => {
+          if (!answered) endStream(stream, PROOF_LATE, "proof_late");
+        }, proofTimeoutMs),
       );
-      /**
-       * Write the newest frame, once the interval since the last write has passed (#1737, 4),
-       * and only when the viewer's backlog with this frame in it stays within the limit (5).
-       */
-      const flushFrame = () => {
-        if (stream.ended || !stream.pending || stream.flushTimer) return;
-        const wait = (stream.lastWrite ?? -Infinity) + frameIntervalMs - Date.now();
-        if (wait > 0) {
-          stream.flushTimer = unref(
-            setTimeout(() => {
-              stream.flushTimer = null;
-              flushFrame();
-            }, wait),
-          );
-          return;
-        }
-        const { data, metadata } = stream.pending;
-        stream.pending = null;
-        if (!current() || socket.destroyed) return;
-        const jpeg = Buffer.from(data, "base64");
-        // The built-in screencast's layout, so one decoder serves both:
-        // a 4-byte big-endian header length, the JSON header, the JPEG.
-        const header = Buffer.from(
-          JSON.stringify({
-            url,
-            cssWidth: metadata.deviceWidth,
-            cssHeight: metadata.deviceHeight,
-            scrollX: metadata.scrollOffsetX,
-            scrollY: metadata.scrollOffsetY,
-            ts: metadata.timestamp,
-          }),
-        );
-        const length = Buffer.alloc(4);
-        length.writeUInt32BE(header.length, 0);
-        const out = binaryFrame(Buffer.concat([length, header, jpeg]));
-        if (socket.writableLength + out.length > STREAM_BUFFER_LIMIT) return;
-        stream.lastWrite = Date.now();
-        socket.write(out);
-      };
-      cdp.on((message) => {
-        if (stream.ended) return;
-        if (message.method === "Page.screencastFrame") {
-          const { data, metadata = {}, sessionId } = message.params ?? {};
-          if (!current()) return;
-          // Every frame is acknowledged at once, one dropped too: Chromium keeps up to three in
-          // flight and sends no more until they are (#1737, 4).
-          void cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
-          // Bounded before anything is decoded (#1737, 5).
-          if (typeof data !== "string" || data.length > MAX_FRAME_BASE64) return;
-          // Only the newest frame waits for its turn: one write at most every interval.
-          stream.pending = { data, metadata };
-          flushFrame();
-        } else if (message.method === "Page.frameNavigated" && !message.params?.frame?.parentId) {
-          if (!current()) return;
-          url = String(message.params?.frame?.url ?? "").slice(0, 2048);
-          socket.write(textFrame({ type: "meta", url }));
-        } else if (message.method === "Inspector.detached") {
-          // The browser says why: only "target_closed" is the tab closing.
-          if (message.params?.reason === "target_closed") endStream(stream, 4004, "target_closed");
-          else lost();
-        }
-      });
-      try {
-        if (!current()) return true;
-        await cdp.send("Page.enable", {}, { signal: stream.abort.signal });
-        if (!current()) return true;
-        await cdp.send(
-          "Page.startScreencast",
-          { format: "jpeg", quality: 60, maxWidth: 1280, maxHeight: 1280, everyNthFrame: 1 },
-          { signal: stream.abort.signal },
-        );
-      } catch {
-        if (!stream.ended) endStream(stream, 1011, "browser_unavailable");
-      }
+      if (head?.length) read(head);
       return true;
     },
   });
+
+  /** The stream's page, from the moment its viewer proved it is the device that opened it. */
+  async function streamTab(stream, socket) {
+    // The page, reached through the browser the ticket was checked against, by that browser's
+    // own address, and looked up and attached to on that same connection: a browser that
+    // replaced it, even one that reused the tab's id, is never reached (#1737, 1).
+    let cdp;
+    let sessionId;
+    let info;
+    try {
+      cdp = await openBrowserCdpById(stream.bot, stream.browser, {
+        ...net,
+        signal: stream.abort.signal,
+      });
+      info = (await cdp.send("Target.getTargetInfo", { targetId: stream.targetId }))?.targetInfo;
+      if (info?.type !== "page" || info.targetId !== stream.targetId)
+        throw new CdpError("target_gone", "the tab is not in this browser");
+      sessionId = (
+        await cdp.send("Target.attachToTarget", { targetId: stream.targetId, flatten: true })
+      )?.sessionId;
+      if (typeof sessionId !== "string")
+        throw new CdpError("target_gone", "the tab did not attach");
+    } catch (error) {
+      cdp?.close();
+      const gone = error instanceof CdpError && error.reason === "target_gone";
+      if (!stream.ended)
+        endStream(stream, gone ? 4004 : 1011, gone ? "target_closed" : "browser_unavailable");
+      return;
+    }
+    if (stream.ended) {
+      cdp.close();
+      return;
+    }
+    stream.cdp = cdp;
+    const page = (method, params = {}) =>
+      cdp.send(method, params, { sessionId, signal: stream.abort.signal });
+    let url = String(info.url ?? "").slice(0, 2048);
+    const lost = () => {
+      if (stream.ended) return;
+      void whyClosed(stream.bot, stream.targetId).then((why) =>
+        why === "tab"
+          ? endStream(stream, 4004, "target_closed")
+          : endStream(stream, 1011, "browser_unavailable"),
+      );
+    };
+    cdp.onClose(lost);
+    // Nothing about the page goes out once the access behind the ticket
+    // has ended: not the first address and title, not a later address.
+    const current = () => {
+      try {
+        stream.retained.assertCurrent();
+        return true;
+      } catch {
+        endStream(stream, 4006, "authority_revoked");
+        return false;
+      }
+    };
+    if (!current()) return;
+    toViewer(
+      stream,
+      textFrame({
+        type: "ready",
+        targetId: stream.targetId,
+        url,
+        title: String(info.title ?? "").slice(0, 512),
+      }),
+    );
+    /**
+     * Write the newest frame, once the interval since the last write has passed on a steady clock
+     * (#1737, 4), with the address of the page it is of, and only when the viewer's backlog with
+     * this frame in it stays within the limit (5).
+     */
+    const flushFrame = () => {
+      if (stream.ended || !stream.pending || stream.flushTimer) return;
+      const wait = (stream.lastWrite ?? -Infinity) + frameIntervalMs - clock();
+      if (wait > 0) {
+        stream.flushTimer = unref(
+          setTimeout(() => {
+            stream.flushTimer = null;
+            flushFrame();
+          }, wait),
+        );
+        return;
+      }
+      const pending = stream.pending;
+      stream.pending = null;
+      if (!current() || socket.destroyed) return;
+      const { metadata } = pending;
+      const jpeg = Buffer.from(pending.data, "base64");
+      // The built-in screencast's layout, so one decoder serves both:
+      // a 4-byte big-endian header length, the JSON header, the JPEG.
+      const header = Buffer.from(
+        JSON.stringify({
+          url: pending.url,
+          cssWidth: metadata.deviceWidth,
+          cssHeight: metadata.deviceHeight,
+          scrollX: metadata.scrollOffsetX,
+          scrollY: metadata.scrollOffsetY,
+          ts: metadata.timestamp,
+        }),
+      );
+      const length = Buffer.alloc(4);
+      length.writeUInt32BE(header.length, 0);
+      if (toViewer(stream, binaryFrame(Buffer.concat([length, header, jpeg]))))
+        stream.lastWrite = clock();
+    };
+    cdp.on((message) => {
+      if (stream.ended) return;
+      if (message.method === "Target.detachedFromTarget") {
+        if (message.params?.sessionId === sessionId) lost();
+        return;
+      }
+      // Only the attached tab's own events.
+      if (message.sessionId !== sessionId) return;
+      if (message.method === "Page.screencastFrame") {
+        const { data, metadata = {}, sessionId: frameId } = message.params ?? {};
+        if (!current()) return;
+        // Every frame is acknowledged at once, one dropped too: Chromium keeps up to three in
+        // flight and sends no more until they are (#1737, 4).
+        void page("Page.screencastFrameAck", { sessionId: frameId }).catch(() => {});
+        // Bounded before anything is decoded (#1737, 5).
+        if (typeof data !== "string" || data.length > MAX_FRAME_BASE64) return;
+        // Only the newest frame waits for its turn, with the address it was drawn at.
+        stream.pending = { data, metadata, url };
+        flushFrame();
+      } else if (message.method === "Page.frameNavigated" && !message.params?.frame?.parentId) {
+        if (!current()) return;
+        url = String(message.params?.frame?.url ?? "").slice(0, 2048);
+        // A frame of the page before is never sent after it, under the new address.
+        stream.pending = null;
+        toViewer(stream, textFrame({ type: "meta", url }));
+      } else if (message.method === "Inspector.detached") {
+        // The browser says why: only "target_closed" is the tab closing.
+        if (message.params?.reason === "target_closed") endStream(stream, 4004, "target_closed");
+        else lost();
+      }
+    });
+    try {
+      if (!current()) return;
+      await page("Page.enable");
+      if (!current()) return;
+      await page("Page.startScreencast", {
+        format: "jpeg",
+        quality: 60,
+        maxWidth: 1280,
+        maxHeight: 1280,
+        everyNthFrame: 1,
+      });
+    } catch {
+      if (!stream.ended) endStream(stream, 1011, "browser_unavailable");
+    }
+  }
 
   // ---- the bot's browser tool ----
 
@@ -1684,8 +1855,11 @@ export default {
     const problem = developmentInstanceProblem();
     if (problem) {
       const say = api.logger?.info?.bind(api.logger) ?? console.info;
-      // A fixed line: the reason names this machine's folders (#1737, 3).
-      say("clawtrate-computer: watching only; taking control is on development instances alone");
+      // A fixed line with a fixed reason word: the check's own reason names this machine's folders
+      // (#1737, 3), so it is never logged.
+      say(
+        "clawtrate-computer: watching only; taking control is off here: not-a-development-instance",
+      );
     }
     createComputer(api, { control: problem === null });
   },

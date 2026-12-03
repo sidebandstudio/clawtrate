@@ -93,7 +93,7 @@ const WATCHING = [
   "service",
 ];
 const WATCHING_NOTE =
-  "clawtrate-computer: watching only; taking control is on development instances alone";
+  "clawtrate-computer: watching only; taking control is off here: not-a-development-instance";
 const CONTROL = [
   "method clawtrate-computer.control.take",
   "method clawtrate-computer.control.release",

@@ -47,6 +47,10 @@ export function viewEndLine(bot: string, end: ViewEnd, error: string | null): st
       return "The view ended: the gateway's browser rules don't allow the page this tab went to.";
     case "unsupported":
       return `The gateway can't show ${bot}'s browser live.`;
+    case "no-identity":
+      return "This device can't watch through the computer plugin yet.";
+    case "not-proved":
+      return "The view ended: the computer plugin couldn't confirm the picture was going to this device.";
     case "gateway-ended":
     case "stopped":
       return "The view ended.";

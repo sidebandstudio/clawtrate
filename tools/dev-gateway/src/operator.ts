@@ -124,6 +124,16 @@ export class OperatorSession {
   private lastClose = "";
   /** This connection's device, as the gateway lists it. */
   deviceId = "";
+  /** The device's private key, kept for `signPayload` only. */
+  private devicePrivateKeyPem = "";
+  /** This device's Ed25519 signature of a UTF-8 payload, base64url: as the app's host signs. */
+  signPayload(payload: string): string {
+    return sign(
+      null,
+      Buffer.from(payload, "utf8"),
+      createPrivateKey(this.devicePrivateKeyPem),
+    ).toString("base64url");
+  }
   /** The OpenClaw version the gateway reported in its hello. */
   serverVersion: OpenclawVersion | null = null;
   /** The scopes the gateway granted in its latest hello (`auth.scopes`): what this connection holds. */
@@ -149,6 +159,7 @@ export class OperatorSession {
     const tokens = new Map<string, { token: string; scopes: string[] }>();
     const session = new OperatorSession();
     session.deviceId = identity.deviceId;
+    session.devicePrivateKeyPem = identity.privateKeyPem;
     if (options.requestTimeoutMs !== undefined) session.requestTimeoutMs = options.requestTimeoutMs;
     const clock = options.clock ?? realClock;
     const started = clock.now();

@@ -157,10 +157,12 @@ describe("watching only", () => {
     const socket = await h.upgrade(String(view.payload!.wsPath));
     await until(() => h.browser.sent("Page.startScreencast").length === 1);
     expect(socket.status).toBe("HTTP/1.1 101 Switching Protocols");
-    // The only connections are the view's own, to its tab: none to the browser.
+    // The only connection is the view's own, to the browser it was checked against, where it
+    // attached its tab: no watch of the browser.
     expect(h.browser.sockets.map((s) => s.url)).toEqual([
-      `${ATLAS.replace("http", "ws")}/devtools/page/${ATLAS_TAB}`,
+      `${ATLAS.replace("http", "ws")}/devtools/browser/${h.browser.browserId}`,
     ]);
+    expect([...h.browser.attached.keys()]).toEqual([ATLAS_TAB]);
     // The other agents are still kept out of the bot's profile.
     const other = await h.before("helper", "r", "c", { action: "open", profile: "bot-atlas" });
     expect(other?.block).toBe(true);

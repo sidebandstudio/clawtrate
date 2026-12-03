@@ -489,6 +489,8 @@ export function computerFixture(
       void socket.run();
       return socket;
     },
+    // The fixture's stream sends no challenge: nothing is ever signed here.
+    sign: async () => "",
     gatewayUrl: () => get().connection.gatewayUrl,
     canWrite: () => get().connection.canWrite,
     online: () => get().connection.status === "connected",
