@@ -242,8 +242,18 @@ export function useMessageActions({
   const outbox = transcript?.outbox;
   const [lastThreads] = useState(() => createLast<ReturnType<typeof replyThreads>>());
   const threads = lastThreads([items, outbox], () => replyThreads(items ?? [], outbox ?? []));
-  const [thread, setThread] = useState<{ visit: object; id: string } | null>(null);
-  if (thread && (thread.visit !== visit || left || covered)) setThread(null);
+  const [thread, setThread] = useState<{
+    id: string;
+    taskKey: string;
+    sessionId: Transcript["sessionId"];
+  } | null>(null);
+  // The loaded thread stays readable while the same target identifies itself again.
+  const openThread =
+    thread?.taskKey === taskKey && thread.sessionId === transcript?.sessionId && !left && !covered
+      ? thread
+      : null;
+  if (thread && !openThread) setThread(null);
+  const sameGateway = sameStamp(opened, gatewayStamp(connection));
   const [replying, setReplying] = useState<{ draft: string; target: ReplyTarget } | null>(null);
   const copyInFlight = useRef<object | null>(null);
   const [copying, setCopying] = useState<object | null>(null);
@@ -416,7 +426,7 @@ export function useMessageActions({
           openThread: (id) => {
             if (covered || left || !threads.has(id)) return;
             Keyboard.dismiss();
-            setThread({ visit, id });
+            setThread({ id, taskKey, sessionId: transcript.sessionId });
           },
           quoted,
           copy: (id, text, key) => void copy(id, text, key),
@@ -431,25 +441,26 @@ export function useMessageActions({
     env,
     threads,
     renderThread: (rows: readonly ChatShownRow[]) =>
-      thread &&
-      thread.visit === visit &&
-      !left &&
-      !covered && (
+      openThread && (
         <ReplyThread
           chatRows={rows}
           taskReadKey={draftKey(opened, taskKey)}
-          messageId={thread.id}
-          thread={threads.get(thread.id)}
+          messageId={openThread.id}
+          thread={threads.get(openThread.id)}
           botName={botName}
           connected={connection.status === "connected"}
           hasMore={transcript?.hasMore ?? false}
-          prepareRead={(id, text, key) => {
-            const read = prepareRead(id, text, key, "low");
-            return read && "read" in read ? read : null;
-          }}
+          prepareRead={
+            sameGateway && connection.status === "connected"
+              ? (id, text, key) => {
+                  const read = prepareRead(id, text, key, "low");
+                  return read && "read" in read ? read : null;
+                }
+              : null
+          }
           onClose={() => setThread(null)}
           onReply={
-            writes
+            sameGateway && writes
               ? (target) => {
                   if (
                     latest.current.visit !== visit ||

@@ -55,7 +55,7 @@ function Message({
         {author}
       </Txt>
       <View
-        testID={testID}
+        testID={formatted ? testID : undefined}
         style={{
           gap: S["space-2"],
           backgroundColor: c[role === "user" ? "bubble-user" : "bg-bubble"],
@@ -66,6 +66,7 @@ function Message({
         {formatted && <Markdown text={text} />}
         {(plain.length > 0 || !formatted) && (
           <Txt
+            testID={formatted ? undefined : testID}
             color={role === "user" ? "bubble-user-text" : "text"}
             size={TOUCH.bodyText}
             selectable
@@ -102,7 +103,7 @@ export function ReplyThread({
   botName: string;
   connected: boolean;
   hasMore: boolean;
-  prepareRead: (id: string, text: string, key?: string) => WholeRead | null;
+  prepareRead: ((id: string, text: string, key?: string) => WholeRead | null) | null;
   onReply: ((target: ReplyTarget) => void) | null;
   onClose: () => void;
 }) {
@@ -141,7 +142,7 @@ export function ReplyThread({
       note = CONVERSATION_WORDS.truncated;
     const readAll = async () => {
       if (!id || threadReads.get().includes(taskReadKey)) return;
-      const read = prepareRead(id, text, row.block === undefined ? undefined : row.key);
+      const read = prepareRead?.(id, text, row.block === undefined ? undefined : row.key);
       if (!read || !read.current()) return;
       const pending = { key: row.key, read, result: null };
       threadReads.update((keys) => [...keys, taskReadKey]);
@@ -166,7 +167,7 @@ export function ReplyThread({
           files={files}
           note={note}
         />
-        {shortened && !whole && id && connected && (
+        {shortened && !whole && id && prepareRead && (
           <Button
             variant="quiet"
             testID="thread-show-all"

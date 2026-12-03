@@ -1419,6 +1419,44 @@ describe("touching and holding a message on iPhone (#54)", () => {
     client.stop();
   });
 
+  it.each(["gateway-test", "another-gateway"])(
+    "F-067: an open thread waits for the reconnect to identify %s",
+    async (deviceId) => {
+      const reply = "Which volume?";
+      const { client, gateway } = await opened({
+        rows: [
+          longRow(),
+          { role: "user", content: reply, __openclaw: { id: "u2", replyToId: "long" } },
+        ],
+      });
+      const drawn = await draw(client);
+      await press(one(drawn, "reply-quote"));
+      expect(textOf(one(drawn, "thread-reply"))).toBe(reply);
+      expect(all(drawn, "thread-show-all")).toHaveLength(1);
+      const named = deferred<unknown>();
+      gateway.handlers["gateway.identity.get"] = () => named.promise;
+      await act(async () => gateway.dropAll());
+      await settle(
+        () =>
+          client.state.connection.status === "connected" &&
+          client.state.connection.gatewayId === null,
+      );
+      expect(textOf(one(drawn, "thread-reply"))).toBe(reply);
+      expect(all(drawn, "thread-write")).toHaveLength(0);
+      expect(all(drawn, "thread-show-all")).toHaveLength(0);
+      named.resolve({ deviceId });
+      await settle(() => client.state.connection.gatewayId === deviceId);
+      if (deviceId === "gateway-test") {
+        expect(textOf(one(drawn, "thread-reply"))).toBe(reply);
+        expect(all(drawn, "thread-show-all")).toHaveLength(1);
+        await press(one(drawn, "thread-write"));
+        expect(textOf(one(drawn, "reply-bar-text"))).toBe(START);
+      } else {
+        expect(all(drawn, "reply-thread")).toHaveLength(0);
+      }
+    },
+  );
+
   it("F-067: the quote, the parent count and the bot's own reply open the same thread without changing the draft", async () => {
     const answer = (id: string, text: string, replyToId?: string) => ({
       role: "assistant",
