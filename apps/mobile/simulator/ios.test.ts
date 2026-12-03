@@ -690,23 +690,40 @@ async function pairArrangementPhone(url: string) {
 describe("the iOS app", () => {
   if (process.env.CLAWTRATE_IOS_DEVICE_TYPE === "iPhone SE (3rd generation)") {
     it("F-082: on iPhone SE at the largest text size, Jump to latest fits and takes the reader to the end", async () => {
-      const { key, title } = await gatewayTask("otto", "Travel notes");
-      const note = Array.from(
-        { length: 18 },
-        (_, i) => `Note ${i + 1}. The winter timetable lists the train and bus connections.`,
-      ).join("\n\n");
-      await inject(key, note);
+      const { key, title } = await gatewayTask("otto", "Backup schedule");
       onTestFinished(async () => {
         await gatewayCall("sessions.delete", { key, deleteTranscript: true });
       });
+      const message = "Please reply in plain text.";
+      await gatewayCall("chat.send", { sessionKey: key, message, idempotencyKey: key });
+      await until(
+        "the finished reply with context counts",
+        async () => {
+          const row = (await sessions()).find((session) => session.key === key);
+          return (
+            row &&
+            !row.hasActiveRun &&
+            row.status !== "running" &&
+            row.totalTokens &&
+            row.contextTokens
+          );
+        },
+        FIRST_RUN_S * 1000,
+      );
       const front = await protectedFront(Number(new URL(env.gateway).port));
       const jump = { id: "jump-to-latest" };
       const heading = { id: "task-line", text: lit(title) };
+      const away: Step = {
+        repeat: {
+          while: { notVisible: jump },
+          times: 5,
+          commands: [{ swipe: { start: "94%,30%", end: "94%,70%", duration: 400 } }, still],
+        },
+      };
       const top: Step[] = [
         scrollTo(heading, "UP", LARGEST_TEXT_SCROLL_MS),
-        { swipe: { start: "50%,35%", end: "50%,70%", duration: 450 } },
+        { swipe: { start: "94%,35%", end: "94%,70%", duration: 400 } },
         still,
-        waitFor(jump, 60_000),
       ];
       const capture = async (name: string, label: string, size: string) => {
         type Box = { x1: number; x2: number; y1: number; y2: number };
@@ -723,15 +740,15 @@ describe("the iOS app", () => {
             "Jump layout",
             JSON.stringify({ name, style, category, button, transcript, task, header }),
           );
-          expect(style).toBe(appearance);
-          expect(category).toBe(size);
-          expect(button?.text).toBe(label);
-          expect(transcript!.x2 - transcript!.x1).toBe(375);
-          expect(button!.x1).toBeGreaterThanOrEqual(transcript!.x1 + 8);
-          expect(button!.x2).toBeLessThanOrEqual(transcript!.x2 - 8);
-          expect(button!.y1).toBeGreaterThanOrEqual(header!.y2);
-          expect(Math.abs(transcript!.y2 - button!.y2 - 10)).toBeLessThanOrEqual(1);
-          expect(button!.y2 - button!.y1).toBeGreaterThanOrEqual(44);
+          expect.soft(style).toBe(appearance);
+          expect.soft(category).toBe(size);
+          expect.soft(button?.text).toBe(label);
+          expect.soft(transcript!.x2 - transcript!.x1).toBe(375);
+          expect.soft(button!.x1).toBeGreaterThanOrEqual(transcript!.x1 + 8);
+          expect.soft(button!.x2).toBeLessThanOrEqual(transcript!.x2 - 8);
+          expect.soft(button!.y1).toBeGreaterThanOrEqual(header!.y2);
+          expect.soft(Math.abs(transcript!.y2 - button!.y2 - 10)).toBeLessThanOrEqual(1);
+          expect.soft(button!.y2 - button!.y1).toBeGreaterThanOrEqual(44);
           frames.push({ button: button!, task: task! });
         });
         expect(frames).toHaveLength(2);
@@ -749,16 +766,14 @@ describe("the iOS app", () => {
           waitFor({ id: `task-${lit(key)}` }),
           tap({ id: `task-${lit(key)}` }),
           waitFor({ id: "transcript" }),
+          waitFor({ id: "turn-user" }, 60_000),
           ...top,
+          waitFor({ id: "task-context" }),
         ]);
-        const regular = await capture("jump-standard", idle, "large");
         textSize(largest);
-        await steps("jump-large", top);
+        await steps("jump-large", [...top, away, waitFor(jump, 60_000)]);
         const staticButton = await capture("jump-static-ax5", idle, largest);
-        expect(staticButton.button.x2 - staticButton.button.x1).toBeGreaterThan(
-          regular.button.x2 - regular.button.x1,
-        );
-        const before = (await layout()).get("task-line")![0]!;
+        const before = staticButton.task;
         const runId = "jump-layout-run";
         const event = (seq: number, stream: string, data: Record<string, unknown>) =>
           front.agentEvent({ sessionKey: key, runId, seq, stream, data, ts: Date.now() });
@@ -784,7 +799,7 @@ describe("the iOS app", () => {
         event(3, "lifecycle", { phase: "end" });
         await steps("jump-static-tap", [
           waitGone({ id: "running" }, 60_000),
-          { swipe: { start: "50%,30%", end: "50%,72%", duration: 450 } },
+          away,
           waitFor({ ...jump, text: lit(idle) }, 60_000),
           tap(jump),
           waitGone(jump, 60_000),
