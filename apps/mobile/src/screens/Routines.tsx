@@ -6,12 +6,18 @@ import {
   type ClawtrateState,
   type Routine,
   type RoutineRun,
+  type RoutineRunNow,
   type RoutineRuns,
 } from "@clawtrate/core";
-import { useRef, useState, type ReactNode } from "react";
-import { Pressable, ScrollView, Switch, View } from "react-native";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { AccessibilityInfo, Pressable, ScrollView, Switch, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
+import {
+  notSentNote,
+  runNoteWords,
+  type RunNote,
+} from "../../../../packages/ui/src/routines/refusals.ts";
 import {
   runKey,
   runOutcome,
@@ -24,14 +30,16 @@ import { BackButton } from "../components/Top.tsx";
 import { Button, Txt } from "../components/ui.tsx";
 import {
   ROUTINES_BACK,
+  canActOnRoutine,
+  routineActionTarget,
   routineList,
   routineRow,
-  routineToggle,
   runReadKey,
   runTask,
   runTime,
   sameRoutineConnection,
   toggleRoutine,
+  type RoutineActionTarget,
 } from "../presentation/routines.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
@@ -266,7 +274,7 @@ function RoutineDetail({
   const { id } = routine;
   const { connection } = state;
   const words = routineRow(routine, now, redact, redactExcerpt);
-  const target = listed && confirmed ? routineToggle(state, routine) : null;
+  const target = listed && confirmed ? routineActionTarget(state, routine) : null;
   const drawn = shownStamp(connection);
   const [change, setChange] = useState<{
     enabled: boolean | null;
@@ -369,6 +377,9 @@ function RoutineDetail({
       ) : (
         gone && <Txt>This routine was deleted. It won't run again.</Txt>
       )}
+      {!gone && (
+        <RunNow key={historyConnection} routine={routine} target={target} covered={covered} />
+      )}
       {target && (
         <Pressable
           accessible={false}
@@ -468,6 +479,96 @@ function RoutineDetail({
           )}
         </>
       )}
+    </>
+  );
+}
+
+function RunNow({
+  routine,
+  target,
+  covered,
+}: {
+  routine: Routine;
+  target: RoutineActionTarget | null;
+  covered: boolean;
+}) {
+  const { client, send, redact } = useRuntime();
+  const [note, setNote] = useState<RunNote | { status: "queued"; lastRunAt: number | null } | null>(
+    null,
+  );
+  const sending = useRef(false);
+  const running = routine.runningAt !== null;
+  // Events may reach the phone before the queue acknowledgement, even for a finished run.
+  if (note?.status === "queued" && (running || routine.lastRunAt !== note.lastRunAt)) setNote(null);
+  useEffect(() => {
+    if (note?.status !== "already") return;
+    const timer = setTimeout(() => setNote(null), 4000);
+    return () => clearTimeout(timer);
+  }, [note]);
+
+  const start = async () => {
+    if (sending.current || !target || !canActOnRoutine(target, client.store.get())) return;
+    sending.current = true;
+    setNote({ status: "starting" });
+    let result: RoutineRunNow;
+    try {
+      result = await send({
+        type: "runRoutineNow",
+        id: target.id,
+        stamp: target.stamp,
+        listedOn: target.listedOn,
+      });
+    } catch (error) {
+      result = { status: "unknown", error: error instanceof Error ? error.message : String(error) };
+    }
+    sending.current = false;
+    switch (result.status) {
+      case "started":
+        setNote({ status: "queued", lastRunAt: routine.lastRunAt });
+        break;
+      case "already-running":
+        setNote({ status: "already" });
+        break;
+      case "unknown":
+        setNote({ status: "unknown", error: redact(result.error) });
+        break;
+      case "not-sent":
+      case "refused":
+        setNote({
+          status: "failed",
+          error: result.status === "not-sent" ? notSentNote(result.reason) : redact(result.error),
+        });
+    }
+  };
+
+  const starting = note?.status === "starting";
+  const runLine =
+    running && target ? (routine.enabled ? "Running…" : "Running once. It stays paused.") : null;
+  const message =
+    note?.status === "queued"
+      ? "Queued"
+      : note && !(starting && runLine)
+        ? runNoteWords(note, !routine.enabled)
+        : null;
+  const spoken = message ?? runLine;
+  useEffect(() => {
+    if (spoken && !covered)
+      AccessibilityInfo.announceForAccessibilityWithOptions(spoken, { queue: true });
+  }, [spoken, covered]);
+  return (
+    <>
+      {target && (
+        <Button
+          testID="routine-run-now"
+          label={starting ? "Starting…" : routine.enabled ? "Run now" : "Run once now"}
+          busy={starting}
+          disabled={starting}
+          onPress={() => void start()}
+          style={{ minHeight: TOUCH.taskRow }}
+        />
+      )}
+      {runLine && <Txt color="text-muted">{runLine}</Txt>}
+      {message && <Txt color={note?.status === "failed" ? "danger" : "text-muted"}>{message}</Txt>}
     </>
   );
 }
