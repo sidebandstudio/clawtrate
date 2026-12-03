@@ -9,6 +9,7 @@
 
 import {
   choiceWords,
+  rangeWords,
   MAX_INDEXED_SETTINGS,
   pressOf,
   SEARCH_FAILED,
@@ -72,6 +73,16 @@ export function SettingRowView({
         onClick={() => onChange(row, !on)}
       />
     );
+  } else if (row.offered && row.kind === "number") {
+    control = (
+      <NumberField
+        id={id}
+        row={row}
+        value={typeof value === "number" ? value : null}
+        disabled={disabled}
+        onChange={onChange}
+      />
+    );
   } else if (row.offered && row.kind === "choice") {
     // A button that opens the schema's own options: arrow keys only move through them, and the
     // setting changes only when one is chosen.
@@ -121,6 +132,86 @@ export function SettingRowView({
         <span className="b-all-key">{row.path}</span>
       </InfoCard>
     </li>
+  );
+}
+
+/** A typed number the field takes: digits with an optional sign and decimals; else not a number. */
+const numberOf = (text: string): number =>
+  /^-?\d+(?:\.\d+)?$/.test(text.trim()) ? Number(text.trim()) : Number.NaN;
+
+/**
+ * A number's field: the current number, and Set beside it once the field differs. Typing sends
+ * nothing; Enter or Set sends; Escape, or leaving the field without either, puts the shown number
+ * back. The schema's range is said beside it.
+ */
+function NumberField({
+  id,
+  row,
+  value,
+  disabled,
+  onChange,
+}: {
+  id: string;
+  row: SettingRow;
+  value: number | null;
+  disabled: boolean;
+  onChange: (row: SettingRow, value: SettingValue) => void;
+}) {
+  const shown = value === null ? "" : String(value);
+  const [draft, setDraft] = useState<string | null>(null);
+  const text = draft ?? shown;
+  const changed = draft !== null && draft !== shown;
+  const range = rangeWords(row.check);
+  const send = () => {
+    if (!changed) return;
+    setDraft(null);
+    onChange(row, numberOf(text));
+  };
+  return (
+    <span className="b-all-number">
+      {range && (
+        <span className="b-all-range" id={`${id}-range`}>
+          {range}
+        </span>
+      )}
+      <input
+        type="text"
+        inputMode="decimal"
+        className="input"
+        aria-labelledby={`${id}-label`}
+        aria-describedby={range ? `${id}-range` : undefined}
+        placeholder={row.set ? "Set" : "Not set"}
+        value={text}
+        disabled={disabled}
+        data-testid={`${id}-control`}
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            send();
+          } else if (event.key === "Escape" && draft !== null) {
+            event.preventDefault();
+            event.stopPropagation();
+            setDraft(null);
+          }
+        }}
+        onBlur={() => setDraft(null)}
+      />
+      {changed && (
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          data-testid={`${id}-set`}
+          // Pressing Set keeps the field's focus, so leaving the field doesn't put the number back first.
+          onPointerDown={(event) => event.preventDefault()}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={send}
+        >
+          Set
+        </button>
+      )}
+    </span>
   );
 }
 

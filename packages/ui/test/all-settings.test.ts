@@ -114,7 +114,26 @@ describe("F-623: All OpenClaw settings: a row", () => {
     expect(set).toMatch(/aria-label="Show OpenClaw to nearby devices: Set"[^>]*disabled=""/);
   });
 
-  it("a number shows its value and offers nothing", () => {
+  it("a number outside the closed subtrees is a field with its number and range, and Set only once it differs", () => {
+    const html = row({
+      path: "media.maxSizeMb",
+      label: "Largest file a bot takes, in MB",
+      kind: "number",
+      check: { integer: true, min: 1, max: 500 },
+      value: 25,
+      offered: true,
+    });
+    expect(html).toContain(
+      '<span class="b-all-range" id="all-media-maxSizeMb-range">1 to 500</span>',
+    );
+    expect(html).toMatch(
+      /<input type="text" inputMode="decimal"[^>]*aria-describedby="all-media-maxSizeMb-range"[^>]*data-testid="all-media-maxSizeMb-control" value="25"/,
+    );
+    expect(html).not.toContain('data-testid="all-media-maxSizeMb-set"');
+    expect(html).not.toContain('type="number"');
+  });
+
+  it("a number under a closed subtree shows its value and offers nothing", () => {
     const port = row({
       path: "gateway.port",
       kind: "number",

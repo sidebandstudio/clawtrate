@@ -19,11 +19,13 @@ import {
   SHELLFOLK_CREAM,
   avatarScene,
   avatarVariation,
+  botMainConversationKey,
   defaultAvatar,
   firstChoice,
   figureOf,
   rangeFor,
   rangeParams,
+  readModelConfig,
   INBOUND_MEDIA_ROUTE,
   INTERACTIVE_SCOPES,
   pictureWithChoice,
@@ -31,9 +33,12 @@ import {
   READ_AGAIN_TRIES,
   DISCOVERY_NOT_READY,
   LIVE_UPDATES_NOT_STARTED,
+  NEEDS_A_JOB,
+  jobOf,
   MAX_TEXT_BLOCK_CHARS,
   parseSidebar,
   SIDEBAR_PREF_KEY,
+  setupMessage,
   type AvatarChoice,
 } from "@clawtrate/core";
 import {
@@ -69,13 +74,25 @@ import { DETAIL_SHOWN_CHARS, detailText } from "../../../packages/ui/src/strip-d
 import { addressWords, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
 import { WebSocket, WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
+import { checkPicture, pictureInHistory } from "./bot-pictures.ts";
+import { checkNewBotIdentity } from "./new-bot-identity.ts";
+import { checkCreaturePreview } from "./creature-preview.ts";
+import { issuedPath } from "../../../packages/core/src/pictures.ts";
+import { instanceForm, openInstance } from "../../../tools/dev-gateway/src/cli.ts";
+import {
+  IMAGE_PROMPT,
+  SEND_PICTURE_TEXT,
+  SEND_PICTURE_AFTER,
+} from "../../../tools/dev-gateway/src/scenarios.ts";
+import { scriptedPicture } from "../../../tools/dev-gateway/src/scripted-images.ts";
+import { trailMap } from "../../../tools/dev-gateway/src/seed-files.ts";
 import { scriptedRoutine } from "../../../tools/dev-gateway/src/routines.ts";
 import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
 import { NO_REPLY_WRITTEN } from "../../../tools/dev-gateway/src/scripts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
 import { LINK_WORDS } from "../src/markdown.ts";
-import { DARK, LIGHT, TOUCH } from "../src/theme/tokens.ts";
+import { DARK, LIGHT, SIZE_TOKENS, TOUCH } from "../src/theme/tokens.ts";
 import {
   activate,
   APP_LOG_TOTAL_MS,
@@ -85,6 +102,7 @@ import {
   backInFront,
   backWhereItWas,
   closeWithin,
+  CONNECT_FAILED_WARNING,
   connectionLines,
   containerHits,
   countAttempts,
@@ -94,6 +112,8 @@ import {
   displays,
   echoingGateway,
   env,
+  expectNoLogTokens,
+  expectWarning,
   farPictureSteps,
   farReadProblems,
   gatewayCall,
@@ -102,6 +122,7 @@ import {
   holdStreamCompletion,
   infoPlist,
   inject,
+  keepAppWarnings,
   launch,
   layout,
   lookWords,
@@ -119,6 +140,7 @@ import {
   pictureFailure,
   pictureReasons,
   setPasteboard,
+  simctlOnce,
   protectedFront,
   protocolFiveGateway,
   Proxy,
@@ -176,6 +198,8 @@ import { PAIRING, startsOnItsOwn } from "./jobs.ts";
 import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
 import { instanceReads, ranOn } from "./openclaw-version.ts";
 import { coverWhileBlocked } from "./switcher-block.ts";
+import { checkNameSaves } from "./profile-rename.ts";
+import { checkPictureSaves, pictureRelay } from "./profile-picture.ts";
 
 type SessionRow = {
   key: string;
@@ -184,10 +208,17 @@ type SessionRow = {
   label?: string;
   derivedTitle?: string;
   updatedAt?: number | null;
+  lastInteractionAt?: number;
+  lastActivityAt?: number;
+  createdAt?: number;
+  lastMessagePreview?: string;
   archived?: boolean;
   isMain?: boolean;
   hasActiveRun?: boolean;
   status?: string;
+  totalTokens?: number;
+  contextTokens?: number;
+  totalTokensFresh?: boolean;
 };
 
 const isMainRow = (row: SessionRow) => row.isMain ?? /^agent:[^:]+:main$/.test(row.key);
@@ -206,6 +237,11 @@ async function sessions(): Promise<SessionRow[]> {
   ).sessions.filter((row) => !row.archived);
 }
 
+/** What older session rows can report when the interaction time is absent. */
+function interactionTime(row: SessionRow): number | null {
+  return row.lastInteractionAt ?? row.updatedAt ?? row.lastActivityAt ?? row.createdAt ?? null;
+}
+
 /** A task of the check's own, made on the gateway. */
 async function gatewayTask(botId: string, label: string): Promise<{ key: string; title: string }> {
   const suffix = Math.random().toString(16).slice(2, 6);
@@ -213,6 +249,57 @@ async function gatewayTask(botId: string, label: string): Promise<{ key: string;
   const key = `agent:${botId}:ios-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${suffix}`;
   await gatewayCall("sessions.create", { key, agentId: botId, label: title });
   return { key, title };
+}
+
+/** Two real turns and two later renames. The two gateway sort orders must disagree. */
+async function homeInteraction() {
+  const reader = await operator("Clawtrate Home reader", ["operator.read"]);
+  onTestFinished(() => reader.close());
+  expect(reader.grantedScopes).toEqual(["operator.read"]);
+  const first = async (sortBy: "lastInteractionAt" | "updatedAt") => {
+    const { sessions } = await reader.request<{ sessions: SessionRow[] }>("sessions.list", {
+      ...SESSION_LIST,
+      agentId: "otto",
+      sortBy,
+    });
+    return sessions[0]!;
+  };
+  const turn = async (title: string, message: string) => {
+    const { key } = await gatewayTask("otto", title);
+    onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
+    await gatewayCall("chat.send", { sessionKey: key, message, idempotencyKey: key });
+    await until(
+      `Otto's finished reply to ${title}`,
+      async () => {
+        const row = await first("lastInteractionAt");
+        return row.key === key && row.status === "done" && row.lastMessagePreview;
+      },
+      120_000,
+    );
+    return key;
+  };
+  const older = await turn("Earlier reply", "#think");
+  const latest = await turn("Latest reply", "#text");
+  const interaction = (await first("lastInteractionAt")).lastInteractionAt!;
+  expect(interaction).toBeTypeOf("number");
+  // Change both labels after the clock's minute turns. Even the right task's updatedAt
+  // would give Home the wrong stamp.
+  const nextMinute = (Math.floor(interaction / 60_000) + 1) * 60_000;
+  await pause(Math.max(0, nextMinute - Date.now()));
+  await gatewayCall("sessions.patch", { key: latest, label: "Latest conversation" });
+  await gatewayCall("sessions.patch", { key: older, label: "Earlier conversation" });
+
+  const byInteraction = await first("lastInteractionAt");
+  const byUpdate = await first("updatedAt");
+  expect(byInteraction.key).toBe(latest);
+  expect(byUpdate.key).toBe(older);
+  expect(byInteraction.lastInteractionAt).toBe(interaction);
+  expect(byInteraction.lastInteractionAt).toBeGreaterThan(byUpdate.lastInteractionAt!);
+  expect(byUpdate.updatedAt).toBeGreaterThan(byInteraction.updatedAt!);
+  expect(byInteraction.updatedAt).toBeGreaterThanOrEqual(nextMinute);
+  expect(byInteraction.lastMessagePreview).toMatch(/^Here is a plain reply/);
+  expect(byUpdate.lastMessagePreview).toMatch(/^I thought it over/);
+  return { byInteraction, byUpdate };
 }
 
 /**
@@ -410,6 +497,23 @@ async function expectMoving(
     throw new Error(stillWords(look, workingAvatar(await layout(), bot) !== undefined));
 }
 
+/** The visible part of each bubble in a chat, in screen points. */
+function chatBubbles(at: Awaited<ReturnType<typeof layout>>) {
+  const view = at.get("transcript")![0]!;
+  const shown = (id: string) => {
+    const box = at.get(id)!.find((b) => Math.min(b.y2, view.y2) - Math.max(b.y1, view.y1) > 30)!;
+    return { ...box, y1: Math.max(box.y1, view.y1), y2: Math.min(box.y2, view.y2) };
+  };
+  const user = shown("turn-user");
+  const bot = shown("turn-bot");
+  const width = view.x2;
+  expect(user.x2).toBeGreaterThan(width - 24);
+  expect(user.x1).toBeGreaterThan(width * 0.2);
+  expect(bot.x1).toBeLessThan(24);
+  expect(bot.x2).toBeLessThan(width * 0.9);
+  return { view, width, user, bot };
+}
+
 /**
  * Whether the row of creatures stands at the foot of a connection screen:
  * their colours fill the bottom band of the screen. They are decoration,
@@ -594,6 +698,7 @@ const browser = createServer((req, res) => {
 const switcherProbe = new WebSocketServer({ server: browser });
 
 beforeAll(async () => {
+  keepAppWarnings();
   started = Date.now();
   // Read while the rest is set up; it never throws.
   openclawRun = ranOn(instanceReads());
@@ -643,6 +748,46 @@ beforeEach(async ({ task, annotate }) => {
 afterEach(({ task }) => {
   if (startsOnItsOwn(task.name) && !task.name.startsWith(PAIRING)) deviceId = "";
 });
+
+/** Another device of the same user, for reading back and changing the shared arrangement. */
+async function arrangementDevice(name: string) {
+  const other = await operator(name, ["operator.read", "operator.write"]);
+  onTestFinished(() => other.close());
+  const read = async () => {
+    const held = await other.request<{ status: string; entries?: Record<string, unknown> }>(
+      "users.prefs.get",
+      {
+        keys: [SIDEBAR_PREF_KEY],
+      },
+    );
+    expect(held.status).toBe("ok");
+    return held.entries?.[SIDEBAR_PREF_KEY] ?? null;
+  };
+  const keep = async (value: unknown, expected: unknown) => {
+    const answer = await other.request<{ status?: string }>("users.prefs.set", {
+      entries: { [SIDEBAR_PREF_KEY]: value },
+      expectedEntries: { [SIDEBAR_PREF_KEY]: expected },
+    });
+    expect(answer.status).toBe("ok");
+  };
+  return { read, keep };
+}
+
+/** Pair a fresh phone with write access to the check's protected gateway. */
+async function pairWritingPhone(url: string) {
+  launch({ fresh: true, devGateway: url });
+  await steps("arrangement-connect", [
+    waitFor({ id: "welcome" }),
+    tap({ id: "connect-a-gateway" }),
+    ...typeAddress(url, env.token),
+    waitFor({ id: "pairing" }, 90_000),
+  ]);
+  const phone = await until("the app's pairing request", async () =>
+    (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+  );
+  devGateway("approve");
+  return phone;
+}
 
 describe("the iOS app", () => {
   it("F-001 F-009 F-263: on iPhone, the first screen is the welcome with the mark, the tagline and setup choices; an empty address, a gateway nobody answers and one on another protocol each get the desktop's words and a way on, and Retry repeats only the handshake", async ({
@@ -697,7 +842,7 @@ describe("the iOS app", () => {
 
     const dead = `ws://127.0.0.1:${await deadPort()}`;
     await steps("unreachable", [
-      ...typeAddress(dead, "unused-token"),
+      ...typeAddress(dead, env.token),
       waitFor({ id: "connect-error-title", text: "Could not connect" }, 90_000),
       see({
         id: "connect-error-message",
@@ -708,6 +853,20 @@ describe("the iOS app", () => {
       see({ id: "connect-error-code", text: "UNREACHABLE" }),
       see({ id: "try-again", text: lit(CONNECT_WORDS.tryAgain) }),
     ]);
+    // Check the warning as soon as the app reports the refusal, before any other connection.
+    const checkLog = () => {
+      const log = timedAppLog(
+        Math.ceil((Date.now() - started) / 1000) + 30,
+        APP_LOG_TOTAL_MS,
+        (line) => void annotate(line),
+      );
+      expectWarning(log, CONNECT_FAILED_WARNING, "the address nothing answered");
+      expectNoLogTokens(log, env.token);
+    };
+    checkLog();
+    await annotate(
+      "The app logged the refused connection warning. The log contained no gateway token.",
+    );
     await shoot("connection-error");
 
     // A gateway that answers with everything the app sent: the token is never shown.
@@ -721,6 +880,8 @@ describe("the iOS app", () => {
       notSee(`.*${lit(env.token)}.*`),
     ]);
     await shoot("credential-scrubbed");
+    // Nothing the app logged holds the token the echoing gateway sent back.
+    checkLog();
 
     await steps("another-protocol", [
       ...anotherGateway(),
@@ -747,13 +908,8 @@ describe("the iOS app", () => {
       tap({ id: "choose-another" }),
       waitFor({ id: "address-field" }, 20_000),
     ]);
-    // Nothing the app logged holds the token the echoing gateway sent back.
-    const log = timedAppLog(
-      Math.ceil((Date.now() - started) / 1000) + 30,
-      APP_LOG_TOTAL_MS,
-      (line) => void annotate(line),
-    );
-    expect(log).not.toContain(env.token);
+    // Nor anything it logged after that read.
+    checkLog();
   });
 
   it("F-002 F-003 F-009: on iPhone, a read-only pairing lists the read scope this device signed with the dev tool's approve command to copy, an expired request and a rejected one are no longer pending, and approval opens Home by itself", async () => {
@@ -1095,21 +1251,21 @@ describe("the iOS app", () => {
     const earliestClock = Date.now() - 30_000;
     const positions = await layout();
     const latestClock = Date.now();
-    // Each row's latest line and time are its newest task's.
+    // Bot arrangement uses activity. Each row's line and time use its latest interaction.
     for (const agent of agents) {
       const newest = rows
         .filter((r) => r.agentId === agent.id)
-        .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0]!;
-      expect(newest.updatedAt).toBeTypeOf("number");
+        .sort((a, b) => (interactionTime(b) ?? 0) - (interactionTime(a) ?? 0))[0]!;
+      expect(interactionTime(newest)).toBeTypeOf("number");
       const expectedTimes = [earliestClock, latestClock].map((now) =>
-        rowTime(newest.updatedAt ?? null, now).replace(/\s+/g, " "),
+        rowTime(interactionTime(newest), now).replace(/\s+/g, " "),
       );
       const time = positions.get(`bot-time-${agent.id}`)?.[0]?.text.replace(/\s+/g, " ");
       expect(expectedTimes, `latest activity for ${agent.id}`).toContain(time);
       const preview = positions.get(`bot-preview-${agent.id}`)?.[0]?.text ?? "";
       expect(preview.length).toBeGreaterThan(0);
       const lastLine =
-        (newest as { lastMessagePreview?: string }).lastMessagePreview ??
+        plainPreview(newest.lastMessagePreview ?? null) ??
         (isMainRow(newest) ? name(agent) : (newest.label ?? newest.derivedTitle ?? ""));
       expect(
         lastLine
@@ -1383,6 +1539,77 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-064: on iPhone, Appearance changes your sent bubbles to neutral, keeps them after relaunch and switches them back to accent", async () => {
+    const openChat = [
+      ...openBotTasks("otto"),
+      waitFor({ id: "bot-tasks-otto" }),
+      tap({ id: `task-${lit("agent:otto:disk-space")}` }),
+      waitFor({ id: "turn-bot" }),
+    ];
+    const leaveChat = [
+      tap({ id: "back" }),
+      waitFor({ id: "bot-tasks-otto" }),
+      ...backToBots(),
+      waitFor({ id: "home" }),
+    ];
+    const openChooser = [
+      tap({ id: "settings-button" }),
+      waitFor({ id: "settings" }),
+      scrollTo({ id: "bubbles-neutral" }, "DOWN", SETTINGS_SCROLL_MS),
+      see("Your messages"),
+      see({ id: "bubbles-accent" }),
+    ];
+    const closeChooser = [tap({ id: "settings-close" }), waitFor({ id: "home" })];
+
+    async function checkChat(choice: "accent" | "neutral", shot: string) {
+      await steps(shot, openChat);
+      const { width, user, bot } = chatBubbles(await layout());
+      try {
+        for (const [scheme, c] of [
+          ["light", LIGHT],
+          ["dark", DARK],
+        ] as const) {
+          simctlOnce(["ui", env.device, "appearance", scheme]);
+          const pixel = await until(`chat to draw in ${scheme}`, async () => {
+            const read = screen(width);
+            return near(read(bot.x1 + 6, (bot.y1 + bot.y2) / 2), rgb(c["bg-bubble"])) ? read : null;
+          });
+          const fill = rgb(c[choice === "accent" ? "bubble-user" : "bg-inverse"]);
+          const ink = rgb(c[choice === "accent" ? "bubble-user-text" : "text-inverse"]);
+          expect(
+            near(pixel(user.x1 + 6, (user.y1 + user.y2) / 2), fill),
+            `${scheme} ${choice} fill`,
+          ).toBe(true);
+          expect(near(pixel(user.x1 + 1, user.y1 + 1), rgb(c.bg)), "rounded corner").toBe(true);
+          let letters = 0;
+          for (let y = user.y1 + 8; y < user.y2 - 8; y++)
+            for (let x = user.x1 + 14; x < user.x2 - 14; x++)
+              if (near(pixel(x, y), ink, 12)) letters++;
+          expect(letters, `${scheme} ${choice} text`).toBeGreaterThan(20);
+        }
+        await shoot(shot);
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+      await steps(`${shot}-back`, leaveChat);
+    }
+
+    await checkChat("accent", "bubbles-default");
+    await steps("bubbles-choose-neutral", [...openChooser, tap({ id: "bubbles-neutral" })]);
+    await shoot("bubbles-chooser");
+    await steps("bubbles-close", closeChooser);
+    await checkChat("neutral", "bubbles-neutral");
+    launch({ devGateway: gateway, switcherProbePort: Number(new URL(browserUrl).port) });
+    await steps("bubbles-relaunch", [waitFor({ id: "home" }, 120_000)]);
+    await checkChat("neutral", "bubbles-kept");
+    await steps("bubbles-choose-accent", [
+      ...openChooser,
+      tap({ id: "bubbles-accent" }),
+      ...closeChooser,
+    ]);
+    await checkChat("accent", "bubbles-restored");
+  });
+
   it("F-063 F-065: on iPhone, a task's chat opens on its title under the header band, puts a stamp before the first message and after a pause, shows your messages and the bot's as bubbles with the bot's markdown and tables that scroll sideways, and each action as one line in the engine's words", async ({
     annotate,
   }) => {
@@ -1408,20 +1635,8 @@ describe("the iOS app", () => {
     await shoot("transcript");
     // Your bubble on the right in your colour, the bot's on the left in the raised fill.
     const at = await layout();
-    const view = at.get("transcript")![0]!;
-    const width = view.x2;
+    const { view, width, user, bot } = chatBubbles(at);
     const pixel = screen(width);
-    // A bubble on screen, and a point inside the part of it that is.
-    const shown = (id: string) => {
-      const box = at.get(id)!.find((b) => Math.min(b.y2, view.y2) - Math.max(b.y1, view.y1) > 30)!;
-      return { ...box, y1: Math.max(box.y1, view.y1), y2: Math.min(box.y2, view.y2) };
-    };
-    const user = shown("turn-user");
-    const bot = shown("turn-bot");
-    expect(user.x2).toBeGreaterThan(width - 24);
-    expect(user.x1).toBeGreaterThan(width * 0.2);
-    expect(bot.x1).toBeLessThan(24);
-    expect(bot.x2).toBeLessThan(width * 0.9);
     expect(near(pixel(user.x1 + 6, (user.y1 + user.y2) / 2), rgb(LIGHT["bubble-user"]))).toBe(true);
     expect(near(pixel(bot.x1 + 6, (bot.y1 + bot.y2) / 2), rgb(LIGHT["bg-bubble"]))).toBe(true);
     // One read-only line, under the transcript.
@@ -1630,7 +1845,8 @@ describe("the iOS app", () => {
       APP_LOG_TOTAL_MS,
       (line) => void annotate(line),
     );
-    expect(log).not.toContain(env.token);
+    // F-001 checks that the same log reader sees a known app warning at Info.
+    expectNoLogTokens(log, env.token);
   });
 
   it("F-020 F-323: on iPhone, a run started on the gateway shows its bot working on Home, its avatar moving, and in its open chat what it writes; disconnected, the chat says so; quit while a run goes on, the app opened again shows it running, then how it ended", async ({
@@ -2193,6 +2409,413 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-014: iPhone Home saves Pin and Unpin and reads back a pin whose reply was lost", async ({
+    annotate,
+  }) => {
+    const { read, keep } = await arrangementDevice("Clawtrate pin reader");
+    const before = await read();
+    const seeded = {
+      pins: [MAIN_BOT, "pip"],
+      sections: [{ name: "Planning", bots: ["marlow"] }],
+      hidden: ["main"],
+      order: ["marlow", "otto", "pip", MAIN_BOT],
+      rev: (parseSidebar(before).rev ?? 0) + 1,
+    };
+    const pinned = { ...seeded, pins: [...seeded.pins, "otto"], rev: seeded.rev + 1 };
+    const unpinned = { ...seeded, rev: seeded.rev + 2 };
+    const lastPin = { ...pinned, rev: seeded.rev + 3 };
+
+    let writes = 0;
+    let loseNext = false;
+    let lostId: string | undefined;
+    let droppedSuccess = false;
+    let mutedNotifications = 0;
+    let relaunching = false;
+    let readOnRelaunch: unknown;
+    const wire = await relay(env.gateway, {
+      fromPhone(frame) {
+        if (frame.type === "req" && frame.method === "users.prefs.set") {
+          writes++;
+          const entries = frame.params?.entries;
+          if (
+            loseNext &&
+            entries &&
+            typeof entries === "object" &&
+            Object.hasOwn(entries, SIDEBAR_PREF_KEY)
+          ) {
+            lostId = frame.id;
+            loseNext = false;
+          }
+        }
+        return null;
+      },
+      fromGateway(frame, method) {
+        const keys = frame.payload?.keys;
+        if (
+          lostId &&
+          !relaunching &&
+          frame.type === "event" &&
+          "event" in frame &&
+          frame.event === "users.prefs.changed" &&
+          Array.isArray(keys) &&
+          keys.includes(SIDEBAR_PREF_KEY)
+        ) {
+          // Keep the event sequence intact. Until relaunch, remove just the sidebar key so
+          // its notification cannot reconcile the phone before the write times out.
+          frame.payload!.keys = keys.filter((key) => key !== SIDEBAR_PREF_KEY);
+          mutedNotifications++;
+        }
+        if (frame.type !== "res" || !frame.ok || frame.payload?.status !== "ok") return;
+        if (lostId && frame.id === lostId && method === "users.prefs.set") {
+          droppedSuccess = true;
+          return false;
+        }
+        if (relaunching && method === "users.prefs.get") {
+          const entries = frame.payload.entries as Record<string, unknown> | undefined;
+          if (entries && Object.hasOwn(entries, SIDEBAR_PREF_KEY))
+            readOnRelaunch = entries[SIDEBAR_PREF_KEY];
+        }
+      },
+    });
+    onTestFinished(() => wire.close());
+    const front = await protectedFront(Number(new URL(wire.url).port));
+    onTestFinished(() => front.close());
+
+    const row = { id: "bot-otto" };
+    const tile = { id: "pin-otto" };
+    const choose = (from: typeof row, action: "Pin" | "Unpin"): Step[] => [
+      { longPressOn: from },
+      waitFor(action),
+      notSee("This device only"),
+      tap(action),
+    ];
+    const expectStored = async (expected: typeof seeded, count: number) => {
+      const record = await until("the phone's change on the reader's connection", async () => {
+        const value = await read();
+        return parseSidebar(value).rev === expected.rev ? value : null;
+      });
+      expect(record).toEqual(expected);
+      expect(writes).toBe(count);
+    };
+
+    await keep(seeded, before);
+    try {
+      await pairWritingPhone(front.url);
+      await steps("shared-pin", [
+        waitFor({ id: "pin-pip" }, 120_000),
+        see({ id: "section-Planning" }),
+        waitFor(row),
+        ...choose(row, "Pin"),
+        waitFor(tile),
+        notSee(row),
+      ]);
+      await expectStored(pinned, 1);
+      await shoot("shared-pin");
+      await steps("shared-unpin", [...choose(tile, "Unpin"), waitFor(row), notSee(tile)]);
+      await expectStored(unpinned, 2);
+      await shoot("shared-unpin");
+
+      loseNext = true;
+      await steps("shared-pin-lost-reply", [
+        ...choose(row, "Pin"),
+        waitFor(tile),
+        waitFor(
+          {
+            id: "task-notice-text",
+            text: lit(
+              "Couldn't confirm the change to Otto. Home shows what the gateway kept once it reconnects.",
+            ),
+          },
+          120_000,
+        ),
+        see(row),
+        notSee(tile),
+      ]);
+      expect(droppedSuccess).toBe(true);
+      await expectStored(lastPin, 3);
+
+      relaunching = true;
+      launch({ devGateway: front.url });
+      await steps("shared-pin-read-back", [
+        waitFor(tile, 120_000),
+        notSee(row),
+        see({ id: "pin-pip" }),
+        see({ id: "section-Planning" }),
+      ]);
+      expect(readOnRelaunch).toEqual(lastPin);
+      await expectStored(lastPin, 3);
+      await shoot("shared-pin-read-back");
+      await annotate(
+        `The gateway accepted all ${writes} phone preference writes. The relay dropped the third write's successful reply and removed the sidebar key from ${mutedNotifications} change notifications. Home returned Otto to a row with an unconfirmed notice. The relaunch read restored his tile.`,
+      );
+    } finally {
+      await keep(before, await read());
+    }
+  });
+
+  it("F-016: iPhone Home creates a named section, moves bots in and out, and shows another device's section change", async () => {
+    const { read, keep } = await arrangementDevice("Clawtrate section check");
+    const before = await read();
+    const seeded = {
+      pins: [MAIN_BOT],
+      order: ["marlow", "pip"],
+      hidden: ["otto"],
+      sections: [],
+      rev: (parseSidebar(before).rev ?? 0) + 1,
+    };
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    onTestFinished(() => front.close());
+    const openMove = (bot: string) => [
+      { longPressOn: { id: `bot-${bot}` } },
+      waitFor("Move to…"),
+      tap("Move to…"),
+      waitFor({ id: "section-name" }),
+    ];
+    const expectKept = async (revision: number, bots: string[]) => {
+      const prefs = await until("the phone's section change on the gateway", async () => {
+        const value = parseSidebar(await read());
+        return value.rev === revision ? value : undefined;
+      });
+      expect(prefs).toEqual({ ...seeded, sections: [{ name: "Planning", bots }], rev: revision });
+      return prefs;
+    };
+    const expectHomeOrder = async (first: string, second: string, third: string) => {
+      const at = await layout();
+      const y = (id: string) => {
+        const row = at.get(id)?.[0];
+        expect(row, id).toBeDefined();
+        return row!.y1;
+      };
+      expect(y(first)).toBeLessThan(y(second));
+      expect(y(second)).toBeLessThan(y(third));
+    };
+    const header = { id: "section-Planning" };
+    await keep(seeded, before);
+    try {
+      await pairWritingPhone(front.url);
+      await steps("sections-home", [
+        waitFor({ id: "bot-pip" }),
+        see({ id: "bot-marlow" }),
+        see({ id: `pin-${MAIN_BOT}` }),
+        notSee(header),
+      ]);
+      await shoot("sections-before");
+      await steps("sections-create", [
+        ...openMove("pip"),
+        tap({ id: "section-name" }),
+        { inputText: "Planning" },
+        tap("Create section"),
+        waitFor(header),
+        see({ id: "bot-pip" }),
+      ]);
+      await expectKept(seeded.rev + 1, ["pip"]);
+      await steps("sections-destinations", openMove("marlow"));
+      await shoot("sections-destinations");
+      await steps("sections-join", [tap("Move to Planning"), waitFor(header)]);
+      await expectKept(seeded.rev + 2, ["pip", "marlow"]);
+      await expectHomeOrder(header.id, "bot-marlow", "bot-pip");
+      await shoot("sections-after");
+      await steps("sections-remove", [
+        ...openMove("pip"),
+        tap("Remove from Planning"),
+        waitFor(header),
+      ]);
+      const kept = await expectKept(seeded.rev + 3, ["marlow"]);
+      await expectHomeOrder("bot-pip", header.id, "bot-marlow");
+      await keep(
+        { ...kept, sections: [{ name: "Research", bots: ["pip"] }], rev: seeded.rev + 4 },
+        kept,
+      );
+      await steps("sections-from-other-device", [
+        waitFor({ id: "section-Research" }),
+        notSee(header),
+      ]);
+      await expectHomeOrder("bot-marlow", "section-Research", "bot-pip");
+    } finally {
+      await keep(before, await read());
+    }
+  });
+
+  it("F-266 F-624: iPhone Home keeps moved rows and tiles after relaunch and labels a device-only move", async () => {
+    const { read, keep } = await arrangementDevice("Clawtrate bot order check");
+    const before = await read();
+    const seeded = {
+      pins: ["otto", MAIN_BOT],
+      order: ["pip", "marlow"],
+      sections: [],
+      hidden: [],
+      rev: (parseSidebar(before).rev ?? 0) + 1,
+    };
+    let deviceOnly = false;
+    let localReads = 0;
+    let localWrites = 0;
+    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
+      fromPhone(frame) {
+        if (!deviceOnly) return null;
+        const keys = frame.params?.keys;
+        if (
+          frame.method === "users.prefs.get" &&
+          frame.id &&
+          Array.isArray(keys) &&
+          keys.length === 1 &&
+          keys[0] === SIDEBAR_PREF_KEY
+        ) {
+          localReads++;
+          return {
+            type: "res",
+            id: frame.id,
+            ok: true,
+            payload: { status: "no_durable_identity" },
+          };
+        }
+        const entries = frame.params?.entries;
+        if (
+          frame.method === "users.prefs.set" &&
+          entries &&
+          typeof entries === "object" &&
+          Object.hasOwn(entries, SIDEBAR_PREF_KEY)
+        )
+          localWrites++;
+        return null;
+      },
+    });
+    onTestFinished(() => front.close());
+    await keep(seeded, before);
+    try {
+      await pairWritingPhone(front.url);
+      const pip = { id: "bot-pip" };
+      const marlow = { id: "bot-marlow" };
+      const otto = { id: "pin-otto" };
+      const juniper = { id: `pin-${MAIN_BOT}` };
+      await steps("bot-order-home", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor(pip, 60_000),
+        see(otto),
+        see(juniper),
+      ]);
+      if (process.env.CLAWTRATE_IOS_FORM === "duo") {
+        const seen = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1);
+        expect(seen?.bar === "left" || seen?.bar === "right").toBe(true);
+      }
+      const precedes = async (first: string, second: string, axis: "x1" | "y1") => {
+        const at = await layout();
+        expect(at.get(first)?.[0]?.[axis], first).toBeLessThan(at.get(second)?.[0]?.[axis] ?? -1);
+      };
+      await precedes(pip.id, marlow.id, "y1");
+      await precedes(otto.id, juniper.id, "x1");
+      await shoot("bot-order-before");
+
+      await steps("bot-order-move-row", [{ longPressOn: pip }, waitFor("Move down", 10_000)]);
+      await shoot("bot-order-row-menu");
+      await steps("bot-order-choose-down", [tap("Move down"), waitGone("Move down", 10_000)]);
+      const moved = await until("the phone's row move on the gateway", async () => {
+        const value = parseSidebar(await read());
+        return value.rev === seeded.rev + 1 ? value : undefined;
+      });
+      expect(moved.order.slice(0, 2)).toEqual(["marlow", "pip"]);
+      expect(moved.pins).toEqual(seeded.pins);
+      await precedes(marlow.id, pip.id, "y1");
+
+      await steps("bot-order-move-tile", [
+        { longPressOn: juniper },
+        waitFor("Move up", 10_000),
+        tap("Move up"),
+        waitGone("Move up", 10_000),
+      ]);
+      const next = await until("the phone's pinned move on the gateway", async () => {
+        const value = parseSidebar(await read());
+        return value.rev === seeded.rev + 2 ? value : undefined;
+      });
+      expect(next.pins).toEqual([MAIN_BOT, "otto"]);
+      expect(next.order).toEqual(moved.order);
+      await precedes(juniper.id, otto.id, "x1");
+      await shoot("bot-order-after");
+
+      // launch terminates the app before starting it with its saved pairing.
+      launch({ devGateway: front.url });
+      await steps("bot-order-relaunch", [
+        waitFor(juniper, 120_000),
+        waitFor(pip),
+        see(marlow),
+        see(otto),
+      ]);
+      await precedes(marlow.id, pip.id, "y1");
+      await precedes(juniper.id, otto.id, "x1");
+      expect(await read()).toEqual(next);
+      await shoot("bot-order-relaunch");
+
+      textSize("accessibility-extra-extra-extra-large");
+      await shoot("bot-order-large-text-home");
+      await steps("bot-order-large-text", [
+        waitFor(otto),
+        { longPressOn: otto },
+        waitFor("Move up", 10_000),
+      ]);
+      await shoot("bot-order-large-text-menu");
+      await steps("bot-order-move-at-largest", [tap("Move up"), waitGone("Move up", 10_000)]);
+      const largest = await until("the phone's move at the largest text size", async () => {
+        const value = parseSidebar(await read());
+        return value.rev === seeded.rev + 3 ? value : undefined;
+      });
+      expect(largest.pins).toEqual(seeded.pins);
+      expect(largest.order).toEqual(moved.order);
+
+      // Only this phone's sidebar read receives no_durable_identity. The paired reader
+      // above still reaches the same gateway directly and can see any accidental write.
+      textSize("large");
+      deviceOnly = true;
+      launch({ devGateway: front.url });
+      const rows: [string, string, string, string] = [
+        pip.id,
+        marlow.id,
+        "bot-otto",
+        `bot-${MAIN_BOT}`,
+      ];
+      await steps("bot-order-local-home", [
+        waitFor({ id: "connection-dot-connected" }, 120_000),
+        ...rows.map((id) => waitFor({ id })),
+        notSee(otto),
+        notSee(juniper),
+      ]);
+      expect(localReads).toBeGreaterThan(0);
+      // Without a saved order Home uses recent activity, which earlier checks can change.
+      const at = await layout();
+      const [first, second] = rows.sort((a, b) => at.get(a)![0]!.y1 - at.get(b)![0]!.y1);
+      await steps("bot-order-local-menu", [
+        { longPressOn: { id: second } },
+        waitFor("Move up"),
+        see("This device only"),
+      ]);
+      await shoot("bot-order-local-menu");
+      await steps("bot-order-local-move", [tap("Move up"), waitGone("Move up")]);
+      await precedes(second, first, "y1");
+
+      const readsBeforeQuit = localReads;
+      launch({ devGateway: front.url });
+      await steps("bot-order-local-relaunch", [
+        waitFor({ id: "connection-dot-connected" }, 120_000),
+        waitFor({ id: second }),
+        see({ id: first }),
+      ]);
+      await until("the relaunched phone's sidebar read", async () => localReads > readsBeforeQuit);
+      await precedes(second, first, "y1");
+      expect(localWrites).toBe(0);
+      expect(await read()).toEqual(largest);
+      await shoot("bot-order-local-relaunch");
+
+      // Forget this gateway's local order before the next check pairs to it.
+      await steps("bot-order-local-forget", [
+        tap({ id: "settings-button" }),
+        scrollTo({ id: "forget" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "forget" }),
+        waitFor({ id: "address-field" }),
+      ]);
+    } finally {
+      textSize("large");
+      await keep(before, await read());
+    }
+  });
+
   it("F-230 F-507: Add gateway offers setup codes and returns to Gateways", async () => {
     const raw = Buffer.from(
       JSON.stringify({
@@ -2270,6 +2893,94 @@ describe("the iOS app", () => {
       ]);
     } finally {
       await second.stop();
+    }
+  });
+
+  it("F-526: name one saved gateway on iPhone, disconnect, relaunch and clear its name", async () => {
+    const name = "Print studio";
+    let receivedRosterRead = false;
+    let receivedRename = false;
+    const second = await relay(env.gateway, {
+      fromPhone(frame) {
+        if (frame.method === "agents.list") receivedRosterRead = true;
+        if (frame.method === "nameGateway" || JSON.stringify(frame).includes(name))
+          receivedRename = true;
+        return null;
+      },
+    });
+    const address = second.url;
+    const firstRow = { id: "saved-gateway-0" };
+    const secondRow = { id: "saved-gateway-1" };
+    const open = [
+      tap({ id: "settings-button" }),
+      waitFor({ id: "settings" }, 20_000),
+      scrollTo({ id: "gateways-open" }, "DOWN", SETTINGS_SCROLL_MS),
+      tap({ id: "gateways-open" }),
+      waitFor(firstRow),
+    ];
+    const edit = [
+      tap(secondRow),
+      tap(lit("Rename gateway…")),
+      waitFor({ id: "gateway-name-address", text: lit(address) }),
+    ];
+    try {
+      await steps("gateway-name-add", [
+        ...open,
+        tap({ id: "add-gateway" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(address, env.token),
+        waitFor({ id: "home" }, 120_000),
+        ...open,
+        see({ ...secondRow, text: lit(`${address}. Connected`) }),
+      ]);
+      await shoot("gateway-name-before");
+      await steps("gateway-name-edit", [...edit, typeInto("gateway-name-field", name)]);
+      await shoot("gateway-name-dialog");
+      await steps("gateway-name-save", [
+        tap({ id: "gateway-name-save" }),
+        waitFor({ ...secondRow, text: lit(`${name}. ${address}. Connected`) }),
+        see({ ...firstRow, text: lit(gateway) }),
+      ]);
+      await shoot("gateway-name-after");
+      await steps("gateway-name-disconnect", [
+        tap({ id: "gateways-back" }),
+        scrollTo({ id: "disconnect" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "disconnect" }),
+        waitFor({ id: "reconnect", text: lit(`Reconnect to ${name}`) }),
+      ]);
+      launch({ devGateway: gateway, switcherProbePort: Number(new URL(browserUrl).port) });
+      await steps("gateway-name-relaunch", [
+        waitFor({ id: "reconnect-saved", text: lit(`Reconnect to ${name}`) }),
+        tap({ id: "connect-gateways" }),
+        waitFor({ ...secondRow, text: lit(`${name}. Disconnected`) }),
+        see({ ...firstRow, text: lit(gateway) }),
+        ...edit,
+        see({ id: "gateway-name-field", text: lit(name) }),
+        tap({ id: "gateway-name-field" }),
+        { eraseText: 80 },
+        tap({ id: "gateway-name-save" }),
+        waitFor({ ...secondRow, text: lit(`${address}. Disconnected`) }),
+        tap({ id: "gateways-back" }),
+        waitFor({ id: "reconnect-saved", text: lit(`Reconnect to ${new URL(address).host}`) }),
+      ]);
+      // Return to the suite's original address and leave its pairing in place.
+      await steps("gateway-name-original", [
+        tap({ id: "connect-gateways" }),
+        tap(firstRow),
+        waitFor({ id: "home" }, 120_000),
+        ...open,
+        see({ ...firstRow, text: lit(`${gateway}. Connected`) }),
+        { longPressOn: secondRow },
+        tap(lit("Remove")),
+        waitGone(secondRow),
+        tap({ id: "gateways-back" }),
+        tap({ id: "settings-close" }),
+        waitFor({ id: "home" }),
+      ]);
+      expect(receivedRosterRead).toBe(true);
+      expect(receivedRename).toBe(false);
+    } finally {
+      await second.close();
     }
   });
 
@@ -2652,7 +3363,8 @@ describe("the iOS app", () => {
         APP_LOG_TOTAL_MS,
         (line) => void annotate(line),
       );
-      expect(tokens.map((token) => log.includes(token))).toEqual([false, false]);
+      // F-001 checks that the same log reader sees a known app warning at Info.
+      expectNoLogTokens(log, ...tokens);
       expect(containerHits(tokens)).toEqual([0, 0]);
     } finally {
       for (const phone of server.clients) phone.terminate();
@@ -3087,7 +3799,7 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-017: on iPhone, Home draws each bot as its creature from the shared spec, or its own picture in a circle, and a working creature moves unless Reduce Motion is on", async ({
+  it("F-017: on iPhone, Home shows the latest interaction's preview and time beside the bot's name and avatar, and a working creature moves unless Reduce Motion is on", async ({
     annotate,
   }) => {
     const photoColor = "#c71fd5";
@@ -3105,13 +3817,15 @@ describe("the iOS app", () => {
     ]);
     // The gateway's own bot, `main` on the development gateway: it has no picture.
     const { defaultId } = await gatewayCall<{ defaultId: string }>("agents.list", {});
-    let chosen = false;
+    const { byInteraction, byUpdate } = await homeInteraction();
+    let roster: "reported" | "alone" | "pictures" = "reported";
     const avatarGateway = await relay(env.gateway, {
       fromGateway: (frame, method) => {
-        if (method !== "agents.list" || !frame.ok || !frame.payload) return;
-        // Until the pictures are chosen, the gateway's own bot alone, as a gateway with no other
+        if (roster === "reported" || method !== "agents.list" || !frame.ok || !frame.payload)
+          return;
+        // Before the pictures are chosen, the gateway's own bot alone, as a gateway with no other
         // bot lists it: then Home shows it, with the primary bot's star (F-562).
-        if (!chosen) {
+        if (roster === "alone") {
           const agents = (frame.payload.agents ?? []) as Array<{ id: string }>;
           frame.payload.agents = agents.filter((agent) => agent.id === defaultId);
           return;
@@ -3137,7 +3851,41 @@ describe("the iOS app", () => {
         ...typeAddress(avatarGateway.url, env.token),
         waitFor({ id: "pairing" }, 90_000),
       ]);
+      const phone = await until("the iPhone's pairing request", async () =>
+        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+      );
+      expect(phone.scopes).toEqual(["operator.read"]);
       devGateway("approve");
+      await steps("home-interaction", [
+        waitFor({ id: "bot-name-otto", text: "Otto" }, 120_000),
+        waitFor(
+          { id: "bot-preview-otto", text: "(Here is a plain reply|I thought it over).*" },
+          60_000,
+        ),
+      ]);
+      await shoot("home-interaction");
+      const earliestClock = Date.now() - 30_000;
+      const home = await layout();
+      const preview = home.get("bot-preview-otto")![0]!;
+      const stamp = home.get("bot-time-otto")![0]!;
+      const expectedTimes = [earliestClock, Date.now()].map((now) =>
+        rowTime(byInteraction.lastInteractionAt!, now).replace(/\s+/g, " "),
+      );
+      const source = plainPreview(byInteraction.lastMessagePreview!)!;
+      const line = preview.text.replace(/…$/, "");
+      const time = stamp.text.replace(/\s+/g, " ");
+      await annotate(
+        `Home preview "${preview.text}", time "${time}". Operator: interaction ${byInteraction.lastInteractionAt}, updated ${byInteraction.updatedAt}; older interaction ${byUpdate.lastInteractionAt}, updated ${byUpdate.updatedAt}.`,
+      );
+      expect(line.length).toBeGreaterThan(15);
+      expect.soft(source.startsWith(line), `expected "${source}", saw "${line}"`).toBe(true);
+      expect(expectedTimes).toContain(time);
+      expect(preview.y2 - preview.y1).toBeLessThan(2 * SIZE_TOKENS["text-md"]);
+      expect(stamp.x1).toBeGreaterThan(home.get("bot-name-otto")![0]!.x2);
+      expect(Math.abs(home.get("bot-otto")![0]!.x2 - stamp.x2 - 10)).toBeLessThanOrEqual(2);
+
+      roster = "alone";
+      avatarGateway.drop();
       await steps("avatars-home", [
         waitFor({ id: `bot-${defaultId}` }, 120_000),
         see({ id: "primary-star", childOf: { id: `bot-${defaultId}` } }),
@@ -3196,7 +3944,7 @@ describe("the iOS app", () => {
       expect(near(read(star.x1 + 8, star.y1 + 7.7), rgb(LIGHT["text-inverse"]), 12)).toBe(true);
       expect(near(read(star.x1 + 8, star.y1 + 13.8), rgb(LIGHT["bg-inverse"]), 12)).toBe(true);
 
-      chosen = true;
+      roster = "pictures";
       avatarGateway.drop();
       await steps("avatars-updated", [
         waitFor({ id: "bot-name-otto", text: lit("Otto (avatar check)") }, 120_000),
@@ -3251,6 +3999,85 @@ describe("the iOS app", () => {
       await avatarGateway.close();
     }
   });
+
+  it(
+    "F-535: on iPhone, a generated picture and a picture sent with the message tool appear with their messages, and a failed download can be retried",
+    { tags: ["bot-pictures"] },
+    async () => {
+      const made = await gatewayTask("pip", "Hill illustration");
+      const sent = await gatewayTask("pip", "Trail map");
+      const form = instanceForm(openInstance(env.instance));
+      await openclaw(["agent", "--agent", "pip", "--session-key", made.key, "--message", "#image"]);
+      const hill = await pictureInHistory(made.key, false, scriptedPicture());
+      if (form.pictureTurn) expect(hill.caption).toContain("Here is the picture you asked for.");
+      await gatewayCall("chat.send", {
+        sessionKey: sent.key,
+        message: "#send-picture",
+        idempotencyKey: sent.key,
+      });
+      const map = await pictureInHistory(sent.key, true, trailMap());
+      expect(map.caption).toBe(SEND_PICTURE_TEXT);
+
+      // The first map download fails. Every request from the phone must be one of
+      // these two ticketed downloads, including its second attempt at the map.
+      let failMap = true;
+      const front = await protectedFront(Number(new URL(env.gateway).port), (url) => {
+        if (failMap && issuedPath(sent.key, map.id, url.pathname + url.search)) {
+          failMap = false;
+          return { status: 503, headers: {} };
+        }
+        return null;
+      });
+      onTestFinished(() => front.close());
+      await pairWritingPhone(front.url);
+      const open = (key: string) => [
+        waitFor({ id: `task-${lit(key)}` }),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "transcript" }),
+      ];
+      await steps("bot-picture-task", [
+        waitFor({ id: "bot-pip" }, 120_000),
+        ...openBotTasks("pip"),
+        ...open(made.key),
+      ]);
+
+      await checkPicture(
+        "bot-picture-made",
+        `Picture made from the description: ${IMAGE_PROMPT}`,
+        hill.caption,
+        scriptedPicture(),
+      );
+      await steps("bot-picture-sent-task", [tap({ id: "back" }), ...open(sent.key)]);
+      await steps("bot-picture-retry", [
+        waitFor({ id: "bot-picture-error", text: ".*The gateway answered 503 for this picture.*" }),
+        tap({ id: "bot-picture-retry" }),
+      ]);
+      await checkPicture(
+        "bot-picture-sent",
+        "A picture the bot handed over",
+        map.caption,
+        trailMap(),
+        form.messageSendEndsTurn ? undefined : SEND_PICTURE_AFTER,
+      );
+      expect(
+        front.requests.map((request) => [
+          issuedPath(made.key, hill.id, request.url)
+            ? "made"
+            : issuedPath(sent.key, map.id, request.url)
+              ? "sent"
+              : "unexpected path",
+          request.method,
+          request.status,
+          request.authorizations,
+          request.cookie !== undefined,
+        ]),
+      ).toEqual([
+        ["made", "GET", 200, 0, false],
+        ["sent", "GET", 503, 0, false],
+        ["sent", "GET", 200, 0, false],
+      ]);
+    },
+  );
 
   it("F-557: on iPhone, a picture you sent from another device shows in your message when the gateway's address is protected, read back with this device's token in one header and no cookie, and a redirect isn't followed; at a loopback ws:// address the message says this connection can't load it and nothing is asked for", async ({
     annotate,
@@ -3457,6 +4284,287 @@ describe("the iOS app", () => {
     }
   });
 
+  it(
+    "F-037 F-038: on iPhone, an admin edits a bot's name and creature from its profile",
+    // Pairing, the admin upgrade, the competing edits and both restarts share this deadline.
+    { tags: ["bot-profile"], timeout: 60 * 60_000 },
+    async () => {
+      const name = "Meadow";
+      const renamed = "Coral";
+      const { agentId } = await gatewayCall<{ agentId: string }>("agents.create", {
+        name,
+        workspace: workspaceFor("profile-meadow"),
+        model: "scripted/dev-1",
+      });
+      onTestFinished(() =>
+        gatewayCall("agents.delete", { agentId, deleteFiles: true }).then(() => {}),
+      );
+      const reader = await operator("Profile edit check", ["operator.read", "operator.admin"]);
+      onTestFinished(() => reader.close());
+      expect(reader.grantedScopes).toContain("operator.admin");
+      const pictures = await pictureRelay(agentId);
+      onTestFinished(() => pictures.close());
+      const front = await protectedFront(Number(new URL(pictures.url).port));
+      try {
+        launch({ fresh: true, devGateway: front.url });
+        await steps("profile-edit-pair", [
+          waitFor({ id: "welcome" }),
+          tap({ id: "connect-a-gateway" }),
+          ...typeAddress(front.url, env.token),
+          waitFor({ id: "pairing" }, 90_000),
+        ]);
+        const phone = await until("the phone's pairing request", async () =>
+          (await devices()).pending.find(
+            (r) => r.displayName === "Clawtrate iPhone" && r.deviceId && r.requestId,
+          ),
+        );
+        expect(phone.scopes).toEqual(INTERACTIVE);
+        await openclaw(["devices", "approve", phone.requestId!, "--json"]);
+        await steps("profile-before-admin", [
+          waitFor({ id: `bot-${agentId}` }, 120_000),
+          ...tapUntilShown({ id: `bot-${agentId}` }, { id: "conversation-tasks" }, "Open Meadow"),
+          tap({ id: "conversation-tasks" }),
+          tap({ id: "bot-name", text: name }),
+          waitFor({ id: "profile-name", text: name }),
+          notSee({ id: "profile-edit" }),
+          notSee({ id: "profile-change-picture" }),
+        ]);
+        const phoneFrame = (await layout()).get("bot-profile")![0]!;
+        const checkLargeHeader = async (shot: string) => {
+          textSize("accessibility-extra-extra-extra-large");
+          const controls = await until("both editor actions below the large title", async () => {
+            const at = await layout();
+            const title = at.get("profile-edit-title")?.[0];
+            const cancel = at.get("profile-edit-cancel")?.[0];
+            const save = at.get("profile-edit-save")?.[0];
+            return title && cancel && save && Math.min(cancel.y1, save.y1) >= title.y2 - 1
+              ? [cancel, save]
+              : null;
+          });
+          for (const control of controls) {
+            expect(control.x1).toBeGreaterThanOrEqual(phoneFrame.x1);
+            expect(control.x2).toBeLessThanOrEqual(phoneFrame.x2);
+            expect(control.y2).toBeLessThanOrEqual(phoneFrame.y2);
+          }
+          await shoot(shot);
+        };
+        await shoot("profile-before");
+        await steps("profile-ask-admin", [
+          scrollTo({ id: "bot-job-access-ask" }, "DOWN"),
+          tap({ id: "bot-job-access-ask" }),
+        ]);
+        const admin = await until("the phone's admin request", async () =>
+          (await devices()).pending.find((r) => r.deviceId === phone.deviceId && r.requestId),
+        );
+        expect([...(admin.scopes ?? [])].sort()).toEqual([...ADMIN_SCOPES].sort());
+        // The phone receives its rotated token through the WebSocket this test serves.
+        await openclaw(["devices", "approve", admin.requestId!, "--json"]);
+        const first = "Fern";
+        await steps("profile-name", [
+          scrollTo({ id: "profile-edit" }, "UP", 120_000),
+          tap({ id: "profile-edit" }),
+          typeInto("profile-name-field", first),
+        ]);
+        await shoot("profile-name-editor");
+        await checkLargeHeader("profile-name-editor-largest");
+        textSize("large");
+        const identity = await checkNameSaves(
+          reader,
+          agentId,
+          workspaceFor("profile-meadow"),
+          front.url,
+          pictures.names,
+          first,
+          renamed,
+        );
+        const nameWrites = pictures.names.writes.length;
+        await checkPictureSaves(
+          reader,
+          agentId,
+          renamed,
+          front.url,
+          pictures.traffic,
+          "profile-meadow",
+          identity,
+          async () => {
+            await steps("profile-change-shape", [
+              tap({ id: "profile-change-picture" }),
+              tap({ id: "creature-shellfolk" }),
+              tap({ id: "creature-shell-turret" }),
+              scrollTo({ id: "creature-pink" }, "DOWN"),
+              tap({ id: "creature-pink" }),
+            ]);
+            await shoot("profile-picture-editor");
+            await checkLargeHeader("profile-picture-editor-largest");
+            textSize("large");
+            // The choice is still local when the phone loses its original socket.
+            const before = pictures.traffic.identityReads;
+            pictures.drop();
+            await until(
+              "the phone asked for the gateway identity again",
+              async () => pictures.traffic.identityReads > before,
+              120_000,
+            );
+            await steps("profile-picture-reconnected", [
+              waitFor({ id: "profile-edit-save", text: "Save", enabled: true }),
+            ]);
+            expect(pictures.traffic.requests).toHaveLength(0);
+            await shoot("profile-picture-reconnected");
+          },
+        );
+        expect(pictures.names.writes).toHaveLength(nameWrites);
+      } finally {
+        try {
+          textSize("large");
+        } finally {
+          await front.close();
+        }
+      }
+    },
+  );
+
+  it("F-043: on iPhone, only an admin changes a bot's effort and its profile reads it back", async ({
+    annotate,
+  }) => {
+    const name = "Laurel";
+    const admin = await operator("Clawtrate effort check", ["operator.admin"]);
+    onTestFinished(() => admin.close());
+    // The gateway chooses the shared account's ID on this job's scripted provider.
+    const { profileId } = await admin.request<{ profileId: string }>("models.authSetApiKey", {
+      provider: "scripted",
+      apiKey: "scripted-dev-provider",
+      agentId: "main",
+    });
+    expect(profileId).toMatch(/^scripted:.+/);
+    const boundModel = `scripted/dev-1@${profileId}`;
+    onTestFinished(() =>
+      admin
+        .request("models.authLogout", {
+          provider: "scripted",
+          profileIds: [profileId],
+          agentId: "main",
+        })
+        .then(() => {}),
+    );
+    const { agentId } = await admin.request<{ agentId: string }>("agents.create", {
+      name,
+      workspace: workspaceFor("profile-laurel"),
+      model: boundModel,
+    });
+    onTestFinished(() =>
+      admin.request("agents.delete", { agentId, deleteFiles: true }).then(() => {}),
+    );
+    const config = () =>
+      admin.request<{
+        config: {
+          agents: { entries: Record<string, { model: unknown; thinkingDefault?: string }> };
+        };
+      }>("config.get", {});
+    const before = (await config()).config.agents.entries[agentId]!;
+    expect(readModelConfig(before.model).primary).toBe(boundModel);
+    const catalog = await admin.request<{
+      models: {
+        provider: string;
+        id: string;
+        available?: boolean;
+        thinkingLevels?: (string | { id: string })[];
+      }[];
+    }>("models.list", { agentId, provider: "scripted", includeDetails: true });
+    const model = catalog.models.find((row) => row.provider === "scripted" && row.id === "dev-1");
+    await annotate(
+      `Configured model catalogue availability: ${String(model?.available)}.`,
+      "notice",
+    );
+    expect(
+      model?.thinkingLevels?.map((level) => (typeof level === "string" ? level : level.id)),
+    ).toContain("high");
+    const writes: unknown[] = [];
+    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
+      fromPhone(frame) {
+        if (frame.method === "config.patch")
+          writes.push(JSON.parse((frame as { params: { raw: string } }).params.raw));
+        return null;
+      },
+    });
+    const value = (text: string) => ({ id: "profile-effort-value", text });
+    const change = { id: "profile-change-effort" };
+    const high = { id: "profile-effort-choice", text: "High" };
+    // The model is already in the roster. Scrolling to Change while settings load can
+    // carry the model above the fixed header before the change button appears.
+    const showModel = {
+      scrollUntilVisible: {
+        element: { text: lit("scripted/dev-1") },
+        direction: "DOWN",
+        timeout: 30_000,
+        centerElement: true,
+      },
+    };
+    try {
+      const phone = await pairWritingPhone(front.url);
+      await steps("effort-profile", [
+        waitFor({ id: `bot-${agentId}` }, 120_000),
+        ...tapUntilShown({ id: `bot-${agentId}` }, { id: "conversation-tasks" }, "Open Laurel"),
+        tap({ id: "conversation-tasks" }),
+        tap({ id: "bot-name", text: name }),
+        showModel,
+        waitFor(value("Low")),
+        notSee(change),
+        notSee({ id: "profile-effort-choice" }),
+        scrollTo({ id: "bot-job-access-ask" }, "UP"),
+        tap({ id: "bot-job-access-ask" }),
+      ]);
+      await until("the phone's admin request", async () =>
+        (await devices()).pending.find(
+          (r) => r.deviceId === phone.deviceId && r.scopes?.includes("operator.admin"),
+        ),
+      );
+      devGateway("approve");
+      await steps("effort-admin", [
+        scrollTo({ id: "profile-edit" }, "UP", 120_000),
+        showModel,
+        waitFor(value("Low")),
+        waitFor(change),
+      ]);
+      await shoot("profile-effort-admin");
+      await steps("effort-choices", [tap(change), scrollTo(high, "DOWN"), still]);
+      await shoot("profile-effort-choices");
+      const retryRead = { id: "profile-effort-retry", text: "Try again" };
+      const recovery = "Read the effort again after the gateway did not answer";
+      const changed = await steps("effort-changed", [
+        tap(high),
+        scrollTo({ id: "profile-effort-(value|retry)", text: "High|Try again" }, "UP", 120_000),
+        {
+          runFlow: {
+            when: { visible: retryRead },
+            commands: [tap({ ...retryRead, label: recovery })],
+          },
+        },
+        waitFor(value("High"), 120_000),
+      ]);
+      if (changed.includes(`${recovery}... COMPLETED`))
+        await annotate("The first effort read failed. One tap on Try again read High.", "notice");
+      const after = (await config()).config.agents.entries[agentId];
+      expect(after).toEqual({ ...before, thinkingDefault: "high" });
+      expect(readModelConfig(after?.model).primary).toBe(boundModel);
+      await annotate(
+        `Gateway model before and after: ${boundModel}. Confirmed effort: high.`,
+        "notice",
+      );
+      await steps("effort-reopened", [
+        tap({ id: "back", text: lit("Back to Laurel's tasks") }),
+        waitFor({ id: `bot-tasks-${agentId}` }),
+        tap({ id: "bot-name", text: name }),
+        showModel,
+        waitFor(value("High")),
+        waitFor(change),
+      ]);
+      await shoot("profile-effort-saved");
+      expect(writes).toEqual([{ agents: { entries: { [agentId]: { thinkingDefault: "high" } } } }]);
+    } finally {
+      await front.close();
+    }
+  });
+
   it("F-040 F-042 F-242: on iPhone, the bot header opens its profile and its instructions", async () => {
     await readSteps("bot-profile", [
       ...openBotTasks("pip"),
@@ -3497,6 +4605,7 @@ describe("the iOS app", () => {
         see("Every hour"),
         see("Next run"),
         notSee({ id: "routine-active" }),
+        notSee({ id: "routine-run-now" }),
         scrollTo({ text: lit(instruction) }, "DOWN"),
         scrollTo({ text: "Run history" }, "DOWN"),
         waitFor(lit("No runs yet.")),
@@ -3514,6 +4623,85 @@ describe("the iOS app", () => {
     } finally {
       await gatewayCall("cron.remove", { id }).catch(() => {});
     }
+  });
+
+  it("F-351: on iPhone, Run once now runs a paused routine once and leaves it paused", async ({
+    annotate,
+  }) => {
+    const name = "Morning notes";
+    const sessionKey = "agent:pip:ios-morning-notes";
+    const { id } = await gatewayCall<{ id: string }>("cron.add", {
+      ...scriptedRoutine(name, "pip", "Read the morning notes. #slow 35"),
+      sessionTarget: `session:${sessionKey}`,
+      enabled: false,
+    });
+    onTestFinished(() => gatewayCall("cron.remove", { id }).then(() => {}));
+    const writes: unknown[] = [];
+    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
+      fromPhone(frame) {
+        if (frame.method === "cron.run" || frame.method === "cron.update")
+          writes.push([frame.method, (frame as { params?: unknown }).params]);
+        return null;
+      },
+    });
+    onTestFinished(() => front.close());
+    const phone = await pairWritingPhone(front.url);
+    await steps("routine-request-admin", [
+      waitFor({ id: "bot-pip" }, 120_000),
+      ...openBotTasks("pip"),
+      tap({ id: "bot-name", text: "Pip" }),
+      scrollTo({ id: "bot-job-access-ask" }, "DOWN"),
+      tap({ id: "bot-job-access-ask" }),
+    ]);
+    await until("the phone's admin request", async () =>
+      (await devices()).pending.find(
+        (r) => r.deviceId === phone.deviceId && r.scopes?.includes("operator.admin"),
+      ),
+    );
+    devGateway("approve");
+    const row = { id: `routine-${lit(id)}` };
+    await steps("routine-paused", [
+      scrollTo({ id: "profile-edit" }, "UP", 120_000),
+      tap({ id: "back", text: lit("Back to Pip's tasks") }),
+      scrollTo({ id: "bot-routines" }, "DOWN"),
+      tap({ id: "bot-routines" }),
+      waitFor(row),
+      tap(row),
+      waitFor({ id: "routines-title", text: name }),
+      see({ id: "routine-active" }),
+    ]);
+    await shoot("routine-paused");
+    const run = { id: "routine-run-now", text: "Run once now" };
+    const release = holdStreamCompletion(sessionKey);
+    onTestFinished(release);
+    await steps("routine-run-once", [
+      see(run),
+      tap(run),
+      waitFor(lit("Running once. It stays paused.")),
+      tap(run),
+      waitFor(lit("It's already running.")),
+    ]);
+    expect(await gatewayCall("cron.get", { id })).toMatchObject({
+      id,
+      enabled: false,
+      state: { runningAtMs: expect.any(Number) },
+    });
+    release();
+    await steps("routine-finished", [
+      scrollTo({ text: "Run history" }, "DOWN"),
+      scrollTo({ id: "routine-run-.*", text: ".*started by hand, Succeeded.*" }, "DOWN", 120_000),
+    ]);
+    await shoot("routine-run-finished");
+    expect(writes).toEqual(Array(2).fill(["cron.run", { id, mode: "force" }]));
+    expect(await gatewayCall("cron.get", { id })).toMatchObject({ id, enabled: false });
+    const history = await gatewayCall<{ entries: unknown[] }>("cron.runs", { id, limit: 5 });
+    expect(history.entries).toEqual([expect.objectContaining({ jobId: id, status: "ok" })]);
+    await annotate(
+      "The gateway recorded one successful run. It reported the routine paused during the run and after it finished.",
+      "notice",
+    );
+    await gatewayCall("cron.update", { id, patch: { enabled: true } });
+    await steps("routine-now-active", [scrollTo({ id: "routine-run-now", text: "Run now" }, "UP")]);
   });
 
   it("F-252: on iPhone, Next run names the viewer's time for a cron routine without a zone", async () => {
@@ -3727,11 +4915,12 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-115: on iPhone, tapping a PDF opens the system preview and closing it returns to the chat", async () => {
+  it("F-115: on iPhone, tapping a PDF from chat or Task info opens the reader with file information and Close returns to its opener", async () => {
     const own = await gatewayTask("pip", "Preview check");
     const front = await protectedFront(Number(new URL(env.gateway).port));
     const pdf = { id: "bot-file-info", text: "reviews-draft\\.pdf.*" };
     const close = { id: "document-preview-close" };
+    const info = { id: "document-preview-info" };
     const ask = (directive: string): Step[] => [
       typeInto("composer-field", directive),
       tap({ id: "send" }),
@@ -3747,7 +4936,12 @@ describe("the iOS app", () => {
       devGateway("approve");
       await steps("preview-pdf", [
         waitFor({ id: "bot-pip" }, 120_000),
-        ...openBotTasks("pip"),
+        // Just after pairing, a tap on a slow runner can land while Home is still settling and
+        // not open the bot (#1437), so it is tapped again while its conversation hasn't come.
+        ...tapUntilShown({ id: "bot-pip" }, { id: "conversation-tasks" }, "open Pip", {
+          ms: 20_000,
+        }),
+        tap({ id: "conversation-tasks" }),
         waitFor({ id: `task-${lit(own.key)}` }, 60_000),
         tap({ id: `task-${lit(own.key)}` }),
         waitFor({ id: "composer-field" }, 60_000),
@@ -3757,9 +4951,51 @@ describe("the iOS app", () => {
         still,
         tap(pdf),
         waitFor(close, 60_000),
+        waitFor("PDF.*"),
+        waitFor("Lake loop review"),
+        notSee("reviews-draft.*"),
+      ]);
+      await shoot("pdf-reader");
+      const at = await layout("Lake loop review");
+      const line = at.get("Lake loop review")![0]!;
+      const closeButton = at.get(close.id)![0]!;
+      const infoButton = at.get(info.id)![0]!;
+      // The fixture is 300 PDF points wide. Its first 14-point line has a baseline
+      // 80 points below the paper's top edge. Allow for font metrics and the bar's inset.
+      const width = infoButton.x2 + closeButton.x1;
+      const gap = line.y1 - closeButton.y2 - (70 * width) / 300;
+      expect(gap).toBeGreaterThan(-12);
+      expect(gap).toBeLessThan(32);
+      await steps("preview-share", [
+        tap("Share"),
+        waitFor("Save to Files", SHARE_SHEET_MS),
+        waitFor("reviews-draft", SHARE_SHEET_MS),
+      ]);
+      expect(containerHits([reviewsDraftPdf()])[0]).toBeGreaterThan(0);
+      await steps("preview-file-info-and-return", [
+        ...tapUntilGone({ point: "75%,11%" }, "Save to Files", "Close the reader’s share sheet"),
+        tap(info),
+        waitFor("Done"),
+        see("(?s).*reviews-draft\\.pdf.*"),
+        tap("Done"),
+        waitFor(close),
         tap(close),
         waitFor(pdf, 30_000),
+        tap({ id: "title-pill" }),
+        waitFor({ id: "task-handed-over-files" }),
+        scrollTo(pdf, "DOWN"),
+        tap(pdf),
+        waitFor(close),
+        see("PDF.*"),
+        tap(close),
+        waitFor({ id: "task-handed-over-files" }),
+        waitFor(pdf, 30_000),
       ]);
+      await until(
+        "the preview copy deleted after Close",
+        async () => containerHits([reviewsDraftPdf()])[0] === 0,
+      );
+      await shoot("handed-over-files");
     } finally {
       await front.close();
       await gatewayCall("sessions.delete", { key: own.key, deleteTranscript: true }).catch(
@@ -3768,10 +5004,60 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-034 F-035 F-472 F-520: on iPhone, New bot saves the chosen creature and opens its main conversation", async () => {
+  it("F-035: on iPhone, choosing a creature part or colour moves its ring and changes the large New bot picture", async () => {
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    try {
+      await pairWritingPhone(front.url);
+      await steps("creature-home", [waitFor({ id: "new-bot-open" }, 120_000)]);
+      await checkCreaturePreview();
+    } finally {
+      await front.close();
+    }
+  });
+
+  it("F-520: on iPhone, Finish saves the chosen identity and the first run starts without the bootstrap file", async ({
+    annotate,
+  }) => {
+    await checkNewBotIdentity(pairWritingPhone, annotate);
+  });
+
+  it("F-034 F-035 F-472 F-520 F-627: on iPhone, New bot saves the chosen creature and job and retries its refused first message once", async () => {
     const name = "Copper Lantern";
     const id = "copper-lantern";
-    const front = await protectedFront(Number(new URL(env.gateway).port));
+    const job = "Keeps my reading list and tells me what to read next.";
+    const key = botMainConversationKey(id, undefined);
+    const attempts: unknown[] = [];
+    let allow = false;
+    let jobReads = 0;
+    let jobWrites = 0;
+    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
+      fromPhone(frame) {
+        const params = (
+          frame as {
+            params?: {
+              sessionKey?: string;
+              idempotencyKey?: string;
+              agentId?: string;
+              name?: string;
+            };
+          }
+        ).params;
+        if (params?.agentId === id && params.name === "AGENTS.md") {
+          if (frame.method === "agents.files.get") jobReads++;
+          if (frame.method === "agents.files.set") jobWrites++;
+        }
+        if (frame.method !== "chat.send" || params?.sessionKey !== key || !frame.id) return null;
+        attempts.push(params.idempotencyKey);
+        return allow
+          ? null
+          : {
+              type: "res",
+              id: frame.id,
+              ok: false,
+              error: { code: "INVALID_REQUEST", message: "Setup message refused" },
+            };
+      },
+    });
     try {
       launch({ fresh: true, devGateway: front.url });
       await steps("new-bot-pair", [
@@ -3784,12 +5070,22 @@ describe("the iOS app", () => {
         (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
       );
       devGateway("approve");
-      await steps("new-bot-look", [
+      await steps("new-bot-job-required", [
         waitFor({ id: "new-bot-open" }, 120_000),
         tap({ id: "new-bot-open" }),
         still,
         typeInto("new-bot-name", name),
         "hideKeyboard",
+        tap({ id: "new-bot-next" }),
+        see({ id: "new-bot-job-error", text: lit(NEEDS_A_JOB) }),
+      ]);
+      await shoot("new-bot-job-required");
+      await steps("new-bot-job-given", [
+        typeInto("new-bot-job", job),
+        { pressKey: "Enter" },
+        notSee({ id: "new-bot-job-error" }),
+      ]);
+      await steps("new-bot-look", [
         scrollTo({ id: "creature-shellfolk" }, "DOWN"),
         tap({ id: "creature-shellfolk" }),
         scrollTo({ id: "creature-pink" }, "DOWN"),
@@ -3809,15 +5105,45 @@ describe("the iOS app", () => {
           waitFor({ id: "new-bot-create" }, 120_000),
           scrollTo({ id: "new-bot-gateway-choice" }, "DOWN"),
           tap({ id: "new-bot-gateway-choice" }),
-          tap({ id: "new-bot-create" }),
-          waitGone({ id: "new-bot" }, 60_000),
+          tap({ id: "new-bot-create", text: "Create and set up" }),
+          // Hosted agents.create can take 55s before the config write and first task.
+          waitGone({ id: "new-bot" }, 120_000),
           waitFor({ id: "transcript" }),
           see({ id: "title-pill", text: lit(name) }),
-          tap({ id: "back", text: "Back to bots" }),
-          waitFor({ id: `bot-${id}` }),
+          scrollTo({ id: "ask-to-set-up", text: lit(`Ask ${name} to set up`) }, "DOWN", 90_000),
         ],
         front.rpcReport,
       );
+      expect(attempts).toEqual([expect.any(String)]);
+      await shoot("new-bot-setup-refused");
+      allow = true;
+      await readSteps(
+        "new-bot-retry-setup",
+        [
+          tap({ id: "ask-to-set-up" }),
+          waitGone({ id: "ask-to-set-up" }),
+          waitFor({ text: `(?s).*${lit(`What you're for: ${job}`)}.*` }, 90_000),
+        ],
+        front.rpcReport,
+      );
+      // The hosted gateway took over three minutes to start the model after accepting the retry.
+      await answered("new-bot-setup-reply", key, [
+        waitFor({ text: `${lit(NO_REPLY_WRITTEN)}.*` }, 300_000),
+      ]);
+      await shoot("new-bot-first-message");
+      const history = await until("the setup message stored in the main conversation", async () => {
+        const { messages } = await gatewayCall<{
+          messages?: Array<{ role: string; content: unknown }>;
+        }>("chat.history", { sessionKey: key, limit: 40 });
+        const user = (messages ?? []).filter((message) => message.role === "user");
+        return user.length ? user.map((message) => contentText(message.content)) : undefined;
+      });
+      expect(history).toEqual([setupMessage(job)]);
+      expect(attempts).toEqual([attempts[0], attempts[0]]);
+      await steps("new-bot-home", [
+        tap({ id: "back", text: "Back to bots" }),
+        waitFor({ id: `bot-${id}` }),
+      ]);
       const { config } = await gatewayCall<{
         config: { agents: { entries: Record<string, { identity?: { avatar?: string } }> } };
       }>("config.get", {});
@@ -3834,6 +5160,47 @@ describe("the iOS app", () => {
         name: "IDENTITY.md",
       });
       expect(file.content).toContain(`- **Name:** ${name}`);
+      const instructions = () =>
+        gatewayCall<{ file: { content?: string } }>("agents.files.get", {
+          agentId: id,
+          name: "AGENTS.md",
+        });
+      expect(jobOf((await instructions()).file.content ?? "")).toBe(job);
+      const changed = "Keeps my reading list and notes.";
+      const draft = "Keeps my reading list";
+      await steps("new-bot-job-settings", [
+        ...openBotTasks(id),
+        tap({ id: "bot-name", text: lit(name) }),
+        // The job is below the profile header. Scrolling while it loads can carry it offscreen.
+        waitFor({ id: "bot-job-value", text: lit(job) }, 30_000),
+        tap({ id: "bot-job-change" }),
+        typeInto("bot-job-field", draft),
+      ]);
+      const reads = jobReads;
+      const writes = jobWrites;
+      expect(front.dropPhones()).toBeGreaterThan(0);
+      await until(
+        "the reconnected phone reads this bot's instructions",
+        async () => jobReads > reads,
+        120_000,
+      );
+      await readSteps(
+        "new-bot-job-restored",
+        [waitFor({ id: "bot-job-field", text: lit(draft) }, 120_000)],
+        front.rpcReport,
+      );
+      expect(jobWrites).toBe(writes);
+      expect(jobOf((await instructions()).file.content ?? "")).toBe(job);
+      await shoot("new-bot-job-restored");
+      await steps("new-bot-job-save", [
+        typeInto("bot-job-field", changed),
+        { pressKey: "Enter" },
+        tap({ id: "bot-job-save" }),
+        waitFor({ id: "bot-job-value", text: lit(changed) }),
+      ]);
+      expect(jobOf((await instructions()).file.content ?? "")).toBe(changed);
+      expect(jobWrites).toBe(writes + 1);
+      await shoot("new-bot-job-saved");
     } finally {
       await front.close();
     }
@@ -4052,14 +5419,142 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-071: on iPhone, choosing a personal skill saved after the task started attaches it, Undo takes only that skill off, and its chip sends the confirmed command", async ({
+    annotate,
+  }) => {
+    const person = await operator("Clawtrate skill check", ["operator.read", "operator.write"]);
+    onTestFinished(() => person.close());
+    type Skill = { skillId: string; name: string; revision: string };
+    const save = async (slug: string, description: string) => {
+      const { entry } = await person.request<{ entry: Skill }>("skills.library.save", {
+        slug,
+        expectedRevision: null,
+        content: `---\nname: ${slug}\ndescription: ${description}\n---\n\n${description}\n`,
+      });
+      onTestFinished(() =>
+        person
+          .request("skills.library.mutate", {
+            skillId: entry.skillId,
+            expectedRevision: entry.revision,
+            action: "remove",
+          })
+          .then(() => {}),
+      );
+      return entry;
+    };
+    const earlier = await save("harbour-tides", "Give the next high tide at the harbour.");
+    const key = "agent:marlow:ios-skill-selection";
+    await person.request("sessions.create", { key, agentId: "marlow", label: "Night sky" });
+    onTestFinished(() =>
+      gatewayCall("sessions.delete", { key, deleteTranscript: true }).then(() => {}),
+    );
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    onTestFinished(() => front.close());
+    await pairWritingPhone(front.url);
+    await steps("skill-open", [
+      waitFor({ id: "home" }, 120_000),
+      waitFor({ id: "bot-marlow" }, 60_000),
+      ...openBotTasks("marlow"),
+      waitFor({ id: `task-${lit(key)}` }, 60_000),
+      tap({ id: `task-${lit(key)}` }),
+      waitFor({ id: "composer-field" }, 120_000),
+    ]);
+
+    const slug = "moon-phase";
+    const later = await save(slug, "Give the phase of the moon tonight.");
+    const list = async () =>
+      (
+        await person.request<{
+          session: { selections: Skill[]; attachable: Skill[] };
+        }>("skills.library.list", { sessionKey: key })
+      ).session;
+    const selected = async () => (await list()).selections.map((s) => s.skillId).sort();
+    const before = await selected();
+    expect(before).toContain(earlier.skillId);
+    expect(before).not.toContain(later.skillId);
+    expect((await list()).attachable.map((s) => s.skillId)).toContain(later.skillId);
+    await annotate(
+      "The gateway listed the earlier skill as selected and moon-phase as attachable.",
+    );
+    const row = { id: "composer-menu-row", text: `${slug}, Your skill(, .*)?` };
+    const attached = { id: "skill-line", text: lit(`Attached ${slug} to this task.`) };
+    const token = { id: "token-chip", text: lit(`Your skill, ${slug}`) };
+    await steps("skill-list", [
+      typeInto("composer-field", "/moon"),
+      waitFor({ id: "composer-menu-(row|empty)" }, 30_000),
+    ]);
+    await shoot("skill-menu");
+    await steps("skill-choose", [
+      tap(row),
+      waitFor(attached, 30_000),
+      see(token),
+      see({ id: "skill-undo" }),
+    ]);
+    const withSkill = [...before, later.skillId].sort();
+    expect(await selected()).toEqual(withSkill);
+    await annotate("After selection, the gateway listed both skills on Night sky.");
+    await shoot("skill-attached");
+    await steps("skill-undo", [
+      tap({ id: "skill-undo" }),
+      waitFor({ id: "skill-line", text: lit(`Detached ${slug} from this task.`) }, 30_000),
+      notSee({ id: "token-chip" }),
+    ]);
+    expect(await selected()).toEqual(before);
+    await annotate("After Undo, the gateway listed exactly the original selections.");
+    await shoot("skill-detached");
+    await steps("skill-send", [
+      typeInto("composer-field", "/moon"),
+      waitFor(row),
+      tap(row),
+      waitFor(attached, 30_000),
+      // Typing behind the chip keeps it. Erasing an empty field would remove it.
+      tap({ id: "composer-field" }),
+      { inputText: "for tonight" },
+      waitFor({ id: "composer-field", text: lit("for tonight") }),
+      see(token),
+      tap({ id: "send" }),
+    ]);
+    await until(
+      "the skill's message and reply in gateway history",
+      async () => {
+        const { messages } = await person.request<{
+          messages: Array<{ role: string; content: unknown }>;
+        }>("chat.history", { sessionKey: key, limit: 20 });
+        const user = messages.filter((m) => m.role === "user");
+        const reply = messages
+          .filter((m) => m.role === "assistant")
+          .map((m) => contentText(m.content))
+          .join(" ");
+        return (
+          user.length === 1 &&
+          contentText(user[0]!.content).includes(`/skill ${later.name} for tonight`) &&
+          reply.includes("Use the following explicitly referenced skills") &&
+          reply.includes(later.name)
+        );
+      },
+      180_000,
+    );
+    expect(await selected()).toEqual(withSkill);
+    await annotate(
+      "Gateway history held the chip command in one user message and the scripted reply named the referenced skill.",
+    );
+  });
+
   it("F-061 F-096 F-281 F-282: on iPhone, paired with write, during a run the mode word opens the send menu in the system's sheet; Queue after this turn waits as Queued with Send now and Cancel, Cancel takes it away, and Start as new task starts one under the same bot while this chat stays open", async ({
     annotate,
   }) => {
     await firstRun("marlow", annotate);
-    const { key } = await gatewayTask("marlow", "Send modes check");
+    const { key, title } = await gatewayTask("marlow", "Send modes check");
     const queued = "Queued from the iPhone";
-    const started = "A new task from the iPhone";
+    const started = "Reply with a note on the picnic plan.";
+    const reply = "Happy to help. The plan looks sound; I would leave half an hour earlier.";
     const before = new Set((await sessions()).map((row) => row.key));
+    const history = async (sessionKey: string) => {
+      const { messages } = await gatewayCall<{
+        messages: Array<{ role: string; content: unknown }>;
+      }>("chat.history", { sessionKey, limit: 40 });
+      return messages.map((m) => ({ role: m.role, text: contentText(m.content) }));
+    };
     let created: string | null = null;
     let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
     /** Open the mode word's sheet and choose in it. */
@@ -4093,7 +5588,7 @@ describe("the iOS app", () => {
         tap({ id: `task-${lit(key)}` }),
         waitFor({ id: "composer-field" }, 120_000),
       ]);
-      // A run held open until the check ends; with words, the mode word reads Steer.
+      // Hold the original run open while choosing Queue, cancelling it and starting the new task.
       await answered("modes-queue", key, [
         typeInto("composer-field", "#stream 20"),
         tap({ id: "send" }),
@@ -4122,22 +5617,19 @@ describe("the iOS app", () => {
         ...menu("Start as new task"),
         waitGone({ id: "send" }, 30_000),
         see({ id: "transcript" }),
+        see({ id: "stop", text: "Stop Marlow" }),
         notSee({ text: `${lit(started)}.*` }),
       ]);
-      created = await until("the task Start as new task made", async () => {
+      const newKey = await until("the task Start as new task made", async () => {
         for (const row of await sessions()) {
           if (before.has(row.key) || !row.key.startsWith("agent:marlow:")) continue;
-          if (
-            await storedAt(row.key, started).then(
-              () => true,
-              () => false,
-            )
-          )
-            return row.key;
+          const turns = await history(row.key);
+          if (turns.some((m) => m.role === "user" && m.text === started)) return row.key;
         }
         return null;
       });
-      // Once the run ends, its history holds the first message, and never the cancelled one.
+      created = newKey;
+      expect(newKey).not.toBe(key);
       unhold();
       await until(
         "the run's end",
@@ -4147,14 +5639,49 @@ describe("the iOS app", () => {
         },
         120_000,
       );
-      // Read whole: the history that holds the first message has none with the cancelled words.
-      const history = await gatewayCall<{ messages?: unknown[] }>("chat.history", {
-        sessionKey: key,
-        limit: 40,
-      });
-      const held = (history.messages ?? []).map((message) => JSON.stringify(message));
-      expect(held.some((message) => message.includes("#stream 20"))).toBe(true);
-      expect(held.filter((message) => message.includes(queued))).toEqual([]);
+      const turns = await until(
+        "Marlow's reply in the new task's history",
+        async () => {
+          const rows = await history(newKey);
+          return rows.some((m) => m.role === "assistant" && m.text) ? rows : null;
+        },
+        180_000,
+      );
+      expect(turns.filter((m) => m.role === "user" || m.role === "assistant")).toEqual([
+        { role: "user", text: started },
+        { role: "assistant", text: reply },
+      ]);
+      const original = await history(key);
+      expect(original.filter((m) => m.role === "user")).toEqual([
+        { role: "user", text: "#stream 20" },
+      ]);
+      for (const text of [queued, started, reply])
+        expect(original.some((m) => m.text.includes(text))).toBe(false);
+      await annotate(
+        "The new Marlow task held the picnic request followed by its scripted reply. The original held only the stream request from the user.",
+      );
+
+      const heading = { id: "task-line", text: lit(title) };
+      await steps("modes-original-chat", [
+        scrollTo(heading, "UP", TRANSCRIPT_SCROLL_MS),
+        { swipe: { start: "50%,35%", end: "50%,70%", duration: 450 } },
+        still,
+        see(heading),
+        see({ text: lit("#stream 20") }),
+        notSee({ text: lit(reply) }),
+      ]);
+      await shoot("modes-original-chat");
+      const newTask = { id: `task-${lit(newKey)}` };
+      await steps("modes-open-new-task", [
+        tap({ id: "back", text: "Back to Marlow's tasks" }),
+        waitFor({ id: "bot-tasks-marlow" }, 20_000),
+        waitFor(newTask, 60_000),
+        tap(newTask),
+        waitFor({ text: lit(reply) }, 60_000),
+        see({ text: lit(started) }),
+        notSee({ text: lit("#stream 20") }),
+      ]);
+      await shoot("modes-new-task-reply");
     } finally {
       unhold();
       await front?.close();
@@ -4333,7 +5860,7 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-243 F-260 F-283: on iPhone, paired with write, touching and holding a message offers Reply, React, Copy and Select Text; Copy copies it, a reaction shows as a badge under it and goes when pressed again, a reply names the message above the composer and then above the reply, and Select Text's Add to Chat quotes it in the composer, sent as a block quote", async ({
+  it("F-067 F-243 F-260 F-283: on iPhone, a reply opens its thread from the quote and the parent's reply count, and holding a message can reply, react, copy or add selected text to the composer", async ({
     annotate,
   }) => {
     await firstRun("marlow", annotate);
@@ -4480,6 +6007,31 @@ describe("the iOS app", () => {
       });
       expect(answered.sent.__openclaw?.replyToId).toBe(answered.target.__openclaw?.id);
       await shoot("held-replied");
+
+      await steps("held-open-thread", [
+        tap({ id: "reply-quote" }),
+        waitFor({ id: "thread-close" }, 10_000),
+        see({ text: lit(answer) }),
+        waitFor({ id: "thread-reply", text: lit(reply) }, 60_000),
+        notSee({ text: lit(code) }),
+      ]);
+      await shoot("held-thread");
+      await steps("held-thread-from-parent", [
+        // Dismiss the native page sheet by its header, then open it again at the parent.
+        { swipe: { start: "50%,12%", end: "50%,85%", duration: 400 } },
+        waitGone({ id: "thread-close" }, 10_000),
+        scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+        still,
+        tap({ id: "thread-count-link" }),
+        waitFor({ id: "thread-write" }, 10_000),
+        see({ text: lit(answer) }),
+        see({ id: "thread-reply", text: lit(reply) }),
+        tap({ id: "thread-write" }),
+        waitFor({ id: "reply-clear" }, 10_000),
+        see({ text: `Replying to Marlow: ${lit(answer)}` }),
+        tap({ id: "reply-clear" }),
+        waitGone({ id: "reply-bar" }, 10_000),
+      ]);
 
       // Select Text: the text to select, and Add to Chat puts it in the composer as a quote,
       // sent as a block quote.
@@ -4659,6 +6211,82 @@ describe("the iOS app", () => {
             console.error(`Couldn't remove the check's task ${key}:`, cleanup);
           },
         );
+    }
+  });
+
+  it("F-059: on iPhone, a new task shows no context line until the gateway reports both counts, then its header shows the counts after each run", async ({
+    annotate,
+  }) => {
+    await firstRun("otto", annotate);
+    const { key, title } = await gatewayTask("otto", "Backup schedule");
+    onTestFinished(async () => {
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true });
+    });
+    const row = async () => (await sessions()).find((session) => session.key === key);
+    const heading = { id: "task-line", text: lit(title) };
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    try {
+      launch({ fresh: true, devGateway: front.url });
+      await steps("context-connect", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      await until("the iPhone's pairing request", async () =>
+        (await devices()).pending.find((device) => device.displayName === "Clawtrate iPhone"),
+      );
+      devGateway("approve");
+      const empty = await row();
+      expect(empty).toBeDefined();
+      expect(empty?.totalTokens).toBeUndefined();
+      await steps("context-empty", [
+        waitFor({ id: "bot-otto" }, 120_000),
+        ...openBotTasks("otto"),
+        waitFor({ id: `task-${lit(key)}` }),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor(heading),
+        notSee({ id: "task-context" }),
+        notSee("Context: .*"),
+      ]);
+      await shoot("task-context-empty");
+
+      for (const [name, message, reply] of [
+        ["first", "Please reply in plain text.", "Here is a plain reply"],
+        ["next", "Think before you answer.", "I thought it over first"],
+      ] as const) {
+        await answered(`context-${name}-reply`, key, [
+          typeInto("composer-field", message),
+          tap({ id: "send" }),
+          waitFor({ text: `${lit(reply)}.*` }, 180_000),
+          waitGone({ id: "stop" }),
+        ]);
+        const words = await until("the completed task's context counts", async () => {
+          const reported = await row();
+          if (
+            reported?.hasActiveRun ||
+            reported?.totalTokens === undefined ||
+            !reported.contextTokens
+          )
+            return null;
+          const used = reported.totalTokens.toLocaleString("en-US");
+          const window = reported.contextTokens.toLocaleString("en-US");
+          return `Context: ${reported.totalTokensFresh === false ? "about " : ""}${used} of ${window} tokens`;
+        });
+        await annotate(`The gateway reported "${words}" after the ${name} run.`);
+        await steps(`context-${name}-header`, [
+          scrollTo(heading, "UP", TRANSCRIPT_SCROLL_MS),
+          // A row under the floating controls counts as visible to Maestro. Drag the
+          // transcript to its top to dismiss the keyboard and uncover the whole heading.
+          { swipe: { start: "50%,35%", end: "50%,70%", duration: 450 } },
+          still,
+          see(heading),
+          waitFor({ id: "task-context", text: lit(words) }),
+        ]);
+        await shoot(`task-context-${name}`);
+      }
+    } finally {
+      await front.close();
     }
   });
 
@@ -4868,6 +6496,110 @@ describe("the iOS app", () => {
     ]);
   });
 
+  it("F-095 F-433: on iPhone, the reply grows in its marked bubble, clears the marker when complete, and keeps interrupted text as Incomplete", async () => {
+    const { key } = await gatewayTask("marlow", "Streaming reply");
+    onTestFinished(() =>
+      gatewayCall("sessions.delete", { key, deleteTranscript: true }).then(() => {}),
+    );
+    const runId = `ios-stream-${Date.now().toString(36)}`;
+    // Hold delivery after the first real piece. The model can keep writing while the phone
+    // reads that piece. Releasing delivers every subsequent frame in its original order.
+    let first = "";
+    let holding = false;
+    const pending: Array<() => void> = [];
+    const front = await relay(env.gateway, {
+      fromGateway(frame, _method, forward) {
+        if (holding) {
+          pending.push(forward);
+          return false;
+        }
+        const p = frame.payload;
+        if (first || p?.runId !== runId) return;
+        const data = p.data as { text?: string } | undefined;
+        const message = p.message as { content?: unknown } | undefined;
+        const text =
+          p.stream === "assistant"
+            ? data?.text
+            : p.state === "delta"
+              ? contentText(message?.content)
+              : "";
+        if (text?.trim()) {
+          first = text.trim();
+          holding = true;
+        }
+      },
+    });
+    onTestFinished(() => front.close());
+    await pairWritingPhone(front.url);
+    await steps("stream-open", [
+      waitFor({ id: "bot-marlow" }, 120_000),
+      ...openBotTasks("marlow"),
+      waitFor({ id: `task-${lit(key)}` }),
+      tap({ id: `task-${lit(key)}` }),
+      waitFor(lit(CONVERSATION_WORDS.emptyTitle)),
+    ]);
+    const release = holdStreamCompletion(key);
+    onTestFinished(release);
+    await gatewayCall("chat.send", {
+      sessionKey: key,
+      message: "#stream 1",
+      idempotencyKey: runId,
+    });
+    await until("the first piece of the scripted reply", async () => first, 90_000);
+    expect("Here is a long answer, streamed slowly.").toContain(first);
+    const marker = { id: "streaming-reply" };
+    // iOS exposes the bubble and its text as siblings. The text must still be inside the
+    // one visible bot bubble, both before and after the next pieces arrive.
+    const expectInsideReply = async (text: string) => {
+      const shown = await layout(text);
+      const bubbles = shown.get("turn-bot") ?? [];
+      expect(bubbles).toHaveLength(1);
+      const words = shown.get("streaming-reply")?.[0] ?? shown.get(text)?.[0];
+      expect(words).toBeDefined();
+      expect(words!.x1).toBeGreaterThanOrEqual(bubbles[0]!.x1);
+      expect(words!.y1).toBeGreaterThanOrEqual(bubbles[0]!.y1);
+      expect(words!.x2).toBeLessThanOrEqual(bubbles[0]!.x2);
+      expect(words!.y2).toBeLessThanOrEqual(bubbles[0]!.y2);
+    };
+    await steps("stream-first", [
+      waitFor({ ...marker, text: lit(first) + ".*" }),
+      notSee({ text: "Done\\." }),
+      see({ id: "running" }),
+    ]);
+    await expectInsideReply(first);
+    holding = false;
+    for (const forward of pending.splice(0)) forward();
+    await steps("stream-grown", [
+      waitFor({ ...marker, text: "Done\\..*" }),
+      see({ text: "Still writing, part 1 of 4.*part 4 of 4.*" }),
+      see({ id: "running" }),
+    ]);
+    await expectInsideReply("Done.");
+    await shoot("streaming-reply");
+    release();
+    await steps("stream-complete", [
+      waitGone({ id: "streaming-reply" }),
+      waitFor({ text: lit("Done.") }),
+      notSee({ id: "incomplete" }),
+      waitGone({ id: "running" }),
+    ]);
+    const unhold = holdStreamCompletion(key);
+    onTestFinished(unhold);
+    const interrupted = "Here is a plain reply, streamed in small pieces with no reasoning first.";
+    await gatewayCall("chat.send", {
+      sessionKey: key,
+      message: "#text",
+      idempotencyKey: runId + "-stop",
+    });
+    await steps("stream-before-stop", [waitFor({ ...marker, text: lit(interrupted) + ".*" })]);
+    await gatewayCall("chat.abort", { sessionKey: key, runId: runId + "-stop" });
+    await steps("stream-interrupted", [
+      waitFor({ id: "incomplete", text: "Incomplete" }),
+      see({ text: lit(interrupted) }),
+      notSee({ id: "streaming-reply" }),
+    ]);
+  });
+
   it("F-081 F-084 F-089: on iPhone, while a bot works the chat ends in the status line, the bot's avatar moving beside the phrase, and the line goes only as the run ends", async ({
     annotate,
   }) => {
@@ -4942,7 +6674,7 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-119 F-121 F-122 F-123 F-124 F-125 F-440: on iPhone, a bot's message to another bot is its Messaged card with the recipient, the message's first line and Replied; touch and hold copies the message, a tap opens it to the message and the reply, and Open in goes to the recipient's Message from card, from where Back returns to the card still open, as the phone does when that task is deleted on the gateway", async ({
+  it("F-119 F-121 F-122 F-123 F-124 F-125 F-440: on iPhone, a Messaged card opens to the exchange and collapses in place; touch and hold copies the message, and after reopening, Back from the recipient's task or its deletion returns to the open card", async ({
     annotate,
   }) => {
     await firstRun("pip", annotate);
@@ -4951,10 +6683,12 @@ describe("the iOS app", () => {
     // The task of Marlow's the message goes to: one the gateway can delete, as it can't a main task.
     const there = await gatewayTask("marlow", "Messaged here");
     // Pip messages it, and Marlow replies in the same call (the scripted model's `#message`).
-    const card = {
-      id: "messaged-toggle",
-      text: "Messaged Marlow: #reply Could you look over the plan\\? Replied\\.",
-    };
+    const sent = "#reply Could you look over the plan?";
+    const reply = "Happy to help. The plan looks sound; I would leave half an hour earlier.";
+    const card = { id: "messaged-toggle", text: lit(`Messaged Marlow: ${sent} Replied.`) };
+    const body = { id: "messaged-body" };
+    const sentText = { id: "messaged-sent", text: lit(sent) };
+    const replyText = { id: "messaged-reply", text: lit(reply) };
     try {
       await gatewayCall("chat.send", {
         sessionKey: key,
@@ -4970,15 +6704,38 @@ describe("the iOS app", () => {
         // As long as a `#message` run may take: `SAME_CALL_RUN_MS` in tools/dev-gateway's scenarios.
         300_000,
       );
+      // Leave more transcript below the exchange than fits on screen, so a jump to the end is visible.
+      await inject(
+        key,
+        Array.from({ length: 20 }, (_, i) => `Stop ${i + 1} on the route.`).join("\n\n"),
+      );
       await steps("messaged-card", [
         ...openBotTasks("pip"),
         waitFor({ id: `task-${lit(key)}` }, 60_000),
         tap({ id: `task-${lit(key)}` }),
+        // History can arrive after the chat opens. Start the search above the card, even if
+        // the phone is already showing the later route note at the bottom.
+        waitFor({ id: "turn-bot" }, 60_000),
+        scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+        still,
         scrollTo(card, "DOWN", TRANSCRIPT_SCROLL_MS),
         still,
-        notSee({ id: "messaged-body" }),
+        see({ id: "jump-to-latest" }),
+        notSee(body),
       ]);
+      // The user's directive above the toggle and Pip's final answer below it are transcript
+      // anchors. Maestro reads their bounds in screen points, including any scroll offset.
+      const box = (shown: Awaited<ReturnType<typeof layout>>, id: string) => {
+        // iOS can expose both a paragraph and its nested text with the same label and frame.
+        const first = shown.get(id)?.[0];
+        expect(first, id).toBeDefined();
+        return first!;
+      };
+      const answer = "Marlow replied:";
+      const closed = await layout(answer);
       await shoot("messaged-closed");
+      expect(box(closed, "turn-user").y2).toBeLessThanOrEqual(box(closed, card.id).y1);
+      expect(box(closed, card.id).y2).toBeLessThanOrEqual(box(closed, answer).y1);
       // F-440: a placeholder, read back first, makes a Copy that did nothing fail the check.
       setPasteboard("Clawtrate messaged check: before Copy message");
       expect(pasteboard()).toBe("Clawtrate messaged check: before Copy message");
@@ -4989,15 +6746,32 @@ describe("the iOS app", () => {
         tap("Copy message"),
         waitGone("Copy message", 10_000),
       ]);
-      expect(pasteboard()).toBe("#reply Could you look over the plan?");
-      await steps("messaged-open", [
-        tap(card),
-        waitFor({ id: "messaged-reply" }, 10_000),
-        see({ id: "messaged-sent" }),
-        scrollTo({ id: "messaged-open" }, "DOWN"),
-      ]);
+      expect(pasteboard()).toBe(sent);
+      await steps("messaged-open", [tap(card), waitFor(replyText, 10_000), see(sentText), still]);
+      const open = await layout();
       await shoot("messaged-open");
+      for (const id of ["turn-user", card.id]) expect(box(open, id)).toEqual(box(closed, id));
+      // No scroll or navigation between these taps: compare the same three native elements.
+      await steps("messaged-reclose", [
+        tap(card),
+        waitGone(body, 10_000),
+        notSee(sentText),
+        notSee(replyText),
+        see(card),
+        still,
+      ]);
+      const reclosed = await layout(answer);
+      await shoot("messaged-reclosed");
+      for (const id of ["turn-user", card.id, answer])
+        expect(box(reclosed, id)).toEqual(box(closed, id));
+      await annotate(
+        `After collapse, the prompt, Messaged row and answer returned to y = ${["turn-user", card.id, answer].map((id) => box(reclosed, id).y1).join(", ")} points.`,
+      );
       await steps("messaged-recipient", [
+        tap(card),
+        waitFor(replyText, 10_000),
+        see(sentText),
+        scrollTo({ id: "messaged-open" }, "DOWN"),
         tap({ id: "messaged-open" }),
         // Marlow's task, at the Message from Pip card of the run this message started, open.
         waitFor({ id: "messaged-toggle", text: "Message from Pip: .*" }, 60_000),

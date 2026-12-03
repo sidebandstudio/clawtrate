@@ -32,3 +32,26 @@ export async function quitWithin(
     clearTimeout(timer);
   }
 }
+
+/**
+ * Runs `steps`, then `cleanup` whatever they did. An error from the steps is the one
+ * thrown, and an error from cleanup after it, a failed check included, is printed on its
+ * own. With no error before it, cleanup's error is thrown.
+ */
+export async function withCleanup(
+  steps: () => Promise<void>,
+  cleanup: () => Promise<void>,
+): Promise<void> {
+  let failed = false;
+  try {
+    await steps();
+  } catch (error) {
+    failed = true;
+    throw error;
+  } finally {
+    await cleanup().catch((error: unknown) => {
+      if (!failed) throw error;
+      console.error("Cleanup after the failure also failed:", error);
+    });
+  }
+}

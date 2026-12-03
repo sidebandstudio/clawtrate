@@ -1,7 +1,9 @@
 import type { ChatFile, ConnectionState } from "@clawtrate/core";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { deferred } from "../../../packages/core/test/fake-gateway.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
 import {
   createDocumentPreviews,
   type NativePreview,
@@ -29,6 +31,7 @@ function setup() {
     sweep: vi.fn(async () => {}),
     open: vi.fn(() => opened.promise),
     cancel: vi.fn(async () => {}),
+    picturePixels: vi.fn(async () => 16),
     thumbnail: vi.fn(async () => "png"),
   } satisfies NativePreview;
   const previews = createDocumentPreviews(native, () => "preview");
@@ -36,11 +39,11 @@ function setup() {
 }
 
 describe("F-115 document previews", () => {
-  it("hands only the exact bytes and cleaned name to the system", async () => {
+  it("hands the exact bytes, cleaned name and known time to the system", async () => {
     const { native, previews, opened } = setup();
     const name = "../../elsewhere\\re\u202Eport.pdf";
-    const open = previews.open(name, bytes, createViewer());
-    expect(native.open).toHaveBeenCalledWith("preview", "report.pdf", "AP8g");
+    const open = previews.open(name, bytes, createViewer(), "Sent Today 9:30 AM");
+    expect(native.open).toHaveBeenCalledWith("preview", "report.pdf", "AP8g", "Sent Today 9:30 AM");
     opened.resolve("unsupported");
     await expect(open).resolves.toBe("unsupported");
     await expect(previews.thumbnail(name, bytes)).resolves.toBe("data:image/png;base64,png");
@@ -102,7 +105,7 @@ describe("F-115 document previews", () => {
     expect(changed).toHaveBeenCalledTimes(33);
   });
 
-  it("launches with a sweep and gives Quick Look only a temporary copy owned by the preview", () => {
+  it("sweeps previous previews and keeps the share sheet's copy when its reader closes", () => {
     const { previews, native } = setup();
     previews.sweep();
     expect(native.sweep).toHaveBeenCalledOnce();
@@ -115,7 +118,60 @@ describe("F-115 document previews", () => {
     expect(swift).toContain("removeItem(at: PreviewCopy.root)");
     expect(swift).toContain("fileAt: copy.url");
     expect(swift).toContain("QLPreviewController.canPreview(copy.url as NSURL)");
-    expect(swift).toMatch(/navigation\.onEnd = .*\{[^}]*?copy\.remove\(\)/);
+    expect(swift).toContain("UIActivityViewController(activityItems: [copy.url]");
+    expect(swift).toContain("sheet.completionWithItemsHandler = { [copy]");
+    expect(swift).toContain("previewCopy = nil");
     expect(swift).toContain("navigation.modalPresentationStyle = .fullScreen");
   });
+
+  it.skipIf(process.platform !== "darwin")(
+    "F-535: ImageIO checks the actual picture format, canvas and frame budget before display",
+    () => {
+      const source = readFileSync(
+        new URL("../modules/clawtrate-preview/ios/PictureBudget.swift", import.meta.url),
+        "utf8",
+      );
+      const fixtures = readFileSync(
+        new URL("./fixtures/picture-budget.swift", import.meta.url),
+        "utf8",
+      );
+      const scratch = tempDir("bot-picture-metadata-");
+      const result = execFileSync("xcrun", ["swift", "-"], {
+        env: { ...process.env, TMPDIR: scratch, TMP: scratch, TEMP: scratch },
+        input: source + "\n" + fixtures,
+        encoding: "utf8",
+        timeout: 30_000,
+      });
+      expect(result.trim()).toBe("Picture formats and budgets passed");
+    },
+    35_000,
+  );
+  it.skipIf(process.platform !== "darwin")(
+    "F-115: previews check eligibility before PDFKit, keep forms read-only, and can open while cancelled reads finish",
+    () => {
+      const reader = readFileSync(
+        new URL("../modules/clawtrate-preview/ios/ReadOnlyPDF.swift", import.meta.url),
+        "utf8",
+      );
+      const fixture = readFileSync(new URL("./fixtures/pdf-form.swift", import.meta.url), "utf8");
+      const scratch = tempDir("preview-copy-swift-");
+      const result = execFileSync("xcrun", ["swift", "-", scratch], {
+        input: reader + "\n" + fixture,
+        env: { ...process.env, TMPDIR: scratch, TMP: scratch, TEMP: scratch },
+        encoding: "utf8",
+        timeout: 30_000,
+      });
+      expect(result.trim().split(/\r?\n/)).toEqual([
+        "read-only fields [true, true] Original value",
+        "cancelled true",
+        "non-PDF skipped true",
+        "ineligible PDF skipped true",
+        "original bytes true",
+        "original fields [false, false]",
+        "opened during cancellation true",
+        "parser available again true",
+      ]);
+    },
+    35_000,
+  );
 });

@@ -189,6 +189,8 @@ export function rowLabel(row: Pick<CopyRow, "key">, copyName: string): string {
       return "Tool permissions";
     case "skills":
       return "Skills";
+    case "job":
+      return "What it's for";
     default:
       return row.key;
   }

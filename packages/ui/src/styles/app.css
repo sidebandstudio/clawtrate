@@ -230,7 +230,7 @@ textarea {
   --rail: var(--rail-width);
   position: relative;
   display: grid;
-  grid-template-columns: var(--rail) minmax(0, 1fr);
+  grid-template-columns: var(--rail-live, var(--rail)) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   height: 100%;
   background: var(--bg);
@@ -966,6 +966,13 @@ textarea {
   margin-top: 0;
 }
 
+/* A time is never drawn with nothing under it (#1670): over a bot's item that draws nothing (each
+   of its actions is in its run's line), or over another time. */
+.stamp:has(+ .turn:empty),
+.stamp:has(+ .stamp) {
+  display: none;
+}
+
 /* new: a message is a bubble. Yours on the right in the accent, the bot's on
    the left in grey. No name, avatar or time beside it. */
 .msg {
@@ -1478,9 +1485,13 @@ textarea {
   z-index: 11;
   display: flex;
   flex-direction: column;
-  width: min(var(--panel-width), calc(100% - 56px));
+  width: min(var(--panel-width-live, var(--panel-width)), calc(100% - 56px));
   min-height: 0;
-  overflow: hidden;
+  /* Clipped, never scrolled: only its sections scroll. A text kept for a screen reader lies
+     against the drawer, deep in a long file, past its bottom; a jump that brings something into
+     view (Find, the outline, reopening at a place) would scroll a hidden overflow to it and take
+     the pane's header and the reader's head off the top (#1370). */
+  overflow: clip;
   border-radius: var(--radius-lg) 0 0 var(--radius-lg);
   background: var(--bg-pane);
   box-shadow: var(--shadow-pop);
@@ -1511,7 +1522,12 @@ textarea {
   .work-panel {
     position: relative;
     flex: none;
-    width: var(--panel-width);
+    /* Never more than leaves the conversation its minimum, a drag held while the window shrinks
+       included (#1370). */
+    width: min(
+      var(--panel-width-live, var(--panel-width)),
+      max(360px, calc(100% - var(--conversation-min)))
+    );
     border-left: 1px solid var(--border); /* the one hairline in the window */
     border-radius: 0;
     box-shadow: none;
@@ -3639,7 +3655,7 @@ textarea {
   z-index: 3;
   top: 0;
   bottom: 0;
-  left: calc(var(--rail) - 4px);
+  left: calc(var(--rail-live, var(--rail)) - 4px);
   width: 8px;
   cursor: col-resize;
   touch-action: none;
@@ -3671,8 +3687,57 @@ textarea {
   background: var(--accent-line);
 }
 
-/* While it is dragged: no text is selected, the cursor stays, and the conversation takes no
-   pointer events (the edge holds the pointer anyway). */
+/* The Work pane's inner edge (#1370), as the sidebar's: a strip over the pane's left side that
+   shows a line on hover, while dragged, and with keyboard focus. It keeps the pointer during a
+   drag even though the main pane takes none then. */
+.panel-edge {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+
+.panel-edge::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  background: transparent;
+  transition: background var(--dur-quick) var(--ease-out);
+}
+
+.panel-edge:hover::after,
+.shell[data-resizing] .panel-edge::after {
+  background: var(--border-strong);
+}
+
+.panel-edge:focus-visible {
+  outline: none;
+}
+
+.panel-edge:focus-visible::after {
+  background: var(--accent-line);
+}
+
+/* While an edge is dragged: no text is selected, the cursor stays, the conversation and the Work
+   pane take no pointer events, and an overlay over the window keeps a framed page from taking the
+   pointer (the edge holds it anyway). */
+.shell[data-resizing]::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  cursor: col-resize;
+}
+
 .shell[data-resizing] {
   cursor: col-resize;
   -webkit-user-select: none;
@@ -3806,4 +3871,85 @@ textarea {
 
 .rail[data-width="pictures"] .rail-notice[data-tone="info"] {
   --tint: var(--bg-hover);
+}
+
+/* Get help (GetHelp.tsx, #1649): one line per check, its reason behind its "i". */
+.b-dialog[data-kind="confirm"]:has(.get-help) {
+  width: min(520px, calc(100vw - 32px));
+}
+
+.get-help .b-body {
+  max-height: calc(100dvh - 200px);
+  overflow-y: auto;
+}
+
+.help-lead {
+  margin: 0 0 var(--space-4);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.help-checks {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.help-check {
+  display: grid;
+  grid-template-columns: 10px 1fr;
+  column-gap: var(--space-3);
+  align-items: baseline;
+}
+
+.help-mark {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  transform: translateY(-1px);
+}
+
+.help-check[data-outcome="ok"] .help-mark {
+  background: var(--accent);
+}
+
+.help-check[data-outcome="note"] .help-mark,
+.help-check[data-outcome="waiting"] .help-mark {
+  background: var(--warn);
+}
+
+.help-check[data-outcome="problem"] .help-mark {
+  background: var(--danger);
+}
+
+.help-line {
+  overflow-wrap: anywhere;
+}
+
+.help-check .info-tip-card {
+  grid-column: 2;
+  margin-top: var(--space-2);
+}
+
+.help-check .info-tip-card p {
+  margin: 0 0 var(--space-2);
+}
+
+.help-source,
+.help-words {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.help-words {
+  overflow-wrap: anywhere;
+}
+
+.help-status {
+  min-height: 1.4em;
+  margin: var(--space-4) 0 0;
+  font-size: var(--text-sm);
 }

@@ -23,6 +23,13 @@ import {
 } from "./device-approval.ts";
 import { MAX_UPDATED_RUNS, type UpdatedRun } from "./update-notice.ts";
 import {
+  HELP_CHECK_IDS,
+  MAX_HELP_LINE_CHARS,
+  MAX_HELP_WORDS_CHARS,
+  type HelpCheck,
+  type HelpState,
+} from "./diagnostics.ts";
+import {
   MAX_SKILL_NAME_CHARS,
   MAX_SKILL_NOTE_AGENT_CHARS,
   MAX_SKILL_NOTE_SKILLS,
@@ -203,12 +210,16 @@ import {
 import type { ComputerUseUndo } from "./not-run.ts";
 import { MAX_ACTION_FACTS_CHARS } from "./actions.ts";
 import { MAX_RECORD_CHANGES } from "./bot-names.ts";
-import { MAX_NEW_BOT_LINES, type NewBotLine } from "./bot-requests.ts";
+import { MAX_JUDGED_RUNS, MAX_NEW_BOT_LINES, type NewBotLine } from "./bot-requests.ts";
 /**
  * A job in JSON characters: at most `MAX_BOT_JOB_CHARS` code points of two UTF-16 units each, with
  * no control character left to escape (`cleanJob`), quoted.
  */
 export const MAX_NEW_BOT_JOB_CHARS = 1_024;
+/** The address a person gives to connect T3 Code to the gateway (`t3-code.ts`); never kept in state. */
+export const MAX_T3_ADDRESS_CHARS = 2_048;
+/** The settings' hash Clawtrate's T3 Code receipt holds (`t3-code.ts`); a longer one is no receipt. */
+export const MAX_T3_HASH_CHARS = 256;
 import type {
   Bot,
   ClawtrateState,
@@ -770,6 +781,7 @@ const picture = object<ChatPicture>()({
   width: NUMBER,
   height: NUMBER,
   sizeBytes: NUMBER,
+  sentAt: NUMBER,
   messageId: ID,
 });
 const chatFile = object<ChatFile>()({
@@ -777,6 +789,7 @@ const chatFile = object<ChatFile>()({
   name: text(MAX_FILE_NAME_CHARS),
   mimeType: NAME,
   sizeBytes: NUMBER,
+  sentAt: NUMBER,
   messageId: ID,
 });
 const sentAttachment = object<SentAttachment>()({
@@ -875,6 +888,8 @@ export const TRANSCRIPT: Bound = flagged<Transcript>()({
   }),
   error: text(MAX_MESSAGE_LINE_CHARS),
   hasMore: FLAG,
+  startsInRun: FLAG,
+  earlierLimit: FLAG,
   listedAs: object<ListedRow>()(listedRow),
   live: object<NonNullable<Transcript["live"]>>()({ runId: ID, text: text(MAX_RUN_TEXT_CHARS) }),
   linkedRuns: map(MAX_LINKED_RUNS, MAX_ID_CHARS, linkedRun),
@@ -990,6 +1005,8 @@ const newBotLine = object<NewBotLine>()({
   createdAt: NUMBER,
   reason: ENUM,
   error: text(MAX_MESSAGE_LINE_CHARS),
+  stays: FLAG,
+  filesKept: FLAG,
 });
 const nameRecordChange = object<NameRecordChange>()({
   bot: ID,
@@ -1003,6 +1020,7 @@ const nameRecordChange = object<NameRecordChange>()({
   file: ID,
   done: NUMBER,
   undone: NUMBER,
+  step: ENUM,
 });
 const updateRun = object<UpdateRunView>()({
   runId: ID,
@@ -1078,6 +1096,7 @@ const task = flagged<Task>()({
   title: text(MAX_TASK_LINE_CHARS),
   preview: text(MAX_TASK_LINE_CHARS),
   updatedAt: NUMBER,
+  lastInteractionAt: NUMBER,
   status: ENUM,
   unread: FLAG,
   isMain: FLAG,
@@ -1284,6 +1303,7 @@ const SESSION_ROW_FIELDS = [
   "label",
   "lastActivityAt",
   "lastChannel",
+  "lastInteractionAt",
   "lastMessagePreview",
   "lastRunError",
   "lastRunId",
@@ -1402,6 +1422,7 @@ const computerPane = object<ComputerPane>()({
   key: ID,
   botId: ID,
   availability: ENUM,
+  route: ENUM,
   error: COMPUTER_TEXT,
   browser: ENUM,
   tabs: list(MAX_COMPUTER_TABS, computerTab),
@@ -1431,6 +1452,8 @@ const controlRecord = object<ControlRecord>()({
 /** The Computer tab's part of the state. */
 export const COMPUTER = object<ComputerState>()({
   plugin: FLAG,
+  native: FLAG,
+  takeable: FLAG,
   control: list(MAX_CONTROL_RECORDS, controlRecord),
   panes: map(MAX_COMPUTER_PANES, MAX_ID_CHARS, computerPane),
 });
@@ -1560,6 +1583,7 @@ const botCreation = object<BotCreationState>()({
   accountChecked: ID,
   missing: list(6, ENUM),
   uncertain: FLAG,
+  pendingRemoval: ID,
 });
 const accountWrite = object<AccountWrite>()({
   what: ENUM,
@@ -1807,6 +1831,25 @@ export const ROUTINES: Bound = object<RoutinesState>()({
   listedOn: NUMBER,
 });
 
+/** Get help (`diagnostics.ts`): one fixed sentence per check, and the gateway's words, cut. */
+export const HELP: Bound = object<HelpState>()({
+  status: ENUM,
+  origin: object<HelpState["origin"]>()({ gatewayId: ID, target: NUMBER }),
+  checks: list(
+    HELP_CHECK_IDS.length,
+    object<HelpCheck>()({
+      id: ENUM,
+      outcome: ENUM,
+      line: text(MAX_HELP_LINE_CHARS),
+      reason: text(MAX_HELP_LINE_CHARS),
+      source: text(MAX_HELP_LINE_CHARS),
+      words: text(MAX_HELP_WORDS_CHARS),
+    }),
+  ),
+  repair: ENUM,
+  checkedAt: NUMBER,
+});
+
 /** Every part of the state but the transcripts, and the transcripts as one map. */
 export const STATE: Bound = flagged<ClawtrateState>()({
   connection,
@@ -1823,6 +1866,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   sidebar,
   computer: COMPUTER,
   setup,
+  help: HELP,
   checkIns: CHECK_INS,
   computerUseUndo: object<ComputerUseUndo>()({
     taskKey: ID,
@@ -1839,6 +1883,10 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   gatewaySettings: GATEWAY_SETTINGS,
   botNames: list(MAX_BOTS, nameLine),
   botRequests: list(MAX_NEW_BOT_LINES, newBotLine),
+  botRequestRuns: list(
+    MAX_JUDGED_RUNS,
+    object<NonNullable<ClawtrateState["botRequestRuns"]>[number]>()({ gatewayId: ID, run: ID }),
+  ),
   botNameRecord: object<NonNullable<ClawtrateState["botNameRecord"]>>()({
     stamp: object<NameLine["stamp"]>()({ gatewayId: ID, target: NUMBER }),
     changes: list(MAX_RECORD_CHANGES, nameRecordChange),

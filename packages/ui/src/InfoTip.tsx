@@ -167,11 +167,23 @@ export function InfoTip({
   );
 }
 
-/** A setting's explanation, right after its row: shown while its "i" (`InfoTip`) is open. */
-export function InfoCard({ id, children }: { id: string; children: ReactNode }) {
+/**
+ * A setting's explanation, right after its row: shown while its "i" (`InfoTip`) is open. `block`
+ * holds more than a sentence (a facts list), so it is a `div` rather than a paragraph.
+ */
+export function InfoCard({
+  id,
+  children,
+  block = false,
+}: {
+  id: string;
+  children: ReactNode;
+  block?: boolean;
+}) {
   const open = useOpenId() === id;
+  const Tag = block ? "div" : "p";
   return (
-    <p
+    <Tag
       className="info-tip-card"
       id={id}
       role="note"
@@ -180,6 +192,6 @@ export function InfoCard({ id, children }: { id: string; children: ReactNode }) 
       onPointerLeave={(event) => hovers.get(id)?.exit(event)}
     >
       {children}
-    </p>
+    </Tag>
   );
 }

@@ -45,18 +45,18 @@
     - toolbar "Message actions":
       - button "More"
     - paragraph: Both reviews are in this two-page draft.
-    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf 1 KB · application/pdf
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
     - button "Save reviews-draft.pdf": Save
     - status
-    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt 1 KB · text/plain
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
     - button "Save reviews.txt": Save
     - status
-    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip 6.0 MB · application/zip
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
     - status: "Too large to save here: Clawtrate saves files up to 5 MB."
-    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav 178 KB · audio/wav
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
     - button "Save voice-note.wav": Save
     - status
-    - button "gps-track.bin, File. Open in the Work pane.": gps-track.bin application/octet-stream
+    - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
     - status: The gateway didn't hand this file over, so it can't be saved.
     - toolbar "Message actions":
       - button "More"
@@ -64,26 +64,26 @@
     - paragraph: And the route as a spreadsheet?
     - toolbar "Message actions":
       - button "More"
-    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv 1 KB · text/csv
+    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
     - button "Save route.csv": Save
     - status
     - paragraph: Write up the disk report, and the script you used.
     - toolbar "Message actions":
       - button "More"
     - paragraph: Here are the report and the script.
-    - button "disk-report.md, Markdown, 136 B. Open in the Work pane.": disk-report.md 1 KB · text/markdown
+    - button "disk-report.md, Markdown, 136 B. Open in the Work pane.": disk-report.md Markdown · 136 B
     - button "Save disk-report.md": Save
     - status
-    - button "disk_sizes.py, Code, 475 B. Open in the Work pane.": disk_sizes.py 1 KB · text/x-python
+    - button "disk_sizes.py, Code, 475 B. Open in the Work pane.": disk_sizes.py Code · 475 B
     - button "Save disk_sizes.py": Save
     - status
     - text: "# Free space by folder, largest first. import shutil from pathlib import Path def sizes(root: Path) -> list[tuple[str, int]]: \"\"\"Each folder under root and its size in bytes.\"\"\" out = [] for folder in root.iterdir(): if folder.is_dir(): out.append((folder.name, sum(f.stat().st_size for f in folder.rglob(\"*\")))) return sorted(out, key=lambda pair: pair[1], reverse=True) print(shutil.disk_usage(\"/\").free // 1_000_000_000, \"GB free\")"
     - button "Copy the text of disk_sizes.py": Copy
     - button "Open disk_sizes.py in the Work pane": Open in the pane
-    - button "lending-faq.pdf, PDF, 47 KB. Open in the Work pane.": lending-faq.pdf 47 KB · application/pdf
+    - button "lending-faq.pdf, PDF, 47 KB. Open in the Work pane.": lending-faq.pdf PDF · 47 KB
     - button "Save lending-faq.pdf": Save
     - status
-    - button "cleanup.log, Text, 2 KB. Open in the Work pane.": cleanup.log 2 KB · text/plain
+    - button "cleanup.log, Text, 2 KB. Open in the Work pane.": cleanup.log Text · 2 KB
     - button "Save cleanup.log": Save
     - status
     - toolbar "Message actions":
@@ -94,6 +94,7 @@
     - button "Request access"
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - heading "Otto" [level=2]
   - button "About changing Otto's name"
@@ -106,15 +107,14 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "gps-track.bin" [level=3]
+    - button "About gps-track.bin"
     - button "Show in the whole window"
-    - paragraph: File
     - paragraph:
-      - text: Sent by Otto at 5:20 PM
       - button "Show in chat"
     - term: Name
     - definition: gps-track.bin
     - term: Type
-    - definition: File
+    - definition: BIN file
     - term: Size
     - definition: Not reported
     - term: Sent

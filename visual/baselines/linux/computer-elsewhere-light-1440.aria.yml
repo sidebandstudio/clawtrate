@@ -75,6 +75,7 @@
   - button "Hold until you answer" [disabled]
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - heading "Juniper" [level=2]
   - button "About changing Juniper's name"
@@ -91,15 +92,19 @@
       - button "Show the question"
     - region "Screen":
       - heading "Screen" [level=3]
-      - button "Watch Juniper's browser": Watch
-      - paragraph: Juniper's browser, used by all of its tasks Your account · library.example
+      - 'img "Juniper''s browser, live: Your account"'
+      - text: Live
+      - button "Open Juniper's browser full window"
+      - button "Stop watching"
+      - paragraph:
+        - text: Juniper's browser, used by all of its tasks
+        - button "About Juniper's browser"
+        - text: Your account · library.example
       - status: Someone on another device has control of Juniper's browser.
       - list "Juniper's tabs":
         - listitem:
           - button "Your account library.example"
         - listitem:
           - button "Lending apps shelfwise.example"
-      - checkbox "Show live when I open Computer"
-      - text: Show live when I open Computer
   - status
 - status

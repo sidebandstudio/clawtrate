@@ -11,7 +11,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ClawtrateClient } from "../packages/core/src/client.ts";
-import { replyRow, runningRunId, textPlaced } from "../packages/core/src/runs.ts";
+import {
+  NOTHING_NEW_AFTER_MS,
+  NothingNewWatch,
+  nothingNewMinutes,
+} from "../packages/core/src/nothing-new.ts";
+import { activeRun, replyRow, runningRunId, textPlaced } from "../packages/core/src/runs.ts";
 import { createNodeHost } from "../packages/core/src/node/index.ts";
 import type { TranscriptItem } from "../packages/core/src/types.ts";
 import { HOLD_PATH } from "../tools/dev-gateway/src/fake-provider.ts";
@@ -524,6 +529,56 @@ test("F-097: a run stopped during a connection gap ends on the gateway's word, a
       .poll(() => gatewayWork(op, key), { timeout: 30_000 })
       .toEqual({ inFlight: null, pending: [] });
   } finally {
+    await close();
+  }
+});
+
+test("F-642: a run the model holds open sends nothing while it waits, and its end clears the quiet count", async () => {
+  // The scripted model streams a short reply and then waits before its end, as a model that has
+  // stopped answering does, while the gateway holds the run open.
+  const { client, close } = await engine("quiet run check");
+  const hold = replyHolds();
+  const watch = new NothingNewWatch(() => {});
+  const scope = "quiet run check";
+  let key = "";
+  const seen = () => {
+    const transcript = client.state.transcripts[key]!;
+    return watch.mark(scope, activeRun(transcript), transcript);
+  };
+  try {
+    key = await openNewTask(client, "quiet");
+    await hold.post(key, "hold");
+    const id = client.sendMessage(key, "Write a few words. #stream 1");
+    await hold.reached(key, 1);
+    // Its words have come; then nothing does.
+    await expect
+      .poll(
+        () =>
+          runs(client, key)
+            .find((run) => run.id === id)
+            ?.text.trim() ?? "",
+      )
+      .toBe(scriptedFinalText("#stream 1").trim());
+    const since = Date.now();
+    const mark = seen();
+    expect(mark).not.toBeNull();
+    watch.keep(mark, since);
+    // Twenty seconds of the gateway holding the run open: nothing new reaches the client, so the
+    // count goes on from where it started, and two minutes of it would be said.
+    await sleep(20_000);
+    expect(activeRun(client.state.transcripts[key]!)?.id).toBe(id);
+    expect(seen(), "nothing new came from the held run").toBe(mark);
+    expect(nothingNewMinutes(mark, since + NOTHING_NEW_AFTER_MS)).toBe(2);
+    // The model ends its reply: the run's end reaches the client and nothing is counted.
+    await hold.post(key, "release");
+    await expect
+      .poll(() => runs(client, key).find((run) => run.id === id)?.state, { timeout: 60_000 })
+      .toBe("completed");
+    expect(seen()).toBeNull();
+    await expect.poll(() => gatewayIdle(op, key), { timeout: 15_000 }).toBe(true);
+  } finally {
+    watch.stop();
+    if (key) await hold.post(key, "release").catch(() => {});
     await close();
   }
 });

@@ -1,0 +1,163 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - list "Otto's tasks":
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+        - listitem:
+          - button "Disk almost full on the media box"
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+        - listitem:
+          - button "Certificate renewal warning"
+        - listitem:
+          - button "Router firmware"
+        - listitem:
+          - button "Printer offline again"
+        - listitem:
+          - button "Show all 14"
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Both reviews are in this two-page draft.
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
+    - button "Save reviews-draft.pdf": Save
+    - status
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
+    - button "Save reviews.txt": Save
+    - status
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
+    - status: "Too large to save here: Clawtrate saves files up to 5 MB."
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
+    - button "Save voice-note.wav": Save
+    - status
+    - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
+    - status: The gateway didn't hand this file over, so it can't be saved.
+    - toolbar "Message actions":
+      - button "More"
+    - group: Worked 1 action
+    - paragraph: And the route as a spreadsheet?
+    - toolbar "Message actions":
+      - button "More"
+    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+    - button "Save route.csv": Save
+    - status
+    - paragraph: Send the trail budget, the gauge log and the old rota.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Here they are.
+    - button "trail-budget.xlsx, Spreadsheet, 6.9 KB. Open in the Work pane.": trail-budget.xlsx Spreadsheet · 6.9 KB
+    - button "Save trail-budget.xlsx": Save
+    - status
+    - button "gauge-log.xlsx, Spreadsheet, 95 KB. Open in the Work pane.": gauge-log.xlsx Spreadsheet · 95 KB
+    - button "Save gauge-log.xlsx": Save
+    - status
+    - button "old-rota.xlsx, Spreadsheet, 36 B. Open in the Work pane.": old-rota.xlsx Spreadsheet · 36 B
+    - button "Save old-rota.xlsx": Save
+    - status
+    - toolbar "Message actions":
+      - button "More"
+    - status
+  - region "Access":
+    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
+  - status
+- complementary "Work":
+  - separator "Work pane width"
+  - button "Close work panel"
+  - heading "Otto" [level=2]
+  - button "About changing Otto's name"
+  - paragraph: home server operations
+  - tablist "Work":
+    - tab "Details"
+    - tab "Files" [selected]
+    - tab "Computer"
+    - tab "Settings"
+  - tabpanel "Files":
+    - button "Back to this task's files"
+    - heading "trail-budget.xlsx" [level=3]
+    - button "About trail-budget.xlsx"
+    - button "Download trail-budget.xlsx"
+    - button "Show in the whole window"
+    - paragraph:
+      - button "Show in chat"
+    - button "Previous file"
+    - text: File 5 of 7
+    - button "Next file"
+    - tablist "Sheets":
+      - tab "Costs"
+      - tab "Hours" [selected]
+    - paragraph: Formulas are shown as their saved results. This preview leaves out its charts and hidden sheets.
+    - tabpanel "Hours":
+      - textbox "Filter rows"
+      - tablist "See as":
+        - tab "Table" [selected]
+        - tab "Chart"
+      - status: 4 rows
+      - button "Copy table"
+      - grid "trail-budget.xlsx, Hours":
+        - rowgroup:
+          - row "Day Crew Start Hours Note":
+            - columnheader "Day":
+              - button "Day"
+            - columnheader "Crew":
+              - button "Crew"
+            - columnheader "Start":
+              - button "Start"
+            - columnheader "Hours":
+              - button "Hours"
+            - columnheader "Note":
+              - button "Note"
+        - rowgroup:
+          - row "2026-06-06 North 2026-06-06 07:30 5.5 Bridge work":
+            - gridcell "2026-06-06"
+            - gridcell "North"
+            - gridcell "2026-06-06 07:30"
+            - gridcell "5.5"
+            - gridcell "Bridge work"
+          - row "2026-06-13 South 2026-06-13 08:00 3 Sign post":
+            - gridcell "2026-06-13"
+            - gridcell "South"
+            - gridcell "2026-06-13 08:00"
+            - gridcell "3"
+            - gridcell "Sign post"
+          - row "2026-06-20 North 07:30 4.25 Path clearing":
+            - gridcell "2026-06-20"
+            - gridcell "North"
+            - gridcell "07:30"
+            - gridcell "4.25"
+            - gridcell "Path clearing"
+          - row "Weekend crews only; times are when the crew met.":
+            - gridcell "Weekend crews only; times are when the crew met."
+            - gridcell
+            - gridcell
+            - gridcell
+            - gridcell
+      - status
+  - status
+- status

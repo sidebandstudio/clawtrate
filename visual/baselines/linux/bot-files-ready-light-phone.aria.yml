@@ -11,18 +11,18 @@
     - toolbar "Message actions":
       - button "More"
     - paragraph: Both reviews are in this two-page draft.
-    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf 1 KB · application/pdf
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
     - button "Save reviews-draft.pdf": Save
     - status
-    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt 1 KB · text/plain
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
     - button "Save reviews.txt": Save
     - status
-    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip 6.0 MB · application/zip
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
     - status: "Too large to save here: Clawtrate saves files up to 5 MB."
-    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav 178 KB · audio/wav
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
     - button "Save voice-note.wav": Save
     - status
-    - button "gps-track.bin, File. Open in the Work pane.": gps-track.bin application/octet-stream
+    - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
     - status: The gateway didn't hand this file over, so it can't be saved.
     - toolbar "Message actions":
       - button "More"
@@ -30,7 +30,7 @@
     - paragraph: And the route as a spreadsheet?
     - toolbar "Message actions":
       - button "More"
-    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv 1 KB · text/csv
+    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
     - button "Save route.csv": Save
     - status
     - status

@@ -1,5 +1,12 @@
 import type { ChatFile } from "@clawtrate/core";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentRef,
+} from "react";
 import { AccessibilityInfo, Image, Pressable, View } from "react-native";
 import { readBotFile, saveBotFile } from "../bot-files.ts";
 import { PREVIEW_WORDS } from "../host/preview.ts";
@@ -11,9 +18,12 @@ import {
   thumbnailKey,
 } from "../presentation/document-previews.ts";
 import { fileSize } from "../presentation/sent-files.ts";
+import { stampTime } from "../../../../packages/ui/src/format.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
+import type { BotAttachment } from "../transcript.ts";
+import { BotPicture } from "./BotPicture.tsx";
 import { FileIcon } from "./icons.tsx";
 import { Button, Txt } from "./ui.tsx";
 
@@ -23,12 +33,14 @@ function BotFile({
   drawnOn,
   canLoad,
   onScreen,
+  fill,
 }: {
   taskKey: string;
   file: ChatFile;
   drawnOn: ShownStamp;
   canLoad: boolean;
   onScreen: boolean;
+  fill: boolean;
 }) {
   const { send, client, shareFile, previews, redact } = useRuntime();
   const { c } = useTheme();
@@ -44,7 +56,8 @@ function BotFile({
   }, []);
   const activePreview = useRef<ReturnType<typeof createViewer> | null>(null);
   const [previewReading, setPreviewReading] = useState(false);
-  const [previewError, setPreviewError] = useState<string | null>(null);
+  const opener = useRef<ComponentRef<typeof Pressable>>(null);
+  const [previewError, setPreviewError] = useState<{ note: string; retry: boolean } | null>(null);
   const view = botFileView(file, phase, canLoad);
   const size = file.sizeBytes === null ? "" : fileSize(file.sizeBytes);
 
@@ -84,27 +97,34 @@ function BotFile({
     const stopConnection = source.subscribe((state) => {
       if (!samePreviewConnection(connection, state.connection)) shown.leave();
     });
-    const fail = (message: string) => {
+    const fail = (note: string, retry: boolean) => {
       if (shown.gone()) return;
-      const note = redact(message);
-      setPreviewError(note);
+      setPreviewError({ note, retry });
       AccessibilityInfo.announceForAccessibility(note);
     };
     setPreviewReading(true);
     setPreviewError(null);
+    AccessibilityInfo.announceForAccessibility(W.reading);
     void readBotFile(send, source, drawnOn, taskKey, artifactId, shown.gone)
       .then(async (read) => {
         if (!read || shown.gone()) return;
         if (read.status === "too-large") {
           setPhase({ status: "too-large" });
-          return fail(W.tooLarge);
+          return fail(W.tooLarge, false);
         }
-        if (read.status === "failed") return fail(`Couldn't open it. ${read.message}`);
+        if (read.status === "failed")
+          return fail(
+            read.retryable ? "Couldn't read this file." : "This file is unavailable.",
+            read.retryable,
+          );
         setPreviewReading(false);
-        const end = await previews.open(name, read.bytes, shown);
-        if (end !== "closed") fail(PREVIEW_WORDS[end]);
+        const time = file.sentAt === undefined ? null : `Sent ${stampTime(file.sentAt)}`;
+        const end = await previews.open(name, read.bytes, shown, time);
+        if (end !== "closed") fail(PREVIEW_WORDS[end], end !== "unsupported");
+        else if (!shown.gone() && opener.current)
+          AccessibilityInfo.sendAccessibilityEvent(opener.current, "focus");
       })
-      .catch(() => fail(PREVIEW_WORDS.failed))
+      .catch(() => fail(PREVIEW_WORDS.failed, true))
       .finally(() => {
         stopRow();
         stopConnection();
@@ -137,13 +157,13 @@ function BotFile({
     );
   };
 
-  const previewNote = previewReading ? W.reading : previewError;
+  const previewNote = previewReading ? W.reading : previewError?.note;
   const note = (canRead ? previewNote : null) ?? view.note;
   return (
     <View
       testID="bot-file"
       style={{
-        maxWidth: "86%",
+        maxWidth: fill ? undefined : "86%",
         paddingVertical: 8,
         paddingHorizontal: 12,
         gap: 6,
@@ -155,6 +175,7 @@ function BotFile({
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
         <Pressable
+          ref={opener}
           testID="bot-file-info"
           accessible
           accessibilityRole={canRead ? "button" : undefined}
@@ -167,13 +188,14 @@ function BotFile({
             .join(". ")}
           style={({ pressed }) => ({
             flexShrink: 1,
+            flexGrow: fill ? 1 : 0,
             justifyContent: "center",
             minHeight: TOUCH.taskRow,
             gap: 2,
             backgroundColor: pressed ? c["bg-selected"] : undefined,
           })}
         >
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             {thumbnail ? (
               <Image
                 testID="bot-file-thumbnail"
@@ -189,14 +211,14 @@ function BotFile({
                 <FileIcon color={c["text-muted"]} />
               </View>
             )}
-            <Txt size={S["text-sm"]} style={{ flexShrink: 1 }}>
-              {file.name}
-            </Txt>
-            {size !== "" && (
-              <Txt size={S["text-sm"]} color="text-muted">
-                {size}
-              </Txt>
-            )}
+            <View style={{ flexShrink: 1 }}>
+              <Txt size={S["text-sm"]}>{file.name}</Txt>
+              {size !== "" && (
+                <Txt size={S["text-sm"]} color="text-muted">
+                  {size}
+                </Txt>
+              )}
+            </View>
           </View>
           {note !== null && (
             <Txt testID="bot-file-note" size={S["text-sm"]} color="text-muted">
@@ -218,6 +240,15 @@ function BotFile({
           />
         )}
       </View>
+      {canRead && previewError?.retry && (
+        <Button
+          label={W.tryAgain}
+          spoken="Try again to open the file"
+          testID="bot-file-preview-retry"
+          onPress={preview}
+          style={{ minHeight: TOUCH.taskRow }}
+        />
+      )}
     </View>
   );
 }
@@ -229,27 +260,52 @@ export function BotFiles({
   drawnOn,
   canLoad,
   onScreen,
+  fill = false,
 }: {
   taskKey: string;
-  files: readonly ChatFile[];
+  files: readonly BotAttachment[];
   /** Where the history these rows come from was read: Save reads only from that gateway. */
   drawnOn: ShownStamp;
   /** The connection can load files from the gateway (`canLoadFiles`). */
   canLoad: boolean;
   onScreen: boolean;
+  /** Each row takes the full width, as in a list of files, not under a message. */
+  fill?: boolean;
 }) {
   return (
-    <View testID="bot-files" style={{ alignSelf: "stretch", alignItems: "flex-start", gap: 6 }}>
-      {files.map((file, index) => (
-        <BotFile
-          key={`${file.artifactId ?? "none"}:${index}`}
-          taskKey={taskKey}
-          file={file}
-          drawnOn={drawnOn}
-          canLoad={canLoad}
-          onScreen={onScreen}
-        />
-      ))}
+    <View
+      testID="bot-files"
+      style={{ alignSelf: "stretch", alignItems: fill ? "stretch" : "flex-start", gap: 6 }}
+    >
+      {files.map((file, index) =>
+        !fill && file.picture ? (
+          <BotPicture
+            key={JSON.stringify([
+              taskKey,
+              drawnOn.target,
+              drawnOn.connectedAt,
+              drawnOn.gatewayId,
+              canLoad,
+              file.artifactId,
+            ])}
+            taskKey={taskKey}
+            picture={file.picture}
+            drawnOn={drawnOn}
+            canLoad={canLoad}
+            onScreen={onScreen}
+          />
+        ) : (
+          <BotFile
+            key={`${file.artifactId ?? "none"}:${index}`}
+            taskKey={taskKey}
+            file={file}
+            drawnOn={drawnOn}
+            canLoad={canLoad}
+            onScreen={onScreen}
+            fill={fill}
+          />
+        ),
+      )}
     </View>
   );
 }

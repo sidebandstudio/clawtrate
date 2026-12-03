@@ -11,4 +11,5 @@
     - paragraph: The gateway at port 18789 didn't finish connecting. It may have stopped or started with different settings.
   - button "Use Advanced"
   - button "Look again"
+  - button "Get help"
   - paragraph: Connecting

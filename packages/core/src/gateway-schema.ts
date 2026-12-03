@@ -2,8 +2,8 @@
 // gateway's own schema (`config.schema`, read once per connection) as a bounded list of settings,
 // each with its label, help, group and kind, and the check a value meets before it is sent.
 //
-// A control is offered only for a switch or a closed choice that can hold no secret, that no other
-// part of Clawtrate writes, and that is outside the subtrees this part never changes
+// A control is offered only for a switch, a closed choice or a number that can hold no secret, that
+// no other part of Clawtrate writes, and that is outside the subtrees this part never changes
 // (`closedHere`); the bridge's command refuses every other change by the same function
 // (`changeRefusal`). A choice one of whose options looks like a link carrying a credential is
 // read-only, its options never shown. A row carries a value
@@ -24,7 +24,9 @@ import {
   SECRET_REFUSED,
   sensitiveSettingPath,
   settingPathProblem,
+  type NumberControl,
   type ReadValue,
+  type SettingControl,
   type SettingsStamp,
   type SettingValue,
 } from "./gateway-settings.ts";
@@ -65,7 +67,12 @@ export type SettingKind = "switch" | "choice" | "number" | "text" | "list" | "li
 export type SettingCheck = {
   choices?: Array<string | number>;
   min?: number;
+  /** `min` is exclusive: the number must be more than it. */
+  minExclusive?: boolean;
   max?: number;
+  /** `max` is exclusive: the number must be less than it. */
+  maxExclusive?: boolean;
+  multipleOf?: number;
   integer?: boolean;
   minLength?: number;
   maxLength?: number;
@@ -163,15 +170,45 @@ function usablePattern(value: unknown): string | null {
   }
 }
 
-/** The bounds of a number, from `minimum`, `maximum` and their exclusive forms. */
-function numberCheck(node: Record<string, unknown>, integer: boolean): SettingCheck {
-  const check: SettingCheck = integer ? { integer: true } : {};
-  const step = integer ? 1 : 0;
-  if (typeof node.minimum === "number") check.min = node.minimum;
-  else if (typeof node.exclusiveMinimum === "number") check.min = node.exclusiveMinimum + step;
-  if (typeof node.maximum === "number") check.max = node.maximum;
-  else if (typeof node.exclusiveMaximum === "number") check.max = node.exclusiveMaximum - step;
-  return check;
+/** A number's check from the engine's own control: its bounds, exactly as its schema gives them. */
+function numberCheck(control: NumberControl): SettingCheck {
+  const { kind: _, integer, ...bounds } = control;
+  return { ...(integer ? { integer: true } : {}), ...bounds };
+}
+
+/** The control a listed setting is offered, as the engine checks a value for it; null for none. */
+export function settingControl(setting: SchemaSetting): SettingControl | null {
+  if (setting.kind === "switch") return { kind: "switch" };
+  if (setting.kind === "choice") return { kind: "choice", choices: setting.check.choices ?? [] };
+  if (setting.kind !== "number") return null;
+  const { check } = setting;
+  return {
+    kind: "number",
+    integer: check.integer === true,
+    ...(check.min === undefined ? {} : { min: check.min }),
+    ...(check.minExclusive ? { minExclusive: true } : {}),
+    ...(check.max === undefined ? {} : { max: check.max }),
+    ...(check.maxExclusive ? { maxExclusive: true } : {}),
+    ...(check.multipleOf === undefined ? {} : { multipleOf: check.multipleOf }),
+  };
+}
+
+/**
+ * A number's range in a person's words, or null when the schema gives none: "0 to 100",
+ * "at least 1", "more than 0 and at most 10", "in steps of 5".
+ */
+export function rangeWords(check: SettingCheck): string | null {
+  const parts: string[] = [];
+  const { min, max } = check;
+  if (min !== undefined && max !== undefined && !check.minExclusive && !check.maxExclusive)
+    parts.push(`${min} to ${max}`);
+  else {
+    if (min !== undefined) parts.push(`${check.minExclusive ? "more than" : "at least"} ${min}`);
+    if (max !== undefined) parts.push(`${check.maxExclusive ? "less than" : "at most"} ${max}`);
+  }
+  const range = parts.join(" and ");
+  if (check.multipleOf === undefined) return range || null;
+  return range ? `${range}, in steps of ${check.multipleOf}` : `in steps of ${check.multipleOf}`;
 }
 
 /** A text's bounds: the schema's, and never more than a text control takes. */
@@ -200,9 +237,8 @@ function scalarOf(
       control.choices.every((each) => String(each).length <= MAX_SETTING_LABEL_CHARS)
       ? { kind: "choice", check: { choices: control.choices } }
       : null;
+  if (control?.kind === "number") return { kind: "number", check: numberCheck(control) };
   if (node.type === "boolean") return null;
-  if (node.type === "integer") return { kind: "number", check: numberCheck(node, true) };
-  if (node.type === "number") return { kind: "number", check: numberCheck(node, false) };
   if (node.type === "string") return { kind: "text", check: textCheck(node) };
   return null;
 }
@@ -391,10 +427,10 @@ export function indexSchema(answer: unknown): { settings: SchemaSetting[]; more:
 
 /**
  * Why a setting gets no control here, or null when it gets one: the one rule the list and the
- * bridge's command share. Only a switch or a closed choice, holding no secret, that no other part
- * of Clawtrate writes, spelled as a key Clawtrate writes, outside `gateway`, `hooks`, `plugins` and
- * the settings that decide who can reach OpenClaw (`closedHere`). A setting the schema doesn't
- * list (null) is refused. Numbers, texts and lists are shown and come in a later step.
+ * bridge's command share. Only a switch, a closed choice or a number, holding no secret, that no
+ * other part of Clawtrate writes, spelled as a key Clawtrate writes, outside `gateway`, `hooks`,
+ * `plugins` and the settings that decide who can reach OpenClaw (`closedHere`). A setting the
+ * schema doesn't list (null) is refused. Texts and lists are shown and come in a later step.
  */
 export function changeRefusal(setting: SchemaSetting | null | undefined): string | null {
   if (!setting) return NOT_LISTED;
@@ -403,7 +439,7 @@ export function changeRefusal(setting: SchemaSetting | null | undefined): string
   if (
     settingPathProblem(setting.path) ||
     closedHere(setting.path) ||
-    (setting.kind !== "switch" && setting.kind !== "choice")
+    (setting.kind !== "switch" && setting.kind !== "choice" && setting.kind !== "number")
   )
     return CANT_CHANGE_HERE;
   return null;
@@ -488,6 +524,20 @@ export function settingProblem(setting: SchemaSetting, value: SettingValue): str
   if (!offered(setting)) return "This setting can't be changed here." + NOTHING;
   if (setting.kind === "switch")
     return fitsControl({ kind: "switch" }, value) ? null : "Choose on or off." + NOTHING;
+  if (setting.kind === "number") {
+    if (typeof value !== "number" || !Number.isFinite(value)) return "Use a number." + NOTHING;
+    if (setting.check.integer && !Number.isInteger(value)) return "Use a whole number." + NOTHING;
+    if (fitsControl(settingControl(setting)!, value)) return null;
+    const range = rangeWords(setting.check);
+    // "Use a number from 0 to 100.", "… that is at least 1.", "… in steps of 5."; a number past
+    // the safe range of a setting with no bounds of its own: "Use a smaller number."
+    const lead = /^-?\d/.test(range ?? "")
+      ? "from "
+      : range?.startsWith("in steps")
+        ? ""
+        : "that is ";
+    return (range ? `Use a number ${lead}${range}.` : "Use a smaller number.") + NOTHING;
+  }
   return fitsControl({ kind: "choice", choices: setting.check.choices ?? [] }, value)
     ? null
     : "Choose one of the offered values." + NOTHING;

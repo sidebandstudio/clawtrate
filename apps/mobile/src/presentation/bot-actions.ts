@@ -1,8 +1,7 @@
 // What a bot offers on Home on iPhone, apart from how it is drawn (F-014, F-027, F-244, F-399):
 // touch and hold gives the desktop's bot menu less what the phone doesn't do, swiping a row gives
 // Pin or Unpin and Hide, and VoiceOver gets the same as actions. Where the arrangement lives is the
-// desktop rail's rule (`useRoster` in packages/ui/src/roster.ts, which the phone can't import: it
-// keeps its arrangement in a browser's storage): the gateway's once it holds one, or once a
+// desktop rail's rule (`useRoster` in packages/ui/src/roster.ts): the gateway's once it holds one, or once a
 // connection that writes would start it; else this phone's own, said "This device only". A change
 // to the gateway's is core's (`applySidebarChange`), the one the gateway's store makes, so a change
 // on its way to the gateway shows at once as the gateway will hold it, and goes again if the
@@ -19,6 +18,7 @@ import {
   type SidebarState,
 } from "@clawtrate/core";
 import { TASK_MENU_WORDS } from "../../../../packages/ui/src/task-menu.ts";
+import type { Arrangement } from "../../../../packages/ui/src/arrangement.ts";
 import { COMPOSER_WORDS } from "./composer.ts";
 import type { TaskSheet } from "./task-actions.ts";
 
@@ -107,7 +107,46 @@ export function placeOf(
 
 /** Profile, New task and the choices that change the sidebar. */
 export type ArrangementAction = "pin" | "unpin" | "hide" | "unhide";
-export type BotAction = "new" | "profile" | ArrangementAction;
+export type MoveAction = "move-up" | "move-down";
+export type BotAction = "new" | "profile" | ArrangementAction | MoveAction | "section";
+
+export function isMove(action: BotAction): action is MoveAction {
+  return action === "move-up" || action === "move-down";
+}
+
+/** The directions a bot can move within its own list or the pinned grid. */
+export function movesAt(index: number, count: number): MoveAction[] {
+  const actions: MoveAction[] = [];
+  if (index > 0) actions.push("move-up");
+  if (index >= 0 && index < count - 1) actions.push("move-down");
+  return actions;
+}
+
+/** A move uses the current neighbors, even if the order changed while the menu was open. */
+export function botMove(
+  arrangement: Arrangement,
+  botId: string,
+  pinned: boolean,
+  action: MoveAction,
+  known: string[],
+): Extract<SidebarChange, { op: "move" }> | null {
+  const unpinned = [arrangement.list, ...arrangement.sections.map((section) => section.bots)];
+  const group = pinned
+    ? arrangement.pinned
+    : unpinned.find((bots) => bots.some((bot) => bot.id === botId));
+  if (!group) return null;
+  const index = group.findIndex((bot) => bot.id === botId);
+  if (!movesAt(index, group.length).includes(action)) return null;
+  return {
+    op: "move",
+    botId,
+    pinned,
+    before: group[index + (action === "move-up" ? -1 : 2)]?.id ?? null,
+    // Pins are already ordered in the record. Don't seed them again after a concurrent unpin.
+    shown: pinned ? [] : unpinned.flat().map((bot) => bot.id),
+    known,
+  };
+}
 
 /**
  * The held bot's choices. Profile is available on read connections. New task and the choices
@@ -118,19 +157,24 @@ export function botActions(options: {
   editable: boolean;
   pinned: boolean;
   hidden: boolean;
+  moves?: MoveAction[];
 }): BotAction[] {
-  const { writes, editable, pinned, hidden } = options;
+  const { writes, editable, pinned, hidden, moves = [] } = options;
   return [
     ...(writes ? (["new"] as const) : []),
     "profile",
     ...(editable && !hidden ? [pinned ? ("unpin" as const) : ("pin" as const)] : []),
+    ...(writes && editable && !hidden && !pinned ? (["section"] as const) : []),
+    ...(writes && editable && !hidden ? moves : []),
     ...(editable ? [hidden ? ("unhide" as const) : ("hide" as const)] : []),
   ];
 }
 
 /** A row's swipe: Pin or Unpin, and Hide. */
 export function swipeActions(actions: BotAction[]): ArrangementAction[] {
-  return actions.filter((action) => action !== "new" && action !== "profile");
+  return actions.filter(
+    (action) => action === "pin" || action === "unpin" || action === "hide" || action === "unhide",
+  );
 }
 
 /** The phone's words, the desktop's where it has them; iOS says Unhide (F-027). */
@@ -151,7 +195,12 @@ export const BOT_ACTION_WORDS = {
   deviceOnly: "This device only",
   hidden: (botName: string) => `${botName} is hidden. Hidden bots keep working.`,
   /** What a refusal says the phone couldn't do, as the desktop's rail says it. */
-  failed: (action: ArrangementAction, botName: string) => `${action} ${botName}`,
+  failed: (action: ArrangementAction | MoveAction | "section", botName: string) =>
+    action === "section"
+      ? `move ${botName}`
+      : isMove(action)
+        ? `move ${botName} ${action === "move-up" ? "up" : "down"}`
+        : `${action} ${botName}`,
   /** A choice whose bot, or where its arrangement is kept, changed since it was offered. */
   changed: "Home changed since this was shown, so nothing was done. Look again, then try again.",
   /** A change sent whose answer the connection lost: the gateway's next read shows what it kept. */
@@ -175,6 +224,12 @@ export function botActionWords(action: BotAction): string {
       return W.hide;
     case "unhide":
       return W.unhide;
+    case "section":
+      return "Move to…";
+    case "move-up":
+      return "Move up";
+    case "move-down":
+      return "Move down";
   }
 }
 
@@ -191,7 +246,7 @@ export function spokenBotWords(action: BotAction, place: ArrangementPlace): stri
  * this phone's own, the line under the name says so.
  */
 export function botSheet(name: string, actions: BotAction[], place: ArrangementPlace): TaskSheet {
-  const local = !place.synced && swipeActions(actions).length > 0;
+  const local = !place.synced && actions.some((action) => action !== "new" && action !== "profile");
   return {
     title: name,
     ...(local ? { message: W.deviceOnly } : {}),

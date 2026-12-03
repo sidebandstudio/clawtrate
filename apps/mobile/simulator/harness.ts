@@ -557,10 +557,10 @@ async function hierarchy(
   }
 }
 
-/** Where each element with an id is on screen now, in points, from Maestro's view of the app. */
-export async function layout(): Promise<
-  Map<string, Array<{ x1: number; y1: number; x2: number; y2: number; text: string }>>
-> {
+/** Bounds in points, keyed by element id, or by the requested accessible text for system views. */
+export async function layout(
+  accessibleText?: string,
+): Promise<Map<string, Array<{ x1: number; y1: number; x2: number; y2: number; text: string }>>> {
   const stdout = await hierarchy();
   const tree = JSON.parse(stdout.slice(stdout.indexOf("{"))) as Node;
   const found = new Map<
@@ -570,8 +570,10 @@ export async function layout(): Promise<
   const walk = (node: Node) => {
     const a = node.attributes ?? {};
     const m = BOUNDS.exec(a.bounds ?? "");
-    if (a["resource-id"] && m) {
-      const list = found.get(a["resource-id"]) ?? [];
+    const key =
+      accessibleText && a.accessibilityText === accessibleText ? accessibleText : a["resource-id"];
+    if (key && m) {
+      const list = found.get(key) ?? [];
       list.push({
         x1: +m[1]!,
         y1: +m[2]!,
@@ -579,7 +581,7 @@ export async function layout(): Promise<
         y2: +m[4]!,
         text: a.accessibilityText ?? "",
       });
-      found.set(a["resource-id"], list);
+      found.set(key, list);
     }
     for (const child of node.children ?? []) walk(child);
   };
@@ -735,6 +737,9 @@ export type SimctlResult = {
 /** Runs `xcrun simctl` with these arguments, stopped once it has taken `limitMs`. */
 export type SimctlRunner = (args: string[], limitMs: number) => SimctlResult;
 
+/** The most a run may print, the app's log included (`runWithin`). */
+const RUN_OUTPUT_LIMIT = 64 * 1024 * 1024;
+
 /**
  * Run a program to its end, or stop it at `limitMs` with `ETIMEDOUT`. It is
  * killed outright, since a hung program may ignore SIGTERM, and spawnSync would
@@ -750,7 +755,7 @@ export function runWithin(
   // past this ends with ENOBUFS, and `simctlOutput` fails it rather than return part of its output.
   const result = spawnSync(command, args, {
     encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
+    maxBuffer: RUN_OUTPUT_LIMIT,
     timeout: limitMs,
     killSignal: "SIGKILL",
     input,
@@ -3259,7 +3264,15 @@ export async function protectedFront(
   gatewayPort: number,
   answer: FrontAnswer = () => null,
   readGatewayLog: () => string | null = gatewayLog,
-  { trust = true, redirectUpgrade }: { trust?: boolean; redirectUpgrade?: string } = {},
+  {
+    trust = true,
+    redirectUpgrade,
+    fromPhone,
+  }: {
+    trust?: boolean;
+    redirectUpgrade?: string;
+    fromPhone?: (frame: RelayFrame) => RelayFrame | null;
+  } = {},
 ): Promise<Omit<Front, "port"> & { url: string }> {
   const address = ownAddress();
   const dir = mkdtempSync(join(tmpdir(), "clawtrate-front-"));
@@ -3312,6 +3325,7 @@ export async function protectedFront(
     answer,
     readGatewayLog,
     redirectUpgrade,
+    fromPhone,
   );
   return {
     ...front,
@@ -3332,6 +3346,8 @@ export type Front = {
   requests: FrontRequest[];
   /** Counts for the setup check. The payload of a credential is never recorded here. */
   setupTraffic(): { upgrades: number; bootstrapFrames: number };
+  /** Drops the connected phones and leaves the front listening for their reconnect. */
+  dropPhones(): number;
   /** Which requests and replies crossed the most recent WebSockets. */
   rpcReport(from: number): string;
   /** The device token the gateway last issued over this address, or null. */
@@ -3366,6 +3382,7 @@ export async function serveFront(
   answer: FrontAnswer = () => null,
   readGatewayLog: () => string | null = () => "",
   redirectUpgrade?: string,
+  fromPhone?: (frame: RelayFrame) => RelayFrame | null,
 ): Promise<Front> {
   const requests: FrontRequest[] = [];
   const sockets = new Set<Socket>();
@@ -3432,6 +3449,13 @@ export async function serveFront(
             params?: { auth?: { bootstrapToken?: unknown } };
           };
           if (typeof frame.params?.auth?.bootstrapToken === "string") bootstrapFrames += 1;
+          const reply = fromPhone?.(frame as RelayFrame);
+          if (reply) {
+            const response = JSON.stringify(reply);
+            record.trace.reply(response);
+            phone.send(response);
+            return;
+          }
         } catch {
           // The relay passes through non-JSON messages as before.
         }
@@ -3475,6 +3499,11 @@ export async function serveFront(
     port,
     requests,
     setupTraffic: () => ({ upgrades, bootstrapFrames }),
+    dropPhones: () => {
+      const connected = [...phones.clients].filter((phone) => phone.readyState === WebSocket.OPEN);
+      for (const phone of connected) phone.terminate();
+      return connected.length;
+    },
     rpcReport: (from) =>
       rpcSockets
         .flatMap(({ openedAt, closedAt, trace }, index) => [
@@ -3624,6 +3653,7 @@ export type RelayFrame = {
   type?: string;
   id?: string;
   method?: string;
+  params?: Record<string, unknown>;
   ok?: boolean;
   payload?: Record<string, unknown>;
   error?: unknown;
@@ -3638,8 +3668,13 @@ export type RelayFrame = {
 export async function relay(
   upstream: string,
   hooks: {
-    fromPhone?: (frame: RelayFrame) => RelayFrame | null;
-    fromGateway?: (frame: RelayFrame, method: string | undefined) => void;
+    fromPhone?: (frame: RelayFrame) => RelayFrame | null | Promise<RelayFrame | null>;
+    /** Return false to hold this frame and forward it later, in wire order. */
+    fromGateway?: (
+      frame: RelayFrame,
+      method: string | undefined,
+      forward: () => void,
+    ) => void | false | Promise<void | false>;
   },
 ): Promise<{ url: string; drop: () => void; close: () => Promise<void> }> {
   const sockets = new Set<WebSocket>();
@@ -3656,18 +3691,25 @@ export async function relay(
     gateway.on("error", () => phone.close());
     phone.on("close", () => gateway.terminate());
     phone.on("error", () => gateway.terminate());
-    phone.on("message", (data) => {
+    phone.on("message", async (data) => {
       const frame = JSON.parse(String(data)) as RelayFrame;
-      const answer = hooks.fromPhone?.(frame) ?? null;
-      if (answer) return phone.send(JSON.stringify(answer));
+      const answer = await hooks.fromPhone?.(frame);
+      if (answer) {
+        if (phone.readyState === WebSocket.OPEN) phone.send(JSON.stringify(answer));
+        return;
+      }
       if (frame.type === "req" && frame.id && frame.method) methods.set(frame.id, frame.method);
       if (gateway.readyState === WebSocket.OPEN) gateway.send(String(data));
-      else gateway.once("open", () => gateway.send(String(data)));
+      else if (gateway.readyState === WebSocket.CONNECTING)
+        gateway.once("open", () => gateway.send(String(data)));
     });
-    gateway.on("message", (data) => {
+    gateway.on("message", async (data) => {
       const frame = JSON.parse(String(data)) as RelayFrame;
-      hooks.fromGateway?.(frame, frame.id === undefined ? undefined : methods.get(frame.id));
-      if (phone.readyState === WebSocket.OPEN) phone.send(JSON.stringify(frame));
+      const forward = () => {
+        if (phone.readyState === WebSocket.OPEN) phone.send(JSON.stringify(frame));
+      };
+      const method = frame.id === undefined ? undefined : methods.get(frame.id);
+      if ((await hooks.fromGateway?.(frame, method, forward)) !== false) forward();
     });
   });
   const port = (server.address() as { port: number }).port;
@@ -3734,13 +3776,36 @@ export function sharedFolders(): string[] {
   }
 }
 
+/** Keep React Native's JavaScript warnings on this run's Simulator until the token checks read them. */
+export function keepAppWarnings(run: SimctlRunner = xcrunSimctl): void {
+  simctlOnce(
+    [
+      "spawn",
+      env.device,
+      "log",
+      "config",
+      "--subsystem",
+      "com.facebook.react.log",
+      "--category",
+      "javascript",
+      "--mode",
+      "level:info,persist:info",
+    ],
+    run,
+  );
+}
+
 /**
  * The app's own log lines from the last `sinceSeconds`, from the device's
  * unified log. The start is fixed once, as a date `log show` takes, so a read
  * that is asked again still begins where the first one did. With `timeoutMs`,
  * the read has that long in all, across its attempts and pauses (`simctlRead`). `style`
- * is the form `log show` gives it in. The JSON one also has the Info records, where
- * React Native writes the app's warnings, core's records about connecting among them.
+ * is the form `log show` gives it in. Either has the Info records, which `log show`
+ * leaves out unless asked: React Native writes the app's warnings there
+ * (`RCTLogTypeForLogLevel` in React/Base/RCTLog.mm), core's among them. Not the Debug
+ * records: of the app's JavaScript, React Native writes only `console.debug` and
+ * `console.trace` there, which the app never calls, and the device keeps none unless
+ * its log is set to.
  */
 export function appLog(
   sinceSeconds: number,
@@ -3763,7 +3828,7 @@ export function appLog(
       start,
       "--style",
       style,
-      ...(style === "ndjson" ? ["--info"] : []),
+      "--info",
       "--predicate",
       'process == "Clawtrate"',
     ],
@@ -3786,8 +3851,8 @@ export const APP_LOG_TOTAL_MS = 5 * 60_000;
 
 /**
  * `appLog` with `timeoutMs` in all, handing `note` a line on how long the read took and how many
- * attempts it made, whether it gave the log or failed. The token checks add the line to their
- * result, as the evidence for APP_LOG_TOTAL_MS.
+ * attempts it made, whether it gave the log or failed, and how much it gave. The token checks add
+ * the line to their result, as the evidence for APP_LOG_TOTAL_MS and the 64 MB a run may print.
  */
 export function timedAppLog(
   sinceSeconds: number,
@@ -3799,7 +3864,7 @@ export function timedAppLog(
 ): string {
   const begun = now();
   let attempts = 0;
-  let read = false;
+  let bytes: number | null = null;
   try {
     const log = appLog(
       sinceSeconds,
@@ -3811,13 +3876,46 @@ export function timedAppLog(
       pause,
       now,
     );
-    read = true;
+    bytes = Buffer.byteLength(log);
     return log;
   } finally {
     const took = `${((now() - begun) / 1000).toFixed(1)} s of its ${timeoutMs / 1000} s`;
     const tries = `${attempts} ${attempts === 1 ? "attempt" : "attempts"}`;
-    note(`The app's log ${read ? "was read in" : "failed after"} ${took}, in ${tries}.`);
+    const mb = 1024 * 1024;
+    const size =
+      bytes === null ? "" : `: ${(bytes / mb).toFixed(1)} MB of its ${RUN_OUTPUT_LIMIT / mb} MB`;
+    note(
+      `The app's log ${bytes === null ? "failed after" : "was read in"} ${took}, in ${tries}${size}.`,
+    );
   }
+}
+
+/**
+ * Core's warning when a socket to the gateway fails before its handshake (`onConnectError`), as
+ * the app logs it, at Info as React Native writes every warning. F-001's check causes it at the
+ * address nothing listens on: refused, React Native's socket gives its error before its close.
+ */
+export const CONNECT_FAILED_WARNING = "[core] connection attempt failed: WebSocket error";
+
+/**
+ * Fails unless `log`, a read of the app's log for a token, holds `warning`, which `cause` is
+ * expected to have made the app write.
+ */
+export function expectWarning(log: string, warning: string, cause: string): void {
+  const message = `[com.facebook.react.log:javascript] ${warning}`;
+  if (
+    log
+      .split("\n")
+      .some((line) => /^\S+ \S+\s+I\s+Clawtrate\[/.test(line) && line.endsWith(message))
+  )
+    return;
+  throw new Error(`The app log is missing the expected Info warning from ${cause}: "${warning}".`);
+}
+
+/** Check the whole log without putting its contents or the token in a failing test report. */
+export function expectNoLogTokens(log: string, ...tokens: string[]): void {
+  if (tokens.some((token) => log.includes(token)))
+    throw new Error("The app logged a gateway token.");
 }
 
 /** One of the device's built-in displays, as CoreDevice reports it, in points. */
@@ -3917,17 +4015,21 @@ export async function deadPort(): Promise<number> {
 /**
  * With CLAWTRATE_IOS_SHOTS set, the screen as it is now, in light and in dark.
  * A screenshot is evidence for the report, never an assertion; the wait after
- * changing the appearance only lets the screen redraw.
+ * changing the appearance only lets the screen redraw. Pass a drawn appearance
+ * when the caller already checked the rendered pixels in that mode.
  */
-export async function shoot(name: string) {
+export async function shoot(name: string, drawn?: "light" | "dark") {
   const dir = process.env.CLAWTRATE_IOS_SHOTS;
   if (!dir) return;
   mkdirSync(dir, { recursive: true });
-  for (const appearance of ["light", "dark"]) {
-    simctl("ui", env.device, "appearance", appearance);
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+  for (const appearance of drawn ? [drawn] : ["light", "dark"]) {
+    if (!drawn) {
+      simctl("ui", env.device, "appearance", appearance);
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
     screenshot(join(dir, `${name}-${appearance}.png`));
   }
+  if (drawn) return;
   simctl("ui", env.device, "appearance", "light");
   await new Promise((resolve) => setTimeout(resolve, 1000));
 }

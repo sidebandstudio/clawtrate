@@ -120,6 +120,17 @@ async function runsOn(page: Page) {
   await expect(page.getByTestId("runs-on-workspace")).toBeVisible({ timeout: 30_000 });
 }
 
+/**
+ * What Copy folder on Otto's page copies: the folder's full path, which the page names in words
+ * (#1453).
+ */
+async function copiedFolder(page: Page): Promise<string> {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(() => navigator.clipboard.writeText(""));
+  await page.getByTestId("runs-on-workspace").getByRole("button", { name: "Copy folder" }).click();
+  return page.evaluate(() => navigator.clipboard.readText());
+}
+
 /** Settings, Machines. */
 async function machines(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
@@ -276,7 +287,9 @@ test("F-046 F-047: below admin every place shows, nothing can change, and the ba
   await expect(page.getByTestId("runs-on-machine")).toHaveAccessibleName(
     `${OTTO}'s command machine: ${ottoHost}`,
   );
-  await expect(page.getByTestId("runs-on-workspace")).toContainText(ottoWorkspace);
+  // The gateway's workspace path is absolute: the page names it in words, Copy folder copies it.
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText(`${OTTO}'s workspace`);
+  expect(await copiedFolder(page)).toBe(ottoWorkspace);
   await expect(page.getByTestId("runs-on-page")).not.toContainText("enforces");
   await expect(page.getByTestId("inventory-secrets")).toHaveText("Needs admin access");
   await expect(page.getByTestId("admin-bar")).toContainText(
@@ -471,7 +484,7 @@ test("F-274: admin chooses a new workspace folder for Otto; the gateway creates 
   await page.getByRole("button", { name: "Change…" }).click();
   const field = page.getByRole("textbox", { name: /path on the gateway's machine/ });
   // Beside the field, Otto's folder as it is now, not a fixed example.
-  await expect(page.locator('label[for="m-workspace"]')).toContainText(`Now: ${ottoWorkspace}`);
+  await expect(page.locator('label[for="m-workspace"]')).toContainText(`Now: ${OTTO}'s workspace`);
   await field.fill(moved);
   await page.getByRole("button", { name: "Save folder" }).click();
   await expect(page.getByTestId("work-announcer")).toHaveText(
@@ -483,7 +496,8 @@ test("F-274: admin chooses a new workspace folder for Otto; the gateway creates 
   const agents = await admin.request<{ agents: Json[] }>("agents.list", {});
   expect(agents.agents.find((agent) => agent.id === "otto")?.workspace).toBe(moved);
   expect(existsSync(moved)).toBe(true);
-  await expect(page.getByTestId("runs-on-workspace")).toContainText(moved);
+  await expect.poll(() => copiedFolder(page)).toBe(moved);
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText(`${OTTO}'s workspace`);
   // A path the gateway can't use is refused in its own words, and the workspace stays.
   const file = join(moved, "not-a-folder");
   writeFileSync(file, "");
@@ -493,7 +507,7 @@ test("F-274: admin chooses a new workspace folder for Otto; the gateway creates 
   await expect(page.locator("#m-workspace-error")).toContainText("ENOTDIR", { timeout: 30_000 });
   const after = await admin.request<{ agents: Json[] }>("agents.list", {});
   expect(after.agents.find((agent) => agent.id === "otto")?.workspace).toBe(moved);
-  await expect(page.getByTestId("runs-on-workspace")).toContainText(moved);
+  expect(await copiedFolder(page)).toBe(moved);
 });
 
 test("F-156: admin sets media-box's defaults to Ask every time; the file reads back with a new hash, shown as the file's setting", async () => {

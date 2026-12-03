@@ -26,8 +26,11 @@ export * from "./attachments.ts";
 export * from "./files.ts";
 export * from "./pictures.ts";
 export * from "./chat-files.ts";
+export * from "./handed-files.ts";
 export * from "./bot-names.ts";
+export * from "./diagnostics.ts";
 export * from "./bot-label.ts";
+export * from "./bot-picture.ts";
 export * from "./instructions.ts";
 export * from "./bot-job.ts";
 export * from "./bot-requests.ts";
@@ -40,6 +43,7 @@ export * from "./routines.ts";
 export * from "./search.ts";
 export {
   AdminNeededError,
+  PictureSaveRefused,
   isActive as isSignInActive,
   type CreateBotInput,
   type CreatedBot,
@@ -72,10 +76,11 @@ export * from "./file-paths.ts";
 export * from "./check-ins.ts";
 export { isStopNow } from "./stop-words.ts";
 export * from "./send-size.ts";
+export * from "./quotes.ts";
 export * from "./chat-link.ts";
 export * from "./composer-menus.ts";
 export { fromBase64, randomId, sha256Hex, toBase64, utf8Bytes } from "./bytes.ts";
-export { worstCase, type Bound } from "./bounds.ts";
+export { jsonTextLength, worstCase, type Bound } from "./bounds.ts";
 export * from "./state-bounds.ts";
 export * from "./worst-case.ts";
 export * from "./owners.ts";
@@ -145,4 +150,6 @@ export * from "./start-tasks.ts";
 export * from "./guides.ts";
 export * from "./guide-text.ts";
 export * from "./gateway-version.ts";
+export * from "./nothing-new.ts";
 export * from "./notifications.ts";
+export * from "./t3-code.ts";

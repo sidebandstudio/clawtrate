@@ -4,7 +4,7 @@
   - heading "Setting up OpenClaw" [level=2]
   - paragraph
   - list "Steps":
-    - listitem "Download and check OpenClaw 2026.11.12, done": Download and check OpenClaw 2026.11.12
+    - listitem "Download and check OpenClaw 2026.11.13, done": Download and check OpenClaw 2026.11.13
     - listitem "Install Node.js and OpenClaw, failed": Install Node.js and OpenClaw
     - listitem "Set up the gateway, waiting": Set up the gateway
     - listitem "Start and check, waiting": Start and check
@@ -12,4 +12,5 @@
     - paragraph: Install Node.js and OpenClaw failed. The installer didn't finish successfully. Clawtrate removed this attempt's program files and install record.
   - group: Show details
   - button "Try again"
+  - button "Get help"
   - paragraph: Setting up OpenClaw

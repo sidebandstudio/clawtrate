@@ -146,7 +146,9 @@ test.describe("bot files behaviour", () => {
       .boundingBox())!;
     const first = (await row(page, "reviews-draft.pdf").boundingBox())!;
     expect(first.y).toBeGreaterThan(bubble.y);
-    await expect(row(page, "reviews-draft.pdf")).toContainText("1 KB · application/pdf");
+    // Its kind in words, then its size; never its media type (#1370).
+    await expect(row(page, "reviews-draft.pdf")).toContainText(/PDF · \d+ (B|KB)/);
+    await expect(row(page, "reviews-draft.pdf")).not.toContainText("application/");
     await expect(row(page, "trail-photos.zip")).toHaveAttribute("data-state", "too-large");
     await expect(row(page, "trail-photos.zip")).toContainText(
       "Too large to save here: Clawtrate saves files up to 5 MB.",

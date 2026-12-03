@@ -3,13 +3,15 @@
 // copied from its settings through a preview host of its own. The page pairs read-only, sees
 // Duplicate… shown and not offered, and gets admin from the settings' own access bar. Then a copy
 // with every box ticked and one with some unticked, each setting read back from the gateway's
-// side, and a taken name refused in the gateway's words. Only bots this spec made are written.
+// side, and a taken name refused in the gateway's words. The source has no job, so each copy is
+// given one in "What is it for?" and its job is read back. Only bots this spec made are written.
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import type { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { jobOf, withJob } from "../packages/core/src/bot-job.ts";
 import { openInstance, openOperator } from "../tools/dev-gateway/src/cli.ts";
 import type { OperatorSession } from "../tools/dev-gateway/src/operator.ts";
 import { devGateway, startHost, stopChild } from "./global-setup.ts";
@@ -21,6 +23,8 @@ const PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const AGENTS = "# Wren\n\nKeep the garden notes short.\n";
 const SOUL = "Patient and practical.\n";
+/** What each copy is for: the source has none, so Duplicate asks, and waits for it. */
+const JOB = "Keeps the garden notes short.";
 
 type Host = { child: ChildProcess; url: string; data: string };
 // The gateway's answers are read loosely here, as JSON.
@@ -168,6 +172,12 @@ async function openCopy(name: string) {
   const dialog = page.getByTestId("duplicate-bot");
   await expect(dialog.getByRole("heading", { name: `Duplicate ${name}` })).toBeVisible();
   await expect(dialog.getByTestId("copy-checks")).toBeVisible({ timeout: 30_000 });
+  // The source has no job: the field is empty, says so, and Duplicate waits for it.
+  await expect(dialog.getByTestId("copy-job")).toHaveValue("");
+  await expect(dialog.getByText("Say what it's for.", { exact: true })).toBeVisible();
+  await expect(dialog.getByTestId("copy-send")).toBeDisabled();
+  await dialog.getByTestId("copy-job").fill(JOB);
+  await expect(dialog.getByTestId("copy-send")).toBeEnabled();
   return dialog;
 }
 
@@ -248,7 +258,14 @@ test("F-048: with every box ticked, the copy has each setting, read back from th
     dialog.getByRole("heading", { name: "New bot with the selected settings" }),
   ).toBeVisible({ timeout: 90_000 });
   const rows = dialog.getByTestId("copy-rows");
-  for (const label of ["Label", "Effort", "Tool permissions", "AGENTS.md", "SOUL.md"])
+  for (const label of [
+    "Label",
+    "Effort",
+    "Tool permissions",
+    "AGENTS.md",
+    "SOUL.md",
+    "What it's for",
+  ])
     await expect(rows.getByText(label, { exact: true })).toBeVisible();
   // The gateway's side.
   const made = (await bots()).find((agent) => agent.name === copy);
@@ -266,10 +283,13 @@ test("F-048: with every box ticked, the copy has each setting, read back from th
   expect(entry.sandbox).toEqual({ mode: "off", workspaceAccess: "ro", scope: "agent" });
   expect(JSON.stringify(entry).includes("made-up-e2e")).toBe(false);
   expect(entry.tools).toEqual({ deny: ["browser"], fs: { workspaceOnly: true } });
-  // AGENTS.md as the source has it, Clawtrate's own guide section included; SOUL.md as written.
+  // AGENTS.md as the source has it, Clawtrate's own guide section included, with the copy's job
+  // added and nothing else changed; SOUL.md as written.
   const source = await fileOf(sourceId, "AGENTS.md");
   expect(source.content).toContain(AGENTS.trim());
-  expect((await fileOf(made!.id, "AGENTS.md")).hash).toBe(source.hash);
+  const copied = String((await fileOf(made!.id, "AGENTS.md")).content ?? "");
+  expect(copied).toBe(withJob(String(source.content), JOB));
+  expect(jobOf(copied)).toBe(JOB);
   expect((await fileOf(made!.id, "SOUL.md")).hash).toBe(sha(SOUL));
   await dialog.getByRole("button", { name: `Open ${copy}` }).click();
   await expect(dialog).toHaveCount(0);
@@ -296,6 +316,8 @@ test("F-048: with boxes unticked, the copy keeps its starting files and the gate
   expect(entry.tools).toBeUndefined();
   expect(entry.skills).toBeUndefined();
   expect((await fileOf(made!.id, "AGENTS.md")).content).not.toContain(AGENTS.trim());
+  // Its job, read back, in its own starting file.
+  expect(jobOf(String((await fileOf(made!.id, "AGENTS.md")).content ?? ""))).toBe(JOB);
   expect((await fileOf(made!.id, "SOUL.md")).hash).not.toBe(sha(SOUL));
   await dialog.locator(".b-foot").getByRole("button", { name: "Close" }).click();
 });

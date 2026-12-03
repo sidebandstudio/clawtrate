@@ -1,6 +1,7 @@
 // Settings › OpenClaw › All OpenClaw settings (docs/design/gateway-settings.md section 5), in the
-// fixture: every setting grouped, a search, a choice's options open, a choice and a switch whose
-// change restarts OpenClaw waiting in the foot, and the part read-only without admin. Dark, at the widest desktop size and at phone width: light
+// fixture: every setting grouped, a search, a choice's options open, a number changed with Set and
+// one out of range, a choice and a number whose change restarts OpenClaw waiting in the foot, and
+// the part read-only without admin. Dark, at the widest desktop size and at phone width: light
 // differs only in colour. Every value is made up.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
@@ -23,12 +24,33 @@ async function choiceOpen(page: Page) {
   await expect(page.getByRole("menuitemradio", { name: "minimal" })).toBeVisible();
 }
 
-/** Two changes that restart OpenClaw, made with the part's own choice and switch. */
+/** The number's field changed, its Set beside it, nothing sent. */
+async function numberChanged(page: Page) {
+  await allSettings(page);
+  await page.getByTestId("all-media-maxSizeMb-control").fill("40");
+  await expect(page.getByTestId("all-media-maxSizeMb-set")).toBeVisible();
+}
+
+/** A number out of range, sent with Enter: the line under it, nothing sent. */
+async function numberOutOfRange(page: Page) {
+  await allSettings(page);
+  await page.getByTestId("all-media-maxSizeMb-control").fill("900");
+  await page.getByTestId("all-media-maxSizeMb-control").press("Enter");
+  await expect(page.getByText("Use a number from 1 to 500. Nothing was changed.")).toBeVisible();
+}
+
+/** Two changes that restart OpenClaw, made with the part's own choice and number. */
 async function twoWaiting(page: Page) {
   await choiceOpen(page);
   await page.getByRole("menuitemradio", { name: "minimal" }).click();
-  await page.getByTestId("all-browser-tabCleanup-enabled-control").click();
+  await page.getByTestId("all-media-maxSizeMb-control").fill("40");
+  await page.getByTestId("all-media-maxSizeMb-control").press("Enter");
   await expect(page.getByTestId("settings-foot")).toContainText("2 changes");
+  // The waiting number in view above the foot.
+  await page
+    .getByTestId("all-setting")
+    .filter({ hasText: "Largest file a bot takes" })
+    .evaluate((row) => row.scrollIntoView({ block: "center" }));
 }
 
 /** What the part has sent to change a setting. */
@@ -51,6 +73,8 @@ const SCENES: Array<{ name: string; query: string; ready: (page: Page) => Promis
     },
   },
   { name: "settings-openclaw-all-choice", query: ADMIN, ready: choiceOpen },
+  { name: "settings-openclaw-all-number", query: ADMIN, ready: numberChanged },
+  { name: "settings-openclaw-all-number-range", query: ADMIN, ready: numberOutOfRange },
   { name: "settings-openclaw-all-pending", query: ADMIN, ready: twoWaiting },
   {
     name: "settings-openclaw-all-read",
@@ -76,7 +100,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
 test.describe("All OpenClaw settings in the fixture", () => {
   test.use(contextFor(SIZES[0]!, "dark"));
 
-  test("F-623: a choice and a switch send one change each, the option chosen, with what the row showed and its connection", async ({
+  test("F-623: a choice and a number send one change each, the option chosen and the number typed, with what the row showed and its connection", async ({
     page,
   }) => {
     await openFixture(page, ADMIN);
@@ -89,13 +113,45 @@ test.describe("All OpenClaw settings in the fixture", () => {
         stamp: expect.objectContaining({ hello: 1 }),
       }),
       expect.objectContaining({
-        path: "browser.tabCleanup.enabled",
-        value: false,
-        shown: { value: true, set: true },
+        path: "media.maxSizeMb",
+        value: 40,
+        shown: { value: 25, set: true },
       }),
     ]);
     // Each waiting row says so.
     await expect(page.getByText("Waiting to be saved", { exact: true })).toHaveCount(2);
+  });
+
+  test("F-623: typing a number sends nothing; Escape or leaving the field puts the number back; Enter and Set each send the number typed", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN);
+    await allSettings(page);
+    const field = page.getByTestId("all-media-maxSizeMb-control");
+    const set = page.getByTestId("all-media-maxSizeMb-set");
+    await field.fill("40");
+    await expect(set).toBeVisible();
+    expect(await sentChanges(page)).toEqual([]);
+    await field.press("Escape");
+    await expect(field).toHaveValue("25");
+    await expect(set).toHaveCount(0);
+    await field.fill("41");
+    await page.getByRole("searchbox", { name: "Search OpenClaw's settings" }).focus();
+    await expect(field).toHaveValue("25");
+    expect(await sentChanges(page)).toEqual([]);
+    // Not a number: the line says so and nothing is sent.
+    await field.fill("forty");
+    await field.press("Enter");
+    await expect(page.getByText("Use a number. Nothing was changed.")).toBeVisible();
+    expect(await sentChanges(page)).toEqual([]);
+    await field.fill("40");
+    await field.press("Enter");
+    await field.fill("60");
+    await set.click();
+    expect(await sentChanges(page)).toEqual([
+      expect.objectContaining({ path: "media.maxSizeMb", value: 40 }),
+      expect.objectContaining({ path: "media.maxSizeMb", value: 60 }),
+    ]);
   });
 
   test("F-623: arrow keys through a choice's open options send nothing; Escape closes it; Enter chooses", async ({

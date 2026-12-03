@@ -99,7 +99,7 @@ export async function readBotFile(
   gone: () => boolean,
 ): Promise<
   | { status: "content"; bytes: Uint8Array }
-  | { status: "failed"; message: string }
+  | { status: "failed"; message: string; retryable: boolean }
   | { status: "too-large" }
   | null
 > {
@@ -107,7 +107,10 @@ export async function readBotFile(
   if (gone()) return null;
   const read = await send({ type: "readChatFile", key: taskKey, artifactId, stamp });
   if (read.status === "too-large") return gone() ? null : { status: "too-large" };
-  if (read.status !== "content") return gone() ? null : { status: "failed", message: read.message };
+  if (read.status !== "content")
+    return gone()
+      ? null
+      : { status: "failed", message: read.message, retryable: read.status === "failed" };
   if (gone()) {
     if (read.transfer.id) void send({ type: "releaseFile", id: read.transfer.id }).catch(() => {});
     return null;
@@ -116,5 +119,5 @@ export async function readBotFile(
   if (gone()) return null;
   return bytes
     ? { status: "content", bytes }
-    : { status: "failed", message: "The file's content could not be read." };
+    : { status: "failed", message: "The file's content could not be read.", retryable: true };
 }

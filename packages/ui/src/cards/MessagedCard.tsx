@@ -41,6 +41,7 @@ import {
   targetChips,
   type MessagedKey,
 } from "./model.ts";
+import { typeWords } from "../work/artifact.ts";
 import { cardDomId } from "./placement.ts";
 import {
   AgentMark,
@@ -115,6 +116,13 @@ function NoteItem({ lead, who, children }: { lead: ReactNode; who: string; child
 }
 
 // "Messaged <bot>" -----------------------------------------------------------------
+
+/** A file chip's words: its name, else its address, else its kind in words; never a media type. */
+export const fileChipName = (file: {
+  name?: string | null;
+  uri?: string | null;
+  mimeType?: string | null;
+}) => file.name ?? file.uri ?? (file.mimeType ? typeWords("", file.mimeType) : "A file");
 
 export function BotMessageCardView({
   card,
@@ -483,7 +491,7 @@ export function T3CodeCardView({ card, read }: { card: McpCallCard; read: StepRa
             {card.files.map((file, index) => (
               <span className="chip" key={index}>
                 <FileIcon />
-                {file.name ?? file.uri ?? file.mimeType ?? "A file"}
+                {fileChipName(file)}
               </span>
             ))}
           </div>

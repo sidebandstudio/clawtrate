@@ -14,6 +14,7 @@ import {
   CutNotice,
   cutOf,
   LiveCutNotice,
+  PersonText,
   WholeReadsProvider,
   wholeMessageText,
   WholeTextReads,
@@ -379,5 +380,81 @@ describe("a whole read gives the message by what it is (#1295)", () => {
     expect(html).not.toContain("The first part ends here.");
     const { value } = reads(undefined, whole);
     await expect(wholeMessageText(message, value)).resolves.toBe(second);
+  });
+});
+
+describe("a person's quoted passages, drawn in part or whole (#1513)", () => {
+  const QUOTED = [
+    '> Quoting "[notes](https://example.com/notes).md", line 2:',
+    "> See [the map](https://example.com/map) and **this**",
+    "",
+    `Where is it? ${"More words. ".repeat(40)}`,
+  ].join("\n");
+  const userCutRef = { itemId: "user-1", messageId: "row-user" };
+  const person = (text: string, state: State) =>
+    render(
+      createElement(PersonText, {
+        text,
+        cut: userCutRef,
+        bubble: (words: ReactNode) => createElement("div", { className: "bubble" }, words),
+      }),
+      reads(state).value,
+    );
+
+  it("draws its quote as text, never a link, before Show all and after it", () => {
+    for (const html of [
+      person(QUOTED.slice(0, 160), undefined),
+      person(QUOTED.slice(0, 160), { status: "read", item: item("user", QUOTED, false) }),
+    ]) {
+      expect(html).not.toContain("<a ");
+      expect(html).not.toContain("<strong>");
+      expect(html).toContain(
+        '<p class="sent-quote-from">[notes](https://example.com/notes).md · line 2</p>',
+      );
+      expect(html).toContain("See [the map](https://example.com/map) and **this**");
+      // The words are still the person's Markdown, in their bubble, drawn in part or whole.
+      expect(html).toContain('<div class="bubble"><div class="cut-text"');
+    }
+    expect(
+      person(QUOTED.slice(0, 160), { status: "read", item: item("user", QUOTED, false) }),
+    ).toContain("More words. More words.");
+  });
+  it("draws a quote the gateway's shortened copy ends inside as text, its note taken off (#1564)", () => {
+    const passage = (title: string, words: string) =>
+      [`> Quoting "${title}", lines 1–20:`, ...Array.from({ length: 20 }, () => `> ${words}`)].join(
+        "\n",
+      );
+    const whole = [
+      passage("one.md", "first passage"),
+      passage("two.md", "second passage"),
+      passage("three.md", "third passage"),
+      `> Quoting "four.md", lines 1–3:\n> See [the map](https://example.com/map) for the loop\n> More`,
+      "",
+      "Which one?",
+    ].join("\n\n");
+    const clipped = { ...userCutRef, clipped: true };
+    const draw = (text: string) =>
+      render(
+        createElement(PersonText, {
+          text,
+          cut: clipped,
+          bubble: (words: ReactNode) => createElement("div", { className: "bubble" }, words),
+        }),
+        reads(undefined).value,
+      );
+    // Cut inside the fourth passage's link, as the gateway cuts a long message's copy.
+    const inLink = whole.slice(0, whole.indexOf("example.com")) + GATEWAY_CUT_NOTE;
+    const html = draw(inLink);
+    expect(html).not.toContain("<a ");
+    expect(html.match(/data-testid="sent-quote"/g)).toHaveLength(4);
+    expect(html).toContain("See [the map](https://");
+    expect(html).not.toContain("(truncated)");
+    // Cut inside a passage's first line: the start of it is shown as text.
+    const inHead = `${passage("one.md", "first")}\n\n> Quoting "[x](https://example.com/x${GATEWAY_CUT_NOTE}`;
+    const head = draw(inHead);
+    expect(head).not.toContain("<a ");
+    expect(head).toContain('<p class="cut-quote">&gt; Quoting &quot;[x](https://example.com/x</p>');
+    // A message without a quote, drawn in part, keeps the gateway's note as before.
+    expect(draw(`Just words, cut here${GATEWAY_CUT_NOTE}`)).toContain("(truncated)");
   });
 });

@@ -13,8 +13,8 @@
 //   &files=loaded          the Work pane's Files states (files.ts), with &checkout=1, &fileload=failed
 //   &tab=files             the Work pane's tab
 //   &access=admin, &lock=locked, &signin=failed …   accounts (accounts.ts)
-//   &computer=control      the Work pane's Computer states (computer.ts), with &firstwatch=1,
-//                          &takerace=grant, &access=read
+//   &computer=control      the Work pane's Computer states (computer.ts), with &takerace=grant,
+//                          &access=read
 //   ?sheet=avatars         every creature in every state at every size (avatars.tsx)
 //   ?setup=first           the desktop's first screen and a state of setup (setup.ts)
 //   &checkins=off, &scheduler=off, &cisave=fail …    check-ins (check-ins.ts)
@@ -79,19 +79,6 @@ function seedPreferences() {
   if (panel === "open" || panel === "closed") write("panel", panel);
   const tab = params.get("tab");
   if (tab) write("workTab", tab);
-  // The Computer scenes: the one-time note before the first watch was seen, unless asked for,
-  // then unseen even when an earlier scene in this browser saw it.
-  if (params.has("computer")) {
-    for (const bot of ["clawtrate-main-bot", "otto", "marlow", "pip"]) {
-      if (params.get("firstwatch") !== "1") write(`computerNote.${bot}`, "1");
-      else
-        try {
-          localStorage.removeItem(`clawtrate.computerNote.${bot}`);
-        } catch {
-          // Storage may be unavailable; the note then shows as it would.
-        }
-    }
-  }
   const list = (name: string) => params.get(name)?.split(",").filter(Boolean);
   if (params.has("pins") || params.has("hidden") || params.has("sort")) {
     // Kept per gateway, under the fixture gateway's identity.
@@ -121,6 +108,7 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   usage: usageParams(params),
   settings: settingsParam(params),
   machines: machineParams(params),
+  t3Code: params.get("t3"),
   botDelete: botDeleteParams(params),
   botCopy: botCopyParams(params),
   search: searchParams(params),

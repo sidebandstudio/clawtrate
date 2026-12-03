@@ -434,6 +434,45 @@ test.describe("⌘B folds the sidebar, desktop", () => {
     await page.keyboard.press("ControlOrMeta+b");
     await expect.poll(() => railWidth(page)).toBe(280);
   });
+
+  test("F-626: ⌘B while the edge is dragged changes nothing; let go where the drag began, the sidebar is as it was", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await drag(page, 344);
+    const start = (await edge(page).boundingBox())!;
+    await drag(page, 380, { release: false });
+    await expect.poll(() => railWidth(page)).toBe(380);
+    await page.keyboard.press("ControlOrMeta+b");
+    await expect(rail(page)).not.toHaveAttribute("data-width");
+    await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2, { steps: 6 });
+    await page.mouse.up();
+    expect(await railWidth(page)).toBe(344);
+    await expect(rail(page)).not.toHaveAttribute("data-width");
+    await expect(edge(page)).toHaveAttribute("aria-valuenow", "344");
+    expect(await kept(page)).toBe("344");
+  });
+
+  test("F-626: folded, then dragged out of the rail, ⌘B changes nothing; let go in the rail, ⌘B brings back the width it had before folding", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await drag(page, 344);
+    await page.keyboard.press("ControlOrMeta+b");
+    await expect.poll(() => railWidth(page)).toBe(72);
+    const folded = (await edge(page).boundingBox())!;
+    await drag(page, 300, { release: false });
+    await expect.poll(() => railWidth(page)).toBe(300);
+    await page.keyboard.press("ControlOrMeta+b");
+    await page.mouse.move(20, folded.y + folded.height / 2, { steps: 12 });
+    await page.mouse.up();
+    expect(await railWidth(page)).toBe(72);
+    await expect(rail(page)).toHaveAttribute("data-width", "pictures");
+    await page.keyboard.press("ControlOrMeta+b");
+    await expect.poll(() => railWidth(page)).toBe(344);
+    expect(await kept(page)).toBe("344");
+    await expect(rail(page)).not.toHaveAttribute("data-width");
+  });
 });
 
 test.describe("the sidebar's width, phone", () => {
