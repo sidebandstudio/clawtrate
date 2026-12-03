@@ -130,22 +130,17 @@ const TASK: Task = {
 const OTHER: Task = { ...TASK, key: "agent:otto:backups", title: "Backups" };
 
 // The gateway's answers, in the shapes core's tests read (packages/core/test/composer-menus.test.ts).
-const library = (selections: unknown[]) => ({
+const moon = {
+  skillId: "e65dd9b1",
+  revision: "0123456789abcdef",
+  slug: "moon-phase",
+  name: "s_moon_phas_e65dd9b1",
+  ownerProfileId: "gateway-owner",
+  enabled: true,
+};
+const library = (selections: unknown[], attachable: unknown[] = []) => ({
   profileId: "gateway-owner",
-  session: {
-    selections,
-    // Saved after the task started: the desktop offers to attach it; the phone leaves it out.
-    attachable: [
-      {
-        skillId: "e65dd9b1",
-        revision: "0123456789abcdef",
-        slug: "moon-phase",
-        name: "s_moon_phas_e65dd9b1",
-        ownerProfileId: "gateway-owner",
-        enabled: true,
-      },
-    ],
-  },
+  session: { selections, attachable },
 });
 const tide = {
   skillId: "5ace502a",
@@ -305,7 +300,7 @@ const menuReads = (drawn: Drawn) =>
   drawn.commands.filter((command) => command.type === "readComposerMenu");
 
 describe('the "/" menu on iPhone (F-071)', () => {
-  it("at the start of a task's message lists its skills and commands from core's read, tagged as on the desktop and filtered as typed, never one to attach; elsewhere, or with a chip, it doesn't open", async () => {
+  it("at the start of a task's message lists its skills and commands from core's read, tagged as on the desktop and filtered as typed; elsewhere, or with a chip, it doesn't open", async () => {
     const { client, gateway } = await openTask();
     lists(gateway);
     const drawn = await draw(client);
@@ -331,12 +326,266 @@ describe('the "/" menu on iPhone (F-071)', () => {
     client.stop();
   });
 
-  it("is read with the phone's own client, which is given no skill to attach, so none takes a place among the rows", async () => {
+  it("F-071: choosing a personal skill saved later attaches it, Undo removes only that selection, and Send uses the confirmed command", async () => {
     const { client, gateway } = await openTask({ client: PHONE_CLIENT });
     lists(gateway);
-    const read = await client.readComposerMenu(KEY, "/");
-    expect(read.filter((row) => row.attach)).toEqual([]);
-    expect(read.map((row) => row.insert)).toContain("/status");
+    const team = {
+      ...tide,
+      skillId: "team",
+      name: "s_team",
+      slug: "team-tide",
+      ownerProfileId: "another",
+    };
+    const existing = [tide, team];
+    const confirmed = { ...moon, name: "s_moon_confirmed" };
+    let selected: Array<typeof moon> = [...existing];
+    gateway.handlers["skills.library.list"] = () =>
+      library(selected, selected.includes(confirmed) ? [] : [moon]);
+    gateway.handlers["skills.library.activate"] = (params) => {
+      const { action, skillId, revision } = params as {
+        action: string;
+        skillId: string;
+        revision?: string;
+      };
+      expect(skillId).toBe(moon.skillId);
+      if (action === "attach") {
+        expect(revision).toBe(moon.revision);
+        selected = [...selected, confirmed];
+      } else selected = selected.filter((s) => s.skillId !== skillId);
+      return { selections: selected };
+    };
+    const drawn = await draw(client);
+    await focus(drawn);
+    await typeAt(drawn, "/");
+    await flush();
+    const label = "moon-phase, Your skill";
+    expect(rows(drawn)).toEqual([
+      SLASH_ROWS[0],
+      "team-tide, Team skill, " + tide.description,
+      label,
+      ...SLASH_ROWS.slice(1),
+    ]);
+    await choose(drawn, label);
+    await flush();
+    expect(chip(drawn)).toBe("Your skill, moon-phase");
+    expect(textOf(one(drawn, "skill-line"))).toBe("Attached moon-phase to this task.");
+    expect(selected).toEqual([...existing, confirmed]);
+    // Removing the chip leaves the skill on the task. Undo keeps a different chip and its words.
+    await press(one(drawn, "token-chip-remove"));
+    expect(gateway.calls("skills.library.activate")).toHaveLength(1);
+    await typeAt(drawn, "/stat");
+    await flush();
+    await choose(drawn, SLASH_ROWS[2]!);
+    await typeAt(drawn, "for tonight");
+    await press(one(drawn, "skill-undo"));
+    await flush();
+    expect(selected).toEqual(existing);
+    expect(textOf(one(drawn, "skill-line"))).toBe("Detached moon-phase from this task.");
+    expect(chip(drawn)).toBe("Command, /status");
+    expect(field(drawn).props.value).toBe("for tonight");
+    await press(one(drawn, "token-chip-remove"));
+    await typeAt(drawn, "/moon");
+    await flush();
+    await choose(drawn, label);
+    await flush();
+    await typeAt(drawn, "for tonight");
+    await press(one(drawn, "send"));
+    await act(() => until(() => sentTexts(gateway).length === 1));
+    expect(sentTexts(gateway)).toEqual(["/skill s_moon_confirmed for tonight"]);
+    expect(selected).toEqual([...existing, confirmed]);
+    client.stop();
+  });
+
+  it("F-071: a read-only phone receives only selected skills and never starts an attachment or scope request", async () => {
+    const { client, gateway } = await openTask({ client: PHONE_CLIENT, held: ["operator.read"] });
+    lists(gateway);
+    gateway.handlers["skills.library.list"] = () => library([tide], [moon]);
+    const drawn = await draw(client);
+    expect(all(drawn, "composer-field")).toEqual([]);
+    expect((await client.readComposerMenu(KEY, "/")).filter((row) => row.attach)).toEqual([]);
+    expect(gateway.calls("skills.library.activate")).toEqual([]);
+    expect(gateway.calls("device.scopes.requestUpgrade")).toEqual([]);
+    client.stop();
+  });
+
+  async function pendingSelection(redact = (value: string) => value) {
+    const { client, gateway } = await openTask({ client: PHONE_CLIENT });
+    lists(gateway);
+    gateway.handlers["skills.library.list"] = () => library([tide], [moon]);
+    const answer = deferred<unknown>();
+    gateway.handlers["skills.library.activate"] = () => answer.promise;
+    const drawn = await draw(client, { redact });
+    await focus(drawn);
+    await typeAt(drawn, "/moon");
+    await flush();
+    await choose(drawn, "moon-phase, Your skill");
+    await act(() => until(() => gateway.calls("skills.library.activate").length === 1));
+    return { drawn, answer, client, gateway, key: draftKey(client.state.connection, KEY) };
+  }
+
+  it("F-071: a pending choice cannot send or enter storage, and removing its chip lets another choice and new words survive the answer", async () => {
+    const { drawn, answer, client, gateway, key } = await pendingSelection();
+    expect(chip(drawn)).toBe("Your skill, moon-phase");
+    expect(drawn.drafts.chip(key)).toBeNull();
+    await typeAt(drawn, "while waiting");
+    expect(one(drawn, "send").props.disabled).toBe(true);
+    await press(one(drawn, "send"));
+    await act(async () =>
+      one(drawn, "send").props.onAccessibilityAction({ nativeEvent: { actionName: "new-task" } }),
+    );
+    expect(gateway.calls("chat.send")).toEqual([]);
+    expect(gateway.calls("sessions.create")).toEqual([]);
+    await press(one(drawn, "token-chip-remove"));
+    await typeAt(drawn, "/wea");
+    await flush();
+    await choose(drawn, SLASH_ROWS[1]!);
+    await typeAt(drawn, "tomorrow");
+    answer.resolve({ selections: [moon] });
+    await flush();
+    expect(chip(drawn)).toBe("Bot skill, /weather");
+    expect(field(drawn).props.value).toBe("tomorrow");
+    expect(textOf(one(drawn, "skill-line"))).toBe("Attached moon-phase to this task.");
+    expect(gateway.calls("skills.library.activate")).toHaveLength(1);
+    client.stop();
+  });
+
+  it("F-071: a second personal skill keeps its chip and Undo when the first reply arrives last", async () => {
+    const { drawn, answer, client, gateway } = await pendingSelection();
+    const later = { ...tide, slug: "tide", name: "s_tide" };
+    gateway.handlers["skills.library.list"] = () => library([], [moon, later]);
+    gateway.handlers["skills.library.activate"] = (params) => {
+      const { action, skillId } = params as { action: string; skillId: string };
+      expect(skillId).toBe(later.skillId);
+      return { selections: action === "attach" ? [later] : [moon] };
+    };
+    await press(one(drawn, "token-chip-remove"));
+    await typeAt(drawn, "/tide");
+    await flush();
+    await choose(drawn, "tide, Your skill, " + tide.description);
+    await flush();
+    answer.resolve({ selections: [moon] });
+    await flush();
+    expect(chip(drawn)).toBe("Your skill, tide");
+    expect(textOf(one(drawn, "skill-line"))).toBe("Attached tide to this task.");
+    const undo = one(drawn, "skill-undo").props.onPress;
+    await act(async () => {
+      undo();
+      undo();
+    });
+    await flush();
+    expect(gateway.calls("skills.library.activate")).toEqual([
+      { sessionKey: KEY, action: "attach", skillId: moon.skillId, revision: moon.revision },
+      { sessionKey: KEY, action: "attach", skillId: later.skillId, revision: later.revision },
+      { sessionKey: KEY, action: "detach", skillId: later.skillId },
+    ]);
+    expect(chip(drawn)).toBeNull();
+    expect(textOf(one(drawn, "skill-line"))).toBe("Detached tide from this task.");
+    client.stop();
+  });
+
+  it.each(["task", "gateway", "hello", "grant"] as const)(
+    "F-071: an attachment answer after a change of %s cannot install a chip or offer Undo",
+    async (change) => {
+      const { drawn, answer, client, key } = await pendingSelection();
+      await typeAt(drawn, "my notes");
+      if (change === "task") {
+        client.openSession(OTHER.key);
+        await drawn.update({ task: OTHER });
+      } else {
+        await drawn.update({
+          state: (s) => ({
+            ...s,
+            connection: {
+              ...s.connection,
+              ...(change === "gateway"
+                ? { gatewayId: "another" }
+                : change === "hello"
+                  ? { hello: s.connection.hello + 1 }
+                  : { canWrite: false }),
+            },
+          }),
+        });
+      }
+      await drawn.update({});
+      answer.resolve({ selections: [moon] });
+      await flush();
+      expect(drawn.drafts.get(key)).toBe("my notes");
+      expect(drawn.drafts.chip(key)).toBeNull();
+      expect(all(drawn, "skill-line")).toEqual([]);
+      expect(all(drawn, "skill-undo")).toEqual([]);
+      client.stop();
+    },
+  );
+
+  it("F-071: returning to the same task after a new grant cannot reuse the previous Undo", async () => {
+    const { drawn, answer, gateway, client } = await pendingSelection();
+    answer.resolve({ selections: [moon] });
+    await flush();
+    const undo = one(drawn, "skill-undo").props.onPress;
+    await drawn.update({
+      state: (s) => ({ ...s, connection: { ...s.connection, canWrite: false } }),
+    });
+    await drawn.update({});
+    await act(async () => undo());
+    expect(all(drawn, "skill-undo")).toEqual([]);
+    expect(gateway.calls("skills.library.activate")).toHaveLength(1);
+    expect(chip(drawn)).toBe("Your skill, moon-phase");
+    client.stop();
+  });
+
+  it("F-071: a refusal never leaves a sendable skill or Undo", async () => {
+    const { drawn, answer, client } = await pendingSelection((v) =>
+      v.replaceAll("held-secret", "•••"),
+    );
+    answer.reject(new Error("Refused held-secret"));
+    await flush();
+    expect(chip(drawn)).toBeNull();
+    expect(all(drawn, "skill-undo")).toEqual([]);
+    expect(textOf(one(drawn, "skill-line"))).toContain("Refused •••");
+    expect(native.announced.join(" ")).not.toContain("held-secret");
+    client.stop();
+  });
+
+  it("F-071: a refused Undo keeps the selection and allows a retry, without restoring a chip the person replaced", async () => {
+    const { drawn, answer, gateway, client } = await pendingSelection();
+    answer.resolve({ selections: [moon] });
+    await flush();
+    const refused = deferred<unknown>();
+    gateway.handlers["skills.library.activate"] = () => refused.promise;
+    await press(one(drawn, "skill-undo"));
+    await act(() => until(() => gateway.calls("skills.library.activate").length === 2));
+    expect(chip(drawn)).toBe("Your skill, moon-phase");
+    expect(one(drawn, "send").props.disabled).toBe(true);
+    await press(one(drawn, "token-chip-remove"));
+    expect(textOf(one(drawn, "skill-line"))).toBe("Detaching moon-phase from this task…");
+    await typeAt(drawn, "/stat");
+    await flush();
+    await choose(drawn, SLASH_ROWS[2]!);
+    refused.resolve({ selections: [moon] });
+    await flush();
+    expect(textOf(one(drawn, "skill-line"))).toContain(
+      "The gateway's answer still lists the skill on this task.",
+    );
+    expect(chip(drawn)).toBe("Command, /status");
+    gateway.handlers["skills.library.activate"] = () => ({ selections: [] });
+    await press(one(drawn, "skill-undo"));
+    await flush();
+    expect(chip(drawn)).toBe("Command, /status");
+    expect(textOf(one(drawn, "skill-line"))).toBe("Detached moon-phase from this task.");
+    client.stop();
+  });
+
+  it("F-071: a credential in the confirmed command cannot enter the chip or its send; the confirmed selection can still be undone", async () => {
+    const { drawn, answer, client, key } = await pendingSelection((v) =>
+      v.replaceAll("held-secret", "•••"),
+    );
+    answer.resolve({ selections: [{ ...moon, name: "s_held-secret" }] });
+    await flush();
+    expect(drawn.drafts.chip(key)).toBeNull();
+    expect(chip(drawn)).toBeNull();
+    expect(all(drawn, "skill-undo")).toHaveLength(1);
+    expect(textOf(one(drawn, "skill-line"))).not.toContain("held-secret");
+    expect(native.announced.join(" ")).not.toContain("held-secret");
     client.stop();
   });
 

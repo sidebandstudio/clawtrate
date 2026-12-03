@@ -1,11 +1,8 @@
 // The composer's "/" and "@" menus on iPhone (F-071, F-070): core reads the rows (`slashRows`,
 // `mentionRows` through `readComposerMenu`) and the desktop's rules say what opens a menu, which
 // rows match and what a choice leaves (`packages/ui/src/menu-rows.ts`). Here is only what the
-// phone adds: a row the desktop offers to attach to the task first is left out, since attaching
-// and its Undo are the desktop composer's own (core lists none for the phone, `attachesSkills`,
-// so none takes a place among its rows); a bot's name too long to insert whole, left out as core
-// leaves out such a routine's; a credential this device holds, scrubbed from what a row and the
-// chip show and say, before rows are matched or counted; the list's height; and what VoiceOver
+// phone adds: a bot's name too long to insert whole is left out, and credentials held on this
+// device are scrubbed before matching or counting rows. It also sets the list height and what VoiceOver
 // hears. Pure, so the unit tests cover it.
 
 import { MAX_INSERT_CHARS, type MenuRow } from "@clawtrate/core";
@@ -51,7 +48,12 @@ export function shownRows(
     .flatMap((row) => {
       const clean = scrubbedRow(row, redact);
       const whole = row.insert.length <= MAX_INSERT_CHARS;
-      return clean.insert === row.insert && !row.attach && whole ? [clean] : [];
+      const safeAttach =
+        !row.attach ||
+        [row.attach.skillId, row.attach.revision].every(
+          (value) => scrubText(value, redact) === value,
+        );
+      return clean.insert === row.insert && safeAttach && whole ? [clean] : [];
     })
     .filter((row) => matches(row, query))
     .slice(0, MAX_SHOWN);
