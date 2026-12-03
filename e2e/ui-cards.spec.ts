@@ -902,15 +902,18 @@ test.describe("tool-server calls on a real gateway", () => {
   };
 
   test("F-132 F-133 F-138: a send to T3 Code's own tool is a Messaged T3 Code card with what was sent and what came back; its link opens only when chosen", async () => {
-    // The task is open before the send, so the card is drawn from the call's live events: only
-    // they carry the result's own `details.mcpTool`, which history keeps for no tool-server call.
-    const t = await clientTask("clawtrate-main-bot", "t3-send");
-    await clients.plain.terminal(String((await clients.plain.send(t.key, "#text")).runId));
-    await openTask(page, "Juniper", t.title);
+    // Sent from the host's own device, as a person's message is: the gateway sends a run's tool
+    // events with the result's own `details.mcpTool` to the connection that started it, and
+    // history keeps no `details` for a tool-server call.
+    const t = await hostTask("clawtrate-main-bot", "T3 send", "#t3-send");
     const outbound = linkRequests(page);
     await page.context().route(`${T3_LINK_BASE}**`, (route) => route.abort());
     try {
-      await clients.plain.terminal(String((await clients.plain.send(t.key, "#t3-send")).runId));
+      await openTask(page, "Juniper", t.title);
+      await expect(transcript(page)).toContainText(
+        `T3 Code took it (queued): ${t3Link(T3_THREADS[0])}`,
+        { timeout: 30_000 },
+      );
       const messaged = card(page, "t3-card");
       await expect(messaged).toHaveCount(1);
       // Folded: the mark, "T3 Code", the first line sent and the call's state.
