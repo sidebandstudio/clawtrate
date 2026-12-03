@@ -11,7 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { JOB_ROW, JobRow } from "../src/bots/JobRow.tsx";
-import { settlement } from "../src/bots/settings-request.ts";
+import { JOB_FIELD, settlement } from "../src/bots/settings-request.ts";
 import {
   askWords,
   canChangeJob,
@@ -148,6 +148,12 @@ describe("F-627: the job in Settings, for every bot", () => {
       press: true,
     });
     expect(settlement(request, "otto", () => "usable")).toBeNull();
+    // The field already open: focused, never pressed again (#1647).
+    expect(
+      settlement(request, "pip", (s) =>
+        s === JOB_FIELD || s === "[data-bs-job]" ? "usable" : null,
+      ),
+    ).toEqual({ focus: JOB_FIELD, press: false });
   });
 
   it("F-627: Change model opens the model menu, and Change account the Change account page; each where it can", () => {

@@ -348,6 +348,18 @@ export function BotSettings({
     settleBotSettingsRequest(request);
     if (done.focus) (done.press ? pressIn : focusIn)(done.focus);
   });
+  // What settles a request can be drawn by a part of the page on its own (the job's row, once its
+  // read comes back), with no render of this page after it: while a request waits here, a change
+  // in the page draws it again, so it is checked again (#1647).
+  const [, setRedrawn] = useState(0);
+  const waiting = request !== null && request.seq === requestShown && request.botId === bot.id;
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!waiting || !root || typeof MutationObserver === "undefined") return;
+    const observer = new MutationObserver(() => setRedrawn((n) => n + 1));
+    observer.observe(root, { subtree: true, childList: true, attributes: true });
+    return () => observer.disconnect();
+  }, [waiting, view]);
 
   // The evidence: read when the Account page opens, every 4 seconds while it
   // is open after the lock command was copied, every 30 seconds otherwise.

@@ -151,6 +151,27 @@ test.describe("one press opens what it names, phone", () => {
     });
 });
 
+test.describe("a request while its part is open", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("F-627: Set what it's for with the job's field still open focuses it, and presses nothing", async ({
+    page,
+  }) => {
+    await openFixture(page, `${NO_JOB}&${MARLOW}&panel=open&tab=settings`, "dark");
+    await page
+      .getByTestId("bot-job")
+      .getByRole("button", { name: /^What it's for/ })
+      .click();
+    const field = page.getByRole("textbox", { name: "What Marlow is for" });
+    // Saved empty, it stays open with why under it, and leaving it doesn't close it.
+    await field.press("Enter");
+    await expect(page.getByTestId("bot-job-field").getByRole("alert")).toBeVisible();
+    await page.getByTestId("job-line").getByRole("button", { name: "Set what it's for" }).click();
+    await expect(field).toBeFocused();
+    await expect(page.getByTestId("bot-job-field").getByRole("alert")).toBeVisible();
+  });
+});
+
 test.describe("where the job can't be changed", () => {
   test.use(contextFor(WIDE, "dark"));
 

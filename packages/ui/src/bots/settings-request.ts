@@ -22,6 +22,9 @@ export function requestBotSettings(botId: string, part: BotSettingsPart): void {
   for (const listener of listeners) listener();
 }
 
+/** The job's field, open (`JobRow.tsx`). */
+export const JOB_FIELD = '[data-testid="bot-job-field"] input';
+
 /** What a control on the settings page is, for a request: there and usable, there and disabled. */
 export type ControlState = "usable" | "disabled" | null;
 
@@ -41,8 +44,11 @@ export function settlement(
 ): { focus: string | null; press: boolean } | null {
   if (request.botId !== botId) return null;
   const usable = (selector: string) => (control(selector) === "usable" ? selector : null);
-  // What the bot is for, on the first page (#1444): its row, once it is drawn, pressed open.
+  // What the bot is for, on the first page (#1444): its row, once it is drawn, pressed open; its
+  // field already open is focused, never pressed.
   if (request.part === "job") {
+    const field = usable(JOB_FIELD);
+    if (field) return { focus: field, press: false };
     const row = control("[data-bs-job]");
     if (row === null) return null;
     return row === "usable"
