@@ -874,7 +874,7 @@ describe("the iOS app", () => {
       ...anotherGateway(),
       ...typeAddress(echo.url, env.token),
       waitFor(
-        { id: "connect-error-message", text: `.*${lit('"token":"[credential]"')}.*` },
+        { id: "connect-error-message", text: `.*${lit('"token":[removed]')}.*` }, // The refusal shows the marker unquoted.
         90_000,
       ),
       notSee(`.*${lit(env.token)}.*`),
