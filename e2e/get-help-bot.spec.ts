@@ -137,7 +137,7 @@ for (const [status, model, failing, signIn, attempt] of [
     await admin!.request("config.patch", {
       raw: JSON.stringify({
         agents: {
-          entries: { [botId]: { model: { primary: `acme/dev-1@${account}`, fallbacks: [] } } },
+          entries: { [botId]: { model: { primary: model, fallbacks: [] } } },
         },
       }),
       baseHash: read.hash,
