@@ -6383,7 +6383,7 @@ describe("the iOS app", () => {
     const history = (sessionKey: string) =>
       reader.request<{
         inFlightRun?: { runId: string };
-        messages: { role: string; content: unknown }[];
+        messages: { role: string; content: unknown; __openclaw?: { runId?: string } }[];
       }>("chat.history", { sessionKey, limit: 40 });
     const inFlight = () =>
       Promise.all(tasks.map(async ({ key }) => (await history(key)).inFlightRun?.runId));
@@ -6459,13 +6459,17 @@ describe("the iOS app", () => {
         if (h.inFlightRun) return null;
         const turns = h.messages
           .filter((m) => m.role === "user" || m.role === "assistant")
-          .map((m) => ({ role: m.role, text: contentText(m.content) }));
+          .map((m) => ({ role: m.role, text: contentText(m.content), runId: m.__openclaw?.runId }));
         return turns.some((m) => m.role === "assistant") ? turns : null;
       });
+      const runId = sends.find((send) => send.key === task.key)!.runId;
       expect(rows).toEqual([
-        { role: "user", text: task.message },
-        { role: "assistant", text: task.reply },
+        expect.objectContaining({ role: "user", text: task.message }),
+        { role: "assistant", text: task.reply, runId },
       ]);
+      await annotate(
+        `Read back ${task.key}: one user row, "${task.message}", and one assistant row from run ${runId}, "${task.reply}".`,
+      );
       await steps("parallel-back", [
         tap({ id: "back", text: "Back to Marlow's tasks" }),
         waitFor(task.row),
