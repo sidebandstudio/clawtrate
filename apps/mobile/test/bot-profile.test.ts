@@ -4,6 +4,7 @@ import {
   ClawtrateClient,
   createBridgeSession,
   gatewayStamp,
+  halfWords,
   type BridgeCommand,
   type ClawtrateState,
 } from "@clawtrate/core";
@@ -539,7 +540,7 @@ it("F-034 F-627: the profile restores its draft only after the same bot and job 
   }
 });
 
-it("F-038: the profile shows a confirmed rename's recording warning only for the current name and gateway", async () => {
+it("F-038: the profile shows confirmed and unfinished rename warnings for the current name and gateway", async () => {
   const { client, open } = fixture();
   let view: ReactTestRenderer | undefined;
   try {
@@ -594,10 +595,21 @@ it("F-038: the profile shows a confirmed rename's recording warning only for the
         (n) => typeof n.type === "string" && n.props.testID === "profile-rename-warning",
       );
     expect(warnings()[0]?.props.children).toBe(line.error);
+    const partial = {
+      ...line,
+      from: bot.name,
+      to: "Maple",
+      status: "failed",
+      error: halfWords("Maple", bot.name, "rename"),
+    } as const;
+    await act(async () => view!.update(draw([partial])));
+    expect(warnings()[0]?.props.children).toBe(partial.error);
     for (const unrelated of [
       { ...line, to: "Other" },
       { ...line, stamp: { ...stamp, target: stamp.target + 1 } },
       { ...line, error: null },
+      { ...partial, from: "Other" },
+      { ...partial, stamp: { ...stamp, target: stamp.target + 1 } },
     ]) {
       await act(async () => view!.update(draw([unrelated])));
       expect(warnings()).toHaveLength(0);

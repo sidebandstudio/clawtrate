@@ -1020,6 +1020,7 @@ const nameRecordChange = object<NameRecordChange>()({
   file: ID,
   done: NUMBER,
   undone: NUMBER,
+  step: ENUM,
 });
 const updateRun = object<UpdateRunView>()({
   runId: ID,

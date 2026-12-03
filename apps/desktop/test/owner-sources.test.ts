@@ -31,6 +31,10 @@ const ALLOWED: Record<string, string> = {
     "static, the seven typed refusals of a device's pairing",
   "packages/core/src/diagnostics.ts:CHECKED_OPENCLAW_VERSIONS":
     "static, the OpenClaw versions this build was checked with",
+  "packages/core/src/bot-name-write.ts:GATEWAY_PLACEHOLDERS":
+    "static, the placeholder values the gateway ignores on an identity line",
+  "packages/core/src/bot-name-write.ts:IDENTITY_LABELS":
+    "static, the six labels the gateway reads as identity fields",
   "packages/core/src/bot-names.ts:PLACEHOLDERS": "static, the template's two name placeholders",
   "packages/core/src/bot-names.ts:QUIET_TOOLS":
     "static, the tools whose result is no outside content",
