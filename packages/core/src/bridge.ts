@@ -316,7 +316,7 @@ export type BridgeCommand =
   /** Read back an approval whose last decision was refused or got no answer. */
   | { type: "checkApproval"; key: string; approvalId: string }
   /** A history item whole, read again and not kept. */
-  | { type: "readHistoryItem"; key: string; itemId: string }
+  | { type: "readHistoryItem"; key: string; itemId: string; priority?: "low" }
   /**
    * The exact raw call and result behind a step card, read whole: available,
    * or not available yet when it was too long to keep and history does not
@@ -2487,6 +2487,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "readHistoryItem",
         key: sessionKey(command.key),
         itemId: id(command.itemId, "item id"),
+        ...(command.priority === "low" ? { priority: "low" } : {}),
       };
     case "retryCreation":
     case "dismissCreation":
@@ -3609,7 +3610,7 @@ class ViewerSession implements BridgeSession {
       case "checkApproval":
         return client.checkApproval(this.mine(command.key), command.approvalId);
       case "readHistoryItem":
-        return client.readHistoryItem(this.mine(command.key), command.itemId);
+        return client.readHistoryItem(this.mine(command.key), command.itemId, command.priority);
       case "retryCreation":
         return this.created(() => client.retryCreation(command.creationId, { owner }));
       case "dismissCreation":
