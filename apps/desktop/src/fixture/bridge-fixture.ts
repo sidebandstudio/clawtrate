@@ -4,6 +4,7 @@
 
 import { taskModelAnswer, withTaskModels } from "./task-model.ts";
 import { holdableTimers } from "./timers.ts";
+import { claudeCodeCommand } from "./claude-code.ts";
 import { fixtureRoutines, routineCommands, type RoutineParams } from "./routines.ts";
 import {
   applyApprovalResolved,
@@ -1347,6 +1348,12 @@ export function createFixtureBridge(
         ),
       });
       return;
+    }
+    // Claude Code on the gateway's Mac, and the bot's first reply through it (#1657).
+    const claude = claudeCodeCommand(command, () => state, set, accountParams.claude, Date.now());
+    if (claude !== undefined) {
+      sent.push(command);
+      return claude;
     }
     // New bot's first message: sent as any message is, on the gateway New bot was read on.
     if (command.type === "sendSetupMessage") {

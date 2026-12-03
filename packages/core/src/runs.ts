@@ -519,6 +519,11 @@ export type Run = {
   /** Latest preparation phase from `chat` status or `agent` run_status events. */
   phase: string | null;
   model: string | null;
+  /**
+   * The gateway's name for what answered the run, from its reply row (`provider`; `claude-cli`
+   * for the Claude Code runtime): its own evidence of the runtime. Null until a row names one.
+   */
+  provider: string | null;
   /** Reply text streaming right now. The durable transcript owns it after the run. */
   text: string;
   /** Which projection the text comes from. The map says a run's text arrives as one or the other. */
@@ -1333,6 +1338,7 @@ export function newRun(
     anchorItemId: null,
     phase: null,
     model: null,
+    provider: null,
     text: "",
     textSource: null,
     textItemId: null,
@@ -2753,7 +2759,12 @@ function applyLifecycle(run: Run, data: RawRecord, ts: number, ctx: EngineContex
       // and not placed beside a call is an earlier message's.
       const earlier = run.textItemId !== null && !textPlaced(run);
       return closeReasoning(
-        { ...run, model: str(data.model) ?? run.model, ...(earlier ? { textEarlier: true } : {}) },
+        {
+          ...run,
+          model: str(data.model) ?? run.model,
+          provider: str(data.provider) ?? run.provider,
+          ...(earlier ? { textEarlier: true } : {}),
+        },
         ctx,
         ts,
       );
@@ -3618,7 +3629,12 @@ export function runsFromHistory(
     if (message.role === "assistant") {
       lastAssistant.set(runId, message);
       lastAssistantItem.set(runId, historyItemId(message, index));
-      run = { ...run, model: str(message.model) ?? run.model, endedAt: at ?? run.endedAt };
+      run = {
+        ...run,
+        model: str(message.model) ?? run.model,
+        provider: str(message.provider) ?? run.provider,
+        endedAt: at ?? run.endedAt,
+      };
       // What tells a quiet answer from a turn that ended with none (#680).
       if (answeredNothing(message)) run = { ...run, unansweredInHistory: true };
       const content = Array.isArray(message.content) ? message.content : [];
@@ -4112,6 +4128,8 @@ export function mergeHistoryRuns(
           ? { anchorItemId: current.anchorItemId, anchorKeyed: true as const }
           : { anchorItemId: fromRun.anchorItemId }),
       model: current.model ?? fromRun.model,
+      // The gateway's own record of what answered wins over what a live event said.
+      provider: fromRun.provider ?? current.provider,
       // A live event that made the run may carry no start time; history's snapshot can (#842).
       ...(current.reportedStartAt === null &&
       current.snapshotStartAt === undefined &&

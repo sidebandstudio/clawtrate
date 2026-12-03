@@ -18,6 +18,9 @@
     - paragraph: Your bots run on these. Your gateway signs in and keeps each sign-in; Clawtrate never sees a password or keeps a sign-in.
     - heading "Couldn't load the gateway's accounts" [level=4]
     - button "Try again"
+    - list:
+      - listitem:
+        - button "Use an existing sign-in. Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits. Open.": Use an existing sign-in Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.
   - status
 - navigation "Bots":
   - button "Routines"
