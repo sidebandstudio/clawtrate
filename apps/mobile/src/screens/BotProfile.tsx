@@ -1,6 +1,8 @@
 import {
   INSTRUCTION_FILES,
   ROOT_MEMORY,
+  READ_SCOPE,
+  scopeSatisfied,
   sameStamp,
   type Bot,
   type ClawtrateState,
@@ -285,10 +287,10 @@ export function BotProfile({
   const name = clean(bot.name, bot.cut?.includes("name"));
   const label = bot.theme ? clean(bot.theme, bot.cut?.includes("theme")) : null;
   const model = bot.model ? clean(bot.model, bot.cut?.includes("model")) : null;
+  const roster = botListStamp(state.connection, state.discovery);
+  const jobScope = roster && scopeSatisfied(state.connection.scopes, READ_SCOPE) ? scope : null;
   const identityStamp =
-    visible && detail === null && scope !== null && state.connection.canAdmin
-      ? botListStamp(state.connection, state.discovery)
-      : null;
+    visible && detail === null && scope !== null && state.connection.canAdmin ? roster : null;
   const renameWarning = state.botNames?.find(
     (line) =>
       line.botId === bot.id &&
@@ -359,10 +361,11 @@ export function BotProfile({
                 )}
               </View>
               <BotJob
-                key={scope}
+                key={JSON.stringify([stamp.target, stamp.gatewayId, bot.id])}
+                active={visible && detail === null}
                 bot={bot}
                 connection={state.connection}
-                scope={scope}
+                scope={jobScope}
                 load={() =>
                   ask("job", async () => {
                     const result = await send({ type: "readBotJob", botId: bot.id });
