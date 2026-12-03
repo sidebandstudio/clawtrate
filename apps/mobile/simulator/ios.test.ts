@@ -2141,7 +2141,9 @@ describe("the iOS app", () => {
     ).toEqual(INTERACTIVE);
   });
 
-  it("F-519: on iPhone, on a read-only connection, chats from Discord and Slack stay out of Home and the bot's task list until Settings, Conversation shows them, at once and without reconnecting; the main conversation stays, and the choice is kept when the app opens again", async () => {
+  it("F-519: on iPhone, on a read-only connection, chats from Discord and Slack stay out of Home and the bot's task list until Settings, Conversation shows them, at once and without reconnecting; the main conversation stays, and the choice is kept when the app opens again", async ({
+    annotate,
+  }) => {
     // A bot of the check's own, given chats as Discord and Slack would, as the desktop's
     // check does: an admin `chat.send` may name the channel a turn came from, and with
     // `deliver: false` nothing is sent anywhere. The main task gets a Telegram turn too,
@@ -2175,22 +2177,19 @@ describe("the iOS app", () => {
       discord: `agent:${bot}:discord:channel:1234567890`,
       slack: `agent:${bot}:slack:direct:u0123`,
     };
-    type Row = {
-      key: string;
-      updatedAt?: number;
-      lastMessagePreview?: string;
-      channel?: string;
-      isMain?: boolean;
-      hasActiveRun?: boolean;
-    };
-    const rows = async () =>
+    const reader = await operator("Clawtrate channel chats reader", ["operator.read"]);
+    onTestFinished(() => reader.close());
+    expect(reader.grantedScopes).toEqual(["operator.read"]);
+    type Row = SessionRow & { channel?: string; unread?: boolean };
+    const rows = async (sortBy: "lastInteractionAt" | "updatedAt") =>
       (
-        await admin.request<{ sessions?: Row[] }>("sessions.list", {
+        await reader.request<{ sessions: Row[] }>("sessions.list", {
           agentId: bot,
           limit: 50,
           includeLastMessage: true,
+          sortBy,
         })
-      ).sessions ?? [];
+      ).sessions;
     /** A turn in a task, from a channel when one is named, and the end of its run. */
     const turn = async (sessionKey: string, text: string, channel?: { id: string; to: string }) => {
       await admin.send(sessionKey, text, {
@@ -2200,8 +2199,8 @@ describe("the iOS app", () => {
       await until(
         `the turn in ${sessionKey} to end`,
         async () => {
-          const row = (await rows()).find((each) => each.key === sessionKey);
-          return Boolean(row?.lastMessagePreview) && row?.hasActiveRun !== true;
+          const row = (await rows("lastInteractionAt")).find((each) => each.key === sessionKey);
+          return row?.status === "done" && row.hasActiveRun !== true && row.lastMessagePreview;
         },
         180_000,
       );
@@ -2215,27 +2214,34 @@ describe("the iOS app", () => {
     });
     await turn(key.slack, `Quick question ${stamp}`, { id: "slack", to: "user:U0123" });
     // Only the Discord chat is unread, so an unread mark can only come from it.
-    for (const each of [key.main, key.native, key.slack])
+    for (const each of Object.values(key))
       await admin.request("sessions.patch", { key: each, unread: false });
+    // The gateway timestamps edits in milliseconds. Give the unread edit its own tick.
+    const lastReadAt = (await rows("updatedAt"))[0]!.updatedAt!;
+    expect(lastReadAt).toBeTypeOf("number");
+    await pause(Math.max(0, lastReadAt + 1 - Date.now()));
     await admin.request("sessions.patch", { key: key.discord, unread: true });
-    const listed = await rows();
-    expect(listed.find((row) => row.key === key.discord)?.channel).toBe("discord");
-    expect(listed.find((row) => row.key === key.slack)?.channel).toBe("slack");
-    expect(listed.find((row) => row.key === key.main)).toMatchObject({
-      isMain: true,
-      channel: "telegram",
-    });
-    /** Home's line for the bot: the preview of the newest of these tasks. */
-    const previewOf = (keys: string[]) => {
-      const newest = listed
-        .filter((row) => keys.includes(row.key))
-        .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0];
-      return plainPreview(newest?.lastMessagePreview ?? null)!;
-    };
-    const own = previewOf([key.main, key.native]);
-    const all = previewOf(Object.values(key));
-    expect(all).not.toBe(own);
-    const { agents } = await admin.request<{
+    const listed = await rows("lastInteractionAt");
+    expect(listed.map((row) => row.key)).toEqual([key.slack, key.discord, key.native, key.main]);
+    expect(listed.filter((row) => row.unread).map((row) => row.key)).toEqual([key.discord]);
+    const [slack, discord, native, main] = listed;
+    expect(slack!.channel).toBe("slack");
+    expect(discord!.channel).toBe("discord");
+    expect(main).toMatchObject({ isMain: true, channel: "telegram" });
+    expect(slack!.lastInteractionAt).toBeGreaterThan(discord!.lastInteractionAt!);
+    expect(native!.lastInteractionAt).toBeGreaterThan(main!.lastInteractionAt!);
+    const [latestEdit, nextEdit] = await rows("updatedAt");
+    expect(latestEdit!.key).toBe(key.discord);
+    expect(latestEdit!.updatedAt).toBeGreaterThan(nextEdit!.updatedAt!);
+    const nativePreview = plainPreview(native!.lastMessagePreview ?? null)!;
+    const slackPreview = plainPreview(slack!.lastMessagePreview ?? null)!;
+    expect(nativePreview).toContain(`A note of its own ${stamp}`);
+    expect(slackPreview).toContain(`Quick question ${stamp}`);
+    expect(discord!.lastMessagePreview).toContain(`Status in the server ${stamp}`);
+    await annotate(
+      `Read-only operator: Slack replied at ${slack!.lastInteractionAt}, Discord at ${discord!.lastInteractionAt}. Discord's unread edit at ${latestEdit!.updatedAt} was the latest update.`,
+    );
+    const { agents } = await reader.request<{
       agents: Array<{ id: string; identity?: { theme?: string } }>;
     }>("agents.list", {});
     const theme = agents.find((agent) => agent.id === bot)?.identity?.theme;
@@ -2246,7 +2252,7 @@ describe("the iOS app", () => {
 
     const hidden: Step[] = [
       waitFor({ id: `bot-${bot}`, text: spoken(1, false) }, 60_000),
-      see({ id: `bot-preview-${bot}`, text: lit(own) }),
+      see({ id: `bot-preview-${bot}`, text: lit(nativePreview) }),
       ...openBotTasks(bot),
       waitFor({ id: `bot-tasks-${bot}` }, 20_000),
       notSee(task(key.main)),
@@ -2258,7 +2264,7 @@ describe("the iOS app", () => {
     ];
     const shown: Step[] = [
       waitFor({ id: `bot-${bot}`, text: spoken(3, true) }, 60_000),
-      see({ id: `bot-preview-${bot}`, text: lit(all) }),
+      see({ id: `bot-preview-${bot}`, text: lit(slackPreview) }),
       ...openBotTasks(bot),
       waitFor({ id: `bot-tasks-${bot}` }, 20_000),
       waitFor({ ...task(key.discord), text: "Discord chat.*" }),
