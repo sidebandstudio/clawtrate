@@ -6144,7 +6144,7 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-119 F-121 F-122 F-123 F-124 F-125 F-440: on iPhone, a bot's message to another bot is its Messaged card with the recipient, the message's first line and Replied; touch and hold copies the message, a tap opens it to the message and the reply, and Open in goes to the recipient's Message from card, from where Back returns to the card still open, as the phone does when that task is deleted on the gateway", async ({
+  it("F-119 F-121 F-122 F-123 F-124 F-125 F-440: on iPhone, a Messaged card opens to the exchange and collapses in place; touch and hold copies the message, and after reopening, Back from the recipient's task or its deletion returns to the open card", async ({
     annotate,
   }) => {
     await firstRun("pip", annotate);
@@ -6153,10 +6153,12 @@ describe("the iOS app", () => {
     // The task of Marlow's the message goes to: one the gateway can delete, as it can't a main task.
     const there = await gatewayTask("marlow", "Messaged here");
     // Pip messages it, and Marlow replies in the same call (the scripted model's `#message`).
-    const card = {
-      id: "messaged-toggle",
-      text: "Messaged Marlow: #reply Could you look over the plan\\? Replied\\.",
-    };
+    const sent = "#reply Could you look over the plan?";
+    const reply = "Happy to help. The plan looks sound; I would leave half an hour earlier.";
+    const card = { id: "messaged-toggle", text: lit(`Messaged Marlow: ${sent} Replied.`) };
+    const body = { id: "messaged-body" };
+    const sentText = { id: "messaged-sent", text: lit(sent) };
+    const replyText = { id: "messaged-reply", text: lit(reply) };
     try {
       await gatewayCall("chat.send", {
         sessionKey: key,
@@ -6172,15 +6174,38 @@ describe("the iOS app", () => {
         // As long as a `#message` run may take: `SAME_CALL_RUN_MS` in tools/dev-gateway's scenarios.
         300_000,
       );
+      // Leave more transcript below the exchange than fits on screen, so a jump to the end is visible.
+      await inject(
+        key,
+        Array.from({ length: 20 }, (_, i) => `Stop ${i + 1} on the route.`).join("\n\n"),
+      );
       await steps("messaged-card", [
         ...openBotTasks("pip"),
         waitFor({ id: `task-${lit(key)}` }, 60_000),
         tap({ id: `task-${lit(key)}` }),
+        // History can arrive after the chat opens. Start the search above the card, even if
+        // the phone is already showing the later route note at the bottom.
+        waitFor({ id: "turn-bot" }, 60_000),
+        scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+        still,
         scrollTo(card, "DOWN", TRANSCRIPT_SCROLL_MS),
         still,
-        notSee({ id: "messaged-body" }),
+        see({ id: "jump-to-latest" }),
+        notSee(body),
       ]);
+      // The user's directive above the toggle and Pip's final answer below it are transcript
+      // anchors. Maestro reads their bounds in screen points, including any scroll offset.
+      const box = (shown: Awaited<ReturnType<typeof layout>>, id: string) => {
+        // iOS can expose both a paragraph and its nested text with the same label and frame.
+        const first = shown.get(id)?.[0];
+        expect(first, id).toBeDefined();
+        return first!;
+      };
+      const answer = "Marlow replied:";
+      const closed = await layout(answer);
       await shoot("messaged-closed");
+      expect(box(closed, "turn-user").y2).toBeLessThanOrEqual(box(closed, card.id).y1);
+      expect(box(closed, card.id).y2).toBeLessThanOrEqual(box(closed, answer).y1);
       // F-440: a placeholder, read back first, makes a Copy that did nothing fail the check.
       setPasteboard("Clawtrate messaged check: before Copy message");
       expect(pasteboard()).toBe("Clawtrate messaged check: before Copy message");
@@ -6191,15 +6216,32 @@ describe("the iOS app", () => {
         tap("Copy message"),
         waitGone("Copy message", 10_000),
       ]);
-      expect(pasteboard()).toBe("#reply Could you look over the plan?");
-      await steps("messaged-open", [
-        tap(card),
-        waitFor({ id: "messaged-reply" }, 10_000),
-        see({ id: "messaged-sent" }),
-        scrollTo({ id: "messaged-open" }, "DOWN"),
-      ]);
+      expect(pasteboard()).toBe(sent);
+      await steps("messaged-open", [tap(card), waitFor(replyText, 10_000), see(sentText), still]);
+      const open = await layout();
       await shoot("messaged-open");
+      for (const id of ["turn-user", card.id]) expect(box(open, id)).toEqual(box(closed, id));
+      // No scroll or navigation between these taps: compare the same three native elements.
+      await steps("messaged-reclose", [
+        tap(card),
+        waitGone(body, 10_000),
+        notSee(sentText),
+        notSee(replyText),
+        see(card),
+        still,
+      ]);
+      const reclosed = await layout(answer);
+      await shoot("messaged-reclosed");
+      for (const id of ["turn-user", card.id, answer])
+        expect(box(reclosed, id)).toEqual(box(closed, id));
+      await annotate(
+        `After collapse, the prompt, Messaged row and answer returned to y = ${["turn-user", card.id, answer].map((id) => box(reclosed, id).y1).join(", ")} points.`,
+      );
       await steps("messaged-recipient", [
+        tap(card),
+        waitFor(replyText, 10_000),
+        see(sentText),
+        scrollTo({ id: "messaged-open" }, "DOWN"),
         tap({ id: "messaged-open" }),
         // Marlow's task, at the Message from Pip card of the run this message started, open.
         waitFor({ id: "messaged-toggle", text: "Message from Pip: .*" }, 60_000),
