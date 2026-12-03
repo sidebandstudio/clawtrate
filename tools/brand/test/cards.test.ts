@@ -5,7 +5,7 @@ import { CARDS, SITE_CARD_URL } from "../src/make-cards.ts";
 import { MANIFEST_PATH } from "../src/make-icons.ts";
 
 const ROOT = join(MANIFEST_PATH, "../../..");
-const PAGES = ["site/index.html", "site/download/mac/index.html", "site/docs/index.html"];
+const PAGES = ["site/index.html", "site/download/mac/index.html"];
 
 /** A PNG's size, from its header. */
 function pngSize(file: Buffer): { width: number; height: number } {

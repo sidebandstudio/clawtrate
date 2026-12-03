@@ -119,6 +119,8 @@ export type AccountParams = {
   newbot: string | null;
   /** `refused`: New bot's first message is refused, so the conversation says it wasn't sent. */
   firstmsg: string | null;
+  /** Claude Code on the gateway's Mac and the bot's first reply through it (#1657, `claude-code.ts`). */
+  claude: string | null;
   admin: string | null;
   bot: string | null;
   /** The gateway's default model names an account. */
@@ -207,6 +209,7 @@ export function accountParams(params: URLSearchParams): AccountParams {
     nojob: params.get("nojob") === "1",
     newbot: params.get("newbot"),
     firstmsg: params.get("firstmsg"),
+    claude: params.get("claude"),
     admin: params.get("admin"),
     bot: params.get("bot"),
     defacct: params.get("defacct") === "1",
@@ -285,6 +288,7 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   nojob: false,
   newbot: null,
   firstmsg: null,
+  claude: null,
   admin: null,
   bot: null,
   defacct: false,

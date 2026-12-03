@@ -70,7 +70,7 @@ The name Clawtrate and the slogan "Your OpenClaw agents, orchestrated." are fixe
 - `tools/dev-gateway` starts, seeds and resets development gateways and runs the scripted model. `tools/brand` makes the icons from the logo.
 - `e2e/` holds the end-to-end tests, `e2e-packaged/` the launch check for a packaged app, `visual/` the visual tests and their Linux and macOS baselines, and `test/` the repository-wide unit tests, such as the parity check.
 - `docs/` holds the plan, the definition of done, the design, the research and the decisions. [docs/README.md](docs/README.md) lists them.
-- `site/` is the website at clawtrate.dev: static files with no build step, `site/docs/`, the docs for people using the app, and `site/install.sh`, the optional Terminal install for the Mac beta.
+- `site/` is the website at clawtrate.dev: static files with no build step, and `site/install.sh`, the optional Terminal install for the Mac beta.
 
 Workspace packages are named under the `@clawtrate` scope. Build on the official `@openclaw/gateway-client` and `@openclaw/gateway-protocol` packages, pinned to an exact version and tested against the gateway version named in `docs/decisions.md`.
 
@@ -97,7 +97,6 @@ A check that fails only sometimes is a defect. Find out whether the app or the c
 ## Documentation
 
 - The README is for someone deciding whether to use Clawtrate. Keep it short, and put the detail in `docs/`.
-- `site/docs/index.html` is the docs page for people using Clawtrate, at clawtrate.dev/docs/. Update it when the words on a screen or the steps of a flow change. It says only what a released build does.
 - `docs/development/` explains how to run, test and package Clawtrate. Update it when a command or a flag changes.
 - `docs/decisions.md` records why things are the way they are, where the code cannot show it. When a decision changes, rewrite its section instead of adding a second account below it.
 - `docs/parity.md` changes only in the rows your work covers. Never renumber a row.

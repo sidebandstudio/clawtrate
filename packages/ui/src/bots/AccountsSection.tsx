@@ -14,8 +14,10 @@ import {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
-import { BackIcon, CheckIcon, LockIcon, WarnIcon } from "../icons.tsx";
+import { BackIcon, CheckIcon, ChevronIcon, LockIcon, WarnIcon } from "../icons.tsx";
 import { AccountRow } from "./AccountChoices.tsx";
+import { ClaudePlan } from "./ClaudePlan.tsx";
+import { CLAUDE_PLAN_WORDS } from "./claude-plan-words.ts";
 import { Connect, keptLabel } from "./Connect.tsx";
 import { Confirm } from "./Dialog.tsx";
 import { AdminBar, GrantedBar, Note, useGranted } from "./parts.tsx";
@@ -33,9 +35,10 @@ import {
 
 export type SectionView = { title: string; back: ReactNode; body: ReactNode; foot: ReactNode };
 
-/** The section's page: the list, an account, or the connect component. */
+/** The section's page: the list, an account, the connect component, or an existing sign-in. */
 type Page =
   | { page: "list" }
+  | { page: "existing" }
   | { page: "account"; id: string }
   | { page: "connect"; startWith: string | null };
 
@@ -140,6 +143,21 @@ export function useAccountsSection({
           )}
         </Connect>
       ),
+    };
+  }
+
+  // A bot on the person's Claude plan, through Claude Code on the gateway's Mac (#1657).
+  if (page.page === "existing") {
+    return {
+      view: {
+        title: CLAUDE_PLAN_WORDS.title,
+        back: back("Back to accounts", () => go({ page: "list" })),
+        body: (
+          <ClaudePlan accounts={accounts} bots={bots} connection={connection} announce={announce} />
+        ),
+        foot: adminFoot,
+      },
+      connect: null,
     };
   }
 
@@ -505,6 +523,25 @@ export function useAccountsSection({
             </div>
           )}
         </>
+      )}
+      {!loading && (
+        <ul className="b-choices" style={{ marginTop: 18 }}>
+          <li>
+            <button
+              type="button"
+              className="b-choice"
+              data-testid="existing-sign-in"
+              aria-label={`${CLAUDE_PLAN_WORDS.title}. ${CLAUDE_PLAN_WORDS.entryLine} Open.`}
+              onClick={() => go({ page: "existing" })}
+            >
+              <span className="b-choice-text">
+                <span className="b-choice-title">{CLAUDE_PLAN_WORDS.title}</span>
+                <span className="b-choice-sub b-wrap">{CLAUDE_PLAN_WORDS.entryLine}</span>
+              </span>
+              <ChevronIcon />
+            </button>
+          </li>
+        </ul>
       )}
       {!accounts.labels && accounts.accounts.length > 0 && (
         <p className="b-hint">

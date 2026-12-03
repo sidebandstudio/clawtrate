@@ -28,6 +28,7 @@ import type { HandedFileList } from "./handed-files.ts";
 import type { ChatPictureRead, SentPictureRead } from "./pictures.ts";
 import { PictureSaveRefused } from "./accounts-engine.ts";
 import type { ChatFileRead } from "./chat-files.ts";
+import type { ClaudeCodeCheck, ClaudeCodeMove, ClaudeCodeUndo } from "./claude-code.ts";
 import { MAX_BOT_LABEL_CHARS } from "./bot-label.ts";
 import { INSTRUCTION_FILES, type InstructionFile } from "./bot-profile.ts";
 import {
@@ -464,6 +465,20 @@ export type BridgeCommand =
   // Provider accounts (bots.md sections 3 to 11). Writes need admin.
   /** Read the accounts, sign-ins, bindings and catalogue again. */
   | { type: "refreshAccounts" }
+  /**
+   * Claude Code on the Mac that runs the gateway (#1657): whether it is there and signed in to a
+   * Claude plan. Answered by the desktop host for a gateway on its own Mac; any other host, and
+   * any other gateway, gets `unavailable`.
+   */
+  | { type: "checkClaudeCode" }
+  /**
+   * Point one bot at Claude Code, on the gateway its Accounts page was read on (`stamp`), and ask
+   * its first reply once the gateway has applied it. Answered only by the desktop host, for a
+   * gateway on its own Mac, connected now; every other host refuses it.
+   */
+  | { type: "useClaudeCode"; botId: string; stamp: GatewayStamp }
+  /** Undo of that move, by the id the host gave it: the host keeps what the move changed. */
+  | { type: "undoClaudeCode"; id: string; stamp: GatewayStamp }
   /**
    * Read one provider's full list for "View more" (bots.md section 9). The answer is this
    * command's result, kept nowhere.
@@ -1017,6 +1032,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   removeRoutine: RoutineRemove;
   readGatewayHooks: GatewayHooks | null;
   refreshAccounts: void;
+  checkClaudeCode: ClaudeCodeCheck;
+  useClaudeCode: ClaudeCodeMove;
+  undoClaudeCode: ClaudeCodeUndo;
   loadModelCatalog: ModelList;
   refreshModels: ModelRefresh;
   checkLock: void;
@@ -1800,6 +1818,10 @@ function secretText(value: unknown): string {
   return value;
 }
 
+/** Why a host other than the Mac app refuses to move a bot onto Claude Code, or undo it. */
+export const CLAUDE_CODE_ELSEWHERE =
+  "This works in Clawtrate for Mac, for a gateway on the same Mac.";
+
 /** Validate an untrusted command from a renderer before it reaches the client. */
 export function parseBridgeCommand(value: unknown): BridgeCommand {
   if (value === null || typeof value !== "object") throw new Error("invalid command");
@@ -1952,6 +1974,20 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "cancelSignIn",
         ...(command.signInId === undefined ? {} : { signInId: id(command.signInId, "sign-in") }),
         ...(command.setupToken === true ? { setupToken: true } : {}),
+      };
+    case "checkClaudeCode":
+      return { type: "checkClaudeCode" };
+    case "useClaudeCode":
+      return {
+        type: "useClaudeCode",
+        botId: botId(command.botId),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "undoClaudeCode":
+      return {
+        type: "undoClaudeCode",
+        id: id(command.id, "move"),
+        stamp: gatewayStampOf(command.stamp),
       };
     case "refreshAccounts":
     case "recheckSignIn":
@@ -3371,6 +3407,13 @@ class ViewerSession implements BridgeSession {
         return client.readGatewayHooks();
       case "refreshAccounts":
         return client.refreshAccounts();
+      // Only a host that can look on its own Mac answers this, before it gets here (#1657).
+      case "checkClaudeCode":
+        return { status: "unavailable", version: null, plan: null } satisfies ClaudeCodeCheck;
+      // Only the desktop host makes or undoes this move, for a gateway on its own Mac.
+      case "useClaudeCode":
+      case "undoClaudeCode":
+        throw new Error(CLAUDE_CODE_ELSEWHERE);
       case "loadModelCatalog":
         return this.fitList(await client.loadModelCatalog(command.provider));
       case "refreshModels":

@@ -2,10 +2,6 @@
 
 Every document in the repository, by what you want to do.
 
-## Use Clawtrate
-
-- [Clawtrate docs](https://clawtrate.dev/docs/): installing, connecting to OpenClaw and everyday use, for people using the app. Its source is [`site/docs/index.html`](../site/docs/index.html).
-
 ## Run or change Clawtrate
 
 - [Developing Clawtrate](development/README.md): setup, the web preview and the desktop app.

@@ -2,6 +2,7 @@
 // browser-safe protocol client, with transport, storage and signing injected.
 
 import { readJob, writeJob } from "./bot-job.ts";
+import type { ClaudeCodeChange } from "./claude-code.ts";
 import { readOpenClawUpdate, type OpenClawUpdate } from "./gateway-update.ts";
 import { OpenClawUpdates } from "./openclaw-update.ts";
 import {
@@ -5891,6 +5892,18 @@ export class ClawtrateClient {
     text: string,
     options: { label?: string; owner?: object; retryUnknown?: boolean } = {},
   ): Promise<string> {
+    return (await this.createTaskAsked(botId, text, options)).key;
+  }
+
+  /**
+   * `createTask`, with the id of the run its first message starts: the message's own id, which
+   * the gateway runs it under (#1657), so a check can read that run and no other.
+   */
+  async createTaskAsked(
+    botId: string,
+    text: string,
+    options: { label?: string; owner?: object; retryUnknown?: boolean } = {},
+  ): Promise<{ key: string; runId: string }> {
     this.requireStableSendSelection();
     const body = text.trim();
     if (!body) throw new Error("The message is empty.");
@@ -5910,12 +5923,12 @@ export class ClawtrateClient {
     );
     if (earlier && (earlier.status === "creating" || earlier.status === "checking")) {
       // Asked again while the first is out or being checked: the same request, so the same outcome.
-      return this.awaitCreation(earlier.id);
+      return { key: await this.awaitCreation(earlier.id), runId: earlier.id };
     }
     if (earlier?.status === "created" && earlier.key) {
       // Found created after its answer was lost: asking again is the same request, not a second task.
       this.openSession(earlier.key);
-      return earlier.key;
+      return { key: earlier.key, runId: earlier.id };
     }
     if (earlier?.status === "unknown" && !options.retryUnknown) {
       // It may exist: only the user's own retry (`retryCreation`), warned, asks again.
@@ -5989,7 +6002,7 @@ export class ClawtrateClient {
       sent = true;
       const result = asRecord(await this.request("sessions.create", creationParams(creation)));
       release();
-      return this.completeCreation(creation, result, true, forGateway);
+      return { key: this.completeCreation(creation, result, true, forGateway), runId: creation.id };
     } catch (error) {
       if (!sent) {
         // Nothing was asked of the gateway: an earlier refused attempt goes back to how it was,
@@ -9668,6 +9681,27 @@ export class ClawtrateClient {
       effort,
       this.sameConnection(stamp),
     );
+  }
+
+  /**
+   * Point one bot at Claude Code (#1657), only to the gateway the page read (`stamp`). Answered only
+   * by the desktop host, which also asks the first reply and keeps the move for Undo.
+   */
+  async useClaudeCode(
+    botId: string,
+    stamp: GatewayStamp,
+  ): Promise<{ change: ClaudeCodeChange; applied: "yes" | "no" | "unknown" }> {
+    await this.requireSameGateway(stamp);
+    return this.accounts.useClaudeCode(botId, this.sameConnection(stamp));
+  }
+
+  /** Undo of `useClaudeCode`, on the same gateway, for the host's own record of the move. */
+  async undoClaudeCode(
+    change: ClaudeCodeChange,
+    stamp: GatewayStamp,
+  ): Promise<{ kept: Array<"model" | "runtime">; restored: boolean }> {
+    await this.requireSameGateway(stamp);
+    return this.accounts.undoClaudeCode(change, this.sameConnection(stamp));
   }
 
   /** With `stamp`, as for `changeBotAccount`. */

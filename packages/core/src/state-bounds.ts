@@ -544,6 +544,7 @@ export const RUN: Bound = flagged<Run>()({
   anchorItemId: ID,
   phase: NAME,
   model: NAME,
+  provider: NAME,
   text: text(MAX_RUN_TEXT_CHARS),
   textSource: ENUM,
   textItemId: ID,
