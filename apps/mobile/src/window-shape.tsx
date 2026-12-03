@@ -7,11 +7,14 @@
 import { requireNativeView } from "expo";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { StyleSheet, type ViewProps } from "react-native";
+import { VerticalBarHost, type BarProps } from "./components/VerticalBar.tsx";
 import type { WindowShape } from "./presentation/panes.ts";
 
 const LayoutView = requireNativeView<
   ViewProps & { onLayoutChange: (event: { nativeEvent: WindowShape }) => void }
 >("ClawtrateLayout");
+
+const BarView = requireNativeView<BarProps>("ClawtrateBar");
 
 const ShapeContext = createContext<WindowShape | null>(null);
 
@@ -26,7 +29,7 @@ export function WindowShapeProvider({ children }: { children: ReactNode }) {
         style={StyleSheet.absoluteFill}
         onLayoutChange={({ nativeEvent }) => setShape(nativeEvent)}
       />
-      {children}
+      <VerticalBarHost.Provider value={{ shape, BarView }}>{children}</VerticalBarHost.Provider>
     </ShapeContext.Provider>
   );
 }

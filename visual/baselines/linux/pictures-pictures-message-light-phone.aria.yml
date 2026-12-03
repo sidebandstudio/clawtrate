@@ -14,6 +14,8 @@
     - figure:
       - button "A picture the bot handed over":
         - img "A picture the bot handed over"
+      - button "More"
+      - status
     - toolbar "Message actions":
       - button "More"
     - paragraph: It fits the top of the newsletter.

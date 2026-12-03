@@ -5,6 +5,7 @@
 // Maestro limits of those flows. The flows are built here too, so the checks run the same steps
 // their unit test (test/held-runs.test.ts) adds up.
 
+import { CONVERSATION_WORDS } from "../src/presentation/conversation-words.ts";
 import {
   lit,
   MOVES_LIMIT_MS,
@@ -12,8 +13,12 @@ import {
   scrollTo,
   see,
   tap,
+  backToBots,
+  openBotTasks,
   waitFor,
   waitGone,
+  withStill,
+  type ReportLine,
   type Step,
 } from "./harness.ts";
 
@@ -55,10 +60,10 @@ function commandLimitMs(command: Step): number {
   return typeof timeout === "number" ? timeout : MAESTRO_LOOKUP_MS;
 }
 
-/** The longest some flows may take: their commands' limits, added up. */
+/** The longest some flows may take: their commands' limits, as `steps` runs them, added up. */
 export function flowsLimitMs(flows: Flows): number {
   return Object.values(flows)
-    .flat()
+    .flatMap(withStill)
     .reduce((sum, command) => sum + commandLimitMs(command), 0);
 }
 
@@ -135,6 +140,59 @@ export function startHeld(
   };
 }
 
+/**
+ * How long F-020's first open waits for the task to load, or to say it couldn't (#843): the app
+ * gives the gateway 60 s to answer `chat.history`, then says it could not load the task. After a
+ * tap on Try again, the next load gets as long.
+ */
+export const LOAD_WAIT_MS = 90_000;
+/** The flow that taps Try again when the task couldn't load, as Maestro's output names it. */
+export const TRY_AGAIN_FLOW = "Try again when the task could not load";
+/** The tap on Try again in that flow. */
+export const TRY_AGAIN_TAP = "Tap Try again, once";
+/** The wait after it, where a second failure to load fails the steps. */
+export const LOADED_AGAIN = "The task loads after Try again; a second failure ends here";
+
+/**
+ * Wait until the open task shows `shown` or says it could not load. On that failure, tap Try
+ * again once and wait for `shown` (#843). A second failure fails the steps there. The steps find
+ * Try again by its id alone, which it keeps whether it reads "Try again" or "Retrying…", and wait
+ * only for `shown` after the tap, whether the chat shows it loading or keeps its failure meanwhile.
+ */
+export function loadOrTryAgain(shown: string): Step[] {
+  return [
+    waitFor(`(?:${shown}|${lit(CONVERSATION_WORDS.loadFailed)})`, LOAD_WAIT_MS),
+    {
+      runFlow: {
+        when: { visible: { id: "chat-try-again" } },
+        commands: [
+          { tapOn: { id: "chat-try-again", label: TRY_AGAIN_TAP } },
+          { extendedWaitUntil: { visible: shown, timeout: LOAD_WAIT_MS, label: LOADED_AGAIN } },
+        ],
+        label: TRY_AGAIN_FLOW,
+      },
+    },
+  ];
+}
+
+/**
+ * The run's notice when `loadOrTryAgain`'s steps, which passed with `output`, tapped Try again;
+ * null when the task loaded at once. When Maestro's output says neither, a warning says so.
+ */
+export function triedAgain(output: string): ReportLine | null {
+  if (output.includes(`${TRY_AGAIN_FLOW}... SKIPPED`)) return null;
+  if (output.includes(`${TRY_AGAIN_TAP}... COMPLETED`))
+    return {
+      message:
+        "F-020's first open: the task could not load in time, and one tap on Try again loaded it",
+      type: "notice",
+    };
+  return {
+    message: "Maestro's output didn't say whether F-020's first open needed Try again",
+    type: "warning",
+  };
+}
+
 /** F-020's two runs in its task `key`, titled `title`: the second is held while the app quits. */
 export function f020Runs(key: string, title: string) {
   const task = `task-${lit(key)}`;
@@ -150,23 +208,25 @@ export function f020Runs(key: string, title: string) {
           see({ id: "bot-time-marlow", text: "now" }),
         ],
         "open-run": [
-          tap({ id: "bot-marlow" }),
+          ...openBotTasks("marlow"),
           waitFor({ id: task, text: `${lit(title)}, working` }, 30_000),
           see({ id: "state-working", childOf: { id: task } }),
           tap({ id: task }),
           // The task opens at its start, the streaming reply already longer than the
           // screen: its text is there, and Jump to latest carries the run's phrase.
+          // A gateway slow to send the task's history makes it say it could not load.
+          ...loadOrTryAgain("Here is a long answer, streamed slowly\\..*"),
           waitFor("Here is a long answer, streamed slowly\\..*", 60_000),
           // Text streams with no tool call: the bot is writing, not thinking.
           waitFor({ id: "jump-to-latest", text: "Writing\\. Jump to latest" }, 60_000),
           tap({ id: "jump-to-latest" }),
           waitFor({ id: "running-text", text: "Writing" }, 30_000),
-          see({ id: "running-dot-live" }),
+          see({ id: "running-avatar-live" }),
         ],
         "disconnect-during-run": [
           tap({ id: "back" }),
           waitFor({ id: task }, 20_000),
-          tap({ id: "back" }),
+          ...backToBots(),
           waitFor({ id: "home" }, 20_000),
           tap({ id: "settings-button" }),
           waitFor({ id: "settings" }, 20_000),
@@ -176,20 +236,20 @@ export function f020Runs(key: string, title: string) {
           waitFor({ id: "home" }, 20_000),
           notSee({ id: "connection-dot-connected" }),
           see({ id: "connection-dot-disconnected" }),
-          tap({ id: "bot-marlow" }),
+          ...openBotTasks("marlow"),
           waitFor({ id: task }, 30_000),
           tap({ id: task }),
           // Reopened offline, nothing is loaded; the line still says what was last seen.
           waitFor({ id: "running-text", text: "Disconnected\\. Last seen .*" }, 30_000),
-          see({ id: "running-dot-off" }),
-          notSee({ id: "running-dot-live" }),
+          see({ id: "running-avatar-off" }),
+          notSee({ id: "running-avatar-live" }),
           see({ id: "status-strip-text", text: "Disconnected.*" }),
         ],
         "reconnect-during-run": [
           tap({ id: "status-strip-action", text: "Reconnect" }),
           waitGone({ id: "status-strip" }, 120_000),
           // The restored transcript puts the live indicator after the reply, below the fold.
-          scrollTo({ id: "running-dot-live" }, "DOWN"),
+          scrollTo({ id: "running-avatar-live" }, "DOWN"),
         ],
       },
       released: {
@@ -211,7 +271,7 @@ export function f020Runs(key: string, title: string) {
       held: {
         reopened: [
           waitFor({ id: "bot-marlow", text: "Marlow, working, .*" }, 90_000),
-          tap({ id: "bot-marlow" }),
+          ...openBotTasks("marlow"),
           waitFor({ id: task, text: `${lit(title)}, working` }, 30_000),
           tap({ id: task }),
           {
@@ -225,12 +285,50 @@ export function f020Runs(key: string, title: string) {
           tap({ id: "back" }),
           waitFor({ id: task }),
           notSee({ id: task, text: `${lit(title)}, working` }),
-          tap({ id: "back" }),
+          ...backToBots(),
           waitFor({ id: "home" }),
         ],
       },
     },
   } satisfies Record<string, HeldRun>;
+}
+
+/**
+ * The status line check's run in its task `key` (#55), held while the chat looks at the line, then
+ * released: the line goes only as the run ends, and the reply it wrote stays.
+ */
+export function statusLineRun(key: string) {
+  const task = `task-${lit(key)}`;
+  const reply = "Here is a long answer, streamed slowly\\..*";
+  return {
+    name: "the status line check's run",
+    looks: 1,
+    held: {
+      "status-line": [
+        waitFor({ id: "bot-marlow", text: "Marlow, working, .*" }, 90_000),
+        ...openBotTasks("marlow"),
+        waitFor({ id: task }, 30_000),
+        tap({ id: task }),
+        waitFor(reply, 90_000),
+        // About three screens of words above it, a swipe at a time on a slow runner.
+        scrollTo({ id: "running" }, "DOWN", 180_000),
+        // The bot's avatar beside the phrase, one element by the desktop's name.
+        waitFor({ id: "running", text: "Marlow, thinking: Writing\\." }, 30_000),
+        see({ id: "running-text", text: "Writing" }),
+        see({ id: "running-avatar-live" }),
+      ],
+    },
+    released: {
+      "status-line-ended": [
+        waitGone({ id: "running" }, 240_000),
+        { scrollUntilVisible: { element: { text: reply }, direction: "UP", timeout: 60_000 } },
+        tap({ id: "back" }),
+        waitFor({ id: task }, 20_000),
+        ...backToBots(),
+        waitFor({ id: "home" }, 20_000),
+      ],
+    },
+  } satisfies HeldRun;
 }
 
 /** Pip working on Home, as F-017 sees it before it looks at the avatar. */

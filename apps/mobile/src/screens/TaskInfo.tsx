@@ -1,0 +1,965 @@
+import {
+  changesUnlisted,
+  commandsSince,
+  finishedChanges,
+  type Bot,
+  type ClawtrateState,
+  type GatewayStamp,
+  type Task,
+  type TaskFileList,
+  type Transcript,
+  type WorkspacePage,
+} from "@clawtrate/core";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+} from "react";
+import {
+  AccessibilityInfo,
+  Image,
+  Pressable,
+  ScrollView,
+  View,
+  type ViewStyle,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { stampTime } from "../../../../packages/ui/src/format.ts";
+import { folderOf, formatSize } from "../../../../packages/ui/src/work/files-format.ts";
+import { BotFiles } from "../components/BotFiles.tsx";
+import { ChevronIcon, FileIcon, FolderIcon } from "../components/icons.tsx";
+import { useReduceMotion } from "../components/motion.ts";
+import { Markdown } from "../components/Markdown.tsx";
+import { SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
+import { barBack } from "../presentation/vertical-bar.ts";
+import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
+import { BackButton } from "../components/Top.tsx";
+import { Button, Txt } from "../components/ui.tsx";
+import { PREVIEW_WORDS } from "../host/preview.ts";
+import { createViewer } from "../host/share.ts";
+import { canLoadFiles } from "../presentation/bot-files.ts";
+import { useRuntime, type Runtime } from "../runtime.ts";
+import {
+  changeMarks,
+  fileConnection,
+  isHtmlSource,
+  previewBody,
+  previewVersion,
+  readPreview,
+  sortFiles,
+  taskDocumentBytes,
+  workspaceMarks,
+  type FileSelection,
+  type Preview,
+  type Sort,
+} from "../task-files.ts";
+import { taskModelHere, taskModelSummary } from "../presentation/task-model.ts";
+import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { handedOverFiles } from "../transcript.ts";
+import { TaskModel } from "./TaskModel.tsx";
+
+// Wait for a burst of file-tool results to settle, as the desktop Files tab does.
+const REFETCH_AFTER_MS = 600;
+
+type Scope = { connectedAt: number | null; current: () => number | null };
+type ReadState<T> = {
+  value: T | null;
+  readOn: number | null;
+  loading: boolean;
+  error: string | null;
+};
+type Loader<T> = (current: () => boolean) => Promise<T | null>;
+
+function useFileRead<T>(scope: Scope, load: Loader<T>, version: string | number) {
+  const [state, setState] = useState<ReadState<T>>({
+    value: null,
+    readOn: null,
+    loading: false,
+    error: null,
+  });
+  const { connectedAt, current } = scope;
+  const request = useRef<object | null>(null);
+  const failed = useRef<Loader<T> | null>(null);
+
+  useLayoutEffect(
+    () => () => {
+      request.current = null;
+    },
+    [connectedAt, current, load],
+  );
+
+  const fetch = useCallback(
+    (loader = load) => {
+      if (connectedAt === null || current() !== connectedAt) return;
+      const ticket = {};
+      request.current = ticket;
+      const live = () => request.current === ticket && current() === connectedAt;
+      setState((previous) => ({ ...previous, loading: true }));
+      void loader(live).then(
+        (value) => {
+          if (!live() || value === null) return;
+          failed.current = null;
+          setState({ value, readOn: connectedAt, loading: false, error: null });
+        },
+        (error: unknown) => {
+          if (!live()) return;
+          failed.current = loader;
+          setState((previous) => ({
+            ...previous,
+            loading: false,
+            error: error instanceof Error ? error.message : String(error),
+          }));
+        },
+      );
+    },
+    [connectedAt, current, load],
+  );
+
+  useEffect(() => {
+    let live = true;
+    void Promise.resolve().then(() => {
+      if (live) fetch();
+    });
+    return () => {
+      live = false;
+    };
+  }, [fetch]);
+
+  const seen = useRef(version);
+  useEffect(() => {
+    if (seen.current === version) return;
+    seen.current = version;
+    const timer = setTimeout(fetch, REFETCH_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [fetch, version]);
+
+  return {
+    ...state,
+    loading: connectedAt !== null && state.loading,
+    refresh: fetch,
+    retry: () => fetch(failed.current ?? load),
+  };
+}
+
+const markWords = {
+  writing: "Writing…",
+  "this-run": "Changed this run",
+  "last-run": "Changed last run",
+};
+const announce = (text: string) =>
+  AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
+const target = { minHeight: TOUCH.taskRow };
+
+function LevelTitle({ text, active }: { text: string; active: boolean }) {
+  const heading = useRef<ComponentRef<typeof View>>(null);
+  useEffect(() => {
+    if (active && heading.current)
+      AccessibilityInfo.sendAccessibilityEvent(heading.current, "focus");
+  }, [active]);
+  return (
+    <View ref={heading} accessible accessibilityRole="header" accessibilityLabel={text}>
+      <Txt size={S["text-lg"]} weight="strong">
+        {text}
+      </Txt>
+    </View>
+  );
+}
+
+function fileName(name: string): string {
+  return name.replace(/\p{Bidi_Control}/gu, "");
+}
+
+function FileRow({
+  name: rawName,
+  detail,
+  folder = false,
+  onPress,
+}: {
+  name: string;
+  detail: string;
+  folder?: boolean;
+  onPress: () => void;
+}) {
+  const { c } = useTheme();
+  const name = fileName(rawName);
+  const Icon = folder ? FolderIcon : FileIcon;
+  return (
+    <Pressable
+      testID={folder ? "task-folder-row" : "task-file-row"}
+      accessibilityRole="button"
+      accessibilityLabel={[name, detail].filter(Boolean).join(", ")}
+      onPress={() => onPress()}
+      style={({ pressed }) => ({
+        ...target,
+        flexDirection: "row",
+        gap: S["space-3"],
+        alignItems: "center",
+        padding: S["space-3"],
+        borderRadius: S["radius-md"],
+        backgroundColor: pressed ? c["bg-selected"] : c["bg-bubble"],
+      })}
+    >
+      <View accessibilityElementsHidden>
+        <Icon color={c["text-muted"]} />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Txt weight="medium">{name}</Txt>
+        {detail !== "" && <Txt color="text-muted">{detail}</Txt>}
+      </View>
+    </Pressable>
+  );
+}
+
+function Trouble({
+  text,
+  retry,
+  online,
+  preview = false,
+}: {
+  text: string;
+  retry: () => void;
+  online: boolean;
+  preview?: boolean;
+}) {
+  useEffect(() => {
+    if (!preview) announce(text);
+  }, [preview, text]);
+  return (
+    <View testID="task-files-error" style={{ gap: S["space-2"], alignItems: "flex-start" }}>
+      <Txt>{text}</Txt>
+      <Button label="Try again" onPress={retry} disabled={!online} style={target} />
+    </View>
+  );
+}
+
+function ListingControls({
+  sort,
+  setSort,
+  checkedAt,
+  online,
+  busy,
+  refresh,
+  command,
+}: {
+  sort: Sort;
+  setSort: (sort: Sort) => void;
+  checkedAt: number | null;
+  online: boolean;
+  busy: boolean;
+  refresh: () => void;
+  command: boolean;
+}) {
+  return (
+    <>
+      <View style={styles.controls}>
+        <Button
+          label={sort === "name" ? "Name" : "Modified"}
+          spoken={
+            sort === "name"
+              ? "Sorted by name. Sort by modified time"
+              : "Sorted by modified time. Sort by name"
+          }
+          onPress={() => setSort(sort === "name" ? "modified" : "name")}
+          style={target}
+        />
+        {online && (
+          <Button label="Refresh" busy={busy} disabled={busy} onPress={refresh} style={target} />
+        )}
+      </View>
+      <Txt color="text-muted">
+        {busy
+          ? "Checking…"
+          : checkedAt !== null
+            ? `${online ? "Checked" : "Last checked"} ${stampTime(checkedAt)}`
+            : online
+              ? "Checking…"
+              : "Not connected to the gateway."}
+      </Txt>
+      {command && (
+        <Txt color="text-muted">Commands ran since then. Refresh to see what they changed.</Txt>
+      )}
+    </>
+  );
+}
+
+function Folder({
+  scope,
+  path,
+  bot,
+  transcript,
+  list,
+  version,
+  onOpen,
+  onFolder,
+  pages,
+  preview,
+}: {
+  scope: Scope;
+  path: string;
+  bot: Bot;
+  transcript: Transcript | undefined;
+  list: TaskFileList | null;
+  version: number;
+  onOpen: (file: FileSelection) => void;
+  onFolder: (path: string, name: string) => void;
+  pages: Map<string, { connectedAt: number; page: WorkspacePage }>;
+  preview: boolean;
+}) {
+  const { send, redact } = useRuntime();
+  const [sort, setSort] = useState<Sort>("name");
+  const load = useCallback(
+    () => send({ type: "listWorkspace", botId: bot.id, path, offset: 0 }),
+    [send, bot.id, path],
+  );
+  const folder = useFileRead<WorkspacePage>(
+    preview ? { ...scope, connectedAt: null } : scope,
+    load,
+    version,
+  );
+  const cached = pages.get(path);
+  const page = preview && cached?.connectedAt === scope.connectedAt ? cached.page : folder.value;
+  useLayoutEffect(() => {
+    if (!preview && folder.value && folder.readOn !== null)
+      pages.set(path, { connectedAt: folder.readOn, page: folder.value });
+  }, [folder.readOn, folder.value, pages, path, preview]);
+  const online = scope.connectedAt !== null;
+  const marks = workspaceMarks(list, changeMarks(transcript));
+  return (
+    <>
+      {path !== "" && <Txt color="text-muted">{redact(path)}</Txt>}
+      <ListingControls
+        sort={sort}
+        setSort={setSort}
+        checkedAt={page?.checkedAt ?? null}
+        online={online}
+        busy={folder.loading}
+        refresh={() => folder.refresh()}
+        command={!!(page && transcript && commandsSince(transcript, page.checkedAt))}
+      />
+      {folder.error !== null && (
+        <Trouble
+          text={redact(`Couldn't load this folder. ${folder.error}`)}
+          retry={folder.retry}
+          online={online}
+        />
+      )}
+      {page?.missing && (
+        <Trouble
+          text="This folder is missing."
+          retry={() => folder.refresh()}
+          online={online}
+          preview={preview}
+        />
+      )}
+      {page && !page.missing && page.entries.length === 0 && <Txt>This folder is empty.</Txt>}
+      {page &&
+        sortFiles(page.entries, sort).map((entry) => {
+          const directory = entry.kind === "directory";
+          const mark = marks.get(entry.path);
+          const detail = [
+            directory ? "Folder" : formatSize(entry.size),
+            entry.updatedAt === null ? "" : stampTime(entry.updatedAt),
+            mark ? markWords[mark] : "",
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          return (
+            <FileRow
+              key={entry.path}
+              name={redact(entry.name)}
+              detail={detail}
+              folder={directory}
+              onPress={() =>
+                directory
+                  ? onFolder(entry.path, entry.name)
+                  : onOpen({ ...entry, source: "workspace" })
+              }
+            />
+          );
+        })}
+      {page && page.nextOffset < page.totalEntries && (
+        <>
+          <Txt color="text-muted">
+            {page.entries.length} of {page.totalEntries} items
+          </Txt>
+          <Button
+            label="Show more"
+            onPress={() =>
+              folder.refresh(async () => {
+                const next = await send({
+                  type: "listWorkspace",
+                  botId: bot.id,
+                  path,
+                  offset: page.nextOffset,
+                });
+                return next.missing
+                  ? next
+                  : { ...next, entries: [...page.entries, ...next.entries] };
+              })
+            }
+            disabled={!online || folder.loading}
+            style={target}
+          />
+        </>
+      )}
+    </>
+  );
+}
+
+function Reader({
+  scope,
+  subscribe,
+  file,
+  bot,
+  taskKey,
+  list,
+  transcript,
+}: {
+  scope: Scope;
+  subscribe: Runtime["client"]["store"]["subscribe"];
+  file: FileSelection;
+  bot: Bot;
+  taskKey: string | null;
+  list: TaskFileList | null;
+  transcript: Transcript | undefined;
+}) {
+  const { redact, send, shareFile, previews } = useRuntime();
+  const load = useCallback<Loader<Preview>>(
+    (current) => readPreview(send, file, taskKey, bot.id, current),
+    [send, file, taskKey, bot.id],
+  );
+  const read = useFileRead(scope, load, previewVersion(transcript, list, file));
+  const [failedImage, setFailedImage] = useState<string | null>(null);
+  const [sharing, setSharing] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
+  const activeShare = useRef<ReturnType<typeof createViewer> | null>(null);
+  const activePreview = useRef<ReturnType<typeof createViewer> | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const [previewError, setPreviewError] = useState<{ file: Preview; message: string } | null>(null);
+  const value = read.value;
+  const { connectedAt, current } = scope;
+  const online = connectedAt !== null;
+  const canShare = online && read.readOn === connectedAt;
+  useLayoutEffect(
+    () => () => {
+      activeShare.current?.leave();
+      activePreview.current?.leave();
+    },
+    [connectedAt, current],
+  );
+
+  const facts = value && "facts" in value ? value.facts : null;
+  const name = fileName(redact(facts?.name ?? file.name));
+  const size = facts?.size ?? file.size;
+  const modified = facts?.updatedAt ?? file.updatedAt;
+  const mimeType = facts?.mimeType ?? (value?.status === "content" ? value.mimeType : null);
+  const reduceMotion = useReduceMotion(
+    value?.status === "content" && value.mimeType === "image/gif",
+  );
+  const body = useMemo(
+    () => (value ? previewBody(value, file.name, bot.name, reduceMotion) : null),
+    [value, file.name, bot.name, reduceMotion],
+  );
+  const lastHash = useRef<string | null>(null);
+  useEffect(() => {
+    if (value?.status !== "content") return;
+    if (lastHash.current !== null && value.hash !== lastHash.current) announce(`${name} updated`);
+    lastHash.current = value.hash;
+  }, [name, value]);
+
+  const imageFailed = value?.status === "content" && failedImage === value.hash;
+  const document = taskDocumentBytes(value, body, file.name, imageFailed);
+  const open = () => {
+    if (
+      !value ||
+      !document ||
+      !canShare ||
+      current() !== connectedAt ||
+      activeShare.current ||
+      activePreview.current
+    )
+      return;
+    const viewer = createViewer();
+    activePreview.current = viewer;
+    const stop = subscribe(() => {
+      if (current() !== connectedAt) viewer.leave();
+    });
+    const fail = (message: string) => {
+      if (viewer.gone()) return;
+      setPreviewError({ file: value, message });
+      announce(message);
+    };
+    setPreviewing(true);
+    setPreviewError(null);
+    void previews
+      .open(name, document, viewer, modified === null ? null : `Modified ${stampTime(modified)}`)
+      .then((end) => {
+        if (end !== "closed") fail(PREVIEW_WORDS[end]);
+      })
+      .catch(() => fail(PREVIEW_WORDS.failed))
+      .finally(() => {
+        stop();
+        activePreview.current = null;
+        setPreviewing(false);
+      });
+  };
+
+  const share = () => {
+    if (
+      value?.status !== "content" ||
+      !canShare ||
+      current() !== connectedAt ||
+      activeShare.current ||
+      activePreview.current
+    )
+      return;
+    const viewer = createViewer();
+    activeShare.current = viewer;
+    const stop = subscribe(() => {
+      if (current() !== connectedAt) viewer.leave();
+    });
+    setSharing(true);
+    setShareError(null);
+    void shareFile(name, value.data, viewer)
+      .then(
+        (outcome) => {
+          if (viewer.gone()) return;
+          if (outcome === "saved") announce(`Saved ${name}`);
+          if (outcome === "shared") announce(`Shared ${name}`);
+        },
+        (error: unknown) => {
+          if (!viewer.gone())
+            setShareError(redact(error instanceof Error ? error.message : String(error)));
+        },
+      )
+      .finally(() => {
+        stop();
+        if (activeShare.current === viewer) {
+          activeShare.current = null;
+          setSharing(false);
+        }
+      });
+  };
+
+  const failed = read.error ?? (value?.status === "failed" ? value.message : null);
+  const retry = () => {
+    if (imageFailed) setFailedImage(null);
+    read.refresh();
+  };
+  return (
+    <>
+      <Txt color="text-muted">{fileName(redact(facts?.path ?? file.path))}</Txt>
+      {size !== null && <Txt color="text-muted">{formatSize(size)}</Txt>}
+      {modified !== null && <Txt color="text-muted">Modified {stampTime(modified)}</Txt>}
+      {mimeType && <Txt color="text-muted">{redact(mimeType)}</Txt>}
+      {value?.status === "content" && (
+        <View style={styles.controls}>
+          {document !== null && (
+            <Button
+              label="Preview"
+              hint="Opens a preview"
+              onPress={open}
+              busy={previewing}
+              disabled={!canShare || sharing || previewing}
+              style={target}
+            />
+          )}
+          <Button
+            label="Share"
+            hint="Opens the share sheet"
+            onPress={share}
+            busy={sharing}
+            disabled={!canShare || sharing || previewing}
+            style={target}
+          />
+          <Button
+            label="Save to Files"
+            hint="Choose Save to Files in the share sheet"
+            onPress={share}
+            busy={sharing}
+            disabled={!canShare || sharing || previewing}
+            style={target}
+          />
+        </View>
+      )}
+      {previewError?.file === value && <Txt>{previewError.message}</Txt>}
+      {shareError !== null && <Trouble text={shareError} retry={share} online={canShare} />}
+      {(failed !== null || imageFailed || value?.status === "missing") && (
+        <Trouble
+          text={redact(
+            `Couldn't open ${name}. ${failed ?? (imageFailed ? "This iPhone couldn't draw the picture." : "This file is missing.")}`,
+          )}
+          retry={retry}
+          online={online}
+        />
+      )}
+      {read.loading && <Txt color="text-muted">Opening…</Txt>}
+      {!value && !online && <Txt color="text-muted">Not connected to the gateway.</Txt>}
+      {body?.kind === "note" && value?.status !== "failed" && value?.status !== "missing" && (
+        <Txt>{redact(body.text)}</Txt>
+      )}
+      {body?.kind === "text" && (
+        <View testID="task-file-text">
+          {body.markdown ? (
+            <Markdown text={redact(body.text)} filePreview />
+          ) : (
+            <Txt
+              selectable
+              style={isHtmlSource(file.name) ? { fontFamily: FONTS.mono } : undefined}
+            >
+              {redact(body.text)}
+            </Txt>
+          )}
+        </View>
+      )}
+      {body?.kind === "image" && value?.status === "content" && !imageFailed && (
+        <Image
+          accessible
+          accessibilityLabel={name}
+          accessibilityRole="image"
+          source={{ uri: body.uri }}
+          resizeMode="contain"
+          style={styles.picture}
+          onError={() => setFailedImage(value.hash)}
+        />
+      )}
+    </>
+  );
+}
+
+export function TaskInfo({
+  state,
+  opened,
+  task,
+  bot,
+  transcript,
+  onClose,
+  left,
+  onPreviewChat,
+}: {
+  state: ClawtrateState;
+  opened: GatewayStamp;
+  task?: Task;
+  bot: Bot;
+  transcript: Transcript | undefined;
+  onClose: () => void;
+  left: number;
+  onPreviewChat: ((reveal: BackReveal | null) => void) | undefined;
+}) {
+  const { c } = useTheme();
+  const { send, client, redact, redactExcerpt = redact, readOn } = useRuntime();
+  const current = useCallback(() => fileConnection(client.store.get(), opened), [client, opened]);
+  const scope = { connectedAt: fileConnection(state, opened), current };
+  const [sort, setSort] = useState<Sort>("modified");
+  const [folders, setFolders] = useState<{ path: string; name: string }[]>(() =>
+    task ? [] : [{ path: "", name: "Files" }],
+  );
+  const [pages] = useState(() => new Map<string, { connectedAt: number; page: WorkspacePage }>());
+  const [file, setFile] = useState<FileSelection | null>(null);
+  const [pickingModel, setPickingModel] = useState(false);
+  const canChooseModel =
+    task !== undefined && taskModelHere(state, task, opened, state.connection.connectedAt);
+  const summary = task ? taskModelSummary(task, redactExcerpt) : "";
+  const version = transcript ? finishedChanges(transcript) : 0;
+  const taskKey = task?.key ?? null;
+  const load = useCallback(
+    () =>
+      taskKey === null ? Promise.resolve(null) : send({ type: "listTaskFiles", key: taskKey }),
+    [send, taskKey],
+  );
+  const listing = useFileRead<TaskFileList>(
+    task ? scope : { ...scope, connectedAt: null },
+    load,
+    version,
+  );
+  const list = listing.value;
+  const loadedAt = transcript?.loadedAt;
+  const seenHistory = useRef(loadedAt);
+  useEffect(() => {
+    if (seenHistory.current === loadedAt) return;
+    seenHistory.current = loadedAt;
+    if (transcript && (list ? changesUnlisted(transcript, list) : listing.error !== null)) {
+      const timer = setTimeout(listing.refresh, REFETCH_AFTER_MS);
+      return () => clearTimeout(timer);
+    }
+  }, [loadedAt, list, listing.error, listing.refresh, transcript]);
+
+  const online = scope.connectedAt !== null;
+  const workspace = `${bot.name}'s workspace`;
+  const folder = folders.at(-1);
+  const parent = file ? folder : folders.at(-2);
+  const start = task === undefined ? folder?.path === "" && !file : !file && !folder;
+  const returnTo = task === undefined ? "Back to profile" : "Back to chat";
+  const rootTitle = task === undefined ? "Files" : "this task's files";
+  const back = start ? returnTo : `Back to ${parent?.name ?? rootTitle}`;
+  const parentBack = (file ? folders.at(-2) : folders.at(-3))?.name ?? rootTitle;
+  const goBack = () => {
+    if (pickingModel) setPickingModel(false);
+    else if (file) setFile(null);
+    else if (folder && !start) {
+      pages.delete(folder.path);
+      setFolders((previous) => previous.slice(0, -1));
+    } else onClose();
+  };
+  const openFolder = (path: string, name: string) =>
+    setFolders((previous) => [...previous, { path, name }]);
+  const marks = changeMarks(transcript);
+  const sorted = sortFiles(list?.files ?? [], sort);
+  const handedOver = transcript?.items
+    .map((item) => ({
+      id: item.id,
+      files: handedOverFiles(item).sort((a, b) => (b.sentAt ?? 0) - (a.sentAt ?? 0)),
+    }))
+    .filter((item) => item.files.length > 0)
+    .reverse();
+  const vertical = useVerticalBar();
+
+  const page = (
+    folder: { path: string; name: string } | undefined,
+    file: FileSelection | null,
+    backLabel: string,
+    preview = false,
+  ) => (
+    <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
+      {!vertical && (
+        <View style={styles.header}>
+          <BackButton label={redact(backLabel)} onPress={goBack} />
+        </View>
+      )}
+      <ScrollView
+        key={JSON.stringify([folder?.path, file?.source, file?.path])}
+        contentContainerStyle={styles.content}
+        testID={
+          preview
+            ? undefined
+            : file
+              ? "task-file-preview"
+              : folder
+                ? "task-folder"
+                : "task-info-details"
+        }
+      >
+        <LevelTitle
+          text={fileName(redact(file?.name ?? folder?.name ?? task?.title ?? "Files"))}
+          active={!preview}
+        />
+        {file ? (
+          <Reader
+            scope={scope}
+            subscribe={client.store.subscribe}
+            file={file}
+            bot={bot}
+            taskKey={taskKey}
+            list={list}
+            transcript={transcript}
+          />
+        ) : folder ? (
+          <Folder
+            scope={scope}
+            path={folder.path}
+            bot={bot}
+            transcript={transcript}
+            list={list}
+            version={version}
+            onOpen={setFile}
+            onFolder={openFolder}
+            pages={pages}
+            preview={preview}
+          />
+        ) : task ? (
+          <>
+            <Txt>{redact(bot.name)}</Txt>
+            {canChooseModel ? (
+              <Pressable
+                testID="task-model-row"
+                accessibilityRole="button"
+                accessibilityLabel={`Model, ${summary}`}
+                onPress={() => setPickingModel(true)}
+                style={{
+                  minHeight: TOUCH.taskRow,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: S["space-3"],
+                }}
+              >
+                <View style={{ flex: 1 }}>
+                  <Txt weight="medium">Model</Txt>
+                  <Txt color="text-muted">{summary}</Txt>
+                </View>
+                <ChevronIcon color={c["text-muted"]} size={14} />
+              </Pressable>
+            ) : (
+              <Txt color="text-muted">Model · {summary}</Txt>
+            )}
+            <Txt color="text-muted">
+              Last activity · {task.updatedAt === null ? "Unknown" : stampTime(task.updatedAt)}
+            </Txt>
+            <Txt accessibilityRole="header" size={S["text-lg"]} weight="strong">
+              Files
+            </Txt>
+            {transcript && handedOver && handedOver.length > 0 && (
+              <View testID="task-handed-over-files" style={styles.group}>
+                <Txt accessibilityRole="header" weight="medium">
+                  Handed over
+                </Txt>
+                {handedOver.map((item) => (
+                  <BotFiles
+                    key={item.id}
+                    taskKey={task.key}
+                    files={item.files.map((file) => ({ ...file, name: redact(file.name) }))}
+                    drawnOn={readOn(transcript.items)}
+                    canLoad={canLoadFiles(state.connection.gatewayUrl)}
+                    onScreen={false}
+                    fill
+                  />
+                ))}
+              </View>
+            )}
+            <ListingControls
+              sort={sort}
+              setSort={setSort}
+              online={online}
+              checkedAt={list?.checkedAt ?? null}
+              busy={listing.loading}
+              refresh={() => listing.refresh()}
+              command={!!(list && transcript && commandsSince(transcript, list.checkedAt))}
+            />
+            {listing.error !== null && (
+              <Trouble
+                text={redact(`Couldn't load this task's files. ${listing.error}`)}
+                preview={preview}
+                retry={listing.retry}
+                online={online}
+              />
+            )}
+            {list && sorted.length === 0 && <Txt>No files yet</Txt>}
+            {(["modified", "read"] as const).map((kind) => {
+              const entries = sorted.filter((entry) => entry.kind === kind);
+              if (entries.length === 0) return null;
+              return (
+                <View key={kind} style={styles.group}>
+                  <Txt accessibilityRole="header" weight="medium">
+                    {kind === "modified" ? "Changed" : "Read"}
+                  </Txt>
+                  {entries.map((entry) => {
+                    const mark = marks.get(entry.path);
+                    const detail = [
+                      redact(folderOf(entry.workspacePath ?? entry.path)),
+                      formatSize(entry.size),
+                      entry.updatedAt === null ? "" : stampTime(entry.updatedAt),
+                      mark ? markWords[mark] : "",
+                      entry.missing ? "Missing" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ");
+                    return (
+                      <FileRow
+                        key={entry.path}
+                        name={redact(entry.name)}
+                        detail={detail}
+                        onPress={() => setFile({ ...entry, source: "task" })}
+                      />
+                    );
+                  })}
+                </View>
+              );
+            })}
+            {list && list.omitted > 0 && (
+              <Txt color="text-muted">{list.omitted} more files couldn't fit in this list.</Txt>
+            )}
+            <FileRow
+              name={redact(workspace)}
+              detail="All files, by folder"
+              folder
+              onPress={() => openFolder("", workspace)}
+            />
+          </>
+        ) : null}
+      </ScrollView>
+    </SafeAreaView>
+  );
+  return (
+    <View testID={task ? "task-info" : "bot-files"} accessibilityViewIsModal style={styles.overlay}>
+      {vertical && (
+        <VerticalBar
+          actions={[barBack(pickingModel ? "Back to task info" : redact(back), goBack)]}
+        />
+      )}
+      <SwipeBack
+        page={pickingModel ? "model" : JSON.stringify([folder?.path, file?.source, file?.path])}
+        left={left}
+        onBack={goBack}
+        onPreview={start && !pickingModel ? onPreviewChat : undefined}
+        preview={
+          pickingModel
+            ? () => page(undefined, null, "Back to chat", true)
+            : !start
+              ? () =>
+                  page(
+                    parent,
+                    null,
+                    parent && (task || parent.path !== "") ? `Back to ${parentBack}` : returnTo,
+                    true,
+                  )
+              : null
+        }
+      >
+        {pickingModel && task ? (
+          <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
+            {!vertical && (
+              <View style={styles.header}>
+                <BackButton label="Back to task info" onPress={goBack} />
+              </View>
+            )}
+            <ScrollView
+              testID="task-model-page"
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.content}
+            >
+              <LevelTitle text="Model" active />
+              {canChooseModel ? (
+                <TaskModel
+                  key={JSON.stringify([
+                    opened.target,
+                    opened.gatewayId,
+                    state.connection.connectedAt,
+                    task.botId,
+                    task.key,
+                    task.sessionId,
+                  ])}
+                  task={task}
+                  bot={bot}
+                  opened={opened}
+                  connection={state.connection}
+                  waiting={task.status === "running" || task.status === "waiting"}
+                  onSaved={() => setPickingModel(false)}
+                />
+              ) : (
+                <Txt color="text-muted">Waiting for the chat to reconnect.</Txt>
+              )}
+            </ScrollView>
+          </SafeAreaView>
+        ) : (
+          page(folder, file, back)
+        )}
+      </SwipeBack>
+    </View>
+  );
+}
+
+const styles = {
+  overlay: { position: "absolute", top: 0, bottom: 0, left: 0, right: 0 },
+  header: {
+    paddingHorizontal: S["space-4"],
+    paddingVertical: S["space-2"],
+    alignItems: "flex-start",
+  },
+  content: { paddingHorizontal: S["space-4"], paddingBottom: S["space-6"], gap: S["space-3"] },
+  controls: { flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] },
+  group: { gap: S["space-2"] },
+  picture: { width: "100%", height: 280 },
+} satisfies Record<string, ViewStyle>;

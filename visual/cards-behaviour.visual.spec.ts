@@ -714,6 +714,8 @@ test.describe("question cards", () => {
         key: "agent:otto:transcode-cache",
         questionId: QUESTION_ID,
         answers: { keep_cache: [{ option: 0 }] },
+        // Where the card was drawn (#1255).
+        stamp: { gatewayId: expect.any(String), target: 0 },
       },
     ]);
   });
@@ -839,6 +841,7 @@ test.describe("question cards", () => {
       type: "dismissQuestion",
       key: "agent:otto:transcode-cache",
       questionId: QUESTION_ID,
+      stamp: { gatewayId: expect.any(String), target: 0 },
     });
     expect((await transcript(page)).runs[0]!.state).toBe("running");
   });

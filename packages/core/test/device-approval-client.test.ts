@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { sha256Hex } from "../src/bytes.ts";
 import { ClawtrateClient } from "../src/client.ts";
-import { pairCode, rawPublicKey } from "../src/device-approval.ts";
+import { pairCode, rawPublicKey, shownRequest } from "../src/device-approval.ts";
 import { gatewayStamp } from "../src/types.ts";
 import { ADMIN_SCOPES } from "../src/scopes.ts";
 import { FAST, grantingGateway, URL_A } from "./client-harness.ts";
@@ -22,9 +22,9 @@ const row = (requestId: string) => ({
   ts: 1,
 });
 
-async function adminClient(pending: unknown[]) {
+async function adminClient(pending: unknown[], paired: unknown[] = []) {
   const gateway = grantingGateway();
-  gateway.handlers["device.pair.list"] = () => ({ pending, paired: [] });
+  gateway.handlers["device.pair.list"] = () => ({ pending, paired });
   const storage = memoryStorage({
     connection: JSON.stringify({ url: URL_A, token: null }),
     [tokenKey(URL_A)]: JSON.stringify({
@@ -139,6 +139,47 @@ describe("waiting devices on the client", () => {
     expect(client.state.deviceRequests?.access).toBe("admin");
     // The same connection, and no event or refresh asked for it.
     expect(gateway.connects).toHaveLength(connects);
+    client.stop();
+  });
+
+  it("F-621: an admin connection without all six approves no paired device's request for more", async () => {
+    const deviceId = sha256Hex(rawPublicKey(KEY_B64)!);
+    const read = ["operator.read"];
+    const asking = {
+      ...row("r1"),
+      deviceId,
+      isRepair: true,
+      scopes: ["operator.read", "operator.write", "operator.approvals", "operator.questions"],
+    };
+    const device = {
+      deviceId,
+      publicKey: KEY_B64,
+      role: "operator",
+      roles: ["operator"],
+      scopes: read,
+      tokens: [{ role: "operator", scopes: read }],
+    };
+    const { client, gateway } = await adminClient([asking], [device]);
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gw-a" });
+    gateway.handlers["node.list"] = () => ({ nodes: [] });
+    gateway.handlers["config.get"] = () => ({ config: {}, hash: "h1" });
+    await until(() => client.state.deviceRequests?.requests[0]?.paired !== undefined);
+    await until(() => client.state.connection.gatewayId === "gw-a");
+    const shown = client.state.deviceRequests!.requests[0]!;
+    // The request itself may be approved here; the connection holds admin but not pairing.
+    expect(shown).toMatchObject({ repair: true, blocked: null });
+    expect(client.state.connection.scopes).not.toContain("operator.pairing");
+    const lists = gateway.calls("device.pair.list").length;
+    expect(
+      await client.approveMoreAccess(
+        "r1",
+        shownRequest(shown),
+        client.state.deviceRequests!.listedOn,
+        gatewayStamp(client.state.connection),
+      ),
+    ).toEqual({ kind: "not-allowed" });
+    expect(gateway.calls("device.pair.approve")).toEqual([]);
+    expect(gateway.calls("device.pair.list")).toHaveLength(lists);
     client.stop();
   });
 

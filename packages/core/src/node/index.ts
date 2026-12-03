@@ -27,7 +27,6 @@ export {
   CredentialRecordInvalidError,
   type CredentialStatus,
   DEVICE_KEY_FILE,
-  isCredentialKey,
   SavedSettingsInvalidError,
   SecureStorageUnavailableError,
   STATE_FILE,

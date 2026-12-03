@@ -26,11 +26,24 @@ import {
   SETUP_PAIRING_APPEARED,
   SETUP_PAIRING_GONE,
   PROOF_REFUSAL_LINES,
+  openSetupCode,
+  parseSetupCode as parsePastedCode,
+  phoneCodeConfirmation,
+  randomId,
   type ClawtrateClient,
   type ClawtrateState,
+  type PhoneStamp,
   type InstallAction,
   type InstallFailure,
   type InstallRecovery,
+  type PhoneCodeAnswer,
+  type SetupCode,
+  type SetupCodeAttempt,
+  type SetupCodeAnswer,
+  type SetupCodeFailure,
+  type SetupCodeRead,
+  type SetupCodeUse,
+  type WebSocketFactory,
   type SetupFailure,
   type SetupHost,
   type SetupInstall,
@@ -52,6 +65,25 @@ import type { Opened } from "./sandbox.ts";
 import type { InstallOutcome, Installer } from "./install.ts";
 import type { HeldToken } from "./settings-reader.ts";
 import { guardPort, programPath, SetupRefusedError } from "./world.ts";
+
+/**
+ * Codes one run of the app remembers having tried, until each expires (OpenClaw's live ten
+ * minutes): past it, a new code isn't tried until one of them expires.
+ */
+export const MAX_TRIED_CODES = 32;
+
+/** What a code's connect ended in, as the screen says it. */
+export function codeFailure(kind: string, triedHere: boolean): SetupCodeFailure {
+  if (kind === "code-refused") return triedHere ? "used-here" : "code-refused";
+  if (
+    kind === "expired" ||
+    kind === "unreachable" ||
+    kind === "pairing-ended" ||
+    kind === "too-old"
+  )
+    return kind;
+  return "failed";
+}
 
 /** A prepared operation expires after this long and can't be repeated (§2). */
 export const OPERATION_LIFETIME_MS = 2 * 60_000;
@@ -84,6 +116,12 @@ export type Confirmation = { message: string; detail: string; confirm: string };
 
 export type SetupControllerOptions = {
   client: ClawtrateClient;
+  /**
+   * Pasted setup codes (setup.md §13, F-508): the socket a code's connect opens, which checks
+   * the address's TLS certificate for its name and never follows a redirect
+   * (`code-socket.ts`). Absent: this host takes no codes.
+   */
+  codeSocket?: WebSocketFactory;
   /**
    * The world the look and Connect run against and what answers their
    * commands, opened again for every look and every Connect: the real
@@ -206,6 +244,26 @@ export class SetupController implements SetupHost {
   private unasked = false;
   /** The connection this setup attempt opened, by attempt and address: the only one Back closes. */
   private owned: Owned | null = null;
+  /**
+   * The pasted code read last: in memory only, until its Connect, another read, Cancel, Back or
+   * its own expiry (`expiry`, the timer that drops it then).
+   */
+  private heldCode: {
+    code: SetupCode;
+    host: string;
+    expiry: ReturnType<typeof setTimeout>;
+    /** The read that found it, which Connect must name. */
+    readId: string;
+  } | null = null;
+  /**
+   * Digests of codes this run of the app has started a connect with, each until the code
+   * expires: one attempt per code across screens. At most `MAX_TRIED_CODES`; nothing of it
+   * is written anywhere.
+   */
+  private readonly triedCodes = new Map<string, number>();
+  private codeAttempt: SetupCodeAttempt | null = null;
+  /** The last code attempt ended paired: a Cancel after it is no longer the attempt's. */
+  private codePaired = false;
   /** Closing `owned`, while that is under way: one at a time, for that owner only. */
   private cleaning: { owned: Owned; done: Promise<boolean> } | null = null;
   private slowTimer: ReturnType<typeof setTimeout> | null = null;
@@ -518,6 +576,7 @@ export class SetupController implements SetupHost {
           failure: null,
           recovery: recovery.action,
           ...(recovery.location ? { recoveryLocation: recovery.location } : {}),
+          ...(recovery.version ? { version: recovery.version } : {}),
         },
       });
       return;
@@ -697,7 +756,198 @@ export class SetupController implements SetupHost {
     }
   }
 
+  /**
+   * Connect a phone (F-506): the host's own dialog, naming the gateway this device is connected
+   * to and what holding a code means. Only on its yes is the gateway asked for a limited code, by
+   * the client, which checks `caller` (the page that asked) and the connection `stamp` names at the
+   * moment the request leaves and again when the answer comes. Every outcome is a value: nothing
+   * is thrown, and no words of the gateway's come back.
+   */
+  async phoneCode(stamp: PhoneStamp, caller: () => boolean = () => true): Promise<PhoneCodeAnswer> {
+    try {
+      const client = this.options.client;
+      const confirm = this.options.confirm;
+      if (confirm === null) return { kind: "failed" };
+      if (!caller()) return { kind: "gone" };
+      const connection = client.state.connection;
+      const url = connection.gatewayUrl;
+      if (url === null || connection.status !== "connected" || connection.hello !== stamp.hello)
+        return { kind: "ended" };
+      let gateway = url;
+      try {
+        gateway = new URL(url).host;
+      } catch {
+        // The address as saved.
+      }
+      if (!(await confirm(phoneCodeConfirmation(gateway)))) return { kind: "cancelled" };
+      return await client.makePhoneCode(stamp, caller);
+    } catch {
+      return { kind: "failed" };
+    }
+  }
+
+  /**
+   * A pasted setup code (§13): read and checked here, held in memory for one Connect until it is
+   * used, cancelled, replaced by another read, or expires. The answer names the address it leads
+   * to, the code's first and the only one dialled (its host, with its port when that isn't 443),
+   * and when it expires, as the code itself says them, with this read's own random id, never its
+   * token. Never throws.
+   */
+  async readCode(text: string, caller: () => boolean = () => true): Promise<SetupCodeRead> {
+    try {
+      this.dropHeldCode();
+      // Another code: an earlier pairing no longer answers this screen's Cancel.
+      this.codePaired = false;
+      if (!this.options.codeSocket) return { kind: "failed" };
+      if (!caller()) return { kind: "gone" };
+      const parsed = parsePastedCode(text, this.now());
+      if (parsed.kind !== "ready") return { kind: parsed.kind };
+      // Exactly what is dialled: the code's first address, its port too when it isn't 443.
+      const host = new URL(parsed.code.url).host;
+      const code = parsed.code;
+      const readId = randomId();
+      // Gone at its own expiry, read or not.
+      const expiry = setTimeout(
+        () => {
+          if (this.heldCode?.code === code) this.dropHeldCode();
+        },
+        Math.max(0, code.expiresAtMs - this.now()),
+      );
+      this.heldCode = { code, host, expiry, readId };
+      return { kind: "ready", host, expiresAtMs: code.expiresAtMs, readId };
+    } catch {
+      this.dropHeldCode();
+      return { kind: "failed" };
+    }
+  }
+
+  /**
+   * Connect with the code the read `readId` found, if it is still the one held; else nothing is
+   * sent. Its request waits for the gateway's owner; the screen follows `SetupState.code`. A code
+   * this run has already tried isn't sent again. The attempt goes on only while `caller`, the page
+   * that asked, is still the app's own: asked as the code is claimed, and by the client with no
+   * wait before each socket, the frame that carries the code and its point of no return, just
+   * before the pairing's first write; a no ends it with nothing more sent and nothing stored.
+   * Past that point the pairing is saved as any pairing is. Never throws.
+   */
+  async connectCode(readId: string, caller: () => boolean = () => true): Promise<SetupCodeAnswer> {
+    let attempt: SetupCodeAttempt | null = null;
+    let host: string | null = null;
+    try {
+      const codeSocket = this.options.codeSocket;
+      if (!codeSocket) return { kind: "failed" };
+      if (this.codeAttempt) return { kind: "busy" };
+      const held = this.heldCode;
+      // Only the code the person was shown: a Connect naming another read sends nothing.
+      if (!held || held.readId !== readId) return { kind: "no-code" };
+      clearTimeout(held.expiry);
+      this.heldCode = null;
+      host = held.host;
+      if (!caller()) {
+        held.code.discard();
+        return { kind: "gone" };
+      }
+      let triedHere = false;
+      let left = false;
+      this.publishCode({ phase: "connecting", host, failure: null });
+      const shown = host;
+      attempt = openSetupCode(this.options.client, held.code, {
+        createSocket: codeSocket,
+        // The address the read named, its first, and no other in the code.
+        url: held.code.url,
+        // The attempt's guard: a no ends it as cancelled, with nothing more sent and nothing stored.
+        allowed: () => {
+          if (caller()) return true;
+          left = true;
+          return false;
+        },
+        claim: async (digest, expiresAtMs) => {
+          if (!caller()) {
+            left = true;
+            return false;
+          }
+          const claimed = this.claimCode(digest, expiresAtMs);
+          triedHere = !claimed;
+          return claimed;
+        },
+        onWaiting: () => {
+          if (this.codeAttempt === attempt)
+            this.publishCode({ phase: "waiting", host: shown, failure: null });
+        },
+        now: this.now,
+      });
+      this.codeAttempt = attempt;
+      const result = await attempt.result;
+      if (this.codeAttempt !== attempt) return { kind: "cancelled" };
+      this.codeAttempt = null;
+      if (left) {
+        await attempt.cancel();
+        this.publishCode(null);
+        return { kind: "gone" };
+      }
+      if (result.kind === "paired" || result.kind === "cancelled") {
+        this.codePaired = result.kind === "paired";
+        this.publishCode(null);
+        return { kind: result.kind === "paired" ? "connected" : "cancelled" };
+      }
+      this.publishCode({ phase: "failed", host, failure: codeFailure(result.kind, triedHere) });
+      return { kind: "ended" };
+    } catch {
+      if (attempt && this.codeAttempt === attempt) {
+        this.codeAttempt = null;
+        await attempt.cancel().catch(() => {});
+      }
+      if (host !== null) this.publishCode({ phase: "failed", host, failure: "failed" });
+      return { kind: "failed" };
+    }
+  }
+
+  /**
+   * Stop the code's connect under way and drop the code held. Before its point of no return
+   * nothing of it was stored; past it, the pairing is saved as any pairing is, and the answer says
+   * this computer is connecting to that gateway, never that it was cancelled.
+   */
+  async cancelCode(): Promise<SetupCodeAnswer> {
+    try {
+      this.dropHeldCode();
+      const attempt = this.codeAttempt;
+      if (attempt ? !(await attempt.cancel()) : this.codePaired) return { kind: "connected" };
+      // A newer attempt's progress is left as it is.
+      if (this.codeAttempt === attempt || this.codeAttempt === null) {
+        this.codeAttempt = null;
+        this.publishCode(null);
+      }
+      return { kind: "cancelled" };
+    } catch {
+      this.publishCode(null);
+      return { kind: "failed" };
+    }
+  }
+
+  /** The code held for Connect, if any, is gone: its token with it. */
+  private dropHeldCode(): void {
+    const held = this.heldCode;
+    this.heldCode = null;
+    if (!held) return;
+    clearTimeout(held.expiry);
+    held.code.discard();
+  }
+
+  /** One attempt per code in this run: false if it was tried and hasn't expired. */
+  private claimCode(digest: string, expiresAtMs: number): boolean {
+    const now = this.now();
+    for (const [each, until] of this.triedCodes) if (until <= now) this.triedCodes.delete(each);
+    if (this.triedCodes.has(digest) || this.triedCodes.size >= MAX_TRIED_CODES) return false;
+    this.triedCodes.set(digest, expiresAtMs);
+    return true;
+  }
+
+  private publishCode(code: SetupCodeUse | null): void {
+    this.publish({ ...this.state, code });
+  }
+
   reset(): void {
+    this.dropHeldCode();
     if (this.installing) return;
     this.attempt += 1;
     this.clearSlow();
@@ -910,6 +1160,7 @@ export class SetupController implements SetupHost {
           ...(recovery?.action === "inspect" ? { step: 0, nodeChecked: false } : {}),
           ...(recovery ? { recovery: recovery.action } : {}),
           ...(recovery?.location ? { recoveryLocation: recovery.location } : {}),
+          ...(recovery?.version ? { version: recovery.version } : {}),
         },
       });
       if (outcome.failure.cleanup === "running") this.stillRunning = this.state.install ?? null;

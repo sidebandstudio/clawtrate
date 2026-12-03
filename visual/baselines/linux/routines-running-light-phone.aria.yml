@@ -23,7 +23,7 @@
       - button "Juniper, 3 tasks, unread, research": Juniper research
       - button "More for Juniper"
     - listitem:
-      - button "Marlow, working, 1 task, editing": Marlow editing
+      - button "Marlow, working, editing": Marlow editing
       - button "More for Marlow"
       - list "Marlow's tasks":
         - listitem:

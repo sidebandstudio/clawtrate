@@ -17,10 +17,18 @@ import {
   MAX_DEVICE_REQUESTS,
   MAX_REPORTED_JSON_CHARS,
   PAIR_CODE_CHOICES,
+  type DeviceHolding,
   type DeviceRequest,
   type DeviceRequestsState,
 } from "./device-approval.ts";
 import { MAX_UPDATED_RUNS, type UpdatedRun } from "./update-notice.ts";
+import {
+  HELP_CHECK_IDS,
+  MAX_HELP_LINE_CHARS,
+  MAX_HELP_WORDS_CHARS,
+  type HelpCheck,
+  type HelpState,
+} from "./diagnostics.ts";
 import {
   MAX_SKILL_NAME_CHARS,
   MAX_SKILL_NOTE_AGENT_CHARS,
@@ -41,6 +49,7 @@ import {
   type AccountsState,
   type AccountWrite,
   type DefaultsChange,
+  MAX_BACKUPS_SOURCE_CHARS,
   MAX_DEFAULT_BACKUPS_JSON,
   type DefaultsValues,
   type ModelDefaults,
@@ -63,6 +72,18 @@ import {
   type SignInStep,
   type StoredOrder,
 } from "./accounts.ts";
+import {
+  MAX_SETTING_ISSUE_CHARS,
+  MAX_SETTING_LABEL_CHARS,
+  MAX_SETTING_PATH_CHARS,
+  MAX_SETTING_REVISION_CHARS,
+  MAX_SETTING_VALUE_CHARS,
+  MAX_STAGED_SETTINGS,
+  type GatewaySettingsState,
+  type ReadValue,
+  type SettingsSave,
+  type StagedSetting,
+} from "./gateway-settings.ts";
 import {
   MAX_ROUTINE_TEXT_CHARS,
   MAX_ROUTINES,
@@ -90,6 +111,7 @@ import {
   flagged,
   id,
   json,
+  jsonTextLength,
   list,
   map,
   MAX_CUT_PATHS,
@@ -168,8 +190,10 @@ import type {
 import {
   MAX_LOOK_OTHER_CHARS,
   MAX_LOOK_OTHERS,
+  MAX_SETUP_CODE_HOST_CHARS,
   type InstallFailure,
   type SetupFailure,
+  type SetupCodeUse,
   type SetupInstall,
   type SetupLook,
   type SetupState,
@@ -186,6 +210,16 @@ import {
 import type { ComputerUseUndo } from "./not-run.ts";
 import { MAX_ACTION_FACTS_CHARS } from "./actions.ts";
 import { MAX_RECORD_CHANGES } from "./bot-names.ts";
+import { MAX_JUDGED_RUNS, MAX_NEW_BOT_LINES, type NewBotLine } from "./bot-requests.ts";
+/**
+ * A job in JSON characters: at most `MAX_BOT_JOB_CHARS` code points of two UTF-16 units each, with
+ * no control character left to escape (`cleanJob`), quoted.
+ */
+export const MAX_NEW_BOT_JOB_CHARS = 1_024;
+/** The address a person gives to connect T3 Code to the gateway (`t3-code.ts`); never kept in state. */
+export const MAX_T3_ADDRESS_CHARS = 2_048;
+/** The settings' hash Clawtrate's T3 Code receipt holds (`t3-code.ts`); a longer one is no receipt. */
+export const MAX_T3_HASH_CHARS = 256;
 import type {
   Bot,
   ClawtrateState,
@@ -237,8 +271,19 @@ export const MAX_ATTEMPT_ERROR_CHARS = 1_024;
 export const MAX_INLINE_RAW_CHARS = 2_048;
 /** A run's streaming reply text as displayed; the transcript holds it whole. */
 export const MAX_RUN_TEXT_CHARS = 16_384;
-/** Each text, reasoning or tool block of a history item; `readHistoryItem` reads it whole. */
+/**
+ * Each reasoning or tool block of a history item, and a text beside a tool call (`Preamble`);
+ * `readHistoryItem` reads an item whole.
+ */
 export const MAX_BLOCK_CHARS = 2_048;
+/**
+ * Each text block of a history item: the words of a person's message or a bot's reply, which a
+ * person reads whole. As much as the live reply keeps (`MAX_RUN_TEXT_CHARS`), so a reply does not
+ * lose its end when history's row takes the live one's place (#1257). The gateway sends 8,000
+ * characters of a row's text unless asked for more; a longer text is cut here, marked in `cut`,
+ * and `readHistoryItem` reads it whole.
+ */
+export const MAX_TEXT_BLOCK_CHARS = MAX_RUN_TEXT_CHARS;
 /** An inter-session message's text. */
 export const MAX_INTER_SESSION_CHARS = 2_048;
 /** A tool call's arguments and result as an item of the history page shows them; the step holds more. */
@@ -265,6 +310,28 @@ export const MAX_TASK_LINE_CHARS = 1_024;
 /** Connection and discovery messages, and the approve commands shown. */
 export const MAX_MESSAGE_LINE_CHARS = 2_048;
 
+// Connect a phone (`phone-code.ts`, F-506): a code is never in state; these bound what the
+// screen is given and keeps while it is open.
+
+/** How long a code may live as the gateway gives it: OpenClaw's codes live 10 minutes. */
+export const MAX_PHONE_CODE_LIFE_MS = 11 * 60_000;
+/**
+ * The longest setup code taken from the gateway; OpenClaw's are a few hundred characters. No more
+ * than the QR can draw with its envelope (`toqr` draws about 2,900 such characters).
+ */
+export const MAX_PHONE_CODE_CHARS = 2048;
+/**
+ * Reads of a code's use that may fail in a row before the code is taken off the screen: past
+ * them, Clawtrate can no longer tell whether it was used.
+ */
+export const MAX_PHONE_CODE_READ_FAILURES = 3;
+/** The longest setup id or device id kept from the gateway. */
+export const MAX_PHONE_CODE_ID_CHARS = 128;
+/** The longest device name shown, after control and format characters are removed. */
+export const MAX_PHONE_CODE_NAME_CHARS = 64;
+/** The longest host name shown for the code's address. */
+export const MAX_PHONE_CODE_HOST_CHARS = 253;
+
 // Counts ---------------------------------------------------------------------------
 
 /**
@@ -281,13 +348,15 @@ export const MAX_PENDING_CARDS = 4;
 export const MAX_CLOSED_CARDS_PER_RUN = 8;
 /** Texts beside a tool call kept per run (`Run.preambles`). */
 export const MAX_PREAMBLES_PER_RUN = 8;
+/** Steers the gateway took into one run that it keeps (`Run.steers`). */
+export const MAX_STEERS_PER_RUN = 8;
 /** Retried-attempt errors kept per run. */
 export const MAX_ATTEMPT_ERROR_COUNT = 5;
 /** Items of a task's history page (`chat.history` limit) and blocks across them. */
 export const MAX_HISTORY_ITEMS = 200;
 /** As many as the page holds: a run of many actions keeps every block the page can, in one item. */
 /** The facts a history block keeps of its result's details (`ToolResult.facts`). */
-export const MAX_TOOL_FACTS_CHARS = 160;
+export const MAX_TOOL_FACTS_CHARS = 512;
 export const MAX_BLOCKS_PER_ITEM = 300;
 export const MAX_HISTORY_BLOCKS = 300;
 /** Pictures a bot's turn hands over, and across a task's history page (`ChatPicture`). */
@@ -311,7 +380,7 @@ export function attachmentsCut(item: { cut?: string[] }): boolean {
 }
 /**
  * A person's message whose words may not be whole (#726): the gateway cut its row (`truncated`),
- * a text block was cut to `MAX_BLOCK_CHARS`, or a full list of cut paths may have let that one go.
+ * a text block was cut to `MAX_TEXT_BLOCK_CHARS`, or a full list of cut paths may have let that one go.
  */
 export function wordsCut(item: { truncated?: boolean; cut?: string[] }): boolean {
   const cut = item.cut ?? [];
@@ -320,6 +389,25 @@ export function wordsCut(item: { truncated?: boolean; cut?: string[] }): boolean
     cut.length >= MAX_CUT_PATHS ||
     cut.some((path) => path.startsWith("blocks"))
   );
+}
+/**
+ * Whether the text block at `index` of a history item shows only its start (#1257): the gateway
+ * sent only its start (`clipped`), the state cut it to `MAX_TEXT_BLOCK_CHARS`, or a full list of
+ * cut paths may have let its path go and the text is as long as the bound allows.
+ * `readHistoryItem` reads the item whole.
+ */
+export function textBlockCut(
+  item: { cut?: string[]; blocks: readonly TranscriptBlock[] },
+  index: number,
+): boolean {
+  const block = item.blocks[index];
+  if (block?.kind !== "text") return false;
+  // The gateway's own cut (`clipped`), or the state's.
+  if (block.clipped === true) return true;
+  const cut = item.cut ?? [];
+  if (cut.includes(`blocks[${index}].text`)) return true;
+  // A cut text is within a surrogate pair or an escape (at most 6) of its bound.
+  return cut.length >= MAX_CUT_PATHS && jsonTextLength(block.text) > MAX_TEXT_BLOCK_CHARS - 6;
 }
 /** Inter-session messages kept per task, newest. */
 export const MAX_INTER_SESSION = 64;
@@ -462,6 +550,7 @@ export const RUN: Bound = flagged<Run>()({
   textEarlier: FLAG,
   followed: object<NonNullable<Run["followed"]>>()({ call: ID, items: NUMBER }),
   textAfter: object<NonNullable<Run["textAfter"]>>()({ call: ID }),
+  endUnread: FLAG,
   textComplete: FLAG,
   steps: list(MAX_STEPS_PER_TASK, STEP, { pool: "steps" }),
   pendingCards: list(MAX_PENDING_CARDS, pendingCard),
@@ -469,6 +558,7 @@ export const RUN: Bound = flagged<Run>()({
   closedCards: list(MAX_CLOSED_CARDS_PER_RUN, closedCard),
   startedAt: NUMBER,
   reportedStartAt: NUMBER,
+  snapshotStartAt: NUMBER,
   endedAt: NUMBER,
   error: runError,
   stopRequestedAt: NUMBER,
@@ -483,6 +573,7 @@ export const RUN: Bound = flagged<Run>()({
   omittedToolsAtEnd: NUMBER,
   endFromRows: FLAG,
   ranInHistory: FLAG,
+  errorItemId: ID,
   startSaid: FLAG,
   quietEnd: ENUM,
   quietError: runError,
@@ -494,6 +585,8 @@ export const RUN: Bound = flagged<Run>()({
   computerUseGatewayChanged: FLAG,
   computerUseReadback: ENUM,
   preambles: list(MAX_PREAMBLES_PER_RUN, preamble),
+  steers: list(MAX_STEERS_PER_RUN, ID),
+  endReadWhole: FLAG,
   reasoningAnchor: ID,
   nextReasoning: NUMBER,
   reasoningRevision: NUMBER,
@@ -532,7 +625,9 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   error: text(MAX_ERROR_JSON_CHARS),
   attachments: list(MAX_FILES_PER_MESSAGE, attachmentInfo),
   replyToId: ID,
+  sessionId: ID,
   steer: ENUM,
+  earlierDelivery: ENUM,
   unmarked: FLAG,
   gatewayId: ID,
 });
@@ -651,18 +746,19 @@ export const APPROVAL: Bound = flagged<ApprovalCard>()({
 const toolResult = object<ToolResult>()({
   isError: FLAG,
   text: text(MAX_ITEM_TOOL_CHARS),
-  // Five small facts: an exit code, three flags and two line counts.
+  // An exit code, three flags, two line counts and an MCP App's server, tool and view (`mcpAppOf`).
   facts: json(MAX_TOOL_FACTS_CHARS),
   clipped: FLAG,
 });
 const block = union<TranscriptBlock, "kind">("kind")({
   text: object<Extract<TranscriptBlock, { kind: "text" }>>()({
     kind: ENUM,
-    text: text(MAX_BLOCK_CHARS),
+    text: text(MAX_TEXT_BLOCK_CHARS),
     messageId: ID,
     replyToId: ID,
     gatewayRow: FLAG,
     afterCall: FLAG,
+    clipped: FLAG,
   }),
   reasoning: object<Extract<TranscriptBlock, { kind: "reasoning" }>>()({
     kind: ENUM,
@@ -685,6 +781,7 @@ const picture = object<ChatPicture>()({
   width: NUMBER,
   height: NUMBER,
   sizeBytes: NUMBER,
+  sentAt: NUMBER,
   messageId: ID,
 });
 const chatFile = object<ChatFile>()({
@@ -692,6 +789,7 @@ const chatFile = object<ChatFile>()({
   name: text(MAX_FILE_NAME_CHARS),
   mimeType: NAME,
   sizeBytes: NUMBER,
+  sentAt: NUMBER,
   messageId: ID,
 });
 const sentAttachment = object<SentAttachment>()({
@@ -751,6 +849,7 @@ const interSession = flagged<InterSessionMessage>()({
   senderLabel: NAME,
   senderAgentId: NAME,
   timestamp: NUMBER,
+  runId: ID,
 });
 const linkedRun = object<LinkedRun>()({
   id: ID,
@@ -776,6 +875,7 @@ export const TRANSCRIPT: Bound = flagged<Transcript>()({
   caughtUp,
   questionsOmitted: NUMBER,
   runsOmitted: NUMBER,
+  sessionId: ID,
   sessionKey: ID,
   status: ENUM,
   items: list(MAX_HISTORY_ITEMS, item, {
@@ -788,6 +888,8 @@ export const TRANSCRIPT: Bound = flagged<Transcript>()({
   }),
   error: text(MAX_MESSAGE_LINE_CHARS),
   hasMore: FLAG,
+  startsInRun: FLAG,
+  earlierLimit: FLAG,
   listedAs: object<ListedRow>()(listedRow),
   live: object<NonNullable<Transcript["live"]>>()({ runId: ID, text: text(MAX_RUN_TEXT_CHARS) }),
   linkedRuns: map(MAX_LINKED_RUNS, MAX_ID_CHARS, linkedRun),
@@ -850,6 +952,8 @@ const connection = object<ConnectionState>()({
   error: connectionError,
   retryAt: NUMBER,
   connectedAt: NUMBER,
+  hello: NUMBER,
+  restart: ENUM,
   target: NUMBER,
   paired: FLAG,
   sendLimits: object<SendLimits>()({
@@ -865,6 +969,7 @@ const discovery = object<DiscoveryState>()({
   detail: text(MAX_MESSAGE_LINE_CHARS),
   partial: FLAG,
   tasksRead: object<ReadStamp>()({ gatewayId: ID, target: NUMBER, connectedAt: NUMBER }),
+  botsRead: object<ReadStamp>()({ gatewayId: ID, target: NUMBER, connectedAt: NUMBER }),
 });
 const bot = flagged<Bot>()({
   id: ID,
@@ -889,6 +994,20 @@ const nameLine = object<NameLine>()({
   after: NAME,
   error: text(MAX_MESSAGE_LINE_CHARS),
 });
+const newBotLine = object<NewBotLine>()({
+  botId: ID,
+  run: ID,
+  stamp: object<NewBotLine["stamp"]>()({ gatewayId: ID, target: NUMBER }),
+  status: ENUM,
+  name: NAME,
+  job: text(MAX_NEW_BOT_JOB_CHARS),
+  made: ID,
+  createdAt: NUMBER,
+  reason: ENUM,
+  error: text(MAX_MESSAGE_LINE_CHARS),
+  stays: FLAG,
+  filesKept: FLAG,
+});
 const nameRecordChange = object<NameRecordChange>()({
   bot: ID,
   field: ENUM,
@@ -901,6 +1020,7 @@ const nameRecordChange = object<NameRecordChange>()({
   file: ID,
   done: NUMBER,
   undone: NUMBER,
+  step: ENUM,
 });
 const updateRun = object<UpdateRunView>()({
   runId: ID,
@@ -946,9 +1066,16 @@ export const DEVICE_REQUESTS: Bound = object<DeviceRequestsState>()({
       app: reported,
       remoteIp: reported,
       origin: reported,
+      originDigest: ID,
       roles: list(8, reported),
       scopes: list(16, reported),
       at: NUMBER,
+      repair: FLAG,
+      paired: object<DeviceHolding>()({
+        name: reported,
+        nameReported: FLAG,
+        scopes: list(16, reported),
+      }),
       blocked: ENUM,
       choices: list(PAIR_CODE_CHOICES, ENUM),
       spent: FLAG,
@@ -960,6 +1087,7 @@ export const DEVICE_REQUESTS: Bound = object<DeviceRequestsState>()({
   prompt: ID,
   error: text(MAX_MESSAGE_LINE_CHARS),
   listedOn: NUMBER,
+  approvals: NUMBER,
 });
 const task = flagged<Task>()({
   key: ID,
@@ -968,6 +1096,7 @@ const task = flagged<Task>()({
   title: text(MAX_TASK_LINE_CHARS),
   preview: text(MAX_TASK_LINE_CHARS),
   updatedAt: NUMBER,
+  lastInteractionAt: NUMBER,
   status: ENUM,
   unread: FLAG,
   isMain: FLAG,
@@ -977,9 +1106,12 @@ const task = flagged<Task>()({
   unreadMarker: NUMBER,
   context: object<TaskContext>()({ used: NUMBER, window: NUMBER, fresh: FLAG }),
   effort: NAME,
+  modelOverride: text(MAX_TASK_LINE_CHARS),
+  inheritedModel: text(MAX_TASK_LINE_CHARS),
   otherTool: FLAG,
   channel: NAME,
   startedBy: object<TaskStarter>()({ botId: ID, fromKey: ID }),
+  stillSettingUp: ID,
 });
 /** The rail's arrangement as the gateway keeps it (`sidebar.ts`). */
 const sidebarId = id(MAX_SIDEBAR_ID_CHARS);
@@ -1041,6 +1173,54 @@ const providerLimit = object<ProviderLimit>()({
   windows: list(MAX_LIMIT_WINDOWS, limitWindow),
   error: limitText,
 });
+/** OpenClaw's settings (`gateway-settings.ts`): the waiting edits and the last write. */
+const settingText = text(MAX_SETTING_PATH_CHARS + 2);
+const settingLabel = text(MAX_SETTING_LABEL_CHARS + 2);
+const settingValue = json(MAX_SETTING_VALUE_CHARS);
+const readValue = object<ReadValue>()({ value: settingValue, set: FLAG, other: FLAG });
+export const GATEWAY_SETTINGS: Bound = object<GatewaySettingsState>()({
+  gatewayId: ID,
+  staged: list(
+    MAX_STAGED_SETTINGS,
+    object<StagedSetting>()({
+      path: settingText,
+      label: settingLabel,
+      value: settingValue,
+      baseline: readValue,
+      since: readValue,
+      issue: text(MAX_SETTING_ISSUE_CHARS + 2),
+    }),
+  ),
+  save: object<SettingsSave>()({
+    id: ID,
+    status: ENUM,
+    written: list(
+      MAX_STAGED_SETTINGS,
+      object<SettingsSave["written"][number]>()({
+        path: settingText,
+        label: settingLabel,
+        value: settingValue,
+      }),
+    ),
+    restart: FLAG,
+    current: list(
+      MAX_STAGED_SETTINGS,
+      object<SettingsSave["current"][number]>()({
+        path: settingText,
+        label: settingLabel,
+        value: settingValue,
+        set: FLAG,
+        other: FLAG,
+      }),
+    ),
+    acknowledged: FLAG,
+    revision: text(MAX_SETTING_REVISION_CHARS + 2),
+    error: text(MAX_SETTING_ISSUE_CHARS + 2),
+    at: NUMBER,
+    gatewayId: ID,
+  }),
+});
+
 export const USAGE: Bound = object<UsageState>()({
   budgetsStatus: ENUM,
   budgets: list(MAX_BUDGETS, budget),
@@ -1123,6 +1303,7 @@ const SESSION_ROW_FIELDS = [
   "label",
   "lastActivityAt",
   "lastChannel",
+  "lastInteractionAt",
   "lastMessagePreview",
   "lastRunError",
   "lastRunId",
@@ -1143,6 +1324,14 @@ const SESSION_ROW_FIELDS = [
   "updatedAt",
 ] as const;
 
+/** The phone's task model picker reads these fields alongside the rail. */
+const TASK_MODEL_ROW_FIELDS = [
+  "model",
+  "modelOverrideSource",
+  "modelProvider",
+  "thinkingLevel",
+] as const;
+
 /** Session-row fields that are ids: kept under the id cap (`#digest` when longer), never cut. */
 const SESSION_ROW_IDS = new Set([
   "agentId",
@@ -1158,9 +1347,15 @@ const SESSION_ROW_IDS = new Set([
  * A session row as the client keeps it: the fields it reads, ids under the id
  * cap and every other string cut to `MAX_TASK_LINE_CHARS` (both 1,024).
  */
-export function SESSION_ROW(row: Record<string, unknown>): Record<string, unknown> {
+export function SESSION_ROW(
+  row: Record<string, unknown>,
+  taskModelSettings = false,
+): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const field of SESSION_ROW_FIELDS) {
+  const fields = taskModelSettings
+    ? [...SESSION_ROW_FIELDS, ...TASK_MODEL_ROW_FIELDS]
+    : SESSION_ROW_FIELDS;
+  for (const field of fields) {
     const value = row[field];
     if (value === undefined) continue;
     out[field] =
@@ -1177,7 +1372,10 @@ export function SESSION_ROW(row: Record<string, unknown>): Record<string, unknow
 /** Characters one kept session row can take. */
 export const WORST_ROW_CHARS =
   2 +
-  SESSION_ROW_FIELDS.reduce((sum, field) => sum + field.length + 3 + MAX_TASK_LINE_CHARS + 1, 0);
+  [...SESSION_ROW_FIELDS, ...TASK_MODEL_ROW_FIELDS].reduce(
+    (sum, field) => sum + field.length + 3 + MAX_TASK_LINE_CHARS + 1,
+    0,
+  );
 
 /** The Computer tab (`computer.ts`): codes, plain facts and short strings, never a ticket or a frame. */
 const COMPUTER_TEXT = text(MAX_COMPUTER_TEXT);
@@ -1224,6 +1422,7 @@ const computerPane = object<ComputerPane>()({
   key: ID,
   botId: ID,
   availability: ENUM,
+  route: ENUM,
   error: COMPUTER_TEXT,
   browser: ENUM,
   tabs: list(MAX_COMPUTER_TABS, computerTab),
@@ -1253,6 +1452,8 @@ const controlRecord = object<ControlRecord>()({
 /** The Computer tab's part of the state. */
 export const COMPUTER = object<ComputerState>()({
   plugin: FLAG,
+  native: FLAG,
+  takeable: FLAG,
   control: list(MAX_CONTROL_RECORDS, controlRecord),
   panes: map(MAX_COMPUTER_PANES, MAX_ID_CHARS, computerPane),
 });
@@ -1382,6 +1583,7 @@ const botCreation = object<BotCreationState>()({
   accountChecked: ID,
   missing: list(6, ENUM),
   uncertain: FLAG,
+  pendingRemoval: ID,
 });
 const accountWrite = object<AccountWrite>()({
   what: ENUM,
@@ -1413,6 +1615,10 @@ const modelDefaults = object<ModelDefaults>()({
   primary: ID,
   fallbacks: { kind: "json", max: MAX_DEFAULT_BACKUPS_JSON },
   backupsUnread: FLAG,
+  backupsFrom: object<NonNullable<ModelDefaults["backupsFrom"]>>()({
+    kind: ENUM,
+    from: text(MAX_BACKUPS_SOURCE_CHARS),
+  }),
   thinking: ENUM,
   reloadOff: FLAG,
 });
@@ -1513,6 +1719,7 @@ const setup = object<SetupState>()({
     recovery: ENUM,
     foldersTrashed: FLAG,
     recoveryLocation: ENUM,
+    version: NAME,
     step: NUMBER,
     nodeChecked: FLAG,
     failure: object<InstallFailure>()({
@@ -1523,6 +1730,12 @@ const setup = object<SetupState>()({
       retry: FLAG,
       cleanup: ENUM,
     }),
+  }),
+  // A pasted code's connect: its phase, why it ended, and the host name read from the code.
+  code: object<SetupCodeUse>()({
+    phase: ENUM,
+    host: text(MAX_SETUP_CODE_HOST_CHARS),
+    failure: ENUM,
   }),
 });
 
@@ -1618,6 +1831,25 @@ export const ROUTINES: Bound = object<RoutinesState>()({
   listedOn: NUMBER,
 });
 
+/** Get help (`diagnostics.ts`): one fixed sentence per check, and the gateway's words, cut. */
+export const HELP: Bound = object<HelpState>()({
+  status: ENUM,
+  origin: object<HelpState["origin"]>()({ gatewayId: ID, target: NUMBER }),
+  checks: list(
+    HELP_CHECK_IDS.length,
+    object<HelpCheck>()({
+      id: ENUM,
+      outcome: ENUM,
+      line: text(MAX_HELP_LINE_CHARS),
+      reason: text(MAX_HELP_LINE_CHARS),
+      source: text(MAX_HELP_LINE_CHARS),
+      words: text(MAX_HELP_WORDS_CHARS),
+    }),
+  ),
+  repair: ENUM,
+  checkedAt: NUMBER,
+});
+
 /** Every part of the state but the transcripts, and the transcripts as one map. */
 export const STATE: Bound = flagged<ClawtrateState>()({
   connection,
@@ -1634,6 +1866,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   sidebar,
   computer: COMPUTER,
   setup,
+  help: HELP,
   checkIns: CHECK_INS,
   computerUseUndo: object<ComputerUseUndo>()({
     taskKey: ID,
@@ -1647,7 +1880,13 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   showOtherToolSessions: FLAG,
   showGatewayBot: FLAG,
   usage: USAGE,
+  gatewaySettings: GATEWAY_SETTINGS,
   botNames: list(MAX_BOTS, nameLine),
+  botRequests: list(MAX_NEW_BOT_LINES, newBotLine),
+  botRequestRuns: list(
+    MAX_JUDGED_RUNS,
+    object<NonNullable<ClawtrateState["botRequestRuns"]>[number]>()({ gatewayId: ID, run: ID }),
+  ),
   botNameRecord: object<NonNullable<ClawtrateState["botNameRecord"]>>()({
     stamp: object<NameLine["stamp"]>()({ gatewayId: ID, target: NUMBER }),
     changes: list(MAX_RECORD_CHANGES, nameRecordChange),

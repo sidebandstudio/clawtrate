@@ -14,7 +14,13 @@
 //                         made: every run in it is a task (C), and carries
 //                         what the run that started it had read
 
-export const KNOWN_VERSIONS = Object.freeze(["2026.10.6", "2026.11.10", "2026.11.11"]);
+export const KNOWN_VERSIONS = Object.freeze([
+  "2026.10.6",
+  "2026.11.10",
+  "2026.11.11",
+  "2026.11.12",
+  "2026.11.13",
+]);
 
 export const LIMITS = Object.freeze({
   /** Runs held at once. When full, ended runs leave first; a new run past the bound isn't held. */
@@ -32,23 +38,6 @@ export const LIMITS = Object.freeze({
   /** Spawns waiting for their task's first run, across every bot, and their read snapshots. */
   spawning: 64,
 });
-
-/**
- * Where a run came from, as the plugin's own fields tell it. `typed` is
- * "typed on the gateway's own chat channel": necessary for the person's ask,
- * never enough (only the device's record of what it sent can make it so).
- */
-export const KINDS = Object.freeze([
-  "typed",
-  "chat-app",
-  "bot-message",
-  "task",
-  "report",
-  "routine",
-  "check-in",
-  "command-line",
-  "unknown",
-]);
 
 /** What the source of outside content is called in a line ("after reading …"). */
 export const SOURCES = Object.freeze({

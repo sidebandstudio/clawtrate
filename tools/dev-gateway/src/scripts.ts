@@ -391,6 +391,11 @@ export const startedTaskReply = ({ label, visible }: { label: string; visible: b
 export const IMAGE_READY_REPLY = "Here is the picture you asked for.";
 export const IMAGE_FAILED_REPLY = "The picture could not be made.";
 
+/** Who a reply from another session is from, when its session is no bot's. */
+export const UNKNOWN_SENDER = "another bot";
+/** The acknowledgement of a reply another bot sent later. */
+export const replyArrived = (name: string) => `${name}'s reply arrived. It is shown above.`;
+
 /**
  * The gateway's note that a `sessions_send` delivery failed, which it sends in the recipient's name
  * (OpenClaw 2026.10.6 and 2026.11.10, `runSessionsSendA2AFlow`), and how long a bot works on it.
@@ -584,7 +589,7 @@ export function planReply(
 
   // A reply another bot sent later gets a short acknowledgement.
   if (forwarded) {
-    const from = /sourceSession=agent:([A-Za-z0-9_-]+):/.exec(forwarded)?.[1] ?? "another bot";
+    const from = /sourceSession=agent:([A-Za-z0-9_-]+):/.exec(forwarded)?.[1] ?? UNKNOWN_SENDER;
     const name = SEED_BOTS.find((bot) => bot.id === from)?.name ?? from;
     // The gateway's own note that a message to another bot failed, sent in that bot's name once
     // its run ended without a reply (a Stop of it, say): a bot works on it for a while, as one that
@@ -599,7 +604,7 @@ export function planReply(
         { kind: "text", text: `${parts.join("")}\n\nDone.`, delayMs: 250 },
       ];
     }
-    return [{ kind: "text", text: `${name}'s reply arrived. It is shown above.` }];
+    return [{ kind: "text", text: replyArrived(name) }];
   }
 
   // Unscripted prompts get a short, stable answer so manual testing still works.

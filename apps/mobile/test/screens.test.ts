@@ -6,6 +6,8 @@ import {
   foldLineOf,
   initialState,
   lineOf,
+  mapSessionRow,
+  MAX_TEXT_BLOCK_CHARS,
   type Bot,
   type ClawtrateState,
   type Task,
@@ -17,6 +19,8 @@ import { describe, expect, it } from "vitest";
 import { addressAttemptInProgress, addressSubmission } from "../src/address.ts";
 import { homeModel, keptAfterOpening, taskRows } from "../src/lists.ts";
 import { back, connectView, current, HOME, inShell, keptMismatch } from "../src/navigation.ts";
+import { pairingLede, setupSteps } from "../src/presentation/connect-words.ts";
+import { stripFor, stripText } from "../src/presentation/strip.ts";
 import { gatewayActions, gatewayState, pairingNote } from "../src/presentation/gateway-state.ts";
 import { chatRows, runningWords } from "../src/transcript.ts";
 
@@ -66,6 +70,26 @@ describe("submitting the iPhone gateway address", () => {
 });
 
 describe("iPhone gateway settings", () => {
+  it("F-526: reconnect lines use the name and pairing keeps the safe address beside it", () => {
+    const connection = {
+      ...initialState.connection,
+      gatewayName: "Print studio",
+      gatewayUrl: "wss://studio.example.test/work/?ticket=hidden",
+      status: "reconnecting" as const,
+    };
+    const gateway = "Print studio (wss://studio.example.test/work)";
+    expect(setupSteps(connection, false)[0]?.label).toBe(`Connecting to ${gateway}`);
+    expect(pairingLede(connection.gatewayUrl, true, connection.gatewayName)).toContain(
+      `${gateway} requires approval`,
+    );
+    const retry = stripFor({ ...initialState, connection }, "dropped", null)!;
+    expect(stripText(retry, 4)).toBe("Reconnecting to Print studio in 4s");
+    expect(
+      stripFor({ ...initialState, connection: { ...connection, status: "error" } }, "dropped", null)
+        ?.text,
+    ).toBe("Can't reach Print studio");
+  });
+
   it("shows a saved pairing only when the connection has confirmed one", () => {
     const closed = {
       ...initialState.connection,
@@ -254,6 +278,60 @@ describe("the iPhone app's screens", () => {
     expect(juniper!.spoken).toBe("Juniper, 1 task, research");
     // Read on this device, the dot goes.
     expect(homeModel(s, { "agent:otto:old": NOW - 86_400_000 }, NOW).rows[0]!.unread).toBe(false);
+  });
+
+  it("F-017: Home takes the line and time from the same latest interaction, while bot order still follows activity", () => {
+    const yesterday = NOW - 86_400_000;
+    const older = { key: "agent:otto:older", lastMessagePreview: "Earlier answer", updatedAt: NOW };
+    const latest = {
+      key: "agent:otto:latest",
+      lastMessagePreview: "The **latest** answer",
+      lastInteractionAt: yesterday,
+      updatedAt: NOW - 60_000,
+    };
+    const rows = (otto: Task[]) =>
+      homeModel(
+        state({
+          bots: [bot("pip"), bot("otto")],
+          tasksByBot: { otto, pip: [task("agent:pip:main", NOW - 30_000)] },
+        }),
+        {},
+        NOW,
+      ).rows;
+    const wanted = mapSessionRow(latest)!;
+    const renamed = mapSessionRow({ ...older, lastInteractionAt: yesterday - 60_000 })!;
+    for (const tasks of [
+      [renamed, wanted],
+      [wanted, renamed],
+    ]) {
+      const home = rows(tasks);
+      expect(home.map((row) => row.bot.id)).toEqual(["otto", "pip"]);
+      expect(home[0]).toMatchObject({
+        name: "Otto",
+        preview: "The latest answer",
+        time: "Yesterday",
+      });
+    }
+  });
+
+  it("F-017: Home falls back to a task's recorded activity and leaves an unknown time blank", () => {
+    const yesterday = NOW - 86_400_000;
+    const row = (tasks: Task[]) =>
+      homeModel(state({ bots: [bot("otto")], tasksByBot: { otto: tasks } }), {}, NOW).rows[0]!;
+    const saved = task("agent:otto:saved", yesterday);
+    const unknown = task("agent:otto:unknown", null);
+    expect(row([unknown, saved])).toMatchObject({ preview: "saved", time: "Yesterday" });
+    expect(row([unknown])).toMatchObject({ preview: "unknown", time: "" });
+    for (const lastInteractionAt of [null, "bad", NaN, Infinity, -1, Number.MAX_VALUE]) {
+      const legacy = mapSessionRow({
+        key: saved.key,
+        label: "Earlier reply",
+        lastInteractionAt,
+        lastActivityAt: yesterday,
+      })!;
+      expect(row([unknown, legacy])).toMatchObject({ preview: "Earlier reply", time: "Yesterday" });
+    }
+    expect(row([task(unknown.key, NaN)])).toMatchObject({ time: "" });
   });
 
   it("F-562: leaves the gateway's own bot and its tasks off Home while another bot exists, unless it is waiting, kept open or shown by the switch; alone, it is listed with the star", () => {
@@ -506,7 +584,12 @@ describe("the iPhone chat's rows", () => {
       kind: "running",
       id: "running",
       text: "The gateway reports a run for Otto.",
+      name: "Otto",
       tone: "live",
+      state: "working",
+      badge: null,
+      shimmer: true,
+      callId: null,
     });
     const done = chatRows(
       task("agent:otto:disk", at, { status: "done" }),
@@ -520,22 +603,33 @@ describe("the iPhone chat's rows", () => {
 
   it("never says a cached task is working while the connection is lost or closed, and says which", () => {
     const cached = task("agent:otto:disk", at, { status: "running" });
+    // Blocked, as the desktop's line is while the connection is lost, and still.
+    const lastSeen = {
+      name: "Otto",
+      state: "blocked",
+      badge: "blocked",
+      shimmer: false,
+      callId: null,
+    };
     expect(
       runningWords(cached, transcript([]), "Otto", { connected: false, closed: false }),
     ).toEqual({
       text: "Reconnecting. Last seen working",
       tone: "lost",
+      ...lastSeen,
     });
     expect(
       runningWords(cached, transcript([]), "Otto", { connected: false, closed: true }),
     ).toEqual({
       text: "Disconnected. Last seen working",
       tone: "off",
+      ...lastSeen,
     });
     // A task opened while offline has no transcript: the gateway's row says what was last seen.
     expect(runningWords(cached, undefined, "Otto", { connected: false, closed: true })).toEqual({
       text: "Disconnected. Last seen working",
       tone: "off",
+      ...lastSeen,
     });
     // With a run loaded, the status line's words, closed or dropped.
     const live = {
@@ -560,8 +654,18 @@ describe("the iPhone chat's rows", () => {
       LIVE,
     );
     expect(rows.slice(-2)).toEqual([
-      { kind: "bot", id: "live:run-1", text: "Half a reply" },
-      { kind: "running", id: "running", text: "Writing", tone: "live" },
+      { kind: "bot", id: "live:run-1", text: "Half a reply", streaming: true },
+      {
+        kind: "running",
+        id: "running",
+        text: "Writing",
+        name: "Otto",
+        tone: "live",
+        state: "thinking",
+        badge: null,
+        shimmer: true,
+        callId: null,
+      },
     ]);
   });
 
@@ -594,7 +698,12 @@ describe("the iPhone chat's rows", () => {
       role: "assistant",
       timestamp: at,
       model: null,
-      blocks: [{ kind: "text", text: `${"word ".repeat(500)}Last sentence.` }],
+      blocks: [
+        {
+          kind: "text",
+          text: `${"word ".repeat(Math.ceil(MAX_TEXT_BLOCK_CHARS / 5) + 1)}Last sentence.`,
+        },
+      ],
     };
     const bounded = enforceState({
       ...initialState,
@@ -635,7 +744,10 @@ describe("the iPhone chat's rows", () => {
       timestamp: at,
       model: null,
       blocks: [
-        { kind: "text", text: `${"word ".repeat(500)}Missing tail of first block.` },
+        {
+          kind: "text",
+          text: `${"word ".repeat(Math.ceil(MAX_TEXT_BLOCK_CHARS / 5) + 1)}Missing tail of first block.`,
+        },
         { kind: "text", text: "Final block is whole." },
       ],
     };

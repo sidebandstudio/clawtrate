@@ -6,10 +6,16 @@
 import type { AccountsState, Bot, GatewayAccount } from "@clawtrate/core";
 import { useRef, type KeyboardEvent } from "react";
 import { CheckIcon, ChevronIcon } from "../icons.tsx";
-import { accountGroups, accountLine, accountName, accountParts, providerName } from "./words.ts";
+import {
+  accountGroups,
+  accountLine,
+  accountName,
+  accountParts,
+  GATEWAY_CHOICE,
+  providerName,
+} from "./words.ts";
 
-/** The value of the "Let the gateway choose" row. */
-export const GATEWAY_CHOICE = "__gateway";
+export { GATEWAY_CHOICE } from "./words.ts";
 
 export function AccountTitle({
   account,
@@ -228,21 +234,4 @@ export function AccountRow({
       )}
     </li>
   );
-}
-
-/** The one line of "Let the gateway choose" (section 4). */
-export function gatewayLine(
-  accounts: AccountsState,
-  provider: string | null,
-  model: string | null,
-  own: { bot: string } | null,
-): string {
-  if (!provider || !model)
-    return "No fixed account. The gateway picks an account for each run, as its account order allows.";
-  const who = providerName(provider);
-  const which = own ? `${own.bot}'s own model, ${model}` : `its default model, ${model}`;
-  const any = accounts.accounts.some((a) => a.provider === provider && a.keptBy === null);
-  return any
-    ? `No fixed account. The gateway picks one of ${who}'s accounts for each run, as its account order allows, with ${which}.`
-    : `No fixed account. The gateway uses what it has for ${who}, with ${which}.`;
 }

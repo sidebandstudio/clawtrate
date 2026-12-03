@@ -97,7 +97,7 @@
     - listitem:
       - button "Connect another account"
   - contentinfo:
-    - button "Create" [disabled]
+    - button "Create and set up" [disabled]
     - paragraph: Choose an account, or let the gateway choose.
   - status
 - status

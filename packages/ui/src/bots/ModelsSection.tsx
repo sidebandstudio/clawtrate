@@ -7,6 +7,7 @@
 import {
   gatewayBotHidden,
   MAX_FALLBACKS,
+  MAX_OPAQUE_ID_CHARS,
   resolveDefaultsModel,
   usableDefaultsAccount,
   defaultsCut,
@@ -39,6 +40,15 @@ export function modelWords(ref: string | null, accounts: AccountsState, backup =
     !backup && parsed.account ? accounts.accounts.find((a) => a.id === parsed.account) : null;
   if (account) return `${name}, on ${accountName(account, accounts)}`;
   return `${name}, ${providerName(parsed.provider)}`;
+}
+
+/** Why an indirect backup list can't be changed here, by where OpenClaw takes it from. */
+export function backupsFromWords(kind: "file" | "variable" | "other"): string {
+  return kind === "file"
+    ? "These backups can't be changed here: OpenClaw's settings include another file."
+    : kind === "variable"
+      ? "These backups can't be changed here: OpenClaw fills them in from a variable."
+      : "These backups can't be changed here: OpenClaw's settings don't write them as a list.";
 }
 
 /** Models writes from this UI restart on either supported gateway when reload is off. */
@@ -206,7 +216,10 @@ export function useModelsSection({
       ?.levels ?? [];
   const fallbacks = defaults?.fallbacks ?? [];
   const longBackups = fallbacks.length > MAX_FALLBACKS || defaults?.backupsUnread === true;
-  const backupChoiceModels = longBackups
+  // OpenClaw takes the list from a file or a variable: an edit would replace what it points to.
+  const backupsFrom = defaults?.backupsFrom ?? null;
+  const fixedBackups = longBackups || backupsFrom !== null;
+  const backupChoiceModels = fixedBackups
     ? []
     : accounts.models.filter((model) => {
         if (!model.available || !shared.some((account) => account.provider === model.provider))
@@ -266,7 +279,7 @@ export function useModelsSection({
           change.id &&
           change.canPutBack !== false &&
           !defaultsCut(change, "before") &&
-          (!longBackups || !("fallbacks" in change.before)) && (
+          (!fixedBackups || !("fallbacks" in change.before)) && (
             <>
               <button
                 type="button"
@@ -295,9 +308,25 @@ export function useModelsSection({
   const body = (
     <div className="b-models">
       {defaults === null ? (
-        <p className="b-hint">
-          {accounts.status === "error" ? accounts.error : "Reading the models…"}
-        </p>
+        accounts.status === "error" ? (
+          // The heading's words alone: the gateway's own sentence isn't for a person and can carry a
+          // path (#1292).
+          <div className="b-actions" data-testid="models-failed">
+            <p className="b-hint" style={{ margin: 0 }}>
+              Couldn't load the gateway's accounts
+            </p>
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              onClick={() => void bridge.send({ type: "refreshAccounts" })}
+            >
+              Try again
+            </button>
+          </div>
+        ) : (
+          <p className="b-hint">Reading the models…</p>
+        )
       ) : (
         <>
           <h4 className="b-group">For every bot</h4>
@@ -334,6 +363,24 @@ export function useModelsSection({
                 Lists with more than 16 backup models can't be edited here.
               </span>
             )}
+            {backupsFrom && (
+              <span className="b-hint">
+                {backupsFromWords(backupsFrom.kind)}
+                {backupsFrom.from !== null && (
+                  <InfoTip
+                    id="models-backups-from"
+                    about="where these backups come from"
+                    describes={false}
+                  />
+                )}
+              </span>
+            )}
+            {backupsFrom?.from != null && (
+              <InfoCard id="models-backups-from">
+                {backupsFrom.kind === "file" ? "Included file: " : "Variable: "}
+                {backupsFrom.from}
+              </InfoCard>
+            )}
             <ul
               className="b-models-backups"
               aria-labelledby="b-models-backups"
@@ -342,7 +389,7 @@ export function useModelsSection({
               {fallbacks.map((ref, index) => (
                 <li key={`${index}:${ref}`}>
                   <span>{modelWords(ref, accounts, true)}</span>
-                  {admin && !longBackups && (
+                  {admin && !fixedBackups && ref.length <= MAX_OPAQUE_ID_CHARS && (
                     <button
                       type="button"
                       className="button"
@@ -358,7 +405,7 @@ export function useModelsSection({
                 </li>
               ))}
             </ul>
-            {!longBackups && (
+            {!fixedBackups && (
               <select
                 className="input"
                 aria-label="Add a backup model"

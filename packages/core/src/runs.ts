@@ -14,7 +14,13 @@ import {
   type SettlingRecord,
 } from "./approvals.ts";
 import { projectArgs, projectDetails } from "./actions.ts";
-import { asRecord, liveTextFromChatMessage, type RawRecord } from "./mapping.ts";
+import {
+  asRecord,
+  interSessionStart,
+  liveTextFromChatMessage,
+  RUN_FAILED_BEFORE_REPLY,
+  type RawRecord,
+} from "./mapping.ts";
 import { filePathsOf } from "./file-paths.ts";
 import { neverRan, notRunCause, startSeen } from "./not-run.ts";
 import type { TranscriptItem } from "./types.ts";
@@ -32,6 +38,7 @@ import {
   MAX_SETTLED_QUESTION_COUNT,
   MAX_QUEUE_ALIAS_COUNT,
   MAX_STEER_ALIAS_COUNT,
+  MAX_STEERS_PER_RUN,
   MAX_STEPS_PER_TASK,
   MAX_STOPPED_NAMED,
 } from "./state-bounds.ts";
@@ -511,6 +518,12 @@ export type Run = {
    * (`replyRow`). Absent otherwise.
    */
   textAfter?: { call: string | null };
+  /**
+   * A live end of the run (`chat` final, aborted or error, `lifecycle` end or error) came, and no
+   * history read asked since has landed: the rows the gateway wrote of it may not be read yet, so
+   * its reply is drawn from the engine (`replyAwaited`, #912). Each such end schedules that read.
+   */
+  endUnread?: true;
   /** True once the gateway reported the reply complete. */
   textComplete: boolean;
   steps: Step[];
@@ -525,6 +538,12 @@ export type Run = {
    * gateway has reported it; `startedAt` may be this client's own time.
    */
   reportedStartAt: number | null;
+  /**
+   * The history snapshot's start time for a run this client followed live with none of its own.
+   * Stop's follow-up goes by it (#842), but it is no evidence the run started (`startSeen`): the
+   * gateway keeps a snapshot for a message it then fails before running it.
+   */
+  snapshotStartAt?: number;
   endedAt: number | null;
   error: RunError | null;
   /** When the user pressed Stop. */
@@ -564,6 +583,12 @@ export type Run = {
    * of its events. Kept through every history merge (`not-run.ts`).
    */
   ranInHistory?: true;
+  /**
+   * The id `mapHistory` gives this failed run's error row: the run's last row (`stopReason:
+   * "error"`), text only, whose text is the error. An item with that id is that row alone; its
+   * failure card says it, so it is not drawn as a reply too (#723). Absent otherwise.
+   */
+  errorItemId?: string;
   /**
    * An event of the run said it started where none of its other fields keeps it: one that came
    * after the run's end (a lifecycle error saying the provider started, after the `chat` error), or
@@ -616,6 +641,21 @@ export type Run = {
    * order, newest last, at most `MAX_PREAMBLES_PER_RUN`. Absent until one arrives.
    */
   preambles?: Preamble[];
+  /**
+   * The person's messages the gateway took into this run as steers, by their own ids, newest
+   * last, at most `MAX_STEERS_PER_RUN`: each one's bare `chat` final came while it was an alias of
+   * this run (`steer: "joined"` on its outgoing message). A steer whose row history matched by its
+   * sequence number, with no key, is known by that row's own id (`__openclaw.id`) instead. History
+   * marks such a message (`TranscriptItem.steered`) only when a row of the run follows it; this
+   * record outlives the outbox for a steer no row followed (#1244). Absent until one joins.
+   */
+  steers?: string[];
+  /**
+   * A history read asked after the run ended held every row of it (`historyCoversRun`): what
+   * history shows after its messages is all the gateway wrote of it. Only then is the run said to
+   * have given nothing back (`unansweredMessage`, #1244). Absent otherwise.
+   */
+  endReadWhole?: true;
   /**
    * The id of the request frame of the `chat.send` that started this run, as this client
    * set it: what "Copy request ID" copies and Raw shows (F-301). Absent for a run this
@@ -738,11 +778,13 @@ export type OutgoingMessage = {
   /** A retry of a not-run message can only go to the gateway that held the first send. */
   retryGatewayId?: string;
   /**
-   * Why a Not sent message waits, when it is about its files: `another-gateway`, they were
+   * Why a Not sent message waits, when its row says so: `another-gateway`, its files were
    * attached for a gateway this connection isn't, and are kept for it (Send works there again);
-   * `files-unavailable`, they are gone, so it can only be written again with them.
+   * `files-unavailable`, they are gone, so it can only be written again with them;
+   * `stopped-before-it-ran`, the gateway says it was stopped before it ran (#1299), and Send sends
+   * it under a new id. Its row gives the reason in full.
    */
-  notSentReason?: "another-gateway" | "files-unavailable";
+  notSentReason?: "another-gateway" | "files-unavailable" | "stopped-before-it-ran";
   text: string;
   /**
    * How it was delivered: a new run, a steer into the active run, or queued
@@ -770,12 +812,27 @@ export type OutgoingMessage = {
   /** The gateway's id of the message this one replies to (`chat.send` `replyToId`, F-067). */
   replyToId?: string;
   /**
+   * The gateway's id of the session its task's history came from when it was written
+   * (`TaskActivity.sessionId`), kept through this client's own sends of it, and set anew when the
+   * person sends it again (`retryMessage`). Only history of that session settles it by its
+   * sequence number, while its own key settles it in any session of the task (`reconcileOutbox`).
+   * Empty when that session's id was past the id cap: only its key settles it. Absent when no read
+   * had named one; such a message settles as before.
+   */
+  sessionId?: string;
+  /**
    * Where the gateway put a steer, by its own record; its acknowledgement says neither
    * (docs/research/steer-stop.md). `joined`: the bare `chat` final under the steer's own id
    * came while the run it was sent into went on. `withdrawn`: a Stop's `chat.abort` with that
    * id answered that it cancelled it, so it never runs, and that id cannot be sent again.
    */
   steer?: "joined" | "withdrawn";
+  /**
+   * What was known of its delivery under this id when it was sent again: Unknown or Unconfirmed;
+   * the gateway may hold it. A "send the same again" answer (`UNAVAILABLE`, retryable) leaves it
+   * so, never Failed (#1299). A new id, or a press of a Failed one, clears it.
+   */
+  earlierDelivery?: "unknown" | "unconfirmed";
   /**
    * The gateway refused the marker that says it comes from Clawtrate (`send-marker.ts`), so it
    * went without it; sent again, it goes the same way, as the gateway took it.
@@ -902,6 +959,12 @@ export type TaskActivity = {
   questionsOmitted: number;
   /** Runs started elsewhere not kept because the task held `MAX_RUN_LIST` runs. */
   runsOmitted: number;
+  /**
+   * The gateway's id of the session the task's latest history read came from (`chat.history`
+   * `sessionId`), absent when that read named none and empty when the id was past the id cap,
+   * which is kept as no id: a message written now is bound to it.
+   */
+  sessionId?: string;
 };
 
 export const emptyActivity: TaskActivity = {
@@ -1678,26 +1741,6 @@ export function bindRun(activity: TaskActivity, localId: string, runId: string):
 }
 
 /**
- * A steer the gateway answered with a run id of its own: that run belongs to the
- * message. Its state comes from its own events.
- */
-export function adoptRun(
-  activity: TaskActivity,
-  runId: string,
-  messageId: string,
-  now: number,
-): TaskActivity {
-  const existing = findRun(activity, runId);
-  if (existing)
-    return replaceRun(activity, { ...existing, origin: "local", messageId, bound: true });
-  const run = newRun(runId, { state: "running", origin: "local", bound: true, messageId }, now);
-  const queuedAt = activity.runs.findIndex((each) => each.state === "queued");
-  const runs = [...activity.runs];
-  runs.splice(queuedAt === -1 ? runs.length : queuedAt, 0, run);
-  return { ...activity, runs };
-}
-
-/**
  * Forget a local run whose send never got an answer. Whether the gateway
  * started it is unknown; if it did, its events or history bring it back.
  */
@@ -1745,16 +1788,6 @@ export function settleUnboundStops(
 
 /** "The gateway refuses to start the run": `running` or `queued` to `failed`, "Couldn't start". */
 export function failRunStart(
-  activity: TaskActivity,
-  runId: string,
-  error: RunError,
-  ctx: EngineContext,
-): TaskActivity {
-  return updateRun(activity, runId, (run) => finishRun(run, "failed", ctx, error));
-}
-
-/** Clawtrate's turn limit or another client-side failure. */
-export function failRun(
   activity: TaskActivity,
   runId: string,
   error: RunError,
@@ -1905,7 +1938,17 @@ export function historyQueuePairs(
   const waiting = new Set<string>();
   let unkeyed = false;
   let sendId: string | null = null;
-  for (const entry of Array.isArray(messages) ? messages : []) {
+  const rows = Array.isArray(messages) ? messages : [];
+  // The runs a message from another session started (`interSessionStart`): each is that message's
+  // own, never a queued send's under another id. Neither the message's row, which names the run on
+  // some gateways, nor any row of that run is evidence of a pair.
+  const startedElsewhere = new Set<string>();
+  for (const entry of rows) {
+    const message = asRecord(entry);
+    const started = message ? interSessionStart(message) : null;
+    if (started !== null) startedElsewhere.add(started);
+  }
+  for (const entry of rows) {
     const message = asRecord(entry);
     if (!message) continue;
     if (message.role === "user") {
@@ -1917,8 +1960,9 @@ export function historyQueuePairs(
       } else unkeyed = true;
       continue;
     }
+    if (interSessionStart(message) !== null) continue;
     const runId = str(meta(message).runId);
-    if (!runId) continue;
+    if (!runId || startedElsewhere.has(runId)) continue;
     // A failure's row never pairs by its place: a later message may sit between the send and it,
     // and the failure, with its Try again, would then belong to that one. Only a key, or a pairing
     // the gateway names (`sessions.changed` `clientRunId`), gives a failure its message (#686).
@@ -1969,6 +2013,49 @@ export function settleRunFromSendAnswer(
     }
     return run;
   });
+}
+
+/**
+ * #1723: a run kept under a steer's own id never outlives the run the steer joined. The gateway
+ * acknowledges a joined steer with one bare `chat final` under the steer's id and nothing else
+ * (OpenClaw 2026.10.6 and 2026.11.13); that acknowledgement is recorded in the joined run's
+ * `steers` (`tookSteer`). Once that run has ended on the gateway's word (`outcomeKnown`), a run still
+ * in flight under one of its steers' ids that holds nothing of its own (no step, no text, no start
+ * the gateway reported) is only the steer, and goes, with no line of its own. A steer the gateway
+ * ran as a turn of its own reports its own start, and is never touched. Never on a timer.
+ */
+export function settleJoinedSteerRuns(runs: Run[]): Run[] {
+  const joined = new Set<string>();
+  for (const run of runs)
+    if (isTerminal(run.state) && run.outcomeKnown)
+      for (const steer of run.steers ?? []) joined.add(steer);
+  if (joined.size === 0) return runs;
+  const stray = (run: Run) =>
+    joined.has(run.id) &&
+    isActive(run.state) &&
+    run.steps.length === 0 &&
+    !run.text &&
+    run.reportedStartAt === null;
+  return runs.some(stray) ? runs.filter((run) => !stray(run)) : runs;
+}
+
+function settleJoinedSteers(activity: TaskActivity): TaskActivity {
+  const runs = settleJoinedSteerRuns(activity.runs);
+  return runs === activity.runs ? activity : { ...activity, runs };
+}
+
+/**
+ * The run a steer is an alias of keeps the steer's id, once the gateway took the steer in: under
+ * the id it has now, through a rename to its send's id (`registerRunAlias`).
+ */
+function tookSteer(activity: TaskActivity, steerId: string): TaskActivity {
+  const target = activity.steerAliases[steerId];
+  if (target === undefined) return activity;
+  return updateRun(activity, canonicalRunId(activity, target), (run) =>
+    run.steers?.includes(steerId)
+      ? run
+      : { ...run, steers: [...(run.steers ?? []), steerId].slice(-MAX_STEERS_PER_RUN) },
+  );
 }
 
 /** The run an event's id stands for: through the task's queue aliases, or itself. */
@@ -2423,6 +2510,15 @@ export function applyChatEvent(
   projectedText: string | null,
   ctx: EngineContext,
 ): TaskActivity {
+  return settleJoinedSteers(applyChatEventTo(activity, payload, projectedText, ctx));
+}
+
+function applyChatEventTo(
+  activity: TaskActivity,
+  payload: RawRecord,
+  projectedText: string | null,
+  ctx: EngineContext,
+): TaskActivity {
   const raw = str(payload.runId);
   if (!raw) return activity;
   const runId = canonicalRunId(activity, raw);
@@ -2430,7 +2526,7 @@ export function applyChatEvent(
   // The bare final is the gateway's word that the steer joined the run (its id is the message's).
   if (!own)
     return payload.state === "final"
-      ? updateMessage(activity, runId, { steer: "joined" })
+      ? tookSteer(updateMessage(activity, runId, { steer: "joined" }), runId)
       : activity;
   activity = own;
   const existing = findRun(activity, runId);
@@ -2500,6 +2596,16 @@ export function applyChatEvent(
 
 /** An `agent` event for this task. */
 export function applyAgentEvent(
+  activity: TaskActivity,
+  payload: RawRecord,
+  ctx: EngineContext,
+): ApplyResult {
+  const applied = applyAgentEventTo(activity, payload, ctx);
+  const settled = settleJoinedSteers(applied.activity);
+  return settled === applied.activity ? applied : { ...applied, activity: settled };
+}
+
+function applyAgentEventTo(
   activity: TaskActivity,
   payload: RawRecord,
   ctx: EngineContext,
@@ -3234,6 +3340,66 @@ export function replyRow(
   return null;
 }
 
+/**
+ * A run a live event ended whose reply history may not hold yet (`Run.endUnread`), the place its
+ * row comes in still empty: right after the call the reply followed (`Run.textAfter`), or after
+ * the run's last call, or after the person's message when it made none. The gateway writes that
+ * row when the message ends, before the run's end, so the read asked after the end fills that
+ * place. Until it lands the reply is drawn from the run, stopped, failed or completed, and it never
+ * leaves the screen (#912). Any bot row history holds at that place, the reply's or another, ends
+ * the wait, so a row history already draws is never drawn twice. A person's row there, a steer's,
+ * or a system row is never the reply's and doesn't.
+ */
+export function replyAwaited(run: Run, items: readonly TranscriptItem[]): boolean {
+  if (!run.endUnread || !run.text.trim() || textPlaced(run)) return false;
+  const call = run.textAfter
+    ? run.textAfter.call
+    : (run.steps.findLast((step) => step.kind === "tool" && step.toolCallId)?.toolCallId ?? null);
+  const repliedAfter = (i: number) => items.slice(i + 1).some((each) => each.role === "assistant");
+  if (call !== null) {
+    for (let i = 0; i < items.length; i++) {
+      const blocks = items[i]!.blocks;
+      const at = blocks.findIndex((b) => b.kind === "tool-call" && b.callId === call);
+      if (at === -1) continue;
+      return (
+        !repliedAfter(i) &&
+        !blocks
+          .slice(at + 1)
+          .some((b) => b.kind === "tool-call" || (b.kind === "text" && b.text.trim()))
+      );
+    }
+    // The call's own row isn't read yet, so neither is the reply's after it.
+    return true;
+  }
+  const anchor = items.findIndex((each) => each.id === run.anchorItemId);
+  return anchor === -1 || !repliedAfter(anchor);
+}
+
+/** `Run.endUnread` on each run that the live event taking `before` to `after` ended. */
+export function markEndsUnread(before: TaskActivity, after: TaskActivity): TaskActivity {
+  if (after.runs === before.runs) return after;
+  let changed = false;
+  const runs = after.runs.map((run) => {
+    if (run.endUnread || !isTerminal(run.state)) return run;
+    const was = findRun(before, run.id);
+    // An end this client only inferred gives way to the gateway's real end, and that end is new.
+    if (was && isTerminal(was.state) && (was.outcomeKnown || !run.outcomeKnown)) return run;
+    changed = true;
+    return { ...run, endUnread: true as const };
+  });
+  return changed ? { ...after, runs } : after;
+}
+
+/** A history read asked after these runs' live ends landed: it holds what the gateway wrote of them. */
+export function endsRead(runs: Run[], asked: ReadonlySet<string>): Run[] {
+  if (asked.size === 0) return runs;
+  return runs.map((run) => {
+    if (!run.endUnread || !asked.has(run.id)) return run;
+    const { endUnread: _read, ...rest } = run;
+    return rest;
+  });
+}
+
 /** Text beside a tool call: its updates replace its text in place; `end` ends it. */
 function applyPreamble(run: Run, data: RawRecord): Run {
   const id = str(data.itemId);
@@ -3300,12 +3466,7 @@ export function throughRunAliases(
   return { messages: rows, inFlight: flight ? { ...inFlight, runId: flight } : inFlight };
 }
 
-/**
- * The `customType` of the row the gateway keeps in history for a message it failed before any run
- * of it started (OpenClaw 2026.10.6 and 2026.11.10): `content` says so, with the reason on
- * 2026.10.6; 2026.11.10 also sends it as `openclawRunError.summary`, often without the reason.
- */
-export const RUN_FAILED_BEFORE_REPLY = "run-failed-before-reply";
+export { RUN_FAILED_BEFORE_REPLY };
 
 /** The display id `mapHistory` gives a row, so runs can anchor to transcript items. */
 export function historyItemId(message: RawRecord, index: number): string {
@@ -3336,6 +3497,8 @@ export function runsFromHistory(
   const inFlightRunId = str(snapshot?.runId);
   const runs = new Map<string, Run>();
   const lastAssistant = new Map<string, RawRecord>();
+  /** The item id `mapHistory` gives each run's last assistant row. */
+  const lastAssistantItem = new Map<string, string>();
   /** Runs whose last persisted content is a thinking block: that segment may still be streaming. */
   const trailingThinking = new Map<string, boolean>();
   let anchor: string | null = null;
@@ -3353,12 +3516,16 @@ export function runsFromHistory(
    * later message there (#686).
    */
   const keyedBy = new Map<string, string>();
+  /** The runs `keyedBy` holds by a row the gateway wrote itself, until a person's row takes its place. */
+  const gatewayKeyed = new Set<string>();
   /** Runs the gateway failed before any of them started, with what it kept of why. */
   const beforeReply = new Map<string, string>();
   const rows = Array.isArray(messages) ? messages : [];
   const first = asRecord(rows[0]);
+  // A page that begins with the message that started a run begins at that run's start, whether or
+  // not the gateway names the run on that row (`interSessionStart`): nothing of it is cut.
   const cutRunId =
-    options.windowCut && first && first.role !== "user"
+    options.windowCut && first && first.role !== "user" && interSessionStart(first) === null
       ? (str(meta(first).runId) ?? str(asRecord(first.openclawAbort)?.runId))
       : null;
 
@@ -3367,19 +3534,27 @@ export function runsFromHistory(
     if (!message) return;
     if (message.role === "user") {
       anchor = historyItemId(message, index);
-      // A steer's row is keyed by the steer's own id, never by the run it joined.
+      // A steer's row is keyed by the steer's own id, never by the run it joined. A row the
+      // gateway wrote itself (`sessions.recover` starts a run with one) anchors the run it is keyed
+      // by only while no person's row carries that key.
       const key = rowIdempotencyKey(message);
       const keyed = key?.endsWith(":user") ? key.slice(0, -":user".length) : key;
-      if (keyed && !keyedBy.has(keyed)) keyedBy.set(keyed, anchor);
+      const byGateway = gatewayAuthored(message);
+      if (keyed && (!keyedBy.has(keyed) || (gatewayKeyed.has(keyed) && !byGateway))) {
+        keyedBy.set(keyed, anchor);
+        if (byGateway) gatewayKeyed.add(keyed);
+        else gatewayKeyed.delete(keyed);
+      }
       return;
     }
     const provenance = asRecord(message.provenance) ?? asRecord(meta(message).provenance);
-    if (provenance?.kind === "inter_session" && !str(meta(message).runId)) {
-      const key = rowIdempotencyKey(message);
-      if (key?.endsWith(":user"))
-        startedBy.set(key.slice(0, -":user".length), historyItemId(message, index));
+    // Told by its key, whether or not the gateway names the run on it (`interSessionStart`).
+    const started = interSessionStart(message);
+    if (started !== null) {
+      startedBy.set(started, historyItemId(message, index));
       return;
     }
+    if (provenance?.kind === "inter_session" && !str(meta(message).runId)) return;
     // The gateway's injected aborted-partial row names its run in `openclawAbort`.
     const runId = str(meta(message).runId) ?? str(asRecord(message.openclawAbort)?.runId);
     if (!runId) return;
@@ -3414,6 +3589,7 @@ export function runsFromHistory(
       );
     if (message.role === "assistant") {
       lastAssistant.set(runId, message);
+      lastAssistantItem.set(runId, historyItemId(message, index));
       run = { ...run, model: str(message.model) ?? run.model, endedAt: at ?? run.endedAt };
       // What tells a quiet answer from a turn that ended with none (#680).
       if (answeredNothing(message)) run = { ...run, unansweredInHistory: true };
@@ -3526,6 +3702,10 @@ export function runsFromHistory(
   // id so a step the rows already finished is not repeated. A run with no row
   // yet is built from the snapshot alone.
   if (inFlightRunId) {
+    // Rows give no start time of their own; the snapshot's is the gateway's (#842).
+    const fromRows = runs.get(inFlightRunId);
+    if (fromRows && fromRows.reportedStartAt === null)
+      runs.set(inFlightRunId, { ...fromRows, reportedStartAt: num(snapshot?.startedAt) });
     let activity: TaskActivity = {
       ...emptyActivity,
       runs: [
@@ -3616,7 +3796,20 @@ export function runsFromHistory(
       // The gateway writes the failure as the run's last row; its text is the error itself.
       const message =
         str(last?.errorMessage) || liveTextFromChatMessage(last).trim() || "The run failed.";
-      return finishRun(run, "failed", ctx, { message, kind: null }, run.endedAt);
+      const failedRun = finishRun(run, "failed", ctx, { message, kind: null }, run.endedAt);
+      const content = last?.content;
+      const textOnly =
+        typeof content === "string" ||
+        (Array.isArray(content) && content.every((part) => asRecord(part)?.type === "text"));
+      // Left to the row unless the card says its whole text in the gateway's own error message:
+      // an error the card cuts, a message where the row holds other words, or a row with no
+      // message whose text may be the model's partial reply, keeps the row.
+      const said =
+        str(last?.errorMessage) !== null &&
+        failedRun.error?.message === liveTextFromChatMessage(last).trim();
+      return textOnly && said
+        ? { ...failedRun, errorItemId: lastAssistantItem.get(run.id)! }
+        : failedRun;
     }
     // Only a final reply establishes completion. A last row that stops for a
     // tool, or no reply row at all, says the run ended but not how.
@@ -3868,6 +4061,12 @@ export function mergeHistoryRuns(
           ? { anchorItemId: current.anchorItemId, anchorKeyed: true as const }
           : { anchorItemId: fromRun.anchorItemId }),
       model: current.model ?? fromRun.model,
+      // A live event that made the run may carry no start time; history's snapshot can (#842).
+      ...(current.reportedStartAt === null &&
+      current.snapshotStartAt === undefined &&
+      fromRun.reportedStartAt !== null
+        ? { snapshotStartAt: fromRun.reportedStartAt }
+        : {}),
       ...mergedAnchor(current, fromRun, steps),
       reasoningRevision: current.reasoningRevision + (reasoningIdsChanged(current, steps) ? 1 : 0),
       // A row of the run in history is the gateway's word that it ran: kept once seen.
@@ -3901,7 +4100,12 @@ export function mergeHistoryRuns(
         endFromRows: true,
       };
     }
-    return run;
+    // The row history marks as the error is left out only while the card says its words: a live
+    // error the merge kept can say something else, and a mark from an earlier read goes (#723).
+    const { errorItemId: _earlier, ...unmarked } = run;
+    return fromRun.errorItemId !== undefined && run.error?.message === fromRun.error?.message
+      ? { ...unmarked, errorItemId: fromRun.errorItemId }
+      : unmarked;
   });
   const runs = [...merged, ...live.filter((run) => !historyIds.has(run.id))].sort(
     (a, b) => Number(a.state === "queued") - Number(b.state === "queued"),
@@ -4171,14 +4375,12 @@ function rowIdempotencyKey(message: RawRecord): string | null {
 }
 
 /**
- * Whether a user row's key names this outgoing message. The gateway records
- * a user row under the run it started for the message, with `:user` after it
- * (`${clientRunId}:user` in OpenClaw 2026.10.6's chat-send-handler). For
- * `chat.send` that run id is the send's idempotency key (`clientRunId =
- * p.idempotencyKey`); for `sessions.create` it is the run the answer named,
- * kept as the message's `runId`. A steer's `runId` is the run it joined, which
- * names another message's row, so a steer is matched by its own key only.
- * The bare key is accepted too.
+ * Whether a row key names a message this client kept pictures of, to find that copy
+ * (`readSentPicture`): its own id, bare or with `:user` after it, or, for a message that isn't a
+ * steer, `:user` after the run id its send's answer named. This is a lookup of the client's own
+ * copy only; no row is taken as a message's delivery by it, which only the message's own key or a
+ * keyless row at its sequence number gives (`reconcileOutbox`). A steer's `runId` is the run it
+ * joined, another message's, so a steer is named by its own key only.
  */
 export function namesOutgoing(
   rowKey: string | null,
@@ -4197,15 +4399,57 @@ function gatewayAuthored(message: RawRecord): boolean {
   return provenance?.kind === "internal_system";
 }
 
+/** What a history request keeps of one message, to match it by sequence number (`reconcileOutbox`). */
+export type SequenceEvidence = Pick<OutgoingMessage, "id" | "messageSeq" | "sessionId">;
+
+/**
+ * What a history request keeps of the outbox as it is asked: of each message the gateway had
+ * accepted with a sequence number, that number, its id and the session it was bound to, and
+ * nothing else of it (no words, no files). At most one task's outbox, dropped with the request.
+ */
+export function sequenceEvidence(outbox: readonly OutgoingMessage[]): SequenceEvidence[] {
+  return outbox
+    .filter(
+      (message) =>
+        (message.status === "sent" || message.status === "unconfirmed") &&
+        message.messageSeq !== null,
+    )
+    .map((message) => ({
+      id: message.id,
+      messageSeq: message.messageSeq,
+      ...(message.sessionId !== undefined ? { sessionId: message.sessionId } : {}),
+    }));
+}
+
 /**
  * Match outgoing messages to the user rows history now holds, by identifiers
  * only: the row's idempotency key, or the `messageSeq` `chat.send` returned
- * when the row carries no contradicting key. Text is never evidence: a message
- * no identifier ties to a row stays visible, to be retried or deleted, rather
- * than being retired by a look-alike. Matched messages leave the outbox, and
- * their runs anchor to the row.
+ * when the row carries no key. Text is never evidence: a message no identifier
+ * ties to a row stays visible, to be retried or deleted, rather than being
+ * retired by a look-alike. Matched messages leave the outbox, and their runs
+ * anchor to the row. A row's key is the id of the message it was sent as, bare
+ * or with `:user` after it (`chat.send` keys the row by the send's idempotency
+ * key, the message's id), so it is that message in whichever session of the
+ * task the gateway wrote it, and no other: a run id a send's answer named, or
+ * the run a steer joined, is not a message's identity. A message
+ * bound to a session (`sessionId`) is settled by sequence number only from
+ * history that names that session (`sessionId` here, null when the read named
+ * none or a session past the id cap): another session's row at its number is
+ * another message's, and one bound to a session past the id cap (empty) is
+ * settled by its key alone. `asked` is
+ * what the outbox held when the read was asked (`sequenceEvidence`): only a
+ * sequence number a message already held then, bound to the session it is
+ * bound to now, is matched, since the read may have been answered from before
+ * a number the message was given since, or before a Resend bound it to another
+ * session, and a row at that number is then another message's. A key is
+ * matched however early the read was asked.
  */
-export function reconcileOutbox(activity: TaskActivity, messages: unknown): TaskActivity {
+export function reconcileOutbox(
+  activity: TaskActivity,
+  messages: unknown,
+  sessionId: string | null = null,
+  asked: readonly SequenceEvidence[] = activity.outbox,
+): TaskActivity {
   const rows = (Array.isArray(messages) ? messages : [])
     .map((entry, index) => ({ message: asRecord(entry), index }))
     .filter(
@@ -4214,6 +4458,7 @@ export function reconcileOutbox(activity: TaskActivity, messages: unknown): Task
     );
   const used = new Set<number>();
   const anchors = new Map<string, string>();
+  const matchedSteers = new Map<string, string>();
   const outbox = activity.outbox.filter((outgoing) => {
     if (
       outgoing.status !== "sending" &&
@@ -4225,27 +4470,47 @@ export function reconcileOutbox(activity: TaskActivity, messages: unknown): Task
     ) {
       return true;
     }
-    const byKey = rows.find(
-      (row) => !used.has(row.index) && namesOutgoing(rowIdempotencyKey(row.message), outgoing),
-    );
+    // Bound to a session this history doesn't name: its sequence number is no evidence here.
+    const elsewhere =
+      outgoing.sessionId !== undefined &&
+      (outgoing.sessionId === "" || outgoing.sessionId !== sessionId);
+    const byKey = rows.find((row) => {
+      const key = rowIdempotencyKey(row.message);
+      return !used.has(row.index) && (key === outgoing.id || key === `${outgoing.id}:user`);
+    });
     const bySeq =
       byKey ??
-      ((outgoing.status === "sent" || outgoing.status === "unconfirmed") &&
-      outgoing.messageSeq !== null
-        ? rows.find((row) => {
-            if (used.has(row.index) || num(meta(row.message).seq) !== outgoing.messageSeq)
-              return false;
-            const key = rowIdempotencyKey(row.message);
-            return key === null || namesOutgoing(key, outgoing);
-          })
+      (!elsewhere &&
+      (outgoing.status === "sent" || outgoing.status === "unconfirmed") &&
+      outgoing.messageSeq !== null &&
+      asked.some(
+        (each) =>
+          each.id === outgoing.id &&
+          each.messageSeq === outgoing.messageSeq &&
+          each.sessionId === outgoing.sessionId,
+      )
+        ? rows.find(
+            (row) =>
+              !used.has(row.index) &&
+              num(meta(row.message).seq) === outgoing.messageSeq &&
+              rowIdempotencyKey(row.message) === null,
+          )
         : undefined);
     if (!bySeq) return true;
     used.add(bySeq.index);
     anchors.set(outgoing.id, historyItemId(bySeq.message, bySeq.index));
+    // A steer's row matched by its sequence number carries no key of the steer's: the run that took
+    // it in knows it from now on by the row's own id (#1244).
+    const rowId = str(meta(bySeq.message).id);
+    if (bySeq !== byKey && outgoing.mode === "steer" && rowId !== null)
+      matchedSteers.set(outgoing.id, rowId);
     return false;
   });
   if (outbox.length === activity.outbox.length) return activity;
-  const runs = activity.runs.map((run) => {
+  const runs = activity.runs.map((each) => {
+    const steers = each.steers?.map((id) => matchedSteers.get(id) ?? id);
+    const run =
+      steers && steers.some((id, i) => id !== each.steers![i]) ? { ...each, steers } : each;
     const anchor = run.messageId ? anchors.get(run.messageId) : undefined;
     // This client's own message, matched by its key or the gateway's sequence number: keyed.
     return anchor
@@ -4263,6 +4528,10 @@ export function reconcileOutbox(activity: TaskActivity, messages: unknown): Task
 /** Shown on a message the gateway accepted that history does not hold. */
 export const UNCONFIRMED_ERROR =
   "The gateway accepted this message, but its history does not show it. It may not have been delivered.";
+
+/** On a message the gateway says was stopped before it ran (#1299): Not sent, to send again or not. */
+export const STOPPED_BEFORE_IT_REACHED =
+  "Stopped before it reached the bot. Send it again if you still want it.";
 
 /** Whether a message is unsent work this client still holds: its frame has not left. */
 /** A message that hasn't left this device: queued, held, or sending before it went. */

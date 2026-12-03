@@ -9,6 +9,7 @@ import {
   createStore,
   initialState,
   type ClawtrateClient,
+  type ClawtrateState,
   type WebSocketLike,
 } from "@clawtrate/core";
 import { once } from "node:events";
@@ -119,6 +120,39 @@ describe("browser reconnect (F-104)", () => {
       attachmentIds: [],
     });
     expect(sent).toEqual({ messageId: "m-1" });
+    sockets[1]!.close();
+  });
+});
+
+describe("a browser that loses the preview host", () => {
+  it("F-614: keeps the last state on screen, but not a restart the host was timing", async () => {
+    const { base, store } = await host();
+    store.set({
+      ...initialState,
+      connection: { ...initialState.connection, status: "reconnecting", restart: "restarting" },
+    });
+    const sockets: WebSocket[] = [];
+    const bridge = await createRemoteBridge({
+      open: () => {
+        const socket = new WebSocket(`${base.replace("http", "ws")}/bridge`, {
+          headers: { cookie: `${ACCESS_COOKIE}=${TOKEN}`, origin: base },
+        });
+        sockets.push(socket);
+        return socket as unknown as WebSocketLike;
+      },
+      attach: async () => {
+        throw new Error("unused");
+      },
+    });
+    expect(bridge.getState().connection.restart).toBe("restarting");
+    const seen: ClawtrateState[] = [];
+    bridge.subscribe((state) => seen.push(state));
+    sockets[0]!.terminate();
+    await until(() => seen.some((state) => state.connection.error?.code === "HOST_UNREACHABLE"));
+    expect(
+      seen.find((state) => state.connection.error?.code === "HOST_UNREACHABLE")!.connection.restart,
+    ).toBeNull();
+    await until(() => sockets.length === 2 && sockets[1]!.readyState === WebSocket.OPEN);
     sockets[1]!.close();
   });
 });

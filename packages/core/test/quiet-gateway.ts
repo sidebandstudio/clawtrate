@@ -7,6 +7,7 @@ import { ClawtrateClient, QUIET_TAIL_ROWS, type ClientOptions } from "../src/ind
 import { FAST } from "./client-harness.ts";
 import {
   FakeGateway,
+  GatewayError,
   guidesOptions,
   helloOk,
   memoryStorage,
@@ -97,6 +98,22 @@ export class QuietGateway {
   failTails = false;
   /** Reads of a task's last rows wait for this before they answer. */
   holdTails: Promise<void> | null = null;
+  /**
+   * The bot's skill changes (`skills.workshop.changes`): by default the review's change that
+   * wrote the note, `[]` for none, `"refused"`, or `"slow"` for a list that never answers.
+   */
+  skillChanges: unknown[] | "refused" | "slow" = [
+    {
+      agentId: "pip",
+      skillName: "trail-check",
+      action: "create",
+      actor: "review",
+      summary: "check the trail before a hike",
+      createdAtMs: T + 39_000,
+      sessionKey: PIP_KEY,
+      runId: `skill-workshop-review:${REVIEW}`,
+    },
+  ];
 
   /** `version`: the OpenClaw it reports; 2026.11.10 marks its skill notes, 2026.10.6 doesn't. */
   constructor(identity: string, version = "2026.11.10") {
@@ -117,6 +134,15 @@ export class QuietGateway {
     fake.handlers["sessions.list"] = list;
     fake.handlers["sessions.subscribe"] = () => ({ subscribed: true, list: list() });
     fake.handlers["gateway.identity.get"] = () => ({ deviceId: identity });
+    fake.handlers["skills.workshop.changes"] = () => {
+      if (this.skillChanges === "slow") return new Promise(() => {});
+      if (this.skillChanges === "refused")
+        throw new GatewayError({
+          code: "INVALID_REQUEST",
+          message: "missing scope: operator.read",
+        });
+      return { changes: this.skillChanges };
+    };
     fake.handlers["chat.history"] = async (params) => {
       const { sessionKey, limit } = params as { sessionKey: string; limit: number };
       const tail = limit === QUIET_TAIL_ROWS;

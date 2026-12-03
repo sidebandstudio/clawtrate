@@ -43,6 +43,12 @@ export const CONVERSATION_WORDS = {
 } as const;
 
 /** A task with no messages yet, on a connection that reads. */
-export function emptyBody(botName: string): string {
+export function emptyBody(botName: string, main = false): string {
+  if (main) return `Ask ${botName} anything, or to put work in a task.`;
   return `Messages between you and ${botName} in this task will appear here.`;
+}
+
+/** An explicit search result or card takes precedence over the usual opening position. */
+export function opensAtLatest(main: boolean | undefined, at: unknown, arrive: unknown): boolean {
+  return main === true && !at && !arrive;
 }

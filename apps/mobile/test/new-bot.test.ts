@@ -1,0 +1,827 @@
+import {
+  AVATAR_COLOR_NAMES,
+  AVATAR_PARTS,
+  botMainConversation,
+  choiceFromPicture,
+  createBridgeSession,
+  gatewayStamp,
+  jobDigest,
+  firstChoice,
+  initialAccountsState,
+  initialState,
+  mapAgents,
+  NEEDS_A_JOB,
+  setupMessage,
+  type AvatarChoice,
+  type Bot,
+  type BotCreationState,
+  type BridgeCommand,
+  type ClawtrateState,
+  type GatewayAccount,
+} from "@clawtrate/core";
+import { AccessibilityInfo } from "react-native";
+import { createElement } from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createSetupAsks } from "../src/setup-asks.ts";
+import {
+  grantingGateway,
+  openTask,
+  sentTexts,
+} from "../../../packages/core/test/client-harness.ts";
+import { GatewayError, until } from "../../../packages/core/test/fake-gateway.ts";
+import { GATEWAY_CHOICE } from "../../../packages/ui/src/bots/words.ts";
+import {
+  accountPlan,
+  drawBotPicture,
+  newBotSetup,
+  useNewBotDraft,
+} from "../src/presentation/new-bot.ts";
+import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import { creaturePng } from "./fixtures/creature-png.ts";
+import { NewBotSheet } from "../src/screens/NewBot.tsx";
+import { Creature } from "../src/components/Creature.tsx";
+import { BotJob } from "../src/components/BotJob.tsx";
+import { BotJobInput } from "../src/components/BotJobInput.tsx";
+import { ThemeContext, themeFor } from "../src/theme/index.ts";
+
+vi.mock("react-native", () => ({
+  AccessibilityInfo: {
+    announceForAccessibilityWithOptions: vi.fn(),
+    sendAccessibilityEvent: vi.fn(),
+  },
+  KeyboardAvoidingView: "KeyboardAvoidingView",
+  Modal: "Modal",
+  Pressable: "Pressable",
+  ScrollView: "ScrollView",
+  Text: "Text",
+  TextInput: "TextInput",
+  View: "View",
+  useWindowDimensions: () => ({ scale: 3 }),
+}));
+vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("../src/components/Creature.tsx", () => ({ Creature: () => null }));
+vi.mock("../src/components/icons.tsx", () => ({
+  BackIcon: () => null,
+  CheckIcon: () => null,
+  CloseIcon: () => null,
+  EyeIcon: () => null,
+}));
+vi.mock("../src/host/index.ts", () => ({}));
+
+const account: GatewayAccount = {
+  id: "openai:work",
+  provider: "openai",
+  label: "Work",
+  kind: "subscription",
+  made: "sign-in",
+  type: "oauth",
+  status: "ok",
+  expiresAt: null,
+  keptBy: null,
+  logoutSupported: true,
+};
+const stamp = { gatewayId: "gateway-1", target: 4, connectedAt: 35 };
+const drawn: ReactTestRenderer[] = [];
+const JOB = "Keeps my reading list.";
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+afterEach(async () => {
+  await act(async () => drawn.splice(0).forEach((renderer) => renderer.unmount()));
+});
+
+describe("the account a new bot runs on", () => {
+  it("F-472: a shared account waits for the models read; letting the gateway choose doesn't", () => {
+    const accounts = {
+      ...initialAccountsState,
+      status: "ready" as const,
+      modelsStatus: "loading" as const,
+      accounts: [account],
+      labels: true,
+      defaultModel: "openai/model",
+      models: [
+        {
+          provider: "openai",
+          id: "model",
+          name: null,
+          available: true,
+          levels: ["low", "medium", "high"],
+          defaultLevel: "high",
+        },
+      ],
+    };
+    expect(accountPlan(accounts, "openai:work")).toBeNull();
+    expect(accountPlan({ ...accounts, modelsStatus: "ready" }, "openai:work")).toMatchObject({
+      account: "openai:work",
+      provider: "openai",
+      model: "model",
+    });
+    expect(accountPlan(accounts, GATEWAY_CHOICE)).toMatchObject({
+      account: null,
+      provider: "openai",
+      model: "model",
+    });
+  });
+});
+
+function setupState(): ClawtrateState {
+  return {
+    ...initialState,
+    connection: { ...initialState.connection, ...stamp, status: "connected" },
+    bots: mapAgents({ agents: [{ id: "first" }, { id: "second" }] }),
+    discovery: { ...initialState.discovery, botsRead: stamp },
+  };
+}
+
+async function sheet(defaultModel: string, admin = true) {
+  let state: ClawtrateState = {
+    ...initialState,
+    connection: {
+      ...initialState.connection,
+      ...stamp,
+      status: "connected",
+      // A protected address: the only kind at which the phone asks for admin.
+      gatewayUrl: "wss://gateway.example",
+      canWrite: true,
+      canAdmin: admin,
+    },
+    accounts: {
+      ...initialAccountsState,
+      readOn: stamp,
+      status: "ready",
+      modelsStatus: "ready",
+      accounts: [account, { ...account, id: "openai:private", keptBy: "another-bot" }],
+      labels: true,
+      defaultModel,
+      models: [
+        {
+          provider: "openai",
+          id: "model",
+          name: null,
+          available: true,
+          levels: ["low", "medium", "high"],
+          defaultLevel: "high",
+        },
+      ],
+    },
+  };
+  let open = true;
+  let creation: Promise<{ botId: string; missing: BotCreationState["missing"] }> = Promise.resolve({
+    botId: "test-bot",
+    missing: [],
+  });
+  const send = vi.fn(async (command: BridgeCommand) =>
+    command.type === "createBot" || command.type === "finishBot" ? creation : undefined,
+  );
+  const created = vi.fn();
+  const focus = vi.fn();
+  const runtime = {
+    send,
+    redact: (text: string) => text,
+    client: { store: { get: () => state } },
+  } as unknown as Runtime;
+  function Screens() {
+    const draftState = useNewBotDraft(state.connection.gatewayId);
+    return open
+      ? createElement(NewBotSheet, {
+          state,
+          draftState,
+          onClose: () => {
+            open = false;
+          },
+          onCreated: created,
+        })
+      : null;
+  }
+  const element = () =>
+    createElement(RuntimeContext.Provider, { value: runtime }, createElement(Screens));
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(element(), {
+      createNodeMock: (node) =>
+        (node.props as { testID?: string }).testID === "new-bot-job" ? { focus } : null,
+    });
+  });
+  drawn.push(renderer);
+  const revise = () => act(async () => renderer.update(element()));
+  const host = (id: string) =>
+    renderer.root.find((node) => typeof node.type === "string" && node.props.testID === id);
+  return {
+    send,
+    created,
+    focus,
+    picture: () =>
+      renderer.root.find((node) => node.type === Creature && node.props.animate !== false).props
+        .choice as AvatarChoice,
+    creatureOptions: () =>
+      renderer.root.findAll(
+        (node) => typeof node.type === "string" && node.props.testID?.startsWith("creature-"),
+      ),
+    job: (text = JOB) => act(async () => host("new-bot-job").props.onChangeText(text)),
+    host,
+    press: (id: string) => act(async () => host(id).props.onPress({ nativeEvent: {} })),
+    text: () => JSON.stringify(renderer.toJSON()),
+    radio: (label: string) =>
+      renderer.root.find(
+        (node) =>
+          (node.type as unknown) === "Pressable" &&
+          node.props.accessibilityRole === "radio" &&
+          node.props.accessibilityLabel.startsWith(label),
+      ),
+    type: (name: string) => act(async () => host("new-bot-name").props.onChangeText(name)),
+    setOpen: (next: boolean) => {
+      open = next;
+      return revise();
+    },
+    creation: (next: Promise<{ botId: string; missing: BotCreationState["missing"] }>) => {
+      creation = next;
+    },
+    reconnect: (gatewayId: string) => {
+      const connection = { ...state.connection, gatewayId, target: state.connection.target + 1 };
+      state = {
+        ...state,
+        connection,
+        accounts: { ...state.accounts, readOn: { ...stamp, ...gatewayStamp(connection) } },
+      };
+      return revise();
+    },
+    coreCreation: (next: BotCreationState | null) => {
+      state = { ...state, accounts: { ...state.accounts, creation: next } };
+      return revise();
+    },
+  };
+}
+
+describe("New bot on iPhone", () => {
+  it("F-035: each family offers its own parts and eight colours, and every choice reaches the live picture", async () => {
+    const ui = await sheet("openai/model");
+    const families = ["clawling", "shellfolk", "lantern"] as const;
+    expect(AVATAR_COLOR_NAMES).toHaveLength(8);
+    for (const family of families) {
+      let expected = firstChoice(family, ui.picture().color);
+      await ui.press(`creature-${family}`);
+      expect(ui.picture()).toEqual(expected);
+      const parts = Object.entries<readonly string[]>(AVATAR_PARTS[family]);
+      const ids = [
+        ...families,
+        ...parts.flatMap(([part, values]) => values.map((value) => `${part}-${value}`)),
+        ...AVATAR_COLOR_NAMES,
+      ];
+      expect(ui.creatureOptions().map((node) => node.props.testID)).toEqual(
+        ids.map((id) => `creature-${id}`),
+      );
+      const selected = (ids: readonly string[]) =>
+        ids.filter((id) => ui.host(`creature-${id}`).props.accessibilityState.checked);
+      expect(selected(families)).toEqual([family]);
+      for (const [part, values] of parts) {
+        for (const value of values) {
+          const id = `${part}-${value}`;
+          await ui.press(`creature-${id}`);
+          expected = { ...expected, [part]: value };
+          expect(ui.picture()).toEqual(expected);
+          expect(selected(values.map((v) => `${part}-${v}`))).toEqual([id]);
+        }
+      }
+      for (const color of AVATAR_COLOR_NAMES) {
+        await ui.press(`creature-${color}`);
+        expected = { ...expected, color };
+        expect(ui.picture()).toEqual(expected);
+        expect(selected(AVATAR_COLOR_NAMES)).toEqual([color]);
+      }
+    }
+    expect(ui.send.mock.calls.map(([command]) => command.type)).not.toContain("createBot");
+  });
+  it.each(["light", "dark"] as const)(
+    "F-627: the job input uses the %s theme and a Done key",
+    async (scheme) => {
+      const theme = themeFor(scheme);
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(
+          createElement(ThemeContext.Provider, {
+            value: theme,
+            children: createElement(BotJobInput, {
+              id: "job",
+              label: "What is it for?",
+              value: JOB,
+              onChange: vi.fn(),
+            }),
+          }),
+        );
+      });
+      drawn.push(renderer);
+      const input = renderer.root.find(
+        (node) => typeof node.type === "string" && node.props.testID === "job",
+      );
+      expect(input.props).toMatchObject({
+        keyboardAppearance: scheme,
+        returnKeyType: "done",
+        submitBehavior: "blurAndSubmit",
+        style: { backgroundColor: theme.c["bg-inset"], color: theme.c.text },
+      });
+    },
+  );
+
+  it("F-627: refuses a job that cleans to empty, focuses the field and announces the refusal", async () => {
+    const ui = await sheet("openai/model");
+    await ui.job("  #  ");
+    await ui.press("new-bot-next");
+    expect(ui.host("new-bot-job").props.accessibilityLabel).toBe("What is it for?");
+    expect(ui.text()).toContain(NEEDS_A_JOB);
+    expect(ui.focus).toHaveBeenCalledOnce();
+    expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenCalledWith(
+      NEEDS_A_JOB,
+      { queue: true },
+    );
+    expect(ui.text()).not.toContain("new-bot-create");
+    await ui.job();
+    expect(ui.text()).not.toContain(NEEDS_A_JOB);
+  });
+
+  it("F-627: a refused setup retries the original outbox message once after creating another bot", async () => {
+    const task = botMainConversation("first", undefined);
+    const second = botMainConversation("second", undefined);
+    const server = grantingGateway();
+    server.handlers["agents.list"] = () => ({ agents: [{ id: task.botId }, { id: second.botId }] });
+    const { client, gateway, transcript } = await openTask({ key: task.key, gateway: server });
+    try {
+      const bridge = createBridgeSession(client);
+      await bridge.apply({ type: "openSession", key: task.key });
+      const asks = createSetupAsks(client.store.get, (command) => bridge.apply(command), vi.fn());
+      const current = gatewayStamp(client.state.connection);
+      asks.created(task.botId, newBotSetup(task.botId, JOB, current, true));
+      const first = asks.forTask(task, client.state)!;
+      expect(first.state).toBe("send");
+      gateway.handlers["chat.send"] = () => {
+        throw new GatewayError({ code: "INVALID_REQUEST", message: "Setup message refused" });
+      };
+      await Promise.all([first.ask(), first.ask()]);
+      await until(() => transcript().outbox[0]?.status === "failed");
+      asks.reconcile();
+      asks.created(second.botId, newBotSetup(second.botId, "Sorts books.", current, false));
+      expect(asks.forTask(second, client.state)?.state).toBe("unasked");
+      const replacement = { ...task, key: "agent:first:replacement" };
+      expect(
+        asks.forTask(replacement, {
+          ...client.state,
+          tasksByBot: { ...client.state.tasksByBot, first: [replacement] },
+        }),
+      ).toBeNull();
+      const retry = asks.forTask(task, client.state)!;
+      expect(retry.state).toBe("unasked");
+      await first.ask();
+      expect(sentTexts(gateway)).toEqual([setupMessage(JOB)]);
+      const id = transcript().outbox[0]!.id;
+      gateway.handlers["chat.send"] = () => ({ runId: id, status: "started" });
+      await Promise.all([retry.ask(), retry.ask()]);
+      await until(() => transcript().outbox[0]?.status === "sent");
+      asks.reconcile();
+      await retry.ask();
+      expect(sentTexts(gateway)).toEqual([setupMessage(JOB), setupMessage(JOB)]);
+      expect(gateway.calls("chat.send")).toEqual([
+        expect.objectContaining({ idempotencyKey: id }),
+        expect.objectContaining({ idempotencyKey: id }),
+      ]);
+      expect(asks.forTask(task, client.state)).toBeNull();
+      expect(asks.forTask(second, client.state)?.state).toBe("unasked");
+    } finally {
+      client.stop();
+    }
+  });
+
+  it.each([true, false])(
+    "F-627: a replacement bot cannot inherit the removed bot's setup (automatic: %s)",
+    async (automatic) => {
+      const task = botMainConversation("first", undefined);
+      const other = botMainConversation("second", undefined);
+      const original = setupState();
+      let state = original;
+      const send = vi.fn().mockResolvedValue({ messageId: "queued-id" });
+      const asks = createSetupAsks(() => state, send, vi.fn());
+      asks.created(task.botId, newBotSetup(task.botId, JOB, stamp, automatic));
+      asks.created(other.botId, newBotSetup(other.botId, "Sorts books.", stamp, false));
+      const stale = asks.forTask(task, state)!;
+
+      state = { ...original, bots: [], discovery: { ...original.discovery, botsRead: null } };
+      asks.reconcile();
+      expect(asks.forTask(task, state)).toBeNull();
+      await stale.ask();
+      state = original;
+      expect(asks.forTask(task, state)?.state).toBe(automatic ? "send" : "unasked");
+
+      state = { ...original, bots: original.bots.filter((bot) => bot.id !== task.botId) };
+      asks.reconcile();
+      state = { ...original, bots: original.bots.map((bot) => ({ ...bot })) };
+      asks.reconcile();
+      expect(asks.forTask(task, state)).toBeNull();
+      await stale.ask();
+      expect(send).not.toHaveBeenCalled();
+      expect(asks.forTask(other, state)?.state).toBe("unasked");
+    },
+  );
+
+  it("F-627: completing another creation with the same ID and no setup retires the old button", async () => {
+    const state = setupState();
+    const task = botMainConversation("first", undefined);
+    const send = vi.fn();
+    const asks = createSetupAsks(() => state, send, vi.fn());
+    asks.created(task.botId, newBotSetup(task.botId, JOB, stamp, true));
+    const stale = asks.forTask(task, state)!;
+    asks.created(task.botId);
+    await stale.ask();
+    expect(send).not.toHaveBeenCalled();
+    expect(asks.forTask(task, state)).toBeNull();
+  });
+
+  it("F-627: an unsent setup follows the listed main key and a stale button sends nothing", async () => {
+    const fallback = botMainConversation("first", undefined);
+    const listed = { ...fallback, key: "agent:first:primary", sessionId: "listed-session" };
+    let state = setupState();
+    const send = vi.fn().mockResolvedValue({ messageId: "queued-id" });
+    const asks = createSetupAsks(() => state, send, vi.fn());
+    asks.created("first", newBotSetup("first", JOB, stamp, true));
+    const early = asks.forTask(fallback, state)!;
+    state = { ...state, tasksByBot: { first: [listed] } };
+    await early.ask();
+    expect(send).not.toHaveBeenCalled();
+    expect(asks.forTask(fallback, state)).toBeNull();
+    const current = asks.forTask(listed, state);
+    expect(current?.state).toBe("send");
+    await current!.ask();
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      type: "sendSetupMessage",
+      key: listed.key,
+      text: setupMessage(JOB),
+      stamp,
+    });
+  });
+
+  it("F-627: a pre-queue refusal ignores presses from a stale task or another gateway", async () => {
+    const task = { ...botMainConversation("first", undefined), sessionId: "original" };
+    let state = {
+      ...setupState(),
+      tasksByBot: { first: [task] },
+    };
+    const send = vi.fn().mockRejectedValue(new Error("Access refused"));
+    const asks = createSetupAsks(() => state, send, vi.fn());
+    asks.created(task.botId, newBotSetup(task.botId, JOB, stamp, true));
+    await asks.forTask(task, state)!.ask();
+    const retry = asks.forTask(task, state)!;
+    expect(retry.state).toBe("unasked");
+    expect(asks.forTask({ ...task, isMain: false }, state)).toBeNull();
+    const original = state;
+    for (const swapped of [
+      { ...original, connection: { ...original.connection, gatewayId: "other" } },
+      { ...original, connection: { ...original.connection, target: stamp.target + 1 } },
+      { ...original, tasksByBot: { first: [{ ...task, sessionId: "another" }] } },
+      { ...original, tasksByBot: { first: [{ ...task, key: "another" }] } },
+    ]) {
+      state = swapped;
+      expect(asks.forTask(task, state)).toBeNull();
+      await retry.ask();
+    }
+    expect(send).toHaveBeenCalledTimes(1);
+    state = original;
+    await retry.ask();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenLastCalledWith({
+      type: "sendSetupMessage",
+      key: task.key,
+      text: setupMessage(JOB),
+      stamp,
+    });
+  });
+
+  it("F-627: after a pre-queue refusal only a fresh press can send to a replacement main conversation", async () => {
+    const original = { ...botMainConversation("first", undefined), sessionId: "original-session" };
+    const replacement = { ...original, key: "agent:first:primary", sessionId: "new-session" };
+    let state = {
+      ...setupState(),
+      tasksByBot: { first: [original] },
+    };
+    const send = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Access refused"))
+      .mockResolvedValue({ messageId: "queued-id" });
+    const asks = createSetupAsks(() => state, send, vi.fn());
+    asks.created(original.botId, newBotSetup(original.botId, JOB, stamp, true));
+    await asks.forTask(original, state)!.ask();
+    const stale = asks.forTask(original, state)!;
+    state = { ...state, tasksByBot: { first: [replacement] } };
+    asks.reconcile();
+    await stale.ask();
+    expect(send).toHaveBeenCalledTimes(1);
+    const button = asks.forTask(replacement, state);
+    expect(button?.state).toBe("unasked");
+    await Promise.all([button!.ask(), button!.ask()]);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenLastCalledWith({
+      type: "sendSetupMessage",
+      key: replacement.key,
+      text: setupMessage(JOB),
+      stamp,
+    });
+  });
+
+  it("F-035 F-520: sends no untouched picture and embeds a chosen creature in a PNG", async () => {
+    const capture = vi.fn(async () => creaturePng);
+    expect(await drawBotPicture(null, capture)).toBeNull();
+    expect(capture).not.toHaveBeenCalled();
+    const choice = firstChoice("shellfolk", "pink");
+    expect(choiceFromPicture(await drawBotPicture(choice, capture))).toEqual(choice);
+  });
+
+  it("F-472: starts without a choice when the default model names no shared account", async () => {
+    for (const model of ["openai/model", "openai/model@openai:private"]) {
+      const ui = await sheet(model);
+      await ui.job();
+      await ui.press("new-bot-next");
+      expect(ui.radio("OpenAI · Work").props.accessibilityState.checked).toBe(false);
+      expect(ui.radio("Let the gateway choose").props.accessibilityState.checked).toBe(false);
+      expect(ui.host("new-bot-create").props.disabled).toBe(true);
+      expect(ui.text()).toContain("Choose an account, or let the gateway choose.");
+      expect(ui.text()).not.toContain("openai:private");
+      await ui.press("new-bot-gateway-choice");
+      expect(ui.host("new-bot-create").props.disabled).toBe(false);
+    }
+  });
+
+  it("F-472: chooses the shared account named by the gateway and sends its model and effort", async () => {
+    const ui = await sheet("openai/model@openai:work");
+    await ui.job();
+    await ui.press("new-bot-next");
+    expect(ui.radio("OpenAI · Work").props.accessibilityState.checked).toBe(true);
+    expect(ui.text()).toContain("Chosen because the gateway's default model names it.");
+    await ui.press("new-bot-create");
+    expect(ui.send).toHaveBeenCalledWith({
+      type: "createBot",
+      name: "",
+      avatar: null,
+      job: JOB,
+      account: account.id,
+      provider: "openai",
+      model: "model",
+      effort: "high",
+      stamp: { gatewayId: stamp.gatewayId, target: stamp.target },
+    });
+    expect(ui.created).toHaveBeenCalledExactlyOnceWith(
+      "test-bot",
+      newBotSetup("test-bot", JOB, { gatewayId: stamp.gatewayId, target: stamp.target }, true),
+    );
+  });
+
+  it("F-034: the foot follows creating, the slow notice, failure and a successful retry", async () => {
+    const ui = await sheet("openai/model");
+    await ui.type("Test bot");
+    await ui.job();
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-gateway-choice");
+    const slow = Promise.withResolvers<{ botId: string; missing: [] }>();
+    ui.creation(slow.promise);
+    await ui.press("new-bot-create");
+    expect(ui.text()).toContain("Creating…");
+    expect(ui.text()).not.toContain("Still creating.");
+    expect(ui.host("new-bot-create").props.disabled).toBe(true);
+    const creating: BotCreationState = {
+      name: "Test bot",
+      status: "creating",
+      slow: true,
+      botId: null,
+      error: null,
+      missing: [],
+      uncertain: false,
+    };
+    await ui.coreCreation(creating);
+    expect(ui.text()).toContain("Still creating. What you entered is kept.");
+    await act(async () => slow.reject(new Error("Create failed")));
+    await ui.coreCreation({ ...creating, status: "failed", slow: false });
+    expect(ui.text()).toContain("Could not create the bot. Please try again.");
+    expect(ui.host("new-bot-create").props.disabled).toBe(false);
+    // An answer that didn't settle whether the bot was made says so, in the desktop's words.
+    await ui.coreCreation({ ...creating, status: "failed", slow: false, uncertain: true });
+    expect(ui.text()).toContain(
+      "The gateway didn't confirm whether it made your bot. Create and set up checks before trying again.",
+    );
+    expect(ui.text()).not.toContain("Could not create the bot.");
+    expect(ui.radio("Let the gateway choose").props.accessibilityState.checked).toBe(true);
+    ui.creation(Promise.resolve({ botId: "test-bot", missing: [] }));
+    await ui.press("new-bot-create");
+    expect(ui.created).toHaveBeenCalledExactlyOnceWith(
+      "test-bot",
+      newBotSetup("test-bot", JOB, { gatewayId: stamp.gatewayId, target: stamp.target }, true),
+    );
+  });
+
+  it.each([
+    { gatewayId: stamp.gatewayId, botId: "test-bot", match: true },
+    { gatewayId: "another-gateway", botId: "test-bot", match: false },
+    { gatewayId: stamp.gatewayId, botId: "another-bot", match: false },
+  ])(
+    "F-627: Finish identifies the submitted job after reconnecting to $gatewayId with $botId",
+    async ({ gatewayId, botId, match }) => {
+      const ui = await sheet("openai/model");
+      await ui.type("Test bot");
+      await ui.job();
+      const editDraft = ui.host("new-bot-job").props.onChangeText;
+      await ui.press("new-bot-next");
+      await ui.press("new-bot-gateway-choice");
+      const partial: BotCreationState = {
+        name: "Test bot",
+        botId: "test-bot",
+        missing: ["job"],
+        status: "partial",
+        error: null,
+        slow: false,
+        uncertain: false,
+      };
+      ui.creation(Promise.resolve({ botId: "test-bot", missing: ["job"] }));
+      await ui.press("new-bot-create");
+      await ui.coreCreation(partial);
+      await ui.setOpen(false);
+      await act(async () => editDraft("Changed since Create."));
+      await ui.reconnect(gatewayId);
+      await ui.coreCreation({ ...partial, botId });
+      await ui.setOpen(true);
+      expect(ui.text()).not.toContain("new-bot-back");
+      expect(ui.text()).not.toContain("new-bot-job");
+      ui.creation(Promise.resolve({ botId, missing: [] }));
+      await ui.press("new-bot-finish");
+      const ask = match
+        ? newBotSetup("test-bot", JOB, { gatewayId, target: stamp.target + 1 }, false)
+        : undefined;
+      expect(ui.created).toHaveBeenCalledExactlyOnceWith(botId, ask);
+    },
+  );
+
+  it("F-034 F-035: Back and reopening keep the draft. A successful Create clears it", async () => {
+    const ui = await sheet("openai/model");
+    await ui.type("Test bot");
+    await ui.press("creature-lantern");
+    await ui.press("creature-pink");
+    await ui.job();
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-gateway-choice");
+    await ui.press("new-bot-back");
+    await ui.press("new-bot-close");
+    await ui.setOpen(false);
+    await ui.setOpen(true);
+    expect(ui.host("new-bot-name").props.value).toBe("Test bot");
+    expect(ui.host("creature-lantern").props.accessibilityState.checked).toBe(true);
+    expect(ui.host("creature-pink").props.accessibilityState.checked).toBe(true);
+    await ui.job();
+    await ui.press("new-bot-next");
+    expect(ui.radio("Let the gateway choose").props.accessibilityState.checked).toBe(true);
+    // Select the first creature with its colours again in a fresh draft after Create.
+    // The native capture is checked separately, so create with an untouched picture here.
+    const untouched = await sheet("openai/model");
+    await untouched.type("Test bot");
+    await untouched.job();
+    await untouched.press("new-bot-next");
+    await untouched.press("new-bot-gateway-choice");
+    await untouched.press("new-bot-create");
+    expect(untouched.host("new-bot-name").props.value).toBe("");
+  });
+
+  it("F-034: places the admin request where Create goes and holds the draft while asking", async () => {
+    const ui = await sheet("openai/model", false);
+    await ui.type("Test bot");
+    await ui.job();
+    await ui.press("new-bot-next");
+    expect(ui.radio("Let the gateway choose").props.disabled).toBe(true);
+    expect(ui.text()).not.toContain("new-bot-create");
+    await ui.press("new-bot-access-ask");
+    expect(ui.send).toHaveBeenCalledWith({ type: "requestAccess", tier: "admin" });
+    await ui.press("new-bot-back");
+    expect(ui.host("new-bot-name").props.value).toBe("Test bot");
+  });
+});
+
+it("F-627: the phone reads the job, requests admin, and saves in place on the read's stamp", async () => {
+  let connection: ClawtrateState["connection"] = {
+    ...initialState.connection,
+    ...stamp,
+    status: "connected",
+    gatewayUrl: "wss://gateway.example",
+    canWrite: true,
+    canAdmin: false,
+  };
+  const send = vi.fn(async (command: BridgeCommand) =>
+    command.type === "setBotJob" ? { job: command.job } : undefined,
+  );
+  const load = vi.fn(async () => ({ job: JOB, stamp }));
+  const runtime = {
+    send,
+    redact: (text: string) => text,
+    client: {
+      store: {
+        get: () => ({ connection, discovery: { botsRead: stamp }, bots: [{ id: "test-bot" }] }),
+      },
+    },
+  } as unknown as Runtime;
+  const bot = { id: "test-bot", name: "Test bot" } as Bot;
+  const element = () =>
+    createElement(RuntimeContext.Provider, {
+      value: runtime,
+      children: createElement(BotJob, { bot, connection, scope: "read-1", load }),
+    });
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(element());
+  });
+  drawn.push(renderer);
+  const find = (id: string) =>
+    renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+  const press = (id: string) => act(async () => find(id)[0]!.props.onPress({ nativeEvent: {} }));
+  expect(load).toHaveBeenCalledOnce();
+  expect(find("bot-job-value")[0]!.props.children).toBe(JOB);
+  expect(find("bot-job-change")).toHaveLength(0);
+  await press("bot-job-access-ask");
+  expect(send).toHaveBeenCalledWith({ type: "requestAccess", tier: "admin" });
+
+  connection = { ...connection, canAdmin: true };
+  await act(async () => renderer.update(element()));
+  await press("bot-job-change");
+  const field = find("bot-job-field")[0]!;
+  expect(field.props.accessibilityLabel).toBe("What Test bot is for");
+  await act(async () => field.props.onChangeText(" ## "));
+  await press("bot-job-save");
+  expect(JSON.stringify(renderer.toJSON())).toContain(NEEDS_A_JOB);
+  expect(send).toHaveBeenCalledTimes(1);
+  await act(async () => field.props.onChangeText("  Keeps my notes.  "));
+  await press("bot-job-save");
+  expect(send).toHaveBeenLastCalledWith({
+    type: "setBotJob",
+    botId: bot.id,
+    job: "Keeps my notes.",
+    expected: jobDigest(JOB),
+    stamp,
+  });
+  expect(find("bot-job-value")[0]!.props.children).toBe("Keeps my notes.");
+});
+
+it("F-627: Save writes nothing until the job is changed, and a masked job opens empty so its dots are never saved", async () => {
+  const secret = "sk-test-0123456789abcdefghijklmnop";
+  const connection: ClawtrateState["connection"] = {
+    ...initialState.connection,
+    ...stamp,
+    status: "connected",
+    gatewayUrl: "wss://gateway.example",
+    canWrite: true,
+    canAdmin: true,
+  };
+  const send = vi.fn(async (command: BridgeCommand) =>
+    command.type === "setBotJob" ? { job: command.job } : undefined,
+  );
+  const draw = async (job: string) => {
+    const runtime = {
+      send,
+      redact: (text: string) => text.replaceAll(secret, "••••"),
+      client: {
+        store: {
+          get: () => ({ connection, discovery: { botsRead: stamp }, bots: [{ id: "test-bot" }] }),
+        },
+      },
+    } as unknown as Runtime;
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(
+        createElement(RuntimeContext.Provider, {
+          value: runtime,
+          children: createElement(BotJob, {
+            bot: { id: "test-bot", name: "Test bot" } as Bot,
+            connection,
+            scope: "read-1",
+            load: async () => ({ job, stamp }),
+          }),
+        }),
+      );
+    });
+    drawn.push(renderer);
+    const find = (id: string) =>
+      renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+    await act(async () => find("bot-job-change")[0]!.props.onPress({ nativeEvent: {} }));
+    return find;
+  };
+
+  const plain = await draw(JOB);
+  expect(plain("bot-job-field")[0]!.props.value).toBe(JOB);
+  expect(plain("bot-job-masked")).toHaveLength(0);
+  await act(async () => plain("bot-job-save")[0]!.props.onPress({ nativeEvent: {} }));
+  expect(send).not.toHaveBeenCalled();
+
+  const masked = await draw(`Posts with ${secret} each morning.`);
+  expect(masked("bot-job-field")[0]!.props.value).toBe("");
+  expect(masked("bot-job-masked")).toHaveLength(1);
+  await act(async () => masked("bot-job-save")[0]!.props.onPress({ nativeEvent: {} }));
+  expect(send).not.toHaveBeenCalled();
+  await act(async () => masked("bot-job-field")[0]!.props.onChangeText("Posts each morning."));
+  await act(async () => masked("bot-job-save")[0]!.props.onPress({ nativeEvent: {} }));
+  expect(send).toHaveBeenCalledExactlyOnceWith({
+    type: "setBotJob",
+    botId: "test-bot",
+    job: "Posts each morning.",
+    expected: jobDigest(`Posts with ${secret} each morning.`),
+    stamp,
+  });
+  expect(JSON.stringify(send.mock.calls)).not.toContain("••••");
+});

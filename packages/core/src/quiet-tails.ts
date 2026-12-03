@@ -3,22 +3,26 @@
 // whose connection never writes. The gateway's skill note and its update notice move a task's
 // `updatedAt` and become its listed preview, but its row doesn't say so, and the phone may not hold
 // the task's history: a chat that was left, or a launch since. So, once for the row a task it has
-// read lists, the client reads that task's last few rows (`chat.history`, read scope only) and keeps
-// what their end says of that row (`QuietTail`). Asked for after the list held the row, the read
-// holds whatever made it: a row moved since, by a newer reply or a change without a preview,
-// matches no tail and is read again. Each is tied to the gateway named when it was asked for, and
-// counts for no other, at the same address too. Nothing is marked read on the gateway. A read that
-// fails, or a guess that was wrong, leaves the task as the gateway lists it until its row changes.
+// read lists, the client reads that task's last few rows (`chat.history`, read scope only), and the
+// bot's skill changes when a row there has the note's form (`skills.workshop.changes`, read scope
+// too), and keeps what their end says of that row (`QuietTail`). Asked for after the list held the
+// row, the read holds whatever made it: a row moved since, by a newer reply or a change without a
+// preview, matches no tail and is read again. Each is tied to the gateway named when it was asked
+// for, and counts for no other, at the same address too. Nothing is marked read on the gateway. A
+// read that fails, or a guess that was wrong, leaves the task as the gateway lists it until its row
+// changes.
 // docs/decisions.md, "The gateway's skill notes", records why.
 
 import {
   asRecord,
+  botIdFromSessionKey,
   historyHoldsRow,
   mapHistory,
   quietEnd,
   startedTaskSince,
   tailHoldsRow,
 } from "./mapping.ts";
+import { MAX_SKILL_CHANGES, reviewNotes, reviewWrote, skillNoteOf } from "./skill-notes.ts";
 import type { ClawtrateState, QuietTail, Task } from "./types.ts";
 import { updateNoticeScope } from "./update-notice.ts";
 
@@ -48,6 +52,9 @@ export type QuietTailContext = {
 type Wanted = { task: Task; gatewayId: string };
 
 /** One read at a time, at most `MAX_QUIET_TAIL_READS` on a connection, newest tasks first. */
+/** How long a tail read waits for the bot's skill changes before its end is not known. */
+const SKILL_LIST_WAIT_MS = 2_000;
+
 export class QuietTailReads {
   private readonly ctx: QuietTailContext;
   private reading = false;
@@ -144,9 +151,37 @@ export class QuietTailReads {
           maxChars: QUIET_TAIL_CHARS,
         }),
       );
+      const marked = this.ctx.marksSkillNotes();
+      const bot = botIdFromSessionKey(task.key);
+      // A note is quiet only as the open chat folds it: when the bot's list of skill changes
+      // shows its review wrote it. A refused list leaves the end not known.
+      const noted =
+        Array.isArray(history?.messages) &&
+        history.messages.some((row) => skillNoteOf(row, marked, () => true));
+      let waited: ReturnType<typeof setTimeout> | undefined;
+      const reviews =
+        bot && noted
+          ? reviewNotes(
+              await Promise.race([
+                this.ctx.request("skills.workshop.changes", {
+                  agentId: bot,
+                  limit: MAX_SKILL_CHANGES,
+                }),
+                // A slow list would hold every other task's tail behind this one: not known.
+                new Promise<never>((_, reject) => {
+                  waited = setTimeout(
+                    () => reject(new Error(`No answer in ${SKILL_LIST_WAIT_MS} ms.`)),
+                    SKILL_LIST_WAIT_MS,
+                  );
+                }),
+              ]).finally(() => clearTimeout(waited)),
+              task.key,
+            )
+          : new Map<string, string>();
       const items = mapHistory(history?.messages, {
         startedAt: startedTaskSince(history),
-        skillNotesMarked: this.ctx.marksSkillNotes(),
+        skillNotesMarked: marked,
+        skillNoteConfirmed: (note, text) => reviewWrote(reviews, bot, note, text),
       });
       return { ...row, end: quietEnd(task, { items, hasMore: history?.hasMore === true }, scope) };
     } catch {

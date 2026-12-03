@@ -9,14 +9,19 @@ import {
   type Task,
   type Transcript,
 } from "@clawtrate/core";
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { TaskModel, taskModelRef } from "./TaskModel.tsx";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Avatar } from "./Avatar.tsx";
 import { EditPicture } from "./bots/EditPicture.tsx";
-import { useBridge } from "./bridge.tsx";
+import { HeroText } from "./bots/InPlace.tsx";
+import { TaskNotificationsRow } from "./bots/NotificationsRow.tsx";
+import { useBridge, useClawtrateState } from "./bridge.tsx";
+import { botListStamp, editStamp, type ShownStamp } from "./stamp.ts";
 import { stampTime } from "./format.ts";
 import { CloseIcon } from "./icons.tsx";
 import { BotSettingsWithUsage } from "./usage/BotUsage.tsx";
 import { ComputerTab } from "./work/ComputerTab.tsx";
+import type { ArtifactRequest } from "./work/ArtifactReader.tsx";
 import { FilesTab } from "./work/FilesTab.tsx";
 import type { FileRequest } from "./work/links.tsx";
 import { TabBar } from "./work/TabBar.tsx";
@@ -40,6 +45,20 @@ export const WORK_TABS = [
 
 export type WorkTab = (typeof WORK_TABS)[number]["id"];
 
+/**
+ * The hero's name or label as a field (bots.md section 25): for one bot, on the connection it was
+ * opened on, held to the value it showed then (`seen`), which a refusal that says it was changed
+ * elsewhere moves on to the value now listed.
+ */
+type HeroEdit = {
+  field: "name" | "label";
+  botId: string;
+  shown: ShownStamp;
+  gateway: string | null;
+  connectedAt: number | null;
+  seen: string | null;
+};
+
 export function isWorkTab(value: string | null): value is WorkTab {
   return WORK_TABS.some((tab) => tab.id === value);
 }
@@ -61,8 +80,12 @@ export function WorkPanel({
   online,
   connectedAt,
   fileRequest,
+  artifactRequest = null,
   onShowInChat,
+  onShowArtifact,
   onFilePath,
+  wide = false,
+  onWide,
   computer,
   connection,
   interactive,
@@ -71,12 +94,17 @@ export function WorkPanel({
   onRequestAccess,
   onOpenMachines,
   onDeleteBot,
+  onDuplicateBot,
+  onExportBot,
   accounts,
   bots,
   tasks,
   transcripts,
   info,
+  edge = null,
 }: {
+  /** The pane's inner edge, to drag its width (`PanelEdge`); null where it has no width of its own. */
+  edge?: ReactNode;
   bot: Bot | undefined;
   task: Task | null;
   transcript: Transcript | undefined;
@@ -91,8 +119,15 @@ export function WorkPanel({
   online: boolean;
   connectedAt: number | null;
   fileRequest: FileRequest | null;
+  /** A file a bot handed over, to open in Files (work-pane.md, section 13). */
+  artifactRequest?: ArtifactRequest | null;
   onShowInChat: (stepId: string, from: { path: string }) => void;
+  /** "Show in chat" on a handed-over file: its row in the conversation. */
+  onShowArtifact?: (rowId: string) => void;
   onFilePath: (path: string | null) => void;
+  /** The pane has the whole window, and the way to give it back. */
+  wide?: boolean;
+  onWide?: (wide: boolean) => void;
   computer: ComputerState | undefined;
   connection: ConnectionState;
   interactive: boolean;
@@ -103,6 +138,10 @@ export function WorkPanel({
   onOpenMachines?: (() => void) | undefined;
   /** Delete bot…, from the bot's settings. */
   onDeleteBot?: ((bot: Bot) => void) | undefined;
+  /** Duplicate…, from the bot's settings. */
+  onDuplicateBot?: ((bot: Bot) => void) | undefined;
+  /** Export…, from the bot's settings. */
+  onExportBot?: ((bot: Bot) => void) | undefined;
   accounts: AccountsState;
   bots: readonly Bot[];
   /** The bot's tasks, for a run in progress when its account changes. */
@@ -123,6 +162,74 @@ export function WorkPanel({
   const current = useRef<number | null>(null);
   const canEditPicture = connection.canAdmin && online;
   const gatewayKey = connection.gatewayUrl;
+  // The name and the label (F-038, F-039): edited in place on a live admin connection of a host
+  // that writes, and only on the bot list's own read of that connection (`botListStamp`). Below
+  // admin, they are text with the reason behind an "i"; with no such read, text alone.
+  const { discovery } = useClawtrateState();
+  const botsShown = botListStamp(connection, discovery);
+  const mayEditHero = connection.canAdmin && online && !info.readOnly;
+  const canEditHero = mayEditHero && botsShown !== null;
+  const [heroEdit, setHeroEdit] = useState<HeroEdit | null>(null);
+  // A field already open stays when that read goes stale; its press then sends nothing.
+  const heroEditing =
+    heroEdit !== null &&
+    mayEditHero &&
+    heroEdit.botId === bot?.id &&
+    heroEdit.gateway === gatewayKey &&
+    heroEdit.connectedAt === connectedAt;
+  if (heroEdit !== null && !heroEditing) setHeroEdit(null);
+  const heroRef = useRef<HTMLDivElement>(null);
+  const openHeroEdit = (field: HeroEdit["field"]) => {
+    if (!bot || !botsShown) return;
+    setHeroEdit({
+      field,
+      botId: bot.id,
+      shown: botsShown,
+      gateway: gatewayKey,
+      connectedAt,
+      seen: field === "name" ? bot.name : bot.theme,
+    });
+  };
+  /** A save from the hero: what the gateway holds now is what a second Enter sends over. */
+  const saveHero = async (open: HeroEdit, text: string) => {
+    try {
+      if (open.field === "name") {
+        await bridge.invoke({
+          type: "renameBot",
+          botId: open.botId,
+          name: text,
+          seen: open.seen ?? "",
+          stamp: editStamp(bridge.getState(), open.shown),
+        });
+        announce(`Renamed to ${text}`);
+      } else {
+        const { label } = await bridge.invoke({
+          type: "setBotLabel",
+          botId: open.botId,
+          label: text,
+          seen: open.seen,
+          stamp: editStamp(bridge.getState(), open.shown),
+        });
+        announce(label === null ? "Label removed" : "Label saved");
+      }
+    } catch (failure) {
+      const now = bridge.getState().bots.find((each) => each.id === open.botId);
+      if (now)
+        setHeroEdit((current) =>
+          current?.botId === open.botId && current.field === open.field
+            ? { ...current, seen: open.field === "name" ? now.name : now.theme }
+            : current,
+        );
+      if (open.field === "name") announce("Couldn't rename");
+      throw failure;
+    }
+  };
+  const endHeroEdit = (field: HeroEdit["field"]) => {
+    setHeroEdit(null);
+    requestAnimationFrame(() =>
+      heroRef.current?.querySelector<HTMLElement>(`[data-hero="${field}"]`)?.focus(),
+    );
+  };
   const editing =
     pictureSession !== null &&
     canEditPicture &&
@@ -144,13 +251,16 @@ export function WorkPanel({
 
   return (
     <aside
+      id="work-panel"
       className="work-panel"
       aria-label="Work"
       data-testid="work-panel"
+      data-wide={wide || undefined}
       ref={panelRef}
       role={drawer ? "dialog" : undefined}
       aria-modal={drawer ? true : undefined}
     >
+      {edge}
       <button
         type="button"
         className="icon-button work-close"
@@ -162,7 +272,7 @@ export function WorkPanel({
         <CloseIcon />
       </button>
       {bot && (
-        <div className="work-hero">
+        <div className="work-hero" ref={heroRef}>
           {canEditPicture ? (
             <button
               type="button"
@@ -198,8 +308,16 @@ export function WorkPanel({
               }}
             />
           )}
-          <h2>{bot.name}</h2>
-          {bot.theme && <p>{bot.theme}</p>}
+          <HeroText
+            bot={bot}
+            canEdit={canEditHero}
+            explain={online && botsShown !== null && !canEditHero}
+            editing={heroEditing ? heroEdit.field : null}
+            seen={heroEditing ? heroEdit.seen : null}
+            onOpen={openHeroEdit}
+            onSave={(text) => (heroEditing ? saveHero(heroEdit, text) : Promise.resolve())}
+            onDone={endHeroEdit}
+          />
         </div>
       )}
       <TabBar
@@ -220,10 +338,23 @@ export function WorkPanel({
           hidden={tab !== "details"}
         >
           {task ? (
-            <>
+            <div className="work-details">
               <p className="work-task">{task.title}</p>
+              {bot && taskModelRef(task) && (
+                <div className="work-details-group">
+                  <TaskModel
+                    bot={bot}
+                    task={task}
+                    transcript={transcript}
+                    connection={connection}
+                    interactive={interactive}
+                    visible={tab === "details"}
+                    announce={announce}
+                  />
+                </div>
+              )}
               <dl className="facts">
-                {bot?.model && (
+                {bot?.model && !taskModelRef(task) && (
                   <div>
                     <dt>Model</dt>
                     <dd>{bot.model}</dd>
@@ -234,7 +365,15 @@ export function WorkPanel({
                   <dd>{task.updatedAt === null ? "Unknown" : stampTime(task.updatedAt)}</dd>
                 </div>
               </dl>
-            </>
+              {bot && (
+                <TaskNotificationsRow
+                  bot={bot}
+                  task={task}
+                  connection={connection}
+                  announce={announce}
+                />
+              )}
+            </div>
           ) : (
             <p className="work-note">
               No task is open. Pick one of {name}'s tasks to see its details.
@@ -260,11 +399,15 @@ export function WorkPanel({
               online={online}
               connectedAt={connectedAt}
               request={fileRequest}
+              artifactRequest={artifactRequest}
               drawer={drawer}
               now={now}
               announce={announce}
               onShowInChat={onShowInChat}
+              onShowArtifact={onShowArtifact}
               onPathChange={onFilePath}
+              wide={wide}
+              onWide={onWide}
             />
           ) : (
             <p className="work-note">Pick one of {name}'s tasks to see its files.</p>
@@ -319,6 +462,8 @@ export function WorkPanel({
               visible={tab === "settings"}
               announce={announce}
               onDeleteBot={onDeleteBot ? () => onDeleteBot(bot) : null}
+              onDuplicateBot={onDuplicateBot ? () => onDuplicateBot(bot) : null}
+              onExportBot={onExportBot ? () => onExportBot(bot) : null}
             />
           ) : (
             <p className="work-note">Pick a bot to see its settings.</p>

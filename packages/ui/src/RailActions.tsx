@@ -21,6 +21,9 @@ import { useBridge, useClawtrateState } from "./bridge.tsx";
 import type { ShownStamp } from "./stamp.ts";
 import { rowTime } from "./format.ts";
 import { ChevronIcon } from "./icons.tsx";
+import { ARCHIVED_WORDS, couldnt, NOTICE_MS } from "./task-menu.ts";
+
+export { isActive, neighbour } from "./task-menu.ts";
 
 // The dialog -----------------------------------------------------------------------
 
@@ -391,20 +394,20 @@ export function ArchivedGroup({
         onClick={onToggle}
       >
         <ChevronIcon />
-        <span className="task-title">Archived</span>
+        <span className="task-title">{ARCHIVED_WORDS.group}</span>
       </button>
       {open && (
-        <ul className="task-list archived-list" aria-label={`${bot.name}'s archived tasks`}>
+        <ul className="task-list archived-list" aria-label={ARCHIVED_WORDS.list(bot.name)}>
           {error ? (
             <li className="archived-note" role="alert">
-              Couldn't read the archived tasks. {error}
+              {ARCHIVED_WORDS.failed(error)}
             </li>
           ) : shown === null ? (
             <li className="archived-note" aria-busy="true">
-              Loading archived tasks…
+              {ARCHIVED_WORDS.loading}
             </li>
           ) : shown.tasks.length === 0 ? (
-            <li className="archived-note">No archived tasks.</li>
+            <li className="archived-note">{ARCHIVED_WORDS.none}</li>
           ) : (
             shown.tasks.map((task) => (
               <li key={task.key}>
@@ -414,11 +417,11 @@ export function ArchivedGroup({
                   data-testid="archived-task"
                   data-key={task.key}
                   aria-haspopup="menu"
-                  aria-label={`${task.title}, archived`}
+                  aria-label={ARCHIVED_WORDS.row(task.title)}
                   aria-description={
                     task.archivedAt === null
                       ? undefined
-                      : `Archived ${rowTime(task.archivedAt, now)}`
+                      : ARCHIVED_WORDS.at(rowTime(task.archivedAt, now))
                   }
                   onClick={menuAt(task)}
                   onContextMenu={menuAt(task)}
@@ -434,7 +437,7 @@ export function ArchivedGroup({
               </li>
             ))
           )}
-          {shown?.more && <li className="archived-note">Showing the 50 most recent.</li>}
+          {shown?.more && <li className="archived-note">{ARCHIVED_WORDS.more}</li>}
         </ul>
       )}
     </li>
@@ -442,18 +445,6 @@ export function ArchivedGroup({
 }
 
 // The actions ----------------------------------------------------------------------
-
-/** A task's run is active: archiving or deleting it stops the run first. */
-export function isActive(task: Pick<Task, "status">): boolean {
-  return task.status === "running" || task.status === "waiting" || task.status === "queued";
-}
-
-/** The row to focus once a task leaves its list: the next, else the previous, else none. */
-export function neighbour(tasks: Task[], key: string): string | null {
-  const index = tasks.findIndex((task) => task.key === key);
-  if (index === -1) return null;
-  return tasks[index + 1]?.key ?? tasks[index - 1]?.key ?? null;
-}
 
 /**
  * Run one action and report how it went: a refusal is announced and shown in
@@ -471,7 +462,7 @@ export function useActionRunner(announce: (text: string) => void) {
   const [notice, setNotice] = useState<RailNotice | null>(null);
   useEffect(() => {
     if (!notice) return;
-    const timer = setTimeout(() => setNotice(null), 8000);
+    const timer = setTimeout(() => setNotice(null), NOTICE_MS);
     return () => clearTimeout(timer);
   }, [notice]);
   const run = useCallback(
@@ -479,8 +470,7 @@ export function useActionRunner(announce: (text: string) => void) {
       try {
         return await action();
       } catch (failure) {
-        const message = failure instanceof Error ? failure.message : String(failure);
-        const text = `Couldn't ${what}. ${message}`;
+        const text = couldnt(what, failure);
         setNotice({ text, tone: "danger" });
         announce(text);
         return undefined;

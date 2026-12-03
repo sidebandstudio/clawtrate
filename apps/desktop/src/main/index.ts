@@ -15,6 +15,7 @@ import {
   dialog,
   ipcMain,
   type IpcMainInvokeEvent,
+  Notification,
   type WebFrameMain,
   nativeImage,
   safeStorage,
@@ -23,9 +24,29 @@ import {
   type WebContents,
 } from "electron";
 import { execFile } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { STATE_FILE } from "@clawtrate/core/node";
@@ -34,6 +55,17 @@ import { startDesktopUpdates } from "./update/build-info.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { windowsAppUserModelId } from "./identity.ts";
 import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
+import { fromFramedPage } from "./framed.ts";
+import {
+  followEngine,
+  notificationFileAt,
+  serveNotifications,
+  startNotifications,
+  systemNotifierFor,
+} from "./notifications.ts";
+import { OpenedPictures } from "./open-picture.ts";
+import { answerPhoneCommand, isPhoneCommand } from "./phone-commands.ts";
+import { answerSetupCodeCommand, isSetupCodeCommand } from "./setup-code-commands.ts";
 import { safeFileName, writeExactly, type SaveResult } from "./save.ts";
 import {
   keychainCheckName,
@@ -53,6 +85,7 @@ import {
   type HostRuntime,
 } from "../host/runtime.ts";
 import { SetupController } from "../setup/controller.ts";
+import { codeSocket } from "../setup/code-socket.ts";
 import { computerPlace, Installer, installSupported } from "../setup/install.ts";
 import { installTarget, PINS } from "../setup/install-pins.ts";
 import { InstallRunner } from "../setup/install-runner.ts";
@@ -154,10 +187,13 @@ const APP_DOCUMENT = documentUrl(APP_PAGE);
  * so a page that changes its own address does not become the app's page.
  */
 let committedPage: { contents: WebContents; frame: WebFrameMain } | null = null;
+/** Documents the top frame has committed: a page that reloaded or was replaced is a new one. */
+let pageCommits = 0;
 
 /** Follow what a web contents' top frame commits, for `fromAppPage`. */
 function trackPage(contents: WebContents): void {
   contents.on("did-navigate", (_event, url) => {
+    pageCommits += 1;
     if (documentUrl(url) === APP_DOCUMENT && APP_DOCUMENT !== null)
       committedPage = { contents, frame: contents.mainFrame };
     else if (committedPage?.contents === contents) committedPage = null;
@@ -169,7 +205,7 @@ function trackPage(contents: WebContents): void {
  * contents, their current top frame, the document that frame committed as the app's page, and
  * that document still at its own address, a fragment aside. Anything else is refused.
  */
-function fromAppPage(event: IpcMainInvokeEvent): boolean {
+function fromAppPage(event: Pick<IpcMainInvokeEvent, "sender" | "senderFrame">): boolean {
   if (!window || window.isDestroyed() || event.sender !== window.webContents) return false;
   const frame = event.senderFrame;
   return (
@@ -180,6 +216,16 @@ function fromAppPage(event: IpcMainInvokeEvent): boolean {
     committedPage.frame === frame &&
     documentUrl(frame.url) === APP_DOCUMENT
   );
+}
+
+/**
+ * Whether the app's page that made this call is still that page: `fromAppPage`, and no document
+ * committed since. Asked when a credential command arrives, at the moment each of its requests
+ * leaves, and before its answer goes back.
+ */
+function stillAppPage(event: IpcMainInvokeEvent): () => boolean {
+  const commits = pageCommits;
+  return () => pageCommits === commits && fromAppPage(event);
 }
 
 /**
@@ -460,7 +506,8 @@ app.on("web-contents-created", (_event, contents) => {
 /**
  * Nothing but the app's own files is loaded. The one exception is a bot's
  * picture, an https image the gateway names (the page's policy allows it as
- * `img-src https:`). The renderer is granted no permissions except writing
+ * `img-src https:`). Nothing at all is loaded for a frame or from inside one:
+ * the only frames are a bot's pages. The renderer is granted no permissions except writing
  * text to the clipboard for the copy buttons.
  */
 function lockDownSession(): void {
@@ -478,7 +525,9 @@ function lockDownSession(): void {
       details.url.startsWith("devtools:") ||
       details.url.startsWith("data:") ||
       (details.resourceType === "image" && details.url.startsWith("https://"));
-    callback({ cancel: !allowed });
+    // A bot's page in its frame reaches nothing, whatever the address (`framed.ts`).
+    const framed = !details.url.startsWith("devtools:") && fromFramedPage(details);
+    callback({ cancel: !allowed || framed });
   });
   const allowedPermission = (permission: string) => permission === "clipboard-sanitized-write";
   ses.setPermissionRequestHandler((_contents, permission, grant) =>
@@ -651,6 +700,8 @@ async function main(): Promise<void> {
     open: opener.open,
     stopPrograms: () => programs.stopAll(),
     confirm: confirmNatively,
+    // A pasted setup code only where it can pair this device: its token kept in secure storage.
+    ...(runtime.takesSetupCodes === true ? { codeSocket } : {}),
     log: (line) => console.log(line),
     // The settings reader's parse worker is an entry of the main bundle (electron.vite.config.ts).
     ...(LOCAL_CONNECT
@@ -671,6 +722,8 @@ async function main(): Promise<void> {
     platform: process.platform,
     local: !!LOCAL_CONNECT,
     install: installer !== null,
+    code: runtime.takesSetupCodes === true,
+    phone: true,
   };
   // With local connect, the look only reads files and proves a socket, so it runs before the
   // person is asked anything: a gateway found here is offered on the first screen.
@@ -694,8 +747,17 @@ async function main(): Promise<void> {
       });
       session = created;
     }
+    const command = parseBridgeCommand(raw);
+    // A phone code is a credential: only the app's own page asks for one, follows it or removes
+    // the device it let in, only while that page is still there, and every outcome is a value
+    // with a kind, never a rejection (F-506).
+    if (isPhoneCommand(command))
+      return answerPhoneCommand(command, { client, setup }, stillAppPage(event));
+    // A pasted setup code is a credential too: the same guard, and only kinds come back (F-508).
+    if (isSetupCodeCommand(command))
+      return answerSetupCodeCommand(command, setup, stillAppPage(event));
     // Only the command's plain-data answer crosses back to the renderer.
-    return session.apply(parseBridgeCommand(raw));
+    return session.apply(command);
   });
   // Files arrive as bytes, never as paths: a renderer cannot make this process read a file of its choosing.
   ipcMain.handle("clawtrate:attach", (_event, raw: unknown) => {
@@ -720,6 +782,31 @@ async function main(): Promise<void> {
     const ticket = saves.hold(event.sender.id, data);
     return saveHeld(saves, ticket, event.sender, safeFileName(file?.name));
   });
+  // A picture of the conversation, opened in the system's default app for its type (#1385):
+  // a PNG the page drew arrives, never a path; only a whole PNG is written, to a file of this
+  // process's making in a folder of the app's own data, and opened. Gone at start and quit;
+  // clearing never throws, so a file still held open elsewhere never stops the app.
+  const pictures = new OpenedPictures(
+    join(app.getPath("userData"), "opened-pictures"),
+    {
+      lstat,
+      mkdir,
+      mkdtemp,
+      realpath,
+      writeFile,
+      rm,
+      lstatSync,
+      unlinkSync,
+      rmSync,
+      readdirSync: (path) => readdirSync(path),
+    },
+    (path) => shell.openPath(path),
+  );
+  app.on("will-quit", () => pictures.clear());
+  ipcMain.handle("clawtrate:openPicture", (event, raw: unknown) => {
+    if (!fromAppPage(event)) throw new Error("not the app's page");
+    return pictures.open(raw);
+  });
   // Unread activity on the dock (macOS, Linux) or the taskbar button (Windows).
   const dot = nativeImage.createFromBitmap(Buffer.from(dotBitmap(16, [10, 110, 92])), {
     width: 16,
@@ -741,6 +828,48 @@ async function main(): Promise<void> {
       count,
     );
   });
+  // System notifications (docs/design/notifications.md): made here from the engine's state, so
+  // they come with the window closed too. Choosing one brings the window, which takes its task.
+  // Only a person's own packaged app reaches the system: never a development build or a test.
+  const notifications = startNotifications({
+    system: systemNotifierFor(SETUP.kind, () => ({
+      show(text, events) {
+        const shown = new Notification({ title: text.title, body: text.body });
+        shown.on("click", events.chosen);
+        shown.on("show", events.shown);
+        shown.on("failed", events.failed);
+        shown.on("close", events.closed);
+        shown.show();
+        return { close: () => shown.close() };
+      },
+    })),
+    file: notificationFileAt(join(userDir, "notifications.json")),
+    platform: process.platform,
+    focused: () => !!window && !window.isDestroyed() && window.isFocused(),
+    current: () => client.state,
+    now: () => Date.now(),
+    settling: (key) => client.outcomePending(key),
+    setTimer: (run, ms) => setTimeout(run, ms),
+    clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+    changed(snapshot) {
+      if (window && !window.isDestroyed())
+        window.webContents.send("clawtrate:notifications:changed", snapshot);
+    },
+    chosen() {
+      if (quitting) return;
+      if (!window) window = createWindow();
+      else bringForward();
+      if (!window.isDestroyed()) window.webContents.send("clawtrate:notifications:open");
+    },
+  });
+  // Every state, not a batch of them: a run that starts and ends within one batch still notifies.
+  // Only a state a gateway event made notifies; what a read brought is taken in silently.
+  followEngine(notifications, client);
+  app.on("quit", () => notifications.stop());
+  serveNotifications(notifications, fromAppPage, {
+    handle: (channel, answer) => ipcMain.handle(channel, answer),
+    on: (channel, listen) => void ipcMain.on(channel, listen),
+  });
   batchSnapshots(client.store.subscribe, (state) => {
     // A snapshot can fire after the window closed, during quit for one.
     if (window && !window.isDestroyed()) window.webContents.send("clawtrate:state", state);
@@ -752,6 +881,8 @@ async function main(): Promise<void> {
 
   started = true;
   window = createWindow();
+  // Pictures opened before go once the window is asked for, so their removal never holds it up.
+  pictures.clear();
   if (process.env.CLAWTRATE_SCREENSHOT)
     void captureAndQuit(window, process.env.CLAWTRATE_SCREENSHOT);
 

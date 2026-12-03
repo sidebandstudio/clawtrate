@@ -18,10 +18,11 @@ import { BackIcon, CheckIcon, LockIcon, WarnIcon } from "../icons.tsx";
 import { AccountRow } from "./AccountChoices.tsx";
 import { Connect, keptLabel } from "./Connect.tsx";
 import { Confirm } from "./Dialog.tsx";
-import { AdminBar, GrantedBar, useGranted } from "./parts.tsx";
+import { AdminBar, GrantedBar, Note, useGranted } from "./parts.tsx";
 import {
   accountGroups,
   accountName,
+  failedReadsNote,
   howMade,
   kindWord,
   lockText,
@@ -394,6 +395,8 @@ export function useAccountsSection({
 
   const groups = accountGroups(accounts.accounts, true);
   const loading = accounts.status === "loading" || accounts.status === "idle";
+  // Some bots' reads failed while others answered: the rows may not be all of them (#1292).
+  const partial = failedReadsNote(accounts, bots);
   const body = (
     <>
       <div className="b-headrow">
@@ -423,7 +426,6 @@ export function useAccountsSection({
             <WarnIcon />
           </span>
           <h4>Couldn't load the gateway's accounts</h4>
-          <p>{accounts.error}</p>
           <div style={{ marginTop: 10 }}>
             <button
               type="button"
@@ -435,55 +437,74 @@ export function useAccountsSection({
             </button>
           </div>
         </div>
-      ) : groups.length > 0 ? (
-        groups.map((group) => (
-          <div key={group.title}>
-            <h4 className="b-group">{group.title}</h4>
-            <ul className="b-choices">
-              {group.accounts.map((each) => (
-                <AccountRow
-                  key={each.id}
-                  account={each}
-                  accounts={accounts}
-                  bots={bots}
-                  now={now}
-                  onOpen={() => go({ page: "account", id: each.id })}
-                  {...(admin
-                    ? {
-                        // Straight to the label field, which takes the focus.
-                        onLabel: () => {
-                          setPage({ page: "account", id: each.id });
-                          setLabel("");
-                          setLabelError(null);
-                          setEditing(true);
-                        },
-                      }
-                    : {})}
-                />
-              ))}
-            </ul>
-          </div>
-        ))
       ) : (
-        <div className="work-empty">
-          <span className="empty-mark">
-            <LockIcon />
-          </span>
-          <h4>No accounts yet</h4>
-          <p>Connect a subscription you already have, and choose it when you create a bot.</p>
-          {admin && (
-            <div style={{ marginTop: 12 }}>
-              <button
-                type="button"
-                className="button"
-                data-variant="primary"
-                onClick={() => go({ page: "connect", startWith: null })}
-              >
-                Connect an account
-              </button>
+        <>
+          {partial && (
+            <Note tone="warn" testId="accounts-partial">
+              <p>{partial}</p>
+              <div className="b-actions">
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  onClick={() => void bridge.send({ type: "refreshAccounts" })}
+                >
+                  Try again
+                </button>
+              </div>
+            </Note>
+          )}
+          {groups.length > 0 ? (
+            groups.map((group) => (
+              <div key={group.title}>
+                <h4 className="b-group">{group.title}</h4>
+                <ul className="b-choices">
+                  {group.accounts.map((each) => (
+                    <AccountRow
+                      key={each.id}
+                      account={each}
+                      accounts={accounts}
+                      bots={bots}
+                      now={now}
+                      onOpen={() => go({ page: "account", id: each.id })}
+                      {...(admin
+                        ? {
+                            // Straight to the label field, which takes the focus.
+                            onLabel: () => {
+                              setPage({ page: "account", id: each.id });
+                              setLabel("");
+                              setLabelError(null);
+                              setEditing(true);
+                            },
+                          }
+                        : {})}
+                    />
+                  ))}
+                </ul>
+              </div>
+            ))
+          ) : (
+            <div className="work-empty">
+              <span className="empty-mark">
+                <LockIcon />
+              </span>
+              <h4>No accounts yet</h4>
+              <p>Connect a subscription you already have, and choose it when you create a bot.</p>
+              {admin && (
+                <div style={{ marginTop: 12 }}>
+                  <button
+                    type="button"
+                    className="button"
+                    data-variant="primary"
+                    onClick={() => go({ page: "connect", startWith: null })}
+                  >
+                    Connect an account
+                  </button>
+                </div>
+              )}
             </div>
           )}
-        </div>
+        </>
       )}
       {!accounts.labels && accounts.accounts.length > 0 && (
         <p className="b-hint">

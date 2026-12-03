@@ -58,7 +58,8 @@ const history = (rows: unknown[]): Transcript => ({
   mcpTools: {},
   sessionKey: KEY,
   status: "ready",
-  items: mapHistory(rows),
+  // As the client maps them once the gateway's list of skill changes confirms each note.
+  items: mapHistory(rows, { skillNoteConfirmed: () => true }),
   error: null,
   hasMore: false,
   live: null,

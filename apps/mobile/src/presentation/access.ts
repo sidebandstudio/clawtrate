@@ -1,18 +1,28 @@
 // The access this phone holds, and its one request for more (docs/decisions.md, "Scopes, in
 // tiers"), in the desktop's words (packages/ui/src/AccessBar.tsx). Shown where the composer
-// goes and in Settings until the connection writes; then the composer takes that place.
+// goes and in Settings until the connection writes; then the composer takes that place. A
+// question card that this connection can't answer while it writes shows the same line for
+// answering (`need: "answer"`), in the desktop card's words.
 
 import {
+  ADMIN_NEEDS_PROTECTED,
+  ADMIN_SCOPE,
   INTERACTIVE_SCOPES,
+  protectedGatewayUrl,
+  QUESTIONS_SCOPE,
   scopeSatisfied,
   WRITE_SCOPE,
   type ConnectionState,
 } from "@clawtrate/core";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
+import { QUESTION_WORDS } from "../../../../packages/ui/src/cards/question-draft.ts";
 
 /** Where this phone's access stands. */
 export type PhoneAccess =
-  /** It holds `operator.write`: sending and stopping work, and the gateway's unread is used. */
+  /**
+   * It holds what is needed: `operator.write`, so sending and stopping work and the gateway's
+   * unread is used; or, for answering, `operator.questions`.
+   */
   | "writes"
   /** Read-only, with nothing asked: Request access. */
   | "reads"
@@ -32,9 +42,17 @@ export type PhoneAccess =
    */
   | "granted-less";
 
-export function phoneAccess(connection: ConnectionState): PhoneAccess {
-  if (canWrite(connection)) return "writes";
-  if (connection.fullPairing) return "granted-less";
+/** What the line is for: sending and stopping, or answering a bot's questions. */
+export type Need = "write" | "answer" | "admin";
+
+export function phoneAccess(connection: ConnectionState, need: Need = "write"): PhoneAccess {
+  if (need === "admin") {
+    if (connection.canAdmin) return "writes";
+    if (!connection.upgrade.scopes.includes(ADMIN_SCOPE)) return "reads";
+  } else {
+    if (need === "answer" ? connection.canAnswer : canWrite(connection)) return "writes";
+    if (connection.fullPairing) return "granted-less";
+  }
   switch (connection.upgrade.status) {
     case "idle":
       return "reads";
@@ -43,8 +61,14 @@ export function phoneAccess(connection: ConnectionState): PhoneAccess {
     case "pending":
       return "waiting";
     case "approved":
-      // Until the reconnect asks for write, the approval's connection is still to come.
-      return connection.status === "connected" && connection.requestedScopes.includes(WRITE_SCOPE)
+      // An approval whose reconnect asked for admin and came back without it says what it got.
+      if (need === "admin")
+        return connection.status === "connected" && connection.requestedScopes.includes(ADMIN_SCOPE)
+          ? "granted-less"
+          : "approved";
+      // Until the reconnect asks for the scope, the approval's connection is still to come.
+      return connection.status === "connected" &&
+        connection.requestedScopes.includes(need === "answer" ? QUESTIONS_SCOPE : WRITE_SCOPE)
         ? "granted-less"
         : "approved";
     case "rejected":
@@ -94,9 +118,10 @@ function grantedOfFour(connection: ConnectionState): string {
 export function shownCommand(
   connection: ConnectionState,
   redact: (text: string) => string,
+  need: Need = "write",
 ): string | null {
   const command = connection.upgrade.approveCommand;
-  if (phoneAccess(connection) !== "waiting" || connection.status !== "connected" || !command)
+  if (phoneAccess(connection, need) !== "waiting" || connection.status !== "connected" || !command)
     return null;
   return redact(command) === command ? command : null;
 }
@@ -107,16 +132,44 @@ export type AccessWords = { lead: string; rest: string; action: string | null };
  * What the read-only line says, and the request it offers: only while connected, since asking
  * needs the gateway. `botName` names whose work can be followed; Settings names none.
  */
-export function accessWords(connection: ConnectionState, botName?: string): AccessWords | null {
-  const words = wordsFor(connection, botName ? `${botName}'s work` : "your bots' work");
+export function accessWords(
+  connection: ConnectionState,
+  botName?: string,
+  need: Need = "write",
+): AccessWords | null {
+  const words = wordsFor(connection, botName ? `${botName}'s work` : "your bots' work", need);
   return words && connection.status !== "connected" ? { ...words, action: null } : words;
 }
 
-function wordsFor(connection: ConnectionState, work: string): AccessWords | null {
-  switch (phoneAccess(connection)) {
+function wordsFor(connection: ConnectionState, work: string, need: Need): AccessWords | null {
+  const state = phoneAccess(connection, need);
+  // Answering, before anything is asked: the desktop card's words, and its one request.
+  if (need === "answer" && (state === "reads" || state === "granted-less"))
+    return {
+      lead: QUESTION_WORDS.readOnly,
+      rest: "",
+      action:
+        state === "reads"
+          ? ACCESS_WORDS.request
+          : connection.fullPairing
+            ? null
+            : ACCESS_WORDS.again,
+    };
+  switch (state) {
     case "writes":
       return null;
     case "reads":
+      if (need === "admin") {
+        // Core asks for admin only at a protected address (its approval carries the credential).
+        const encrypted = protectedGatewayUrl(connection.gatewayUrl ?? "");
+        return {
+          lead: canWrite(connection) ? "Admin access needed." : "Read-only.",
+          rest: encrypted
+            ? " Creating a bot changes the gateway's settings, which needs admin access. What you chose stays here while you ask."
+            : ` Creating a bot changes the gateway's settings, which needs admin access. ${ADMIN_NEEDS_PROTECTED}`,
+          action: canWrite(connection) && encrypted ? "Request admin access" : null,
+        };
+      }
       return {
         lead: "Read-only.",
         rest: ` You can follow ${work} here.`,
@@ -138,7 +191,10 @@ function wordsFor(connection: ConnectionState, work: string): AccessWords | null
     case "refused":
       return {
         lead: "The request was denied.",
-        rest: " Nothing changed. This device can still read.",
+        rest:
+          need === "admin"
+            ? " Nothing changed. This device keeps the access it had."
+            : " Nothing changed. This device can still read.",
         action: ACCESS_WORDS.again,
       };
     case "expired":
@@ -148,6 +204,12 @@ function wordsFor(connection: ConnectionState, work: string): AccessWords | null
         action: ACCESS_WORDS.again,
       };
     case "failed":
+      if (need === "admin")
+        return {
+          lead: "Couldn't send the request.",
+          rest: connection.upgrade.error ? ` ${connection.upgrade.error}` : "",
+          action: ACCESS_WORDS.tryAgain,
+        };
       // Fixed words: the gateway's own can carry what this line must not show.
       return {
         lead: "The request didn't go through.",
@@ -155,6 +217,12 @@ function wordsFor(connection: ConnectionState, work: string): AccessWords | null
         action: ACCESS_WORDS.tryAgain,
       };
     case "granted-less":
+      if (need === "admin")
+        return {
+          lead: `OpenClaw granted ${grantedOfFour(connection)}.`,
+          rest: " Creating a bot needs admin access.",
+          action: ACCESS_WORDS.again,
+        };
       return {
         lead: `OpenClaw granted ${grantedOfFour(connection)}.`,
         rest: connection.fullPairing

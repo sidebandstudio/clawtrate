@@ -13,9 +13,20 @@ import { createHash } from "node:crypto";
 import type { ReplyStep } from "./scripts.ts";
 import { MESSAGING_PAIR, messagingPartner, SEED_BOTS } from "./seed-data.ts";
 import { CODING_AGENT_SERVER } from "./coding-agent-mcp.ts";
+import { T3_CODE_SERVER, T3_MISSING_THREAD, T3_THREADS } from "./t3-code-mcp.ts";
 import { PICTURE_PATH } from "./seed-files.ts";
 import {
+  ATTACH_CODE,
+  ATTACH_CODE_PATH,
+  ATTACH_SVG,
+  ATTACH_SVG_PATH,
+  ATTACH_TABLE,
+  ATTACH_TABLE_PATH,
+  ATTACH_TABLE_TEXT,
   ATTACH_NOTE,
+  ATTACH_PAGE,
+  ATTACH_PAGE_PATH,
+  ATTACH_PAGE_TEXT,
   ATTACH_PDF_PATH,
   ATTACH_TEXT,
   ATTACH_TEXT_PATH,
@@ -128,6 +139,10 @@ const tool = (name: string, args: Record<string, unknown>): ReplyStep => ({
 });
 const mcp = (name: string, args: Record<string, unknown>) =>
   tool(`${CODING_AGENT_SERVER}__${name}`, args);
+/** T3 Code's send tool on the stand-in (`--with-t3-code`), as the gateway names it. */
+export const T3_SEND_TOOL = `${T3_CODE_SERVER}__t3_thread_send`;
+/** What `#t3-send` and `#t3-refused` ask the thread to do. */
+export const T3_SEND_MESSAGE = "Add a dark mode toggle to the settings page.";
 
 /**
  * The latest result of a tool, parsed as JSON. Some tools put a summary
@@ -360,7 +375,7 @@ export const INSTRUCTION_LINE = "Always answer in one short paragraph.";
  */
 const lineArg = (after: string) => {
   const rest = after.match(/^[ \t]+([^\r\n]+)/)?.[1] ?? "";
-  const next = [...rest.matchAll(/(?:^|\s)#([a-z][a-z-]*)/g)].find((m) => BY_NAME.has(m[1]!));
+  const next = [...rest.matchAll(DIRECTIVE)].find((m) => knownName(m[1]!) !== null);
   return (next ? rest.slice(0, next.index) : rest).trim() || null;
 };
 
@@ -525,6 +540,40 @@ function answerText(ctx: PlanContext): ReplyStep[] {
   return [say(`Thanks. You answered:\n\n${lines.join("\n")}`)];
 }
 
+/**
+ * The answer to each of this turn's question cards, in order: the first value given for the
+ * card's question (`{status, answers: {answers: {<questionId>: [...]}}}`), or null.
+ */
+function answersInOrder(ctx: PlanContext): (string | null)[] {
+  return ctx.results
+    .filter((result) => result.name === "ask_user")
+    .map((result) => {
+      const parsed = lastResult({ ...ctx, results: [result] }, "ask_user");
+      const outer = (parsed?.answers ?? {}) as Record<string, unknown>;
+      const answers = (outer.answers ?? outer) as Record<string, unknown>;
+      const first = Object.values(answers)[0];
+      const value = Array.isArray(first) ? first[0] : first;
+      return parsed?.status === "answered" && typeof value === "string" ? value : null;
+    });
+}
+
+const NEW_BOT_NAME = {
+  id: "name",
+  header: "Name",
+  question: "What should the new bot be called?",
+  // The question tool takes two to four choices; every question also takes a typed answer.
+  options: [{ label: "Wren" }, { label: "Heron" }],
+};
+const NEW_BOT_JOB = {
+  id: "job",
+  header: "Job",
+  question: "What is it for?",
+  options: [
+    { label: "Keeps my reading list and tells me what to read next." },
+    { label: "Plans my week." },
+  ],
+};
+
 const ask = (questions: unknown[]): Step[] => [
   think("I need a decision from you before I go on."),
   tool("ask_user", { questions, timeoutSeconds: 600 }),
@@ -650,6 +699,12 @@ export const SCENARIOS: Scenario[] = [
       tool("read", { path: "AGENTS.md" }),
       say("I read my instructions file."),
     ],
+  },
+  {
+    name: "say-nothing",
+    phrase: "say nothing at all",
+    summary: "The silent token `NO_REPLY` and nothing else: no reasoning, no tool (#1244).",
+    steps: () => [say("NO_REPLY")],
   },
   {
     name: "reply-to",
@@ -804,6 +859,26 @@ export const SCENARIOS: Scenario[] = [
       tool("write", { path: ATTACH_PDF_PATH, content: reviewsDraftPdf() }),
       tool("write", { path: ATTACH_TEXT_PATH, content: ATTACH_NOTE }),
       say(`${ATTACH_TEXT}\nMEDIA:./${ATTACH_PDF_PATH}\nMEDIA:./${ATTACH_TEXT_PATH}`),
+    ],
+  },
+  {
+    name: "attach-page",
+    phrase: "attach the trail page",
+    summary: `Writes a page (${ATTACH_PAGE_PATH}, with a script and an outside link) and the loop's legs as JSON (${ATTACH_CODE_PATH}) in the bot's workspace, then ends its answer with a \`MEDIA:\` line for each: the gateway hands both over as files on the reply.`,
+    steps: () => [
+      tool("write", { path: ATTACH_PAGE_PATH, content: ATTACH_PAGE }),
+      tool("write", { path: ATTACH_CODE_PATH, content: ATTACH_CODE }),
+      say(`${ATTACH_PAGE_TEXT}\nMEDIA:./${ATTACH_PAGE_PATH}\nMEDIA:./${ATTACH_CODE_PATH}`),
+    ],
+  },
+  {
+    name: "attach-table",
+    phrase: "attach the stops table",
+    summary: `Writes a table (${ATTACH_TABLE_PATH}, with quoted fields) and a map (${ATTACH_SVG_PATH}, an SVG with a script) in the bot's workspace, then ends its answer with a \`MEDIA:\` line for each: the gateway hands the table over as a file and refuses the SVG.`,
+    steps: () => [
+      tool("write", { path: ATTACH_TABLE_PATH, content: ATTACH_TABLE }),
+      tool("write", { path: ATTACH_SVG_PATH, content: ATTACH_SVG }),
+      say(`${ATTACH_TABLE_TEXT}\nMEDIA:./${ATTACH_TABLE_PATH}\nMEDIA:./${ATTACH_SVG_PATH}`),
     ],
   },
   {
@@ -1296,6 +1371,26 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
+    name: "make-bot",
+    phrase: "make me a new bot",
+    summary:
+      "As Clawtrate's guide tells a bot (#1444): asks the new bot's name, then what it's for, each with a question card, then writes the two lines to `NEW-BOT.md`.",
+    steps: () => [
+      tool("ask_user", { questions: [NEW_BOT_NAME], timeoutSeconds: 600 }),
+      tool("ask_user", { questions: [NEW_BOT_JOB], timeoutSeconds: 600 }),
+      {
+        kind: "tool-from",
+        build: (ctx) => {
+          // This directive's own two cards: the last two of the turn, whatever came before them.
+          const [name, job] = answersInOrder(ctx).slice(-2);
+          if (!name || !job) return say("No answer came back, so I asked for no bot.");
+          return tool("write", { path: "NEW-BOT.md", content: `Name: ${name}\nJob: ${job}\n` });
+        },
+      },
+      () => [say("I've asked Clawtrate to make it.")],
+    ],
+  },
+  {
     name: "ask",
     phrase: "ask me a question",
     summary: "One question with options, through the gateway's question tool.",
@@ -1367,8 +1462,17 @@ export const SCENARIOS: Scenario[] = [
     name: "message",
     phrase: "message your partner",
     bots: "Marlow or Pip",
-    summary: "A message to the other bot of the pair, answered in the same call.",
-    steps: () => message("#reply", "Could you look over the plan?", SAME_CALL_REPLY_SECONDS),
+    summary:
+      "A message to the other bot of the pair, answered in the same call: to its main conversation, or to its task the directive names (`#message <task key>`).",
+    steps: (_arg, after = "") => {
+      const sessionKey = lineArg(after);
+      return message(
+        "#reply",
+        "Could you look over the plan?",
+        SAME_CALL_REPLY_SECONDS,
+        sessionKey ? { sessionKey } : {},
+      );
+    },
   },
   {
     name: "message-slow",
@@ -1574,6 +1678,13 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
+    name: "mcp-app",
+    phrase: "show the coding board",
+    summary:
+      "A call to the coding agent's show_board, an MCP App: its result names a view the gateway can open.",
+    steps: () => [mcp("show_board", {}), say("Here is the coding board.")],
+  },
+  {
     name: "mcp-slow",
     phrase: "ask the coding agent something slow",
     defaultArg: 20,
@@ -1609,6 +1720,38 @@ export const SCENARIOS: Scenario[] = [
       think("This coding task runs for a long time. Stop the run to cancel it."),
       mcp("slow_task", { seconds: 3600 }),
       say("The long coding task finished."),
+    ],
+  },
+  {
+    name: "t3-send",
+    phrase: "hand this to the t3 code thread",
+    bots: "any bot, on an instance started with `--with-t3-code`",
+    summary: `Sends work to a seeded T3 Code thread with the stand-in's \`t3_thread_send\` (mode \`queue\`); the result carries T3 Code's fields and a link on the reserved \`.example\` domain.`,
+    steps: () => [
+      think("This is a coding change. I will send it to the T3 Code thread."),
+      tool(T3_SEND_TOOL, { threadId: T3_THREADS[0], message: T3_SEND_MESSAGE, mode: "queue" }),
+      (ctx) => {
+        const result = lastResult(ctx, T3_SEND_TOOL);
+        return [
+          say(
+            `T3 Code took it (${String(result?.delivery ?? "no delivery")}): ${String(result?.link ?? "no link returned")}`,
+          ),
+        ];
+      },
+    ],
+  },
+  {
+    name: "t3-refused",
+    phrase: "hand this to a t3 code thread that is gone",
+    bots: "any bot, on an instance started with `--with-t3-code`",
+    summary:
+      "Sends work to a T3 Code thread the stand-in does not hold; T3 Code's failure (`thread_not_found`) comes back as an error result, and nothing is sent again.",
+    steps: () => [
+      tool(T3_SEND_TOOL, { threadId: T3_MISSING_THREAD, message: T3_SEND_MESSAGE, mode: "queue" }),
+      (ctx) => {
+        const result = lastResult(ctx, T3_SEND_TOOL);
+        return [say(`T3 Code refused it (${String(result?.code ?? "no code")}).`)];
+      },
     ],
   },
   {
@@ -1656,6 +1799,28 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
+    name: "browse-sign-in",
+    phrase: "sign in to the scripted account",
+    summary:
+      "Opens the scripted account's sign-in in a new tab of the bot's own browser; the page keeps that browser signed in.",
+    bots: "a bot with a browser of its own",
+    steps: () => [
+      browserCall((origin) => ({ action: "open", url: `${origin}${PAGES}account/sign-in` })),
+      afterBrowser("Signed in to the scripted account."),
+    ],
+  },
+  {
+    name: "browse-account",
+    phrase: "open the scripted account",
+    summary:
+      "Opens the scripted account page in a new tab of the bot's own browser; its title says whether that browser is signed in.",
+    bots: "a bot with a browser of its own",
+    steps: () => [
+      browserCall((origin) => ({ action: "open", url: `${origin}${PAGES}account` })),
+      afterBrowser("Opened the scripted account."),
+    ],
+  },
+  {
     name: "browse-outside",
     phrase: "open an outside address",
     summary: `Navigates to ${OUTSIDE_ADDRESS}, then to another loopback port (${OTHER_LOOPBACK}), and reads what the tab shows; both are refused.`,
@@ -1692,6 +1857,18 @@ export const SCENARIOS: Scenario[] = [
 ];
 
 const BY_NAME = new Map(SCENARIOS.map((scenario) => [scenario.name, scenario]));
+/** A `#` word that may be a directive: letters, digits and hyphens, after a space or at the start. */
+const DIRECTIVE = /(?:^|\s)#([a-z][a-z0-9-]*)/g;
+
+/**
+ * The scenario a `#` word names: the whole word (`#t3-send`), or else, as before a name could hold
+ * digits, the letters and hyphens it starts with (`#steps2` is `#steps`). Null for neither.
+ */
+function knownName(word: string): string | null {
+  if (BY_NAME.has(word)) return word;
+  const letters = /^[a-z][a-z-]*/.exec(word)?.[0];
+  return letters && BY_NAME.has(letters) ? letters : null;
+}
 const BY_PHRASE = [...SCENARIOS].sort((a, b) => b.phrase.length - a.phrase.length);
 
 export type Selection = {
@@ -1707,15 +1884,18 @@ export type Selection = {
  */
 export function selectScenarios(prompt: string): Selection[] {
   const selected: Selection[] = [];
-  for (const match of prompt.matchAll(/(?:^|\s)#([a-z][a-z-]*)(?:\s+(\d+))?/g)) {
-    const scenario = BY_NAME.get(match[1]!);
-    if (!scenario) continue;
-    const raw = match[2] === undefined ? (scenario.defaultArg ?? 0) : Number(match[2]);
+  for (const match of prompt.matchAll(DIRECTIVE)) {
+    const name = knownName(match[1]!);
+    if (!name) continue;
+    const scenario = BY_NAME.get(name)!;
+    const at = match.index + match[0].indexOf("#") + 1 + name.length;
+    // A number directly after the name, past a space.
+    const number = /^\s+(\d+)/.exec(prompt.slice(at))?.[1];
+    const raw = number === undefined ? (scenario.defaultArg ?? 0) : Number(number);
     const arg = Math.min(
       scenario.maxArg ?? raw,
       Math.max(scenario.defaultArg === undefined ? 0 : 1, raw),
     );
-    const at = match.index + match[0].indexOf("#") + 1 + match[1]!.length;
     selected.push({ scenario, arg, rest: prompt.slice(at) });
   }
   if (selected.length > 0) return selected;
@@ -1759,15 +1939,3 @@ export function resolveRound(round: Step[], ctx: PlanContext, callSeed: string):
     return { ...step, id: `call_${id}` };
   });
 }
-
-/** The scenarios that emit a shell command. They are meant for the shell bot only. */
-export const SHELL_SCENARIOS = SCENARIOS.filter((scenario) =>
-  scenario.steps(scenario.defaultArg ?? 1).some(
-    (step) =>
-      typeof step !== "function" &&
-      step.kind === "tool" &&
-      step.name === "exec" &&
-      // A Code Mode cell is `exec` with JavaScript, not a command.
-      "command" in step.arguments,
-  ),
-).map((scenario) => scenario.name);

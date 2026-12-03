@@ -8,6 +8,7 @@ import {
   closeWatcher,
   connectionLines,
   describeConnections,
+  gatewayRpcTrace,
   helloWatcher,
   Proxy,
   reconnectedOnce,
@@ -248,6 +249,45 @@ function longFrame(payload: Buffer): Buffer {
 
 const UPGRADE = "GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n";
 const MASK = Buffer.from([0x37, 0xfa, 0x21, 0x3d]);
+
+it("F-427: the failure report gives RPC timings and the last gateway tick", () => {
+  let now = 1_000;
+  const trace = gatewayRpcTrace(() => now);
+  const upgrade = { accepted: false, deflate: false };
+  const watchApp = closeWatcher("app", upgrade, trace.request);
+  const watchGateway = closeWatcher("gateway", upgrade, trace.reply);
+  watchApp(Buffer.from(UPGRADE));
+  watchGateway(Buffer.from(SWITCHING));
+  const send = (id: string, method: string) => {
+    const frame = longFrame(
+      Buffer.from(
+        JSON.stringify({ type: "req", id, method, params: { text: "private".repeat(80) } }),
+      ),
+    );
+    watchApp(frame.subarray(0, 27));
+    watchApp(frame.subarray(27));
+  };
+  const receive = (value: object) => {
+    const payload = Buffer.from(JSON.stringify(value));
+    watchGateway(Buffer.concat([Buffer.from([0x81, payload.length]), payload]));
+  };
+  send("3:request-id", "sessions.messages.subscribe");
+  now += 30;
+  receive({ type: "res", id: "3:request-id", ok: true });
+  send("4:request-id", "chat.history");
+  send("5:request-id", "private-method");
+  now += 500;
+  receive({ type: "event", event: "tick" });
+  expect(trace.describe(1_000)).toEqual([
+    "Last gateway tick at +530 ms.",
+    "+0 ms sessions.messages.subscribe: ok reply header after 30 ms",
+    "+30 ms chat.history: no reply header after 500 ms",
+  ]);
+  expect(watchGateway(closeFrame(1012, "service restart"))).toEqual({
+    code: 1012,
+    reason: "service restart",
+  });
+});
 
 /** A watcher of one side of a connection the gateway accepted, with compression or without. */
 const accepted = (side: "app" | "gateway", deflate = false) => {

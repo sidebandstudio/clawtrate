@@ -34,7 +34,13 @@ import { AdminBar, CodeBlock, Note, Result, Wait } from "./parts.tsx";
 import { AccountTitle } from "./AccountChoices.tsx";
 import { ProviderLogo } from "./logos/ProviderLogo.tsx";
 import { FIRST_TILES, providerTiles, type ProviderTile } from "./provider-tiles.ts";
-import { accountName, flowWords, providerName, recoveredSignInAccount } from "./words.ts";
+import {
+  accountName,
+  flowWords,
+  landedLine,
+  providerName,
+  recoveredSignInAccount,
+} from "./words.ts";
 
 /** An id for a sign-in this screen starts: the gateway's sign-in carries it back (`request`). */
 const requestId = () =>
@@ -760,16 +766,9 @@ export function useConnect({
     const typed = normalizeLabel(label);
     const problem = typed ? labelProblem(accounts.accounts, where.account, typed) : null;
     const needed = others.length > 0;
-    // Where it landed, from the read after the sign-in when it has one, else from the account list.
     const landing =
       signIn?.result && signIn.result.added.includes(where.account) ? signIn.result : null;
-    const keeper = landing ? landing.keptBy : (account?.keptBy ?? null);
-    const keptBy = keeper ? (bots.find((bot) => bot.id === keeper)?.name ?? keeper) : null;
-    const landedText = keptBy
-      ? `Saved for ${keptBy} only. Other bots can't use it.`
-      : landing?.landed === "shared" || (!landing && account)
-        ? "Every bot can use it: the gateway shows it to other bots as shared."
-        : "Clawtrate hasn't seen it in the gateway's lists yet, so it can't say which bots can use it.";
+    const landedText = landedLine(landing, account, bots);
     const locks = signIn?.result?.locks ?? [];
     // What the setup sign-in changed on the bot besides the account, with Put back (#932).
     const ownPutBack = putBack?.signInId === signIn?.id ? putBack : null;
@@ -835,9 +834,16 @@ export function useConnect({
               {where.byKey ? "Your gateway keeps the key." : "Your gateway keeps the sign-in."}
             </Result>
           )}
-          <p className="b-hint" role="status" style={{ textAlign: "center" }} data-testid="landed">
-            {landedText}
-          </p>
+          {landedText && (
+            <p
+              className="b-hint"
+              role="status"
+              style={{ textAlign: "center" }}
+              data-testid="landed"
+            >
+              {landedText}
+            </p>
+          )}
           {change && (
             <p
               className="b-hint"

@@ -1,17 +1,22 @@
 import {
-  MEMORY_NOTES_WRITABLE,
-  ROOT_MEMORY,
+  addMemoryItem,
+  changeMemoryItem,
   gatewayStamp,
+  memoryItems,
+  memoryItemSource,
+  ROOT_MEMORY,
   type GatewayStamp,
   type MemoryDocument,
+  type MemoryItem,
   type MemoryList,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState, type ComponentProps } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode, type Ref } from "react";
 import { useBridge } from "../bridge.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
-import { AdminBar, GrantedBar, useGranted } from "../bots/parts.tsx";
+import type { AdminBar } from "../bots/parts.tsx";
 import { fullDate } from "../format.ts";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 
 export function MemoryRow({ onOpen }: { onOpen: () => void }) {
   return (
@@ -29,42 +34,315 @@ export function MemoryRow({ onOpen }: { onOpen: () => void }) {
   );
 }
 
-type Item = { file: MemoryDocument; start: number; end: number; text: string };
-type Draft = {
+/** Items and note rows shown before "Show all", and an item's characters before its own. */
+export const MEMORY_SHOWN = 10;
+export const MEMORY_ITEM_CHARS = 300;
+
+export const knowsHeading = (name: string) => `What ${name} knows about you`;
+export const remembersHeading = (name: string) => `What ${name} remembers`;
+export const memoryInfo = (name: string) =>
+  `Changes reach ${name}'s new tasks. A task already open keeps what it had.`;
+export const NOTHING_SAVED = "Nothing saved yet.";
+
+export type Item = { file: MemoryDocument; item: MemoryItem };
+export type Draft = {
   path: string;
   text: string;
   item: Item | null;
   /** Where the text was read (`GatewayStamp`): it is saved nowhere else. */
   stamp: GatewayStamp;
 };
-/** One root file's first load: a failed read stands alone beside its own file. */
-type RootLoad = { path: string; file: MemoryDocument | null; error: string | null };
+/** An edit of an item starts from the file's own text of it, not its plain words. */
+export const editDraft = (item: Item, stamp: GatewayStamp): Draft => ({
+  path: item.file.path,
+  text: memoryItemSource(item.file.content, item.item),
+  item,
+  stamp,
+});
 
-function items(file: MemoryDocument): Item[] {
-  const { content } = file;
-  if (!content.trim()) return [];
-  if (file.path.startsWith("memory/"))
-    return [{ file, start: 0, end: content.length, text: content }];
-  // Keep compound Markdown together so an edit cannot remove half a fenced block or HTML comment.
-  const blocks = /(?:```|~~~|<!--|^ {4}|^\t)/m.test(content)
-    ? [content]
-    : content
-        .split(/(\r?\n[ \t]*\r?\n+)/)
-        .flatMap((block) =>
-          /^(?:[-*+]|\d+[.)])[ \t]/.test(block)
-            ? block.split(/(\r?\n)(?=(?:[-*+]|\d+[.)])[ \t])/)
-            : [block],
-        );
-  let start = 0;
-  return blocks.flatMap((text) => {
-    const from = start;
-    start += text.length;
-    return text.trim() ? [{ file, start: from, end: start, text }] : [];
-  });
-}
+/** One root file's first load: a failed read stands alone beside its own file. */
+export type RootLoad = { path: string; file: MemoryDocument | null; error: string | null };
+export type MemoryData = { root: RootLoad[]; notes: MemoryList };
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+const sameItem = (a: Item | null | undefined, b: Item) =>
+  a?.file.path === b.file.path && a.file.hash === b.file.hash && a.item.start === b.item.start;
+
+/** An item's text, its long end behind Show all. */
+export function MemoryText({ text }: { text: string }) {
+  const [all, setAll] = useState(false);
+  const long = text.length > MEMORY_ITEM_CHARS;
+  return (
+    <>
+      <p>{long && !all ? `${text.slice(0, MEMORY_ITEM_CHARS).trimEnd()}…` : text}</p>
+      {long && (
+        <button
+          type="button"
+          className="link-button"
+          aria-expanded={all}
+          onClick={() => setAll(!all)}
+        >
+          {all ? "Show less" : "Show all"}
+        </button>
+      )}
+    </>
+  );
+}
+
+/** A list whose rows past the first few wait behind Show all; the button stays where it was.
+ * `facts`: rows that open something (`dl.facts`), not items. */
+export function MemoryList({ rows, facts = false }: { rows: ReactNode[]; facts?: boolean }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? rows : rows.slice(0, MEMORY_SHOWN);
+  return (
+    <>
+      {facts ? <dl className="facts">{shown}</dl> : <ul className="memory-items">{shown}</ul>}
+      {rows.length > MEMORY_SHOWN && (
+        <button
+          type="button"
+          className="link-button"
+          aria-expanded={all}
+          onClick={() => setAll(!all)}
+        >
+          {all ? "Show fewer" : `Show all ${rows.length}`}
+        </button>
+      )}
+    </>
+  );
+}
+
+/** What the memory page draws from what it holds; `BotMemory` holds it. */
+export function MemoryView({
+  name,
+  online,
+  canEdit,
+  busy,
+  data,
+  note,
+  readingNote,
+  draft,
+  changed,
+  actionError,
+  deleting,
+  title,
+  editor,
+  on,
+}: {
+  name: string;
+  online: boolean;
+  canEdit: boolean;
+  busy: boolean;
+  data: MemoryData | null;
+  note: MemoryDocument | null;
+  readingNote: boolean;
+  draft: Draft | null;
+  /** The file a draft began from changed since. */
+  changed: boolean;
+  actionError: string | null;
+  deleting: Item | null;
+  title?: Ref<HTMLHeadingElement>;
+  editor?: Ref<HTMLTextAreaElement>;
+  on: {
+    back: () => void;
+    retry: () => void;
+    openNote: (path: string) => void;
+    edit: (item: Item) => void;
+    add: (path: string) => void;
+    text: (text: string) => void;
+    cancel: () => void;
+    save: () => void;
+    remove: (item: Item) => void;
+    keep: () => void;
+    confirmRemove: () => void;
+  };
+}) {
+  const form = (current: Draft) => (
+    <form
+      className="b-note memory-item"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (canEdit && !busy && !changed && current.text.trim()) on.save();
+      }}
+    >
+      <label>
+        Memory text
+        <textarea
+          className="input"
+          ref={editor}
+          readOnly={busy}
+          required
+          rows={4}
+          value={current.text}
+          onChange={(event) => on.text(event.target.value)}
+        />
+      </label>
+      {changed && (
+        <p role="status">{name}'s memory changed while you were editing. Your text is kept here.</p>
+      )}
+      {actionError && <p role="alert">{actionError}</p>}
+      <div className="b-actions">
+        <button type="button" className="button" disabled={busy} onClick={on.cancel}>
+          Cancel
+        </button>
+        <button
+          type="submit"
+          className="button"
+          data-variant="primary"
+          disabled={busy || !canEdit || changed || !current.text.trim()}
+        >
+          Save memory
+        </button>
+      </div>
+    </form>
+  );
+
+  const row = (entry: Item, editable: boolean) =>
+    editable && sameItem(draft?.item, entry) ? (
+      <li key={`${entry.file.path}:${entry.item.start}`}>{form(draft!)}</li>
+    ) : (
+      <li className="b-note memory-item" key={`${entry.file.path}:${entry.item.start}`}>
+        <MemoryText text={entry.item.text} />
+        {editable && canEdit && (
+          <div className="b-actions">
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              disabled={busy || draft !== null}
+              onClick={() => on.edit(entry)}
+            >
+              Edit
+            </button>
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              disabled={busy || draft !== null}
+              onClick={() => on.remove(entry)}
+            >
+              Delete
+            </button>
+          </div>
+        )}
+      </li>
+    );
+
+  const part = (path: string, heading: string, add: string, extra?: ReactNode, more = false) => {
+    const load = data?.root.find((entry) => entry.path === path);
+    const items = load?.file
+      ? memoryItems(load.file.content).map((item) => ({ file: load.file!, item }))
+      : [];
+    return (
+      <section key={path}>
+        <h4 className="b-group">{heading}</h4>
+        {changed && draft?.item?.file.path === path && form(draft)}
+        {load?.error ? (
+          <p role="alert">
+            Couldn't read this. {load.error}{" "}
+            <button type="button" className="button" onClick={on.retry}>
+              Try again
+            </button>
+          </p>
+        ) : items.length > 0 ? (
+          <MemoryList rows={items.map((entry) => row(entry, true))} />
+        ) : (
+          !more && <p className="b-hint">{NOTHING_SAVED}</p>
+        )}
+        {extra}
+        {draft && !draft.item && draft.path === path
+          ? form(draft)
+          : canEdit &&
+            !draft &&
+            load?.file && (
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                aria-label={add}
+                onClick={() => on.add(path)}
+              >
+                Add
+              </button>
+            )}
+      </section>
+    );
+  };
+
+  const notes = data?.notes;
+  const noteRows = (notes?.files ?? []).map((file) => (
+    <div key={file.path}>
+      <button
+        type="button"
+        className="b-open"
+        disabled={!online || readingNote || busy || draft !== null}
+        onClick={() => on.openNote(file.path)}
+      >
+        {file.modifiedAt === null ? "Saved earlier" : `Saved ${fullDate(file.modifiedAt)}`}
+        <ChevronIcon />
+      </button>
+    </div>
+  ));
+
+  return (
+    <div data-testid="memory-page">
+      <div className="b-subhead">
+        <button
+          type="button"
+          className="icon-button"
+          data-variant="quiet"
+          aria-label="Back to settings"
+          onClick={on.back}
+          disabled={busy}
+        >
+          <BackIcon />
+        </button>
+        <h3 ref={title} tabIndex={-1}>
+          {name}'s memory
+        </h3>
+        <InfoTip id="memory-info" about={`${name}'s memory`} />
+      </div>
+      <InfoCard id="memory-info">{memoryInfo(name)}</InfoCard>
+      {!online && <p className="b-hint">Connect to the gateway to read memory.</p>}
+      {online && !data && <p role="status">Loading memory…</p>}
+      {data && (
+        <>
+          {part("USER.md", knowsHeading(name), `Add something ${name} knows about you`)}
+          {part(
+            "MEMORY.md",
+            remembersHeading(name),
+            `Add something ${name} remembers`,
+            <>
+              {notes?.notesError && (
+                <p className="b-hint">Couldn't read older notes. {notes.notesError}</p>
+              )}
+              {noteRows.length > 0 && <MemoryList rows={noteRows} facts />}
+              {readingNote && <p role="status">Reading…</p>}
+              {note && (
+                <MemoryList
+                  rows={memoryItems(note.content).map((item) => row({ file: note, item }, false))}
+                />
+              )}
+            </>,
+            (notes?.files.length ?? 0) > 0 || !!notes?.notesError,
+          )}
+        </>
+      )}
+      {actionError && !draft && <p role="alert">{actionError}</p>}
+      {deleting && (
+        <Confirm
+          title="Delete this memory?"
+          text={<>“{deleting.item.text}” will be removed. Past conversations stay as they are.</>}
+          action="Delete"
+          busy={busy}
+          onCancel={on.keep}
+          onAction={on.confirmRemove}
+        />
+      )}
+    </div>
+  );
 }
 
 export function BotMemory({
@@ -85,19 +363,16 @@ export function BotMemory({
   const bridge = useBridge();
   const title = useRef<HTMLHeadingElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
-  const [data, setData] = useState<{ root: RootLoad[]; notes: MemoryList } | null>(null);
+  const [data, setData] = useState<MemoryData | null>(null);
   const [note, setNote] = useState<MemoryDocument | null>(null);
-  const [readingNote, setReadingNote] = useState<string | null>(null);
+  const [readingNote, setReadingNote] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [deleting, setDeleting] = useState<{ item: Item; stamp: GatewayStamp } | null>(null);
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
   const [actionError, setActionError] = useState<string | null>(null);
-  /** The gateway's current text of a note whose refused save left a draft: read again to show it. */
-  const [conflictNote, setConflictNote] = useState<string | null>(null);
   const online = connection.status === "connected";
   const canEdit = online && connection.canAdmin && !info.readOnly;
-  const granted = useGranted(connection);
 
   useEffect(() => title.current?.focus(), []);
   const editing = draft !== null;
@@ -132,59 +407,30 @@ export function BotMemory({
     };
   }, [bridge, botId, online, revision, visible, connection.connectedAt]);
 
-  // Set when an edit began from an older revision; `text` is the root file's current text.
-  const changed = (() => {
-    const file = draft?.item?.file;
-    if (!file || !data) return null;
-    if (file.path.startsWith("memory/")) {
-      const now = data.notes.files.find((entry) => entry.path === file.path);
-      return (now?.hash ?? null) === file.hash ? null : { text: null };
-    }
-    const now = data.root.find((entry) => entry.path === file.path)?.file;
-    return (now?.hash ?? null) === file.hash ? null : { text: now?.content ?? "" };
-  })();
-
-  /** The list's metadata for a note can lag behind a read; a read's revision is the current one. */
-  const noteRead = (document: MemoryDocument) => {
-    setNote(document);
-    setData((current) =>
-      current && current.notes.files.some((entry) => entry.path === document.path)
-        ? {
-            ...current,
-            notes: {
-              ...current.notes,
-              files: current.notes.files.map((entry) =>
-                entry.path === document.path
-                  ? { path: entry.path, hash: document.hash, modifiedAt: document.modifiedAt }
-                  : entry,
-              ),
-            },
-          }
-        : current,
-    );
-  };
+  // An edit that began from an older revision of its file: the gateway would refuse it.
+  const file = draft?.item?.file;
+  const now = file && data?.root.find((entry) => entry.path === file.path)?.file;
+  const changed = !!file && !!data && (now?.hash ?? null) !== file.hash;
 
   async function openNote(path: string) {
     setNote(null);
-    setReadingNote(path);
+    setReadingNote(true);
     setActionError(null);
     try {
-      noteRead(await bridge.invoke({ type: "readMemory", botId, path }));
+      setNote(await bridge.invoke({ type: "readMemory", botId, path }));
     } catch (error) {
       setActionError(errorText(error));
     } finally {
-      setReadingNote(null);
+      setReadingNote(false);
     }
   }
 
   async function save(path: string, text: string | null, item: Item | null, stamp: GatewayStamp) {
-    const isNote = path.startsWith("memory/");
-    const file = item?.file ?? data?.root.find((doc) => doc.path === path)?.file;
-    const content = isNote
-      ? text
-      : item
-        ? item.file.content.slice(0, item.start) + (text ?? "") + item.file.content.slice(item.end)
-        : (file?.content.trim() ? file.content.trimEnd() + "\n\n" : "") + text + "\n";
+    const current = item?.file ?? data?.root.find((entry) => entry.path === path)?.file ?? null;
+    const before = current?.content ?? "";
+    const content = item
+      ? changeMemoryItem(before, item.item, text)
+      : addMemoryItem(before, text ?? "");
     setBusy(true);
     setActionError(null);
     try {
@@ -193,328 +439,65 @@ export function BotMemory({
         botId,
         path,
         stamp,
-        expectedHash: file?.hash ?? null,
+        expectedHash: current?.hash ?? null,
         content,
       });
       setDraft(null);
       setDeleting(null);
-      setNote(null);
-      setConflictNote(null);
-      setRevision((current) => current + 1);
+      setRevision((value) => value + 1);
       announce(text === null ? "Memory deleted" : "Memory saved");
     } catch (error) {
       setDeleting(null);
       setActionError(errorText(error));
-      setRevision((current) => current + 1);
-      // A refused save leaves the draft; read the note again so the screen says what it now holds.
-      if (isNote) {
-        try {
-          setConflictNote((await bridge.invoke({ type: "readMemory", botId, path })).content);
-        } catch {
-          // The next open of the note reports the read failure itself.
-        }
-      }
+      setRevision((value) => value + 1);
     } finally {
       setBusy(false);
     }
   }
 
-  const form = (current: Draft) => (
-    <form
-      className="b-note memory-item"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (canEdit && !busy && changed === null && current.text.trim())
-          void save(current.path, current.text, current.item, current.stamp);
-      }}
-    >
-      {!current.item && (
-        <label>
-          Save in
-          <select
-            className="input"
-            disabled={busy}
-            value={current.path.startsWith("memory/") ? "note" : current.path}
-            onChange={(event) =>
-              setDraft({
-                ...current,
-                path: event.target.value === "note" ? "memory/" : event.target.value,
-              })
-            }
-          >
-            <option value="MEMORY.md">Root memory</option>
-            <option value="USER.md">About you</option>
-            {MEMORY_NOTES_WRITABLE && data?.notes && !data.notes.notesError && (
-              <option value="note">As a note</option>
-            )}
-          </select>
-        </label>
-      )}
-      {!current.item && current.path.startsWith("memory/") && (
-        <label>
-          Note filename
-          <input
-            className="input"
-            readOnly={busy}
-            required
-            value={current.path.slice(7)}
-            pattern=".+\.md"
-            onChange={(event) => setDraft({ ...current, path: `memory/${event.target.value}` })}
-            placeholder="example.md"
-          />
-        </label>
-      )}
-      <label>
-        Memory text
-        <textarea
-          className="input"
-          ref={editor}
-          readOnly={busy}
-          required
-          rows={6}
-          value={current.text}
-          onChange={(event) => setDraft({ ...current, text: event.target.value })}
-        />
-      </label>
-      {changed !== null && (
-        <div role="status">
-          <p>
-            {name}'s memory changed while you were editing. Your text is kept here
-            {(changed.text ?? conflictNote) === null ? "." : "; the file now has:"}
-          </p>
-          {(changed.text ?? conflictNote) !== null && (
-            <p>{(changed.text ?? conflictNote) || "Nothing."}</p>
-          )}
-        </div>
-      )}
-      {actionError && <p role="alert">{actionError}</p>}
-      <div className="b-actions">
-        <button
-          type="button"
-          className="button"
-          disabled={busy}
-          onClick={() => {
-            setDraft(null);
-            setConflictNote(null);
-            setActionError(null);
-          }}
-        >
-          Cancel
-        </button>
-        <button
-          type="submit"
-          className="button"
-          data-variant="primary"
-          disabled={busy || !canEdit || changed !== null || !current.text.trim()}
-        >
-          Save memory
-        </button>
-      </div>
-    </form>
-  );
-
-  const renderItem = (item: Item) => {
-    const isNote = item.file.path.startsWith("memory/");
-    if (
-      draft?.item?.file.path === item.file.path &&
-      draft.item.file.hash === item.file.hash &&
-      draft.item.start === item.start
-    )
-      return <li key={item.start}>{form(draft)}</li>;
-    return (
-      <li className="b-note memory-item" key={item.start}>
-        <p>{item.text}</p>
-        <small>
-          {item.file.path} · {name} only
-        </small>
-        <small>
-          Revision {item.file.hash?.slice(0, 7)}
-          {item.file.modifiedAt !== null && `, changed ${fullDate(item.file.modifiedAt)}`}. Who
-          saved this revision isn't recorded.
-        </small>
-        <small>
-          {isNote
-            ? "Not loaded into tasks."
-            : `Loads into ${name}'s new private tasks, within the conditions above.`}{" "}
-          Search for this revision is unconfirmed.
-        </small>
-        {canEdit && (!isNote || MEMORY_NOTES_WRITABLE) && (
-          <div className="b-actions">
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              disabled={busy || draft !== null}
-              onClick={() => {
-                setActionError(null);
-                setDraft({
-                  path: item.file.path,
-                  text: item.text,
-                  item,
-                  stamp: gatewayStamp(connection),
-                });
-                setConflictNote(null);
-              }}
-            >
-              Edit
-            </button>
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              disabled={busy || draft !== null}
-              onClick={() => setDeleting({ item, stamp: gatewayStamp(connection) })}
-            >
-              Delete
-            </button>
-          </div>
-        )}
-      </li>
-    );
-  };
   return (
-    <div data-testid="memory-page">
-      <div className="b-subhead">
-        <button
-          type="button"
-          className="icon-button"
-          data-variant="quiet"
-          aria-label="Back to settings"
-          onClick={onBack}
-          disabled={busy}
-        >
-          <BackIcon />
-        </button>
-        <h3 ref={title} tabIndex={-1}>
-          {name}'s memory
-        </h3>
-      </div>
-      {!canEdit && !granted && (
-        <AdminBar
-          connection={connection}
-          info={info}
-          need={`Changing ${name}'s memory needs admin access.`}
-        />
-      )}
-      {granted && <GrantedBar />}
-      {!online && <p className="b-hint">Connect to the gateway to read memory.</p>}
-      {online && !data && <p role="status">Loading memory…</p>}
-      {data && (
-        <>
-          <p className="b-hint">
-            Root memory and About you can load into new private tasks within the gateway's prompt
-            limits. Tasks already open may keep their earlier copy. Routines, helpers, group and
-            channel tasks can have different memory, and your own profile can take precedence over
-            About you.
-          </p>
-          {data.root.map(({ path, file, error }) => (
-            <section key={path}>
-              <h4 className="b-group">{path === "MEMORY.md" ? "Root memory" : "About you"}</h4>
-              {changed !== null && draft?.item?.file.path === path && form(draft)}
-              {error ? (
-                <p role="alert">
-                  Couldn't read {path}. {error}{" "}
-                  <button
-                    type="button"
-                    className="button"
-                    onClick={() => setRevision((current) => current + 1)}
-                  >
-                    Try again
-                  </button>
-                </p>
-              ) : (
-                file &&
-                (file.content.trim() ? (
-                  <ul className="memory-items">{items(file).map(renderItem)}</ul>
-                ) : (
-                  <p className="b-hint">No text stored in {path}.</p>
-                ))
-              )}
-            </section>
-          ))}
-          <section>
-            <h4 className="b-group">Notes</h4>
-            <p className="b-hint">
-              Notes are stored separately and don't load into new tasks. Search can lag behind
-              stored changes.
-            </p>
-            {!MEMORY_NOTES_WRITABLE && (
-              <p className="b-hint">
-                Notes are read-only here until the memory plugin's security review is recorded.
-              </p>
-            )}
-            {data.notes.notesError && (
-              <p className="b-hint">Couldn't list notes. {data.notes.notesError}</p>
-            )}
-            {data.notes.truncated && (
-              <p className="b-hint">The gateway returned a partial list of notes.</p>
-            )}
-            {!data.notes.notesError && data.notes.files.length === 0 && (
-              <p className="b-hint">No notes.</p>
-            )}
-            <dl className="facts">
-              {data.notes.files.map((file) => (
-                <div key={file.path}>
-                  <button
-                    type="button"
-                    className="b-open"
-                    disabled={!online || readingNote !== null || busy || draft !== null}
-                    onClick={() => void openNote(file.path)}
-                  >
-                    {file.path}
-                    <ChevronIcon />
-                  </button>
-                </div>
-              ))}
-            </dl>
-            {readingNote && <p role="status">Reading {readingNote}…</p>}
-            {note && (
-              <ul className="memory-items">
-                {renderItem({ file: note, text: note.content, start: 0, end: note.content.length })}
-              </ul>
-            )}
-          </section>
-          {draft && !draft.item
-            ? form(draft)
-            : canEdit &&
-              !draft && (
-                <button
-                  type="button"
-                  className="button"
-                  onClick={() => {
-                    setActionError(null);
-                    setDraft({
-                      path: "MEMORY.md",
-                      text: "",
-                      item: null,
-                      stamp: gatewayStamp(connection),
-                    });
-                    setConflictNote(null);
-                  }}
-                >
-                  Add memory
-                </button>
-              )}
-        </>
-      )}
-      {actionError && !draft && <p role="alert">{actionError}</p>}
-      {deleting && (
-        <Confirm
-          title="Delete this memory?"
-          text={
-            <>
-              “{deleting.item.text}” will be removed from {deleting.item.file.path}. Chat history,
-              earlier prompts and any stale search results stay.
-            </>
-          }
-          action="Delete"
-          busy={busy}
-          onCancel={() => {
-            if (!busy) setDeleting(null);
-          }}
-          onAction={() => void save(deleting.item.file.path, null, deleting.item, deleting.stamp)}
-        />
-      )}
-    </div>
+    <MemoryView
+      name={name}
+      online={online}
+      canEdit={canEdit}
+      busy={busy}
+      data={data}
+      note={note}
+      readingNote={readingNote}
+      draft={draft}
+      changed={changed}
+      actionError={actionError}
+      deleting={deleting?.item ?? null}
+      title={title}
+      editor={editor}
+      on={{
+        back: onBack,
+        retry: () => setRevision((value) => value + 1),
+        openNote: (path) => void openNote(path),
+        edit: (item) => {
+          setActionError(null);
+          setDraft(editDraft(item, gatewayStamp(connection)));
+        },
+        add: (path) => {
+          setActionError(null);
+          setDraft({ path, text: "", item: null, stamp: gatewayStamp(connection) });
+        },
+        text: (text) => setDraft((current) => current && { ...current, text }),
+        cancel: () => {
+          setDraft(null);
+          setActionError(null);
+        },
+        save: () => {
+          if (draft) void save(draft.path, draft.text, draft.item, draft.stamp);
+        },
+        remove: (item) => setDeleting({ item, stamp: gatewayStamp(connection) }),
+        keep: () => {
+          if (!busy) setDeleting(null);
+        },
+        confirmRemove: () => {
+          if (deleting) void save(deleting.item.file.path, null, deleting.item, deleting.stamp);
+        },
+      }}
+    />
   );
 }

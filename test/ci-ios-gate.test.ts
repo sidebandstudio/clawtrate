@@ -16,6 +16,7 @@ const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") a
 
 type Step = {
   id?: string;
+  name?: string;
   if?: string;
   uses?: string;
   run?: string;
@@ -171,7 +172,7 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     // github.event.inputs holds a boolean as the string "false", which an expression reads as true.
     expect(TEXT).not.toContain("github.event.inputs");
     // Every place either input acts. A pull request's or a schedule's run has no inputs, so each
-    // reads as off there: a skipped step, an empty value, the four jobs, no upload.
+    // reads as off there: a skipped step, an empty value, the event's default jobs, no upload.
     const acting = TEXT.split("\n")
       .map((line) => line.trim().replace(/^- /, ""))
       .filter((line) => !line.startsWith("#"))
@@ -180,7 +181,8 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
       "check: ${{ steps.check.outputs.check }}",
       "if: inputs.check",
       "CHECK: ${{ inputs.check }}",
-      `job: \${{ fromJSON(needs.resolve.outputs.check && '["check"]' || '[1, 2, 3, 4]') }}`,
+      `job: \${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '[1, 2, 3, 4, 5, 6]' || '[1, 2, 3, 4, 5, 6, "duo"]')) }}`,
+      "if: matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622')",
       "if: needs.resolve.outputs.check",
       "CHECK: ${{ needs.resolve.outputs.check }}",
       "ONE_CHECK: ${{ steps.one.outputs.pattern }}",
@@ -189,13 +191,17 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     ]);
   });
 
-  it("run one Simulator job for a named check, and the four, named as before, otherwise", () => {
-    const [, named, otherwise] =
-      /^\$\{\{ fromJSON\(needs\.resolve\.outputs\.check && '(.+)' \|\| '(.+)'\) \}\}$/.exec(
+  it("runs one named check, six jobs for a pull request, and adds Duo otherwise", () => {
+    const matrix =
+      /^\$\{\{ fromJSON\(needs\.resolve\.outputs\.check && '([^']+)' \|\| \(github\.event_name == 'pull_request' && '([^']+)' \|\| '([^']+)'\)\) \}\}$/.exec(
         simulator.strategy.matrix.job,
-      )!;
+      );
+    expect(matrix, "the matrix checks for a pull request before adding Duo").not.toBeNull();
+    const [, named, pullRequest, otherwise] = matrix!;
+    const numbered = JOBS.map((_, i) => i + 1);
     expect(JSON.parse(named!)).toEqual(["check"]);
-    expect(JSON.parse(otherwise!)).toEqual(JOBS.map((_, i) => i + 1));
+    expect(JSON.parse(pullRequest!)).toEqual(numbered);
+    expect(JSON.parse(otherwise!)).toEqual([...numbered, "duo"]);
   });
 
   it("pass the check to a shell only as a quoted variable, after resolve checks its form", () => {
@@ -231,11 +237,40 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     expect(steps[one]!.run).toContain(
       'pattern=$(node apps/mobile/simulator/jobs.ts check "$CHECK")',
     );
-    // Right after the install Vitest lists the checks with, before anything else is set up.
-    expect(steps[one - 1]!.run).toBe("pnpm install --frozen-lockfile");
+    // Resolve selects the device before Vitest lists the checks for it. The selection
+    // step only writes fixed values and probes the runner's inventory.
+    expect(steps[one - 2]!.run).toBe("pnpm install --frozen-lockfile");
+    expect(steps[one - 1]).toEqual({
+      name: "Select iPhone Duo on iOS 27.1",
+      if: "matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622')",
+      run: [
+        'echo "CLAWTRATE_IOS_DEVICE_TYPE=iPhone Duo" >> "$GITHUB_ENV"',
+        'echo "CLAWTRATE_IOS_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-1" >> "$GITHUB_ENV"',
+        "xcrun simctl list runtimes -j | jq -e '",
+        '  .runtimes[] | select(.isAvailable and .identifier == "com.apple.CoreSimulator.SimRuntime.iOS-27-1")',
+        '  | .supportedDeviceTypes[] | select(.identifier == "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo")',
+        "' > /dev/null",
+        "",
+      ].join("\n"),
+    });
     expect(one).toBeLessThan(steps.findIndex((step) => step.run === "pnpm mobile:build"));
     expect(checks.run).toContain("pattern=$ONE_CHECK\n");
     expect(checks.run).toContain('--testNamePattern="$pattern"');
+    const checkReads = Object.values(workflow.jobs).flatMap((job) =>
+      job.steps.flatMap((step) =>
+        (step.run ?? "")
+          .split("\n")
+          .map((line) => line.trim())
+          .filter((line) => /\$(?:\{#?)?(?:CHECK|ONE_CHECK)\b/.test(line)),
+      ),
+    );
+    expect(checkReads).toEqual([
+      'if [[ ${#CHECK} -gt 400 || ! "$CHECK" =~ $form ]]; then',
+      'echo "check=$CHECK" >> "$GITHUB_OUTPUT"',
+      'if ! pattern=$(node apps/mobile/simulator/jobs.ts check "$CHECK"); then',
+      'if [ -n "$ONE_CHECK" ]; then',
+      "pattern=$ONE_CHECK",
+    ]);
   });
 
   it("upload the pictures' folder alone, for 3 days, also when a check fails", () => {
@@ -278,5 +313,30 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     expect(body).toContain("if (!dir) return;");
     expect(body).toContain("mkdirSync(dir, { recursive: true });");
     expect(body).toContain("screenshot(join(dir, `${name}-${appearance}.png`));");
+  });
+
+  it("keeps the Maestro screenshots, hierarchies and development logs for 3 days on failure", () => {
+    expect(steps.filter((step) => String(step.with?.path).includes("build/maestro"))).toEqual([
+      {
+        if: "failure()",
+        uses: "actions/upload-artifact@v7",
+        with: {
+          name: "ios-maestro-${{ matrix.job }}",
+          path: [
+            "apps/mobile/build/maestro/**/screenshots/*.png",
+            "apps/mobile/build/maestro/**/screen-hierarchy/*.json",
+            "apps/mobile/build/maestro/logs/gateway.log",
+            "apps/mobile/build/maestro/logs/provider.log",
+            "apps/mobile/build/maestro/logs/ordinary/gateway.log",
+            "apps/mobile/build/maestro/logs/ordinary/provider.log",
+            "apps/mobile/build/maestro/logs/profile/gateway.log",
+            "apps/mobile/build/maestro/logs/profile/provider.log",
+            "",
+          ].join("\n"),
+          "include-hidden-files": true,
+          "retention-days": 3,
+        },
+      },
+    ]);
   });
 });

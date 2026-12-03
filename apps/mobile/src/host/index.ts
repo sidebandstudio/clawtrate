@@ -1,19 +1,32 @@
 // The iOS host: what `packages/core/src/host.ts` asks for, from React Native
 // and Expo's native modules. The same core runs here as in Electron and Node.
 
-import type { ClawtrateHost } from "@clawtrate/core";
-import { requireNativeModule } from "expo";
+import type { ClawtrateHost, WebSocketFactory } from "@clawtrate/core";
+import { requireNativeModule, requireNativeView } from "expo";
 import { getRandomBytes, randomUUID } from "expo-crypto";
 import { Directory, Paths } from "expo-file-system";
+import { requestCameraPermissionsAsync } from "expo-image-picker";
 import * as SecureStore from "expo-secure-store";
-import { Settings } from "react-native";
+import { Settings, type ViewProps } from "react-native";
 import { approvalInstructionsFor, devGatewayHint, type DevGatewayHint } from "./dev-gateway.ts";
 import { createHostFetch, type NativeFetch } from "./fetch.ts";
+import { createSetupSocketFactory, type NativeSetupSocket } from "./setup-socket.ts";
 import { createSocketFactory, type WebSocketConstructor } from "./socket.ts";
+import { prepareScanner, type ScannerStatus } from "./scanner.ts";
 import { createKeychainSigner } from "./signer.ts";
+import { createGatewayStore, type GatewayStore } from "./gateways.ts";
 import { createKeychainStore } from "./store.ts";
+import { createDocumentPreviews, type DocumentPreviews, type NativePreview } from "./preview.ts";
+import { createPickers, type CameraCheck, type Pickers } from "./pickers.ts";
 import { createSecrets, learningStore, type Secrets } from "./secrets.ts";
 import { createSharing, type ShareFile, type SheetEnd, type ShareSystem } from "./share.ts";
+
+export const SetupCodeScanner = requireNativeView<
+  ViewProps & {
+    onCode: (event: { nativeEvent: { count: number; value?: string } }) => void;
+    onScanFailed: () => void;
+  }
+>("ClawtrateCamera");
 
 export const APP_VERSION = "0.1.0";
 /** The name this device gives the gateway when it pairs. */
@@ -28,6 +41,8 @@ export const INSTALL_MARK = "ClawtrateInstalled";
 
 export type IosHost = {
   host: ClawtrateHost;
+  createSetupSocket: WebSocketFactory;
+  gateways: GatewayStore;
   devGateway: DevGatewayHint | null;
   secrets: Secrets;
   /** This install has run before: a saved gateway is its own choice. */
@@ -35,6 +50,10 @@ export type IosHost = {
   markInstalled: () => void;
   /** Offer a file a bot handed over in the share sheet (F-115). */
   shareFile: ShareFile;
+  previews: DocumentPreviews;
+  /** Photos, Camera and Files for "+" (F-284). */
+  pickers: Pickers;
+  prepareScan: (canInspect: boolean, current: () => boolean) => Promise<ScannerStatus>;
 };
 
 /** The app's own folder in its cache for files offered to the share sheet: nothing else is in it. */
@@ -85,25 +104,46 @@ export function createIosHost(): IosHost {
   const accessible = SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY;
   const devGateway = devGatewayHint((key) => Settings.get(key));
   const secrets = createSecrets();
+  const gateways = createGatewayStore(createKeychainStore(SecureStore, accessible));
   const sharing = createSharing(iosShareSystem(requireNativeModule<NativeShare>("ClawtrateShare")));
   // What a run closed with the sheet open, or a delete that failed, left: gone before anything else.
   sharing.sweep();
+  const previews = createDocumentPreviews(
+    requireNativeModule<NativePreview>("ClawtratePreview"),
+    randomUUID,
+  );
+  previews.sweep();
+  // Files chosen in an earlier launch and not sent: they don't outlast it (`attached.ts`).
+  const camera = requireNativeModule<CameraCheck>("ClawtrateCamera");
+  const pickers = createPickers(camera);
+  pickers.sweep();
+  const fetch = requireNativeModule<NativeFetch & NativeSetupSocket>("ClawtrateFetch");
   return {
+    createSetupSocket: createSetupSocketFactory(fetch),
     devGateway,
+    gateways,
     secrets,
     installedBefore: Settings.get(INSTALL_MARK) === "1",
     markInstalled: () => Settings.set({ [INSTALL_MARK]: "1" }),
     shareFile: sharing.share,
+    previews,
+    pickers,
+    prepareScan: (canInspect, current) =>
+      prepareScanner(
+        { available: () => camera.available(), requestAccess: requestCameraPermissionsAsync },
+        canInspect,
+        current,
+      ),
     host: {
       createWebSocket: createSocketFactory(WebSocket as unknown as WebSocketConstructor),
-      storage: learningStore(createKeychainStore(SecureStore, accessible), secrets),
+      storage: learningStore(gateways.storage, secrets),
       // Every credential is a Keychain item of this device's alone (`accessible`).
       secureCredentials: async () => true,
       signer: createKeychainSigner(SecureStore, accessible, getRandomBytes),
       client: { displayName: DEVICE_NAME, version: APP_VERSION, platform: "ios" },
       randomId: randomUUID,
       approvalInstructions: approvalInstructionsFor(devGateway),
-      fetch: createHostFetch(requireNativeModule<NativeFetch>("ClawtrateFetch")),
+      fetch: createHostFetch(fetch),
       log: (level, message) => {
         // Only problems reach the console, and never a credential the gateway sent back.
         if (level === "warn" || level === "error")

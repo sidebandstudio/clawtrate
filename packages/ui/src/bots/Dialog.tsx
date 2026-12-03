@@ -16,7 +16,7 @@ export function Dialog({
   role,
 }: {
   fallbackFocus?: RefObject<HTMLElement | null> | undefined;
-  kind: "create" | "settings" | "confirm" | "delete";
+  kind: "create" | "settings" | "confirm" | "delete" | "copy";
   labelledBy: string;
   describedBy?: string | undefined;
   onClose: () => void;

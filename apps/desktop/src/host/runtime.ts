@@ -16,19 +16,12 @@ import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { provenEndpoint } from "../../../../tools/dev-gateway/src/endpoint.ts";
-import {
-  DEFAULT_GATEWAY_URL,
-  runDirFor,
-  validateInstanceName,
-} from "../../../../tools/dev-gateway/src/instance.ts";
+import { runDirFor, validateInstanceName } from "../../../../tools/dev-gateway/src/instance.ts";
 import type { Identify } from "../../../../tools/dev-gateway/src/state-guard.ts";
 
 export { selectInstance } from "../../../../tools/dev-gateway/src/instance.ts";
 
 export const APP_VERSION = "0.1.0";
-
-/** The default development instance's endpoint (`openclaw --dev`, loopback). */
-export const DEV_GATEWAY_URL = DEFAULT_GATEWAY_URL;
 
 export type DevGatewayConnection = {
   url: string;
@@ -93,6 +86,11 @@ export type HostRuntime = {
   policy: BridgePolicy;
   /** Where a host with secure storage keeps this device's credentials; absent without it. */
   credentialStatus?: () => Promise<"secure" | "cleanup-pending" | "session" | "locked">;
+  /**
+   * Whether a pasted setup code can pair this device (F-508): it keeps the paired device's token
+   * in secure storage and allows writes, which core checks again before it will pair with a code.
+   */
+  takesSetupCodes?: boolean;
 };
 
 export class SavedGatewayRefusedError extends Error {
@@ -186,6 +184,10 @@ export async function startHostRuntime(options: {
     },
     ...(options.readOnly ? { readOnly: true } : {}),
     ...(options.localConnect ? { localConnect: options.localConnect } : {}),
+    // A task's own model and effort, in its Details (F-045). A change waiting for its turn never
+    // holds, delays or reorders a message here.
+    taskModelSettings: true,
+    taskModelHoldsSends: false,
   });
   const devOnly = options.devOnly ? dev : null;
   if (devOnly) {
@@ -195,6 +197,8 @@ export async function startHostRuntime(options: {
   await client.start({ resume: options.resume !== false });
   // A session-only start never asks for full control (`SESSION_ONLY`), so it shows no consent line.
   const fullControl = full && (await host.credentialStatus?.()) !== "session";
+  // As core checks before it pairs with a setup code: secure storage, on a host that writes.
+  const takesSetupCodes = full && (await host.secureCredentials?.().catch(() => false)) === true;
   if (options.autoConnectDev && devGateway && client.state.connection.status === "idle") {
     await client.connect(devGateway);
   }
@@ -223,5 +227,6 @@ export async function startHostRuntime(options: {
       attachments: new AttachmentStore({ newId: randomUUID }),
     },
     ...(host.credentialStatus ? { credentialStatus: host.credentialStatus } : {}),
+    takesSetupCodes,
   };
 }

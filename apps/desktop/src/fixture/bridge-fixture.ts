@@ -2,6 +2,7 @@
 // implements the same ClawtrateBridge the desktop and web hosts do, holds
 // everything in memory, and never opens a socket or makes a request.
 
+import { taskModelAnswer, withTaskModels } from "./task-model.ts";
 import { holdableTimers } from "./timers.ts";
 import { fixtureRoutines, routineCommands, type RoutineParams } from "./routines.ts";
 import {
@@ -15,6 +16,7 @@ import {
   endReadback,
   defaultApprovalInstructions,
   FULL_SCOPES,
+  INTERACTIVE_SCOPES,
   INSTALL_OPENCLAW_VERSION,
   SETUP_TOKEN_METHOD,
   initialState,
@@ -26,6 +28,7 @@ import {
   PAIRING_ENDED,
   GATEWAY_CHANGED_MESSAGE,
   cleanGatewayName,
+  handedFileList,
   type ApprovalCard,
   type BridgeCommand,
   type BridgeResultFor,
@@ -39,6 +42,10 @@ import {
   type DeviceRequest,
   type DeviceRequestsState,
   type HostInfo,
+  type PhoneCodeAnswer,
+  type PhoneCodeRead,
+  type PhoneCodeRemoval,
+  type SetupCodeRead,
   type RunRawRead,
   type TaskActivity,
   type Transcript,
@@ -46,6 +53,14 @@ import {
   gatewayStamp,
   NOT_OPEN_IN_VIEW,
   DISCOVERY_NOT_READY,
+  cleanJob,
+  NEEDS_A_JOB,
+  sameStamp,
+  helpChecks,
+  initialSetupState,
+  repairOutcome,
+  type HelpRead,
+  type SetupState,
 } from "@clawtrate/core";
 import {
   CARD_SCENES,
@@ -61,6 +76,7 @@ import {
   OPEN_TASK,
   fixtureBots,
   fixtureTasks,
+  MAIN_BOT,
   fixtureTranscripts,
   withTaskStates,
 } from "./data.ts";
@@ -73,10 +89,19 @@ import {
   type AccountParams,
 } from "./accounts.ts";
 import { machineCommands, NO_MACHINE_PARAMS, type MachineParams } from "./machines.ts";
+import { t3CodeCommands } from "./t3-code.ts";
 import { botDeleteCommands, NO_BOT_DELETE_PARAMS, type BotDeleteParams } from "./bot-delete.ts";
-import { FAILED_EVENT, LIVE_SCENES, liveCommand, liveScene, type LiveScene } from "./live.ts";
-import { isRailScene, RAIL_SCENES, railCommands, railScene } from "./rail.ts";
-import { ACTION_SCENES, actionScene, isActionScene } from "./actions.ts";
+import { botCopyCommands, exportSave, NO_BOT_COPY_PARAMS, type BotCopyParams } from "./bot-copy.ts";
+import {
+  FAILED_EVENT,
+  LIVE_SCENES,
+  liveCommand,
+  liveScene,
+  longItems,
+  type LiveScene,
+} from "./live.ts";
+import { emptyTranscript, isRailScene, RAIL_SCENES, railCommands, railScene } from "./rail.ts";
+import { ACTION_SCENES, actionScene, earlierLoaded, isActionScene } from "./actions.ts";
 import {
   isPictureScene,
   PICTURE_SCENES,
@@ -94,6 +119,7 @@ import {
   isBotFileScene,
   type SavedFile,
 } from "./bot-files.ts";
+import { BOT_PAGE_SCENES, botPageAnswer, botPageScene, isBotPageScene } from "./bot-pages.ts";
 import {
   computerFixture,
   FIXTURE_VIEWER,
@@ -114,6 +140,11 @@ import { voiceCommands, type VoiceParams } from "./voice.ts";
 import { guidesCommands } from "./guides.ts";
 import { fixtureUsage, NO_USAGE_PARAMS, usageCommand, type UsageParams } from "./usage.ts";
 import {
+  fixtureGatewaySettings,
+  gatewaySettingsCommand,
+  type SettingsParam,
+} from "./gateway-settings.ts";
+import {
   NO_SEARCH_PARAMS,
   searchCommands,
   searchHistories,
@@ -129,6 +160,8 @@ export const FIXTURE_INFO: HostInfo = {
 };
 
 export const GATEWAY_URL = "ws://127.0.0.1:18789";
+/** Connect a phone's code in the fixture: plainly made up, not the shape of a real one. */
+export const FIXTURE_PHONE_CODE = "made-up-code-for-pictures-only";
 /** The fixture gateway's identity, as `gateway.identity.get` would give it. Invented. */
 export const GATEWAY_ID = "6f3b0d2e9a41c7f58e2d4b1a0c9e7f3d5b8a2c4e6f1d0b9a8c7e5f4d3b2a1c0e";
 const DEVICE_ID = "a41c9e02f7d84b19c6e2";
@@ -142,6 +175,8 @@ export const SCENES = [
   "pairing",
   "reconnecting",
   "reconnecting-unloaded",
+  "restarting",
+  "restart-late",
   "offline",
   "offline-long-address",
   "catching-up",
@@ -171,6 +206,9 @@ export const SCENES = [
   "access-offer",
   "pairing-code",
   "device-request",
+  "device-more",
+  "device-more-settings",
+  "phone-code",
   "devices-asking",
   "device-notice",
   ...LIVE_SCENES,
@@ -179,6 +217,7 @@ export const SCENES = [
   ...PICTURE_SCENES,
   ...BOT_NAME_SCENES,
   ...BOT_FILE_SCENES,
+  ...BOT_PAGE_SCENES,
 ] as const;
 
 export type SceneName = (typeof SCENES)[number] | CardSceneName;
@@ -195,6 +234,8 @@ const connected: ConnectionState = {
   scopes: ["operator.read"],
   deviceId: DEVICE_ID,
   paired: true,
+  // The connection's hello count, as the client raises it at each hello.
+  hello: 1,
   // What OpenClaw 2026.10.6 advertises by default: images 6 MiB, files the 25 MiB frame's
   // budget once base64-encoded (18.6 MiB), frames 25 MiB.
   sendLimits: {
@@ -214,8 +255,13 @@ function loaded(now: number): ClawtrateState {
       error: null,
       detail: null,
       partial: false,
-      // The task list was read on this connection, as the host stamps it.
+      // The task list and the bot list were read on this connection, as the host stamps them.
       tasksRead: {
+        gatewayId: connected.gatewayId,
+        target: connected.target,
+        connectedAt: now - 1000,
+      },
+      botsRead: {
         gatewayId: connected.gatewayId,
         target: connected.target,
         connectedAt: now - 1000,
@@ -274,15 +320,33 @@ const deviceRequest = (n: number, extra: Partial<DeviceRequest> = {}): DeviceReq
   app: "gateway-client · ui",
   remoteIp: "203.0.113.7",
   origin: null,
+  originDigest: null,
   roles: ["operator"],
   scopes: [...FULL_SCOPES],
   at: 1_000 + n,
+  repair: false,
+  paired: null,
   blocked: null,
   choices: ["4C7R-MZ2D", "9H3K-TQ8B", DEVICE_CODE, "WX5N-0PJ6"],
   spent: false,
   deciding: false,
   ...extra,
 });
+/** What a phone paired to read asks to add (F-621). */
+const MORE_SCOPES = ["operator.read", "operator.write", "operator.approvals", "operator.questions"];
+/** A phone already paired to read, asking for more (F-621). Invented. */
+const moreRequest = (extra: Partial<DeviceRequest> = {}): DeviceRequest =>
+  deviceRequest(1, {
+    name: "Pip's phone",
+    platform: "ios",
+    app: "clawtrate-ios · ui",
+    remoteIp: "192.0.2.41",
+    scopes: [...MORE_SCOPES],
+    repair: true,
+    paired: { name: "Pip's phone", nameReported: true, scopes: ["operator.read"] },
+    choices: [],
+    ...extra,
+  });
 const deviceRequests = (change: Partial<DeviceRequestsState>): DeviceRequestsState => ({
   access: "admin",
   requests: [],
@@ -291,6 +355,7 @@ const deviceRequests = (change: Partial<DeviceRequestsState>): DeviceRequestsSta
   prompt: null,
   error: null,
   listedOn: 1,
+  approvals: 0,
   ...change,
 });
 
@@ -325,6 +390,7 @@ const catchingUp = (state: ClawtrateState): ClawtrateState => ({
     retryAt: null,
     error: null,
     connectedAt: stamp(),
+    hello: state.connection.hello + 1,
   }),
   discovery: { ...state.discovery, status: "loading" },
 });
@@ -338,6 +404,11 @@ const discovered = (state: ClawtrateState): ClawtrateState => ({
     detail: null,
     partial: false,
     tasksRead: {
+      gatewayId: state.connection.gatewayId,
+      target: state.connection.target,
+      connectedAt: state.connection.connectedAt,
+    },
+    botsRead: {
       gatewayId: state.connection.gatewayId,
       target: state.connection.target,
       connectedAt: state.connection.connectedAt,
@@ -446,6 +517,47 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
         },
         steps: [],
       };
+    // F-621: a phone paired to read asks for more; `-settings`: it asks for the gateway's settings.
+    case "device-more":
+    case "device-more-settings": {
+      const asked =
+        name === "device-more"
+          ? moreRequest()
+          : moreRequest({
+              scopes: [...MORE_SCOPES, "operator.admin"],
+              blocked: "asks-settings",
+            });
+      return {
+        initial: {
+          ...withConnection(base, {
+            scopes: [...FULL_SCOPES],
+            canWrite: true,
+            canAnswer: true,
+            canApprove: true,
+            canAdmin: true,
+            fullPairing: true,
+          }),
+          deviceRequests: deviceRequests({ requests: [asked], prompt: asked.requestId }),
+        },
+        steps: [],
+      };
+    }
+    // Connect a phone (F-506): an admin connection with nothing waiting yet.
+    case "phone-code":
+      return {
+        initial: {
+          ...withConnection(base, {
+            scopes: [...FULL_SCOPES],
+            canWrite: true,
+            canAnswer: true,
+            canApprove: true,
+            canAdmin: true,
+            fullPairing: true,
+          }),
+          deviceRequests: deviceRequests({}),
+        },
+        steps: [],
+      };
     case "devices-asking":
       return {
         initial: {
@@ -506,6 +618,21 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
       return { initial: pairing(), steps: [] };
     case "reconnecting":
       return { initial: reconnecting(base), steps: [] };
+    // The gateway said it is restarting (#913): within the wait, and past it.
+    case "restarting":
+      return {
+        initial: withConnection(base, {
+          status: "reconnecting",
+          retryAt: null,
+          restart: "restarting",
+        }),
+        steps: [],
+      };
+    case "restart-late":
+      return {
+        initial: withConnection(base, { status: "reconnecting", retryAt: null, restart: "late" }),
+        steps: [],
+      };
     case "reconnecting-unloaded": {
       const transcripts = { ...base.transcripts };
       delete transcripts[OPEN_TASK];
@@ -579,6 +706,7 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
               "Could not load bots: agents.list unavailable during gateway startup; tasks: sessions.subscribe unavailable during gateway startup",
             partial: false,
             tasksRead: base.discovery.tasksRead,
+            botsRead: base.discovery.botsRead ?? null,
           },
         },
         steps: [],
@@ -660,7 +788,8 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
     default:
       if (isActionScene(name)) return actionScene(name, base, now);
       if (isPictureScene(name)) return { initial: pictureScene(base, now, name), steps: [] };
-      if (isBotFileScene(name)) return { initial: botFileScene(base, now), steps: [] };
+      if (isBotFileScene(name)) return { initial: botFileScene(base, now, name), steps: [] };
+      if (isBotPageScene(name)) return { initial: botPageScene(name, base, now), steps: [] };
       if (isBotNameScene(name)) return { initial: botNameScene(name, base, now), steps: [] };
       return liveScene(name as LiveScene, base, now);
   }
@@ -728,8 +857,13 @@ export function createFixtureBridge(
     setup?: string | null;
     routines?: RoutineParams;
     usage?: UsageParams;
+    /** OpenClaw's settings waiting in Settings › OpenClaw's foot (`gateway-settings.ts`). */
+    settings?: SettingsParam;
     machines?: MachineParams;
+    /** What the gateway holds of T3 Code (`t3-code.ts`): `t3=` in the address. */
+    t3Code?: string | null;
     botDelete?: BotDeleteParams;
+    botCopy?: BotCopyParams;
     computer?: ComputerParams;
     checkIns?: CheckInParams;
     search?: SearchParams;
@@ -742,11 +876,28 @@ export function createFixtureBridge(
      * What the right code's approval ends as (`?device=`): approved unless `unknown` (the
      * gateway's answer was lost; a denial too), `undone`, `undo-failed` or `undo-unknown` (the
      * paired device had other access), `lost` (the host's reply was lost with its link) or
-     * `host-error` (the host refused it before sending anything).
+     * `host-error` (the host refused it before sending anything). For a device already paired
+     * asking for more (F-621), `differs`: it holds other access afterwards than shown.
      */
     device?: string | null;
     /** `?deviceread=fail`: a read of the waiting devices fails, and the last list stays. */
     deviceRead?: string | null;
+    /**
+     * Connect a phone (`?phone=`, F-506): the host offers it, and Make a code answers with a made-up
+     * limited code (`made`), the loopback answer (`loopback`), a refusal (`refused`), a code for an
+     * address Clawtrate's phone refuses (`unusable`), an answer that disagrees with its own code
+     * (`mismatch`) or No in the host's dialog (`cancelled`); `used`: the code, then a device the
+     * code let in by itself; `expiring`: a code that expires a moment after it is shown; `asking`:
+     * the phone asks, approved by its code here; `elsewhere`: the code, then a device approved
+     * elsewhere; `unreadable`: a code whose use can't be read.
+     */
+    phone?: string | null;
+    /**
+     * A pasted setup code (`?code=`, F-508): what the host finds in whatever is pasted (`ready`
+     * unless `cleartext`, `unsafe-address`, `expired`, `invalid` or `full-access`; `port`, one at port 8443), and with `refused`, a ready
+     * code whose Connect the gateway refuses.
+     */
+    code?: string | null;
     /** A name given to the fixture gateway on this device (`?gatewayName=`). */
     gatewayName?: string | null;
     /**
@@ -754,6 +905,13 @@ export function createFixtureBridge(
      * `main` is out of view beside Juniper, the Main Bot; `gatewaybot=on` shows it.
      */
     showGatewayBot?: boolean;
+    /** A task's own model and effort (`?taskmodel=`, `task-model.ts`). */
+    taskModel?: string | null;
+    /**
+     * `pictures=desktop`: the host saves and opens pictures as the desktop app's does, recording
+     * what it was handed (`savedFiles`, `openedPictures`) and opening nothing (#1385).
+     */
+    desktopPictures?: boolean;
   } = {},
 ): ClawtrateBridge & {
   setState(change: (state: ClawtrateState) => ClawtrateState): void;
@@ -796,8 +954,15 @@ export function createFixtureBridge(
   releaseSnapshots(): void;
   /** Takes the Computer pane has shown refused as busy so far (`computerFixture`'s `refusals`). */
   computerRefusals(): number;
+  /** `computer=desktophold`: the prepare that is out answers; later reads find the desktop up. */
+  releasePrepare(): void;
+  desktopUp(): void;
+  /** `computer=desktopholdok`: the reads held while the prepare was out answer; how many. */
+  releaseReads(): number;
   /** What the host's own save wrote, in the scenes that have one (`bot-files`). */
   savedFiles: SavedFile[];
+  /** What the host was asked to open in the default app, with `pictures=desktop`. */
+  openedPictures: SavedFile[];
 } {
   const now = Date.now();
   const setupName = isSetupState(options.setup ?? null) ? options.setup! : null;
@@ -836,10 +1001,86 @@ export function createFixtureBridge(
   const accountParams = options.accounts ?? NO_ACCOUNT_PARAMS;
   const routineParams = options.routines ?? { state: "none" };
   const firstBotScene = name === "first-bot" || name === "first-bot-zero";
+  /** A task of Wren's, for `newbot=written`: someone wrote to it. */
+  const WREN_TASK = {
+    key: "agent:wren:list",
+    botId: "wren",
+    sessionId: "wren-list",
+    title: "This week's reading",
+    preview: "Start with the essay you saved on Monday.",
+    updatedAt: 0,
+    status: "done" as const,
+    unread: false,
+  };
+  // The seeded bots' jobs, made up; `nojob=1` gives every bot none, as one made before #1444.
+  const SEEDED_JOBS: Record<string, string> = {
+    main: "Answers on the gateway's own channels.",
+    "clawtrate-main-bot": "Helps me find things out and keeps the other bots on track.",
+    marlow: "Edits what I write and keeps my drafts in one place.",
+    otto: "Looks after the home server and tells me when something needs me.",
+    pip: "Plans my week and reminds me of what's coming up.",
+    quartermaster: "Keeps the family calendar and the errands list.",
+  };
+  // Each bot's job as New bot or Settings wrote it, by bot id (a plain record: replaced whole).
+  let jobs: Record<string, string> = {};
   let state =
     fileParams.state === null
       ? initial
       : { ...initial, transcripts: withFileRuns(initial.transcripts, now, fileParams) };
+  // Juniper's main conversation after a request for a new bot (F-628): its main conversation, and
+  // for `made` and `written` the bot it made, Wren, with no conversation yet.
+  if (accountParams.newbot) {
+    const kind = accountParams.newbot;
+    const juniperMain = `agent:${MAIN_BOT}:main`;
+    const made = kind === "made" || kind === "written";
+    const wren = {
+      id: "wren",
+      name: "Wren",
+      emoji: null,
+      avatarUrl: null,
+      theme: null,
+      model: "openai/gpt-5.5",
+      isDefault: false,
+    };
+    state = {
+      ...state,
+      bots: made ? [...state.bots, wren] : state.bots,
+      tasksByBot: {
+        ...state.tasksByBot,
+        [MAIN_BOT]: [
+          {
+            key: juniperMain,
+            botId: MAIN_BOT,
+            sessionId: `${MAIN_BOT}-main`,
+            title: "Main",
+            preview: "Made Wren",
+            updatedAt: now - 60_000,
+            status: "done",
+            unread: false,
+            isMain: true,
+          },
+          ...(state.tasksByBot[MAIN_BOT] ?? []),
+        ],
+        ...(made ? { wren: kind === "written" ? [{ ...WREN_TASK, updatedAt: now }] : [] } : {}),
+      },
+      botRequests: [
+        {
+          botId: MAIN_BOT,
+          run: "run-new-bot",
+          stamp: gatewayStamp(state.connection),
+          status: made ? "made" : "refused",
+          name: "Wren",
+          job: "Keeps my reading list and tells me what to read next.",
+          made: made ? "wren" : null,
+          createdAt: made ? now - 60_000 : null,
+          reason: made ? null : "not-asked",
+          error: null,
+          stays: false,
+          filesKept: false,
+        },
+      ],
+    };
+  }
   // Every scene with bots has the gateway's accounts; the address can give it more access.
   if (state.bots.length > 0 || firstBotScene)
     state = withAccess(
@@ -861,6 +1102,7 @@ export function createFixtureBridge(
       },
       accountParams,
     );
+  if (options.taskModel) state = withTaskModels(state, options.taskModel);
   if (accountParams.openclaw)
     state = {
       ...state,
@@ -890,6 +1132,12 @@ export function createFixtureBridge(
   // And the usage the gateway reports, with this person's budgets.
   const usageParams = options.usage ?? NO_USAGE_PARAMS;
   if (state.bots.length > 0) state = { ...state, usage: fixtureUsage(now, usageParams) };
+  const gatewaySettings = fixtureGatewaySettings(
+    options.settings ?? null,
+    now,
+    state.connection.gatewayId,
+  );
+  if (gatewaySettings) state = { ...state, gatewaySettings };
   if (options.gatewayName && state.connection.gatewayUrl)
     state = withConnection(state, { gatewayName: cleanGatewayName(options.gatewayName) || null });
   // The Computer scenes: a connection that may send and answer (unless read-only is asked for),
@@ -1000,6 +1248,7 @@ export function createFixtureBridge(
   const decisions: DecisionMode = isCardScene(name) ? cardScene(name, now).decisions : "apply";
   const timers = holdableTimers();
   const savedFiles: SavedFile[] = [];
+  const openedPictures: SavedFile[] = [];
   const { deferred } = timers;
   const searchCommand = searchCommands(search, deferred);
   const later = (ms: number, change: (state: ClawtrateState) => ClawtrateState) =>
@@ -1017,7 +1266,9 @@ export function createFixtureBridge(
   const railRace = { archive: false };
   const railCommand = railCommands(now, railRefused, railRace);
   const machineCommand = machineCommands(now, options.machines ?? NO_MACHINE_PARAMS);
+  const t3Command = t3CodeCommands(options.t3Code ?? null);
   const botDeleteCommand = botDeleteCommands(options.botDelete ?? NO_BOT_DELETE_PARAMS);
+  const botCopyCommand = botCopyCommands(options.botCopy ?? NO_BOT_COPY_PARAMS);
   const memory = memoryCommands(now);
   const voice = voiceCommands(
     options.voice ?? { voice: null, save: null },
@@ -1051,6 +1302,66 @@ export function createFixtureBridge(
       sent.push(command);
       return guides();
     }
+    // A bot's job (#1444): kept here as the host keeps it in the bot's instructions.
+    if (command.type === "readBotJob") {
+      sent.push(command);
+      return {
+        job:
+          jobs[command.botId] ??
+          (accountParams.nojob ? null : (accountParams.job ?? SEEDED_JOBS[command.botId] ?? null)),
+        stamp: gatewayStamp(state.connection),
+      };
+    }
+    if (command.type === "setBotJob") {
+      sent.push(command);
+      if (!sameStamp(command.stamp, gatewayStamp(state.connection)))
+        throw new Error("This change was made for another gateway, so nothing was sent.");
+      if (!state.connection.canAdmin) throw new Error("Changing a bot's job needs admin access.");
+      const job = cleanJob(command.job);
+      if (!job) throw new Error(NEEDS_A_JOB);
+      jobs = { ...jobs, [command.botId]: job };
+      return { job };
+    }
+    // Undo and Close of a Made line (F-628): the bot made goes, as the delete would take it.
+    if (command.type === "undoNewBot" || command.type === "dismissNewBot") {
+      sent.push(command);
+      const line = state.botRequests?.find((each) => each.run === command.run);
+      if (command.type === "dismissNewBot" || !line?.made) {
+        set({
+          ...state,
+          botRequests: (state.botRequests ?? []).filter((each) => each.run !== command.run),
+        });
+        return;
+      }
+      const madeId = line.made;
+      const { [madeId]: _gone, ...tasksByBot } = state.tasksByBot;
+      set({
+        ...state,
+        bots: state.bots.filter((bot) => bot.id !== madeId),
+        tasksByBot,
+        botRequests: (state.botRequests ?? []).map((each) =>
+          // As Undo does: the bot goes, and its files stay where they are.
+          each.run === command.run ? { ...each, status: "undone" as const, filesKept: true } : each,
+        ),
+      });
+      return;
+    }
+    // New bot's first message: sent as any message is, on the gateway New bot was read on.
+    if (command.type === "sendSetupMessage") {
+      sent.push(command);
+      if (
+        accountParams.firstmsg === "refused" ||
+        !sameStamp(command.stamp, gatewayStamp(state.connection))
+      )
+        throw new Error("This change was made for another gateway, so nothing was sent.");
+      return apply({
+        type: "sendMessage",
+        key: command.key,
+        text: command.text,
+        mode: "auto",
+        attachmentIds: [],
+      });
+    }
     // A skill note's undo (F-560): the gateway's answer, for a connection with admin access.
     if (command.type === "undoSkillChange") {
       sent.push(command);
@@ -1077,6 +1388,11 @@ export function createFixtureBridge(
       sent.push(command);
       return usage;
     }
+    const settings = gatewaySettingsCommand(command, () => state, set, options.settings ?? null);
+    if (settings) {
+      sent.push(command);
+      return settings;
+    }
     // Every access tier shares one upgrade. A delayed answer belongs to the request that started it.
     let setAnswer = set;
     if (command.type === "requestAccess") {
@@ -1090,10 +1406,20 @@ export function createFixtureBridge(
       sent.push(command);
       return botDelete;
     }
+    const botCopy = botCopyCommand(command, () => state, set, deferred);
+    if (botCopy) {
+      sent.push(command);
+      return botCopy;
+    }
     const machine = machineCommand(command, () => state, setAnswer, deferred);
     if (machine) {
       sent.push(command);
       return machine;
+    }
+    const t3 = t3Command(command, () => state, deferred);
+    if (t3) {
+      sent.push(command);
+      return t3;
     }
     if (!accountParams.plan) {
       if (command.type === "startSignIn" && command.methodId === SETUP_TOKEN_METHOD)
@@ -1107,10 +1433,12 @@ export function createFixtureBridge(
       if (command.type === "answerSignIn") sent.push({ ...command, value: "" });
       else if (command.type === "saveApiKey") sent.push({ ...command, key: "" });
       else sent.push(command);
-      if (firstBotScene && command.type === "createBot")
+      // A bot made with a job (New bot) gets its main conversation, as first setup's does.
+      if (command.type === "createBot")
         return account.then(async (result) => {
           const created = result as BridgeResultFor<typeof command>;
-          if (created.missing.length === 0)
+          if (command.job !== undefined) jobs = { ...jobs, [created.botId]: cleanJob(command.job) };
+          if (created.missing.length === 0 && (firstBotScene || command.job !== undefined))
             await railCommand({ type: "newMainTask", botId: created.botId }, () => state, set);
           return created;
         });
@@ -1151,7 +1479,38 @@ export function createFixtureBridge(
     if (FILE_COMMANDS.has(command.type)) return fileAnswer(command);
     if (command.type === "readChatPicture") return pictureAnswer();
     if (command.type === "readSentPicture") return sentPictureAnswer(command);
-    if (command.type === "readChatFile") return botFileAnswer(command);
+    if (command.type === "readChatFile") {
+      // After a deferred step, so a test can hold a file's read and see it loading.
+      const read = botPageAnswer(command) ?? botFileAnswer(command);
+      return new Promise((resolve) => deferred(() => resolve(read), 0));
+    }
+    if (command.type === "listHandedFiles") {
+      // As the gateway lists the task's files (`artifacts.list`): each file the bot's messages
+      // carry that it handed over, newest message first, in the gateway's own shapes.
+      const items = state.transcripts[command.key]?.items ?? [];
+      const artifacts = items.flatMap((item, at) =>
+        (item.files ?? []).flatMap((file) =>
+          file.artifactId === null
+            ? []
+            : [
+                {
+                  id: file.artifactId,
+                  type: file.mimeType?.startsWith("audio/")
+                    ? "audio"
+                    : file.mimeType?.startsWith("video/")
+                      ? "video"
+                      : "file",
+                  title: file.name,
+                  mimeType: file.mimeType ?? undefined,
+                  sizeBytes: file.sizeBytes ?? undefined,
+                  messageSeq: at + 1,
+                  source: "session-transcript",
+                },
+              ],
+        ),
+      );
+      return handedFileList({ artifacts });
+    }
     if (computer && command.type.startsWith("computer")) {
       const e = computer.engine;
       const v = FIXTURE_VIEWER;
@@ -1189,7 +1548,7 @@ export function createFixtureBridge(
     }
     if (command.type === "readMachine") {
       if (!computer) throw new Error("Not connected to the gateway.");
-      return computer.machine(command.key, command.probe);
+      return computer.machine(command.key, command.probe, command.nodes);
     }
     if (
       command.type === "connect" ||
@@ -1235,6 +1594,7 @@ export function createFixtureBridge(
         },
         (ms, run) => deferred(run, ms),
         setupName === "found-protocol" ? "protocol" : refusedToken ? "token-refused" : "connected",
+        options.code === "refused" ? "refused" : "connected",
       )
     )
       return;
@@ -1255,6 +1615,53 @@ export function createFixtureBridge(
         return;
       case "suspend":
         set(withConnection(state, { status: "disconnected", retryAt: null, error: null }));
+        return;
+      // Get help (#1649): the checks of core, from this fixture's made-up connection. A connected
+      // fixture's read answers with the gateway's own identity; otherwise nothing is sent.
+      case "helpCheck":
+      case "helpRepair": {
+        const origin = state.help?.origin ?? {
+          gatewayId: state.connection.gatewayId,
+          target: state.connection.target,
+        };
+        const read: HelpRead =
+          state.connection.status === "connected"
+            ? { kind: "answered", gatewayId: state.connection.gatewayId }
+            : { kind: "not-sent" };
+        // This computer as a made-up last look found it: stopped while the gateway is down and
+        // nothing announced a restart, running otherwise. A setup scene's own state wins.
+        const stopped =
+          state.connection.status !== "connected" && state.connection.restart === null;
+        const setup: SetupState = state.setup ?? {
+          ...initialSetupState,
+          look: {
+            outcome: stopped ? "stopped" : "running",
+            reason: null,
+            version: "2026.10.6",
+            profile: "clawtrate",
+            listens: "loopback",
+            service: stopped ? "launchagent-stopped" : "launchagent",
+            port: 18789,
+            authMode: null,
+            access: "paired",
+            others: [],
+          },
+        };
+        const input = { connection: state.connection, origin, read, setup };
+        set({
+          ...state,
+          help: {
+            status: "ready",
+            origin,
+            checks: helpChecks(input),
+            repair: command.type === "helpRepair" ? repairOutcome(input) : null,
+            checkedAt: Date.now(),
+          },
+        });
+        return;
+      }
+      case "helpClose":
+        set({ ...state, help: null });
         return;
       case "retry": {
         const { status } = state.connection;
@@ -1305,6 +1712,16 @@ export function createFixtureBridge(
         setTimeout(() => set(caughtUp(state)), 700);
         return;
       }
+      case "loadEarlier": {
+        // The page before what is shown (#1670): a scene that has one shows it after a moment,
+        // which a test can hold.
+        sent.push({ ...command });
+        const loaded = earlierLoaded(name, state, now);
+        if (!loaded) return;
+        await new Promise<void>((resolve) => deferred(resolve, 300));
+        set(loaded);
+        return;
+      }
       case "reloadSession":
       case "openSession": {
         // A history the state no longer holds, or that failed since, is read again: loading at
@@ -1334,6 +1751,20 @@ export function createFixtureBridge(
             if (restored) publish();
             return;
           }
+        }
+        // A bot's main conversation the gateway holds no session for yet reads as an empty
+        // history, as the gateway answers it (docs/design/bot-opens-main.md); nothing is made.
+        if (
+          !history &&
+          !current &&
+          command.type === "openSession" &&
+          /^agent:[^:]+:main$/.test(key)
+        ) {
+          set({
+            ...state,
+            transcripts: { ...state.transcripts, [key]: emptyTranscript(key, Date.now()) },
+          });
+          return;
         }
         if (!history || history === current || (current && current.status !== "error")) {
           if (restored) publish();
@@ -1542,7 +1973,10 @@ export function createFixtureBridge(
    * wrong code spends the request; an approval or a denial ends it.
    */
   function decideDevice(
-    command: Extract<BridgeCommand, { type: "approveDevice" | "refuseDevice" }>,
+    command: Extract<
+      BridgeCommand,
+      { type: "approveDevice" | "approveMoreAccess" | "refuseDevice" }
+    >,
   ): Promise<DeviceDecision> {
     const listed = state.deviceRequests;
     const shown = listed?.requests.find((each) => each.requestId === command.requestId);
@@ -1550,28 +1984,43 @@ export function createFixtureBridge(
       return Promise.resolve({ kind: "not-allowed" });
     if (!shown) return Promise.resolve({ kind: listed.omitted > 0 ? "not-shown" : "gone" });
     if (deciding.has(shown.requestId)) return Promise.resolve({ kind: "not-allowed" });
-    const pick = command.type === "approveDevice" || command.why === "none-match";
+    const pick = command.type !== "refuseDevice" || command.why === "none-match";
     if (pick && (shown.blocked !== null || shown.spent))
       return Promise.resolve({ kind: "not-allowed" });
+    if (pick && (command.type === "approveMoreAccess") !== shown.repair)
+      return Promise.resolve({ kind: "not-allowed" });
     const right = command.type === "approveDevice" && command.code === DEVICE_CODE;
+    // F-621: what the paired device holds afterwards, as the host reads it back.
+    const held = [...MORE_SCOPES].sort();
     const decision: DeviceDecision =
-      command.type === "refuseDevice"
-        ? command.why === "not-mine"
-          ? options.device === "unknown"
-            ? { kind: "unknown" }
-            : { kind: "denied" }
-          : { kind: "none-match" }
-        : !right
-          ? { kind: "wrong-code" }
-          : options.device === "unknown"
-            ? { kind: "unknown" }
-            : options.device === "undone"
-              ? { kind: "undone", what: ["access"] }
-              : options.device === "undo-failed"
-                ? { kind: "undo-failed", what: ["access"], message: "The gateway is busy." }
-                : options.device === "undo-unknown"
-                  ? { kind: "undo-unknown", what: ["access"] }
-                  : { kind: "approved", deviceId: shown.deviceId };
+      command.type === "approveMoreAccess"
+        ? options.device === "unknown"
+          ? { kind: "unknown" }
+          : options.device === "differs"
+            ? {
+                kind: "access-differs",
+                deviceId: shown.deviceId,
+                what: ["access"],
+                holds: [...held, "operator.admin"].sort(),
+              }
+            : { kind: "access-approved", deviceId: shown.deviceId, holds: held }
+        : command.type === "refuseDevice"
+          ? command.why === "not-mine"
+            ? options.device === "unknown"
+              ? { kind: "unknown" }
+              : { kind: "denied" }
+            : { kind: "none-match" }
+          : !right
+            ? { kind: "wrong-code" }
+            : options.device === "unknown"
+              ? { kind: "unknown" }
+              : options.device === "undone"
+                ? { kind: "undone", what: ["access"] }
+                : options.device === "undo-failed"
+                  ? { kind: "undo-failed", what: ["access"], message: "The gateway is busy." }
+                  : options.device === "undo-unknown"
+                    ? { kind: "undo-unknown", what: ["access"] }
+                    : { kind: "approved", deviceId: shown.deviceId };
     if (options.device === "host-error")
       return Promise.reject(new Error("Clawtrate is connected to another gateway now."));
     deciding.add(shown.requestId);
@@ -1591,7 +2040,14 @@ export function createFixtureBridge(
           resolve({ kind: "interrupted" });
           return;
         }
-        const ends = ["approved", "undone", "undo-failed", "denied"].includes(decision.kind);
+        const ends = [
+          "approved",
+          "access-approved",
+          "access-differs",
+          "undone",
+          "undo-failed",
+          "denied",
+        ].includes(decision.kind);
         set({
           ...state,
           deviceRequests: {
@@ -1635,11 +2091,122 @@ export function createFixtureBridge(
   }
 
   async function answer<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> {
+    const taskModel = options.taskModel
+      ? taskModelAnswer(command, options.taskModel, () => state, set)
+      : null;
+    if (taskModel) {
+      // Asked of the host like any other command, and recorded with them.
+      sent.push({ ...command });
+      return taskModel;
+    }
     switch (command.type) {
+      case "makePhoneCode": {
+        sent.push({ ...command });
+        const phone = options.phone;
+        if (!phone) throw new Error("This host doesn't make codes for phones.");
+        const made: PhoneCodeAnswer =
+          phone === "loopback"
+            ? { kind: "loopback" }
+            : phone === "refused"
+              ? { kind: "refused" }
+              : phone === "unusable"
+                ? { kind: "unusable-address" }
+                : phone === "mismatch"
+                  ? { kind: "mismatch" }
+                  : phone === "cancelled"
+                    ? { kind: "cancelled" }
+                    : {
+                        kind: "made",
+                        code: {
+                          setupId: "fixture-setup",
+                          text: FIXTURE_PHONE_CODE,
+                          qr: JSON.stringify({ setupCode: FIXTURE_PHONE_CODE, access: "limited" }),
+                          expiresAtMs: Date.now() + (phone === "expiring" ? 1500 : 600_000),
+                          address: { kind: "tailscale", host: "studio.tailnet.example" },
+                        },
+                      };
+        return new Promise((resolve) =>
+          timers.deferred(() => {
+            resolve(made as BridgeResultFor<C>);
+            // A device approved elsewhere (another screen, another of the person's devices) while
+            // the code is shown: the client learns of it by the gateway's event.
+            if (phone === "elsewhere")
+              timers.deferred(
+                () =>
+                  set({
+                    ...state,
+                    deviceRequests: {
+                      ...(state.deviceRequests ?? deviceRequests({})),
+                      approvals: (state.deviceRequests?.approvals ?? 0) + 1,
+                    },
+                  }),
+                600,
+              );
+            // The phone asks, and so does a device that wants more than the code allows.
+            if (phone === "asking")
+              set({
+                ...state,
+                deviceRequests: deviceRequests({
+                  requests: [
+                    deviceRequest(5, {
+                      name: "Pat's iPhone",
+                      platform: "ios",
+                      scopes: [...INTERACTIVE_SCOPES],
+                    }),
+                    deviceRequest(4, { name: "Work laptop" }),
+                  ],
+                }),
+              });
+          }, 0),
+        );
+      }
+      case "readPhoneCodeUse": {
+        const read: PhoneCodeRead =
+          options.phone === "unreadable"
+            ? { kind: "failed" }
+            : options.phone === "used"
+              ? {
+                  kind: "read",
+                  use: {
+                    used: true,
+                    deviceId: "fixture-let-in",
+                    name: "Spare tablet",
+                    uncertain: false,
+                  },
+                }
+              : { kind: "read", use: { used: false } };
+        return read as unknown as BridgeResultFor<C>;
+      }
+      case "setupReadCode": {
+        // Recorded without its text: what was pasted is kept nowhere.
+        sent.push({ type: "setupReadCode", text: "" });
+        const kind = options.code;
+        const read: SetupCodeRead =
+          kind === "cleartext" ||
+          kind === "unsafe-address" ||
+          kind === "expired" ||
+          kind === "invalid" ||
+          kind === "full-access"
+            ? { kind }
+            : {
+                kind: "ready",
+                // `port`: a code whose address has a port other than 443.
+                host: kind === "port" ? "gateway.example:8443" : "gateway.example",
+                expiresAtMs: Date.now() + 600_000,
+                readId: "fixture-read",
+              };
+        return read as BridgeResultFor<C>;
+      }
       case "readApprovalText": {
         const whole = wholeApproval(name, now, command.approvalId);
         if (!whole) throw new Error("That approval is no longer open.");
         return { text: decisionText(whole), digest: whole.decisionDigest } as BridgeResultFor<C>;
+      }
+      case "readHistoryItem": {
+        // The long scenes' items whole; the failed one's gateway doesn't answer (#1257).
+        if (name === "message-long-failed") throw new Error("The gateway didn't answer in time.");
+        const whole = longItems(0, false).find((each) => each.id === command.itemId);
+        return (whole ? { ...whole, timestamp: null } : null) as BridgeResultFor<C>;
       }
       case "readStepRaw": {
         const transcript = state.transcripts[command.key];
@@ -1675,9 +2242,15 @@ export function createFixtureBridge(
         );
       }
       case "approveDevice":
+      case "approveMoreAccess":
       case "refuseDevice": {
         sent.push({ ...command });
         return decideDevice(command) as Promise<BridgeResultFor<C>>;
+      }
+      case "removePhoneCodeDevice": {
+        sent.push({ ...command });
+        const removal: PhoneCodeRemoval = { kind: "removed" };
+        return removal as unknown as BridgeResultFor<C>;
       }
       default:
         // The live scenes answer their own commands (takeBackMessage, sendAgain, sendMessage).
@@ -1687,17 +2260,23 @@ export function createFixtureBridge(
 
   return {
     desktopUpdates: options.desktopUpdates ?? noDesktopUpdates,
-    info: setupName
-      ? setupInfo(FIXTURE_INFO, setupName)
-      : name === "access-pinned"
-        ? { ...FIXTURE_INFO, readOnly: true }
-        : name === "connect-full" ||
-            name === "pairing-full" ||
-            name === "access-narrowed" ||
-            name === "access-offer" ||
-            options.fullPairing
-          ? { ...FIXTURE_INFO, fullControl: true }
-          : FIXTURE_INFO,
+    info: options.phone
+      ? {
+          ...FIXTURE_INFO,
+          kind: "desktop",
+          setup: { look: true, pair: true, platform: "darwin", phone: true },
+        }
+      : setupName
+        ? setupInfo(FIXTURE_INFO, setupName)
+        : name === "access-pinned"
+          ? { ...FIXTURE_INFO, readOnly: true }
+          : name === "connect-full" ||
+              name === "pairing-full" ||
+              name === "access-narrowed" ||
+              name === "access-offer" ||
+              options.fullPairing
+            ? { ...FIXTURE_INFO, fullControl: true }
+            : FIXTURE_INFO,
     getState: () => snapshot,
     subscribe(listener) {
       listeners.add(listener);
@@ -1708,10 +2287,26 @@ export function createFixtureBridge(
       await apply(command);
     },
     invoke: answer,
-    ...(isBotFileScene(name)
+    ...(isBotFileScene(name) || isBotPageScene(name) || options.desktopPictures
       ? { save: botFileSave(savedFiles, (run) => timers.deferred(run, 0)) }
+      : options.botCopy?.save !== undefined && options.botCopy.save !== null
+        ? (() => {
+            const save = exportSave(options.botCopy, savedFiles, (run) => timers.deferred(run, 0));
+            return save ? { save } : {};
+          })()
+        : {}),
+    ...(options.desktopPictures
+      ? {
+          openPicture: async (file: { name: string; data: ArrayBuffer }) => {
+            let binary = "";
+            for (const byte of new Uint8Array(file.data)) binary += String.fromCharCode(byte);
+            openedPictures.push({ name: file.name, data: btoa(binary) });
+            return { status: "opened" as const };
+          },
+        }
       : {}),
     savedFiles,
+    openedPictures,
     attach: async (file) => {
       const info = {
         id: `file-${files.size + 1}`,
@@ -1761,5 +2356,8 @@ export function createFixtureBridge(
       publish();
     },
     computerRefusals: () => computer?.refusals() ?? 0,
+    releasePrepare: () => computer?.releasePrepare(),
+    desktopUp: () => computer?.desktopUp(),
+    releaseReads: () => computer?.releaseReads() ?? 0,
   };
 }

@@ -87,6 +87,11 @@ export const INSTANCE_SUFFIXES = [
   "-gwbot",
   "-tools",
   "-path",
+  "-code",
+  "-install",
+  "-phone",
+  "-native",
+  "-help",
 ] as const;
 
 export function readRecord(path: string): RunRecord | null {
