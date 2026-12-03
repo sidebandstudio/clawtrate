@@ -1,5 +1,6 @@
 // A bot's main conversation when the bot has no job (#1444): one quiet line above the composer,
-// with one button that goes to the job's row in its Settings. Nothing is asked and sending isn't
+// with one button that opens the job's field in its Settings, where the person can set it (#1647):
+// with admin rights, connected, on a host that isn't read-only. Nothing is asked and sending isn't
 // held. It goes once a job is saved, or when it is closed, for as long as the app runs.
 
 import type { Bot, ConnectionState } from "@clawtrate/core";
@@ -8,13 +9,22 @@ import { useBridge } from "../bridge.tsx";
 import { CloseIcon } from "../icons.tsx";
 import { recall, remember } from "./memory.ts";
 import { requestBotSettings } from "./settings-request.ts";
-import { jobLineShows, noJobWords, SET_JOB, useSavedJob } from "./setup-ask.ts";
+import { canChangeJob, jobLineShows, noJobWords, SET_JOB, useSavedJob } from "./setup-ask.ts";
 
 /** The bots whose line was closed, the latest last: a few, until the app quits. */
 const CLOSED = "job-lines-closed";
 const MAX_CLOSED = 64;
 
-export function JobLine({ bot, connection }: { bot: Bot; connection: ConnectionState }) {
+export function JobLine({
+  bot,
+  connection,
+  readOnly,
+}: {
+  bot: Bot;
+  connection: ConnectionState;
+  /** The host shows the gateway without changing it. */
+  readOnly: boolean | undefined;
+}) {
   const bridge = useBridge();
   const online = connection.status === "connected";
   const at = connection.connectedAt;
@@ -45,14 +55,17 @@ export function JobLine({ bot, connection }: { bot: Bot; connection: ConnectionS
       >
         <p className="name-line-words">{noJobWords(bot.name)}</p>
         <div className="name-line-actions">
-          <button
-            type="button"
-            className="button"
-            data-size="sm"
-            onClick={() => requestBotSettings(bot.id, "job")}
-          >
-            {SET_JOB}
-          </button>
+          {/* Only where the job's field can open: the same rights the Settings row asks. */}
+          {canChangeJob(connection, readOnly) && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              onClick={() => requestBotSettings(bot.id, "job")}
+            >
+              {SET_JOB}
+            </button>
+          )}
           <button
             type="button"
             className="icon-button"

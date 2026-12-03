@@ -1,7 +1,13 @@
 // New bot's first message (#1444): made by the dialog's Create, sent once in the new bot's main
 // conversation as soon as it is open, on the connection the dialog was read on.
 
-import { cleanJob, setupMessage, type BridgeCommand, type GatewayStamp } from "@clawtrate/core";
+import {
+  cleanJob,
+  setupMessage,
+  type BridgeCommand,
+  type ConnectionState,
+  type GatewayStamp,
+} from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
 
 export type SetupAsk = {
@@ -29,6 +35,16 @@ export const askWords = (bot: string) => `Ask ${bot} to set up`;
 export const NOT_SET_YET = "Not set yet";
 export const noJobWords = (bot: string) => `${bot} has no job yet.`;
 export const SET_JOB = "Set what it's for";
+
+/**
+ * Whether this window can change a bot's job (#1647): admin rights, connected, on a host that
+ * isn't read-only. The Settings row is a field only then, and the conversation's line offers its
+ * button only then: never a button that can't open the field.
+ */
+export const canChangeJob = (
+  connection: Pick<ConnectionState, "canAdmin" | "status">,
+  readOnly: boolean | undefined,
+): boolean => connection.canAdmin && connection.status === "connected" && !readOnly;
 
 /** Whether New bot may go past the job: never without one. */
 export const jobGiven = (job: string) => cleanJob(job) !== "";

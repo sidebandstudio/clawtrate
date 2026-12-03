@@ -178,14 +178,14 @@ test("F-627: a bot made without a job: its conversation says so, Settings sets o
   const line = page.getByTestId("job-line");
   await expect(line).toContainText(`${name} has no job yet.`, { timeout: 30_000 });
   await expect(page.getByTestId("composer-input")).toBeVisible();
+  // One press and the person can type: the job's field open, with the cursor in it (#1647).
   await line.getByRole("button", { name: "Set what it's for" }).click();
   const jobRow = page.getByTestId("bot-job");
-  const empty = jobRow.getByRole("button", { name: "What it's for: Not set yet. Change" });
-  await expect(empty).toBeFocused({ timeout: 30_000 });
+  const field = page.getByRole("textbox", { name: `What ${name} is for` });
+  await expect(field).toBeFocused({ timeout: 30_000 });
+  await expect(field).toBeInViewport();
 
   // Admin, asked for as a person asks, when this page doesn't have it yet.
-  await empty.click();
-  const field = page.getByRole("textbox", { name: `What ${name} is for` });
   await field.fill(JOB);
   await field.press("Enter");
   const askAdmin = page.getByRole("button", { name: "Request admin access" }).first();
