@@ -444,6 +444,8 @@ describe("Messaged cards (F-119, F-122, F-123, F-309)", () => {
     });
     // A row of another run is no run's start.
     expect(interSessionMessages([row({ runId: "run-3" })])[0]).not.toHaveProperty("runId");
+    // Nor is a key that names no run.
+    expect(interSessionMessages([row({ idempotencyKey: ":user" })])[0]).not.toHaveProperty("runId");
   });
 
   it("moves only forward: a late send result never turns Working or Replied back (F-435)", () => {

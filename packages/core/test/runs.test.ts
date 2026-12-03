@@ -891,6 +891,36 @@ describe("rebuilding from history (F-107, F-093)", () => {
     ]);
   });
 
+  it("F-120: a page that begins with the message that started a run begins at that run's start", () => {
+    // A cut page whose first row names a run begins inside that run, except when that row is
+    // the message that started it: its steps then keep the ids they have with the start in view.
+    const page = (named: boolean) => [
+      {
+        role: "assistant",
+        content: "Could you look over the plan?",
+        provenance: { kind: "inter_session", sourceSessionKey: "agent:atlas:main" },
+        __openclaw: {
+          id: "m1",
+          seq: 1,
+          idempotencyKey: "run-2:user",
+          ...(named ? { runId: "run-2" } : {}),
+        },
+      },
+      {
+        role: "assistant",
+        content: [{ type: "thinking", thinking: "Thinking it over." }],
+        stopReason: "stop",
+        __openclaw: { id: "t1", seq: 2, runId: "run-2" },
+      },
+    ];
+    const stepIds = (named: boolean) =>
+      runsFromHistory(page(named), null, ctx(), { windowCut: true }).flatMap((run) =>
+        run.steps.map((step) => step.id),
+      );
+    expect(stepIds(true)).toEqual(["reasoning:run-2:s:0"]);
+    expect(stepIds(true)).toEqual(stepIds(false));
+  });
+
   it("gives the same runs and steps a reload shows as the live stream did", () => {
     const live = only(play(toolRun()).activity);
     raw = new RawTable();

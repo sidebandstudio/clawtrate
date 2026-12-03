@@ -1938,7 +1938,17 @@ export function historyQueuePairs(
   const waiting = new Set<string>();
   let unkeyed = false;
   let sendId: string | null = null;
-  for (const entry of Array.isArray(messages) ? messages : []) {
+  const rows = Array.isArray(messages) ? messages : [];
+  // The runs a message from another session started (`interSessionStart`): each is that message's
+  // own, never a queued send's under another id. Neither the message's row, which names the run on
+  // some gateways, nor any row of that run is evidence of a pair.
+  const startedElsewhere = new Set<string>();
+  for (const entry of rows) {
+    const message = asRecord(entry);
+    const started = message ? interSessionStart(message) : null;
+    if (started !== null) startedElsewhere.add(started);
+  }
+  for (const entry of rows) {
     const message = asRecord(entry);
     if (!message) continue;
     if (message.role === "user") {
@@ -1950,8 +1960,9 @@ export function historyQueuePairs(
       } else unkeyed = true;
       continue;
     }
+    if (interSessionStart(message) !== null) continue;
     const runId = str(meta(message).runId);
-    if (!runId) continue;
+    if (!runId || startedElsewhere.has(runId)) continue;
     // A failure's row never pairs by its place: a later message may sit between the send and it,
     // and the failure, with its Try again, would then belong to that one. Only a key, or a pairing
     // the gateway names (`sessions.changed` `clientRunId`), gives a failure its message (#686).
@@ -3463,8 +3474,10 @@ export function runsFromHistory(
   const beforeReply = new Map<string, string>();
   const rows = Array.isArray(messages) ? messages : [];
   const first = asRecord(rows[0]);
+  // A page that begins with the message that started a run begins at that run's start, whether or
+  // not the gateway names the run on that row (`interSessionStart`): nothing of it is cut.
   const cutRunId =
-    options.windowCut && first && first.role !== "user"
+    options.windowCut && first && first.role !== "user" && interSessionStart(first) === null
       ? (str(meta(first).runId) ?? str(asRecord(first.openclawAbort)?.runId))
       : null;
 

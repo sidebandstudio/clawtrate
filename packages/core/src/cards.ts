@@ -701,12 +701,9 @@ export function interSessionMessages(
     const itemId = `${str(meta.id) ?? `row-${index}`}:${index}`;
     if (briefs.has(itemId)) return;
     const senderSession = asRecord(row.senderSession) ?? asRecord(meta.senderSession);
-    // As `runsFromHistory` reads a turn's start: a row of the gateway's, not a user row, and not
-    // a row of a run unless it is the message that started that run (`interSessionStart`).
-    const key =
-      row.role === "user" || (str(meta.runId) && interSessionStart(row) === null)
-        ? null
-        : (str(meta.idempotencyKey) ?? str(row.idempotencyKey));
+    // As `runsFromHistory` reads a turn's start (`interSessionStart`): a row of the gateway's, not
+    // a user row, keyed by the run it started, and naming no other run.
+    const started = interSessionStart(row);
     const content = row.content;
     const text =
       typeof content === "string"
@@ -725,7 +722,7 @@ export function interSessionMessages(
       senderLabel: str(row.senderLabel) ?? str(meta.senderLabel),
       senderAgentId: str(senderSession?.agentId),
       timestamp: typeof row.timestamp === "number" ? row.timestamp : null,
-      ...(key?.endsWith(":user") ? { runId: key.slice(0, -":user".length) } : {}),
+      ...(started !== null ? { runId: started } : {}),
     });
   });
   return out;
