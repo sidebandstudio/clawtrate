@@ -11,16 +11,7 @@
 // is cleaned up by the next `pnpm e2e`.
 import { expect, test } from "@playwright/test";
 import { randomBytes } from "node:crypto";
-import {
-  cpSync,
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   digestNow,
@@ -34,7 +25,7 @@ import { operatorContext, recordMap } from "../tools/dev-gateway/src/install-plu
 import type { OperatorSession } from "../tools/dev-gateway/src/operator.ts";
 import { newRunId, ownIdentity } from "../tools/dev-gateway/src/state-guard.ts";
 import { devGateway, FORBIDDEN_PORTS, listInstances, resetInstance } from "./global-setup.ts";
-import { cleanUp, recordPath, saveRecord, TEMP_PREFIX, type RunRecord } from "./run-record.ts";
+import { cleanUp, recordPath, resolvedRunDir, saveRecord, type RunRecord } from "./run-record.ts";
 
 const RECORDS = join(import.meta.dirname, "../tools/dev-gateway/.run/e2e");
 const record: RunRecord = {
@@ -141,7 +132,7 @@ test.beforeAll(async () => {
   // The app's own tarball, as its build packs it, with the pin its build writes.
   // Resolved: the system's temporary folder can be reached through a symbolic link (macOS),
   // which the tarball's check refuses.
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), TEMP_PREFIX)));
+  const dir = resolvedRunDir(record);
   record.dirs.push(dir);
   saveRecord(RECORDS, record);
   const list = packCarried(join(dir, "app"));
