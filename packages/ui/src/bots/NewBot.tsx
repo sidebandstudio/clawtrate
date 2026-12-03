@@ -21,6 +21,12 @@ import { Connect } from "./Connect.tsx";
 import { Dialog } from "./Dialog.tsx";
 import { AdminBar, GrantedBar, Note, useAnnouncer, useGranted } from "./parts.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
+import {
+  FINISH_AND_CREATE,
+  removalAgainLine,
+  removalPendingLead,
+  removalPendingLine,
+} from "./delete-words.ts";
 import { recall, remember } from "./memory.ts";
 import {
   CREATE_AND_SET_UP,
@@ -719,6 +725,48 @@ export function NewBot({
       }
     }
   };
+  // A create the gateway refused while a bot of the same id is still being removed (#1648): Finish
+  // removing asks it to end that removal, once, and then Create runs again for what was chosen.
+  const pendingRemoval =
+    creation?.status === "failed" && creation.pendingRemoval ? creation.pendingRemoval : null;
+  const [removal, setRemoval] = useState<
+    | { for: string; at: "finishing" }
+    | { for: string; at: "again" }
+    | { for: string; at: "failed"; error: string }
+    | null
+  >(null);
+  const shownRemoval = removal && removal.for === pendingRemoval ? removal : null;
+  const finishRemoval = async () => {
+    if (!pendingRemoval || shownRemoval?.at === "finishing" || !stands()) return;
+    setRemoval({ for: pendingRemoval, at: "finishing" });
+    announce(`Finishing the removal of the earlier ${name}`);
+    try {
+      const outcome = await bridge.invoke({
+        type: "finishBotDelete",
+        botId: pendingRemoval,
+        stamp: { gatewayId: now$.current.gatewayId, target },
+      });
+      if (!stands()) return;
+      if (outcome.kind === "finished") {
+        setRemoval(null);
+        await create();
+        return;
+      }
+      if (outcome.kind === "unfinished") {
+        setRemoval({ for: pendingRemoval, at: "again" });
+        announce(removalAgainLine(name));
+        return;
+      }
+      const error = "message" in outcome ? outcome.message : "Nothing was sent.";
+      setRemoval({ for: pendingRemoval, at: "failed", error });
+      announce(`Couldn't finish removing it: ${error}`);
+    } catch (error) {
+      if (!stands()) return;
+      const words = error instanceof Error ? error.message : String(error);
+      setRemoval({ for: pendingRemoval, at: "failed", error: words });
+      announce(`Couldn't finish removing it: ${words}`);
+    }
+  };
   const partial = creation?.status === "partial" ? creation : null;
   const finish = async (account?: string) => {
     // Bound as Create is: this opening, on the gateway it was opened on.
@@ -994,7 +1042,9 @@ export function NewBot({
             className="button"
             data-variant="primary"
             data-size="lg"
-            disabled={busy || preparing || !canSubmitHere || !admin}
+            // Refused while a bot of the same id is still being removed: Finish removing and create
+            // is the press that can help.
+            disabled={busy || preparing || !canSubmitHere || !admin || pendingRemoval !== null}
             onClick={() => void create()}
             data-testid="create"
           >
@@ -1263,7 +1313,35 @@ export function NewBot({
       />
     ) : (
       <>
-        {creation?.status === "failed" && (
+        {creation?.status === "failed" && pendingRemoval !== null && (
+          <Note tone="warn" testId="create-removal-pending">
+            {shownRemoval?.at === "again" ? (
+              <p>{removalAgainLine(name)}</p>
+            ) : (
+              <>
+                <p>
+                  <b>{removalPendingLead(name)}</b> {removalPendingLine(name)}
+                </p>
+                {shownRemoval?.at === "failed" && (
+                  <p>Couldn&apos;t finish removing it: {shownRemoval.error}</p>
+                )}
+                <div className="b-actions">
+                  <button
+                    type="button"
+                    className="button"
+                    data-variant="primary"
+                    data-size="sm"
+                    disabled={!canSubmitHere || shownRemoval?.at === "finishing" || busy}
+                    onClick={() => void finishRemoval()}
+                  >
+                    {FINISH_AND_CREATE}
+                  </button>
+                </div>
+              </>
+            )}
+          </Note>
+        )}
+        {creation?.status === "failed" && pendingRemoval === null && (
           <Note tone="danger" testId="create-failed">
             <p>
               <b>Could not create the bot.</b>{" "}
@@ -1316,6 +1394,7 @@ export function NewBot({
             busy ||
             preparing ||
             partial !== null ||
+            pendingRemoval !== null ||
             !draft.account ||
             !listedChoice ||
             !draft.model ||

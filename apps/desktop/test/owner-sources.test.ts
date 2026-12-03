@@ -183,6 +183,8 @@ const ALLOWED: Record<string, string> = {
     "static, an empty list copied on write",
   "packages/core/src/computer.ts:readTabs>tabs":
     "one answer; the tabs it lists, cut to `MAX_COMPUTER_TABS` before they are kept in the pane",
+  "packages/core/src/computer.ts:readNativeTabs>tabs":
+    "one answer of the gateway's own route; the task's tabs it lists, cut to `MAX_COMPUTER_TABS` before they are kept in the pane",
   "packages/core/src/computer.ts:stopTask>sent.runIds":
     "the empty list while the stop is sent; the answer replaces it, never grows it",
   "packages/core/src/computer.ts:stopTask>stop.runIds":

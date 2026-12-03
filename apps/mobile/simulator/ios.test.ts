@@ -752,9 +752,13 @@ async function arrangementDevice(name: string) {
   const other = await operator(name, ["operator.read", "operator.write"]);
   onTestFinished(() => other.close());
   const read = async () => {
-    const held = await other.request<{ entries?: Record<string, unknown> }>("users.prefs.get", {
-      keys: [SIDEBAR_PREF_KEY],
-    });
+    const held = await other.request<{ status: string; entries?: Record<string, unknown> }>(
+      "users.prefs.get",
+      {
+        keys: [SIDEBAR_PREF_KEY],
+      },
+    );
+    expect(held.status).toBe("ok");
     return held.entries?.[SIDEBAR_PREF_KEY] ?? null;
   };
   const keep = async (value: unknown, expected: unknown) => {
@@ -2486,7 +2490,7 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-624: iPhone Home reads the shared bot order and keeps each row or tile move on the gateway", async () => {
+  it("F-266 F-624: iPhone Home keeps moved rows and tiles after relaunch and labels a device-only move", async () => {
     const { read, keep } = await arrangementDevice("Clawtrate bot order check");
     const before = await read();
     const seeded = {
@@ -2496,7 +2500,39 @@ describe("the iOS app", () => {
       hidden: [],
       rev: (parseSidebar(before).rev ?? 0) + 1,
     };
-    const front = await protectedFront(Number(new URL(env.gateway).port));
+    let deviceOnly = false;
+    let localReads = 0;
+    let localWrites = 0;
+    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
+      fromPhone(frame) {
+        if (!deviceOnly) return null;
+        const keys = frame.params?.keys;
+        if (
+          frame.method === "users.prefs.get" &&
+          frame.id &&
+          Array.isArray(keys) &&
+          keys.length === 1 &&
+          keys[0] === SIDEBAR_PREF_KEY
+        ) {
+          localReads++;
+          return {
+            type: "res",
+            id: frame.id,
+            ok: true,
+            payload: { status: "no_durable_identity" },
+          };
+        }
+        const entries = frame.params?.entries;
+        if (
+          frame.method === "users.prefs.set" &&
+          entries &&
+          typeof entries === "object" &&
+          Object.hasOwn(entries, SIDEBAR_PREF_KEY)
+        )
+          localWrites++;
+        return null;
+      },
+    });
     onTestFinished(() => front.close());
     await keep(seeded, before);
     try {
@@ -2549,6 +2585,19 @@ describe("the iOS app", () => {
       await precedes(juniper.id, otto.id, "x1");
       await shoot("bot-order-after");
 
+      // launch terminates the app before starting it with its saved pairing.
+      launch({ devGateway: front.url });
+      await steps("bot-order-relaunch", [
+        waitFor(juniper, 120_000),
+        waitFor(pip),
+        see(marlow),
+        see(otto),
+      ]);
+      await precedes(marlow.id, pip.id, "y1");
+      await precedes(juniper.id, otto.id, "x1");
+      expect(await read()).toEqual(next);
+      await shoot("bot-order-relaunch");
+
       textSize("accessibility-extra-extra-extra-large");
       await shoot("bot-order-large-text-home");
       await steps("bot-order-large-text", [
@@ -2564,6 +2613,57 @@ describe("the iOS app", () => {
       });
       expect(largest.pins).toEqual(seeded.pins);
       expect(largest.order).toEqual(moved.order);
+
+      // Only this phone's sidebar read receives no_durable_identity. The paired reader
+      // above still reaches the same gateway directly and can see any accidental write.
+      textSize("large");
+      deviceOnly = true;
+      launch({ devGateway: front.url });
+      const rows: [string, string, string, string] = [
+        pip.id,
+        marlow.id,
+        "bot-otto",
+        `bot-${MAIN_BOT}`,
+      ];
+      await steps("bot-order-local-home", [
+        waitFor({ id: "connection-dot-connected" }, 120_000),
+        ...rows.map((id) => waitFor({ id })),
+        notSee(otto),
+        notSee(juniper),
+      ]);
+      expect(localReads).toBeGreaterThan(0);
+      // Without a saved order Home uses recent activity, which earlier checks can change.
+      const at = await layout();
+      const [first, second] = rows.sort((a, b) => at.get(a)![0]!.y1 - at.get(b)![0]!.y1);
+      await steps("bot-order-local-menu", [
+        { longPressOn: { id: second } },
+        waitFor("Move up"),
+        see("This device only"),
+      ]);
+      await shoot("bot-order-local-menu");
+      await steps("bot-order-local-move", [tap("Move up"), waitGone("Move up")]);
+      await precedes(second, first, "y1");
+
+      const readsBeforeQuit = localReads;
+      launch({ devGateway: front.url });
+      await steps("bot-order-local-relaunch", [
+        waitFor({ id: "connection-dot-connected" }, 120_000),
+        waitFor({ id: second }),
+        see({ id: first }),
+      ]);
+      await until("the relaunched phone's sidebar read", async () => localReads > readsBeforeQuit);
+      await precedes(second, first, "y1");
+      expect(localWrites).toBe(0);
+      expect(await read()).toEqual(largest);
+      await shoot("bot-order-local-relaunch");
+
+      // Forget this gateway's local order before the next check pairs to it.
+      await steps("bot-order-local-forget", [
+        tap({ id: "settings-button" }),
+        scrollTo({ id: "forget" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "forget" }),
+        waitFor({ id: "address-field" }),
+      ]);
     } finally {
       textSize("large");
       await keep(before, await read());
@@ -5292,10 +5392,17 @@ describe("the iOS app", () => {
     annotate,
   }) => {
     await firstRun("marlow", annotate);
-    const { key } = await gatewayTask("marlow", "Send modes check");
+    const { key, title } = await gatewayTask("marlow", "Send modes check");
     const queued = "Queued from the iPhone";
-    const started = "A new task from the iPhone";
+    const started = "Reply with a note on the picnic plan.";
+    const reply = "Happy to help. The plan looks sound; I would leave half an hour earlier.";
     const before = new Set((await sessions()).map((row) => row.key));
+    const history = async (sessionKey: string) => {
+      const { messages } = await gatewayCall<{
+        messages: Array<{ role: string; content: unknown }>;
+      }>("chat.history", { sessionKey, limit: 40 });
+      return messages.map((m) => ({ role: m.role, text: contentText(m.content) }));
+    };
     let created: string | null = null;
     let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
     /** Open the mode word's sheet and choose in it. */
@@ -5329,7 +5436,7 @@ describe("the iOS app", () => {
         tap({ id: `task-${lit(key)}` }),
         waitFor({ id: "composer-field" }, 120_000),
       ]);
-      // A run held open until the check ends; with words, the mode word reads Steer.
+      // Hold the original run open while choosing Queue, cancelling it and starting the new task.
       await answered("modes-queue", key, [
         typeInto("composer-field", "#stream 20"),
         tap({ id: "send" }),
@@ -5358,22 +5465,19 @@ describe("the iOS app", () => {
         ...menu("Start as new task"),
         waitGone({ id: "send" }, 30_000),
         see({ id: "transcript" }),
+        see({ id: "stop", text: "Stop Marlow" }),
         notSee({ text: `${lit(started)}.*` }),
       ]);
-      created = await until("the task Start as new task made", async () => {
+      const newKey = await until("the task Start as new task made", async () => {
         for (const row of await sessions()) {
           if (before.has(row.key) || !row.key.startsWith("agent:marlow:")) continue;
-          if (
-            await storedAt(row.key, started).then(
-              () => true,
-              () => false,
-            )
-          )
-            return row.key;
+          const turns = await history(row.key);
+          if (turns.some((m) => m.role === "user" && m.text === started)) return row.key;
         }
         return null;
       });
-      // Once the run ends, its history holds the first message, and never the cancelled one.
+      created = newKey;
+      expect(newKey).not.toBe(key);
       unhold();
       await until(
         "the run's end",
@@ -5383,14 +5487,49 @@ describe("the iOS app", () => {
         },
         120_000,
       );
-      // Read whole: the history that holds the first message has none with the cancelled words.
-      const history = await gatewayCall<{ messages?: unknown[] }>("chat.history", {
-        sessionKey: key,
-        limit: 40,
-      });
-      const held = (history.messages ?? []).map((message) => JSON.stringify(message));
-      expect(held.some((message) => message.includes("#stream 20"))).toBe(true);
-      expect(held.filter((message) => message.includes(queued))).toEqual([]);
+      const turns = await until(
+        "Marlow's reply in the new task's history",
+        async () => {
+          const rows = await history(newKey);
+          return rows.some((m) => m.role === "assistant" && m.text) ? rows : null;
+        },
+        180_000,
+      );
+      expect(turns.filter((m) => m.role === "user" || m.role === "assistant")).toEqual([
+        { role: "user", text: started },
+        { role: "assistant", text: reply },
+      ]);
+      const original = await history(key);
+      expect(original.filter((m) => m.role === "user")).toEqual([
+        { role: "user", text: "#stream 20" },
+      ]);
+      for (const text of [queued, started, reply])
+        expect(original.some((m) => m.text.includes(text))).toBe(false);
+      await annotate(
+        "The new Marlow task held the picnic request followed by its scripted reply. The original held only the stream request from the user.",
+      );
+
+      const heading = { id: "task-line", text: lit(title) };
+      await steps("modes-original-chat", [
+        scrollTo(heading, "UP", TRANSCRIPT_SCROLL_MS),
+        { swipe: { start: "50%,35%", end: "50%,70%", duration: 450 } },
+        still,
+        see(heading),
+        see({ text: lit("#stream 20") }),
+        notSee({ text: lit(reply) }),
+      ]);
+      await shoot("modes-original-chat");
+      const newTask = { id: `task-${lit(newKey)}` };
+      await steps("modes-open-new-task", [
+        tap({ id: "back", text: "Back to Marlow's tasks" }),
+        waitFor({ id: "bot-tasks-marlow" }, 20_000),
+        waitFor(newTask, 60_000),
+        tap(newTask),
+        waitFor({ text: lit(reply) }, 60_000),
+        see({ text: lit(started) }),
+        notSee({ text: lit("#stream 20") }),
+      ]);
+      await shoot("modes-new-task-reply");
     } finally {
       unhold();
       await front?.close();

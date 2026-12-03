@@ -877,6 +877,8 @@ export type BridgeCommand =
       reviewed: BotDeleteReview;
       typed: string;
     }
+  /** Finish removing a bot whose cleanup the gateway left unfinished, on the gateway of `stamp`. */
+  | { type: "finishBotDelete"; botId: string; stamp: GatewayStamp }
   // Duplicating a bot (`bot-copy.ts`). The read is `operator.read`; the writes need admin.
   /** What Duplicate lists of a bot, read now. */
   | { type: "readBotCopy"; botId: string }
@@ -1129,6 +1131,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   refuseDevice: DeviceDecision;
   readBotDelete: BotDeleteRead;
   deleteBot: BotDeleteOutcome;
+  finishBotDelete: BotDeleteOutcome;
   readBotCopy: BotCopySource;
   duplicateBot: BotCopyOutcome;
   checkBotCopy: CopyPlan;
@@ -2920,6 +2923,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         reviewed: deleteReview(command.reviewed),
         typed: shortText(command.typed, MAX_SHOWN_NAME_CHARS, "typed text"),
       };
+    case "finishBotDelete":
+      return {
+        type: "finishBotDelete",
+        botId: botId(command.botId),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "setBotWorkspace":
       return {
         type: "setBotWorkspace",
@@ -3925,6 +3934,8 @@ class ViewerSession implements BridgeSession {
           },
           { owner },
         );
+      case "finishBotDelete":
+        return client.finishBotDelete({ botId: command.botId, stamp: command.stamp });
       case "setMachineDefaults":
         return client.setMachineDefaults(command.machineId, command.choice, command.expectedHash, {
           owner,
@@ -3992,6 +4003,7 @@ class ViewerSession implements BridgeSession {
       // sent, as the host's other refusals do, so the viewer doesn't take it for a lost answer.
       if (
         command.type === "deleteBot" ||
+        command.type === "finishBotDelete" ||
         command.type === "duplicateBot" ||
         command.type === "importBot"
       )

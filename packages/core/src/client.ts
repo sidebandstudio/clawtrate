@@ -154,7 +154,10 @@ import {
   MAX_COPIES_MADE,
 } from "./bot-copy.ts";
 import {
+  BOT_STOP_SETTLE_MS,
+  BOT_STOP_TASKS,
   deleteBot,
+  finishBotDelete,
   rosterIds,
   wholeRoster,
   readBotDelete,
@@ -162,6 +165,7 @@ import {
   type BotDeleteOutcome,
   type BotDeleteRead,
   type DeleteRequest,
+  type FinishRequest,
 } from "./bot-delete.ts";
 import {
   admitApproval,
@@ -531,6 +535,7 @@ import {
   pinTask,
   renameTask,
   restoreTask,
+  STOP_POLL_MS,
   type ArchivedList,
   type ArchiveResult,
   type CreatedTask,
@@ -2759,6 +2764,11 @@ export class ClawtrateClient {
       this.state.connection.status === "connected" &&
       this.state.connection.canWrite &&
       !this.options.readOnly,
+    // Admin already held on this connection, as Delete reads it: never requested for watching.
+    canAdmin: () =>
+      this.state.connection.status === "connected" &&
+      this.state.connection.canAdmin &&
+      !this.options.readOnly,
     online: () => this.state.connection.status === "connected",
     now: () => this.now(),
     get: () => this.state.computer ?? initialComputerState,
@@ -4840,6 +4850,7 @@ export class ClawtrateClient {
 
   /** The scopes this connection holds, and every flag derived from them, set together. */
   private setEffectiveScopes(scopes: string[]): void {
+    const hadAdmin = this.state.connection.canAdmin;
     this.setConnection({
       scopes,
       canWrite: scopeSatisfied(scopes, WRITE_SCOPE),
@@ -4847,6 +4858,8 @@ export class ClawtrateClient {
       canApprove: scopeSatisfied(scopes, APPROVALS_SCOPE),
       canAdmin: scopes.includes(ADMIN_SCOPE),
     });
+    // A Computer tab told "needs admin" reads again once admin is held (#28).
+    if (!hadAdmin && this.state.connection.canAdmin) this.computer.adminGained();
   }
 
   // Sending ---------------------------------------------------------------------
@@ -10705,6 +10718,39 @@ export class ClawtrateClient {
     }
   }
 
+  /**
+   * Finish removing a bot whose cleanup the gateway left unfinished (#1648): one more
+   * `agents.delete` for it, on the gateway the delete was asked on, while the gateway lists no bot
+   * under its id (`finishBotDelete`). One at a time per gateway and bot, with the delete itself.
+   */
+  async finishBotDelete(request: Omit<FinishRequest, "finish">): Promise<BotDeleteOutcome> {
+    const notSent = (message: string): BotDeleteOutcome => ({ kind: "not-sent", message });
+    if (
+      jsonTextLength(request.botId) > MAX_ID_CHARS ||
+      jsonTextLength(String(request.stamp.gatewayId)) > MAX_ID_CHARS
+    )
+      return notSent("This names a bot or gateway Clawtrate can't take. Nothing was sent.");
+    const key = deleteKey(String(request.stamp.gatewayId), request.botId);
+    if (this.botDeletes.has(key))
+      return notSent("This bot's removal is already under way. Nothing more was sent.");
+    if (this.botDeletes.size >= MAX_BOT_DELETES)
+      return notSent("Too many deletes are under way. Nothing was sent; try again in a moment.");
+    this.botDeletes.add(key);
+    try {
+      const link = this.deleteLink();
+      let bound: { gatewayId: string; target: number };
+      try {
+        bound = await this.requireSameGateway(request.stamp);
+      } catch (error) {
+        return notSent(errorMessage(error));
+      }
+      if (!link.alive()) return notSent("The connection changed before anything was sent.");
+      return await finishBotDelete(this.botDeleteContext(link, bound), request);
+    } finally {
+      this.botDeletes.delete(key);
+    }
+  }
+
   // Duplicating a bot (`bot-copy.ts`) -----------------------------------------------------
 
   /** The connection open now and the gateway it names, for a copy; throws when there is none. */
@@ -10987,7 +11033,63 @@ export class ClawtrateClient {
         this.options.readOnly !== true &&
         this.holds(ADMIN_SCOPE) &&
         this.state.connection.scopes.includes(ADMIN_SCOPE),
+      settleWork: (botId) => this.settleBotWork(link, botId),
     };
+  }
+
+  /**
+   * Before a bot is deleted, what it is doing stops (#1648): every task of it the gateway lists
+   * with a run going (`BOT_STOP_TASKS` of them), each
+   * stopped as the conversation's Stop does when this host follows its run, else by the gateway's
+   * own abort of the task; then the gateway's list is read again every `STOP_POLL_MS` until no task
+   * of the bot runs, within `BOT_STOP_SETTLE_MS`. Null once nothing runs; words when something
+   * still does. A routine due later, or a run another bot's task starts, is the gateway's to end
+   * with the delete.
+   */
+  private async settleBotWork(
+    link: ReturnType<ClawtrateClient["deleteLink"]>,
+    botId: string,
+  ): Promise<string | null> {
+    const running = async () => {
+      const rows = asRecord(
+        await link.request("sessions.list", { agentId: botId, limit: BOT_STOP_TASKS }),
+      )?.sessions;
+      if (!Array.isArray(rows)) throw new Error("the gateway didn't list the bot's tasks");
+      const keys: string[] = [];
+      for (const each of rows) {
+        const row = asRecord(each);
+        const key = row?.key;
+        if (typeof key !== "string") continue;
+        if (row!.hasActiveRun === true || row!.status === "running" || row!.status === "queued")
+          keys.push(key);
+      }
+      return keys;
+    };
+    // The gateway's own list of the bot's tasks decides what runs: a task this host follows is
+    // stopped as its Stop does, any other by the gateway's abort of the task.
+    const keys = await running();
+    if (keys.length === 0) return null;
+    const bound = () => link.alive();
+    await Promise.all(
+      keys.map(async (key) => {
+        const runs = (this.state.transcripts[key]?.runs ?? []).filter(
+          (run) => run.state === "running" || run.state === "waiting",
+        );
+        if (runs.length > 0)
+          await Promise.all(
+            // The bot's own runs only: a run its messages started for another bot is that bot's.
+            runs.map((run) => this.stopRun(key, run.id, { everyRun: true, taskOnly: true, bound })),
+          );
+        else await link.request("chat.abort", { sessionKey: key });
+      }),
+    );
+    const deadline = this.now() + BOT_STOP_SETTLE_MS;
+    for (;;) {
+      if (!link.alive()) return "The connection changed while the bot's work was stopping.";
+      if ((await running()).length === 0) return null;
+      if (this.now() >= deadline) return "What the bot is doing didn't stop in time.";
+      await new Promise<void>((resolve) => setTimeout(resolve, STOP_POLL_MS));
+    }
   }
 
   /**
