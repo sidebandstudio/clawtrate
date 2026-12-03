@@ -537,6 +537,19 @@ import {
   QuietChecks,
   quietInHistory,
 } from "./quiet-end.ts";
+import {
+  earlierSelector,
+  findHistoryItem,
+  fitsTranscript,
+  fromRow,
+  joinEarlier,
+  MAX_EARLIER_PAGES,
+  runCutAtStart,
+  runStartIndex,
+  textRows,
+} from "./earlier-history.ts";
+
+export { MAX_EARLIER_PAGES };
 import { QuietTailReads } from "./quiet-tails.ts";
 import {
   attachedCommand,
@@ -2253,7 +2266,14 @@ export class ClawtrateClient {
    */
   private readonly historyReads = new Map<
     string,
-    { session: string | null; epoch: number; gatewayId: string | null; rereading?: true }
+    {
+      session: string | null;
+      epoch: number;
+      gatewayId: string | null;
+      rereading?: true;
+      /** The rows shown were joined with rows read before the latest page (#1670). */
+      joined?: true;
+    }
   >();
   /**
    * The connection (`epoch`) whose gateway refused a history page's text length (`maxChars`): its
@@ -8868,14 +8888,17 @@ export class ClawtrateClient {
     }
     if (!current()) throw new Error(WHOLE_READ_CONNECTION_CHANGED);
     if (!sameOpening()) throw new Error(WHOLE_READ_TASK_CHANGED);
-    return (
+    return findHistoryItem(
       mapHistory(history?.messages, {
         startedAt: startedTaskSince(history),
         gatewayEvents: this.writesEvents(),
         skillNotesMarked: this.marksSkillNotes(),
         skillNoteConfirmed: (note, text) =>
           this.skillVerdicts.get(key)?.get(verdictKey(note, text)) === true,
-      }).find((item) => item.id === itemId) ?? null
+      }),
+      itemId,
+      this.historyReads.get(key)?.joined === true,
+      textRows(this.state.transcripts[key]?.items.find((item) => item.id === itemId)),
     );
   }
 
@@ -8884,9 +8907,13 @@ export class ClawtrateClient {
    * gateway that refuses those parameters gets today's request instead, on this read and on every
    * later one of this connection: asked once, never a refusal per page.
    */
-  private async readHistoryPage(key: string): Promise<unknown> {
+  private async readHistoryPage(
+    key: string,
+    before: { cursor: string } | { offset: number } | null = null,
+  ): Promise<unknown> {
     const epoch = this.epoch;
-    const plain = { sessionKey: key, limit: HISTORY_LIMIT };
+    // Without `before`, the latest rows; with it, the rows just before a page read (#1670).
+    const plain = { sessionKey: key, limit: HISTORY_LIMIT, ...before };
     if (this.plainHistoryEpoch === epoch) return this.request("chat.history", plain);
     try {
       return await this.request("chat.history", {
@@ -8902,6 +8929,54 @@ export class ClawtrateClient {
       this.plainHistoryEpoch = epoch;
       return this.request("chat.history", plain);
     }
+  }
+
+  /**
+   * The latest rows of a task's history, and, when they begin inside a run, the rows before them
+   * until that run's start is in (#1670): at most `MAX_EARLIER_PAGES` earlier pages, joined into
+   * one page. `startsInRun` says the rows still begin inside a run with earlier rows unread (the
+   * pages ran out, one failed or couldn't be joined, or the joined rows would not fit what a
+   * transcript keeps): the latest rows alone are then what is shown. A read the task's opening or
+   * the connection outlived (`current`) stops reading; its answer is dropped where it lands.
+   */
+  private async readToRunStart(
+    key: string,
+    current: () => boolean,
+  ): Promise<{ history: RawRecord | null; startsInRun: boolean; joined: boolean }> {
+    const page = asRecord(await this.readHistoryPage(key));
+    const target = page ? runCutAtStart(page.messages) : null;
+    if (!page || target === null) return { history: page, startsInRun: false, joined: false };
+    // Where the run starts once the rows hold its own start (`runStartIndex`): never just the
+    // first person's row met, which can be a steer into it.
+    const startIn = (rows: RawRecord) =>
+      runStartIndex(rows.messages, target, earlierSelector(rows) === null);
+    let joined = page;
+    let asked = "";
+    for (let read = 0; read < MAX_EARLIER_PAGES && startIn(joined) === null; read++) {
+      const before = earlierSelector(joined);
+      // A page that names the same cursor or offset again would be read again: stop.
+      if (!before || !current() || JSON.stringify(before) === asked) break;
+      asked = JSON.stringify(before);
+      let earlier: RawRecord | null;
+      try {
+        earlier = asRecord(await this.readHistoryPage(key, before));
+      } catch (error) {
+        this.logFailure("warn", "chat.history", error);
+        break;
+      }
+      const next = earlier && joinEarlier(earlier, joined, "offset" in before);
+      if (!next) break;
+      joined = next;
+    }
+    const at = joined === page ? null : startIn(joined);
+    const shown = at === null ? null : fromRow(joined, at);
+    const mapping = {
+      gatewayEvents: this.writesEvents(),
+      skillNotesMarked: this.marksSkillNotes(),
+    };
+    if (shown && fitsTranscript(shown.messages, mapping))
+      return { history: shown, startsInRun: false, joined: true };
+    return { history: page, startsInRun: earlierSelector(page) !== null, joined: false };
   }
 
   /**
@@ -14614,34 +14689,35 @@ export class ClawtrateClient {
         );
         if (stale()) return;
       }
-      const { asked, askedOutbox, endsBefore, held, history } = await this.readAgain(
-        async () => {
-          // Live ends this attempt is asked after: it holds the rows the gateway wrote of those
-          // runs (#912).
-          const endsBefore = new Set(
-            (this.state.transcripts[key]?.runs ?? [])
-              .filter((run) => run.endUnread)
-              .map((run) => run.id),
-          );
-          // The row as listed as this attempt is asked: its history holds whatever made the row.
-          const held = Object.values(this.state.tasksByBot)
-            .flat()
-            .find((task) => task.key === key);
-          // The row's session as this attempt is asked: a reply that doesn't name its own is that one's.
-          const asked = sessionOfRow(this.rows.get(capId(key, MAX_ID_CHARS)));
-          // The outbox as this attempt is asked: its answer confirms by sequence number only a
-          // number a message held by then, in the session it was bound to then (`sequenceEvidence`,
-          // ids and numbers only). One a send's answer gives later is confirmed by the read that
-          // answer asks for (`deliver`), which runs once this one ends (`loadTranscript`).
-          const askedOutbox = sequenceEvidence(
-            (this.state.transcripts[key] ?? emptyActivity).outbox,
-          );
-          const raw = await this.readHistoryPage(key);
-          return { asked, askedOutbox, endsBefore, held, history: asRecord(raw) };
-        },
-        () => !stale(),
-        historyTries,
-      );
+      const { asked, askedOutbox, endsBefore, held, history, startsInRun, joined } =
+        await this.readAgain(
+          async () => {
+            // Live ends this attempt is asked after: it holds the rows the gateway wrote of those
+            // runs (#912).
+            const endsBefore = new Set(
+              (this.state.transcripts[key]?.runs ?? [])
+                .filter((run) => run.endUnread)
+                .map((run) => run.id),
+            );
+            // The row as listed as this attempt is asked: its history holds whatever made the row.
+            const held = Object.values(this.state.tasksByBot)
+              .flat()
+              .find((task) => task.key === key);
+            // The row's session as this attempt is asked: a reply that doesn't name its own is that one's.
+            const asked = sessionOfRow(this.rows.get(capId(key, MAX_ID_CHARS)));
+            // The outbox as this attempt is asked: its answer confirms by sequence number only a
+            // number a message held by then, in the session it was bound to then (`sequenceEvidence`,
+            // ids and numbers only). One a send's answer gives later is confirmed by the read that
+            // answer asks for (`deliver`), which runs once this one ends (`loadTranscript`).
+            const askedOutbox = sequenceEvidence(
+              (this.state.transcripts[key] ?? emptyActivity).outbox,
+            );
+            const read = await this.readToRunStart(key, () => !stale());
+            return { asked, askedOutbox, endsBefore, held, ...read };
+          },
+          () => !stale(),
+          historyTries,
+        );
       if (stale()) return;
       // Asked before the history shows, so a real note is drawn folded from the start.
       const reviews = await this.readSkillReviews(key, history?.messages);
@@ -14841,6 +14917,7 @@ export class ClawtrateClient {
         session: read === null || asked?.startsWith(`${read}\u0000`) ? asked : read,
         epoch: this.epoch,
         gatewayId: this.state.connection.gatewayId,
+        ...(joined ? { joined: true as const } : {}),
       });
       const rebuilt: Transcript = {
         ...current,
@@ -14857,6 +14934,7 @@ export class ClawtrateClient {
         ...(current.reactions ? { reactions: reactionsShown(current.reactions, items) } : {}),
         error: live ? null : LIVE_UPDATES_NOT_STARTED,
         hasMore: history?.hasMore === true,
+        ...(startsInRun ? { startsInRun: true as const } : {}),
         caughtUp: resync ? { reason: resync, at: this.now() } : current.caughtUp,
         loadedAt: this.now(),
       };
@@ -14865,6 +14943,7 @@ export class ClawtrateClient {
       // which no read names: its own key settles it, a sequence number never does.
       if (named === null) delete rebuilt.sessionId;
       else rebuilt.sessionId = sessionId ?? "";
+      if (!startsInRun) delete rebuilt.startsInRun;
       if (held) rebuilt.listedAs = { updatedAt: held.updatedAt, preview: held.preview };
       else delete rebuilt.listedAs;
       this.retainTaskRaw(key, rebuilt);

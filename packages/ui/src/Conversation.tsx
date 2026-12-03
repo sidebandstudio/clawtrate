@@ -219,6 +219,22 @@ function TaskContext({ task }: { task: Task }) {
 
 const STAMP_GAP_MS = 10 * 60_000;
 
+/** Said where a conversation's history begins inside a run whose start wasn't read (#1670). */
+export const EARLIER_NOT_SHOWN = "Earlier messages aren't shown here.";
+
+/**
+ * The line over a conversation whose history begins inside a run, the message that started it not
+ * read (`Transcript.startsInRun`): one line, in place of a time with nothing of the run under it.
+ */
+export function EarlierNotShown({ transcript }: { transcript: Pick<Transcript, "startsInRun"> }) {
+  if (transcript.startsInRun !== true) return null;
+  return (
+    <p className="event-line" data-side="center" data-testid="earlier-not-shown">
+      {EARLIER_NOT_SHOWN}
+    </p>
+  );
+}
+
 /** What the reading of an action needs beyond each call: the bots' names, as the cards name them. */
 function useReading(): ReadingContext {
   const bots = useClawtrateState().bots;
@@ -651,6 +667,7 @@ function TranscriptView({
                   {starter && <StartedLine starter={starter} onOpen={openTask} />}
                   <TaskContext task={task} />
                   {note}
+                  <EarlierNotShown transcript={transcript} />
                   {rows}
                   <BudgetLine bot={bot} />
                   <TrailingCards except={live.drawsCards} />
