@@ -138,7 +138,12 @@ function ChartControls({
       </div>
       <label className="chart-pick">
         <span>{choice.kind === "line" ? "Along" : "By"}</span>
-        <select value={choice.x} onChange={(event) => setX(Number(event.target.value))}>
+        {/* Its full name says which axis, and starts with the word shown. */}
+        <select
+          aria-label={choice.kind === "line" ? "Along the horizontal axis" : "By category"}
+          value={choice.x}
+          onChange={(event) => setX(Number(event.target.value))}
+        >
           {xs.map((column) => (
             <option key={column} value={column}>
               {columnName(column)}
@@ -146,7 +151,7 @@ function ChartControls({
           ))}
         </select>
       </label>
-      <div className="chart-values" role="group" aria-label="Values">
+      <div className="chart-values" role="group" aria-label="Values drawn">
         {values.map((column) => {
           const on = choice.values.includes(column);
           return (
@@ -156,6 +161,7 @@ function ChartControls({
               className="chart-value"
               aria-pressed={on}
               disabled={!on && choice.values.length >= MAX_CHART_SERIES}
+              aria-label={`${columnName(column)} values`}
               onClick={() => toggle(column)}
             >
               {columnName(column)}

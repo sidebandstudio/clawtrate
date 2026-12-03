@@ -253,7 +253,8 @@ test.describe("pie charts by keyboard", () => {
   }) => {
     await open(page);
     await report(page);
-    const figure = await pie(page, FOLDERS);
+    // The chart's end in view, its last legend line, the thinnest slice's, whole.
+    const figure = await pie(page, FOLDERS, "end");
     await figure.getByRole("button", { name: FOLDERS, exact: true }).focus();
     await page.keyboard.press("End");
     await expect(figure.getByRole("status")).toHaveText("Slice 8 of 8: Scratch, 0.5, 0.1%");

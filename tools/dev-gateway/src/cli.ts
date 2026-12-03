@@ -138,6 +138,7 @@ import {
   type InstancePorts,
 } from "./registry.ts";
 import { CODING_AGENT_SERVER } from "./coding-agent-mcp.ts";
+import { T3_CODE_SERVER } from "./t3-code-mcp.ts";
 import { CODING_AGENT_IDLE_MS, childrenReport, readProcessTable } from "./children.ts";
 import { IMAGE_API_KEY, IMAGE_MODEL_REF, IMAGE_PROVIDER_ID } from "./scripted-images.ts";
 import { contractProblems, matching, optional, type Contract } from "./contract.ts";
@@ -314,6 +315,8 @@ async function waitFor(label: string, check: () => Promise<boolean>, timeoutMs: 
 
 /** The stand-in coding agent, run by the gateway as a stdio MCP server. */
 export const CODING_AGENT_SCRIPT = fileURLToPath(new URL("./coding-agent-mcp.ts", import.meta.url));
+/** The stand-in for T3 Code's tool server (`--with-t3-code`), run the same way. */
+export const T3_CODE_SCRIPT = fileURLToPath(new URL("./t3-code-mcp.ts", import.meta.url));
 
 /**
  * Each bot's tool policy. Exec stays denied for every bot but the shell bot,
@@ -453,8 +456,16 @@ export function browserConfig(
   };
 }
 
+/** The browser of `--with-browser`: no bot has one of its own (the timings go unused). */
+const NO_BOT_BROWSERS: BotBrowsers = { bots: [], drainTimeoutMs: 2000, renewTimeoutMs: 6000 };
+
 /** What a start adds to the base config, beyond plugins. */
 export type StartOptions = {
+  /**
+   * The gateway's own browser without any plugin: its default managed profile, headless and
+   * confined to the scripted pages, offered to every bot; named instances only.
+   */
+  browser?: boolean;
   /** The scripted provider accounts (accounts.ts); named instances only. */
   accounts?: boolean;
   /** Only the gateway's own bot, with scripted sign-in available and no saved credentials. */
@@ -491,6 +502,11 @@ export type StartOptions = {
    * review only after `#learn` (scenarios.ts, `skillReviewReply`).
    */
   skillReview?: boolean;
+  /**
+   * The stand-in for T3 Code's tool server (t3-code-mcp.ts) as `mcp.servers.t3code`, its tools
+   * offered to every bot; named instances only. The coding agent stays as it is beside it.
+   */
+  t3Code?: boolean;
   /**
    * The plugins the desktop app carries that the start installed through its install engine
    * (`--install-plugin`, install-plugin.ts). The config doesn't name them when it is written; the
@@ -536,7 +552,10 @@ export function devConfig(
         chromium ?? developmentChromium(),
         options.renewTimeoutMs ?? owner.botBrowsers.renewTimeoutMs,
       )
-    : null;
+    : options.browser
+      ? // No bot of its own: the default profile alone, and no plugin config to give.
+        browserConfig(ports, NO_BOT_BROWSERS, chromium ?? developmentChromium())
+      : null;
   const entryOf = (plugin: DevPlugin) => {
     const entry = pluginEntry(plugin, stateDir, ports.providerPort);
     return plugin === owner && browsers
@@ -652,6 +671,7 @@ export function devConfig(
         ...form.extraAllowedTools,
         // 2026.11.10 adds skill_library beside skill_workshop itself (skillLibraryToolSplit).
         ...(options.skillReview ? form.skillReviewTools : []),
+        ...(options.t3Code ? [`${T3_CODE_SERVER}__*`] : []),
       ],
       // Denied as well, so a change to the allowlist cannot bring them back:
       // tools that reach the network, manage the gateway or its installation,
@@ -685,6 +705,16 @@ export function devConfig(
           args: [CODING_AGENT_SCRIPT],
           cwd: stateDir,
         },
+        ...(options.t3Code
+          ? {
+              [T3_CODE_SERVER]: {
+                transport: "stdio",
+                command: process.execPath,
+                args: [T3_CODE_SCRIPT],
+                cwd: stateDir,
+              },
+            }
+          : {}),
       },
     },
     // No "Recent session creations" notice queued in a bot's main task for
@@ -977,6 +1007,8 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
         key !== "messageTool" &&
         key !== "httpApi" &&
         key !== "skillReview" &&
+        key !== "t3Code" &&
+        key !== "browser" &&
         key !== "installPlugins" &&
         key !== "withNpm" &&
         key !== "openclaw" &&
@@ -989,6 +1021,8 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).messageTool) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).httpApi) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).skillReview) ||
+    !["boolean", "undefined"].includes(typeof (recorded as StartOptions).t3Code) ||
+    !["boolean", "undefined"].includes(typeof (recorded as StartOptions).browser) ||
     !renewChoice((recorded as StartOptions).renewTimeoutMs) ||
     !installChoice((recorded as StartOptions).installPlugins) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).withNpm) ||
@@ -1384,7 +1418,13 @@ function instancePortsToCheck(inst: DevInstance): number[] {
   } catch {
     // An unreadable record adds nothing; the processes are checked anyway.
   }
-  if (bots.length > 0 && ports.length === 2) {
+  let browser = false;
+  try {
+    browser = recordedStartOptions(inst).browser === true;
+  } catch {
+    // As above.
+  }
+  if ((bots.length > 0 || browser) && ports.length === 2) {
     const { pagesPort, defaultCdpPort, botCdpPorts } = browserPorts(
       { gatewayPort: ports[0]!, providerPort: ports[1]! },
       bots,
@@ -1520,6 +1560,10 @@ export async function start(
     httpApi?: boolean;
     /** The background skill review (`StartOptions.skillReview`). */
     skillReview?: boolean;
+    /** The stand-in for T3 Code's tool server (`StartOptions.t3Code`). */
+    t3Code?: boolean;
+    /** The gateway's own browser without a plugin (`StartOptions.browser`). */
+    browser?: boolean;
     /** Plugins the desktop app carries, installed through its install engine (install-plugin.ts). */
     installPlugins?: string[];
     /** The npm beside the gateway's Node on its `PATH` (`StartOptions.withNpm`). */
@@ -1549,8 +1593,13 @@ export async function start(
   if (options.skillReview && inst.name === null) {
     throw new Error("the default instance never reviews tasks for skills; use --instance <name>");
   }
+  if (options.t3Code && inst.name === null) {
+    throw new Error("the default instance never has the T3 Code stand-in; use --instance <name>");
+  }
   if (options.installPlugins?.length && inst.name === null)
     throw new Error("the default instance loads no plugins; use --instance <name>");
+  if (options.browser && inst.name === null)
+    throw new Error("the default instance has no browser; use --instance <name>");
   if (!renewChoice(options.renewTimeoutMs)) {
     throw new Error(
       `--renew-timeout-ms must be one of ${BOT_BROWSER_CHOICES.renewTimeoutMs.join(", ")}`,
@@ -1570,6 +1619,8 @@ export async function start(
     ...(options.messageTool ? { messageTool: true } : {}),
     ...(options.httpApi ? { httpApi: true } : {}),
     ...(options.skillReview ? { skillReview: true } : {}),
+    ...(options.t3Code ? { t3Code: true } : {}),
+    ...(options.browser ? { browser: true } : {}),
     ...(options.installPlugins?.length
       ? { installPlugins: [...new Set(options.installPlugins)] as (typeof INSTALLABLE)[number][] }
       : {}),
@@ -1596,6 +1647,8 @@ export async function start(
     );
   }
   const browserBots = plugins.find((plugin) => plugin.botBrowsers)?.botBrowsers?.bots ?? [];
+  // A browser runs with a plugin's bot browsers, or with `--with-browser` alone.
+  const browsing = browserBots.length > 0 || startOptions.browser === true;
   if (options.renewTimeoutMs !== undefined && browserBots.length === 0) {
     throw new Error("--renew-timeout-ms needs a plugin that gives bots browsers (--with-plugin)");
   }
@@ -1604,7 +1657,7 @@ export async function start(
     return [pagesPort, defaultCdpPort, ...botCdpPorts];
   };
   // Found before anything changes, so a missing Chromium refuses the start.
-  if (browserBots.length > 0) developmentChromium(inst.checkout);
+  if (browsing) developmentChromium(inst.checkout);
   const runner = inst.runner;
   await withInstanceLock(inst, async () => {
     if (ownership(inst.stateDir) === "foreign") throw new ForeignStateError(inst.stateDir);
@@ -1630,7 +1683,7 @@ export async function start(
         for (const port of [
           picked.gatewayPort,
           picked.providerPort,
-          ...(browserBots.length > 0 ? browserPortsOf(picked) : []),
+          ...(browsing ? browserPortsOf(picked) : []),
         ]) {
           if (await inst.listening(port)) {
             throw new Error(`port ${port} is in use by a process this tool did not start`);
@@ -1691,7 +1744,7 @@ export async function start(
               // The background skill review's answers, on an instance that reviews.
               ...(startOptions.skillReview ? { SCRIPTED_SKILL_REVIEW: "1" } : {}),
               // The pages the development browser may open, when there is one.
-              ...(browserBots.length > 0
+              ...(browsing
                 ? { SCRIPTED_PAGES_PORT: String(browserPorts(ports, browserBots).pagesPort) }
                 : {}),
             },
@@ -1703,7 +1756,7 @@ export async function start(
         scriptedWatch(inst, "the scripted provider", ports.providerPort),
         SCRIPTED_START_MS,
       );
-      if (browserBots.length > 0) {
+      if (browsing) {
         const { pagesPort } = browserPorts(ports, browserBots);
         await waitForStart(scriptedWatch(inst, "the scripted pages", pagesPort), SCRIPTED_START_MS);
       }
@@ -1748,7 +1801,7 @@ export async function start(
     if (options.node) {
       console.log(`  machine         ${SCRIPTED_NODE_NAME}, node host pid ${marker?.nodePid}`);
     }
-    if (browserBots.length > 0) {
+    if (browsing) {
       const { pagesPort, botCdpPorts } = browserPorts(ports, browserBots);
       console.log(`  scripted pages  http://127.0.0.1:${pagesPort}/scripted/pages/sign-in`);
       browserBots.forEach((bot, i) =>
@@ -3871,7 +3924,7 @@ export async function restartGateway(inst: DevInstance, account?: string): Promi
 
 const USAGE =
   "usage: pnpm dev-gateway setup   (OpenClaw 2026.10.6 for this tool; start does it when needed)\n" +
-  "       pnpm dev-gateway <start|up|seed|routines|approve [requestId]|status|stop|reset> [--instance <name>] [--no-seed] [--first-bot] [--run-id <id>] [--with-accounts] [--default-local-pairing] [--with-node] [--with-images] [--with-message-tool] [--with-http-api] [--with-skill-review] [--with-plugin <plugin>]... [--install-plugin <plugin>]... [--with-npm] [--renew-timeout-ms <ms>]\n" +
+  "       pnpm dev-gateway <start|up|seed|routines|approve [requestId]|status|stop|reset> [--instance <name>] [--no-seed] [--first-bot] [--run-id <id>] [--with-accounts] [--default-local-pairing] [--with-node] [--with-images] [--with-message-tool] [--with-http-api] [--with-skill-review] [--with-t3-code] [--with-browser] [--with-plugin <plugin>]... [--install-plugin <plugin>]... [--with-npm] [--renew-timeout-ms <ms>]\n" +
   "       pnpm dev-gateway lock --instance <name> --agent <bot> --provider <provider> <profileId>\n" +
   "       pnpm dev-gateway unlock --instance <name> --agent <bot> --provider <provider>\n" +
   "       pnpm dev-gateway install-plugin --instance <name> <plugin>   (on a running instance; resumes an attempt it left)\n" +
@@ -3894,6 +3947,7 @@ export async function main(
       "with-plugin": { type: "string", multiple: true },
       "install-plugin": { type: "string", multiple: true },
       "with-accounts": { type: "boolean", default: false },
+      "with-browser": { type: "boolean", default: false },
       "with-node": { type: "boolean", default: false },
       "default-local-pairing": { type: "boolean", default: false },
       "renew-timeout-ms": { type: "string" },
@@ -3901,6 +3955,7 @@ export async function main(
       "with-message-tool": { type: "boolean", default: false },
       "with-http-api": { type: "boolean", default: false },
       "with-skill-review": { type: "boolean", default: false },
+      "with-t3-code": { type: "boolean", default: false },
       "with-npm": { type: "boolean", default: false },
       agent: { type: "string" },
       provider: { type: "string" },
@@ -3920,6 +3975,8 @@ export async function main(
       "with-message-tool",
       "with-http-api",
       "with-skill-review",
+      "with-t3-code",
+      "with-browser",
       "with-npm",
       "renew-timeout-ms",
     ] as const) {
@@ -3998,6 +4055,7 @@ export async function main(
         plugins: values["with-plugin"] ?? [],
         installPlugins: values["install-plugin"] ?? [],
         accounts: values["with-accounts"],
+        browser: values["with-browser"],
         firstBot: values["first-bot"],
         defaultLocalPairing: values["default-local-pairing"],
         node: values["with-node"],
@@ -4005,6 +4063,7 @@ export async function main(
         messageTool: values["with-message-tool"],
         httpApi: values["with-http-api"],
         skillReview: values["with-skill-review"],
+        t3Code: values["with-t3-code"],
         withNpm: values["with-npm"],
         ...(renew !== undefined ? { renewTimeoutMs: Number(renew) } : {}),
       });

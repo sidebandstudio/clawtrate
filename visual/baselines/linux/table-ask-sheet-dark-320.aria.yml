@@ -1,0 +1,73 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - paragraph: Both reviews are in this two-page draft.
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
+    - button "Save reviews-draft.pdf": Save
+    - status
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
+    - button "Save reviews.txt": Save
+    - status
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
+    - status: "Too large to save here: Clawtrate saves files up to 5 MB."
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
+    - button "Save voice-note.wav": Save
+    - status
+    - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
+    - status: The gateway didn't hand this file over, so it can't be saved.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - group: Worked 1 action
+    - paragraph: And the route as a spreadsheet?
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+    - button "Save route.csv": Save
+    - status
+    - paragraph: Send the trail budget, the gauge log and the old rota.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - paragraph: Here they are.
+    - button "trail-budget.xlsx, Spreadsheet, 6.9 KB. Open in the Work pane.": trail-budget.xlsx Spreadsheet · 6.9 KB
+    - button "Save trail-budget.xlsx": Save
+    - status
+    - button "gauge-log.xlsx, Spreadsheet, 95 KB. Open in the Work pane.": gauge-log.xlsx Spreadsheet · 95 KB
+    - button "Save gauge-log.xlsx": Save
+    - status
+    - button "old-rota.xlsx, Spreadsheet, 36 B. Open in the Work pane.": old-rota.xlsx Spreadsheet · 36 B
+    - button "Save old-rota.xlsx": Save
+    - status
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - status
+  - list "Quoted":
+    - listitem:
+      - text: trail-budget.xlsx sheet Hours, 1 row as shown, filtered Crew North
+      - button "Remove the quote of sheet Hours, 1 row as shown, filtered from trail-budget.xlsx"
+    - listitem:
+      - text: trail-budget.xlsx sheet Hours, 1 row as shown, filtered and sorted Crew North
+      - button "Remove the quote of sheet Hours, 1 row as shown, filtered and sorted from trail-budget.xlsx"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send"
+  - status
+- status

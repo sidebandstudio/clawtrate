@@ -269,3 +269,148 @@ test.describe("artifact kinds behaviour", () => {
     expect(await video.evaluate((media: HTMLMediaElement) => media.autoplay)).toBe(false);
   });
 });
+
+test.describe("artifact kinds recording reopened", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  const tone = (page: Page) => reader(page).locator("audio");
+  const now = (page: Page) =>
+    tone(page).evaluate((media: HTMLMediaElement) => ({
+      at: media.currentTime,
+      paused: media.paused,
+    }));
+  const back = async (page: Page) => {
+    await reader(page).getByRole("button", { name: /^Back/ }).first().click();
+    await expect(reader(page)).toHaveCount(0);
+  };
+  /** From here on, every position the player shows while it can be seen, frame by frame. */
+  const watch = (page: Page) =>
+    page.evaluate(() => {
+      const seen: number[] = [];
+      (window as unknown as { shown: number[] }).shown = seen;
+      const frame = () => {
+        const media = document.querySelector<HTMLMediaElement>(
+          '[data-testid="artifact-reader"] audio',
+        );
+        if (media && getComputedStyle(media).visibility !== "hidden") seen.push(media.currentTime);
+        requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    });
+  const shown = (page: Page) =>
+    page.evaluate(() => (window as unknown as { shown: number[] }).shown);
+  /** Two positions are the same within a frame: `currentTime` is rounded after a seek. */
+  const FRAME = 0.01;
+  const near = (actual: number, expected: number) =>
+    expect(Math.abs(actual - expected), `${actual} s against ${expected} s`).toBeLessThan(FRAME);
+  /**
+   * Played at a quarter of its speed from `from`: however long a slow machine takes between steps,
+   * the tone (1.5 s, its last tenth the end) moves only a quarter of that, so two seconds' delay
+   * moves it half a second. The element's own rate: the app's speed is not changed.
+   */
+  const playFrom = (page: Page, from: number) =>
+    tone(page).evaluate(async (media: HTMLMediaElement, at: number) => {
+      media.playbackRate = 0.25;
+      media.currentTime = at;
+      await new Promise((done) => media.addEventListener("seeked", done, { once: true }));
+      await media.play();
+    }, from);
+
+  test("F-634: a recording reopens where it was paused or closed, paused, from the conversation and from Sent in chat; played to its end, from the start", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "trail-tone.wav", "audio");
+    await loaded(page);
+    // Played from 0.2 s, then paused: the position kept is the one read as it paused.
+    await playFrom(page, 0.2);
+    const paused = await tone(page).evaluate((media: HTMLMediaElement) => {
+      media.pause();
+      return media.currentTime;
+    });
+    expect(paused).toBeGreaterThanOrEqual(0.2);
+    // Short of where the second play starts, on any machine.
+    expect(paused).toBeLessThan(0.7);
+    await back(page);
+
+    // From its row in the conversation: there, paused, never shown at the start first.
+    await watch(page);
+    await opener(page, "trail-tone.wav").click();
+    await expect.poll(() => shown(page).then((seen) => seen.length)).toBeGreaterThan(5);
+    const reopened = await now(page);
+    expect(reopened.paused).toBe(true);
+    near(reopened.at, paused);
+    expect(Math.min(...(await shown(page)))).toBeGreaterThan(paused - FRAME);
+
+    // Closed while it plays: it reopens where it was closed, paused, from Sent in chat too. It
+    // plays from 0.8 s, past anywhere the first stopped, and is read just before it closes.
+    await playFrom(page, 0.8);
+    const playing = await tone(page).evaluate((media: HTMLMediaElement) => ({
+      at: media.currentTime,
+      paused: media.paused,
+    }));
+    expect(playing.paused).toBe(false);
+    await back(page);
+    const row = page
+      .getByTestId("sent-in-chat")
+      .locator(".file-row")
+      .filter({ hasText: "trail-tone.wav" })
+      .first();
+    await row.click();
+    await loaded(page);
+    await expect.poll(() => now(page).then((state) => state.at)).toBeGreaterThan(0.8 - FRAME);
+    const closed = await now(page);
+    expect(closed.paused).toBe(true);
+    // Where it was closed: at or past the position read before it closed, never the earlier pause,
+    // and short of the end, which would open it from the start.
+    expect(closed.at).toBeGreaterThan(playing.at - FRAME);
+    expect(closed.at).toBeGreaterThan(paused + 0.1);
+    expect(closed.at).toBeLessThan(1.35);
+
+    // Played to its end: it opens from the start.
+    await tone(page).evaluate(async (media: HTMLMediaElement) => {
+      media.currentTime = 1.2;
+      const ended = new Promise((done) => media.addEventListener("ended", done, { once: true }));
+      await media.play();
+      await ended;
+    });
+    await back(page);
+    await opener(page, "trail-tone.wav").click();
+    await loaded(page);
+    await page.waitForTimeout(300);
+    const restarted = await now(page);
+    expect(restarted.paused).toBe(true);
+    near(restarted.at, 0);
+  });
+
+  test("F-634: a video reopens where it was paused, its frame there from the first", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "ridge-clip.webm", "video");
+    const video = await loaded(page);
+    const length = await video.evaluate((media: HTMLMediaElement) => media.duration);
+    expect(Number.isFinite(length)).toBe(true);
+    const at = await video.evaluate(async (media: HTMLMediaElement) => {
+      media.currentTime = media.duration * 0.4;
+      await new Promise((done) => media.addEventListener("seeked", done, { once: true }));
+      media.pause();
+      return media.currentTime;
+    });
+    await back(page);
+    await opener(page, "ridge-clip.webm").click();
+    await loaded(page);
+    await expect
+      .poll(() =>
+        reader(page)
+          .locator("video")
+          .evaluate((media: HTMLMediaElement) => getComputedStyle(media).visibility),
+      )
+      .toBe("visible");
+    const reopened = await reader(page)
+      .locator("video")
+      .evaluate((media: HTMLMediaElement) => ({ at: media.currentTime, paused: media.paused }));
+    expect(reopened.paused).toBe(true);
+    near(reopened.at, at);
+  });
+});

@@ -12,7 +12,7 @@
 //                     .changes.list, .relay.grants.get, .runs.get
 //                     (operator.read); .proposals.decline (operator.write);
 //                     .proposals.accept, .changes.undo, .managers.set,
-//                     .relay.grants.set, .relay.propose (operator.admin)
+//                     .relay.grants.set, .relay.propose, .picture.set (operator.admin)
 //   event             plugin.clawtrate-bots.changed, empty (operator.read)
 //   tools             clawtrate_here, clawtrate_tasks, clawtrate_bots
 //   hooks             before_tool_call (the holds); before_model_resolve,

@@ -1,5 +1,7 @@
 import {
   ClawtrateClient,
+  createBridgeSession,
+  GATEWAY_NAMES_KEY,
   GATEWAY_SWITCH_WAITING,
   INTERACTIVE_SCOPES,
   randomId,
@@ -18,7 +20,12 @@ import {
   tokenKey,
   until,
 } from "../../../packages/core/test/fake-gateway.ts";
-import { QuietGateway, URL_A, URL_B } from "../../../packages/core/test/quiet-gateway.ts";
+import {
+  phoneStorage,
+  QuietGateway,
+  URL_A,
+  URL_B,
+} from "../../../packages/core/test/quiet-gateway.ts";
 import { createArrangements } from "../src/arrangements.ts";
 import { PHONE_CLIENT } from "../src/client-options.ts";
 import { createDrafts, DRAFTS_KEY, MAX_DRAFTS } from "../src/drafts.ts";
@@ -66,6 +73,99 @@ async function paired(store: ReturnType<typeof createGatewayStore>, url: string,
 }
 
 describe("iPhone gateways", () => {
+  it("F-526: names and clears while disconnected, keeps each address through relaunch, and sends no rename", async () => {
+    const keychain = phoneStorage();
+    const a = new QuietGateway("first");
+    const b = new QuietGateway("second");
+    const start = async () => {
+      const store = createGatewayStore(keychain);
+      const client = new ClawtrateClient(
+        {
+          ...testHost(a.fake, keychain),
+          storage: store.storage,
+          createWebSocket: (url) => (url === URL_A ? a : b).fake.createWebSocket(url),
+        },
+        PHONE_CLIENT,
+      );
+      const gateways = manageGateways(
+        store,
+        client,
+        true,
+        () => {},
+        async () => {},
+      );
+      client.store.subscribe(gateways.observe);
+      onTestFinished(() => client.stop());
+      await gateways.start();
+      return { store, client, gateways, session: createBridgeSession(client) };
+    };
+    const first = await start();
+    await until(() => first.client.state.connection.paired);
+    await first.client.connect({ url: URL_B });
+    await until(() => first.store.entries().length === 2);
+    await first.client.suspend();
+    const received = b.fake.requests.length;
+    await first.session.apply({ type: "nameGateway", gatewayUrl: URL_B, name: "Second studio" });
+    expect(b.fake.requests).toHaveLength(received);
+    expect(first.store.entries()).toEqual([
+      { url: URL_A, name: null },
+      { url: URL_B, name: "Second studio" },
+    ]);
+    first.client.stop();
+
+    const again = await start();
+    expect(again.client.state.connection).toMatchObject({
+      status: "disconnected",
+      gatewayUrl: URL_B,
+      gatewayName: "Second studio",
+    });
+    await again.gateways.choose(URL_A);
+    await until(() => again.client.state.connection.status === "connected");
+    expect(again.client.state.connection.gatewayName).toBeNull();
+    expect(again.store.entries()[1]?.name).toBe("Second studio");
+    await again.session.apply({ type: "nameGateway", gatewayUrl: URL_A, name: "First studio" });
+    await again.gateways.choose(URL_B);
+    await until(() => again.client.state.connection.status === "connected");
+    expect(again.client.state.connection.gatewayName).toBe("Second studio");
+    await again.client.suspend();
+    await again.session.apply({ type: "nameGateway", gatewayUrl: URL_B, name: "   " });
+    again.client.stop();
+
+    const cleared = await start();
+    expect(cleared.store.entries()).toEqual([
+      { url: URL_A, name: "First studio" },
+      { url: URL_B, name: null },
+    ]);
+    expect(cleared.client.state.connection.gatewayName).toBeNull();
+    expect([...keychain.data.values()].join(" ")).not.toContain("Second studio");
+    for (const gateway of [a.fake, b.fake]) {
+      expect(JSON.stringify([gateway.connects, gateway.requests])).not.toMatch(
+        /First studio|Second studio|nameGateway/,
+      );
+    }
+  });
+
+  it("F-526: saved rows use core's address key and ignore an older name read that finishes late", async () => {
+    const base = "wss://studio.example.test/print";
+    const urls = [base, base + "/?tenant=one", base + "/next"];
+    const keychain = memoryStorage();
+    const store = createGatewayStore(keychain);
+    await store.load();
+    for (const url of urls) await paired(store, url);
+    const older = deferred<string | null>();
+    const get = vi.spyOn(keychain, "get").mockReturnValueOnce(older.promise);
+    const reading = store.storage.get(GATEWAY_NAMES_KEY);
+    await store.storage.set(GATEWAY_NAMES_KEY, JSON.stringify([[base, "Print studio"]]));
+    older.resolve(null);
+    await reading;
+    get.mockRestore();
+    expect(store.entries().map(({ name }) => name)).toEqual(["Print studio", "Print studio", null]);
+    const set = vi.spyOn(keychain, "set").mockRejectedValueOnce(new Error("locked"));
+    await expect(store.storage.set(GATEWAY_NAMES_KEY, "[]")).rejects.toThrow("locked");
+    set.mockRestore();
+    expect(store.entries()[0]?.name).toBe("Print studio");
+  });
+
   it("F-230: migrates the single saved record and starts on the last paired choice", async () => {
     const keychain = memoryStorage({ connection: connection(URL_A, "original") });
     const store = createGatewayStore(keychain);

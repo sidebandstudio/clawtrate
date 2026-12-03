@@ -212,6 +212,72 @@ for (const size of [WIDE, PHONE]) {
   });
 }
 
+test.describe("picture zoom reopened", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("F-634: the Work pane's picture reopens at the zoom and the part it was showing; the large view opens at fit", async ({
+    page,
+  }) => {
+    await inPane(page);
+    const picture = body(page).locator("img");
+    const box = (await picture.boundingBox())!;
+    await picture.dblclick({ position: { x: box.width * 0.7, y: box.height * 0.6 } });
+    await expect(level(page, "body")).toHaveText("100%");
+    // Panned a little further, by the keyboard.
+    await body(page).focus();
+    await page.keyboard.press("ArrowRight");
+    await rest(page);
+    const was = await picture.evaluate((img) => img.style.transform);
+    expect(was).toContain("scale(1)");
+    await reader(page).getByRole("button", { name: /^Back/ }).first().click();
+    await expect(reader(page)).toHaveCount(0);
+    // Every view the picture is drawn at from here on, from its first.
+    await page.evaluate(() => {
+      const seen: string[] = [];
+      (window as unknown as { views: string[] }).views = seen;
+      new MutationObserver(() => {
+        const view =
+          document.querySelector<HTMLImageElement>(".picture-zoom-body img")?.style.transform;
+        if (view && seen.at(-1) !== view) seen.push(view);
+      }).observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ["style"],
+      });
+    });
+    const card = page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText(NAME, { exact: true }) })
+      .locator(".bot-file-open");
+    await card.click();
+    await expect(level(page, "body")).toHaveText("100%");
+    await rest(page);
+    // The same view, within half a pixel and a thousandth of the scale: never compared as text.
+    const numbers = (view: string) => (view.match(/-?\d+(?:\.\d+)?(?:e-?\d+)?/g) ?? []).map(Number);
+    const sameView = (view: string) => {
+      const [x, y, scale] = numbers(view);
+      const [wasX, wasY, wasScale] = numbers(was);
+      return (
+        numbers(view).length === 3 &&
+        Math.abs(x! - wasX!) < 0.5 &&
+        Math.abs(y! - wasY!) < 0.5 &&
+        Math.abs(scale! - wasScale!) < 0.001
+      );
+    };
+    expect(sameView(await picture.evaluate((img) => img.style.transform))).toBe(true);
+    const views = await page.evaluate(() => (window as unknown as { views: string[] }).views);
+    expect(views.length).toBeGreaterThan(0);
+    expect(views.filter((view) => !sameView(view))).toEqual([]);
+    // The large view is a fresh look: at fit.
+    await body(page).getByRole("button", { name: "Open larger", exact: true }).click();
+    await expect(viewer(page).getByRole("button", { name: "Fit" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+});
+
 test.describe("picture zoom 320", () => {
   test.use(contextFor({ ...PHONE, name: "320", width: 320, height: 700 }, "dark"));
 

@@ -3,6 +3,7 @@
 // found comes from the host (`state.setup`); every sentence here is fixed
 // copy, and the only values in it are the facts the host checked.
 
+import { GetHelpButton } from "../GetHelp.tsx";
 import type {
   ConnectionState,
   HostInfo,
@@ -1071,6 +1072,7 @@ function Installing({
                   <Primary onClick={() => void send({ type: "setupLook" })}>Try again</Primary>
                 )
               )}
+              <GetHelpButton size="lg" />
             </Actions>
           )}
         </>
@@ -1327,6 +1329,7 @@ export function SetupFlow({
             <Actions>
               <Primary onClick={() => void send({ type: "setupStart" })}>Try again</Primary>
               <Quiet onClick={() => void send({ type: "setupLook" })}>Look again</Quiet>
+              <GetHelpButton size="lg" />
             </Actions>
           </>
         )}
@@ -1403,6 +1406,7 @@ export function SetupFlow({
               {copy.next === "bots" && (
                 <Primary onClick={() => void send({ type: "retry" })}>Try again</Primary>
               )}
+              <GetHelpButton size="lg" />
             </Actions>
           </>
         )}

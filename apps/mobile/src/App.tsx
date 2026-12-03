@@ -7,10 +7,10 @@
 // Back finds its query, scope, results and scroll as they were; so does a chat under the task its
 // Messaged card opened, so Back finds it where it was, the card still open.
 
-import { gatewayStamp, sameStamp, type ConnectionError } from "@clawtrate/core";
+import type { ConnectionError } from "@clawtrate/core";
 import { canWrite } from "../../../packages/ui/src/access.ts";
-import { sendSetup, type SetupAsk } from "../../../packages/ui/src/bots/setup-ask.ts";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createSetupAsks } from "./setup-asks.ts";
+import { useCallback, useEffect, useReducer, useState, useSyncExternalStore } from "react";
 import {
   ActivityIndicator,
   AppState,
@@ -72,7 +72,14 @@ import { usePhoneReads } from "./reads.ts";
 import { RuntimeContext, startRuntime, useClawtrateState, useRuntime } from "./runtime.ts";
 import { setupWindowInsets, type SetupCodeProblem, type SetupCodeSource } from "./setup-code.ts";
 import { useSwitcherProbe } from "./switcher-probe.ts";
-import { S, ThemeContext, themeFor, useTheme } from "./theme/index.ts";
+import {
+  S,
+  ThemeContext,
+  themeFor,
+  useBubbleChoice,
+  useTheme,
+  type BubblePreference,
+} from "./theme/index.ts";
 import { useWindowShape, WindowShapeProvider } from "./window-shape.tsx";
 
 /** A clock for the rows' relative times: once a minute is enough. */
@@ -85,7 +92,7 @@ function useMinuteClock(): number {
   return now;
 }
 
-function Screens() {
+function Screens({ appearance }: { appearance: BubblePreference }) {
   const state = useClawtrateState();
   const { client, gateways, reads, send, setupCodes } = useRuntime();
   const entries = useSyncExternalStore(gateways.store.subscribe, gateways.store.entries);
@@ -103,8 +110,13 @@ function Screens() {
   const [codeProblem, setCodeProblem] = useState<SetupCodeProblem | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [newBotOpen, setNewBotOpen] = useState(false);
-  const [setupAsk, setSetupAsk] = useState<SetupAsk | null>(null);
-  const takenAsks = useRef(new WeakSet<SetupAsk>());
+  const [, updateSetup] = useReducer((version: number) => version + 1, 0);
+  const [setupAsks] = useState(() => createSetupAsks(() => client.store.get(), send, updateSetup));
+  useEffect(() => {
+    // Observe a removal even if React renders only after the ID has been reused.
+    setupAsks.reconcile();
+    return client.store.subscribe(setupAsks.reconcile);
+  }, [client, setupAsks]);
   const botDraft = useNewBotDraft(state.connection.gatewayId);
   const settingsInBar = useVerticalBar(settingsOpen);
   const [mismatch, setMismatch] = useState<ConnectionError | null>(null);
@@ -154,7 +166,6 @@ function Screens() {
     setAddressOpen(true);
     setSettingsOpen(false);
     setNewBotOpen(false);
-    setSetupAsk(null);
     setRoute(HOME);
     setKeptBot(null);
     setSearching(false);
@@ -625,24 +636,6 @@ function Screens() {
     (shown.name === "task" || (shown.name === "new" && shown.key !== null)) &&
     bot &&
     task;
-  const setup =
-    task?.isMain && setupAsk?.botId === bot?.id && sameStamp(setupAsk?.stamp, state.connection)
-      ? setupAsk
-      : null;
-  const askSetup = (key: string, ask: SetupAsk) => {
-    if (ask.state === "sending" || takenAsks.current.has(ask)) return;
-    const now = client.store.get().connection;
-    takenAsks.current.add(ask);
-    if (!sameStamp(ask.stamp, now)) {
-      setSetupAsk((current) => (current === ask ? { ...ask, state: "unasked" } : current));
-      return;
-    }
-    const sending: SetupAsk = { ...ask, state: "sending" };
-    setSetupAsk(sending);
-    void sendSetup(ask, key, gatewayStamp(now), send).then((next) =>
-      setSetupAsk((current) => (current === sending ? next : current)),
-    );
-  };
   const chat =
     show.chat === "task" && shown.name === "new" && !shown.key && bot ? (
       <SwipeBack page={`new:${bot.id}`} left={chatLeft} onBack={onChatBack} preview={chatPreview}>
@@ -671,7 +664,7 @@ function Screens() {
         at={searchAt?.key === task.key ? searchAt : null}
         arrive={arrive?.key === task.key ? arrive : null}
         onOpenTask={openFromMessage}
-        setupAsk={setup ? { state: setup.state, ask: () => askSetup(task.key, setup) } : null}
+        setupAsk={setupAsks.forTask(task, state)}
         onTasks={
           task.isMain && !split
             ? () => {
@@ -757,7 +750,7 @@ function Screens() {
               stamp={profile}
               left={chatLeft}
               reader={readProfile}
-              visible={profileVisible}
+              visible={profileVisible && !settingsOpen && !newBotOpen}
               preview={split ? <NoChat /> : profile.fromHome ? home : botTasks(profileBot, null)}
               {...(profile.fromHome ? { backLabel: TASK_WORDS.back } : {})}
               onBack={() => setRoute(back({ ...profile, page: "overview" }))}
@@ -854,13 +847,14 @@ function Screens() {
           onClose={() => setNewBotOpen(false)}
           onCreated={(botId, ask) => {
             setNewBotOpen(false);
-            setSetupAsk(ask ?? null);
+            setupAsks.created(botId, ask);
             openBot(botId);
           }}
         />
       )}
       {show.list === "home" && (
         <Settings
+          appearance={appearance}
           state={state}
           now={now}
           visible={settingsOpen}
@@ -879,14 +873,15 @@ export function App({ switcherProbePort }: { switcherProbePort?: number }) {
   useSwitcherProbe(switcherProbePort);
   const [runtime] = useState(startRuntime);
   const scheme = useColorScheme();
-  const theme = themeFor(scheme);
+  const appearance = useBubbleChoice(READS_STORE);
+  const theme = themeFor(scheme, appearance.bubbles);
   return (
     <RuntimeContext.Provider value={runtime}>
       <ThemeContext.Provider value={theme}>
         <SafeAreaProvider>
           <StatusBar barStyle={theme.scheme === "dark" ? "light-content" : "dark-content"} />
           <WindowShapeProvider>
-            <Screens />
+            <Screens appearance={appearance} />
           </WindowShapeProvider>
         </SafeAreaProvider>
       </ThemeContext.Provider>
