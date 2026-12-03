@@ -1879,11 +1879,25 @@ export async function installCarried(
 /**
  * `install-plugin <plugin>` on a running named instance: records the plugin with the start's
  * options first, so the config contract accepts its entry, then installs it or resumes the
- * attempt an earlier run left.
+ * attempt an earlier run left. All of it under the instance's lifecycle lock, as a start
+ * installs: a stop or reset waits for it, and so does another install, whose record it would
+ * otherwise read and write at the same time (#1401, 15).
  */
-async function installOnRunning(inst: DevInstance, plugin: string): Promise<void> {
+export async function installOnRunning(
+  inst: DevInstance,
+  plugin: string,
+  io: InstallIo = INSTALL_IO,
+): Promise<void> {
   if (inst.name === null)
     throw new Error("install-plugin is for a named instance; use --instance <name>");
+  await withInstanceLock(inst, () => installOnRunningLocked(inst, plugin, io));
+}
+
+async function installOnRunningLocked(
+  inst: DevInstance,
+  plugin: string,
+  io: InstallIo,
+): Promise<void> {
   const refusal = inst.runner.refusal();
   if (refusal) throw new Error(refusal);
   if (recordedPlugins(inst).some((loaded) => loaded.id === plugin))
@@ -1899,7 +1913,7 @@ async function installOnRunning(inst: DevInstance, plugin: string): Promise<void
     startOptionsFile(inst),
     `${JSON.stringify({ ...options, installPlugins: [...installed] })}\n`,
   );
-  await installCarried(inst, plugin);
+  await installCarried(inst, plugin, io);
 }
 
 /**

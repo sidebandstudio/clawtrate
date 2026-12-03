@@ -84,6 +84,12 @@ export function PdfFind({
   }, [open, fieldRef, search]);
 
   const matches = useMemo(() => state?.matches ?? [], [state]);
+  // Pages, from 0, the search says it didn't search: one it couldn't read or left out. Its words
+  // aren't counted, so they aren't marked either.
+  const unsearched = useMemo(
+    () => new Set([...(state?.unread ?? []), ...(state?.leftOut ?? [])].map((page) => page - 1)),
+    [state],
+  );
   const match = matches[current];
   // The view moves to a match only when the person asks (a new query's first match, a step, a
   // step that wraps round to the same one included), never because more pages were read: each
@@ -113,9 +119,10 @@ export function PdfFind({
       for (const item of scroller.querySelectorAll<HTMLElement>(".pdf-page")) {
         const text = item.querySelector(".pdf-text");
         if (!text || !text.firstChild) continue;
+        const page = Number(item.dataset.page);
+        if (unsearched.has(page)) continue;
         const ranges = findMatches(text, searchedQuery(query)).ranges;
         all.push(...ranges);
-        const page = Number(item.dataset.page);
         if (match && page === match.page) {
           // The current match is the same one among its page's matches, as far as the text drawn
           // holds them.
@@ -135,7 +142,7 @@ export function PdfFind({
     const observer = new MutationObserver(mark);
     observer.observe(scroller, { childList: true, subtree: true });
     return () => observer.disconnect();
-  }, [open, query, matches, match, current, ask, scrollerRef]);
+  }, [open, query, matches, unsearched, match, current, ask, scrollerRef]);
 
   useEffect(
     () => () => {

@@ -25,6 +25,8 @@ export const CloseIcon = (props: IconProps) => <Line d={ICON_PATHS.close} {...pr
 export const FileIcon = (props: IconProps) => <Line d={ICON_PATHS.file} {...props} />;
 export const FolderIcon = (props: IconProps) => <Line d={ICON_PATHS.folder} {...props} />;
 export const ArrowUpIcon = (props: IconProps) => <Line d={ICON_PATHS.arrowUp} {...props} />;
+export const SortIcon = (props: IconProps) => <Line d="M3 4.5h10M3 8h7M3 11.5h4" {...props} />;
+export const HandleIcon = (props: IconProps) => <Line d="M2 4.5h12M2 8h12M2 11.5h12" {...props} />;
 export const PlusIcon = (props: IconProps) => <Line d={ICON_PATHS.plus} {...props} />;
 export const LinkIcon = (props: IconProps) => <Line d={ICON_PATHS.link} {...props} />;
 export const WarnIcon = (props: IconProps) => (

@@ -1522,6 +1522,11 @@ function budgetChange(value: unknown): BudgetChange {
   };
 }
 
+function orderIds(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > MAX_SIDEBAR_BOTS) throw new Error("invalid order");
+  return value.map(botId);
+}
+
 /** One change to the rail's arrangement, checked field by field. */
 function sidebarChange(value: unknown): SidebarChange {
   if (value === null || typeof value !== "object" || Array.isArray(value))
@@ -1532,21 +1537,46 @@ function sidebarChange(value: unknown): SidebarChange {
       return { op: "pin", botId: botId(change.botId), pinned: flag(change.pinned) };
     case "hide":
       return { op: "hide", botId: botId(change.botId), hidden: flag(change.hidden) };
+    case "edit-order": {
+      if (!Array.isArray(change.groups) || change.groups.length > MAX_SIDEBAR_BOTS)
+        throw new Error("invalid order groups");
+      const seen = new Set<string>();
+      const groups = change.groups.map((entry: unknown) => {
+        const group = record(entry, "order group");
+        const from = orderIds(group.from);
+        const to = orderIds(group.to);
+        const members = new Set(to);
+        if (from.length !== to.length || members.size !== from.length)
+          throw new Error("invalid order group");
+        for (const id of from) {
+          if (seen.has(id) || !members.has(id)) throw new Error("invalid order group");
+          seen.add(id);
+        }
+        const section = group.section;
+        if (section !== undefined && section !== null && typeof section !== "string")
+          throw new Error("invalid section");
+        return {
+          from,
+          to,
+          ...(section === undefined
+            ? {}
+            : { section: section === null ? null : sectionName(section) }),
+        };
+      });
+      if (seen.size > MAX_SIDEBAR_BOTS) throw new Error("invalid order");
+      return { op: "edit-order", shown: orderIds(change.shown), groups };
+    }
     case "move": {
-      if (!Array.isArray(change.shown) || change.shown.length > MAX_SIDEBAR_BOTS)
-        throw new Error("invalid order");
       const known = change.known;
-      if (known !== undefined && (!Array.isArray(known) || known.length > MAX_SIDEBAR_BOTS))
-        throw new Error("invalid order");
       const before = change.before;
       return {
         op: "move",
         botId: botId(change.botId),
         before: before === null ? null : botId(before),
-        shown: change.shown.map(botId),
+        shown: orderIds(change.shown),
         ...(change.pinned === undefined ? {} : { pinned: flag(change.pinned) }),
         ...(change.restart === undefined ? {} : { restart: flag(change.restart) }),
-        ...(known === undefined ? {} : { known: known.map(botId) }),
+        ...(known === undefined ? {} : { known: orderIds(known) }),
       };
     }
     case "section": {

@@ -7,26 +7,27 @@
 import {
   MAX_TASK_NOTIFY_CHOICES,
   type Bot,
-  type ConnectionState,
   type NotificationsSnapshot,
   type NotifyTask,
   type QuietHours,
-  type Task,
   type TaskNotify,
 } from "@clawtrate/core";
-import { useRef, useState } from "react";
-import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { useLayoutEffect, useReducer, useRef, useState } from "react";
+import { useBridge } from "../bridge.tsx";
 import { WarnIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
   clockText,
+  listenTaskSaves,
   NOT_KEPT,
   notificationsNote,
   parseClockText,
+  pendingTaskChoice,
   QUIET_HOURS_NOTE,
+  saveTaskChoice,
   TASK_CHOICES_FULL,
+  taskIdentity,
   taskNotifyChoice,
-  taskNotifyTarget,
   TASK_NOTIFY_NOTE,
   useNotificationsSnapshot,
 } from "../notify.ts";
@@ -197,58 +198,58 @@ export function QuietHoursRow({ announce }: { announce: (text: string) => void }
 /**
  * A task's own notification setting (F-367), in the Work pane's Details: its bot's own (shown
  * with what it is now), On or Off. Drawn and offered only for a task read from the gateway
- * connected now; otherwise shown with the bot's own and not offered.
+ * connected now whose ids the host keeps a setting for; otherwise shown with the bot's own and
+ * not offered.
  */
 export function TaskNotificationsRow({
   bot,
-  task,
-  connection,
+  target,
   announce,
 }: {
   bot: Bot;
-  task: Task;
-  connection: ConnectionState;
-  announce: (text: string) => void;
+  target: NotifyTask | null;
+  announce: (text: string, task: string) => void;
 }) {
   const host = useBridge().notifications;
   const snapshot = useNotificationsSnapshot(host);
-  const { discovery } = useClawtrateState();
-  // A pending choice and a refusal belong to the task, session and gateway they were made for.
-  const [pending, setPending] = useState<{ scope: string; choice: TaskNotify } | null>(null);
-  const [error, setError] = useState<{ scope: string; text: string } | null>(null);
-  const changes = useRef(0);
+  const shown = target && taskIdentity(target);
+  // A refusal belongs to the task, session and gateway it was made for, and goes when another
+  // is shown.
+  const [error, setError] = useState<{ task: string; text: string } | null>(null);
+  if (error !== null && error.task !== shown) setError(null);
+  // Drawn again as saves start and end. A save's end is said only while its task is shown here:
+  // one that ends while another task or gateway is shown says nothing there.
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  useLayoutEffect(() => {
+    if (!host) return;
+    return listenTaskSaves(host, (end) => {
+      redraw();
+      if (end === null || end.task !== shown) return;
+      if (end.refused !== null) setError({ task: end.task, text: end.refused });
+      else
+        announce(
+          end.choice === "bot"
+            ? `Notifications as ${bot.name}'s own for this task`
+            : `Notifications ${end.choice} for this task`,
+          end.task,
+        );
+    });
+  }, [host, shown, announce, bot.name]);
   if (!host || !snapshot) return null;
-  const target = taskNotifyTarget(task, discovery.tasksRead, connection);
-  const scope = JSON.stringify([target?.gatewayId ?? null, task.key, task.sessionId ?? null]);
   const saved = target ? taskNotifyChoice(snapshot, target) : "bot";
-  const choice = pending?.scope === scope ? pending.choice : saved;
+  const choice = (target && pendingTaskChoice(host, target)) ?? saved;
   const botWord = `${bot.name}'s own (${snapshot.off.includes(bot.id) ? "Off" : "On"})`;
   const choose = (target: NotifyTask, next: TaskNotify) => {
     setError(null);
-    if (next === saved) return;
+    // Compared with what the row shows: a choice back to the saved one while another is still
+    // being kept is sent too, and the host keeps it after that one.
+    if (next === choice) return;
     // At the bound a new choice is refused, and no earlier one is dropped to make room.
-    if (saved === "bot" && snapshot.tasks.length >= MAX_TASK_NOTIFY_CHOICES) {
-      setError({ scope, text: TASK_CHOICES_FULL });
+    if (saved === "bot" && next !== "bot" && snapshot.tasks.length >= MAX_TASK_NOTIFY_CHOICES) {
+      setError({ task: taskIdentity(target), text: TASK_CHOICES_FULL });
       return;
     }
-    const n = ++changes.current;
-    setPending({ scope, choice: next });
-    void host.setTask(target, next).then(
-      () => {
-        if (n !== changes.current) return;
-        setPending(null);
-        announce(
-          next === "bot"
-            ? `Notifications as ${bot.name}'s own for this task`
-            : `Notifications ${next} for this task`,
-        );
-      },
-      () => {
-        if (n !== changes.current) return;
-        setPending(null);
-        setError({ scope, text: NOT_KEPT });
-      },
-    );
+    saveTaskChoice(host, target, next);
   };
   return (
     <>
@@ -274,7 +275,7 @@ export function TaskNotificationsRow({
           }}
         />
       </div>
-      {error?.scope === scope && (
+      {error?.task === shown && (
         <p className="b-hint" data-tone="danger" data-testid="task-notify-line" role="alert">
           {error.text}
         </p>

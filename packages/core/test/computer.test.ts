@@ -1546,6 +1546,38 @@ describe("renewing within the plugin's own deadline", () => {
   });
 });
 
+describe("a tab that is no longer the task's (#1737)", () => {
+  it.each(["view.renew", "view.open"])(
+    "a %s answered tab_not_in_task ends the view and reads the tabs again",
+    async (method) => {
+      vi.useFakeTimers();
+      const h = harness({
+        ...(method === "view.open"
+          ? {
+              "clawtrate-computer.view.open": () => {
+                throw refused("FORBIDDEN", "tab_not_in_task");
+              },
+            }
+          : {
+              "clawtrate-computer.view.renew": () => {
+                throw refused("FORBIDDEN", "tab_not_in_task");
+              },
+            }),
+      });
+      await ready(h);
+      const reads = h.calls("clawtrate-computer.tabs").length;
+      await h.views.watch(h.viewer);
+      if (method === "view.renew") {
+        h.streams.at(-1)!.frame();
+        await vi.advanceTimersByTimeAsync(6_000);
+      }
+      expect(h.pane().view?.status).toBe("ended");
+      expect(h.pane().view?.error ?? null).toBeNull();
+      expect(h.calls("clawtrate-computer.tabs").length).toBeGreaterThan(reads);
+    },
+  );
+});
+
 describe("Live only while a usable picture is recent (F-142, section 17)", () => {
   it("F-142: Live while a usable frame was drawn within the stated interval; after it the last picture and its age", () => {
     expect(LIVE_FOR_MS).toBe(10_000);

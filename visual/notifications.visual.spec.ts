@@ -309,6 +309,424 @@ test.describe("a task's own setting", () => {
     await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
   });
 
+  /**
+   * The desktop host's saves of a task's own setting, stood in for in the page as its `setTask`
+   * runs them: one at a time in the order they come, and each, when its turn comes, refused
+   * unless its task is listed in rows read on the connection open now of its gateway, then
+   * refused at the bound when it would be a new one, then written. The first save's write waits
+   * for `release`; the writes numbered in `failing` (from 0) fail. A refusal reaches the page as
+   * Electron's `invoke` gives an error thrown in the host. Not the host: the fixture's stand-in
+   * keeps what is written, no file is written, and the host's other checks of the ids are left
+   * out.
+   */
+  const hostStandIn = async (page: Page, failing: number[] = []) => {
+    await page.evaluate(
+      ({ failing, bound }) => {
+        type Ids = { gatewayId: string; taskKey: string; sessionId: string };
+        type Stamp = { gatewayId: string | null; target: unknown; connectedAt: unknown };
+        const here = window as unknown as {
+          clawtrateNotifications: {
+            get(): Promise<{ tasks: Ids[] }>;
+            setTask(task: Ids, choice: string): Promise<unknown>;
+          };
+          clawtrateFixture: {
+            getState(): {
+              connection: Stamp & { status: string };
+              discovery: { tasksRead: Stamp | null };
+              tasksByBot: Record<string, { key: string; sessionId: string | null }[]>;
+            };
+          };
+        };
+        const host = here.clawtrateNotifications;
+        const write = host.setTask.bind(host);
+        const refusal = (words: string) =>
+          new Error(`Error invoking remote method 'clawtrate:notifications:task': Error: ${words}`);
+        // `notifyTaskListed`: the rows on screen read on the connection open now, of the task's
+        // gateway, and the task among them by its key and session.
+        const listed = (task: Ids) => {
+          const { connection, discovery, tasksByBot } = here.clawtrateFixture.getState();
+          const read = discovery.tasksRead;
+          return (
+            connection.status === "connected" &&
+            connection.gatewayId === task.gatewayId &&
+            read?.gatewayId === connection.gatewayId &&
+            read.target === connection.target &&
+            read.connectedAt === connection.connectedAt &&
+            Object.values(tasksByBot).some((tasks) =>
+              tasks.some((each) => each.key === task.taskKey && each.sessionId === task.sessionId),
+            )
+          );
+        };
+        const sent: string[] = [];
+        const outcomes: string[] = [];
+        let release: () => void = () => {};
+        const writing = new Promise<void>((resolve) => (release = resolve));
+        let last: Promise<unknown> = Promise.resolve();
+        host.setTask = (task, choice) => {
+          const n = sent.push(choice) - 1;
+          const done = last.then(async () => {
+            if (!listed(task))
+              throw refusal("That task isn't listed on the gateway connected now.");
+            const { tasks } = await host.get();
+            const had = tasks.some(
+              (each) =>
+                each.gatewayId === task.gatewayId &&
+                each.taskKey === task.taskKey &&
+                each.sessionId === task.sessionId,
+            );
+            if (choice !== "bot" && !had && tasks.length >= bound)
+              throw refusal(
+                `Only ${bound} tasks can have their own notification setting on this device.`,
+              );
+            if (n === 0) await writing;
+            if (failing.includes(n)) throw refusal("disk full");
+            return write(task, choice);
+          });
+          last = done.then(
+            () => outcomes.push("kept"),
+            (error: Error) => outcomes.push(error.message.replace(/^.*Error: /, "")),
+          );
+          return done;
+        };
+        Object.assign(window, { hostStandIn: { sent, outcomes, release: () => release() } });
+      },
+      { failing, bound: 64 },
+    );
+    type Stand = { hostStandIn: { sent: string[]; outcomes: string[]; release(): void } };
+    return {
+      sent: () => page.evaluate(() => (window as unknown as Stand).hostStandIn.sent),
+      /** Each save's end so far: "kept", or the host's own words for a refusal. */
+      outcomes: () => page.evaluate(() => (window as unknown as Stand).hostStandIn.outcomes),
+      release: () => page.evaluate(() => (window as unknown as Stand).hostStandIn.release()),
+    };
+  };
+  /** The Work pane closed and opened again: its Details drawn anew from what the host has. */
+  const reopen = async (page: Page) => {
+    await page.getByRole("button", { name: "Hide work panel" }).click();
+    await expect(page.getByTestId("work-panel")).toHaveCount(0);
+    await page.getByRole("button", { name: "Show work panel" }).click();
+  };
+  /** Another of Otto's tasks opened from the list; its Details take the pane's place. */
+  const openTask = async (page: Page, title: string) => {
+    await page
+      .getByTestId("bot-list")
+      .getByRole("button", { name: new RegExp(`^${title}`) })
+      .click();
+    await expect(page.locator(".work-task")).toHaveText(title);
+  };
+  const DISK = "Disk almost full on the media box";
+  const BACKUP = "Weekly backup check";
+  /** The connection open now, and the rows read on it, as of the gateway with `gatewayId`. */
+  const toGateway = (page: Page, gatewayId: string) =>
+    page.evaluate(
+      (id) =>
+        (
+          window as unknown as {
+            clawtrateFixture: {
+              setState(
+                change: (state: {
+                  connection: { gatewayId: string | null };
+                  discovery: { tasksRead: { gatewayId: string | null } | null };
+                }) => unknown,
+              ): void;
+            };
+          }
+        ).clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, gatewayId: id },
+          discovery: {
+            ...state.discovery,
+            tasksRead: state.discovery.tasksRead && { ...state.discovery.tasksRead, gatewayId: id },
+          },
+        })),
+      gatewayId,
+    );
+  /** Nothing said: no announcement and no line, a few frames after the saves ended. */
+  const saidNothing = async (page: Page) => {
+    await settle(page);
+    await expect(page.getByTestId("work-announcer")).toHaveText("");
+    await expect(page.getByTestId("task-notify-line")).toHaveCount(0);
+  };
+
+  test("F-367: back to the bot's own while On is still being kept: the bot's own is kept, as reopening shows", async ({
+    page,
+  }) => {
+    await openFixture(page, `${DETAILS}&notify=on`);
+    const host = await hostStandIn(page);
+    await choose(page, "On");
+    await expect(select(page)).toHaveAccessibleName("Notifications: On");
+    await choose(page, "Otto's own (On)");
+    await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
+    await host.release();
+    await expect(page.getByTestId("work-announcer")).toHaveText(
+      "Notifications as Otto's own for this task",
+    );
+    expect(await host.sent()).toEqual(["on", "bot"]);
+    expect((await kept(page)).tasks).toEqual([]);
+    await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
+    await reopen(page);
+    await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
+    await expect(page.getByTestId("task-notify-line")).toHaveCount(0);
+  });
+
+  test("F-367: Off kept, then On and the bot's own, then Off again before they are kept: Off stays", async ({
+    page,
+  }) => {
+    await openFixture(page, `${DETAILS}&notify=task-off`);
+    const host = await hostStandIn(page);
+    await choose(page, "On");
+    await choose(page, "Otto's own (On)");
+    await choose(page, "Off");
+    await expect(select(page)).toHaveAccessibleName("Notifications: Off");
+    await host.release();
+    await expect(page.getByTestId("work-announcer")).toHaveText("Notifications off for this task");
+    expect(await host.sent()).toEqual(["on", "bot", "off"]);
+    expect((await kept(page)).tasks).toEqual([
+      expect.objectContaining({ taskKey: "agent:otto:disk-space", on: false }),
+    ]);
+    await reopen(page);
+    await expect(select(page)).toHaveAccessibleName("Notifications: Off");
+  });
+
+  test("F-367: the later choice not kept: the row shows what the host kept, and says so", async ({
+    page,
+  }) => {
+    await openFixture(page, `${DETAILS}&notify=on`);
+    const host = await hostStandIn(page, [1]);
+    await choose(page, "On");
+    await choose(page, "Otto's own (On)");
+    await host.release();
+    await expect(page.getByTestId("task-notify-line")).toHaveText(
+      "Couldn't keep this on this device.",
+    );
+    await expect(select(page)).toHaveAccessibleName("Notifications: On");
+    expect((await kept(page)).tasks).toEqual([
+      expect.objectContaining({ taskKey: "agent:otto:disk-space", on: true }),
+    ]);
+    await reopen(page);
+    await expect(select(page)).toHaveAccessibleName("Notifications: On");
+  });
+
+  test("F-367: the earlier choice refused while a later one is kept: no refusal is said over it", async ({
+    page,
+  }) => {
+    await openFixture(page, `${DETAILS}&notify=on`);
+    const host = await hostStandIn(page, [0]);
+    await choose(page, "On");
+    await choose(page, "Otto's own (On)");
+    await host.release();
+    await expect(page.getByTestId("work-announcer")).toHaveText(
+      "Notifications as Otto's own for this task",
+    );
+    await expect(page.getByTestId("task-notify-line")).toHaveCount(0);
+    await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
+    expect((await kept(page)).tasks).toEqual([]);
+  });
+
+  test("F-367: a choice still being kept belongs to its gateway: on another, the row shows that one's", async ({
+    page,
+  }) => {
+    await openFixture(page, `${DETAILS}&notify=on`);
+    const gateway = (await gatewayOf(page))!;
+    const host = await hostStandIn(page);
+    await choose(page, "On");
+    await expect(select(page)).toHaveAccessibleName("Notifications: On");
+    await toGateway(page, "another-gateway");
+    await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
+    await choose(page, "Off");
+    await host.release();
+    await expect(page.getByTestId("work-announcer")).toHaveText("Notifications off for this task");
+    expect(await host.sent()).toEqual(["on", "off"]);
+    expect((await kept(page)).tasks).toEqual([
+      expect.objectContaining({ gatewayId: gateway, on: true }),
+      expect.objectContaining({ gatewayId: "another-gateway", on: false }),
+    ]);
+    await expect(select(page)).toHaveAccessibleName("Notifications: Off");
+  });
+
+  test("F-367: On, the Work pane closed and opened before it is kept, then the bot's own: the bot's own is kept", async ({
+    page,
+  }) => {
+    await openFixture(page, `${DETAILS}&notify=on`);
+    const host = await hostStandIn(page);
+    await choose(page, "On");
+    await reopen(page);
+    await expect(select(page)).toHaveAccessibleName("Notifications: On");
+    await choose(page, "Otto's own (On)");
+    await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
+    await host.release();
+    await expect(page.getByTestId("work-announcer")).toHaveText(
+      "Notifications as Otto's own for this task",
+    );
+    expect(await host.sent()).toEqual(["on", "bot"]);
+    expect((await kept(page)).tasks).toEqual([]);
+    await reopen(page);
+    await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
+  });
+
+  test("F-367: On, the Work pane opened again, then the host refuses it: the row there shows the bot's own and says so", async ({
+    page,
+  }) => {
+    await openFixture(page, `${DETAILS}&notify=on`);
+    const host = await hostStandIn(page, [0]);
+    await choose(page, "On");
+    await reopen(page);
+    await expect(select(page)).toHaveAccessibleName("Notifications: On");
+    await host.release();
+    await expect(page.getByTestId("task-notify-line")).toHaveText(
+      "Couldn't keep this on this device.",
+    );
+    await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
+    expect((await kept(page)).tasks).toEqual([]);
+  });
+
+  test("F-367: On for one task, Off for another before it is kept, then back: the first still shows On, and the bot's own is kept", async ({
+    page,
+  }) => {
+    await openFixture(page, `${DETAILS}&notify=on`);
+    const host = await hostStandIn(page);
+    await choose(page, "On");
+    await openTask(page, BACKUP);
+    // The first task's choice isn't drawn for the second.
+    await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
+    await choose(page, "Off");
+    await expect(select(page)).toHaveAccessibleName("Notifications: Off");
+    await openTask(page, DISK);
+    await reopen(page);
+    await expect(select(page)).toHaveAccessibleName("Notifications: On");
+    await choose(page, "Otto's own (On)");
+    await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
+    expect(await host.sent()).toEqual(["on", "off", "bot"]);
+    expect(await host.outcomes()).toEqual([]);
+    await host.release();
+    await expect(page.getByTestId("work-announcer")).toHaveText(
+      "Notifications as Otto's own for this task",
+    );
+    expect(await host.outcomes()).toEqual(["kept", "kept", "kept"]);
+    expect((await kept(page)).tasks).toEqual([
+      expect.objectContaining({ taskKey: "agent:otto:backup-check", on: false }),
+    ]);
+    await openTask(page, BACKUP);
+    await expect(select(page)).toHaveAccessibleName("Notifications: Off");
+  });
+
+  for (const when of ["while On is being written", "after On is kept"] as const) {
+    test(`F-367: changing tasks ${when} gives the new task no old announcement`, async ({
+      page,
+    }) => {
+      await openFixture(page, `${DETAILS}&notify=on`);
+      const host = await hostStandIn(page);
+      const announcer = page.getByTestId("work-announcer");
+      await choose(page, "On");
+      if (when === "after On is kept") {
+        await host.release();
+        await expect(announcer).toHaveText("Notifications on for this task");
+      }
+      await openTask(page, BACKUP);
+      await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
+      await host.release();
+      await expect.poll(() => host.outcomes()).toEqual(["kept"]);
+      await saidNothing(page);
+      expect(await host.sent()).toEqual(["on"]);
+      await openTask(page, DISK);
+      await expect(select(page)).toHaveAccessibleName("Notifications: On");
+      await saidNothing(page);
+    });
+  }
+
+  test("F-367: On being written, then another gateway and no choice there: its end isn't said there; back, the row shows On", async ({
+    page,
+  }) => {
+    await openFixture(page, `${DETAILS}&notify=on`);
+    const gateway = (await gatewayOf(page))!;
+    const host = await hostStandIn(page);
+    await choose(page, "On");
+    await toGateway(page, "another-gateway");
+    await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
+    await host.release();
+    await expect.poll(() => host.outcomes()).toEqual(["kept"]);
+    await saidNothing(page);
+    await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
+    await toGateway(page, gateway);
+    await expect(select(page)).toHaveAccessibleName("Notifications: On");
+    await saidNothing(page);
+    expect((await kept(page)).tasks).toEqual([
+      expect.objectContaining({ gatewayId: gateway, on: true }),
+    ]);
+  });
+
+  test("F-367: On being written, the bot's own queued, then another gateway: the host keeps On and refuses the reset; nothing is said, and back the row shows On", async ({
+    page,
+  }) => {
+    await openFixture(page, `${DETAILS}&notify=on`);
+    const gateway = (await gatewayOf(page))!;
+    const host = await hostStandIn(page);
+    await choose(page, "On");
+    await expect(select(page)).toHaveAccessibleName("Notifications: On");
+    await choose(page, "Otto's own (On)");
+    await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
+    expect(await host.sent()).toEqual(["on", "bot"]);
+    expect(await host.outcomes()).toEqual([]);
+    await toGateway(page, "another-gateway");
+    await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
+    await host.release();
+    await expect
+      .poll(() => host.outcomes())
+      .toEqual(["kept", "That task isn't listed on the gateway connected now."]);
+    await saidNothing(page);
+    await toGateway(page, gateway);
+    await expect(select(page)).toHaveAccessibleName("Notifications: On");
+    await saidNothing(page);
+    expect((await kept(page)).tasks).toEqual([
+      expect.objectContaining({ gatewayId: gateway, on: true }),
+    ]);
+  });
+
+  test("F-367: 63 kept, then new choices for two tasks before the first is kept: the host refuses the second at the bound, and its row says the bound", async ({
+    page,
+  }) => {
+    await openFixture(page, `${DETAILS}&notify=full`);
+    // One of the 64 set back to its bot's own through the fixture's host itself: 63 are left.
+    await page.evaluate(() =>
+      (
+        window as unknown as {
+          clawtrateNotifications: { setTask(task: unknown, choice: string): Promise<unknown> };
+        }
+      ).clawtrateNotifications.setTask(
+        { gatewayId: "fixture", taskKey: "agent:otto:kept-0", sessionId: "kept-0" },
+        "bot",
+      ),
+    );
+    await expect.poll(async () => (await kept(page)).tasks.length).toBe(63);
+    const host = await hostStandIn(page);
+    await choose(page, "On");
+    await openTask(page, BACKUP);
+    await choose(page, "Off");
+    await expect(select(page)).toHaveAccessibleName("Notifications: Off");
+    expect(await host.sent()).toEqual(["on", "off"]);
+    expect(await host.outcomes()).toEqual([]);
+    await host.release();
+    await expect(page.getByTestId("task-notify-line")).toHaveText(
+      "Only 64 tasks can have their own notification setting on this device.",
+    );
+    await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
+    expect(await host.outcomes()).toEqual([
+      "kept",
+      "Only 64 tasks can have their own notification setting on this device.",
+    ]);
+    // The first task's success isn't said on the second.
+    await settle(page);
+    await expect(page.getByTestId("work-announcer")).toHaveText("");
+    const tasks = (await kept(page)).tasks;
+    expect(tasks).toHaveLength(64);
+    expect(tasks).toContainEqual(
+      expect.objectContaining({ taskKey: "agent:otto:disk-space", on: true }),
+    );
+    await openTask(page, DISK);
+    await expect(select(page)).toHaveAccessibleName("Notifications: On");
+    await expect(page.getByTestId("task-notify-line")).toHaveCount(0);
+  });
+
   test("F-367: at the bound a new choice is refused in one sentence, and nothing kept is dropped", async ({
     page,
   }) => {

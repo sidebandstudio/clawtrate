@@ -19,6 +19,7 @@ import { spawnSync } from "node:child_process";
 import {
   devConfig,
   installCarried,
+  installOnRunning,
   installRecordsFile,
   npmWanted,
   openInstance,
@@ -37,6 +38,7 @@ import {
   recordMap,
   verifyPacked,
 } from "../src/install-plugin.ts";
+import { instanceLockPath, withLock } from "../src/lock.ts";
 import type { OperatorSession } from "../src/operator.ts";
 import type { PluginRecord } from "../../../packages/core/src/plugin-install.ts";
 import {
@@ -385,6 +387,39 @@ describe("--install-plugin", () => {
       delete TARBALLS[archive];
     }
   }, 40_000);
+
+  it("the install-plugin command waits for the instance's lifecycle lock before it reads or writes anything (#1401, 15)", async () => {
+    const home = realpathSync(tempDir("install-plugin-lock-"));
+    const inst = openInstance("install-lock", { home, runRoot: join(home, "run") });
+    let opened = 0;
+    const io = {
+      open: async () => (opened++, session(FakeGateway.at("2026.10.6", "fresh"))),
+      unpair: async () => {},
+    };
+    let release!: () => void;
+    let held!: () => void;
+    const holding = new Promise<void>((resolve) => (held = resolve));
+    // A stop, a reset or another install holds the lock for a while.
+    const holder = withLock(instanceLockPath(inst.home, inst.name), () => {
+      held();
+      return new Promise<void>((resolve) => (release = resolve));
+    });
+    await holding;
+    let settled = false;
+    const install = installOnRunning(inst, ID, io).then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(settled, "ran while the lock was held").toBe(false);
+    expect(existsSync(installRecordsFile(inst))).toBe(false);
+    release();
+    await holder;
+    await install;
+    // This instance isn't running, so the command then stops at its first check, under the lock.
+    expect(settled).toBe(true);
+    expect(opened).toBe(0);
+  }, 20_000);
 
   it("writes only when the gateway's hello granted operator.admin", async () => {
     const gateway = FakeGateway.at("2026.10.6", "fresh");

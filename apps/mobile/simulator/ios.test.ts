@@ -2141,7 +2141,9 @@ describe("the iOS app", () => {
     ).toEqual(INTERACTIVE);
   });
 
-  it("F-519: on iPhone, on a read-only connection, chats from Discord and Slack stay out of Home and the bot's task list until Settings, Conversation shows them, at once and without reconnecting; the main conversation stays, and the choice is kept when the app opens again", async () => {
+  it("F-519: on iPhone, on a read-only connection, chats from Discord and Slack stay out of Home and the bot's task list until Settings, Conversation shows them, at once and without reconnecting; the main conversation stays, and the choice is kept when the app opens again", async ({
+    annotate,
+  }) => {
     // A bot of the check's own, given chats as Discord and Slack would, as the desktop's
     // check does: an admin `chat.send` may name the channel a turn came from, and with
     // `deliver: false` nothing is sent anywhere. The main task gets a Telegram turn too,
@@ -2175,22 +2177,19 @@ describe("the iOS app", () => {
       discord: `agent:${bot}:discord:channel:1234567890`,
       slack: `agent:${bot}:slack:direct:u0123`,
     };
-    type Row = {
-      key: string;
-      updatedAt?: number;
-      lastMessagePreview?: string;
-      channel?: string;
-      isMain?: boolean;
-      hasActiveRun?: boolean;
-    };
-    const rows = async () =>
+    const reader = await operator("Clawtrate channel chats reader", ["operator.read"]);
+    onTestFinished(() => reader.close());
+    expect(reader.grantedScopes).toEqual(["operator.read"]);
+    type Row = SessionRow & { channel?: string; unread?: boolean };
+    const rows = async (sortBy: "lastInteractionAt" | "updatedAt") =>
       (
-        await admin.request<{ sessions?: Row[] }>("sessions.list", {
+        await reader.request<{ sessions: Row[] }>("sessions.list", {
           agentId: bot,
           limit: 50,
           includeLastMessage: true,
+          sortBy,
         })
-      ).sessions ?? [];
+      ).sessions;
     /** A turn in a task, from a channel when one is named, and the end of its run. */
     const turn = async (sessionKey: string, text: string, channel?: { id: string; to: string }) => {
       await admin.send(sessionKey, text, {
@@ -2200,8 +2199,8 @@ describe("the iOS app", () => {
       await until(
         `the turn in ${sessionKey} to end`,
         async () => {
-          const row = (await rows()).find((each) => each.key === sessionKey);
-          return Boolean(row?.lastMessagePreview) && row?.hasActiveRun !== true;
+          const row = (await rows("lastInteractionAt")).find((each) => each.key === sessionKey);
+          return row?.status === "done" && row.hasActiveRun !== true && row.lastMessagePreview;
         },
         180_000,
       );
@@ -2215,27 +2214,34 @@ describe("the iOS app", () => {
     });
     await turn(key.slack, `Quick question ${stamp}`, { id: "slack", to: "user:U0123" });
     // Only the Discord chat is unread, so an unread mark can only come from it.
-    for (const each of [key.main, key.native, key.slack])
+    for (const each of Object.values(key))
       await admin.request("sessions.patch", { key: each, unread: false });
+    // The gateway timestamps edits in milliseconds. Give the unread edit its own tick.
+    const lastReadAt = (await rows("updatedAt"))[0]!.updatedAt!;
+    expect(lastReadAt).toBeTypeOf("number");
+    await pause(Math.max(0, lastReadAt + 1 - Date.now()));
     await admin.request("sessions.patch", { key: key.discord, unread: true });
-    const listed = await rows();
-    expect(listed.find((row) => row.key === key.discord)?.channel).toBe("discord");
-    expect(listed.find((row) => row.key === key.slack)?.channel).toBe("slack");
-    expect(listed.find((row) => row.key === key.main)).toMatchObject({
-      isMain: true,
-      channel: "telegram",
-    });
-    /** Home's line for the bot: the preview of the newest of these tasks. */
-    const previewOf = (keys: string[]) => {
-      const newest = listed
-        .filter((row) => keys.includes(row.key))
-        .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0];
-      return plainPreview(newest?.lastMessagePreview ?? null)!;
-    };
-    const own = previewOf([key.main, key.native]);
-    const all = previewOf(Object.values(key));
-    expect(all).not.toBe(own);
-    const { agents } = await admin.request<{
+    const listed = await rows("lastInteractionAt");
+    expect(listed.map((row) => row.key)).toEqual([key.slack, key.discord, key.native, key.main]);
+    expect(listed.filter((row) => row.unread).map((row) => row.key)).toEqual([key.discord]);
+    const [slack, discord, native, main] = listed;
+    expect(slack!.channel).toBe("slack");
+    expect(discord!.channel).toBe("discord");
+    expect(main).toMatchObject({ isMain: true, channel: "telegram" });
+    expect(slack!.lastInteractionAt).toBeGreaterThan(discord!.lastInteractionAt!);
+    expect(native!.lastInteractionAt).toBeGreaterThan(main!.lastInteractionAt!);
+    const [latestEdit, nextEdit] = await rows("updatedAt");
+    expect(latestEdit!.key).toBe(key.discord);
+    expect(latestEdit!.updatedAt).toBeGreaterThan(nextEdit!.updatedAt!);
+    const nativePreview = plainPreview(native!.lastMessagePreview ?? null)!;
+    const slackPreview = plainPreview(slack!.lastMessagePreview ?? null)!;
+    expect(nativePreview).toContain(`A note of its own ${stamp}`);
+    expect(slackPreview).toContain(`Quick question ${stamp}`);
+    expect(discord!.lastMessagePreview).toContain(`Status in the server ${stamp}`);
+    await annotate(
+      `Read-only operator: Slack replied at ${slack!.lastInteractionAt}, Discord at ${discord!.lastInteractionAt}. Discord's unread edit at ${latestEdit!.updatedAt} was the latest update.`,
+    );
+    const { agents } = await reader.request<{
       agents: Array<{ id: string; identity?: { theme?: string } }>;
     }>("agents.list", {});
     const theme = agents.find((agent) => agent.id === bot)?.identity?.theme;
@@ -2246,7 +2252,7 @@ describe("the iOS app", () => {
 
     const hidden: Step[] = [
       waitFor({ id: `bot-${bot}`, text: spoken(1, false) }, 60_000),
-      see({ id: `bot-preview-${bot}`, text: lit(own) }),
+      see({ id: `bot-preview-${bot}`, text: lit(nativePreview) }),
       ...openBotTasks(bot),
       waitFor({ id: `bot-tasks-${bot}` }, 20_000),
       notSee(task(key.main)),
@@ -2258,7 +2264,7 @@ describe("the iOS app", () => {
     ];
     const shown: Step[] = [
       waitFor({ id: `bot-${bot}`, text: spoken(3, true) }, 60_000),
-      see({ id: `bot-preview-${bot}`, text: lit(all) }),
+      see({ id: `bot-preview-${bot}`, text: lit(slackPreview) }),
       ...openBotTasks(bot),
       waitFor({ id: `bot-tasks-${bot}` }, 20_000),
       waitFor({ ...task(key.discord), text: "Discord chat.*" }),
@@ -2631,6 +2637,117 @@ describe("the iOS app", () => {
         notSee(header),
       ]);
       await expectHomeOrder("bot-marlow", "section-Research", "bot-pip");
+    } finally {
+      await keep(before, await read());
+    }
+  });
+
+  it("F-417: on iPhone, drag a handle in Edit order and Done keeps the new Home order after relaunch", async ({
+    annotate,
+  }) => {
+    const { read, keep } = await arrangementDevice("Clawtrate handle check");
+    const before = await read();
+    const seeded = {
+      pins: [MAIN_BOT],
+      sections: [{ name: "Planning", bots: ["otto"] }],
+      hidden: [],
+      order: ["pip", "marlow", "otto"],
+      rev: (parseSidebar(before).rev ?? 0) + 1,
+    };
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    onTestFinished(() => front.close());
+    const positions = async (stage: string, prefix: string, first: string, second: string) => {
+      const at = await layout();
+      const center = (id: string) => {
+        const box = at.get(`${prefix}-${id}`)?.[0];
+        expect(box, `${stage}: ${id}`).toBeDefined();
+        return { x: Math.round((box!.x1 + box!.x2) / 2), y: Math.round((box!.y1 + box!.y2) / 2) };
+      };
+      const a = center(first),
+        b = center(second);
+      expect(a.y, stage).toBeLessThan(b.y);
+      const line = `${stage}: ${first} (${a.x}, ${a.y}), ${second} (${b.x}, ${b.y}) pt`;
+      console.log(line);
+      await annotate(line, "notice");
+      return { first: `${a.x},${a.y}`, second: `${b.x},${b.y}` };
+    };
+    const editorShot = async (name: string) => {
+      const box = (await layout()).get("order-editor")?.[0];
+      expect(box, "editor bounds").toBeDefined();
+      try {
+        for (const [scheme, palette] of [
+          ["light", LIGHT],
+          ["dark", DARK],
+        ] as const) {
+          simctlOnce(["ui", env.device, "appearance", scheme]);
+          await until(
+            `the editor's ${scheme} background`,
+            async () =>
+              near(screen(box!.x2)(box!.x2 / 2, box!.y2 - 55), rgb(palette.bg)) || undefined,
+          );
+          await shoot(name, scheme);
+        }
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    };
+    await keep(seeded, before);
+    try {
+      await pairWritingPhone(front.url);
+      await steps("handle-home", [
+        waitFor({ id: "home-sort" }, 120_000),
+        see({ id: "bot-pip" }),
+        see({ id: "bot-marlow" }),
+        see({ id: "section-Planning" }),
+      ]);
+      await positions("Home before", "bot", "pip", "marlow");
+      await shoot("order-home-before");
+      await steps("handle-open", [
+        tap({ id: "home-sort" }),
+        waitFor("Edit order"),
+        tap("Edit order"),
+        waitFor({ id: "order-handle-pip" }),
+      ]);
+      await editorShot("order-edit-before");
+      const handles = await positions("Handles before", "order-handle", "pip", "marlow");
+      // Both endpoints come from the actual handles in the iOS accessibility tree, in points.
+      await steps("handle-drag", [
+        { swipe: { start: handles.second, end: handles.first, duration: 650 } },
+      ]);
+      await positions("Handles after dragging", "order-handle", "marlow", "pip");
+      await editorShot("order-edit-after");
+      expect(await read()).toEqual(seeded);
+      // Another device hides the gateway's own bot while the draft is open.
+      const concurrent = { ...seeded, hidden: ["main"], rev: seeded.rev + 1 };
+      await keep(concurrent, seeded);
+      await steps("handle-done", [
+        tap({ id: "order-done" }),
+        waitGone({ id: "order-done" }),
+        waitFor({ id: "bot-marlow" }),
+        see({ id: "section-Planning" }),
+        see({ id: `pin-${MAIN_BOT}` }),
+      ]);
+      const committed = {
+        ...concurrent,
+        order: ["marlow", "pip", "otto"],
+        rev: concurrent.rev + 1,
+      };
+      await until("the phone's submitted order", async () => {
+        const value = await read();
+        if (parseSidebar(value).rev !== committed.rev) return undefined;
+        expect(value).toEqual(committed);
+        return true;
+      });
+      await positions("Home after Done", "bot", "marlow", "pip");
+      await shoot("order-home-after");
+      launch({ devGateway: front.url });
+      await steps("handle-relaunch", [
+        waitFor({ id: "home-sort" }, 120_000),
+        see({ id: "bot-marlow" }),
+        see({ id: "bot-pip" }),
+      ]);
+      await positions("Home after relaunch", "bot", "marlow", "pip");
+      expect(await read()).toEqual(committed);
     } finally {
       await keep(before, await read());
     }
@@ -6401,6 +6518,169 @@ describe("the iOS app", () => {
       tap({ id: "back", text: "Back to Otto's tasks" }),
       ...backToBots(),
       waitFor({ id: "home" }),
+    ]);
+  });
+
+  it("F-423 F-090 F-429: an exposed thought opens above its iPhone reply", async ({ annotate }) => {
+    const { key } = await gatewayTask("otto", "Reasoning check");
+    onTestFinished(() =>
+      gatewayCall("sessions.delete", { key, deleteTranscript: true }).then(() => {}),
+    );
+    await gatewayCall("sessions.patch", { key, reasoningLevel: "on" });
+    const thinking = "This will take a while, so I will stream it slowly.";
+    const line = { id: "thought-line", text: "Thought for .+" };
+    const body = { id: "thought-text", text: lit(thinking) };
+    const task = { id: `task-${lit(key)}` };
+    let event: Record<string, unknown> | undefined;
+    let reads = 0;
+    let revise = false;
+    let revised = false;
+    const historyRequests = new Set<string>();
+    // Observe what this phone actually receives, without changing the scripted frames.
+    const wire = await relay(env.gateway, {
+      fromPhone(frame) {
+        if (frame.method === "chat.history" && frame.params?.sessionKey === key && frame.id)
+          historyRequests.add(frame.id);
+        return null;
+      },
+      fromGateway(frame) {
+        if (frame.id && historyRequests.delete(frame.id) && frame.ok) {
+          reads++;
+          // The final reconnect alone adds a second synthetic reasoning block to this history
+          // reply. Core then revises the run while the first segment keeps its id.
+          if (revise && Array.isArray(frame.payload?.messages))
+            for (const row of frame.payload.messages as Array<{
+              content?: Array<{ type: string; thinking?: string }>;
+            }>) {
+              if (
+                Array.isArray(row.content) &&
+                row.content.some((block) => block.thinking === thinking)
+              ) {
+                row.content.unshift({ type: "thinking", thinking: "Check the forecast date." });
+                revised = true;
+              }
+            }
+        }
+        if (frame.payload?.sessionKey === key && frame.payload.stream === "thinking") {
+          const data = frame.payload.data as { text?: string } | undefined;
+          if (data?.text === thinking) event = frame.payload;
+        }
+      },
+    });
+    onTestFinished(() => wire.close());
+    const front = await protectedFront(Number(new URL(wire.url).port));
+    onTestFinished(() => front.close());
+    await pairWritingPhone(front.url);
+    await steps("thought-settings", [
+      waitFor({ id: "bot-otto" }, 120_000),
+      tap({ id: "settings-button" }),
+      scrollTo({ id: "show-thinking" }, "DOWN"),
+      tap({ id: "show-thinking" }),
+      scrollTo({ id: "show-commands" }, "DOWN"),
+      tap({ id: "show-commands" }),
+      tap({ id: "settings-close" }),
+      ...openBotTasks("otto"),
+      waitFor(task, 60_000),
+      tap(task),
+      waitFor({ id: "composer-field" }, 60_000),
+    ]);
+    await steps("thought-send", [
+      typeInto("composer-field", "#slow 1"),
+      waitFor({ id: "send" }),
+      tap({ id: "send" }),
+      { swipe: { start: "50%,35%", end: "50%,70%", duration: 450 } },
+    ]);
+    const reader = await operator("Thought check", ["operator.read"]);
+    onTestFinished(() => reader.close());
+    const answer = await until(
+      "the scripted reply in this task's gateway history",
+      async () => {
+        const { messages } = await reader.request<{
+          messages: Array<{ role: string; content?: Array<{ type: string; text?: string }> }>;
+        }>("chat.history", { sessionKey: key, limit: 10 });
+        return messages.find(
+          (row) =>
+            row.role === "assistant" &&
+            Array.isArray(row.content) &&
+            row.content.some((block) => block.type === "text" && block.text?.endsWith("Done.")),
+        );
+      },
+      360_000,
+    );
+    expect(answer.content).toEqual(
+      expect.arrayContaining([expect.objectContaining({ type: "thinking", thinking })]),
+    );
+    await answered("thought-reply", key, [
+      waitFor({ id: "turn-bot" }, 120_000),
+      waitGone({ id: "running" }, 90_000),
+      scrollTo(line, "UP"),
+      still,
+      notSee({ id: "thought-text" }),
+      notSee({ id: "thought-raw-toggle" }),
+    ]);
+    expect(event, "the last cumulative thinking event delivered to this phone").toBeDefined();
+    const closed = await layout();
+    expect(closed.get("thought-line")).toHaveLength(1);
+    expect(closed.get("turn-bot")).toHaveLength(1);
+    expect(closed.get("thought-line")![0]!.y2).toBeLessThanOrEqual(
+      closed.get("turn-bot")![0]!.y1 + 1,
+    );
+    for (const id of ["action-line", "run-line"]) expect(closed.has(id), id).toBe(false);
+    await annotate(closed.get("thought-line")![0]!.text, "notice");
+    await shoot("thought-closed");
+    await steps("thought-open", [
+      tap(line),
+      waitFor(body),
+      see({ id: "thought-raw-toggle" }),
+      still,
+    ]);
+    await shoot("thought-open");
+    await steps("thought-raw", [
+      tap({ id: "thought-raw-toggle" }),
+      scrollTo({ text: "Reasoning event as received" }, "DOWN"),
+      scrollTo({ id: "action-more" }, "DOWN"),
+      tap({ id: "action-more" }),
+      waitFor({ id: "action-raw-block-text" }),
+    ]);
+    const raw = (await layout()).get("action-raw-block-text");
+    expect(JSON.parse(raw!.map((part) => part.text).join("\n"))).toEqual(event);
+    // A different task, then the same task after a new connection to the same gateway.
+    await steps("thought-return", [
+      tap({ id: "back" }),
+      waitFor({ id: "bot-tasks-otto" }, 20_000),
+      tap({ id: `task-${lit("agent:otto:disk-space")}` }),
+      waitFor({ id: "turn-bot" }, 60_000),
+      notSee(body),
+      tap({ id: "back" }),
+      waitFor(task),
+      tap(task),
+      waitFor(body, 60_000),
+    ]);
+    const before = reads;
+    expect(front.dropPhones()).toBeGreaterThan(0);
+    await until("a new connection and history read", async () => reads > before, 90_000);
+    await steps("thought-reconnected", [waitFor(body, 60_000)]);
+    // A long note after the reply gives the reader somewhere to scroll past it.
+    await inject(
+      key,
+      Array.from({ length: 30 }, (_, i) => `Field observation ${i + 1}.`).join("\n\n"),
+    );
+    await steps("thought-scroll", [
+      scrollTo({ text: lit("Field observation 30.") }, "DOWN", TRANSCRIPT_SCROLL_MS),
+      still,
+      notSee({ id: "thought-line" }),
+      scrollTo(body, "UP", TRANSCRIPT_SCROLL_MS),
+      still,
+      see(body),
+    ]);
+    revise = true;
+    expect(front.dropPhones()).toBeGreaterThan(0);
+    await until("the revised reasoning reached this phone", async () => revised, 90_000);
+    await steps("thought-revised", [
+      scrollTo({ id: "thought-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+      waitGone({ id: "thought-text" }),
+      tap({ id: "thought-line" }),
+      waitFor({ id: "thought-text", text: lit("Check the forecast date.") }),
     ]);
   });
 

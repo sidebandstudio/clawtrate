@@ -200,9 +200,6 @@ const RUN_POLL_MS = 5_000;
 const OTHER_DEVICE_MS = 60_000;
 const BUSY_TRIES = 3;
 const SESSION_PAGE = 200;
-const MAX_SESSION_PAGES = 50;
-/** Passes over every page that must agree before a list reads idle. */
-const STABLE_PASSES = 3;
 const BUSY_WAITS = [1_000, 2_000, 4_000];
 const OFF_WAITS = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000];
 const OFF_EVERY_MS = 30_000;
@@ -375,6 +372,14 @@ const takeOffRecord = (pin: PluginPin): PluginRecord => ({
 const tracksRunning = (record: PluginRecord) =>
   record.turningOff || record.pending === 7 || record.step >= 7;
 
+/**
+ * A record that can leave the plugin loaded: one that tracks it running, and an Update before its
+ * disable is seen applied (at step 1, or with that disable pending), whose older copy may still
+ * run. The one rule every place that finds a record goes by (#1401, 4).
+ */
+const mayLeaveRunning = (record: PluginRecord) =>
+  tracksRunning(record) || (record.mode === "update" && (record.step < 2 || record.pending === 2));
+
 export class PluginInstaller {
   private readonly ctx: PluginInstallContext;
   /** The writes sent, numbered: each write takes the next. */
@@ -452,8 +457,10 @@ export class PluginInstaller {
     const record = await this.ctx.loadRecord(pin.pluginId);
     if (!record) return null;
     if (record.takingOff) return this.takeOffNow(pin);
-    if (!tracksRunning(record))
+    if (!mayLeaveRunning(record))
       return record.integrity === pin.integrity ? null : this.dropRecord(pin);
+    // This pin's Update that hasn't turned its older copy off yet goes on only from a press.
+    if (!tracksRunning(record) && record.integrity === pin.integrity) return null;
     try {
       if (!this.ctx.admin()) throw new Stop("no-admin");
       const route = this.ctx.route();
@@ -487,8 +494,10 @@ export class PluginInstaller {
     } catch (error) {
       return this.stopped(error, false);
     }
-    // The attempt under way keeps the mark in every write of its record from now on.
-    if (this.current) this.cancelling = true;
+    // Asked before the mark is loaded and saved: an attempt under way, or one that starts while
+    // this saves its mark, stops at its next check and keeps the mark in every write of its record
+    // (#1401, 10).
+    this.cancelling = true;
     try {
       await this.markTakingOff(pin);
       if (this.current) await this.current;
@@ -643,21 +652,23 @@ export class PluginInstaller {
   }
 
   /**
-   * Whether a run is going that a read can show (3.4, "No run going"): a session's, over every
-   * page of `sessions.list` with the global and unknown rows it leaves out by default, and a
-   * routine's, over every page of `cron.list`, since `sessions.list` never lists a routine's run
-   * on either version. More pages than `MAX_SESSION_PAGES`, or a page that says there are more
-   * without saying where, count as busy: idle is never assumed.
+   * Whether a run is going that a read can show (3.4, "No run going"): a session's, through the
+   * gateway's own activity check, and a routine's, over `cron.list`, since `sessions.list` never
+   * lists a routine's run on either version. `activeOnly` selects every session with running or
+   * queued work before the list is paged (`<1006>/dist/session-utils-list-BEVv4eAk.mjs:547`, the
+   * same option in 2026.11.13), with the global and unknown rows it leaves out by default, so any
+   * row it gives is a run going. `cron.list` has no such check and no snapshot, so routines are
+   * idle only on one page (#1401, 3).
    */
   private async anyRunGoing(epoch: number): Promise<boolean> {
-    const sessions = this.anyPage(
+    const sessions = this.onePage(
       epoch,
       "sessions.list",
-      { limit: SESSION_PAGE, includeGlobal: true, includeUnknown: true },
+      { limit: SESSION_PAGE, includeGlobal: true, includeUnknown: true, activeOnly: true },
       { rows: "sessions", key: "key", total: "totalCount" },
-      (row) => row.hasActiveRun === true,
+      () => true,
     );
-    const routines = this.anyPage(
+    const routines = this.onePage(
       epoch,
       "cron.list",
       { includeDisabled: true, compact: true, limit: SESSION_PAGE },
@@ -669,52 +680,34 @@ export class PluginInstaller {
   }
 
   /**
-   * Whether any row of any page of `method` is `going`. A row can move across an offset between
-   * two pages (both versions apply the next offset to the list as it is then:
+   * Whether `method`'s list shows a row `going`, from its first page alone. A list of more than one
+   * page is busy: a row can move behind the offset between two pages while the total stays the
+   * same (both versions apply the next offset to the list as it is then:
    * `<1006>/dist/session-utils-list-BEVv4eAk.mjs:395`, `<1006>/dist/service-Ct8asiQx.mjs:5196`,
    * `<1110>/dist/session-utils-list-CibNM9_J.mjs:9`, `<1110>/dist/service-BsZQ3nRe.mjs:83`), so
-   * an idle answer needs a pass whose pages agree: the same total on every page, no row twice,
-   * and every row of that total seen. A pass that doesn't is read again from the start, and
-   * `STABLE_PASSES` that don't are busy, as is a page that can't be followed.
+   * no pages read one after another prove that nothing is going. So is a page without a total, or
+   * one whose rows aren't its total, each once.
    */
-  private async anyPage(
+  private async onePage(
     epoch: number,
     method: string,
-    first: Json,
+    params: Json,
     fields: { rows: string; key: string; total: string },
     going: (row: Json) => boolean,
   ): Promise<boolean> {
-    for (let pass = 0; pass < STABLE_PASSES; pass += 1) {
-      const seen = new Set<string>();
-      let total: number | null = null;
-      let stable = true;
-      let params = first;
-      for (let pages = 0; ; pages += 1) {
-        if (pages >= MAX_SESSION_PAGES) return true;
-        const page = await this.call(epoch, method, params);
-        const rows = page[fields.rows];
-        if (!Array.isArray(rows)) throw new Lost("a read missing a field");
-        if (rows.some((row) => going(rec(row)))) return true;
-        const count = page[fields.total];
-        if (typeof count !== "number") return true;
-        if (total === null) total = count;
-        else if (count !== total) stable = false;
-        for (const row of rows) {
-          const key = str(rec(row)[fields.key]);
-          if (key === null || seen.has(key)) stable = false;
-          else seen.add(key);
-        }
-        if (!stable) break;
-        if (page.hasMore !== true) {
-          if (seen.size !== total) stable = false;
-          break;
-        }
-        if (typeof page.nextOffset !== "number") return true;
-        params = { ...first, offset: page.nextOffset };
-      }
-      if (stable) return false;
-    }
-    return true;
+    const page = await this.call(epoch, method, params);
+    const rows = page[fields.rows];
+    if (!Array.isArray(rows)) throw new Lost("a read missing a field");
+    if (rows.some((row) => going(rec(row)))) return true;
+    if (page.hasMore === true) return true;
+    const total = page[fields.total];
+    const keys = new Set(rows.map((row) => str(rec(row)[fields.key])));
+    return (
+      typeof total !== "number" ||
+      keys.has(null) ||
+      keys.size !== rows.length ||
+      total !== rows.length
+    );
   }
 
   private async inspect(epoch: number, pin: PluginPin): Promise<Json> {
@@ -727,6 +720,12 @@ export class PluginInstaller {
   }
 
   // --- Checks ---------------------------------------------------------------------------------
+
+  /** The gateway's config hash is still `hash`, a known one. */
+  private async sameHash(epoch: number, hash: string | null): Promise<boolean> {
+    const now = str((await this.call(epoch, "config.get", {})).hash);
+    return hash !== null && now === hash;
+  }
 
   /** The state matches what `mode` leaves after `step`. */
   private matches(
@@ -873,11 +872,7 @@ export class PluginInstaller {
       // The record first, before any preflight: a pending enable is never reported off, and its
       // record never lost, for want of full control, a tarball or a supported version (#832, 4).
       record = await this.ctx.loadRecord(pin.pluginId);
-      if (record)
-        running(
-          tracksRunning(record) ||
-            (record.mode === "update" && (record.step < 2 || record.pending === 2)),
-        );
+      if (record) running(mayLeaveRunning(record));
       if (record?.takingOff) {
         // The person's Take it off comes first: finished before anything else runs.
         const off = await this.takeOffNow(pin);
@@ -893,7 +888,7 @@ export class PluginInstaller {
         // Another pin's attempt. One that may have left the plugin running is finished first: its
         // plugin turned off, its record kept until a read shows that (#832, 4). That needs no
         // tarball and no supported version.
-        if (tracksRunning(record)) {
+        if (mayLeaveRunning(record)) {
           running(true);
           await save({ turningOff: true });
           if (!(await this.turnOffUntilApplied(epoch, pin))) throw new Stop("lost");
@@ -914,6 +909,24 @@ export class PluginInstaller {
       // Step 0: what an install needs.
       const openclaw = this.ctx.serverVersion() ?? "";
       const digest = pin.sourceDigests[openclaw];
+      if (record?.pending === 7) {
+        // An enable whose reply was lost goes on only where its resume can: without a supported
+        // version or the app's tarball it is turned off here, before either check stops the
+        // attempt with the enable still unconfirmed (#1401, the enable and its check).
+        let blocked: Stop | null = digest ? null : new Stop("openclaw-version");
+        if (!blocked)
+          await this.verifiedArtifact(pin).catch((error: unknown) => {
+            if (!(error instanceof Stop)) throw error;
+            blocked = error;
+          });
+        if (blocked) {
+          await save({ turningOff: true });
+          if (!(await this.turnOffUntilApplied(epoch, pin))) throw new Stop("lost");
+          running(false);
+          await drop();
+          throw blocked;
+        }
+      }
       if (!digest) throw new Stop("openclaw-version");
       await this.verifiedArtifact(pin);
 
@@ -1131,7 +1144,9 @@ export class PluginInstaller {
     if (pending !== null && this.matches(read, pin, mode, pending)) {
       // A stage doesn't move the config hash (ran, both versions): a moved one is someone else's.
       if (pending === 3 && read.hash !== record.configHash) return await stopHere(read, true);
-      await save({ step: pending, pending: null });
+      // The hash the read that found it applied confirms: a later resume compares with this one
+      // (#1401, 5), never the hash from before a patch that committed with its reply lost.
+      await save({ step: pending, pending: null, configHash: read.hash });
       return { kind: "continue", from: pending + 1 };
     }
     if (pending !== null && this.matches(read, pin, mode, record.step)) {
@@ -1224,6 +1239,9 @@ export class PluginInstaller {
               "plugins.setEnabled",
               async () => {
                 await this.beforeWrite(epoch, pin, mode, 1, olderVersion);
+                // Again after the idle wait: a copy replaced during it, even at the same version,
+                // isn't this app's to turn off (#1401, 6).
+                await this.requireShipped(epoch, pin, olderVersion);
                 await save({ pending: 2 });
                 return { pluginId: id, enabled: false, allowlistPolicy: "preserve" };
               },
@@ -1256,6 +1274,9 @@ export class PluginInstaller {
             "plugins.install",
             async () => {
               await this.beforeWrite(epoch, pin, mode, 2, olderVersion);
+              // The disabled older copy an Update stages over is still this app's release, also
+              // after the idle wait (#1401, 6).
+              if (mode === "update") await this.requireShipped(epoch, pin, olderVersion);
               // The host's tarball, checked for this try after the idle wait, immediately before
               // the send: its path and bytes the pin's.
               const artifact = await this.verifiedArtifact(pin);
@@ -1279,6 +1300,29 @@ export class PluginInstaller {
             /install_policy_warning/i.test(JSON.stringify(rec(error).details ?? ""))
           )
             throw new Stop("policy-warning", text);
+          // Any other answered error is no proof the stage didn't commit: both versions answer
+          // one after a committed change (3.4, "An answered error"). Until a read decides, the
+          // warning and the record's mark stay (#1401, 7).
+          running(true);
+          let read: GatewayRead;
+          try {
+            read = await this.readGateway(epoch, pin);
+          } catch (readError) {
+            if (readError instanceof Stop) throw readError;
+            throw new Stop("lost", text);
+          }
+          if (read.listed?.loaded) {
+            // A loaded copy: only this app's own, by what the gateway says it installed, is the
+            // engine's to turn off.
+            const source = rec((await this.inspect(epoch, pin)).source);
+            if (read.listed.version === pin.version && source.integrity === pin.integrity)
+              await disable("refused", undefined, text);
+            throw new Stop("mismatch", text);
+          }
+          if (read.enabledSet) throw new Stop(this.describe(read, pin), text);
+          running(false);
+          // Not staged: it didn't apply. Staged and off: the mark stays, and a resume goes on.
+          if (this.matches(read, pin, mode, 2, olderVersion)) await save({ pending: null });
           throw new Stop("refused", text);
         }
         const plugin = rec(answer.plugin);
@@ -1391,9 +1435,19 @@ export class PluginInstaller {
         } catch (error) {
           if (error instanceof Stop || error instanceof Lost) throw error;
         }
-        const read = await this.readGateway(epoch, pin);
-        const inspected = await this.inspect(epoch, pin);
+        // The config can change between the read and the inspect, and the inspect still match: the
+        // result is decided only from a read whose hash is the same after the inspect, looked at
+        // twice at most (#1401, 8).
+        let read = await this.readGateway(epoch, pin);
+        let inspected = await this.inspect(epoch, pin);
+        let unchanged = await this.sameHash(epoch, read.hash);
+        if (!unchanged) {
+          read = await this.readGateway(epoch, pin);
+          inspected = await this.inspect(epoch, pin);
+          unchanged = await this.sameHash(epoch, read.hash);
+        }
         const ok =
+          unchanged &&
           stepDigest === digest &&
           read.shape === "ON+G" &&
           !read.keptOut &&
@@ -1429,7 +1483,12 @@ export class PluginInstaller {
       // Take it off's ordinary turn-off waits for no run going before every try (a busy stop after
       // five minutes); only the emergency one, of a plugin that may be running unconfirmed, sends
       // whatever is running (3.3).
-      if (whenIdle) await this.idleRead(epoch, pin);
+      if (whenIdle) {
+        await this.idleRead(epoch, pin);
+        // Again after the wait: a host that withdrew write permission during it sends nothing
+        // (#1401, 11).
+        if (this.ctx.epoch() !== epoch || !this.ctx.admin() || this.cancelling) return false;
+      }
       let accepted = false;
       try {
         this.writes += 1;
@@ -1487,6 +1546,14 @@ export class PluginInstaller {
       const route = this.ctx.route();
       if (!this.ctx.admin() || (route !== "same-computer" && route !== "ssh"))
         throw new Stop("taking-off-later");
+      // An enable the record leaves unresolved (sent with its reply lost, or a turn-off not yet seen
+      // applied) is settled first, whatever is running: a busy gateway never holds it back. The
+      // idle wait is for removing the grant and for an ordinary turn-off (#1401, 9).
+      if (kept !== null && (kept.pending === 7 || kept.turningOff)) {
+        if (!(await this.turnOffUntilApplied(epoch, pin))) throw new Stop("lost");
+        mayBeRunning = false;
+        this.live = false;
+      }
 
       const read = await this.idleRead(epoch, pin, saw);
       if (read.shape === null || read.keptOut) throw new Stop(this.describe(read, pin));

@@ -531,6 +531,229 @@ describe("a Word document's tree, bounded", () => {
     expect(deep.cut).toBe(true);
     expect(textOf(deep.blocks)).not.toContain("inside");
   });
+
+  /** `xml` in `depth` wrappers: `inner` the innermost, then content controls and custom XML in turn. */
+  const wrapped = (xml: string, depth: number, inner: "sdt" | "customXml" = "sdt") => {
+    let out = xml;
+    for (let n = 0; n < depth; n += 1) {
+      const control = (n % 2 === 0) === (inner === "sdt");
+      out = control
+        ? `<w:sdt><w:sdtContent>${out}</w:sdtContent></w:sdt>`
+        : `<w:customXml>${out}</w:customXml>`;
+    }
+    return out;
+  };
+  const cell = (text: string) => `<w:tc>${para(run(text))}</w:tc>`;
+  const row = (...texts: string[]) => `<w:tr>${texts.map(cell).join("")}</w:tr>`;
+  /** A rota: a line, a table with `middle` as its third row, a line. */
+  const rota = (middle: string) =>
+    readDocx(
+      zip(
+        docxFiles({
+          body:
+            para(run("The spring crews, by trail.")) +
+            `<w:tbl>${row("Trail", "Crew", "Day")}${row("Ridge loop", "North", "Monday")}${middle}${row("Fern gully", "East", "Wednesday")}</w:tbl>` +
+            para(run("Tools are in the shed.")),
+          deflate,
+        }),
+      ),
+    );
+  /** The document's text outside its table, and each of its table's rows as its cells' text. */
+  const drawn = (doc: DocxDocument) => ({
+    lines: doc.blocks.filter((block) => block.kind === "paragraph").map((block) => textOf([block])),
+    rows: doc.blocks.flatMap((block) =>
+      block.kind === "table"
+        ? block.rows.map((each) => each.cells.map((one) => textOf(one.blocks)))
+        : [],
+    ),
+  });
+
+  it("F-650: a table's rows and cells wrapped as deep as the nesting allows show whole, with no cut", async () => {
+    for (const middle of [
+      wrapped(row("Old mill", "South", "Tuesday"), MAX_DOCX_NESTING),
+      wrapped(row("Old mill", "South", "Tuesday"), MAX_DOCX_NESTING, "customXml"),
+      `<w:tr>${cell("Old mill")}${wrapped(cell("South"), MAX_DOCX_NESTING)}${cell("Tuesday")}</w:tr>`,
+    ]) {
+      const doc = await rota(middle);
+      expect(drawn(doc)).toEqual({
+        lines: ["The spring crews, by trail.", "Tools are in the shed."],
+        rows: [
+          ["Trail", "Crew", "Day"],
+          ["Ridge loop", "North", "Monday"],
+          ["Old mill", "South", "Tuesday"],
+          ["Fern gully", "East", "Wednesday"],
+        ],
+      });
+      expect(doc.cut).toBe(false);
+    }
+  });
+
+  it("F-650: a table's row wrapped past the nesting is cut, and says so; the rows before it show whole", async () => {
+    for (const inner of ["sdt", "customXml"] as const) {
+      const doc = await rota(
+        wrapped(row("Old mill", "South", "Tuesday"), MAX_DOCX_NESTING + 1, inner),
+      );
+      expect(doc.cut, inner).toBe(true);
+      // The document's first part, up to the row it doesn't open: nothing from there on.
+      expect(drawn(doc), inner).toEqual({
+        lines: ["The spring crews, by trail."],
+        rows: [
+          ["Trail", "Crew", "Day"],
+          ["Ridge loop", "North", "Monday"],
+        ],
+      });
+    }
+  });
+
+  it("F-650: a row's cell wrapped past the nesting is cut, and says so; the cells and rows before it show whole", async () => {
+    for (const inner of ["sdt", "customXml"] as const) {
+      const doc = await rota(
+        `<w:tr>${cell("Old mill")}${wrapped(cell("South"), MAX_DOCX_NESTING + 1, inner)}${cell("Tuesday")}</w:tr>`,
+      );
+      expect(doc.cut, inner).toBe(true);
+      expect(drawn(doc), inner).toEqual({
+        lines: ["The spring crews, by trail."],
+        rows: [["Trail", "Crew", "Day"], ["Ridge loop", "North", "Monday"], ["Old mill"]],
+      });
+    }
+  });
+
+  it("F-650: past the nesting, a wrapper with no row, cell or wrapper of its own draws nothing and cuts nothing", async () => {
+    for (const empty of [
+      "<w:sdt><w:sdtContent/></w:sdt>",
+      "<w:sdt><w:sdtContent>\n          \n        </w:sdtContent></w:sdt>",
+      '<w:sdt><w:sdtPr><w:alias w:val="Crew"/></w:sdtPr></w:sdt>',
+      '<w:sdt><w:sdtContent><w:bookmarkStart w:id="0" w:name="rota"/><w:bookmarkEnd w:id="0"/></w:sdtContent></w:sdt>',
+      '<w:customXml w:element="crew"/>',
+      '<w:customXml w:element="crew">\n  <w:customXmlPr><w:attr w:name="id" w:val="7"/></w:customXmlPr>\n</w:customXml>',
+    ]) {
+      // Between rows: the rows after it and the line after the table still show.
+      const between = await rota(
+        wrapped(empty, MAX_DOCX_NESTING) + row("Old mill", "South", "Tuesday"),
+      );
+      expect(between.cut, empty).toBe(false);
+      expect(drawn(between), empty).toEqual({
+        lines: ["The spring crews, by trail.", "Tools are in the shed."],
+        rows: [
+          ["Trail", "Crew", "Day"],
+          ["Ridge loop", "North", "Monday"],
+          ["Old mill", "South", "Tuesday"],
+          ["Fern gully", "East", "Wednesday"],
+        ],
+      });
+      // Between cells: the cell after it too.
+      const inRow = await rota(
+        `<w:tr>${cell("Old mill")}${wrapped(empty, MAX_DOCX_NESTING)}${cell("Tuesday")}</w:tr>`,
+      );
+      expect(inRow.cut, empty).toBe(false);
+      expect(drawn(inRow).rows, empty).toEqual([
+        ["Trail", "Crew", "Day"],
+        ["Ridge loop", "North", "Monday"],
+        ["Old mill", "Tuesday"],
+        ["Fern gully", "East", "Wednesday"],
+      ]);
+    }
+  });
+
+  it("F-650: past the nesting, a wrapper that holds another wrapper is cut unopened, however empty that one is", async () => {
+    for (const inside of ["<w:customXml/>", "<w:sdt><w:sdtContent/></w:sdt>"]) {
+      const doc = await rota(
+        wrapped(`<w:sdt><w:sdtContent>${inside}</w:sdtContent></w:sdt>`, MAX_DOCX_NESTING),
+      );
+      expect(doc.cut, inside).toBe(true);
+      expect(drawn(doc), inside).toEqual({
+        lines: ["The spring crews, by trail."],
+        rows: [
+          ["Trail", "Crew", "Day"],
+          ["Ridge loop", "North", "Monday"],
+        ],
+      });
+    }
+  });
+
+  it("F-650: a table cut inside a cell ends its row at that cell, which keeps what it drew", async () => {
+    const spanned = (text: string, span: number) =>
+      `<w:tc><w:tcPr><w:gridSpan w:val="${span}"/></w:tcPr>${para(run(text))}</w:tc>`;
+    /** Crews: a table whose second row's first cell holds a line and a table, `middle` its second row. */
+    const crews = (middle: string) =>
+      readDocx(
+        zip(
+          docxFiles({
+            body:
+              para(run("The spring crews, by trail.")) +
+              `<w:tbl><w:tr>${cell("Trail")}${spanned("Crew", 2)}</w:tr>` +
+              `<w:tr><w:tc>${para(run("Ridge loop"))}<w:tbl>${row("Bridge", "Boards")}${middle}${row("Sign", "Post")}</w:tbl></w:tc>${spanned("North", 2)}</w:tr>` +
+              `<w:tr>${cell("Fern gully")}${spanned("East", 2)}</w:tr></w:tbl>` +
+              para(run("Tools are in the shed.")),
+            deflate,
+          }),
+        ),
+      );
+    /** The lines outside the table; each of its rows' cells, with its span and its blocks. */
+    const shape = (doc: DocxDocument) => ({
+      lines: doc.blocks
+        .filter((block) => block.kind === "paragraph")
+        .map((block) => textOf([block])),
+      rows: doc.blocks.flatMap((block) =>
+        block.kind === "table"
+          ? block.rows.map((each) =>
+              each.cells.map((one) => ({
+                span: one.span,
+                blocks: one.blocks.map((inner) =>
+                  inner.kind === "table"
+                    ? inner.rows.map((sub) => sub.cells.map((c) => textOf(c.blocks)))
+                    : textOf([inner]),
+                ),
+              })),
+            )
+          : [],
+      ),
+    });
+
+    const cut = await crews(wrapped(row("Rail", "Screws"), MAX_DOCX_NESTING + 1));
+    expect(cut.cut).toBe(true);
+    // The cell that met the cut keeps its line and the inner table's first row; North isn't drawn.
+    expect(shape(cut)).toEqual({
+      lines: ["The spring crews, by trail."],
+      rows: [
+        [
+          { span: 1, blocks: ["Trail"] },
+          { span: 2, blocks: ["Crew"] },
+        ],
+        [{ span: 1, blocks: ["Ridge loop", [["Bridge", "Boards"]]] }],
+      ],
+    });
+
+    const whole = await crews(wrapped(row("Rail", "Screws"), MAX_DOCX_NESTING));
+    expect(whole.cut).toBe(false);
+    expect(shape(whole)).toEqual({
+      lines: ["The spring crews, by trail.", "Tools are in the shed."],
+      rows: [
+        [
+          { span: 1, blocks: ["Trail"] },
+          { span: 2, blocks: ["Crew"] },
+        ],
+        [
+          {
+            span: 1,
+            blocks: [
+              "Ridge loop",
+              [
+                ["Bridge", "Boards"],
+                ["Rail", "Screws"],
+                ["Sign", "Post"],
+              ],
+            ],
+          },
+          { span: 2, blocks: ["North"] },
+        ],
+        [
+          { span: 1, blocks: ["Fern gully"] },
+          { span: 2, blocks: ["East"] },
+        ],
+      ],
+    });
+  });
 });
 
 describe("a Word document in the reader", () => {

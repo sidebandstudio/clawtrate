@@ -13593,7 +13593,11 @@ export class ClawtrateClient {
           this.setConnection({
             status: "error",
             retryAt: null,
-            error: { code: "STOPPED", message: error.message, hint: null },
+            error: {
+              code: "STOPPED",
+              message: gatewayWords(error.message, this.secrets()) ?? "The connection stopped.",
+              hint: null,
+            },
           });
         }
       },
@@ -13769,13 +13773,18 @@ export class ClawtrateClient {
       : NAMED_CONNECT_CODES.has(raw)
         ? raw
         : CONNECT_REFUSED;
+    // An ordinary connection shows what the gateway said, which is data: it goes on screen and
+    // into the state only as Get help shows it (`gatewayWords`, #1738), with every credential
+    // this client holds, anything that looks like one, and home folders taken out.
     const hint =
-      !setup && typeof details.remediationHint === "string" ? details.remediationHint : null;
+      !setup && typeof details.remediationHint === "string"
+        ? gatewayWords(details.remediationHint, this.secrets())
+        : null;
     const message = setup
       ? code === "AUTH_BOOTSTRAP_TOKEN_INVALID"
         ? "The one-time code didn't work."
         : "The gateway refused the setup connection."
-      : error.message;
+      : (gatewayWords(error.message, this.secrets()) ?? "The gateway refused this connection.");
     // A setup connection keeps its code only while the gateway waits for its owner's approval.
     if (setup && code !== "PAIRING_REQUIRED") this.dropSetupCredentials();
     // A refused code ends this new pairing, apart from the code being used: a Retry can't reuse
@@ -17142,13 +17151,19 @@ export class ClawtrateClient {
     return next;
   }
 
-  /** An access request's patch with no credential in the gateway's request id or words. */
+  /**
+   * An access request's patch with no credential in the gateway's request id or words. Its error is
+   * what the gateway said, shown as Get help shows such words (`gatewayWords`, #1738); the command
+   * and note are this client's, around the gateway's request id.
+   */
   private scrubUpgrade(patch: Partial<ScopeUpgradeState>): Partial<ScopeUpgradeState> {
     const next = { ...patch };
-    for (const field of ["requestId", "approveCommand", "approveNote", "error"] as const) {
+    for (const field of ["requestId", "approveCommand", "approveNote"] as const) {
       const text = next[field];
       if (typeof text === "string") next[field] = this.scrub(text);
     }
+    if (typeof next.error === "string")
+      next.error = gatewayWords(next.error, this.secrets()) ?? "The gateway gave no reason.";
     return next;
   }
 

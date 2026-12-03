@@ -642,16 +642,48 @@ describe.each(VERSIONS)("on OpenClaw %s", (version) => {
       expect(ctx.records.get(ID)).toBeNull();
     });
 
-    it("reads every page of sessions.list before it calls the gateway idle", async () => {
+    it("asks the gateway's own activity check for sessions: one running past the first page is busy", async () => {
       const g = at(version, "fresh");
       g.sessionPages = [[{ key: "agent:main:a" }], [{ key: "agent:pip:b", hasActiveRun: true }]];
       const outcome = await new PluginInstaller(contextFor(g)).install(PIN);
       expect(outcome).toMatchObject({ stop: "bots-busy" });
       expect(g.writes()).toEqual([]);
-      const offsets = g.calls
-        .filter((c) => c.method === "sessions.list")
-        .map((c) => c.params.offset);
-      expect(offsets).toContain(1);
+      for (const c of g.calls.filter((c) => c.method === "sessions.list"))
+        expect(c.params).toMatchObject({ activeOnly: true, includeGlobal: true });
+    });
+
+    // #1401, 3: idle needs the gateway's own check, or a list of one page.
+    it("sessions that aren't running are idle on the activity check's one page", async () => {
+      const g = at(version, "fresh");
+      g.sessionRows = Array.from({ length: 250 }, (_, i) => ({
+        key: `agent:main:s${i}`,
+        hasActiveRun: false,
+      }));
+      expect(await new PluginInstaller(contextFor(g)).install(PIN)).toEqual({ kind: "enabled" });
+      expect(g.calls.some((c) => c.method === "sessions.list" && c.params.offset)).toBe(false);
+    });
+
+    it("routines on more than one page are busy, even when the pages agree and the total holds", async () => {
+      const g = at(version, "fresh");
+      g.routinePages = [
+        [{ id: "a", name: "A", enabled: true }],
+        [{ id: "b", name: "B", enabled: true }],
+      ];
+      // In the read before the first write (its second page), routine a goes and r, running,
+      // comes in front of the offset: every page agrees, and r is never on one.
+      g.hooks.push({
+        method: "cron.list",
+        nth: 4,
+        before: (gw) =>
+          (gw.routinePages = [
+            [{ id: "r", name: "R", enabled: true, runningAtMs: 1_795_800_000_000 }],
+            [{ id: "b", name: "B", enabled: true }],
+          ]),
+      });
+      expect(await new PluginInstaller(contextFor(g)).install(PIN)).toMatchObject({
+        stop: "bots-busy",
+      });
+      expect(g.writes()).toEqual([]);
     });
 
     it("keeps the warning after a lost Update disable when resume lacks admin or cannot read", async () => {
@@ -1066,10 +1098,11 @@ describe.each(VERSIONS)("on OpenClaw %s", (version) => {
 
     it("Take it off never deletes hook settings it didn't read under the hash it sends", async () => {
       const g = at(version, "off");
-      // The owner sets the plugin's hooks after Clawtrate's check of the entry.
+      // The owner sets the plugin's hooks after Clawtrate's read of the entry, as its patch is on
+      // its way (#1401, 12): the patch arrives under the hash of a config that is no longer there.
       g.hooks.push({
-        method: "config.get",
-        nth: 3,
+        method: "config.patch",
+        nth: 1,
         before: (gw) => {
           gw.entry = {
             enabled: false,
@@ -1084,6 +1117,8 @@ describe.each(VERSIONS)("on OpenClaw %s", (version) => {
         allowPromptInjection: false,
       });
       expect(outcome).toMatchObject({ stop: "owner-settings" });
+      // The one patch sent was refused as stale, and none was sent again over the owner's.
+      expect(g.calls.filter((c) => c.method === "config.patch")).toHaveLength(1);
     });
 
     it("Take it off waits while a run goes, and stops with its record kept", async () => {
@@ -1332,31 +1367,19 @@ describe.each(VERSIONS)("on OpenClaw %s", (version) => {
       expect(ctx.records.get(ID)).toBeNull();
     });
 
-    // 2. An unresolved enable is never reported off, and its record is never lost.
-    it.each([
-      ["no full control", { admin: () => false }, "no-admin"],
-      ["an unsupported version", { serverVersion: "2026.1.1" }, "openclaw-version"],
-      [
-        "an unreadable tarball",
-        {
-          artifact: async () => {
-            throw new Error("EACCES");
-          },
-        },
-        "artifact",
-      ],
-    ])(
-      "a pending enable with %s says it may be running and keeps its record",
-      async (_, options, stop) => {
-        const g = at(version, "on");
-        const ctx = withRecord(g, record({ step: 6, pending: 7 }), options);
-        expect(await new PluginInstaller(ctx).resume(PIN)).toMatchObject({
-          stop,
-          mayBeRunning: true,
-        });
-        expect(ctx.records.get(ID)).toMatchObject({ pending: 7 });
-      },
-    );
+    // 2. An unresolved enable is never reported off until a read shows it off, and its record is
+    // never lost. Without full control nothing is sent; without a supported version or the app's
+    // tarball it is turned off before either check stops the attempt (#1401, the enable and its
+    // check, in "the follow-ups of #1401").
+    it("a pending enable with no full control says it may be running and keeps its record", async () => {
+      const g = at(version, "on");
+      const ctx = withRecord(g, record({ step: 6, pending: 7 }), { admin: () => false });
+      expect(await new PluginInstaller(ctx).resume(PIN)).toMatchObject({
+        stop: "no-admin",
+        mayBeRunning: true,
+      });
+      expect(ctx.records.get(ID)).toMatchObject({ pending: 7 });
+    });
 
     it("a turning-off record goes on with no tarball and no supported version", async () => {
       const g = at(version, "on");
@@ -1529,6 +1552,277 @@ describe.each(VERSIONS)("on OpenClaw %s", (version) => {
         mayBeRunning: true,
       });
       expect(g.calls.filter((c) => c.method === "plugins.setEnabled")).toHaveLength(1);
+    });
+  });
+
+  describe("the follow-ups of #1401", () => {
+    const record = (patch: Partial<PluginRecord>): PluginRecord => ({
+      mode: "install",
+      integrity: PIN.integrity,
+      step: 1,
+      pending: null,
+      turningOff: false,
+      sourceDigest: null,
+      configHash: null,
+      ...patch,
+    });
+    const withRecord = (g: FakeGateway, r: PluginRecord, options = {}) =>
+      contextFor(g, { records: new Map([[ID, r]]), ...options });
+    const DISABLE =
+      'plugins.setEnabled {"pluginId":"clawtrate-voice","enabled":false,"allowlistPolicy":"preserve"}';
+    const EARLIER = "sha512-an-earlier-pin";
+
+    // 4. One "may be running" rule.
+    it.each([
+      ["at step 1", { step: 1 }],
+      ["with its disable pending", { step: 1, pending: 2 }],
+    ])(
+      "4: another pin's Update %s may have left it running: an install turns it off before dropping it",
+      async (_, at) => {
+        const g = FakeGateway.at(version, "on");
+        gateways.push(g);
+        const ctx = withRecord(g, record({ mode: "update", integrity: EARLIER, ...at }));
+        const outcome = await new PluginInstaller(ctx).install(PIN);
+        expect(writeLog(g)[0]).toBe(DISABLE);
+        expect(g.loaded).toBe(false);
+        expect(outcome).toMatchObject({ kind: "stopped", mayBeRunning: false });
+        expect(ctx.records.get(ID) ?? null).toBeNull();
+      },
+    );
+
+    it.each([
+      ["at step 1", { step: 1 }],
+      ["with its disable pending", { step: 1, pending: 2 }],
+    ])(
+      "4: another pin's Update %s may have left it running: settling at a connection turns it off, never drops it unread",
+      async (_, at) => {
+        const g = FakeGateway.at(version, "on");
+        gateways.push(g);
+        const ctx = withRecord(g, record({ mode: "update", integrity: EARLIER, ...at }));
+        expect(await new PluginInstaller(ctx).settle(PIN)).toMatchObject({
+          stop: "turned-off",
+          mayBeRunning: false,
+        });
+        expect(writeLog(g)).toEqual([DISABLE]);
+        expect(ctx.records.get(ID) ?? null).toBeNull();
+      },
+    );
+
+    // 5. A patch that committed with its reply lost.
+    it("5: after a resume finds the lost grant applied, a second interruption resumes again, not 'taken off elsewhere'", async () => {
+      const g = at(version, "fresh");
+      // The grant commits and its reply is lost; then, resumed at step 6, its inspect is lost too.
+      g.hooks.push({ method: "config.patch", nth: 2, lose: "after" });
+      g.hooks.push({ method: "plugins.inspect", nth: 2, lose: "before" });
+      const ctx = contextFor(g);
+      expect(await new PluginInstaller(ctx).install(PIN)).toMatchObject({ stop: "lost" });
+      expect(await new PluginInstaller(ctx).resume(PIN)).toMatchObject({ stop: "lost" });
+      expect(ctx.records.get(ID)).toMatchObject({ step: 5, configHash: g.configHash });
+      expect(await new PluginInstaller(ctx).resume(PIN)).toEqual({ kind: "enabled" });
+      expect(g.calls.filter((c) => c.method === "config.patch")).toHaveLength(2);
+    });
+
+    // 6. Update looks at the installed copy again after the idle wait.
+    const replacedCopy = {
+      version: "0.0.9",
+      integrity: "sha512-a-copy-this-app-never-shipped",
+      digest: OTHER_DIGEST,
+    };
+    /** At the `nth` call of `method` bots go busy; the idle wait's next read finds them done and the copy replaced. */
+    const replaceWhileBusy = (g: FakeGateway, method: string, nth: number) => {
+      let waiting = false;
+      g.hooks.push({ method, nth, before: (gw) => ((gw.busy = true), (waiting = true)) });
+      g.hooks.push({
+        method: "sessions.list",
+        before: (gw) => {
+          if (!waiting) return;
+          waiting = false;
+          gw.staged = { ...replacedCopy };
+          gw.busy = false;
+        },
+      });
+    };
+
+    it("6: a copy replaced during the disable's idle wait, at the same version, isn't turned off", async () => {
+      const g = at(version, "older-on");
+      // Busy from the shipped-release check before the disable; the copy is replaced meanwhile.
+      replaceWhileBusy(g, "plugins.inspect", 2);
+      const outcome = await new PluginInstaller(contextFor(g)).update(PIN);
+      expect(outcome).toMatchObject({ kind: "stopped", stop: "other-copy" });
+      expect(g.writes()).toEqual([]);
+      expect(g.loaded).toBe(true);
+    });
+
+    it("6: a disabled older copy replaced during the stage's idle wait isn't staged over", async () => {
+      const g = at(version, "older-on");
+      // Busy from the disable; the disabled copy is replaced before the stage's read.
+      replaceWhileBusy(g, "plugins.setEnabled", 1);
+      const outcome = await new PluginInstaller(contextFor(g)).update(PIN);
+      expect(outcome).toMatchObject({ kind: "stopped", stop: "other-copy" });
+      expect(g.writes().map((c) => c.method)).toEqual(["plugins.setEnabled"]);
+      expect(g.staged?.integrity).toBe(replacedCopy.integrity);
+    });
+
+    // 7. A stage answered with an error after the gateway committed it.
+    it("7: a committed stage that left this app's copy loaded is found by a read and turned off", async () => {
+      const g = at(version, "fresh");
+      g.hooks.push({
+        method: "plugins.install",
+        before: (gw) => (gw.entry = { enabled: true }),
+        refuseAfter: committedError(PIN_DIGEST),
+      });
+      const outcome = await new PluginInstaller(contextFor(g)).install(PIN);
+      expect(outcome).toMatchObject({ kind: "stopped", stop: "refused", mayBeRunning: false });
+      expect(writeLog(g).at(-1)).toBe(DISABLE);
+      expect(g.loaded).toBe(false);
+    });
+
+    it("7: a loaded copy that isn't this app's, after an unclear stage error, is never the engine's to turn off", async () => {
+      const g = at(version, "fresh");
+      g.hooks.push({
+        method: "plugins.install",
+        before: (gw) => (gw.entry = { enabled: true }),
+        refuseAfter: committedError(OTHER_DIGEST),
+      });
+      g.hooks.push({
+        method: "plugins.inspect",
+        answer: (a) => ({ ...a, source: { ...(a.source as object), integrity: "sha512-another" } }),
+      });
+      const outcome = await new PluginInstaller(contextFor(g)).install(PIN);
+      expect(outcome).toMatchObject({ kind: "stopped", stop: "mismatch", mayBeRunning: true });
+      expect(writeLog(g).some((line) => line === DISABLE)).toBe(false);
+    });
+
+    it("7: when the read after an unclear stage error is lost, the warning and the record's mark stay", async () => {
+      const g = at(version, "fresh");
+      g.hooks.push({ method: "plugins.install", refuseAfter: committedError(null) });
+      // The fourth config read is the one after the stage's error.
+      g.hooks.push({ method: "config.get", nth: 4, lose: "before" });
+      const ctx = contextFor(g);
+      const outcome = await new PluginInstaller(ctx).install(PIN);
+      expect(outcome).toMatchObject({ kind: "stopped", stop: "lost", mayBeRunning: true });
+      expect(ctx.records.get(ID)).toMatchObject({ step: 2, pending: 3 });
+    });
+
+    it("7: a committed stage the read shows staged and off clears the warning, and a resume goes on from it", async () => {
+      const g = at(version, "fresh");
+      g.hooks.push({ method: "plugins.install", nth: 1, refuseAfter: committedError(null) });
+      const ctx = contextFor(g);
+      expect(await new PluginInstaller(ctx).install(PIN)).toMatchObject({
+        stop: "refused",
+        mayBeRunning: false,
+      });
+      expect(ctx.records.get(ID)).toMatchObject({ pending: 3 });
+      expect(await new PluginInstaller(ctx).resume(PIN)).toEqual({ kind: "enabled" });
+      expect(g.calls.filter((c) => c.method === "plugins.install")).toHaveLength(1);
+    });
+
+    // 8. The last confirmation.
+    const ownerEdit = (gw: FakeGateway) => (gw.hash += 1);
+    it("8: a config change during the last inspect is looked at again, and a settled one is confirmed", async () => {
+      const g = at(version, "fresh");
+      g.hooks.push({ method: "plugins.inspect", nth: 3, before: ownerEdit });
+      expect(await new PluginInstaller(contextFor(g)).install(PIN)).toEqual({ kind: "enabled" });
+      expect(g.calls.filter((c) => c.method === "plugins.inspect")).toHaveLength(4);
+    });
+
+    it("8: a config that changes during both looks is never confirmed: turned off", async () => {
+      const g = at(version, "fresh");
+      g.hooks.push({ method: "plugins.inspect", nth: 3, before: ownerEdit });
+      g.hooks.push({ method: "plugins.inspect", nth: 4, before: ownerEdit });
+      expect(await new PluginInstaller(contextFor(g)).install(PIN)).toMatchObject({
+        stop: "turned-off",
+        mayBeRunning: false,
+      });
+      expect(writeLog(g).at(-1)).toBe(DISABLE);
+      expect(g.loaded).toBe(false);
+    });
+
+    // 9. Take it off with an enable unresolved.
+    it.each([
+      ["an enable whose reply was lost", { step: 6, pending: 7 }],
+      ["a turn-off not yet seen applied", { step: 7, turningOff: true }],
+    ])("9: Take it off after %s turns it off first, even while bots are busy", async (_, at) => {
+      const g = FakeGateway.at(version, "on");
+      gateways.push(g);
+      g.busy = true;
+      const ctx = withRecord(g, record(at));
+      const outcome = await new PluginInstaller(ctx).takeOff(PIN);
+      // The grant's removal still waits for the bots, and the record stays for it.
+      expect(outcome).toMatchObject({ kind: "stopped", stop: "bots-busy", mayBeRunning: false });
+      expect(writeLog(g)).toEqual([DISABLE]);
+      expect(g.loaded).toBe(false);
+      expect(ctx.records.get(ID)).toMatchObject({ takingOff: true });
+    });
+
+    // 10. Take it off while another attempt starts.
+    it("10: an install pressed while Take it off saves its mark is cancelled, never run to the end first", async () => {
+      const g = at(version, "fresh");
+      const ctx = contextFor(g);
+      const engine = new PluginInstaller(ctx);
+      const off = engine.takeOff(PIN);
+      // Pressed in the same moment: Take it off is still loading its record.
+      const install = engine.install(PIN);
+      expect(await install).toMatchObject({ kind: "stopped", stop: "cancelled" });
+      expect(await off).toEqual({ kind: "nothing-installed" });
+      expect(g.writes()).toEqual([]);
+      expect(ctx.records.get(ID) ?? null).toBeNull();
+    });
+
+    // 11. Write permission after the idle wait.
+    it("11: a host that withdraws write permission during the turn-off's idle wait sends no disable", async () => {
+      const g = at(version, "on");
+      let admin = true;
+      // Take it off's first read finds the bots idle. The turn-off's own wait then finds them busy,
+      // and while it waits they finish and the host withdraws its permission.
+      g.hooks.push({ method: "sessions.list", nth: 2, before: (gw) => (gw.busy = true) });
+      g.hooks.push({
+        method: "sessions.list",
+        nth: 3,
+        before: (gw) => ((gw.busy = false), (admin = false)),
+      });
+      const ctx = contextFor(g, { admin: () => admin });
+      expect(await new PluginInstaller(ctx).takeOff(PIN)).toMatchObject({ kind: "stopped" });
+      expect(g.writes()).toEqual([]);
+      expect(g.loaded).toBe(true);
+      expect(ctx.records.get(ID)).toMatchObject({ takingOff: true });
+    });
+
+    // The enable and its check (a later review comment on #1401).
+    it.each([
+      ["on an OpenClaw version the pin has no digest for", { serverVersion: "2026.9.1" }],
+      [
+        "without the app's tarball",
+        {
+          artifact: async () => {
+            throw new Error("the tarball is gone");
+          },
+        },
+      ],
+    ])(
+      "an unconfirmed enable resumed %s is turned off before that check stops it",
+      async (_, options) => {
+        const g = FakeGateway.at(version, "on");
+        gateways.push(g);
+        const ctx = withRecord(
+          g,
+          record({ step: 6, pending: 7, configHash: g.configHash }),
+          options,
+        );
+        const outcome = await new PluginInstaller(ctx).resume(PIN);
+        expect(outcome).toMatchObject({ kind: "stopped", mayBeRunning: false });
+        expect(writeLog(g)).toEqual([DISABLE]);
+        expect(g.loaded).toBe(false);
+        expect(ctx.records.get(ID) ?? null).toBeNull();
+      },
+    );
+
+    it("4: this pin's own Update at step 1 is left for the person's press when settling", async () => {
+      const g = at(version, "older-on");
+      const ctx = withRecord(g, record({ mode: "update", step: 1 }));
+      expect(await new PluginInstaller(ctx).settle(PIN)).toBeNull();
+      expect(g.writes()).toEqual([]);
+      expect(ctx.records.get(ID)).toMatchObject({ mode: "update", step: 1 });
     });
   });
 

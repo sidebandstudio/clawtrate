@@ -97,6 +97,8 @@ export function TableView({
   /** The sides the table can still be scrolled toward: each has a fade, so a cut column reads as more. */
   const [more, setMore] = useState({ left: false, right: false });
   const dragging = useRef(false);
+  /** An Escape press that cleared the range: while it is held, its repeats are the table's too. */
+  const escaping = useRef(false);
   // Each row keeps its place in the file, which keys it.
   const shown = useMemo(() => {
     const place = new Map(body.map((cells, at) => [cells, at]));
@@ -259,8 +261,9 @@ export function TableView({
   // At the bound, the sentence that says so, for the range it was said for: any other range,
   // however it was made, drops it.
   const [askNote, setAskNote] = useState<{ range: CellRange; words: string } | null>(null);
+  /** Whether the range made a passage to quote: blank cells under blank headings make none. */
   const askRange = () => {
-    if (!range || !askCells) return;
+    if (!range || !askCells) return false;
     const quote = cellsQuote({
       title: askCells.title,
       sheet,
@@ -270,10 +273,11 @@ export function TableView({
       filtered: query !== "",
       sorted: sort !== null,
     });
-    if (!quote) return;
+    if (!quote) return false;
     const result = askCells.ask(quote);
     if (result === "full") setAskNote({ range, words: ASK_WORDS.full });
     else if (result === "added") select(null);
+    return true;
   };
   const copyMarkdown = () => {
     if (tooManyCells(shownRows.length + 1, width)) return setSaid(TOO_MANY_CELLS);
@@ -300,10 +304,9 @@ export function TableView({
       return;
     }
     if (command && !event.altKey && !event.shiftKey && key.toLowerCase() === "l") {
-      if (!range || !askCells) return;
-      // Here it quotes the cells, before the window's ⌘L would paste a text selection.
-      event.preventDefault();
-      askRange();
+      // Here it quotes the cells, before the window's ⌘L would paste a text selection. A range
+      // with nothing to quote leaves the key to the reader (`ask-about-this.tsx`).
+      if (askRange()) event.preventDefault();
       return;
     }
     if (command && !event.altKey && !event.shiftKey && key.toLowerCase() === "c") {
@@ -313,9 +316,18 @@ export function TableView({
       return;
     }
     if (key === "Escape") {
+      // A held Escape that cleared the range repeats on the cell: those repeats go no further
+      // (no Back, no window given back) until it is let go and pressed again.
+      if (event.repeat && escaping.current) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      escaping.current = false;
       if (!range) return;
       event.preventDefault();
       event.stopPropagation();
+      escaping.current = true;
       select(null);
       return;
     }
@@ -513,6 +525,9 @@ export function TableView({
               aria-multiselectable="true"
               aria-label={name}
               onKeyDown={onKeyDown}
+              onKeyUp={(event) => {
+                if (event.key === "Escape") escaping.current = false;
+              }}
               data-selecting={range !== null || undefined}
             >
               <thead>
@@ -580,7 +595,21 @@ export function TableView({
         {range && (
           <div className="table-selection" data-testid="table-selection" ref={barRef}>
             <span>{sizeWords}</span>
-            <button type="button" className="button" onClick={copyRange}>
+            <button
+              type="button"
+              className="button"
+              onClick={copyRange}
+              onKeyDown={(event) => {
+                // Escape here ends the range, as in the table, with focus back on the active cell;
+                // the reader's own Escape waits for the next press.
+                if (event.key !== "Escape") return;
+                event.preventDefault();
+                event.stopPropagation();
+                escaping.current = true;
+                select(null);
+                moveTo(here);
+              }}
+            >
               Copy cells
             </button>
             {askCells && (

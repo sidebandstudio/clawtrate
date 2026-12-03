@@ -121,6 +121,7 @@ import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { BackButton, HEADER_FONT_SCALE_LIMIT, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
 import { RunLine, StopNote, TurnError, type EndingEnv } from "../components/RunEnd.tsx";
+import { ThoughtLine } from "../components/ThoughtLine.tsx";
 import { Button, Txt } from "../components/ui.tsx";
 import { useGatewayRead, useOpenedOn } from "../gateway-read.ts";
 import { generationOf } from "../host/secrets.ts";
@@ -180,6 +181,17 @@ function redactRow(
       text: redact(row.text),
       reason: row.reason && redact(row.reason),
       files: row.files.map((file) => ({ ...file, fileName: redact(file.fileName) })),
+    };
+  if (row.kind === "thought")
+    return {
+      ...row,
+      thought: {
+        ...row.thought,
+        segments: row.thought.segments.map((segment) => ({
+          ...segment,
+          text: excerpt(segment.text),
+        })),
+      },
     };
   // An action's calls, scrubbed before anything reads them, and its words read from them.
   if (row.kind === "action") return scrubAction(row, ctx, redact);
@@ -415,6 +427,8 @@ function RowView({
   const toggled = (open: boolean) => onEventDisclosureChange?.(rowKey(row), open, null, true);
   const ringed = ring && <Ring {...ring} />;
   switch (row.kind) {
+    case "thought":
+      return cards ? <ThoughtLine row={row} cards={cards} onToggle={toggled} /> : null;
     case "stamp":
       return (
         <Txt
@@ -774,6 +788,7 @@ export function Chat({
   bot,
   task,
   now,
+  showThinking = false,
   onBack,
   onRead,
   autoFocus = false,
@@ -790,6 +805,7 @@ export function Chat({
   bot: Bot;
   task: Task;
   now: number;
+  showThinking?: boolean;
   onBack: () => void;
   /** The task has been read as of what it now shows. */
   onRead: (task: Task) => void;
@@ -1004,6 +1020,11 @@ export function Chat({
     ? withQuestions(
         withOutgoing(
           chatRows(task, transcript, bot.name, now, fresh, redact, {
+            showThinking:
+              showThinking &&
+              files !== undefined &&
+              !elsewhere(files.drawnOn, opened) &&
+              !elsewhere(opened, gatewayStamp(state.connection)),
             writes: sends,
             bots: state.bots,
             modelChanges: visibleChanges,
@@ -1519,7 +1540,9 @@ export function Chat({
                       : !obscured && onScreen.has(rowKey(row)),
                     files?.drawnOn,
                     files?.canLoad,
-                    row.kind === "action" ? cards?.drawn : actions.env?.drawn,
+                    row.kind === "action" || row.kind === "thought"
+                      ? cards?.drawn
+                      : actions.env?.drawn,
                     row.kind === "user" &&
                       row.replyTo?.text === null &&
                       actions.threads.get(row.replyTo.id)?.parent[0]?.item,
