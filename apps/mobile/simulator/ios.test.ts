@@ -6131,6 +6131,11 @@ describe("the iOS app", () => {
         ...openBotTasks("pip"),
         waitFor({ id: `task-${lit(key)}` }, 60_000),
         tap({ id: `task-${lit(key)}` }),
+        // History can arrive after the chat opens. Start the search above the card, even if
+        // the phone is already showing the later route note at the bottom.
+        waitFor({ id: "turn-bot" }, 60_000),
+        scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+        still,
         scrollTo(card, "DOWN", TRANSCRIPT_SCROLL_MS),
         still,
         see({ id: "jump-to-latest" }),
@@ -6139,9 +6144,10 @@ describe("the iOS app", () => {
       // The user's directive above the toggle and Pip's final answer below it are transcript
       // anchors. Maestro reads their bounds in screen points, including any scroll offset.
       const box = (shown: Awaited<ReturnType<typeof layout>>, id: string) => {
-        const boxes = shown.get(id) ?? [];
-        expect(boxes, id).toHaveLength(1);
-        return boxes[0]!;
+        // iOS can expose both a paragraph and its nested text with the same label and frame.
+        const first = shown.get(id)?.[0];
+        expect(first, id).toBeDefined();
+        return first!;
       };
       const answer = "Marlow replied:";
       const closed = await layout(answer);
