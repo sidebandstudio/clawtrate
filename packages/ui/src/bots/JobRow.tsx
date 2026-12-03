@@ -129,7 +129,10 @@ export function JobRow({
               {shown ? (value ?? NOT_SET_YET) : ""}
             </span>
           )}
-          {offer && scope && shown && value !== null && !editing && (
+        </dd>
+        {/* Its own line under the job, so Ask and Not now sit side by side. */}
+        {offer && scope && shown && value !== null && !editing && (
+          <dd className="b-job-offer-row">
             <SetupOffer
               bot={bot}
               state={offer}
@@ -140,8 +143,8 @@ export function JobRow({
               }}
               onDecline={() => declineSetup(scope, bot.id)}
             />
-          )}
-        </dd>
+          </dd>
+        )}
       </div>
     </dl>
   );
