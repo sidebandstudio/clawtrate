@@ -252,6 +252,14 @@ import type {
 import { externalChannelOf } from "./channels.ts";
 import { isOtherToolSession } from "./origins.ts";
 import {
+  connectT3Code,
+  disconnectT3Code,
+  loadT3Code,
+  type T3CodeView,
+  type T3Gateway,
+  type T3Outcome,
+} from "./t3-code.ts";
+import {
   asRecord,
   botIdFromSessionKey,
   rowBotOf,
@@ -9757,6 +9765,33 @@ export class ClawtrateClient {
   ): Promise<{ workspace: string | null; asTyped: boolean }> {
     // The bot list carries no workspace: nothing else is read, so no late list can replace a newer one.
     return this.machines.setWorkspace(botId, path);
+  }
+
+  // T3 Code on the gateway (`t3-code.ts`; bots.md section 16) --------------------------------
+
+  /** What T3 Code is on the gateway, read now, never kept. Only the gateway talks to T3 Code. */
+  readT3Code(): Promise<T3CodeView> {
+    return loadT3Code((method, params) => this.request(method, params));
+  }
+
+  /** Connect T3 Code at the address the person gave: one patch, read back until applied. */
+  connectT3Code(address: string): Promise<T3Outcome> {
+    return connectT3Code(this.t3Gateway("Connecting T3 Code"), address);
+  }
+
+  /** Take out exactly what connecting wrote, read back until applied. */
+  disconnectT3Code(): Promise<T3Outcome> {
+    return disconnectT3Code(this.t3Gateway("Disconnecting T3 Code"));
+  }
+
+  private t3Gateway(what: string): T3Gateway {
+    if (this.options.readOnly) throw new Error("This host only reads; it changes nothing.");
+    if (!this.holds(ADMIN_SCOPE) || !this.state.connection.scopes.includes(ADMIN_SCOPE))
+      throw new Error(`${what} needs admin access.`);
+    return {
+      request: (method, params) => this.request(method, params),
+      answered: (error) => error instanceof GatewayProtocolRequestError,
+    };
   }
 
   /** `owner` names the viewer that asked: once it is withdrawn, the write read first is not sent. */

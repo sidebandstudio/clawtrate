@@ -209,6 +209,10 @@ import { MAX_JUDGED_RUNS, MAX_NEW_BOT_LINES, type NewBotLine } from "./bot-reque
  * no control character left to escape (`cleanJob`), quoted.
  */
 export const MAX_NEW_BOT_JOB_CHARS = 1_024;
+/** The address a person gives to connect T3 Code to the gateway (`t3-code.ts`); never kept in state. */
+export const MAX_T3_ADDRESS_CHARS = 2_048;
+/** The bots one T3 Code connect or disconnect writes a deny for (`t3-code.ts`); with more, none. */
+export const MAX_T3_BOTS = 256;
 import type {
   Bot,
   ClawtrateState,
