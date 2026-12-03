@@ -753,15 +753,22 @@ describe("moving bots on Home", () => {
     },
   );
 
+  const editOrder = async (drawn: Drawn) => {
+    await press(one(drawn, "home-sort"));
+    const sheet = native.sheets.at(-1)!;
+    await choose(sheet, "Edit order");
+    return sheet;
+  };
+  const adjust = (drawn: Drawn, id: string, actionName: "increment" | "decrement") =>
+    act(async () =>
+      one(drawn, `order-handle-${id}`).props.onAccessibilityAction({ nativeEvent: { actionName } }),
+    );
+
   it("F-417: Home's Sort opens Edit order and Done keeps the handle's move alongside another device's change", async () => {
     const made = await phone({ prefs: { order: ["otto", "pip"] } });
     const drawn = await draw(made.client);
-    await press(one(drawn, "home-sort"));
-    await choose(native.sheets.at(-1)!, "Edit order");
-    const handle = one(drawn, "order-handle-pip");
-    await act(async () =>
-      handle.props.onAccessibilityAction({ nativeEvent: { actionName: "decrement" } }),
-    );
+    await editOrder(drawn);
+    await adjust(drawn, "pip", "decrement");
     expect(prefsSet(made)).toHaveLength(0);
     const set = made.gateway.handlers["users.prefs.set"]!;
     made.gateway.handlers["users.prefs.set"] = (params) => {
@@ -774,6 +781,62 @@ describe("moving bots on Home", () => {
     expect(where(drawn).rows).toEqual(["pip", "otto"]);
     expect(made.kept.prefs).toMatchObject({ order: ["pip", "otto"], hidden: ["main"], rev: 2 });
     expect(prefsSet(made)).toHaveLength(2);
+  });
+
+  it("F-417: an edited section stays intact when another device pins one of its bots before Done", async () => {
+    const made = await phone({
+      prefs: { sections: [{ name: "Planning", bots: ["pip", "otto"] }] },
+    });
+    const drawn = await draw(made.client);
+    await editOrder(drawn);
+    await adjust(drawn, "pip", "decrement");
+    const remote = {
+      sections: [{ name: "Planning", bots: ["otto", "pip"] }],
+      pins: ["pip"],
+      rev: 1,
+    };
+    changedElsewhere(made, remote);
+    await settle(() => where(drawn).pinned.includes("pip"));
+    await press(one(drawn, "order-done"));
+    await settle(() => has(drawn, "task-notice-text"));
+    expect(textOf(one(drawn, "task-notice-text"))).toContain(W.changed);
+    expect(made.kept.prefs).toEqual(remote);
+    expect(prefsSet(made)).toEqual([]);
+  });
+
+  it("F-417: Cancel discards a draft and device-only Done keeps the new order for the next launch", async () => {
+    const made = await phone({ identity: false });
+    const store = settings();
+    const local = createArrangements(store);
+    const drawn = await draw(made.client, local);
+    expect((await editOrder(drawn)).options.message).toBe("This device only");
+    await adjust(drawn, "otto", "increment");
+    await press(button(drawn, "Cancel"));
+    expect(where(drawn).rows).toEqual(["otto", "pip"]);
+    expect(local.get("gateway-a")).toBeNull();
+    await editOrder(drawn);
+    await adjust(drawn, "otto", "increment");
+    await press(one(drawn, "order-done"));
+    const relaunched = await draw(made.client, createArrangements(store));
+    expect(where(relaunched).rows).toEqual(["pip", "otto"]);
+    expect(prefsSet(made)).toEqual([]);
+  });
+
+  it("F-417: a handle drops a vanished bot from the order and keeps an unrelated order added during a conflict", async () => {
+    const made = await phone({ prefs: { order: ["otto", "gone", "pip"] } });
+    const drawn = await draw(made.client);
+    await editOrder(drawn);
+    await adjust(drawn, "otto", "increment");
+    // A bot newly listed on the other device was never shown as gone here.
+    const set = made.gateway.handlers["users.prefs.set"]!;
+    made.gateway.handlers["users.prefs.set"] = (params) => {
+      made.gateway.handlers["users.prefs.set"] = set;
+      made.kept.prefs = { order: ["otto", "gone", "pip", "new"], rev: 1 };
+      return set(params);
+    };
+    await press(one(drawn, "order-done"));
+    await settle(() => made.client.state.sidebar?.prefs?.rev === 2);
+    expect(made.kept.prefs).toMatchObject({ order: ["pip", "otto", "new"] });
   });
 
   it("F-624: a VoiceOver move retries a conflict without losing another device's changes", async () => {
@@ -808,6 +871,7 @@ describe("moving bots on Home", () => {
     });
     const drawn = await draw(made.client);
     expect(where(drawn).rows).toEqual(["pip", "otto"]);
+    expect(has(drawn, "home-sort")).toBe(false);
     expect((await hold(drawn, "bot-pip"))!.options.options).toEqual(["Profile", "Cancel"]);
     expect(one(drawn, "bot-pip").props.accessibilityActions).toEqual([
       { name: "profile", label: "Profile" },

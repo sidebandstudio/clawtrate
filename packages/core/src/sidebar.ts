@@ -82,7 +82,7 @@ export type SidebarOrderGroup = {
 
 /** One change to the arrangement, applied to whatever the gateway holds. */
 export type SidebarChange =
-  | { op: "edit-order"; groups: SidebarOrderGroup[]; shown: string[] }
+  | { op: "edit-order"; groups: SidebarOrderGroup[]; shown: string[]; removed: string[] }
   | { op: "pin"; botId: string; pinned: boolean }
   | { op: "hide"; botId: string; hidden: boolean }
   /**
@@ -242,7 +242,8 @@ export function applySidebarChange(prefs: SidebarPrefs, change: SidebarChange): 
       for (const { section, from, to } of change.groups) {
         const pinned = section === undefined;
         const members = new Set(from);
-        const list = pinned ? pins : [...new Set([...order, ...change.shown])];
+        const stored = pinned ? pins : [...new Set([...order, ...change.shown])];
+        const list = stored.filter((id) => !change.removed.includes(id));
         const current = list.filter((id) => members.has(id));
         const sameGroup = (id: string) =>
           !prefs.hidden.includes(id) &&
