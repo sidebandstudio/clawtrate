@@ -1,9 +1,10 @@
 // T3 Code in Settings › Gateway (docs/design/bots.md section 16) against the accounts instance's
-// real gateway, on whichever OpenClaw version it runs: Connect writes the one server entry and a
-// deny beside each bot's own and reads them back; Disconnect takes out exactly that; a server
-// entry Clawtrate didn't write is left alone; the gateway's sign-in refuses Clawtrate's own
-// connection and is on the gateway's own page; and nothing goes to T3 Code's address. The address
-// is on a reserved domain that never resolves. No real T3 Code is involved.
+// real gateway, on whichever OpenClaw version it runs: Connect writes the one server entry,
+// switched off, and keeps its receipt on the gateway (a reload still shows it as Clawtrate's);
+// no bot's settings change and the gateway offers no bot its tools or its sign-in; Disconnect
+// takes out exactly that entry; an entry Clawtrate didn't write, one of exactly its shape
+// included, is left alone; and nothing goes to T3 Code's address. The address is on a reserved
+// domain that never resolves. No real T3 Code is involved.
 import { expect, type Page } from "@playwright/test";
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -20,6 +21,7 @@ const INSTANCE = ACCOUNTS;
 const STATIC = process.env.CLAWTRATE_E2E_STATIC!;
 const ADDRESS = "https://code.example.invalid/mcp";
 const ENTRY = {
+  enabled: false,
   url: ADDRESS,
   transport: "streamable-http",
   auth: "oauth",
@@ -126,22 +128,17 @@ test.afterAll(async () => {
   try {
     if (admin) {
       const now = await read();
-      if (now.config.mcp?.servers?.t3code !== undefined) {
-        const entries: Record<string, unknown> = {};
-        const replacePaths: string[] = [];
-        for (const bot of bots) {
-          const deny = now.config.agents?.entries?.[bot]?.tools?.deny;
-          if (!deny?.includes("t3code__*")) continue;
-          const kept = deny.filter((each) => each !== "t3code__*");
-          entries[bot] = { tools: { deny: kept.length > 0 ? kept : null } };
-          if (kept.length > 0) replacePaths.push(`agents.entries.${bot}.tools.deny`);
-        }
+      const entry = now.config.mcp?.servers?.t3code as
+        { toolFilter?: { include?: unknown } } | undefined;
+      if (entry !== undefined)
+        // As the gateway asks of a write that removes array entries: each such array named.
         await admin.request("config.patch", {
-          raw: JSON.stringify({ mcp: { servers: { t3code: null } }, agents: { entries } }),
+          raw: JSON.stringify({ mcp: { servers: { t3code: null } } }),
           baseHash: now.hash,
-          ...(replacePaths.length > 0 ? { replacePaths } : {}),
+          ...(Array.isArray(entry.toolFilter?.include)
+            ? { replacePaths: ["mcp.servers.t3code.toolFilter.include"] }
+            : {}),
         });
-      }
     }
   } finally {
     await admin?.close();
@@ -153,47 +150,58 @@ test.afterAll(async () => {
   }
 });
 
-test("F-482 F-487: Connect writes the one server entry and a deny beside each bot's own, read back from the gateway", async () => {
+test("F-482 F-487: Connect writes the one server entry, switched off, and nothing else; a reload still shows it as Clawtrate's", async () => {
   const part = await t3Part();
   await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
   await part.getByRole("textbox", { name: /MCP URL/ }).fill(ADDRESS);
   await part.getByRole("button", { name: "Connect" }).click();
-  await expect(part.getByTestId("t3-state")).toHaveText("Waiting for approval", {
-    timeout: 30_000,
-  });
+  await expect(part.getByTestId("t3-state")).toHaveText("Saved", { timeout: 30_000 });
   await expect(part.getByTestId("t3-url")).toHaveText(ADDRESS);
+  await expect(part.getByTestId("t3-line")).toHaveText(
+    "T3 Code's address is saved on the gateway.",
+  );
   const after = (await read()).config;
   expect(after.mcp?.servers).toEqual({ ...before.mcp?.servers, t3code: ENTRY });
-  expect(denies(after)).toEqual(
-    Object.fromEntries(
-      Object.entries(denies(before)).map(([bot, deny]) => [bot, [...(deny ?? []), "t3code__*"]]),
-    ),
-  );
+  // No bot's settings change.
+  expect(denies(after)).toEqual(denies(before));
+  expect(after.agents?.entries).toEqual(before.agents?.entries);
+  // Its receipt is on the gateway: read again from there, it is still Clawtrate's.
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await expect(page.getByTestId("bot").first()).toBeVisible({ timeout: 30_000 });
+  const again = await t3Part();
+  await expect(again.getByTestId("t3-state")).toHaveText("Saved");
+  await expect(again.getByRole("button", { name: "Disconnect T3 Code" })).toBeVisible();
   await page.keyboard.press("Escape");
 });
 
-test("F-482: the gateway's sign-in refuses Clawtrate's own connection, and is on the gateway's own page", async () => {
-  // The app's connection has no browser origin: the gateway says to sign in from its own page.
+test("F-487: switched off, the gateway offers no bot its tools and no sign-in to it", async () => {
+  // The gateway's own sign-in doesn't take a switched-off server, on either version.
   await expect(
     admin.request("mcp.authLogin", { sessionId: randomUUID(), serverName: "t3code" }),
-  ).rejects.toThrow(/Open Settings on this Gateway to sign in/);
+  ).rejects.toThrow(/cannot use operator browser sign-in/);
+  // Every bot's main conversation that the gateway reads tools for: none lists T3 Code's.
+  let read = 0;
+  for (const bot of bots) {
+    const tools = await admin
+      .request("tools.effective", { sessionKey: `agent:${bot}:main` })
+      .catch(() => null);
+    if (tools === null) continue;
+    read += 1;
+    expect(JSON.stringify(tools)).not.toContain("t3code");
+  }
+  expect(read).toBeGreaterThan(0);
   const part = await t3Part();
-  const link = part.getByRole("link", { name: "Sign in on the gateway's page" });
-  const href = (await link.getAttribute("href"))!;
-  expect(new URL(href).pathname).toBe("/settings/mcp");
-  // The gateway serves its page there.
-  const answer = await fetch(href);
-  expect(answer.status).toBe(200);
-  expect(answer.headers.get("content-type") ?? "").toMatch(/text\/html/);
+  await expect(part.getByRole("link")).toHaveCount(0);
   await page.keyboard.press("Escape");
 });
 
-test("F-482: Disconnect takes out exactly what Connect wrote, and says so from a read-back", async () => {
+test("F-482: Disconnect takes out exactly the entry Connect wrote, and says so from a read-back", async () => {
   const part = await t3Part();
   await part.getByRole("button", { name: "Disconnect T3 Code" }).click();
   await expect(part.getByTestId("t3-state")).toHaveText("Not connected", { timeout: 30_000 });
   await expect(part.getByTestId("t3-line")).toHaveText(
-    "T3 Code is disconnected from the gateway. · Undo",
+    "T3 Code's address is taken off the gateway.",
   );
   const after = (await read()).config;
   expect(after.mcp?.servers ?? {}).toEqual(before.mcp?.servers ?? {});
@@ -201,8 +209,9 @@ test("F-482: Disconnect takes out exactly what Connect wrote, and says so from a
   await page.keyboard.press("Escape");
 });
 
-test("F-482: a T3 Code server entry Clawtrate didn't write is shown as it is and left alone", async () => {
-  const theirs = { url: "https://other.example.invalid/mcp", transport: "streamable-http" };
+test("F-482: a T3 Code server entry Clawtrate didn't write, one of exactly its shape included, is shown as it is and left alone", async () => {
+  // Exactly the entry Clawtrate writes, at another address, with no receipt of Clawtrate's.
+  const theirs = { ...ENTRY, url: "https://other.example.invalid/mcp" };
   const now = await read();
   await admin.request("config.patch", {
     raw: JSON.stringify({ mcp: { servers: { t3code: theirs } } }),

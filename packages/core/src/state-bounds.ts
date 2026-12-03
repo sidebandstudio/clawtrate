@@ -211,8 +211,8 @@ import { MAX_JUDGED_RUNS, MAX_NEW_BOT_LINES, type NewBotLine } from "./bot-reque
 export const MAX_NEW_BOT_JOB_CHARS = 1_024;
 /** The address a person gives to connect T3 Code to the gateway (`t3-code.ts`); never kept in state. */
 export const MAX_T3_ADDRESS_CHARS = 2_048;
-/** The bots one T3 Code connect or disconnect writes a deny for (`t3-code.ts`); with more, none. */
-export const MAX_T3_BOTS = 256;
+/** The settings' hash Clawtrate's T3 Code receipt holds (`t3-code.ts`); a longer one is no receipt. */
+export const MAX_T3_HASH_CHARS = 256;
 import type {
   Bot,
   ClawtrateState,

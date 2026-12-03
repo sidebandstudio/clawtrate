@@ -1,7 +1,7 @@
 // T3 Code in Settings › Gateway (docs/design/bots.md section 16), in the fixture: not connected,
-// waiting for the person's approval on T3 Code's page, and connected (a T3 Code call through the
-// gateway's T3 Code server worked); what a write that can't go ahead says; and that nothing goes
-// to T3 Code's address. Dark at 1440 px and phone width, and light once. Every value is made up.
+// and its address saved on the gateway with the server switched off; what a write that can't go
+// ahead says; and that nothing goes to T3 Code's address. Dark at 1440 px and phone width, and
+// light once. Every value is made up.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
@@ -32,8 +32,7 @@ const sent = (page: Page, types: string[]) =>
 
 const PICTURES = [
   { name: "none", query: ADMIN, state: "Not connected" },
-  { name: "waiting", query: `${ADMIN}&t3=waiting`, state: "Waiting for approval" },
-  { name: "connected", query: `scene=t3-call-made&access=admin&t3=waiting`, state: "Connected" },
+  { name: "saved", query: `${ADMIN}&t3=saved`, state: "Saved" },
 ];
 
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
@@ -73,7 +72,7 @@ test.describe("behaviour", () => {
     ),
   );
 
-  test("F-482: connecting asks for T3 Code's MCP URL, refuses one the gateway can't use and keeps focus, then waits for approval with Undo", async ({
+  test("F-482: connecting asks for T3 Code's MCP URL, refuses one the gateway can't use or that could carry a secret and keeps focus, then saves it switched off", async ({
     page,
   }) => {
     await openFixture(page, ADMIN, "dark");
@@ -88,6 +87,18 @@ test.describe("behaviour", () => {
         "Use an https address, or http on the gateway's own machine.",
       ],
       ["ftp://code.example.net", "That isn't an address the gateway can use."],
+      [
+        "https://code.example.net/mcp?access_token=MADE-UP",
+        "Use the address alone, with no name, password, ? or #.",
+      ],
+      [
+        "https://code.example.net/mcp#part",
+        "Use the address alone, with no name, password, ? or #.",
+      ],
+      [
+        "https://someone:made-up@code.example.net/mcp",
+        "Use the address alone, with no name, password, ? or #.",
+      ],
     ] as const) {
       await field.fill(address);
       await connect.click();
@@ -98,26 +109,30 @@ test.describe("behaviour", () => {
     expect(await sent(page, ["connectT3Code"])).toEqual([]);
     await field.fill(ADDRESS);
     await field.press("Enter");
-    await expect(part.getByTestId("t3-state")).toHaveText("Waiting for approval");
+    await expect(part.getByTestId("t3-state")).toHaveText("Saved");
     await expect(part.getByTestId("t3-url")).toHaveText(ADDRESS);
     await expect(part.getByTestId("t3-line")).toHaveText(
-      "T3 Code is connected to the gateway. · Undo",
+      "T3 Code's address is saved on the gateway.",
     );
-    await expect(part.getByTestId("t3-signin")).toContainText(
-      "Waiting for your approval on T3 Code's page.",
+    await expect(part.getByTestId("t3-saved")).toContainText(
+      "Saved on the gateway and switched off. No bot can use T3 Code yet.",
     );
-    expect(await sent(page, ["connectT3Code"])).toEqual([
-      { type: "connectT3Code", address: ADDRESS },
-    ]);
-    // Undo takes out what was written.
-    await part.getByRole("button", { name: "Undo" }).click();
+    // No Undo: Disconnect is the way back.
+    await expect(part.getByRole("button", { name: "Undo" })).toHaveCount(0);
+    const [connected] = await sent(page, ["connectT3Code"]);
+    expect(connected).toMatchObject({ type: "connectT3Code", address: ADDRESS });
+    expect((connected as unknown as { stamp: unknown }).stamp).toMatchObject({
+      gatewayId: expect.any(String),
+      target: expect.any(Number),
+    });
+    await part.getByRole("button", { name: "Disconnect T3 Code" }).click();
     await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
     await expect(part.getByTestId("t3-line")).toHaveText(
-      "T3 Code is disconnected from the gateway. · Undo",
+      "T3 Code's address is taken off the gateway.",
     );
   });
 
-  test("F-482 F-138: the sign-in is the gateway's own page, opened only when pressed; nothing goes to T3 Code's address", async ({
+  test("F-482 F-138: no sign-in is offered while the server is switched off, and nothing goes to T3 Code's address", async ({
     page,
     context,
   }) => {
@@ -125,17 +140,26 @@ test.describe("behaviour", () => {
     context.on("request", (request) => {
       if (!request.url().startsWith("http://127.0.0.1:")) outbound.push(request.url());
     });
-    await openFixture(page, `${ADMIN}&t3=waiting`, "dark");
+    await openFixture(page, `${ADMIN}&t3=saved`, "dark");
     const part = await t3Part(page);
-    const signIn = part.getByRole("link", { name: "Sign in on the gateway's page" });
-    const href = await signIn.getAttribute("href");
-    expect(href).toMatch(/^https?:\/\/[^/]+\/settings\/mcp$/);
+    await expect(part.getByRole("link")).toHaveCount(0);
     await part.getByRole("button", { name: "Disconnect T3 Code" }).click();
     await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
     await part.getByRole("textbox", { name: /MCP URL/ }).fill(ADDRESS);
     await part.getByRole("button", { name: "Connect" }).click();
-    await expect(part.getByTestId("t3-state")).toHaveText("Waiting for approval");
+    await expect(part.getByTestId("t3-state")).toHaveText("Saved");
     expect(outbound.filter((url) => url.includes("code.example.net"))).toEqual([]);
+  });
+
+  test("F-482: a connection that keeps no preferences on the gateway can't connect, and says so", async ({
+    page,
+  }) => {
+    await openFixture(page, `${ADMIN}&t3=noprefs`, "dark");
+    const part = await t3Part(page);
+    await expect(part.getByTestId("t3-no-receipts")).toHaveText(
+      "This connection keeps no preferences on the gateway, so Clawtrate can't connect T3 Code from here.",
+    );
+    await expect(part.getByRole("button", { name: "Connect" })).toBeDisabled();
   });
 
   test("F-482: a T3 Code server Clawtrate didn't add is shown as it is and left alone", async ({
@@ -167,13 +191,12 @@ test.describe("behaviour", () => {
     expect(await sent(page, ["connectT3Code"])).toHaveLength(1);
   });
 
-  test("F-482: with reload off, a saved write isn't connected until the gateway applies it", async ({
+  test("F-482: with reload off, a saved write isn't shown as saved until the gateway applies it", async ({
     page,
   }) => {
-    await openFixture(page, `${ADMIN}&t3=saved`, "dark");
+    await openFixture(page, `${ADMIN}&t3=unapplied`, "dark");
     const part = await t3Part(page);
     await expect(part.getByTestId("t3-state")).toHaveText("Saved, not applied yet");
-    await expect(part.getByRole("link", { name: "Sign in on the gateway's page" })).toHaveCount(0);
     await expect(part.getByRole("button", { name: "Read again" })).toBeVisible();
   });
 

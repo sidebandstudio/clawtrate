@@ -1,35 +1,37 @@
-// Connecting T3 Code to the gateway (docs/design/bots.md section 16). Only the gateway talks to T3
-// Code: Clawtrate writes one tool server entry to the gateway's settings and, in the same
-// `config.patch`, a deny of that server's tools beside each bot's own denies, so no bot gets T3
-// Code's tools by connecting it. It never fetches the address, and keeps no T3 Code credential: the
-// gateway signs in to T3 Code itself, and the person approves it on T3 Code's page.
+// T3 Code's address on the gateway (docs/design/bots.md section 16). Only the gateway talks to T3
+// Code: Clawtrate writes one tool server entry to the gateway's settings, switched off, so no bot,
+// one made later by any app included, can reach T3 Code's tools from it. It never fetches the
+// address and keeps no T3 Code credential. Which bots get T3 Code, and switching the server on with
+// them, is a later step's (#50).
 //
 // What is written is a short list of fixed things, never a filter of what was read:
-//   mcp.servers.t3code                 {url, transport: "streamable-http", auth: "oauth",
-//                                       toolFilter: {include: ["t3_thread_send"]}}
-//   agents.entries.<bot>.tools.deny    the bot's own list, as it is, and "t3code__*"
-// A `t3code` entry Clawtrate did not write is shown as it is and left alone; other servers and a
-// bot's own lists are never touched. Disconnecting removes exactly the entry and those denies.
+//   mcp.servers.t3code   {enabled: false, url, transport: "streamable-http", auth: "oauth",
+//                         toolFilter: {include: ["t3_thread_send"]}}
+// and, once the gateway has it, a receipt in the person's own preferences on the gateway
+// (`users.prefs`, `clawtrate.t3code`): the address and the settings' hash after the write. An entry
+// is Clawtrate's only with a receipt for its address; any other `t3code` entry, one of exactly
+// Clawtrate's shape included, was added outside Clawtrate: it is shown and left alone. Nothing else
+// is ever touched. Disconnecting removes exactly the entry, then the receipt.
 
-import { MAX_ERROR_JSON_CHARS, MAX_T3_ADDRESS_CHARS, MAX_T3_BOTS } from "./state-bounds.ts";
+import { MAX_ERROR_JSON_CHARS, MAX_T3_ADDRESS_CHARS, MAX_T3_HASH_CHARS } from "./state-bounds.ts";
 
 type RawRecord = Record<string, unknown>;
 const rec = (value: unknown): RawRecord =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? (value as RawRecord) : {};
 
-/** The gateway's name for T3 Code's server; its tools reach a bot as `t3code__<tool>`. */
+/** The gateway's name for T3 Code's server; its tools would reach a bot as `t3code__<tool>`. */
 export const T3_SERVER = "t3code";
-/** The deny Clawtrate adds beside each bot's own: every tool of that server. */
-export const T3_DENY = `${T3_SERVER}__*`;
-/** The only T3 Code tool the gateway lists from the server: sending to a thread. */
+/** The only T3 Code tool the gateway would list from the server: sending to a thread. */
 export const T3_INCLUDED_TOOL = "t3_thread_send";
+/** Where Clawtrate keeps its receipt, in the person's preferences on the gateway. */
+export const T3_RECEIPT_KEY = "clawtrate.t3code";
 
-export type T3AddressProblem = "empty" | "too-long" | "not-an-address" | "not-secure";
+export type T3AddressProblem = "empty" | "too-long" | "not-an-address" | "not-secure" | "not-plain";
 
 /**
  * The address as the gateway will use it, or why it can't be: `https`, or `http` only to a
- * loopback address (the gateway's own machine, as the gateway sees it). No user name or password
- * in it, and nothing after `#`. Nothing is fetched to check it.
+ * loopback address (the gateway's own machine, as the gateway sees it). Nothing that could carry a
+ * secret: no user name or password, no `?` and nothing after `#`. Nothing is fetched to check it.
  */
 export function t3Address(text: string): { url: string } | { problem: T3AddressProblem } {
   const value = text.trim();
@@ -41,8 +43,9 @@ export function t3Address(text: string): { url: string } | { problem: T3AddressP
   } catch {
     return { problem: "not-an-address" };
   }
-  if (url.username || url.password || value.includes("#") || !url.hostname)
-    return { problem: "not-an-address" };
+  if (!url.hostname) return { problem: "not-an-address" };
+  if (url.username || url.password || url.search || value.includes("?") || value.includes("#"))
+    return { problem: "not-plain" };
   // The address as the URL parser writes it; the length is checked again in that form.
   const href = url.toString();
   if (href.length > MAX_T3_ADDRESS_CHARS) return { problem: "too-long" };
@@ -58,9 +61,24 @@ function isLoopback(hostname: string): boolean {
   return parts.length === 4 && parts[0] === "127" && parts.every((part) => /^\d{1,3}$/.test(part));
 }
 
-/** The one server entry Clawtrate writes, for an address `t3Address` accepted. */
+/**
+ * An address as it may be shown: without its user name, password, query and fragment, whatever
+ * entry it comes from. Null when it isn't an address.
+ */
+export function shownAddress(value: unknown): string | null {
+  if (typeof value !== "string" || value.length > MAX_T3_ADDRESS_CHARS) return null;
+  try {
+    const url = new URL(value);
+    return `${url.protocol}//${url.host}${url.pathname}`.slice(0, MAX_T3_ADDRESS_CHARS);
+  } catch {
+    return null;
+  }
+}
+
+/** The one server entry Clawtrate writes, for an address `t3Address` accepted: switched off. */
 export function t3Entry(url: string) {
   return {
+    enabled: false,
     url,
     transport: "streamable-http",
     auth: "oauth",
@@ -68,120 +86,82 @@ export function t3Entry(url: string) {
   };
 }
 
-const isOurs = (entry: unknown): entry is ReturnType<typeof t3Entry> => {
-  const e = rec(entry);
-  return (
-    typeof e.url === "string" &&
-    "url" in t3Address(e.url) &&
-    JSON.stringify(e) === JSON.stringify(t3Entry(e.url))
-  );
-};
+/** Clawtrate's receipt for the entry it wrote: its address, and the settings' hash after it. */
+export type T3Receipt = { address: string; hash: string };
 
-const denyOf = (config: RawRecord, botId: string): unknown[] | null => {
-  const deny = rec(rec(rec(rec(rec(config.agents).entries)[botId]).tools)).deny;
-  return Array.isArray(deny) ? deny : null;
+/** A receipt as the preference holds it, or null when it isn't one. */
+export function readReceipt(value: unknown): T3Receipt | null {
+  const { address, hash } = rec(value);
+  if (typeof address !== "string" || !("url" in t3Address(address))) return null;
+  if (typeof hash !== "string" || hash === "" || hash.length > MAX_T3_HASH_CHARS) return null;
+  return { address, hash };
+}
+
+/** The receipt's preference as read: absent, the raw value, or no preferences for this connection. */
+type ReceiptRead = { kept: true; raw: unknown } | { kept: false };
+
+/** Whether this entry is Clawtrate's: its own shape, at the address its receipt names. */
+const isOurs = (entry: unknown, receipt: T3Receipt | null): boolean => {
+  if (!receipt || entry === undefined) return false;
+  return JSON.stringify(entry) === JSON.stringify(t3Entry(receipt.address));
 };
 
 export type T3CodeView = {
-  /** No `t3code` entry; Clawtrate's own; or one Clawtrate did not write, shown as it is. */
+  /** No `t3code` entry; Clawtrate's own (its receipt names it); or one added outside Clawtrate. */
   entry: "none" | "ours" | "theirs";
-  /** The entry's address: Clawtrate's, or the other entry's when it names one. */
+  /** The entry's address, as it may be shown (`shownAddress`). */
   url: string | null;
   /** The saved settings are the ones the running gateway applied (its applied hash). */
   applied: boolean;
-  /** With Clawtrate's entry: bots that don't deny its tools (made after it was connected). */
-  undenied: string[];
-  /**
-   * Where on the gateway's own address its page signs in to tool servers (Settings › MCP, under
-   * `gateway.controlUi.basePath`); null when the gateway serves no page.
-   */
-  signInPath: string | null;
+  /** This connection has preferences on the gateway, where the receipt is kept. */
+  receipts: boolean;
 };
 
-/** The gateway page's path for its MCP settings, from its settings; null when it serves none. */
-function signInPathOf(config: RawRecord): string | null {
-  const ui = rec(rec(config.gateway).controlUi);
-  if (ui.enabled === false) return null;
-  const base = typeof ui.basePath === "string" ? ui.basePath.trim().replace(/\/+$/, "") : "";
-  if (base !== "" && !/^\/[A-Za-z0-9._~\-/]*$/.test(base)) return null;
-  return `${base}/settings/mcp`;
-}
-
-/** What the gateway's settings (`config.get`'s answer) say of T3 Code, for these bots. */
-export function readT3Code(answer: unknown, bots: readonly string[]): T3CodeView {
+/** What the gateway's settings (`config.get`'s answer) and the receipt say of T3 Code. */
+export function readT3Code(answer: unknown, receipt: ReceiptRead): T3CodeView {
   const read = rec(answer);
-  const config = rec(read.config);
-  const entry = rec(rec(config.mcp).servers)[T3_SERVER];
-  const ours = isOurs(entry);
-  const url = rec(entry).url;
+  const entry = rec(rec(rec(read.config).mcp).servers)[T3_SERVER];
+  const held = receipt.kept ? readReceipt(receipt.raw) : null;
   return {
-    entry: entry === undefined ? "none" : ours ? "ours" : "theirs",
-    url: typeof url === "string" ? url.slice(0, MAX_T3_ADDRESS_CHARS) : null,
+    entry: entry === undefined ? "none" : isOurs(entry, held) ? "ours" : "theirs",
+    url: entry === undefined ? null : shownAddress(rec(entry).url),
     applied:
       read.configRevisionHash === undefined || read.appliedConfigHash === read.configRevisionHash,
-    undenied: ours
-      ? bots.filter((bot) => !(denyOf(config, bot) ?? []).includes(T3_DENY)).slice(0, MAX_T3_BOTS)
-      : [],
-    signInPath: signInPathOf(config),
+    receipts: receipt.kept,
   };
 }
 
 export type T3Patch = { patch: RawRecord; replacePaths: string[] };
 
-/** The patch that connects T3 Code at `url`: the entry, and the deny on each bot lacking it. */
-export function connectPatch(answer: unknown, bots: readonly string[], url: string): T3Patch {
-  const config = rec(rec(answer).config);
-  const entries: RawRecord = {};
-  for (const bot of bots) {
-    const own = denyOf(config, bot) ?? [];
-    if (own.includes(T3_DENY)) continue;
-    entries[bot] = { tools: { deny: [...own, T3_DENY] } };
-  }
-  return {
-    patch: {
-      mcp: { servers: { [T3_SERVER]: t3Entry(url) } },
-      ...(Object.keys(entries).length > 0 ? { agents: { entries } } : {}),
-    },
-    replacePaths: [],
-  };
+/** The patch that saves T3 Code's address: the one entry, switched off. */
+export function connectPatch(url: string): T3Patch {
+  return { patch: { mcp: { servers: { [T3_SERVER]: t3Entry(url) } } }, replacePaths: [] };
 }
 
 /**
- * The patch that takes out exactly what `connectPatch` wrote: the entry, and that one deny. The
- * gateway takes a write that removes array entries only when it names each such array
- * (`replacePaths`): the entry's own tool list, and each deny it shortens or removes.
+ * The patch that takes out exactly the entry. The gateway takes a write that removes array entries
+ * only when it names each such array (`replacePaths`): the entry's own tool list.
  */
-export function disconnectPatch(answer: unknown, bots: readonly string[]): T3Patch {
-  const config = rec(rec(answer).config);
-  const entries: RawRecord = {};
-  const replacePaths: string[] = [];
-  const entry = rec(rec(rec(config.mcp).servers)[T3_SERVER]);
-  if (Array.isArray(rec(entry.toolFilter).include))
-    replacePaths.push(`mcp.servers.${T3_SERVER}.toolFilter.include`);
-  for (const bot of bots) {
-    const own = denyOf(config, bot);
-    if (!own?.includes(T3_DENY)) continue;
-    const kept = own.filter((each) => each !== T3_DENY);
-    // A list that held only that deny goes as it came.
-    entries[bot] = { tools: { deny: kept.length === 0 ? null : kept } };
-    replacePaths.push(`agents.entries.${bot}.tools.deny`);
-  }
+export function disconnectPatch(): T3Patch {
   return {
-    patch: {
-      mcp: { servers: { [T3_SERVER]: null } },
-      ...(Object.keys(entries).length > 0 ? { agents: { entries } } : {}),
-    },
-    replacePaths,
+    patch: { mcp: { servers: { [T3_SERVER]: null } } },
+    replacePaths: [`mcp.servers.${T3_SERVER}.toolFilter.include`],
   };
 }
 
 export type T3Request = (method: string, params: RawRecord) => Promise<unknown>;
 
-/** How a write reaches the gateway, and how to tell its own answer from a lost one. */
+/**
+ * How a write reaches the gateway, and how to tell its own answer from a lost one. The caller
+ * binds `request` to one gateway and one connection: a request it refuses throws, and the step
+ * ends there.
+ */
 export type T3Gateway = {
   request: T3Request;
   /** The gateway answered this error (a refusal in its words); otherwise the answer was lost. */
   answered: (error: unknown) => boolean;
+  /** The caller's binding stopped the step (another gateway or connection): it ends there. */
+  stopped?: (error: unknown) => boolean;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
 };
@@ -194,58 +174,78 @@ export type T3Outcome =
   | { status: "changed"; view: T3CodeView }
   /** The write's answer was lost: what the gateway holds now, read again (null: that read failed). */
   | { status: "unsure"; view: T3CodeView | null }
+  /** The entry is saved, and Clawtrate couldn't keep its receipt: it shows as added outside. */
+  | { status: "unrecorded"; view: T3CodeView }
   | {
       status: "refused";
-      reason: "address" | "theirs" | "too-many-bots" | "nothing" | "gateway";
+      reason: "address" | "theirs" | "nothing" | "gateway" | "no-hash" | "no-receipts";
       problem?: T3AddressProblem;
       message?: string;
     };
 
-/** The bots that exist on the gateway (`agents.list`), at most `MAX_T3_BOTS`, or null past it. */
-async function botsOf(request: T3Request): Promise<string[] | null> {
-  const agents = rec(await request("agents.list", {})).agents;
-  const ids = (Array.isArray(agents) ? agents : [])
-    .map((agent) => rec(agent).id)
-    .filter((id): id is string => typeof id === "string" && id !== "");
-  const unique = [...new Set(ids)];
-  return unique.length > MAX_T3_BOTS ? null : unique;
+/** The receipt's preference now. */
+async function readReceiptPref(request: T3Request): Promise<ReceiptRead> {
+  const answer = rec(await request("users.prefs.get", { keys: [T3_RECEIPT_KEY] }));
+  if (answer.status !== "ok") return { kept: false };
+  const entries = rec(answer.entries);
+  return {
+    kept: true,
+    raw: Object.hasOwn(entries, T3_RECEIPT_KEY) ? entries[T3_RECEIPT_KEY] : null,
+  };
 }
 
 /** What T3 Code is on the gateway now. */
 export async function loadT3Code(request: T3Request): Promise<T3CodeView> {
-  const bots = (await botsOf(request)) ?? [];
-  return readT3Code(await request("config.get", {}), bots);
+  const config = await request("config.get", {});
+  return readT3Code(config, await readReceiptPref(request));
 }
 
 const STALE = /config changed since last load|base hash/i;
 const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const READ_BACK_MS = 20_000;
+const hashOf = (read: RawRecord) =>
+  typeof read.hash === "string" && read.hash.trim() !== "" ? read.hash : null;
 
 /**
- * One `config.patch` with the hash of the read it was built from, then reads until the running
- * gateway applied it. Only an applied read is "done"; a write the gateway refused because the
- * settings changed meanwhile is never sent again.
+ * One `config.patch` held to the hash of the read it was built from, then reads until the running
+ * gateway applied it, then the receipt (`record`). A read without a hash writes nothing. Only an
+ * applied read is "done"; a write the gateway refused because the settings changed meanwhile is
+ * never sent again.
  */
 async function write(
   gateway: T3Gateway,
-  build: (answer: unknown, bots: string[]) => T3Patch | T3Outcome,
+  build: (view: T3CodeView) => T3Patch | T3Outcome,
+  /** Whether a read after a lost answer shows this write taken: the entry exactly as it writes it. */
+  took: (view: T3CodeView, after: RawRecord) => boolean,
+  record: (after: RawRecord) => RawRecord,
 ): Promise<T3Outcome> {
   const { request, now = Date.now, sleep = realSleep } = gateway;
-  const bots = await botsOf(request);
-  if (bots === null) return { status: "refused", reason: "too-many-bots" };
   const before = rec(await request("config.get", {}));
-  const built = build(before, bots);
+  const receipt = await readReceiptPref(request);
+  const baseHash = hashOf(before);
+  if (baseHash === null) return { status: "refused", reason: "no-hash" };
+  if (!receipt.kept) return { status: "refused", reason: "no-receipts" };
+  const built = build(readT3Code(before, receipt));
   if ("status" in built) return built;
   try {
     await request("config.patch", {
       raw: JSON.stringify(built.patch),
-      ...(typeof before.hash === "string" ? { baseHash: before.hash } : {}),
+      baseHash,
       ...(built.replacePaths.length > 0 ? { replacePaths: built.replacePaths } : {}),
     });
   } catch (error) {
+    if (gateway.stopped?.(error)) throw error;
     // A lost answer may have been taken: what the gateway holds is read, never written again.
-    if (!gateway.answered(error))
-      return { status: "unsure", view: await loadT3Code(request).catch(() => null) };
+    // Only a read that shows exactly this write goes on to its receipt.
+    if (!gateway.answered(error)) {
+      const read = await request("config.get", {}).then(rec, (again: unknown) => {
+        if (gateway.stopped?.(again)) throw again;
+        return null;
+      });
+      if (!read || !took(readT3Code(read, receipt), read))
+        return { status: "unsure", view: read ? readT3Code(read, receipt) : null };
+      return settle(gateway, read, receipt, record);
+    }
     const message = error instanceof Error ? error.message : String(error);
     if (STALE.test(message)) return { status: "changed", view: await loadT3Code(request) };
     return {
@@ -255,32 +255,73 @@ async function write(
     };
   }
   const started = now();
-  let view = readT3Code(await request("config.get", {}), bots);
-  for (let reads = 1; !view.applied && reads < 100 && now() - started < READ_BACK_MS; reads += 1) {
+  let after = rec(await request("config.get", {}));
+  for (
+    let reads = 1;
+    !readT3Code(after, receipt).applied && reads < 100 && now() - started < READ_BACK_MS;
+    reads += 1
+  ) {
     await sleep(200);
-    view = readT3Code(await request("config.get", {}), bots);
+    after = rec(await request("config.get", {}));
   }
-  return { status: view.applied ? "done" : "saved", view };
+  return settle(gateway, after, receipt, record);
 }
 
-/** Connect T3 Code at the address the person gave. Admin; the caller checks the connection. */
+/** After a write the gateway took: the receipt, then what is shown. */
+async function settle(
+  gateway: T3Gateway,
+  after: RawRecord,
+  receipt: ReceiptRead,
+  record: (after: RawRecord) => RawRecord,
+): Promise<T3Outcome> {
+  const { request } = gateway;
+  const view = readT3Code(after, receipt);
+  // The receipt, held to the preference as it was read: another device's change is never written
+  // over. Its answer decides only what is shown; the entry is on the gateway either way.
+  const entries = record(after);
+  const kept = await request("users.prefs.set", {
+    entries,
+    expectedEntries: { [T3_RECEIPT_KEY]: receipt.kept ? (receipt.raw ?? null) : null },
+  }).then(
+    (answer) => rec(answer).status === "ok",
+    (error: unknown) => {
+      if (gateway.stopped?.(error)) throw error;
+      return false;
+    },
+  );
+  const next = kept
+    ? readT3Code(after, { kept: true, raw: entries[T3_RECEIPT_KEY] })
+    : await loadT3Code(request);
+  if (!kept && next.entry !== "none" && next.entry !== "ours")
+    return { status: "unrecorded", view: next };
+  return { status: view.applied ? "done" : "saved", view: next };
+}
+
+/** Save T3 Code's address on the gateway, switched off. Admin; the caller checks the connection. */
 export function connectT3Code(gateway: T3Gateway, address: string): Promise<T3Outcome> {
   const checked = t3Address(address);
   if ("problem" in checked)
     return Promise.resolve({ status: "refused", reason: "address", problem: checked.problem });
-  return write(gateway, (answer, bots) => {
-    const view = readT3Code(answer, bots);
-    if (view.entry === "theirs") return { status: "refused", reason: "theirs" };
-    return connectPatch(answer, bots, checked.url);
-  });
+  const entry = JSON.stringify(t3Entry(checked.url));
+  return write(
+    gateway,
+    // Any entry there already, Clawtrate's or not, is left as it is.
+    (view) =>
+      view.entry === "none" ? connectPatch(checked.url) : { status: "refused", reason: "theirs" },
+    (_view, after) => JSON.stringify(rec(rec(rec(after.config).mcp).servers)[T3_SERVER]) === entry,
+    (after) => ({ [T3_RECEIPT_KEY]: { address: checked.url, hash: hashOf(after) ?? "unread" } }),
+  );
 }
 
-/** Disconnect T3 Code: only an entry Clawtrate wrote, and its denies. */
+/** Take T3 Code's address out: only an entry Clawtrate wrote, then its receipt. */
 export function disconnectT3Code(gateway: T3Gateway): Promise<T3Outcome> {
-  return write(gateway, (answer, bots) => {
-    const view = readT3Code(answer, bots);
-    if (view.entry === "theirs") return { status: "refused", reason: "theirs" };
-    if (view.entry === "none") return { status: "refused", reason: "nothing" };
-    return disconnectPatch(answer, bots);
-  });
+  return write(
+    gateway,
+    (view) =>
+      view.entry === "ours"
+        ? disconnectPatch()
+        : { status: "refused", reason: view.entry === "none" ? "nothing" : "theirs" },
+    (view) => view.entry === "none",
+    () => ({ [T3_RECEIPT_KEY]: null }),
+  );
 }

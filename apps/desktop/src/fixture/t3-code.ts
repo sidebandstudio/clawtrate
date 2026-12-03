@@ -1,11 +1,12 @@
 // T3 Code in Settings › Gateway, answered as the engine would (`t3-code.ts` in core): `?t3=` in
 // the address picks what the gateway holds. Nothing here reaches T3 Code or any address.
-//   (absent)  nothing; Connect writes Clawtrate's entry
-//   waiting   Clawtrate's entry, applied
-//   theirs    a `t3code` entry Clawtrate didn't write
-//   saved     Clawtrate's entry, saved and not applied (reload off)
-//   stale     the first write meets settings another device changed
-//   refused   the gateway refuses the write
+//   (absent)   nothing; Connect saves Clawtrate's entry, switched off
+//   saved      Clawtrate's entry, with its receipt, applied
+//   unapplied  Clawtrate's entry, saved and not applied (reload off)
+//   theirs     a `t3code` entry Clawtrate didn't write (no receipt)
+//   stale      the first write meets settings another device changed
+//   refused    the gateway refuses the write
+//   noprefs    the connection keeps no preferences on the gateway, so no receipt can be kept
 import {
   t3Address,
   type BridgeCommand,
@@ -19,16 +20,15 @@ export const FIXTURE_T3_URL = "https://code.example.net/mcp";
 
 export function t3CodeCommands(param: string | null) {
   let entry: T3CodeView["entry"] =
-    param === "waiting" || param === "saved" ? "ours" : param === "theirs" ? "theirs" : "none";
+    param === "saved" || param === "unapplied" ? "ours" : param === "theirs" ? "theirs" : "none";
   let url: string | null =
     entry === "ours" ? FIXTURE_T3_URL : entry === "theirs" ? "https://t3.example.org/mcp" : null;
   let stale = param === "stale";
   const view = (): T3CodeView => ({
     entry,
     url,
-    applied: param !== "saved",
-    undenied: [],
-    signInPath: "/settings/mcp",
+    applied: param !== "unapplied",
+    receipts: param !== "noprefs",
   });
   const admin = (state: ClawtrateState) =>
     state.connection.status === "connected" && state.connection.canAdmin;
@@ -57,7 +57,8 @@ export function t3CodeCommands(param: string | null) {
           const checked = t3Address(command.address);
           if ("problem" in checked)
             return { status: "refused", reason: "address", problem: checked.problem };
-          if (entry === "theirs") return { status: "refused", reason: "theirs" };
+          if (param === "noprefs") return { status: "refused", reason: "no-receipts" };
+          if (entry !== "none") return { status: "refused", reason: "theirs" };
           if (param === "refused")
             return {
               status: "refused",
@@ -70,7 +71,7 @@ export function t3CodeCommands(param: string | null) {
           }
           entry = "ours";
           url = checked.url;
-          return { status: param === "saved" ? "saved" : "done", view: view() };
+          return { status: param === "unapplied" ? "saved" : "done", view: view() };
         });
       case "disconnectT3Code":
         return later(300, (): T3Outcome => {
