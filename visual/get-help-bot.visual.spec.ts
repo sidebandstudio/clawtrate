@@ -175,7 +175,10 @@ test.describe("from a failed routine run", () => {
         { said: REFUSED_SIGN_IN, copilot: "copilot" in repair },
       );
       // Another bot selected, then Routines, the routine and its failed run.
-      await page.getByTestId("bot-list").getByRole("button", { name: /^Pip\b/ }).click();
+      await page
+        .getByTestId("bot-list")
+        .getByRole("button", { name: /^Pip\b/ })
+        .click();
       await page.getByRole("button", { name: "Routines", exact: true }).click();
       const view = page.getByTestId("routines-view");
       await view
