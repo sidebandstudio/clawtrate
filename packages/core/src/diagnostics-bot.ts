@@ -401,7 +401,7 @@ export function routineCheck(routine: RoutineFacts, secrets: readonly string[] =
       "The gateway didn't run it at its time.",
       source,
       null,
-      gatewayWords(routine.error),
+      gatewayWords(routine.error, secrets),
     );
   if (routine.status === null)
     return check(

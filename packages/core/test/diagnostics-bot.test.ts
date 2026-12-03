@@ -24,8 +24,9 @@ import {
 import { parseBridgeCommand } from "../src/bridge.ts";
 import { failoverReasonOf } from "../src/runs.ts";
 import { accountsClient } from "./accounts-fake.ts";
-import { KEY, openTask } from "./client-harness.ts";
-import { until } from "./fake-gateway.ts";
+import { ADMIN_SCOPES, INTERACTIVE_SCOPES } from "../src/scopes.ts";
+import { grantingGateway, KEY, openTask, URL_A } from "./client-harness.ts";
+import { memoryStorage, tokenKey, until } from "./fake-gateway.ts";
 
 /** What each version wrote, live (the run's end) and in history, for each refusal. */
 const SAID = {
@@ -392,6 +393,54 @@ describe("F-654: through the client", () => {
       client.stop();
     }
     expect(lines.size).toBe(4);
+  });
+});
+
+describe("F-654: a routine's recorded words and the credential this client holds", () => {
+  it("F-654: a skipped run's recorded error that repeats this device's token reaches the information button without it", async () => {
+    const HELD = "device-token"; // what the harness's gateway gave this device
+    const routine = "b848f781-dd42-4069-ba05-d104990bec2c";
+    const gateway = grantingGateway();
+    gateway.handlers["cron.status"] = () => ({ enabled: true });
+    gateway.handlers["cron.list"] = () => ({
+      jobs: [
+        {
+          id: routine,
+          agentId: "otto",
+          name: "Morning digest",
+          enabled: true,
+          createdAtMs: 1,
+          updatedAtMs: 2,
+          schedule: { kind: "cron", expr: "0 8 * * *", tz: "America/New_York" },
+          sessionTarget: "isolated",
+          wakeMode: "now",
+          payload: { kind: "agentTurn", message: "Summarise yesterday." },
+          delivery: { mode: "none" },
+          state: { lastRunStatus: "skipped", lastError: `skipped: device ${HELD} is busy` },
+        },
+      ],
+      hasMore: false,
+    });
+    const storage = memoryStorage({
+      connection: JSON.stringify({ url: URL_A, token: null }),
+      [tokenKey(URL_A)]: JSON.stringify({
+        token: HELD,
+        grantedScopes: ADMIN_SCOPES,
+        heldScopes: INTERACTIVE_SCOPES,
+        adminHeld: true,
+      }),
+    });
+    const { client } = await openTask({ gateway, storage });
+    await until(() => client.state.connection.canAdmin);
+    await client.refreshRoutines();
+    await until(() => client.state.routines.routines.length === 1);
+    expect(client.state.routines.routines[0]?.lastStatus).toBe("skipped");
+    await client.checkHelp({ botId: "otto", routine });
+    const check = client.state.help?.checks.find((each) => each.id === "routine");
+    expect(check?.line).toBe("The routine's last run was skipped.");
+    expect(check?.words).toBe("skipped: device [removed] is busy");
+    expect(JSON.stringify(client.state.help)).not.toContain(HELD);
+    client.stop();
   });
 });
 
