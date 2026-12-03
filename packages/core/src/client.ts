@@ -541,6 +541,7 @@ import {
   earlierSelector,
   findHistoryItem,
   fitsTranscript,
+  fromRunStart,
   joinEarlier,
   MAX_EARLIER_PAGES,
   runCutAtStart,
@@ -8949,9 +8950,15 @@ export class ClawtrateClient {
       joined = next;
     }
     const unread = runCutAtStart(joined.messages) !== null && earlierSelector(joined) !== null;
-    if (joined === page || unread || !fitsTranscript(joined.messages))
-      return { history: page, startsInRun: earlierSelector(page) !== null };
-    return { history: joined, startsInRun: false };
+    if (joined !== page && !unread && fitsTranscript(joined.messages))
+      return { history: joined, startsInRun: false };
+    // Reading on stopped for an older run, after the start of the run the page begins in was read:
+    // that start is kept, without the older run's rows above it.
+    const target = runCutAtStart(page.messages);
+    const recovered = target === null || joined === page ? null : fromRunStart(joined, target);
+    if (recovered && recovered !== joined && fitsTranscript(recovered.messages))
+      return { history: recovered, startsInRun: false };
+    return { history: page, startsInRun: earlierSelector(page) !== null };
   }
 
   /**

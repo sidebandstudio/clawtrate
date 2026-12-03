@@ -319,6 +319,33 @@ describe("a conversation read from a page that begins inside a run (#1670)", () 
     expect(opened.transcript().items).toHaveLength(1);
   });
 
+  it("a run's message already read stays, though reading on for an older run above it stops", async () => {
+    clock = 0;
+    const older = [person("m0", "Sort the old photos.", "run-0"), ...run("run-0", 30, "Sorted.")];
+    const rows = [...older, ...task()];
+    // The latest page begins inside run-a; the page before it holds run-a's message and begins
+    // inside run-0; the page before that fails.
+    const start = older.length + 20;
+    const gateway = historyGateway((params) => {
+      if (params.cursor === "older-2")
+        throw new GatewayError({ code: "UNAVAILABLE", message: "busy" });
+      if (params.cursor === "older-1")
+        return { messages: rows.slice(20, start), olderCursor: "older-2" };
+      return {
+        messages: rows.slice(start),
+        hasMore: true,
+        olderCursor: "older-1",
+        totalMessages: rows.length,
+      };
+    });
+    opened = await openTask({ gateway });
+    expect(gateway.calls("chat.history")).toHaveLength(3);
+    expect(texts(opened.client)[0]).toBe("Please tidy the trail notes.");
+    expect(opened.transcript().startsInRun).toBeUndefined();
+    expect(opened.transcript().hasMore).toBe(true);
+    expect(opened.transcript().runs.find((each) => each.id === "run-0")).toBeUndefined();
+  });
+
   it("a later read that reaches the run's start no longer says earlier messages aren't shown", async () => {
     const rows = task();
     let fail = true;

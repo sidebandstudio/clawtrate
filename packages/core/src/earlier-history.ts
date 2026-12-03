@@ -35,6 +35,32 @@ export function runCutAtStart(messages: unknown): string | null {
   return text(meta(first).runId) ?? text(asRecord(first.openclawAbort)?.runId);
 }
 
+/**
+ * The rows from where the run `runId` starts, when they hold that start: from the last row at or
+ * above that run's first row where what is shown can begin (`runCutAtStart`), leaving out the rows
+ * of an older run above it, whose own start wasn't read. Null when no such row is among them. Rows
+ * left out leave no word on what is before: `hasMore` stays, and no cursor or offset does.
+ */
+export function fromRunStart(page: RawRecord, runId: string): RawRecord | null {
+  const rows = Array.isArray(page.messages) ? page.messages : [];
+  const runOf = (row: unknown) => {
+    const record = asRecord(row);
+    return record
+      ? (text(meta(record).runId) ?? text(asRecord(record.openclawAbort)?.runId))
+      : null;
+  };
+  const first = rows.findIndex((row) => runOf(row) === runId);
+  for (let at = first - 1; at >= 0; at--) {
+    if (runCutAtStart(rows.slice(at)) !== null) continue;
+    if (at === 0) return page;
+    const trimmed: RawRecord = { ...page, messages: rows.slice(at), hasMore: true };
+    delete trimmed.olderCursor;
+    delete trimmed.nextOffset;
+    return trimmed;
+  }
+  return null;
+}
+
 /** How to ask for the rows just before a page, or null when it says it has none. */
 export function earlierSelector(page: RawRecord): { cursor: string } | { offset: number } | null {
   const cursor = text(page.olderCursor);
