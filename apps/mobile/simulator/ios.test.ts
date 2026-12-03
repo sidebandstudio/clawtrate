@@ -3870,9 +3870,12 @@ describe("the iOS app", () => {
         waitFor({ id: "pairing" }, 90_000),
       ]);
       const phone = await until("the phone's pairing request", async () =>
-        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+        (await devices()).pending.find(
+          (r) => r.displayName === "Clawtrate iPhone" && r.deviceId && r.requestId,
+        ),
       );
-      devGateway("approve");
+      expect(phone.scopes).toEqual(INTERACTIVE);
+      await openclaw(["devices", "approve", phone.requestId!, "--json"]);
       await steps("profile-before-admin", [
         waitFor({ id: `bot-${agentId}` }, 120_000),
         ...tapUntilShown({ id: `bot-${agentId}` }, { id: "conversation-tasks" }, "Open Meadow"),
@@ -3906,12 +3909,12 @@ describe("the iOS app", () => {
         scrollTo({ id: "bot-job-access-ask" }, "DOWN"),
         tap({ id: "bot-job-access-ask" }),
       ]);
-      await until("the phone's admin request", async () =>
-        (await devices()).pending.find(
-          (r) => r.deviceId === phone.deviceId && r.scopes?.includes("operator.admin"),
-        ),
+      const admin = await until("the phone's admin request", async () =>
+        (await devices()).pending.find((r) => r.deviceId === phone.deviceId && r.requestId),
       );
-      devGateway("approve");
+      expect([...(admin.scopes ?? [])].sort()).toEqual([...ADMIN_SCOPES].sort());
+      // The phone receives its rotated token through the WebSocket this test serves.
+      await openclaw(["devices", "approve", admin.requestId!, "--json"]);
       await steps("profile-name", [
         scrollTo({ id: "profile-edit" }, "UP", 120_000),
         tap({ id: "profile-edit" }),
