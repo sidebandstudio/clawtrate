@@ -1672,6 +1672,60 @@ describe.each(VERSIONS)("on OpenClaw %s", (version) => {
       expect(g.staged?.integrity).toBe(replacedCopy.integrity);
     });
 
+    // 7. A stage answered with an error after the gateway committed it.
+    it("7: a committed stage that left this app's copy loaded is found by a read and turned off", async () => {
+      const g = at(version, "fresh");
+      g.hooks.push({
+        method: "plugins.install",
+        before: (gw) => (gw.entry = { enabled: true }),
+        refuseAfter: committedError(PIN_DIGEST),
+      });
+      const outcome = await new PluginInstaller(contextFor(g)).install(PIN);
+      expect(outcome).toMatchObject({ kind: "stopped", stop: "refused", mayBeRunning: false });
+      expect(writeLog(g).at(-1)).toBe(DISABLE);
+      expect(g.loaded).toBe(false);
+    });
+
+    it("7: a loaded copy that isn't this app's, after an unclear stage error, is never the engine's to turn off", async () => {
+      const g = at(version, "fresh");
+      g.hooks.push({
+        method: "plugins.install",
+        before: (gw) => (gw.entry = { enabled: true }),
+        refuseAfter: committedError(OTHER_DIGEST),
+      });
+      g.hooks.push({
+        method: "plugins.inspect",
+        answer: (a) => ({ ...a, source: { ...(a.source as object), integrity: "sha512-another" } }),
+      });
+      const outcome = await new PluginInstaller(contextFor(g)).install(PIN);
+      expect(outcome).toMatchObject({ kind: "stopped", stop: "mismatch", mayBeRunning: true });
+      expect(writeLog(g).some((line) => line === DISABLE)).toBe(false);
+    });
+
+    it("7: when the read after an unclear stage error is lost, the warning and the record's mark stay", async () => {
+      const g = at(version, "fresh");
+      g.hooks.push({ method: "plugins.install", refuseAfter: committedError(null) });
+      // The fourth config read is the one after the stage's error.
+      g.hooks.push({ method: "config.get", nth: 4, lose: "before" });
+      const ctx = contextFor(g);
+      const outcome = await new PluginInstaller(ctx).install(PIN);
+      expect(outcome).toMatchObject({ kind: "stopped", stop: "lost", mayBeRunning: true });
+      expect(ctx.records.get(ID)).toMatchObject({ step: 2, pending: 3 });
+    });
+
+    it("7: a committed stage the read shows staged and off clears the warning, and a resume goes on from it", async () => {
+      const g = at(version, "fresh");
+      g.hooks.push({ method: "plugins.install", nth: 1, refuseAfter: committedError(null) });
+      const ctx = contextFor(g);
+      expect(await new PluginInstaller(ctx).install(PIN)).toMatchObject({
+        stop: "refused",
+        mayBeRunning: false,
+      });
+      expect(ctx.records.get(ID)).toMatchObject({ pending: 3 });
+      expect(await new PluginInstaller(ctx).resume(PIN)).toEqual({ kind: "enabled" });
+      expect(g.calls.filter((c) => c.method === "plugins.install")).toHaveLength(1);
+    });
+
     it("4: this pin's own Update at step 1 is left for the person's press when settling", async () => {
       const g = at(version, "older-on");
       const ctx = withRecord(g, record({ mode: "update", step: 1 }));

@@ -1274,6 +1274,29 @@ export class PluginInstaller {
             /install_policy_warning/i.test(JSON.stringify(rec(error).details ?? ""))
           )
             throw new Stop("policy-warning", text);
+          // Any other answered error is no proof the stage didn't commit: both versions answer
+          // one after a committed change (3.4, "An answered error"). Until a read decides, the
+          // warning and the record's mark stay (#1401, 7).
+          running(true);
+          let read: GatewayRead;
+          try {
+            read = await this.readGateway(epoch, pin);
+          } catch (readError) {
+            if (readError instanceof Stop) throw readError;
+            throw new Stop("lost", text);
+          }
+          if (read.listed?.loaded) {
+            // A loaded copy: only this app's own, by what the gateway says it installed, is the
+            // engine's to turn off.
+            const source = rec((await this.inspect(epoch, pin)).source);
+            if (read.listed.version === pin.version && source.integrity === pin.integrity)
+              await disable("refused", undefined, text);
+            throw new Stop("mismatch", text);
+          }
+          if (read.enabledSet) throw new Stop(this.describe(read, pin), text);
+          running(false);
+          // Not staged: it didn't apply. Staged and off: the mark stays, and a resume goes on.
+          if (this.matches(read, pin, mode, 2, olderVersion)) await save({ pending: null });
           throw new Stop("refused", text);
         }
         const plugin = rec(answer.plugin);
