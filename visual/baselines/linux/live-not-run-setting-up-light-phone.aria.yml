@@ -69,6 +69,7 @@
       - button "Dismiss this error"
       - paragraph: The gateway was still setting up this task, so this message didn't run. Try again.
       - button "Try again"
+      - button "Get help"
     - status
   - button "Attach files"
   - textbox "Message Otto"

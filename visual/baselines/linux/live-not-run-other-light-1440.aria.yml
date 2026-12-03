@@ -109,6 +109,7 @@
       - paragraph: Try again, or choose another model for this bot.
       - button "Try again"
       - button "Change model"
+      - button "Get help"
       - button "Details"
     - status
   - button "Attach files"

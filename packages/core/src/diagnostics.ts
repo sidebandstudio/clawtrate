@@ -8,10 +8,14 @@
 // computer (`SetupState`, fixed facts). The one repair, reconnecting on the route already chosen
 // and reading again, is the client's (`ClawtrateClient.repairHelp`).
 
+import { botChecks, type BotFacts, type HelpSubject } from "./diagnostics-bot.ts";
 import { INSTALL_OPENCLAW_VERSIONS, TESTED_OPENCLAW_VERSION, type SetupState } from "./setup.ts";
 import type { ConnectionState } from "./types.ts";
 
-/** The checks, in the order they are shown. The two `local-` ones only where the host looks here. */
+/**
+ * The checks, in the order they are shown. The two `local-` ones only where the host looks here;
+ * the last five only when Help was opened from a bot's failure (`diagnostics-bot.ts`).
+ */
 export const HELP_CHECK_IDS = [
   "connection",
   "restart",
@@ -19,8 +23,20 @@ export const HELP_CHECK_IDS = [
   "version",
   "local-service",
   "local-install",
+  "account",
+  "sign-in",
+  "model",
+  "attempt",
+  "routine",
 ] as const;
 export type HelpCheckId = (typeof HELP_CHECK_IDS)[number];
+
+/**
+ * The app's own repair a check offers, opened for the person and never done by Help: the bot's
+ * model menu, its Change account page, the Connect page (the gateway's own sign-in), or reading
+ * the bot's accounts again.
+ */
+export type HelpFix = "model" | "account" | "connect" | "read-again";
 
 /** How a check came out: fine, worth knowing, wrong, still in progress, or not known. */
 export type HelpOutcome = "ok" | "note" | "problem" | "waiting" | "unknown";
@@ -36,6 +52,8 @@ export type HelpCheck = {
   source: string;
   /** The gateway's own words, scrubbed and cut (`gatewayWords`), or null. Never a line. */
   words: string | null;
+  /** The app's repair this check offers, when there is one. */
+  fix?: HelpFix;
 };
 
 /**
@@ -73,6 +91,8 @@ export type HelpState = {
   repair: HelpRepair | null;
   /** When the checks shown were made (epoch ms), or null before the first. */
   checkedAt: number | null;
+  /** The bot and failure Help was opened from, or null when opened from the menu. */
+  subject: HelpSubject | null;
 };
 
 /** How long the check's read may take before the gateway is said not to have answered it. */
@@ -154,6 +174,8 @@ export type HelpInput = {
   setup: SetupState | undefined;
   /** The credentials the client holds, for `gatewayWords`. */
   secrets?: readonly string[];
+  /** The bot Help was opened about, with its failure; absent from the menu. */
+  bot?: BotFacts;
 };
 
 const check = (
@@ -481,6 +503,7 @@ export function helpChecks(input: HelpInput): HelpCheck[] {
   ];
   if (input.setup !== undefined)
     checks.push(localServiceCheck(input.setup), localInstallCheck(input.setup));
+  if (input.bot) checks.push(...botChecks(input.bot, input.secrets));
   return checks;
 }
 

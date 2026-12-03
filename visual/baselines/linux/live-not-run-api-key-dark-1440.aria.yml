@@ -110,6 +110,7 @@
       - button "Change model"
       - button "Change account"
       - button "Try again"
+      - button "Get help"
       - button "Raw"
     - status
   - button "Attach files"

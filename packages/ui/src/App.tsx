@@ -1,4 +1,4 @@
-import type { ConnectionError, HostInfo } from "@clawtrate/core";
+import type { ConnectionError, HelpSubject, HostInfo } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { ConnectScreen } from "./ConnectScreen.tsx";
@@ -149,7 +149,12 @@ export function App({
   const openOpenClawUpdates = useCallback(() => openSettings("updates", true), [openSettings]);
   // Get help (#1649) opens over either screen, from a failure's own button or the gateway menu.
   const [helpOpen, setHelpOpen] = useState(false);
-  const openHelp = useCallback(() => setHelpOpen(true), []);
+  // The bot's failure it was opened from, when it was; the panel checks that bot too.
+  const [helpSubject, setHelpSubject] = useState<HelpSubject | undefined>(undefined);
+  const openHelp = useCallback((subject?: HelpSubject) => {
+    setHelpSubject(subject);
+    setHelpOpen(true);
+  }, []);
   const covered = settingsOpen || helpOpen;
   return (
     <ThisComputerStage.Provider value={setStaged}>
@@ -164,7 +169,17 @@ export function App({
             />
           )}
           <UpdateAnnouncer reading={updated} />
-          {helpOpen && <GetHelp onClose={() => setHelpOpen(false)} />}
+          {helpOpen && (
+            <GetHelp
+              key={
+                helpSubject
+                  ? `${helpSubject.botId}:${helpSubject.run?.runId ?? helpSubject.routine ?? ""}`
+                  : "menu"
+              }
+              subject={helpSubject}
+              onClose={() => setHelpOpen(false)}
+            />
+          )}
           {settingsOpen && (
             <Settings
               connection={state.connection}

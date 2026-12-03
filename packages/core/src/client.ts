@@ -603,6 +603,7 @@ import {
   type HelpRepair,
   type HelpState,
 } from "./diagnostics.ts";
+import type { AttemptFacts, BotFacts, HelpSubject } from "./diagnostics-bot.ts";
 import {
   isLoopbackOnlyRefusal,
   phoneCodeOf,
@@ -3529,7 +3530,7 @@ export class ClawtrateClient {
    * reaches a provider, writes a setting or dials an address. The first open stamps the gateway
    * it is about (`HelpState.origin`); checking again keeps it.
    */
-  async checkHelp(): Promise<void> {
+  async checkHelp(subject?: HelpSubject): Promise<void> {
     const shown = this.state.help ?? null;
     // A repair the panel shows is what it is doing; one left running when Help closed is waited
     // for below, so the reopened panel checks what it left.
@@ -3539,6 +3540,8 @@ export class ClawtrateClient {
       gatewayId: this.state.connection.gatewayId,
       target: this.state.connection.target,
     };
+    // Opened from a failure, Help is about that bot; checking again keeps it.
+    const about = shown ? shown.subject : (subject ?? null);
     const epoch = (this.helpEpoch += 1);
     this.setHelp({
       status: "checking",
@@ -3546,12 +3549,58 @@ export class ClawtrateClient {
       checks: shown?.checks ?? [],
       repair: null,
       checkedAt: shown?.checkedAt ?? null,
+      subject: about,
     });
     if (repairing) await repairing;
     if (epoch !== this.helpEpoch || !this.state.help) return;
+    // The bot's accounts, read with the app's own read when they aren't held, or were read
+    // before this bot was on the gateway: the gateway's records only, never a request to a
+    // provider. A connection that isn't up reads nothing.
+    if (
+      about &&
+      (this.state.accounts.status !== "ready" ||
+        !this.state.accounts.bindings.some((each) => each.botId === about.botId)) &&
+      this.state.connection.status === "connected"
+    )
+      await this.refreshAccounts().catch(() => {});
     const read = await this.helpRead();
     if (epoch !== this.helpEpoch || !this.state.help) return;
     this.showHelpChecks(origin, read, null);
+  }
+
+  /** What the client holds of the bot Help was opened about: its accounts, run and routine. */
+  private botFacts(subject: HelpSubject): BotFacts {
+    const run = subject.run
+      ? this.state.transcripts[subject.run.key]?.runs.find((each) => each.id === subject.run!.runId)
+      : undefined;
+    const attempt: AttemptFacts | null = !subject.run
+      ? null
+      : run
+        ? {
+            state:
+              run.state === "completed" || run.state === "failed" || run.state === "stopped"
+                ? run.state
+                : "running",
+            beforeReply: run.error?.beforeReply === true,
+            cause: run.state === "failed" ? (notRunCause(run.error?.message)?.kind ?? null) : null,
+            reason: run.error?.reason ?? null,
+            timedOut: Boolean(run.ending?.timeoutPhase),
+            words: run.state === "failed" ? (run.error?.message ?? null) : null,
+          }
+        : null;
+    const routine = subject.routine
+      ? this.state.routines.routines.find((each) => each.id === subject.routine)
+      : undefined;
+    return {
+      botId: subject.botId,
+      accounts: this.state.accounts,
+      attempt,
+      ...(subject.routine
+        ? {
+            routine: routine ? { status: routine.lastStatus, error: routine.lastError } : null,
+          }
+        : {}),
+    };
   }
 
   /**
@@ -3623,6 +3672,7 @@ export class ClawtrateClient {
 
   /** Each check from what is known now and the read just made, published with `repair`. */
   private showHelpChecks(origin: HelpOrigin, read: HelpRead, repair: HelpRepair | null): void {
+    const subject = this.state.help?.subject ?? null;
     this.setHelp({
       status: "ready",
       origin,
@@ -3632,9 +3682,11 @@ export class ClawtrateClient {
         read,
         setup: this.state.setup,
         secrets: this.secrets(),
+        ...(subject ? { bot: this.botFacts(subject) } : {}),
       }),
       repair,
       checkedAt: this.now(),
+      subject,
     });
   }
 

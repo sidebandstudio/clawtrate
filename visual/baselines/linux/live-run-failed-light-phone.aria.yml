@@ -72,6 +72,7 @@
       - paragraph: The model provider is overloaded. Nothing ran after step 1, and steps already completed are not undone.
       - button "Try again"
       - button "Copy request ID"
+      - button "Get help"
       - button "Raw"
     - status
   - button "Attach files"

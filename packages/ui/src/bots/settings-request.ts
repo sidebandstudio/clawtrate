@@ -12,13 +12,13 @@ export type BotSettingsRequest = { botId: string; part: BotSettingsPart; seq: nu
 
 let request: BotSettingsRequest | null = null;
 let seq = 0;
-let opener: (() => void) | null = null;
+let opener: ((botId: string) => void) | null = null;
 const listeners = new Set<() => void>();
 
 export function requestBotSettings(botId: string, part: BotSettingsPart): void {
   seq += 1;
   request = { botId, part, seq };
-  opener?.();
+  opener?.(botId);
   for (const listener of listeners) listener();
 }
 
@@ -77,8 +77,12 @@ export function settleBotSettingsRequest(done: BotSettingsRequest): void {
   for (const listener of listeners) listener();
 }
 
-/** How the shell opens the Work pane on its Settings tab; returns the way to forget it. */
-export function setBotSettingsOpener(open: () => void): () => void {
+/**
+ * How the shell opens the Work pane on `botId`'s Settings tab, from wherever the request came (a
+ * failed routine run's Get help is under Routines, with another bot or none selected); returns the
+ * way to forget it.
+ */
+export function setBotSettingsOpener(open: (botId: string) => void): () => void {
   opener = open;
   return () => {
     if (opener === open) opener = null;
