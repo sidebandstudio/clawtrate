@@ -55,6 +55,12 @@ export const LIVE_VIEWS: Array<{
     ready: (page) => expect(page.getByTestId("status-strip")).toContainText("Access granted"),
   },
   {
+    scene: "steer-no-reply",
+    rows: "F-616",
+    ready: (page) =>
+      expect(page.getByTestId("no-reply")).toHaveText("Otto finished without replying."),
+  },
+  {
     scene: "read-wait",
     rows: "F-086",
     ready: (page) => expect(page.getByTestId("status-line")).toContainText("Waiting for an answer"),
@@ -115,6 +121,13 @@ export const LIVE_VIEWS: Array<{
     ready: (page) => expect(page.getByTestId("live-turn")).toBeVisible(),
   },
   {
+    scene: "run-quiet",
+    rows: "F-642",
+    // Opened while its run goes on: counted from the newest time its history read gives (F-642).
+    ready: (page) =>
+      expect(page.getByTestId("status-nothing-new")).toHaveText("· nothing new for 3 min"),
+  },
+  {
     scene: "run-waiting",
     rows: "F-292",
     ready: (page) => expect(page.getByTestId("needs-you")).toBeVisible(),
@@ -161,6 +174,14 @@ export const LIVE_VIEWS: Array<{
     ready: (page) =>
       expect(page.getByTestId("turn-error")).toContainText(
         "Try again, or choose another model for this bot.",
+      ),
+  },
+  {
+    scene: "not-run-setting-up",
+    rows: "F-480",
+    ready: (page) =>
+      expect(page.getByTestId("turn-error")).toContainText(
+        "The gateway was still setting up this task, so this message didn't run. Try again.",
       ),
   },
   {
@@ -246,6 +267,12 @@ export const LIVE_VIEWS: Array<{
     scene: "stopped-not-sent",
     rows: "F-468",
     ready: (page) => expect(page.getByTestId("shelf-row")).toContainText("Not sent"),
+  },
+  {
+    scene: "not-sent-stopped-before-it-ran",
+    rows: "F-468",
+    ready: (page) =>
+      expect(page.getByTestId("shelf-row")).toContainText("Stopped before it reached the bot."),
   },
   {
     scene: "not-sent-another-gateway",

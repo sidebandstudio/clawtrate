@@ -1,0 +1,17 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Juniper. Show details.": Juniper
+  - button "Show work panel"
+  - heading "Nothing here yet" [level=1]
+  - paragraph: Ask Juniper anything, or to put work in a task.
+  - region "A new bot from Juniper":
+    - status: Made Wren
+    - button "Open"
+    - button "Undo"
+    - button "Close"
+  - button "Attach files"
+  - textbox "Message Juniper"
+  - button "Send" [disabled]
+  - status
+- status

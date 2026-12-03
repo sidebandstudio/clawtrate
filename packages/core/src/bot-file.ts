@@ -1,0 +1,353 @@
+// A Clawtrate file (docs/parity.md F-049, F-265; docs/design/bots.md section 26): a bot moved
+// between gateways as Clawtrate's own JSON, read and written by this module alone. It carries
+// the bot's name, label and picture, its model by name and its effort, and AGENTS.md and SOUL.md
+// when the person chose them; never an account, a sign-in, tool settings or anything that grants
+// access. A file is untrusted: it is read in one order (its size, then the JSON, then the format
+// and its version, then every field's name at every level, then each field's type and limit,
+// then the picture), and the first check it fails refuses all of it, with only that reason.
+// Export checks its own file the same way before it is written.
+
+// The two bounds below are the desktop host's save limit (`MAX_SAVE_BYTES`, files.ts) and what
+// Clawtrate keeps of a picture (`MAX_PICTURE_CHARS`, avatar.ts), held here as numbers so this
+// module loads before those (a test holds them equal).
+import { fromBase64, utf8Bytes } from "./bytes.ts";
+
+export const BOT_FILE_FORMAT = "clawtrate.bot";
+export const BOT_FILE_VERSION = 1;
+/** The whole file: what the desktop host saves at most. */
+export const MAX_BOT_FILE_BYTES = 5_242_880;
+/** `writtenBy`, `name`, `label`, `effort` and `model`: the engine's cap on a name. */
+export const MAX_BOT_FILE_TEXT_CHARS = 256;
+/** An instruction file, in UTF-8 bytes: the gateway's bound on a bootstrap file. */
+export const MAX_BOT_FILE_INSTRUCTION_BYTES = 2_097_152;
+/** A file's picture, as its `data:` URL: what Clawtrate keeps of a picture. */
+export const MAX_BOT_FILE_PICTURE_CHARS = 32_768;
+/** The picture's decoded width and height, at most: the size Clawtrate sends a picture at. */
+export const MAX_BOT_FILE_PICTURE_SIDE = 128;
+/** What the bot is for, in characters (code points): a bot's job (`MAX_BOT_JOB_CHARS`). */
+export const MAX_BOT_FILE_JOB_CHARS = 400;
+/** The file's name ending, offered by the save dialog and named in the import's drop area. */
+export const BOT_FILE_SUFFIX = ".clawtrate-bot.json";
+
+export type BotFileInstructions = { "AGENTS.md"?: string; "SOUL.md"?: string };
+
+/** What a Clawtrate file holds, once read. */
+export type BotFile = {
+  writtenBy: string | null;
+  name: string;
+  label: string | null;
+  /** A `data:` URL of a PNG, JPEG, WebP or GIF picture; its raster was checked against its type. */
+  picture: string | null;
+  /** `<provider>/<model>`, never with an account. */
+  model: string | null;
+  effort: string | null;
+  /** What the bot is for, as the person said it; null in a file without one (an older file). */
+  job: string | null;
+  instructions: BotFileInstructions;
+};
+
+export type BotFileRead = { ok: true; file: BotFile } | { ok: false; reason: string };
+
+// The characters a job never holds (`cleanJob`): control characters, and those that change a
+// line's direction or hide in it.
+const JOB_UNSAFE =
+  // eslint-disable-next-line no-control-regex
+  /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
+
+const PICTURE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
+const TOP_FIELDS = ["format", "formatVersion", "writtenBy", "bot"];
+const BOT_FIELDS = ["name", "label", "picture", "model", "effort", "job", "instructions"];
+const FILE_FIELDS = ["AGENTS.md", "SOUL.md"];
+
+/** How the person reads a field's name. */
+const FIELD_WORDS: Record<string, string> = {
+  format: "format",
+  formatVersion: "format version",
+  writtenBy: "author",
+  bot: "bot",
+  name: "name",
+  label: "label",
+  picture: "picture",
+  model: "model",
+  effort: "effort",
+  job: "job",
+  instructions: "instructions",
+  "AGENTS.md": "AGENTS.md",
+  "SOUL.md": "SOUL.md",
+};
+
+/** "6.2 MB": a size as the refusal says it, in millions of bytes, one decimal. */
+export function megabytes(bytes: number): string {
+  const value = bytes / 1_000_000;
+  return `${value >= 10 ? Math.round(value) : Math.round(value * 10) / 10} MB`;
+}
+
+const kind = (value: unknown): string =>
+  value === null
+    ? "empty"
+    : Array.isArray(value)
+      ? "a list"
+      : typeof value === "number"
+        ? "a number"
+        : typeof value === "boolean"
+          ? "true or false"
+          : typeof value === "object"
+            ? "a set of fields"
+            : "text";
+
+const record = (value: unknown): Record<string, unknown> | null =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+
+const quoted = (text: string) => `“${text.length > 64 ? `${text.slice(0, 63)}…` : text}”`;
+
+/**
+ * UTF-8 text, or null for bytes that aren't: an overlong form, a surrogate, a code point past
+ * U+10FFFF or a sequence cut short. A byte-order mark at the start is dropped, as JSON allows.
+ */
+export function utf8Strict(bytes: Uint8Array): string | null {
+  const points: number[] = [];
+  let out = "";
+  let n = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
+  while (n < bytes.length) {
+    const first = bytes[n]!;
+    const size =
+      first < 0x80
+        ? 1
+        : first >= 0xc2 && first < 0xe0
+          ? 2
+          : first >= 0xe0 && first < 0xf0
+            ? 3
+            : first >= 0xf0 && first < 0xf5
+              ? 4
+              : 0;
+    if (size === 0 || n + size > bytes.length) return null;
+    let point = size === 1 ? first : first & (0xff >> (size + 1));
+    for (let k = 1; k < size; k += 1) {
+      const next = bytes[n + k]!;
+      if ((next & 0xc0) !== 0x80) return null;
+      point = (point << 6) | (next & 0x3f);
+    }
+    if (
+      (size === 3 && (point < 0x800 || (point >= 0xd800 && point <= 0xdfff))) ||
+      (size === 4 && (point < 0x10000 || point > 0x10ffff))
+    )
+      return null;
+    points.push(point);
+    if (points.length >= 4096) {
+      out += String.fromCodePoint(...points);
+      points.length = 0;
+    }
+    n += size;
+  }
+  return out + String.fromCodePoint(...points);
+}
+
+/** The raster format a picture's first bytes name, or null for none of the four. */
+export function rasterType(bytes: Uint8Array): (typeof PICTURE_TYPES)[number] | null {
+  const starts = (...sig: number[]) => sig.every((byte, n) => bytes[n] === byte);
+  if (starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return "image/png";
+  if (starts(0xff, 0xd8, 0xff)) return "image/jpeg";
+  if (
+    starts(0x47, 0x49, 0x46, 0x38) &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+    bytes[5] === 0x61
+  )
+    return "image/gif";
+  if (
+    starts(0x52, 0x49, 0x46, 0x46) &&
+    [0x57, 0x45, 0x42, 0x50].every((b, n) => bytes[8 + n] === b)
+  )
+    return "image/webp";
+  return null;
+}
+
+/**
+ * A picture's own check, before it is shown: an inline `data:` URL of one of the four types,
+ * within its bound, whose base64 decodes and whose first bytes are of the type it names. An outside
+ * address is refused unopened. The page decodes it afterwards and bounds its sides.
+ */
+export function pictureProblem(value: string): string | null {
+  if (!/^data:/i.test(value))
+    return "This file's picture is at an outside address. A Clawtrate file requires an inline raster picture.";
+  if (value.length > MAX_BOT_FILE_PICTURE_CHARS)
+    return `Its picture is longer than ${MAX_BOT_FILE_PICTURE_CHARS.toLocaleString("en-US")} characters.`;
+  const match = /^data:([a-z/]+);base64,([A-Za-z0-9+/]*={0,2})$/i.exec(value);
+  const type = match?.[1]?.toLowerCase();
+  const bytes = match ? fromBase64(match[2]!) : null;
+  if (
+    !type ||
+    !bytes ||
+    !(PICTURE_TYPES as readonly string[]).includes(type) ||
+    rasterType(bytes) !== type
+  )
+    return "Its picture isn't a PNG, JPEG, WebP or GIF image that decodes.";
+  return null;
+}
+
+/**
+ * Read a Clawtrate file, in order. The first check that fails refuses the file with its reason,
+ * and nothing in it is used.
+ */
+export function readBotFile(bytes: Uint8Array): BotFileRead {
+  const refuse = (reason: string): BotFileRead => ({ ok: false, reason });
+  // 1. The size.
+  if (bytes.length > MAX_BOT_FILE_BYTES)
+    return refuse(`It is ${megabytes(bytes.length)}, and a Clawtrate bot file holds at most 5 MB.`);
+  // 2. The JSON, in UTF-8.
+  let root: unknown;
+  try {
+    const text = utf8Strict(bytes);
+    if (text === null) throw new Error("not UTF-8");
+    root = JSON.parse(text);
+  } catch {
+    return refuse("It isn't JSON text.");
+  }
+  // 3. The format and its version.
+  const top = record(root);
+  if (!top || top.format !== BOT_FILE_FORMAT) return refuse("It isn't a Clawtrate bot file.");
+  if (top.formatVersion !== BOT_FILE_VERSION)
+    return refuse(
+      typeof top.formatVersion === "number" && Number.isFinite(top.formatVersion)
+        ? `Its format version is ${top.formatVersion}, and this version of Clawtrate reads version ${BOT_FILE_VERSION}.`
+        : `Its format version isn't one Clawtrate reads. This version of Clawtrate reads version ${BOT_FILE_VERSION}.`,
+    );
+  // 4. Every field's name, at every level.
+  const unknown = (fields: Record<string, unknown>, known: string[]) =>
+    Object.keys(fields).find((key) => !known.includes(key));
+  const bot = record(top.bot);
+  const instructions = bot ? record(bot.instructions) : null;
+  const extra =
+    unknown(top, TOP_FIELDS) ??
+    (bot ? unknown(bot, BOT_FIELDS) : undefined) ??
+    (instructions ? unknown(instructions, FILE_FIELDS) : undefined);
+  if (extra !== undefined)
+    return refuse(`It has a field Clawtrate doesn't read: ${quoted(extra)}.`);
+  // 5. Each field's type and limit.
+  if (!bot)
+    return refuse(
+      top.bot === undefined
+        ? "It has no bot."
+        : `Its bot is ${kind(top.bot)}, not a set of fields.`,
+    );
+  const text = (
+    value: unknown,
+    field: string,
+    required: boolean,
+  ): { ok: true; value: string | null } | { ok: false; reason: string } => {
+    const words = FIELD_WORDS[field] ?? field;
+    if (value === undefined || value === null) {
+      if (required) return { ok: false, reason: `It has no ${words}.` };
+      return { ok: true, value: null };
+    }
+    if (typeof value !== "string")
+      return { ok: false, reason: `Its ${words} is ${kind(value)}, not text.` };
+    if (value.length > MAX_BOT_FILE_TEXT_CHARS)
+      return {
+        ok: false,
+        reason: `Its ${words} is longer than ${MAX_BOT_FILE_TEXT_CHARS} characters.`,
+      };
+    if (required && value.trim() === "") return { ok: false, reason: `It has no ${words}.` };
+    return { ok: true, value };
+  };
+  const fields: Record<string, string | null> = {};
+  for (const [field, value, required] of [
+    ["writtenBy", top.writtenBy, false],
+    ["name", bot.name, true],
+    ["label", bot.label, false],
+    ["model", bot.model, false],
+    ["effort", bot.effort, false],
+  ] as const) {
+    const read = text(value, field, required);
+    if (!read.ok) return refuse(read.reason);
+    fields[field] = read.value;
+  }
+  const model = fields.model ?? null;
+  if (model !== null) {
+    if (model.includes("@"))
+      return refuse(
+        `Its model names an account, ${quoted(model)}. A Clawtrate file names models without accounts.`,
+      );
+    if (!/^[^/\s]+\/\S+$/.test(model)) return refuse("Its model isn't written as provider/model.");
+  }
+  // The job, by a job's own rules (`bot-job.ts`): text, bounded, with no control or direction
+  // character; empty is none.
+  let job: string | null = null;
+  if (bot.job !== undefined && bot.job !== null) {
+    if (typeof bot.job !== "string") return refuse(`Its job is ${kind(bot.job)}, not text.`);
+    if (Array.from(bot.job).length > MAX_BOT_FILE_JOB_CHARS)
+      return refuse(`Its job is longer than ${MAX_BOT_FILE_JOB_CHARS} characters.`);
+    if (JOB_UNSAFE.test(bot.job)) return refuse("Its job has a control or direction character.");
+    job = bot.job.trim() === "" ? null : bot.job;
+  }
+  if (bot.instructions !== undefined && !instructions)
+    return refuse(`Its instructions are ${kind(bot.instructions)}, not a set of fields.`);
+  const files: BotFileInstructions = {};
+  for (const name of FILE_FIELDS as Array<keyof BotFileInstructions>) {
+    const value = instructions?.[name];
+    if (value === undefined) continue;
+    if (typeof value !== "string") return refuse(`Its ${name} is ${kind(value)}, not text.`);
+    if (utf8Bytes(value).length > MAX_BOT_FILE_INSTRUCTION_BYTES)
+      return refuse(`Its ${name} is larger than ${megabytes(MAX_BOT_FILE_INSTRUCTION_BYTES)}.`);
+    files[name] = value;
+  }
+  if (bot.picture !== undefined && bot.picture !== null && typeof bot.picture !== "string")
+    return refuse(`Its picture is ${kind(bot.picture)}, not text.`);
+  // 6. The picture.
+  const picture = typeof bot.picture === "string" ? bot.picture : null;
+  if (picture !== null) {
+    const problem = pictureProblem(picture);
+    if (problem) return refuse(problem);
+  }
+  return {
+    ok: true,
+    file: {
+      writtenBy: fields.writtenBy ?? null,
+      name: fields.name!,
+      label: fields.label ?? null,
+      picture,
+      model,
+      effort: fields.effort ?? null,
+      job,
+      instructions: files,
+    },
+  };
+}
+
+/**
+ * The bytes of a Clawtrate file for these values, checked as an import would check them; throws
+ * the reason when they wouldn't pass. Only the instruction files given are written.
+ */
+export function writeBotFile(file: BotFile): Uint8Array {
+  const body = {
+    format: BOT_FILE_FORMAT,
+    formatVersion: BOT_FILE_VERSION,
+    writtenBy: file.writtenBy,
+    bot: {
+      name: file.name,
+      label: file.label,
+      picture: file.picture,
+      model: file.model,
+      effort: file.effort,
+      // Left out when there is none, so the file still opens where a job isn't read.
+      ...(file.job !== null ? { job: file.job } : {}),
+      ...(Object.keys(file.instructions).length > 0 ? { instructions: file.instructions } : {}),
+    },
+  };
+  const bytes = utf8Bytes(`${JSON.stringify(body, null, 2)}\n`);
+  const read = readBotFile(bytes);
+  if (!read.ok) throw new Error(read.reason);
+  return bytes;
+}
+
+/** A file's name for a bot: its name, made safe, and the format's ending. */
+export function botFileName(name: string): string {
+  const base =
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 64) || "bot";
+  return `${base}${BOT_FILE_SUFFIX}`;
+}

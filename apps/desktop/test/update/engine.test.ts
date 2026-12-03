@@ -6,7 +6,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { isUpdateRequired, UpdateEngine, type UpdateState } from "../../src/main/update/index.ts";
+import { isUpdateRequired, UpdateEngine, type UpdateState } from "../../src/main/update/engine.ts";
 import {
   bytes,
   engineFor,

@@ -81,7 +81,7 @@
       - listitem:
         - radio "Let the gateway choose. No fixed account. The gateway picks an account for each run, as its account order allows.": Let the gateway choose No fixed account. The gateway picks an account for each run, as its account order allows.
   - contentinfo:
-    - button "Create" [disabled]
+    - button "Create and set up" [disabled]
     - paragraph: Choose an account, or let the gateway choose.
   - status
 - status

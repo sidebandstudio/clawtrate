@@ -1,15 +1,34 @@
 // The bot's markdown inside its bubble (visual-language.md, section 8):
 // paragraphs, headings at the message size in the strong weight, lists, inline
 // code on the code fill, code blocks on the stage, tables with row rules, and
-// links in the accent that open in the system browser.
+// links in the accent that open in the system browser. In a bubble that can be
+// held, each part VoiceOver reads carries the message's actions, a code block
+// is selected through Select Text rather than on its own, and a table's or code
+// block's content takes the hold, so it still scrolls sideways (`HeldContent`).
 
 import * as Clipboard from "expo-clipboard";
-import { Fragment, useMemo } from "react";
-import { ActionSheetIOS, Linking, ScrollView, View } from "react-native";
+import {
+  createContext,
+  Fragment,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  ActionSheetIOS,
+  Animated,
+  Linking,
+  ScrollView,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import {
   besideShown,
   carriesCredential,
   columnWidths,
+  inlineText,
   LINK_WORDS,
   parseMarkdown,
   type Block,
@@ -17,18 +36,25 @@ import {
 } from "../markdown.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { HeldContent, useHeldText } from "./MessageActions.tsx";
+import { useInFront, useReduceMotion } from "./motion.ts";
 import { Txt } from "./ui.tsx";
 
 /**
  * Leave the app for a link, at once: where it goes is beside its text, and opening a page
- * changes nothing of the person's.
+ * changes nothing of the person's. Never to an address that carries a credential learned since
+ * the link was drawn.
  */
-function openLink(url: string) {
-  void Linking.openURL(url).catch(() => {});
+function openLink(url: string, redact: (text: string) => string) {
+  if (!carriesCredential(url, redact)) void Linking.openURL(url).catch(() => {});
 }
 
-/** A long press shows the full address with Copy, and never opens the link. */
-function showAddress(url: string) {
+/**
+ * A long press shows the full address with Copy, and never opens the link. As when it is opened,
+ * a credential learned since the link was drawn is checked for again (`carriesCredential`).
+ */
+function showAddress(url: string, redact: (text: string) => string) {
+  if (carriesCredential(url, redact)) return;
   ActionSheetIOS.showActionSheetWithOptions(
     {
       title: LINK_WORDS.outside,
@@ -37,14 +63,23 @@ function showAddress(url: string) {
       cancelButtonIndex: 1,
     },
     (chosen) => {
-      if (chosen === 0) void Clipboard.setStringAsync(url);
+      if (chosen === 0 && !carriesCredential(url, redact)) void Clipboard.setStringAsync(url);
     },
   );
 }
 
+const FilePreview = createContext(false);
+
 function Inlines({ nodes }: { nodes: Inline[] }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
+  const preview = useContext(FilePreview);
+  if (preview) {
+    // Markdown can join or decode characters before drawing them.
+    const text = inlineText(nodes);
+    const safe = redact(text);
+    if (safe !== text) return <>{safe}</>;
+  }
   return (
     <>
       {nodes.map((node, index) => {
@@ -84,7 +119,7 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
           case "link": {
             // An address that carries a known credential, or one already scrubbed, is
             // never handed to the system: the link is its text.
-            if (carriesCredential(node.url, redact))
+            if (preview || carriesCredential(node.url, redact))
               return <Inlines key={index} nodes={node.children} />;
             // What is beside the text is part of the link, so VoiceOver reads it in the link's
             // name: iOS names a link inside text by its own words, not by a label.
@@ -96,8 +131,8 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
                 color="accent"
                 accessibilityRole="link"
                 style={{ textDecorationLine: "underline" }}
-                onPress={() => openLink(node.url)}
-                onLongPress={() => showAddress(node.url)}
+                onPress={() => openLink(node.url, redact)}
+                onLongPress={() => showAddress(node.url, redact)}
               >
                 <Inlines nodes={node.children} />
                 {beside !== null && (
@@ -118,22 +153,81 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
   );
 }
 
-function Blocks({ blocks }: { blocks: Block[] }) {
+/** The last block carries the busy state so VoiceOver can still read the reply and its links. */
+const streamingText = {
+  testID: "streaming-reply",
+  accessibilityState: { busy: true },
+  accessibilityHint: "Reply is streaming",
+};
+
+function StreamingCaret({ onScreen }: { onScreen: boolean }) {
   const { c } = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const front = useInFront(onScreen);
+  const reduce = useReduceMotion(front);
+  const [opacity] = useState(() => new Animated.Value(1));
+  useEffect(() => {
+    if (reduce || !front) return;
+    const fade = (toValue: number) =>
+      Animated.timing(opacity, {
+        toValue,
+        duration: 600,
+        useNativeDriver: true,
+        isInteraction: false,
+      });
+    const loop = Animated.loop(Animated.sequence([fade(0.35), fade(1)]));
+    loop.start();
+    return () => {
+      loop.stop();
+      opacity.setValue(1);
+    };
+  }, [front, reduce, opacity]);
+  return (
+    <Animated.View
+      testID="streaming-caret"
+      accessible={false}
+      style={{
+        width: 2,
+        height: TOUCH.bodyText * fontScale,
+        marginLeft: 2,
+        borderRadius: 1,
+        backgroundColor: c["accent-line"],
+        opacity,
+      }}
+    />
+  );
+}
+
+function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
+  const { c } = useTheme();
+  const held = useHeldText();
+  const preview = useContext(FilePreview);
+  const { redact } = useRuntime();
   return (
     <View style={{ gap: S["space-2"] }}>
       {blocks.map((block, index) => {
+        const tail = index === blocks.length - 1 && caret;
+        const busy = tail ? streamingText : undefined;
         switch (block.t) {
           case "p":
             return (
-              <Txt key={index} size={TOUCH.bodyText}>
+              <Txt key={index} size={TOUCH.bodyText} {...held} {...busy}>
                 <Inlines nodes={block.children} />
+                {tail}
               </Txt>
             );
           case "h":
             return (
-              <Txt key={index} size={TOUCH.bodyText} weight="strong" accessibilityRole="header">
+              <Txt
+                key={index}
+                size={TOUCH.bodyText}
+                weight="strong"
+                accessibilityRole="header"
+                {...held}
+                {...busy}
+              >
                 <Inlines nodes={block.children} />
+                {tail}
               </Txt>
             );
           case "list":
@@ -145,7 +239,7 @@ function Blocks({ blocks }: { blocks: Block[] }) {
                       {block.ordered ? `${block.start + i}.` : "•"}
                     </Txt>
                     <View style={{ flex: 1 }}>
-                      <Blocks blocks={item} />
+                      <Blocks blocks={item} caret={i === block.items.length - 1 && tail} />
                     </View>
                   </View>
                 ))}
@@ -157,11 +251,19 @@ function Blocks({ blocks }: { blocks: Block[] }) {
                 key={index}
                 horizontal
                 style={{ flexGrow: 0, backgroundColor: c.bg, borderRadius: S["radius-sm"] }}
-                contentContainerStyle={{ padding: S["space-3"] }}
               >
-                <Txt size={S["text-sm"]} style={{ fontFamily: FONTS.mono }} selectable>
-                  {block.text}
-                </Txt>
+                <HeldContent style={{ padding: S["space-3"] }}>
+                  <Txt
+                    size={S["text-sm"]}
+                    style={{ fontFamily: FONTS.mono }}
+                    selectable={held === null}
+                    {...held}
+                    {...busy}
+                  >
+                    {preview ? redact(block.text) : block.text}
+                    {tail}
+                  </Txt>
+                </HeldContent>
               </ScrollView>
             );
           case "quote":
@@ -174,7 +276,7 @@ function Blocks({ blocks }: { blocks: Block[] }) {
                   paddingLeft: S["space-3"],
                 }}
               >
-                <Blocks blocks={block.children} />
+                <Blocks blocks={block.children} caret={tail} />
               </View>
             );
           case "rule":
@@ -185,7 +287,7 @@ function Blocks({ blocks }: { blocks: Block[] }) {
               // A horizontal scroller keeps the base style's flexGrow, which lets it grow
               // down the bubble; it is as tall as its rows.
               <ScrollView key={index} horizontal testID="md-table" style={{ flexGrow: 0 }}>
-                <View>
+                <HeldContent>
                   {[block.header, ...block.rows].map((row, r) => (
                     <View
                       key={r}
@@ -204,24 +306,47 @@ function Blocks({ blocks }: { blocks: Block[] }) {
                             paddingRight: S["space-4"],
                           }}
                         >
-                          <Txt size={S["text-base"]} weight={r === 0 ? "medium" : "regular"}>
+                          <Txt
+                            size={S["text-base"]}
+                            weight={r === 0 ? "medium" : "regular"}
+                            {...held}
+                          >
                             <Inlines nodes={cell} />
                           </Txt>
                         </View>
                       ))}
                     </View>
                   ))}
-                </View>
+                </HeldContent>
               </ScrollView>
             );
           }
         }
       })}
+      {caret && (!blocks.length || blocks.at(-1)?.t === "rule" || blocks.at(-1)?.t === "table") && (
+        <View accessible accessibilityLabel="Reply is streaming" {...streamingText}>
+          {caret}
+        </View>
+      )}
     </View>
   );
 }
 
-export function Markdown({ text }: { text: string }) {
+export function Markdown({
+  text,
+  filePreview = false,
+  streaming = false,
+  onScreen = false,
+}: {
+  text: string;
+  filePreview?: boolean;
+  streaming?: boolean;
+  onScreen?: boolean;
+}) {
   const blocks = useMemo(() => parseMarkdown(text), [text]);
-  return <Blocks blocks={blocks} />;
+  return (
+    <FilePreview.Provider value={filePreview}>
+      <Blocks blocks={blocks} caret={streaming && <StreamingCaret onScreen={onScreen} />} />
+    </FilePreview.Provider>
+  );
 }

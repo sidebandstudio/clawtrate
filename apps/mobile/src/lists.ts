@@ -2,17 +2,20 @@
 // Pure, so the unit tests cover it.
 
 import {
+  botMainConversation,
   gatewayBotHidden,
   listedBots,
   listedTasks,
+  tasksUnderBot,
   taskWithoutQuietLines,
   updateNoticeScope,
   type Bot,
   type ClawtrateState,
+  type SidebarPrefs,
   type Task,
 } from "@clawtrate/core";
 import { gatewayOwnsUnread } from "./presentation/access.ts";
-import { arrange, fromSidebar, type RosterPrefs } from "./presentation/arrangement.ts";
+import { arrange, fromSidebar, type RosterPrefs } from "../../../packages/ui/src/arrangement.ts";
 import {
   botLabel,
   botPreview,
@@ -22,6 +25,7 @@ import {
   taskState,
   taskTime,
   TASK_WORDS,
+  waitingWords,
   type RunState,
 } from "./presentation/summary.ts";
 import { isUnread, unreadSeenOf, type SeenMap } from "../../../packages/ui/src/unread.ts";
@@ -46,6 +50,8 @@ export type HomeModel = {
   pinned: BotRow[];
   rows: BotRow[];
   sections: Array<{ name: string; rows: BotRow[] }>;
+  /** Hidden bots, apart at the foot: they keep working (F-027). */
+  hidden: BotRow[];
 };
 
 /** No arrangement on the gateway: no pins, nothing hidden, the most recent activity first. */
@@ -62,10 +68,12 @@ export const TASKS_FAILED = "Couldn't load tasks";
 
 /**
  * A task as a row on this phone may say it: a run counts as present only while
- * connected with discovery ready, and this read-only connection cannot answer
- * what a task waits for.
+ * connected with discovery ready. A task that waits for an answer to a bot's
+ * question waits for you, as the card in its chat does (F-292); one that waits
+ * for an approval doesn't say so, since this phone shows no approval card.
  */
 function rowTask(task: Task, current: boolean): Task {
+  if (task.status === "waiting" && current && task.waitingFor === "question") return task;
   if (task.status === "waiting" || (!current && task.status === "running"))
     return { ...task, status: "idle" };
   return task;
@@ -94,7 +102,12 @@ export function botRow(
   const scope = updateNoticeScope(state);
   const tasks = (known ?? []).map((task) =>
     rowTask(
-      taskWithoutQuietLines(task, state.transcripts[task.key], scope, state.quietTails?.[task.key]),
+      taskWithoutQuietLines(
+        task.isMain ? { ...task, title: bot.name } : task,
+        state.transcripts[task.key],
+        scope,
+        state.quietTails?.[task.key],
+      ),
       current,
     ),
   );
@@ -113,31 +126,47 @@ export function botRow(
         : unknown
           ? TASK_WORDS.loading
           : botPreview(tasks, summary, state.discovery.status === "loading"),
-    waiting: false,
+    waiting: waitingWords(tasks) !== null,
     unread: summary.unread,
     state: summary.state,
     spoken: unknown
       ? bot.name
-      : botLabel(bot, tasks.length, summary, { primary: bot.isDefault, label: bot.theme }),
+      : botLabel(bot, tasksUnderBot(tasks).length, summary, {
+          primary: bot.isDefault,
+          label: bot.theme,
+        }),
   };
+}
+
+/** Home keeps the gateway's order once someone has set one. */
+export function homeArrangement(
+  state: ClawtrateState,
+  kept: string | null,
+  arrangement: SidebarPrefs | null,
+) {
+  const prefs = arrangement
+    ? fromSidebar(arrangement, arrangement.order.length ? "manual" : "recent")
+    : DEFAULT_PREFS;
+  return arrange(listedBots(state, kept), listedTasks(state, kept), prefs);
 }
 
 /**
  * Home: pinned bots as tiles, then the rows, then the user's sections, in the
- * arrangement the gateway keeps for its user, ordered by recent activity.
- * Hidden bots are not listed, nor, as on the desktop (F-562), the gateway's own
- * bot while another exists and "Show the gateway's own bot" is off: it comes
- * back while one of its tasks waits on the person, and stays while the person
- * keeps it (`kept`, `keptAfterOpening`).
+ * arrangement shown (`arrangement`: the gateway's for its user by default, or
+ * this phone's own, components/BotActions.tsx).
+ * Hidden bots are apart, for the foot. Not listed, as on the desktop (F-562), is
+ * the gateway's own bot while another exists and "Show the gateway's own bot"
+ * is off: it comes back while one of its tasks waits on the person, and stays
+ * while the person keeps it (`kept`, `keptAfterOpening`).
  */
 export function homeModel(
   state: ClawtrateState,
   seen: SeenMap,
   now: number,
   kept: string | null = null,
+  arrangement: SidebarPrefs | null = state.sidebar?.prefs ?? null,
 ): HomeModel {
-  const prefs = state.sidebar?.prefs ? fromSidebar(state.sidebar.prefs, "recent") : DEFAULT_PREFS;
-  const arranged = arrange(listedBots(state, kept), listedTasks(state, kept), prefs);
+  const arranged = homeArrangement(state, kept, arrangement);
   const unreadSeen = unreadSeenOnPhone(state, seen);
   const row = (bot: Bot) => botRow(state, bot, seen, now, unreadSeen);
   return {
@@ -147,6 +176,7 @@ export function homeModel(
       name: section.name,
       rows: section.bots.map(row),
     })),
+    hidden: arranged.hidden.map(row),
   };
 }
 
@@ -166,6 +196,14 @@ export function keptAfterOpening(
   const leftOut =
     opened !== undefined && gatewayBotHidden(opened, state.bots, state.showGatewayBot === true);
   return kept === botId || leftOut ? botId : null;
+}
+
+/** On the unfolded Duo the bot's own row comes before its tasks. */
+export function tasksForBotList(bot: Bot, tasks: readonly Task[], includeMain: boolean): Task[] {
+  const listed = tasksUnderBot(tasks);
+  return includeMain
+    ? [{ ...botMainConversation(bot.id, tasks), title: bot.name, pinned: false }, ...listed]
+    : listed;
 }
 
 export type TaskRow = {

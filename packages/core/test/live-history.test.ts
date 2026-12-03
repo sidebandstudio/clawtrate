@@ -24,6 +24,7 @@ import {
 import { capId } from "../src/bounds.ts";
 import type * as Runs from "../src/runs.ts";
 import type { Run, Step } from "../src/runs.ts";
+import { HISTORY_TEXT_CHARS as PAGE_TEXT_CHARS } from "../src/client.ts";
 import { MAX_ID_CHARS } from "../src/state-bounds.ts";
 import { grantingGateway, KEY, openTask } from "./client-harness.ts";
 import { deferred, GatewayError, sleep, until } from "./fake-gateway.ts";
@@ -1613,7 +1614,7 @@ async function sentThenReplaced(
   let asked = 0;
   gateway.handlers["chat.history"] = async (params) => {
     const read = params as { sessionKey: string; maxChars?: number };
-    if (read.sessionKey !== KEY || read.maxChars !== undefined)
+    if (read.sessionKey !== KEY || read.maxChars !== PAGE_TEXT_CHARS)
       return { ...history, hasMore: false };
     const n = (asked += 1);
     if (holding) await new Promise<void>((answer) => held.push({ read: n, answer }));
@@ -2080,7 +2081,7 @@ describe.each([
       ];
       gateway.handlers["chat.history"] = async (params) => {
         const read = params as { sessionKey: string; maxChars?: number };
-        if (read.sessionKey !== KEY || read.maxChars !== undefined)
+        if (read.sessionKey !== KEY || read.maxChars !== PAGE_TEXT_CHARS)
           return { messages: [], hasMore: false };
         reads += 1;
         if (reads === 1) return { sessionId: "s-A", messages: [], hasMore: false };

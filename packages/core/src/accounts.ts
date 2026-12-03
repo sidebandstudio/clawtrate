@@ -43,6 +43,25 @@ export const MAX_DEFAULT_BACKUPS_JSON = 26_214_400;
 export const MAX_LOCK_CHECKS = 32;
 /** Bots whose `models.authStatus` is read at once. */
 export const ACCOUNT_READ_CONCURRENCY = 4;
+/**
+ * How long the two reads that confirm a sign-in may take, their attempts and waits together,
+ * while the gateway answers that the account status isn't ready yet (#1008): OpenClaw rebuilds
+ * its account catalogue after an account changes, and 2026.11.10 and later refuse a refreshed read
+ * whose catalogue was replaced under it. A read is asked again 1, 2, 4 and 8 seconds apart, or as
+ * the gateway asks: 15 seconds of waits. The 5 seconds above them are for the attempts themselves,
+ * so the fourth is sent and can be answered (in the traces a read answered in 0.1 to 0.3 s). Then
+ * the sign-in says "Signed in, not confirmed". Recording the account and the lock checks after the
+ * reads are not in it: they take their ordinary request time.
+ */
+export const ACCOUNT_STATUS_WAIT_MS = 20_000;
+/**
+ * How long the other bot's read may take, its attempts and waits together, once the bot's own read
+ * has shown the new account (#1008): it only says where the account landed. Its first try and the
+ * retry 1 second later fit; then the confirmed screen shows without that line, rather than
+ * "Finishing the sign-in" for the rest of `ACCOUNT_STATUS_WAIT_MS`. On OpenClaw 2026.11.11 and
+ * 2026.11.12 a refusal of that read can last more than five minutes (#1292).
+ */
+export const ACCOUNT_LANDED_WAIT_MS = 3_000;
 /** A label: trimmed, 1 to 32 characters (bots.md section 22). */
 export const MAX_LABEL_CHARS = 32;
 /**
@@ -462,8 +481,11 @@ export type LockCheck = {
 export type SignInResult = {
   /** Accounts of the provider that were not there before the sign-in. */
   added: string[];
-  /** Where the first of them is visible: to every bot, or to one. */
-  landed: "shared" | "kept" | null;
+  /**
+   * Where the first of them is visible: to every bot, or to one; `unknown` when the bot's own read
+   * showed it but the other bot's read, which tells where, couldn't be had (#1008).
+   */
+  landed: "shared" | "kept" | "unknown" | null;
   keptBy: string | null;
   /** The read after the sign-in failed. */
   readFailed: boolean;
@@ -524,10 +546,10 @@ export type SignInState = {
  * `IDENTITY.md`, which ends OpenClaw's first-run questions (`identity`),
  * Clawtrate's record of its account (`preference`), its model with the empty
  * fallback list and effort (`fallbacks`), the gateway's bot list showing it
- * (`listed`), its first task.
+ * (`listed`), its first task, and the job New bot was given, in its instructions (`job`).
  */
 export type MissingStep =
-  "identity" | "preference" | "fallbacks" | "listed" | "task" | "account-model";
+  "identity" | "job" | "preference" | "fallbacks" | "listed" | "task" | "account-model";
 
 export type BotCreationState = {
   name: string;
@@ -552,6 +574,11 @@ export type BotCreationState = {
    * bot of that name was found: the next Create looks for it again first.
    */
   uncertain: boolean;
+  /**
+   * The gateway refused the bot because a bot of the same id is still being removed
+   * (`deletion-pending`, #1648): that id, which Finish removing names before Create again.
+   */
+  pendingRemoval?: string;
 };
 
 /** The last write to a bot's settings or an account, for the line that says how it went. */
@@ -601,6 +628,12 @@ export type OrderClear = {
 
 /** How long a press waits for the gateway's answer before it reads the order to find out. */
 export const ORDER_CLEAR_WAIT_MS = 20_000;
+/**
+ * How long Unlock or Clear order waits for a read of the bot sent after its own and still out (a
+ * load, Check now, a page's read), before it decides on what that read answered (#1234). Reads
+ * answer in a fraction of a second; a read still out then confirms nothing and nothing is sent.
+ */
+export const UNLOCK_NEWER_READ_WAIT_MS = 2_000;
 
 /**
  * The models every bot uses unless it has its own (gateway-settings.md section 4.1), as one
@@ -617,7 +650,23 @@ export type ModelDefaults = {
   reloadOff: boolean;
   /** The list did not fit in a gateway frame's worth of retained state. */
   backupsUnread?: boolean;
+  /**
+   * The config doesn't write the backup list itself (an `$include` on the way to it, or something
+   * other than a list where it stands), so it can't be edited here; read from `config.get`'s
+   * `parsed`. Absent when the list is written in the config, or when the read had no `parsed`.
+   */
+  backupsFrom?: DefaultsBackupsSource;
 };
+
+/**
+ * Where an indirect backup list comes from: a file the config includes (`$include`), a variable
+ * (`${NAME}`), or another form. `from` is the included file's plain name (never its path) or the
+ * variable's name, cut to `MAX_BACKUPS_SOURCE_CHARS`; null when there is no plain name to say.
+ */
+export type DefaultsBackupsSource = { kind: "file" | "variable" | "other"; from: string | null };
+
+/** The longest file name or variable name kept for an indirect backup list. */
+export const MAX_BACKUPS_SOURCE_CHARS = 80;
 
 /** The settings a Models change sets: each is written, or `null` to take it out of the config. */
 export type DefaultsValues = {
@@ -1121,6 +1170,13 @@ export function readCatalog(answer: unknown): CatalogModel[] {
   return modelRows(answer).slice(0, MAX_CATALOG_MODELS);
 }
 
+/** The levels advertised for this exact model, even when it falls beyond the picker's bound. */
+export function modelEfforts(answer: unknown, provider: string, id: string): string[] {
+  if (!Array.isArray(asRecord(answer)?.models)) throw new Error("The model list was unreadable.");
+  const model = modelRows(answer).find((row) => row.provider === provider && row.id === id);
+  return [...new Set(model?.levels)];
+}
+
 function availableModel(rows: CatalogModel[], provider: string, preferred: string | null) {
   const matching = rows.filter((row) => row.provider === provider && row.available);
   return matching.find((row) => row.id === preferred) ?? matching[0] ?? null;
@@ -1471,6 +1527,90 @@ export function readModelDefaults(root: unknown): ModelDefaults {
     thinking: str(defaults.thinkingDefault),
     reloadOff: asRecord(asRecord(config.gateway)?.reload)?.mode === "off",
   };
+}
+
+/** OpenClaw's mark for a value it redacted from `config.get` (both supported versions). */
+const OPENCLAW_REDACTED = "__OPENCLAW_REDACTED__";
+
+/**
+ * The plain name of the file an include points to, never its path: the part after the last
+ * separator, with every credential the client holds taken out first, at most
+ * `MAX_BACKUPS_SOURCE_CHARS`. Null when there is no plain name: the path ends in a separator, is
+ * a redaction mark, or what follows the last separator isn't a file name.
+ */
+function includedFileName(path: unknown, scrub: (text: string) => string): string | null {
+  if (typeof path !== "string" || path.includes(OPENCLAW_REDACTED)) return null;
+  const name = scrub(path.split(/[\\/]/).at(-1) ?? "");
+  if (name === "." || name === ".." || !/^[\p{L}\p{N}._-][\p{L}\p{N}._ -]*$/u.test(name))
+    return null;
+  return name.slice(0, MAX_BACKUPS_SOURCE_CHARS);
+}
+
+/**
+ * Where the backup list comes from when the config as written (`config.get`'s `parsed`) doesn't
+ * write it out at its own place, or null when it does. A list written out as a list at
+ * `agents.defaults.model.fallbacks` stays the config's, whatever an enclosing level includes.
+ * With nothing written there while the resolved settings (`config`) have a list, an include on the
+ * way supplies it; `${NAME}` there is a variable's; any other form there is neither.
+ */
+export function readBackupsSource(
+  parsed: unknown,
+  resolved: unknown,
+  scrub: (text: string) => string = (text) => text,
+): DefaultsBackupsSource | null {
+  const file = (value: unknown): DefaultsBackupsSource => {
+    const paths = Array.isArray(value) ? value : [value];
+    const names = paths.map((path) => includedFileName(path, scrub));
+    const from = names.length > 0 && names.every((name) => name !== null) ? names.join(", ") : null;
+    return { kind: "file", from: from?.slice(0, MAX_BACKUPS_SOURCE_CHARS) ?? null };
+  };
+  const other = (value: unknown): DefaultsBackupsSource => {
+    const names =
+      typeof value === "string"
+        ? [...value.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].map((match) => match[1]!)
+        : [];
+    return names.length > 0
+      ? { kind: "variable", from: names.join(", ").slice(0, MAX_BACKUPS_SOURCE_CHARS) }
+      : { kind: "other", from: null };
+  };
+  // Down to the list's own place, noting the include nearest it: what supplies a list that isn't
+  // written out there. A level that isn't an object (a variable, say) is what stands there.
+  let included: unknown = undefined;
+  let node: unknown = parsed;
+  for (const key of ["agents", "defaults", "model", "fallbacks"]) {
+    const record = asRecord(node);
+    if (!record) break;
+    if (Object.hasOwn(record, "$include")) included = record.$include;
+    node = record[key];
+    // A model written as one string names the default model alone: no list is written.
+    if (key === "model" && typeof node === "string") node = undefined;
+  }
+  if (Array.isArray(node)) return null;
+  if (node !== undefined && node !== null) {
+    const record = asRecord(node);
+    return record && Object.hasOwn(record, "$include") ? file(record.$include) : other(node);
+  }
+  const resolvedList = readModelDefaults(resolved).fallbacks;
+  return included !== undefined && resolvedList !== null ? file(included) : null;
+}
+
+/** A `config.get` answer whose settings can be shown: OpenClaw read and validated them. */
+export function validDefaultsAnswer(answer: unknown): boolean {
+  const read = asRecord(answer);
+  return !!asRecord(read?.config) && read?.valid !== false && read?.parsed !== null;
+}
+
+/** The defaults one `config.get` answer shows, with where an indirect backup list comes from. */
+export function readDefaultsOfAnswer(
+  answer: unknown,
+  scrub?: (text: string) => string,
+): ModelDefaults {
+  const read = asRecord(answer) ?? {};
+  const defaults = readModelDefaults(read.config);
+  const from = Object.hasOwn(read, "parsed")
+    ? readBackupsSource(read.parsed, read.config, scrub)
+    : null;
+  return from ? { ...defaults, backupsFrom: from } : defaults;
 }
 
 /** The raw model field whose shape determines how a merge patch will apply. */

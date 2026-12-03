@@ -12,7 +12,11 @@ export async function checkPairing(send: Send): Promise<"checked" | "failed"> {
   }
 }
 
-/** Forget the gateway, and with it the drafts written for it; one that stays keeps them. */
+/**
+ * Forget the gateway, and with it the drafts written for it; one that stays keeps them. True once
+ * both are gone. A disconnect that succeeded stays done, so pressed again with no gateway left,
+ * only the drafts' deletion is tried again.
+ */
 export async function forgetGateway(
   send: Send,
   gatewayUrl: string | null,
@@ -21,10 +25,10 @@ export async function forgetGateway(
 ): Promise<boolean> {
   try {
     if (gatewayUrl !== null) await send({ type: "disconnect", gatewayUrl });
+    await drafts.forget();
   } catch {
     return false;
   }
-  drafts.forget();
   onForgotten();
   return true;
 }

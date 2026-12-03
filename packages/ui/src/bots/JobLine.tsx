@@ -1,0 +1,137 @@
+// A bot's main conversation when the bot has no job (#1444): one quiet line above the composer,
+// with one button that opens the job's field in its Settings, where the person can set it (#1647):
+// with admin rights, connected, on a host that isn't read-only. Nothing is asked and sending isn't
+// held. It goes once a job is saved, or when it is closed, for as long as the app runs.
+// Once a first job is saved in Settings, the same place offers to ask the bot to set itself up
+// (#1743), whatever the conversation already holds, until the person asks or says not now.
+
+import type { Bot, ConnectionState, GatewayStamp } from "@clawtrate/core";
+import { useEffect, useState } from "react";
+import { useBridge } from "../bridge.tsx";
+import { CloseIcon } from "../icons.tsx";
+import { recall, remember } from "./memory.ts";
+import { SetupOffer } from "./JobRow.tsx";
+import { requestBotSettings } from "./settings-request.ts";
+import {
+  canAsk,
+  canChangeJob,
+  jobLineShows,
+  noJobWords,
+  notAskedWords,
+  requestSetupAsk,
+  SET_JOB,
+  setupAskFor,
+  useSavedJob,
+} from "./setup-ask.ts";
+import { declineSetup, offerScope, useSetupOffer } from "./setup-offers.ts";
+
+/** The bots whose line was closed, the latest last: a few, until the app quits. */
+const CLOSED = "job-lines-closed";
+const MAX_CLOSED = 64;
+
+export function JobLine({
+  bot,
+  connection,
+  readOnly,
+}: {
+  bot: Bot;
+  connection: ConnectionState;
+  /** The host shows the gateway without changing it. */
+  readOnly: boolean | undefined;
+}) {
+  const bridge = useBridge();
+  const online = connection.status === "connected";
+  const at = connection.connectedAt;
+  const [read, setRead] = useState<{
+    botId: string;
+    at: number | null;
+    job: string | null;
+    stamp: GatewayStamp;
+  }>();
+  const [closed, setClosed] = useState(() => recall<string[]>(CLOSED) ?? []);
+  useEffect(() => {
+    if (!online) return;
+    let live = true;
+    bridge.invoke({ type: "readBotJob", botId: bot.id }).then(
+      ({ job, stamp }) => live && setRead({ botId: bot.id, at, job, stamp }),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [bridge, bot.id, at, online]);
+  const saved = useSavedJob();
+  const shown = read?.botId === bot.id && read.at === at ? read : undefined;
+  const job = shown?.job;
+  const savedJob = saved?.botId === bot.id ? saved.job : null;
+  // The job as it stands: the one saved last here, else the one read.
+  const current = savedJob ?? job;
+  const scope = offerScope(shown?.stamp);
+  const offer = useSetupOffer(scope, bot.id, current);
+  if (offer && scope && shown && current) {
+    return (
+      <div className="c-composer-notes">
+        <section
+          className="c-composer-note name-line"
+          data-tone="neutral"
+          aria-label={`Setting ${bot.name} up`}
+          data-testid="setup-line"
+        >
+          <p className="name-line-words">{notAskedWords(bot.name)}</p>
+          <div className="name-line-actions">
+            <SetupOffer
+              bot={bot}
+              state={offer}
+              canAsk={canAsk(connection, readOnly)}
+              onAsk={() => {
+                const made = setupAskFor(bot.id, current, shown.stamp);
+                if (made) requestSetupAsk({ ...made, offer: { scope, job: current } });
+              }}
+              onDecline={() => declineSetup(scope, bot.id)}
+            />
+          </div>
+        </section>
+      </div>
+    );
+  }
+  if (closed.includes(bot.id)) return null;
+  if (!jobLineShows(job, savedJob)) return null;
+  return (
+    <div className="c-composer-notes">
+      <section
+        className="c-composer-note name-line"
+        data-tone="neutral"
+        aria-label={`What ${bot.name} is for`}
+        data-testid="job-line"
+      >
+        <p className="name-line-words">{noJobWords(bot.name)}</p>
+        <div className="name-line-actions">
+          {/* Only where the job's field can open: the same rights the Settings row asks. */}
+          {canChangeJob(connection, readOnly) && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              onClick={() => requestBotSettings(bot.id, "job")}
+            >
+              {SET_JOB}
+            </button>
+          )}
+          <button
+            type="button"
+            className="icon-button"
+            data-variant="quiet"
+            aria-label="Close"
+            onClick={() => {
+              const next = [...closed.filter((id) => id !== bot.id), bot.id].slice(-MAX_CLOSED);
+              remember(CLOSED, next);
+              setClosed(next);
+            }}
+          >
+            <CloseIcon />
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}

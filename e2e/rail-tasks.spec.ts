@@ -314,6 +314,8 @@ test.afterAll(async () => {
       );
   } finally {
     // The hosts go first, whatever happens to the rest.
+    await page?.context().close();
+    await second?.context().close();
     await stopHosts();
   }
   // What the checks made on the gateway, removed in parallel within a deadline.
@@ -408,6 +410,8 @@ test("F-054: a small model names a new task, the same name on every device (#750
     await botRow(page, "Pip").first().click();
     await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
     await page.getByRole("menuitem", { name: "New task for Pip" }).click();
+    // The new task is the one open, not the bot's main conversation, before anything is typed (#1376).
+    await expect(page.locator(".title-pill-task")).toHaveText("New task", { timeout: 20_000 });
     await expect(page.getByTestId("composer-input")).toBeFocused({ timeout: 20_000 });
     const words = `Plan the spring garden beds ${STAMP}`;
     await page.getByTestId("composer-input").fill(words);
@@ -477,6 +481,8 @@ test("F-054: a new task's first message titles it, never the name the gateway gi
   await botRow(page, "Pip").first().click();
   await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
   await page.getByRole("menuitem", { name: "New task for Pip" }).click();
+  // The new task is the one open, not the bot's main conversation, before anything is typed (#1376).
+  await expect(page.locator(".title-pill-task")).toHaveText("New task", { timeout: 20_000 });
   await expect(page.getByTestId("composer-input")).toBeFocused({ timeout: 20_000 });
   // The scripted model answers this only with reasoning, so the gateway's model makes the task no
   // title and the gateway names it one of its own: an adjective and a crustacean.
@@ -923,7 +929,7 @@ test("F-558: a bot another client makes, renames and deletes shows, takes its ne
   }
 });
 
-test("F-424: a bot's canonical main stays and offers neither Archive nor Delete; a bot without one gets exactly one empty Main, selected, when its last task is archived or deleted, however many clients act", async () => {
+test("F-424: a bot's canonical main stays and has no task row; a bot without one gets exactly one empty main conversation, open, when its last task is archived or deleted, however many clients act", async () => {
   // Two bots of its own are made and removed; each step waits on the gateway with its own deadline.
   test.setTimeout(300_000);
   // The gateway refuses to archive a canonical main, and the rail offers neither action for it.
@@ -942,12 +948,10 @@ test("F-424: a bot's canonical main stays and offers neither Archive nor Delete;
     "--json",
   ]);
   expect(refused.stdout + refused.stderr).toContain("Cannot archive an agent's main session.");
+  // The main conversation is the bot's own row, not a task row: no row offers to archive it.
   await unfold(page, "Marlow");
-  await taskMenu(page, "Notes for Pip");
-  const items = await page.getByRole("menu").getByRole("menuitem").allTextContents();
-  expect(items).not.toContain("Archive");
-  expect(items).not.toContain("Delete…");
-  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("task").first()).toBeVisible();
+  await expect(page.locator('[data-testid="task"][data-key="agent:marlow:main"]')).toHaveCount(0);
 
   // Two bots of this check's own, made on the gateway with no main session.
   const archiving = await ownBot(`Scout${STAMP}`);
@@ -985,7 +989,9 @@ test("F-424: a bot's canonical main stays and offers neither Archive nor Delete;
     await scout.focus();
     await page.keyboard.press("Shift+F10");
     await page.getByRole("menuitem", { name: "Archive task" }).click();
-    await expect(page.locator(".title-pill-task")).toHaveText("Main", { timeout: 20_000 });
+    // Its main conversation is open: the header names the bot alone.
+    await expect(page.locator(".title-pill-name")).toHaveText(`Scout${STAMP}`, { timeout: 20_000 });
+    await expect(page.locator(".title-pill-task")).toHaveCount(0);
     await onlyMain(archiving);
     await expect(page.getByTestId("composer-input")).toBeVisible();
     // The new Main is canonical: neither action is offered for it.
@@ -1016,7 +1022,10 @@ test("F-424: a bot's canonical main stays and offers neither Archive nor Delete;
     // gateway, not only archived.
     await expect(page.getByRole("dialog")).toHaveCount(0, { timeout: 30_000 });
     await gateway.poll(async () => await describe(onlyTask.get(deleting)!)).toBeNull();
-    await expect(page.locator(".title-pill-task")).toHaveText("Main", { timeout: 20_000 });
+    await expect(page.locator(".title-pill-name")).toHaveText(`Ranger${STAMP}`, {
+      timeout: 20_000,
+    });
+    await expect(page.locator(".title-pill-task")).toHaveCount(0);
     await onlyMain(deleting);
   } finally {
     await removeBot(archiving);

@@ -10,23 +10,40 @@ import type {
   GatewayAccount,
   HostInfo,
 } from "@clawtrate/core";
-import { firstChoice } from "@clawtrate/core";
+import { cleanJob, firstChoice, MAX_BOT_JOB_CHARS, NEEDS_A_JOB } from "@clawtrate/core";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
 import { BackIcon, CloseIcon, LockIcon, PlusIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { AccountChoices, GATEWAY_CHOICE, gatewayLine } from "./AccountChoices.tsx";
+import { AccountChoices, GATEWAY_CHOICE } from "./AccountChoices.tsx";
 import { AvatarPicker, PicturePreview, pictureFor, type PictureDraft } from "./AvatarPicker.tsx";
 import { Connect } from "./Connect.tsx";
 import { Dialog } from "./Dialog.tsx";
 import { AdminBar, GrantedBar, Note, useAnnouncer, useGranted } from "./parts.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
+import {
+  FINISH_AND_CREATE,
+  removalAgainLine,
+  removalPendingLead,
+  removalPendingLine,
+} from "./delete-words.ts";
 import { recall, remember } from "./memory.ts";
+import {
+  CREATE_AND_SET_UP,
+  JOB_EXAMPLE,
+  jobGiven,
+  JOB_PROMPT,
+  setupAskFor as setupFor,
+  type SetupAsk,
+} from "./setup-ask.ts";
 import {
   accountName,
   defaultAccount,
   defaultRef,
   effortFor,
+  firstNewBotAccount,
+  gatewayLine,
+  sharedAccounts,
   FIRST_BOT_RECONNECT_WAIT_MS,
   FIRST_BOT_REREAD_MS,
   FIRST_BOT_REREAD_SLOW_MS,
@@ -39,6 +56,8 @@ import {
 
 type Draft = {
   name: string;
+  /** What the person says the bot is for (New bot alone): required, kept as their text. */
+  job: string;
   /** Null until the person changes the picture: the new bot then gets the Clawling its id gives. */
   picture: PictureDraft | null;
   /** An account id, `GATEWAY_CHOICE`, or null: nothing chosen. */
@@ -53,6 +72,7 @@ const PICTURE_FAILED = "Couldn't draw that picture. Choose it again, or choose a
 
 const freshDraft = (): Draft => ({
   name: "",
+  job: "",
   picture: null,
   account: null,
   model: null,
@@ -106,17 +126,23 @@ export function NewBot({
   info: HostInfo;
   first?: boolean;
   onClose: () => void;
-  onCreated: (botId: string, taskKey?: string) => void;
+  /** `setup`: the first message for a bot made here, to send in its main conversation, or say isn't sent. */
+  onCreated: (botId: string, taskKey?: string, setup?: SetupAsk) => void;
 }) {
   const bridge = useBridge();
   const [draft, setDraftState] = useState<Draft>(() =>
     first
       ? { ...freshDraft(), name: firstDraftFor(connection)?.name ?? "Juniper" }
-      : (recall<Kept>(KEPT)?.draft ?? freshDraft()),
+      : { ...freshDraft(), ...recall<Kept>(KEPT)?.draft },
   );
-  const [step, setStepState] = useState<"look" | "account" | "connect">(
-    () => recall<Kept>(KEPT)?.step ?? "look",
+  // A kept draft without a job (from an earlier build) starts where the job is asked.
+  const [step, setStepState] = useState<"look" | "account" | "connect">(() =>
+    first || jobGiven(recall<Kept>(KEPT)?.draft.job ?? "")
+      ? (recall<Kept>(KEPT)?.step ?? "look")
+      : "look",
   );
+  const [jobMissing, setJobMissing] = useState(false);
+  const jobRef = useRef<HTMLTextAreaElement>(null);
   const [announcer, announce] = useAnnouncer();
   const [pictureFailed, setPictureFailed] = useState(false);
   const [pictureBusy, setPictureBusy] = useState(false);
@@ -225,6 +251,17 @@ export function NewBot({
     remember(KEPT, { draft, step: next });
     setStepState(next);
     focusStep();
+  };
+
+  // Past the look only with a job: the bot is never made without one by this path.
+  const toAccount = () => {
+    if (pictureBusy) return;
+    if (!jobGiven(draft.job)) {
+      setJobMissing(true);
+      jobRef.current?.focus();
+      return;
+    }
+    setStep("account");
   };
 
   // The accounts are read when the dialog opens.
@@ -531,8 +568,8 @@ export function NewBot({
   };
 
   // The gateway's default model names an account: it is chosen at first (section 4).
-  const named = defaultAccount(accounts);
-  const shared = accounts.accounts.filter((a) => a.keptBy === null);
+  const shared = sharedAccounts(accounts);
+  const named = firstNewBotAccount(accounts, shared);
   const creation = accounts.creation;
   const name =
     first && creation?.status === "failed" && creation.uncertain
@@ -584,13 +621,7 @@ export function NewBot({
 
   // Once, when the accounts arrive and nothing is chosen yet.
   const [autoChosen, setAutoChosen] = useState(false);
-  if (
-    !first &&
-    !autoChosen &&
-    draft.account === null &&
-    named &&
-    shared.some((a) => a.id === named)
-  ) {
+  if (!first && !autoChosen && draft.account === null && named) {
     setAutoChosen(true);
     choose(named);
   }
@@ -629,6 +660,7 @@ export function NewBot({
         }
       : { ...draft, effort: shownEffort };
     if (!sent.account || !(first || listedChoice) || !provider || !sent.model || busy) return;
+    if (!first && !jobGiven(sent.job)) return;
     // One Create at a time, for this opening of the dialog and the gateway it was opened on.
     if (pending.current) return;
     pending.current = true;
@@ -667,7 +699,7 @@ export function NewBot({
         provider,
         model: sent.model,
         effort: sent.effort,
-        ...(first ? { verifyAccountModel: true } : {}),
+        ...(first ? { verifyAccountModel: true } : { job: cleanJob(sent.job) }),
         // The host refuses it unless this is still the gateway, and the target, it names.
         stamp: { gatewayId: now$.current.gatewayId, target },
       });
@@ -683,12 +715,56 @@ export function NewBot({
       if (first) remember(FIRST_KEPT, null);
       announce(`Created ${name}`);
       void bridge.send({ type: "dismissBotCreation" }).catch(() => {});
-      onCreated(botId);
+      if (first) onCreated(botId);
+      // The first message goes on the connection this dialog was read on, or not at all.
+      else onCreated(botId, undefined, setupFor(botId, sent.job, { gatewayId: openedOn, target }));
     } catch {
       if (stands()) {
         if (first) setFirstRequestFailed(true);
         announce("Could not create the bot");
       }
+    }
+  };
+  // A create the gateway refused while a bot of the same id is still being removed (#1648): Finish
+  // removing asks it to end that removal, once, and then Create runs again for what was chosen.
+  const pendingRemoval =
+    creation?.status === "failed" && creation.pendingRemoval ? creation.pendingRemoval : null;
+  const [removal, setRemoval] = useState<
+    | { for: string; at: "finishing" }
+    | { for: string; at: "again" }
+    | { for: string; at: "failed"; error: string }
+    | null
+  >(null);
+  const shownRemoval = removal && removal.for === pendingRemoval ? removal : null;
+  const finishRemoval = async () => {
+    if (!pendingRemoval || shownRemoval?.at === "finishing" || !stands()) return;
+    setRemoval({ for: pendingRemoval, at: "finishing" });
+    announce(`Finishing the removal of the earlier ${name}`);
+    try {
+      const outcome = await bridge.invoke({
+        type: "finishBotDelete",
+        botId: pendingRemoval,
+        stamp: { gatewayId: now$.current.gatewayId, target },
+      });
+      if (!stands()) return;
+      if (outcome.kind === "finished") {
+        setRemoval(null);
+        await create();
+        return;
+      }
+      if (outcome.kind === "unfinished") {
+        setRemoval({ for: pendingRemoval, at: "again" });
+        announce(removalAgainLine(name));
+        return;
+      }
+      const error = "message" in outcome ? outcome.message : "Nothing was sent.";
+      setRemoval({ for: pendingRemoval, at: "failed", error });
+      announce(`Couldn't finish removing it: ${error}`);
+    } catch (error) {
+      if (!stands()) return;
+      const words = error instanceof Error ? error.message : String(error);
+      setRemoval({ for: pendingRemoval, at: "failed", error: words });
+      announce(`Couldn't finish removing it: ${words}`);
     }
   };
   const partial = creation?.status === "partial" ? creation : null;
@@ -708,7 +784,8 @@ export function NewBot({
       if (first) remember(FIRST_KEPT, null);
       announce(`Created ${partial.name}`);
       void bridge.send({ type: "dismissBotCreation" }).catch(() => {});
-      onCreated(botId);
+      if (first) onCreated(botId);
+      else onCreated(botId, undefined, setupFor(botId, draft.job, null));
     } catch {
       if (stands()) announce(`Could not finish ${partial.name}`);
     } finally {
@@ -965,7 +1042,9 @@ export function NewBot({
             className="button"
             data-variant="primary"
             data-size="lg"
-            disabled={busy || preparing || !canSubmitHere || !admin}
+            // Refused while a bot of the same id is still being removed: Finish removing and create
+            // is the press that can help.
+            disabled={busy || preparing || !canSubmitHere || !admin || pendingRemoval !== null}
             onClick={() => void create()}
             data-testid="create"
           >
@@ -1028,11 +1107,38 @@ export function NewBot({
           onKeyDown={(event) => {
             if (event.key === "Enter") {
               event.preventDefault();
-              // Not while a chosen picture is still being read.
-              if (!pictureBusy) setStep("account");
+              // On to the job while it's empty; else on, but not while a picture is being read.
+              if (!jobGiven(draft.job)) jobRef.current?.focus();
+              else toAccount();
             }
           }}
         />
+        <label className="b-label b-job-label" htmlFor="b-job">
+          {JOB_PROMPT}
+        </label>
+        <textarea
+          ref={jobRef}
+          className="input b-job"
+          id="b-job"
+          rows={2}
+          maxLength={MAX_BOT_JOB_CHARS}
+          placeholder={JOB_EXAMPLE}
+          value={draft.job}
+          aria-invalid={jobMissing && !jobGiven(draft.job) ? true : undefined}
+          aria-describedby={jobMissing && !jobGiven(draft.job) ? "b-job-error" : undefined}
+          onChange={(event) => setDraft((was) => ({ ...was, job: event.target.value }))}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              toAccount();
+            }
+          }}
+        />
+        {jobMissing && !jobGiven(draft.job) && (
+          <p className="b-field-error" id="b-job-error" role="alert">
+            {NEEDS_A_JOB}
+          </p>
+        )}
         <AvatarPicker
           draft={shown}
           onChange={(picture) => setDraft((was) => ({ ...was, picture }))}
@@ -1047,7 +1153,7 @@ export function NewBot({
         data-variant="primary"
         data-size="lg"
         disabled={pictureBusy}
-        onClick={() => setStep("account")}
+        onClick={toAccount}
       >
         {pictureBusy ? "Reading the picture…" : "Next"}
       </button>
@@ -1167,7 +1273,7 @@ export function NewBot({
             </li>
           </ul>
         )}
-        {named && draft.account === named && (
+        {draft.account !== null && draft.account === defaultAccount(accounts) && (
           <p className="b-hint">Chosen because the gateway's default model names it.</p>
         )}
         {provider && who && (
@@ -1207,7 +1313,35 @@ export function NewBot({
       />
     ) : (
       <>
-        {creation?.status === "failed" && (
+        {creation?.status === "failed" && pendingRemoval !== null && (
+          <Note tone="warn" testId="create-removal-pending">
+            {shownRemoval?.at === "again" ? (
+              <p>{removalAgainLine(name)}</p>
+            ) : (
+              <>
+                <p>
+                  <b>{removalPendingLead(name)}</b> {removalPendingLine(name)}
+                </p>
+                {shownRemoval?.at === "failed" && (
+                  <p>Couldn&apos;t finish removing it: {shownRemoval.error}</p>
+                )}
+                <div className="b-actions">
+                  <button
+                    type="button"
+                    className="button"
+                    data-variant="primary"
+                    data-size="sm"
+                    disabled={!canSubmitHere || shownRemoval?.at === "finishing" || busy}
+                    onClick={() => void finishRemoval()}
+                  >
+                    {FINISH_AND_CREATE}
+                  </button>
+                </div>
+              </>
+            )}
+          </Note>
+        )}
+        {creation?.status === "failed" && pendingRemoval === null && (
           <Note tone="danger" testId="create-failed">
             <p>
               <b>Could not create the bot.</b>{" "}
@@ -1242,7 +1376,7 @@ export function NewBot({
                   data-size="sm"
                   onClick={() => {
                     void bridge.send({ type: "dismissBotCreation" }).catch(() => {});
-                    onCreated(partial.botId!);
+                    onCreated(partial.botId!, undefined, setupFor(partial.botId!, draft.job, null));
                   }}
                 >
                   Open {partial.name} as it is
@@ -1260,15 +1394,17 @@ export function NewBot({
             busy ||
             preparing ||
             partial !== null ||
+            pendingRemoval !== null ||
             !draft.account ||
             !listedChoice ||
             !draft.model ||
+            !jobGiven(draft.job) ||
             !canSubmitHere
           }
           onClick={() => void create()}
           data-testid="create"
         >
-          {busy || preparing ? "Creating…" : "Create"}
+          {busy || preparing ? "Creating…" : CREATE_AND_SET_UP}
         </button>
         {!canSubmitHere && (
           <p className="b-hint" role="status" style={{ textAlign: "center", margin: 0 }}>
@@ -1371,9 +1507,4 @@ export function NewBot({
       </div>
     </Dialog>
   );
-}
-
-/** Forget what New bot kept, for a test that starts afresh. */
-export function forgetNewBotDraft(): void {
-  remember(KEPT, null);
 }

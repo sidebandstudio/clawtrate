@@ -46,7 +46,8 @@ const ownWait = (status: "waiting" | "done") =>
   `(state) => ({ ...state, tasksByBot: { ...state.tasksByBot, main: state.tasksByBot.main.map((task) => task.key === "${OWN_MAIN}" ? { ...task, status: "${status}", waitingFor: ${status === "waiting" ? '"question"' : "undefined"}, waitingSince: ${status === "waiting" ? "Date.now()" : "undefined"} } : task) } })`;
 
 /** A second task of the gateway's own bot, for this check only: a copy of its main conversation. */
-const SECOND_OWN = `(state) => ({ ...state, tasksByBot: { ...state.tasksByBot, main: [...state.tasksByBot.main, { ...state.tasksByBot.main[0], key: "agent:main:hallway", sessionId: "main-hallway", title: "Hallway motion sensor", unread: false, updatedAt: state.tasksByBot.main[0].updatedAt - 60000 }] }, transcripts: { ...state.transcripts, "agent:main:hallway": { ...state.transcripts["${OWN_MAIN}"], sessionKey: "agent:main:hallway" } } })`;
+// A task of its own beside its main conversation: a copy of that row, not marked main.
+const SECOND_OWN = `(state) => ({ ...state, tasksByBot: { ...state.tasksByBot, main: [...state.tasksByBot.main, { ...state.tasksByBot.main[0], key: "agent:main:hallway", sessionId: "main-hallway", title: "Hallway motion sensor", isMain: undefined, unread: false, updatedAt: state.tasksByBot.main[0].updatedAt - 60000 }] }, transcripts: { ...state.transcripts, "agent:main:hallway": { ...state.transcripts["${OWN_MAIN}"], sessionKey: "agent:main:hallway" } } })`;
 
 /** The search palette's results for `query`. */
 async function palette(page: Page, query: string) {
@@ -202,8 +203,10 @@ test.describe("the gateway's own bot", () => {
   }) => {
     await openFixture(page, `bot=main&task=${OWN_MAIN}&panel=closed&gatewaybot=on`, "light");
     await setState(page, ownWait("waiting"));
+    // Its main conversation: the heading is the bot's name (docs/design/bot-opens-main.md).
     const heading = page.getByRole("heading", { level: 1 });
-    await expect(heading).toHaveText("Main");
+    await expect(heading).toHaveText("main");
+    await expect(page.locator(".title-pill")).toHaveAccessibleName("main. Show details.");
     await expect(page.getByTestId("transcript")).toContainText(OWN_WORDS);
     const settings = await advanced(page);
     await settings.getByRole("switch", { name: "Show the gateway's own bot" }).click();
@@ -376,7 +379,8 @@ test.describe("the gateway's own bot", () => {
     // Opened from a search result, out of the rail's rule.
     const found = await palette(page, "porch");
     await found.getByTestId("search-group-messages").getByRole("option").first().click();
-    await expect(heading).toHaveText("Main");
+    // Its main conversation: the heading is the bot's name (docs/design/bot-opens-main.md).
+    await expect(heading).toHaveText("main");
     // The switch on, then another task of the same bot.
     let settings = await advanced(page);
     await settings.getByRole("switch", { name: "Show the gateway's own bot" }).click();
@@ -491,9 +495,11 @@ test.describe("the gateway's own bot", () => {
     await settings.getByRole("switch", { name: "Show the gateway's own bot" }).click();
     await page.keyboard.press("Escape");
     await expect(railBot(page, "main")).toHaveCount(0);
-    // Another bot opens: the first the rail lists, Juniper.
+    // Another bot opens: the first the rail lists, Juniper, on its main conversation, which the
+    // gateway has none of yet (docs/design/bot-opens-main.md).
     await expect(transcript).not.toContainText(OWN_WORDS);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/Heat pump/);
+    await expect(page.locator(".title-pill")).toHaveAccessibleName("Juniper. Show details.");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nothing here yet");
     // A message found in one of its tasks opens that task. Opened, the bot is in the rail until
     // another is opened.
     const found = await palette(page, "porch");

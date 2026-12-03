@@ -35,7 +35,12 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { WebSocket, WebSocketServer } from "ws";
 import { INBOUND_MEDIA_ROUTE, PICTURE_FETCH_MS } from "@clawtrate/core";
-import { callGateway, openInstance, openOperator } from "../../../tools/dev-gateway/src/cli.ts";
+import {
+  callGateway,
+  openInstance,
+  openOperator,
+  readDevConnection,
+} from "../../../tools/dev-gateway/src/cli.ts";
 import { IOS_STREAM_HOLD_FILE, parseJsonOutput } from "../../../tools/dev-gateway/src/env.ts";
 import type { OperatorSession } from "../../../tools/dev-gateway/src/operator.ts";
 import { decodePng } from "../../../tools/brand/src/png.ts";
@@ -77,11 +82,30 @@ export const env = {
 /** One Maestro command, as its YAML takes it. */
 export type Step = Record<string, unknown> | string;
 
+/** The command's name: a string's is itself. */
+const named = (step: Step | undefined) =>
+  typeof step === "string" ? step : Object.keys(step ?? {})[0];
+
+/**
+ * The commands with `still` between a drag and a tap or hold right after it: the drag leaves the
+ * list gliding, and a touch then ends the glide instead of pressing what is under it (#1275).
+ */
+export function withStill(commands: Step[]): Step[] {
+  const drags = ["scrollUntilVisible", "scroll", "swipe"];
+  const touches = ["tapOn", "longPressOn"];
+  return commands.flatMap((command, i) =>
+    drags.includes(named(commands[i - 1]) ?? "") && touches.includes(named(command) ?? "")
+      ? [still, command]
+      : [command],
+  );
+}
+
 /**
  * Run Maestro commands on the checks' device as one flow. A flow is YAML, and
  * JSON is YAML, so each command is written as JSON. Every wait is for a
  * condition (`extendedWaitUntil`, Maestro's own retrying assertions), never a
- * fixed sleep. Resolves with Maestro's output, which names each command that
+ * fixed sleep, and a touch right after a drag waits for a still screen
+ * (`withStill`). Resolves with Maestro's output, which names each command that
  * ran as "<description>... COMPLETED", a command's `label` as its description.
  */
 export async function steps(
@@ -99,7 +123,9 @@ export async function steps(
   const file = join(dir, "flow.yaml");
   writeFileSync(
     file,
-    `appId: ${options.appId ?? env.bundle}\n---\n${commands.map((c) => `- ${JSON.stringify(c)}`).join("\n")}\n`,
+    `appId: ${options.appId ?? env.bundle}\n---\n${withStill(commands)
+      .map((c) => `- ${JSON.stringify(c)}`)
+      .join("\n")}\n`,
     { mode: 0o600 },
   );
   // The driver's runner is installed once and kept between flows. When it
@@ -176,6 +202,20 @@ export const stampPattern = (at: number) =>
 export const see = (selector: Selector | string): Step => ({ assertVisible: selector });
 export const notSee = (selector: Selector | string): Step => ({ assertNotVisible: selector });
 export const tap = (selector: Selector | string): Step => ({ tapOn: selector });
+
+/** Open the bot's task list through its conversation. */
+export const openBotTasks = (botId: string): Step[] => [
+  tap({ id: `bot-${botId}` }),
+  tap({ id: "conversation-tasks" }),
+];
+
+/** Back from the list, through the bot's conversation, to Home. */
+export const backToBots = (): Step[] => [
+  tap({ id: "back" }),
+  waitFor({ id: "conversation-tasks" }),
+  tap({ id: "back", text: "Back to bots" }),
+];
+
 export const waitFor = (selector: Selector | string, ms = 60_000): Step => ({
   extendedWaitUntil: { visible: selector, timeout: ms },
 });
@@ -341,6 +381,12 @@ export async function viewerFailure(
 export const scrollTo = (selector: Selector, direction: "UP" | "DOWN", ms = 30_000): Step => ({
   scrollUntilVisible: { element: selector, direction, timeout: ms },
 });
+
+/**
+ * Until the screen is still, 5 s at most. After a drag a list glides on, and the keyboard it put
+ * away still goes: iOS takes a touch then as the end of the glide, and what is under it gets none.
+ */
+export const still: Step = { waitForAnimationToEnd: { timeout: 5_000 } };
 
 /** What a `typeInto` step meant to type, for the failure's message. */
 type Typing = { field: string; text: string; secret: boolean; label: string };
@@ -511,10 +557,10 @@ async function hierarchy(
   }
 }
 
-/** Where each element with an id is on screen now, in points, from Maestro's view of the app. */
-export async function layout(): Promise<
-  Map<string, Array<{ x1: number; y1: number; x2: number; y2: number; text: string }>>
-> {
+/** Bounds in points, keyed by element id, or by the requested accessible text for system views. */
+export async function layout(
+  accessibleText?: string,
+): Promise<Map<string, Array<{ x1: number; y1: number; x2: number; y2: number; text: string }>>> {
   const stdout = await hierarchy();
   const tree = JSON.parse(stdout.slice(stdout.indexOf("{"))) as Node;
   const found = new Map<
@@ -524,8 +570,10 @@ export async function layout(): Promise<
   const walk = (node: Node) => {
     const a = node.attributes ?? {};
     const m = BOUNDS.exec(a.bounds ?? "");
-    if (a["resource-id"] && m) {
-      const list = found.get(a["resource-id"]) ?? [];
+    const key =
+      accessibleText && a.accessibilityText === accessibleText ? accessibleText : a["resource-id"];
+    if (key && m) {
+      const list = found.get(key) ?? [];
       list.push({
         x1: +m[1]!,
         y1: +m[2]!,
@@ -533,7 +581,7 @@ export async function layout(): Promise<
         y2: +m[4]!,
         text: a.accessibilityText ?? "",
       });
-      found.set(a["resource-id"], list);
+      found.set(key, list);
     }
     for (const child of node.children ?? []) walk(child);
   };
@@ -689,6 +737,9 @@ export type SimctlResult = {
 /** Runs `xcrun simctl` with these arguments, stopped once it has taken `limitMs`. */
 export type SimctlRunner = (args: string[], limitMs: number) => SimctlResult;
 
+/** The most a run may print, the app's log included (`runWithin`). */
+const RUN_OUTPUT_LIMIT = 64 * 1024 * 1024;
+
 /**
  * Run a program to its end, or stop it at `limitMs` with `ETIMEDOUT`. It is
  * killed outright, since a hung program may ignore SIGTERM, and spawnSync would
@@ -704,7 +755,7 @@ export function runWithin(
   // past this ends with ENOBUFS, and `simctlOutput` fails it rather than return part of its output.
   const result = spawnSync(command, args, {
     encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
+    maxBuffer: RUN_OUTPUT_LIMIT,
     timeout: limitMs,
     killSignal: "SIGKILL",
     input,
@@ -1296,9 +1347,10 @@ function findings(
   run: SimctlRunner,
   reports: string[],
   since: number,
-): { running: boolean; crash: CrashSummary | null; said: string } {
+): { running: boolean; gone: boolean; crash: CrashSummary | null; said: string } {
   const app = appProcess(run);
   const running = "pid" in app && app.pid !== null;
+  const gone = "pid" in app && app.pid === null;
   const state =
     "unread" in app
       ? `the device's process list couldn't be read (${app.unread})`
@@ -1306,7 +1358,7 @@ function findings(
         ? `the app's process is running (PID ${app.pid})`
         : "the app's process isn't running";
   const { crash, said } = crashState(reports, since);
-  return { running, crash, said: `${state}, and ${said}` };
+  return { running, gone, crash, said: `${state}, and ${said}` };
 }
 
 /** What a launch that found no process said (#1216), in fixed words: no device, path or argument. */
@@ -1317,7 +1369,8 @@ const NO_PROCESS =
  * Wait for the app to come back to the front after `activate()` (#1100), with `wait`: Maestro's
  * steps that wait for Home, under the name given. When Home doesn't show, the device is asked
  * why: whether the app's process runs, and whether a crash report for it was written since
- * `since`. The run's report says what it said, and so does a failure. A crash is the app's own
+ * `since`; a process that is gone with no crash report has its exit record looked for (#1213). The
+ * run's report says what it said, and so does a failure. A crash is the app's own
  * failure, so it fails at once. An app that runs but stayed behind is launched once more and
  * waited for again, and a second miss fails. Even when Home shows then, a crash written since
  * fails it, and so does a process other than the one it had `before` it left (#1109). Anything
@@ -1354,8 +1407,14 @@ export async function backInFront(
   const first = await missed("back-in-front");
   if (!first) return;
   const before = findings(run, reports, since);
-  await annotate(`Home didn't show after the app was brought back: ${before.said}.`, "notice");
-  const found = `When Home didn't show, ${before.said}.`;
+  // Gone with no crash report: why iOS ended it, from the device's own log (#1213).
+  const left = "pid" in leftAs ? leftAs.pid : null;
+  const why = before.gone && !before.crash && left ? ` ${exitReason(left, since, run)}` : "";
+  await annotate(
+    `Home didn't show after the app was brought back: ${before.said}.${why}`,
+    "notice",
+  );
+  const found = `When Home didn't show, ${before.said}.${why}`;
   if (before.crash || !before.running) throw fail(first, found);
 
   let again: boolean;
@@ -1751,6 +1810,34 @@ export function gatewayLog(path?: string): string | null {
   }
 }
 
+/** Save the logs of this run before the dev tool removes them. */
+export function saveDevLogs(
+  instance: string,
+  runId: string,
+  { output = join(OUTPUT, "logs"), ...paths }: { output?: string; runRoot?: string } = {},
+): void {
+  try {
+    const { connectionFile, runDir } = openInstance(instance, paths);
+    const connection = readDevConnection(connectionFile);
+    if (!connection?.token || connection.runId !== runId) return;
+    mkdirSync(output, { recursive: true });
+    for (const name of ["gateway.log", "provider.log"]) {
+      try {
+        const log = readFileSync(join(runDir, name), "utf8");
+        // One check puts the gateway token in a scripted conversation.
+        writeFileSync(join(output, name), log.replaceAll(connection.token, "[redacted]"), {
+          mode: 0o600,
+        });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+          console.warn(`Could not save the development gateway's ${name}.`);
+      }
+    }
+  } catch {
+    console.warn("Could not prepare the development gateway's logs for upload.");
+  }
+}
+
 /** Keep this task's scripted reply open until the check has observed the live run. */
 export function holdStreamCompletion(key: string): () => void {
   const path = join(openInstance(env.instance).runDir, IOS_STREAM_HOLD_FILE);
@@ -1955,6 +2042,7 @@ type CloseFrame = { code: number | null; reason: string };
 const WEBSOCKET_UPGRADE = /\r\nupgrade:[ \t]*websocket[ \t]*\r\n/i;
 /** The most of an HTTP head the close watcher reads before it stops looking for frames. */
 const HEAD_LIMIT = 16_384;
+const RPC_PREFIX_BYTES = 192;
 
 /** What the gateway's answer to a WebSocket request settles for both sides' frames. */
 export type Upgrade = { accepted: boolean; deflate: boolean };
@@ -1996,21 +2084,21 @@ function closePayload(payload: Buffer): CloseFrame | null {
  * app's request, once the gateway has accepted it. Any other head has none. The answer's
  * `Sec-WebSocket-Accept` isn't checked: the checks' gateway is OpenClaw's own, which computes it. The watcher stops for
  * good at the first frame the other side would reject by its framing (`frameAllowed`, or a close
- * payload it can't read): after that, no bytes are known to be a frame. It doesn't read
- * the payload of any other frame, so it can't tell one whose content would be rejected. It only
- * looks: it copies no more than a frame's header, or a close frame, whose payload is at most 125
- * bytes (RFC 6455 §5.5). Null until a close frame is seen.
+ * payload it can't read): after that, no bytes are known to be a frame. It copies a frame's
+ * header, a close frame's payload (at most 125 bytes), and, when tracing RPCs, a short prefix
+ * of unfragmented, uncompressed text frames. Null until a close frame is seen.
  */
 export function closeWatcher(
   side: "app" | "gateway",
   upgrade: Upgrade,
+  textFrame?: (prefix: string) => void,
 ): (chunk: Buffer) => CloseFrame | null {
   let head: string | null = "";
   let reading = true;
   let inMessage = false;
   let skip = 0;
   // The frame being read: its header, then a close frame's payload. `want` bytes are read next.
-  const kept = Buffer.alloc(14 + 125);
+  const kept = Buffer.alloc(14 + (textFrame ? RPC_PREFIX_BYTES : 125));
   let have = 0;
   let want = 2;
   let found: CloseFrame | null = null;
@@ -2053,7 +2141,18 @@ export function closeWatcher(
       return false;
     }
     if (opcode <= 0x2) inMessage = (first & 0x80) === 0;
-    skip = length;
+    const wholeText = textFrame && opcode === 0x1 && (first & 0xc0) === 0x80;
+    const prefix = wholeText ? Math.min(length, RPC_PREFIX_BYTES) : 0;
+    if (have < header + prefix) {
+      want = header + prefix;
+      return true;
+    }
+    if (wholeText) {
+      for (let i = 0; header > size && i < prefix; i += 1)
+        kept[header + i] = kept[header + i]! ^ kept[size + (i % 4)]!;
+      textFrame(kept.toString("latin1", header, header + prefix));
+    }
+    skip = length - prefix;
     have = 0;
     want = 2;
     return true;
@@ -2089,6 +2188,82 @@ export function closeWatcher(
       if (have === want) reading = step();
     }
     return found;
+  };
+}
+
+// Only RPC names used by these checks. Correlation ids and payloads never leave the observer.
+const TRACED_RPC = new Set([
+  "connect",
+  "agents.create",
+  "agents.files.list",
+  "agents.list",
+  "agents.files.get",
+  "agents.files.set",
+  "agents.update",
+  "chat.history",
+  "chat.send",
+  "config.get",
+  "config.patch",
+  "cron.status",
+  "device.pair.request",
+  "device.token.rotate",
+  "gateway.identity.get",
+  "models.authStatus",
+  "models.list",
+  "question.list",
+  "session.reactions.list",
+  "sessions.create",
+  "sessions.list",
+  "sessions.patch",
+  "sessions.subscribe",
+  "sessions.messages.subscribe",
+  "skills.status",
+  "tools.effective",
+  "users.prefs.get",
+  "users.self",
+  "clawtrate-memory.list",
+]);
+const RPC_REQUEST = /^\{"type":"req","id":"([\w:-]{1,100})","method":"([^"]{1,40})"/;
+const RPC_REPLY = /^\{"type":"res","id":"([\w:-]{1,100})","ok":(true|false)/;
+const RPC_TRACE_LIMIT = 48;
+
+/** A bounded record of which requests and reply headers crossed one Simulator proxy socket. */
+export function gatewayRpcTrace(now = Date.now) {
+  const pending = new Map<string, { method: string; at: number }>();
+  const settled: { method: string; at: number; ms: number; ok: boolean }[] = [];
+  let lastTick: number | null = null;
+  return {
+    request(prefix: string) {
+      const match = RPC_REQUEST.exec(prefix);
+      if (!match || !TRACED_RPC.has(match[2]!)) return;
+      pending.set(match[1]!, { method: match[2]!, at: now() });
+      if (pending.size > RPC_TRACE_LIMIT) pending.delete(pending.keys().next().value!);
+    },
+    reply(prefix: string) {
+      if (prefix.startsWith('{"type":"event","event":"tick"')) lastTick = now();
+      const match = RPC_REPLY.exec(prefix);
+      const request = match && pending.get(match[1]!);
+      if (!match || !request) return;
+      pending.delete(match[1]!);
+      settled.push({ ...request, ms: now() - request.at, ok: match[2] === "true" });
+      if (settled.length > RPC_TRACE_LIMIT) settled.shift();
+    },
+    describe(from: number) {
+      return [
+        lastTick === null
+          ? "No gateway tick seen on this socket."
+          : `Last gateway tick at +${lastTick - from} ms.`,
+        ...settled
+          .slice(-20)
+          .map(
+            ({ method, at, ms, ok }) =>
+              `+${at - from} ms ${method}: ${ok ? "ok" : "error"} reply header after ${ms} ms`,
+          ),
+        ...[...pending.values()].map(
+          ({ at, method }) => `+${at - from} ms ${method}: no reply header after ${now() - at} ms`,
+        ),
+      ];
+    },
   };
 }
 
@@ -2246,6 +2421,7 @@ export async function reconnecting(
 export class Proxy {
   private server: Server | null = null;
   private readonly sockets = new Set<Socket>();
+  private readonly rpc = new WeakMap<ProxiedConnection, ReturnType<typeof gatewayRpcTrace>>();
   port = 0;
   /** Every connection the app opened through the proxy, since it started. */
   connections = 0;
@@ -2273,6 +2449,8 @@ export class Proxy {
         openedAt: Date.now(),
         closedAt: null,
       };
+      const trace = gatewayRpcTrace();
+      this.rpc.set(record, trace);
       // Classified once its whole header is in, which may take more than one chunk.
       let head = "";
       const classify = (chunk: Buffer) => {
@@ -2312,7 +2490,7 @@ export class Proxy {
         [client, "app"],
         [upstream, "gateway"],
       ] as const) {
-        const frames = closeWatcher(by, upgrade);
+        const frames = closeWatcher(by, upgrade, by === "app" ? trace.request : trace.reply);
         const onFrame = (chunk: Buffer) => {
           const frame = frames(chunk);
           if (!frame) return;
@@ -2339,6 +2517,18 @@ export class Proxy {
         resolve();
       });
     });
+  }
+
+  /** A failure report from the most recent sockets with HTTP upgrades, including replaced ones. */
+  rpcReport(from: number): string {
+    const connections = this.requests.filter((record) => record.upgrade).slice(-3);
+    return [
+      describeConnections(connections, from),
+      ...connections.flatMap((record, index) => [
+        `Socket ${index + 1} RPC traffic`,
+        ...(this.rpc.get(record)?.describe(from) ?? []),
+      ]),
+    ].join("\n");
   }
 
   /** The connection drops, and the gateway cannot be reached until `restore`. */
@@ -3074,6 +3264,15 @@ export async function protectedFront(
   gatewayPort: number,
   answer: FrontAnswer = () => null,
   readGatewayLog: () => string | null = gatewayLog,
+  {
+    trust = true,
+    redirectUpgrade,
+    fromPhone,
+  }: {
+    trust?: boolean;
+    redirectUpgrade?: string;
+    fromPhone?: (frame: RelayFrame) => RelayFrame | null;
+  } = {},
 ): Promise<Omit<Front, "port"> & { url: string }> {
   const address = ownAddress();
   const dir = mkdtempSync(join(tmpdir(), "clawtrate-front-"));
@@ -3118,13 +3317,15 @@ export async function protectedFront(
     ...["-set_serial", String(Date.now()), "-days", "1", "-sha256", "-extfile", file("leaf.cnf")],
     ...["-out", file("cert.pem")],
   ]);
-  simctl("keychain", env.device, "add-root-cert", file("ca.pem"));
+  if (trust) simctl("keychain", env.device, "add-root-cert", file("ca.pem"));
   const front = await serveFront(
     createHttpsServer({ key: readFileSync(file("key.pem")), cert: readFileSync(file("cert.pem")) }),
     address,
     gatewayPort,
     answer,
     readGatewayLog,
+    redirectUpgrade,
+    fromPhone,
   );
   return {
     ...front,
@@ -3143,6 +3344,12 @@ export type FrontAnswer = (url: URL) => { status: number; headers: Record<string
 export type Front = {
   port: number;
   requests: FrontRequest[];
+  /** Counts for the setup check. The payload of a credential is never recorded here. */
+  setupTraffic(): { upgrades: number; bootstrapFrames: number };
+  /** Drops the connected phones and leaves the front listening for their reconnect. */
+  dropPhones(): number;
+  /** Which requests and replies crossed the most recent WebSockets. */
+  rpcReport(from: number): string;
   /** The device token the gateway last issued over this address, or null. */
   issued: () => string | null;
   /**
@@ -3174,6 +3381,8 @@ export async function serveFront(
   gatewayPort: number,
   answer: FrontAnswer = () => null,
   readGatewayLog: () => string | null = () => "",
+  redirectUpgrade?: string,
+  fromPhone?: (frame: RelayFrame) => RelayFrame | null,
 ): Promise<Front> {
   const requests: FrontRequest[] = [];
   const sockets = new Set<Socket>();
@@ -3198,12 +3407,32 @@ export async function serveFront(
   });
   // The gateway socket is relayed frame by frame, as `relay` does, to keep the device token the
   // gateway issues in its `hello-ok`: the token a ticket request must carry.
+  let upgrades = 0;
+  let bootstrapFrames = 0;
   const issued: string[] = [];
   const relays = new Set<WebSocket>();
+  const rpcSockets: {
+    openedAt: number;
+    closedAt: number | null;
+    trace: ReturnType<typeof gatewayRpcTrace>;
+  }[] = [];
   const phones = new WebSocketServer({ noServer: true });
   server.on("upgrade", (req, socket: Socket, head: Buffer) => {
+    upgrades += 1;
+    if (redirectUpgrade) {
+      socket.end(`HTTP/1.1 302 Found\r\nLocation: ${redirectUpgrade}\r\nConnection: close\r\n\r\n`);
+      return;
+    }
     phones.handleUpgrade(req, socket, head, (phone) => {
       const gateway = new WebSocket(`ws://127.0.0.1:${gatewayPort}${req.url ?? "/"}`);
+      const record: (typeof rpcSockets)[number] = {
+        openedAt: Date.now(),
+        closedAt: null,
+        trace: gatewayRpcTrace(),
+      };
+      rpcSockets.push(record);
+      if (rpcSockets.length > 3) rpcSockets.shift();
+      phone.once("close", () => (record.closedAt = Date.now()));
       const waiting: string[] = [];
       for (const each of [phone, gateway]) {
         relays.add(each);
@@ -3213,11 +3442,29 @@ export async function serveFront(
         for (const data of waiting.splice(0)) gateway.send(data);
       });
       phone.on("message", (data) => {
-        if (gateway.readyState === WebSocket.OPEN) gateway.send(String(data));
-        else waiting.push(String(data));
+        const text = String(data);
+        record.trace.request(text);
+        try {
+          const frame = JSON.parse(text) as {
+            params?: { auth?: { bootstrapToken?: unknown } };
+          };
+          if (typeof frame.params?.auth?.bootstrapToken === "string") bootstrapFrames += 1;
+          const reply = fromPhone?.(frame as RelayFrame);
+          if (reply) {
+            const response = JSON.stringify(reply);
+            record.trace.reply(response);
+            phone.send(response);
+            return;
+          }
+        } catch {
+          // The relay passes through non-JSON messages as before.
+        }
+        if (gateway.readyState === WebSocket.OPEN) gateway.send(text);
+        else waiting.push(text);
       });
       gateway.on("message", (data) => {
         const text = String(data);
+        record.trace.reply(text);
         try {
           const frame = JSON.parse(text) as { payload?: { auth?: { deviceToken?: unknown } } };
           const token = frame.payload?.auth?.deviceToken;
@@ -3251,6 +3498,19 @@ export async function serveFront(
   return {
     port,
     requests,
+    setupTraffic: () => ({ upgrades, bootstrapFrames }),
+    dropPhones: () => {
+      const connected = [...phones.clients].filter((phone) => phone.readyState === WebSocket.OPEN);
+      for (const phone of connected) phone.terminate();
+      return connected.length;
+    },
+    rpcReport: (from) =>
+      rpcSockets
+        .flatMap(({ openedAt, closedAt, trace }, index) => [
+          `TLS socket ${index + 1} opened at ${openedAt - from} ms (${closedAt === null ? "open" : `closed at ${closedAt - from} ms`})`,
+          ...trace.describe(from),
+        ])
+        .join("\n"),
     issued: () => issued.at(-1) ?? null,
     snapshot,
     describe: (asOf = snapshot()) =>
@@ -3393,6 +3653,7 @@ export type RelayFrame = {
   type?: string;
   id?: string;
   method?: string;
+  params?: Record<string, unknown>;
   ok?: boolean;
   payload?: Record<string, unknown>;
   error?: unknown;
@@ -3407,8 +3668,13 @@ export type RelayFrame = {
 export async function relay(
   upstream: string,
   hooks: {
-    fromPhone?: (frame: RelayFrame) => RelayFrame | null;
-    fromGateway?: (frame: RelayFrame, method: string | undefined) => void;
+    fromPhone?: (frame: RelayFrame) => RelayFrame | null | Promise<RelayFrame | null>;
+    /** Return false to hold this frame and forward it later, in wire order. */
+    fromGateway?: (
+      frame: RelayFrame,
+      method: string | undefined,
+      forward: () => void,
+    ) => void | false | Promise<void | false>;
   },
 ): Promise<{ url: string; drop: () => void; close: () => Promise<void> }> {
   const sockets = new Set<WebSocket>();
@@ -3425,18 +3691,25 @@ export async function relay(
     gateway.on("error", () => phone.close());
     phone.on("close", () => gateway.terminate());
     phone.on("error", () => gateway.terminate());
-    phone.on("message", (data) => {
+    phone.on("message", async (data) => {
       const frame = JSON.parse(String(data)) as RelayFrame;
-      const answer = hooks.fromPhone?.(frame) ?? null;
-      if (answer) return phone.send(JSON.stringify(answer));
+      const answer = await hooks.fromPhone?.(frame);
+      if (answer) {
+        if (phone.readyState === WebSocket.OPEN) phone.send(JSON.stringify(answer));
+        return;
+      }
       if (frame.type === "req" && frame.id && frame.method) methods.set(frame.id, frame.method);
       if (gateway.readyState === WebSocket.OPEN) gateway.send(String(data));
-      else gateway.once("open", () => gateway.send(String(data)));
+      else if (gateway.readyState === WebSocket.CONNECTING)
+        gateway.once("open", () => gateway.send(String(data)));
     });
-    gateway.on("message", (data) => {
+    gateway.on("message", async (data) => {
       const frame = JSON.parse(String(data)) as RelayFrame;
-      hooks.fromGateway?.(frame, frame.id === undefined ? undefined : methods.get(frame.id));
-      if (phone.readyState === WebSocket.OPEN) phone.send(JSON.stringify(frame));
+      const forward = () => {
+        if (phone.readyState === WebSocket.OPEN) phone.send(JSON.stringify(frame));
+      };
+      const method = frame.id === undefined ? undefined : methods.get(frame.id);
+      if ((await hooks.fromGateway?.(frame, method, forward)) !== false) forward();
     });
   });
   const port = (server.address() as { port: number }).port;
@@ -3503,13 +3776,36 @@ export function sharedFolders(): string[] {
   }
 }
 
+/** Keep React Native's JavaScript warnings on this run's Simulator until the token checks read them. */
+export function keepAppWarnings(run: SimctlRunner = xcrunSimctl): void {
+  simctlOnce(
+    [
+      "spawn",
+      env.device,
+      "log",
+      "config",
+      "--subsystem",
+      "com.facebook.react.log",
+      "--category",
+      "javascript",
+      "--mode",
+      "level:info,persist:info",
+    ],
+    run,
+  );
+}
+
 /**
  * The app's own log lines from the last `sinceSeconds`, from the device's
  * unified log. The start is fixed once, as a date `log show` takes, so a read
  * that is asked again still begins where the first one did. With `timeoutMs`,
  * the read has that long in all, across its attempts and pauses (`simctlRead`). `style`
- * is the form `log show` gives it in. The JSON one also has the Info records, where
- * React Native writes the app's warnings, core's records about connecting among them.
+ * is the form `log show` gives it in. Either has the Info records, which `log show`
+ * leaves out unless asked: React Native writes the app's warnings there
+ * (`RCTLogTypeForLogLevel` in React/Base/RCTLog.mm), core's among them. Not the Debug
+ * records: of the app's JavaScript, React Native writes only `console.debug` and
+ * `console.trace` there, which the app never calls, and the device keeps none unless
+ * its log is set to.
  */
 export function appLog(
   sinceSeconds: number,
@@ -3532,7 +3828,7 @@ export function appLog(
       start,
       "--style",
       style,
-      ...(style === "ndjson" ? ["--info"] : []),
+      "--info",
       "--predicate",
       'process == "Clawtrate"',
     ],
@@ -3555,8 +3851,8 @@ export const APP_LOG_TOTAL_MS = 5 * 60_000;
 
 /**
  * `appLog` with `timeoutMs` in all, handing `note` a line on how long the read took and how many
- * attempts it made, whether it gave the log or failed. The token checks add the line to their
- * result, as the evidence for APP_LOG_TOTAL_MS.
+ * attempts it made, whether it gave the log or failed, and how much it gave. The token checks add
+ * the line to their result, as the evidence for APP_LOG_TOTAL_MS and the 64 MB a run may print.
  */
 export function timedAppLog(
   sinceSeconds: number,
@@ -3568,7 +3864,7 @@ export function timedAppLog(
 ): string {
   const begun = now();
   let attempts = 0;
-  let read = false;
+  let bytes: number | null = null;
   try {
     const log = appLog(
       sinceSeconds,
@@ -3580,13 +3876,46 @@ export function timedAppLog(
       pause,
       now,
     );
-    read = true;
+    bytes = Buffer.byteLength(log);
     return log;
   } finally {
     const took = `${((now() - begun) / 1000).toFixed(1)} s of its ${timeoutMs / 1000} s`;
     const tries = `${attempts} ${attempts === 1 ? "attempt" : "attempts"}`;
-    note(`The app's log ${read ? "was read in" : "failed after"} ${took}, in ${tries}.`);
+    const mb = 1024 * 1024;
+    const size =
+      bytes === null ? "" : `: ${(bytes / mb).toFixed(1)} MB of its ${RUN_OUTPUT_LIMIT / mb} MB`;
+    note(
+      `The app's log ${bytes === null ? "failed after" : "was read in"} ${took}, in ${tries}${size}.`,
+    );
   }
+}
+
+/**
+ * Core's warning when a socket to the gateway fails before its handshake (`onConnectError`), as
+ * the app logs it, at Info as React Native writes every warning. F-001's check causes it at the
+ * address nothing listens on: refused, React Native's socket gives its error before its close.
+ */
+export const CONNECT_FAILED_WARNING = "[core] connection attempt failed: WebSocket error";
+
+/**
+ * Fails unless `log`, a read of the app's log for a token, holds `warning`, which `cause` is
+ * expected to have made the app write.
+ */
+export function expectWarning(log: string, warning: string, cause: string): void {
+  const message = `[com.facebook.react.log:javascript] ${warning}`;
+  if (
+    log
+      .split("\n")
+      .some((line) => /^\S+ \S+\s+I\s+Clawtrate\[/.test(line) && line.endsWith(message))
+  )
+    return;
+  throw new Error(`The app log is missing the expected Info warning from ${cause}: "${warning}".`);
+}
+
+/** Check the whole log without putting its contents or the token in a failing test report. */
+export function expectNoLogTokens(log: string, ...tokens: string[]): void {
+  if (tokens.some((token) => log.includes(token)))
+    throw new Error("The app logged a gateway token.");
 }
 
 /** One of the device's built-in displays, as CoreDevice reports it, in points. */
@@ -3686,17 +4015,21 @@ export async function deadPort(): Promise<number> {
 /**
  * With CLAWTRATE_IOS_SHOTS set, the screen as it is now, in light and in dark.
  * A screenshot is evidence for the report, never an assertion; the wait after
- * changing the appearance only lets the screen redraw.
+ * changing the appearance only lets the screen redraw. Pass a drawn appearance
+ * when the caller already checked the rendered pixels in that mode.
  */
-export async function shoot(name: string) {
+export async function shoot(name: string, drawn?: "light" | "dark") {
   const dir = process.env.CLAWTRATE_IOS_SHOTS;
   if (!dir) return;
   mkdirSync(dir, { recursive: true });
-  for (const appearance of ["light", "dark"]) {
-    simctl("ui", env.device, "appearance", appearance);
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+  for (const appearance of drawn ? [drawn] : ["light", "dark"]) {
+    if (!drawn) {
+      simctl("ui", env.device, "appearance", appearance);
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
     screenshot(join(dir, `${name}-${appearance}.png`));
   }
+  if (drawn) return;
   simctl("ui", env.device, "appearance", "light");
   await new Promise((resolve) => setTimeout(resolve, 1000));
 }

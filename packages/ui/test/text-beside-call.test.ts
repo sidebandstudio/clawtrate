@@ -4,10 +4,14 @@
 
 import {
   applyAgentEvent,
+  applyChatEvent,
   emptyActivity,
+  endsRead,
   enforceState,
   initialState,
+  isTerminal,
   mapHistory,
+  markEndsUnread,
   RawTable,
   readingContextOf,
   replyRow,
@@ -23,6 +27,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ActionScope, ItemFeed, RunFeed } from "../src/actions/feed.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CardScope } from "../src/cards/TranscriptCards.tsx";
+import { heldByEngine } from "../src/Conversation.tsx";
 import { RunReply } from "../src/LiveTurn.tsx";
 
 // "Show commands" and "Show thinking" read the device's storage, which a markup render has none
@@ -50,8 +55,17 @@ function transcriptOf(
   const raw = new RawTable();
   let activity: TaskActivity = emptyActivity;
   events.forEach(([stream, data], i) => {
-    const payload = { runId: RUN, seq: i + 1, stream, ts: 1_000 + i, sessionKey: KEY, data };
-    activity = applyAgentEvent(activity, payload, { sessionKey: KEY, now: 5_000, raw }).activity;
+    const ctx = { sessionKey: KEY, now: 5_000, raw };
+    // A `chat` frame's fields are its own; the client marks each live end (`markEndsUnread`).
+    const next =
+      stream === "chat"
+        ? applyChatEvent(activity, { runId: RUN, seq: i + 1, sessionKey: KEY, ...data }, null, ctx)
+        : applyAgentEvent(
+            activity,
+            { runId: RUN, seq: i + 1, stream, ts: 1_000 + i, sessionKey: KEY, data },
+            ctx,
+          ).activity;
+    activity = markEndsUnread(activity, next);
   });
   const transcript: Transcript = {
     ...activity,
@@ -69,8 +83,8 @@ function transcriptOf(
   return enforceState({ ...initialState, transcripts: { [KEY]: transcript } }).transcripts[KEY]!;
 }
 
-/** The conversation's drawing of the run's history rows and of the run itself. */
-function draw(transcript: Transcript): string {
+/** The conversation's drawing of the run's history rows and, while it draws it live, of the run. */
+function draw(transcript: Transcript, live = true): string {
   const run = transcript.runs[0]!;
   // Whenever history gives up a block as the reply's row, the live reply shows those words: no
   // words leave the screen (#872). Checked here by the words, which the app never compares.
@@ -86,17 +100,18 @@ function draw(transcript: Transcript): string {
   const scope = createElement(ActionScope, {
     taskKey: KEY,
     transcript,
-    engineRuns: [run],
+    engineRuns: live ? [run] : [],
     lost: false,
     readOnly: true,
     ctx: readingContextOf(transcript),
     children: [
       ...transcript.items.map((item) => createElement(ItemFeed, { key: item.id, itemId: item.id })),
-      createElement(RunFeed, {
-        key: "run",
-        runId: RUN,
-        reply: (each: Run) => createElement(RunReply, { run: each }),
-      }),
+      live &&
+        createElement(RunFeed, {
+          key: "run",
+          runId: RUN,
+          reply: (each: Run) => createElement(RunReply, { run: each }),
+        }),
     ],
   });
   return renderToStaticMarkup(
@@ -594,5 +609,191 @@ describe("#872: a reply history already holds is drawn once while its run goes o
     );
     expect(count(html, note)).toBe(1);
     expect(html).toContain('data-testid="live-turn"');
+  });
+});
+
+// At the run's end the conversation stops drawing the run live, and history's read that holds the
+// reply's row lands 1 to 150 ms later on both versions (#912). The live reply stays until then.
+describe("#912: a reply stays on screen from the run's end until history's row of it is drawn", () => {
+  const user = {
+    role: "user",
+    content: "Look for my old notes.",
+    __openclaw: { id: "u1", seq: 1 },
+  };
+  const row = (id: string, seq: number, content: unknown[]) => ({
+    role: "assistant",
+    content,
+    __openclaw: { id, seq, runId: RUN },
+  });
+  const text = (value: string) => ({ type: "text", text: value });
+  const toolCall = (id: string) => ({ type: "toolCall", id, name: "ls", arguments: { path: "." } });
+  const end: Array<[string, Record<string, unknown>]> = [["lifecycle", { phase: "end" }]];
+  const keyed = (transcript: Transcript): Transcript => ({
+    ...transcript,
+    runs: transcript.runs.map((run) => ({
+      ...run,
+      anchorItemId: transcript.items[0]!.id,
+      anchorKeyed: true as const,
+    })),
+  });
+  /** After the read asked after the run's end lands. */
+  const read = (transcript: Transcript): Transcript => ({
+    ...transcript,
+    runs: endsRead(transcript.runs, new Set(transcript.runs.map((run) => run.id))),
+  });
+  /** As the conversation draws it: live while the run goes on, or while the engine holds it. */
+  const shown = (transcript: Transcript) => {
+    const run = transcript.runs[0]!;
+    return draw(transcript, !isTerminal(run.state) || heldByEngine(run, transcript));
+  };
+
+  it("a plain answer is drawn in every state from its last text to the read that holds its row", () => {
+    const answer = "Your notes are in the drawer.";
+    const events = [...start, ...said("m:0", answer)];
+    const states = [
+      keyed(transcriptOf(events, [user])),
+      keyed(transcriptOf([...events, ...end], [user])),
+      keyed(transcriptOf([...events, ...end], [user, row("a1", 2, [text(answer)])])),
+    ];
+    expect(states.map((each) => each.runs[0]!.state)).toEqual([
+      "running",
+      "completed",
+      "completed",
+    ]);
+    expect(states.map((each) => count(shown(each), answer))).toEqual([1, 1, 1]);
+    // History's row draws it once the read lands, and the run is no longer drawn live.
+    expect(shown(states[2]!)).not.toContain('data-testid="live-turn"');
+  });
+
+  it("F-551's answer after a failed call is drawn in every state, the call's row read before the answer's", () => {
+    const answer = "No notes turned up, sorry.";
+    const events = [...start, ...said("m:1", "Looking."), ...call("c1"), ...said("m:2", answer)];
+    const callRow = row("a1", 2, [text("Looking."), toolCall("c1")]);
+    const states = [
+      transcriptOf(events, [user]),
+      transcriptOf([...events, ...end], [user]),
+      transcriptOf([...events, ...end], [user, callRow]),
+      transcriptOf([...events, ...end], [user, callRow, row("a2", 4, [text(answer)])]),
+    ].map(keyed);
+    expect(states.map((each) => count(shown(each), answer))).toEqual([1, 1, 1, 1]);
+    expect(shown(states[3]!)).not.toContain('data-testid="live-turn"');
+  });
+
+  it("a row the tie refuses at the reply's place ends the wait: drawn from history alone, never twice", () => {
+    const placeholder = {
+      role: "assistant",
+      content: [text("[chat.history omitted: message too large]")],
+      __openclaw: { id: "a2", seq: 4, runId: RUN, truncated: true, reason: "oversized" },
+    };
+    const html = shown(
+      keyed(
+        transcriptOf(
+          [...start, ...call("c1"), ...said("m:1", "A very long answer."), ...end],
+          [user, row("a1", 2, [toolCall("c1")]), placeholder],
+        ),
+      ),
+    );
+    expect(count(html, "[chat.history omitted: message too large]")).toBe(1);
+    expect(html).not.toContain('data-testid="live-turn"');
+  });
+
+  it("a stopped reply is drawn in every state, cut as it was, from its last text to the read that holds its row", () => {
+    const partial = "Your notes are in the";
+    const events = [...start, ...said("m:0", partial)];
+    const aborted: Array<[string, Record<string, unknown>]> = [["chat", { state: "aborted" }]];
+    const states = [
+      transcriptOf(events, [user]),
+      transcriptOf([...events, ...aborted], [user]),
+      read(transcriptOf([...events, ...aborted], [user, row("a1", 2, [text(partial)])])),
+    ].map(keyed);
+    expect(states.map((each) => each.runs[0]!.state)).toEqual(["running", "stopped", "stopped"]);
+    expect(states.map((each) => count(shown(each), partial))).toEqual([1, 1, 1]);
+    expect(shown(states[1]!)).toContain('data-testid="incomplete"');
+    expect(shown(states[2]!)).not.toContain('data-testid="live-turn"');
+  });
+
+  it("a failed run's reply is drawn in every state after its call, from its last text to the read that holds its row", () => {
+    const partial = "The first log shows";
+    const events = [...start, ...call("c1"), ...said("m:1", partial)];
+    const error: Array<[string, Record<string, unknown>]> = [
+      ["chat", { state: "error", errorMessage: "The model stopped answering." }],
+    ];
+    const callRow = row("a1", 2, [toolCall("c1")]);
+    const states = [
+      transcriptOf(events, [user, callRow]),
+      transcriptOf([...events, ...error], [user, callRow]),
+      read(transcriptOf([...events, ...error], [user, callRow, row("a2", 4, [text(partial)])])),
+    ].map(keyed);
+    expect(states.map((each) => each.runs[0]!.state)).toEqual(["running", "failed", "failed"]);
+    expect(states.map((each) => count(shown(each), partial))).toEqual([1, 1, 1]);
+    expect(shown(states[2]!)).not.toContain('data-testid="live-turn"');
+  });
+
+  it("the chat final before the read that holds the reply's row, or after it: drawn once in every state", () => {
+    const answer = "Your notes are in the drawer.";
+    const events = [...start, ...said("m:0", answer)];
+    const final: Array<[string, Record<string, unknown>]> = [
+      ["chat", { state: "final", message: { content: [{ type: "text", text: answer }] } }],
+    ];
+    const reply = row("a1", 2, [text(answer)]);
+    const finalFirst = [
+      transcriptOf([...events, ...final], [user]),
+      read(transcriptOf([...events, ...final], [user, reply])),
+    ].map(keyed);
+    const historyFirst = [
+      transcriptOf(events, [user, reply]),
+      transcriptOf([...events, ...final], [user, reply]),
+      read(transcriptOf([...events, ...final], [user, reply])),
+    ].map(keyed);
+    expect(finalFirst.map((each) => count(shown(each), answer))).toEqual([1, 1]);
+    expect(historyFirst.map((each) => count(shown(each), answer))).toEqual([1, 1, 1]);
+  });
+
+  it("a steer history holds before the reply's row: the reply is drawn once in every state, with a call or without", () => {
+    const answer = "Your notes are in the drawer.";
+    const steer = { role: "user", content: "Only this year's.", __openclaw: { id: "u2", seq: 3 } };
+    const plain = [...start, ...said("m:0", answer)];
+    const withCall = [...start, ...call("c1"), ...said("m:1", answer)];
+    const callRow = row("a1", 2, [toolCall("c1")]);
+    const reply = row("a2", 4, [text(answer)]);
+    const plainStates = [
+      transcriptOf(plain, [user, steer]),
+      transcriptOf([...plain, ...end], [user, steer]),
+      read(transcriptOf([...plain, ...end], [user, steer, reply])),
+    ].map(keyed);
+    const callStates = [
+      transcriptOf(withCall, [user, callRow, steer]),
+      transcriptOf([...withCall, ...end], [user, callRow, steer]),
+      read(transcriptOf([...withCall, ...end], [user, callRow, steer, reply])),
+    ].map(keyed);
+    expect(plainStates.map((each) => count(shown(each), answer))).toEqual([1, 1, 1]);
+    expect(callStates.map((each) => count(shown(each), answer))).toEqual([1, 1, 1]);
+  });
+
+  it("after a read that subscribes again, the reply is drawn once from the run's end to the read that holds its row", () => {
+    // Nothing ties the reply's row to it, so the hold ends at any bot row after the run's last call.
+    const reply = "Both logs are clean.";
+    const events = [...start, ...call("c1"), ...said("m:1", reply)];
+    const callRow = row("a1", 2, [toolCall("c1")]);
+    const answerRow = row("a2", 4, [text(reply)]);
+    const away = (transcript: Transcript) => ({
+      ...transcript,
+      runs: transcript.runs.map(unfollowed),
+    });
+    const endFirst = [
+      transcriptOf([...events, ...end], [user, callRow]),
+      read(transcriptOf([...events, ...end], [user, callRow, answerRow])),
+    ]
+      .map(keyed)
+      .map(away);
+    // The row read while the run goes on is drawn twice until it ends (#908), then once.
+    const historyFirst = [
+      transcriptOf(events, [user, callRow, answerRow]),
+      transcriptOf([...events, ...end], [user, callRow, answerRow]),
+    ]
+      .map(keyed)
+      .map(away);
+    expect(endFirst.map((each) => count(shown(each), reply))).toEqual([1, 1]);
+    expect(historyFirst.map((each) => count(shown(each), reply))).toEqual([2, 1]);
   });
 });

@@ -1,5 +1,5 @@
 // Save for a file a bot handed over, in the iPhone chat (F-115), as the desktop saves one
-// (`packages/ui/src/BotFiles.tsx`). Nothing is read until Save. Core then reads the file
+// (`packages/ui/src/BotFiles.tsx`). Core reads the file
 // through the download the gateway issues for exactly that attachment (`readChatFile`), for
 // the gateway whose history drew the row (its stamp), and refuses a read that crosses a
 // reconnect. The bytes, put together from their parts, go to the share sheet as a file of
@@ -77,24 +77,47 @@ export async function saveBotFile(
   const gone = viewer.gone;
   set({ status: "reading" });
   try {
-    // Right after a connect this waits for the gateway to name itself.
-    const stamp = await screenStamp(source, drawnOn);
-    if (gone()) return;
-    const read = await send({ type: "readChatFile", key: taskKey, artifactId, stamp });
+    const read = await readBotFile(send, source, drawnOn, taskKey, artifactId, gone);
+    if (read === null) return;
     if (read.status === "too-large") return set({ status: "too-large" });
-    if (read.status !== "content") return fail(read.message);
-    if (gone()) {
-      if (read.transfer.id)
-        void send({ type: "releaseFile", id: read.transfer.id }).catch(() => {});
-      return;
-    }
-    const bytes = await collectPicture(send, read.transfer, read.bytes, gone);
-    if (gone()) return;
-    if (!bytes) return fail("The file's content could not be read.");
+    if (read.status === "failed") return fail(read.message);
+    const { bytes } = read;
     set({ status: "sharing" });
     const outcome = await shareFile(file.name, bytes, viewer);
     set(outcome === "dismissed" ? { status: "ready" } : { status: outcome });
   } catch (error) {
     fail(error instanceof Error ? error.message : String(error));
   }
+}
+/** Read exactly the attachment named by this history row, for Save, Preview or a thumbnail. */
+export async function readBotFile(
+  send: Send,
+  source: StateSource,
+  drawnOn: ShownStamp,
+  taskKey: string,
+  artifactId: string,
+  gone: () => boolean,
+): Promise<
+  | { status: "content"; bytes: Uint8Array }
+  | { status: "failed"; message: string; retryable: boolean }
+  | { status: "too-large" }
+  | null
+> {
+  const stamp = await screenStamp(source, drawnOn);
+  if (gone()) return null;
+  const read = await send({ type: "readChatFile", key: taskKey, artifactId, stamp });
+  if (read.status === "too-large") return gone() ? null : { status: "too-large" };
+  if (read.status !== "content")
+    return gone()
+      ? null
+      : { status: "failed", message: read.message, retryable: read.status === "failed" };
+  if (gone()) {
+    if (read.transfer.id) void send({ type: "releaseFile", id: read.transfer.id }).catch(() => {});
+    return null;
+  }
+  const bytes = await collectPicture(send, read.transfer, read.bytes, gone);
+  if (gone()) return null;
+  return bytes
+    ? { status: "content", bytes }
+    : { status: "failed", message: "The file's content could not be read.", retryable: true };
 }

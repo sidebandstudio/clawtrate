@@ -15,15 +15,21 @@ import {
   type HostInfo,
   type Routine,
   type RoutineRun,
+  type RoutineRuns,
+  MAX_SHOWN_RUNS,
+  withOlderRuns,
 } from "@clawtrate/core";
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
+  type Ref,
 } from "react";
+import { flushSync } from "react-dom";
 import { Menu, type MenuEntry } from "../Menu.tsx";
 import { AdminBar, GrantedBar, useAnnouncer, useGranted } from "../bots/parts.tsx";
 import {
@@ -46,10 +52,9 @@ import { BackIcon, ChevronIcon, ClockIcon, MoreIcon, PlusIcon } from "../icons.t
 import { Markdown } from "../Markdown.tsx";
 import { Note } from "../bots/parts.tsx";
 import { Calendar } from "./Calendar.tsx";
-import { useKeyedRead } from "./read.ts";
+import { useKeyedRead, type Read } from "./read.ts";
 import { shownStamp } from "../stamp.ts";
 import {
-  fullWhen,
   ownerOf,
   routineZone,
   runKey,
@@ -61,6 +66,14 @@ import {
   zoneCity,
   zoneWords,
 } from "./schedule.ts";
+import {
+  nextRunWords,
+  nextRunZoneWords,
+  omittedWords,
+  ordered,
+  scheduleLine,
+  zoneOf,
+} from "./words.ts";
 import "./routines.css";
 
 export type RoutinesMode = "list" | "day" | "3day" | "week";
@@ -98,29 +111,6 @@ function useNow(): number {
   }, []);
   return now;
 }
-
-/** Enabled routines by next run, then paused ones by name (automation.md section 3). */
-export function ordered(routines: Routine[]): Routine[] {
-  return [...routines].sort((a, b) =>
-    a.enabled !== b.enabled
-      ? a.enabled
-        ? -1
-        : 1
-      : a.enabled
-        ? (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity) || a.name.localeCompare(b.name)
-        : a.name.localeCompare(b.name),
-  );
-}
-
-/** The schedule as a row and the page say it, with its zone: "Weekdays at 8:00 AM, New York". */
-export function scheduleLine(routine: Routine): { text: string; written: boolean } {
-  const words = scheduleWords(routine.schedule);
-  const zone = zoneWords(routine.schedule);
-  return { text: zone ? `${words.text}, ${zone}` : words.text, written: words.written };
-}
-
-/** The zone a routine's times are said in: its own, else the viewer's. */
-const zoneOf = (routine: Routine) => routineZone(routine.schedule) ?? viewerZone();
 
 function lastWords(routine: Routine, now: number): { text: string; failed: boolean } {
   if (routine.lastRunAt === null) return { text: "No runs yet", failed: false };
@@ -341,25 +331,84 @@ function owners(bots: Bot[], routines: Routine[]): Bot[] {
   return [...bots, ...absent.map((id) => ownerOf(bots, id))];
 }
 
+/** Older pages of a routine's runs, read on request under the first. */
+type OlderRuns = { reading: boolean; error: string | null; load: () => void };
+
 /**
- * A routine's runs, for one gateway, read again whenever its last run or
- * running state changes (the `cron` event's `started` and `finished` move
- * those). An answer for another routine or revision is never shown.
+ * A routine's runs, for one gateway: the first page read again whenever its
+ * last run or running state changes (the `cron` event's `started` and
+ * `finished` move those), and older pages under it on request. An answer for
+ * another routine or revision is never shown, and a new first page starts the
+ * list over from it.
  */
-function useRuns(gateway: string, routine: Routine | undefined) {
+function useRuns(
+  gateway: string,
+  target: number,
+  routine: Routine | undefined,
+  listed: boolean,
+  announce: (text: string, still: () => boolean) => void,
+): [Read<RoutineRuns>, () => void, OlderRuns] {
   const bridge = useBridge();
   const id = routine?.id ?? null;
-  return useKeyedRead(
-    id === null ? null : `${gateway}:${id}:${routine?.lastRunAt ?? ""}:${routine?.runningAt ?? ""}`,
-    () => bridge.invoke({ type: "readRoutineRuns", id: id! }),
+  const [first, retry] = useKeyedRead(
+    // A new host target (a restarted host) reads the first page again, which drops older pages.
+    id === null
+      ? null
+      : `${gateway}:${target}:${id}:${routine?.lastRunAt ?? ""}:${routine?.runningAt ?? ""}`,
+    () => bridge.invoke({ type: "readRoutineRuns", id: id!, offset: 0 }),
   );
+  // Older pages hold only under the first page they were read after.
+  const [older, setOlder] = useState<{
+    after: RoutineRuns;
+    shown: RoutineRuns;
+    reading: boolean;
+    error: string | null;
+  } | null>(null);
+  const after = first.status === "ready" ? first.value : null;
+  // The history whose run list is on screen now, for an answer that comes after the person moved on.
+  const shownAfter = useRef(listed ? after : null);
+  useEffect(() => {
+    shownAfter.current = listed ? after : null;
+  }, [after, listed]);
+  const current = older !== null && older.after === after ? older : null;
+  const load = () => {
+    const shown = current?.shown ?? after;
+    if (after === null || shown === null || shown.nextOffset === null || current?.reading) return;
+    setOlder({ after, shown, reading: true, error: null });
+    const settle = (next: Partial<NonNullable<typeof older>>) =>
+      setOlder((now) => (now?.after === after ? { ...now, reading: false, ...next } : now));
+    bridge.invoke({ type: "readRoutineRuns", id: id!, offset: shown.nextOffset }).then(
+      (page) => settle({ shown: withOlderRuns(shown, page), error: null }),
+      (error: unknown) => {
+        settle({ error: error instanceof Error ? error.message : String(error) });
+        // Checked again in the announcer's frame, which a run opened meanwhile comes before.
+        const here = () => shownAfter.current === after;
+        if (here()) announce("Couldn't load older runs.", here);
+      },
+    );
+  };
+  return [
+    current ? { status: "ready", value: current.shown } : first,
+    retry,
+    { reading: current?.reading ?? false, error: current?.error ?? null, load },
+  ];
 }
 
-function Retry({ text, error, onRetry }: { text: string; error: string; onRetry: () => void }) {
+function Retry({
+  text,
+  error,
+  onRetry,
+  buttonRef,
+}: {
+  text: string;
+  error: string;
+  onRetry: () => void;
+  buttonRef?: Ref<HTMLButtonElement>;
+}) {
   return (
     <p className="r-hint" data-testid="read-error">
       {text} {error}{" "}
-      <button type="button" className="button" data-size="sm" onClick={onRetry}>
+      <button type="button" className="button" data-size="sm" onClick={onRetry} ref={buttonRef}>
         Try again
       </button>
     </p>
@@ -401,32 +450,61 @@ function Instruction({ routine, bot }: { routine: Routine; bot: string }) {
 }
 
 function Page({
-  gateway,
   routine,
+  runs,
+  onRetry,
+  older,
   bot,
   now,
   onRun,
   hooks,
 }: {
-  gateway: string;
   routine: Routine;
+  runs: Read<RoutineRuns>;
+  onRetry: () => void;
+  older: OlderRuns;
   bot: Bot;
   now: number;
   onRun: (run: RoutineRun) => void;
   /** With admin: the gateway's hook address, under Triggers (F-349). */
   hooks: ReactNode;
 }) {
-  const [runs, retry] = useRuns(gateway, routine);
+  const listRef = useRef<HTMLUListElement>(null);
+  const olderRef = useRef<HTMLButtonElement>(null);
+  // Whether "Load older runs" had focus as it went away, read before it goes: after, focus is on
+  // the page, as it is when the person clicks somewhere empty.
+  const olderHadFocus = useRef(false);
+  const holdOlder = useCallback((node: HTMLButtonElement) => {
+    olderRef.current = node;
+    return () => {
+      olderHadFocus.current = document.activeElement === node;
+      olderRef.current = null;
+    };
+  }, []);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  // The run count when the person asked for an older page.
+  const focusFrom = useRef<number | null>(null);
+  const count = runs.status === "ready" ? runs.value.runs.length : 0;
+  // A finished load moves focus only if the person left it on the load's button: to Try again, to
+  // the first run it added, or to the last run when a last page with nothing new removes the button.
+  useEffect(() => {
+    const from = focusFrom.current;
+    if (older.reading || from === null) return;
+    focusFrom.current = null;
+    const held =
+      olderRef.current !== null
+        ? document.activeElement === olderRef.current
+        : olderHadFocus.current;
+    if (!held) return;
+    const rows = listRef.current?.querySelectorAll<HTMLElement>("[data-run-at]");
+    if (older.error !== null) retryRef.current?.focus();
+    else if (count > from) rows?.[from]?.focus();
+    else if (olderRef.current === null) rows?.[count - 1]?.focus();
+  }, [older.reading, older.error, count]);
   const tz = routineZone(routine.schedule);
-  const viewer = viewerZone();
   const schedule = scheduleLine(routine);
-  const nextYours =
-    routine.nextRunAt !== null &&
-    tz !== null &&
-    when(routine.nextRunAt, now, tz) !== when(routine.nextRunAt, now, viewer)
-      ? `${when(routine.nextRunAt, now, viewer).replace(/^\S+ /u, "")} your time`
-      : null;
-  const ranOnce = routine.schedule.kind === "at" && routine.lastRunAt !== null;
+  const viewer = viewerZone();
+  const nextZone = nextRunZoneWords(routine, now);
   return (
     <>
       <p className="r-state" role="status" data-testid="routine-state">
@@ -486,26 +564,8 @@ function Page({
           <div>
             <dt>Next run</dt>
             <dd data-testid="routine-next">
-              {routine.nextRunAt !== null && routine.enabled ? (
-                <>
-                  {fullWhen(routine.nextRunAt, now, zoneOf(routine))}
-                  {tz && !nextYours && <small>{zoneCity(tz)} time</small>}
-                  {nextYours && <small>{nextYours}</small>}
-                  {!tz && (
-                    <small>
-                      {routine.schedule.kind === "cron"
-                        ? "Your time. The schedule itself runs in the gateway's time zone."
-                        : "Your time"}
-                    </small>
-                  )}
-                </>
-              ) : !routine.enabled ? (
-                "None while paused"
-              ) : ranOnce ? (
-                "None: it ran once and is done"
-              ) : (
-                "None scheduled"
-              )}
+              {nextRunWords(routine, now)}
+              {nextZone && <small>{nextZone}</small>}
             </dd>
           </div>
           {routine.gated && (
@@ -537,15 +597,15 @@ function Page({
         {runs.status === "loading" ? (
           <p className="r-hint">Loading runs…</p>
         ) : runs.status === "error" ? (
-          <Retry text="Couldn't load runs." error={runs.error} onRetry={retry} />
-        ) : runs.value.length === 0 && routine.runningAt === null ? (
+          <Retry text="Couldn't load runs." error={runs.error} onRetry={onRetry} />
+        ) : runs.value.runs.length === 0 && routine.runningAt === null ? (
           <p className="r-hint" data-testid="no-runs">
             {routine.enabled && routine.nextRunAt !== null
               ? `No runs yet. The first is due ${when(routine.nextRunAt, now, zoneOf(routine))}.`
               : "No runs yet."}
           </p>
         ) : (
-          <ul className="r-rows" aria-label="Runs" data-testid="run-list">
+          <ul ref={listRef} className="r-rows" aria-label="Runs" data-testid="run-list">
             {routine.runningAt !== null && (
               <li>
                 <div className="r-run" data-testid="run-row" data-running="true">
@@ -559,7 +619,7 @@ function Page({
                 </div>
               </li>
             )}
-            {runs.value.map((run) => {
+            {runs.value.runs.map((run) => {
               const outcome = runOutcome(run);
               const at = when(run.runAt, now, viewer);
               return (
@@ -596,10 +656,48 @@ function Page({
             })}
           </ul>
         )}
+        {runs.status === "ready" &&
+          (older.error !== null ? (
+            <Retry
+              text="Couldn't load older runs."
+              error={older.error}
+              buttonRef={retryRef}
+              onRetry={() => {
+                focusFrom.current = count;
+                // Try again goes away as the read starts; focus moves to the button that replaces it.
+                flushSync(older.load);
+                olderRef.current?.focus();
+              }}
+            />
+          ) : (
+            runs.value.nextOffset !== null && (
+              <button
+                type="button"
+                className="button r-older"
+                data-size="sm"
+                aria-busy={older.reading}
+                // Not disabled, which would drop focus while it reads; load ignores a second click.
+                aria-disabled={older.reading || undefined}
+                ref={holdOlder}
+                onClick={() => {
+                  focusFrom.current = count;
+                  older.load();
+                }}
+              >
+                {older.reading ? "Loading older runs…" : "Load older runs"}
+              </button>
+            )
+          ))}
+        {runs.status === "ready" && runs.value.runs.length >= MAX_SHOWN_RUNS && (
+          <p className="r-hint">
+            Clawtrate shows at most {MAX_SHOWN_RUNS.toLocaleString("en-US")} of a routine&apos;s
+            runs.
+          </p>
+        )}
         <p className="r-foot-note">
-          Clawtrate shows the 20 runs that finished most recently. By default the gateway keeps 7
-          days of runs, and each run&apos;s conversation for 24 hours; it can be set to keep them
-          longer.
+          The list starts with up to 20 runs that finished most recently. By default the gateway
+          keeps 7 days of runs, and each run&apos;s conversation for 24 hours; it can be set to keep
+          them longer.
         </p>
       </section>
     </>
@@ -873,12 +971,18 @@ export function RoutinesView({
         ? kept
         : null;
   const running = named !== null && named === routine?.runningAt;
-  const [found, retryFound] = useRuns(
+  // A rail row's run still in progress is not among the runs yet: they are read once it finishes.
+  const [runs, retryRuns, older] = useRuns(
     gateway,
-    named === null || running ? undefined : (routine ?? shown?.routine),
+    state.connection.target,
+    running ? undefined : shown?.routine,
+    !nav.run,
+    announce,
   );
   const match =
-    found.status === "ready" ? found.value.find((each) => each.runAt === named) : undefined;
+    named !== null && runs.status === "ready"
+      ? runs.value.runs.find((each) => each.runAt === named)
+      : undefined;
   useEffect(() => {
     if (match) onNav({ ...nav, run: match });
   }, [match, nav, onNav]);
@@ -1108,9 +1212,9 @@ export function RoutinesView({
               <p className="r-hint" role="status" data-testid="run-starting">
                 Running…
               </p>
-            ) : found.status === "error" ? (
-              <Retry text="Couldn't load this run." error={found.error} onRetry={retryFound} />
-            ) : found.status === "ready" && !match ? (
+            ) : runs.status === "error" ? (
+              <Retry text="Couldn't load this run." error={runs.error} onRetry={retryRuns} />
+            ) : runs.status === "ready" && !match ? (
               <p className="r-hint" data-testid="run-gone">
                 This run isn&apos;t among the 20 the gateway lists for this routine now.
               </p>
@@ -1121,8 +1225,10 @@ export function RoutinesView({
             <>
               {live && <RunNoteLine note={actions.runs[live.id]} paused={!live.enabled} />}
               <Page
-                gateway={gateway}
                 routine={shown.routine}
+                runs={runs}
+                onRetry={retryRuns}
+                older={older}
                 bot={shown.bot}
                 now={now}
                 onRun={(each) => onNav({ ...nav, run: each })}
@@ -1165,10 +1271,7 @@ export function RoutinesView({
             {store.omitted > 0 && (
               <Note testId="routines-omitted">
                 <p>
-                  <strong>
-                    The gateway has {store.omitted} more{" "}
-                    {store.omitted === 1 ? "routine" : "routines"} than Clawtrate keeps.
-                  </strong>{" "}
+                  <strong>{omittedWords(store.omitted)}</strong>{" "}
                   {nav.bot === null
                     ? "Choose a bot to see all of its routines."
                     : botRead.status === "ready" && botRead.value.omitted === 0

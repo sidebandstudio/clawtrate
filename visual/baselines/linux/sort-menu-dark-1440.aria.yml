@@ -2,13 +2,13 @@
 - status
 - navigation "Bots":
   - button "Routines"
-  - 'button "Sort bots: Manual, this device only" [expanded]'
+  - 'button "Sort bots: Your order, this device only" [expanded]'
   - button "Search"
   - list:
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
       - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
       - list "Otto's tasks":
@@ -37,7 +37,8 @@
     - text: Sort bots
     - menuitemradio "Recent activity"
     - menuitemradio "Name"
-    - menuitemradio "Manual" [checked]: Manual This device only
+    - menuitemradio "Your order" [checked]: Your order This device only
+- separator "Sidebar width"
 - region "Conversation":
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Show work panel"

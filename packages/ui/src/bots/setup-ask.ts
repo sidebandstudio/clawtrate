@@ -1,0 +1,151 @@
+// New bot's first message (#1444): made by the dialog's Create, sent once in the new bot's main
+// conversation as soon as it is open, on the connection the dialog was read on.
+
+import {
+  cleanJob,
+  setupMessage,
+  type BridgeCommand,
+  type ConnectionState,
+  type GatewayStamp,
+} from "@clawtrate/core";
+import { useSyncExternalStore } from "react";
+
+export type SetupAsk = {
+  botId: string;
+  /** The message, as it is sent and shown (`setupMessage`). */
+  text: string;
+  /** Where New bot was read; null when it is not to be sent by itself. */
+  stamp: GatewayStamp | null;
+  /** `send` waits for the conversation; `unasked` shows the line with its button. */
+  state: "send" | "sending" | "unasked";
+  /**
+   * An ask pressed on the offer a job set in Settings makes (`setup-offers.ts`): the gateway it
+   * was read on and the job it is for. Its outcome goes to the offer, which says it wasn't sent.
+   */
+  offer?: { scope: string; job: string };
+};
+
+export const JOB_PROMPT = "What is it for?";
+export const JOB_ROW = "What it's for";
+/** The job field's example (New bot). */
+export const JOB_EXAMPLE = "For example: keeps my reading list and tells me what to read next";
+/** New bot's button on its last step: it makes the bot and asks it to set itself up. */
+export const CREATE_AND_SET_UP = "Create and set up";
+/** The line a bot made with New bot shows when its first message wasn't sent. */
+export const notAskedWords = (bot: string) => `${bot} hasn't been asked to set itself up yet.`;
+/** Its button. */
+export const askWords = (bot: string) => `Ask ${bot} to set up`;
+
+/** A bot's Settings row with no job, and the line its main conversation shows then. */
+export const NOT_SET_YET = "Not set yet";
+export const noJobWords = (bot: string) => `${bot} has no job yet.`;
+export const SET_JOB = "Set what it's for";
+
+/**
+ * Whether this window can change a bot's job (#1647): admin rights, connected, on a host that
+ * isn't read-only. The Settings row is a field only then, and the conversation's line offers its
+ * button only then: never a button that can't open the field.
+ */
+export const canChangeJob = (
+  connection: Pick<ConnectionState, "canAdmin" | "status">,
+  readOnly: boolean | undefined,
+): boolean => connection.canAdmin && connection.status === "connected" && !readOnly;
+
+/**
+ * Whether this window can send the ask to set up (#1743): connected, allowed to write, on a host
+ * that isn't read-only. Its button is drawn only then.
+ */
+export const canAsk = (
+  connection: Pick<ConnectionState, "canWrite" | "status">,
+  readOnly: boolean | undefined,
+): boolean => connection.status === "connected" && connection.canWrite && !readOnly;
+
+/** Whether New bot may go past the job: never without one. */
+export const jobGiven = (job: string) => cleanJob(job) !== "";
+
+/**
+ * What a bot made with New bot opens with: its first message, to send on the connection the
+ * dialog was read on (`stamp`), or, with no stamp, the line that it hasn't been asked yet.
+ */
+export function setupAskFor(
+  botId: string,
+  job: string,
+  stamp: GatewayStamp | null,
+): SetupAsk | undefined {
+  if (!jobGiven(job)) return undefined;
+  return { botId, text: setupMessage(job), stamp, state: stamp ? "send" : "unasked" };
+}
+
+/**
+ * Send the first message once: on the dialog's connection for an ask that waits (`send`), on the
+ * one a press of its button is made on (`now`) for one that wasn't sent. What it leaves: nothing
+ * once sent, the line when it was refused or there was nowhere to send it. Never tried again.
+ */
+export async function sendSetup(
+  ask: SetupAsk,
+  key: string,
+  now: GatewayStamp | null,
+  invoke: (command: Extract<BridgeCommand, { type: "sendSetupMessage" }>) => Promise<unknown>,
+): Promise<SetupAsk | null> {
+  const unasked: SetupAsk = { ...ask, state: "unasked" };
+  if (ask.state === "sending") return ask;
+  const stamp = ask.state === "send" ? ask.stamp : now;
+  if (!stamp || stamp.gatewayId === null) return unasked;
+  try {
+    await invoke({ type: "sendSetupMessage", key, text: ask.text, stamp });
+    return null;
+  } catch {
+    return unasked;
+  }
+}
+
+// Asking from outside the conversation: Settings' "Ask <Bot> to set up" hands its ask to the
+// shell, which opens the bot's main conversation, where it is sent once. Saving sends nothing.
+let handler: ((ask: SetupAsk) => void) | null = null;
+
+/** How the shell takes an ask made elsewhere; returns the way to forget it. */
+export function setSetupAskHandler(take: (ask: SetupAsk) => void): () => void {
+  handler = take;
+  return () => {
+    if (handler === take) handler = null;
+  };
+}
+
+/** Hand an ask to the shell; false when no shell takes it (nothing is sent then). */
+export function requestSetupAsk(ask: SetupAsk): boolean {
+  if (!handler) return false;
+  handler(ask);
+  return true;
+}
+
+// The job saved last in Settings, by bot: the conversation's line goes as soon as it is saved,
+// without reading the bot's instructions again. One entry, replaced by each save.
+type Saved = { botId: string; job: string; seq: number };
+let saved: Saved | null = null;
+let seq = 0;
+const listeners = new Set<() => void>();
+
+export function noteJobSaved(botId: string, job: string): void {
+  seq += 1;
+  saved = { botId, job, seq };
+  for (const listener of listeners) listener();
+}
+
+export function useSavedJob(): Saved | null {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => saved,
+  );
+}
+
+/**
+ * What the main conversation's line says of a bot's job: nothing until a read or a save says it
+ * has none (a read that failed says nothing), "no job" while it has none, then nothing again.
+ */
+export function jobLineShows(read: string | null | undefined, savedJob: string | null): boolean {
+  if (savedJob !== null) return false;
+  return read === null;
+}

@@ -58,13 +58,10 @@ test.describe("the full view on the desktop", () => {
     expect(width).toBeGreaterThan(1000);
   });
 
-  test("F-142: nothing is drawn until Watch; Escape in Watching closes the full view, focus returns to Open, and watching continues", async ({
+  test("F-142: Escape in Watching closes the full view, focus returns to Open, and watching continues", async ({
     page,
   }) => {
     await openFixture(page, `${COMPUTER}&computer=watching`, "light");
-    await tileReady(page);
-    expect(await sentOf(page, "computerWatch")).toEqual([]);
-    await expect(computerPanel(page).locator("canvas")).toHaveCount(0);
     await openFull(page);
     await expect(fullView(page)).toHaveAttribute("role", "dialog");
     await expect(fullView(page).getByText("Watching", { exact: true })).toBeVisible();
@@ -606,7 +603,7 @@ test.describe("the full view on the desktop", () => {
       return wheel.defaultPrevented;
     });
     expect(queued).toBe(true);
-    await expect(frame.getByRole("button", { name: "Watch again" })).toBeVisible();
+    await expect(frame.getByRole("button", { name: "Try again" })).toBeVisible();
     await expect(controlBar(page)).toContainText("You have control");
     await expect(frame).toBeFocused();
     await page.keyboard.type("unseen");
@@ -631,43 +628,92 @@ test.describe("the full view on the desktop", () => {
     expect(await sentOf(page, "computerLeave")).not.toHaveLength(0);
   });
 
-  test("Show live when I open Computer is kept for the bot, and starts watching when the tab opens", async ({
+  test("F-140: opening the tab shows the computer by itself: the view starts once, watching only, and Take control is never sent", async ({
     page,
   }) => {
     await openFixture(page, `${COMPUTER}&computer=watching`, "light");
-    await tileReady(page);
-    await computerPanel(page).getByLabel("Show live when I open Computer").check();
-    await page.getByRole("tab", { name: "Files" }).click();
-    await page.getByRole("tab", { name: "Computer" }).click();
-    await expect(computerPanel(page).locator(".screen[data-state=live]")).toBeVisible();
+    await expect(computerPanel(page).locator(".screen[data-state=live] canvas")).toBeVisible();
+    await page.waitForTimeout(800);
+    expect(await sentOf(page, "computerWatch")).toHaveLength(1);
+    expect(await sentOf(page, "computerTake")).toEqual([]);
+    await expect(computerPanel(page).getByRole("button", { name: /^Watch/ })).toHaveCount(0);
+    await expect(computerPanel(page).getByText("Show live when I open Computer")).toHaveCount(0);
   });
 
-  test("with Show live on, leaving the Computer tab leaves the view closed: nothing asks to watch until it is shown again", async ({
+  test("F-140: leaving the tab ends the view and nothing asks to watch; shown again, it starts once more", async ({
     page,
   }) => {
     await openFixture(page, `${COMPUTER}&computer=watching`, "light");
-    await tileReady(page);
-    await computerPanel(page).getByLabel("Show live when I open Computer").check();
     await expect(computerPanel(page).locator(".screen[data-state=live]")).toBeVisible();
-    const watches = (await sentOf(page, "computerWatch")).length;
     await page.getByRole("tab", { name: "Files" }).click();
     await expect.poll(async () => (await pane(page))?.view ?? null).toBeNull();
     await page.waitForTimeout(800);
-    expect(await sentOf(page, "computerWatch")).toHaveLength(watches);
-    expect((await pane(page))?.view ?? null).toBeNull();
+    expect(await sentOf(page, "computerWatch")).toHaveLength(1);
     await page.getByRole("tab", { name: "Computer" }).click();
     await expect(computerPanel(page).locator(".screen[data-state=live]")).toBeVisible();
-    expect(await sentOf(page, "computerWatch")).toHaveLength(watches + 1);
+    expect(await sentOf(page, "computerWatch")).toHaveLength(2);
   });
 
-  test("the one-time note before the first watch goes for good", async ({ page }) => {
-    await openFixture(page, `${COMPUTER}&computer=watching&firstwatch=1`, "light");
-    await expect(computerPanel(page).getByTestId("computer-first-watch")).toContainText(
+  test("F-140: leaving the conversation ends the view", async ({ page }) => {
+    await openFixture(page, `${COMPUTER}&computer=watching`, "light");
+    await expect(computerPanel(page).locator(".screen[data-state=live]")).toBeVisible();
+    const leaves = (await sentOf(page, "computerLeave")).length;
+    await page.getByTestId("task").filter({ hasText: "Heat pump" }).first().click();
+    await expect
+      .poll(async () => (await sentOf(page, "computerLeave")).length)
+      .toBeGreaterThan(leaves);
+    await expect.poll(async () => (await pane(page))?.view ?? null).toBeNull();
+  });
+
+  test("F-140: a hidden window ends the view, and nothing asks to watch while it is hidden", async ({
+    page,
+  }) => {
+    await openFixture(page, `${COMPUTER}&computer=watching`, "light");
+    await expect(computerPanel(page).locator(".screen[data-state=live]")).toBeVisible();
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect.poll(async () => (await pane(page))?.view ?? null).toBeNull();
+    await page.waitForTimeout(800);
+    expect(await sentOf(page, "computerWatch")).toHaveLength(1);
+  });
+
+  test("F-140: a view that can't be shown says so in one line with Try again, which starts it once; nothing starts it by itself", async ({
+    page,
+  }) => {
+    await openFixture(page, `${COMPUTER}&computer=viewfail`, "light");
+    const tile = computerPanel(page).locator(".screen[data-state=ended]");
+    await expect(tile.getByRole("status")).toBeVisible();
+    await page.waitForTimeout(800);
+    expect(await sentOf(page, "computerWatch")).toHaveLength(1);
+    await tile.getByRole("button", { name: "Try again" }).click();
+    await expect.poll(async () => (await sentOf(page, "computerWatch")).length).toBe(2);
+    await page.waitForTimeout(800);
+    expect(await sentOf(page, "computerWatch")).toHaveLength(2);
+  });
+
+  test("F-140: after Stop watching the tile says no view is open, with Try again, which starts it once; nothing starts it by itself", async ({
+    page,
+  }) => {
+    await openFixture(page, `${COMPUTER}&computer=watching`, "light");
+    await expect(computerPanel(page).locator(".screen[data-state=live]")).toBeVisible();
+    await computerPanel(page).getByRole("button", { name: "Stop watching" }).click();
+    const tile = computerPanel(page).locator(".screen[data-state=idle]");
+    await expect(tile.getByRole("status")).toHaveText("No view open");
+    await page.waitForTimeout(800);
+    expect(await sentOf(page, "computerWatch")).toHaveLength(1);
+    await tile.getByRole("button", { name: "Try again" }).click();
+    await expect(computerPanel(page).locator(".screen[data-state=live]")).toBeVisible();
+    expect(await sentOf(page, "computerWatch")).toHaveLength(2);
+  });
+
+  test("F-140: who can see the live browser is behind the caption's i", async ({ page }) => {
+    await openFixture(page, `${COMPUTER}&computer=watching`, "light");
+    await computerPanel(page).getByRole("button", { name: "About Juniper's browser" }).click();
+    await expect(computerPanel(page).locator("#computer-live-why")).toHaveText(
       "This is Juniper's browser, used by all of Juniper's tasks. It may be signed in to sites, and what you see here is live: anyone who can see your screen sees it too.",
     );
-    await watch(page);
-    await computerPanel(page).getByRole("button", { name: "Stop watching" }).click();
-    await expect(computerPanel(page).getByTestId("computer-first-watch")).toHaveCount(0);
   });
 });
 
@@ -717,7 +763,7 @@ test.describe("the computer button, recovery and the machine", () => {
     await expect(controlBar(page)).toContainText("Juniper is still acting");
   });
 
-  test("the Computer tab asks the gateway nothing while another tab of the pane is shown", async ({
+  test("F-140: the Computer tab asks the gateway nothing while another tab of the pane is shown", async ({
     page,
   }) => {
     await openFixture(
@@ -732,7 +778,8 @@ test.describe("the computer button, recovery and the machine", () => {
     await page.getByRole("tab", { name: "Computer" }).click();
     await tileReady(page);
     expect(await sentOf(page, "computerShow")).toHaveLength(1);
-    expect((await sentOf(page, "readMachine")).length).toBeGreaterThan(0);
+    // The machine is no longer the tab's (#1440): it is never read here.
+    expect(await sentOf(page, "readMachine")).toEqual([]);
   });
 
   test("F-139: a task that never used the browser has no computer button", async ({ page }) => {
@@ -823,194 +870,6 @@ test.describe("the computer button, recovery and the machine", () => {
     );
     await expect(stuck.getByRole("button", { name: "Stop Juniper in this task" })).toBeVisible();
     await expect(page.getByText(/Stopped Juniper's runs/)).toHaveCount(0);
-  });
-
-  test("F-147 F-148 F-150: the machine keeps the approval target, where commands ran and the setting apart; a node that is not connected says so with Check again", async ({
-    page,
-  }) => {
-    await openFixture(page, `${OTTO_COMPUTER}&computer=offline`, "light");
-    const machine = computerPanel(page).getByTestId("computer-machine");
-    await expect(machine).toContainText("Command approval target");
-    await expect(machine).toContainText("Commands ran on" + "media-box");
-    await expect(machine).toContainText(
-      "Set for Otto" + "Commands: media-box" + "A setting for Otto. A task can run somewhere else.",
-    );
-    await expect(machine.getByTestId("computer-node")).toContainText("Not connected");
-    await expect(machine.getByTestId("computer-node")).toContainText("while going to sleep");
-    await expect(machine.getByTestId("computer-node")).not.toContainText("Reconnecting");
-    await machine.getByRole("button", { name: "Check again" }).click();
-    await expect(machine).toContainText(/Checked \d+:\d\d (AM|PM)/);
-    // No recover, reset or update of a machine is offered.
-    await expect(
-      computerPanel(page).getByRole("button", { name: /Recover|Reset|Update/ }),
-    ).toHaveCount(0);
-  });
-
-  test("F-150: when the gateway's own desktop isn't available, Prepare it again asks the gateway to prepare it, and nothing else does", async ({
-    page,
-  }) => {
-    await openFixture(page, `${OTTO_COMPUTER}&computer=desktop`, "light");
-    const machine = computerPanel(page).getByTestId("computer-machine");
-    await expect(machine).toContainText(
-      "The gateway's desktop isn't available. No display is attached.",
-    );
-    const reads = await sentOf(page, "readMachine");
-    expect(reads.length).toBeGreaterThan(0);
-    expect(reads.every((each) => each.probe === false)).toBe(true);
-    await machine.getByRole("button", { name: "Prepare it again" }).click();
-    await expect(machine).not.toContainText("The gateway's desktop isn't available.");
-    expect((await sentOf(page, "readMachine")).filter((each) => each.probe === true)).toHaveLength(
-      1,
-    );
-  });
-
-  test("F-147: a setting the gateway hasn't resolved says so as it is stored, never the gateway's machine", async ({
-    page,
-  }) => {
-    await openFixture(page, `${COMPUTER}&computer=watching`, "light");
-    const machine = computerPanel(page).getByTestId("computer-machine");
-    await expect(machine).toContainText(
-      "Set for Juniper" +
-        "Commands: not set" +
-        "Not resolved: the gateway chooses where each of Juniper's commands runs. Where one ran is only in its own result.",
-    );
-    await expect(machine.locator(".machine-setting")).not.toContainText("the gateway's machine");
-  });
-
-  test("F-147: Node settings opens Settings on Machines, where the node's settings are", async ({
-    page,
-  }) => {
-    await openFixture(page, `${OTTO_COMPUTER}&computer=offline`, "light");
-    const machine = computerPanel(page).getByTestId("computer-machine");
-    await machine.getByRole("button", { name: "Node settings for media-box" }).click();
-    await expect(page.locator("#b-section-title")).toHaveText("Machines");
-  });
-
-  test("F-148: a first read that fails says so and can be read again", async ({ page }) => {
-    await openFixture(page, `${OTTO_COMPUTER}&computer=machinefirstfail`, "light");
-    const machine = computerPanel(page).getByTestId("computer-machine");
-    const failed = machine.getByTestId("computer-machine-failed");
-    await expect(failed).toContainText("Couldn't read this.");
-    await failed.getByRole("button", { name: "Check again" }).click();
-    await expect(failed).toHaveCount(0);
-    await expect(machine.getByTestId("computer-node")).toContainText("Connected");
-  });
-
-  test("F-148: after a read that fails, or with the connection dropped, the facts are the last read at their time, never current", async ({
-    page,
-  }) => {
-    await openFixture(page, `${OTTO_COMPUTER}&computer=machinefail`, "light");
-    const machine = computerPanel(page).getByTestId("computer-machine");
-    const node = machine.getByTestId("computer-node");
-    await expect(node).toContainText("Connected");
-    await expect(machine.getByTestId("computer-machine-stale")).toHaveCount(0);
-    // Shown again, the tab reads again, and that read fails.
-    await page.getByRole("tab", { name: "Files" }).click();
-    await page.getByRole("tab", { name: "Computer" }).click();
-    await expect(machine.getByTestId("computer-machine-stale")).toHaveText(
-      /^Couldn't read this again\. As read at \d+:\d\d (AM|PM)\.\s*Check again$/,
-    );
-    await expect(node).toContainText(/Connected when last read, \d+:\d\d (AM|PM)/);
-    await page.evaluate(() =>
-      (
-        window as unknown as {
-          clawtrateFixture: {
-            setState(change: (s: { connection: object }) => object): void;
-          };
-        }
-      ).clawtrateFixture.setState((s) => ({
-        ...s,
-        connection: { ...s.connection, status: "reconnecting" },
-      })),
-    );
-    await expect(machine.getByTestId("computer-machine-stale")).toHaveText(
-      /^Not connected to the gateway\. As read at \d+:\d\d (AM|PM)\.$/,
-    );
-  });
-
-  test("F-148: cached machine facts stay labeled through reconnect and a failed read can be retried", async ({
-    page,
-  }) => {
-    await openFixture(page, `${OTTO_COMPUTER}&computer=offline`, "light");
-    const machine = computerPanel(page).getByTestId("computer-machine");
-    const node = machine.getByTestId("computer-node");
-    const stale = machine.getByTestId("computer-machine-stale");
-    await expect(machine.getByTestId("computer-node-offline")).toBeVisible();
-    await page.evaluate(() => {
-      type Command = { type: string };
-      const { clawtrateFixture: bridge } = window as unknown as {
-        clawtrateFixture: {
-          invoke(command: Command): Promise<unknown>;
-          setState(update: (s: ClawtrateState) => ClawtrateState): void;
-        };
-      };
-      const invoke = bridge.invoke.bind(bridge);
-      const refusal = new Promise<void>((resolve) =>
-        window.addEventListener("refuse-machine-read", () => resolve(), { once: true }),
-      );
-      bridge.invoke = (command) => {
-        if (command.type !== "readMachine") return invoke(command);
-        bridge.invoke = invoke;
-        return refusal.then(() => {
-          throw new Error("offline");
-        });
-      };
-      bridge.setState((s) => ({ ...s, connection: { ...s.connection, status: "reconnecting" } }));
-    });
-    await expect(stale).toContainText("Not connected to the gateway.");
-    await page.evaluate(() => {
-      const { clawtrateFixture } = window as unknown as {
-        clawtrateFixture: { setState(update: (s: ClawtrateState) => ClawtrateState): void };
-      };
-      clawtrateFixture.setState((s) => ({
-        ...s,
-        connection: { ...s.connection, status: "connected", connectedAt: Date.now() },
-      }));
-    });
-    await expect(stale).toContainText("Reading again.");
-    await expect(node).toContainText("Not connected when last read");
-    await page.evaluate(() => window.dispatchEvent(new Event("refuse-machine-read")));
-    await expect(stale).toContainText("Couldn't read this again.");
-    await stale.getByRole("button", { name: "Check again" }).click();
-    await expect(stale).toHaveCount(0);
-    await expect(machine.getByTestId("computer-node-offline")).toBeVisible();
-  });
-
-  test("F-148: a node record that couldn't be read is Unknown, never Not connected", async ({
-    page,
-  }) => {
-    await openFixture(page, `${OTTO_COMPUTER}&computer=nodeunknown`, "light");
-    const node = computerPanel(page).getByTestId("computer-node");
-    await expect(node).toContainText("Unknown");
-    await expect(node).not.toContainText("Not connected");
-  });
-
-  test("F-153 F-154: commands with how each ended and its duration, and recent actions newest first, each one step from the chat", async ({
-    page,
-  }) => {
-    // The command lines themselves: with "Show commands" on (conversation.md, 7.11); F-530 checks the default.
-    await openFixture(page, `${OTTO_COMPUTER}&computer=watching&commands=show`, "light");
-    const commands = computerPanel(page).getByTestId("computer-commands");
-    await expect(commands.locator(".command-row").first()).toContainText(
-      "mv /var/lib/transcode-cache /var/lib/transcode-cache.old",
-    );
-    await expect(commands.locator(".command-row").first()).toContainText("exit 0 · 0.4s");
-    await expect(commands.locator(".command-row").nth(1)).toContainText("exit 0 · 6.2s");
-    const actions = computerPanel(page).getByTestId("computer-actions");
-    await expect(actions.getByRole("button").first()).toHaveAccessibleName(
-      /, \d+:\d\d (AM|PM)\. Show in chat$/,
-    );
-    // The link reaches the step itself in the chat: the command's own call, open and focused.
-    await commands
-      .getByRole("button", {
-        name: "Show mv /var/lib/transcode-cache /var/lib/transcode-cache.old in the chat",
-      })
-      .click();
-    const focused = page.locator(".transcript [data-call]:focus-within");
-    await expect(focused).toHaveCount(1);
-    await expect(focused).toContainText("transcode-cache");
-    await actions.getByRole("button").first().click();
-    await expect(page.locator(".transcript [data-call]:focus-within")).toHaveCount(1);
   });
 });
 
@@ -1231,7 +1090,7 @@ test.describe("the full view on the phone (section 18, On the phone)", () => {
       .click();
     await expect(fullView(page).locator(".control-dock")).toContainText("You have control");
     await fullView(page).getByRole("button", { name: "Type into the page" }).click();
-    await expect(fullView(page).getByRole("button", { name: "Watch again" })).toBeVisible();
+    await expect(fullView(page).getByRole("button", { name: "Try again" })).toBeVisible();
     const before = (await sentOf(page, "computerInput")).length;
     await fullView(page)
       .getByRole("textbox", { name: "Type into the page" })
@@ -1348,7 +1207,7 @@ test.describe("closing edits", () => {
     await expect(fullView(page)).toContainText("No view open");
     await expect(fullView(page).getByText("Watching", { exact: true })).toHaveCount(0);
     await expect(fullView(page)).not.toContainText("Connecting to Juniper's browser");
-    await fullView(page).getByRole("button", { name: "Watch", exact: true }).click();
+    await fullView(page).getByRole("button", { name: "Try again", exact: true }).click();
     await expect(fullView(page).getByText("Watching", { exact: true })).toBeVisible();
   });
 
@@ -1435,12 +1294,25 @@ test.describe("closing edits", () => {
 
     await page.goto("about:blank");
     await openFixture(page, `${COMPUTER}&computer=noplugin`, "light");
-    const absent = computerPanel(page).getByTestId("computer-noplugin");
-    await expect(absent).toContainText(
-      "Watching is available on a Clawtrate development gateway configured for this bot.",
+    const tab = computerPanel(page);
+    await expect(tab.getByTestId("computer-nothing")).toBeVisible();
+    await expect(tab).not.toContainText("installs");
+    await expect(tab.getByRole("button", { name: "What the plugin adds" })).toHaveCount(0);
+  });
+
+  test("F-141: without the plugin, watching isn't offered or explained: the tab says in one line that there is no computer to show", async ({
+    page,
+  }) => {
+    await openFixture(page, `${COMPUTER}&computer=noplugin`, "light");
+    const tab = computerPanel(page);
+    await expect(tab.getByTestId("computer-nothing")).toHaveText(
+      "Juniper has no computer to show.",
     );
-    await expect(absent).not.toContainText("installs");
-    await expect(absent.getByRole("button", { name: "What the plugin adds" })).toHaveCount(0);
+    await expect(tab.getByRole("heading", { name: "Screen" })).toHaveCount(0);
+    await expect(tab.getByRole("button", { name: /Watch/ })).toHaveCount(0);
+    for (const words of ["Watching", "development gateway", "Not reported", "not set", "plugin"])
+      await expect(tab).not.toContainText(words);
+    await expect(tab.getByTestId("computer-browser-failed")).toHaveCount(0);
   });
 
   test("F-144: Show the question brings that question's own card into view and focuses it, even with a later answered card below it", async ({
@@ -1477,5 +1349,111 @@ test.describe("closing edits", () => {
     await expect(banner).toContainText("Juniper is waiting for you");
     await expect(banner.getByRole("button", { name: "Show the question" })).toBeVisible();
     await expect(banner.getByRole("button", { name: "Take control" })).toHaveCount(0);
+  });
+});
+
+// The gateway's own desktop moved from the Computer tab to the page where the bot's machine is
+// set (#1440): its line, its reason behind the "i" and Prepare it again, as they were.
+test.describe("the gateway's desktop, where Otto runs (F-150)", () => {
+  test.use(contextFor(WIDE));
+  const RUNS = OTTO_COMPUTER.replace("tab=computer", "tab=settings");
+  const openRuns = async (page: Page, mode: string) => {
+    await openFixture(page, `${RUNS}&computer=${mode}`, "light");
+    await page.getByRole("button", { name: /^Where Otto runs: / }).click();
+    return page.getByTestId("runs-on-page");
+  };
+  const probes = async (page: Page) =>
+    (await sentOf(page, "readMachine")).filter((each) => each.probe === true).length;
+
+  test("F-150: when the gateway's own desktop isn't available, Prepare it again asks the gateway to prepare it, and nothing else does; the Computer tab no longer says it", async ({
+    page,
+  }) => {
+    const runs = await openRuns(page, "desktop");
+    await expect(runs.getByTestId("desktop-state").getByRole("alert")).toHaveText(
+      "The gateway's desktop isn't available. Prepare it again",
+    );
+    await expect(runs.locator("#desktop-unavailable-why")).toHaveText("No display is attached.");
+    const reads = await sentOf(page, "readMachine");
+    expect(reads.length).toBeGreaterThan(0);
+    expect(reads.every((each) => each.probe === false)).toBe(true);
+    await runs.getByRole("button", { name: "Prepare it again" }).click();
+    // A prepare that worked: nothing is wrong, so nothing is said.
+    await expect(runs.getByTestId("desktop-state")).toHaveCount(0);
+    await expect(runs.getByTestId("desktop-prepare-failed")).toHaveCount(0);
+    expect(await probes(page)).toBe(1);
+    await page.getByRole("tab", { name: "Computer" }).click();
+    await expect(computerPanel(page)).not.toContainText("desktop");
+  });
+
+  test("F-150: a prepare that fails says what it found, with its own reason, and is offered again beside it once the page is opened again, the gateway now silent about the reason", async ({
+    page,
+  }) => {
+    const runs = await openRuns(page, "desktopfail");
+    await runs.getByRole("button", { name: "Prepare it again" }).click();
+    const failed = runs.getByTestId("desktop-prepare-failed");
+    await expect(failed.getByRole("alert")).toHaveText("Couldn't prepare the gateway's desktop.");
+    await expect(runs.locator("#desktop-prepare-failed-why")).toHaveText(
+      "The display didn't start in time.",
+    );
+    await expect(runs.getByRole("button", { name: "Prepare it again" })).toHaveCount(0);
+    expect(await probes(page)).toBe(1);
+    // Opened again: the statement stays, and Prepare it again is offered beside it.
+    await page.getByRole("button", { name: "Back to settings" }).click();
+    await page.getByRole("button", { name: /^Where Otto runs: / }).click();
+    const again = page.getByTestId("runs-on-page").getByTestId("desktop-prepare-failed");
+    await expect(again.getByRole("alert")).toHaveText(
+      "Couldn't prepare the gateway's desktop. Prepare it again",
+    );
+    await again.getByRole("button", { name: "Prepare it again" }).click();
+    await expect.poll(() => probes(page)).toBe(2);
+    await expect(again.getByRole("button", { name: "Prepare it again" })).toHaveCount(0);
+  });
+
+  test("F-150: a prepare the gateway refuses says it couldn't prepare the desktop, with the refusal behind the i", async ({
+    page,
+  }) => {
+    const runs = await openRuns(page, "desktoprefused");
+    await runs.getByRole("button", { name: "Prepare it again" }).click();
+    await expect(runs.getByTestId("desktop-prepare-failed").getByRole("alert")).toHaveText(
+      "Couldn't prepare the gateway's desktop.",
+    );
+    await expect(runs.locator("#desktop-prepare-failed-why")).toHaveText(
+      "The gateway refused to prepare its desktop.",
+    );
+  });
+
+  test("F-150: an idle desktop, not prepared and with no reason from the gateway, says nothing", async ({
+    page,
+  }) => {
+    const runs = await openRuns(page, "desktopidle");
+    await expect.poll(async () => (await sentOf(page, "readMachine")).length).toBeGreaterThan(0);
+    await expect(runs.getByTestId("desktop-state")).toHaveCount(0);
+    await expect(runs.getByRole("button", { name: "Prepare it again" })).toHaveCount(0);
+  });
+});
+
+test.describe("the Computer tab shows the computer and nothing else (#1440)", () => {
+  test.use(contextFor(WIDE));
+
+  test("F-141: without the plugin, a task with no browser action says the bot has no computer to show, in one line, and nothing else", async ({
+    page,
+  }) => {
+    await openFixture(page, `${OTTO_COMPUTER}&computer=nopluginempty`, "light");
+    const tab = computerPanel(page);
+    await expect(tab.getByTestId("computer-nothing")).toHaveText("Otto has no computer to show.");
+    await expect(tab.getByRole("heading")).toHaveCount(0);
+    await expect(tab.getByRole("button")).toHaveCount(0);
+  });
+
+  test("the tab has no Machine, Recent actions or Commands, and asks nothing about the machine", async ({
+    page,
+  }) => {
+    await openFixture(page, OTTO_COMPUTER, "light");
+    const tab = computerPanel(page);
+    await expect(tab.getByRole("heading", { name: "Screen", exact: true })).toBeVisible();
+    for (const name of ["Machine", "Recent actions", "Commands"])
+      await expect(tab.getByRole("heading", { name })).toHaveCount(0);
+    await page.waitForTimeout(300);
+    expect(await sentOf(page, "readMachine")).toEqual([]);
   });
 });

@@ -6,7 +6,7 @@
   - paragraph: Starting again moves the program and gateway folders to the Trash.
   - paragraph
   - list "Steps":
-    - listitem "Download and check OpenClaw 2026.11.11, done": Download and check OpenClaw 2026.11.11
+    - listitem "Download and check OpenClaw 2026.11.13, done": Download and check OpenClaw 2026.11.13
     - listitem "Install Node.js and OpenClaw, done": Install Node.js and OpenClaw Node.js 24.22.1, checked
     - listitem "Set up the gateway, waiting": Set up the gateway
     - listitem "Start and check, waiting": Start and check

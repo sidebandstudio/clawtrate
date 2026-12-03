@@ -1,0 +1,499 @@
+// A bot's instructions in its settings (F-040; bots.md section 25): its AGENTS.md (how it works)
+// and SOUL.md (its personality), read from the gateway and edited apart from its memory. Save
+// writes each changed file on its own, held to the hash it was read with, and each file says what
+// its own read-back showed. A file changed elsewhere is shown, never overwritten unless the person
+// chooses "Save mine over it". What the person typed stays, by gateway and bot, while Clawtrate is
+// open, until it is saved or they choose to drop it: leaving the page asks nothing. A file is text
+// a bot and a person wrote: it is only drawn as text.
+
+import {
+  type ConnectionState,
+  type GatewayStamp,
+  type HostInfo,
+  type InstructionFile,
+  type InstructionRead,
+  type InstructionWrite,
+} from "@clawtrate/core";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { BackIcon, ChevronIcon } from "../icons.tsx";
+import { botListStamp, editStamp, sameShown, type ShownStamp } from "../stamp.ts";
+import { AdminBar, GrantedBar, Note, useGranted } from "./parts.tsx";
+import { clock } from "./words.ts";
+
+/** What each file is called on screen: what it is, never its file name (that is in the "i" alone). */
+export const FILE_TITLE: Record<InstructionFile, string> = {
+  "AGENTS.md": "How it works",
+  "SOUL.md": "Personality",
+};
+
+/** "1 line", "5 lines"; a file not there yet is "none". */
+export const linesWord = (read: Pick<InstructionRead, "missing" | "lines">) =>
+  read.missing ? "none" : `${read.lines} ${read.lines === 1 ? "line" : "lines"}`;
+
+/** The row's value: "How it works, 5 lines · Personality, 1 line". */
+export const instructionsSummary = (reads: readonly InstructionRead[]) =>
+  reads.map((read) => `${FILE_TITLE[read.name]}, ${linesWord(read)}`).join(" · ");
+
+/** What the page's "i" says. */
+export const instructionsAbout = (bot: string) =>
+  `What ${bot} was told: how it works (AGENTS.md) and its personality (SOUL.md), as the gateway has them. The gateway decides when it loads these files and how much of them it includes. Memory is separate, under Memory.`;
+
+/** A file's draft: the text typed, and the read it was typed over. */
+type Draft = { text: string; base: InstructionRead };
+/** At most this many bots' drafts are kept: one per bot the state lists (`MAX_BOTS`). */
+export const MAX_KEPT_DRAFTS = 32;
+/**
+ * What the person typed, by gateway and bot, while Clawtrate is open (`MAX_KEPT_DRAFTS` bots, the
+ * latest kept). Nothing writes it to the gateway but Save.
+ */
+const kept = new Map<string, Partial<Record<InstructionFile, Draft>>>();
+const draftKey = (gatewayId: string | null, botId: string) => `${gatewayId ?? ""}\n${botId}`;
+function keep(key: string, name: InstructionFile, draft: Draft | null): void {
+  const drafts = { ...kept.get(key) };
+  if (draft && draft.text !== draft.base.text) drafts[name] = draft;
+  else delete drafts[name];
+  kept.delete(key);
+  if (Object.keys(drafts).length > 0) kept.set(key, drafts);
+  if (kept.size > MAX_KEPT_DRAFTS) kept.delete(kept.keys().next().value!);
+}
+/** Whether this bot has text typed and not saved. */
+export const hasUnsaved = (gatewayId: string | null, botId: string) =>
+  kept.has(draftKey(gatewayId, botId));
+
+/** The settings tab's row: what the files hold, and "Not saved" while a draft waits. */
+export function InstructionsRow({
+  botId,
+  connection,
+  visible,
+  onOpen,
+}: {
+  botId: string;
+  connection: ConnectionState;
+  visible: boolean;
+  onOpen: () => void;
+}) {
+  const bridge = useBridge();
+  const { discovery } = useClawtrateState();
+  const [reads, setReads] = useState<{ for: string; files: InstructionRead[] } | null>(null);
+  // Read where the bot list shown was read, and only while that read is of the live connection.
+  const listed = botListStamp(connection, discovery);
+  const key = draftKey(connection.gatewayId, botId);
+  useEffect(() => {
+    if (!visible || !listed || listed.gatewayId === null) return;
+    let live = true;
+    bridge
+      .invoke({
+        type: "readBotInstructions",
+        botId,
+        stamp: { gatewayId: listed.gatewayId, target: listed.target },
+      })
+      .then((files) => live && setReads({ for: key, files }))
+      .catch(() => live && setReads(null));
+    return () => {
+      live = false;
+    };
+    // The read's own gateway, target and connection, so another gateway's or socket's is dropped.
+  }, [bridge, botId, visible, key, listed?.gatewayId, listed?.target, listed?.connectedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  const value = hasUnsaved(connection.gatewayId, botId)
+    ? "Not saved"
+    : reads?.for === key
+      ? instructionsSummary(reads.files)
+      : null;
+  return (
+    <>
+      <h3 className="b-tabgroup">About</h3>
+      <dl className="facts">
+        <div>
+          <button type="button" className="b-open" data-bs="instructions" onClick={onOpen}>
+            <span>Instructions</span>
+            {value && (
+              <span className="b-open-value">
+                <span>{value}</span>
+              </span>
+            )}
+            <ChevronIcon />
+          </button>
+        </div>
+      </dl>
+    </>
+  );
+}
+
+/** What a file's last save or check came to, said under its field. */
+type Outcome =
+  | { kind: "written"; at: number }
+  | { kind: "changed"; now: InstructionRead; again: boolean }
+  | { kind: "unknown"; error: string }
+  | { kind: "failed"; error: string };
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+export function BotInstructions({
+  botId,
+  name,
+  connection,
+  info,
+  visible,
+  announce,
+  onBack,
+}: {
+  botId: string;
+  name: string;
+  connection: ConnectionState;
+  info: HostInfo;
+  visible: boolean;
+  announce: (text: string) => void;
+  onBack: () => void;
+}) {
+  const bridge = useBridge();
+  const title = useRef<HTMLHeadingElement>(null);
+  const state = useClawtrateState();
+  const online = connection.status === "connected";
+  // Where the page was read: the bot list's own read (below, which one). Every read and save goes
+  // there only, and a save checks at its press that the bot list shown is still that read
+  // (`editStamp`). With none, nothing is offered.
+  const listed = botListStamp(connection, state.discovery);
+  const [opened, setOpened] = useState<ShownStamp | null>(() => listed);
+  const stamp = useMemo<GatewayStamp | null>(
+    () =>
+      opened && opened.gatewayId !== null
+        ? { gatewayId: opened.gatewayId, target: opened.target }
+        : null,
+    [opened],
+  );
+  const admin = connection.canAdmin && !info.readOnly;
+  const canEdit = online && admin && stamp !== null;
+  // Below admin the reason is given; with no read of the live connection's bot list, none is.
+  const needsAdmin = online && !admin && stamp !== null;
+  const granted = useGranted(connection);
+  const key = draftKey(opened?.gatewayId ?? null, botId);
+  const [reads, setReads] = useState<InstructionRead[] | null>(null);
+  const [readError, setReadError] = useState<string | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [drafts, setDrafts] = useState<Partial<Record<InstructionFile, Draft>>>(
+    () => kept.get(key) ?? {},
+  );
+  const [outcomes, setOutcomes] = useState<Partial<Record<InstructionFile, Outcome>>>({});
+  const [saving, setSaving] = useState(false);
+  // An answer counts only while this page stands.
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  useEffect(() => title.current?.focus(), []);
+
+  useEffect(() => {
+    if (!online || !visible || !stamp) return;
+    let active = true;
+    bridge
+      .invoke({ type: "readBotInstructions", botId, stamp })
+      .then((files) => {
+        if (!active) return;
+        setReads(files);
+        setReadError(null);
+      })
+      .catch((error: unknown) => active && setReadError(errorText(error)));
+    return () => {
+      active = false;
+    };
+  }, [bridge, botId, stamp, online, visible, revision]);
+
+  const draftOf = (read: InstructionRead): Draft =>
+    drafts[read.name] ?? { text: read.text, base: read };
+  // Each file's draft revision: Check again settles only the draft it started with.
+  const revisions = useRef<Partial<Record<InstructionFile, number>>>({});
+  const setDraft = (name: InstructionFile, draft: Draft) => {
+    revisions.current[name] = (revisions.current[name] ?? 0) + 1;
+    keep(key, name, draft);
+    setDrafts((current) => ({ ...current, [name]: draft }));
+  };
+  const changed = (reads ?? []).filter((read) => {
+    const draft = draftOf(read);
+    return !draft.base.tooLong && draft.text !== draft.base.text;
+  });
+  // The page takes the live connection's bot list read when it has none, and a newer one (after
+  // admin access was granted, say) while nothing typed waits to be saved; text typed on one read
+  // is only ever sent on that read.
+  const unsaved = changed.length > 0;
+  useEffect(() => {
+    if (listed === null || saving) return;
+    if (opened !== null && (sameShown(opened, listed) || unsaved)) return;
+    setOpened(listed);
+    if (opened?.gatewayId !== listed.gatewayId)
+      setDrafts(kept.get(draftKey(listed.gatewayId, botId)) ?? {});
+  }, [opened, listed, botId, saving, unsaved]);
+
+  /** Save one file over `base`, and say what its read-back showed. */
+  const saveFile = async (
+    file: InstructionFile,
+    text: string,
+    base: InstructionRead,
+    again: boolean,
+  ) => {
+    let result: InstructionWrite;
+    try {
+      // Sent nothing unless the bot list shown is still the read the page opened on.
+      const at = editStamp(state, opened!);
+      result = await bridge.invoke({
+        type: "writeBotInstruction",
+        botId,
+        name: file,
+        content: base.guide + text,
+        expectedHash: base.hash,
+        stamp: at,
+      });
+    } catch (error) {
+      if (!live.current) return false;
+      setOutcomes((current) => ({
+        ...current,
+        [file]: { kind: "failed", error: errorText(error) },
+      }));
+      return false;
+    }
+    if (!live.current) return false;
+    if (result.outcome === "written") {
+      setDraft(file, { text: result.file.text, base: result.file });
+      setOutcomes((current) => ({ ...current, [file]: { kind: "written", at: result.at } }));
+      return true;
+    }
+    if (result.outcome === "changed") {
+      setOutcomes((current) => ({
+        ...current,
+        [file]: { kind: "changed", now: result.file, again },
+      }));
+      announce(`${FILE_TITLE[file]}: changed on the gateway`);
+      return false;
+    }
+    setOutcomes((current) => ({ ...current, [file]: { kind: "unknown", error: result.error } }));
+    announce(`${FILE_TITLE[file]}: couldn't check`);
+    return false;
+  };
+
+  const save = async () => {
+    if (saving || !canEdit || changed.length === 0) return;
+    setSaving(true);
+    const results = await Promise.all(
+      changed
+        .filter((read) => outcomes[read.name]?.kind !== "changed")
+        .map((read) => {
+          const draft = draftOf(read);
+          return saveFile(read.name, draft.text, draft.base, false);
+        }),
+    );
+    if (!live.current) return;
+    setSaving(false);
+    if (results.length > 0 && results.every(Boolean)) announce("Instructions saved");
+  };
+
+  /** Check again: only reads. The file holds the person's text, is as before, or is another's. */
+  const checkAgain = async (file: InstructionFile) => {
+    if (!stamp) return;
+    const started = revisions.current[file] ?? 0;
+    try {
+      const files = await bridge.invoke({ type: "readBotInstructions", botId, stamp });
+      // Text typed while the read was out is kept: the answer was for the draft before it.
+      if (!live.current || (revisions.current[file] ?? 0) !== started) return;
+      const now = files.find((each) => each.name === file)!;
+      const draft = drafts[file];
+      setReads(files);
+      if (draft && now.text === draft.text && now.guide === draft.base.guide) {
+        setDraft(file, { text: now.text, base: now });
+        setOutcomes((current) => ({ ...current, [file]: { kind: "written", at: Date.now() } }));
+      } else if (draft && now.hash !== draft.base.hash) {
+        setOutcomes((current) => ({ ...current, [file]: { kind: "changed", now, again: false } }));
+      } else setOutcomes((current) => ({ ...current, [file]: undefined }));
+    } catch (error) {
+      if (live.current)
+        setOutcomes((current) => ({
+          ...current,
+          [file]: { kind: "unknown", error: errorText(error) },
+        }));
+    }
+  };
+
+  const field = (read: InstructionRead) => {
+    const draft = draftOf(read);
+    const outcome = outcomes[read.name];
+    const id = `instructions-${read.name.replace(".", "-")}`;
+    return (
+      <section
+        key={read.name}
+        className="instructions-file"
+        data-testid={`instructions-${read.name}`}
+      >
+        <label htmlFor={id} className="b-group">
+          {FILE_TITLE[read.name]}
+        </label>
+        {read.tooLong ? (
+          <>
+            <p className="b-hint">{FILE_TITLE[read.name]} is too long to edit here.</p>
+            <pre className="instructions-text" id={id}>
+              {read.text}
+            </pre>
+          </>
+        ) : canEdit ? (
+          <textarea
+            id={id}
+            className="input instructions-text"
+            value={draft.text}
+            readOnly={saving}
+            rows={Math.min(Math.max(draft.text.split("\n").length + 1, 4), 18)}
+            spellCheck={false}
+            onChange={(event) => {
+              setDraft(read.name, { text: event.target.value, base: draft.base });
+              if (outcome?.kind === "written" || outcome?.kind === "failed")
+                setOutcomes((current) => ({ ...current, [read.name]: undefined }));
+            }}
+          />
+        ) : (
+          <pre className="instructions-text" id={id}>
+            {read.missing ? "" : read.text}
+          </pre>
+        )}
+        {outcome?.kind === "written" && (
+          <p className="b-hint" role="status">
+            {FILE_TITLE[read.name]}: saved, read back at {clock(outcome.at)}
+          </p>
+        )}
+        {outcome?.kind === "failed" && (
+          <p className="b-field-error" role="alert">
+            {outcome.error}
+          </p>
+        )}
+        {outcome?.kind === "unknown" && (
+          <>
+            <p className="b-hint">{FILE_TITLE[read.name]}: couldn't check</p>
+            <Note tone="warn">
+              Clawtrate couldn't read {FILE_TITLE[read.name]} back: {outcome.error} Your text is
+              kept here. Check again only reads it.{" "}
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                onClick={() => void checkAgain(read.name)}
+              >
+                Check again
+              </button>
+            </Note>
+          </>
+        )}
+        {outcome?.kind === "changed" && (
+          <>
+            <p className="b-hint">{FILE_TITLE[read.name]}: changed on the gateway</p>
+            <Note tone="warn" testId={`instructions-changed-${read.name}`}>
+              <b>
+                {FILE_TITLE[read.name]} changed on the gateway{" "}
+                {outcome.again ? "again." : "while you were editing."}
+              </b>{" "}
+              Your text is kept here. The gateway now has:
+              <pre className="instructions-text">{outcome.now.missing ? "" : outcome.now.text}</pre>
+              <span className="b-actions">
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  disabled={saving || !canEdit || outcome.now.tooLong}
+                  onClick={async () => {
+                    setSaving(true);
+                    const done = await saveFile(read.name, draft.text, outcome.now, true);
+                    if (!live.current) return;
+                    setSaving(false);
+                    if (done) announce("Instructions saved");
+                  }}
+                >
+                  Save mine over it
+                </button>
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  disabled={saving}
+                  onClick={() => {
+                    setDraft(read.name, { text: outcome.now.text, base: outcome.now });
+                    setOutcomes((current) => ({ ...current, [read.name]: undefined }));
+                  }}
+                >
+                  Use the gateway's
+                </button>
+              </span>
+            </Note>
+          </>
+        )}
+      </section>
+    );
+  };
+
+  return (
+    <div data-testid="instructions-page">
+      <div className="b-subhead">
+        <button
+          type="button"
+          className="icon-button"
+          data-variant="quiet"
+          aria-label="Back to settings"
+          onClick={onBack}
+        >
+          <BackIcon />
+        </button>
+        <h3 ref={title} tabIndex={-1}>
+          Instructions
+        </h3>
+        <InfoTip id="instructions-about" about={`${name}'s instructions`} />
+      </div>
+      <InfoCard id="instructions-about">
+        {instructionsAbout(name)}
+        {needsAdmin ? ` Changing ${name}'s instructions needs admin access.` : ""}
+      </InfoCard>
+      {needsAdmin && !granted && (
+        <AdminBar
+          connection={connection}
+          info={info}
+          need={`Changing ${name}'s instructions needs admin access.`}
+        />
+      )}
+      {granted && <GrantedBar />}
+      {!online && <p className="b-hint">Connect to the gateway to read the instructions.</p>}
+      {online && !reads && !readError && <p role="status">Loading instructions…</p>}
+      {readError && !reads && (
+        <p role="alert">
+          Couldn't read the instructions. {readError}{" "}
+          <button type="button" className="button" onClick={() => setRevision((n) => n + 1)}>
+            Try again
+          </button>
+        </p>
+      )}
+      {reads && reads.map(field)}
+      {reads && canEdit && (
+        <div className="b-actions">
+          {changed.length > 0 && (
+            <button
+              type="button"
+              className="button"
+              disabled={saving}
+              onClick={() => {
+                for (const read of changed) setDraft(read.name, { text: read.text, base: read });
+                setOutcomes({});
+              }}
+            >
+              Discard changes
+            </button>
+          )}
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            disabled={saving || changed.length === 0}
+            onClick={() => void save()}
+          >
+            {saving ? "Saving…" : "Save"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

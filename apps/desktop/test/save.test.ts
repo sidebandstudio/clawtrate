@@ -70,15 +70,24 @@ vi.mock("electron", () => {
     shell: { openExternal() {} },
   };
 });
-vi.mock("../src/host/runtime.ts", () => ({
-  readDevConnection: () => null,
-  selectInstance: () => undefined,
-  startHostRuntime: async () => ({
-    client: { state: {}, store: { subscribe: () => () => {} }, stop() {}, setSetup() {} },
-    info: {},
-    policy: {},
-  }),
-}));
+vi.mock("../src/host/runtime.ts", async () => {
+  // The engine's state as it is at start, as the real client's is.
+  const { initialState } = await import("@clawtrate/core");
+  return {
+    readDevConnection: () => null,
+    selectInstance: () => undefined,
+    startHostRuntime: async () => ({
+      client: {
+        state: initialState,
+        store: { subscribe: () => () => {} },
+        stop() {},
+        setSetup() {},
+      },
+      info: {},
+      policy: {},
+    }),
+  };
+});
 
 const real: SaveFs = { readFile, writeFile, rename, rm, stat };
 const dirs: string[] = [];

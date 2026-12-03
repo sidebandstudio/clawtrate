@@ -723,6 +723,57 @@ describe("a task titled from its first message", () => {
     }
   });
 
+  it("#1175: a read asked again for its title stays the conversation on screen: what is written there after a reconnect to another gateway goes nowhere", async () => {
+    const gateway = grantingGateway();
+    gateway.handlers["sessions.subscribe"] = () => ({
+      subscribed: true,
+      list: { sessions: [], hasMore: false },
+    });
+    const answer = deferred<void>();
+    let asks = 0;
+    gateway.handlers["chat.history"] = async (params) => {
+      if ((params as { sessionKey: string }).sessionKey !== KEY)
+        return historyOf("Plan the garden")(params);
+      asks += 1;
+      if (asks === 1) {
+        await answer.promise;
+        return historyOf("Plan the garden")(params);
+      }
+      // Asked again in the row's session, it is still out when the connection ends.
+      return new Promise(() => {});
+    };
+    const { client } = await openTask({ gateway });
+    try {
+      await until(() => client.state.connection.gatewayId === "gateway-test");
+      client.openSession(KEY);
+      await until(() => asks === 1);
+      gateway.handlers["sessions.list"] = () => ({ sessions: [ROW_1110], hasMore: false });
+      gateway.emit("sessions.changed", {
+        sessionKey: KEY,
+        reason: "create",
+        ...ROW_1110,
+        session: ROW_1110,
+      });
+      await until(() => shownIn(client) !== undefined);
+      answer.resolve();
+      await until(() => asks === 2);
+      gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-x" });
+      gateway.dropAll();
+      await until(() => client.state.connection.gatewayId === "gateway-x", 4_000);
+      client.sendMessage(KEY, "Written for the first gateway");
+      await until(
+        () =>
+          client.state.transcripts[KEY]?.outbox[0]?.status === "failed" ||
+          gateway.calls("chat.send").length > 0,
+        4_000,
+      );
+      expect(gateway.calls("chat.send")).toEqual([]);
+      expect(client.state.transcripts[KEY]?.outbox[0]?.gatewayId).toBe("gateway-test");
+    } finally {
+      client.stop();
+    }
+  });
+
   it("is not made from a read asked before the task's row moved to another revision", async () => {
     const first = { ...ROW_1110, lifecycleRevision: "rev-1" };
     const client = await readAcrossAMove(first, { ...first, lifecycleRevision: "rev-2" });

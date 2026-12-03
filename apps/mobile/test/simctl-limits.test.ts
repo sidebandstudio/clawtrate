@@ -289,13 +289,11 @@ describe("a read with a time limit in all (#1048)", () => {
     expect(simctl.limits).toEqual([60_000, 39_000, 18_000]);
   });
 
-  it("notes how long a timed read of the app's log took and how many attempts it made", () => {
+  it("notes how long a timed read of the app's log took, how many attempts it made and how much it gave", () => {
     vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
-    const simctl = clocked(20_000, [
-      failure(TIMED_OUT),
-      failure(TIMED_OUT),
-      answer("the app's lines\n"),
-    ]);
+    // A megabyte and a half: 16 bytes a line.
+    const lines = "the app's lines\n".repeat(98_304);
+    const simctl = clocked(20_000, [failure(TIMED_OUT), failure(TIMED_OUT), answer(lines)]);
     const notes: string[] = [];
     const log = timedAppLog(
       45,
@@ -305,8 +303,10 @@ describe("a read with a time limit in all (#1048)", () => {
       simctl.pause,
       simctl.now,
     );
-    expect(log).toBe("the app's lines\n");
-    expect(notes).toEqual(["The app's log was read in 62.0 s of its 300 s, in 3 attempts."]);
+    expect(log).toBe(lines);
+    expect(notes).toEqual([
+      "The app's log was read in 62.0 s of its 300 s, in 3 attempts: 1.5 MB of its 64 MB.",
+    ]);
   });
 
   it("notes a timed read of the app's log that failed, too", () => {

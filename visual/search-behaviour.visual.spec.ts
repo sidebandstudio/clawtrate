@@ -229,6 +229,21 @@ test("F-033: a search that finds nothing says so in one line, after one quiet li
   await expect(announcer(page)).toHaveText("No results for “zzqx”.");
 });
 
+test("F-033: #1317: while a source has failed, no line says there are no results, and Try again that finds nothing does", async ({
+  page,
+}) => {
+  await search(page, "zzqx", `${BASE}&src=msgfail`);
+  await expect(group(page, "messages")).toHaveAttribute("data-tone", "danger");
+  await expect(group(page, "messages")).toContainText(
+    "Couldn't search messages: the gateway didn't answer in time.",
+  );
+  await expect(announcer(page)).toHaveText("Messages couldn't be searched.");
+  await expect(palette(page).getByTestId("search-status").locator(".s-status")).toHaveCount(0);
+  await options(page, "messages").filter({ hasText: "Try again" }).click();
+  await expect(palette(page).getByTestId("search-status")).toHaveText("No results for “zzqx”.");
+  await expect(announcer(page)).toHaveText("No results for “zzqx”.");
+});
+
 test("F-033: a message search the gateway left incomplete offers Search each bot for more with no match too, and says what it left out", async ({
   page,
 }) => {

@@ -87,6 +87,7 @@ function harness(
       id: string;
       action: "continue" | "replace" | "staged";
       location?: "staging";
+      version?: string;
     };
     recoveryCalls?: unknown[];
     /** Whether a program an install started may still be running. */
@@ -369,6 +370,18 @@ describe("F-502 F-505: the steps, then the look of the gateway just set up", () 
     await fake.setup.install();
     expect(fake.setup.current.phase).toBe("found");
     expect(readToken).not.toHaveBeenCalled();
+  });
+
+  it("F-505: an attempt made under an earlier pin is shown with the version its records name, and a new attempt's card names none", async () => {
+    const fake = harness({ recovery: { id: "pending", action: "replace", version: "2026.11.10" } });
+    await fake.setup.lookAtStart();
+    expect(fake.setup.current).toMatchObject({
+      phase: "install-failed",
+      install: { recovery: "replace", version: "2026.11.10" },
+    });
+    const fresh = harness({ recovery: { id: "pending", action: "replace" } });
+    await fresh.setup.lookAtStart();
+    expect(fresh.setup.current.install).not.toHaveProperty("version");
   });
 
   it("F-505: the bridge accepts only the two recovery actions and takes no path or profile", () => {

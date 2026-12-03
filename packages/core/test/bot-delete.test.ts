@@ -12,6 +12,9 @@ import { describe, expect, it } from "vitest";
 import { NotSentError } from "../src/client.ts";
 import {
   deleteBot,
+  deletionPendingOf,
+  finishBotDelete,
+  shortHome,
   deleteFacts,
   foldersOverlap,
   MAX_DELETE_PATHS,
@@ -70,6 +73,54 @@ const rosterOf = (bots: Agent[]) => ({
   })),
 });
 
+// Made-up home folders, built from parts so no home path is written out whole.
+const MAC_HOME = ["", "Users", "sample"].join("/");
+const LINUX_HOME = ["", "home", "sample"].join("/");
+const WINDOWS_HOME = ["C:", "Users", "sample"].join("\\");
+
+/** A refusal thrown after the bot is out of the settings, its cleanup left in the journal. */
+class CleanupPending {
+  readonly error: GatewayProtocolRequestError;
+  constructor(error: GatewayProtocolRequestError) {
+    this.error = error;
+  }
+}
+/**
+ * OpenClaw's refusal of a delete whose cleanup it couldn't finish, as its client builds it: the
+ * message, and the delete's own result as the answer's payload. `configured` picks the version's
+ * wording: 2026.11 ("was removed from configuration") or 2026.12.1 ("is no longer configured").
+ */
+function pendingRefusal(
+  id: string,
+  options: { configured?: "11" | "12"; failed?: Array<{ path: string; reason: string }> } = {},
+) {
+  const failed = options.failed ?? [];
+  const purge = failed.length === 0;
+  const items = [
+    ...(purge
+      ? [
+          `session-store cleanup failed; ${MAC_HOME}/.openclaw/agents/` +
+            id +
+            "/agent/sessions.sqlite: purge session entries: settlement is unknown",
+        ]
+      : []),
+    ...failed.map((each) => `${each.path}: ${each.reason}`),
+  ];
+  const lead =
+    options.configured === "12"
+      ? `Agent "${id}" is no longer configured, but deletion cleanup is still pending`
+      : `Agent "${id}" was removed from configuration, but deletion cleanup is still pending`;
+  const error = new GatewayProtocolRequestError({
+    code: "UNAVAILABLE",
+    message: `${lead}: ${items.join("; ")}. Resolve the cleanup failure, then retry agents.delete.`,
+  });
+  Object.defineProperty(error, "responsePayload", {
+    value: { ok: true, agentId: id, removedBindings: 0, removed: [], failed, purgeFailed: purge },
+    enumerable: false,
+  });
+  return new CleanupPending(error);
+}
+
 /** A gateway whose bots live in memory; `agents.delete` answers as `answers` says, in turn. */
 function gateway(agents: Agent[] = BOTS) {
   let bots = agents.map((bot) => ({ ...bot }));
@@ -102,6 +153,12 @@ function gateway(agents: Agent[] = BOTS) {
           throw refusal(`agent "${id}" not found`);
         const answer = answers.shift();
         const result = answer?.(p);
+        // From 2026.11 an unfinished cleanup is refused after the bot left the settings (#1648).
+        if (result instanceof CleanupPending) {
+          bots = bots.filter((bot) => bot.id !== id);
+          journal.add(id);
+          throw result.error;
+        }
         // The gateway refuses before it changes anything (OpenClaw 2026.10.6): the bot stays.
         if (result instanceof GatewayProtocolRequestError) throw result;
         bots = bots.filter((bot) => bot.id !== id);
@@ -326,6 +383,24 @@ describe("deleting a bot: the delete", () => {
     const { ask } = await reviewed(g, "main");
     expect(await deleteBot(g.ctx, ask())).toMatchObject({ kind: "changed", reason: "main" });
     expect(g.deletes()).toEqual([]);
+  });
+
+  it("F-628: a caller's last check, asked right before the send, refuses it with its words", async () => {
+    const g = gateway();
+    const { ask } = await reviewed(g);
+    // The check is read only once the list read has come back: nothing is awaited after it.
+    let asked = false;
+    const words = "Wren has been written to, so it stays.";
+    g.ctx.refusal = () => {
+      asked = true;
+      return words;
+    };
+    expect(await deleteBot(g.ctx, ask())).toEqual({ kind: "not-sent", message: words });
+    expect(asked).toBe(true);
+    expect(g.deletes()).toEqual([]);
+    g.ctx.refusal = () => null;
+    expect(await deleteBot(g.ctx, ask())).toMatchObject({ kind: "answered" });
+    expect(g.deletes()).toHaveLength(1);
   });
 
   it("F-050: a delete whose window went away before the send is not sent", async () => {
@@ -1894,6 +1969,298 @@ describe("deleting a bot: the host's bookkeeping", () => {
     fake.handlers["agents.list"] = () => ({ agents: [] });
     await expect(client.readBotDelete("pip")).rejects.toThrow("didn't come back whole");
     expect(client.state.bots.map((bot) => bot.id)).toEqual(before);
+    client.stop();
+  });
+});
+
+describe("#1648: a delete whose cleanup the gateway couldn't finish", () => {
+  for (const configured of ["11", "12"] as const) {
+    it(`2026.${configured === "11" ? "11" : "12.1"}'s refusal is the bot deleted, its stored conversations left, with the gateway's words and no home folder`, async () => {
+      const g = gateway();
+      const { ask } = await reviewed(g);
+      g.answers.push(() => pendingRefusal("pip", { configured }));
+      const outcome = await deleteBot(g.ctx, ask());
+      expect(outcome).toMatchObject({
+        kind: "unfinished",
+        again: false,
+        conversations: true,
+        failed: [],
+        listed: false,
+      });
+      // The bot is gone from the settings: what this host held for it goes, as on an ok.
+      expect(g.confirmed).toEqual(["pip"]);
+      const detail = (outcome as { detail: string }).detail;
+      expect(detail).toContain("deletion cleanup is still pending");
+      expect(detail).toContain("~/.openclaw/agents/pip");
+      expect(detail).not.toContain(MAC_HOME);
+    });
+  }
+
+  it("a folder the gateway couldn't move is said with its path, the home folder shortened", async () => {
+    const g = gateway();
+    const { ask } = await reviewed(g);
+    g.answers.push(() =>
+      pendingRefusal("pip", {
+        failed: [{ path: `${LINUX_HOME}/claw/workspaces/pip`, reason: "Trash unavailable" }],
+      }),
+    );
+    const outcome = await deleteBot(g.ctx, ask({ deleteFiles: true }));
+    expect(outcome).toMatchObject({
+      kind: "unfinished",
+      conversations: false,
+      failed: [{ path: "~/claw/workspaces/pip", reason: "Trash unavailable" }],
+    });
+  });
+
+  it("any other refusal is the unconfirmed delete it was", async () => {
+    const g = gateway();
+    const { ask } = await reviewed(g);
+    g.answers.push(
+      () => new GatewayProtocolRequestError({ code: "UNAVAILABLE", message: "agent busy" }),
+    );
+    expect(await deleteBot(g.ctx, ask())).toMatchObject({ kind: "unconfirmed" });
+    expect(g.confirmed).toEqual([]);
+  });
+
+  it("Finish removing sends one more delete, for a bot the gateway no longer lists, and it ends there", async () => {
+    const g = gateway();
+    const { ask } = await reviewed(g);
+    g.answers.push(() => pendingRefusal("pip"));
+    await deleteBot(g.ctx, ask());
+    expect(await finishBotDelete(g.ctx, { botId: "pip", stamp: STAMP })).toEqual({
+      kind: "finished",
+      nothingLeft: false,
+    });
+    expect(g.deletes()).toEqual([
+      { agentId: "pip", deleteFiles: false },
+      { agentId: "pip", deleteFiles: false },
+    ]);
+    // Asked again once it ended: nothing left under the id.
+    expect(await finishBotDelete(g.ctx, { botId: "pip", stamp: STAMP })).toEqual({
+      kind: "finished",
+      nothingLeft: true,
+    });
+  });
+
+  it("Finish removing refused the same way is unfinished again: only a restart of OpenClaw ends it", async () => {
+    const g = gateway();
+    const { ask } = await reviewed(g);
+    g.answers.push(() => pendingRefusal("pip"));
+    await deleteBot(g.ctx, ask());
+    g.answers.push(() => pendingRefusal("pip"));
+    expect(await finishBotDelete(g.ctx, { botId: "pip", stamp: STAMP })).toMatchObject({
+      kind: "unfinished",
+      again: true,
+    });
+  });
+
+  it("Finish removing sends nothing while the gateway lists a bot under the id, without admin, or on another gateway", async () => {
+    const g = gateway();
+    expect(await finishBotDelete(g.ctx, { botId: "pip", stamp: STAMP })).toMatchObject({
+      kind: "not-sent",
+    });
+    g.remove("pip");
+    g.setAdmin(false);
+    expect(await finishBotDelete(g.ctx, { botId: "pip", stamp: STAMP })).toMatchObject({
+      kind: "not-sent",
+    });
+    g.setAdmin(true);
+    expect(
+      await finishBotDelete(g.ctx, { botId: "pip", stamp: { gatewayId: "gateway-b", target: 1 } }),
+    ).toMatchObject({ kind: "not-sent" });
+    expect(g.deletes()).toEqual([]);
+  });
+
+  it("the bot's work is settled before the delete is sent; work that doesn't stop sends nothing", async () => {
+    const g = gateway();
+    const { ask } = await reviewed(g);
+    const order: string[] = [];
+    const settled = { ...g.ctx, settleWork: async () => (order.push("settle"), null) };
+    const request = settled.request;
+    settled.request = async (method, params) => {
+      if (method === "agents.delete") order.push("delete");
+      return request(method, params);
+    };
+    await deleteBot(settled, ask());
+    expect(order).toEqual(["settle", "delete"]);
+    const h = gateway();
+    const second = await reviewed(h);
+    const stuck = {
+      ...h.ctx,
+      settleWork: async () => "What the bot is doing didn't stop in time.",
+    };
+    expect(await deleteBot(stuck, second.ask())).toEqual({
+      kind: "not-sent",
+      message: "What the bot is doing didn't stop in time. Nothing was deleted.",
+    });
+    expect(h.deletes()).toEqual([]);
+  });
+
+  it("a create refused because the id is still being removed names it; any other refusal doesn't", () => {
+    expect(
+      deletionPendingOf(
+        new GatewayProtocolRequestError({
+          code: "INVALID_REQUEST",
+          message: 'agent "pip" deletion cleanup is still pending',
+        }),
+      ),
+    ).toBe("pip");
+    expect(
+      deletionPendingOf(
+        new GatewayProtocolRequestError({ code: "INVALID_REQUEST", message: "name taken" }),
+      ),
+    ).toBeNull();
+    expect(
+      deletionPendingOf(new Error('agent "pip" deletion cleanup is still pending')),
+    ).toBeNull();
+  });
+
+  it("a home folder is shortened on macOS, Linux and Windows, and nothing else is", () => {
+    expect(shortHome(`${MAC_HOME}/.openclaw/x and ${LINUX_HOME}/y and ${WINDOWS_HOME}\\z`)).toBe(
+      "~/.openclaw/x and ~/y and ~\\z",
+    );
+    expect(shortHome("/srv/claw/workspaces/pip")).toBe("/srv/claw/workspaces/pip");
+  });
+});
+
+describe("#1648: the bot's work ends before it is deleted", () => {
+  it("a task the gateway lists as running is stopped, and the delete goes once the gateway lists none", async () => {
+    const opened = await adminClient();
+    const { client, fake } = opened;
+    let running = true;
+    const order: string[] = [];
+    fake.handlers["sessions.list"] = (params) =>
+      (params as Json).agentId === "pip"
+        ? {
+            sessions: [
+              {
+                key: "agent:pip:elsewhere",
+                agentId: "pip",
+                hasActiveRun: running,
+                status: running ? "running" : "done",
+              },
+            ],
+            hasMore: false,
+          }
+        : { sessions: [], hasMore: false };
+    fake.handlers["chat.abort"] = (params) => {
+      order.push(`abort ${(params as Json).sessionKey}`);
+      running = false;
+      return { ok: true, aborted: true, runIds: [] };
+    };
+    const remove = fake.handlers["agents.delete"]!;
+    fake.handlers["agents.delete"] = (params) => {
+      order.push("delete");
+      return remove(params);
+    };
+    const read = await client.readBotDelete("pip");
+    const outcome = await client.deleteBot({
+      botId: "pip",
+      stamp: read.stamp,
+      deleteFiles: false,
+      reviewed: reviewOf(read),
+      typed: "Pip",
+    });
+    expect(outcome).toMatchObject({ kind: "answered" });
+    expect(order).toEqual(["abort agent:pip:elsewhere", "delete"]);
+    expect(fake.calls("sessions.list")).toContainEqual({ agentId: "pip", limit: 100 });
+    client.stop();
+  });
+
+  it("a bot with nothing running is deleted with no stop sent", async () => {
+    const opened = await adminClient();
+    const { client, fake } = opened;
+    const read = await client.readBotDelete("pip");
+    const before = fake.calls("chat.abort").length;
+    await client.deleteBot({
+      botId: "pip",
+      stamp: read.stamp,
+      deleteFiles: false,
+      reviewed: reviewOf(read),
+      typed: "Pip",
+    });
+    expect(fake.calls("chat.abort").length).toBe(before);
+    expect(fake.calls("agents.delete")).toHaveLength(1);
+    client.stop();
+  });
+});
+
+describe("#1648: a delete stops only the deleted bot's own work", () => {
+  it("a run Pip's task started for Marlow is not stopped when Pip is deleted", async () => {
+    const opened = await adminClient();
+    const { client, fake, gateway, transcript } = opened;
+    const MARLOW = "agent:marlow:main";
+    // Pip's run has messaged Marlow, whose run it started is going.
+    gateway.emit("agent", agentEvent("run-s", 1, "lifecycle", { phase: "start" }, PIP_TASK));
+    gateway.emit(
+      "agent",
+      agentEvent(
+        "run-s",
+        2,
+        "tool",
+        {
+          phase: "result",
+          name: "sessions_send",
+          toolCallId: "c0",
+          isError: false,
+          result: {
+            content: [{ type: "text", text: "{}" }],
+            details: { runId: "run-r", sessionKey: MARLOW, status: "accepted" },
+          },
+        },
+        PIP_TASK,
+      ),
+    );
+    gateway.emit("agent", agentEvent("run-r", 1, "lifecycle", { phase: "start" }, MARLOW));
+    await until(() => transcript().linkedRuns["run-r"]?.state === "running");
+    let running = true;
+    fake.handlers["sessions.list"] = (params) =>
+      (params as Json).agentId === "pip"
+        ? {
+            sessions: [
+              {
+                key: PIP_TASK,
+                agentId: "pip",
+                hasActiveRun: running,
+                status: running ? "running" : "done",
+              },
+            ],
+            hasMore: false,
+          }
+        : { sessions: [], hasMore: false };
+    fake.handlers["chat.abort"] = (params) => {
+      if ((params as Json).sessionKey === PIP_TASK) {
+        running = false;
+        setTimeout(
+          () =>
+            gateway.emit(
+              "agent",
+              agentEvent(
+                "run-s",
+                3,
+                "lifecycle",
+                { phase: "end", status: "cancelled", aborted: true },
+                PIP_TASK,
+              ),
+            ),
+          0,
+        );
+      }
+      return { ok: true, aborted: true, runIds: [] };
+    };
+    const read = await client.readBotDelete("pip");
+    const outcome = await client.deleteBot({
+      botId: "pip",
+      stamp: read.stamp,
+      deleteFiles: false,
+      reviewed: reviewOf(read),
+      typed: "Pip",
+    });
+    expect(outcome).toMatchObject({ kind: "answered" });
+    await sleep(60);
+    const aborts = fake.calls("chat.abort") as Json[];
+    expect(aborts.some((each) => each.sessionKey === PIP_TASK)).toBe(true);
+    expect(aborts.filter((each) => each.sessionKey === MARLOW)).toEqual([]);
     client.stop();
   });
 });

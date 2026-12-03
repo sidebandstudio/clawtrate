@@ -9,6 +9,7 @@ import {
   enforceState,
   initialState,
   mapHistory,
+  MAX_TEXT_BLOCK_CHARS,
   RawTable,
   unfollowed,
   type Task,
@@ -240,7 +241,7 @@ describe("#952: the reply history already holds is drawn once while its run goes
       "running",
     ]);
     expect(said(rows, ANSWER)).toBe(1);
-    expect(rows.at(-2)).toEqual({ kind: "bot", id: `live:${RUN}`, text: ANSWER });
+    expect(rows.at(-2)).toEqual({ kind: "bot", id: `live:${RUN}`, text: ANSWER, streaming: true });
   });
 });
 
@@ -264,19 +265,28 @@ describe("#952: a reply cut by this app's bounds", () => {
     const long = `${"Line by line, every log. ".repeat(120)}The end.`;
     const frames = [...start, ...text("s:0", long)];
     const before = rowsOf(transcriptOf(frames, [user]));
-    const held = transcriptOf(frames, [user, row("a-2", 2, [words(long)])]);
+    // The gateway clipped history's row (an older OpenClaw, or a lower `maxChars`): its block
+    // holds only the start of the words, and is marked cut, while the live reply came whole.
+    const clipped = transcriptOf(frames, [user, row("a-2", 2, [words(long.slice(0, 2_000))])]);
+    const held: Transcript = {
+      ...clipped,
+      items: clipped.items.map((item, index) =>
+        index === 1 ? { ...item, cut: ["blocks[0].text"] } : item,
+      ),
+    };
     expect(held.items[1]!.cut).toEqual(["blocks[0].text"]);
     const after = rowsOf(held);
     expect(after.find((each) => each.kind === "bot")).toEqual({
       kind: "bot",
       id: `live:${RUN}`,
       text: long,
+      streaming: true,
     });
     expect(after).toEqual(before);
   });
 
   it("another block of the row cut: its note stays, once, where it was", () => {
-    const long = `${"Line by line, every log. ".repeat(120)}The end.`;
+    const long = `${"Line by line, every log. ".repeat(Math.ceil(MAX_TEXT_BLOCK_CHARS / 25) + 1)}The end.`;
     const frames = [...start, ...text("s:1", long), ...failedRead("c1"), ...text("s:2", ANSWER)];
     const first = row("a-2", 2, [words(long), call("c1")]);
     const before = rowsOf(transcriptOf(frames, [user, first, failed("c1", 3)]));

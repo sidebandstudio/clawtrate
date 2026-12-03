@@ -1,9 +1,14 @@
 // Approving a waiting device from inside Clawtrate (docs/design/setup-effortless.md §5): the
 // sheet, the requests in Settings, Gateway, the quiet badge and, without admin, a notice. The
 // person picks the code the waiting device shows; nothing is typed. The two refusals come
-// first, focus starts on the title, outside the decisions, and Escape is "Not now".
+// first, focus starts on the title, outside the decisions, and Escape is "Not now". A device
+// already paired that asks for more takes no code: the sheet shows what it holds beside what it
+// asks to add, with Approve.
 
 import {
+  addedScopes,
+  holdsFullControl,
+  shownRequest,
   gatewayStamp,
   HostReplyLost,
   MAX_DEVICE_REQUESTS,
@@ -34,7 +39,14 @@ const BLOCKED_WORDS: Record<DeviceRequestBlock, string> = {
   "not-operator":
     "It asks to join as more than an operator device, so Clawtrate doesn't approve it here.",
   repair:
-    "This device is already paired and asks for more access. Clawtrate doesn't approve that here.",
+    "Clawtrate can't tell what this device holds now, so it doesn't approve more for it here.",
+  "paired-beyond":
+    "This device is paired for more than Clawtrate can describe, so Clawtrate doesn't approve more for it here.",
+  "asks-settings":
+    "With this it could change the gateway's settings, bots and accounts, so Clawtrate doesn't approve it here.",
+  "asks-pairing":
+    "With this it could approve and remove other devices, so Clawtrate doesn't approve it here.",
+  "nothing-new": "It asks for nothing it doesn't already have, so there is nothing to approve.",
   "unknown-scope":
     "It asks for access Clawtrate can't describe, so Clawtrate doesn't approve it here.",
   "bad-key": "Its key doesn't match the device it names, so Clawtrate doesn't approve it here.",
@@ -45,6 +57,16 @@ const BLOCKED_WORDS: Record<DeviceRequestBlock, string> = {
 };
 
 const listWords = (what: string[]) => what.join(" and ");
+
+/** A device already paired that asks for more: the sheet's first line. */
+export const ALREADY_PAIRED_WORDS = "This device is already paired and asks for more access.";
+/** A device already paired asks for more on a connection without all six confirmed. */
+export const NOT_FULL_CONTROL_WORDS =
+  "This connection doesn't have full control of the gateway, so Clawtrate doesn't approve more access here.";
+/** Removing a device already paired whose approval left it with other access than shown. */
+export const REMOVED_WORDS = "Removed. The device is no longer paired.";
+export const removeFailedWords = (error: string | null) =>
+  `Clawtrate couldn't remove it${error ? `: ${error}` : "."} Look in Settings, Machines.`;
 
 /** A decision on this request is under way: no other is taken until it ends. */
 export const DECIDING_WORDS =
@@ -76,12 +98,25 @@ export type DecisionAct = "approve" | "deny" | "none-match";
  */
 export type SheetOutcome = DeviceDecision | { kind: "not-sent"; message: string };
 
-/** What a decision did, in a sentence that is true of it and of what was asked. */
-export function decisionWords(decision: SheetOutcome, act: DecisionAct = "approve"): string {
+/**
+ * What a decision did, in a sentence that is true of it and of what was asked. `plain`: in fixed
+ * words only, none of the gateway's or the host's (Connect a phone, F-506).
+ */
+export function decisionWords(
+  decision: SheetOutcome,
+  act: DecisionAct = "approve",
+  plain = false,
+): string {
   const none = act === "deny" ? "Nothing was denied." : "Nothing was approved.";
+  // The words given with a failure, or none.
+  const why = (message: string) => (plain ? "." : `: ${message}`);
   switch (decision.kind) {
     case "approved":
       return "Approved. The device connects in a moment.";
+    case "access-approved":
+      return "Approved. The device can now:";
+    case "access-differs":
+      return `The gateway gave the device another ${listWords(decision.what)} than shown. It stays paired until you remove it.${decision.holds ? " It can now:" : ""}`;
     case "wrong-code":
       return "That isn't this request's code, so nothing was approved. This request can't be picked again here.";
     case "none-match":
@@ -97,17 +132,17 @@ export function decisionWords(decision: SheetOutcome, act: DecisionAct = "approv
     case "undone":
       return `The gateway paired the device with another ${listWords(decision.what)} than shown, so Clawtrate removed that pairing at once. Nothing stays approved.`;
     case "undo-failed":
-      return `The gateway paired the device with another ${listWords(decision.what)} than shown, and Clawtrate couldn't remove it: ${decision.message} Remove it in Settings, Machines.`;
+      return `The gateway paired the device with another ${listWords(decision.what)} than shown, and Clawtrate couldn't remove it${why(decision.message)} Remove it in Settings, Machines.`;
     case "undo-unknown":
       return `The gateway paired the device with another ${listWords(decision.what)} than shown. Clawtrate asked to remove that pairing but couldn't confirm it is gone. Look in Settings, Machines.`;
     case "refused":
-      return `The gateway refused: ${decision.message} ${none}`;
+      return `The gateway refused${why(decision.message)} ${none}`;
     case "interrupted":
       return "The connection changed before Clawtrate could approve it. Nothing was approved.";
     case "unread":
-      return `Clawtrate couldn't read the request again before approving it: ${decision.message} Nothing was approved.`;
+      return `Clawtrate couldn't read the request again before approving it${why(decision.message)} Nothing was approved.`;
     case "not-sent":
-      return `Clawtrate couldn't send this: ${decision.message} ${none}`;
+      return `Clawtrate couldn't send this${why(decision.message)} ${none}`;
     case "unknown":
       return act === "deny"
         ? "Clawtrate didn't get the gateway's answer, so it can't say whether the request was denied."
@@ -120,9 +155,20 @@ export function decisionWords(decision: SheetOutcome, act: DecisionAct = "approv
 }
 
 const actOf = (pick: Pick): DecisionAct =>
-  pick.type === "approveDevice" ? "approve" : pick.why === "not-mine" ? "deny" : "none-match";
+  pick.type !== "refuseDevice" ? "approve" : pick.why === "not-mine" ? "deny" : "none-match";
 
 const reported = (text: string | null, none: string) => (text ? `${text} (reported)` : none);
+
+/** Scopes in the sheet's plain words; one it can't name as its own text. */
+function ScopeList({ scopes, labelledBy }: { scopes: string[]; labelledBy: string }) {
+  return (
+    <ul className="device-allowed" aria-labelledby={labelledBy}>
+      {scopes.map((scope) => (
+        <li key={scope}>{Object.hasOwn(ALLOWED_WORDS, scope) ? ALLOWED_WORDS[scope] : scope}</li>
+      ))}
+    </ul>
+  );
+}
 
 /** The sheet for one request, as it first showed it, until it is closed. */
 export function DeviceRequestSheet(props: {
@@ -130,6 +176,10 @@ export function DeviceRequestSheet(props: {
   onClose: () => void;
   /** Where focus goes when the control that opened it is gone (its row decided and removed). */
   fallbackFocus?: RefObject<HTMLElement | null>;
+  /** A decision's outcome, as the host answered it (Connect a phone takes its code off on approved). */
+  onDecided?: (decision: DeviceDecision) => void;
+  /** In fixed words only: none of the gateway's or the host's (Connect a phone, F-506). */
+  plain?: boolean;
 }) {
   const { fallbackFocus, ...view } = props;
   return (
@@ -151,7 +201,12 @@ type Seen = { request: DeviceRequest; listedOn: number };
 
 type Pick =
   | { type: "approveDevice"; code: string }
+  | { type: "approveMoreAccess" }
   | { type: "refuseDevice"; why: "not-mine" | "none-match" };
+
+/** Removing a device already paired, after its approval left it with other access than shown. */
+type Removal =
+  { state: "removing" } | { state: "removed" } | { state: "failed"; error: string | null };
 
 /**
  * The list read again after a decision: under way, applied, or failed with why. While it is
@@ -173,9 +228,13 @@ type Check = {
 export function DeviceRequestView({
   requestId,
   onClose,
+  onDecided,
+  plain = false,
 }: {
   requestId: string;
   onClose: () => void;
+  onDecided?: ((decision: DeviceDecision) => void) | undefined;
+  plain?: boolean | undefined;
 }) {
   const { connection, deviceRequests } = useClawtrateState();
   const bridge = useBridge();
@@ -190,6 +249,7 @@ export function DeviceRequestView({
   const [stamp] = useState(() => gatewayStamp(connection));
   const [pending, setPending] = useState<Pick | null>(null);
   const [outcome, setOutcome] = useState<{ shown: SheetOutcome; act: DecisionAct } | null>(null);
+  const [removal, setRemoval] = useState<Removal | null>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -217,7 +277,7 @@ export function DeviceRequestView({
     setCheck({ after, read: "reading" });
     const ended = (read: "read" | "failed", error: string | null = null) => {
       if (after === "not-allowed") setSeen(null);
-      setCheck({ after, read, error });
+      setCheck({ after, read, error: plain ? null : error });
     };
     bridge.invoke({ type: "readDeviceRequests" }).then(
       (answer) => (answer?.fresh ? ended("read") : ended("failed", answer?.error ?? null)),
@@ -241,8 +301,24 @@ export function DeviceRequestView({
             scopes: current.request.scopes,
             listedOn: current.listedOn,
             stamp,
+            ...(plain ? { plain: true as const } : {}),
           })
-        : bridge.invoke({ ...pick, requestId, listedOn: current.listedOn, stamp });
+        : pick.type === "approveMoreAccess"
+          ? bridge.invoke({
+              type: "approveMoreAccess",
+              requestId,
+              shown: shownRequest(current.request),
+              listedOn: current.listedOn,
+              stamp,
+              ...(plain ? { plain: true as const } : {}),
+            })
+          : bridge.invoke({
+              ...pick,
+              requestId,
+              listedOn: current.listedOn,
+              stamp,
+              ...(plain ? { plain: true as const } : {}),
+            });
     sent
       .then(
         (decision) => {
@@ -254,6 +330,7 @@ export function DeviceRequestView({
             return;
           }
           setOutcome({ shown: decision, act });
+          onDecided?.(decision);
           if (decision.kind === "unknown") readAgain("unknown");
         },
         (error: unknown) => {
@@ -266,7 +343,7 @@ export function DeviceRequestView({
             setOutcome({
               shown: {
                 kind: "not-sent",
-                message: error instanceof Error ? error.message : String(error),
+                message: plain ? "" : error instanceof Error ? error.message : String(error),
               },
               act,
             });
@@ -276,6 +353,23 @@ export function DeviceRequestView({
         inFlight.current = false;
         setPending(null);
       });
+  };
+  /** "Remove this device": only on the person's press, after an approval that differs. */
+  const removing = useRef(false);
+  const remove = (deviceId: string) => {
+    if (removing.current) return;
+    removing.current = true;
+    setRemoval({ state: "removing" });
+    bridge.invoke({ type: "removeDevice", deviceId, stamp }).then(
+      () => setRemoval({ state: "removed" }),
+      (error: unknown) => {
+        removing.current = false;
+        setRemoval({
+          state: "failed",
+          error: plain ? null : error instanceof Error ? error.message : String(error),
+        });
+      },
+    );
   };
   const rereading = check?.after === "not-allowed" && check.read === "reading";
   // Decided elsewhere or gone while open, by the list it came from, before any pick here.
@@ -314,9 +408,13 @@ export function DeviceRequestView({
       held={rereading}
       note={note}
       onDecide={decide}
+      removal={removal}
+      onRemove={remove}
+      fullControl={holdsFullControl(connection.scopes)}
       onClose={onClose}
       titleRef={titleRef}
       closeRef={closeRef}
+      plain={plain}
     />
   );
 }
@@ -331,9 +429,13 @@ export function DeviceRequestBody({
   held = false,
   note = null,
   onDecide,
+  removal = null,
+  onRemove,
+  fullControl = false,
   onClose,
   titleRef,
   closeRef,
+  plain = false,
 }: {
   gateway: string;
   request: DeviceRequest | null;
@@ -347,9 +449,16 @@ export function DeviceRequestBody({
   /** What the list read again after a decision says, under the outcome or above the pick. */
   note?: string | null;
   onDecide: (pick: Pick) => void;
+  /** Removing the device after an approval that differs: under way, done or failed. */
+  removal?: Removal | null;
+  onRemove?: (deviceId: string) => void;
+  /** Every one of the six is confirmed on this connection: only then is more approved here. */
+  fullControl?: boolean;
   onClose: () => void;
   titleRef?: RefObject<HTMLHeadingElement | null>;
   closeRef?: RefObject<HTMLButtonElement | null>;
+  /** In fixed words only (`decisionWords`). */
+  plain?: boolean;
 }) {
   // A decision under way here, or one this host holds from a sheet closed before it ended.
   const deciding = pending !== null || (!result && request?.deciding === true);
@@ -361,6 +470,17 @@ export function DeviceRequestBody({
     result?.kind === "wrong-code" ||
     result?.kind === "none-match" ||
     (!result && request?.spent === true);
+  // A device already paired, asking for more: what it holds beside what it asks to add.
+  const more = request?.repair === true;
+  const asked = more && request?.paired ? addedScopes(request) : null;
+  // Why it isn't approved here, if it isn't: its own block, or a connection short of full control.
+  const refused = request?.blocked
+    ? BLOCKED_WORDS[request.blocked]
+    : more && !fullControl
+      ? NOT_FULL_CONTROL_WORDS
+      : null;
+  const canApproveMore = more && !result && !refused && !request?.spent;
+  const differs = result?.kind === "access-differs" ? result : null;
   return (
     <div className="b-confirm device-ask">
       <h2 id="device-ask-title" tabIndex={-1} ref={titleRef}>
@@ -369,9 +489,20 @@ export function DeviceRequestBody({
       <p id="device-ask-lede">
         {gateway}. Approve it only if you started it on a device you can see.
       </p>
+      {more && <p data-testid="device-paired">{ALREADY_PAIRED_WORDS}</p>}
       {request && (
         <>
           <dl className="device-facts">
+            {request.paired && (
+              <div>
+                <dt>Paired as</dt>
+                <dd>
+                  {request.paired.nameReported
+                    ? reported(request.paired.name, "No name given")
+                    : request.paired.name}
+                </dd>
+              </div>
+            )}
             <div>
               <dt>It says it is</dt>
               <dd>{reported(request.name, "No name given")}</dd>
@@ -396,16 +527,31 @@ export function DeviceRequestBody({
               </div>
             )}
           </dl>
-          <p className="device-allowed-title" id="device-allowed">
-            It would be allowed to
-          </p>
-          <ul className="device-allowed" aria-labelledby="device-allowed">
-            {request.scopes.map((scope) => (
-              <li key={scope}>
-                {Object.hasOwn(ALLOWED_WORDS, scope) ? ALLOWED_WORDS[scope] : scope}
-              </li>
-            ))}
-          </ul>
+          {request.paired && asked ? (
+            <div className="device-more">
+              <div>
+                <p className="device-allowed-title" id="device-has">
+                  Has now
+                </p>
+                <ScopeList scopes={request.paired.scopes} labelledBy="device-has" />
+              </div>
+              {asked.length > 0 && (
+                <div>
+                  <p className="device-allowed-title" id="device-adds">
+                    Asks to add
+                  </p>
+                  <ScopeList scopes={asked} labelledBy="device-adds" />
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              <p className="device-allowed-title" id="device-allowed">
+                {more ? "It asks for" : "It would be allowed to"}
+              </p>
+              <ScopeList scopes={request.scopes} labelledBy="device-allowed" />
+            </>
+          )}
         </>
       )}
       {note && !result && (
@@ -420,20 +566,36 @@ export function DeviceRequestBody({
       )}
       {result ? (
         <>
-          <p className="device-outcome" role="status" data-testid="device-outcome">
-            {decisionWords(result, act)}
+          <p
+            className="device-outcome"
+            role="status"
+            data-testid="device-outcome"
+            id="device-result"
+          >
+            {decisionWords(result, act, plain)}
           </p>
+          {(result.kind === "access-approved" || result.kind === "access-differs") &&
+            result.holds && <ScopeList scopes={result.holds} labelledBy="device-result" />}
+          {removal && (
+            <p className="device-outcome" role="status" data-testid="device-removal">
+              {removal.state === "removing"
+                ? "Removing the device."
+                : removal.state === "removed"
+                  ? REMOVED_WORDS
+                  : removeFailedWords(removal.error)}
+            </p>
+          )}
           {note && (
             <p className="device-outcome" role="status" data-testid="device-check">
               {note}
             </p>
           )}
         </>
-      ) : request?.blocked ? (
+      ) : refused ? (
         <p className="device-outcome" data-testid="device-blocked">
-          {BLOCKED_WORDS[request.blocked]}
+          {refused}
         </p>
-      ) : request?.spent ? (
+      ) : canApproveMore ? null : request?.spent ? (
         <p className="device-outcome" data-testid="device-spent">
           {SPENT_WORDS}
         </p>
@@ -481,7 +643,43 @@ export function DeviceRequestBody({
         )
       )}
       <div className="b-actions">
-        {(canDeny || (request?.blocked && !result)) && (
+        {canApproveMore && (
+          <>
+            <button
+              type="button"
+              className="button"
+              data-tone="danger"
+              aria-disabled={busy || undefined}
+              onClick={press({ type: "refuseDevice", why: "not-mine" })}
+            >
+              I didn't start this
+            </button>
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              aria-disabled={busy || undefined}
+              aria-pressed={pending?.type === "approveMoreAccess" ? true : undefined}
+              onClick={press({ type: "approveMoreAccess" })}
+            >
+              Approve
+            </button>
+          </>
+        )}
+        {differs && removal?.state !== "removed" && onRemove && (
+          <button
+            type="button"
+            className="button"
+            data-tone="danger"
+            aria-disabled={removal?.state === "removing" || undefined}
+            onClick={() => {
+              if (removal?.state !== "removing") onRemove(differs.deviceId);
+            }}
+          >
+            Remove this device
+          </button>
+        )}
+        {(canDeny || (refused && !result)) && (
           <button
             type="button"
             className="button"
@@ -489,7 +687,7 @@ export function DeviceRequestBody({
             aria-disabled={busy || undefined}
             onClick={press({ type: "refuseDevice", why: "not-mine" })}
           >
-            {request?.blocked && !result ? "I didn't start this" : "Deny it"}
+            {refused && !result ? "I didn't start this" : "Deny it"}
           </button>
         )}
         <button

@@ -117,6 +117,12 @@ async function hostCommand(command: Json): Promise<void> {
 }
 
 const botRow = (bot: string) => page.locator(`[data-testid="bot"][data-bot="${bot}"]`);
+
+/** The task the note's turn ran in: the bot's row opens its main conversation, the task is under it. */
+async function openNoteTask(key: string): Promise<void> {
+  await botRow("clawtrate-main-bot").click();
+  await page.locator(`[data-testid="task"][data-key="${key}"]`).click({ timeout: 30_000 });
+}
 const transcript = () => page.getByTestId("transcript");
 
 /** Screenshots of the page as it is, at 1440 and 390, when asked for. */
@@ -206,6 +212,7 @@ test.beforeAll(async ({ browser }) => {
 });
 
 test.afterAll(async () => {
+  await page?.context().close();
   if (host) await stopChild(host.child);
   // This file's host, folder and instance, stopped by their recorded processes and removed.
   const problems = cleanUp(RECORDS, record, (name, runId) =>
@@ -242,9 +249,28 @@ test("F-560: a real skill note folds into its run's line, and its undo works", a
   await approve();
   await expect(page.getByTestId("device-request")).toHaveCount(0);
 
-  // The person reads the bot's reply, then goes to another bot before the review ends.
-  await botRow("clawtrate-main-bot").click();
+  // The person reads the bot's reply and stays until its turn has ended and that read has cleared
+  // the gateway's unread mark: the turn's end is activity of its own, which marks a task left
+  // before it unread. Then they go to another bot before the review ends.
+  await openNoteTask(key);
   await expect(transcript()).toContainText(REPLY, { timeout: 60_000 });
+  await expect(page.getByRole("button", { name: /^Stop / })).toHaveCount(0, { timeout: 120_000 });
+  await expect(page.locator(`[data-testid="task"][data-key="${key}"]`)).not.toHaveAttribute(
+    "data-status",
+    "running",
+    { timeout: 60_000 },
+  );
+  await expect
+    .poll(
+      async () => {
+        const { sessions } = await gatewayCall<{ sessions: Json[] }>("sessions.list", {
+          limit: 500,
+        });
+        return sessions.find((row) => row.key === key)?.unread;
+      },
+      { timeout: 60_000, intervals: [1_000] },
+    )
+    .not.toBe(true);
   const other = page.locator('[data-testid="bot"]:not([data-bot="clawtrate-main-bot"])').first();
   await other.click();
   await expect(botRow("clawtrate-main-bot")).not.toHaveAttribute("aria-current", "true");
@@ -283,6 +309,16 @@ test("F-560: a real skill note folds into its run's line, and its undo works", a
     });
   else expect(mark).toBeUndefined();
   const skill = /`(trail-check[\w-]*)`/.exec(noteText)![1]!;
+  // What the app folds it by (#875): the gateway's own list of skill changes shows the note's
+  // review made the change in this task.
+  const review = String(keyOf(note!)).replace("skill-workshop-notice:", "");
+  const { changes: listed } = await gatewayCall<{ changes: Json[] }>("skills.workshop.changes", {
+    agentId: "clawtrate-main-bot",
+    limit: 500,
+  });
+  expect(listed).toContainEqual(
+    expect.objectContaining({ runId: review, actor: "review", sessionKey: key, skillName: skill }),
+  );
 
   // The note sends no sessions.changed, so the host's list still has the reply. The app opened
   // again reads the list fresh, and the task's runs are rebuilt from its history. On this
@@ -294,7 +330,7 @@ test("F-560: a real skill note folds into its run's line, and its undo works", a
   await expect(botRow("clawtrate-main-bot")).not.toHaveAccessibleName(/, unread/);
 
   // The note is no bubble: it folds into the run's line.
-  await botRow("clawtrate-main-bot").click();
+  await openNoteTask(key);
   await expect(transcript()).toContainText(REPLY, { timeout: 60_000 });
   await expect(page.getByTestId("transcript-turn").filter({ hasText: "Learned" })).toHaveCount(0);
   const line = transcript().getByTestId("run-line").filter({ hasText: "Saved a skill" });
@@ -310,7 +346,6 @@ test("F-560: a real skill note folds into its run's line, and its undo works", a
     // The gateway's own undo, from this admin connection.
     await undo.getByRole("button", { name: `Undo: Saved a skill: ${skill}` }).click();
     await expect(undo.getByRole("status")).toHaveText("Undone.", { timeout: 30_000 });
-    const review = String(keyOf(note!)).replace("skill-workshop-notice:", "");
     const { changes } = await gatewayCall<{ changes: Json[] }>("skills.workshop.changes", {
       agentId: "clawtrate-main-bot",
     });

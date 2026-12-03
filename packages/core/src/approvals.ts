@@ -444,10 +444,7 @@ function resolverOf(value: unknown): ApprovalResolver | null {
  * `source{agentId, sessionKey}` and a typed `resolver{kind, id}`. A snapshot
  * names no run or tool call, so it never links to a step on its own.
  */
-export function parseApprovalSnapshot(
-  value: unknown,
-  sessionKey?: string | null,
-): ApprovalCard | null {
+export function parseApprovalSnapshot(value: unknown): ApprovalCard | null {
   const record = asRecord(value);
   const id = str(record?.id);
   const presentation = asRecord(record?.presentation);
@@ -463,7 +460,7 @@ export function parseApprovalSnapshot(
   const source = asRecord(record.source);
   const card: ApprovalCard = {
     ...blank(id, kind, value),
-    sessionKey: sessionKey ?? str(source?.sessionKey) ?? str(record.sourceSessionKey),
+    sessionKey: str(source?.sessionKey) ?? str(record.sourceSessionKey),
     agentId: str(source?.agentId) ?? str(presentation.agentId),
     createdAt: num(record.createdAtMs),
     expiresAt: num(record.expiresAtMs),
@@ -1033,15 +1030,14 @@ export function reopenAttempts<T extends ApprovalAttempts>(card: T, attempt: num
 
 // The same, on a task's card, as the fixture and the tests apply them.
 
-/** A decision is sent: it takes the next attempt number unless one is given. */
+/** A decision is sent: it takes the next attempt number. */
 export function beginDecision(
   activity: TaskActivity,
   id: string,
   decision: ApprovalDecision,
-  attempt?: number,
 ): { activity: TaskActivity; attempt: number } {
   const card = activity.approvals.find((each) => each.id === id);
-  const number = attempt ?? (card?.attempt ?? 0) + 1;
+  const number = (card?.attempt ?? 0) + 1;
   return {
     attempt: number,
     activity: patchApproval(activity, id, (each) => ({
@@ -1073,14 +1069,13 @@ export function noteSent(activity: TaskActivity, id: string, sent: SentRequest):
   }));
 }
 
-/** A read-back is sent: it takes the next attempt number unless one is given. */
+/** A read-back is sent: it takes the next attempt number. */
 export function beginReadback(
   activity: TaskActivity,
   id: string,
-  attempt?: number,
 ): { activity: TaskActivity; attempt: number } {
   const card = activity.approvals.find((each) => each.id === id);
-  const number = attempt ?? (card?.attempt ?? 0) + 1;
+  const number = (card?.attempt ?? 0) + 1;
   return {
     attempt: number,
     activity: patchApproval(activity, id, (each) => startReadback(each, number)),

@@ -48,7 +48,6 @@ export type EnginePlan = {
   reconnects: number;
 };
 
-export const TAG_PREFIX = "clawtrate-update:";
 /** The tag as core reads it back from a gateway record (`openclaw-update.ts`): anything else is dropped. */
 const TAG = /^clawtrate-update:[A-Za-z0-9._-]{8,64}$/;
 const UPDATE_METHOD = /^update\.(status|run|runs\.)/;

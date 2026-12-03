@@ -75,9 +75,11 @@ vi.mock("react", async (load) => {
     },
     useRef: (initial: unknown) => state.slots[slot(() => ({ current: initial }))],
     useEffect: () => {},
+    useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
     useLayoutEffect: (effect: () => void) => effect(),
   };
 });
+vi.mock("../src/components/VerticalBar.tsx", () => ({ useVerticalBar: () => false }));
 vi.mock("react-native", () => ({
   AccessibilityInfo: { announceForAccessibility: announce },
   Pressable: "Pressable",
@@ -88,6 +90,7 @@ vi.mock("react-native", () => ({
   useWindowDimensions: () => WINDOW,
 }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
@@ -209,7 +212,7 @@ function strings(node: ReactNode): string[] {
 
 const press = (element: Element | undefined) => {
   expect(element?.props.onPress).toBeTypeOf("function");
-  (element!.props.onPress as () => void)();
+  (element!.props.onPress as (event: unknown) => void)({ nativeEvent: {} });
 };
 
 /** A style as one object, however it was given. */
@@ -461,7 +464,7 @@ describe("#652: a task whose live updates couldn't be started, on iPhone", () =>
     expect(byId(screen, "refresh-note")).toBeUndefined();
     expect(strings(screen).join(" ")).not.toContain(LIVE_UPDATES_NOT_STARTED);
     expect(stripFor(live, "none", KEY)).toBeNull();
-    // A run going on now is said in live words, with the live dot.
+    // A run going on now is said in live words, beside the avatar of a live connection.
     const running = withTask(
       connected(),
       transcript({
@@ -470,7 +473,17 @@ describe("#652: a task whose live updates couldn't be started, on iPhone", () =>
     );
     const runningScreen = draw(chat(running));
     expect(strings(byId(runningScreen, "running-text"))).toEqual([actionWords.PHRASES.thinking]);
-    expect(byId(runningScreen, "running-dot-live")).toBeDefined();
+    expect(byId(runningScreen, "running-avatar-live")).toBeDefined();
+  });
+
+  it("#1180: a run going on while its live updates didn't start is said as last seen, its avatar not live, until they start", () => {
+    const run = newRun("run-1", { state: "running", origin: "local", bound: true }, 1);
+    const screen = draw(chat(withTask(connected(), unsubscribed({ runs: [run] }))));
+    expect(strings(byId(screen, "running-text"))).toEqual(["Last seen thinking"]);
+    expect(byId(screen, "running-avatar-lost")).toBeDefined();
+    expect(byId(screen, "running-avatar-live")).toBeUndefined();
+    const live = draw(chat(withTask(connected(), transcript({ runs: [run] }))));
+    expect(strings(byId(live, "running-text"))).toEqual([actionWords.PHRASES.thinking]);
   });
 
   it("asks for a task that hasn't failed without naming a failure", () => {

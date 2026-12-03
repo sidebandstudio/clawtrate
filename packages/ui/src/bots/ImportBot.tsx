@@ -1,0 +1,613 @@
+// Import a bot (docs/design/bots.md section 26, F-265): the person chooses a Clawtrate file; the
+// page reads it in its order (its size before anything else, then the checks of `readBotFile`,
+// then its picture decoded here and bounded), and the first failure refuses the whole file with
+// its reason alone. A file that passes is reviewed: its picture, the name to give the bot, each
+// instruction file in full as text, the settings that will be written and what is left out, and
+// what a file never carries. Nothing is created until Add Bot. Then the host reads the file again
+// itself, and the same writes and read-backs as Duplicate follow, with the same rows. The dialog
+// belongs to the gateway and connection it opened on.
+
+import {
+  cleanJob,
+  copyName,
+  gatewayStamp,
+  MAX_BOT_FILE_BYTES,
+  MAX_BOT_FILE_PICTURE_SIDE,
+  readBotFile,
+  sameStamp,
+  type BotCopyOutcome,
+  type BotFile,
+  type ConnectionState,
+  type CopyPlan,
+  type ReadStamp,
+  type HostInfo,
+  type ImportModelCheck,
+} from "@clawtrate/core";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useBridge } from "../bridge.tsx";
+import { CloseIcon } from "../icons.tsx";
+import { copyOffer, refusedLine, unconfirmedLine } from "./copy-words.ts";
+import { copyResultView, CopyResultFoot } from "./CopyResult.tsx";
+import { Dialog } from "./Dialog.tsx";
+import {
+  ADD_NEEDS_ADMIN,
+  DROP_LIMIT,
+  DROP_LINE,
+  fileRows,
+  HIDE,
+  IMPORT_FROM,
+  IMPORT_INTRO,
+  IMPORT_TITLE,
+  INSTRUCTION_NAMES,
+  instructionFileLine,
+  MODELS_UNREAD_LINE,
+  NEVER_LINES,
+  NO_ACCOUNT_LINE,
+  NOT_CREATED_TITLE,
+  PICTURE_TOO_BIG,
+  PICTURE_UNDECODED,
+  readingLine,
+  REFUSED_LEAD,
+  refusedRest,
+  REVIEW_NOTE,
+  reviewLine,
+  reviewTitle,
+  settingsRow,
+  SHOW,
+  sizeRefusal,
+  WITHOUT_MODEL,
+} from "./file-words.ts";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { AdminBar, JobField, Note, Wait } from "./parts.tsx";
+import { jobGiven } from "./setup-ask.ts";
+
+type Chosen = { fileName: string; bytes: Uint8Array; file: BotFile };
+type Phase =
+  | { at: "choose"; refused: string | null }
+  | { at: "reading"; fileName: string }
+  | {
+      at: "review";
+      chosen: Chosen;
+      check: ImportModelCheck | null;
+      note: { lead?: string; text: string } | null;
+    }
+  | { at: "adding"; chosen: Chosen }
+  | {
+      at: "unconfirmed";
+      chosen: Chosen;
+      listed: boolean | null;
+      botId: string | null;
+      checking?: boolean;
+    }
+  | { at: "result"; chosen: Chosen; plan: CopyPlan; working?: "check" | "retry"; error?: string };
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** The picture decoded in the page: it must decode, and be no larger than Clawtrate sends one. */
+function pictureCheck(url: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const image = new Image();
+    image.onload = () =>
+      resolve(
+        image.naturalWidth === 0
+          ? PICTURE_UNDECODED
+          : image.naturalWidth > MAX_BOT_FILE_PICTURE_SIDE ||
+              image.naturalHeight > MAX_BOT_FILE_PICTURE_SIDE
+            ? PICTURE_TOO_BIG
+            : null,
+      );
+    image.onerror = () => resolve(PICTURE_UNDECODED);
+    image.src = url;
+  });
+}
+
+export function ImportBot({
+  connection,
+  info,
+  onClose,
+}: {
+  connection: ConnectionState;
+  info: HostInfo;
+  /** `open`: the new bot to open, when the person chose "Open". */
+  onClose: (open: string | null) => void;
+}) {
+  const bridge = useBridge();
+  const [phase, setPhase] = useState<Phase>({ at: "choose", refused: null });
+  const [name, setName] = useState("");
+  // What the new bot is for: the file's, or empty for a file without one; the person can change it.
+  const [job, setJob] = useState("");
+  const [said, setSaid] = useState("");
+  const [over, setOver] = useState(false);
+  // The person chose to go on without the file's model, the gateway's models unread.
+  const [withoutModel, setWithoutModel] = useState(false);
+  // The instruction texts the person opened with Show.
+  const [shown, setShown] = useState<Set<string>>(() => new Set());
+  const input = useRef<HTMLInputElement>(null);
+  // The review's model check, kept for a review shown again after Add Bot was refused.
+  const checked = useRef<ImportModelCheck | null>(null);
+  // Where the dialog opened: the gateway, the target and the connection's start then. Another of
+  // any of them, a reconnect to the same gateway included, ends the dialog.
+  const [origin] = useState<ReadStamp>(() => ({
+    ...gatewayStamp(connection),
+    connectedAt: connection.connectedAt,
+  }));
+  const elsewhere =
+    (origin.gatewayId !== null &&
+      connection.gatewayId !== null &&
+      connection.gatewayId !== origin.gatewayId) ||
+    connection.target !== origin.target ||
+    connection.connectedAt !== origin.connectedAt;
+  // The stamp a write carries: the one opened on, or, when that gateway hadn't named itself, the
+  // name it gave since on the same target.
+  const stamp: ReadStamp =
+    origin.gatewayId === null && connection.target === origin.target
+      ? { ...gatewayStamp(connection), connectedAt: origin.connectedAt }
+      : origin;
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  const offer = copyOffer(connection, info);
+
+  // Read a chosen file in its order; nothing of a refused file is used or shown but its reason.
+  const take = async (picked: File) => {
+    setPhase({ at: "reading", fileName: picked.name });
+    const refuse = (reason: string) => {
+      if (!live.current) return;
+      setPhase({ at: "choose", refused: reason });
+      setSaid("Clawtrate can't read this file");
+    };
+    if (picked.size > MAX_BOT_FILE_BYTES) return refuse(sizeRefusal(picked.size));
+    let bytes: Uint8Array;
+    try {
+      bytes = new Uint8Array(await picked.arrayBuffer());
+    } catch (error) {
+      return refuse(message(error));
+    }
+    const read = readBotFile(bytes);
+    if (!read.ok) return refuse(read.reason);
+    if (read.file.picture !== null) {
+      const problem = await pictureCheck(read.file.picture);
+      if (problem) return refuse(problem);
+    }
+    if (!live.current) return;
+    const chosen = { fileName: picked.name, bytes, file: read.file };
+    setName(read.file.name);
+    setJob(read.file.job ?? "");
+    setShown(new Set());
+    setSaid("Showing what the file would create");
+    checkModel(chosen);
+  };
+
+  // The review's model check: the host reads the gateway's models first when they aren't yet.
+  // Shown as reading until it answers; Try again asks it again.
+  const checkModel = (chosen: Chosen) => {
+    const file = chosen.file;
+    checked.current = null;
+    setWithoutModel(false);
+    setPhase({ at: "review", chosen, check: null, note: null });
+    bridge.invoke({ type: "checkBotImport", model: file.model, effort: file.effort }).then(
+      (check) => {
+        checked.current = check;
+        if (live.current)
+          setPhase((was) =>
+            was.at === "review" && was.chosen === chosen ? { ...was, check } : was,
+          );
+      },
+      () => {
+        const check: ImportModelCheck = {
+          model: file.model === null ? "none" : "unknown",
+          effort: file.effort ? "unknown" : "none",
+          defaultModel: null,
+        };
+        checked.current = check;
+        if (live.current)
+          setPhase((was) =>
+            was.at === "review" && was.chosen === chosen ? { ...was, check } : was,
+          );
+      },
+    );
+  };
+
+  const ended = (chosen: Chosen, outcome: BotCopyOutcome) => {
+    if (!live.current) return;
+    if (outcome.kind === "not-sent" || outcome.kind === "account-changed")
+      setPhase({ at: "review", chosen, check: checked.current, note: { text: outcome.message } });
+    else if (outcome.kind === "refused") {
+      const line = refusedLine(outcome.message);
+      setPhase({
+        at: "review",
+        chosen,
+        check: checked.current,
+        note: { lead: line.lead.replace("the copy", "the bot"), text: line.rest },
+      });
+      setSaid("The gateway didn't make the bot");
+    } else if (outcome.kind === "unconfirmed") {
+      setPhase({ at: "unconfirmed", chosen, listed: outcome.listed, botId: outcome.botId });
+      setSaid("Couldn't confirm creation");
+    } else {
+      setPhase({ at: "result", chosen, plan: outcome.plan });
+      setSaid(
+        outcome.plan.rows.every((row) => row.status === "written")
+          ? `${outcome.plan.name} is ready`
+          : "Some settings still need attention",
+      );
+    }
+  };
+
+  // Add Bot: the file handed to the host, which reads it again; sent once.
+  const add = async (chosen: Chosen) => {
+    const named = copyName(name);
+    if (named === null || !jobGiven(job)) return;
+    setPhase({ at: "adding", chosen });
+    try {
+      const buffer = new ArrayBuffer(chosen.bytes.length);
+      new Uint8Array(buffer).set(chosen.bytes);
+      const attached = await bridge.attach({
+        name: "bot.json",
+        type: "application/json",
+        data: buffer,
+      });
+      const outcome = await bridge.invoke({
+        type: "importBot",
+        attachmentId: attached.id,
+        stamp,
+        name: named,
+        ...(checked.current?.model === "unknown" && withoutModel ? { withoutModel: true } : {}),
+        job: cleanJob(job),
+      });
+      ended(chosen, outcome);
+    } catch {
+      // No outcome came back: nothing says the bot wasn't made. Check again reads, only.
+      ended(chosen, { kind: "unconfirmed", name: named, listed: null, botId: null });
+    }
+  };
+
+  const findAgain = (chosen: Chosen) => {
+    setPhase((was) => (was.at === "unconfirmed" ? { ...was, checking: true } : was));
+    bridge.invoke({ type: "findBotCopy", name: copyName(name) ?? name, stamp }).then(
+      (outcome) => ended(chosen, outcome),
+      () =>
+        live.current &&
+        setPhase((was) =>
+          was.at === "unconfirmed" ? { ...was, checking: false, listed: null } : was,
+        ),
+    );
+  };
+
+  const again = (chosen: Chosen, plan: CopyPlan, how: "check" | "retry") => {
+    setPhase({ at: "result", chosen, plan, working: how });
+    bridge
+      .invoke(how === "check" ? { type: "checkBotCopy", plan } : { type: "retryBotCopy", plan })
+      .then(
+        (next) => live.current && setPhase({ at: "result", chosen, plan: next }),
+        (error: unknown) =>
+          live.current && setPhase({ at: "result", chosen, plan, error: message(error) }),
+      );
+  };
+
+  const busy =
+    phase.at === "adding" ||
+    (phase.at === "result" && phase.working !== undefined) ||
+    (phase.at === "unconfirmed" && phase.checking === true);
+  const close = (open: string | null = null) => {
+    if (!busy) onClose(open);
+  };
+  const closeButton = (label = "Close", quiet = false): ReactNode => (
+    <button
+      type="button"
+      className="button"
+      data-variant={quiet ? "quiet" : undefined}
+      disabled={busy}
+      onClick={() => close()}
+    >
+      {label}
+    </button>
+  );
+
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const target =
+      phase.at === "review" || phase.at === "choose"
+        ? rootRef.current?.querySelector<HTMLElement>("[data-b-focus]")
+        : phase.at === "result" || phase.at === "unconfirmed"
+          ? rootRef.current?.querySelector<HTMLElement>("h2")
+          : null;
+    target?.focus();
+  }, [phase.at]);
+
+  let title = IMPORT_TITLE;
+  let body: ReactNode;
+  let foot: ReactNode;
+  if (elsewhere && phase.at !== "adding") {
+    body = (
+      <Note tone="warn" testId="import-elsewhere">
+        <p>
+          The connection to the gateway changed since this dialog opened, so it no longer applies.
+          Nothing more was sent.
+        </p>
+      </Note>
+    );
+    foot = <div className="b-actions b-delete-actions">{closeButton()}</div>;
+  } else if (phase.at === "choose" || phase.at === "reading") {
+    body = (
+      <>
+        <p className="b-hint b-export-intro">{IMPORT_INTRO}</p>
+        {phase.at === "choose" && phase.refused && (
+          <Note tone="danger" testId="import-refused">
+            <p>
+              <b>{REFUSED_LEAD}</b> {refusedRest(phase.refused)}
+            </p>
+          </Note>
+        )}
+        <div
+          className="b-drop"
+          data-over={over || undefined}
+          data-testid="import-drop"
+          onDragOver={(event) => {
+            event.preventDefault();
+            setOver(true);
+          }}
+          onDragLeave={() => setOver(false)}
+          onDrop={(event) => {
+            event.preventDefault();
+            setOver(false);
+            const picked = event.dataTransfer.files[0];
+            if (picked && phase.at === "choose") void take(picked);
+          }}
+        >
+          {phase.at === "reading" ? (
+            <Wait>{readingLine(phase.fileName)}</Wait>
+          ) : (
+            <>
+              <p>{DROP_LINE}</p>
+              <button
+                type="button"
+                className="button"
+                data-b-focus=""
+                onClick={() => input.current?.click()}
+              >
+                {phase.refused ? "Choose another file…" : "Choose file…"}
+              </button>
+              <p className="b-hint">{DROP_LIMIT}</p>
+            </>
+          )}
+          <input
+            ref={input}
+            type="file"
+            accept=".json,application/json"
+            hidden
+            data-testid="import-input"
+            onChange={(event) => {
+              const picked = event.target.files?.[0];
+              event.target.value = "";
+              if (picked) void take(picked);
+            }}
+          />
+        </div>
+      </>
+    );
+    foot = <div className="b-actions b-delete-actions">{closeButton("Cancel", true)}</div>;
+  } else if (phase.at === "unconfirmed") {
+    body = (
+      <Note tone="warn" testId="copy-unconfirmed">
+        <p>{unconfirmedLine(copyName(name) ?? name, phase.listed)}</p>
+      </Note>
+    );
+    foot = (
+      <div className="b-actions b-delete-actions">
+        {closeButton("Close", phase.listed !== true)}
+        {phase.listed === true && phase.botId ? (
+          <button type="button" className="button" onClick={() => close(phase.botId)}>
+            Open
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="button"
+            disabled={phase.checking}
+            onClick={() => findAgain(phase.chosen)}
+          >
+            Check again
+          </button>
+        )}
+      </div>
+    );
+  } else if (phase.at === "result") {
+    const view = copyResultView({
+      plan: phase.plan,
+      sourceName: IMPORT_FROM,
+      working: phase.working,
+      error: phase.error,
+    });
+    const plan = phase.plan;
+    title = view.title;
+    body = view.body;
+    foot = (
+      <CopyResultFoot
+        plan={plan}
+        sourceName={IMPORT_FROM}
+        busy={busy}
+        canRetry={offer === "ready"}
+        onAgain={(how) => again(phase.chosen, phase.plan, how)}
+        onOpen={() => close(plan.botId)}
+        onClose={() => close()}
+      />
+    );
+  } else {
+    const { chosen } = phase;
+    const file = chosen.file;
+    const adding = phase.at === "adding";
+    const check = phase.at === "review" ? phase.check : null;
+    const settings = settingsRow(file, check);
+    const named = copyName(name);
+    const canAdd =
+      !adding &&
+      offer === "ready" &&
+      named !== null &&
+      jobGiven(job) &&
+      check !== null &&
+      (check.model !== "unknown" || withoutModel) &&
+      sameStamp(gatewayStamp(connection), stamp);
+    title = reviewTitle(file.name);
+    body = (
+      <>
+        {file.picture && <img className="b-import-picture" src={file.picture} alt="" />}
+        <label className="b-field">
+          <span>Name</span>
+          <input
+            className="input"
+            type="text"
+            value={name}
+            maxLength={256}
+            disabled={adding}
+            data-b-focus=""
+            data-testid="import-name"
+            onChange={(event) => setName(event.target.value)}
+          />
+        </label>
+        <JobField value={job} onChange={setJob} disabled={adding} testId="import-job" />
+        {phase.at === "review" && phase.note && (
+          <Note tone="danger" testId="import-note">
+            <p>
+              {phase.note.lead && <b>{phase.note.lead}</b>} {phase.note.text}
+            </p>
+          </Note>
+        )}
+        <p className="b-hint b-import-line">{reviewLine(file, chosen.fileName)}</p>
+        <Note>
+          <p>{REVIEW_NOTE}</p>
+        </Note>
+        {check?.model === "unknown" && (
+          <Note tone="warn" testId="import-models-unread">
+            <p>{MODELS_UNREAD_LINE}</p>
+            <label className="b-delete-check">
+              <input
+                type="checkbox"
+                checked={withoutModel}
+                disabled={adding}
+                onChange={(event) => setWithoutModel(event.target.checked)}
+                data-testid="import-without-model"
+              />
+              <span>{WITHOUT_MODEL}</span>
+            </label>
+            <button
+              type="button"
+              className="button"
+              disabled={adding}
+              onClick={() => checkModel(chosen)}
+            >
+              Try again
+            </button>
+          </Note>
+        )}
+        <div className="b-import-rows" data-testid="import-rows">
+          {fileRows(file).map((row) => {
+            const open = shown.has(row.name);
+            const info = `b-import-file-${row.name === "AGENTS.md" ? "agents" : "soul"}`;
+            return (
+              <div key={row.name} className="b-import-row" data-testid={`import-file-${row.name}`}>
+                <p className="b-import-file">
+                  <span>{row.title}</span> <InfoTip id={info} about={INSTRUCTION_NAMES[row.name]} />
+                  {row.text !== null && (
+                    <button
+                      type="button"
+                      className="link-button"
+                      aria-expanded={open}
+                      onClick={() =>
+                        setShown((was) => {
+                          const next = new Set(was);
+                          if (open) next.delete(row.name);
+                          else next.add(row.name);
+                          return next;
+                        })
+                      }
+                    >
+                      {open ? HIDE : SHOW}
+                    </button>
+                  )}
+                </p>
+                <InfoCard id={info}>{instructionFileLine(row.name)}</InfoCard>
+                {open && row.text !== null && <pre className="b-export-text">{row.text}</pre>}
+              </div>
+            );
+          })}
+          <details className="b-import-row">
+            <summary>{settings.title}</summary>
+            <ul className="b-list">
+              {settings.lines.map((line) => (
+                <li key={line.what}>
+                  {line.what} · {line.word}
+                </li>
+              ))}
+            </ul>
+            {settings.after && <p className="b-hint">{settings.after}</p>}
+          </details>
+          <details className="b-import-row">
+            <summary>{NOT_CREATED_TITLE}</summary>
+            <ul className="b-list">
+              {NEVER_LINES.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+              <li>{NO_ACCOUNT_LINE}</li>
+            </ul>
+          </details>
+        </div>
+      </>
+    );
+    foot = (
+      <>
+        {!adding && offer === "needs-admin" && (
+          <AdminBar connection={connection} info={info} need={ADD_NEEDS_ADMIN} />
+        )}
+        {!adding && offer === "offline" && (
+          <Note tone="warn">
+            <p>Not connected to the gateway. Adding a bot needs the connection.</p>
+          </Note>
+        )}
+        <div className="b-actions b-delete-actions">
+          {closeButton("Cancel", true)}
+          <button
+            type="button"
+            className="button"
+            disabled={!canAdd}
+            onClick={() => void add(chosen)}
+            data-testid="import-add"
+          >
+            {adding ? "Adding…" : "Add Bot"}
+          </button>
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <Dialog kind="copy" labelledBy="b-import-title" onClose={() => close()} testId="import-bot">
+      <div className="b-sheet" ref={rootRef} aria-busy={phase.at === "reading" || busy}>
+        <header className="b-head">
+          <h2 id="b-import-title" tabIndex={-1}>
+            {title}
+          </h2>
+          <button
+            type="button"
+            className="icon-button b-close"
+            aria-label="Close"
+            title="Close (Esc)"
+            disabled={busy}
+            onClick={() => close()}
+          >
+            <CloseIcon />
+          </button>
+        </header>
+        <div className="b-body">{body}</div>
+        <footer className="b-foot">{foot}</footer>
+        <p className="visually-hidden" role="status" aria-live="polite">
+          {said}
+        </p>
+      </div>
+    </Dialog>
+  );
+}

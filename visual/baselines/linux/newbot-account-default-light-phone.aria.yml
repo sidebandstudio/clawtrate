@@ -102,6 +102,6 @@
   - 'button "Effort: Medium"': Effort Medium
   - paragraph: OpenAI's models, as the gateway lists them. Which ones this account may use is OpenAI's decision. Change either later in Viral's settings.
   - contentinfo:
-    - button "Create"
+    - button "Create and set up"
   - status
 - status

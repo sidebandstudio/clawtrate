@@ -61,9 +61,10 @@ export type SidebarPrefs = {
 
 export type SidebarState = {
   /**
-   * `unknown` until read; `ok` when the gateway keeps the user's preferences
-   * (`prefs` null while it holds no arrangement yet); `unavailable` when this
-   * connection has no durable user (`no_durable_identity`) or the read failed.
+   * `unknown` until read, and while a read fails; `ok` when the gateway keeps
+   * the user's preferences (`prefs` null while it holds no arrangement yet);
+   * `unavailable` when this connection has no durable user
+   * (`no_durable_identity`).
    */
   status: "unknown" | "ok" | "unavailable";
   prefs: SidebarPrefs | null;
@@ -80,10 +81,31 @@ export type SidebarChange =
    * `shown` is the order this device shows, which places the bots the stored
    * order does not name yet; every other bot keeps the place the gateway holds,
    * so another device's moves made meanwhile survive.
+   * `pinned`: the move is among the pinned bots, in their own order (F-624).
+   * `restart`: the order starts again from `shown`, as another sort showed it, and the stored
+   * order follows for the bots `shown` leaves out.
+   * `known`: the gateway's bots now; a bot no longer among them leaves the order.
    */
-  | { op: "move"; botId: string; before: string | null; shown: string[] }
-  /** Move a bot into a section, made when new; null takes it out of every section. */
-  | { op: "section"; botId: string; section: string | null };
+  | {
+      op: "move";
+      botId: string;
+      before: string | null;
+      shown: string[];
+      pinned?: boolean;
+      restart?: boolean;
+      known?: string[];
+    }
+  /**
+   * A named move creates its destination unless requireExisting is set. Null removes the bot.
+   * When fromSection is set the bot must still belong to that section at the time of the write.
+   */
+  | {
+      op: "section";
+      botId: string;
+      section: string | null;
+      requireExisting?: boolean;
+      fromSection?: string;
+    };
 
 const BOT_ID = /^[\w.-]{1,128}$/;
 
@@ -148,6 +170,22 @@ export function sidebarRev(prefs: SidebarPrefs | null | undefined): number {
   return prefs ? (prefs.rev ?? 0) : -1;
 }
 
+/** A list with one bot moved, as a `move` change says (`applySidebarChange`). */
+export function movedIn(
+  list: readonly string[],
+  change: Extract<SidebarChange, { op: "move" }>,
+): string[] {
+  const order = change.restart
+    ? [...change.shown, ...list.filter((id) => !change.shown.includes(id))]
+    : [...list];
+  for (const id of change.shown) if (!order.includes(id)) order.push(id);
+  const known = change.known ? new Set([...change.known, change.botId]) : null;
+  const without = order.filter((id) => id !== change.botId && (known === null || known.has(id)));
+  const at = change.before === null ? -1 : without.indexOf(change.before);
+  without.splice(at === -1 ? without.length : at, 0, change.botId);
+  return without;
+}
+
 /** Apply one change. Pure; the result is within every bound. */
 export function applySidebarChange(prefs: SidebarPrefs, change: SidebarChange): SidebarPrefs {
   const without = (list: string[], id: string) => list.filter((other) => other !== id);
@@ -159,6 +197,9 @@ export function applySidebarChange(prefs: SidebarPrefs, change: SidebarChange): 
         prefs.pins.length >= MAX_SIDEBAR_BOTS
       )
         throw new SidebarFullError(`At most ${MAX_SIDEBAR_BOTS} bots can be pinned.`);
+      // A hidden bot is not pinned; an Unpin still clears a pin it kept.
+      if (change.pinned && prefs.hidden.includes(change.botId))
+        throw new Error("A hidden bot can't be pinned.");
       return parseSidebar({
         ...prefs,
         pins: change.pinned
@@ -166,6 +207,13 @@ export function applySidebarChange(prefs: SidebarPrefs, change: SidebarChange): 
           : without(prefs.pins, change.botId),
       });
     case "hide":
+      // Past the bound the Hide would be dropped and only the pin taken away.
+      if (
+        change.hidden &&
+        !prefs.hidden.includes(change.botId) &&
+        prefs.hidden.length >= MAX_SIDEBAR_BOTS
+      )
+        throw new SidebarFullError(`At most ${MAX_SIDEBAR_BOTS} bots can be hidden.`);
       return parseSidebar({
         ...prefs,
         hidden: change.hidden
@@ -175,14 +223,17 @@ export function applySidebarChange(prefs: SidebarPrefs, change: SidebarChange): 
         pins: change.hidden ? without(prefs.pins, change.botId) : prefs.pins,
       });
     case "move": {
-      const order = [...prefs.order];
-      for (const id of change.shown) if (!order.includes(id)) order.push(id);
-      const without = order.filter((id) => id !== change.botId);
-      const at = change.before === null ? -1 : without.indexOf(change.before);
-      without.splice(at === -1 ? without.length : at, 0, change.botId);
-      return parseSidebar({ ...prefs, order: without });
+      // Pinned bots are ordered among themselves: a bot not pinned is not moved there.
+      if (change.pinned && !prefs.pins.includes(change.botId)) return prefs;
+      const next = movedIn(change.pinned ? prefs.pins : prefs.order, change);
+      return parseSidebar(change.pinned ? { ...prefs, pins: next } : { ...prefs, order: next });
     }
     case "section": {
+      if (change.fromSection !== undefined) {
+        const from = sectionName(change.fromSection);
+        if (!prefs.sections.some((s) => s.name === from && s.bots.includes(change.botId)))
+          throw new Error("The bot is no longer in that section.");
+      }
       const sections = prefs.sections.map((section) => ({
         name: section.name,
         bots: without(section.bots, change.botId),
@@ -192,6 +243,7 @@ export function applySidebarChange(prefs: SidebarPrefs, change: SidebarChange): 
         const existing = sections.find((section) => section.name === name);
         if (existing) existing.bots.push(change.botId);
         else {
+          if (change.requireExisting) throw new Error("That section no longer exists.");
           if (sections.filter((section) => section.bots.length > 0).length >= MAX_SIDEBAR_SECTIONS)
             throw new Error(`There can be at most ${MAX_SIDEBAR_SECTIONS} sections.`);
           sections.push({ name, bots: [change.botId] });
