@@ -199,6 +199,17 @@ describe("F-627 F-265 the job a file carries, untrusted", () => {
     );
   });
 
+  it("F-265 a job written as null refuses the whole file; without the field, or empty, the file has none", () => {
+    expect(reason(withJob(null))).toBe("Its job is empty, not text.");
+    // An older file leaves the field out, and an empty job is none, as before.
+    const older = readBotFile(bytesOf(good()));
+    expect(older.ok && older.file.job).toBeNull();
+    for (const empty of ["", "  "]) {
+      const read = readBotFile(bytesOf(withJob(empty)));
+      expect(read.ok && read.file.job).toBeNull();
+    }
+  });
+
   it("F-265 the file refuses exactly the characters a job never keeps", () => {
     for (let code = 0; code <= 0x2100; code += 1) {
       const ch = String.fromCodePoint(code);
