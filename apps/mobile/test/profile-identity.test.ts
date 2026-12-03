@@ -16,8 +16,10 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import { creaturePng } from "./fixtures/creature-png.ts";
 import type * as Picker from "../src/components/CreaturePicker.tsx";
+import { BotProfile } from "../src/screens/BotProfile.tsx";
 import { ProfileIdentity } from "../src/components/ProfileIdentity.tsx";
-import type { ProfilePictureSave } from "../src/runtime.ts";
+import type * as MobileRuntime from "../src/runtime.ts";
+import { eraseLocalGateway, type ProfilePictureSave } from "../src/runtime.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
 const { capture, runtime, dimensions } = vi.hoisted(() => ({
@@ -29,19 +31,32 @@ vi.mock("react-native", () => ({
   View: "View",
   Text: "Text",
   Modal: "Modal",
+  RefreshControl: "RefreshControl",
   TextInput: "TextInput",
   Pressable: "Pressable",
   ScrollView: "ScrollView",
   useWindowDimensions: () => dimensions,
 }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("../src/components/Top.tsx", () => ({ BackButton: "BackButton" }));
+vi.mock("../src/components/SwipeBack.tsx", () => ({
+  BackLayer: "BackLayer",
+  SwipeBack: "SwipeBack",
+}));
+vi.mock("../src/components/BotJob.tsx", () => ({ BotJob: "BotJob" }));
+vi.mock("../src/screens/Usage.tsx", () => ({ Usage: "Usage" }));
+vi.mock("../src/components/icons.tsx", () => ({ ChevronIcon: "ChevronIcon" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/Creature.tsx", () => ({ Creature: "Creature" }));
 vi.mock("../src/components/CreaturePicker.tsx", async (load) => ({
   ...(await load<typeof Picker>()),
   capturePicture: capture,
 }));
-vi.mock("../src/runtime.ts", () => ({ useRuntime: runtime }));
+vi.mock("../src/host/index.ts", () => ({}));
+vi.mock("../src/runtime.ts", async (load) => ({
+  ...(await load<typeof MobileRuntime>()),
+  useRuntime: runtime,
+}));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const shown = { gatewayId: "gateway", target: 1, connectedAt: 12 };
@@ -52,7 +67,7 @@ afterEach(async () => {
   dimensions.fontScale = 1;
 });
 
-async function profile(avatarUrl: string | null = null) {
+async function profile(avatarUrl: string | null = null, throughScreen = false) {
   const bot: Bot = {
     id: "meadow",
     name: "Meadow",
@@ -70,24 +85,41 @@ async function profile(avatarUrl: string | null = null) {
   };
   const send = vi.fn<(command: BridgeCommand) => Promise<unknown>>();
   const refreshProfileBot = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+  const profilePictures = createStore<readonly ProfilePictureSave[]>([]);
   runtime.mockReturnValue({
-    profilePictures: createStore<readonly ProfilePictureSave[]>([]),
+    profilePictures,
     client: { store: { get: () => state }, refreshProfileBot },
     send,
+    redactExcerpt: (s: string) => s,
     redact: (s: string) => s.replaceAll("sensitive", "•••"),
   });
   capture.mockReset().mockResolvedValue(creaturePng);
-  const render = (listed: Bot, admin: boolean) =>
+  const otherProfileReads = new Promise<never>(() => {});
+  const render = (listed: Bot, admin: boolean, stamp = shown) =>
     createElement(
       ThemeContext.Provider,
       { value: themeFor("dark") },
-      createElement(ProfileIdentity, {
-        key: admin ? listed.id : "readonly",
-        bot: listed,
-        name: listed.name,
-        label: listed.theme,
-        shown: admin ? shown : null,
-      }),
+      throughScreen
+        ? createElement(BotProfile, {
+            bot: listed,
+            stamp: { target, gatewayId },
+            state,
+            reader: () => otherProfileReads,
+            visible: true,
+            left: 0,
+            preview: null,
+            onBack: vi.fn(),
+            onUsage: vi.fn(),
+            onFiles: vi.fn(),
+            onRoutines: vi.fn(),
+          })
+        : createElement(ProfileIdentity, {
+            key: admin ? listed.id : "readonly",
+            bot: listed,
+            name: listed.name,
+            label: listed.theme,
+            shown: admin ? stamp : null,
+          }),
     );
   await act(async () => {
     view = create(render(bot, true));
@@ -96,6 +128,7 @@ async function profile(avatarUrl: string | null = null) {
     view.root.find((n) => typeof n.type === "string" && n.props.testID === id);
   return {
     send,
+    profilePictures,
     refreshProfileBot,
     bot,
     host,
@@ -106,9 +139,77 @@ async function profile(avatarUrl: string | null = null) {
       state = { ...state, ...patch };
     },
     state: () => state,
-    show: (listed: Bot, admin = true) => act(async () => view.update(render(listed, admin))),
+    show: (listed: Bot, admin = true, stamp = shown) =>
+      act(async () => view.update(render(listed, admin, stamp))),
   };
 }
+
+it.each(["same picture", "changed picture", "admin lost", "different gateway"] as const)(
+  "F-037: a picture choice survives a profile reconnect and is checked before Save (%s)",
+  async (outcome) => {
+    const ui = await profile(null, true);
+    await ui.press("profile-change-picture");
+    await ui.press("creature-lantern");
+    await ui.press("creature-pink");
+    const oldSave = ui.host("profile-edit-save").props.onPress;
+    const before = ui.state();
+    ui.change({
+      connection: {
+        ...before.connection,
+        status: "reconnecting",
+        gatewayId: null,
+        canAdmin: false,
+      },
+      discovery: { ...before.discovery, botsRead: null },
+    });
+    await ui.show(ui.bot);
+    expect(ui.host("profile-edit-save").props.disabled).toBe(true);
+    await act(async () => oldSave({ nativeEvent: {} }));
+    expect(ui.send).not.toHaveBeenCalled();
+
+    const next = {
+      ...shown,
+      connectedAt: shown.connectedAt + 1,
+      gatewayId: outcome === "different gateway" ? "another" : gatewayId,
+    };
+    const listed =
+      outcome === "changed picture"
+        ? { ...ui.bot, avatarUrl: "https://example.org/new.png" }
+        : ui.bot;
+    ui.change({
+      connection: { ...before.connection, ...next, canAdmin: outcome !== "admin lost" },
+      discovery: { ...before.discovery, botsRead: shown },
+      bots: [listed],
+    });
+    await ui.show(listed);
+    if (outcome === "admin lost" || outcome === "different gateway") {
+      expect(view.root.findAllByProps({ testID: "profile-edit-save" })).toHaveLength(0);
+      ui.change(before);
+      await ui.show(ui.bot);
+      expect(view.root.findAllByProps({ testID: "profile-edit-save" })).toHaveLength(0);
+      expect(ui.send).not.toHaveBeenCalled();
+      return;
+    }
+    expect(ui.host("profile-edit-save").props.disabled).toBe(true);
+    ui.change({ discovery: { ...before.discovery, botsRead: next } });
+    await ui.show(listed);
+    expect(ui.host("creature-pink").props.accessibilityState.checked).toBe(true);
+    await act(async () => oldSave({ nativeEvent: {} }));
+    expect(ui.send).not.toHaveBeenCalled();
+    ui.send.mockResolvedValue({ confirmed: true });
+    await ui.press("profile-edit-save");
+    if (outcome === "changed picture") {
+      expect(ui.send).not.toHaveBeenCalled();
+      expect(ui.host("profile-edit-error").props.children).toContain("The picture changed.");
+    } else {
+      expect(ui.send).toHaveBeenCalledTimes(1);
+      const [cmd] = ui.send.mock.lastCall!;
+      if (cmd.type !== "setBotPicture") throw new Error("Expected a picture save");
+      expect(choiceFromPicture(cmd.avatar)).toMatchObject({ family: "lantern", color: "pink" });
+      expect(cmd.expected).toBeNull();
+    }
+  },
+);
 
 it.each([
   ["F-038", "profile-edit", "Edit profile", "Done"],
@@ -227,6 +328,31 @@ it("F-037: the picker opens on the saved outfit, keeps accessories through a fam
   expect(ui.text()).not.toContain("profile-edit-save");
 });
 
+it.each([
+  { original: null, expected: null },
+  {
+    original: "  https://example.org/pictures/café.png?color=blue%20sky  ",
+    expected: "c2e1cef44dfe9e7290755d592d8bfd88c9033bf9dee01718e63b91336236aeaa",
+  },
+])("F-037: Save names the trimmed original picture ($original)", async ({ original, expected }) => {
+  const ui = await profile(original);
+  await ui.press("profile-change-picture");
+  await ui.press("creature-lantern");
+  ui.send.mockResolvedValueOnce({ confirmed: true });
+  await ui.press("profile-edit-save");
+  expect(ui.send.mock.calls).toEqual([
+    [
+      {
+        type: "setBotPicture",
+        botId: ui.bot.id,
+        avatar: expect.any(String),
+        expected,
+        stamp: { gatewayId, target },
+      },
+    ],
+  ]);
+});
+
 it("F-037: checking an unconfirmed save preserves another admin's newer picture while the phone still shows the old one", async () => {
   const ui = await profile();
   let gatewayPicture = ui.bot.avatarUrl;
@@ -325,6 +451,48 @@ it("F-037: a remounted profile keeps an outstanding save through a lost reply, c
   expect(ui.send).toHaveBeenCalledTimes(1);
   expect(capture).toHaveBeenCalledTimes(1);
   expect(ui.text()).not.toContain("profile-edit-save");
+});
+
+it("F-037: a late reply to a forgotten gateway's save leaves the re-paired editor on its accepted picture", async () => {
+  const ui = await profile();
+  const oldReply = Promise.withResolvers<never>();
+  ui.send.mockReturnValueOnce(oldReply.promise);
+  await ui.press("profile-change-picture");
+  await ui.press("creature-lantern");
+  await ui.press("profile-edit-save");
+  expect(ui.profilePictures.get()).toHaveLength(1);
+  await ui.show(ui.bot, false);
+  await eraseLocalGateway(gatewayId, {
+    profilePictures: ui.profilePictures,
+    drafts: { forgetGateway: vi.fn() },
+    attached: { forgetGateway: vi.fn() },
+    questions: { forgetGateway: vi.fn() },
+    arrangements: { forget: vi.fn() },
+    reads: { forget: vi.fn() },
+  });
+  const paired = { ...shown, target: target + 1, connectedAt: shown.connectedAt + 1 };
+  ui.change({
+    connection: { ...ui.state().connection, ...paired },
+    discovery: { ...ui.state().discovery, botsRead: paired },
+  });
+  await ui.show(ui.bot, true, paired);
+  await ui.press("profile-change-picture");
+  await ui.press("creature-shellfolk");
+  await ui.press("creature-shell-turret");
+  ui.send.mockResolvedValueOnce({ confirmed: true });
+  await ui.press("profile-edit-save");
+  const [accepted] = ui.send.mock.lastCall!;
+  if (accepted.type !== "setBotPicture") throw new Error("Expected a picture save");
+  expect(accepted.stamp).toEqual({ gatewayId, target: paired.target });
+  const saved = { ...ui.bot, avatarUrl: accepted.avatar };
+  ui.change({ bots: [saved] });
+  await ui.show(saved, true, paired);
+  await act(async () => oldReply.reject(new Error("Reply lost.")));
+  await ui.press("profile-change-picture");
+  expect(ui.host("creature-shell-turret").props.accessibilityState.checked).toBe(true);
+  expect(ui.host("profile-edit-save").props.disabled).toBe(true);
+  expect(ui.profilePictures.get()).toEqual([]);
+  expect(ui.send).toHaveBeenCalledTimes(2);
 });
 
 it("F-037: a superseded picture check keeps an initial save from writing and an unconfirmed save in check-only mode", async () => {

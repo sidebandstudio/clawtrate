@@ -3646,6 +3646,7 @@ export type RelayFrame = {
   type?: string;
   id?: string;
   method?: string;
+  params?: Record<string, unknown>;
   ok?: boolean;
   payload?: Record<string, unknown>;
   error?: unknown;
@@ -3660,13 +3661,13 @@ export type RelayFrame = {
 export async function relay(
   upstream: string,
   hooks: {
-    fromPhone?: (frame: RelayFrame) => RelayFrame | null;
+    fromPhone?: (frame: RelayFrame) => RelayFrame | null | Promise<RelayFrame | null>;
     /** Return false to hold this frame and forward it later, in wire order. */
     fromGateway?: (
       frame: RelayFrame,
       method: string | undefined,
       forward: () => void,
-    ) => void | false;
+    ) => void | false | Promise<void | false>;
   },
 ): Promise<{ url: string; drop: () => void; close: () => Promise<void> }> {
   const sockets = new Set<WebSocket>();
@@ -3683,27 +3684,25 @@ export async function relay(
     gateway.on("error", () => phone.close());
     phone.on("close", () => gateway.terminate());
     phone.on("error", () => gateway.terminate());
-    phone.on("message", (data) => {
+    phone.on("message", async (data) => {
       const frame = JSON.parse(String(data)) as RelayFrame;
-      const answer = hooks.fromPhone?.(frame) ?? null;
-      if (answer) return phone.send(JSON.stringify(answer));
+      const answer = await hooks.fromPhone?.(frame);
+      if (answer) {
+        if (phone.readyState === WebSocket.OPEN) phone.send(JSON.stringify(answer));
+        return;
+      }
       if (frame.type === "req" && frame.id && frame.method) methods.set(frame.id, frame.method);
       if (gateway.readyState === WebSocket.OPEN) gateway.send(String(data));
-      else gateway.once("open", () => gateway.send(String(data)));
+      else if (gateway.readyState === WebSocket.CONNECTING)
+        gateway.once("open", () => gateway.send(String(data)));
     });
-    gateway.on("message", (data) => {
+    gateway.on("message", async (data) => {
       const frame = JSON.parse(String(data)) as RelayFrame;
       const forward = () => {
         if (phone.readyState === WebSocket.OPEN) phone.send(JSON.stringify(frame));
       };
-      if (
-        hooks.fromGateway?.(
-          frame,
-          frame.id === undefined ? undefined : methods.get(frame.id),
-          forward,
-        ) !== false
-      )
-        forward();
+      const method = frame.id === undefined ? undefined : methods.get(frame.id);
+      if ((await hooks.fromGateway?.(frame, method, forward)) !== false) forward();
     });
   });
   const port = (server.address() as { port: number }).port;

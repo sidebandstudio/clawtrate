@@ -329,6 +329,8 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
             "apps/mobile/build/maestro/logs/provider.log",
             "apps/mobile/build/maestro/logs/ordinary/gateway.log",
             "apps/mobile/build/maestro/logs/ordinary/provider.log",
+            "apps/mobile/build/maestro/logs/profile/gateway.log",
+            "apps/mobile/build/maestro/logs/profile/provider.log",
             "",
           ].join("\n"),
           "include-hidden-files": true,
