@@ -637,7 +637,9 @@ it("F-040 F-211 F-242 F-361: renders partial reads, opens documents, refreshes a
 
 it("F-043: a mounted profile offers only the shown model's levels, guards old presses and rereads the effort", async () => {
   const { gateway, client, open } = fixture(true);
-  const entry = { model: "demo/one", thinkingDefault: "low" };
+  const boundModel = "demo/one@demo:work";
+  const entry = { model: boundModel, thinkingDefault: "low" };
+  // agents.list reports demo/one; only config.get includes the shared account.
   gateway.handlers["config.get"] = () => ({
     hash: "revision",
     config: { agents: { entries: { pip: entry } } },
@@ -717,9 +719,11 @@ it("F-043: a mounted profile offers only the shown model's levels, guards old pr
       expect(send.mock.calls.filter(([c]) => c.type === "setBotEffort")).toEqual([]);
     }
     await draw();
-    expect(gateway.calls("models.list")).toContainEqual(
-      expect.objectContaining({ agentId: "pip", provider: "demo" }),
-    );
+    expect(gateway.calls("models.list")).toContainEqual({
+      agentId: "pip",
+      provider: "demo",
+      includeDetails: true,
+    });
     await press(change()[0]!);
     const reads = gateway.calls("config.get").length;
     // An acknowledged write alone doesn't establish the displayed value.
@@ -748,7 +752,7 @@ it("F-043: a mounted profile offers only the shown model's levels, guards old pr
     };
     await press(choices()[1]!);
     expect(hosts("profile-effort-value")[0]!.props.children).toBe("High");
-    expect(entry.model).toBe("demo/one");
+    expect(entry.model).toBe(boundModel);
     await act(async () => view!.unmount());
     view = undefined;
     await draw();
@@ -766,7 +770,7 @@ it("F-043: a mounted profile offers only the shown model's levels, guards old pr
       await draw();
     };
     gateway.handlers["config.get"] = () => ({
-      config: { agents: { entries: { pip: { model: "demo/one" } } } },
+      config: { agents: { entries: { pip: { model: boundModel } } } },
     });
     await reopen();
     expect(hosts("profile-effort-value")[0]!.props.children).toBe("Not reported");
@@ -784,7 +788,7 @@ it("F-043: a mounted profile offers only the shown model's levels, guards old pr
       expect(change()).toHaveLength(0);
     }
     gateway.handlers["config.get"] = () => ({
-      config: { agents: { defaults: { model: "demo/one", thinkingDefault: "medium" } } },
+      config: { agents: { defaults: { model: boundModel, thinkingDefault: "medium" } } },
     });
     const catalogs = gateway.calls("models.list").length;
     await reopen();

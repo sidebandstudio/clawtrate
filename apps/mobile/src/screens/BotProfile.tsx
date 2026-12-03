@@ -1,6 +1,7 @@
 import {
   INSTRUCTION_FILES,
   ROOT_MEMORY,
+  formatModelRef,
   parseModelRef,
   sameStamp,
   type Bot,
@@ -303,13 +304,18 @@ export function BotProfile({
     visible && detail === null && scope !== null && state.connection.canAdmin
       ? botListStamp(state.connection, state.discovery)
       : null;
-  const effortModel =
-    settings.status === "ready" &&
-    settings.value.hasOwnModel &&
-    !settings.value.model.cut &&
-    !bot.cut?.includes("model") &&
-    (!bot.model || bot.model === settings.value.model.text)
+  const configuredModel =
+    settings.status === "ready" && settings.value.hasOwnModel && !settings.value.model.cut
       ? parseModelRef(settings.value.model.text)
+      : null;
+  // agents.list can omit the account suffix config.get keeps for the same model.
+  const effortModel =
+    configuredModel &&
+    !bot.cut?.includes("model") &&
+    (!bot.model ||
+      bot.model === formatModelRef(configuredModel) ||
+      bot.model === `${configuredModel.provider}/${configuredModel.model}`)
+      ? configuredModel
       : null;
   const renameWarning = state.botNames?.find(
     (line) =>

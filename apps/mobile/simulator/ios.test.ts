@@ -25,6 +25,7 @@ import {
   figureOf,
   rangeFor,
   rangeParams,
+  readModelConfig,
   INBOUND_MEDIA_ROUTE,
   INTERACTIVE_SCOPES,
   pictureWithChoice,
@@ -4079,24 +4080,56 @@ describe("the iOS app", () => {
     },
   );
 
-  it("F-043: on iPhone, only an admin changes a bot's effort and its profile reads it back", async () => {
+  it("F-043: on iPhone, only an admin changes a bot's effort and its profile reads it back", async ({
+    annotate,
+  }) => {
     const name = "Laurel";
-    const { agentId } = await gatewayCall<{ agentId: string }>("agents.create", {
+    const account = "scripted:effort";
+    const boundModel = `scripted/dev-1@${account}`;
+    const admin = await operator("Clawtrate effort check", ["operator.admin"]);
+    onTestFinished(() => admin.close());
+    // A shared account on this job's scripted provider. Only the named fixture gets a key.
+    const saved = openInstance(env.instance).runner.runSync(
+      [
+        "models",
+        "auth",
+        "paste-api-key",
+        "--provider",
+        "scripted",
+        "--profile-id",
+        account,
+        "--agent",
+        "main",
+      ],
+      { input: "scripted-dev-provider\n" },
+    );
+    expect(saved.status, "saved the shared fixture account").toBe(0);
+    onTestFinished(() =>
+      admin
+        .request("models.authLogout", {
+          provider: "scripted",
+          profileIds: [account],
+          agentId: "main",
+        })
+        .then(() => {}),
+    );
+    const { agentId } = await admin.request<{ agentId: string }>("agents.create", {
       name,
       workspace: workspaceFor("profile-laurel"),
-      model: "scripted/dev-1",
+      model: boundModel,
     });
     onTestFinished(() =>
-      gatewayCall("agents.delete", { agentId, deleteFiles: true }).then(() => {}),
+      admin.request("agents.delete", { agentId, deleteFiles: true }).then(() => {}),
     );
     const config = () =>
-      gatewayCall<{
+      admin.request<{
         config: {
           agents: { entries: Record<string, { model: unknown; thinkingDefault?: string }> };
         };
       }>("config.get", {});
     const before = (await config()).config.agents.entries[agentId]!;
-    const catalog = await gatewayCall<{
+    expect(readModelConfig(before.model).primary).toBe(boundModel);
+    const catalog = await admin.request<{
       models: { provider: string; id: string; thinkingLevels?: (string | { id: string })[] }[];
     }>("models.list", { agentId, provider: "scripted", includeDetails: true });
     const model = catalog.models.find((row) => row.provider === "scripted" && row.id === "dev-1");
@@ -4146,6 +4179,11 @@ describe("the iOS app", () => {
       await steps("effort-changed", [tap(high), scrollTo(value("High"), "UP", 120_000)]);
       const after = (await config()).config.agents.entries[agentId];
       expect(after).toEqual({ ...before, thinkingDefault: "high" });
+      expect(readModelConfig(after?.model).primary).toBe(boundModel);
+      await annotate(
+        `Gateway model before and after: ${boundModel}. Confirmed effort: high.`,
+        "notice",
+      );
       expect(writes).toEqual([{ agents: { entries: { [agentId]: { thinkingDefault: "high" } } } }]);
       await steps("effort-reopened", [
         tap({ id: "back", text: lit("Back to Laurel's tasks") }),
