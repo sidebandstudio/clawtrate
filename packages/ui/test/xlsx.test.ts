@@ -227,7 +227,7 @@ describe("a spreadsheet, bounded", () => {
 
   // Two rows, the first and one far below it: only how each row tag spells its number changes.
   const sparse = (far: number, spell: (n: number) => string) =>
-    `<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row ${spell(1)}><c r="A1"><v>1</v></c></row><row ${spell(far)}><c r="A${far}"><v>${far}</v></c></row></sheetData></worksheet>`;
+    `<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:x14ac="http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac"><sheetData><row ${spell(1)}><c r="A1"><v>1</v></c></row><row ${spell(far)}><c r="A${far}"><v>${far}</v></c></row></sheetData></worksheet>`;
 
   it("F-651: a row's number reads the same in either quote and with spaces around its `=`, so a row far below is drawn and counted", async () => {
     const spellings = [
@@ -263,7 +263,9 @@ describe("a spreadsheet, bounded", () => {
   });
 
   it("F-651: a row's number is never taken from another attribute, its name or its value, and stays within a sheet's rows", async () => {
-    const xml = sparse(2, (n) => (n === 1 ? `r='1' note='r="700"'` : `x:r="700" r='2'`));
+    // An r in an extension's namespace, and one inside an extension attribute's value.
+    const tags = [`r='1' x14ac:note='r="700"'`, `x14ac:r="700" r='2'`];
+    const xml = sparse(2, (n) => tags[n - 1]!);
     expect(sheetHead(xml).lastRow).toBe(2);
     const table = (await one(xml)).sheets[0]!.table;
     expect(table.rows).toEqual([["1"], ["2"]]);
