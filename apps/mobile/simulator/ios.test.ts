@@ -3922,10 +3922,20 @@ describe("the iOS app", () => {
         ]);
         await shoot("profile-name-editor");
         await checkLargeHeader("profile-name-editor-largest");
-        await steps("profile-rename", [
-          tap({ id: "profile-edit-save", text: "Done" }),
-          waitFor({ id: "profile-name", text: renamed }, 60_000),
-        ]);
+        await steps("profile-submit-name", [tap({ id: "profile-edit-save", text: "Done" })]);
+        // Check what the plugin-enabled gateway stored before timing the phone's refresh.
+        await until(
+          `agents.list shows the renamed bot ${renamed}`,
+          async () => {
+            const { agents } = await gatewayCall<{
+              agents: Array<{ id: string; name?: string; identity?: { name?: string } }>;
+            }>("agents.list", {});
+            const row = agents.find((agent) => agent.id === agentId);
+            return (row?.identity?.name ?? row?.name) === renamed;
+          },
+          120_000,
+        );
+        await steps("profile-rename", [waitFor({ id: "profile-name", text: renamed }, 60_000)]);
         textSize("large");
         await steps("profile-change-shape", [
           tap({ id: "profile-change-picture" }),
