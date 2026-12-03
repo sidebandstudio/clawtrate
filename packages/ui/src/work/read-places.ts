@@ -144,8 +144,12 @@ export function keptPlayed(where: PlaceWhere, version: string): number | null {
   return place?.version === version ? (place.played ?? null) : null;
 }
 
-/** Keep where a recording was paused or closed, for the content the place was kept for only. */
+/**
+ * Keep where a recording was paused or closed, for the content the place was kept for only. A
+ * player that closes once the memory is another gateway's keeps nothing, and empties nothing.
+ */
 export function keepPlayed(where: PlaceWhere, version: string, played: number) {
+  if (!sameGateway(keptOn, where.gateway)) return;
   const files = taskOf(where.gateway, where.taskKey, false)?.files;
   const place = files?.get(where.fileKey);
   if (!files || place?.version !== version) return;

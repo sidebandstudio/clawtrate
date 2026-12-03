@@ -26,6 +26,7 @@ import {
   countWords,
   folded,
   foldWords,
+  swapped,
   visibleText,
   type Comparison,
   type Part,
@@ -134,15 +135,7 @@ export function ReaderCompare({
   const swap = () =>
     setStage((now) =>
       now.kind === "shown"
-        ? {
-            kind: "shown",
-            first: now.second,
-            second: now.first,
-            result:
-              now.result.status === "too-long"
-                ? now.result
-                : compareTexts(now.second.text, now.first.text),
-          }
+        ? { kind: "shown", first: now.second, second: now.first, result: swapped(now.result) }
         : now,
     );
 
