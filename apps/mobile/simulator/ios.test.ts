@@ -6262,7 +6262,9 @@ describe("the iOS app", () => {
 
   it("F-423 F-090 F-429: an exposed thought opens above its iPhone reply", async () => {
     const { key } = await gatewayTask("otto", "Reasoning check");
-    onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
+    onTestFinished(() =>
+      gatewayCall("sessions.delete", { key, deleteTranscript: true }).then(() => {}),
+    );
     // Only the check's synthetic session is configured to expose reasoning.
     await gatewayCall("sessions.patch", { key, reasoningLevel: "on" });
     const front = await protectedFront(Number(new URL(gateway).port));
@@ -6275,27 +6277,38 @@ describe("the iOS app", () => {
       tap({ id: `task-${lit(key)}` }),
       waitFor({ id: "composer-field" }, 60_000),
     ]);
-    await answered("thought-send", key, [
+    const thinking = "This will take a while, so I will stream it slowly.";
+    await steps("thought-send", [
       typeInto("composer-field", "#slow 1"),
       waitFor({ id: "send" }),
       tap({ id: "send" }),
-      waitFor({ text: lit("Done.") }, 120_000),
+      { swipe: { start: "50%,35%", end: "50%,70%", duration: 450 } },
+    ]);
+    const reader = await operator("Thought check", ["operator.read"]);
+    onTestFinished(() => reader.close());
+    const answer = await until(
+      "the scripted reply in this task's gateway history",
+      async () => {
+        const { messages } = await reader.request<{
+          messages: Array<{ role: string; content?: Array<{ type: string; text?: string }> }>;
+        }>("chat.history", { sessionKey: key, limit: 10 });
+        return messages.find(
+          (row) =>
+            row.role === "assistant" &&
+            Array.isArray(row.content) &&
+            row.content.some((block) => block.type === "text" && block.text?.endsWith("Done.")),
+        );
+      },
+      360_000,
+    );
+    expect(answer.content).toEqual(
+      expect.arrayContaining([expect.objectContaining({ type: "thinking", thinking })]),
+    );
+    await answered("thought-reply", key, [
+      waitFor({ id: "turn-bot" }, 120_000),
       waitGone({ id: "running" }, 90_000),
       still,
     ]);
-    const history = await gatewayCall<{ messages: { role: string; content: unknown }[] }>(
-      "chat.history",
-      { sessionKey: key },
-    );
-    const answer = history.messages.find((message) => message.role === "assistant");
-    expect(answer?.content).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          type: "thinking",
-          thinking: "This will take a while, so I will stream it slowly.",
-        }),
-      ]),
-    );
     await shoot("thought-before");
     await steps("thought-closed", [see({ id: "thought-line", text: "Thought for .*" })]);
   });
