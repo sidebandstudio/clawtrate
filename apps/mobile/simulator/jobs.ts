@@ -316,11 +316,16 @@ export function checkPattern(start: string, titles: readonly string[], follows =
 }
 
 /** The checks' titles as Vitest collects them here for this device form, running none of them. */
-function titles(): string[] {
+export function selectedTitles(args: readonly string[] = [], env = process.env): string[] {
   const listing = execFileSync(
     join(import.meta.dirname, "../../../node_modules/.bin/vitest"),
-    ["list", "--json", "--staticParse=false", "--root", import.meta.dirname],
-    { cwd: import.meta.dirname, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+    ["list", "--root", import.meta.dirname, ...args, "--json", "--staticParse=false"],
+    {
+      cwd: join(import.meta.dirname, "../../.."),
+      env,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    },
   );
   const block = `${SUITE} > `;
   return (JSON.parse(listing) as { name: string }[])
@@ -334,7 +339,7 @@ if (import.meta.main) {
   else if (first !== "check") console.log(jobPattern(Number(first)));
   else
     try {
-      console.log(checkPattern(start ?? "", titles()));
+      console.log(checkPattern(start ?? "", selectedTitles()));
     } catch (error) {
       console.error(error instanceof Error ? error.message : error);
       process.exitCode = 1;

@@ -4,8 +4,9 @@
 // recorded them (OpenClaw 2026.10.6).
 
 import { describe, expect, it } from "vitest";
+import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
 import { toBase64 } from "../src/bytes.ts";
-import { ClawtrateClient } from "../src/client.ts";
+import { ClawtrateClient, CONNECTION_CHANGED } from "../src/client.ts";
 import { FileTransfers } from "../src/files.ts";
 import type { HttpFetch, HttpResponseLike } from "../src/host.ts";
 import { mapHistory } from "../src/mapping.ts";
@@ -16,7 +17,7 @@ import {
   type ChatPictureContext,
 } from "../src/pictures.ts";
 import { INTERACTIVE_SCOPES } from "../src/scopes.ts";
-import { FAST, grantingGateway, KEY, URL_A, URL_B } from "./client-harness.ts";
+import { FAST, grantingGateway, identifiedGateway, KEY, URL_A, URL_B } from "./client-harness.ts";
 import { memoryStorage, testHost, tokenKey, until } from "./fake-gateway.ts";
 
 const TASK = "tool:image_generate:9b21401e-321f-48bb-a101-c2db7c0d78e9";
@@ -520,8 +521,7 @@ describe("F-535: the download path either OpenClaw issues", () => {
 });
 
 describe("F-535: the client", () => {
-  async function open(fetch: HttpFetch) {
-    const gateway = grantingGateway();
+  async function open(fetch: HttpFetch, gateway = grantingGateway()) {
     let history = rows().slice(0, 3);
     gateway.handlers["chat.history"] = () => ({ messages: history });
     gateway.handlers["artifacts.download"] = () => ({
@@ -608,6 +608,44 @@ describe("F-535: the client", () => {
     });
     expect(gateway.calls("artifacts.download")).toHaveLength(4);
     client.stop();
+  });
+
+  it("F-535: the bridge checks a picture's history stamp again when a download slot opens", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { client, gateway } = await open(async () => {
+      await held;
+      return png();
+    }, identifiedGateway("gateway-test"));
+    const viewer = createBridgeSession(client);
+    const busy = Array.from({ length: 4 }, () => client.readChatPicture(KEY, ARTIFACT));
+    try {
+      await viewer.apply({ type: "openSession", key: KEY });
+      await until(() => gateway.calls("artifacts.download").length === 4);
+      const stamp = { gatewayId: "gateway-test", target: client.state.connection.target };
+      const command = { type: "readChatPicture", key: KEY, artifactId: ARTIFACT, stamp } as const;
+      expect(parseBridgeCommand(command)).toEqual(command);
+      expect(() => parseBridgeCommand({ ...command, stamp: { gatewayId: 7 } })).toThrow();
+      expect(
+        await viewer.apply({ ...command, stamp: { ...stamp, gatewayId: null } }),
+      ).toMatchObject({ status: "failed" });
+      const waiting = viewer.apply(command);
+      // Keep the same connection and change the target after the first identity check.
+      await new Promise<void>((resolve) => setTimeout(resolve, 150));
+      (client as unknown as { target: number }).target++;
+      release();
+      expect(await waiting).toMatchObject({ status: "failed", message: CONNECTION_CHANGED });
+      expect(gateway.calls("artifacts.download")).toHaveLength(4);
+      (client as unknown as { target: number }).target = stamp.target;
+      expect(await viewer.apply(command)).toMatchObject({ status: "content" });
+      expect(gateway.calls("artifacts.download")).toHaveLength(5);
+    } finally {
+      release();
+      await Promise.allSettled(busy);
+      client.stop();
+    }
   });
 
   it("F-535: a picture whose viewer went away while it was read leaves no transfer behind", async () => {

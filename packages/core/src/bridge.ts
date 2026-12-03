@@ -363,7 +363,7 @@ export type BridgeCommand =
   /** The checkout's patch for one of a task's files. */
   | { type: "readCheckoutDiff"; key: string; path: string }
   /** A picture the bot handed over in the task, by the id its message gave (`ChatPictureRead`). */
-  | { type: "readChatPicture"; key: string; artifactId: string }
+  | { type: "readChatPicture"; key: string; artifactId: string; stamp?: GatewayStamp }
   /** A file that isn't a picture the bot handed over, by the id its message gave (`ChatFileRead`). */
   | {
       type: "readChatFile";
@@ -2539,6 +2539,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "readChatPicture",
         key: sessionKey(command.key),
         artifactId: id(command.artifactId, "picture id"),
+        ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
       };
     case "readChatFile":
       return {
@@ -3634,6 +3635,7 @@ class ViewerSession implements BridgeSession {
           this.mine(command.key),
           command.artifactId,
           this.fileOptions(command.key),
+          command.stamp,
         );
       case "readChatFile":
         return client.readChatFile(

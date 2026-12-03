@@ -2,7 +2,7 @@
 import { toBase64, type ChatPicture } from "@clawtrate/core";
 import { useEffect, useState } from "react";
 import { Image, Pressable, View } from "react-native";
-import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { screenStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { pictureRatio } from "../presentation/sent-files.ts";
 import { useRuntime } from "../runtime.ts";
 import { collectPicture } from "../sent-pictures.ts";
@@ -49,25 +49,32 @@ function VisiblePicture({
   const { client, send, redact } = useRuntime();
   const [result, setResult] = useState<Read | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [decoded, setDecoded] = useState(false);
   const [open, setOpen] = useState(false);
   const { artifactId } = picture;
   const { target, gatewayId, connectedAt } = drawnOn;
   useEffect(() => {
     let visible = true;
-    const current = () => {
-      const connection = client.store.get().connection;
-      return (
-        visible &&
-        connection.status === "connected" &&
-        connection.target === target &&
-        connection.connectedAt === connectedAt &&
-        (gatewayId === null || connection.gatewayId === gatewayId)
-      );
-    };
     const load = async (): Promise<Read> => {
       if (!canLoad) return { error: "This connection can't load pictures from the gateway." };
-      if (!current()) return { error: "The connection changed. Open the task again." };
-      const read = await send({ type: "readChatPicture", key: taskKey, artifactId });
+      const stamp = await screenStamp(
+        { getState: client.store.get, subscribe: client.store.subscribe },
+        { target, gatewayId, connectedAt },
+      );
+      const current = () => {
+        const connection = client.store.get().connection;
+        return (
+          visible &&
+          stamp.gatewayId !== null &&
+          connection.status === "connected" &&
+          connection.gatewayId === stamp.gatewayId &&
+          connection.target === stamp.target &&
+          connection.connectedAt === connectedAt
+        );
+      };
+      if (!current())
+        return { error: "The gateway connection couldn't be confirmed. Open the task again." };
+      const read = await send({ type: "readChatPicture", key: taskKey, artifactId, stamp });
       if (read.status !== "content") return { error: read.message };
       const bytes = await collectPicture(send, read.transfer, read.bytes, () => !current());
       return bytes && current()
@@ -101,6 +108,8 @@ function VisiblePicture({
           label="Try again"
           testID="bot-picture-retry"
           onPress={() => {
+            setDecoded(false);
+            setOpen(false);
             setResult(null);
             setAttempt((n) => n + 1);
           }}
@@ -119,7 +128,9 @@ function VisiblePicture({
   return (
     <>
       <Pressable
-        testID="bot-picture"
+        testID={decoded ? "bot-picture" : "bot-picture-loading"}
+        disabled={!decoded}
+        accessibilityState={{ busy: !decoded, disabled: !decoded }}
         accessibilityRole="imagebutton"
         accessibilityLabel={alt}
         accessibilityHint="Opens it larger"
@@ -133,6 +144,7 @@ function VisiblePicture({
           onLoad={({ nativeEvent: { source } }) => {
             if (source.width > 0 && source.height > 0)
               onSize({ width: source.width, height: source.height });
+            setDecoded(true);
           }}
           onError={() => setResult({ error: "This iPhone couldn't draw the picture." })}
         />

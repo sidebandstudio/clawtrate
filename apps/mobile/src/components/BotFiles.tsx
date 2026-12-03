@@ -280,7 +280,14 @@ export function BotFiles({
       {files.map((file, index) =>
         !fill && file.picture ? (
           <BotPicture
-            key={JSON.stringify([taskKey, drawnOn.target, drawnOn.connectedAt, file.artifactId])}
+            key={JSON.stringify([
+              taskKey,
+              drawnOn.target,
+              drawnOn.connectedAt,
+              drawnOn.gatewayId,
+              canLoad,
+              file.artifactId,
+            ])}
             taskKey={taskKey}
             picture={file.picture}
             drawnOn={drawnOn}

@@ -65,6 +65,7 @@ export async function checkPicture(
   bytes: Buffer,
   after?: string,
 ) {
+  // This id appears on native Image.onLoad, after the dimensions are known.
   await steps(name, [waitFor({ id: "bot-picture", text: lit(alt) })]);
   const at = await layout(caption);
   const images = at.get("bot-picture") ?? [];

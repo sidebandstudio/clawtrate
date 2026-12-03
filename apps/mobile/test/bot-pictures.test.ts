@@ -27,6 +27,7 @@ vi.mock("../src/components/icons.tsx", () => ({ CloseIcon: "CloseIcon", FileIcon
 
 const key = "agent:pip:picture";
 const stamp = { gatewayId: "gateway", target: 1, connectedAt: 20 };
+const expectedStamp = { gatewayId: stamp.gatewayId, target: stamp.target };
 const artifactId = "artifact_managed_image_2de197ca-510c-4299-bd7a-ded7fe92de0c";
 const data = creaturePng;
 const uri = `data:image/png;base64,${data}`;
@@ -54,20 +55,38 @@ afterEach(async () => {
   await act(async () => tree?.unmount());
   tree = undefined;
 });
-function phone(send: (command: BridgeCommand) => Promise<unknown>) {
-  const connection = { ...stamp, status: "connected" };
+function phone(
+  send: (command: BridgeCommand) => Promise<unknown>,
+  gatewayId: string | null = stamp.gatewayId,
+) {
+  const drawnOn = { ...stamp, gatewayId };
+  const connection = { ...drawnOn, status: "connected" };
+  const listeners = new Set<() => void>();
   runtime.mockReturnValue({
-    client: { store: { get: () => ({ connection }) } },
+    client: {
+      store: {
+        get: () => ({ connection }),
+        subscribe: (listener: () => void) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+      },
+    },
     send,
     redact: (s: string) => s.replaceAll("private words", "•••"),
   });
   return {
     connection,
+    identify: (id: string) =>
+      act(async () => {
+        connection.gatewayId = id;
+        for (const listener of listeners) listener();
+      }),
     show: (onScreen: boolean, canLoad = true, fill = false) =>
       act(async () => {
         const el = createElement(BotFiles, {
           taskKey: key,
-          drawnOn: stamp,
+          drawnOn,
           files,
           onScreen,
           canLoad,
@@ -95,14 +114,23 @@ it("F-535: the visible image-only message reads its id once, shows the failure, 
   expect(images()).toHaveLength(0);
   await act(async () => host("bot-picture-retry").props.onPress({ nativeEvent: {} }));
   expect(images().map((n) => n.props.source.uri)).toEqual([uri]);
+  expect(() => host("bot-picture")).toThrow();
+  expect(host("bot-picture-loading").props.accessibilityState.busy).toBe(true);
+  await act(async () =>
+    images()[0]!.props.onLoad({ nativeEvent: { source: { width: 800, height: 400 } } }),
+  );
   expect(host("bot-picture").props.accessibilityLabel).toBe("A picture the bot handed over");
-  expect(send.mock.calls).toEqual(Array(2).fill([{ type: "readChatPicture", key, artifactId }]));
+  expect(send.mock.calls).toEqual(
+    Array(2).fill([{ type: "readChatPicture", key, artifactId, stamp: expectedStamp }]),
+  );
   await act(async () => host("bot-picture").props.onPress({ nativeEvent: {} }));
   expect(images().map((n) => n.props.source.uri)).toEqual([uri, uri]);
   await act(async () => host("picture-viewer-close").props.onPress({ nativeEvent: {} }));
   await act(async () => images()[0]!.props.onError());
   expect(JSON.stringify(host("bot-picture-error").props.children)).toContain("couldn't draw");
-  expect(host("bot-picture-retry")).toBeDefined();
+  await act(async () => host("bot-picture-retry").props.onPress({ nativeEvent: {} }));
+  expect(images()).toHaveLength(1);
+  expect(() => host("bot-picture")).toThrow();
 });
 
 it("F-535: a picture from an old connection or an unprotected route asks for no bytes", async () => {
@@ -112,33 +140,65 @@ it("F-535: a picture from an old connection or an unprotected route asks for no 
   expect(JSON.stringify(host("bot-picture-error").props.children)).toContain("connection");
   app.connection.target++;
   await app.show(true);
-  expect(JSON.stringify(host("bot-picture-error").props.children)).toContain("connection changed");
+  expect(JSON.stringify(host("bot-picture-error").props.children)).toContain(
+    "connection couldn't be confirmed",
+  );
   expect(send).not.toHaveBeenCalled();
   expect(images()).toHaveLength(0);
 });
 
-it("F-535: leaving during a picture read releases its transfer before asking for another part", async () => {
-  let finish!: (value: unknown) => void;
-  const send = vi
-    .fn()
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    )
-    .mockResolvedValue(undefined);
-  const app = phone(send);
+it("F-535: waits for the history connection to identify itself before requesting a picture", async () => {
+  const send = vi.fn().mockResolvedValue(content);
+  const app = phone(send, null);
   await app.show(true);
-  expect(send).toHaveBeenCalledWith({ type: "readChatPicture", key, artifactId });
-  await app.show(false);
-  await act(async () => finish({ ...content, transfer: { id: "pending", chunks: 2, data } }));
+  expect(send).not.toHaveBeenCalled();
+  await app.identify(stamp.gatewayId);
   expect(send.mock.calls).toEqual([
-    [{ type: "readChatPicture", key, artifactId }],
-    [{ type: "releaseFile", id: "pending" }],
+    [{ type: "readChatPicture", key, artifactId, stamp: expectedStamp }],
   ]);
-  expect(images()).toHaveLength(0);
 });
+
+it("F-535: a later connection cannot supply the missing identity for a picture", async () => {
+  const send = vi.fn().mockResolvedValue(content);
+  const app = phone(send, null);
+  await app.show(true);
+  app.connection.connectedAt++;
+  await app.identify("another-gateway");
+  expect(send).not.toHaveBeenCalled();
+  expect(host("bot-picture-error")).toBeDefined();
+});
+
+it.each(["row leaves", "gateway changes"] as const)(
+  "F-535: releases the transfer before asking for another part when the %s",
+  async (change) => {
+    let finish!: (value: unknown) => void;
+    const send = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      )
+      .mockResolvedValue(undefined);
+    const app = phone(send);
+    await app.show(true);
+    expect(send).toHaveBeenCalledWith({
+      type: "readChatPicture",
+      key,
+      artifactId,
+      stamp: expectedStamp,
+    });
+    if (change === "row leaves") await app.show(false);
+    else await app.identify("replacement");
+    await act(async () => finish({ ...content, transfer: { id: "pending", chunks: 2, data } }));
+    expect(send.mock.calls).toEqual([
+      [{ type: "readChatPicture", key, artifactId, stamp: expectedStamp }],
+      [{ type: "releaseFile", id: "pending" }],
+    ]);
+    expect(images()).toHaveLength(0);
+  },
+);
 
 it("F-535: the same picture in the task's file list keeps its file preview and Save button", async () => {
   const send = vi.fn();

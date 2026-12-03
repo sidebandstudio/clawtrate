@@ -22,6 +22,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readDevConnection } from "../../desktop/src/host/runtime.ts";
+import { selectedTitles } from "../simulator/jobs.ts";
 import { saveDevLogs } from "../simulator/harness.ts";
 import { bootDevice, installApp, type SimctlRun } from "./boot.ts";
 import { APP_PATH, BUILD_DIR, BUNDLE_ID } from "./build.ts";
@@ -215,7 +216,7 @@ function clean(record: CheckRecord, env: NodeJS.ProcessEnv): boolean {
   return ok;
 }
 
-export async function main(): Promise<number> {
+export async function main(vitestArgs = process.argv.slice(2)): Promise<number> {
   if (!existsSync(APP_PATH))
     throw new Error(`There is no build at ${APP_PATH}. Run pnpm mobile:build first.`);
   const developerDir = findDeveloperDir();
@@ -292,16 +293,13 @@ export async function main(): Promise<number> {
     console.log(
       `Starting the development gateway instance ${record.instance} (it seeds its bots; a few minutes)…`,
     );
+    const form = choice.type === DUO ? "duo" : "phone";
+    const titles = selectedTitles(vitestArgs, { ...env, ...CHECKS_ENV, CLAWTRATE_IOS_FORM: form });
+    const pictureTools = titles.some((title) => title.startsWith("F-535:"))
+      ? ["--with-images", "--with-message-tool"]
+      : [];
     const start = () =>
-      devGateway(
-        "start",
-        "--instance",
-        record.instance,
-        "--run-id",
-        run,
-        "--with-images",
-        "--with-message-tool",
-      );
+      devGateway("start", "--instance", record.instance, "--run-id", run, ...pictureTools);
     let started = start();
     // These are the gateway health wait's two failures (startProblem in the dev tool).
     if (
@@ -324,7 +322,7 @@ export async function main(): Promise<number> {
     child = spawn(
       join(REPO, "node_modules/.bin/vitest"),
       // Anything after the command goes to Vitest: `pnpm mobile:check --bail=1`.
-      ["run", "--root", join(import.meta.dirname, "../simulator"), ...process.argv.slice(2)],
+      ["run", "--root", join(import.meta.dirname, "../simulator"), ...vitestArgs],
       {
         cwd: REPO,
         stdio: "inherit",
@@ -336,7 +334,7 @@ export async function main(): Promise<number> {
           JAVA_HOME: javaHome,
           CLAWTRATE_IOS_MAESTRO: maestro,
           CLAWTRATE_IOS_DEVICE: record.device,
-          CLAWTRATE_IOS_FORM: choice.type === DUO ? "duo" : "phone",
+          CLAWTRATE_IOS_FORM: form,
           CLAWTRATE_IOS_BUNDLE: BUNDLE_ID,
           CLAWTRATE_IOS_APP: APP_PATH,
           CLAWTRATE_IOS_INSTANCE: record.instance,
