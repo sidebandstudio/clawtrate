@@ -143,18 +143,19 @@ for (const [status, account, signIn, attempt] of [
       .poll(() => client!.state.bots.some((bot) => bot.id === botId), { timeout: 60_000 })
       .toBe(true);
     await scripted("/scripted/accounts/fail", { account, status });
-    const key = `agent:${botId}:main`;
+    // Sent by the operator, as another device would; the client reads the run from history.
+    const key = `agent:${botId}:help-${status}`;
+    const sent = await admin!.send(key, "#text");
+    const runId = String(sent.runId);
+    const end = await admin!.terminal(runId, 540_000);
+    expect(end.state).toBe("error");
     client!.openSession(key);
     await expect
-      .poll(() => client!.state.transcripts[key]?.status, { timeout: 60_000 })
-      .toBe("ready");
-    client!.sendMessage(key, "#text");
-    await expect
-      .poll(() => client!.state.transcripts[key]?.runs.find((run) => run.state === "failed")?.id, {
-        timeout: 540_000,
-      })
-      .toBeTruthy();
-    const runId = client!.state.transcripts[key]!.runs.find((run) => run.state === "failed")!.id;
+      .poll(
+        () => client!.state.transcripts[key]?.runs.find((run) => run.id === runId)?.state ?? "none",
+        { timeout: 60_000 },
+      )
+      .toBe("failed");
     const before = await requestCount();
     await client!.checkHelp({ botId, run: { key, runId } });
     expect(line("account")?.line).toBe("This bot has an account for its model.");

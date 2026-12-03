@@ -58,6 +58,8 @@ import {
   sameStamp,
   helpChecks,
   initialSetupState,
+  notRunCause,
+  type BotFacts,
   repairOutcome,
   type HelpRead,
   type SetupState,
@@ -1647,7 +1649,55 @@ export function createFixtureBridge(
             others: [],
           },
         };
-        const input = { connection: state.connection, origin, read, setup };
+        // The bot's failure it was opened from, read from this fixture's made-up state as the
+        // client reads its own (`ClawtrateClient.botFacts`).
+        const subject =
+          state.help?.subject ?? (command.type === "helpCheck" ? (command.subject ?? null) : null);
+        const run = subject?.run
+          ? state.transcripts[subject.run.key]?.runs.find((each) => each.id === subject.run!.runId)
+          : undefined;
+        const routine = subject?.routine
+          ? state.routines.routines.find((each) => each.id === subject.routine)
+          : undefined;
+        const bot: BotFacts | undefined = subject
+          ? {
+              botId: subject.botId,
+              accounts: state.accounts,
+              attempt:
+                subject.run && run
+                  ? {
+                      state:
+                        run.state === "completed" ||
+                        run.state === "failed" ||
+                        run.state === "stopped"
+                          ? run.state
+                          : "running",
+                      beforeReply: run.error?.beforeReply === true,
+                      cause:
+                        run.state === "failed"
+                          ? (notRunCause(run.error?.message)?.kind ?? null)
+                          : null,
+                      reason: run.error?.reason ?? null,
+                      timedOut: Boolean(run.ending?.timeoutPhase),
+                      words: run.state === "failed" ? (run.error?.message ?? null) : null,
+                    }
+                  : null,
+              ...(subject.routine
+                ? {
+                    routine: routine
+                      ? { status: routine.lastStatus, error: routine.lastError }
+                      : null,
+                  }
+                : {}),
+            }
+          : undefined;
+        const input = {
+          connection: state.connection,
+          origin,
+          read,
+          setup,
+          ...(bot ? { bot } : {}),
+        };
         set({
           ...state,
           help: {
@@ -1656,6 +1706,7 @@ export function createFixtureBridge(
             checks: helpChecks(input),
             repair: command.type === "helpRepair" ? repairOutcome(input) : null,
             checkedAt: Date.now(),
+            subject,
           },
         });
         return;
