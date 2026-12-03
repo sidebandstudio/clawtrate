@@ -108,6 +108,7 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   usage: usageParams(params),
   settings: settingsParam(params),
   machines: machineParams(params),
+  t3Code: params.get("t3"),
   botDelete: botDeleteParams(params),
   botCopy: botCopyParams(params),
   search: searchParams(params),

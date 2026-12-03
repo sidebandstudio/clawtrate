@@ -121,6 +121,13 @@ export const LIVE_VIEWS: Array<{
     ready: (page) => expect(page.getByTestId("live-turn")).toBeVisible(),
   },
   {
+    scene: "run-quiet",
+    rows: "F-642",
+    // Opened while its run goes on: counted from the newest time its history read gives (F-642).
+    ready: (page) =>
+      expect(page.getByTestId("status-nothing-new")).toHaveText("· nothing new for 3 min"),
+  },
+  {
     scene: "run-waiting",
     rows: "F-292",
     ready: (page) => expect(page.getByTestId("needs-you")).toBeVisible(),

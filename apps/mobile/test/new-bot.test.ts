@@ -1,14 +1,18 @@
 import {
+  AVATAR_COLOR_NAMES,
+  AVATAR_PARTS,
   botMainConversation,
   choiceFromPicture,
   createBridgeSession,
   gatewayStamp,
+  jobDigest,
   firstChoice,
   initialAccountsState,
   initialState,
   mapAgents,
   NEEDS_A_JOB,
   setupMessage,
+  type AvatarChoice,
   type Bot,
   type BotCreationState,
   type BridgeCommand,
@@ -34,7 +38,9 @@ import {
   useNewBotDraft,
 } from "../src/presentation/new-bot.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import { creaturePng } from "./fixtures/creature-png.ts";
 import { NewBotSheet } from "../src/screens/NewBot.tsx";
+import { Creature } from "../src/components/Creature.tsx";
 import { BotJob } from "../src/components/BotJob.tsx";
 import { BotJobInput } from "../src/components/BotJobInput.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
@@ -204,6 +210,13 @@ async function sheet(defaultModel: string, admin = true) {
     send,
     created,
     focus,
+    picture: () =>
+      renderer.root.find((node) => node.type === Creature && node.props.animate !== false).props
+        .choice as AvatarChoice,
+    creatureOptions: () =>
+      renderer.root.findAll(
+        (node) => typeof node.type === "string" && node.props.testID?.startsWith("creature-"),
+      ),
     job: (text = JOB) => act(async () => host("new-bot-job").props.onChangeText(text)),
     host,
     press: (id: string) => act(async () => host(id).props.onPress({ nativeEvent: {} })),
@@ -240,6 +253,44 @@ async function sheet(defaultModel: string, admin = true) {
 }
 
 describe("New bot on iPhone", () => {
+  it("F-035: each family offers its own parts and eight colours, and every choice reaches the live picture", async () => {
+    const ui = await sheet("openai/model");
+    const families = ["clawling", "shellfolk", "lantern"] as const;
+    expect(AVATAR_COLOR_NAMES).toHaveLength(8);
+    for (const family of families) {
+      let expected = firstChoice(family, ui.picture().color);
+      await ui.press(`creature-${family}`);
+      expect(ui.picture()).toEqual(expected);
+      const parts = Object.entries<readonly string[]>(AVATAR_PARTS[family]);
+      const ids = [
+        ...families,
+        ...parts.flatMap(([part, values]) => values.map((value) => `${part}-${value}`)),
+        ...AVATAR_COLOR_NAMES,
+      ];
+      expect(ui.creatureOptions().map((node) => node.props.testID)).toEqual(
+        ids.map((id) => `creature-${id}`),
+      );
+      const selected = (ids: readonly string[]) =>
+        ids.filter((id) => ui.host(`creature-${id}`).props.accessibilityState.checked);
+      expect(selected(families)).toEqual([family]);
+      for (const [part, values] of parts) {
+        for (const value of values) {
+          const id = `${part}-${value}`;
+          await ui.press(`creature-${id}`);
+          expected = { ...expected, [part]: value };
+          expect(ui.picture()).toEqual(expected);
+          expect(selected(values.map((v) => `${part}-${v}`))).toEqual([id]);
+        }
+      }
+      for (const color of AVATAR_COLOR_NAMES) {
+        await ui.press(`creature-${color}`);
+        expected = { ...expected, color };
+        expect(ui.picture()).toEqual(expected);
+        expect(selected(AVATAR_COLOR_NAMES)).toEqual([color]);
+      }
+    }
+    expect(ui.send.mock.calls.map(([command]) => command.type)).not.toContain("createBot");
+  });
   it.each(["light", "dark"] as const)(
     "F-627: the job input uses the %s theme and a Done key",
     async (scheme) => {
@@ -473,11 +524,7 @@ describe("New bot on iPhone", () => {
   });
 
   it("F-035 F-520: sends no untouched picture and embeds a chosen creature in a PNG", async () => {
-    // A 128 px PNG, as returned by the native capture callback.
-    const capture = vi.fn(
-      async () =>
-        "iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAABSklEQVR4nO3SMQEAAAiAMPuX1hgebAk4mCVtvgP4ZYA4A8QZIM4AcQaIM0CcAeIMEGeAOAPEGSDOAHEGiDNAnAHiDBBngDgDxBkgzgBxBogzQJwB4gwQZ4A4A8QZIM4AcQaIM0CcAeIMEGeAOAPEGSDOAHEGiDNAnAHiDBBngDgDxBkgzgBxBogzQJwB4gwQZ4A4A8QZIM4AcQaIM0CcAeIMEGeAOAPEGSDOAHEGiDNAnAHiDBBngDgDxBkgzgBxBogzQJwB4gwQZ4A4A8QZIM4AcQaIM0CcAeIMEGeAOAPEGSDOAHEGiDNAnAHiDBBngDgDxBkgzgBxBogzQJwB4gwQZ4A4A8QZIM4AcQaIM0CcAeIMEGeAOAPEGSDOAHEGiDNAnAHiDBBngDgDxBkgzgBxBogzQJwB4gwQZ4A4A8QZIM4AcQaIM0DcAa0TDvKxsgmiAAAAAElFTkSuQmCC",
-    );
+    const capture = vi.fn(async () => creaturePng);
     expect(await drawBotPicture(null, capture)).toBeNull();
     expect(capture).not.toHaveBeenCalled();
     const choice = firstChoice("shellfolk", "pink");
@@ -665,7 +712,11 @@ it("F-627: the phone reads the job, requests admin, and saves in place on the re
   const runtime = {
     send,
     redact: (text: string) => text,
-    client: { store: { get: () => ({ connection }) } },
+    client: {
+      store: {
+        get: () => ({ connection, discovery: { botsRead: stamp }, bots: [{ id: "test-bot" }] }),
+      },
+    },
   } as unknown as Runtime;
   const bot = { id: "test-bot", name: "Test bot" } as Bot;
   const element = () =>
@@ -702,6 +753,7 @@ it("F-627: the phone reads the job, requests admin, and saves in place on the re
     type: "setBotJob",
     botId: bot.id,
     job: "Keeps my notes.",
+    expected: jobDigest(JOB),
     stamp,
   });
   expect(find("bot-job-value")[0]!.props.children).toBe("Keeps my notes.");
@@ -724,7 +776,11 @@ it("F-627: Save writes nothing until the job is changed, and a masked job opens 
     const runtime = {
       send,
       redact: (text: string) => text.replaceAll(secret, "••••"),
-      client: { store: { get: () => ({ connection }) } },
+      client: {
+        store: {
+          get: () => ({ connection, discovery: { botsRead: stamp }, bots: [{ id: "test-bot" }] }),
+        },
+      },
     } as unknown as Runtime;
     let renderer!: ReactTestRenderer;
     await act(async () => {
@@ -764,6 +820,7 @@ it("F-627: Save writes nothing until the job is changed, and a masked job opens 
     type: "setBotJob",
     botId: "test-bot",
     job: "Posts each morning.",
+    expected: jobDigest(`Posts with ${secret} each morning.`),
     stamp,
   });
   expect(JSON.stringify(send.mock.calls)).not.toContain("••••");

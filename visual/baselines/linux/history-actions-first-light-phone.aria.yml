@@ -1,0 +1,22 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - paragraph: Earlier messages aren't shown here.
+    - group: Worked 5 actions
+    - paragraph: Anything closed?
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Nothing is closed. Every trail I read is open.
+    - toolbar "Message actions":
+      - button "More"
+    - status
+  - region "Access":
+    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
+  - status
+- status
