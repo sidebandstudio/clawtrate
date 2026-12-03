@@ -46,8 +46,8 @@ export type SearchState = {
   /** Pages whose text couldn't be read, from 1: not searched, and read again by the next search. */
   unread: number[];
   /**
-   * Pages before the cut, from 1, read again once they could be read but past the budget by then:
-   * not searched, and said so; the pages kept stay searched.
+   * Pages before the cut, or before a page kept, from 1, read again once they could be read but
+   * past the budget by then: not searched, and said so; the pages kept stay searched.
    */
   leftOut: number[];
 };
@@ -165,11 +165,14 @@ export class PdfSearch {
             continue;
           }
           text = foldCase(got.text);
-          if (got.cut) this.cut.add(page);
           if (this.kept + text.length > this.budget) {
-            // A page read again before the cut that doesn't fit now is left out alone: the cut
-            // stays where it was, and the pages kept after it are still searched.
-            if (this.cutAt !== null && page < this.cutAt) {
+            // A page read again that doesn't fit now, before the cut or before a page kept with no
+            // cut yet, is left out alone: the cut stays where it was, or isn't made, and the pages
+            // kept after it are still searched.
+            if (
+              (this.cutAt !== null && page < this.cutAt) ||
+              this.texts.findLastIndex((kept) => kept !== undefined) > page
+            ) {
               state.leftOut.push(page + 1);
               state.searched = page + 1;
               onUpdate({
@@ -186,6 +189,9 @@ export class PdfSearch {
           }
           this.texts[page] = text;
           this.kept += text.length;
+          // Searched in part only once its text is kept: a cut page left out or past the budget
+          // isn't searched at all.
+          if (got.cut) this.cut.add(page);
         }
         if (text.length > 0) anyText = true;
         if (!state.more)

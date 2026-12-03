@@ -1,6 +1,7 @@
 // Whether this process is the gateway of a named development instance that
-// Clawtrate's dev-gateway tool started. Until the plugin is ready for other
-// gateways (issue #29) it registers nothing anywhere else, whatever the
+// Clawtrate's dev-gateway tool started. It gates taking control: until that has a
+// review of its own (issue #29), the plugin registers its take, input and
+// release only there, and watches only on any other gateway, whatever the
 // gateway's configuration says.
 //
 // The same check as plugins/clawtrate-dev-signin's, kept as a copy because

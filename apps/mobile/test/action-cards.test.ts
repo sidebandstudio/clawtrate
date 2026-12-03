@@ -34,6 +34,7 @@ import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
+import { DetailContext } from "../src/conversation-details.ts";
 import { createDrafts } from "../src/drafts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { truncatedWords } from "../../../packages/ui/src/cards/raw-format.ts";
@@ -277,7 +278,13 @@ const createNodeMock = (element: ReactElement) =>
       ? { focus: () => {} }
       : null;
 
-type Screen = { task?: Task; dark?: boolean; state?: (state: ClawtrateState) => ClawtrateState };
+type Screen = {
+  task?: Task;
+  dark?: boolean;
+  thinking?: boolean;
+  commandsShown?: boolean;
+  state?: (state: ClawtrateState) => ClawtrateState;
+};
 /** A command whose answer waits until the test lets it go, fails it, or answers it itself. */
 type Held = {
   command: BridgeCommand;
@@ -330,12 +337,13 @@ async function draw(
       remove: () => {},
     }),
   } as unknown as Runtime;
-  function Live({ task, state: shape }: Screen) {
+  function Live({ task, state: shape, thinking = false }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
     return createElement(Chat, {
       state: shape ? shape(live) : live,
       bot: BOT,
       task: task ?? TASK,
+      showThinking: thinking,
       now: 0,
       onBack: () => {},
       onRead: () => {},
@@ -348,7 +356,17 @@ async function draw(
       createElement(
         ThemeContext.Provider,
         { value: themeFor(each.dark ? "dark" : "light") },
-        createElement(Live, each),
+        createElement(
+          DetailContext.Provider,
+          {
+            value: {
+              thinking: each.thinking ?? false,
+              commands: each.commandsShown ?? false,
+              choose: () => {},
+            },
+          },
+          createElement(Live, each),
+        ),
       ),
     );
   let renderer!: ReactTestRenderer;
@@ -838,6 +856,232 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     expect(scroll.scrollTo).not.toHaveBeenCalled();
     expect(scroll.scrollToEnd).not.toHaveBeenCalled();
     client.stop();
+  });
+
+  it("F-423 F-090: exposed reasoning and a reply have one Thought row and no action or run line", async () => {
+    const rows = [
+      { role: "user", content: "Read the forecast.", ...meta("u1", 1) },
+      assistant("a1", 2, [
+        { type: "thinking", thinking: "Check the date first." },
+        { type: "text", text: "Rain on Monday." },
+      ]),
+    ];
+    const { client, task } = await opened({ rows: () => rows });
+    const transcript = client.state.transcripts[task.key]!;
+    const projected = chatRows(task, transcript, BOT.name, AT, LINK, redact, {
+      showThinking: true,
+    });
+    expect(projected.filter((row) => row.kind !== "stamp").map((row) => row.kind)).toEqual([
+      "user",
+      "thought",
+      "bot",
+    ]);
+    client.stop();
+  });
+
+  it("F-423 F-090: the live Thought keeps its gateway duration and exact Raw through history, behind both device switches", async () => {
+    const text = "Check the forecast date.";
+    const reply = "Rain on Monday.";
+    const user = {
+      role: "user",
+      content: "What is the forecast?",
+      timestamp: AT,
+      ...meta("u1", 1),
+    };
+    let rows: unknown[] = [user];
+    const { client, gateway, task } = await opened({ rows: () => rows });
+    try {
+      const drawn = await draw(client, { task });
+      const frame = (seq: number, stream: string, data: Record<string, unknown>, ms: number) => ({
+        ...agentEvent(RUN, seq, stream, data, task.key),
+        ts: AT + ms,
+      });
+      const thought = frame(
+        2,
+        "thinking",
+        { text, delta: text, itemId: "forecast-thought" },
+        1_000,
+      );
+      await act(async () => {
+        gateway.emit("agent", frame(1, "lifecycle", { phase: "start", startedAt: AT }, 0));
+        gateway.emit("agent", thought);
+        gateway.emit("agent", frame(3, "assistant", { text: reply }, 5_000));
+        await sleep(30);
+      });
+      expect(all(drawn, "turn-bot")).toHaveLength(1);
+      const line = () => one(drawn, "thought-line");
+      expect(all(drawn, "thought-line")).toHaveLength(0);
+      expect(shownWords(drawn)).not.toContain(text);
+      await drawn.update({ task, thinking: true });
+      expect(line().props.accessibilityLabel).toBe("Thought for 4s");
+      expect(isOpen(line())).toBe(false);
+      expect(all(drawn, "thought-text")).toHaveLength(0);
+      await press(line());
+      expect(textOf(one(drawn, "thought-text"))).toBe(text);
+      expect(all(drawn, "thought-raw-toggle")).toHaveLength(0);
+      expect(drawn.commands.some((c) => c.type === "readStepRaw")).toBe(false);
+      const both = { task, thinking: true, commandsShown: true };
+      await drawn.update(both);
+      await press(one(drawn, "thought-raw-toggle"));
+      await settle(() => all(drawn, "action-raw-block").length === 1);
+      await press(one(drawn, "action-more"));
+      expect(JSON.parse(textOf(one(drawn, "action-raw-block-text")))).toEqual(thought);
+      rows = [
+        user,
+        assistant("a1", 2, [
+          { type: "thinking", thinking: text },
+          { type: "text", text: reply },
+        ]),
+      ];
+      await act(async () => {
+        gateway.emit("agent", frame(4, "lifecycle", { phase: "end", endedAt: AT + 6000 }, 6000));
+        gateway.emit("session.message", { sessionKey: task.key });
+      });
+      await settle(() => client.state.transcripts[task.key]?.items.length === 2);
+      expect(line().props.accessibilityLabel).toBe("Thought for 4s");
+      expect(isOpen(line())).toBe(true);
+      expect(JSON.parse(textOf(one(drawn, "action-raw-block-text")))).toEqual(thought);
+      expect(all(drawn, "action-line")).toHaveLength(0);
+      expect(all(drawn, "run-line")).toHaveLength(0);
+      await drawn.update({ task, commandsShown: true });
+      expect(all(drawn, "thought-line")).toHaveLength(0);
+      expect(shownWords(drawn)).not.toContain(text);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("F-423: a whole Raw read belongs to the reasoning the gateway still holds at that place", async () => {
+    const common = "Check the date. ".repeat(220);
+    let words = common + "Monday";
+    const rows = () => [
+      { role: "user", content: "Forecast?", ...meta("u1", 1) },
+      assistant("a1", 2, [
+        { type: "thinking", thinking: words },
+        { type: "text", text: "Rain." },
+      ]),
+    ];
+    const { client, gateway, task } = await opened({ rows });
+    try {
+      const drawn = await draw(
+        client,
+        { task, thinking: true, commandsShown: true },
+        (command) => command.type === "readStepRaw",
+      );
+      await press(one(drawn, "thought-line"));
+      await press(one(drawn, "thought-raw-toggle"));
+      expect(drawn.held).toHaveLength(1);
+      const before = words;
+      const beforeStep = client.state.transcripts[task.key]!.runs[0]!.steps[0]!;
+      words = common + "Friday";
+      await act(async () => {
+        gateway.emit("session.message", { sessionKey: task.key });
+        await until(
+          () =>
+            client.state.transcripts[task.key]!.runs[0]!.steps[0]!.continuation?.a !==
+            beforeStep.continuation?.a,
+        );
+      });
+      expect(drawn.held).toHaveLength(2);
+      await drawn.held[0]!.answer({
+        status: "available",
+        raw: {
+          source: "history",
+          runId: RUN,
+          call: { type: "thinking", thinking: before },
+          result: null,
+        },
+      });
+      expect(textOf(one(drawn, "action-raw"))).not.toContain("Monday");
+      await drawn.held[1]!.release();
+      expect(textOf(one(drawn, "action-raw"))).toContain(
+        "Reasoning as the gateway's history returned it",
+      );
+      expect(JSON.parse(textOf(one(drawn, "action-raw-block-text")))).toEqual({
+        type: "thinking",
+        thinking: words,
+      });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("F-429 F-423: a Thought stays open through scrolling, task navigation and reconnect until core revises its reasoning", async () => {
+    const other = "agent:fern:forecast";
+    const text = "Read the date first.";
+    const changed = "Use the new date.";
+    const user = { role: "user", content: "What day?", ...meta("u1", 1) };
+    const blocks = (thoughts: string[]) =>
+      assistant("a1", 2, [
+        ...thoughts.map((thinking) => ({ type: "thinking", thinking })),
+        { type: "text", text: "Monday." },
+      ]);
+    let thoughts = [text];
+    const rows = ({ sessionKey }: { sessionKey?: string }) => [
+      user,
+      blocks(sessionKey === other ? ["Check a different calendar."] : thoughts),
+    ];
+    const { client, gateway, task } = await opened({ rows });
+    const both = { task, thinking: true, commandsShown: true };
+    try {
+      const drawn = await draw(client, both);
+      const line = () => one(drawn, "thought-line");
+      expect(line().props.accessibilityLabel).toBe("Thought"); // History has no segment times.
+      await press(line());
+      await scrolled(drawn, 1500, 2400);
+      await scrolled(drawn, 0, 2400);
+      expect(textOf(one(drawn, "thought-text"))).toBe(text);
+      client.openSession(other);
+      await settle(() => client.state.transcripts[other]?.status === "ready");
+      await drawn.update({ ...both, task: { ...task, key: other, botId: "fern" } });
+      expect(isOpen(line())).toBe(false);
+      expect(shownWords(drawn)).not.toContain(text);
+      await drawn.update(both);
+      expect(isOpen(line())).toBe(true);
+      const reads = gateway.calls("chat.history").length;
+      gateway.dropAll();
+      await settle(
+        () =>
+          client.state.connection.status === "connected" &&
+          gateway.calls("chat.history").length > reads &&
+          client.state.transcripts[task.key]?.status === "ready",
+      );
+      expect(textOf(one(drawn, "thought-text"))).toBe(text);
+      const twin = gatewayWith(rows);
+      twin.handlers["gateway.identity.get"] = () => ({ deviceId: "other-test-gateway" });
+      const another = await openTask({ gateway: twin, key: task.key });
+      try {
+        const there = await draw(another.client, both);
+        expect(isOpen(one(there, "thought-line"))).toBe(false);
+        expect(all(there, "thought-text")).toHaveLength(0);
+      } finally {
+        another.client.stop();
+      }
+      await drawn.update({
+        ...both,
+        state: (live) => ({
+          ...live,
+          connection: {
+            ...live.connection,
+            gatewayId: "other-test-gateway",
+            target: live.connection.target + 1,
+          },
+        }),
+      });
+      expect(all(drawn, "thought-line")).toHaveLength(0);
+      expect(shownWords(drawn)).not.toContain(text);
+      await drawn.update(both);
+      const revision = client.state.transcripts[task.key]!.runs[0]!.reasoningRevision;
+      thoughts = [changed, text];
+      gateway.emit("session.message", { sessionKey: task.key });
+      await settle(() => client.state.transcripts[task.key]!.runs[0]!.reasoningRevision > revision);
+      expect(isOpen(line())).toBe(false);
+      expect(all(drawn, "thought-text")).toHaveLength(0);
+      await press(line());
+      expect(all(drawn, "thought-text").map(textOf)).toEqual([changed, text]);
+    } finally {
+      client.stop();
+    }
   });
 
   it("F-429: what was opened stays open after scrolling away and back, another task and back, and a reconnect, in its view", async () => {

@@ -1799,6 +1799,17 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
+    name: "browse-busy",
+    phrase: "open the scripted busy page",
+    summary:
+      "Opens a scripted page that repaints on every animation frame in a new tab of the bot's own browser.",
+    bots: "a bot with a browser of its own",
+    steps: () => [
+      browserCall((origin) => ({ action: "open", url: `${origin}${PAGES}busy` })),
+      afterBrowser("Opened the scripted busy page."),
+    ],
+  },
+  {
     name: "browse-sign-in",
     phrase: "sign in to the scripted account",
     summary:

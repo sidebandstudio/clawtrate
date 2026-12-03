@@ -5,6 +5,7 @@
 // and evaluates nothing, and its pieces are drawn as React elements, never as HTML.
 
 import { Fragment, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useConversationAnnounce } from "../Messages.tsx";
 import { copyText, selectContents } from "../clipboard.ts";
 import { CopyIcon } from "../icons.tsx";
@@ -101,7 +102,8 @@ export function CodeBlock({
   const copy = async () => {
     if ((await copyText(whole)) === "copied") say(`Copied ${name}`);
     else {
-      setAll(true);
+      // Drawn whole first: a line added after the selection is made would fall outside it.
+      flushSync(() => setAll(true));
       if (pre.current) selectContents(pre.current);
       say("Couldn't copy. The text is selected.");
     }

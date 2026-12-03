@@ -19,6 +19,7 @@ import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { botListStamp, editStamp, type ShownStamp } from "./stamp.ts";
 import { stampTime } from "./format.ts";
 import { CloseIcon } from "./icons.tsx";
+import { taskIdentity, taskNotifyTarget } from "./notify.ts";
 import { BotSettingsWithUsage } from "./usage/BotUsage.tsx";
 import { ComputerTab } from "./work/ComputerTab.tsx";
 import type { ArtifactRequest } from "./work/ArtifactReader.tsx";
@@ -154,7 +155,9 @@ export function WorkPanel({
   const [now] = useState(() => Date.now());
   const name = bot?.name ?? "This bot";
   // The pane's announcements, polite, as the conversation's live region speaks.
-  const [announcement, setAnnouncement] = useState("");
+  const [announcement, setAnnouncement] = useState<{ text: string; task: string | null } | null>(
+    null,
+  );
   // Each opening of Edit picture is a session with its own token, bound to the bot, the gateway
   // and the connection it was opened on. It ends when any of them, or admin access, changes.
   const [pictureSession, setPictureSession] = useState<PictureSession | null>(null);
@@ -166,6 +169,9 @@ export function WorkPanel({
   // that writes, and only on the bot list's own read of that connection (`botListStamp`). Below
   // admin, they are text with the reason behind an "i"; with no such read, text alone.
   const { discovery } = useClawtrateState();
+  const notifyTarget = task ? taskNotifyTarget(task, discovery.tasksRead, connection) : null;
+  const notifyScope = notifyTarget && taskIdentity(notifyTarget);
+  if (announcement?.task && announcement.task !== notifyScope) setAnnouncement(null);
   const botsShown = botListStamp(connection, discovery);
   const mayEditHero = connection.canAdmin && online && !info.readOnly;
   const canEditHero = mayEditHero && botsShown !== null;
@@ -242,9 +248,9 @@ export function WorkPanel({
   useEffect(() => {
     current.current = liveToken;
   }, [liveToken]);
-  const announce = useCallback((text: string) => {
-    setAnnouncement("");
-    requestAnimationFrame(() => setAnnouncement(text));
+  const announce = useCallback((text: string, taskScope: string | null = null) => {
+    setAnnouncement(null);
+    requestAnimationFrame(() => setAnnouncement({ text, task: taskScope }));
   }, []);
   // The Computer tab's mark: a browser call is running in the task (F-139).
   const active = browserUse(transcript).active;
@@ -365,14 +371,7 @@ export function WorkPanel({
                   <dd>{task.updatedAt === null ? "Unknown" : stampTime(task.updatedAt)}</dd>
                 </div>
               </dl>
-              {bot && (
-                <TaskNotificationsRow
-                  bot={bot}
-                  task={task}
-                  connection={connection}
-                  announce={announce}
-                />
-              )}
+              {bot && <TaskNotificationsRow bot={bot} target={notifyTarget} announce={announce} />}
             </div>
           ) : (
             <p className="work-note">
@@ -471,7 +470,7 @@ export function WorkPanel({
         </div>
       </div>
       <p className="visually-hidden" role="status" aria-live="polite" data-testid="work-announcer">
-        {announcement}
+        {announcement?.text}
       </p>
     </aside>
   );

@@ -163,6 +163,38 @@ test.describe("bot pages behaviour", () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(ROUTE_SCRIPT);
   });
 
+  test("when Copy can't reach the clipboard, cut code is shown whole and selected for Ctrl+C", async ({
+    page,
+  }) => {
+    await open(page);
+    const code = page.getByTestId("handed-code");
+    await code.scrollIntoViewIfNeeded();
+    const total = ROUTE_SCRIPT.trimEnd().split("\n").length;
+    const copy = code.getByRole("button", { name: "Copy the text of legs.json" });
+    // Copied: the block stays cut, and nothing is selected.
+    await copy.click();
+    await expect(page.getByTestId("announcer")).toHaveText("Copied legs.json");
+    await expect(code.locator(".code-line")).toHaveCount(15);
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("");
+    // Neither of Copy's ways reaches the clipboard. The person's own Ctrl+C is the browser's.
+    await page.evaluate(async () => {
+      await navigator.clipboard.writeText("before Ctrl+C");
+      Clipboard.prototype.writeText = () =>
+        Promise.reject(new DOMException("Denied", "NotAllowedError"));
+      const exec = document.execCommand.bind(document);
+      document.execCommand = (command, showUI, value) =>
+        command !== "copy" && exec(command, showUI, value);
+    });
+    await copy.click();
+    await expect(page.getByTestId("announcer")).toHaveText("Couldn't copy. The text is selected.");
+    await expect(code.locator(".code-line")).toHaveCount(total);
+    await page.keyboard.press("Control+C");
+    // Windows reads the clipboard's line breaks back as \r\n, and the browser copies a selection
+    // without its last line's break.
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copied.replace(/\r\n/g, "\n")).toBe(ROUTE_SCRIPT.replace(/\n$/, ""));
+  });
+
   test("a reply's block past three lines is numbered; its Copy shows on focus", async ({
     page,
   }) => {

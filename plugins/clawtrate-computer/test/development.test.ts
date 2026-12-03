@@ -92,6 +92,8 @@ const WATCHING = [
   "hook after_tool_call",
   "service",
 ];
+const WATCHING_NOTE =
+  "clawtrate-computer: watching only; taking control is on development instances alone";
 const CONTROL = [
   "method clawtrate-computer.control.take",
   "method clawtrate-computer.control.release",
@@ -110,11 +112,8 @@ describe("taking control on development gateways only (issue #29)", () => {
     const g = gateway();
     (await load(PLUGIN_DIR)).register(g.api);
     expect([...g.registered].sort()).toEqual([...WATCHING].sort());
-    expect(g.notes).toEqual([
-      expect.stringMatching(
-        /^clawtrate-computer: watching only, taking control is off here: .* is not a named development instance's/,
-      ),
-    ]);
+    // A fixed line, naming none of this machine's folders (#1737, 3).
+    expect(g.notes).toEqual([WATCHING_NOTE]);
     expect(g.warnings).toEqual([]);
   });
 
@@ -123,7 +122,7 @@ describe("taking control on development gateways only (issue #29)", () => {
     const outside = gateway();
     (await load(PLUGIN_DIR)).register(outside.api);
     expect([...outside.registered].sort()).toEqual([...WATCHING].sort());
-    expect(outside.notes).toEqual([expect.stringMatching(/outside the instance's state folder/)]);
+    expect(outside.notes).toEqual([WATCHING_NOTE]);
     vi.unstubAllEnvs();
     const { stateDir, copy } = instance("other");
     writeFileSync(
@@ -137,7 +136,7 @@ describe("taking control on development gateways only (issue #29)", () => {
     const other = gateway();
     (await load(copy)).register(other.api);
     expect([...other.registered].sort()).toEqual([...WATCHING].sort());
-    expect(other.notes).toEqual([expect.stringMatching(/is not the gateway the tool started/)]);
+    expect(other.notes).toEqual([WATCHING_NOTE]);
   });
 
   it("registers taking control too in an instance the tool started", async () => {

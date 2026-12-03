@@ -160,6 +160,39 @@ describe("F-642: a run that has sent nothing for two minutes says how long it ha
     expect(draw(view)).toBe(3);
   });
 
+  it("F-642: a second thinking frame on the same step clears it and counts two minutes again", () => {
+    const { draw } = watching();
+    // The first frame adds a reasoning step, then the run thinks on with nothing sent.
+    let view = send(started(), "thinking", { text: "The cache.", delta: "The cache." });
+    draw(view);
+    vi.advanceTimersByTime(3 * MINUTE);
+    expect(draw(view)).toBe(3);
+    const was = view;
+    const before = runOf(was)!;
+    view = send(view, "thinking", { text: "The cache. It is full.", delta: " It is full." });
+    const after = runOf(view)!;
+    // The frame adds to that step: the same steps, ids and states, only its text longer.
+    expect(after.id).toBe(before.id);
+    expect(after.steps.map((step) => `${step.id}:${step.status}`)).toEqual(
+      before.steps.map((step) => `${step.id}:${step.status}`),
+    );
+    expect(after.steps.at(-1)!.output!.text).toBe("The cache. It is full.");
+    // Nothing else of the run or the task moved but the run's event number.
+    const rest = ({ lastSeq: _seq, steps, ...run }: Run) => ({
+      ...run,
+      steps: steps.map(({ output: _output, continuation: _continuation, ...step }) => step),
+    });
+    expect(rest(after)).toEqual(rest(before));
+    expect({ ...view, runs: [] }).toEqual({ ...was, runs: [] });
+    expect(after.lastSeq).toBeGreaterThan(before.lastSeq!);
+    expect(draw(view)).toBeNull();
+    // The two minutes count again from that frame.
+    vi.advanceTimersByTime(NOTHING_NEW_AFTER_MS - 1);
+    expect(draw(view)).toBeNull();
+    vi.advanceTimersByTime(1);
+    expect(draw(view)).toBe(2);
+  });
+
   it("F-642: a reply word that comes only as a `chat` delta clears it too", () => {
     const { draw } = watching();
     let view: View = { ...emptyActivity, items: [] };

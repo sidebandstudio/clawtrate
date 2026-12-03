@@ -66,6 +66,8 @@ export class FakeBrowser {
   replyDelayMs = 0;
   /** The browser's own id in its debugger address; a restarted browser has another. */
   browserId = "fake-browser-0001";
+  /** Each `/json/version` answer waits the next of these, in real time; none when empty. */
+  versionDelays: number[] = [];
   /** The browser gives no debugger address of its own, so it cannot be watched. */
   noBrowserEndpoint = false;
   /** Commands that are never answered. */
@@ -93,6 +95,8 @@ export class FakeBrowser {
     const list = this.lists.get(base);
     if (!list) throw new TypeError("fetch failed");
     if (u.pathname === "/json/version") {
+      const delay = this.versionDelays.shift();
+      if (delay) await new Promise((resolve) => browserTimer(resolve, delay));
       if (this.noBrowserEndpoint) return new Response("{}", { status: 200 });
       const ws = `${base.replace("http", "ws")}/devtools/browser/${this.browserId}`;
       return new Response(JSON.stringify({ webSocketDebuggerUrl: ws }), { status: 200 });
@@ -237,6 +241,8 @@ export type Caller = {
   agentId?: string;
   sessionKey?: string;
   connId?: string;
+  /** The gateway's session id for the task: `sid-<sessionKey>` unless given. */
+  sessionId?: string;
   /** Aborts when this caller's gateway connection closes. */
   connection?: AbortController;
   /** The session's access, as the host retains it; `revoke` ends it. */
@@ -338,8 +344,10 @@ export function load(
   // The bots' first tabs are the ones their `open` returned in their main tasks
   // (task-tabs.test.ts proves the recording itself, through the hooks).
   if (options.opened !== false) {
-    state.taskTabs.set(`atlas\n${ATLAS_SESSION}`, new Set([ATLAS_TAB]));
-    state.taskTabs.set(`pixel\n${PIXEL_SESSION}`, new Set([PIXEL_TAB]));
+    const opened = (session: string, tab: string) =>
+      new Map([[tab, { sessionId: `sid-${session}`, browser: browser.browserId, at: 0 }]]);
+    state.taskTabs.set(`atlas\n${ATLAS_SESSION}`, opened(ATLAS_SESSION, ATLAS_TAB));
+    state.taskTabs.set(`pixel\n${PIXEL_SESSION}`, opened(PIXEL_SESSION, PIXEL_TAB));
   }
   const handle = createComputer(api, {
     control: options.control,
@@ -376,7 +384,7 @@ export function load(
         connectionSignal: (caller.connection ?? new AbortController()).signal,
       },
       sessionAccessAuthority: {
-        target: { agentId, sessionKey, sessionId: `sid-${sessionKey}` },
+        target: { agentId, sessionKey, sessionId: caller.sessionId ?? `sid-${sessionKey}` },
         ...access,
         assertCurrent: access.assertCurrent,
         retain: access.retain,

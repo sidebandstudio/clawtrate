@@ -181,6 +181,18 @@ function useRoom(): [(node: HTMLElement | null) => void, number | null] {
   return [ref, room];
 }
 
+/** A figure's room now, as its ResizeObserver reports it: the width of its content box. */
+function roomNow(figure: Element): number {
+  const style = getComputedStyle(figure);
+  return (
+    figure.getBoundingClientRect().width -
+    parseFloat(style.paddingLeft) -
+    parseFloat(style.paddingRight) -
+    parseFloat(style.borderLeftWidth) -
+    parseFloat(style.borderRightWidth)
+  );
+}
+
 /**
  * A diagram's block: its picture, whole, with its source behind "Source" and, when it is drawn
  * small, a named "Open larger"; or its source and why.
@@ -205,23 +217,59 @@ export default function MermaidBlock({ source, index }: { source: string; index:
   }, [early, source, colours, key]);
   // The picture open in the viewer, kept as it was opened until Close: a redraw (a message still
   // arriving, the theme changing) neither closes, reopens nor remounts it, so its zoom stays.
-  // Close gives focus back to what opened it: the picture, or Open larger.
+  // Close gives focus back to what opened it: the picture, or Open larger while the figure's room,
+  // measured now, still offers it (a resize its observer hasn't reported yet can be about to take
+  // it away). Closed while the block is being drawn again, when neither is there, it gives focus
+  // back once they are, unless the drawing is refused or, in the meantime, focus moves or the
+  // page is pressed.
   const [shown, setShown] = useState<{ url: string; label: string } | null>(null);
   const picture = useRef<HTMLButtonElement>(null);
   const larger = useRef<HTMLButtonElement>(null);
   const openedBy = useRef<"picture" | "larger">("picture");
+  const opener = useCallback((width: number) => {
+    const named = larger.current;
+    const figure = named?.closest("figure");
+    return openedBy.current === "larger" && figure && offersLarger(fitScale(width, roomNow(figure)))
+      ? named
+      : picture.current;
+  }, []);
+  /** While Close waits for the block to be drawn again: what ends the wait. */
+  const waiting = useRef<(() => void) | null>(null);
+  const stopWaiting = useCallback(() => {
+    waiting.current?.();
+    waiting.current = null;
+  }, []);
+  useEffect(() => stopWaiting, [stopWaiting]);
+  const waitForDrawing = () => {
+    document.addEventListener("focusin", stopWaiting, true);
+    document.addEventListener("pointerdown", stopWaiting, true);
+    waiting.current = () => {
+      document.removeEventListener("focusin", stopWaiting, true);
+      document.removeEventListener("pointerdown", stopWaiting, true);
+    };
+  };
   const [measured, room] = useRoom();
+  const result = early === null && drawn?.key === key ? drawn.result : null;
+  /** Being drawn: no answer from the worker yet for the block's source and colours. */
+  const drawing = early === null && result === null;
+  useEffect(() => {
+    if (!waiting.current || drawing) return;
+    stopWaiting();
+    if (result?.status === "drawn" && document.activeElement === document.body)
+      opener(result.width)?.focus();
+  }, [drawing, result, opener, stopWaiting]);
   const viewer = shown && (
     <PictureViewer
       url={shown.url}
       alt={shown.label}
       onClose={() => {
         setShown(null);
-        ((openedBy.current === "larger" && larger.current) || picture.current)?.focus();
+        const by = result?.status === "drawn" ? opener(result.width) : null;
+        if (by) by.focus();
+        else if (drawing) waitForDrawing();
       }}
     />
   );
-  const result = early === null && drawn?.key === key ? drawn.result : null;
   const open = (by: "picture" | "larger") => {
     if (result?.status !== "drawn") return;
     openedBy.current = by;

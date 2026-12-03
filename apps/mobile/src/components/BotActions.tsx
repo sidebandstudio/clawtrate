@@ -19,6 +19,7 @@ import {
   type ClawtrateState,
   type GatewayStamp,
   type SidebarChange,
+  type SidebarOrderGroup,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AccessibilityInfo } from "react-native";
@@ -49,6 +50,7 @@ import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
 import { useTheme } from "../theme/index.ts";
 import type { SwipeAction } from "./SwipeRow.tsx";
+import { BotOrderEditor, type OrderGroup } from "./BotOrderEditor.tsx";
 import { BotSectionSheet, type SectionChoice } from "./BotSectionSheet.tsx";
 import { HOLD_MS, TaskNotice, type HeldRow } from "./TaskActions.tsx";
 
@@ -63,6 +65,15 @@ type Offer = { at: GatewayStamp; synced: boolean; pinned?: boolean };
  * Unpin), even after Home was drawn again.
  */
 const saving = new WeakMap<object, Promise<unknown>>();
+
+function saveInTurn(client: object, write: () => Promise<void>) {
+  const saved = (saving.get(client) ?? Promise.resolve()).then(write);
+  saving.set(
+    client,
+    saved.catch(() => {}),
+  );
+  return saved;
+}
 
 export function useBotActions({
   state,
@@ -87,6 +98,18 @@ export function useBotActions({
   const still = stillPending(pending, state.sidebar, stamp);
   if (still !== pending) setPending(still);
   const arrangement = shownArrangement(place, state.sidebar, local, still, stamp);
+  const [editing, setEditing] = useState<{
+    groups: OrderGroup[];
+    offer: Offer;
+  } | null>(null);
+  if (
+    editing &&
+    (!writes ||
+      !place.editable ||
+      !sameStamp(editing.offer.at, stamp) ||
+      editing.offer.synced !== place.synced)
+  )
+    setEditing(null);
   const [moving, setMoving] = useState<{ bot: Bot; offer: Offer } | null>(null);
   if (
     moving &&
@@ -214,12 +237,8 @@ export function useBotActions({
     // Shown at once; refused, the row goes back and the line says why.
     const entry: PendingChange = { at, change };
     setPending((all) => [...all, entry]);
-    const saved = (saving.get(client) ?? Promise.resolve()).then(() =>
+    const saved = saveInTurn(client, () =>
       send({ type: "changeSidebar", change, base: arrangements.get(at.gatewayId), stamp: at }),
-    );
-    saving.set(
-      client,
-      saved.catch(() => {}),
     );
     void saved.then(
       () => {
@@ -243,6 +262,81 @@ export function useBotActions({
         refused(failure);
       },
     );
+  };
+
+  // Read again when the sort sheet opens its editor and when Done gets its turn to save.
+  const orderContext = (offer: Offer) => {
+    const now = client.store.get();
+    const at = gatewayStamp(now.connection);
+    const writes = canWrite(now.connection);
+    const where = arrangementPlace(now.sidebar, writes, at.gatewayId);
+    if (!sameStamp(offer.at, at) || !writes || !where.editable || where.synced !== offer.synced)
+      throw new Error(W.changed);
+    const local = arrangements.get(at.gatewayId);
+    const shown = shownArrangement(where, now.sidebar, local, latest.current.pending, at);
+    return { at, local, layout: homeArrangement(now, latest.current.kept, shown) };
+  };
+  const sort = () => {
+    const offer = { at: stamp, synced: place.synced };
+    showSystemSheet(
+      owner.current,
+      {
+        title: "Sort",
+        options: ["Edit order", W.cancel],
+        cancelButtonIndex: 1,
+        userInterfaceStyle: scheme,
+        ...(!place.synced && { message: W.deviceOnly }),
+      },
+      (index) => {
+        if (index !== 0 || !mounted.current) return;
+        try {
+          const { layout } = orderContext(offer);
+          setEditing({
+            offer,
+            groups: [
+              { bots: layout.pinned },
+              { section: null, bots: layout.list },
+              ...layout.sections.map((s) => ({ section: s.name, bots: s.bots })),
+            ].filter((group) => group.bots.length > 0),
+          });
+        } catch (error) {
+          tell(refusalWords(error, redact));
+        }
+      },
+    );
+  };
+  const finishOrder = (groups: SidebarOrderGroup[]) => {
+    if (!editing) return;
+    const { offer } = editing;
+    setEditing(null);
+    if (!groups.length) return;
+    const save = async () => {
+      const { at, local, layout } = orderContext(offer);
+      for (const { section, from } of groups) {
+        const bots =
+          section === undefined
+            ? layout.pinned
+            : section === null
+              ? layout.list
+              : layout.sections.find((s) => s.name === section)?.bots;
+        if (!bots || !from.every((id) => bots.some((bot) => bot.id === id)))
+          throw new Error(W.changed);
+      }
+      const shown = [...layout.list, ...layout.sections.flatMap((s) => s.bots)].map(
+        (bot) => bot.id,
+      );
+      const change: SidebarChange = { op: "edit-order", groups, shown };
+      if (offer.synced) await send({ type: "changeSidebar", change, base: local, stamp: at });
+      else arrangements.change(at.gatewayId!, change);
+    };
+    void saveInTurn(client, save).catch((error: unknown) => {
+      if (!sameStamp(offer.at, gatewayStamp(client.store.get().connection))) return;
+      if (error instanceof Error && error.message === CONNECTION_CHANGED_AFTER_SEND)
+        return tell(
+          "Couldn't confirm the new order. Home shows what the gateway kept once it reconnects.",
+        );
+      tell(`Couldn't save the order. ${refusalWords(error, redact)}`);
+    });
   };
 
   /** A bot's row or tile, held: its sheet; with VoiceOver, the same choices as actions. */
@@ -317,6 +411,15 @@ export function useBotActions({
   return {
     /** The arrangement Home shows, with the changes on their way. */
     arrangement,
+    sort: writes && place.editable ? sort : null,
+    orderEditor: editing && (
+      <BotOrderEditor
+        groups={editing.groups}
+        local={!editing.offer.synced}
+        onCancel={() => setEditing(null)}
+        onDone={finishOrder}
+      />
+    ),
     sectionSheet: moving && (
       <BotSectionSheet
         bot={moving.bot}

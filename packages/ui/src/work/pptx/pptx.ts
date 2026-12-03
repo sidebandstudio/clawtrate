@@ -1,9 +1,11 @@
 // A presentation a bot hands over, read into slides of plain kinds (F-652): each slide's text boxes,
 // pictures and tables at their places and sizes as shares of the slide, its plain background and
 // its notes. A placeholder that gives no place of its own takes its layout's, then its master's;
-// so do its text sizes, its bullets and its text's colour. It goes through the Word document's zip
-// and XML readers and their bounds. Nothing is fetched, followed or run: not a linked picture, a
-// video or sound, a chart, an embedded object, a macro or an animation.
+// so do its text sizes, its bullets and its text's colour. Each slide's colours come from its
+// layout's master, through that master's theme and its map of colour names onto it. It goes
+// through the Word document's zip and XML readers and their bounds. Nothing is fetched, followed
+// or run: not a linked picture, a video or sound, a chart, an embedded object, a macro or an
+// animation.
 //
 // Every number the file gives (places, sizes, levels, text sizes, colours, scales) is a whole
 // number within its range before it is used (`intIn`), and every place and size is clamped to
@@ -19,8 +21,8 @@ import {
   pictureTypeOf,
 } from "@clawtrate/core";
 import { intIn, resolveTarget, type DocxPicture } from "../docx/docx.ts";
-import { elements, parseXml, xmlText, type XmlNode } from "../docx/xml.ts";
-import { openZip, type Zip } from "../docx/zip.ts";
+import { elements, parseXml, xmlText, XmlRefused, type XmlNode } from "../docx/xml.ts";
+import { openZip, ZipRefused, type Zip } from "../docx/zip.ts";
 
 export type Run = {
   text: string;
@@ -226,6 +228,9 @@ type Inherited = {
   ph: boolean;
 };
 
+/** What a master gives the slides drawn through it: its theme and colour map, its text styles. */
+type Look = { theme: Theme; styles: Record<Inherited["kind"], XmlNode[]> };
+
 const BULLETS = ["•", "–", "•", "–", "•", "–", "•", "–", "•"];
 
 /** A number in an auto-numbered list's scheme. */
@@ -260,21 +265,16 @@ class Reader {
   left = new Set<PptxLeft>();
   private readonly cache = new Map<string, Promise<XmlNode | null>>();
   private readonly relCache = new Map<string, Promise<Map<string, Rel>>>();
+  private readonly lookCache = new Map<string | null, Promise<Look>>();
   private readonly zip: Zip;
   readonly size: { cx: number; cy: number };
-  private readonly theme: Theme;
-  private readonly masterStyles: { title: XmlNode[]; body: XmlNode[]; other: XmlNode[] };
+  /** The theme the presentation links, for a master that links none. */
+  private readonly presentationTheme: string | null;
 
-  constructor(zip: Zip, size: { cx: number; cy: number }, theme: Theme, master: XmlNode | null) {
+  constructor(zip: Zip, size: { cx: number; cy: number }, presentationTheme: string | null) {
     this.zip = zip;
     this.size = size;
-    this.theme = theme;
-    const styles = kid(master ?? undefined, "txStyles");
-    this.masterStyles = {
-      title: kids(styles, "titleStyle"),
-      body: kids(styles, "bodyStyle"),
-      other: kids(styles, "otherStyle"),
-    };
+    this.presentationTheme = presentationTheme;
   }
 
   part(name: string): Promise<XmlNode | null> {
@@ -293,6 +293,58 @@ class Reader {
       this.relCache.set(part, read);
     }
     return read;
+  }
+
+  /**
+   * What the master at `masterPart` gives its slides, read once for each master: its theme's
+   * colours (the theme it links, else the presentation's), its map of names onto them, else the
+   * usual one, and its text styles.
+   */
+  look(masterPart: string | null): Promise<Look> {
+    let read = this.lookCache.get(masterPart);
+    if (!read) {
+      read = this.readLook(masterPart);
+      this.lookCache.set(masterPart, read);
+    }
+    return read;
+  }
+
+  private async readLook(masterPart: string | null): Promise<Look> {
+    const master = masterPart ? await this.part(masterPart) : null;
+    // The theme only gives colours. The master's links or a theme the file refuses (past a bound,
+    // not text, or XML not read here) are read as absent, as missing ones are, and its slides are
+    // still drawn. The refusal stays with that part's own read, wherever else it is read.
+    const own = masterPart
+      ? relOf(await orAbsent(this.rels(masterPart), new Map<string, Rel>()), "theme")
+      : undefined;
+    const themePart = own ? resolveTarget(masterPart!, own.target) : this.presentationTheme;
+    const themeRoot = themePart ? await orAbsent(this.part(themePart), null) : null;
+    const colors = new Map<string, string>();
+    const scheme = find(themeRoot ?? undefined, "clrScheme");
+    for (const each of scheme ? elements(scheme) : []) {
+      const color = colorOf(each, { colors: new Map(), map: new Map() });
+      if (color) colors.set(local(each.name), color);
+    }
+    const theme: Theme = { colors, map: new Map() };
+    const clrMap = kid(master ?? undefined, "clrMap");
+    for (const [name, value] of Object.entries(clrMap?.attrs ?? {})) theme.map.set(name, value);
+    if (!theme.map.size)
+      for (const [name, value] of [
+        ["bg1", "lt1"],
+        ["tx1", "dk1"],
+        ["bg2", "lt2"],
+        ["tx2", "dk2"],
+      ])
+        theme.map.set(name!, value!);
+    const styles = kid(master ?? undefined, "txStyles");
+    return {
+      theme,
+      styles: {
+        title: kids(styles, "titleStyle"),
+        body: kids(styles, "bodyStyle"),
+        other: kids(styles, "otherStyle"),
+      },
+    };
   }
 
   /**
@@ -322,18 +374,13 @@ class Reader {
     return text;
   }
 
-  /** The paragraphs of a text body, their sizes, bullets and colours resolved through `from`. */
-  paras(txBody: XmlNode | undefined, from: Inherited, background: string): Para[] {
+  /**
+   * The paragraphs of a text body, their sizes, bullets and colours resolved through `from` and
+   * the slide's master's `look`.
+   */
+  paras(txBody: XmlNode | undefined, from: Inherited, background: string, look: Look): Para[] {
     const own = kids(txBody, "lstStyle");
-    const styles = [
-      ...own,
-      ...from.styles,
-      ...(from.kind === "title"
-        ? this.masterStyles.title
-        : from.kind === "body"
-          ? this.masterStyles.body
-          : this.masterStyles.other),
-    ];
+    const styles = [...own, ...from.styles, ...look.styles[from.kind]];
     const bodyPrs = [kid(txBody, "bodyPr"), ...from.bodyPr].filter(Boolean) as XmlNode[];
     const scaleAttr = bodyPrs
       .map((each) => kid(each, "normAutofit")?.attrs.fontScale)
@@ -363,10 +410,10 @@ class Reader {
       };
       const colorOfRun = (rPr: XmlNode | undefined) => {
         for (const each of [rPr, ...defaults]) {
-          const color = fillOf(each, this.theme);
+          const color = fillOf(each, look.theme);
           if (color) return color;
         }
-        return this.theme.colors.get(this.theme.map.get("tx1") ?? "dk1") ?? null;
+        return look.theme.colors.get(look.theme.map.get("tx1") ?? "dk1") ?? null;
       };
       const runs: Run[] = [];
       for (const r of elements(p)) {
@@ -442,6 +489,7 @@ class Reader {
       part: string;
       layout: XmlNode | null;
       master: XmlNode | null;
+      look: Look;
       background: string;
     },
     out: Shape[],
@@ -466,8 +514,8 @@ class Reader {
           // The shape costs one, before its text: a shape of nothing still costs.
           if (!this.count(1)) return;
           // Text reads against its own box's fill where it has one, else the slide's.
-          const fill = fillOf(kid(node, "spPr"), this.theme);
-          const paras = this.paras(txBody, from, fill ?? context.background);
+          const fill = fillOf(kid(node, "spPr"), context.look.theme);
+          const paras = this.paras(txBody, from, fill ?? context.background, context.look);
           if (!paras.some((para) => para.runs.some((run) => run.text.trim()))) break;
           const bodyPr = [kid(txBody, "bodyPr"), ...from.bodyPr].filter(Boolean) as XmlNode[];
           const anchor = bodyPr.map((each) => each.attrs.anchor).find(Boolean);
@@ -652,6 +700,18 @@ async function relsOf(zip: Zip, part: string): Promise<Map<string, Rel>> {
 const relOf = (rels: Map<string, Rel>, kind: string) =>
   [...rels.values()].find((rel) => relKind(rel.type) === kind && !rel.external);
 
+/** What `read` gives, or `absent` when the file refuses the part; any other failure still throws. */
+const orAbsent = <T>(read: Promise<T>, absent: T): Promise<T> =>
+  read.catch((error: unknown) => {
+    if (
+      error instanceof ZipRefused ||
+      error instanceof XmlRefused ||
+      error instanceof PptxUnreadable
+    )
+      return absent;
+    throw error;
+  });
+
 /** The presentation in `bytes`, read; throws `PptxUnreadable` when it can't be read at all. */
 export async function readPptx(bytes: Uint8Array): Promise<Deck> {
   try {
@@ -676,39 +736,16 @@ async function read(bytes: Uint8Array): Promise<Deck> {
     cy: intIn(sldSz?.attrs.cy, SLIDE_MIN, SLIDE_MAX) ?? DEFAULT_SIZE.cy,
   };
 
-  // The theme's colours, and the first master's map of names onto them. The theme is the first
-  // master's, as each master links its own; else the one the presentation links.
-  const masterRel = relOf(rels, "slideMaster");
-  const masterPart = masterRel ? resolveTarget(part, masterRel.target) : null;
-  const masterTheme = masterPart ? relOf(await relsOf(zip, masterPart), "theme") : undefined;
+  // Each master links its own theme; one that links none takes the presentation's. A slide whose
+  // layout names no master is drawn through the first one.
   const presentationTheme = relOf(rels, "theme");
-  const themePart = masterTheme
-    ? resolveTarget(masterPart!, masterTheme.target)
-    : presentationTheme
-      ? resolveTarget(part, presentationTheme.target)
-      : null;
-  const themeRoot = themePart ? await partOf(zip, themePart) : null;
-  const colors = new Map<string, string>();
-  const scheme = find(themeRoot ?? undefined, "clrScheme");
-  for (const each of scheme ? elements(scheme) : []) {
-    const color = colorOf(each, { colors: new Map(), map: new Map() });
-    if (color) colors.set(local(each.name), color);
-  }
-  const theme: Theme = { colors, map: new Map() };
-
-  const firstMaster = masterPart ? await partOf(zip, masterPart) : null;
-  const clrMap = kid(firstMaster ?? undefined, "clrMap");
-  for (const [name, value] of Object.entries(clrMap?.attrs ?? {})) theme.map.set(name, value);
-  if (!theme.map.size)
-    for (const [name, value] of [
-      ["bg1", "lt1"],
-      ["tx1", "dk1"],
-      ["bg2", "lt2"],
-      ["tx2", "dk2"],
-    ])
-      theme.map.set(name!, value!);
-
-  const reader = new Reader(zip, size, theme, firstMaster);
+  const reader = new Reader(
+    zip,
+    size,
+    presentationTheme ? resolveTarget(part, presentationTheme.target) : null,
+  );
+  const masterRel = relOf(rels, "slideMaster");
+  const firstMasterPart = masterRel ? resolveTarget(part, masterRel.target) : null;
   if (
     zip.has("ppt/vbaProject.bin") ||
     [...rels.values()].some((rel) => relKind(rel.type) === "vbaProject")
@@ -737,10 +774,12 @@ async function read(bytes: Uint8Array): Promise<Deck> {
     const layout = layoutPart ? await reader.part(layoutPart) : null;
     const layoutRels = layoutPart ? await reader.rels(layoutPart) : new Map<string, Rel>();
     const masterOfLayout = relOf(layoutRels, "slideMaster");
-    const master =
+    const masterPart =
       masterOfLayout && layoutPart
-        ? await reader.part(resolveTarget(layoutPart, masterOfLayout.target))
-        : firstMaster;
+        ? resolveTarget(layoutPart, masterOfLayout.target)
+        : firstMasterPart;
+    const master = masterPart ? await reader.part(masterPart) : null;
+    const look = await reader.look(masterPart);
     if (kid(slide, "timing") && find(kid(slide, "timing"), "par")) reader.left.add("animations");
     if (kid(slide, "transition")) reader.left.add("animations");
     // The background: the slide's own, else its layout's, else its master's, else white.
@@ -748,7 +787,7 @@ async function read(bytes: Uint8Array): Promise<Deck> {
       [slide, layout, master]
         .map((each) => {
           const bg = kid(kid(each ?? undefined, "cSld"), "bg");
-          return fillOf(kid(bg, "bgPr"), theme) ?? colorOf(kid(bg, "bgRef"), theme);
+          return fillOf(kid(bg, "bgPr"), look.theme) ?? colorOf(kid(bg, "bgRef"), look.theme);
         })
         .find(Boolean) ?? WHITE;
     const shapes: Shape[] = [];
@@ -756,7 +795,7 @@ async function read(bytes: Uint8Array): Promise<Deck> {
       find(slide, "spTree"),
       (box) => box,
       0,
-      { rels: slideRels, part: slidePart, layout, master, background },
+      { rels: slideRels, part: slidePart, layout, master, look, background },
       shapes,
     );
     // The notes: the notes page's body text, as paragraphs.
