@@ -86,7 +86,14 @@ export type ChatRow =
       /** The message it replies to, as the gateway's history says. */
       replyTo?: ReplyReference;
     }
-  | { kind: "bot"; id: string; text: string; messageId?: string; replyToId?: string }
+  | {
+      kind: "bot";
+      id: string;
+      text: string;
+      messageId?: string;
+      replyToId?: string;
+      streaming?: true;
+    }
   /** The files a bot handed over, under the message that carried them (F-115). */
   | { kind: "files"; id: string; files: readonly BotAttachment[] }
   | {
@@ -569,7 +576,14 @@ export function chatRows(
   for (const run of transcript.runs) {
     if (run !== active && !replyAwaited(run, transcript.items)) continue;
     if (run.text.trim() === "") continue;
-    rows.push({ kind: "bot", id: `live:${run.id}`, text: run.text });
+    const streaming =
+      run === active && !run.textComplete && link.connected && link.current !== false;
+    rows.push({
+      kind: "bot",
+      id: `live:${run.id}`,
+      text: run.text,
+      ...(streaming ? { streaming: true as const } : {}),
+    });
     if (run.cut?.includes("text"))
       rows.push({
         kind: "note",
