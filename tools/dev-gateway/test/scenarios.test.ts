@@ -107,6 +107,21 @@ describe("scenario selection", () => {
     ]);
   });
 
+  it("a directive name with digits is read whole, and a word that isn't one still selects the name it starts with (#1684)", () => {
+    const names = (prompt: string) => selectScenarios(prompt).map((s) => s.scenario.name);
+    expect(names("#t3-send")).toEqual(["t3-send"]);
+    // As before digits could be part of a name: `#steps2` is `#steps`, with no number after it.
+    expect(names("#steps2")).toEqual(["steps"]);
+    expect(selectScenarios("#mcp-slow2 7")[0]).toMatchObject({ scenario: { name: "mcp-slow" } });
+    expect(selectScenarios("#mcp-slow2 7")[0]!.arg).toBe(20);
+    // And a path's text still ends at it.
+    const prompt = "#edit-path notes #steps2";
+    const [read] = scenarioRounds(selectScenarios(prompt));
+    expect(resolveRound(read!, { ...ctx(), prompt }, "x")).toMatchObject([
+      { kind: "tool", name: "read", arguments: { path: "notes" } },
+    ]);
+  });
+
   it("reads and edits each path when #edit-path names two", () => {
     const prompt = "#edit-path notes/one.md #edit-path notes/two.md";
     const rounds = scenarioRounds(selectScenarios(prompt));

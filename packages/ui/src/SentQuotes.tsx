@@ -9,7 +9,13 @@ import type { HeldQuote } from "./quotes.ts";
 
 export const QUOTE_WORDS = {
   list: "Quoted",
-  remove: (title: string) => `Remove the quote from ${title}`,
+  /** Remove's name: the passage's place, or where it has none its first words, and the item. */
+  remove: (title: string, where: string | null = null, words = "") =>
+    where
+      ? `Remove the quote of ${where} from ${title}`
+      : words
+        ? `Remove the quote “${words}” from ${title}`
+        : `Remove the quote from ${title}`,
   cut: `A long selection is ${QUOTE_CUT_WORDS}.`,
   over: (extra: number) =>
     `One message can quote ${MAX_QUOTES} passages. Remove ${extra} to send it.`,
@@ -29,18 +35,25 @@ export function QuoteChips({
   onRemove: (id: string) => void;
 }) {
   if (quotes.length === 0) return null;
+  // An item quoted more than once: its place, not its name, tells the chips apart.
+  const repeated = (title: string) => quotes.filter((quote) => quote.title === title).length > 1;
   return (
     <div className="composer-quotes">
       <ul className="chips" aria-label={QUOTE_WORDS.list}>
         {quotes.map((quote) => (
-          <li key={quote.id} className="chip quote-chip" data-testid="quote-chip">
+          <li
+            key={quote.id}
+            className="chip quote-chip"
+            data-testid="quote-chip"
+            data-repeated={repeated(quote.title) || undefined}
+          >
             <b>{quote.title}</b>
-            {quote.where && <span>{quote.where}</span>}
+            {quote.where && <span title={quote.where}>{quote.where}</span>}
             <q>{firstWords(quote.text)}</q>
             <button
               type="button"
               className="chip-remove"
-              aria-label={QUOTE_WORDS.remove(quote.title)}
+              aria-label={QUOTE_WORDS.remove(quote.title, quote.where, firstWords(quote.text))}
               onClick={() => onRemove(quote.id)}
             >
               <CloseIcon />

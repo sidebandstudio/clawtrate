@@ -11,4 +11,5 @@
     - paragraph: OpenClaw refused the token from its settings. If you have a different token, you can enter it in Advanced.
   - button "Use Advanced"
   - button "Look again"
+  - button "Get help"
   - paragraph: Connecting

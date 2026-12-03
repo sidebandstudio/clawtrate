@@ -310,6 +310,29 @@ describe("#766: only the gateway's mark, with the run and its words, makes the r
     expect(capped!.error!.message).toHaveLength(MAX_ERROR_CHARS);
   });
 
+  it("the rule alone: the message from another session that started the run is not the bot's answer", () => {
+    // Its row is an assistant row with text. OpenClaw 2026.11.10 names the run on it when the
+    // bot's runtime mirrors its rows; 2026.10.6 names none. The run answered nothing either way.
+    const incoming = (named: boolean) => ({
+      role: "assistant",
+      content: "Could you look over the plan?",
+      provenance: { kind: "inter_session", sourceSessionKey: "agent:atlas:main" },
+      timestamp: T0 + 1,
+      __openclaw: {
+        id: "m-1",
+        seq: 1,
+        idempotencyKey: "wake-1:user",
+        ...(named ? { runId: "wake-1" } : {}),
+      },
+    });
+    for (const named of [true, false]) {
+      const page = [incoming(named), thinkingRow("wake-1", 2)];
+      const built = runsFromHistory(page, null, { sessionKey: KEY, now: T0, raw: new RawTable() });
+      const [failed] = failedByRow(built, page, markedRow("wake-1"), {}) as [Run];
+      expect(failed.state).toBe("failed");
+    }
+  });
+
   it("the rule alone: a run whose end history only infers, or that failed or stopped, isn't touched", () => {
     const ctx = { sessionKey: KEY, now: T0, raw: new RawTable() };
     // Its last row stops for a tool: its end isn't known from its rows.

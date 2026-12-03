@@ -1,7 +1,8 @@
 // What the Computer tab leaves out without the computer plugin, and what its gateway-desktop line
 // says (#1243). A gateway with the plugin keeps every row as before.
 
-import { computerWords, newRun, type Step } from "@clawtrate/core";
+import { computerWords, newRun, type ComputerPane, type Step } from "@clawtrate/core";
+import { nativeScreen } from "../src/work/ComputerTab.tsx";
 import { describe, expect, it } from "vitest";
 import {
   afterRead,
@@ -130,6 +131,43 @@ describe("a long reason behind the browser's i (#1296)", () => {
   it("a reason the card line holds whole is that line, as before", () => {
     expect(computerWords.reasonDetail(browserReason(failed("No display is attached."), run))).toBe(
       "No display is attached.",
+    );
+  });
+});
+
+describe("the gateway's own route, without the plugin (#28)", () => {
+  const pane = (change: Partial<ComputerPane>): ComputerPane =>
+    ({
+      viewer: "v1",
+      key: "agent:pip:trip",
+      botId: "pip",
+      availability: "ready",
+      route: "native",
+      error: null,
+      browser: "running",
+      tabs: [],
+      tabsOmitted: 0,
+      checkedAt: 1,
+      shown: null,
+      view: null,
+      stop: null,
+      ...change,
+    }) as ComputerPane;
+  const tab = { targetId: "T", url: "http://127.0.0.1:1/p", title: "P", lease: null };
+
+  it("F-140: the screen stands on that route for a task that used the browser, with a tab of its own or the admin sentence", () => {
+    expect(nativeScreen({ native: true }, pane({ tabs: [tab], shown: "T" }), true)).toBe(true);
+    expect(nativeScreen({ native: true }, pane({ availability: "needs-admin" }), true)).toBe(true);
+  });
+
+  it("F-141: otherwise the tab shows what the gateway reports, as before", () => {
+    // No route in the hello, a task that never used the browser, or nothing of the task's to show.
+    expect(nativeScreen({ native: false }, pane({ tabs: [tab] }), true)).toBe(false);
+    expect(nativeScreen({ native: true }, pane({ tabs: [tab] }), false)).toBe(false);
+    expect(nativeScreen({ native: true }, pane({ tabs: [] }), true)).toBe(false);
+    // The plugin's route is never this one.
+    expect(nativeScreen({ native: true }, pane({ route: "plugin", tabs: [tab] }), true)).toBe(
+      false,
     );
   });
 });

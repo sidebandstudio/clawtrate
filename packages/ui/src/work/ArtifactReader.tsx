@@ -29,7 +29,8 @@ import {
 import { flushSync } from "react-dom";
 import { copyText, selectContents } from "../clipboard.ts";
 import { stampTime } from "../format.ts";
-import { OpenablePicture } from "../PictureViewer.tsx";
+import { OpenablePicture, type PicturePlace } from "../PictureViewer.tsx";
+import { reopenedView } from "../zoom.ts";
 import {
   BackIcon,
   CollapseIcon,
@@ -58,6 +59,7 @@ import {
 } from "./artifact.ts";
 import type { ArtifactBody, Kind, Preview } from "./artifact.ts";
 import { collectBytes } from "./content.ts";
+import { useCopyForm } from "./copy-form.ts";
 import { downloadBytes } from "./download.ts";
 import { useAskAboutThis } from "./ask-about-this.tsx";
 import { AskCells } from "./cells-quote.ts";
@@ -74,12 +76,13 @@ import type { DocxDocument } from "./docx/docx.ts";
 import { DOCX_WORDS } from "./docx/words.ts";
 import { XLSX_WORDS } from "./xlsx/words.ts";
 import { foldHead } from "./head-fold.ts";
-import { MediaPlayer } from "./MediaPlayer.tsx";
+import { MediaPlayer, type MediaPlace } from "./MediaPlayer.tsx";
 import { PageFrame, usePreparedPage } from "./PageFrame.tsx";
 import { PdfPages, ZoomGroup, type PdfZoom } from "./PdfPages.tsx";
 import { useReading } from "./reading.ts";
 import {
   headPdfControls,
+  reopenedZoom,
   zoomAfter,
   zoomIn,
   zoomKey,
@@ -95,6 +98,7 @@ import type { Handed } from "./reader-steps.ts";
 import { tableOf, type Table } from "./table.ts";
 import { TableView } from "./TableView.tsx";
 import { artifactWhere, useReadPlace } from "./useReadPlace.ts";
+import { keepPlayed, keepZoom, keptPlayed, keptZoom } from "./read-places.ts";
 
 /** What "Open in the Work pane" on a handed-over file asks the pane to show. */
 export type ArtifactRequest = {
@@ -351,6 +355,8 @@ export function ArtifactReader({
   const [actionNote, setActionNote] = useState<string | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const content = phase.status === "content" ? phase : null;
+  // A Markdown file's clean form for Copy, built off the page's thread once it is open.
+  const copyForm = useCopyForm(content?.body === "markdown" ? content.text : null);
   // A PDF's zoom: Fit width until the person chooses another, and the scale it draws at.
   const [zoom, setZoom] = useState<Zoom>("fit");
   const [scale, setScale] = useState(1);
@@ -360,6 +366,40 @@ export function ArtifactReader({
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   // The content's own digest, so a changed file of the same length doesn't take its place (F-634).
   const version = useMemo(() => (content ? contentDigest(content.data) : null), [content]);
+  // A PDF reopens at the zoom it was read at, for the same content (F-634): set as its content
+  // arrives, in the same render, so no page is drawn at another zoom first; and kept as it
+  // changes. `zoomOf` is the content the zoom was set for, so another file's is never kept for it.
+  const zoomWhere = useMemo(() => artifactWhere(request), [request]);
+  const [zoomOf, setZoomOf] = useState<string | null>(null);
+  const isPdf = content?.body === "pdf";
+  if (isPdf && version !== null && zoomOf !== version) {
+    const reopened = reopenedZoom(keptZoom(zoomWhere, version));
+    setZoomOf(version);
+    setZoom(reopened);
+    // A share is the scale drawn, so the zoom says it from the first; Fit's waits for the width.
+    if (reopened !== "fit") setScale(reopened);
+  }
+  useEffect(() => {
+    if (!isPdf || version === null || zoomOf !== version) return;
+    keepZoom(zoomWhere, version, { kind: "pdf", zoom });
+  }, [isPdf, version, zoomWhere, zoomOf, zoom]);
+  // The pane's picture opens at the view it was read at, for the same content, and keeps each.
+  const picturePlace = useMemo((): PicturePlace | undefined => {
+    if (version === null) return undefined;
+    const kept = keptZoom(zoomWhere, version);
+    return {
+      initial: kept?.kind === "picture" ? reopenedView(kept.view) : null,
+      onView: (view) => keepZoom(zoomWhere, version, { kind: "picture", view }),
+    };
+  }, [version, zoomWhere]);
+  // A recording or video opens where it was paused or closed, for the same content.
+  const mediaPlace = useMemo((): MediaPlace | undefined => {
+    if (version === null) return undefined;
+    return {
+      at: keptPlayed(zoomWhere, version),
+      onPlayed: (seconds) => keepPlayed(zoomWhere, version, seconds),
+    };
+  }, [version, zoomWhere]);
   // Where it was read last in this session, and in which view (F-634).
   const [view, setView] = useReadPlace<"preview" | "source">(
     artifactWhere(request),
@@ -437,7 +477,13 @@ export function ArtifactReader({
 
   const copy = async () => {
     if (content?.text == null) return;
-    const result = await copyText(content.text);
+    // A Markdown file in Preview: its clean form beside its text, so a paste keeps its form, when
+    // it is ready; the press never waits for it. Not while a comparison shows in its place.
+    const html =
+      content.body === "markdown" && view === "preview" && !comparing
+        ? copyForm(content.text)
+        : null;
+    const result = await copyText(content.text, html);
     if (result === "copied") {
       setActionNote(null);
       announce(`Copied ${file.name}`);
@@ -508,6 +554,8 @@ export function ArtifactReader({
           onCopy={() => void copy()}
           onRetry={load}
           pdfZoom={pdfZoom}
+          {...(picturePlace ? { picturePlace } : {})}
+          {...(mediaPlace ? { mediaPlace } : {})}
           pdfScale={scale}
           pdfPlace={pdfPlace}
           onPdfSlot={setSlot}
@@ -570,6 +618,8 @@ export function ArtifactView({
   onShowInChat,
   onCannotDraw,
   pdfZoom,
+  picturePlace,
+  mediaPlace,
   pdfScale = 1,
   pdfPlace = "head",
   onPdfSlot,
@@ -598,6 +648,10 @@ export function ArtifactView({
   onCannotDraw: () => void;
   /** A PDF's zoom, which the head's zoom group shows and sets. */
   pdfZoom?: PdfZoom;
+  /** Where the pane's picture was read last, to open at again (F-634). */
+  picturePlace?: PicturePlace;
+  /** Where a recording or video was paused or closed, to open at again (F-634). */
+  mediaPlace?: MediaPlace;
   /** The scale a PDF draws at now. */
   pdfScale?: number;
   /** Where the PDF's page field and zoom stand: the head holds them only when they stand there. */
@@ -837,6 +891,8 @@ export function ArtifactView({
             wrap={tools?.wrap ?? false}
             onCannotDraw={onCannotDraw}
             {...(pdfZoom ? { pdfZoom } : {})}
+            {...(picturePlace ? { picturePlace } : {})}
+            {...(mediaPlace ? { mediaPlace } : {})}
           />
         </div>
       )}
@@ -1069,6 +1125,8 @@ export function ArtifactBodyView({
   wrap,
   onCannotDraw,
   pdfZoom,
+  picturePlace,
+  mediaPlace,
 }: {
   phase: Extract<ArtifactPhase, { status: "content" }>;
   name: string;
@@ -1076,6 +1134,10 @@ export function ArtifactBodyView({
   wrap: boolean;
   onCannotDraw: () => void;
   pdfZoom?: PdfZoom;
+  /** Where the pane's picture was read last, to open at again (F-634). */
+  picturePlace?: PicturePlace;
+  /** Where a recording or video was paused or closed, to open at again (F-634). */
+  mediaPlace?: MediaPlace;
 }) {
   const { body, data, mimeType } = phase;
   // JSON's preview is its layout; every other text shows the preview of the text as it came.
@@ -1225,7 +1287,13 @@ export function ArtifactBodyView({
     case "picture":
       return (
         <div className="reader-image">
-          <OpenablePicture url={url!} alt={name} onError={onCannotDraw} inPane />
+          <OpenablePicture
+            url={url!}
+            alt={name}
+            onError={onCannotDraw}
+            inPane
+            {...(picturePlace ? { place: picturePlace } : {})}
+          />
         </div>
       );
     case "pptx":
@@ -1245,7 +1313,15 @@ export function ArtifactBodyView({
       return phase.docx ? <DocxBody doc={phase.docx} drawn={String(phase.data.length)} /> : null;
     case "audio":
     case "video":
-      return <MediaPlayer kind={body} url={url!} name={name} onError={onCannotDraw} />;
+      return (
+        <MediaPlayer
+          kind={body}
+          url={url!}
+          name={name}
+          onError={onCannotDraw}
+          {...(mediaPlace ? { place: mediaPlace } : {})}
+        />
+      );
     case "none":
       return null;
   }

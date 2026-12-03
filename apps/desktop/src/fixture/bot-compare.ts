@@ -40,7 +40,9 @@ function notes(second: boolean): string {
     second
       ? "Start before 6:30 to have the ridge to yourselves."
       : "Start before 7:00 to have the ridge to yourselves.",
-    "Park at the lower car park; the upper one fills by eight.",
+    second
+      ? "Park at the lower car park; the upper one fills by eight on a dry weekend, and the lane to it is single track with few places to pass, so leave room by the gate for the farmer's tractor."
+      : "Park at the lower car park; the upper one fills by eight on a dry weekend, and the lane to it is single track with few places to pass, so leave room by the gate for the farm's trailer.",
     "",
     "## The climb",
     "",
@@ -149,19 +151,22 @@ export function compareRows(
   ];
 }
 
+/** A text's bytes as the host hands them over. */
+function compareText(value: string, mimeType: string): ChatFileRead {
+  const data = new TextEncoder().encode(value);
+  let binary = "";
+  for (const byte of data) binary += String.fromCharCode(byte);
+  return {
+    status: "content",
+    mimeType,
+    bytes: data.length,
+    transfer: { id: null, chunks: 1, data: btoa(binary) },
+  };
+}
+
 /** Each file's bytes as the host hands them over. */
 export function compareAnswer(artifactId: string): ChatFileRead | null {
-  const text = (value: string, mimeType: string): ChatFileRead => {
-    const data = new TextEncoder().encode(value);
-    let binary = "";
-    for (const byte of data) binary += String.fromCharCode(byte);
-    return {
-      status: "content",
-      mimeType,
-      bytes: data.length,
-      transfer: { id: null, chunks: 1, data: btoa(binary) },
-    };
-  };
+  const text = compareText;
   switch (artifactId) {
     case NOTES_FIRST:
       return text(notes(false), "text/markdown");
@@ -175,4 +180,53 @@ export function compareAnswer(artifactId: string): ChatFileRead | null {
     default:
       return null;
   }
+}
+
+/** Two files of one line each, as long as a comparison takes, a word apart (F-638). */
+const LONG_A = "artifact_managed_media_f7a8b9c0-d1e2-4f3a-b4c5-d6e7f8091a2b";
+const LONG_B = "artifact_managed_media_a8b9c0d1-e2f3-4a4b-c5d6-e7f8091a2b3c";
+const BUSY_A = "artifact_managed_media_b9c0d1e2-f3a4-4b5c-d6e7-f8091a2b3c4d";
+const BUSY_B = "artifact_managed_media_c0d1e2f3-a4b5-4c6d-e7f8-091a2b3c4d5e";
+/** 1,600 lines, every other one changed in each of its 32 words (F-638). */
+const busy = (letter: string) =>
+  Array.from({ length: 1_600 }, (_, at) =>
+    at % 2 === 1 ? `keep ${at}` : `${`${letter} ! `.repeat(16)}${at}`,
+  ).join("\n");
+const longLine = (word: string) =>
+  `${"cairn ridge saddle ford ".repeat(5_400)}${word} ${"ridge ".repeat(200)}`.trimEnd();
+
+/** The long-lines scene's answer: two one-line logs at the comparison's bound. */
+export function longRows(
+  start: number,
+  attachment: (id: string, label: string, mimeType: string, size: number) => unknown,
+) {
+  return [
+    {
+      role: "user",
+      content: "Send the two route logs.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here they are." },
+        attachment(LONG_A, "route-log.txt", "text/plain", longLine("north").length),
+        attachment(LONG_B, "route-log.txt", "text/plain", longLine("south").length),
+        attachment(BUSY_A, "gauge-log.txt", "text/plain", busy("A").length),
+        attachment(BUSY_B, "gauge-log.txt", "text/plain", busy("B").length),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
+/** The two logs' bytes. */
+export function longAnswer(artifactId: string): ChatFileRead | null {
+  if (artifactId === BUSY_A || artifactId === BUSY_B)
+    return compareText(busy(artifactId === BUSY_A ? "A" : "B"), "text/plain");
+  if (artifactId !== LONG_A && artifactId !== LONG_B) return null;
+  return compareText(longLine(artifactId === LONG_A ? "north" : "south"), "text/plain");
 }

@@ -55,6 +55,7 @@ const PACKED_FILES = [
   "lib/ledger.js",
   "lib/origins.js",
   "lib/params.js",
+  "lib/picture.js",
   "lib/records.js",
   "lib/runs.js",
   "openclaw.plugin.json",

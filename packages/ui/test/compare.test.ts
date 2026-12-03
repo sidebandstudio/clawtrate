@@ -22,7 +22,14 @@ import {
   visibleText,
   type Row,
 } from "../src/work/compare.ts";
-import { COMPARE_WORDS, CompareLines, LINES_A_FRAME } from "../src/work/ReaderCompare.tsx";
+import {
+  CHUNK_ROWS,
+  chunksOf,
+  COMPARE_WORDS,
+  CompareLines,
+  LINES_A_FRAME,
+} from "../src/work/ReaderCompare.tsx";
+import { wrapFromStored, wrapsFirst, wrapToStore } from "../src/work/reader-find.ts";
 
 const lines = (count: number, word = "line") =>
   Array.from({ length: count }, (_, at) => `${word} ${at + 1}`).join("\n");
@@ -200,5 +207,50 @@ describe("#1370 F-638: two text files compared line by line", () => {
       )
       .join(" ");
     expect(words).not.toMatch(/version|draft|earlier|updated/i);
+  });
+
+  it("F-638: a comparison's long lines wrap until the person chooses otherwise, and the choice is kept apart from code's", () => {
+    expect(wrapsFirst("compare")).toBe(true);
+    expect(wrapsFirst("code")).toBe(false);
+    // Nothing kept: wrapped; "off" kept: not; and code's own choice says nothing of it.
+    expect(wrapFromStored("compare", null)).toBe(true);
+    expect(wrapFromStored("compare", "off")).toBe(false);
+    expect(wrapFromStored("code", null)).toBe(false);
+    expect(wrapToStore("compare", false)).toBe("off");
+    expect(wrapToStore("compare", true)).toBeNull();
+    expect(wrapToStore("code", true)).toBe("on");
+    // Drawn wrapped by default, each row's number and sign before its text.
+    const result = compareTexts(`${"long ".repeat(80)}a`, `${"long ".repeat(80)}b`);
+    if (result.status !== "compared") throw new Error(result.status);
+    const html = renderToStaticMarkup(createElement(CompareLines, { rows: result.rows }));
+    expect(html).toContain('data-wrap="true"');
+    expect(html).toMatch(
+      /<span class="ln"[^>]*>1<\/span><span class="sign"[^>]*>−<\/span><span class="lc">/,
+    );
+    const flat = renderToStaticMarkup(
+      createElement(CompareLines, { rows: result.rows, wrap: false }),
+    );
+    expect(flat).not.toContain("data-wrap");
+    expect(COMPARE_WORDS.wrap).toBe("Wrap lines");
+  });
+
+  it("F-638: the rows are drawn in chunks of a hundred the browser may leave undrawn, each chunk no list item of its own", () => {
+    expect(CHUNK_ROWS).toBe(100);
+    expect(
+      chunksOf(Array.from({ length: 250 }, (_, at) => at)).map((chunk) => chunk.length),
+    ).toEqual([100, 100, 50]);
+    expect(chunksOf([])).toEqual([]);
+    const result = compareTexts(
+      Array.from({ length: 300 }, (_, at) => `a ${at}`).join("\n"),
+      Array.from({ length: 300 }, (_, at) => `b ${at}`).join("\n"),
+      { lines: 5_000, chars: 262_144, work: 2_000_000, marks: 0 },
+    );
+    if (result.status !== "compared") throw new Error(result.status);
+    const html = renderToStaticMarkup(createElement(CompareLines, { rows: result.rows }));
+    // The first step's 400 rows, in four chunks; the chunks are no part of the list's structure.
+    expect(html.match(/class="compare-chunk" role="none"/g)).toHaveLength(
+      LINES_A_FRAME / CHUNK_ROWS,
+    );
+    expect(html.match(/role="listitem"/g)).toHaveLength(LINES_A_FRAME);
   });
 });

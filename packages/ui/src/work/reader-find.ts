@@ -259,17 +259,27 @@ export function bringIntoView(range: Range, top = 0): void {
   }
 }
 
-// Wrap lines: one choice for code and one for plain text, kept on this device with the app's
-// other choices (`preferences.ts`), and in memory when the device keeps nothing. Each starts off,
-// as the reader drew both before there was a choice.
-const wrapKey = (lines: "code" | "text") => `wrapLines.${lines}`;
+// Wrap lines: one choice for code, one for plain text and one for a comparison of two files
+// (F-638), kept on this device with the app's other choices (`preferences.ts`), and in memory when
+// the device keeps nothing. Code and text start off, as the reader drew both before there was a
+// choice; a comparison starts on, so no changed line is ever cut at the edge.
+export type WrapKind = "code" | "text" | "compare";
+const wrapKey = (lines: WrapKind) => `wrapLines.${lines}`;
+/** Whether lines of a kind wrap before the person has chosen. */
+export const wrapsFirst = (lines: WrapKind): boolean => lines === "compare";
 const wrapMemory = new Map<string, boolean>();
 const wrapListeners = new Set<() => void>();
-const wrapsNow = (lines: "code" | "text") =>
-  wrapMemory.get(lines) ?? readPreference(wrapKey(lines)) === "on";
+/** Whether lines of a kind wrap, from what this device keeps for them ("on", "off" or nothing). */
+export const wrapFromStored = (lines: WrapKind, stored: string | null): boolean =>
+  stored === "on" ? true : stored === "off" ? false : wrapsFirst(lines);
+/** What this device keeps for a choice: only what differs from the first one. */
+export const wrapToStore = (lines: WrapKind, wrapped: boolean): string | null =>
+  wrapped === wrapsFirst(lines) ? null : wrapped ? "on" : "off";
+const wrapsNow = (lines: WrapKind) =>
+  wrapMemory.get(lines) ?? wrapFromStored(lines, readPreference(wrapKey(lines)));
 
 /** Whether `lines` wrap, and the setter that keeps the choice on this device. */
-export function useWrapLines(lines: "code" | "text" | null): [boolean, (wrapped: boolean) => void] {
+export function useWrapLines(lines: WrapKind | null): [boolean, (wrapped: boolean) => void] {
   const wrapped = useSyncExternalStore(
     (listener) => {
       wrapListeners.add(listener);
@@ -281,7 +291,8 @@ export function useWrapLines(lines: "code" | "text" | null): [boolean, (wrapped:
     (next: boolean) => {
       if (lines === null) return;
       wrapMemory.set(lines, next);
-      writePreference(wrapKey(lines), next ? "on" : null);
+      // Only what differs from the first choice is written: "on" for code and text, "off" here.
+      writePreference(wrapKey(lines), wrapToStore(lines, next));
       for (const listener of wrapListeners) listener();
     },
     [lines],

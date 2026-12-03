@@ -231,9 +231,9 @@ describe("replacing a browser or a profile", () => {
     const view = await h.call("view.open", tab);
     // The browser was replaced: same port, new targets.
     h.browser.lists.set("http://127.0.0.1:19113", [page("http://127.0.0.1:19113", "9".repeat(32))]);
-    expect((await h.call("tabs", {})).payload?.tabs).toEqual([
-      expect.objectContaining({ targetId: "9".repeat(32), lease: null }),
-    ]);
+    // The new browser's tab was not opened in this task, so the task lists nothing.
+    const listing = await h.call("tabs", {});
+    expect([listing.payload?.browser, listing.payload?.tabs]).toEqual(["running", []]);
     await until(() => h.statesOf(generation).includes("tab-closed"));
     expect(h.state.streams.has(String(view.payload!.streamId))).toBe(false);
   });

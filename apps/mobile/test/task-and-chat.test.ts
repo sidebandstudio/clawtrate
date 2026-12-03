@@ -13,7 +13,14 @@ import {
   type BridgeCommand,
   type ClawtrateClient,
 } from "@clawtrate/core";
-import { createElement, Fragment, useState, useSyncExternalStore, type ReactElement } from "react";
+import {
+  createElement,
+  Fragment,
+  useState,
+  useSyncExternalStore,
+  type ComponentProps,
+  type ReactElement,
+} from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -268,7 +275,10 @@ type Drawn = {
 };
 
 /** The list and, beside it, the open task's chat, which goes when the list says its task went. */
-async function draw(client: ClawtrateClient): Promise<Drawn> {
+async function draw(
+  client: ClawtrateClient,
+  setupAsk: ComponentProps<typeof Chat>["setupAsk"] = null,
+): Promise<Drawn> {
   const store = new AttachmentStore({ newId: () => "file" });
   const session = createBridgeSession(client, { attachments: store });
   // The system's pickers: each gives what the test sets, once `wait` lets it, and each copy the
@@ -321,11 +331,12 @@ async function draw(client: ClawtrateClient): Promise<Drawn> {
         openKey,
         onBack: () => {},
         onProfile: () => {},
-        onOpenTask: () => {},
+        onOpenTask: setOpenKey,
         onTaskGone: (key: string) => setOpenKey((now) => (now === key ? null : now)),
       }),
       task &&
         createElement(Chat, {
+          setupAsk,
           key: task.key,
           state,
           bot,
@@ -374,6 +385,66 @@ const entryOf = (drawn: Drawn, client: ClawtrateClient) =>
   drawn.runtime.questions.get(
     questionKey(draftKey(gatewayStamp(client.state.connection), KEY), ASKED),
   );
+
+it("F-059: the open task needs both context counts of its own, and its header follows later runs", async () => {
+  const { client, gateway } = await phone();
+  try {
+    const drawn = await draw(client);
+    async function report(key: string, updatedAt: number, counts: object) {
+      await act(async () => {
+        gateway.emit("sessions.changed", {
+          sessionKey: key,
+          session: { key, updatedAt, ...counts },
+        });
+        await until(
+          () =>
+            client.state.tasksByBot.otto?.find((task) => task.key === key)?.updatedAt === updatedAt,
+        );
+      });
+    }
+    expect(all(drawn, "task-context")).toHaveLength(0);
+    await report(KEY, 21, { totalTokens: 120 });
+    await report(BACKUPS, 22, { totalTokens: 400, contextTokens: 32_000 });
+    expect(all(drawn, "task-context")).toHaveLength(0);
+    await report(KEY, 23, { totalTokens: null, contextTokens: 128_000 });
+    expect(all(drawn, "task-context")).toHaveLength(0);
+    const window = (128_000).toLocaleString();
+    await report(KEY, 24, { totalTokens: 0 });
+    expect(one(drawn, "task-context").children).toEqual([
+      `Context: ${(0).toLocaleString()} of ${window} tokens`,
+    ]);
+    await report(KEY, 25, { totalTokens: 1_234 });
+    expect(one(drawn, "task-context").children).toEqual([
+      `Context: ${(1_234).toLocaleString()} of ${window} tokens`,
+    ]);
+    await report(KEY, 26, { totalTokens: 2_345, totalTokensFresh: false });
+    expect(one(drawn, "task-context").children).toEqual([
+      `Context: about ${(2_345).toLocaleString()} of ${window} tokens`,
+    ]);
+    await act(async () => one(drawn, `task-${BACKUPS}`).props.onPress({ nativeEvent: {} }));
+    expect(one(drawn, "task-context").children).toEqual([
+      `Context: ${(400).toLocaleString()} of ${(32_000).toLocaleString()} tokens`,
+    ]);
+  } finally {
+    await act(async () => client.stop());
+  }
+});
+
+it("F-627: the setup button can be pressed beside the bot's existing reply", async () => {
+  const { client } = await phone();
+  try {
+    const ask = vi.fn();
+    const drawn = await draw(client, { state: "unasked", ask });
+    expect(one(drawn, "turn-bot")).toBeDefined();
+    const button = one(drawn, "ask-to-set-up");
+    expect(button.props.disabled).toBe(false);
+    expect(ask).not.toHaveBeenCalled();
+    await act(async () => button.props.onPress({ nativeEvent: {} }));
+    expect(ask).toHaveBeenCalledOnce();
+  } finally {
+    client.stop();
+  }
+});
 
 describe("a task deleted while its chat is open beside the list", () => {
   it("F-278: the chat goes once the list no longer has the task, its message sheet with it, and a late choice on that sheet does nothing", async () => {

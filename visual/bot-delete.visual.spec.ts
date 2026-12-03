@@ -703,3 +703,85 @@ test.describe("Work as a drawer", () => {
     await expect(page.locator(".composer-input")).toBeFocused();
   });
 });
+
+// A delete whose cleanup the gateway couldn't finish, and New bot refused while a bot of the same
+// id is still being removed (#1648). Dark, at desktop and phone width.
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
+  test.describe(`unfinished removal ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+    const deleted = async (page: Page, result: string) => {
+      await openFixture(page, `${PIP}&access=admin&delresult=${result}`, "dark");
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      const dialog = page.getByTestId("delete-bot");
+      await dialog.getByTestId("delete-type").fill("Pip");
+      await dialog.getByRole("button", { name: "Delete Pip" }).click();
+      await expect(dialog.getByRole("heading", { name: "Pip was deleted" })).toBeVisible();
+      return dialog;
+    };
+
+    test("#1648: the bot is deleted, its stored conversations are left, Finish removing is offered once, the gateway's words behind the i", async ({
+      page,
+    }) => {
+      const dialog = await deleted(page, "pending");
+      await expect(dialog.getByTestId("delete-result")).toContainText(
+        "The gateway couldn't finish removing Pip's stored conversations.",
+      );
+      await expect(dialog.getByTestId("delete-result")).toContainText(
+        "Finish removing asks the gateway to try once more.",
+      );
+      // The gateway's message only behind the "i", its home folder shortened.
+      // (Its text is in the page for a screen reader, hidden until the "i" opens it.)
+      await expect(dialog.locator("#b-delete-detail")).toBeHidden();
+      await expect(
+        dialog.getByTestId("delete-result").getByRole("listitem").first(),
+      ).not.toContainText("deletion cleanup");
+      await dialog.getByRole("button", { name: "About the gateway's message" }).click();
+      await expect(dialog.locator("#b-delete-detail")).toContainText("~/.openclaw/agents/pip");
+      await page.mouse.move(0, 0);
+      await page.keyboard.press("Escape");
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await expect(dialog.getByRole("button", { name: "Finish removing" })).toBeVisible();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`delete-bot-unfinished-dark-${size.name}.png`);
+      // Refused the same way: only a restart of OpenClaw ends it, and nothing to press for it.
+      await dialog.getByRole("button", { name: "Finish removing" }).click();
+      await expect(dialog.getByTestId("delete-result")).toContainText(
+        "OpenClaw has to restart to finish removing Pip. Restart OpenClaw on the gateway's machine; it finishes removing Pip as it starts.",
+      );
+      await expect(dialog.getByRole("button", { name: "Finish removing" })).toHaveCount(0);
+    });
+
+    test("#1648: Finish removing that works says so", async ({ page }) => {
+      const dialog = await deleted(page, "pendingonce");
+      await dialog.getByRole("button", { name: "Finish removing" }).click();
+      await expect(dialog.getByTestId("delete-result")).toHaveText(
+        "The gateway removed what was left of Pip.",
+      );
+    });
+
+    test("#1648: New bot refused while a bot of that name is still being removed says so and offers to finish it, then creates the bot", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&bot=otto&access=admin&create=pending`, "dark");
+      await page.keyboard.press("ControlOrMeta+n");
+      await page.getByRole("textbox", { name: "Name" }).fill("Fern");
+      await page.getByRole("textbox", { name: "What is it for?" }).fill("Plans the weekend.");
+      await page.getByRole("button", { name: "Next" }).click();
+      await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
+      await page.getByTestId("create").click();
+      const note = page.getByTestId("create-removal-pending");
+      await expect(note).toContainText(
+        "A bot named Fern is still being removed from the gateway. Finish removing it, and Clawtrate creates Fern once it is gone.",
+      );
+      await expect(page.getByText("Please try again.")).toHaveCount(0);
+      // The Create beside it would only be refused again.
+      await expect(page.getByTestId("create")).toBeDisabled();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`newbot-removal-pending-dark-${size.name}.png`);
+      await note.getByRole("button", { name: "Finish removing and create" }).click();
+      await expect(page.getByRole("button", { name: /^Fern\b/ }).first()).toBeVisible({
+        timeout: 10_000,
+      });
+    });
+  });
+}
