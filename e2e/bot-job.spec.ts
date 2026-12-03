@@ -1,7 +1,8 @@
 // A bot made with a job (#1444, F-627), against this run's development gateway and its scripted
 // model, through a preview host of this spec's own: New bot asks what the bot is for, the job is
 // kept at the top of the bot's AGENTS.md, the first conversation opens with the setup message
-// sent and the scripted answer, and a second chat of that bot is given the job in its prompt.
+// sent and the scripted answer, and a second chat of that bot is given the job in its prompt. A
+// first job set in Settings is offered until asked, through leaving and a reload (#1743).
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -219,6 +220,78 @@ test("F-627: a bot made without a job: its conversation says so, Settings sets o
     .poll(async () => (await modelSaw(main)).user ?? "", { timeout: 60_000 })
     .toContain(`What you're for: ${JOB}`);
   await expect(page.getByText(NO_REPLY_WRITTEN).first()).toBeVisible({ timeout: 90_000 });
+});
+
+test("F-627: a first job on a bot with a conversation: the offer stays after leaving and a reload, and Ask sends once", async () => {
+  const name = `Ibis ${STAMP}`;
+  const created = await admin.request<{ agentId: string }>("agents.create", {
+    name,
+    model: "scripted/dev-1",
+  });
+  made.add(created.agentId);
+  const id = created.agentId;
+  const main = `agent:${id}:main`;
+  // A conversation that already has history.
+  const hello = await admin.send(main, "Hello");
+  expect((await admin.terminal(String(hello.runId), 60_000)).state).toBe("final");
+  const setupSends = async () => {
+    const history = await admin.request<{ messages: Array<{ role: string; content: unknown }> }>(
+      "chat.history",
+      { sessionKey: main, limit: 50 },
+    );
+    return history.messages.filter(
+      (each) =>
+        each.role === "user" && JSON.stringify(each.content).includes(`What you're for: ${JOB}`),
+    ).length;
+  };
+
+  const botRow = (bot: string) =>
+    page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${bot}\\b`) });
+  await expect(botRow(name)).toHaveCount(1, { timeout: 60_000 });
+  await botRow(name).click();
+  await expect(page.locator('.msg[data-role="user"]').first()).toContainText("Hello", {
+    timeout: 30_000,
+  });
+  await page.getByTestId("job-line").getByRole("button", { name: "Set what it's for" }).click();
+  const field = page.getByRole("textbox", { name: `What ${name} is for` });
+  await expect(field).toBeFocused({ timeout: 30_000 });
+  await field.fill(JOB);
+  await field.press("Enter");
+  const jobRow = page.getByTestId("bot-job");
+  await expect(jobRow).toContainText(JOB, { timeout: 30_000 });
+  const ask = `Ask ${name} to set up`;
+  await expect(jobRow.getByRole("button", { name: ask })).toBeVisible();
+
+  // Leave: another bot, then the page loaded again, as after a restart. The offer is still there.
+  await botRow("Juniper").click();
+  await botRow(name).click();
+  await page.reload();
+  await expect(botRow(name)).toHaveCount(1, { timeout: 60_000 });
+  await botRow(name).click();
+  const line = page.getByTestId("setup-line");
+  await expect(line).toContainText(`${name} hasn't been asked to set itself up yet.`, {
+    timeout: 30_000,
+  });
+  expect(await setupSends()).toBe(0);
+
+  // Ask from the conversation's line: sent once, shown there, and the offer is gone.
+  await line.getByRole("button", { name: ask }).click();
+  await expect(page.locator('.msg[data-role="user"]').last()).toContainText(
+    `What you're for: ${JOB}`,
+    { timeout: 60_000 },
+  );
+  await expect.poll(setupSends, { timeout: 60_000 }).toBe(1);
+  await expect(line).toHaveCount(0);
+  await expect(page.getByText(NO_REPLY_WRITTEN).last()).toBeVisible({ timeout: 90_000 });
+  await page.reload();
+  await expect(botRow(name)).toHaveCount(1, { timeout: 60_000 });
+  await botRow(name).click();
+  await expect(page.locator('.msg[data-role="user"]').last()).toContainText(
+    `What you're for: ${JOB}`,
+    { timeout: 30_000 },
+  );
+  await expect(page.getByTestId("setup-line")).toHaveCount(0);
+  expect(await setupSends()).toBe(1);
 });
 
 test("F-628: a bot makes a bot with the person in its own main conversation: two question cards, Made, Open, and Undo", async () => {
