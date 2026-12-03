@@ -10840,7 +10840,7 @@ export class ClawtrateClient {
 
   /**
    * Before a bot is deleted, what it is doing stops (#1648): every task of it the gateway lists
-   * with a run going (`BOT_STOP_TASKS` of them, with the tasks this host follows for it), each
+   * with a run going (`BOT_STOP_TASKS` of them), each
    * stopped as the conversation's Stop does when this host follows its run, else by the gateway's
    * own abort of the task; then the gateway's list is read again every `STOP_POLL_MS` until no task
    * of the bot runs, within `BOT_STOP_SETTLE_MS`. Null once nothing runs; words when something
@@ -10866,13 +10866,9 @@ export class ClawtrateClient {
       }
       return keys;
     };
-    const followedHere = (key: string) =>
-      (this.state.transcripts[key]?.runs ?? []).some((run) => isActive(run.state));
-    const here = () =>
-      Object.keys(this.state.transcripts).filter(
-        (key) => botIdFromSessionKey(key) === botId && followedHere(key),
-      );
-    const keys = [...new Set([...(await running()), ...here()])];
+    // The gateway's own list of the bot's tasks decides what runs: a task this host follows is
+    // stopped as its Stop does, any other by the gateway's abort of the task.
+    const keys = await running();
     if (keys.length === 0) return null;
     const bound = () => link.alive();
     await Promise.all(
@@ -10890,7 +10886,7 @@ export class ClawtrateClient {
     const deadline = this.now() + BOT_STOP_SETTLE_MS;
     for (;;) {
       if (!link.alive()) return "The connection changed while the bot's work was stopping.";
-      if ((await running()).length === 0 && here().length === 0) return null;
+      if ((await running()).length === 0) return null;
       if (this.now() >= deadline) return "What the bot is doing didn't stop in time.";
       await new Promise<void>((resolve) => setTimeout(resolve, STOP_POLL_MS));
     }
