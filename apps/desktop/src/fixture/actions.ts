@@ -45,6 +45,7 @@ export const ACTION_SCENES = [
   "history-cut-in-run",
   "history-run-start",
   "history-earlier-not-shown",
+  "history-load-earlier",
 ] as const;
 
 export type ActionScene = (typeof ACTION_SCENES)[number];
@@ -1471,7 +1472,7 @@ function earlierPage(now: number): Pick<Transcript, "items" | "runs" | "hasMore"
  * shown before the rows before it were read (`"before"`), and as it is shown when they couldn't be
  * (`"not-shown"`, `startsInRun`). Without `cut`, the page joined with the rows before it.
  */
-function longRun(now: number, cut?: "before" | "not-shown"): Partial<Transcript> {
+function longRun(now: number, cut?: "before" | "not-shown" | "latest"): Partial<Transcript> {
   const trails = ["ridge", "creek", "meadow", "pine", "lake", "summit", "canyon", "fern"];
   const reads = Array.from({ length: 24 }, (_, i) => ({
     call: read(
@@ -1497,15 +1498,34 @@ function longRun(now: number, cut?: "before" | "not-shown"): Partial<Transcript>
       ],
     },
   ];
-  const all = historyRows(turns, now - 40 * 60 * SECOND);
-  const rows = cut ? all.slice(9) : all;
+  const all = historyRows(turns, now - 40 * 60 * SECOND) as Rec[];
+  // "latest": the page begins with the second message, the first message and its run before it.
+  const rows =
+    cut === "latest"
+      ? all.slice(all.findLastIndex((row) => row.role === "user"))
+      : cut
+        ? all.slice(9)
+        : all;
   const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
   return {
     items: mapHistory(rows),
-    runs: runsFromHistory(rows, null, ctx, { windowCut: cut !== undefined }),
+    runs: runsFromHistory(rows, null, ctx, { windowCut: cut !== undefined && cut !== "latest" }),
     hasMore: cut !== undefined,
     ...(cut === "not-shown" ? { startsInRun: true as const } : {}),
   };
+}
+
+/**
+ * The answer to the reader reaching the top of the "history-load-earlier" scene (#1670): the
+ * page before, joined with what is shown. Null for every other scene, which has none to give.
+ */
+export function earlierLoaded(
+  name: string,
+  state: ClawtrateState,
+  now: number,
+): ClawtrateState | null {
+  if (name !== "history-load-earlier") return null;
+  return withOpenTask(state, (t) => ({ ...t, ...longRun(now) }));
 }
 
 // Scenes --------------------------------------------------------------------------------
@@ -1592,7 +1612,9 @@ export function actionScene(
             ? longRun(now, "not-shown")
             : name === "history-run-start"
               ? longRun(now)
-              : fromHistory(scene(name), now);
+              : name === "history-load-earlier"
+                ? longRun(now, "latest")
+                : fromHistory(scene(name), now);
   return {
     initial: withOpenTask(base, (t) => ({
       ...t,

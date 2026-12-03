@@ -208,6 +208,8 @@ export type BridgeCommand =
    * With `failed`, the host reads only if the task is still in `error` with that error.
    */
   | { type: "reloadSession"; key: string; failed?: string }
+  /** Read the page before what an open task shows: its reader reached the top (#1670). */
+  | { type: "loadEarlier"; key: string }
   /** Ask the gateway's owner for the interactive scopes; shown in `connection.upgrade`. */
   /** Ask the gateway's owner for the interactive tier, or with `tier: "admin"` for admin with it. */
   | { type: "requestAccess"; tier?: "admin" | "pairing" }
@@ -928,6 +930,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   openSession: void;
   closeSession: void;
   reloadSession: void;
+  loadEarlier: void;
   requestAccess: void;
   requestFullControl: void;
   dismissFullControl: void;
@@ -2523,6 +2526,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           ? {}
           : { failed: shortText(command.failed, MAX_MESSAGE_LINE_CHARS, "error") }),
       };
+    case "loadEarlier":
+      return { type: "loadEarlier", key: sessionKey(command.key) };
     case "listTaskFiles":
       return { type: "listTaskFiles", key: sessionKey(command.key) };
     case "listHandedFiles":
@@ -3221,6 +3226,9 @@ class ViewerSession implements BridgeSession {
       case "reloadSession":
         if (!this.open.has(command.key)) throw new Error(NOT_OPEN_IN_VIEW);
         return client.reloadSession(command.key, command.failed);
+      case "loadEarlier":
+        if (!this.open.has(command.key)) throw new Error(NOT_OPEN_IN_VIEW);
+        return client.loadEarlier(command.key);
       case "requestAccess":
         return client.requestAccess(command.tier ?? "interactive");
       case "requestFullControl":

@@ -8,6 +8,7 @@
 // `{cursor: olderCursor}` and `{offset: nextOffset}` with the rows just before the page. A page
 // read by cursor carries no `hasMore`: an `olderCursor` on it says that there are rows before it.
 
+import { jsonLength } from "./bounds.ts";
 import { asRecord, mapHistory, type RawRecord } from "./mapping.ts";
 import {
   MAX_HISTORY_ATTACHMENTS,
@@ -17,8 +18,18 @@ import {
   MAX_HISTORY_PICTURES,
 } from "./state-bounds.ts";
 
-/** Earlier pages one history read reads at most to reach the start of the run its page begins in. */
+/**
+ * Earlier pages one history read reads at most: to reach the start of the run its page begins in,
+ * and, when the reader reached the conversation's top, the page before what it shows and the start
+ * of the run that page begins in.
+ */
 export const MAX_EARLIER_PAGES = 3;
+/**
+ * The JSON characters of one task's history rows the client keeps from one read to the next, when
+ * they hold rows read before the latest page (`heldHistory`): past them none are kept, and the next
+ * read starts again from the latest rows.
+ */
+export const MAX_HELD_HISTORY_CHARS = 4_000_000;
 
 const meta = (row: RawRecord) => asRecord(row.__openclaw) ?? {};
 const text = (value: unknown) => (typeof value === "string" && value ? value : null);
@@ -96,6 +107,44 @@ export function fitsTranscript(messages: unknown): boolean {
     count((item) => item.files) <= MAX_HISTORY_FILES &&
     count((item) => item.attachments) <= MAX_HISTORY_ATTACHMENTS
   );
+}
+
+/** Whether rows can be kept from one read to the next: they fit a transcript and their bound. */
+export function keepable(page: RawRecord): boolean {
+  return fitsTranscript(page.messages) && jsonLength(page.messages) <= MAX_HELD_HISTORY_CHARS;
+}
+
+/**
+ * A page joined to the rows a task showed before it (`held`), where the page begins among them:
+ * the held rows before the page's first row, then the page, with no request. What the held rows
+ * said is before them carries over; an offset, counted from the transcript's end, moves on by the
+ * rows the transcript gained since. Null when the page's first row has no id or is not among the
+ * held rows after their first, or the two are of different sessions.
+ */
+export function spliceHeld(held: RawRecord, page: RawRecord): RawRecord | null {
+  const rows = Array.isArray(held.messages) ? held.messages : [];
+  const after = Array.isArray(page.messages) ? page.messages : [];
+  const first = text(meta(asRecord(after[0]) ?? {}).id);
+  if (first === null) return null;
+  if (text(held.sessionId) && text(page.sessionId) && held.sessionId !== page.sessionId)
+    return null;
+  const at = rows.findIndex((row) => text(meta(asRecord(row) ?? {}).id) === first);
+  if (at <= 0) return null;
+  const joined: RawRecord = {
+    ...page,
+    messages: [...rows.slice(0, at), ...after],
+    hasMore: held.hasMore === true,
+  };
+  delete joined.olderCursor;
+  delete joined.nextOffset;
+  if (text(held.olderCursor)) joined.olderCursor = held.olderCursor;
+  const gained =
+    typeof page.totalMessages === "number" && typeof held.totalMessages === "number"
+      ? page.totalMessages - held.totalMessages
+      : null;
+  if (typeof held.nextOffset === "number" && gained !== null && gained >= 0)
+    joined.nextOffset = held.nextOffset + gained;
+  return joined;
 }
 
 /**
