@@ -40,6 +40,11 @@ import { isTerminal, type QuestionAnswer, type QuestionCard, type Run } from "./
 
 /** The method whose presence in `hello-ok.features.methods` says the plugin is loaded. */
 export const COMPUTER_TABS_METHOD = "clawtrate-computer.tabs";
+/**
+ * The plugin's take, in the hello's methods only where the plugin offers taking control (a
+ * development instance); elsewhere it watches only.
+ */
+export const CONTROL_TAKE_METHOD = "clawtrate-computer.control.take";
 export const CONTROL_EVENT = "plugin.clawtrate-computer.control";
 export const STREAM_PATH = "/clawtrate-computer/stream";
 /** The gateway's own browser route, in the hello's methods when its browser control is loaded. */
@@ -354,6 +359,8 @@ export type ComputerState = {
   plugin: boolean | null;
   /** Whether the hello lists the gateway's own browser route (`browser.request`); null before. */
   native: boolean | null;
+  /** Whether the hello lists the plugin's take (`CONTROL_TAKE_METHOD`); null before a hello. */
+  takeable: boolean | null;
   /** The latest control event of each bot's tab, newest last. */
   control: ControlRecord[];
   /** Each viewer's pane, by viewer id; a viewer's snapshot carries only its own. */
@@ -363,6 +370,7 @@ export type ComputerState = {
 export const initialComputerState: ComputerState = {
   plugin: null,
   native: null,
+  takeable: null,
   control: [],
   panes: {},
 };
@@ -823,7 +831,8 @@ export class ComputerViews {
   hello(methods: readonly string[] | null): void {
     const plugin = methods === null ? null : methods.includes(COMPUTER_TABS_METHOD);
     const native = methods === null ? null : methods.includes(BROWSER_REQUEST_METHOD);
-    this.write((state) => ({ ...state, plugin, native }));
+    const takeable = methods === null ? null : methods.includes(CONTROL_TAKE_METHOD);
+    this.write((state) => ({ ...state, plugin, native, takeable }));
     for (const live of this.lives.values()) void this.readTabs(live.viewer);
   }
 
@@ -1808,8 +1817,9 @@ export class ComputerViews {
     const live = this.lives.get(viewer);
     const pane = this.pane(viewer);
     if (!live || !live.shown || !pane || !pane.shown || !this.ctx.canWrite()) return;
-    // The gateway's own route watches only: nothing of the plugin's control is ever asked there.
-    if (pane.route !== "plugin") return;
+    // The gateway's own route watches only: nothing of the plugin's control is ever asked there,
+    // nor of a plugin that watches only.
+    if (pane.route !== "plugin" || this.ctx.get().takeable !== true) return;
     if (live.lease || live.take) return;
     if (!live.view || live.view.ended) void this.watch(viewer);
     const n = ++this.nextTake;
@@ -2354,6 +2364,7 @@ export class ComputerViews {
     this.write((state) => ({
       plugin: null,
       native: null,
+      takeable: null,
       control: [],
       panes: Object.fromEntries(
         Object.entries(state.panes).map(([id, pane]) => [
