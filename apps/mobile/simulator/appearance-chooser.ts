@@ -3,11 +3,12 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import {
   env,
+  layout,
   screenText,
-  see,
   simctlOnce,
   simctlRead,
   steps,
+  still,
   tap,
   textSize,
   waitFor,
@@ -31,6 +32,41 @@ function find(node: Node, testId: string): Record<string, string> | undefined {
 function bounds(attributes: Record<string, string> | undefined) {
   const parts = /^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$/.exec(attributes?.bounds ?? "");
   return parts && { left: +parts[1]!, top: +parts[2]!, right: +parts[3]!, bottom: +parts[4]! };
+}
+
+// The fixed Settings header covers the top of the screen at AX5. Maestro's
+// scrollUntilVisible can stop with both radio frames behind it. Move the pair
+// into the scroll view, leaving space above Accent for the section heading.
+async function bringChoicesIntoView() {
+  for (let drag = 0; drag <= 8; drag++) {
+    const at = await layout();
+    const viewport = at.get("settings")?.[0];
+    const accent = at.get(id("Accent"))?.[0];
+    const neutral = at.get(id("Neutral"))?.[0];
+    if (!viewport || !neutral) throw new Error("Missing Settings or Neutral after scrolling.");
+    const gapBelow = viewport.y2 - neutral.y2;
+    if (accent && accent.y1 >= viewport.y1 && gapBelow >= 0 && gapBelow <= 48) return;
+    if (drag === 8) {
+      throw new Error(
+        `Could not position the chooser: ${JSON.stringify({ viewport, accent, neutral })}`,
+      );
+    }
+    const middle = Math.floor((viewport.y1 + viewport.y2) / 2);
+    const limit = Math.floor((viewport.y2 - viewport.y1) * 0.7);
+    const distance = gapBelow - 24;
+    const travel = Math.sign(distance) * Math.min(limit, Math.abs(distance) + 12);
+    const x = viewport.x2 - 12;
+    await steps(`chooser-position-${drag}`, [
+      {
+        swipe: {
+          start: `${x},${middle - Math.floor(travel / 2)}`,
+          end: `${x},${middle + Math.ceil(travel / 2)}`,
+          duration: 1500,
+        },
+      },
+      still,
+    ]);
+  }
 }
 
 async function capture(dir: string, scheme: string, choice: Choice) {
@@ -107,8 +143,9 @@ export async function checkAppearanceChooser() {
           timeout: 180_000,
         },
       },
-      see("Your messages"),
+      still,
     ]);
+    await bringChoicesIntoView();
     for (const scheme of ["light", "dark"]) {
       simctlOnce(["ui", env.device, "appearance", scheme]);
       for (const choice of choices) {
