@@ -8,6 +8,7 @@
 // `{cursor: olderCursor}` and `{offset: nextOffset}` with the rows just before the page. A page
 // read by cursor carries no `hasMore`: an `olderCursor` on it says that there are rows before it.
 
+import { jsonLength } from "./bounds.ts";
 import { asRecord, interSessionStart, mapHistory, type RawRecord } from "./mapping.ts";
 import type { TranscriptItem } from "./types.ts";
 import { rowIdempotencyKey } from "./update-notice.ts";
@@ -19,8 +20,18 @@ import {
   MAX_HISTORY_PICTURES,
 } from "./state-bounds.ts";
 
-/** Earlier pages one history read reads at most to reach the start of the run its page begins in. */
+/**
+ * Earlier pages one history read reads at most: to reach the start of the run its page begins in,
+ * and, when the reader reached the conversation's top, the page before what it shows and the start
+ * of the run that page begins in.
+ */
 export const MAX_EARLIER_PAGES = 3;
+/**
+ * The JSON characters of one task's history rows the client keeps from one read to the next, when
+ * they hold rows read before the latest page (`heldHistory`): past them none are kept, and the next
+ * read starts again from the latest rows.
+ */
+export const MAX_HELD_HISTORY_CHARS = 4_000_000;
 
 const meta = (row: RawRecord) => asRecord(row.__openclaw) ?? {};
 const text = (value: unknown) => (typeof value === "string" && value ? value : null);
@@ -80,6 +91,86 @@ export function fromRow(page: RawRecord, at: number): RawRecord {
   delete trimmed.olderCursor;
   delete trimmed.nextOffset;
   return trimmed;
+}
+
+/**
+ * The earliest row from which every run below it has its own start among the rows
+ * (`runStartIndex`): the first run's start, or, while that isn't read, the next run's. Rows that
+ * reach the transcript's start, or hold no run's row, start at their first row. Null when no run's
+ * own start is among them.
+ */
+export function earliestStart(messages: unknown, complete: boolean): number | null {
+  const rows = Array.isArray(messages) ? messages : [];
+  if (complete) return 0;
+  let any = false;
+  let previous: string | null = null;
+  for (const row of rows) {
+    const run = runOf(row);
+    if (run === null || run === previous) continue;
+    any = true;
+    previous = run;
+    const at = runStartIndex(rows, run, false);
+    if (at !== null) return at;
+  }
+  return any ? null : 0;
+}
+
+/**
+ * Where the rows can be cut without cutting a turn in half: each place whose rows above and below
+ * share no run, a run counted from its own start (`runStartIndex`) to its last row.
+ */
+export function turnCuts(messages: unknown): number[] {
+  const rows = Array.isArray(messages) ? messages : [];
+  const spans = new Map<string, [number, number]>();
+  rows.forEach((row, at) => {
+    const run = runOf(row);
+    if (run === null) return;
+    const span = spans.get(run);
+    if (span) span[1] = at;
+    else spans.set(run, [at, at]);
+  });
+  for (const [run, span] of spans) {
+    const start = runStartIndex(rows, run, false);
+    if (start !== null && start < span[0]) span[0] = start;
+  }
+  const cuts: number[] = [];
+  for (let at = 1; at < rows.length; at++)
+    if (![...spans.values()].some(([from, to]) => from < at && at <= to)) cuts.push(at);
+  return cuts;
+}
+
+/**
+ * The rows that fit, when they don't (#1670): the oldest whole turns left out, the fewest that
+ * make the rest fit (`turnCuts`), from a cut after `from` and at most `until`. Null when none fits.
+ */
+export function trimToFit(
+  page: RawRecord,
+  from: number,
+  until: number,
+  fits: (rows: RawRecord) => boolean,
+): number | null {
+  const cuts = turnCuts(page.messages).filter((at) => at > from && at <= until);
+  // Fewer rows fit sooner: the first cut that fits, found by halves.
+  let low = 0;
+  let high = cuts.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (fits(fromRow(page, cuts[middle]!))) high = middle;
+    else low = middle + 1;
+  }
+  return low < cuts.length ? cuts[low]! : null;
+}
+
+/** The gateway's id of the row at `index`, or null. */
+export function rowIdAt(messages: unknown, index: number): string | null {
+  const row = asRecord(Array.isArray(messages) ? messages[index] : null);
+  return row ? text(meta(row).id) : null;
+}
+
+/** Where the row with the gateway's id `id` is among the rows, or -1. */
+export function rowIndexOf(messages: unknown, id: string): number {
+  const rows = Array.isArray(messages) ? messages : [];
+  return rows.findIndex((row) => text(meta(asRecord(row) ?? {}).id) === id);
 }
 
 /** How to ask for the rows just before a page, or null when it says it has none. */
@@ -150,6 +241,46 @@ export function fitsTranscript(
     count((item) => item.files) <= MAX_HISTORY_FILES &&
     count((item) => item.attachments) <= MAX_HISTORY_ATTACHMENTS
   );
+}
+
+/** Whether rows can be kept from one read to the next: they fit a transcript and their bound. */
+export function keepable(page: RawRecord, mapping: Parameters<typeof mapHistory>[1] = {}): boolean {
+  return (
+    fitsTranscript(page.messages, mapping) && jsonLength(page.messages) <= MAX_HELD_HISTORY_CHARS
+  );
+}
+
+/**
+ * A page joined to the rows a task showed before it (`held`), where the page begins among them:
+ * the held rows before the page's first row, then the page, with no request. What the held rows
+ * said is before them carries over; an offset, counted from the transcript's end, moves on by the
+ * rows the transcript gained since. Null when the page's first row has no id or is not among the
+ * held rows after their first, or the two are of different sessions.
+ */
+export function spliceHeld(held: RawRecord, page: RawRecord): RawRecord | null {
+  const rows = Array.isArray(held.messages) ? held.messages : [];
+  const after = Array.isArray(page.messages) ? page.messages : [];
+  const first = text(meta(asRecord(after[0]) ?? {}).id);
+  if (first === null) return null;
+  if (text(held.sessionId) && text(page.sessionId) && held.sessionId !== page.sessionId)
+    return null;
+  const at = rows.findIndex((row) => text(meta(asRecord(row) ?? {}).id) === first);
+  if (at <= 0) return null;
+  const joined: RawRecord = {
+    ...page,
+    messages: [...rows.slice(0, at), ...after],
+    hasMore: held.hasMore === true,
+  };
+  delete joined.olderCursor;
+  delete joined.nextOffset;
+  if (text(held.olderCursor)) joined.olderCursor = held.olderCursor;
+  const gained =
+    typeof page.totalMessages === "number" && typeof held.totalMessages === "number"
+      ? page.totalMessages - held.totalMessages
+      : null;
+  if (typeof held.nextOffset === "number" && gained !== null && gained >= 0)
+    joined.nextOffset = held.nextOffset + gained;
+  return joined;
 }
 
 /**

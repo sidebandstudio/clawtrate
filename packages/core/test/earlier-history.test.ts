@@ -13,6 +13,9 @@ import {
   MAX_EARLIER_PAGES,
   runCutAtStart,
   runStartIndex,
+  spliceHeld,
+  trimToFit,
+  turnCuts,
 } from "../src/earlier-history.ts";
 import { MAX_HISTORY_BLOCKS } from "../src/state-bounds.ts";
 import type { TranscriptItem } from "../src/types.ts";
@@ -462,6 +465,8 @@ describe("a conversation read from a page that begins inside a run (#1670)", () 
     expect(opened.transcript().startsInRun).toBeUndefined();
     expect(opened.transcript().hasMore).toBe(true);
     expect(opened.transcript().runs.find((each) => each.id === "run-0")).toBeUndefined();
+    // The older run's rows are held, not shown, with the cursor above them: more can be read.
+    expect(opened.transcript().earlierLimit).toBeUndefined();
   });
 
   it("a later read that reaches the run's start no longer says earlier messages aren't shown", async () => {
@@ -546,6 +551,30 @@ describe("a conversation read from a page that begins inside a run (#1670)", () 
     expect(gateway.calls("chat.history")).toHaveLength(1 + MAX_EARLIER_PAGES);
     expect(opened.transcript().startsInRun).toBe(true);
     expect(texts(opened.client).some((each) => each.startsWith("Steer"))).toBe(false);
+  });
+
+  it("a latest page that begins with a steer is read past, to the message that started its run", async () => {
+    const rows = task();
+    const steer = {
+      role: "user",
+      content: [{ type: "text", text: "Only the shaded ones, please." }],
+      timestamp: T0 + 500,
+      __openclaw: { id: "s1", idempotencyKey: "steer-1" },
+    };
+    const all = [...rows.slice(0, 30), steer, ...rows.slice(30)];
+    const gateway = historyGateway((params) =>
+      params.cursor === "older-1"
+        ? { messages: all.slice(0, 30) }
+        : {
+            messages: all.slice(30),
+            hasMore: true,
+            olderCursor: "older-1",
+            totalMessages: all.length,
+          },
+    );
+    opened = await openTask({ gateway });
+    expect(gateway.calls("chat.history")).toHaveLength(2);
+    expect(texts(opened.client)[0]).toBe("Please tidy the trail notes.");
   });
 
   it("a cursor named again is not read again", async () => {
@@ -638,5 +667,295 @@ describe("a conversation read from a page that begins inside a run (#1670)", () 
     const whole = await opened.client.readHistoryItem(KEY, shown.id);
     expect(whole?.id.startsWith("m2:")).toBe(true);
     expect(whole?.id).not.toBe(shown.id);
+  });
+});
+
+describe("the rows a task showed, kept for its next read (#1670)", () => {
+  const ids = (page: Row) =>
+    (page.messages as Row[]).map((row) => (row.__openclaw as Row).id as string);
+
+  it("joins a page to the held rows where it begins among them, their word on what is before carried over", () => {
+    const rows = task();
+    const held = { messages: rows.slice(10), hasMore: true, olderCursor: "c0", totalMessages: 100 };
+    const page = {
+      messages: rows.slice(30),
+      hasMore: true,
+      olderCursor: "c-late",
+      totalMessages: 102,
+    };
+    const joined = spliceHeld(held, page)!;
+    expect(ids(joined)).toEqual(ids({ messages: rows.slice(10) }));
+    expect(joined).toMatchObject({ hasMore: true, olderCursor: "c0", totalMessages: 102 });
+  });
+
+  it("moves an offset on by the rows the transcript gained, counted from its end", () => {
+    const rows = task();
+    const held = { messages: rows.slice(10), hasMore: true, nextOffset: 40, totalMessages: 100 };
+    const page = { messages: rows.slice(30), hasMore: true, nextOffset: 70, totalMessages: 103 };
+    expect(spliceHeld(held, page)).toMatchObject({ nextOffset: 43, hasMore: true });
+    // The held rows reach the transcript's start: nothing before them, whatever the page says.
+    const whole = spliceHeld({ messages: rows, hasMore: false, totalMessages: 100 }, page)!;
+    expect(whole.hasMore).toBe(false);
+    expect(whole.nextOffset).toBeUndefined();
+  });
+
+  it("joins nothing where the page doesn't begin among the held rows after their first, or is another session's", () => {
+    const rows = task();
+    const held = {
+      messages: rows.slice(10, 40),
+      hasMore: true,
+      olderCursor: "c0",
+      sessionId: "s1",
+    };
+    expect(spliceHeld(held, { messages: rows.slice(50) })).toBeNull();
+    expect(spliceHeld(held, { messages: rows.slice(10) })).toBeNull();
+    expect(spliceHeld(held, { messages: [{ role: "user", content: [] }] })).toBeNull();
+    expect(spliceHeld(held, { messages: rows.slice(20), sessionId: "s2" })).toBeNull();
+    expect(spliceHeld(held, { messages: rows.slice(20), sessionId: "s1" })).not.toBeNull();
+  });
+});
+
+describe("reaching the top of a conversation (#1670)", () => {
+  /** The latest page begins with the second message; the first message and its run are before it. */
+  function earlierGateway(
+    rows: Row[],
+    earlier: () => unknown = () => ({ messages: rows.slice(0, 82) }),
+  ) {
+    let latest = rows.slice(82);
+    const gateway = historyGateway((params) => {
+      if (params.cursor === "older-1") return earlier();
+      return {
+        messages: latest,
+        hasMore: true,
+        olderCursor: "older-1",
+        totalMessages: rows.length,
+      };
+    });
+    return { gateway, setLatest: (next: Row[]) => (latest = next) };
+  }
+  const cursors = (gateway: ReturnType<typeof grantingGateway>) =>
+    (gateway.calls("chat.history") as Row[]).filter((params) => params.cursor !== undefined);
+
+  it("reads the page before what is shown, and shows it above", async () => {
+    const rows = task();
+    const { gateway } = earlierGateway(rows);
+    opened = await openTask({ gateway });
+    expect(texts(opened.client)[0]).toBe("Now list the shaded ones.");
+    expect(opened.transcript().hasMore).toBe(true);
+    expect(cursors(gateway)).toHaveLength(0);
+    await opened.client.loadEarlier(KEY);
+    expect(cursors(gateway)).toEqual([expect.objectContaining({ cursor: "older-1", limit: 200 })]);
+    expect(texts(opened.client)[0]).toBe("Please tidy the trail notes.");
+    expect(opened.transcript().hasMore).toBe(false);
+    expect(opened.transcript().earlierLimit).toBeUndefined();
+  });
+
+  it("what the reader loaded stays through later reads, new rows and all, with no request before the latest", async () => {
+    const rows = task();
+    const { gateway, setLatest } = earlierGateway(rows);
+    opened = await openTask({ gateway });
+    await opened.client.loadEarlier(KEY);
+    const asked = gateway.calls("chat.history").length;
+    // The conversation goes on: the latest page now begins two rows later and ends two later.
+    const more = [...run("run-c", 1, "One more trail is shaded.")];
+    setLatest([...rows.slice(84), ...more]);
+    opened.client.reloadSession(KEY);
+    await until(() => texts(opened!.client).at(-1) === "One more trail is shaded.");
+    expect(gateway.calls("chat.history").length).toBe(asked + 1);
+    expect(texts(opened.client)[0]).toBe("Please tidy the trail notes.");
+    expect(opened.transcript().hasMore).toBe(false);
+  });
+
+  it("a page before that would pass what a transcript keeps is not joined: what is shown stays, and says no more is kept", async () => {
+    clock = 0;
+    const rows = [
+      person("m1", "Read every trail.", "run-a"),
+      ...run("run-a", MAX_HISTORY_BLOCKS, "Every trail is read."),
+      person("m2", "Now the shaded ones.", "run-b"),
+      ...run("run-b", 2, "Two are shaded."),
+    ];
+    const start = rows.length - 6;
+    const gateway = historyGateway((params) =>
+      params.cursor === "older-1"
+        ? { messages: rows.slice(0, start) }
+        : {
+            messages: rows.slice(start),
+            hasMore: true,
+            olderCursor: "older-1",
+            totalMessages: rows.length,
+          },
+    );
+    opened = await openTask({ gateway });
+    await opened.client.loadEarlier(KEY);
+    expect(cursors(gateway)).toHaveLength(1);
+    expect(texts(opened.client)[0]).toBe("Now the shaded ones.");
+    expect(opened.transcript().earlierLimit).toBe(true);
+    // It asks no more.
+    await opened.client.loadEarlier(KEY);
+    expect(cursors(gateway)).toHaveLength(1);
+  });
+
+  it("a page before that fails to come leaves what is shown, and can be asked again", async () => {
+    const rows = task();
+    let fail = true;
+    const { gateway } = earlierGateway(rows, () => {
+      if (fail) throw new GatewayError({ code: "UNAVAILABLE", message: "busy" });
+      return { messages: rows.slice(0, 82) };
+    });
+    opened = await openTask({ gateway });
+    await opened.client.loadEarlier(KEY);
+    expect(texts(opened.client)[0]).toBe("Now list the shaded ones.");
+    expect(opened.transcript().earlierLimit).toBeUndefined();
+    expect(opened.transcript().status).toBe("ready");
+    fail = false;
+    await opened.client.loadEarlier(KEY);
+    expect(texts(opened.client)[0]).toBe("Please tidy the trail notes.");
+  });
+
+  it("a page before that begins inside an older run shows what it brought from a run's start, and reads on from above it later", async () => {
+    clock = 0;
+    const older = [person("m0", "Sort the old photos.", "run-0"), ...run("run-0", 30, "Sorted.")];
+    const rows = [...older, ...task()];
+    const latest = older.length + 82;
+    let fail = true;
+    const gateway = historyGateway((params) => {
+      if (params.cursor === "older-2") {
+        if (fail) throw new GatewayError({ code: "UNAVAILABLE", message: "busy" });
+        return { messages: rows.slice(0, 20) };
+      }
+      // Inside run-0, then run-a's message and run, up to the latest page's first row.
+      if (params.cursor === "older-1")
+        return { messages: rows.slice(20, latest), olderCursor: "older-2" };
+      return {
+        messages: rows.slice(latest),
+        hasMore: true,
+        olderCursor: "older-1",
+        totalMessages: rows.length,
+      };
+    });
+    opened = await openTask({ gateway });
+    expect(texts(opened.client)[0]).toBe("Now list the shaded ones.");
+    await opened.client.loadEarlier(KEY);
+    expect(texts(opened.client)[0]).toBe("Please tidy the trail notes.");
+    expect(opened.transcript().runs.find((each) => each.id === "run-0")).toBeUndefined();
+    expect(opened.transcript().earlierLimit).toBeUndefined();
+    // The page above the held rows fails: nothing changes, and it can be asked again.
+    await opened.client.loadEarlier(KEY);
+    expect(texts(opened.client)[0]).toBe("Please tidy the trail notes.");
+    expect(opened.transcript().earlierLimit).toBeUndefined();
+    fail = false;
+    await opened.client.loadEarlier(KEY);
+    expect(texts(opened.client)[0]).toBe("Sort the old photos.");
+    expect(opened.transcript().hasMore).toBe(false);
+  });
+
+  it("a reload at the limit keeps what was loaded, less the oldest turns, and says earlier ones aren't shown", async () => {
+    clock = 0;
+    const message = (n: number): Row => ({
+      role: "user",
+      content: [{ type: "text", text: `Message ${n}` }],
+      timestamp: at(),
+      __openclaw: { id: `u${n}`, idempotencyKey: `send-${n}` },
+    });
+    const all = Array.from({ length: 201 }, (_, n) => message(n + 1));
+    let latest = all.slice(198, 200);
+    let total = 200;
+    const gateway = historyGateway((params) =>
+      params.cursor === "older-1"
+        ? { messages: all.slice(0, 198) }
+        : { messages: latest, hasMore: true, olderCursor: "older-1", totalMessages: total },
+    );
+    opened = await openTask({ gateway });
+    await opened.client.loadEarlier(KEY);
+    expect(opened.transcript().items).toHaveLength(200);
+    expect(texts(opened.client)[0]).toBe("Message 1");
+    // One more message arrives; the task is read again.
+    latest = all.slice(199, 201);
+    total = 201;
+    opened.client.reloadSession(KEY);
+    await until(() => texts(opened!.client).at(-1) === "Message 201");
+    expect(opened.transcript().items).toHaveLength(200);
+    expect(texts(opened.client)[0]).toBe("Message 2");
+    expect(opened.transcript().earlierLimit).toBe(true);
+  });
+
+  it("trimming to fit never cuts a turn in half: what stays begins at a turn's own start", () => {
+    const rows = task();
+    // run-a's turn is rows 0 to 81, run-b's 82 on: the only cut inside them is between the turns.
+    expect(turnCuts(rows)).toEqual([82]);
+    const fitsAfter = (from: number) => (page: Row) =>
+      (page.messages as Row[]).length <= rows.length - from;
+    expect(trimToFit({ messages: rows }, 0, rows.length, fitsAfter(1))).toBe(82);
+    expect(trimToFit({ messages: rows }, 0, 81, fitsAfter(1))).toBeNull();
+  });
+
+  it("an earlier page asked for while a read is under way is not read once the last view closes", async () => {
+    const rows = task();
+    const held = deferred<unknown>();
+    let holding = false;
+    const gateway = historyGateway((params) => {
+      if (params.cursor === "older-1") return { messages: rows.slice(0, 82) };
+      const page = {
+        messages: rows.slice(82),
+        hasMore: true,
+        olderCursor: "older-1",
+        totalMessages: rows.length,
+      };
+      return holding ? held.promise.then(() => page) : page;
+    });
+    opened = await openTask({ gateway });
+    // A send keeps the task followed after its view closes.
+    gateway.handlers["chat.send"] = () => new Promise(() => {});
+    opened.client.sendMessage(KEY, "One more trail.");
+    await until(() => opened!.transcript().outbox.length === 1);
+    holding = true;
+    opened.client.reloadSession(KEY);
+    await until(() => gateway.calls("chat.history").length === 2);
+    const asked = opened.client.loadEarlier(KEY);
+    opened.client.closeSession(KEY);
+    holding = false;
+    held.resolve(undefined);
+    await asked;
+    await sleep(50);
+    expect(
+      (gateway.calls("chat.history") as Row[]).some((params) => params.cursor !== undefined),
+    ).toBe(false);
+  });
+
+  it("a task let go and opened again starts from its latest rows", async () => {
+    const rows = task();
+    const { gateway } = earlierGateway(rows);
+    opened = await openTask({ gateway });
+    await opened.client.loadEarlier(KEY);
+    expect(texts(opened.client)[0]).toBe("Please tidy the trail notes.");
+    opened.client.closeSession(KEY);
+    opened.client.openSession(KEY);
+    await until(() => opened!.transcript()?.status === "ready");
+    expect(texts(opened.client)[0]).toBe("Now list the shaded ones.");
+  });
+
+  it("a new connection starts from the latest rows: what one gateway gave is never joined to another's", async () => {
+    const rows = task();
+    const { gateway } = earlierGateway(rows);
+    opened = await openTask({ gateway });
+    await opened.client.loadEarlier(KEY);
+    expect(texts(opened.client)[0]).toBe("Please tidy the trail notes.");
+    const before = gateway.calls("chat.history").length;
+    gateway.dropAll();
+    await until(
+      () =>
+        gateway.calls("chat.history").length > before &&
+        opened!.transcript()?.status === "ready" &&
+        texts(opened!.client)[0] === "Now list the shaded ones.",
+      8000,
+    );
+  });
+
+  it("a task with nothing before what it shows asks for nothing", async () => {
+    const rows = task();
+    const gateway = historyGateway(() => ({ messages: rows, hasMore: false }));
+    opened = await openTask({ gateway });
+    await opened.client.loadEarlier(KEY);
+    expect(gateway.calls("chat.history")).toHaveLength(1);
   });
 });

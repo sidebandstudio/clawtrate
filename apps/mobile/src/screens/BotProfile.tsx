@@ -1,6 +1,10 @@
 import {
   INSTRUCTION_FILES,
   ROOT_MEMORY,
+  READ_SCOPE,
+  formatModelRef,
+  parseModelRef,
+  scopeSatisfied,
   sameStamp,
   type Bot,
   type ClawtrateState,
@@ -15,12 +19,14 @@ import { levelWord } from "../../../../packages/ui/src/bots/words.ts";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
 import { botListStamp } from "../../../../packages/ui/src/stamp.ts";
+import { ProfileEffort } from "../components/ProfileEffort.tsx";
 import { ProfileIdentity } from "../components/ProfileIdentity.tsx";
 import { BotJob } from "../components/BotJob.tsx";
 import { ChevronIcon } from "../components/icons.tsx";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
 import { Button, Txt } from "../components/ui.tsx";
+import { sameRoutineGateway } from "../navigation.ts";
 import {
   profileConnection,
   profileIssue,
@@ -126,13 +132,26 @@ function Section({ name, children }: { name: string; children: ReactNode }) {
   );
 }
 
-function Problem({ text, retry }: { text: string; retry: () => void }) {
+function Problem({
+  text,
+  retry,
+  retryId,
+}: {
+  text: string;
+  retry: () => void;
+  retryId?: string | undefined;
+}) {
   return (
     <View style={{ gap: S["space-2"], alignItems: "flex-start" }}>
       <Txt accessibilityRole="alert" color="text-muted">
         {text}
       </Txt>
-      <Button label="Try again" onPress={retry} style={{ minHeight: TOUCH.taskRow }} />
+      <Button
+        {...(retryId && { testID: retryId })}
+        label="Try again"
+        onPress={retry}
+        style={{ minHeight: TOUCH.taskRow }}
+      />
     </View>
   );
 }
@@ -141,16 +160,18 @@ function Result<T>({
   result,
   subject,
   retry,
+  retryId,
   children,
 }: {
   result: Read<T>;
   subject: string;
   retry: () => void;
+  retryId?: string;
   children: (value: T) => ReactNode;
 }) {
   if (result.status === "loading") return <Txt color="text-muted">Loading {subject}…</Txt>;
   if (result.status === "error")
-    return <Problem text={profileIssue(result.error, subject)} retry={retry} />;
+    return <Problem text={profileIssue(result.error, subject)} retry={retry} retryId={retryId} />;
   return children(result.value);
 }
 
@@ -205,8 +226,9 @@ export function BotProfile({
   const [identity, retryIdentity] = useKeyedRead(scope, () =>
     ask("identity", () => client.refreshProfileBot(bot.id, stamp)),
   );
-  const [settings, retrySettings] = useKeyedRead(scope, () =>
-    ask("settings", () => client.readProfileSettings(bot.id, stamp)),
+  const settingsKey = scope === null ? null : JSON.stringify([scope, bot.model]);
+  const [settings, retrySettings] = useKeyedRead(settingsKey, () =>
+    ask("settings", () => client.readProfileSettings(bot.id, stamp), settingsKey!),
   );
   const [agents, retryAgents] = useKeyedRead(scope, () =>
     ask("agents", () => client.readProfileInstruction(bot.id, stamp, "AGENTS.md")),
@@ -285,16 +307,39 @@ export function BotProfile({
   const name = clean(bot.name, bot.cut?.includes("name"));
   const label = bot.theme ? clean(bot.theme, bot.cut?.includes("theme")) : null;
   const model = bot.model ? clean(bot.model, bot.cut?.includes("model")) : null;
+  const connection = state.connection;
+  const roster = botListStamp(connection, state.discovery);
+  const jobScope = roster && scopeSatisfied(connection.scopes, READ_SCOPE) ? scope : null;
+  // The unsent picture belongs to this profile visit. A new socket must still confirm
+  // admin access and read the bot list before the editor can send anything.
+  const keepEditor =
+    visible &&
+    detail === null &&
+    sameRoutineGateway(stamp, connection) &&
+    (connection.status === "reconnecting" ||
+      connection.status === "connecting" ||
+      (connection.status === "connected" && connection.canAdmin));
   const identityStamp =
-    visible && detail === null && scope !== null && state.connection.canAdmin
-      ? botListStamp(state.connection, state.discovery)
+    visible && detail === null && scope !== null && connection.canAdmin ? roster : null;
+  const configuredModel =
+    settings.status === "ready" && settings.value.hasOwnModel && !settings.value.model.cut
+      ? parseModelRef(settings.value.model.text)
+      : null;
+  // agents.list can omit the account suffix config.get keeps for the same model.
+  const effortModel =
+    configuredModel &&
+    !bot.cut?.includes("model") &&
+    (!bot.model ||
+      bot.model === formatModelRef(configuredModel) ||
+      bot.model === `${configuredModel.provider}/${configuredModel.model}`)
+      ? configuredModel
       : null;
   const renameWarning = state.botNames?.find(
     (line) =>
       line.botId === bot.id &&
       line.whose === "person" &&
-      line.status === "renamed" &&
-      line.to === bot.name &&
+      ((line.status === "renamed" && line.to === bot.name) ||
+        (line.status === "failed" && line.from === bot.name)) &&
       sameStamp(line.stamp, stamp),
   )?.error;
   const instruction = (file: InstructionFile) => (file === "AGENTS.md" ? agents : soul);
@@ -340,7 +385,7 @@ export function BotProfile({
             >
               <View style={{ gap: S["space-2"], alignItems: "flex-start" }}>
                 <ProfileIdentity
-                  key={identityStamp ? scope : null}
+                  key={keepEditor ? JSON.stringify([stamp.target, stamp.gatewayId, bot.id]) : null}
                   bot={bot}
                   name={name}
                   label={label}
@@ -359,10 +404,11 @@ export function BotProfile({
                 )}
               </View>
               <BotJob
-                key={scope}
+                key={JSON.stringify([stamp.target, stamp.gatewayId, bot.id])}
+                active={visible && detail === null}
                 bot={bot}
                 connection={state.connection}
-                scope={scope}
+                scope={jobScope}
                 load={() =>
                   ask("job", async () => {
                     const result = await send({ type: "readBotJob", botId: bot.id });
@@ -388,11 +434,30 @@ export function BotProfile({
                 </Section>
                 <Section name="Effort">
                   {at !== null && (
-                    <Result result={settings} subject="effort" retry={retrySettings}>
+                    <Result
+                      result={settings}
+                      subject="effort"
+                      retry={retrySettings}
+                      retryId="profile-effort-retry"
+                    >
                       {(value) => (
-                        <Txt>
-                          {value.effort.text ? levelWord(cleanValue(value.effort)) : "Not reported"}
-                        </Txt>
+                        <>
+                          <Txt testID="profile-effort-value">
+                            {value.effort.text
+                              ? levelWord(cleanValue(value.effort))
+                              : "Not reported"}
+                          </Txt>
+                          {identityStamp && effortModel && (
+                            <ProfileEffort
+                              key={JSON.stringify([settingsKey, effortModel])}
+                              bot={bot}
+                              shown={identityStamp}
+                              model={effortModel}
+                              effort={value.effort.cut ? null : value.effort.text}
+                              reread={retrySettings}
+                            />
+                          )}
+                        </>
                       )}
                     </Result>
                   )}

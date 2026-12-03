@@ -46,6 +46,7 @@ import {
   type ModelRefresh,
 } from "./accounts.ts";
 import { allowRefProblem, withoutProfile } from "./model-allow.ts";
+import { t3Address, type T3CodeView, type T3Outcome } from "./t3-code.ts";
 import { parseInput, type ComputerFrame, type ComputerInput } from "./computer.ts";
 import type { MachineFacts } from "./machine.ts";
 import { FULL_SCOPES } from "./scopes.ts";
@@ -70,6 +71,7 @@ import {
   MAX_MESSAGE_LINE_CHARS,
   MAX_NAME_CHARS,
   MAX_PHONE_CODE_ID_CHARS,
+  MAX_T3_ADDRESS_CHARS,
 } from "./state-bounds.ts";
 import type { ComputerUseChange } from "./not-run.ts";
 import type {
@@ -201,6 +203,13 @@ export type BridgeCommand =
   /** Close the connection and keep the gateway and the pairing, until `retry` reconnects. */
   | { type: "suspend" }
   | { type: "retry" }
+  /**
+   * Get help (#1649): open the panel or check again (`helpCheck`); reconnect on the route already
+   * chosen and read again (`helpRepair`); close it (`helpClose`). None reaches a provider.
+   */
+  | { type: "helpCheck" }
+  | { type: "helpRepair" }
+  | { type: "helpClose" }
   | { type: "openSession"; key: string }
   | { type: "closeSession"; key: string }
   /**
@@ -208,6 +217,8 @@ export type BridgeCommand =
    * With `failed`, the host reads only if the task is still in `error` with that error.
    */
   | { type: "reloadSession"; key: string; failed?: string }
+  /** Read the page before what an open task shows: its reader reached the top (#1670). */
+  | { type: "loadEarlier"; key: string }
   /** Ask the gateway's owner for the interactive scopes; shown in `connection.upgrade`. */
   /** Ask the gateway's owner for the interactive tier, or with `tier: "admin"` for admin with it. */
   | { type: "requestAccess"; tier?: "admin" | "pairing" }
@@ -518,7 +529,7 @@ export type BridgeCommand =
   /** A bot's job, read now from its instructions (`bot-job.ts`): null when it has none. */
   | { type: "readBotJob"; botId: string }
   /** Change a bot's job, held to where Settings read it (`stamp`); read back before it counts. */
-  | { type: "setBotJob"; botId: string; job: string; stamp: GatewayStamp }
+  | { type: "setBotJob"; botId: string; job: string; stamp: GatewayStamp; expected?: string | null }
   /** Finish a bot whose creation is partial, by its id, on the gateway New bot was showing. */
   | { type: "finishBot"; botId: string; stamp: GatewayStamp; account?: string }
   /** A bot's account, model and fallbacks: `stamp` is where its settings were read. */
@@ -790,6 +801,11 @@ export type BridgeCommand =
       baseHash: string | null;
     }
   | { type: "setBotWorkspace"; botId: string; path: string }
+  // T3 Code on the gateway (t3-code.ts). Read now, never kept; writes need admin, are bound to the
+  // gateway and connection the screen's read was made on, and are read back.
+  | { type: "readT3Code" }
+  | { type: "connectT3Code"; address: string; stamp: GatewayStamp }
+  | { type: "disconnectT3Code"; stamp: GatewayStamp }
   | {
       type: "setMachineDefaults";
       machineId: string;
@@ -861,6 +877,8 @@ export type BridgeCommand =
       reviewed: BotDeleteReview;
       typed: string;
     }
+  /** Finish removing a bot whose cleanup the gateway left unfinished, on the gateway of `stamp`. */
+  | { type: "finishBotDelete"; botId: string; stamp: GatewayStamp }
   // Duplicating a bot (`bot-copy.ts`). The read is `operator.read`; the writes need admin.
   /** What Duplicate lists of a bot, read now. */
   | { type: "readBotCopy"; botId: string }
@@ -925,9 +943,13 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setupInstall: void;
   suspend: void;
   retry: void;
+  helpCheck: void;
+  helpRepair: void;
+  helpClose: void;
   openSession: void;
   closeSession: void;
   reloadSession: void;
+  loadEarlier: void;
   requestAccess: void;
   requestFullControl: void;
   dismissFullControl: void;
@@ -1091,6 +1113,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readMachines: MachinesView;
   setCommandMachine: ConfigSave;
   setBotWorkspace: { workspace: string | null; asTyped: boolean };
+  readT3Code: T3CodeView;
+  connectT3Code: T3Outcome;
+  disconnectT3Code: T3Outcome;
   setMachineDefaults: ApprovalsFile;
   renameMachine: void;
   removeMachine: void;
@@ -1106,6 +1131,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   refuseDevice: DeviceDecision;
   readBotDelete: BotDeleteRead;
   deleteBot: BotDeleteOutcome;
+  finishBotDelete: BotDeleteOutcome;
   readBotCopy: BotCopySource;
   duplicateBot: BotCopyOutcome;
   checkBotCopy: CopyPlan;
@@ -2176,8 +2202,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "dismissNewBot":
       return { type: "dismissNewBot", run: id(command.run, "run") };
     case "setBotJob":
+      if (
+        command.expected !== undefined &&
+        command.expected !== null &&
+        (typeof command.expected !== "string" || !/^[a-f0-9]{64}$/.test(command.expected))
+      )
+        throw new Error("invalid job digest");
       return {
         type: "setBotJob",
+        ...(command.expected !== undefined && { expected: command.expected }),
         botId: botId(command.botId),
         job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job"),
         stamp: gatewayStampOf(command.stamp),
@@ -2262,6 +2295,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "connectDevGateway":
     case "suspend":
     case "retry":
+    case "helpCheck":
+    case "helpRepair":
+    case "helpClose":
     case "setupLook":
     case "setupCancel":
     case "setupConnect":
@@ -2524,6 +2560,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           ? {}
           : { failed: shortText(command.failed, MAX_MESSAGE_LINE_CHARS, "error") }),
       };
+    case "loadEarlier":
+      return { type: "loadEarlier", key: sessionKey(command.key) };
     case "listTaskFiles":
       return { type: "listTaskFiles", key: sessionKey(command.key) };
     case "listHandedFiles":
@@ -2885,12 +2923,28 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         reviewed: deleteReview(command.reviewed),
         typed: shortText(command.typed, MAX_SHOWN_NAME_CHARS, "typed text"),
       };
+    case "finishBotDelete":
+      return {
+        type: "finishBotDelete",
+        botId: botId(command.botId),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "setBotWorkspace":
       return {
         type: "setBotWorkspace",
         botId: botId(command.botId),
         path: shortText(command.path, MAX_PATH_CHARS, "path"),
       };
+    case "readT3Code":
+      return { type: command.type };
+    case "disconnectT3Code":
+      return { type: command.type, stamp: gatewayStampOf(command.stamp) };
+    case "connectT3Code": {
+      const address = shortText(command.address, MAX_T3_ADDRESS_CHARS, "address");
+      // Refused here too, before anything is dispatched: one that could carry a secret included.
+      if ("problem" in t3Address(address)) throw new Error("invalid address");
+      return { type: "connectT3Code", address, stamp: gatewayStampOf(command.stamp) };
+    }
     case "setMachineDefaults": {
       if (!DEFAULTS_CHOICES.includes(command.choice as DefaultsChoice))
         throw new Error("invalid choice");
@@ -3202,6 +3256,12 @@ class ViewerSession implements BridgeSession {
         return client.suspend();
       case "retry":
         return client.retryNow();
+      case "helpCheck":
+        return client.checkHelp();
+      case "helpRepair":
+        return client.repairHelp();
+      case "helpClose":
+        return client.closeHelp();
       case "openSession":
         if (!this.open.has(command.key)) {
           this.checkRoom();
@@ -3223,6 +3283,9 @@ class ViewerSession implements BridgeSession {
       case "reloadSession":
         if (!this.open.has(command.key)) throw new Error(NOT_OPEN_IN_VIEW);
         return client.reloadSession(command.key, command.failed);
+      case "loadEarlier":
+        if (!this.open.has(command.key)) throw new Error(NOT_OPEN_IN_VIEW);
+        return client.loadEarlier(command.key);
       case "requestAccess":
         return client.requestAccess(command.tier ?? "interactive");
       case "requestFullControl":
@@ -3331,7 +3394,7 @@ class ViewerSession implements BridgeSession {
       case "dismissNewBot":
         return client.dismissNewBot(command.run);
       case "setBotJob":
-        return client.setBotJob(command.botId, command.job, command.stamp);
+        return client.setBotJob(command.botId, command.job, command.stamp, command.expected);
       case "dismissBotCreation":
         return client.dismissBotCreation();
       case "finishBot":
@@ -3802,6 +3865,12 @@ class ViewerSession implements BridgeSession {
         );
       case "setBotWorkspace":
         return client.setBotWorkspace(command.botId, command.path);
+      case "readT3Code":
+        return client.readT3Code();
+      case "connectT3Code":
+        return client.connectT3Code(command.address, command.stamp);
+      case "disconnectT3Code":
+        return client.disconnectT3Code(command.stamp);
       case "readBotCopy":
         return client.readBotCopy(command.botId);
       case "readBotExport":
@@ -3865,6 +3934,8 @@ class ViewerSession implements BridgeSession {
           },
           { owner },
         );
+      case "finishBotDelete":
+        return client.finishBotDelete({ botId: command.botId, stamp: command.stamp });
       case "setMachineDefaults":
         return client.setMachineDefaults(command.machineId, command.choice, command.expectedHash, {
           owner,
@@ -3932,6 +4003,7 @@ class ViewerSession implements BridgeSession {
       // sent, as the host's other refusals do, so the viewer doesn't take it for a lost answer.
       if (
         command.type === "deleteBot" ||
+        command.type === "finishBotDelete" ||
         command.type === "duplicateBot" ||
         command.type === "importBot"
       )

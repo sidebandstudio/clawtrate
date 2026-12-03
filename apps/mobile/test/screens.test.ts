@@ -6,6 +6,7 @@ import {
   foldLineOf,
   initialState,
   lineOf,
+  mapSessionRow,
   MAX_TEXT_BLOCK_CHARS,
   type Bot,
   type ClawtrateState,
@@ -277,6 +278,60 @@ describe("the iPhone app's screens", () => {
     expect(juniper!.spoken).toBe("Juniper, 1 task, research");
     // Read on this device, the dot goes.
     expect(homeModel(s, { "agent:otto:old": NOW - 86_400_000 }, NOW).rows[0]!.unread).toBe(false);
+  });
+
+  it("F-017: Home takes the line and time from the same latest interaction, while bot order still follows activity", () => {
+    const yesterday = NOW - 86_400_000;
+    const older = { key: "agent:otto:older", lastMessagePreview: "Earlier answer", updatedAt: NOW };
+    const latest = {
+      key: "agent:otto:latest",
+      lastMessagePreview: "The **latest** answer",
+      lastInteractionAt: yesterday,
+      updatedAt: NOW - 60_000,
+    };
+    const rows = (otto: Task[]) =>
+      homeModel(
+        state({
+          bots: [bot("pip"), bot("otto")],
+          tasksByBot: { otto, pip: [task("agent:pip:main", NOW - 30_000)] },
+        }),
+        {},
+        NOW,
+      ).rows;
+    const wanted = mapSessionRow(latest)!;
+    const renamed = mapSessionRow({ ...older, lastInteractionAt: yesterday - 60_000 })!;
+    for (const tasks of [
+      [renamed, wanted],
+      [wanted, renamed],
+    ]) {
+      const home = rows(tasks);
+      expect(home.map((row) => row.bot.id)).toEqual(["otto", "pip"]);
+      expect(home[0]).toMatchObject({
+        name: "Otto",
+        preview: "The latest answer",
+        time: "Yesterday",
+      });
+    }
+  });
+
+  it("F-017: Home falls back to a task's recorded activity and leaves an unknown time blank", () => {
+    const yesterday = NOW - 86_400_000;
+    const row = (tasks: Task[]) =>
+      homeModel(state({ bots: [bot("otto")], tasksByBot: { otto: tasks } }), {}, NOW).rows[0]!;
+    const saved = task("agent:otto:saved", yesterday);
+    const unknown = task("agent:otto:unknown", null);
+    expect(row([unknown, saved])).toMatchObject({ preview: "saved", time: "Yesterday" });
+    expect(row([unknown])).toMatchObject({ preview: "unknown", time: "" });
+    for (const lastInteractionAt of [null, "bad", NaN, Infinity, -1, Number.MAX_VALUE]) {
+      const legacy = mapSessionRow({
+        key: saved.key,
+        label: "Earlier reply",
+        lastInteractionAt,
+        lastActivityAt: yesterday,
+      })!;
+      expect(row([unknown, legacy])).toMatchObject({ preview: "Earlier reply", time: "Yesterday" });
+    }
+    expect(row([task(unknown.key, NaN)])).toMatchObject({ time: "" });
   });
 
   it("F-562: leaves the gateway's own bot and its tasks off Home while another bot exists, unless it is waiting, kept open or shown by the switch; alone, it is listed with the star", () => {
@@ -599,7 +654,7 @@ describe("the iPhone chat's rows", () => {
       LIVE,
     );
     expect(rows.slice(-2)).toEqual([
-      { kind: "bot", id: "live:run-1", text: "Half a reply" },
+      { kind: "bot", id: "live:run-1", text: "Half a reply", streaming: true },
       {
         kind: "running",
         id: "running",

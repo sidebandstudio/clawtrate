@@ -223,12 +223,66 @@ const STAMP_GAP_MS = 10 * 60_000;
 /** Said where a conversation's history begins inside a run whose start wasn't read (#1670). */
 export const EARLIER_NOT_SHOWN = "Earlier messages aren't shown here.";
 
+/** Said at the top while the page before what is shown is read (#1670). */
+export const EARLIER_LOADING = "Loading earlier messages…";
+
+/** How near the top the reader is when the page before what is shown is read, in pixels. */
+export const EARLIER_AT_PX = 400;
+
+/**
+ * Whether the page before what is shown is to be read (#1670): the reader is within
+ * `EARLIER_AT_PX` of the top, and the task has history before it that it can still keep.
+ */
+export function wantsEarlier(
+  transcript: Pick<Transcript, "status" | "hasMore" | "startsInRun" | "earlierLimit">,
+  scrollTop: number,
+): boolean {
+  return (
+    transcript.status === "ready" &&
+    transcript.hasMore &&
+    transcript.startsInRun !== true &&
+    transcript.earlierLimit !== true &&
+    scrollTop < EARLIER_AT_PX
+  );
+}
+
+/**
+ * Where the reader's place goes when what is drawn above it changes (#1670): rows added above,
+ * or the line that says earlier messages are loading coming or going, with the last item the
+ * same. The reader keeps their distance from the end, since every item is drawn anew (no element
+ * of the old drawing can hold the place) and the line may go in a later drawing than the rows.
+ * Otherwise null, and the place is held as before.
+ */
+export function keptFromEnd(
+  before: { first: string; last: string; loading: boolean },
+  after: { first: string; last: string; loading: boolean },
+  fromEnd: number | null,
+  scrollHeight: number,
+): number | null {
+  if (fromEnd === null || before.last !== after.last) return null;
+  if (before.first === after.first && before.loading === after.loading) return null;
+  return Math.max(0, scrollHeight - fromEnd);
+}
+
 /**
  * The line over a conversation whose history begins inside a run, the message that started it not
  * read (`Transcript.startsInRun`): one line, in place of a time with nothing of the run under it.
  */
-export function EarlierNotShown({ transcript }: { transcript: Pick<Transcript, "startsInRun"> }) {
-  if (transcript.startsInRun !== true) return null;
+export function EarlierNotShown({
+  transcript,
+  loading = false,
+}: {
+  transcript: Pick<Transcript, "startsInRun" | "earlierLimit">;
+  /** The page before what is shown is being read (`loadEarlier`). */
+  loading?: boolean;
+}) {
+  if (loading && transcript.startsInRun !== true && transcript.earlierLimit !== true)
+    return (
+      <p className="event-line" data-side="center" data-testid="earlier-loading" role="status">
+        {EARLIER_LOADING}
+      </p>
+    );
+  if (transcript.startsInRun !== true && transcript.earlierLimit !== true) return null;
   return (
     <p className="event-line" data-side="center" data-testid="earlier-not-shown">
       {EARLIER_NOT_SHOWN}
@@ -538,9 +592,53 @@ function TranscriptView({
     setAtEnd(false);
   }, [toEnd, pinAt]);
 
+  // The page before what is shown, read when the reader reaches the top (#1670), one at a time.
+  // Its top in view asks by itself only once for each first item: a read that brought nothing is
+  // asked again by the reader scrolling, never in a loop.
+  const send = useCommand();
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const asking = useRef(false);
+  const askedFor = useRef<string | null>(null);
+  // The reader's distance from the end, and the items shown at each end, so rows added above
+  // keep the reader's place.
+  const fromEnd = useRef<number | null>(null);
+  const shownEnds = useRef({ first: "", last: "", loading: false });
+  const firstShown = itemIdentity(items[0]?.id);
+  const lastShown = itemIdentity(items.at(-1)?.id);
+  const askEarlier = useCallback(
+    (byItself: boolean) => {
+      const element = scroller.current;
+      if (!element || asking.current || !wantsEarlier(transcript, element.scrollTop)) return;
+      if (byItself && askedFor.current === firstShown) return;
+      askedFor.current = firstShown;
+      asking.current = true;
+      setLoadingEarlier(true);
+      void send({ type: "loadEarlier", key: task.key })
+        .catch(() => {})
+        .finally(() => {
+          asking.current = false;
+          setLoadingEarlier(false);
+        });
+    },
+    [send, task.key, transcript, firstShown],
+  );
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    const before = shownEnds.current;
+    shownEnds.current = { first: firstShown, last: lastShown, loading: loadingEarlier };
+    if (!element || following.current) return;
+    const top = keptFromEnd(before, shownEnds.current, fromEnd.current, element.scrollHeight);
+    if (top !== null) element.scrollTop = top;
+  }, [firstShown, lastShown, loadingEarlier]);
+  useEffect(() => {
+    if (!loadingEarlier) askEarlier(true);
+  }, [askEarlier, loadingEarlier]);
+
   const onScroll = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
+    fromEnd.current = element.scrollHeight - element.scrollTop;
+    askEarlier(false);
     const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
     const kept =
       following.current && followTop.current !== null && element.scrollTop >= followTop.current - 1;
@@ -550,7 +648,7 @@ function TranscriptView({
     following.current = near;
     setAtEnd(near);
     if (near) setSeenActivity(activity);
-  }, [activity, toEnd, pinAt]);
+  }, [activity, toEnd, pinAt, askEarlier]);
 
   // Show all draws a message's rest below where the reader is: their place stays (#1257).
   const holdPlace = useCallback(() => {
@@ -675,7 +773,7 @@ function TranscriptView({
                   {starter && <StartedLine starter={starter} onOpen={openTask} />}
                   <TaskContext task={task} />
                   {note}
-                  <EarlierNotShown transcript={transcript} />
+                  <EarlierNotShown transcript={transcript} loading={loadingEarlier} />
                   {rows}
                   <BudgetLine bot={bot} />
                   <TrailingCards except={live.drawsCards} />
@@ -1592,7 +1690,7 @@ export function Conversation({
       {task && !firstRun && bot && <NameLine bot={bot} onAnnounce={onAnnounce} />}
       {/* Not in the conversation first setup has just opened: there it would come before hello. */}
       {task?.isMain === true && !firstRun && !firstConversation && bot && (
-        <JobLine bot={bot} connection={connection} />
+        <JobLine bot={bot} connection={connection} readOnly={info.readOnly} />
       )}
       {task?.isMain === true && !firstRun && bot && <NewBotLines bot={bot} />}
       {task && !firstRun && bot && interactive && (

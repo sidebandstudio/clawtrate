@@ -99,6 +99,7 @@ import {
   type AccountWrite,
   type BindingIntent,
   type BotBinding,
+  type BotCreationState,
   type ModelAllowed,
   type RefusedBotModel,
   type BotView,
@@ -167,6 +168,13 @@ export type AccountsContext = {
    * (`askedAgainWhenSuperseded`, with the client's wait).
    */
   supersededAgain<T>(read: () => Promise<T>, current: () => boolean): Promise<T>;
+  /**
+   * Run a change of a bot's instructions in the client's one line of such changes
+   * (`oneGuidesChangeAtATime`). A new bot's job is then never read or written while another of
+   * this client's own saves of a bot's instructions is under way, which the gateway can refuse as
+   * an unsafe workspace file (#1741). Absent, the change runs at once.
+   */
+  guideTurn?<T>(run: () => Promise<T>): Promise<T>;
   /** How long a Refresh may take from the press, whole: `REFRESH_MODELS_MS` unless a test sets it. */
   refreshMs?: number;
   /** The monotonic clock a Refresh's deadline is measured on: `performance.now()` unless a test sets it. */
@@ -3473,7 +3481,9 @@ export class AccountsEngine {
     }
     if (steps.includes("job") && plan?.job) {
       try {
-        await writeJob((method, params) => ctx.request(method, params), botId, plan.job);
+        const job = plan.job;
+        const write = () => writeJob((method, params) => ctx.request(method, params), botId, job);
+        await (ctx.guideTurn ? ctx.guideTurn(write) : write());
       } catch (error) {
         if (error instanceof WriteRetired) throw cut(error, "job");
         failed("job", "its job was not saved", error);
@@ -3848,15 +3858,17 @@ export class AccountsEngine {
     if (this.slowTimer) clearTimeout(this.slowTimer);
     this.slowTimer = null;
     const name = ctx.get().creation?.name ?? "the bot";
+    const pendingRemoval = uncertain ? null : deletionPendingOf(error);
     ctx.update((a) => ({
       ...a,
       creation: a.creation
         ? {
-            ...a.creation,
+            ...withoutPendingRemoval(a.creation),
             status: "failed",
             slow: false,
             uncertain,
             ...(accountCheck ? { accountCheck } : {}),
+            ...(pendingRemoval !== null ? { pendingRemoval } : {}),
             error: uncertain
               ? `The gateway's answer did not say whether ${name} was made (${errorText(error)}). Create again looks for it first.`
               : errorText(error),
@@ -5203,6 +5215,23 @@ const CERTAIN_REFUSALS = new Set([
   "NOT_FOUND",
   "CONFLICT",
 ]);
+
+/**
+ * A create refused because a bot of that id is still being removed (`deletion-pending`): the id,
+ * or null for any other failure. All three versions word it `agent "<id>" deletion cleanup is
+ * still pending`, as `INVALID_REQUEST`.
+ */
+export function deletionPendingOf(error: unknown): string | null {
+  if (!(error instanceof GatewayProtocolRequestError)) return null;
+  const named = /\bagent "([^"]{1,256})" deletion cleanup is still pending\b/.exec(error.message);
+  return named ? named[1]! : null;
+}
+
+/** A creation as it was, without the removal an earlier refusal named. */
+function withoutPendingRemoval(creation: BotCreationState): BotCreationState {
+  const { pendingRemoval: _gone, ...rest } = creation;
+  return rest;
+}
 
 export function isCertainRefusal(error: unknown): boolean {
   return error instanceof GatewayProtocolRequestError && CERTAIN_REFUSALS.has(error.code);
