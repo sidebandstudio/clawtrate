@@ -109,6 +109,7 @@
       - paragraph: Codex couldn't finish checking Computer Use, so your message didn't run.
       - paragraph: This sometimes clears by itself.
       - button "Try again"
+      - button "Get help"
       - button "Details"
     - paragraph: Can you check the backup log from last night too?
     - alert:
@@ -118,6 +119,7 @@
       - status: The Computer Use startup check is off on this gateway.
       - button "Try again"
       - button "Turn it back on"
+      - button "Get help"
       - button "Details"
     - status
   - button "Attach files"
