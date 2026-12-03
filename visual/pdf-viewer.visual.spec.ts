@@ -607,6 +607,78 @@ test.describe("pdf viewer behaviour", () => {
     await expect(indicator(page)).toHaveValue("20");
   });
 
+  test("F-634: a PDF reopens at the zoom and the page it was read at, never drawn at another zoom first", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    await zoomTo(page, "150%");
+    await indicator(page).fill("12");
+    await indicator(page).press("Enter");
+    await expect(indicator(page)).toHaveValue("12");
+    // A jump is kept at once; the pages drawn there, with no fixed wait.
+    await rest(page);
+    await reader(page).getByRole("button", { name: /^Back/ }).first().click();
+    await expect(reader(page)).toHaveCount(0);
+    // Every zoom the reader says from here on, from its first: none but the one it was read at.
+    await page.evaluate(() => {
+      const seen: string[] = [];
+      (window as unknown as { zooms: string[] }).zooms = seen;
+      new MutationObserver(() => {
+        const zoom = document
+          .querySelector('[data-testid="artifact-reader"]')
+          ?.getAttribute("data-zoom");
+        if (zoom && seen.at(-1) !== zoom) seen.push(zoom);
+      }).observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ["data-zoom"],
+      });
+    });
+    await page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText(GUIDE, { exact: true }) })
+      .locator(".bot-file-open")
+      .click();
+    await expect(viewer(page)).toBeVisible({ timeout: 20_000 });
+    await expect(reader(page)).toHaveAttribute("data-zoom", "150%");
+    await expect(indicator(page)).toHaveValue("12");
+    await rest(page);
+    expect(await page.evaluate(() => (window as unknown as { zooms: string[] }).zooms)).toEqual([
+      "150%",
+    ]);
+  });
+
+  test("F-634: a PDF read at Fit reopens at Fit, fitted to the pane's width as it is now", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    await zoomTo(page, "150%");
+    await reader(page).getByTestId("pdf-zoom-level").click();
+    await expect(reader(page)).toHaveAttribute("data-zoom", "Fit");
+    await rest(page);
+    const wide = (await viewer(page).locator(".pdf-page").first().boundingBox())!.width;
+    await reader(page).getByRole("button", { name: /^Back/ }).first().click();
+    await expect(reader(page)).toHaveCount(0);
+    // A narrower pane than it was read in.
+    await page.addStyleTag({ content: ".work-panel { width: 420px !important; }" });
+    await page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText(GUIDE, { exact: true }) })
+      .locator(".bot-file-open")
+      .click();
+    await expect(viewer(page)).toBeVisible({ timeout: 20_000 });
+    await expect(reader(page)).toHaveAttribute("data-zoom", "Fit");
+    await rest(page);
+    // Fit, not the share it drew at before: the page is as wide as the narrower pane fits.
+    const narrow = (await viewer(page).locator(".pdf-page").first().boundingBox())!.width;
+    expect(narrow).toBeLessThan(wide - 40);
+    const room = await viewer(page)
+      .getByTestId("pdf-scroll")
+      .evaluate((scroll) => scroll.clientWidth);
+    expect(narrow).toBeLessThanOrEqual(room);
+  });
+
   test("F-307: a page asked for by number stays the one shown when two short pages both fit", async ({
     page,
   }) => {

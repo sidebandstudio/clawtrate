@@ -31,6 +31,18 @@ async function whole(chart: ReturnType<Page["locator"]>) {
 const REPORT = "deploy-report.md";
 const SIGN_IN = "Sequence diagram between Person, App and Gateway";
 const DEPLOY = "Sequence diagram between Build server, Registry and Home server";
+const DISK = "Pie chart: Disk use";
+const FOLDERS = "Pie chart: Where the space goes on the archive server, by folder and year";
+
+/** A report's pie chart, drawn, in the middle of the pane or with its end at the pane's: its figure. */
+async function pie(page: Page, name: string, block: ScrollLogicalPosition = "center") {
+  await drawn(page, reader(page).locator(".md"), name);
+  const figure = reader(page)
+    .locator(".md-diagram")
+    .filter({ has: page.getByRole("img", { name, exact: true }) });
+  await figure.evaluate((each, at) => each.scrollIntoView({ block: at, inline: "nearest" }), block);
+  return figure;
+}
 
 const open = (page: Page, theme: "dark" | "light" = "dark") =>
   openFixture(page, `scene=artifact-diagram&${OTTO_DISK}&panel=closed`, theme);
@@ -160,8 +172,147 @@ for (const size of [WIDE, PHONE]) {
   });
 }
 
+for (const size of [WIDE, PHONE])
+  test.describe(`pie charts ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("F-639: a report's pie chart of two slices, with its legend's values and shares", async ({
+      page,
+    }) => {
+      await open(page);
+      await report(page);
+      await pie(page, DISK);
+      await rest(page);
+      await expect(page).toHaveScreenshot(`diagram-pie-dark-${size.name}.png`);
+    });
+
+    test("F-639: a pie chart of eight slices with long labels, a very thin one with its legend line", async ({
+      page,
+    }) => {
+      await open(page);
+      await report(page);
+      // Taller than a phone's pane: its end in view, its title and pie above.
+      const figure = await pie(page, FOLDERS, "end");
+      // Every slice is in the table a screen reader is given, the thinnest too.
+      await expect(figure.locator("table tbody tr")).toHaveCount(8);
+      await expect(figure.locator("table tbody tr").last()).toHaveText("Scratch0.50.1%");
+      await rest(page);
+      await expect(page).toHaveScreenshot(`diagram-pie-many-dark-${size.name}.png`);
+    });
+  });
+
+test.describe("pie charts by keyboard", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("F-639: with a pie focused, the arrow keys go through its slices, each said and outlined; Escape lets go; Enter opens it larger", async ({
+    page,
+  }) => {
+    await open(page);
+    await report(page);
+    const figure = await pie(page, DISK);
+    const button = figure.getByRole("button", { name: DISK, exact: true });
+    const said = figure.getByRole("status");
+    const mark = figure.getByTestId("pie-mark");
+    await button.focus();
+    await expect(button).toHaveAccessibleDescription(/Arrow keys go through its slices\./);
+    await expect(mark).toHaveCount(0);
+    await page.keyboard.press("ArrowRight");
+    await expect(said).toHaveText("Slice 1 of 2: Logs, 40, 53.3%");
+    await expect(mark).toBeVisible();
+    await page.keyboard.press("ArrowDown");
+    await expect(said).toHaveText("Slice 2 of 2: Images, 35, 46.7%");
+    await page.keyboard.press("ArrowRight");
+    await expect(said).toHaveText("Slice 2 of 2: Images, 35, 46.7%");
+    await page.keyboard.press("Home");
+    await expect(said).toHaveText("Slice 1 of 2: Logs, 40, 53.3%");
+    await page.keyboard.press("End");
+    await expect(said).toHaveText("Slice 2 of 2: Images, 35, 46.7%");
+    await page.keyboard.press("ArrowLeft");
+    await expect(said).toHaveText("Slice 1 of 2: Logs, 40, 53.3%");
+    // Escape lets go of the slice, and the file stays open.
+    await page.keyboard.press("Escape");
+    await expect(mark).toHaveCount(0);
+    await expect(said).toHaveText("");
+    await expect(reader(page)).toHaveAttribute("data-body", "markdown");
+    await expect(button).toBeFocused();
+    // Enter still opens it larger; Escape closes that and focus comes back.
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("picture-viewer")).toHaveAttribute("aria-label", DISK);
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("picture-viewer")).toHaveCount(0);
+    await expect(button).toBeFocused();
+    // Tab moves on, and the slice being read goes with the focus.
+    await page.keyboard.press("End");
+    await expect(mark).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(mark).toHaveCount(0);
+  });
+
+  test("F-639: the thinnest slice is reached by keyboard too, outlined with its legend line", async ({
+    page,
+  }) => {
+    await open(page);
+    await report(page);
+    // The chart's end in view, its last legend line, the thinnest slice's, whole.
+    const figure = await pie(page, FOLDERS, "end");
+    await figure.getByRole("button", { name: FOLDERS, exact: true }).focus();
+    await page.keyboard.press("End");
+    await expect(figure.getByRole("status")).toHaveText("Slice 8 of 8: Scratch, 0.5, 0.1%");
+    await page.mouse.move(0, 0);
+    await settle(page);
+    await expect(page).toHaveScreenshot("diagram-pie-keys-dark-1440.png");
+  });
+});
+
 test.describe("diagrams 320", () => {
   test.use(contextFor(NARROW, "dark"));
+
+  test("F-639: a pie drawn small at 320 offers Open larger; its picture keeps its keys: the arrows go through its slices, Escape lets go, Enter opens it larger", async ({
+    page,
+  }) => {
+    await open(page);
+    await report(page);
+    const figure = await pie(page, FOLDERS, "end");
+    await whole(figure);
+    const control = larger(figure);
+    await expect(control).toBeVisible();
+    await expect(control).toHaveText("Open larger");
+    const button = figure.getByRole("button", { name: FOLDERS, exact: true });
+    const said = figure.getByRole("status");
+    const view = page.getByTestId("picture-viewer");
+    // The picture: the arrows say each slice, Escape lets go and the file stays open.
+    await button.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(said).toHaveText(
+      /^Slice 1 of 8: Photos from the family archive, sorted by year, 212, 38\.\d%$/,
+    );
+    await page.keyboard.press("End");
+    await expect(said).toHaveText("Slice 8 of 8: Scratch, 0.5, 0.1%");
+    await page.keyboard.press("Escape");
+    await expect(said).toHaveText("");
+    await expect(view).toHaveCount(0);
+    await expect(reader(page)).toHaveAttribute("data-body", "markdown");
+    // Enter on the picture opens it larger; closing gives focus back to the picture.
+    await page.keyboard.press("Enter");
+    await expect(view).toHaveAttribute("aria-label", FOLDERS);
+    await page.keyboard.press("Escape");
+    await expect(view).toHaveCount(0);
+    await expect(button).toBeFocused();
+    // The named control opens it too, and closing gives focus back to the control; the arrows
+    // there are the page's own, not the slices'.
+    await control.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(said).toHaveText("");
+    await page.keyboard.press("Enter");
+    await expect(view).toHaveAttribute("aria-label", FOLDERS);
+    await page.keyboard.press("Escape");
+    await expect(view).toHaveCount(0);
+    await expect(control).toBeFocused();
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await settle(page);
+    await expect(page).toHaveScreenshot("diagram-pie-many-dark-320.png");
+  });
 
   test("F-639: a wide flowchart is whole at 320, with its Open larger named beside Source", async ({
     page,
@@ -205,6 +356,14 @@ test.describe("diagrams whole", () => {
         // The decision fits at its own size everywhere: no control. The pipeline never does.
         await expect(larger(charts.nth(0))).toHaveCount(0);
         await expect(larger(charts.nth(1))).toHaveCount(1);
+        // The report's pies, under the same rule.
+        await open(page);
+        await report(page);
+        for (const name of [DISK, FOLDERS]) {
+          const figure = await pie(page, name);
+          await whole(figure);
+          await expect(larger(figure)).toHaveCount((await scale(figure)) * 14 < 12 ? 1 : 0);
+        }
       });
     });
 });
@@ -217,6 +376,14 @@ test.describe("diagrams light", () => {
     await report(page);
     await rest(page);
     await expect(page).toHaveScreenshot("diagram-report-light-1440.png");
+  });
+
+  test("F-639: a report's pie chart in the app's light colours", async ({ page }) => {
+    await open(page, "light");
+    await report(page);
+    await pie(page, DISK);
+    await rest(page);
+    await expect(page).toHaveScreenshot("diagram-pie-light-1440.png");
   });
 });
 

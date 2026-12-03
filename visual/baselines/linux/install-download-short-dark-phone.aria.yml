@@ -12,4 +12,5 @@
     - paragraph: Download and check OpenClaw 2026.11.13 failed. The download ended before all its bytes arrived. Clawtrate removed this attempt's program files and install record.
   - group: Show details
   - button "Try again"
+  - button "Get help"
   - paragraph: Setting up OpenClaw

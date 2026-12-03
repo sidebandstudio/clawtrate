@@ -363,6 +363,8 @@ export function Home({
         {model.sections.map((section) => (
           <View key={section.name}>
             <Txt
+              accessibilityRole="header"
+              testID={`section-${redact(section.name)}`}
               size={S["text-sm"]}
               color="text-faint"
               style={{ marginTop: 14, marginBottom: 6, paddingHorizontal: 10 }}
@@ -447,6 +449,7 @@ export function Home({
           </Txt>
         )}
       </ScrollView>
+      {actions.sectionSheet}
     </SafeAreaView>
   );
 }

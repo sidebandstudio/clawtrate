@@ -107,13 +107,13 @@
   - list "Quoted":
     - listitem:
       - text: "disk-report.md The volume is 82% full. The largest folders:"
-      - button "Remove the quote from disk-report.md"
+      - button "Remove the quote “The volume is 82% full. The largest folders:” from disk-report.md"
     - listitem:
       - text: "disk_sizes.py lines 6–8 def sizes(root: Path) -> list[tuple[str,…"
-      - button "Remove the quote from disk_sizes.py"
+      - button "Remove the quote of lines 6–8 from disk_sizes.py"
     - listitem:
       - text: disk_sizes.py line 15 print(shutil.disk_usage("/").free //…
-      - button "Remove the quote from disk_sizes.py"
+      - button "Remove the quote of line 15 from disk_sizes.py"
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send"

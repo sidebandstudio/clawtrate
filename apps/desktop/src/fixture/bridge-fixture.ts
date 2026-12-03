@@ -56,6 +56,11 @@ import {
   cleanJob,
   NEEDS_A_JOB,
   sameStamp,
+  helpChecks,
+  initialSetupState,
+  repairOutcome,
+  type HelpRead,
+  type SetupState,
 } from "@clawtrate/core";
 import {
   CARD_SCENES,
@@ -84,6 +89,7 @@ import {
   type AccountParams,
 } from "./accounts.ts";
 import { machineCommands, NO_MACHINE_PARAMS, type MachineParams } from "./machines.ts";
+import { t3CodeCommands } from "./t3-code.ts";
 import { botDeleteCommands, NO_BOT_DELETE_PARAMS, type BotDeleteParams } from "./bot-delete.ts";
 import { botCopyCommands, exportSave, NO_BOT_COPY_PARAMS, type BotCopyParams } from "./bot-copy.ts";
 import {
@@ -95,7 +101,7 @@ import {
   type LiveScene,
 } from "./live.ts";
 import { emptyTranscript, isRailScene, RAIL_SCENES, railCommands, railScene } from "./rail.ts";
-import { ACTION_SCENES, actionScene, isActionScene } from "./actions.ts";
+import { ACTION_SCENES, actionScene, earlierLoaded, isActionScene } from "./actions.ts";
 import {
   isPictureScene,
   PICTURE_SCENES,
@@ -854,6 +860,8 @@ export function createFixtureBridge(
     /** OpenClaw's settings waiting in Settings › OpenClaw's foot (`gateway-settings.ts`). */
     settings?: SettingsParam;
     machines?: MachineParams;
+    /** What the gateway holds of T3 Code (`t3-code.ts`): `t3=` in the address. */
+    t3Code?: string | null;
     botDelete?: BotDeleteParams;
     botCopy?: BotCopyParams;
     computer?: ComputerParams;
@@ -1258,6 +1266,7 @@ export function createFixtureBridge(
   const railRace = { archive: false };
   const railCommand = railCommands(now, railRefused, railRace);
   const machineCommand = machineCommands(now, options.machines ?? NO_MACHINE_PARAMS);
+  const t3Command = t3CodeCommands(options.t3Code ?? null);
   const botDeleteCommand = botDeleteCommands(options.botDelete ?? NO_BOT_DELETE_PARAMS);
   const botCopyCommand = botCopyCommands(options.botCopy ?? NO_BOT_COPY_PARAMS);
   const memory = memoryCommands(now);
@@ -1406,6 +1415,11 @@ export function createFixtureBridge(
     if (machine) {
       sent.push(command);
       return machine;
+    }
+    const t3 = t3Command(command, () => state, deferred);
+    if (t3) {
+      sent.push(command);
+      return t3;
     }
     if (!accountParams.plan) {
       if (command.type === "startSignIn" && command.methodId === SETUP_TOKEN_METHOD)
@@ -1602,6 +1616,53 @@ export function createFixtureBridge(
       case "suspend":
         set(withConnection(state, { status: "disconnected", retryAt: null, error: null }));
         return;
+      // Get help (#1649): the checks of core, from this fixture's made-up connection. A connected
+      // fixture's read answers with the gateway's own identity; otherwise nothing is sent.
+      case "helpCheck":
+      case "helpRepair": {
+        const origin = state.help?.origin ?? {
+          gatewayId: state.connection.gatewayId,
+          target: state.connection.target,
+        };
+        const read: HelpRead =
+          state.connection.status === "connected"
+            ? { kind: "answered", gatewayId: state.connection.gatewayId }
+            : { kind: "not-sent" };
+        // This computer as a made-up last look found it: stopped while the gateway is down and
+        // nothing announced a restart, running otherwise. A setup scene's own state wins.
+        const stopped =
+          state.connection.status !== "connected" && state.connection.restart === null;
+        const setup: SetupState = state.setup ?? {
+          ...initialSetupState,
+          look: {
+            outcome: stopped ? "stopped" : "running",
+            reason: null,
+            version: "2026.10.6",
+            profile: "clawtrate",
+            listens: "loopback",
+            service: stopped ? "launchagent-stopped" : "launchagent",
+            port: 18789,
+            authMode: null,
+            access: "paired",
+            others: [],
+          },
+        };
+        const input = { connection: state.connection, origin, read, setup };
+        set({
+          ...state,
+          help: {
+            status: "ready",
+            origin,
+            checks: helpChecks(input),
+            repair: command.type === "helpRepair" ? repairOutcome(input) : null,
+            checkedAt: Date.now(),
+          },
+        });
+        return;
+      }
+      case "helpClose":
+        set({ ...state, help: null });
+        return;
       case "retry": {
         const { status } = state.connection;
         if (status === "pairing") {
@@ -1649,6 +1710,16 @@ export function createFixtureBridge(
         await new Promise<void>((resolve) => deferred(resolve, 300));
         set(catchingUp(state));
         setTimeout(() => set(caughtUp(state)), 700);
+        return;
+      }
+      case "loadEarlier": {
+        // The page before what is shown (#1670): a scene that has one shows it after a moment,
+        // which a test can hold.
+        sent.push({ ...command });
+        const loaded = earlierLoaded(name, state, now);
+        if (!loaded) return;
+        await new Promise<void>((resolve) => deferred(resolve, 300));
+        set(loaded);
         return;
       }
       case "reloadSession":

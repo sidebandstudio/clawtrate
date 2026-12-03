@@ -1,7 +1,9 @@
-// A request to show part of a bot's settings from outside the Work pane: "Change model" and
-// "Change account" under a message the gateway couldn't run (#663) open the pane's Settings tab
-// on the bot's model or its account. The shell registers how it opens the pane; the tab shows the
-// newest request it has not shown yet, as `usage/navigation.ts` does for the Usage page.
+// A request to show part of a bot's settings from outside the Work pane: "Change model",
+// "Change account" and "Connect an account" under a message the gateway couldn't run (#663), and
+// "Set what it's for" under a bot with no job (#1444), open the pane's Settings tab on that part.
+// The shell registers how it opens the pane; the tab shows the newest request it has not shown
+// yet, as `usage/navigation.ts` does for the Usage page. One press and the part is open (#1647):
+// the job's field, the model menu or the Change account page, not only the focus moved to it.
 
 import { useSyncExternalStore } from "react";
 
@@ -20,39 +22,52 @@ export function requestBotSettings(botId: string, part: BotSettingsPart): void {
   for (const listener of listeners) listener();
 }
 
+/** The job's field, open (`JobRow.tsx`). */
+export const JOB_FIELD = '[data-testid="bot-job-field"] input';
+
 /** What a control on the settings page is, for a request: there and usable, there and disabled. */
 export type ControlState = "usable" | "disabled" | null;
 
 /**
- * Whether the settings page of `botId`, as drawn, settles `request`, and where focus goes: null
- * while it doesn't (another bot's page, or its page not drawn yet). Focus goes to the control when
- * it can take it, else to the Account page's heading; the first page has no heading to take it (a
- * default-model binding has no model menu, and below admin the menu is disabled), so there the
- * request settles with focus left where it is.
+ * Whether the settings page of `botId`, as drawn, settles `request`, where focus goes, and whether
+ * that control is pressed: null while it doesn't settle (another bot's page, or its page not drawn
+ * yet). A control that opens the part asked for is pressed, as a person would press it, so the part
+ * opens in view (`press`): the job's field, the model menu, the Change account page. Otherwise
+ * focus goes to the page's heading (the Account page below admin, the Connect page), or, on the
+ * first page with no control to take it (a default-model binding has no model menu, and below
+ * admin the menu is disabled), stays where it is.
  */
 export function settlement(
   request: BotSettingsRequest,
   botId: string,
   control: (selector: string) => ControlState,
-): { focus: string | null } | null {
+): { focus: string | null; press: boolean } | null {
   if (request.botId !== botId) return null;
   const usable = (selector: string) => (control(selector) === "usable" ? selector : null);
-  // What the bot is for, on the first page (#1444): its row, once it is drawn.
+  // What the bot is for, on the first page (#1444): its row, once it is drawn, pressed open; its
+  // field already open is focused, never pressed.
   if (request.part === "job") {
+    const field = usable(JOB_FIELD);
+    if (field) return { focus: field, press: false };
     const row = control("[data-bs-job]");
-    return row === null ? null : { focus: row === "usable" ? "[data-bs-job]" : null };
+    if (row === null) return null;
+    return row === "usable"
+      ? { focus: "[data-bs-job]", press: true }
+      : { focus: null, press: false };
   }
   if (request.part === "connect") {
     const focus = usable("[data-bs-connect]");
-    return focus ? { focus } : null;
+    return focus ? { focus, press: false } : null;
   }
-  const focus =
-    request.part === "account"
-      ? (usable("[data-bs='change']") ?? usable("[data-bs-focus]"))
-      : usable('[data-testid="model-select"]');
-  const drawn =
-    request.part === "account" ? focus !== null : control("[data-bs='account']") !== null;
-  return drawn ? { focus } : null;
+  if (request.part === "account") {
+    const change = usable("[data-bs='change']");
+    if (change) return { focus: change, press: true };
+    const heading = usable("[data-bs-focus]");
+    return heading ? { focus: heading, press: false } : null;
+  }
+  const menu = usable('[data-testid="model-select"]');
+  if (control("[data-bs='account']") === null) return null;
+  return menu ? { focus: menu, press: true } : { focus: null, press: false };
 }
 
 /** Forget a request once its part is shown, so a later mount does not show it again. */

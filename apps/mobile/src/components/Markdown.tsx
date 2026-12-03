@@ -7,8 +7,23 @@
 // block's content takes the hold, so it still scrolls sideways (`HeldContent`).
 
 import * as Clipboard from "expo-clipboard";
-import { createContext, Fragment, useContext, useMemo } from "react";
-import { ActionSheetIOS, Linking, ScrollView, View } from "react-native";
+import {
+  createContext,
+  Fragment,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  ActionSheetIOS,
+  Animated,
+  Linking,
+  ScrollView,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import {
   besideShown,
   carriesCredential,
@@ -22,6 +37,7 @@ import {
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { HeldContent, useHeldText } from "./MessageActions.tsx";
+import { useInFront, useReduceMotion } from "./motion.ts";
 import { Txt } from "./ui.tsx";
 
 /**
@@ -137,7 +153,52 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
   );
 }
 
-function Blocks({ blocks }: { blocks: Block[] }) {
+/** The last block carries the busy state so VoiceOver can still read the reply and its links. */
+const streamingText = {
+  testID: "streaming-reply",
+  accessibilityState: { busy: true },
+  accessibilityHint: "Reply is streaming",
+};
+
+function StreamingCaret({ onScreen }: { onScreen: boolean }) {
+  const { c } = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const front = useInFront(onScreen);
+  const reduce = useReduceMotion(front);
+  const [opacity] = useState(() => new Animated.Value(1));
+  useEffect(() => {
+    if (reduce || !front) return;
+    const fade = (toValue: number) =>
+      Animated.timing(opacity, {
+        toValue,
+        duration: 600,
+        useNativeDriver: true,
+        isInteraction: false,
+      });
+    const loop = Animated.loop(Animated.sequence([fade(0.35), fade(1)]));
+    loop.start();
+    return () => {
+      loop.stop();
+      opacity.setValue(1);
+    };
+  }, [front, reduce, opacity]);
+  return (
+    <Animated.View
+      testID="streaming-caret"
+      accessible={false}
+      style={{
+        width: 2,
+        height: TOUCH.bodyText * fontScale,
+        marginLeft: 2,
+        borderRadius: 1,
+        backgroundColor: c["accent-line"],
+        opacity,
+      }}
+    />
+  );
+}
+
+function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
   const { c } = useTheme();
   const held = useHeldText();
   const preview = useContext(FilePreview);
@@ -145,11 +206,14 @@ function Blocks({ blocks }: { blocks: Block[] }) {
   return (
     <View style={{ gap: S["space-2"] }}>
       {blocks.map((block, index) => {
+        const tail = index === blocks.length - 1 && caret;
+        const busy = tail ? streamingText : undefined;
         switch (block.t) {
           case "p":
             return (
-              <Txt key={index} size={TOUCH.bodyText} {...held}>
+              <Txt key={index} size={TOUCH.bodyText} {...held} {...busy}>
                 <Inlines nodes={block.children} />
+                {tail}
               </Txt>
             );
           case "h":
@@ -160,8 +224,10 @@ function Blocks({ blocks }: { blocks: Block[] }) {
                 weight="strong"
                 accessibilityRole="header"
                 {...held}
+                {...busy}
               >
                 <Inlines nodes={block.children} />
+                {tail}
               </Txt>
             );
           case "list":
@@ -173,7 +239,7 @@ function Blocks({ blocks }: { blocks: Block[] }) {
                       {block.ordered ? `${block.start + i}.` : "•"}
                     </Txt>
                     <View style={{ flex: 1 }}>
-                      <Blocks blocks={item} />
+                      <Blocks blocks={item} caret={i === block.items.length - 1 && tail} />
                     </View>
                   </View>
                 ))}
@@ -192,8 +258,10 @@ function Blocks({ blocks }: { blocks: Block[] }) {
                     style={{ fontFamily: FONTS.mono }}
                     selectable={held === null}
                     {...held}
+                    {...busy}
                   >
                     {preview ? redact(block.text) : block.text}
+                    {tail}
                   </Txt>
                 </HeldContent>
               </ScrollView>
@@ -208,7 +276,7 @@ function Blocks({ blocks }: { blocks: Block[] }) {
                   paddingLeft: S["space-3"],
                 }}
               >
-                <Blocks blocks={block.children} />
+                <Blocks blocks={block.children} caret={tail} />
               </View>
             );
           case "rule":
@@ -255,15 +323,30 @@ function Blocks({ blocks }: { blocks: Block[] }) {
           }
         }
       })}
+      {caret && (!blocks.length || blocks.at(-1)?.t === "rule" || blocks.at(-1)?.t === "table") && (
+        <View accessible accessibilityLabel="Reply is streaming" {...streamingText}>
+          {caret}
+        </View>
+      )}
     </View>
   );
 }
 
-export function Markdown({ text, filePreview = false }: { text: string; filePreview?: boolean }) {
+export function Markdown({
+  text,
+  filePreview = false,
+  streaming = false,
+  onScreen = false,
+}: {
+  text: string;
+  filePreview?: boolean;
+  streaming?: boolean;
+  onScreen?: boolean;
+}) {
   const blocks = useMemo(() => parseMarkdown(text), [text]);
   return (
     <FilePreview.Provider value={filePreview}>
-      <Blocks blocks={blocks} />
+      <Blocks blocks={blocks} caret={streaming && <StreamingCaret onScreen={onScreen} />} />
     </FilePreview.Provider>
   );
 }

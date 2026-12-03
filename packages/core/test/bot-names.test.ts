@@ -38,6 +38,7 @@ import {
   type RunStepFacts,
 } from "../src/bot-names.ts";
 import { LIVE_UPDATES_NOT_STARTED } from "../src/client.ts";
+import { sha256Hex, utf8Bytes } from "../src/bytes.ts";
 import { utf8Length } from "../src/encoding.ts";
 import { ADMIN_SCOPES } from "../src/scopes.ts";
 import type { Bot, GatewayStamp, NameLine, NameRecordChange } from "../src/types.ts";
@@ -306,25 +307,103 @@ function gateway(options: { prefs?: "ok" | "none"; file?: string } = {}) {
     fileSets: [] as string[],
     /** Bots the gateway lists past the 32 the app keeps: only a fresh reply shows them. */
     extra: [] as Bot[],
+    /** A bot's own IDENTITY.md, by id (undefined: missing); any other reads `file`. */
+    others: {} as Record<string, string | undefined>,
+    /** `file` is missing: the gateway answers `missing: true`. */
+    missing: false,
+    /** How the next `agents.files.set` ends: refused, or written with its answer lost. */
+    fileSet: "ok" as "ok" | "refused" | "lost",
+    /** Runs as the next `agents.files.set` arrives, before it compares: another writer, say. */
+    onFileSet: null as null | (() => void),
+    /** Every `agents.files.set`'s parameters. */
+    fileParams: [] as Array<Record<string, unknown>>,
+    /** Every `config.patch`'s patch. */
+    patches: [] as unknown[],
+    /** Names saved in the settings, by bot, where they differ from the list (`unapplied`). */
+    saved: {} as Record<string, string>,
+    /** A patch is saved but not applied: the list keeps the name it had. */
+    unapplied: false,
+    /** The settings changed for another reason: their hash with it. */
+    configRev: 0,
+    /** Bots the settings don't hold an entry for. */
+    implicit: [] as string[],
+    /** Every method the gateway was sent, in order. */
+    methods: [] as string[],
+    /** The workspace the files are in: a save that expects another one is refused (2026.11.10). */
+    workspace: "/w",
+    /**
+     * Runs between the gateway's compare of the hash and its write: a writer outside its queue
+     * (a bot's own edit tool), which the pinned gateway can't hold off.
+     */
+    between: null as null | (() => void),
   };
+  // Every bot reads the one file unless the test gives it its own (or none: `missing`).
+  const fileOf = (id: string) =>
+    Object.hasOwn(state.others, id) ? state.others[id] : state.missing ? undefined : state.file;
+  const savedName = (b: Bot) => state.saved[b.id] ?? b.name;
+  const configOf = () => ({
+    agents: {
+      entries: Object.fromEntries(
+        state.bots
+          .filter((b) => !state.implicit.includes(b.id))
+          .map((b) => [
+            b.id,
+            {
+              name: savedName(b),
+              identity: {
+                name: savedName(b),
+                ...(b.id === "pip" && state.picture.length > 0 ? { avatar: state.picture[0] } : {}),
+              },
+            },
+          ]),
+      ),
+    },
+  });
+  const configHash = () => runTag(`${JSON.stringify(configOf())}\n${state.configRev}`);
   const request = async (method: string, raw: unknown): Promise<unknown> => {
     const params = raw as Record<string, unknown>;
+    state.methods.push(method);
     if (method === "agents.files.get") {
       state.reads += 1;
-      return { file: { content: state.file, hash: "a".repeat(64) } };
+      const content = fileOf(String(params.agentId));
+      return content === undefined
+        ? { workspace: `${state.workspace}/${params.agentId}`, file: { missing: true } }
+        : {
+            workspace: `${state.workspace}/${params.agentId}`,
+            file: { missing: false, content, hash: sha256Hex(utf8Bytes(content)) },
+          };
     }
-    if (method === "config.get") {
-      const picture =
-        state.picture.length > 1 ? state.picture.shift()! : (state.picture[0] ?? null);
-      return picture === null
-        ? { config: {} }
-        : { config: { agents: { entries: { pip: { identity: { avatar: picture } } } } } };
-    }
+    if (method === "config.get") return { hash: configHash(), config: configOf() };
     if (method === "agents.files.set") {
+      state.onFileSet?.();
+      state.onFileSet = null;
+      if (state.fileSet === "refused") throw new Error("refused");
+      const id = String(params.agentId);
+      const now = fileOf(id);
+      // As both versions compare: the hash of the bytes now, or exclusive creation.
+      const stale =
+        (params.expectedWorkspace !== undefined &&
+          params.expectedWorkspace !== `${state.workspace}/${id}`) ||
+        (params.expectedMissing === true
+          ? now !== undefined
+          : now === undefined || sha256Hex(utf8Bytes(now)) !== params.expectedHash);
+      if (stale)
+        throw Object.assign(new Error(`agent file "IDENTITY.md" changed since it was read`), {
+          details: { type: "agent_file_conflict" },
+        });
+      state.between?.();
+      state.between = null;
       state.fileSets.push(String(params.content));
+      state.fileParams.push(params);
+      if (Object.hasOwn(state.others, id)) state.others[id] = String(params.content);
+      else {
+        state.file = String(params.content);
+        state.missing = false;
+      }
+      if (state.fileSet === "lost") throw new Error("no answer");
       return { ok: true };
     }
-    if (method === "agents.update") {
+    if (method === "config.patch") {
       state.onUpdate?.();
       state.onUpdate = null;
       const hold = state.hold;
@@ -332,15 +411,18 @@ function gateway(options: { prefs?: "ok" | "none"; file?: string } = {}) {
       if (hold) await hold;
       if (state.update === "refused") throw new Error("refused");
       if (state.update === "dropped") throw new Error("no answer");
-      const name = state.store(String(params.name));
-      state.updates.push(name);
-      state.bots = state.bots.map((b) => (b.id === params.agentId ? { ...b, name } : b));
-      // As OpenClaw does, the identity fields go into IDENTITY.md too: its Name line, or a new one.
-      const lines = state.file.split("\n");
-      const at = lines.findIndex((each) => identityName(each) !== null);
-      if (at === -1) lines.unshift(`- **Name:** ${name}`);
-      else if (identityName(lines[at]!) !== name) lines[at] = `- **Name:** ${name}`;
-      state.file = lines.join("\n");
+      if (params.baseHash !== configHash()) throw new Error("config changed since last load");
+      const patch = JSON.parse(String(params.raw)) as {
+        agents: { entries: Record<string, { name: string; identity: { name: string } }> };
+      };
+      state.patches.push(patch);
+      for (const [id, entry] of Object.entries(patch.agents.entries)) {
+        const name = state.store(entry.name);
+        state.updates.push(name);
+        state.saved[id] = name;
+        if (!state.unapplied)
+          state.bots = state.bots.map((b) => (b.id === id ? { ...b, name } : b));
+      }
       if (state.update === "lost") throw new Error("no answer");
       return { ok: true };
     }
@@ -395,6 +477,8 @@ function device(
      * a read when the run started would have found it; null for no start read at all.
      */
     start?: string | null;
+    /** The gateway takes `expectedWorkspace` (OpenClaw 2026.11.10 and later). */
+    expectedWorkspace?: boolean;
   } = {},
 ) {
   let lines: NameLine[] = [];
@@ -444,6 +528,7 @@ function device(
     }),
     missingScope: () => false,
     certainRefusal: (error) => error instanceof Error && error.message === "refused",
+    expectedWorkspace: () => options.expectedWorkspace ?? false,
     now: () => gw.state.now,
     waitToClaim: options.claim ?? (async () => {}),
     publishLines: (each) => {
@@ -1607,38 +1692,14 @@ describe("F-552: a bot that takes a name is renamed, with Undo", () => {
     expect(gw.kept().counts).toContainEqual({ bot: "pip", day: dayA, n: 1 });
   });
 
-  it("F-552: the picture's clean-up writes only on the connection the rename went on, with the config read again just before", async () => {
+  it("#1646: a bot's own rename leaves its file alone, a picture line equal to its settings' included; nothing is cleaned up after", async () => {
     const PICTURE = "data:image/png;base64,AAAA";
-    const withPicture = (gw: ReturnType<typeof gateway>) => {
-      gw.state.picture = [PICTURE];
-      // The gateway writes the picture into the file with the name.
-      gw.state.onUpdate = () => (gw.state.file = `- Name: Juniper\n- Avatar: ${PICTURE}\n`);
-    };
-    const ok = gateway();
-    withPicture(ok);
-    await device(ok).engine.afterRun("pip", KEY, "run-1");
-    expect(ok.state.fileSets).toEqual(["- Name: Juniper\n"]);
-
-    // Connected again just after the update: nothing is written on the new socket.
-    const moved = gateway();
-    withPicture(moved);
-    let generation = "1:1";
-    const update = moved.state.onUpdate!;
-    moved.state.onUpdate = () => {
-      update();
-      generation = "2:1";
-    };
-    await device(moved, { generation: () => generation }).engine.afterRun("pip", KEY, "run-1");
-    expect(moved.state.updates).toEqual(["Juniper"]);
-    expect(moved.state.fileSets).toEqual([]);
-
-    // The picture leaves the config before the write: it lives only in the file now, and stays.
-    const gone = gateway();
-    withPicture(gone);
-    gone.state.picture = [PICTURE, null];
-    await device(gone).engine.afterRun("pip", KEY, "run-1");
-    expect(gone.state.updates).toEqual(["Juniper"]);
-    expect(gone.state.fileSets).toEqual([]);
+    const gw = gateway({ file: `- Name: Juniper\n- Avatar: ${PICTURE}\n` });
+    gw.state.picture = [PICTURE];
+    await device(gw).engine.afterRun("pip", KEY, "run-1");
+    expect(gw.state.updates).toEqual(["Juniper"]);
+    expect(gw.state.file).toBe(`- Name: Juniper\n- Avatar: ${PICTURE}\n`);
+    expect(gw.state.fileSets).toEqual([]);
   });
 
   it("F-552: a connection that may not change bots writes nothing to the record, an unsaved decline included", async () => {
@@ -1878,7 +1939,7 @@ describe("F-552: a bot that takes a name is renamed, with Undo", () => {
     expect(gw.state.updates).toEqual(["Juniper"]);
   });
 
-  it("F-552: a device whose bot list is out of date doesn't settle a rename in flight and free its name", async () => {
+  it("F-552: a device whose bot list is out of date doesn't settle a rename in flight and free its name, and a settings change meanwhile ends that rename", async () => {
     const gw = gateway();
     gw.state.bots = [...gw.state.bots, bot("fern", "Fern")];
     const first = device(gw);
@@ -1911,10 +1972,15 @@ describe("F-552: a bot that takes a name is renamed, with Undo", () => {
       finish.resolve();
       await rename;
     }
-    expect(gw.state.updates).toEqual(["Maple", "Juniper"]);
-    expect(gw.state.bots.filter((each) => each.name === "Juniper").map((each) => each.id)).toEqual([
-      "pip",
-    ]);
+    // Otto's rename changed the settings while Pip's waited to be written: Pip's is held to the
+    // settings it read, so it ends there, and no bot has Juniper.
+    expect(gw.state.updates).toEqual(["Maple"]);
+    expect(first.line()).toMatchObject({
+      status: "failed",
+      error: "The gateway's settings changed meanwhile, so nothing was changed.",
+    });
+    expect(gw.state.bots.some((each) => each.name === "Juniper")).toBe(false);
+    expect(gw.kept().claims).toEqual([]);
   });
 
   it("F-552: Undo cannot restore a name another bot is taking", async () => {
@@ -2585,23 +2651,38 @@ describe("F-552: through the client", () => {
       defaultId: "main",
       agents: [{ id: "main" }, { id: "new-bot", name: bots.name, identity: { name: bots.name } }],
     });
+    const hashOf = (text: string) => sha256Hex(utf8Bytes(text));
     gw.handlers["agents.files.get"] = () => ({
-      file: { content: files.content, hash: "b".repeat(64) },
+      workspace: "/w/new-bot",
+      file: { missing: false, content: files.content, hash: hashOf(files.content) },
     });
-    // The bot's picture is in its config; `agents.update` copies it into the file with the name.
+    // The bot's picture is in its config, and the same picture in its own file's Avatar line.
     const picture = `data:image/png;base64,${"A".repeat(3_000)}`;
+    let revision = 0;
     gw.handlers["config.get"] = () => ({
+      hash: `rev-${revision}`,
       config: {
-        agents: { entries: { "new-bot": { identity: { name: bots.name, avatar: picture } } } },
+        agents: {
+          entries: {
+            "new-bot": { name: bots.name, identity: { name: bots.name, avatar: picture } },
+          },
+        },
       },
     });
-    gw.handlers["agents.update"] = (params) => {
-      bots.name = String((params as { name: string }).name);
-      files.content = `- Name: ${bots.name}\n- Avatar: ${picture}\n`;
+    gw.handlers["config.patch"] = (params) => {
+      const { raw, baseHash } = params as { raw: string; baseHash: string };
+      if (baseHash !== `rev-${revision}`) throw new Error("config changed since last load");
+      const entry = (JSON.parse(raw) as { agents: { entries: Record<string, { name: string }> } })
+        .agents.entries["new-bot"]!;
+      bots.name = entry.name;
+      revision += 1;
       return { ok: true };
     };
     gw.handlers["agents.files.set"] = (params) => {
-      files.content = String((params as { content: string }).content);
+      const { content, expectedHash } = params as { content: string; expectedHash?: string };
+      if (expectedHash !== hashOf(files.content))
+        throw new Error('agent file "IDENTITY.md" changed since it was read');
+      files.content = content;
       return { ok: true };
     };
     gw.handlers["users.prefs.get"] = () => ({
@@ -2678,7 +2759,7 @@ describe("F-552: through the client", () => {
     return { client, gw, files, bots, edit, begin, sent, checked };
   }
 
-  it("F-552: a name the bot writes in a run this device sent is the person's ask, applied with the picture kept out of its file, and Undo puts back the name it names", async () => {
+  it("F-552: a name the bot writes in a run this device sent is the person's ask, applied with its file left as the bot wrote it, and Undo puts back the name it names in the Name line alone", async () => {
     const { client, gw, files, bots, edit, begin } = await namingClient();
     try {
       const id = client.sendMessage("agent:new-bot:main", "call yourself Johnny");
@@ -2693,11 +2774,21 @@ describe("F-552: through the client", () => {
         whose: "person",
       });
       expect(client.state.botNameRecord?.changes).toHaveLength(1);
-      expect(files.content).toBe("- Name: Johnny\n");
+      // The bot's own file, as it wrote it: nothing of the settings is copied in.
+      expect(files.content).toBe("- **Name:** Johnny\n");
+      expect(gw.calls("agents.files.set")).toEqual([]);
+      expect(gw.calls("agents.update")).toEqual([]);
+      // The bot writes its own picture, theme and emoji, with Windows line ends.
+      const picture = `data:image/png;base64,${"A".repeat(3_000)}`;
+      files.content = `- **Name:** Johnny\r\n- Theme: tidy\r\n- Emoji: 🦀\r\n- Avatar: ${picture}\r\n`;
       const line = client.state.botNames![0]!;
       await client.undoBotName("new-bot", line.run, "New bot", line.stamp);
       expect(bots.name).toBe("New bot");
       expect(client.state.botNames![0]).toMatchObject({ status: "undone", after: "New bot" });
+      expect(files.content).toBe(
+        `- **Name:** New bot\r\n- Theme: tidy\r\n- Emoji: 🦀\r\n- Avatar: ${picture}\r\n`,
+      );
+      expect(gw.calls("agents.update")).toEqual([]);
     } finally {
       client.stop();
     }
@@ -3037,7 +3128,7 @@ describe("F-552: through the client", () => {
 });
 
 describe("F-026, F-038: a name the person types, through the same rename path", () => {
-  it("F-026: a typed name is renamed through the record: one agents.update, the person's change with the name before, and the line offers Undo", async () => {
+  it("F-026: a typed name is renamed through the record: the file's Name and the two name fields of the settings, the person's change with the name before, and the line offers Undo", async () => {
     const gw = gateway();
     const me = device(gw);
     await me.engine.rename("pip", "  Maple   Leaf ", "Pip", STAMP);
@@ -3055,8 +3146,12 @@ describe("F-026, F-038: a name the person types, through the same rename path", 
     expect(kept.claims).toEqual([]);
     expect(me.line()).toMatchObject({ status: "renamed", from: "Pip", to: "Maple Leaf" });
     expect(undoable(me, gw)).toBe(true);
-    // Not held to IDENTITY.md: the person didn't write it.
-    expect(gw.state.reads).toBe(0);
+    // The file's Name value alone, and only the two name fields of this bot's settings.
+    expect(gw.state.file).toBe("- **Name:** Maple Leaf\n");
+    expect(gw.state.patches).toEqual([
+      { agents: { entries: { pip: { name: "Maple Leaf", identity: { name: "Maple Leaf" } } } } },
+    ]);
+    expect(gw.state.methods).not.toContain("agents.update");
   });
 
   it("F-038: Undo puts the name before back, as for a bot's own rename", async () => {
@@ -3114,11 +3209,12 @@ describe("F-026, F-038: a name the person types, through the same rename path", 
   it("F-038: a refusal says the gateway's reason, takes the claim back and leaves the conversation's line as it was", async () => {
     const gw = gateway();
     const me = device(gw);
-    gw.state.update = "refused";
+    gw.state.fileSet = "refused";
     await expect(me.engine.rename("pip", "Maple", "Pip", STAMP)).rejects.toThrow("refused");
     expect(gw.kept().claims).toEqual([]);
     expect(gw.kept().changes).toEqual([]);
     expect(me.lines()).toEqual([]);
+    expect(gw.state.patches).toEqual([]);
   });
 
   it("F-038: without admin access nothing is sent", async () => {
@@ -3190,5 +3286,304 @@ describe("F-026, F-038: a name the person types, through the same rename path", 
     );
     expect(gw.state.gets).toBe(0);
     expect(gw.state.updates).toEqual([]);
+  });
+});
+
+describe("#1646: a rename and its Undo keep the bot's own IDENTITY.md", () => {
+  const PICTURE = "data:image/png;base64,AAAA";
+  /** A file the bot wrote: CRLF, a bold Name, its own Theme and Emoji, a data-URL Avatar. */
+  const authored = (name: string, avatar = PICTURE) =>
+    `# IDENTITY.md\r\n\r\n- **Name:** ${name}\r\n- Theme: tidy\r\n- Emoji: 🦀\r\n- Avatar: ${avatar}\r\n`;
+  /** The settings as the gateway holds them, without the hash. */
+  const settings = (gw: ReturnType<typeof gateway>) =>
+    gw.request("config.get", {}).then((each) => (each as { config: unknown }).config);
+  const HALF = (to: string, listed: string, why: string, hint: string) =>
+    `Its identity file names ${to}, but ${why}the gateway still lists it as ${listed}. ${hint}`;
+
+  it("F-026, F-038: a rename by hand and its Undo change only the Name's value and the two name fields, an Avatar equal to the settings' included; the other bot and siblings untouched; one confirmed entry", async () => {
+    const gw = gateway({ file: authored("Vale") });
+    // Its settings carry the same picture its own file does.
+    gw.state.picture = [PICTURE];
+    const before = await settings(gw);
+    const me = device(gw);
+    await me.engine.rename("pip", "Maple", "Pip", STAMP);
+    expect(gw.state.file).toBe(authored("Maple"));
+    expect(gw.state.patches).toEqual([
+      { agents: { entries: { pip: { name: "Maple", identity: { name: "Maple" } } } } },
+    ]);
+    const after = (await settings(gw)) as { agents: { entries: Record<string, unknown> } };
+    const was = before as { agents: { entries: Record<string, unknown> } };
+    expect(after.agents.entries.otto).toEqual(was.agents.entries.otto);
+    expect(after.agents.entries.pip).toEqual({
+      name: "Maple",
+      identity: { name: "Maple", avatar: PICTURE },
+    });
+    expect(gw.kept().changes).toEqual([
+      expect.objectContaining({ from: "Pip", to: "Maple", done: NOW }),
+    ]);
+    expect(shownChanges(gw.kept().changes, gw.state.bots)).toHaveLength(1);
+    // The save was held to the file's own hash, read just before.
+    expect(gw.state.fileParams[0]).toMatchObject({
+      expectedHash: sha256Hex(utf8Bytes(authored("Vale"))),
+    });
+    expect(gw.state.fileParams[0]).not.toHaveProperty("expectedMissing");
+
+    const run = gw.kept().changes[0]!.run;
+    await me.engine.undo("pip", run, "Pip", STAMP);
+    expect(gw.state.file).toBe(authored("Pip"));
+    expect(gw.state.bots[0]!.name).toBe("Pip");
+    expect(me.line()).toMatchObject({ status: "undone", after: "Pip", error: null });
+    expect(gw.state.methods).not.toContain("agents.update");
+  });
+
+  it("F-038: an independent avatar path in the file, and settings with no picture, both stay as they were", async () => {
+    const gw = gateway({ file: authored("Vale", "avatars/me.png") });
+    await device(gw).engine.rename("pip", "Maple", "Pip", STAMP);
+    expect(gw.state.file).toBe(authored("Maple", "avatars/me.png"));
+    expect(
+      ((await settings(gw)) as { agents: { entries: { pip: unknown } } }).agents.entries.pip,
+    ).toEqual({
+      name: "Maple",
+      identity: { name: "Maple" },
+    });
+  });
+
+  it("F-038: a missing file is created with its Name only, and only after the gateway said it is missing", async () => {
+    const gw = gateway();
+    gw.state.missing = true;
+    await device(gw).engine.rename("pip", "Maple", "Pip", STAMP);
+    expect(gw.state.fileParams).toEqual([
+      expect.objectContaining({ content: "- **Name:** Maple\n", expectedMissing: true }),
+    ]);
+    expect(gw.state.fileParams[0]).not.toHaveProperty("expectedHash");
+    expect(gw.state.bots[0]!.name).toBe("Maple");
+  });
+
+  it("F-038: a malformed read, duplicate Name lines, or a bot the settings don't hold: refused plainly, nothing written, the claim and its entry gone", async () => {
+    const cases: Array<[string, (gw: ReturnType<typeof gateway>) => void, string]> = [
+      [
+        "malformed",
+        (gw) => {
+          const read = gw.request;
+          gw.request = async (method, params) => {
+            const answer = await read(method, params);
+            if (method !== "agents.files.get") return answer;
+            const file = (answer as { file: Record<string, unknown> }).file;
+            return { ...(answer as object), file: { ...file, hash: "b".repeat(64) } };
+          };
+        },
+        "Clawtrate couldn't read this bot's identity file exactly as it is, so nothing was changed.",
+      ],
+      [
+        "duplicate",
+        (gw) => (gw.state.file = "- Name: Vale\n- **Name:** Vale\n"),
+        "This bot's identity file gives its name on more than one line, so Clawtrate didn't change it.",
+      ],
+      [
+        "implicit",
+        (gw) => (gw.state.implicit = ["pip"]),
+        "This bot isn't in the gateway's settings, so it can't be renamed here.",
+      ],
+    ];
+    for (const [what, set, said] of cases) {
+      const gw = gateway();
+      set(gw);
+      const before = gw.state.file;
+      await expect(device(gw).engine.rename("pip", "Maple", "Pip", STAMP), what).rejects.toThrow(
+        said,
+      );
+      expect(gw.state.file, what).toBe(before);
+      expect(gw.state.fileSets, what).toEqual([]);
+      expect(gw.state.patches, what).toEqual([]);
+      expect(gw.kept(), what).toMatchObject({ changes: [], claims: [] });
+    }
+  });
+
+  it("F-038: another gateway save after the read: the newer bytes survive, the rename says the file changed, and the settings are left alone", async () => {
+    const gw = gateway({ file: authored("Vale") });
+    gw.state.onFileSet = () => (gw.state.file = authored("Vale").replace("tidy", "neat"));
+    await expect(device(gw).engine.rename("pip", "Maple", "Pip", STAMP)).rejects.toThrow(
+      "The bot's identity file changed meanwhile, so nothing was changed.",
+    );
+    expect(gw.state.file).toBe(authored("Vale").replace("tidy", "neat"));
+    expect(gw.state.patches).toEqual([]);
+    expect(gw.state.methods).not.toContain("config.patch");
+    expect(gw.kept()).toMatchObject({ changes: [], claims: [] });
+  });
+
+  it("F-038: on OpenClaw 2026.11.10 the save names the workspace it was read from, and a move meanwhile refuses it; 2026.10.6 is sent no such field", async () => {
+    const newer = gateway();
+    newer.state.onFileSet = () => (newer.state.workspace = "/moved");
+    await expect(
+      device(newer, { expectedWorkspace: true }).engine.rename("pip", "Maple", "Pip", STAMP),
+    ).rejects.toThrow("The bot's identity file changed meanwhile, so nothing was changed.");
+    expect(newer.state.patches).toEqual([]);
+    const older = gateway();
+    await device(older).engine.rename("pip", "Maple", "Pip", STAMP);
+    expect(older.state.fileParams[0]).not.toHaveProperty("expectedWorkspace");
+    const kept = gateway();
+    await device(kept, { expectedWorkspace: true }).engine.rename("pip", "Maple", "Pip", STAMP);
+    expect(kept.state.fileParams[0]).toMatchObject({ expectedWorkspace: "/w/pip" });
+  });
+
+  it("F-038: an unrelated settings change after the file was saved: said as half made, kept in the record, said again after a restart, and pressing Enter again writes only the settings", async () => {
+    const gw = gateway({ file: authored("Vale") });
+    // Another writer changes the settings between the file's save and the patch.
+    gw.state.onUpdate = () => (gw.state.configRev += 1);
+    const me = device(gw);
+    await expect(me.engine.rename("pip", "Maple", "Pip", STAMP)).rejects.toThrow(
+      HALF(
+        "Maple",
+        "Pip",
+        "the gateway's settings changed meanwhile, so ",
+        "Press Enter to finish.",
+      ),
+    );
+    expect(gw.state.file).toBe(authored("Maple"));
+    expect(gw.state.bots[0]!.name).toBe("Pip");
+    expect(gw.kept().claims).toEqual([]);
+    expect(gw.kept().changes).toEqual([expect.objectContaining({ to: "Maple", step: "settings" })]);
+    expect(gw.kept().changes[0]!.done).toBeUndefined();
+    // Not a change the settings list, with no Undo.
+    expect(shownChanges(gw.kept().changes, gw.state.bots)).toEqual([]);
+
+    // After a restart, another device reads the record and says it as it is.
+    const later = device(gw);
+    await later.engine.loadRecord();
+    expect(later.line()).toMatchObject({
+      status: "failed",
+      to: "Maple",
+      error: HALF("Maple", "Pip", "", "Rename it again to finish."),
+    });
+
+    // Enter again: the file already names it, so only the settings are written.
+    const writes = gw.state.fileSets.length;
+    await me.engine.rename("pip", "Maple", "Pip", STAMP);
+    expect(gw.state.fileSets).toHaveLength(writes);
+    expect(gw.state.bots[0]!.name).toBe("Maple");
+    expect(gw.state.file).toBe(authored("Maple"));
+  });
+
+  it("F-038: a lost answer to the file's save: nothing more is sent, what each place shows is said, and the claim stays for the record to settle", async () => {
+    const gw = gateway({ file: authored("Vale") });
+    gw.state.fileSet = "lost";
+    await expect(device(gw).engine.rename("pip", "Maple", "Pip", STAMP)).rejects.toThrow(
+      "Rename was sent, but it doesn't all show yet. Now its identity file names Maple, its settings name Pip, and the gateway lists it as Pip. Wait a moment, then look again.",
+    );
+    expect(gw.state.fileSets).toHaveLength(1);
+    expect(gw.state.methods).not.toContain("config.patch");
+    expect(gw.kept().claims).toEqual([expect.objectContaining({ step: "file" })]);
+  });
+
+  it("F-038: a lost answer to the settings' patch is read back: the file, the saved settings and the list all name it, so it is done", async () => {
+    const gw = gateway({ file: authored("Vale") });
+    gw.state.update = "lost";
+    const me = device(gw);
+    await me.engine.rename("pip", "Maple", "Pip", STAMP);
+    expect(gw.state.patches).toHaveLength(1);
+    expect(gw.kept().changes[0]).toMatchObject({ to: "Maple", done: NOW });
+    expect(me.line()).toMatchObject({ status: "renamed" });
+  });
+
+  it("F-038: the list alone doesn't confirm a rename by hand: a file that names another name when read back is said, and it isn't called done", async () => {
+    const gw = gateway({ file: authored("Vale") });
+    // The bot puts its old name back in its file just after the save.
+    gw.state.onUpdate = () => (gw.state.file = authored("Vale"));
+    await expect(device(gw).engine.rename("pip", "Maple", "Pip", STAMP)).rejects.toThrow(
+      "Rename was sent, but it doesn't all show yet. Now its identity file names Vale, its settings name Maple, and the gateway lists it as Maple. Wait a moment, then look again.",
+    );
+    expect(gw.kept().changes[0]!.done).toBeUndefined();
+  });
+
+  it("F-038: settings saved but not applied yet: the list doesn't show it, and it isn't called done", async () => {
+    const gw = gateway({ file: authored("Vale") });
+    gw.state.unapplied = true;
+    await expect(device(gw).engine.rename("pip", "Maple", "Pip", STAMP)).rejects.toThrow(
+      "Rename was sent, but the gateway's bot list doesn't show Maple yet.",
+    );
+    expect(gw.kept().changes[0]!.done).toBeUndefined();
+    expect(gw.kept().claims).toHaveLength(1);
+  });
+
+  it("F-038: two renames pressed at once on two devices: one is written, the other sends nothing", async () => {
+    const gw = gateway({ file: authored("Vale") });
+    const a = device(gw);
+    const b = device(gw);
+    const results = await Promise.allSettled([
+      a.engine.rename("pip", "Maple", "Pip", STAMP),
+      b.engine.rename("pip", "Fern", "Pip", STAMP),
+    ]);
+    expect(results.filter((each) => each.status === "fulfilled")).toHaveLength(1);
+    expect(gw.state.fileSets).toHaveLength(1);
+    expect(gw.state.patches).toHaveLength(1);
+    expect(gw.state.file).toBe(authored(gw.state.bots[0]!.name));
+  });
+
+  it("F-038: Undo whose settings were refused after its file landed stays offered, and pressed again writes only the settings", async () => {
+    const gw = gateway({ file: authored("Vale") });
+    const me = device(gw);
+    await me.engine.rename("pip", "Maple", "Pip", STAMP);
+    const run = gw.kept().changes[0]!.run;
+    gw.state.onUpdate = () => (gw.state.configRev += 1);
+    await expect(me.engine.undo("pip", run, "Pip", STAMP)).rejects.toThrow(
+      HALF(
+        "Pip",
+        "Maple",
+        "the gateway's settings changed meanwhile, so ",
+        "Press Undo again to finish.",
+      ),
+    );
+    expect(gw.state.file).toBe(authored("Pip"));
+    expect(undoable(me, gw)).toBe(true);
+    const writes = gw.state.fileSets.length;
+    await me.engine.undo("pip", run, "Pip", STAMP);
+    expect(gw.state.fileSets).toHaveLength(writes);
+    expect(gw.state.bots[0]!.name).toBe("Pip");
+    expect(me.line()).toMatchObject({ status: "undone", after: "Pip" });
+  });
+
+  it("F-552: a claim expired with only the list matching settles by how far its write got; a claim of an earlier build by the list, as before", () => {
+    const claim = (step?: "file" | "settings") => ({
+      bot: "pip",
+      op: "c".repeat(16),
+      run: runTag("run-1"),
+      at: NOW - CLAIM_EXPIRY_MS,
+      ...(step ? { step } : {}),
+    });
+    const entry = (step?: "file" | "settings") =>
+      change({ at: NOW - CLAIM_EXPIRY_MS, ...(step ? { step } : {}) });
+    const of = (step: "file" | "settings" | undefined, name: string) =>
+      settled(
+        parseNameRecord(record({ changes: [entry(step)], claims: [claim(step)] }), NOW),
+        [bot("pip", name)],
+        NOW,
+      );
+    // The list shows the new name.
+    expect(of(undefined, "Juniper").changes[0]!.done).toBe(NOW);
+    expect(of("settings", "Juniper").changes[0]!.done).toBe(NOW);
+    // The file wasn't known to name it: the list alone doesn't make it done.
+    expect(of("file", "Juniper")).toMatchObject({ claims: [], counts: [] });
+    expect(of("file", "Juniper").changes).toEqual([entry("file")]);
+    // The list shows the old name: taken back, unless its file was written (half made).
+    expect(of(undefined, "Pip").changes).toEqual([]);
+    expect(of("file", "Pip").changes).toEqual([]);
+    expect(of("settings", "Pip").changes).toEqual([entry("settings")]);
+    // History lists a change by the list alone only where its file was known to name it.
+    expect(shownChanges([entry("file")], [bot("pip", "Juniper")])).toEqual([]);
+    expect(shownChanges([entry()], [bot("pip", "Juniper")])).toHaveLength(1);
+    expect(shownChanges([entry("settings")], [bot("pip", "Juniper")])).toHaveLength(1);
+    // A record entry of an earlier build keeps its meaning.
+    expect(
+      parseNameRecord(record({ changes: [change({ step: "nope" as "file" })] }), NOW).changes,
+    ).toEqual([change()]);
+  });
+
+  it("#1646 (the pinned limit): a writer outside the gateway's queue that lands between its compare and its write is overwritten, and the save still answers ok", async () => {
+    // Recorded as the limit, not as a promise: only a host whose conditional replace every
+    // writer respects would keep the outside write.
+    const gw = gateway({ file: authored("Vale") });
+    gw.state.between = () => (gw.state.file = authored("Vale").replace("tidy", "neat"));
+    await device(gw).engine.rename("pip", "Maple", "Pip", STAMP);
+    expect(gw.state.file).toBe(authored("Maple"));
   });
 });

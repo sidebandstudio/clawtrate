@@ -71,7 +71,7 @@
     - toolbar "Message actions":
       - button "More"
     - paragraph: Here are the notes and the list.
-    - button "trail-notes.md, Markdown, 1.2 KB. Open in the Work pane.": trail-notes.md Markdown · 1.2 KB
+    - button "trail-notes.md, Markdown, 1.4 KB. Open in the Work pane.": trail-notes.md Markdown · 1.4 KB
     - button "Save trail-notes.md": Save
     - status
     - button "packing-list.txt, Text, 212 B. Open in the Work pane.": packing-list.txt Text · 212 B
@@ -83,7 +83,7 @@
     - toolbar "Message actions":
       - button "More"
     - paragraph: Done. Here are the notes again.
-    - button "trail-notes.md, Markdown, 1.3 KB. Open in the Work pane.": trail-notes.md Markdown · 1.3 KB
+    - button "trail-notes.md, Markdown, 1.5 KB. Open in the Work pane.": trail-notes.md Markdown · 1.5 KB
     - button "Save trail-notes.md": Save
     - status
     - toolbar "Message actions":
@@ -95,7 +95,7 @@
     - button "camp-log.txt, Text, 219 KB. Open in the Work pane.": camp-log.txt Text · 219 KB
     - button "Save camp-log.txt": Save
     - status
-    - button "trail-notes.md, Markdown, 1.3 KB. Open in the Work pane.": trail-notes.md Markdown · 1.3 KB
+    - button "trail-notes.md, Markdown, 1.5 KB. Open in the Work pane.": trail-notes.md Markdown · 1.5 KB
     - button "Save trail-notes.md": Save
     - status
     - toolbar "Message actions":
@@ -132,7 +132,8 @@
     - button "Next file"
     - paragraph: − trail-notes.md, sent Today 5:22 PM
     - paragraph: + trail-notes.md, sent Today 5:25 PM
-    - status: 8 added, 3 removed . Lines only in the first file are marked −, lines only in the second +.
+    - status: 9 added, 4 removed . Lines only in the first file are marked −, lines only in the second +.
+    - button "Wrap lines" [pressed]
     - button "Swap"
     - button "Close comparison"
     - list:
@@ -147,16 +148,28 @@
         - deletion: "00"
         - text: to have the ridge to yourselves.
       - listitem:
+        - text: "Only in the first file: Park at the lower car park; the upper one fills by eight on a dry weekend, and the lane to it is single track with few places to pass, so leave room by the gate for the"
+        - deletion: farm
+        - text: "'s"
+        - deletion: trailer
+        - text: .
+      - listitem:
         - text: "Only in the second file: Start before"
         - insertion: "6"
         - text: ":"
         - insertion: "30"
         - text: to have the ridge to yourselves.
-      - listitem: Park at the lower car park; the upper one fills by eight.
+      - listitem:
+        - text: "Only in the second file: Park at the lower car park; the upper one fills by eight on a dry weekend, and the lane to it is single track with few places to pass, so leave room by the gate for the"
+        - insertion: farmer
+        - text: "'s"
+        - insertion: tractor
+        - text: .
       - listitem
       - listitem: "## The climb"
+      - listitem
       - listitem:
-        - button "14 unchanged lines"
+        - button "13 unchanged lines"
       - listitem: "## The descent"
       - listitem
       - listitem: Follow the fence line down to the shepherd's hut.
