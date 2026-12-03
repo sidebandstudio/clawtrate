@@ -10,4 +10,5 @@
   - alert:
     - paragraph: The gateway granted something other than read access, so Clawtrate disconnected.
   - button "Back"
+  - button "Get help"
   - paragraph: Connecting

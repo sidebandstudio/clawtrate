@@ -155,6 +155,26 @@ export const release = (page: Page) =>
   );
 
 /**
+ * Hold the fixture's answers from before the app first draws, until `release`: for an answer the
+ * page asks for by itself as it opens, which `hold` after `openFixture` can come too late for
+ * (#1716). Call it before `openFixture`. The fixture is held the moment the page sets it on the
+ * window, which it does before it draws anything.
+ */
+export const holdFromStart = (page: Page) =>
+  page.addInitScript(() => {
+    let fixture: { hold(): void } | undefined;
+    Object.defineProperty(window, "clawtrateFixture", {
+      configurable: true,
+      enumerable: true,
+      get: () => fixture,
+      set(value: { hold(): void }) {
+        fixture = value;
+        value.hold();
+      },
+    });
+  });
+
+/**
  * Let layout, ResizeObservers and the follow-to-end logic settle: wait until the browser has
  * drawn two more frames. `page.clock` swaps the page's requestAnimationFrame for a timer that
  * fires whether or not anything was drawn, so a busy runner could reach the screenshot with

@@ -3429,3 +3429,45 @@ describe("#1631: an account read OpenClaw refuses while it rebuilds its catalogu
     client.stop();
   });
 });
+
+describe("#1648: a create refused because a bot of the same id is still being removed", () => {
+  const create = (client: Awaited<ReturnType<typeof accountsClient>>["client"]) =>
+    client
+      .createBot({
+        name: "Pip",
+        account: null,
+        provider: "acme",
+        model: "dev-1",
+        effort: null,
+        avatar: null,
+      })
+      .catch(() => {});
+
+  it("keeps that id, for Finish removing; the refusal is certain, so nothing is looked for", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    fake.gateway.handlers["agents.create"] = () => {
+      throw new GatewayError({
+        code: "INVALID_REQUEST",
+        message: 'agent "pip" deletion cleanup is still pending',
+      });
+    };
+    await create(client);
+    expect(accounts().creation).toMatchObject({
+      status: "failed",
+      uncertain: false,
+      pendingRemoval: "pip",
+    });
+    client.stop();
+  });
+
+  it("any other refusal keeps none", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    fake.gateway.handlers["agents.create"] = () => {
+      throw new GatewayError({ code: "INVALID_REQUEST", message: "name is taken" });
+    };
+    await create(client);
+    expect(accounts().creation?.status).toBe("failed");
+    expect(accounts().creation?.pendingRemoval).toBeUndefined();
+    client.stop();
+  });
+});
