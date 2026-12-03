@@ -246,17 +246,20 @@ export function wantsEarlier(
 }
 
 /**
- * Where the reader's place goes when the rows shown change (#1670): rows added above, the last
- * item the same, keep their distance from the end (every item is drawn anew, so no element of the
- * old drawing can hold it); otherwise null, and the place is held as before.
+ * Where the reader's place goes when what is drawn above it changes (#1670): rows added above,
+ * or the line that says earlier messages are loading coming or going, with the last item the
+ * same. The reader keeps their distance from the end, since every item is drawn anew (no element
+ * of the old drawing can hold the place) and the line may go in a later drawing than the rows.
+ * Otherwise null, and the place is held as before.
  */
 export function keptFromEnd(
-  before: { first: string; last: string },
-  after: { first: string; last: string },
+  before: { first: string; last: string; loading: boolean },
+  after: { first: string; last: string; loading: boolean },
   fromEnd: number | null,
   scrollHeight: number,
 ): number | null {
-  if (fromEnd === null || before.first === after.first || before.last !== after.last) return null;
+  if (fromEnd === null || before.last !== after.last) return null;
+  if (before.first === after.first && before.loading === after.loading) return null;
   return Math.max(0, scrollHeight - fromEnd);
 }
 
@@ -591,7 +594,7 @@ function TranscriptView({
   // The reader's distance from the end, and the items shown at each end, so rows added above
   // keep the reader's place.
   const fromEnd = useRef<number | null>(null);
-  const shownEnds = useRef({ first: "", last: "" });
+  const shownEnds = useRef({ first: "", last: "", loading: false });
   const firstShown = itemIdentity(items[0]?.id);
   const lastShown = itemIdentity(items.at(-1)?.id);
   const askEarlier = useCallback(
@@ -614,11 +617,11 @@ function TranscriptView({
   useLayoutEffect(() => {
     const element = scroller.current;
     const before = shownEnds.current;
-    shownEnds.current = { first: firstShown, last: lastShown };
+    shownEnds.current = { first: firstShown, last: lastShown, loading: loadingEarlier };
     if (!element || following.current) return;
     const top = keptFromEnd(before, shownEnds.current, fromEnd.current, element.scrollHeight);
     if (top !== null) element.scrollTop = top;
-  }, [firstShown, lastShown]);
+  }, [firstShown, lastShown, loadingEarlier]);
   useEffect(() => {
     if (!loadingEarlier) askEarlier(true);
   }, [askEarlier, loadingEarlier]);
