@@ -372,6 +372,14 @@ const takeOffRecord = (pin: PluginPin): PluginRecord => ({
 const tracksRunning = (record: PluginRecord) =>
   record.turningOff || record.pending === 7 || record.step >= 7;
 
+/**
+ * A record that can leave the plugin loaded: one that tracks it running, and an Update before its
+ * disable is seen applied (at step 1, or with that disable pending), whose older copy may still
+ * run. The one rule every place that finds a record goes by (#1401, 4).
+ */
+const mayLeaveRunning = (record: PluginRecord) =>
+  tracksRunning(record) || (record.mode === "update" && (record.step < 2 || record.pending === 2));
+
 export class PluginInstaller {
   private readonly ctx: PluginInstallContext;
   /** The writes sent, numbered: each write takes the next. */
@@ -449,8 +457,10 @@ export class PluginInstaller {
     const record = await this.ctx.loadRecord(pin.pluginId);
     if (!record) return null;
     if (record.takingOff) return this.takeOffNow(pin);
-    if (!tracksRunning(record))
+    if (!mayLeaveRunning(record))
       return record.integrity === pin.integrity ? null : this.dropRecord(pin);
+    // This pin's Update that hasn't turned its older copy off yet goes on only from a press.
+    if (!tracksRunning(record) && record.integrity === pin.integrity) return null;
     try {
       if (!this.ctx.admin()) throw new Stop("no-admin");
       const route = this.ctx.route();
@@ -854,11 +864,7 @@ export class PluginInstaller {
       // The record first, before any preflight: a pending enable is never reported off, and its
       // record never lost, for want of full control, a tarball or a supported version (#832, 4).
       record = await this.ctx.loadRecord(pin.pluginId);
-      if (record)
-        running(
-          tracksRunning(record) ||
-            (record.mode === "update" && (record.step < 2 || record.pending === 2)),
-        );
+      if (record) running(mayLeaveRunning(record));
       if (record?.takingOff) {
         // The person's Take it off comes first: finished before anything else runs.
         const off = await this.takeOffNow(pin);
@@ -874,7 +880,7 @@ export class PluginInstaller {
         // Another pin's attempt. One that may have left the plugin running is finished first: its
         // plugin turned off, its record kept until a read shows that (#832, 4). That needs no
         // tarball and no supported version.
-        if (tracksRunning(record)) {
+        if (mayLeaveRunning(record)) {
           running(true);
           await save({ turningOff: true });
           if (!(await this.turnOffUntilApplied(epoch, pin))) throw new Stop("lost");

@@ -1564,6 +1564,68 @@ describe.each(VERSIONS)("on OpenClaw %s", (version) => {
     });
   });
 
+  describe("the follow-ups of #1401", () => {
+    const record = (patch: Partial<PluginRecord>): PluginRecord => ({
+      mode: "install",
+      integrity: PIN.integrity,
+      step: 1,
+      pending: null,
+      turningOff: false,
+      sourceDigest: null,
+      configHash: null,
+      ...patch,
+    });
+    const withRecord = (g: FakeGateway, r: PluginRecord, options = {}) =>
+      contextFor(g, { records: new Map([[ID, r]]), ...options });
+    const DISABLE =
+      'plugins.setEnabled {"pluginId":"clawtrate-voice","enabled":false,"allowlistPolicy":"preserve"}';
+    const EARLIER = "sha512-an-earlier-pin";
+
+    // 4. One "may be running" rule.
+    it.each([
+      ["at step 1", { step: 1 }],
+      ["with its disable pending", { step: 1, pending: 2 }],
+    ])(
+      "4: another pin's Update %s may have left it running: an install turns it off before dropping it",
+      async (_, at) => {
+        const g = FakeGateway.at(version, "on");
+        gateways.push(g);
+        const ctx = withRecord(g, record({ mode: "update", integrity: EARLIER, ...at }));
+        const outcome = await new PluginInstaller(ctx).install(PIN);
+        expect(writeLog(g)[0]).toBe(DISABLE);
+        expect(g.loaded).toBe(false);
+        expect(outcome).toMatchObject({ kind: "stopped", mayBeRunning: false });
+        expect(ctx.records.get(ID) ?? null).toBeNull();
+      },
+    );
+
+    it.each([
+      ["at step 1", { step: 1 }],
+      ["with its disable pending", { step: 1, pending: 2 }],
+    ])(
+      "4: another pin's Update %s may have left it running: settling at a connection turns it off, never drops it unread",
+      async (_, at) => {
+        const g = FakeGateway.at(version, "on");
+        gateways.push(g);
+        const ctx = withRecord(g, record({ mode: "update", integrity: EARLIER, ...at }));
+        expect(await new PluginInstaller(ctx).settle(PIN)).toMatchObject({
+          stop: "turned-off",
+          mayBeRunning: false,
+        });
+        expect(writeLog(g)).toEqual([DISABLE]);
+        expect(ctx.records.get(ID) ?? null).toBeNull();
+      },
+    );
+
+    it("4: this pin's own Update at step 1 is left for the person's press when settling", async () => {
+      const g = at(version, "older-on");
+      const ctx = withRecord(g, record({ mode: "update", step: 1 }));
+      expect(await new PluginInstaller(ctx).settle(PIN)).toBeNull();
+      expect(g.writes()).toEqual([]);
+      expect(ctx.records.get(ID)).toMatchObject({ mode: "update", step: 1 });
+    });
+  });
+
   describe("Take it off", () => {
     it("turns it off and removes its grant, leaving it installed; the marker then stops an install", async () => {
       const g = at(version, "on");
