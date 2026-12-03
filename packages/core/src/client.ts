@@ -259,6 +259,7 @@ import {
   isExcludedSessionKey,
   isSessionRemoval,
   isTaskSession,
+  interSessionStart,
   mapAgents,
   mapHistory,
   plainPreview,
@@ -16960,7 +16961,11 @@ function oversizedWhere(
   const anchor = rest.slice(0, rest.lastIndexOf(":"));
   const first = asRecord(rows[0]);
   let current =
-    windowCut && first && first.role !== "user" && asRecord(first.__openclaw)?.runId === runId
+    windowCut &&
+    first &&
+    first.role !== "user" &&
+    interSessionStart(first) === null &&
+    asRecord(first.__openclaw)?.runId === runId
       ? "c"
       : "s";
   for (const entry of rows) {
