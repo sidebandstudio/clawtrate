@@ -18,7 +18,7 @@ import { initialSetupState, type SetupLook, type SetupState } from "../src/setup
 import { initialState, type ConnectionState } from "../src/types.ts";
 import { accountsClient } from "./accounts-fake.ts";
 import { openTask } from "./client-harness.ts";
-import { deferred, until } from "./fake-gateway.ts";
+import { deferred, sleep, until } from "./fake-gateway.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -474,7 +474,7 @@ describe("F-653: through the client", () => {
     );
     // Open, but the check's read gets no answer: the repair opens the same route again.
     const hang = deferred<unknown>();
-    const identity = gateway.handlers["gateway.identity.get"];
+    const identity = gateway.handlers["gateway.identity.get"]!;
     gateway.handlers["gateway.identity.get"] = () => hang.promise;
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const first = client.checkHelp();
@@ -488,7 +488,7 @@ describe("F-653: through the client", () => {
     expect(gateway.connects.length).toBe(connects + 1);
     expect(client.state.help).toMatchObject({ repair: "restored" });
     await until(() => gateway.requests.slice(before).some((each) => each.method === "cron.status"));
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await sleep(200);
     const sent = gateway.requests.slice(before).map((each) => each.method);
     for (const method of [
       "agents.files.set",
