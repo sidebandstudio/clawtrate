@@ -123,6 +123,7 @@ export const OWN_START: readonly string[] = [
   "F-016:", // pairs with write to change sections
   "F-624:", // pairs with write and checks the shared arrangement
   "F-044 F-045:", // pairs with write at a protected address of its own
+  "F-043 baseline:", // pairs and requests admin from the profile
   "F-037 F-038:", // pairs and requests admin from the profile
   "F-351:", // pairs and requests admin before running a routine
   "F-059:", // pairs with write at a protected address of its own

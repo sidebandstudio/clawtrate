@@ -4059,6 +4059,45 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-043 baseline: on iPhone, an admin sees the reported bot effort", async () => {
+    const name = "Laurel";
+    const { agentId } = await gatewayCall<{ agentId: string }>("agents.create", {
+      name,
+      workspace: workspaceFor("profile-laurel"),
+      model: "scripted/dev-1",
+    });
+    onTestFinished(() =>
+      gatewayCall("agents.delete", { agentId, deleteFiles: true }).then(() => {}),
+    );
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    try {
+      const phone = await pairWritingPhone(front.url);
+      await steps("effort-profile", [
+        waitFor({ id: `bot-${agentId}` }, 120_000),
+        ...tapUntilShown({ id: `bot-${agentId}` }, { id: "conversation-tasks" }, "Open Laurel"),
+        tap({ id: "conversation-tasks" }),
+        tap({ id: "bot-name", text: name }),
+        scrollTo({ id: "bot-job-access-ask" }, "DOWN"),
+        tap({ id: "bot-job-access-ask" }),
+      ]);
+      await until("the phone's admin request", async () =>
+        (await devices()).pending.find(
+          (r) => r.deviceId === phone.deviceId && r.scopes?.includes("operator.admin"),
+        ),
+      );
+      devGateway("approve");
+      await steps("effort-baseline", [
+        scrollTo({ id: "profile-edit" }, "UP", 120_000),
+        scrollTo({ text: "Low" }, "DOWN"),
+        see("scripted/dev-1"),
+        notSee({ id: "profile-change-effort" }),
+      ]);
+      await shoot("profile-effort-before");
+    } finally {
+      await front.close();
+    }
+  });
+
   it("F-040 F-042 F-242: on iPhone, the bot header opens its profile and its instructions", async () => {
     await readSteps("bot-profile", [
       ...openBotTasks("pip"),
