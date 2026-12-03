@@ -1260,7 +1260,7 @@ export const COMPUTER_CHECKS: ComputerCheck[] = [
     name: "a task key the gateway gives a new session owns none of the old session's tabs",
     covers: [],
     async run(ctx, world) {
-      const { holder } = ctx.clients;
+      const { holder, admin } = ctx.clients;
       const bot = ctx.bots[0]!;
       const key = `agent:${bot.id}:computer-reset-${world.stamp}`;
       await holder.request("sessions.messages.subscribe", { key });
@@ -1271,8 +1271,8 @@ export const COMPUTER_CHECKS: ComputerCheck[] = [
         (await tabsOf(holder, key)).some((t) => t.targetId === targetId),
         "the task does not list the tab it opened",
       );
-      // The same key, a new session: the gateway's reset.
-      await holder.request("sessions.reset", { key });
+      // The same key, a new session: the gateway's reset, which its owner's admin access does.
+      await admin.request("sessions.reset", { key });
       expect(
         !(await tabsOf(holder, key)).some((t) => t.targetId === targetId),
         "the reset task still lists the old session's tab",
