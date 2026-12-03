@@ -16,6 +16,7 @@ import {
 import { projectArgs, projectDetails } from "./actions.ts";
 import {
   asRecord,
+  interSessionStart,
   liveTextFromChatMessage,
   RUN_FAILED_BEFORE_REPLY,
   type RawRecord,
@@ -3486,12 +3487,13 @@ export function runsFromHistory(
       return;
     }
     const provenance = asRecord(message.provenance) ?? asRecord(meta(message).provenance);
-    if (provenance?.kind === "inter_session" && !str(meta(message).runId)) {
-      const key = rowIdempotencyKey(message);
-      if (key?.endsWith(":user"))
-        startedBy.set(key.slice(0, -":user".length), historyItemId(message, index));
+    // Told by its key, whether or not the gateway names the run on it (`interSessionStart`).
+    const started = interSessionStart(message);
+    if (started !== null) {
+      startedBy.set(started, historyItemId(message, index));
       return;
     }
+    if (provenance?.kind === "inter_session" && !str(meta(message).runId)) return;
     // The gateway's injected aborted-partial row names its run in `openclawAbort`.
     const runId = str(meta(message).runId) ?? str(asRecord(message.openclawAbort)?.runId);
     if (!runId) return;

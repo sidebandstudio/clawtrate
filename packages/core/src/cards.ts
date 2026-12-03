@@ -5,7 +5,7 @@
 // events do not tie two things together, the selector does not either.
 
 import type { ApprovalCard } from "./approvals.ts";
-import { asRecord, type RawRecord } from "./mapping.ts";
+import { asRecord, interSessionStart, type RawRecord } from "./mapping.ts";
 import type { TranscriptItem } from "./types.ts";
 import {
   isOpenStep,
@@ -701,9 +701,10 @@ export function interSessionMessages(
     const itemId = `${str(meta.id) ?? `row-${index}`}:${index}`;
     if (briefs.has(itemId)) return;
     const senderSession = asRecord(row.senderSession) ?? asRecord(meta.senderSession);
-    // As `runsFromHistory` reads a turn's start: a row of the gateway's, not a user row.
+    // As `runsFromHistory` reads a turn's start: a row of the gateway's, not a user row, and not
+    // a row of a run unless it is the message that started that run (`interSessionStart`).
     const key =
-      row.role === "user" || str(meta.runId)
+      row.role === "user" || (str(meta.runId) && interSessionStart(row) === null)
         ? null
         : (str(meta.idempotencyKey) ?? str(row.idempotencyKey));
     const content = row.content;
