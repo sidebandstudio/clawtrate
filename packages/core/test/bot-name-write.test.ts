@@ -9,7 +9,7 @@ import { sha256Hex, utf8Bytes } from "../src/bytes.ts";
 
 const PICTURE = `data:image/png;base64,${"A".repeat(64)}`;
 /** A file a bot wrote itself: CRLF, a byte-order mark, a bold Name, its own Theme, Emoji, Avatar. */
-const AUTHORED = `﻿# IDENTITY.md\r\n\r\n- **Name:** Vale\r\n- Theme: tidy\r\n- Emoji: 🦀\r\n- Avatar: ${PICTURE}\r\n\r\nI keep notes.`;
+const AUTHORED = `\uFEFF# IDENTITY.md\r\n\r\n- **Name:** Vale\r\n- Theme: tidy\r\n- Emoji: 🦀\r\n- Avatar: ${PICTURE}\r\n\r\nI keep notes.`;
 
 const named = (content: string, name: string) => {
   const next = withName(content, name);
@@ -47,7 +47,7 @@ describe("#1646: only the Name's value changes", () => {
       "- Theme: tidy\r\n- Emoji: 🦀\r\n- **Name:** Juniper\r\nNotes",
     );
     expect(named("# Me\n\nNotes\n", "Juniper")).toBe("# Me\n\n- **Name:** Juniper\nNotes\n");
-    expect(named("﻿Notes", "Juniper")).toBe("﻿- **Name:** Juniper\nNotes");
+    expect(named("\uFEFFNotes", "Juniper")).toBe("\uFEFF- **Name:** Juniper\nNotes");
     expect(named("- Emoji: 🦀", "Juniper")).toBe("- Emoji: 🦀\n- **Name:** Juniper");
     // A missing or empty file: the one line.
     expect(named("", "Juniper")).toBe("- **Name:** Juniper\n");

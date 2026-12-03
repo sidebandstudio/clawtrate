@@ -104,9 +104,9 @@ export function withName(
     }
     let text = `- **Name:** ${name}`;
     // The byte-order mark stays first.
-    if (at === 0 && lines[0]!.text.startsWith("﻿")) {
+    if (at === 0 && lines[0]!.text.startsWith("\uFEFF")) {
       lines[0]!.text = lines[0]!.text.slice(1);
-      text = `﻿${text}`;
+      text = `\uFEFF${text}`;
     }
     if (content === "") lines.splice(0, 1, { text, end: newline });
     else if (at === lines.length) {
