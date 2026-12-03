@@ -544,7 +544,7 @@ function RowView({
             paddingHorizontal: 14,
           }}
         >
-          <Markdown text={row.text} />
+          <Markdown text={row.text} streaming={row.streaming === true} onScreen={onScreen} />
           {ringed}
         </HeldMessage>
       );

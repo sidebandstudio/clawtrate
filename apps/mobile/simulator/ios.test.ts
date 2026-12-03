@@ -195,6 +195,7 @@ import { PAIRING, startsOnItsOwn } from "./jobs.ts";
 import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
 import { instanceReads, ranOn } from "./openclaw-version.ts";
 import { coverWhileBlocked } from "./switcher-block.ts";
+import { checkPictureSaves, pictureRelay } from "./profile-picture.ts";
 
 type SessionRow = {
   key: string;
@@ -705,7 +706,7 @@ async function arrangementDevice(name: string) {
 }
 
 /** Pair a fresh phone with write access to the check's protected gateway. */
-async function pairArrangementPhone(url: string) {
+async function pairWritingPhone(url: string) {
   launch({ fresh: true, devGateway: url });
   await steps("arrangement-connect", [
     waitFor({ id: "welcome" }),
@@ -2379,7 +2380,7 @@ describe("the iOS app", () => {
     const header = { id: "section-Planning" };
     await keep(seeded, before);
     try {
-      await pairArrangementPhone(front.url);
+      await pairWritingPhone(front.url);
       await steps("sections-home", [
         waitFor({ id: "bot-pip" }),
         see({ id: "bot-marlow" }),
@@ -2437,7 +2438,7 @@ describe("the iOS app", () => {
     onTestFinished(() => front.close());
     await keep(seeded, before);
     try {
-      await pairArrangementPhone(front.url);
+      await pairWritingPhone(front.url);
       const pip = { id: "bot-pip" };
       const marlow = { id: "bot-marlow" };
       const otto = { id: "pin-otto" };
@@ -3684,7 +3685,7 @@ describe("the iOS app", () => {
         return null;
       });
       onTestFinished(() => front.close());
-      await pairArrangementPhone(front.url);
+      await pairWritingPhone(front.url);
       const open = (key: string) => [
         waitFor({ id: `task-${lit(key)}` }),
         tap({ id: `task-${lit(key)}` }),
@@ -3939,125 +3940,144 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-037 F-038: on iPhone, an admin edits a bot's name and creature from its profile", async () => {
-    const name = "Meadow";
-    const renamed = "Coral";
-    const { agentId } = await gatewayCall<{ agentId: string }>("agents.create", {
-      name,
-      workspace: workspaceFor("profile-meadow"),
-      model: "scripted/dev-1",
-    });
-    onTestFinished(() =>
-      gatewayCall("agents.delete", { agentId, deleteFiles: true }).then(() => {}),
-    );
-    const writes: unknown[] = [];
-    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
-      fromPhone(frame) {
-        if (frame.method === "agents.update") writes.push((frame as { params?: unknown }).params);
-        return null;
-      },
-    });
-    try {
-      launch({ fresh: true, devGateway: front.url });
-      await steps("profile-edit-pair", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(front.url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      const phone = await until("the phone's pairing request", async () =>
-        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
-      );
-      devGateway("approve");
-      await steps("profile-before-admin", [
-        waitFor({ id: `bot-${agentId}` }, 120_000),
-        ...tapUntilShown({ id: `bot-${agentId}` }, { id: "conversation-tasks" }, "Open Meadow"),
-        tap({ id: "conversation-tasks" }),
-        tap({ id: "bot-name", text: name }),
-        waitFor({ id: "profile-name", text: name }),
-        notSee({ id: "profile-edit" }),
-        notSee({ id: "profile-change-picture" }),
-      ]);
-      const phoneFrame = (await layout()).get("bot-profile")![0]!;
-      const checkLargeHeader = async (shot: string) => {
-        textSize("accessibility-extra-extra-extra-large");
-        const controls = await until("both editor actions below the large title", async () => {
-          const at = await layout();
-          const title = at.get("profile-edit-title")?.[0];
-          const cancel = at.get("profile-edit-cancel")?.[0];
-          const save = at.get("profile-edit-save")?.[0];
-          return title && cancel && save && Math.min(cancel.y1, save.y1) >= title.y2 - 1
-            ? [cancel, save]
-            : null;
-        });
-        for (const control of controls) {
-          expect(control.x1).toBeGreaterThanOrEqual(phoneFrame.x1);
-          expect(control.x2).toBeLessThanOrEqual(phoneFrame.x2);
-          expect(control.y2).toBeLessThanOrEqual(phoneFrame.y2);
-        }
-        await shoot(shot);
-      };
-      await shoot("profile-before");
-      await steps("profile-ask-admin", [
-        scrollTo({ id: "bot-job-access-ask" }, "DOWN"),
-        tap({ id: "bot-job-access-ask" }),
-      ]);
-      await until("the phone's admin request", async () =>
-        (await devices()).pending.find(
-          (r) => r.deviceId === phone.deviceId && r.scopes?.includes("operator.admin"),
-        ),
-      );
-      devGateway("approve");
-      await steps("profile-name", [
-        scrollTo({ id: "profile-edit" }, "UP", 120_000),
-        tap({ id: "profile-edit" }),
-        typeInto("profile-name-field", renamed),
-      ]);
-      await shoot("profile-name-editor");
-      await checkLargeHeader("profile-name-editor-largest");
-      await steps("profile-rename", [
-        tap({ id: "profile-edit-save", text: "Done" }),
-        waitFor({ id: "profile-name", text: renamed }, 60_000),
-      ]);
-      textSize("large");
-      await steps("profile-change-shape", [
-        tap({ id: "profile-change-picture" }),
-        tap({ id: "creature-shellfolk" }),
-        tap({ id: "creature-shell-turret" }),
-        scrollTo({ id: "creature-pink" }, "DOWN"),
-        tap({ id: "creature-pink" }),
-      ]);
-      await shoot("profile-picture-editor");
-      await checkLargeHeader("profile-picture-editor-largest");
-      await steps("profile-confirm", [
-        tap({ id: "profile-edit-save", text: "Save" }),
-        waitGone({ id: "profile-edit-save" }, 60_000),
-        see({ id: "profile-change-picture", text: `Change ${renamed}'s picture` }),
-        see({ id: "profile-name", text: renamed }),
-      ]);
-      textSize("large");
-      await shoot("profile-after");
-      const { config } = await gatewayCall<{
-        config: { agents: { entries: Record<string, { identity?: { avatar?: string } }> } };
-      }>("config.get", {});
-      const avatar = config.agents.entries[agentId]?.identity?.avatar ?? "";
-      expect(choiceFromPicture(avatar)).toEqual({
-        family: "shellfolk",
-        shell: "turret",
-        color: "pink",
+  it(
+    "F-037 F-038: on iPhone, an admin edits a bot's name and creature from its profile",
+    // Pairing, the admin upgrade, picture edits and the restart share this deadline.
+    { tags: ["bot-profile"], timeout: 60 * 60_000 },
+    async () => {
+      const name = "Meadow";
+      const renamed = "Coral";
+      const { agentId } = await gatewayCall<{ agentId: string }>("agents.create", {
+        name,
+        workspace: workspaceFor("profile-meadow"),
+        model: "scripted/dev-1",
       });
-      expect(writes).toEqual([
-        { agentId, name: renamed },
-        { agentId, avatar },
-      ]);
-    } finally {
+      onTestFinished(() =>
+        gatewayCall("agents.delete", { agentId, deleteFiles: true }).then(() => {}),
+      );
+      const pictures = await pictureRelay();
+      onTestFinished(() => pictures.close());
+      const front = await protectedFront(Number(new URL(pictures.url).port));
       try {
+        launch({ fresh: true, devGateway: front.url });
+        await steps("profile-edit-pair", [
+          waitFor({ id: "welcome" }),
+          tap({ id: "connect-a-gateway" }),
+          ...typeAddress(front.url, env.token),
+          waitFor({ id: "pairing" }, 90_000),
+        ]);
+        const phone = await until("the phone's pairing request", async () =>
+          (await devices()).pending.find(
+            (r) => r.displayName === "Clawtrate iPhone" && r.deviceId && r.requestId,
+          ),
+        );
+        expect(phone.scopes).toEqual(INTERACTIVE);
+        await openclaw(["devices", "approve", phone.requestId!, "--json"]);
+        await steps("profile-before-admin", [
+          waitFor({ id: `bot-${agentId}` }, 120_000),
+          ...tapUntilShown({ id: `bot-${agentId}` }, { id: "conversation-tasks" }, "Open Meadow"),
+          tap({ id: "conversation-tasks" }),
+          tap({ id: "bot-name", text: name }),
+          waitFor({ id: "profile-name", text: name }),
+          notSee({ id: "profile-edit" }),
+          notSee({ id: "profile-change-picture" }),
+        ]);
+        const phoneFrame = (await layout()).get("bot-profile")![0]!;
+        const checkLargeHeader = async (shot: string) => {
+          textSize("accessibility-extra-extra-extra-large");
+          const controls = await until("both editor actions below the large title", async () => {
+            const at = await layout();
+            const title = at.get("profile-edit-title")?.[0];
+            const cancel = at.get("profile-edit-cancel")?.[0];
+            const save = at.get("profile-edit-save")?.[0];
+            return title && cancel && save && Math.min(cancel.y1, save.y1) >= title.y2 - 1
+              ? [cancel, save]
+              : null;
+          });
+          for (const control of controls) {
+            expect(control.x1).toBeGreaterThanOrEqual(phoneFrame.x1);
+            expect(control.x2).toBeLessThanOrEqual(phoneFrame.x2);
+            expect(control.y2).toBeLessThanOrEqual(phoneFrame.y2);
+          }
+          await shoot(shot);
+        };
+        await shoot("profile-before");
+        await steps("profile-ask-admin", [
+          scrollTo({ id: "bot-job-access-ask" }, "DOWN"),
+          tap({ id: "bot-job-access-ask" }),
+        ]);
+        const admin = await until("the phone's admin request", async () =>
+          (await devices()).pending.find((r) => r.deviceId === phone.deviceId && r.requestId),
+        );
+        expect([...(admin.scopes ?? [])].sort()).toEqual([...ADMIN_SCOPES].sort());
+        // The phone receives its rotated token through the WebSocket this test serves.
+        await openclaw(["devices", "approve", admin.requestId!, "--json"]);
+        await steps("profile-name", [
+          scrollTo({ id: "profile-edit" }, "UP", 120_000),
+          tap({ id: "profile-edit" }),
+          typeInto("profile-name-field", renamed),
+        ]);
+        await shoot("profile-name-editor");
+        await checkLargeHeader("profile-name-editor-largest");
+        await steps("profile-submit-name", [tap({ id: "profile-edit-save", text: "Done" })]);
+        // Check what the plugin-enabled gateway stored before timing the phone's refresh.
+        await until(
+          `agents.list shows the renamed bot ${renamed}`,
+          async () => {
+            const { agents } = await gatewayCall<{
+              agents: Array<{ id: string; name?: string; identity?: { name?: string } }>;
+            }>("agents.list", {});
+            const row = agents.find((agent) => agent.id === agentId);
+            return (row?.identity?.name ?? row?.name) === renamed;
+          },
+          120_000,
+        );
+        await steps("profile-rename", [waitFor({ id: "profile-name", text: renamed }, 60_000)]);
         textSize("large");
+        expect(pictures.traffic.updates).toEqual([{ agentId, name: renamed }]);
+        pictures.traffic.updates.length = 0;
+        await checkPictureSaves(
+          agentId,
+          renamed,
+          front.url,
+          pictures.traffic,
+          "profile-meadow",
+          async () => {
+            await steps("profile-change-shape", [
+              tap({ id: "profile-change-picture" }),
+              tap({ id: "creature-shellfolk" }),
+              tap({ id: "creature-shell-turret" }),
+              scrollTo({ id: "creature-pink" }, "DOWN"),
+              tap({ id: "creature-pink" }),
+            ]);
+            await shoot("profile-picture-editor");
+            await checkLargeHeader("profile-picture-editor-largest");
+            textSize("large");
+            // The choice is still local when the phone loses its original socket.
+            const before = pictures.traffic.identityReads;
+            pictures.drop();
+            await until(
+              "the phone asked for the gateway identity again",
+              async () => pictures.traffic.identityReads > before,
+              120_000,
+            );
+            await steps("profile-picture-reconnected", [
+              waitFor({ id: "profile-edit-save", text: "Save", enabled: true }),
+            ]);
+            expect(pictures.traffic.requests).toHaveLength(0);
+            await shoot("profile-picture-reconnected");
+          },
+        );
+        expect(pictures.traffic.updates).toEqual([]);
       } finally {
-        await front.close();
+        try {
+          textSize("large");
+        } finally {
+          await front.close();
+        }
       }
-    }
-  });
+    },
+  );
 
   it("F-040 F-042 F-242: on iPhone, the bot header opens its profile and its instructions", async () => {
     await readSteps("bot-profile", [
@@ -4139,7 +4159,7 @@ describe("the iOS app", () => {
       },
     });
     onTestFinished(() => front.close());
-    const phone = await pairArrangementPhone(front.url);
+    const phone = await pairWritingPhone(front.url);
     await steps("routine-request-admin", [
       waitFor({ id: "bot-pip" }, 120_000),
       ...openBotTasks("pip"),
@@ -4894,6 +4914,127 @@ describe("the iOS app", () => {
       await front?.close();
       await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
     }
+  });
+
+  it("F-071: on iPhone, choosing a personal skill saved after the task started attaches it, Undo takes only that skill off, and its chip sends the confirmed command", async ({
+    annotate,
+  }) => {
+    const person = await operator("Clawtrate skill check", ["operator.read", "operator.write"]);
+    onTestFinished(() => person.close());
+    type Skill = { skillId: string; name: string; revision: string };
+    const save = async (slug: string, description: string) => {
+      const { entry } = await person.request<{ entry: Skill }>("skills.library.save", {
+        slug,
+        expectedRevision: null,
+        content: `---\nname: ${slug}\ndescription: ${description}\n---\n\n${description}\n`,
+      });
+      onTestFinished(() =>
+        person
+          .request("skills.library.mutate", {
+            skillId: entry.skillId,
+            expectedRevision: entry.revision,
+            action: "remove",
+          })
+          .then(() => {}),
+      );
+      return entry;
+    };
+    const earlier = await save("harbour-tides", "Give the next high tide at the harbour.");
+    const key = "agent:marlow:ios-skill-selection";
+    await person.request("sessions.create", { key, agentId: "marlow", label: "Night sky" });
+    onTestFinished(() =>
+      gatewayCall("sessions.delete", { key, deleteTranscript: true }).then(() => {}),
+    );
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    onTestFinished(() => front.close());
+    await pairWritingPhone(front.url);
+    await steps("skill-open", [
+      waitFor({ id: "home" }, 120_000),
+      waitFor({ id: "bot-marlow" }, 60_000),
+      ...openBotTasks("marlow"),
+      waitFor({ id: `task-${lit(key)}` }, 60_000),
+      tap({ id: `task-${lit(key)}` }),
+      waitFor({ id: "composer-field" }, 120_000),
+    ]);
+
+    const slug = "moon-phase";
+    const later = await save(slug, "Give the phase of the moon tonight.");
+    const list = async () =>
+      (
+        await person.request<{
+          session: { selections: Skill[]; attachable: Skill[] };
+        }>("skills.library.list", { sessionKey: key })
+      ).session;
+    const selected = async () => (await list()).selections.map((s) => s.skillId).sort();
+    const before = await selected();
+    expect(before).toContain(earlier.skillId);
+    expect(before).not.toContain(later.skillId);
+    expect((await list()).attachable.map((s) => s.skillId)).toContain(later.skillId);
+    await annotate(
+      "The gateway listed the earlier skill as selected and moon-phase as attachable.",
+    );
+    const row = { id: "composer-menu-row", text: `${slug}, Your skill(, .*)?` };
+    const attached = { id: "skill-line", text: lit(`Attached ${slug} to this task.`) };
+    const token = { id: "token-chip", text: lit(`Your skill, ${slug}`) };
+    await steps("skill-list", [
+      typeInto("composer-field", "/moon"),
+      waitFor({ id: "composer-menu-(row|empty)" }, 30_000),
+    ]);
+    await shoot("skill-menu");
+    await steps("skill-choose", [
+      tap(row),
+      waitFor(attached, 30_000),
+      see(token),
+      see({ id: "skill-undo" }),
+    ]);
+    const withSkill = [...before, later.skillId].sort();
+    expect(await selected()).toEqual(withSkill);
+    await annotate("After selection, the gateway listed both skills on Night sky.");
+    await shoot("skill-attached");
+    await steps("skill-undo", [
+      tap({ id: "skill-undo" }),
+      waitFor({ id: "skill-line", text: lit(`Detached ${slug} from this task.`) }, 30_000),
+      notSee({ id: "token-chip" }),
+    ]);
+    expect(await selected()).toEqual(before);
+    await annotate("After Undo, the gateway listed exactly the original selections.");
+    await shoot("skill-detached");
+    await steps("skill-send", [
+      typeInto("composer-field", "/moon"),
+      waitFor(row),
+      tap(row),
+      waitFor(attached, 30_000),
+      // Typing behind the chip keeps it. Erasing an empty field would remove it.
+      tap({ id: "composer-field" }),
+      { inputText: "for tonight" },
+      waitFor({ id: "composer-field", text: lit("for tonight") }),
+      see(token),
+      tap({ id: "send" }),
+    ]);
+    await until(
+      "the skill's message and reply in gateway history",
+      async () => {
+        const { messages } = await person.request<{
+          messages: Array<{ role: string; content: unknown }>;
+        }>("chat.history", { sessionKey: key, limit: 20 });
+        const user = messages.filter((m) => m.role === "user");
+        const reply = messages
+          .filter((m) => m.role === "assistant")
+          .map((m) => contentText(m.content))
+          .join(" ");
+        return (
+          user.length === 1 &&
+          contentText(user[0]!.content).includes(`/skill ${later.name} for tonight`) &&
+          reply.includes("Use the following explicitly referenced skills") &&
+          reply.includes(later.name)
+        );
+      },
+      180_000,
+    );
+    expect(await selected()).toEqual(withSkill);
+    await annotate(
+      "Gateway history held the chip command in one user message and the scripted reply named the referenced skill.",
+    );
   });
 
   it("F-061 F-096 F-281 F-282: on iPhone, paired with write, during a run the mode word opens the send menu in the system's sheet; Queue after this turn waits as Queued with Send now and Cancel, Cancel takes it away, and Start as new task starts one under the same bot while this chat stays open", async ({
@@ -5810,6 +5951,110 @@ describe("the iOS app", () => {
       waitFor({ id: "bot-tasks-otto" }, 20_000),
       ...backToBots(),
       waitFor({ id: "home" }, 20_000),
+    ]);
+  });
+
+  it("F-095 F-433: on iPhone, the reply grows in its marked bubble, clears the marker when complete, and keeps interrupted text as Incomplete", async () => {
+    const { key } = await gatewayTask("marlow", "Streaming reply");
+    onTestFinished(() =>
+      gatewayCall("sessions.delete", { key, deleteTranscript: true }).then(() => {}),
+    );
+    const runId = `ios-stream-${Date.now().toString(36)}`;
+    // Hold delivery after the first real piece. The model can keep writing while the phone
+    // reads that piece. Releasing delivers every subsequent frame in its original order.
+    let first = "";
+    let holding = false;
+    const pending: Array<() => void> = [];
+    const front = await relay(env.gateway, {
+      fromGateway(frame, _method, forward) {
+        if (holding) {
+          pending.push(forward);
+          return false;
+        }
+        const p = frame.payload;
+        if (first || p?.runId !== runId) return;
+        const data = p.data as { text?: string } | undefined;
+        const message = p.message as { content?: unknown } | undefined;
+        const text =
+          p.stream === "assistant"
+            ? data?.text
+            : p.state === "delta"
+              ? contentText(message?.content)
+              : "";
+        if (text?.trim()) {
+          first = text.trim();
+          holding = true;
+        }
+      },
+    });
+    onTestFinished(() => front.close());
+    await pairWritingPhone(front.url);
+    await steps("stream-open", [
+      waitFor({ id: "bot-marlow" }, 120_000),
+      ...openBotTasks("marlow"),
+      waitFor({ id: `task-${lit(key)}` }),
+      tap({ id: `task-${lit(key)}` }),
+      waitFor(lit(CONVERSATION_WORDS.emptyTitle)),
+    ]);
+    const release = holdStreamCompletion(key);
+    onTestFinished(release);
+    await gatewayCall("chat.send", {
+      sessionKey: key,
+      message: "#stream 1",
+      idempotencyKey: runId,
+    });
+    await until("the first piece of the scripted reply", async () => first, 90_000);
+    expect("Here is a long answer, streamed slowly.").toContain(first);
+    const marker = { id: "streaming-reply" };
+    // iOS exposes the bubble and its text as siblings. The text must still be inside the
+    // one visible bot bubble, both before and after the next pieces arrive.
+    const expectInsideReply = async (text: string) => {
+      const shown = await layout(text);
+      const bubbles = shown.get("turn-bot") ?? [];
+      expect(bubbles).toHaveLength(1);
+      const words = shown.get("streaming-reply")?.[0] ?? shown.get(text)?.[0];
+      expect(words).toBeDefined();
+      expect(words!.x1).toBeGreaterThanOrEqual(bubbles[0]!.x1);
+      expect(words!.y1).toBeGreaterThanOrEqual(bubbles[0]!.y1);
+      expect(words!.x2).toBeLessThanOrEqual(bubbles[0]!.x2);
+      expect(words!.y2).toBeLessThanOrEqual(bubbles[0]!.y2);
+    };
+    await steps("stream-first", [
+      waitFor({ ...marker, text: lit(first) + ".*" }),
+      notSee({ text: "Done\\." }),
+      see({ id: "running" }),
+    ]);
+    await expectInsideReply(first);
+    holding = false;
+    for (const forward of pending.splice(0)) forward();
+    await steps("stream-grown", [
+      waitFor({ ...marker, text: "Done\\..*" }),
+      see({ text: "Still writing, part 1 of 4.*part 4 of 4.*" }),
+      see({ id: "running" }),
+    ]);
+    await expectInsideReply("Done.");
+    await shoot("streaming-reply");
+    release();
+    await steps("stream-complete", [
+      waitGone({ id: "streaming-reply" }),
+      waitFor({ text: lit("Done.") }),
+      notSee({ id: "incomplete" }),
+      waitGone({ id: "running" }),
+    ]);
+    const unhold = holdStreamCompletion(key);
+    onTestFinished(unhold);
+    const interrupted = "Here is a plain reply, streamed in small pieces with no reasoning first.";
+    await gatewayCall("chat.send", {
+      sessionKey: key,
+      message: "#text",
+      idempotencyKey: runId + "-stop",
+    });
+    await steps("stream-before-stop", [waitFor({ ...marker, text: lit(interrupted) + ".*" })]);
+    await gatewayCall("chat.abort", { sessionKey: key, runId: runId + "-stop" });
+    await steps("stream-interrupted", [
+      waitFor({ id: "incomplete", text: "Incomplete" }),
+      see({ text: lit(interrupted) }),
+      notSee({ id: "streaming-reply" }),
     ]);
   });
 

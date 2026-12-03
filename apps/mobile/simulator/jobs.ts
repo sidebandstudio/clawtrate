@@ -84,6 +84,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-322 F-450:", // with the job's read-only pairing
     "F-091 F-093 F-293 F-429 F-430 F-431:", // new, not timed yet, with the job's pairing
     "F-070 F-071:", // new, not timed yet
+    "F-071:",
     "F-061 F-096 F-281 F-282:", // new, not timed yet
     "F-081 F-084 F-089:", // new, not timed yet
     "F-090 F-102:", // new, not timed yet, with the status line check's pairing
@@ -123,6 +124,7 @@ export const OWN_START: readonly string[] = [
   "F-624:", // pairs with write and checks the shared arrangement
   "F-044 F-045:", // pairs with write at a protected address of its own
   "F-037 F-038:", // pairs and requests admin from the profile
+  "F-095 F-433:", // pairs read-only through a relay that holds the first reply in place
   "F-351:", // pairs and requests admin before running a routine
   "F-059:", // pairs with write at a protected address of its own
   "F-034 F-035 F-472 F-520 F-627:", // pairs with write and requests admin
@@ -131,6 +133,7 @@ export const OWN_START: readonly string[] = [
   "F-112 F-113 F-114 F-292 F-302 F-303:", // pairs with write at a protected address of its own
   "F-067 F-243 F-260 F-283:", // pairs with write at a protected address of its own
   "F-070 F-071:", // pairs with write at a protected address of its own
+  "F-071:", // pairs with write to attach a library skill
   "F-061 F-096 F-281 F-282:", // pairs with write at a protected address of its own
 ];
 

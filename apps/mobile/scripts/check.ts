@@ -292,24 +292,37 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
 
     const form = choice.type === DUO ? "duo" : "phone";
     const titles = selectedTitles(vitestArgs, { ...env, ...CHECKS_ENV, CLAWTRATE_IOS_FORM: form });
-    const pictures = titles.filter((title) => title.startsWith("F-535:")).length;
-    const mixed = pictures > 0 && pictures < titles.length;
-    // All checks share the installed app. Only the picture check gets a gateway with these tools.
-    const groups = mixed ? [false, true] : [pictures > 0];
-    for (const withPictures of groups) {
-      if (mixed && withPictures) {
+    // Only the profile needs the bots plugin. Only F-535 needs images and the message tool.
+    const fixtures = [
+      { name: "ordinary", filter: "!bot-profile && !bot-pictures", flags: [] },
+      { name: "profile", filter: "bot-profile", flags: ["--with-plugin", "clawtrate-bots"] },
+      { name: "pictures", filter: "bot-pictures", flags: ["--with-images", "--with-message-tool"] },
+    ];
+    const selected = new Set<string>(
+      titles.map((title) => {
+        if (title.startsWith("F-037 F-038:")) return "profile";
+        if (title.startsWith("F-535:")) return "pictures";
+        return "ordinary";
+      }),
+    );
+    if (!titles.length) selected.add("ordinary"); // Let Vitest report an empty selection.
+    const groups = fixtures.filter(({ name }) => selected.has(name));
+    for (const [index, group] of groups.entries()) {
+      const previous = groups[index - 1];
+      if (previous) {
         saveDevLogs(record.instance, run, {
-          output: join(BUILD_DIR, "maestro", "logs", "ordinary"),
+          output: join(BUILD_DIR, "maestro", "logs", previous.name),
         });
         if (devGateway("reset", "--instance", record.instance, "--run-id", run).status !== 0)
-          throw new Error("Could not reset the development gateway before the picture check.");
+          throw new Error(
+            `Could not reset the development gateway before the ${group.name} check.`,
+          );
       }
       console.log(
         `Starting the development gateway instance ${record.instance} (it seeds its bots; a few minutes)…`,
       );
-      const pictureTools = withPictures ? ["--with-images", "--with-message-tool"] : [];
       const start = () =>
-        devGateway("start", "--instance", record.instance, "--run-id", run, ...pictureTools);
+        devGateway("start", "--instance", record.instance, "--run-id", run, ...group.flags);
       let started = start();
       // These are the gateway health wait's two failures (startProblem in the dev tool).
       if (
@@ -339,7 +352,7 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
           "--root",
           join(import.meta.dirname, "../simulator"),
           ...vitestArgs,
-          ...(mixed ? [`--tagsFilter=${withPictures ? "" : "!"}bot-pictures`] : []),
+          ...(groups.length > 1 ? [`--tagsFilter=${group.filter}`] : []),
         ],
         {
           cwd: REPO,

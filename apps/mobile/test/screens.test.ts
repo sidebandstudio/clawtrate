@@ -599,7 +599,7 @@ describe("the iPhone chat's rows", () => {
       LIVE,
     );
     expect(rows.slice(-2)).toEqual([
-      { kind: "bot", id: "live:run-1", text: "Half a reply" },
+      { kind: "bot", id: "live:run-1", text: "Half a reply", streaming: true },
       {
         kind: "running",
         id: "running",

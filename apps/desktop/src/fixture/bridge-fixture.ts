@@ -84,6 +84,7 @@ import {
   type AccountParams,
 } from "./accounts.ts";
 import { machineCommands, NO_MACHINE_PARAMS, type MachineParams } from "./machines.ts";
+import { t3CodeCommands } from "./t3-code.ts";
 import { botDeleteCommands, NO_BOT_DELETE_PARAMS, type BotDeleteParams } from "./bot-delete.ts";
 import { botCopyCommands, exportSave, NO_BOT_COPY_PARAMS, type BotCopyParams } from "./bot-copy.ts";
 import {
@@ -854,6 +855,8 @@ export function createFixtureBridge(
     /** OpenClaw's settings waiting in Settings › OpenClaw's foot (`gateway-settings.ts`). */
     settings?: SettingsParam;
     machines?: MachineParams;
+    /** What the gateway holds of T3 Code (`t3-code.ts`): `t3=` in the address. */
+    t3Code?: string | null;
     botDelete?: BotDeleteParams;
     botCopy?: BotCopyParams;
     computer?: ComputerParams;
@@ -1258,6 +1261,7 @@ export function createFixtureBridge(
   const railRace = { archive: false };
   const railCommand = railCommands(now, railRefused, railRace);
   const machineCommand = machineCommands(now, options.machines ?? NO_MACHINE_PARAMS);
+  const t3Command = t3CodeCommands(options.t3Code ?? null);
   const botDeleteCommand = botDeleteCommands(options.botDelete ?? NO_BOT_DELETE_PARAMS);
   const botCopyCommand = botCopyCommands(options.botCopy ?? NO_BOT_COPY_PARAMS);
   const memory = memoryCommands(now);
@@ -1406,6 +1410,11 @@ export function createFixtureBridge(
     if (machine) {
       sent.push(command);
       return machine;
+    }
+    const t3 = t3Command(command, () => state, deferred);
+    if (t3) {
+      sent.push(command);
+      return t3;
     }
     if (!accountParams.plan) {
       if (command.type === "startSignIn" && command.methodId === SETUP_TOKEN_METHOD)

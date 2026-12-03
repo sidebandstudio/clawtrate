@@ -192,6 +192,8 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_SETTING_VALUE_CHARS` 2,000: one of OpenClaw's settings' values, waiting, written or read back
   - `MAX_SETUP_CODE_HOST_CHARS` 253: the host name a pasted setup code's screen keeps, as read from the code
   - `MAX_STEP_BODY_CHARS` 2,048: step texts
+  - `MAX_T3_ADDRESS_CHARS` 2,048: the address a person gives to connect T3 Code to the gateway (`t3-code.ts`; refused when longer, never kept in the state)
+  - `MAX_T3_HASH_CHARS` 256: the settings' hash Clawtrate's T3 Code receipt holds in the person's gateway preferences (`t3-code.ts`; a longer one is no receipt, never kept in the state)
   - `MAX_TASK_LINE_CHARS` 1,024: task lines
   - `MAX_TEXT_BLOCK_CHARS` 16,384: a history item's text blocks, the words of a person's message or a bot's reply, as much as the live reply keeps, so a reply does not lose its end when history's row takes the live one's place, and the history page asks `chat.history` for that much text a row (`maxChars`, with a tool's plain-text result at the gateway's default 8,000, `toolResultMaxChars`) (#1257)
   - `MAX_TITLE_CHARS` 256: step titles

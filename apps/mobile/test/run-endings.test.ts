@@ -103,7 +103,6 @@ vi.mock("expo-clipboard", () => ({
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
-vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/Strip.tsx", async (load) => ({
@@ -672,6 +671,115 @@ const one = (drawn: Drawn, id: string) => {
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 const of = (drawn: Drawn, kind: BridgeCommand["type"]) =>
   drawn.commands.filter((command) => command.type === kind);
+
+describe("the iPhone streaming reply", () => {
+  it.each(["final", "aborted", "error"] as const)(
+    "F-095 F-433: the same marked bubble grows until the gateway sends %s",
+    async (ending) => {
+      const old = "Yesterday's disk report.";
+      const prompt = person("u-3", 3, ASK, "run-1");
+      const history = [person("u-1", 1, ASK), reply("a-2", 2, "old", [words(old)]), prompt];
+      const { client, gateway, transcript } = await opened(history);
+      const drawn = await draw(client);
+      const bubbles = () => all(drawn, "turn-bot");
+      const marker = () => all(drawn, "streaming-reply");
+      const emit = (seq: number, state: string, text?: string, sessionKey = KEY) =>
+        act(async () =>
+          gateway.emit("chat", {
+            runId: "run-1",
+            sessionKey,
+            seq,
+            state,
+            ...(text ? { message: { role: "assistant", content: [words(text)] } } : {}),
+          }),
+        );
+      try {
+        await act(async () => frames(gateway, "run-1", start));
+        await emit(1, "delta", PARTIAL, "agent:otto:another-task");
+        expect(bubbles().map(textOf)).toEqual([old]);
+        expect(marker()).toHaveLength(0);
+        const first = "The first disk";
+        await emit(2, "delta", first);
+        expect(bubbles().map(textOf)).toEqual([old, first]);
+        const bubble = bubbles()[1]!;
+        expect(marker()).toHaveLength(1);
+        expect(bubble.findByProps({ testID: "streaming-reply" }).props.accessibilityState).toEqual({
+          busy: true,
+        });
+        expect(bubble.findByProps({ testID: "streaming-caret" }).props.style).toMatchObject({
+          width: 2,
+          backgroundColor: themeFor("light").c["accent-line"],
+        });
+        expect(textOf(one(drawn, "running-text"))).toBe("Writing");
+        await emit(3, "delta", PARTIAL);
+        expect(bubbles()[1]).toBe(bubble);
+        expect(textOf(bubble)).toBe(PARTIAL);
+        expect(marker()).toHaveLength(1);
+        if (ending === "aborted") {
+          await press(one(drawn, "stop"));
+          expect(marker()).toHaveLength(1);
+        }
+        const text = ending === "final" ? PARTIAL + " has 12 GB." : PARTIAL;
+        await emit(4, ending, ending === "final" ? text : undefined);
+        expect(bubbles().map(textOf)).toEqual([old, text]);
+        expect(marker()).toHaveLength(0);
+        expect(all(drawn, "incomplete").map(textOf)).toEqual(
+          ending === "final" ? [] : ["Incomplete"],
+        );
+        gateway.handlers["chat.history"] = () => ({
+          messages: [
+            ...history,
+            reply("a-4", 4, "run-1", [words(text)], ending === "final" ? "stop" : ending),
+          ],
+        });
+        await act(async () => {
+          gateway.emit("session.message", { sessionKey: KEY });
+          await until(() => transcript().items.some((item) => item.id.startsWith("a-4:")));
+        });
+        expect(bubbles().map(textOf)).toEqual([old, text]);
+        expect(marker()).toHaveLength(0);
+        expect(all(drawn, "incomplete").map(textOf)).toEqual(
+          ending === "final" ? [] : ["Incomplete"],
+        );
+      } finally {
+        await act(async () => drawn.renderer.unmount());
+        client.stop();
+      }
+    },
+  );
+
+  it("F-433: a reply kept across a reconnect only regains its caret after this task catches up", async () => {
+    const { client, gateway } = await opened([person("u-1", 1, ASK)]);
+    let stale = false;
+    const drawn = await draw(client, (state) =>
+      stale
+        ? {
+            ...state,
+            connection: {
+              ...state.connection,
+              connectedAt: (state.transcripts[KEY]?.loadedAt ?? 0) + 1,
+            },
+          }
+        : state,
+    );
+    try {
+      await act(async () => frames(gateway, "run-1", [...start, ...said(PARTIAL)]));
+      expect(textOf(one(drawn, "streaming-reply"))).toBe(PARTIAL);
+      stale = true;
+      await act(async () => frames(gateway, "run-1", said(PARTIAL + " disk"), 3));
+      expect(textOf(one(drawn, "turn-bot"))).toBe(PARTIAL + " disk");
+      expect(all(drawn, "streaming-caret")).toHaveLength(0);
+      expect(all(drawn, "streaming-reply")).toHaveLength(0);
+      stale = false;
+      await act(async () => frames(gateway, "run-1", said("> - Almost done"), 4));
+      expect(textOf(one(drawn, "streaming-reply"))).toBe("Almost done");
+      expect(all(drawn, "streaming-caret")).toHaveLength(1);
+    } finally {
+      await act(async () => drawn.renderer.unmount());
+      client.stop();
+    }
+  });
+});
 
 describe("the iPhone transcript after a steer", () => {
   const prompt = person("u1", 1, ASK, "run-1");

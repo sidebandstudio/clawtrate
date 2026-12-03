@@ -203,6 +203,8 @@ jobs:
             apps/mobile/build/maestro/logs/provider.log
             apps/mobile/build/maestro/logs/ordinary/gateway.log
             apps/mobile/build/maestro/logs/ordinary/provider.log
+            apps/mobile/build/maestro/logs/profile/gateway.log
+            apps/mobile/build/maestro/logs/profile/provider.log
           include-hidden-files: true
           retention-days: 3
       # A run started by hand with shots on keeps the checks' pictures for 3 days, also when a
