@@ -93,7 +93,13 @@ function useMinuteClock(): number {
   return now;
 }
 
-function Screens({ appearance }: { appearance: BubblePreference }) {
+function Screens({
+  appearance,
+  showThinking,
+}: {
+  appearance: BubblePreference;
+  showThinking: boolean;
+}) {
   const state = useClawtrateState();
   const { client, gateways, reads, send, setupCodes } = useRuntime();
   const entries = useSyncExternalStore(gateways.store.subscribe, gateways.store.entries);
@@ -623,6 +629,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
         state={state}
         bot={keptChatBot}
         task={keptChat}
+        showThinking={showThinking}
         now={now}
         onBack={() => {}}
         onRead={onRead}
@@ -657,6 +664,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
         bot={bot}
         task={task}
         now={now}
+        showThinking={showThinking}
         // The message Search opened it at is that visit's only: the next opens at the start.
         onBack={onChatBack}
         backSwipe={backSwipe}
@@ -884,7 +892,7 @@ export function App({ switcherProbePort }: { switcherProbePort?: number }) {
           <StatusBar barStyle={theme.scheme === "dark" ? "light-content" : "dark-content"} />
           <WindowShapeProvider>
             <DetailContext.Provider value={details}>
-              <Screens appearance={appearance} />
+              <Screens appearance={appearance} showThinking={details.thinking} />
             </DetailContext.Provider>
           </WindowShapeProvider>
         </SafeAreaProvider>
