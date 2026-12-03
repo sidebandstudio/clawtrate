@@ -19,7 +19,7 @@ import { ChevronIcon } from "../components/icons.tsx";
 import { SwipeRow } from "../components/SwipeRow.tsx";
 import type { HeldRow } from "../components/TaskActions.tsx";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
-import { PlusIcon } from "../components/icons.tsx";
+import { PlusIcon, SortIcon } from "../components/icons.tsx";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { barAction } from "../presentation/vertical-bar.ts";
 import { SearchButton, SettingsButton, settingsButtonLabel, Top } from "../components/Top.tsx";
@@ -246,6 +246,11 @@ export function Home({
     model.pinned.length === 0 &&
     model.rows.length === 0 &&
     model.sections.length === 0;
+  const sort = [model.pinned, model.rows, ...model.sections.map((s) => s.rows)].some(
+    (group) => group.length > 1,
+  )
+    ? actions.sort
+    : null;
   const open = (botId: string) => {
     if (swiped !== null) return setSwiped(null);
     onOpenBot(botId);
@@ -301,6 +306,9 @@ export function Home({
             barAction("settings-button", "slider.horizontal.3", "Settings", "leading", onSettings, {
               label: settingsButtonLabel(state),
             }),
+            ...(sort
+              ? [barAction("home-sort", "line.3.horizontal.decrease", "Sort", "pinned", sort)]
+              : []),
             // New bot, where the in-app header has it: only on a connection that writes.
             ...(newBot
               ? [barAction("new-bot-open", "plus", "New bot", "pinned", () => onNewBot?.())]
@@ -317,6 +325,11 @@ export function Home({
         right={
           !vertical && (
             <View style={{ flexDirection: "row", gap: 12 }}>
+              {sort && (
+                <RoundButton label="Sort" testID="home-sort" onPress={sort}>
+                  <SortIcon color={c.text} />
+                </RoundButton>
+              )}
               {newBot && (
                 <RoundButton label="New bot" testID="new-bot-open" onPress={onNewBot}>
                   <PlusIcon color={c.text} />
@@ -449,6 +462,7 @@ export function Home({
           </Txt>
         )}
       </ScrollView>
+      {actions.orderSheet}
       {actions.sectionSheet}
     </SafeAreaView>
   );

@@ -72,8 +72,17 @@ export type SidebarState = {
 
 export const initialSidebar: SidebarState = { status: "unknown", prefs: null };
 
+/** Reorder just these visible bots in their existing group. Other groups keep their places. */
+export type SidebarOrderGroup = {
+  /** Omitted for pinned bots, null for the main list, or the section name. */
+  section?: string | null;
+  from: string[];
+  to: string[];
+};
+
 /** One change to the arrangement, applied to whatever the gateway holds. */
 export type SidebarChange =
+  | { op: "edit-order"; groups: SidebarOrderGroup[]; shown: string[] }
   | { op: "pin"; botId: string; pinned: boolean }
   | { op: "hide"; botId: string; hidden: boolean }
   /**
@@ -227,6 +236,33 @@ export function applySidebarChange(prefs: SidebarPrefs, change: SidebarChange): 
       if (change.pinned && !prefs.pins.includes(change.botId)) return prefs;
       const next = movedIn(change.pinned ? prefs.pins : prefs.order, change);
       return parseSidebar(change.pinned ? { ...prefs, pins: next } : { ...prefs, order: next });
+    }
+    case "edit-order": {
+      let { pins, order } = prefs;
+      for (const { section, from, to } of change.groups) {
+        const pinned = section === undefined;
+        const members = new Set(from);
+        const list = pinned ? pins : [...new Set([...order, ...change.shown])];
+        const current = list.filter((id) => members.has(id));
+        const sameGroup = (id: string) =>
+          !prefs.hidden.includes(id) &&
+          prefs.pins.includes(id) === pinned &&
+          (pinned || (prefs.sections.find((s) => s.bots.includes(id))?.name ?? null) === section);
+        if (
+          current.length !== from.length ||
+          !current.every((id, index) => id === from[index] && sameGroup(id))
+        )
+          throw new Error(
+            "The bots changed while you were editing. Open Edit order and try again.",
+          );
+        if (list.length > MAX_SIDEBAR_BOTS)
+          throw new SidebarFullError(`The order can hold at most ${MAX_SIDEBAR_BOTS} bots.`);
+        let index = 0;
+        const next = list.map((id) => (members.has(id) ? to[index++]! : id));
+        if (pinned) pins = next;
+        else order = next;
+      }
+      return { ...prefs, pins, order };
     }
     case "section": {
       if (change.fromSection !== undefined) {
