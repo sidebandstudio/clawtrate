@@ -259,8 +259,9 @@ export function TableView({
   // At the bound, the sentence that says so, for the range it was said for: any other range,
   // however it was made, drops it.
   const [askNote, setAskNote] = useState<{ range: CellRange; words: string } | null>(null);
+  /** Whether the range made a passage to quote: blank cells under blank headings make none. */
   const askRange = () => {
-    if (!range || !askCells) return;
+    if (!range || !askCells) return false;
     const quote = cellsQuote({
       title: askCells.title,
       sheet,
@@ -270,10 +271,11 @@ export function TableView({
       filtered: query !== "",
       sorted: sort !== null,
     });
-    if (!quote) return;
+    if (!quote) return false;
     const result = askCells.ask(quote);
     if (result === "full") setAskNote({ range, words: ASK_WORDS.full });
     else if (result === "added") select(null);
+    return true;
   };
   const copyMarkdown = () => {
     if (tooManyCells(shownRows.length + 1, width)) return setSaid(TOO_MANY_CELLS);
@@ -300,10 +302,9 @@ export function TableView({
       return;
     }
     if (command && !event.altKey && !event.shiftKey && key.toLowerCase() === "l") {
-      if (!range || !askCells) return;
-      // Here it quotes the cells, before the window's ⌘L would paste a text selection.
-      event.preventDefault();
-      askRange();
+      // Here it quotes the cells, before the window's ⌘L would paste a text selection. A range
+      // with nothing to quote leaves the key to the reader (`ask-about-this.tsx`).
+      if (askRange()) event.preventDefault();
       return;
     }
     if (command && !event.altKey && !event.shiftKey && key.toLowerCase() === "c") {
