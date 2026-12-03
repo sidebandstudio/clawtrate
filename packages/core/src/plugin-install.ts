@@ -719,6 +719,12 @@ export class PluginInstaller {
 
   // --- Checks ---------------------------------------------------------------------------------
 
+  /** The gateway's config hash is still `hash`, a known one. */
+  private async sameHash(epoch: number, hash: string | null): Promise<boolean> {
+    const now = str((await this.call(epoch, "config.get", {})).hash);
+    return hash !== null && now === hash;
+  }
+
   /** The state matches what `mode` leaves after `step`. */
   private matches(
     read: GatewayRead,
@@ -1409,9 +1415,19 @@ export class PluginInstaller {
         } catch (error) {
           if (error instanceof Stop || error instanceof Lost) throw error;
         }
-        const read = await this.readGateway(epoch, pin);
-        const inspected = await this.inspect(epoch, pin);
+        // The config can change between the read and the inspect, and the inspect still match: the
+        // result is decided only from a read whose hash is the same after the inspect, looked at
+        // twice at most (#1401, 8).
+        let read = await this.readGateway(epoch, pin);
+        let inspected = await this.inspect(epoch, pin);
+        let unchanged = await this.sameHash(epoch, read.hash);
+        if (!unchanged) {
+          read = await this.readGateway(epoch, pin);
+          inspected = await this.inspect(epoch, pin);
+          unchanged = await this.sameHash(epoch, read.hash);
+        }
         const ok =
+          unchanged &&
           stepDigest === digest &&
           read.shape === "ON+G" &&
           !read.keptOut &&

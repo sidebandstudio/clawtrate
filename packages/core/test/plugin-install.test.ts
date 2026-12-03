@@ -1726,6 +1726,27 @@ describe.each(VERSIONS)("on OpenClaw %s", (version) => {
       expect(g.calls.filter((c) => c.method === "plugins.install")).toHaveLength(1);
     });
 
+    // 8. The last confirmation.
+    const ownerEdit = (gw: FakeGateway) => (gw.hash += 1);
+    it("8: a config change during the last inspect is looked at again, and a settled one is confirmed", async () => {
+      const g = at(version, "fresh");
+      g.hooks.push({ method: "plugins.inspect", nth: 3, before: ownerEdit });
+      expect(await new PluginInstaller(contextFor(g)).install(PIN)).toEqual({ kind: "enabled" });
+      expect(g.calls.filter((c) => c.method === "plugins.inspect")).toHaveLength(4);
+    });
+
+    it("8: a config that changes during both looks is never confirmed: turned off", async () => {
+      const g = at(version, "fresh");
+      g.hooks.push({ method: "plugins.inspect", nth: 3, before: ownerEdit });
+      g.hooks.push({ method: "plugins.inspect", nth: 4, before: ownerEdit });
+      expect(await new PluginInstaller(contextFor(g)).install(PIN)).toMatchObject({
+        stop: "turned-off",
+        mayBeRunning: false,
+      });
+      expect(writeLog(g).at(-1)).toBe(DISABLE);
+      expect(g.loaded).toBe(false);
+    });
+
     it("4: this pin's own Update at step 1 is left for the person's press when settling", async () => {
       const g = at(version, "older-on");
       const ctx = withRecord(g, record({ mode: "update", step: 1 }));
