@@ -90,6 +90,7 @@ type ActionRow = Extract<ShownRow, { kind: "action" }>;
 /** What the action cards of one task's chat read: the reading's context, its steps, and Raw. */
 export type ActionCards = Omit<RawEnv, "rawState"> & {
   taskKey: string;
+  thoughtScope: string;
   ctx: ReadingContext;
   /** A step's raw payload as one open Raw panel (`panel`) shows it, read whole when needed. */
   rawState: (stepId: string, panel: RawPanel) => StepRawState;
@@ -159,14 +160,16 @@ export function useActionCards(
   const here = !elsewhere(opened, gatewayStamp(connection));
   // The engine's step for each call, by the gateway's tool call id, and what its read is kept under.
   const index = new Map<string, { step: Step; runId: string; key: string }>();
+  const callSteps = new Map<string, string>();
   for (const run of transcript?.runs ?? [])
-    for (const step of run.steps)
-      if (step.kind === "tool" && step.toolCallId)
-        index.set(step.toolCallId, {
-          step,
-          runId: run.id,
-          key: readKey(taskKey, opened, run.id, step),
-        });
+    for (const step of run.steps) {
+      if (step.kind === "tool" && step.toolCallId) callSteps.set(step.toolCallId, step.id);
+      index.set(step.id, {
+        step,
+        runId: run.id,
+        key: readKey(taskKey, opened, run.id, step),
+      });
+    }
   // The keys current now, for an answer that comes later, and the request each awaits.
   const keys = here ? new Set([...index.values()].map((each) => each.key)) : new Set<string>();
   const current = useRef<ReadonlySet<string>>(keys);
@@ -192,7 +195,6 @@ export function useActionCards(
     [transcript?.sessionKey, opened.gatewayId, opened.target, reads, pending, here],
     () => ({}),
   );
-  const byStep = (stepId: string) => [...index.values()].find((each) => each.step.id === stepId);
   const settled = (key: string) =>
     setPending((now) => {
       if (!now.has(key)) return now;
@@ -259,7 +261,7 @@ export function useActionCards(
       ? {
           drawn,
           ask: (stepId, panel) => {
-            const found = byStep(stepId);
+            const found = index.get(stepId);
             if (!here || !found || found.step.raw) return;
             const waiting = wanting.current.get(found.key) ?? new Set<RawPanel>();
             wanting.current.set(found.key, waiting.add(panel));
@@ -274,11 +276,13 @@ export function useActionCards(
               if (each === panel) early.current.delete(stepId);
           },
           taskKey,
+          thoughtScope: JSON.stringify([opened.gatewayId, opened.target, taskKey]),
           lines,
           sessionKey: transcript.sessionKey,
           ctx: readingContextOf(transcript),
           stepOf: (callId) => {
-            const found = index.get(callId);
+            const stepId = callSteps.get(callId);
+            const found = stepId === undefined ? undefined : index.get(stepId);
             return found && { step: redactStep(found.step, redact), runId: found.runId };
           },
           rawState: (stepId, panel) => {
@@ -288,7 +292,7 @@ export function useActionCards(
                 content: { state: "unavailable", reason: W.elsewhere },
                 load: () => {},
               };
-            const found = byStep(stepId);
+            const found = index.get(stepId);
             const known =
               found && (reads.get(found.key) ?? (pending.has(found.key) ? LOADING : undefined));
             // A "not yet" from while the step ran says nothing of its result once it has ended.
