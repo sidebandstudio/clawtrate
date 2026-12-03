@@ -2310,12 +2310,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         deviceId: id(command.deviceId, "device id"),
         stamp: gatewayStampOf(command.stamp),
       };
-    case "connectDevGateway":
-    case "suspend":
     case "helpCheck":
       return command.subject === undefined
         ? { type: "helpCheck" }
         : { type: "helpCheck", subject: helpSubjectOf(command.subject) };
+    case "connectDevGateway":
+    case "suspend":
     case "retry":
     case "helpRepair":
     case "helpClose":

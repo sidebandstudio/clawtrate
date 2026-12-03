@@ -21,6 +21,7 @@ import {
   type AttemptFacts,
   type BotFacts,
 } from "../src/diagnostics-bot.ts";
+import { parseBridgeCommand } from "../src/bridge.ts";
 import { failoverReasonOf } from "../src/runs.ts";
 import { accountsClient } from "./accounts-fake.ts";
 import { KEY, openTask } from "./client-harness.ts";
@@ -344,10 +345,8 @@ describe("F-654: through the client", () => {
     const read = fake.gateway.requests.length;
     await client.closeHelp();
     fake.bots.push({ id: "fern", name: "Fern" });
-    fake.config.agents.entries.fern = {
-      workspace: "/w/fern",
-      model: { primary: "acme/dev-1@acme:work" },
-    };
+    const entries = (fake.config.agents as { entries: Record<string, unknown> }).entries;
+    entries.fern = { workspace: "/w/fern", model: { primary: "acme/dev-1@acme:work" } };
     await client.checkHelp({ botId: "fern" });
     expect(
       fake.gateway.requests.slice(read).some((each) => each.method === "models.authStatus"),
@@ -393,5 +392,27 @@ describe("F-654: through the client", () => {
       client.stop();
     }
     expect(lines.size).toBe(4);
+  });
+});
+
+describe("F-654: the bridge's Get help command", () => {
+  it("F-654: a subject is checked as every id and task key is, and the commands beside it keep their own type", () => {
+    expect(
+      parseBridgeCommand({
+        type: "helpCheck",
+        subject: { botId: "otto", run: { key: "agent:otto:main", runId: "run-1" }, extra: 1 },
+      }),
+    ).toEqual({
+      type: "helpCheck",
+      subject: { botId: "otto", run: { key: "agent:otto:main", runId: "run-1" } },
+    });
+    expect(parseBridgeCommand({ type: "helpCheck" })).toEqual({ type: "helpCheck" });
+    for (const subject of [null, "otto", { botId: "" }, { botId: "otto", run: "x" }])
+      expect(
+        () => parseBridgeCommand({ type: "helpCheck", subject }),
+        JSON.stringify(subject),
+      ).toThrow();
+    for (const type of ["suspend", "retry", "connectDevGateway", "helpRepair", "helpClose"])
+      expect(parseBridgeCommand({ type }).type).toBe(type);
   });
 });
