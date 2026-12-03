@@ -550,6 +550,7 @@ import {
   rowIndexOf,
   spliceHeld,
   textRows,
+  trimToFit,
 } from "./earlier-history.ts";
 
 export { MAX_EARLIER_PAGES, MAX_HELD_HISTORY_CHARS };
@@ -3755,6 +3756,8 @@ export class ClawtrateClient {
     }
     const before = this.keptKeys();
     this.openSessions.delete(key);
+    // With no view left, no reader is at its top: an earlier page asked for is not read (#1670).
+    this.earlierAsked.delete(key);
     this.relistIfHidden(key, before);
     const transcript = this.state.transcripts[key];
     if (transcript && hasUnsettledWork(transcript)) {
@@ -9052,9 +9055,18 @@ export class ClawtrateClient {
     // Shown from the earliest row every run below has its own start from; rows of an older run
     // above it, whose start wasn't read, are held, not shown.
     let shown = fromRow(rows, startOf(rows)!);
-    if (!fits(shown))
-      return { history: page, ...none, startsInRun: earlierSelector(page) !== null };
-    if (further && !limit && shown.hasMore === true) {
+    if (!fits(shown)) {
+      // Past what a transcript keeps (rows arrived since earlier ones were loaded): the oldest
+      // whole turns go, the fewest that make the rest fit, never the latest page's first turn.
+      // What stays begins at a turn's own start, and the line says earlier messages aren't shown.
+      const cut = trimToFit(rows, startOf(rows)!, placeOf(rows, latestTop), fits);
+      if (cut === null)
+        return { history: page, ...none, startsInRun: earlierSelector(page) !== null };
+      rows = fromRow(rows, cut);
+      shown = rows;
+      limit = true;
+    }
+    if (further && this.openSessions.has(key) && !limit && shown.hasMore === true) {
       const top = rowIdAt(shown.messages, 0);
       const grows = (each: RawRecord) => {
         const at = startOf(each);
@@ -14755,7 +14767,7 @@ export class ClawtrateClient {
     const epoch = this.epoch;
     const incarnation = this.incarnations.get(key);
     // The reader asked for what is before the conversation's top: this read reads it (#1670).
-    const further = this.earlierAsked.delete(key);
+    const further = this.earlierAsked.delete(key) && this.openSessions.has(key);
     // The read belongs to its connection: after a drop and a new hello it publishes nothing,
     // a failure included, and the new connection's own read reloads the task.
     const stale = () =>

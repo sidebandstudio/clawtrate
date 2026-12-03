@@ -14,6 +14,8 @@ import {
   runCutAtStart,
   runStartIndex,
   spliceHeld,
+  trimToFit,
+  turnCuts,
 } from "../src/earlier-history.ts";
 import { MAX_HISTORY_BLOCKS } from "../src/state-bounds.ts";
 import type { TranscriptItem } from "../src/types.ts";
@@ -845,6 +847,79 @@ describe("reaching the top of a conversation (#1670)", () => {
     await opened.client.loadEarlier(KEY);
     expect(texts(opened.client)[0]).toBe("Sort the old photos.");
     expect(opened.transcript().hasMore).toBe(false);
+  });
+
+  it("a reload at the limit keeps what was loaded, less the oldest turns, and says earlier ones aren't shown", async () => {
+    clock = 0;
+    const message = (n: number): Row => ({
+      role: "user",
+      content: [{ type: "text", text: `Message ${n}` }],
+      timestamp: at(),
+      __openclaw: { id: `u${n}`, idempotencyKey: `send-${n}` },
+    });
+    const all = Array.from({ length: 201 }, (_, n) => message(n + 1));
+    let latest = all.slice(198, 200);
+    let total = 200;
+    const gateway = historyGateway((params) =>
+      params.cursor === "older-1"
+        ? { messages: all.slice(0, 198) }
+        : { messages: latest, hasMore: true, olderCursor: "older-1", totalMessages: total },
+    );
+    opened = await openTask({ gateway });
+    await opened.client.loadEarlier(KEY);
+    expect(opened.transcript().items).toHaveLength(200);
+    expect(texts(opened.client)[0]).toBe("Message 1");
+    // One more message arrives; the task is read again.
+    latest = all.slice(199, 201);
+    total = 201;
+    opened.client.reloadSession(KEY);
+    await until(() => texts(opened!.client).at(-1) === "Message 201");
+    expect(opened.transcript().items).toHaveLength(200);
+    expect(texts(opened.client)[0]).toBe("Message 2");
+    expect(opened.transcript().earlierLimit).toBe(true);
+  });
+
+  it("trimming to fit never cuts a turn in half: what stays begins at a turn's own start", () => {
+    const rows = task();
+    // run-a's turn is rows 0 to 81, run-b's 82 on: the only cut inside them is between the turns.
+    expect(turnCuts(rows)).toEqual([82]);
+    const fitsAfter = (from: number) => (page: Row) =>
+      (page.messages as Row[]).length <= rows.length - from;
+    expect(trimToFit({ messages: rows }, 0, rows.length, fitsAfter(1))).toBe(82);
+    expect(trimToFit({ messages: rows }, 0, 81, fitsAfter(1))).toBeNull();
+  });
+
+  it("an earlier page asked for while a read is under way is not read once the last view closes", async () => {
+    const rows = task();
+    const held = deferred<unknown>();
+    let holding = false;
+    const gateway = historyGateway((params) => {
+      if (params.cursor === "older-1") return { messages: rows.slice(0, 82) };
+      const page = {
+        messages: rows.slice(82),
+        hasMore: true,
+        olderCursor: "older-1",
+        totalMessages: rows.length,
+      };
+      return holding ? held.promise.then(() => page) : page;
+    });
+    opened = await openTask({ gateway });
+    // A send keeps the task followed after its view closes.
+    gateway.handlers["chat.send"] = () => new Promise(() => {});
+    opened.client.sendMessage(KEY, "One more trail.");
+    await until(() => opened!.transcript().outbox.length === 1);
+    holding = true;
+    opened.client.reloadSession(KEY);
+    await until(() => gateway.calls("chat.history").length === 2);
+    const asked = opened.client.loadEarlier(KEY);
+    opened.client.closeSession(KEY);
+    holding = false;
+    held.resolve(undefined);
+    await asked;
+    await sleep(50);
+    expect(
+      (gateway.calls("chat.history") as Row[]).some((params) => params.cursor !== undefined),
+    ).toBe(false);
   });
 
   it("a task let go and opened again starts from its latest rows", async () => {
