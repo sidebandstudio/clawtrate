@@ -58,6 +58,7 @@ import * as bounds from "../../../packages/core/src/bounds.ts";
 import * as bridge from "../../../packages/core/src/bridge.ts";
 import * as chatFiles from "../../../packages/core/src/chat-files.ts";
 import * as client from "../../../packages/core/src/client.ts";
+import * as diagnostics from "../../../packages/core/src/diagnostics.ts";
 import * as computer from "../../../packages/core/src/computer.ts";
 import * as computerLimits from "../../../packages/core/src/computer-limits.ts";
 import * as files from "../../../packages/core/src/files.ts";
@@ -390,6 +391,7 @@ const constantModules = {
   client,
   computer,
   computerLimits,
+  diagnostics,
   files,
   gatewaySchema,
   gatewaySettings,

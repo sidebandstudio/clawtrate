@@ -569,17 +569,22 @@ it.each(["gateway", "access", "removed bot", "replaced picture", "closed profile
 );
 
 it("F-038: a stale bot list sends no rename, and a profile below admin shows neither edit control", async () => {
-  const ui = await profile();
+  const ui = await profile(null, true);
+  const current = ui.state();
   await ui.press("profile-edit");
   await ui.type("Coral");
   ui.change({ discovery: { ...ui.state().discovery, botsRead: null } });
   await ui.press("profile-edit-save");
-  expect(ui.text()).toContain("connection changed");
+  expect(ui.host("profile-edit-error").props.children).toContain("connection changed");
   expect(ui.send).not.toHaveBeenCalled();
-  await ui.show(ui.bot, false);
-  expect(ui.text()).not.toContain("profile-edit");
-  expect(ui.text()).not.toContain("profile-change-picture");
-  expect(ui.text()).toContain("Meadow");
+  ui.change({
+    discovery: current.discovery,
+    connection: { ...current.connection, canAdmin: false, scopes: ["operator.read"] },
+  });
+  await ui.show(ui.bot);
+  expect(view.root.findAllByProps({ testID: "profile-edit" })).toHaveLength(0);
+  expect(view.root.findAllByProps({ testID: "profile-change-picture" })).toHaveLength(0);
+  expect(ui.host("profile-name").props.children).toBe("Meadow");
 });
 
 it("F-037: opening and cancelling keeps a photo; a failed capture never sends a replacement", async () => {

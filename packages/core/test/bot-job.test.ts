@@ -49,6 +49,53 @@ describe("F-627: a bot made with a job", () => {
     client.stop();
   });
 
+  it("#1741: a new bot's job waits its turn behind another change of a bot's instructions", async () => {
+    const { client, fake } = await accountsClient();
+    // A bot whose instructions are being changed, and a second bot made meanwhile.
+    expect(await client.createBot(input)).toEqual({ botId: "viral", missing: [] });
+    const other = "viral";
+    const viewer = createBridgeSession(client);
+    const read = await viewer.apply({ type: "readBotJob", botId: other });
+    const get = fake.gateway.handlers["agents.files.get"]!;
+    const set = fake.gateway.handlers["agents.files.set"]!;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let saving = false;
+    const readWhileSaving: string[] = [];
+    // The other bot's save is held on the gateway. A read of a bot's instructions made while one
+    // of this client's own saves of them is under way is what the gateway can refuse as an unsafe
+    // workspace file, so none may be made.
+    fake.gateway.handlers["agents.files.set"] = async (params) => {
+      const { agentId, name } = params as { agentId: string; name: string };
+      if (agentId !== other || name !== "AGENTS.md") return set(params);
+      saving = true;
+      await held;
+      saving = false;
+      return set(params);
+    };
+    fake.gateway.handlers["agents.files.get"] = (params) => {
+      const { agentId, name } = params as { agentId: string; name: string };
+      if (saving && name === "AGENTS.md") readWhileSaving.push(agentId);
+      return get(params);
+    };
+    const edit = viewer.apply({
+      type: "setBotJob",
+      botId: other,
+      job: "Sorts the post.",
+      stamp: read.stamp,
+    });
+    await until(() => saving);
+    const made = client.createBot({ ...input, name: "Maple", job: JOB });
+    await until(() => fake.gateway.calls("agents.create").length > 1);
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 30));
+    expect(readWhileSaving).toEqual([]);
+    release();
+    await edit;
+    expect(await made).toEqual({ botId: "maple", missing: [] });
+    expect(jobOf(fake.files.get("maple")!.get("AGENTS.md")!)).toBe(JOB);
+    client.stop();
+  });
+
   it("F-627: a job the gateway doesn't keep is not saved: the bot is left to finish, and Finish writes it", async () => {
     const { client, fake, accounts } = await accountsClient();
     fake.failFileSet = null;

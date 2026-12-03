@@ -1,6 +1,7 @@
 // View models the interface renders. Gateway payloads are mapped into these in
 // mapping.ts and runs.ts; nothing outside core needs to know the wire shapes.
 
+import type { HelpState } from "./diagnostics.ts";
 import type { NewBotLine } from "./bot-requests.ts";
 import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { OpenClawUpdateState } from "./openclaw-update.ts";
@@ -741,6 +742,11 @@ export type ClawtrateState = {
    * offers no setup.
    */
   setup?: SetupState;
+  /**
+   * Get help with no model (`diagnostics.ts`, #1649): the checks of the connection, the gateway
+   * and this computer, and the one repair, while the panel is open; absent or null otherwise.
+   */
+  help?: HelpState | null;
   /**
    * The bots' check-ins (`check-ins.ts`): their heartbeat jobs, the scheduler,
    * their own settings and the save under way. Absent until a screen reads them
