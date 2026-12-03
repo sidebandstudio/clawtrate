@@ -19,6 +19,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   agentEvent,
+  grantingGateway,
   KEY,
   openTask,
   sentTexts,
@@ -45,7 +46,7 @@ import { OUTBOX_WORDS, outgoingRow } from "../src/presentation/outbox.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { NewTask } from "../src/screens/NewTask.tsx";
-import { ThemeContext, themeFor } from "../src/theme/index.ts";
+import { ThemeContext, themeFor, type BubbleChoice, S } from "../src/theme/index.ts";
 import { DARK, LIGHT } from "../src/theme/tokens.ts";
 
 const native = vi.hoisted(() => ({
@@ -183,6 +184,7 @@ type Screen = {
   autoFocus?: boolean;
   newTask?: boolean;
   dark?: boolean;
+  bubbles?: BubbleChoice;
   state?: (state: ClawtrateState) => ClawtrateState;
   /** A command the runtime refuses, as the app's would with this error. */
   refuse?: (command: BridgeCommand) => Error | null;
@@ -223,7 +225,7 @@ async function draw(
       { value: runtime },
       createElement(
         ThemeContext.Provider,
-        { value: themeFor(each.dark ? "dark" : "light") },
+        { value: themeFor(each.dark ? "dark" : "light", each.bubbles) },
         createElement(Live, each),
       ),
     );
@@ -489,6 +491,47 @@ describe("the composer at the foot of a task's chat (F-068)", () => {
 });
 
 describe("sending (F-075, F-106, F-287)", () => {
+  it("F-064: saved and newly accepted messages use the selected fill and text, while a waiting message keeps its delivery style", async () => {
+    const gateway = grantingGateway();
+    gateway.handlers["chat.history"] = () => ({ messages: [userRow("Earlier note", "first", 1)] });
+    const { client, transcript } = await openTask({ gateway });
+    const answer = deferred<unknown>();
+    gateway.handlers["chat.send"] = () => answer.promise;
+    const drawn = await draw(client, { bubbles: "neutral" });
+    try {
+      const colors = (id: string, fill: string, ink: string) => {
+        const bubble = one(drawn, id);
+        expect(bubble.props.style).toMatchObject({
+          backgroundColor: fill,
+          borderRadius: S["radius-lg"],
+          maxWidth: "78%",
+        });
+        expect(bubble.find((node) => (node.type as string) === "Text").props.style[0].color).toBe(
+          ink,
+        );
+      };
+      await sendText(drawn, "Another note");
+      colors("outgoing-waiting", LIGHT["bg-bubble"], LIGHT.text);
+      answer.resolve({ runId: "run-bubbles", status: "started" });
+      await settle(() => transcript().outbox[0]?.status === "sent");
+      for (const dark of [false, true]) {
+        const c = dark ? DARK : LIGHT;
+        for (const bubbles of ["neutral", "accent"] as const) {
+          await drawn.update({ dark, bubbles });
+          const fill = c[bubbles === "neutral" ? "bg-inverse" : "bubble-user"];
+          const ink = c[bubbles === "neutral" ? "text-inverse" : "bubble-user-text"];
+          colors("outgoing-accepted", fill, ink);
+          colors("turn-user", fill, ink);
+          expect(one(drawn, "outgoing").props.style.alignItems).toBe("flex-end");
+          expect(one(drawn, "turn-user").props.style.alignSelf).toBe("flex-end");
+        }
+      }
+    } finally {
+      await act(async () => drawn.renderer.unmount());
+      client.stop();
+    }
+  });
+
   it("F-106: the message shows at once from core's outbox, then in your colour, then as history holds it, exactly once", async () => {
     const { client, gateway, transcript } = await openTask();
     const answer = deferred<unknown>();

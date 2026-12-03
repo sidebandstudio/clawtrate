@@ -137,6 +137,7 @@ import {
   pictureFailure,
   pictureReasons,
   setPasteboard,
+  simctlOnce,
   protectedFront,
   protocolFiveGateway,
   Proxy,
@@ -429,6 +430,23 @@ async function expectMoving(
   note(lookWords(look));
   if (look.answer === "still")
     throw new Error(stillWords(look, workingAvatar(await layout(), bot) !== undefined));
+}
+
+/** The visible part of each bubble in a chat, in screen points. */
+function chatBubbles(at: Awaited<ReturnType<typeof layout>>) {
+  const view = at.get("transcript")![0]!;
+  const shown = (id: string) => {
+    const box = at.get(id)!.find((b) => Math.min(b.y2, view.y2) - Math.max(b.y1, view.y1) > 30)!;
+    return { ...box, y1: Math.max(box.y1, view.y1), y2: Math.min(box.y2, view.y2) };
+  };
+  const user = shown("turn-user");
+  const bot = shown("turn-bot");
+  const width = view.x2;
+  expect(user.x2).toBeGreaterThan(width - 24);
+  expect(user.x1).toBeGreaterThan(width * 0.2);
+  expect(bot.x1).toBeLessThan(24);
+  expect(bot.x2).toBeLessThan(width * 0.9);
+  return { view, width, user, bot };
 }
 
 /**
@@ -1451,6 +1469,77 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-064: on iPhone, Appearance changes your sent bubbles to neutral, keeps them after relaunch and switches them back to accent", async () => {
+    const openChat = [
+      ...openBotTasks("otto"),
+      waitFor({ id: "bot-tasks-otto" }),
+      tap({ id: `task-${lit("agent:otto:disk-space")}` }),
+      waitFor({ id: "turn-bot" }),
+    ];
+    const leaveChat = [
+      tap({ id: "back" }),
+      waitFor({ id: "bot-tasks-otto" }),
+      ...backToBots(),
+      waitFor({ id: "home" }),
+    ];
+    const openChooser = [
+      tap({ id: "settings-button" }),
+      waitFor({ id: "settings" }),
+      scrollTo({ id: "bubbles-neutral" }, "DOWN", SETTINGS_SCROLL_MS),
+      see("Your messages"),
+      see({ id: "bubbles-accent" }),
+    ];
+    const closeChooser = [tap({ id: "settings-close" }), waitFor({ id: "home" })];
+
+    async function checkChat(choice: "accent" | "neutral", shot: string) {
+      await steps(shot, openChat);
+      const { width, user, bot } = chatBubbles(await layout());
+      try {
+        for (const [scheme, c] of [
+          ["light", LIGHT],
+          ["dark", DARK],
+        ] as const) {
+          simctlOnce(["ui", env.device, "appearance", scheme]);
+          const pixel = await until(`chat to draw in ${scheme}`, async () => {
+            const read = screen(width);
+            return near(read(bot.x1 + 6, (bot.y1 + bot.y2) / 2), rgb(c["bg-bubble"])) ? read : null;
+          });
+          const fill = rgb(c[choice === "accent" ? "bubble-user" : "bg-inverse"]);
+          const ink = rgb(c[choice === "accent" ? "bubble-user-text" : "text-inverse"]);
+          expect(
+            near(pixel(user.x1 + 6, (user.y1 + user.y2) / 2), fill),
+            `${scheme} ${choice} fill`,
+          ).toBe(true);
+          expect(near(pixel(user.x1 + 1, user.y1 + 1), rgb(c.bg)), "rounded corner").toBe(true);
+          let letters = 0;
+          for (let y = user.y1 + 8; y < user.y2 - 8; y++)
+            for (let x = user.x1 + 14; x < user.x2 - 14; x++)
+              if (near(pixel(x, y), ink, 12)) letters++;
+          expect(letters, `${scheme} ${choice} text`).toBeGreaterThan(20);
+        }
+        await shoot(shot);
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+      await steps(`${shot}-back`, leaveChat);
+    }
+
+    await checkChat("accent", "bubbles-default");
+    await steps("bubbles-choose-neutral", [...openChooser, tap({ id: "bubbles-neutral" })]);
+    await shoot("bubbles-chooser");
+    await steps("bubbles-close", closeChooser);
+    await checkChat("neutral", "bubbles-neutral");
+    launch({ devGateway: gateway, switcherProbePort: Number(new URL(browserUrl).port) });
+    await steps("bubbles-relaunch", [waitFor({ id: "home" }, 120_000)]);
+    await checkChat("neutral", "bubbles-kept");
+    await steps("bubbles-choose-accent", [
+      ...openChooser,
+      tap({ id: "bubbles-accent" }),
+      ...closeChooser,
+    ]);
+    await checkChat("accent", "bubbles-restored");
+  });
+
   it("F-063 F-065: on iPhone, a task's chat opens on its title under the header band, puts a stamp before the first message and after a pause, shows your messages and the bot's as bubbles with the bot's markdown and tables that scroll sideways, and each action as one line in the engine's words", async ({
     annotate,
   }) => {
@@ -1476,20 +1565,8 @@ describe("the iOS app", () => {
     await shoot("transcript");
     // Your bubble on the right in your colour, the bot's on the left in the raised fill.
     const at = await layout();
-    const view = at.get("transcript")![0]!;
-    const width = view.x2;
+    const { view, width, user, bot } = chatBubbles(at);
     const pixel = screen(width);
-    // A bubble on screen, and a point inside the part of it that is.
-    const shown = (id: string) => {
-      const box = at.get(id)!.find((b) => Math.min(b.y2, view.y2) - Math.max(b.y1, view.y1) > 30)!;
-      return { ...box, y1: Math.max(box.y1, view.y1), y2: Math.min(box.y2, view.y2) };
-    };
-    const user = shown("turn-user");
-    const bot = shown("turn-bot");
-    expect(user.x2).toBeGreaterThan(width - 24);
-    expect(user.x1).toBeGreaterThan(width * 0.2);
-    expect(bot.x1).toBeLessThan(24);
-    expect(bot.x2).toBeLessThan(width * 0.9);
     expect(near(pixel(user.x1 + 6, (user.y1 + user.y2) / 2), rgb(LIGHT["bubble-user"]))).toBe(true);
     expect(near(pixel(bot.x1 + 6, (bot.y1 + bot.y2) / 2), rgb(LIGHT["bg-bubble"]))).toBe(true);
     // One read-only line, under the transcript.

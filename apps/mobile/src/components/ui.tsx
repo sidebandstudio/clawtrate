@@ -50,6 +50,52 @@ export function Txt({
   );
 }
 
+export function Choice({
+  label,
+  selected,
+  disabled = false,
+  unavailable = false,
+  onPress,
+  testID,
+}: {
+  label: string;
+  selected: boolean;
+  disabled?: boolean;
+  unavailable?: boolean;
+  onPress: () => void;
+  testID: string;
+}) {
+  const { c } = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityState={{ checked: selected, disabled }}
+      accessibilityLabel={unavailable ? `${label}, Not available` : label}
+      disabled={disabled}
+      onPress={() => onPress()}
+      testID={testID}
+      style={({ pressed }) => ({
+        backgroundColor: pressed || selected ? c["bg-selected"] : c["bg-bubble"],
+        paddingHorizontal: S["space-3"],
+        paddingVertical: S["space-2"],
+        minHeight: TOUCH.taskRow,
+        borderRadius: S["radius-md"],
+        justifyContent: "center",
+      })}
+    >
+      <Txt color={unavailable ? "text-muted" : "text"}>
+        {selected ? "✓ " : ""}
+        {label}
+      </Txt>
+      {unavailable && (
+        <Txt size={S["text-sm"]} color="text-muted">
+          Not available
+        </Txt>
+      )}
+    </Pressable>
+  );
+}
+
 export type ButtonVariant = "primary" | "default" | "quiet";
 
 /** A pill button. Disabled, it takes the raised fill and faint text, never a faded fill. */
