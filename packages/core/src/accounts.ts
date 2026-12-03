@@ -1165,6 +1165,13 @@ export function readCatalog(answer: unknown): CatalogModel[] {
   return modelRows(answer).slice(0, MAX_CATALOG_MODELS);
 }
 
+/** The levels advertised for this exact model, even when it falls beyond the picker's bound. */
+export function modelEfforts(answer: unknown, provider: string, id: string): string[] {
+  if (!Array.isArray(asRecord(answer)?.models)) throw new Error("The model list was unreadable.");
+  const model = modelRows(answer).find((row) => row.provider === provider && row.id === id);
+  return model?.available ? [...new Set(model.levels)] : [];
+}
+
 function availableModel(rows: CatalogModel[], provider: string, preferred: string | null) {
   const matching = rows.filter((row) => row.provider === provider && row.available);
   return matching.find((row) => row.id === preferred) ?? matching[0] ?? null;
