@@ -1,4 +1,11 @@
-import { useEffect, useRef, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type KeyboardEvent,
+  type PointerEvent,
+  type RefObject,
+} from "react";
 import {
   RAIL_PICTURES,
   RAIL_WIDEST,
@@ -26,9 +33,10 @@ export const EDGE_WIDTHS = {
 /**
  * An edge a person drags to size a column of the shell (#792, #1370): a separator dragged, or
  * moved with the arrow keys, Home and End, between its ends. A double-click, or Enter, goes back to
- * the default. While it is dragged the width is written to a variable on the shell at most once a
- * frame, without a render, and the shell is marked as resizing (no text is selected, and an
- * overlay keeps a framed page from taking the pointer); the shell renders again when the drag ends.
+ * the default, Enter ending a drag in progress first; Escape ends a drag and keeps nothing (#1410).
+ * While it is dragged the width is written to a variable on the shell at most once a frame,
+ * without a render, and the shell is marked as resizing (no text is selected, and an overlay keeps
+ * a framed page from taking the pointer); the shell renders again when the drag ends.
  */
 export function DragEdge({
   side,
@@ -115,17 +123,39 @@ export function DragEdge({
     });
   };
 
-  const end = (event: PointerEvent<HTMLDivElement>) => {
+  /** The drag ends at the width it reached, or with `keep` false where it began. */
+  const stop = (keep: boolean) => {
     const current = drag.current;
-    if (!current || current.pointer !== event.pointerId) return;
+    if (!current) return null;
     drag.current = null;
     cancelAnimationFrame(frame.current);
     frame.current = 0;
     shellRef.current?.removeAttribute("data-resizing");
+    // A frame of the drag may have written a width React never rendered, and the window may have
+    // changed the width shown since the drag began, so the edge says again the width React has
+    // now (#1410). A render of a width kept writes over it.
+    const edge = edgeRef.current;
+    edge?.setAttribute("aria-valuenow", String(width));
+    edge?.setAttribute("aria-valuetext", words(width));
     // The width it was let go at becomes the shell's own; the live override goes either way.
-    if (current.now !== current.from) onChange(current.now);
+    if (keep && current.now !== current.from) onChange(current.now);
     else onLive?.(null);
     shellRef.current?.style.removeProperty(variable);
+    return current;
+  };
+
+  const end = (event: PointerEvent<HTMLDivElement>) => {
+    if (drag.current?.pointer === event.pointerId) stop(true);
+  };
+
+  // Escape or Enter mid-drag (#1410): the drag ends where it began, and the edge lets go of the
+  // pointer, which is the conversation's again before the button is let go.
+  const cancel = () => {
+    const current = stop(false);
+    const edge = edgeRef.current;
+    if (current && edge?.hasPointerCapture(current.pointer)) {
+      edge.releasePointerCapture(current.pointer);
+    }
   };
 
   // Taken away mid-drag (the pane closed with the keyboard, or turned into a drawer): nothing is
@@ -143,10 +173,51 @@ export function DragEdge({
     [shellRef, onLive, variable],
   );
 
+  // The window or tab changed mid-drag (#1464): the button can then be let go where the edge never
+  // hears of it. The drag ends where it is, as though let go there, and the edge lets go of the
+  // pointer, so the next press goes where it is pressed and ⌘B folds again.
+  const endDrag = useRef<(pointerId: number) => void>(() => {});
+  useLayoutEffect(() => {
+    endDrag.current = (pointerId) => {
+      // A frame of the drag may have written a width React never rendered, and a drag back where
+      // it began renders nothing, so the edge first says again the width React has. A render of
+      // the width the drag ends at writes over it.
+      const edge = edgeRef.current;
+      edge?.setAttribute("aria-valuenow", String(width));
+      edge?.setAttribute("aria-valuetext", words(width));
+      // `end` reads only the pointer's id.
+      end({ pointerId } as PointerEvent<HTMLDivElement>);
+    };
+  });
+  useEffect(() => {
+    const away = () => {
+      const current = drag.current;
+      if (!current) return;
+      endDrag.current(current.pointer);
+      const edge = edgeRef.current;
+      if (edge?.hasPointerCapture(current.pointer)) edge.releasePointerCapture(current.pointer);
+    };
+    const hidden = () => {
+      if (document.visibilityState === "hidden") away();
+    };
+    window.addEventListener("blur", away);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      window.removeEventListener("blur", away);
+      document.removeEventListener("visibilitychange", hidden);
+    };
+  }, []);
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || event.metaKey || event.ctrlKey) return;
+    if (event.key === "Escape" && drag.current) {
+      event.preventDefault();
+      cancel();
+      return;
+    }
     if (event.key === "Enter") {
       event.preventDefault();
+      cancel();
       onChange(null);
       return;
     }

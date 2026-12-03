@@ -52,6 +52,13 @@ export const BROWSER_REQUEST_METHOD = "browser.request";
 /** The gateway's own screencast socket (OpenClaw 2026.10.6 and later). */
 export const NATIVE_STREAM_PATH = "/browser/screencast";
 
+/**
+ * A refusal that says the tab is no longer the pane's: closed or another bot's, or no longer
+ * this task's (the plugin forgot it, or the task's session or the browser was replaced, #1737).
+ */
+const tabGone = (reason: string | null) =>
+  reason === "tab_not_in_bots_browser" || reason === "tab_not_in_task";
+
 // Bounds ---------------------------------------------------------------------------------------
 
 // The limits the state's schema reads live in `computer-limits.ts`, so `state-bounds.ts` can read
@@ -1419,10 +1426,10 @@ export class ComputerViews {
       const why = refusal(error);
       this.endView(
         live,
-        why.reason === "tab_not_in_bots_browser" ? "tab-closed" : "failed",
-        why.reason === "tab_not_in_bots_browser" ? null : why.message,
+        tabGone(why.reason) ? "tab-closed" : "failed",
+        tabGone(why.reason) ? null : why.message,
       );
-      if (why.reason === "tab_not_in_bots_browser") void this.readTabs(viewer);
+      if (tabGone(why.reason)) void this.readTabs(viewer);
       return;
     }
     const wsPath = str(answer?.wsPath);
@@ -1768,7 +1775,7 @@ export class ComputerViews {
       }
     } catch (error) {
       const why = refusal(error);
-      if (why.reason === "tab_not_in_bots_browser") {
+      if (tabGone(why.reason)) {
         if (useView && live.view === useView) this.endView(live, "tab-closed", null);
         if (lease && live.lease === lease) this.leaseEnded(live, null);
         void this.readTabs(live.viewer);
@@ -1871,7 +1878,7 @@ export class ComputerViews {
         void this.readTabs(viewer);
       } else if (why.reason === "control_request_ended")
         this.patchControl(viewer, { status: "none" });
-      else if (why.reason === "tab_not_in_bots_browser") {
+      else if (tabGone(why.reason)) {
         this.patchControl(viewer, { status: "none" });
         if (live.view) this.endView(live, "tab-closed", null);
         void this.readTabs(viewer);
@@ -2226,7 +2233,7 @@ export class ComputerViews {
       // Retired as a reply is: a Check from before the viewer left, or from a state since
       // replaced (a later hand-back), ends nothing.
       if (!current()) return;
-      if (refusal(error).reason === "tab_not_in_bots_browser") this.leaseEnded(live, null);
+      if (tabGone(refusal(error).reason)) this.leaseEnded(live, null);
       // Otherwise nothing is established: the line stays as it is.
     }
   }

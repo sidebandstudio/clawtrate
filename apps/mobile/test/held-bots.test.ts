@@ -143,14 +143,17 @@ afterEach(async () => {
  * `users.prefs` does, or none for this connection (`identity: false`, a shared token). `id` is the
  * identity it names, which a test changes to stand in for another gateway at the same address.
  */
-function prefsGateway(options: { prefs?: unknown; identity?: boolean } = {}) {
+function prefsGateway(options: { prefs?: unknown; identity?: boolean; extras?: string[] } = {}) {
   const gateway = grantingGateway();
   const id = { value: "gateway-a" };
   gateway.handlers["gateway.identity.get"] = () => ({ deviceId: id.value });
   gateway.handlers["agents.list"] = () => ({
     defaultId: "main",
+    mainKey: "main",
+    scope: "per-sender",
     agents: [
       { id: "main", identity: { name: "Juniper" } },
+      ...(options.extras ?? []).map((id) => ({ id })),
       { id: "otto", identity: { name: "Otto" } },
       { id: "pip", identity: { name: "Pip" } },
     ],
@@ -219,7 +222,7 @@ function changedElsewhere(made: ReturnType<typeof prefsGateway>, prefs: unknown)
 
 /** A phone paired with write (or only read), its bots listed and the gateway named. */
 async function phone(
-  options: { prefs?: unknown; identity?: boolean; read?: boolean } = {},
+  options: { prefs?: unknown; identity?: boolean; read?: boolean; extras?: string[] } = {},
 ): Promise<ReturnType<typeof prefsGateway> & { client: ClawtrateClient }> {
   const made = prefsGateway(options);
   const { client } = await openTask({
@@ -414,7 +417,12 @@ describe("pinning and hiding a bot on Home, on a connection that writes", () => 
     const writable = await phone();
     const readOnly = await phone({ read: true });
     const onBar = await draw(writable.client, undefined, DUO_FOLDED);
-    expect(barIds(onBar)).toEqual(["settings-button", "new-bot-open", "search-button"]);
+    expect(barIds(onBar)).toEqual([
+      "settings-button",
+      "home-sort",
+      "new-bot-open",
+      "search-button",
+    ]);
     expect(has(onBar, "new-bot-open")).toBe(false);
     expect(barIds(await draw(readOnly.client, undefined, DUO_FOLDED))).toEqual([
       "settings-button",
@@ -748,6 +756,141 @@ describe("moving bots on Home", () => {
     },
   );
 
+  const editOrder = async (drawn: Drawn) => {
+    await press(one(drawn, "home-sort"));
+    const sheet = native.sheets.at(-1)!;
+    await choose(sheet, "Edit order");
+    return sheet;
+  };
+  const adjust = (drawn: Drawn, id: string, actionName: "increment" | "decrement") =>
+    act(async () =>
+      one(drawn, `order-handle-${id}`).props.onAccessibilityAction({ nativeEvent: { actionName } }),
+    );
+
+  it("F-417: Home's Sort opens Edit order and Done keeps the handle's move alongside another device's change", async () => {
+    const made = await phone({ prefs: { order: ["otto", "pip"] } });
+    const drawn = await draw(made.client);
+    await editOrder(drawn);
+    await adjust(drawn, "pip", "decrement");
+    expect(prefsSet(made)).toHaveLength(0);
+    const set = made.gateway.handlers["users.prefs.set"]!;
+    made.gateway.handlers["users.prefs.set"] = (params) => {
+      made.gateway.handlers["users.prefs.set"] = set;
+      made.kept.prefs = { order: ["otto", "pip"], hidden: ["main"], rev: 1 };
+      return set(params);
+    };
+    await press(one(drawn, "order-done"));
+    await settle(() => made.client.state.sidebar?.prefs?.rev === 2);
+    expect(where(drawn).rows).toEqual(["pip", "otto"]);
+    expect(made.kept.prefs).toMatchObject({ order: ["pip", "otto"], hidden: ["main"], rev: 2 });
+    expect(prefsSet(made)).toHaveLength(2);
+  });
+
+  it("F-417: an edited section stays intact when another device pins one of its bots before Done", async () => {
+    const made = await phone({
+      prefs: { sections: [{ name: "Planning", bots: ["pip", "otto"] }] },
+    });
+    const drawn = await draw(made.client);
+    await editOrder(drawn);
+    await adjust(drawn, "pip", "decrement");
+    const remote = {
+      sections: [{ name: "Planning", bots: ["otto", "pip"] }],
+      pins: ["pip"],
+      rev: 1,
+    };
+    changedElsewhere(made, remote);
+    await settle(() => made.client.state.sidebar?.prefs?.pins.includes("pip") === true);
+    await press(one(drawn, "order-done"));
+    await settle(() => has(drawn, "task-notice-text"));
+    expect(textOf(one(drawn, "task-notice-text"))).toContain(W.changed);
+    expect(made.kept.prefs).toEqual(remote);
+    expect(prefsSet(made)).toEqual([]);
+  });
+
+  it("F-417: Cancel discards a draft and device-only Done keeps the new order for the next launch", async () => {
+    const made = await phone({ identity: false });
+    const store = settings();
+    const local = createArrangements(store);
+    const drawn = await draw(made.client, local);
+    expect((await editOrder(drawn)).options.message).toBe("This device only");
+    await adjust(drawn, "otto", "increment");
+    await press(button(drawn, "Cancel"));
+    expect(where(drawn).rows).toEqual(["otto", "pip"]);
+    expect(local.get("gateway-a")).toBeNull();
+    await editOrder(drawn);
+    await adjust(drawn, "otto", "increment");
+    await press(one(drawn, "order-done"));
+    const relaunched = await draw(made.client, createArrangements(store));
+    expect(where(relaunched).rows).toEqual(["pip", "otto"]);
+    expect(prefsSet(made)).toEqual([]);
+  });
+
+  it.each(["order", "pins"] as const)(
+    "F-417: Done keeps a live bot outside the phone's 32-bot roster in its saved %s slot",
+    async (field) => {
+      const made = await phone({
+        extras: Array.from({ length: 31 }, (_, i) => `extra-${i}`),
+        prefs: { [field]: ["otto", "extra-0", "pip"] },
+      });
+      expect(made.client.state.bots).toHaveLength(32);
+      expect(made.client.state.bots.some((bot) => bot.id === "extra-0")).toBe(false);
+      const drawn = await draw(made.client);
+      await editOrder(drawn);
+      await adjust(drawn, "pip", "decrement");
+      await press(one(drawn, "order-done"));
+      await settle(
+        () => made.client.state.sidebar?.prefs?.rev === 1 || has(drawn, "task-notice-text"),
+      );
+      expect(prefsSet(made)).toHaveLength(1);
+      expect(made.client.state.sidebar?.prefs?.[field].slice(0, 3)).toEqual([
+        "pip",
+        "extra-0",
+        "otto",
+      ]);
+    },
+  );
+
+  it("F-417: a handle drops a vanished bot from the order and keeps an unrelated order added during a conflict", async () => {
+    const extras: string[] = [];
+    const made = await phone({ prefs: { order: ["otto", "gone", "pip"] }, extras });
+    const drawn = await draw(made.client);
+    await editOrder(drawn);
+    await adjust(drawn, "otto", "increment");
+    // A bot newly listed on the other device was never shown as gone here.
+    const set = made.gateway.handlers["users.prefs.set"]!;
+    made.gateway.handlers["users.prefs.set"] = (params) => {
+      made.gateway.handlers["users.prefs.set"] = set;
+      extras.push("new");
+      made.kept.prefs = { order: ["otto", "gone", "pip", "new"], rev: 1 };
+      return set(params);
+    };
+    await press(one(drawn, "order-done"));
+    await settle(() => made.client.state.sidebar?.prefs?.rev === 2);
+    expect(made.kept.prefs).toMatchObject({ order: ["pip", "otto", "new"] });
+  });
+
+  it.each(["order", "pins"] as const)(
+    "F-417: a retry preserves the %s slot of a bot restored on another device",
+    async (field) => {
+      const extras: string[] = [];
+      const made = await phone({ prefs: { [field]: ["otto", "gone", "pip"] }, extras });
+      const drawn = await draw(made.client);
+      await editOrder(drawn);
+      await adjust(drawn, "pip", "decrement");
+      const set = made.gateway.handlers["users.prefs.set"]!;
+      made.gateway.handlers["users.prefs.set"] = (params) => {
+        made.gateway.handlers["users.prefs.set"] = set;
+        extras.push("gone");
+        made.kept.prefs = { [field]: ["gone", "otto", "pip"], rev: 1 };
+        return set(params);
+      };
+      await press(one(drawn, "order-done"));
+      await settle(() => made.client.state.sidebar?.prefs?.rev === 2);
+      expect(prefsSet(made)).toHaveLength(2);
+      expect(made.kept.prefs).toMatchObject({ [field]: ["gone", "pip", "otto"] });
+    },
+  );
+
   it("F-624: a VoiceOver move retries a conflict without losing another device's changes", async () => {
     const made = await phone({ prefs: { pins: [], sections: [], hidden: [], order: [] } });
     const set = made.gateway.handlers["users.prefs.set"]!;
@@ -780,6 +923,7 @@ describe("moving bots on Home", () => {
     });
     const drawn = await draw(made.client);
     expect(where(drawn).rows).toEqual(["pip", "otto"]);
+    expect(has(drawn, "home-sort")).toBe(false);
     expect((await hold(drawn, "bot-pip"))!.options.options).toEqual(["Profile", "Cancel"]);
     expect(one(drawn, "bot-pip").props.accessibilityActions).toEqual([
       { name: "profile", label: "Profile" },

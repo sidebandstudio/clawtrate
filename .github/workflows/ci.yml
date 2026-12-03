@@ -351,17 +351,19 @@ jobs:
       - run: pnpm package:mac
 
   # Every screenshot test, in the pinned Linux image (visual/linux/), against
-  # visual/baselines/linux/, split by test across three runners. This is the screenshot gate;
+  # visual/baselines/linux/, split by test across four runners. This is the screenshot gate;
   # the macos job runs the small macOS set.
   visual-linux:
     needs: changes
     if: needs.changes.outputs.visual == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Four shards and 40 minutes: with three, the first passed 30 minutes as behaviour specs were
+    # added to it and was cancelled at the limit, on a run whose other shards took 19 and 26.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
       - run: docker build -t clawtrate-visual visual/linux
@@ -372,7 +374,7 @@ jobs:
           restore-keys: visual-linux-pnpm-
       # The github reporter puts each runner's summary on the run's page, naming each test that
       # passed only on its retry, so a flaky check is seen without opening three logs.
-      - run: bash visual/linux/run.sh --shard=${{ matrix.shard }}/3 --reporter=list,github
+      - run: bash visual/linux/run.sh --shard=${{ matrix.shard }}/4 --reporter=list,github
         env:
           CLAWTRATE_VISUAL_IMAGE: clawtrate-visual
           CLAWTRATE_VISUAL_STORE: ${{ runner.temp }}/pnpm-store
@@ -386,7 +388,7 @@ jobs:
           retention-days: 3
 
   # One check for branch protection to require. A matrix job its `if` skips reports one check
-  # named `visual-linux`, not the three shards' names, so requiring the shards would leave a
+  # named `visual-linux`, not the shards' names, so requiring the shards would leave a
   # pull request that skips them waiting. This passes when every shard passed, or when the
   # changes job succeeded and chose to skip them; a failed changes job skips them too, and fails.
   visual:
@@ -472,6 +474,10 @@ jobs:
       # test's own process and on a child of its own that exits when asked. No other PID is read.
       - name: Check the development gateway's Windows process lookup
         run: pnpm exec vitest run ./tools/dev-gateway/test/windows-native-identity.test.ts --reporter=verbose
+      # Skipped elsewhere: the update folders made by Windows PowerShell in a temporary folder of the
+      # test's own, a file downloaded into them, and each one's access list read back.
+      - name: Check the update folders' access lists on Windows
+        run: pnpm exec vitest run ./apps/desktop/test/update/windows-download-acl.test.ts --reporter=verbose
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - run: node -e "require('electron')"
         working-directory: apps/desktop
