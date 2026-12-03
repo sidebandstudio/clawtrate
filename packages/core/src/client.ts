@@ -541,10 +541,12 @@ import {
   earlierSelector,
   findHistoryItem,
   fitsTranscript,
-  fromRunStart,
+  fromRow,
   joinEarlier,
   MAX_EARLIER_PAGES,
   runCutAtStart,
+  runStartIndex,
+  textRows,
 } from "./earlier-history.ts";
 
 export { MAX_EARLIER_PAGES };
@@ -8891,6 +8893,7 @@ export class ClawtrateClient {
       }),
       itemId,
       this.historyReads.get(key)?.joined === true,
+      textRows(this.state.transcripts[key]?.items.find((item) => item.id === itemId)),
     );
   }
 
@@ -8936,16 +8939,19 @@ export class ClawtrateClient {
     current: () => boolean,
   ): Promise<{ history: RawRecord | null; startsInRun: boolean; joined: boolean }> {
     const page = asRecord(await this.readHistoryPage(key));
-    if (!page || runCutAtStart(page.messages) === null)
-      return { history: page, startsInRun: false, joined: false };
+    const target = page ? runCutAtStart(page.messages) : null;
+    if (!page || target === null) return { history: page, startsInRun: false, joined: false };
+    // Where the run starts once the rows hold its own start (`runStartIndex`): never just the
+    // first person's row met, which can be a steer into it.
+    const startIn = (rows: RawRecord) =>
+      runStartIndex(rows.messages, target, earlierSelector(rows) === null);
     let joined = page;
-    for (
-      let read = 0;
-      read < MAX_EARLIER_PAGES && runCutAtStart(joined.messages) !== null;
-      read++
-    ) {
+    let asked = "";
+    for (let read = 0; read < MAX_EARLIER_PAGES && startIn(joined) === null; read++) {
       const before = earlierSelector(joined);
-      if (!before || !current()) break;
+      // A page that names the same cursor or offset again would be read again: stop.
+      if (!before || !current() || JSON.stringify(before) === asked) break;
+      asked = JSON.stringify(before);
       let earlier: RawRecord | null;
       try {
         earlier = asRecord(await this.readHistoryPage(key, before));
@@ -8957,19 +8963,14 @@ export class ClawtrateClient {
       if (!next) break;
       joined = next;
     }
-    const unread = runCutAtStart(joined.messages) !== null && earlierSelector(joined) !== null;
+    const at = joined === page ? null : startIn(joined);
+    const shown = at === null ? null : fromRow(joined, at);
     const mapping = {
       gatewayEvents: this.writesEvents(),
       skillNotesMarked: this.marksSkillNotes(),
     };
-    if (joined !== page && !unread && fitsTranscript(joined.messages, mapping))
-      return { history: joined, startsInRun: false, joined: true };
-    // Reading on stopped for an older run, after the start of the run the page begins in was read:
-    // that start is kept, without the older run's rows above it.
-    const target = runCutAtStart(page.messages);
-    const recovered = target === null || joined === page ? null : fromRunStart(joined, target);
-    if (recovered && recovered !== joined && fitsTranscript(recovered.messages, mapping))
-      return { history: recovered, startsInRun: false, joined: true };
+    if (shown && fitsTranscript(shown.messages, mapping))
+      return { history: shown, startsInRun: false, joined: true };
     return { history: page, startsInRun: earlierSelector(page) !== null, joined: false };
   }
 

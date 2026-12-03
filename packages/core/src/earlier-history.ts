@@ -8,7 +8,9 @@
 // `{cursor: olderCursor}` and `{offset: nextOffset}` with the rows just before the page. A page
 // read by cursor carries no `hasMore`: an `olderCursor` on it says that there are rows before it.
 
-import { asRecord, mapHistory, type RawRecord } from "./mapping.ts";
+import { asRecord, interSessionStart, mapHistory, type RawRecord } from "./mapping.ts";
+import type { TranscriptItem } from "./types.ts";
+import { rowIdempotencyKey } from "./update-notice.ts";
 import {
   MAX_HISTORY_ATTACHMENTS,
   MAX_HISTORY_BLOCKS,
@@ -31,34 +33,50 @@ const text = (value: unknown) => (typeof value === "string" && value ? value : n
  */
 export function runCutAtStart(messages: unknown): string | null {
   const first = asRecord(Array.isArray(messages) ? messages[0] : null);
-  if (!first || first.role === "user") return null;
-  return text(meta(first).runId) ?? text(asRecord(first.openclawAbort)?.runId);
+  if (!first || first.role === "user" || interSessionStart(first) !== null) return null;
+  return runOf(first);
+}
+
+/** The run a row is of: `__openclaw.runId`, or the aborted-partial row's `openclawAbort.runId`. */
+function runOf(row: unknown): string | null {
+  const record = asRecord(row);
+  return record ? (text(meta(record).runId) ?? text(asRecord(record.openclawAbort)?.runId)) : null;
 }
 
 /**
- * The rows from where the run `runId` starts, when they hold that start: from the last row at or
- * above that run's first row where what is shown can begin (`runCutAtStart`), leaving out the rows
- * of an older run above it, whose own start wasn't read. Null when no such row is among them. Rows
- * left out leave no word on what is before: `hasMore` stays, and no cursor or offset does.
+ * Where the run `runId` starts among the rows, once they hold its own start; null while they
+ * don't. Its start is, nearest above its first row: the row keyed to it (`<run>:user` or the run's
+ * id, a person's message or one from another session), or the row after an older run's last row.
+ * A person's row keyed to anything else is a steer or a message of another run, never its start.
+ * Rows that reach the transcript's start (`complete`) hold it at their first row.
  */
-export function fromRunStart(page: RawRecord, runId: string): RawRecord | null {
-  const rows = Array.isArray(page.messages) ? page.messages : [];
-  const runOf = (row: unknown) => {
-    const record = asRecord(row);
-    return record
-      ? (text(meta(record).runId) ?? text(asRecord(record.openclawAbort)?.runId))
-      : null;
-  };
+export function runStartIndex(messages: unknown, runId: string, complete: boolean): number | null {
+  const rows = Array.isArray(messages) ? messages : [];
   const first = rows.findIndex((row) => runOf(row) === runId);
+  if (first < 0) return null;
   for (let at = first - 1; at >= 0; at--) {
-    if (runCutAtStart(rows.slice(at)) !== null) continue;
-    if (at === 0) return page;
-    const trimmed: RawRecord = { ...page, messages: rows.slice(at), hasMore: true };
-    delete trimmed.olderCursor;
-    delete trimmed.nextOffset;
-    return trimmed;
+    const row = asRecord(rows[at]);
+    if (!row) continue;
+    const key = rowIdempotencyKey(row);
+    const keyed = key === runId || key === `${runId}:user`;
+    if (keyed && (row.role === "user" || interSessionStart(row) === runId)) return at;
+    const other = runOf(row);
+    if (other !== null && other !== runId) return at + 1;
   }
-  return null;
+  return complete ? 0 : null;
+}
+
+/**
+ * The rows from `at` on. Rows left out leave no word on what is before them: `hasMore` stays, and
+ * no cursor or offset does, since those pointed above rows no longer shown.
+ */
+export function fromRow(page: RawRecord, at: number): RawRecord {
+  if (at <= 0) return page;
+  const rows = Array.isArray(page.messages) ? page.messages : [];
+  const trimmed: RawRecord = { ...page, messages: rows.slice(at), hasMore: true };
+  delete trimmed.olderCursor;
+  delete trimmed.nextOffset;
+  return trimmed;
 }
 
 /** How to ask for the rows just before a page, or null when it says it has none. */
@@ -90,6 +108,9 @@ export function joinEarlier(
   const after = Array.isArray(later.messages) ? later.messages : [];
   if (rows.length === 0 || earlier.windowReset === true) return null;
   if (byOffset && earlier.totalMessages !== later.totalMessages) return null;
+  // Rows of another session under the same task, after a reset, are another transcript.
+  if (text(earlier.sessionId) && text(later.sessionId) && earlier.sessionId !== later.sessionId)
+    return null;
   const held = new Set(after.flatMap((row) => text(meta(asRecord(row) ?? {}).id) ?? []));
   const before = rows.filter((row) => {
     const id = text(meta(asRecord(row) ?? {}).id);
@@ -129,29 +150,49 @@ export function fitsTranscript(
 }
 
 /**
- * The item a whole read finds for an item shown, by its id. `historyItemId` is `<row id>:<index in
- * the page>`, and a page joined with the rows before it moves every index, so an item with the
- * same id is it, and otherwise the one item whose gateway row id is the same, when only one is.
- * An id with no row id of the gateway's (`row-<n>`) is only ever itself.
+ * The gateway's row ids of the text an item shows: its own message's (`messageId`) and each text
+ * block's. What a whole read is checked against, wherever the item's first row stands (#1670).
  */
-export function findHistoryItem<T extends { id: string }>(
-  items: readonly T[],
+export function textRows(item: TranscriptItem | undefined): string[] {
+  if (!item) return [];
+  const ids = item.blocks.flatMap((block) =>
+    block.kind === "text" && block.messageId ? [block.messageId] : [],
+  );
+  return item.messageId ? [item.messageId, ...ids] : ids;
+}
+
+/**
+ * The item a whole read finds for an item shown, by its id. `historyItemId` is `<row id>:<index in
+ * the page>`, and a page joined with the rows before it moves every index.
+ * - Rows not joined: the item with the same id is it.
+ * - Otherwise the one item whose first row is the shown item's first row (its gateway row id),
+ *   when only one is; an id with no row id of the gateway's (`row-<n>`) is only its place, which
+ *   names another row once joined.
+ * - Otherwise, once joined, the one item that holds a row of the text the shown item shows
+ *   (`textRows`): an item whose first row is on an earlier page begins elsewhere in a read of the
+ *   latest rows, and it is the text being read whole that has to be found.
+ */
+export function findHistoryItem(
+  items: readonly TranscriptItem[],
   id: string,
   /** The rows shown were joined with rows read before their page: indexes differ between reads. */
   joined = false,
-): T | null {
-  const row = (each: string) => {
+  /** The shown item's text rows (`textRows`). */
+  rows: readonly string[] = [],
+): TranscriptItem | null {
+  if (!joined) {
+    const exact = items.find((item) => item.id === id);
+    if (exact) return exact;
+  }
+  const head = (each: string) => {
     const at = each.lastIndexOf(":");
-    const head = at < 0 ? each : each.slice(0, at);
-    return /^row-\d+$/.test(head) ? null : head;
+    const part = at < 0 ? each : each.slice(0, at);
+    return /^row-\d+$/.test(part) ? null : part;
   };
-  const wanted = row(id);
-  // An id with no row id of the gateway's is only its place in the page: once the rows shown were
-  // joined with earlier ones, that place names another row in a read of the latest rows.
-  if (wanted === null && joined) return null;
-  const exact = items.find((item) => item.id === id);
-  if (exact) return exact;
-  if (wanted === null) return null;
-  const same = items.filter((item) => row(item.id) === wanted);
-  return same.length === 1 ? same[0]! : null;
+  const wanted = head(id);
+  const same = wanted === null ? [] : items.filter((item) => head(item.id) === wanted);
+  if (same.length === 1) return same[0]!;
+  if (!joined || rows.length === 0 || same.length > 1) return null;
+  const holding = items.filter((item) => textRows(item).some((row) => rows.includes(row)));
+  return holding.length === 1 ? holding[0]! : null;
 }
