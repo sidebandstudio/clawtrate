@@ -367,6 +367,7 @@ export function mapSessionRow(row: RawRecord, names: TaskTitleNames = {}): Task 
   const botId = rowBotOf(key, row);
   if (!botId) return null;
   const channel = externalChannelOf(row);
+  const lastInteractionAt = num(row.lastInteractionAt);
   const model = str(row.model);
   const provider = str(row.modelProvider);
   const modelRef = model && provider ? `${provider}/${model}` : null;
@@ -377,6 +378,7 @@ export function mapSessionRow(row: RawRecord, names: TaskTitleNames = {}): Task 
     title: channel ? channelChatTitle(row, channel) : taskTitle(row, key, names),
     preview: plainPreview(str(row.lastMessagePreview)),
     updatedAt: num(row.updatedAt) ?? num(row.lastActivityAt) ?? num(row.createdAt),
+    ...(lastInteractionAt !== null ? { lastInteractionAt } : {}),
     status: taskStatus(row),
     ...settingUpOf(row),
     unread: row.unread === true,
