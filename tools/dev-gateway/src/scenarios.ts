@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import type { ReplyStep } from "./scripts.ts";
 import { MESSAGING_PAIR, messagingPartner, SEED_BOTS } from "./seed-data.ts";
 import { CODING_AGENT_SERVER } from "./coding-agent-mcp.ts";
+import { T3_CODE_SERVER, T3_MISSING_THREAD, T3_THREADS } from "./t3-code-mcp.ts";
 import { PICTURE_PATH } from "./seed-files.ts";
 import {
   ATTACH_CODE,
@@ -138,6 +139,10 @@ const tool = (name: string, args: Record<string, unknown>): ReplyStep => ({
 });
 const mcp = (name: string, args: Record<string, unknown>) =>
   tool(`${CODING_AGENT_SERVER}__${name}`, args);
+/** T3 Code's send tool on the stand-in (`--with-t3-code`), as the gateway names it. */
+export const T3_SEND_TOOL = `${T3_CODE_SERVER}__t3_thread_send`;
+/** What `#t3-send` and `#t3-refused` ask the thread to do. */
+export const T3_SEND_MESSAGE = "Add a dark mode toggle to the settings page.";
 
 /**
  * The latest result of a tool, parsed as JSON. Some tools put a summary
@@ -370,7 +375,7 @@ export const INSTRUCTION_LINE = "Always answer in one short paragraph.";
  */
 const lineArg = (after: string) => {
   const rest = after.match(/^[ \t]+([^\r\n]+)/)?.[1] ?? "";
-  const next = [...rest.matchAll(/(?:^|\s)#([a-z][a-z-]*)/g)].find((m) => BY_NAME.has(m[1]!));
+  const next = [...rest.matchAll(DIRECTIVE)].find((m) => knownName(m[1]!) !== null);
   return (next ? rest.slice(0, next.index) : rest).trim() || null;
 };
 
@@ -1718,6 +1723,38 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
+    name: "t3-send",
+    phrase: "hand this to the t3 code thread",
+    bots: "any bot, on an instance started with `--with-t3-code`",
+    summary: `Sends work to a seeded T3 Code thread with the stand-in's \`t3_thread_send\` (mode \`queue\`); the result carries T3 Code's fields and a link on the reserved \`.example\` domain.`,
+    steps: () => [
+      think("This is a coding change. I will send it to the T3 Code thread."),
+      tool(T3_SEND_TOOL, { threadId: T3_THREADS[0], message: T3_SEND_MESSAGE, mode: "queue" }),
+      (ctx) => {
+        const result = lastResult(ctx, T3_SEND_TOOL);
+        return [
+          say(
+            `T3 Code took it (${String(result?.delivery ?? "no delivery")}): ${String(result?.link ?? "no link returned")}`,
+          ),
+        ];
+      },
+    ],
+  },
+  {
+    name: "t3-refused",
+    phrase: "hand this to a t3 code thread that is gone",
+    bots: "any bot, on an instance started with `--with-t3-code`",
+    summary:
+      "Sends work to a T3 Code thread the stand-in does not hold; T3 Code's failure (`thread_not_found`) comes back as an error result, and nothing is sent again.",
+    steps: () => [
+      tool(T3_SEND_TOOL, { threadId: T3_MISSING_THREAD, message: T3_SEND_MESSAGE, mode: "queue" }),
+      (ctx) => {
+        const result = lastResult(ctx, T3_SEND_TOOL);
+        return [say(`T3 Code refused it (${String(result?.code ?? "no code")}).`)];
+      },
+    ],
+  },
+  {
     name: "model-error",
     phrase: "fail with a model error",
     summary: "The model request fails, so the run ends in an error.",
@@ -1762,6 +1799,28 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
+    name: "browse-sign-in",
+    phrase: "sign in to the scripted account",
+    summary:
+      "Opens the scripted account's sign-in in a new tab of the bot's own browser; the page keeps that browser signed in.",
+    bots: "a bot with a browser of its own",
+    steps: () => [
+      browserCall((origin) => ({ action: "open", url: `${origin}${PAGES}account/sign-in` })),
+      afterBrowser("Signed in to the scripted account."),
+    ],
+  },
+  {
+    name: "browse-account",
+    phrase: "open the scripted account",
+    summary:
+      "Opens the scripted account page in a new tab of the bot's own browser; its title says whether that browser is signed in.",
+    bots: "a bot with a browser of its own",
+    steps: () => [
+      browserCall((origin) => ({ action: "open", url: `${origin}${PAGES}account` })),
+      afterBrowser("Opened the scripted account."),
+    ],
+  },
+  {
     name: "browse-outside",
     phrase: "open an outside address",
     summary: `Navigates to ${OUTSIDE_ADDRESS}, then to another loopback port (${OTHER_LOOPBACK}), and reads what the tab shows; both are refused.`,
@@ -1798,6 +1857,18 @@ export const SCENARIOS: Scenario[] = [
 ];
 
 const BY_NAME = new Map(SCENARIOS.map((scenario) => [scenario.name, scenario]));
+/** A `#` word that may be a directive: letters, digits and hyphens, after a space or at the start. */
+const DIRECTIVE = /(?:^|\s)#([a-z][a-z0-9-]*)/g;
+
+/**
+ * The scenario a `#` word names: the whole word (`#t3-send`), or else, as before a name could hold
+ * digits, the letters and hyphens it starts with (`#steps2` is `#steps`). Null for neither.
+ */
+function knownName(word: string): string | null {
+  if (BY_NAME.has(word)) return word;
+  const letters = /^[a-z][a-z-]*/.exec(word)?.[0];
+  return letters && BY_NAME.has(letters) ? letters : null;
+}
 const BY_PHRASE = [...SCENARIOS].sort((a, b) => b.phrase.length - a.phrase.length);
 
 export type Selection = {
@@ -1813,15 +1884,18 @@ export type Selection = {
  */
 export function selectScenarios(prompt: string): Selection[] {
   const selected: Selection[] = [];
-  for (const match of prompt.matchAll(/(?:^|\s)#([a-z][a-z-]*)(?:\s+(\d+))?/g)) {
-    const scenario = BY_NAME.get(match[1]!);
-    if (!scenario) continue;
-    const raw = match[2] === undefined ? (scenario.defaultArg ?? 0) : Number(match[2]);
+  for (const match of prompt.matchAll(DIRECTIVE)) {
+    const name = knownName(match[1]!);
+    if (!name) continue;
+    const scenario = BY_NAME.get(name)!;
+    const at = match.index + match[0].indexOf("#") + 1 + name.length;
+    // A number directly after the name, past a space.
+    const number = /^\s+(\d+)/.exec(prompt.slice(at))?.[1];
+    const raw = number === undefined ? (scenario.defaultArg ?? 0) : Number(number);
     const arg = Math.min(
       scenario.maxArg ?? raw,
       Math.max(scenario.defaultArg === undefined ? 0 : 1, raw),
     );
-    const at = match.index + match[0].indexOf("#") + 1 + match[1]!.length;
     selected.push({ scenario, arg, rest: prompt.slice(at) });
   }
   if (selected.length > 0) return selected;

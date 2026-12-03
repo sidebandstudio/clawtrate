@@ -12,4 +12,5 @@
     - paragraph: Start and check failed. Clawtrate couldn't confirm the new gateway was running on its chosen port. Clawtrate kept the gateway files in the clawtrate profile and its app data.
   - group: Show details
   - button "Try again"
+  - button "Get help"
   - paragraph: Setting up OpenClaw

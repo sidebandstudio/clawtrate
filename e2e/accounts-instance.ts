@@ -1,6 +1,6 @@
 // The accounts instance, for accounts.spec.ts, machines.spec.ts, check-ins.spec.ts,
 // model-refresh.spec.ts, not-run.spec.ts, settings-models.spec.ts, settings-restart.spec.ts,
-// all-settings.spec.ts and task-model.spec.ts:
+// all-settings.spec.ts, task-model.spec.ts and t3-connect.spec.ts:
 // unseeded, with the scripted
 // provider accounts and sign-ins (docs/design/bots.md), so nothing they create reaches the
 // seeded instance's checks, and a paired machine (`--with-node`) for Settings, Machines and
@@ -46,6 +46,9 @@ function start(): void {
       "--with-accounts",
       "--with-plugin",
       "clawtrate-dev-signin",
+      // Edit picture saves through the bots plugin (F-037).
+      "--with-plugin",
+      "clawtrate-bots",
       "--with-node",
       "--no-seed",
     ),

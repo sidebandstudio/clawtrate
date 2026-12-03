@@ -7,7 +7,7 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import type { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openInstance, openOperator } from "../tools/dev-gateway/src/cli.ts";
@@ -348,6 +348,45 @@ test("F-276: deleting with the folder ticked moves the workspace folder away, as
   expect(existsSync(folder)).toBe(false);
   await expect(botRow(name)).toHaveCount(0);
   await dialog.getByRole("button", { name: "Close" }).last().click();
+});
+
+test("#1648: a bot deleted while its turn runs: the turn is stopped first, then the bot is deleted", async () => {
+  const name = `Wren ${STAMP}`;
+  const botId = await ownBot(name, workspace("wren"));
+  const key = `agent:${botId}:main`;
+  await admin.request("chat.send", {
+    sessionKey: key,
+    message: "#slow 60",
+    idempotencyKey: `e2e-delete-busy-${STAMP}`,
+  });
+  const running = async () => {
+    const listed = await admin.request<{ sessions?: Array<Record<string, unknown>> }>(
+      "sessions.list",
+      { agentId: botId, limit: 100 },
+    );
+    return (listed.sessions ?? []).some(
+      (row) => row.hasActiveRun === true || row.status === "running" || row.status === "queued",
+    );
+  };
+  await expect.poll(running, { timeout: 30_000 }).toBe(true);
+  const log = join(openInstance(INSTANCE).runDir, "gateway.log");
+  const before = readFileSync(log, "utf8").length;
+  const dialog = await openDelete(name);
+  await dialog.getByTestId("delete-type").fill(name);
+  await dialog.getByRole("button", { name: `Delete ${name}` }).click();
+  await expect(dialog.getByRole("heading", { name: `${name} was deleted` })).toBeVisible({
+    timeout: 60_000,
+  });
+  expect(await listsBot(botId)).toBe(false);
+  made.delete(botId);
+  // What the gateway logged since the press: the bot's turn was stopped, then the bot deleted.
+  const since = readFileSync(log, "utf8").slice(before);
+  const abort = since.indexOf("chat.abort");
+  const remove = since.indexOf("agents.delete");
+  expect(abort).toBeGreaterThanOrEqual(0);
+  expect(remove).toBeGreaterThan(abort);
+  await dialog.getByRole("button", { name: "Close" }).last().click();
+  await expect(dialog).toHaveCount(0);
 });
 
 test("F-464: a workspace folder another bot uses can't be removed, and stays readable by that bot", async () => {

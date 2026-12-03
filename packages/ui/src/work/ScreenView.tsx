@@ -48,7 +48,8 @@ export type ScreenViewProps = {
   /** What the shown picture is: live, or the last one and its age. */
   age: Picture;
   onClose: () => void;
-  onTake: () => void;
+  /** Take control; absent where it isn't offered (the gateway's own route watches only). */
+  onTake?: (() => void) | undefined;
   onWatch: () => void;
   onCancel: () => void;
   onRelease: (answer: { questionId: string; itemId: string; option: number } | null) => void;
@@ -420,18 +421,21 @@ export function ScreenView(props: ScreenViewProps) {
           </span>
           {!holding && watching && <span className="screen-mode">Watching</span>}
         </div>
-        {!holding && control.status !== "checking" && control.status !== "maybe-held" && (
-          <button
-            type="button"
-            className="button"
-            data-size="sm"
-            data-role="primary"
-            onClick={props.onTake}
-          >
-            <HandIcon />
-            Take control
-          </button>
-        )}
+        {props.onTake &&
+          !holding &&
+          control.status !== "checking" &&
+          control.status !== "maybe-held" && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              data-role="primary"
+              onClick={props.onTake}
+            >
+              <HandIcon />
+              Take control
+            </button>
+          )}
         <button
           type="button"
           className="icon-button"
@@ -532,7 +536,7 @@ function ControlBar(props: ScreenViewProps & { phone: boolean }) {
         <>
           <span>{words.busyLine(name, control.busyReason)}</span>
           <span className="spacer" />
-          {button("Try again", props.onTake, undefined, "primary")}
+          {props.onTake && button("Try again", props.onTake, undefined, "primary")}
         </>,
         "alert",
       );
@@ -566,15 +570,16 @@ function ControlBar(props: ScreenViewProps & { phone: boolean }) {
             <span className="control-gone">{words.outcomeLine(name, control.outcome)}</span>
           )}
           <span className="spacer" />
-          {button(
-            <>
-              <HandIcon />
-              Take control
-            </>,
-            props.onTake,
-            undefined,
-            "primary",
-          )}
+          {props.onTake &&
+            button(
+              <>
+                <HandIcon />
+                Take control
+              </>,
+              props.onTake,
+              undefined,
+              "primary",
+            )}
         </>,
         "alert",
       );
@@ -731,7 +736,7 @@ function ControlBar(props: ScreenViewProps & { phone: boolean }) {
                 : words.otherWindowLine(name)}
           </span>,
         );
-      else if (props.phone)
+      else if (props.phone && props.onTake)
         body = bar(
           undefined,
           button(
