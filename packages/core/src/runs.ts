@@ -3909,6 +3909,7 @@ function mergeSteps(
     // only when the whole reasoning-only sequence agrees at every derived id, including text
     // beyond the display bound. A split, re-anchor or correction takes history in full.
     const sameThought =
+      (runHasAnswer(live) || runHasAnswer(history)) &&
       !history.omittedSteps &&
       !live.omittedSteps &&
       history.steps.length === live.steps.length &&
