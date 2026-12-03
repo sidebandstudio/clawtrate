@@ -21,6 +21,7 @@ import { ChevronIcon } from "../components/icons.tsx";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
 import { Button, Txt } from "../components/ui.tsx";
+import { sameRoutineGateway } from "../navigation.ts";
 import {
   profileConnection,
   profileIssue,
@@ -285,6 +286,16 @@ export function BotProfile({
   const name = clean(bot.name, bot.cut?.includes("name"));
   const label = bot.theme ? clean(bot.theme, bot.cut?.includes("theme")) : null;
   const model = bot.model ? clean(bot.model, bot.cut?.includes("model")) : null;
+  // The unsent picture belongs to this profile visit. A new socket must still confirm
+  // admin access and read the bot list before the editor can send anything.
+  const connection = state.connection;
+  const keepEditor =
+    visible &&
+    detail === null &&
+    sameRoutineGateway(stamp, connection) &&
+    (connection.status === "reconnecting" ||
+      connection.status === "connecting" ||
+      (connection.status === "connected" && connection.canAdmin));
   const identityStamp =
     visible && detail === null && scope !== null && state.connection.canAdmin
       ? botListStamp(state.connection, state.discovery)
@@ -340,7 +351,7 @@ export function BotProfile({
             >
               <View style={{ gap: S["space-2"], alignItems: "flex-start" }}>
                 <ProfileIdentity
-                  key={identityStamp ? scope : null}
+                  key={keepEditor ? JSON.stringify([stamp.target, stamp.gatewayId, bot.id]) : null}
                   bot={bot}
                   name={name}
                   label={label}

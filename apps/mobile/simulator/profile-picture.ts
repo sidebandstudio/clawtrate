@@ -29,6 +29,7 @@ const sha = (value: string | Buffer) => createHash("sha256").update(value).diges
 export async function pictureRelay() {
   const traffic = {
     next: null as "missing" | "config-changed" | "delay-request" | "delay-reply" | null,
+    identityReads: 0,
     requests: [] as RelayFrame[],
     replies: [] as RelayFrame[],
     updates: [] as unknown[],
@@ -39,6 +40,7 @@ export async function pictureRelay() {
   let heldReply: string | undefined;
   const proxy = await relay(env.gateway, {
     async fromPhone(frame) {
+      if (frame.method === "gateway.identity.get") traffic.identityReads++;
       if (frame.method === "agents.update") traffic.updates.push(frame.params);
       if (frame.method !== METHOD || !frame.id) return null;
       traffic.requests.push(frame);

@@ -3956,6 +3956,19 @@ describe("the iOS app", () => {
             await shoot("profile-picture-editor");
             await checkLargeHeader("profile-picture-editor-largest");
             textSize("large");
+            // The choice is still local when the phone loses its original socket.
+            const before = pictures.traffic.identityReads;
+            pictures.drop();
+            await until(
+              "the phone asked for the gateway identity again",
+              async () => pictures.traffic.identityReads > before,
+              120_000,
+            );
+            await steps("profile-picture-reconnected", [
+              waitFor({ id: "profile-edit-save", text: "Save", enabled: true }),
+            ]);
+            expect(pictures.traffic.requests).toHaveLength(0);
+            await shoot("profile-picture-reconnected");
           },
         );
         expect(pictures.traffic.updates).toEqual([]);

@@ -16,6 +16,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import { creaturePng } from "./fixtures/creature-png.ts";
 import type * as Picker from "../src/components/CreaturePicker.tsx";
+import { BotProfile } from "../src/screens/BotProfile.tsx";
 import { ProfileIdentity } from "../src/components/ProfileIdentity.tsx";
 import type * as MobileRuntime from "../src/runtime.ts";
 import { eraseLocalGateway, type ProfilePictureSave } from "../src/runtime.ts";
@@ -30,12 +31,21 @@ vi.mock("react-native", () => ({
   View: "View",
   Text: "Text",
   Modal: "Modal",
+  RefreshControl: "RefreshControl",
   TextInput: "TextInput",
   Pressable: "Pressable",
   ScrollView: "ScrollView",
   useWindowDimensions: () => dimensions,
 }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("../src/components/Top.tsx", () => ({ BackButton: "BackButton" }));
+vi.mock("../src/components/SwipeBack.tsx", () => ({
+  BackLayer: "BackLayer",
+  SwipeBack: "SwipeBack",
+}));
+vi.mock("../src/components/BotJob.tsx", () => ({ BotJob: "BotJob" }));
+vi.mock("../src/screens/Usage.tsx", () => ({ Usage: "Usage" }));
+vi.mock("../src/components/icons.tsx", () => ({ ChevronIcon: "ChevronIcon" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/Creature.tsx", () => ({ Creature: "Creature" }));
 vi.mock("../src/components/CreaturePicker.tsx", async (load) => ({
@@ -57,7 +67,7 @@ afterEach(async () => {
   dimensions.fontScale = 1;
 });
 
-async function profile(avatarUrl: string | null = null) {
+async function profile(avatarUrl: string | null = null, throughScreen = false) {
   const bot: Bot = {
     id: "meadow",
     name: "Meadow",
@@ -80,20 +90,36 @@ async function profile(avatarUrl: string | null = null) {
     profilePictures,
     client: { store: { get: () => state }, refreshProfileBot },
     send,
+    redactExcerpt: (s: string) => s,
     redact: (s: string) => s.replaceAll("sensitive", "•••"),
   });
   capture.mockReset().mockResolvedValue(creaturePng);
+  const otherProfileReads = new Promise<never>(() => {});
   const render = (listed: Bot, admin: boolean, stamp = shown) =>
     createElement(
       ThemeContext.Provider,
       { value: themeFor("dark") },
-      createElement(ProfileIdentity, {
-        key: admin ? listed.id : "readonly",
-        bot: listed,
-        name: listed.name,
-        label: listed.theme,
-        shown: admin ? stamp : null,
-      }),
+      throughScreen
+        ? createElement(BotProfile, {
+            bot: listed,
+            stamp: { target, gatewayId },
+            state,
+            reader: () => otherProfileReads,
+            visible: true,
+            left: 0,
+            preview: null,
+            onBack: vi.fn(),
+            onUsage: vi.fn(),
+            onFiles: vi.fn(),
+            onRoutines: vi.fn(),
+          })
+        : createElement(ProfileIdentity, {
+            key: admin ? listed.id : "readonly",
+            bot: listed,
+            name: listed.name,
+            label: listed.theme,
+            shown: admin ? stamp : null,
+          }),
     );
   await act(async () => {
     view = create(render(bot, true));
@@ -117,6 +143,73 @@ async function profile(avatarUrl: string | null = null) {
       act(async () => view.update(render(listed, admin, stamp))),
   };
 }
+
+it.each(["same picture", "changed picture", "admin lost", "different gateway"] as const)(
+  "F-037: a picture choice survives a profile reconnect and is checked before Save (%s)",
+  async (outcome) => {
+    const ui = await profile(null, true);
+    await ui.press("profile-change-picture");
+    await ui.press("creature-lantern");
+    await ui.press("creature-pink");
+    const oldSave = ui.host("profile-edit-save").props.onPress;
+    const before = ui.state();
+    ui.change({
+      connection: {
+        ...before.connection,
+        status: "reconnecting",
+        gatewayId: null,
+        canAdmin: false,
+      },
+      discovery: { ...before.discovery, botsRead: null },
+    });
+    await ui.show(ui.bot);
+    expect(ui.host("profile-edit-save").props.disabled).toBe(true);
+    await act(async () => oldSave({ nativeEvent: {} }));
+    expect(ui.send).not.toHaveBeenCalled();
+
+    const next = {
+      ...shown,
+      connectedAt: shown.connectedAt + 1,
+      gatewayId: outcome === "different gateway" ? "another" : gatewayId,
+    };
+    const listed =
+      outcome === "changed picture"
+        ? { ...ui.bot, avatarUrl: "https://example.org/new.png" }
+        : ui.bot;
+    ui.change({
+      connection: { ...before.connection, ...next, canAdmin: outcome !== "admin lost" },
+      discovery: { ...before.discovery, botsRead: shown },
+      bots: [listed],
+    });
+    await ui.show(listed);
+    if (outcome === "admin lost" || outcome === "different gateway") {
+      expect(view.root.findAllByProps({ testID: "profile-edit-save" })).toHaveLength(0);
+      ui.change(before);
+      await ui.show(ui.bot);
+      expect(view.root.findAllByProps({ testID: "profile-edit-save" })).toHaveLength(0);
+      expect(ui.send).not.toHaveBeenCalled();
+      return;
+    }
+    expect(ui.host("profile-edit-save").props.disabled).toBe(true);
+    ui.change({ discovery: { ...before.discovery, botsRead: next } });
+    await ui.show(listed);
+    expect(ui.host("creature-pink").props.accessibilityState.checked).toBe(true);
+    await act(async () => oldSave({ nativeEvent: {} }));
+    expect(ui.send).not.toHaveBeenCalled();
+    ui.send.mockResolvedValue({ confirmed: true });
+    await ui.press("profile-edit-save");
+    if (outcome === "changed picture") {
+      expect(ui.send).not.toHaveBeenCalled();
+      expect(ui.host("profile-edit-error").props.children).toContain("The picture changed.");
+    } else {
+      expect(ui.send).toHaveBeenCalledTimes(1);
+      const [cmd] = ui.send.mock.lastCall!;
+      if (cmd.type !== "setBotPicture") throw new Error("Expected a picture save");
+      expect(choiceFromPicture(cmd.avatar)).toMatchObject({ family: "lantern", color: "pink" });
+      expect(cmd.expected).toBeNull();
+    }
+  },
+);
 
 it.each([
   ["F-038", "profile-edit", "Edit profile", "Done"],
