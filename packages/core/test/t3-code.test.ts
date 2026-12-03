@@ -212,10 +212,10 @@ describe("connecting T3 Code", () => {
       "": "empty",
       "   ": "empty",
       "http://code.example.net/mcp": "not-secure",
-      "http://192.168.1.20:3773/mcp": "not-secure",
+      "http://code.lan:3773/mcp": "not-secure",
       "ftp://code.example.net/mcp": "not-an-address",
       "code.example.net/mcp": "not-an-address",
-      "https://person:secret@code.example.net/mcp": "not-an-address",
+      "https://person:secret@code.example.com/mcp": "not-an-address",
       "https://code.example.net/mcp#x": "not-an-address",
       [`https://code.example.net/${"a".repeat(MAX_T3_ADDRESS_CHARS)}`]: "too-long",
     };

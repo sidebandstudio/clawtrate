@@ -18,14 +18,14 @@ describe("T3 Code in Settings", () => {
     expect(gatewaySignInPage("ws://127.0.0.1:18790", "/settings/mcp")).toBe(
       "http://127.0.0.1:18790/settings/mcp",
     );
-    expect(gatewaySignInPage("wss://gateway.example.ts.net", "/openclaw/settings/mcp")).toBe(
-      "https://gateway.example.ts.net/openclaw/settings/mcp",
+    expect(gatewaySignInPage("wss://gateway.example.com", "/openclaw/settings/mcp")).toBe(
+      "https://gateway.example.com/openclaw/settings/mcp",
     );
     // Never T3 Code's address, and none when the gateway serves no page.
-    expect(gatewaySignInPage("wss://gateway.example.ts.net/?token=x#y", "/settings/mcp")).toBe(
-      "https://gateway.example.ts.net/settings/mcp",
+    expect(gatewaySignInPage("wss://gateway.example.com/?token=x#y", "/settings/mcp")).toBe(
+      "https://gateway.example.com/settings/mcp",
     );
-    expect(gatewaySignInPage("wss://gateway.example.ts.net", null)).toBeNull();
+    expect(gatewaySignInPage("wss://gateway.example.com", null)).toBeNull();
     expect(gatewaySignInPage(null, "/settings/mcp")).toBeNull();
     expect(gatewaySignInPage("https://gateway.example.net", "/settings/mcp")).toBeNull();
   });
