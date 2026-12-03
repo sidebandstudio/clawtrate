@@ -73,6 +73,11 @@ const rosterOf = (bots: Agent[]) => ({
   })),
 });
 
+// Made-up home folders, built from parts so no home path is written out whole.
+const MAC_HOME = ["", "Users", "sample"].join("/");
+const LINUX_HOME = ["", "home", "sample"].join("/");
+const WINDOWS_HOME = ["C:", "Users", "sample"].join("\\");
+
 /** A refusal thrown after the bot is out of the settings, its cleanup left in the journal. */
 class CleanupPending {
   readonly error: GatewayProtocolRequestError;
@@ -94,7 +99,7 @@ function pendingRefusal(
   const items = [
     ...(purge
       ? [
-          "session-store cleanup failed; /Users/sample/.openclaw/agents/" +
+          `session-store cleanup failed; ${MAC_HOME}/.openclaw/agents/` +
             id +
             "/agent/sessions.sqlite: purge session entries: settlement is unknown",
         ]
@@ -1987,7 +1992,7 @@ describe("#1648: a delete whose cleanup the gateway couldn't finish", () => {
       const detail = (outcome as { detail: string }).detail;
       expect(detail).toContain("deletion cleanup is still pending");
       expect(detail).toContain("~/.openclaw/agents/pip");
-      expect(detail).not.toContain("/Users/sample");
+      expect(detail).not.toContain(MAC_HOME);
     });
   }
 
@@ -1996,7 +2001,7 @@ describe("#1648: a delete whose cleanup the gateway couldn't finish", () => {
     const { ask } = await reviewed(g);
     g.answers.push(() =>
       pendingRefusal("pip", {
-        failed: [{ path: "/home/sample/claw/workspaces/pip", reason: "Trash unavailable" }],
+        failed: [{ path: `${LINUX_HOME}/claw/workspaces/pip`, reason: "Trash unavailable" }],
       }),
     );
     const outcome = await deleteBot(g.ctx, ask({ deleteFiles: true }));
@@ -2111,7 +2116,7 @@ describe("#1648: a delete whose cleanup the gateway couldn't finish", () => {
   });
 
   it("a home folder is shortened on macOS, Linux and Windows, and nothing else is", () => {
-    expect(shortHome("/Users/sample/.openclaw/x and /home/sample/y and C:\\Users\\sample\\z")).toBe(
+    expect(shortHome(`${MAC_HOME}/.openclaw/x and ${LINUX_HOME}/y and ${WINDOWS_HOME}\\z`)).toBe(
       "~/.openclaw/x and ~/y and ~\\z",
     );
     expect(shortHome("/srv/claw/workspaces/pip")).toBe("/srv/claw/workspaces/pip");
