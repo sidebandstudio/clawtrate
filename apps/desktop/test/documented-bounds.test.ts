@@ -65,6 +65,7 @@ import * as gatewaySchema from "../../../packages/core/src/gateway-schema.ts";
 import * as gatewaySettings from "../../../packages/core/src/gateway-settings.ts";
 import * as mapping from "../../../packages/core/src/mapping.ts";
 import * as notifications from "../../../packages/core/src/notifications.ts";
+import * as nothingNew from "../../../packages/core/src/nothing-new.ts";
 import * as pictures from "../../../packages/core/src/pictures.ts";
 import * as quotes from "../../../packages/core/src/quotes.ts";
 import * as runs from "../../../packages/core/src/runs.ts";
@@ -388,6 +389,7 @@ const constantModules = {
   gatewaySettings,
   mapping,
   notifications,
+  nothingNew,
   pictures,
   quotes,
   runs,
