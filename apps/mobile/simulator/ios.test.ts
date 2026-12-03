@@ -5928,7 +5928,7 @@ describe("the iOS app", () => {
       },
     });
     onTestFinished(() => front.close());
-    await pairArrangementPhone(front.url);
+    await pairWritingPhone(front.url);
     await steps("stream-open", [
       waitFor({ id: "bot-marlow" }, 120_000),
       ...openBotTasks("marlow"),
