@@ -127,6 +127,7 @@ export const OWN_START: readonly string[] = [
   "F-002:", // pairs with write at a protected address of its own
   "F-014:", // pairs with write to pin and unpin
   "F-016:", // pairs with write to change sections
+  "F-417:", // pairs with write to drag a bot by its handle
   "F-266 F-624:", // pairs with write and checks the shared and device-only arrangements
   "F-044 F-045:", // pairs with write at a protected address of its own
   "F-043:", // pairs and requests admin from the profile

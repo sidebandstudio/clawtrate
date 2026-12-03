@@ -8,6 +8,7 @@
 // user profile; a connection without one (a shared token) gets
 // `no_durable_identity`, and the rail then keeps its arrangement per device.
 
+import { rosterIds } from "./bot-delete.ts";
 import { utf8Length } from "./encoding.ts";
 import { asRecord } from "./mapping.ts";
 
@@ -72,8 +73,17 @@ export type SidebarState = {
 
 export const initialSidebar: SidebarState = { status: "unknown", prefs: null };
 
+/** Reorder just these visible bots in their existing group. Other groups keep their places. */
+export type SidebarOrderGroup = {
+  /** Omitted for pinned bots, null for the main list, or the section name. */
+  section?: string | null;
+  from: string[];
+  to: string[];
+};
+
 /** One change to the arrangement, applied to whatever the gateway holds. */
 export type SidebarChange =
+  | { op: "edit-order"; groups: SidebarOrderGroup[]; shown: string[] }
   | { op: "pin"; botId: string; pinned: boolean }
   | { op: "hide"; botId: string; hidden: boolean }
   /**
@@ -187,7 +197,11 @@ export function movedIn(
 }
 
 /** Apply one change. Pure; the result is within every bound. */
-export function applySidebarChange(prefs: SidebarPrefs, change: SidebarChange): SidebarPrefs {
+export function applySidebarChange(
+  prefs: SidebarPrefs,
+  change: SidebarChange,
+  listed?: ReadonlySet<string>,
+): SidebarPrefs {
   const without = (list: string[], id: string) => list.filter((other) => other !== id);
   switch (change.op) {
     case "pin":
@@ -227,6 +241,49 @@ export function applySidebarChange(prefs: SidebarPrefs, change: SidebarChange): 
       if (change.pinned && !prefs.pins.includes(change.botId)) return prefs;
       const next = movedIn(change.pinned ? prefs.pins : prefs.order, change);
       return parseSidebar(change.pinned ? { ...prefs, pins: next } : { ...prefs, order: next });
+    }
+    case "edit-order": {
+      let pins = prefs.pins;
+      // Only a fresh, complete gateway roster can establish which saved positions are obsolete.
+      // A device-only edit keeps the positions of bots the phone may not be showing.
+      const initialOrder = change.groups.some((group) => group.section !== undefined)
+        ? [...new Set([...prefs.order, ...change.shown])].filter((id) => !listed || listed.has(id))
+        : prefs.order;
+      let order = initialOrder;
+      for (const { section, from, to } of change.groups) {
+        const pinned = section === undefined;
+        const members = new Set(from);
+        const list = pinned ? pins : order;
+        const current = list.filter((id) => members.has(id));
+        const sameGroup = (id: string) =>
+          (!listed || listed.has(id)) &&
+          !prefs.hidden.includes(id) &&
+          prefs.pins.includes(id) === pinned &&
+          (pinned || (prefs.sections.find((s) => s.bots.includes(id))?.name ?? null) === section);
+        if (
+          current.length !== from.length ||
+          !current.every((id, index) => id === from[index] && sameGroup(id))
+        )
+          throw new Error(
+            "The bots changed while you were editing. Open Edit order and try again.",
+          );
+        let index = 0;
+        const next = list.map((id) => (members.has(id) ? to[index++]! : id));
+        if (pinned) pins = next;
+        else order = next;
+      }
+      if (order.length > MAX_SIDEBAR_BOTS) {
+        // Unchanged trailing bots that had no saved position already follow the manual order.
+        const overflow = order.slice(MAX_SIDEBAR_BOTS);
+        if (
+          overflow.some(
+            (id, i) => prefs.order.includes(id) || id !== initialOrder[MAX_SIDEBAR_BOTS + i],
+          )
+        )
+          throw new SidebarFullError(`The order can hold at most ${MAX_SIDEBAR_BOTS} bots.`);
+        order = order.slice(0, MAX_SIDEBAR_BOTS);
+      }
+      return { ...prefs, pins, order };
     }
     case "section": {
       if (change.fromSection !== undefined) {
@@ -303,7 +360,10 @@ export async function changeSidebar(
       read.raw === null || read.raw === undefined
         ? parseSidebar(base ?? {})
         : parseSidebar(read.raw);
-    const next = { ...applySidebarChange(from, change), rev: (from.rev ?? 0) + 1 };
+    const listed =
+      change.op === "edit-order" ? rosterIds(await ctx.request("agents.list", {})) : undefined;
+    if (listed === null) throw new Error("The gateway's bot list didn't come back whole.");
+    const next = { ...applySidebarChange(from, change, listed), rev: (from.rev ?? 0) + 1 };
     if (sidebarBytes(next) > MAX_SIDEBAR_BYTES)
       throw new SidebarFullError(
         "The gateway keeps at most 4,096 bytes of arrangement, and this change would pass that. Remove a section or shorten section names first.",

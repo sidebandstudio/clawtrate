@@ -2636,6 +2636,117 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-417: on iPhone, drag a handle in Edit order and Done keeps the new Home order after relaunch", async ({
+    annotate,
+  }) => {
+    const { read, keep } = await arrangementDevice("Clawtrate handle check");
+    const before = await read();
+    const seeded = {
+      pins: [MAIN_BOT],
+      sections: [{ name: "Planning", bots: ["otto"] }],
+      hidden: [],
+      order: ["pip", "marlow", "otto"],
+      rev: (parseSidebar(before).rev ?? 0) + 1,
+    };
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    onTestFinished(() => front.close());
+    const positions = async (stage: string, prefix: string, first: string, second: string) => {
+      const at = await layout();
+      const center = (id: string) => {
+        const box = at.get(`${prefix}-${id}`)?.[0];
+        expect(box, `${stage}: ${id}`).toBeDefined();
+        return { x: Math.round((box!.x1 + box!.x2) / 2), y: Math.round((box!.y1 + box!.y2) / 2) };
+      };
+      const a = center(first),
+        b = center(second);
+      expect(a.y, stage).toBeLessThan(b.y);
+      const line = `${stage}: ${first} (${a.x}, ${a.y}), ${second} (${b.x}, ${b.y}) pt`;
+      console.log(line);
+      await annotate(line, "notice");
+      return { first: `${a.x},${a.y}`, second: `${b.x},${b.y}` };
+    };
+    const editorShot = async (name: string) => {
+      const box = (await layout()).get("order-editor")?.[0];
+      expect(box, "editor bounds").toBeDefined();
+      try {
+        for (const [scheme, palette] of [
+          ["light", LIGHT],
+          ["dark", DARK],
+        ] as const) {
+          simctlOnce(["ui", env.device, "appearance", scheme]);
+          await until(
+            `the editor's ${scheme} background`,
+            async () =>
+              near(screen(box!.x2)(box!.x2 / 2, box!.y2 - 55), rgb(palette.bg)) || undefined,
+          );
+          await shoot(name, scheme);
+        }
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    };
+    await keep(seeded, before);
+    try {
+      await pairWritingPhone(front.url);
+      await steps("handle-home", [
+        waitFor({ id: "home-sort" }, 120_000),
+        see({ id: "bot-pip" }),
+        see({ id: "bot-marlow" }),
+        see({ id: "section-Planning" }),
+      ]);
+      await positions("Home before", "bot", "pip", "marlow");
+      await shoot("order-home-before");
+      await steps("handle-open", [
+        tap({ id: "home-sort" }),
+        waitFor("Edit order"),
+        tap("Edit order"),
+        waitFor({ id: "order-handle-pip" }),
+      ]);
+      await editorShot("order-edit-before");
+      const handles = await positions("Handles before", "order-handle", "pip", "marlow");
+      // Both endpoints come from the actual handles in the iOS accessibility tree, in points.
+      await steps("handle-drag", [
+        { swipe: { start: handles.second, end: handles.first, duration: 650 } },
+      ]);
+      await positions("Handles after dragging", "order-handle", "marlow", "pip");
+      await editorShot("order-edit-after");
+      expect(await read()).toEqual(seeded);
+      // Another device hides the gateway's own bot while the draft is open.
+      const concurrent = { ...seeded, hidden: ["main"], rev: seeded.rev + 1 };
+      await keep(concurrent, seeded);
+      await steps("handle-done", [
+        tap({ id: "order-done" }),
+        waitGone({ id: "order-done" }),
+        waitFor({ id: "bot-marlow" }),
+        see({ id: "section-Planning" }),
+        see({ id: `pin-${MAIN_BOT}` }),
+      ]);
+      const committed = {
+        ...concurrent,
+        order: ["marlow", "pip", "otto"],
+        rev: concurrent.rev + 1,
+      };
+      await until("the phone's submitted order", async () => {
+        const value = await read();
+        if (parseSidebar(value).rev !== committed.rev) return undefined;
+        expect(value).toEqual(committed);
+        return true;
+      });
+      await positions("Home after Done", "bot", "marlow", "pip");
+      await shoot("order-home-after");
+      launch({ devGateway: front.url });
+      await steps("handle-relaunch", [
+        waitFor({ id: "home-sort" }, 120_000),
+        see({ id: "bot-marlow" }),
+        see({ id: "bot-pip" }),
+      ]);
+      await positions("Home after relaunch", "bot", "marlow", "pip");
+      expect(await read()).toEqual(committed);
+    } finally {
+      await keep(before, await read());
+    }
+  });
+
   it("F-266 F-624: iPhone Home keeps moved rows and tiles after relaunch and labels a device-only move", async () => {
     const { read, keep } = await arrangementDevice("Clawtrate bot order check");
     const before = await read();
