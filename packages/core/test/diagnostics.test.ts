@@ -267,6 +267,10 @@ describe("F-653: what the gateway said is data", () => {
     expect(gatewayWords(`held abcdefgh1234 here`, ["abcdefgh1234"])).toBe("held [removed] here");
     expect(gatewayWords("api_key: AIzaSyD-abcdef123")).not.toContain("AIza");
     expect(gatewayWords("password=hunter2!")).toBe("password=[removed]");
+    // A bare token with no label before it: a long run of letters and digits.
+    expect(gatewayWords("device 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b refused")).toBe(
+      "device [removed] refused",
+    );
     expect(gatewayWords("wss://pip:hunter2@gw.example/x")).toBe("wss://gw.example/x");
     expect(gatewayWords("C:\\Users\\pipkin\\openclaw")).toBe("~\\openclaw");
     expect(gatewayWords("a\u0000b\u202ec\n\nd")).toBe("a bc d");
@@ -290,6 +294,8 @@ describe("F-653: through the client", () => {
     const reads = identityReads(gateway);
     await client.checkHelp();
     expect(identityReads(gateway)).toBe(reads);
+    // Not connected, the read isn't tried at all: it isn't a read the gateway failed to answer.
+    await expect(client["helpRead"]()).resolves.toEqual({ kind: "not-sent" });
     expect(byId(client.state.help!.checks, "connection").line).toBe(
       "This device can't reach your gateway.",
     );
