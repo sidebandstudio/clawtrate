@@ -10,20 +10,24 @@
 //                      actions, blocks it while a person holds control, and
 //                      keeps every other agent out of the bots' profiles
 //   after_tool_call    ends the record of a running bot call (recorded from
-//                      the start of its before_tool_call check)
+//                      the start of its before_tool_call check), and records
+//                      the tab a bot's `open` opened as that task's
 //   agent_end          ends the records of a run's calls, also one whose
 //                      after_tool_call never came
-//   gateway methods    clawtrate-computer.tabs, .view.open, .view.renew,
-//                      .control.take, .control.release, .input
-//                      (operator.write, session access with the browser tool)
+//   gateway methods    clawtrate-computer.tabs, .view.open, .view.renew
+//                      (operator.write, session access with the browser tool),
+//                      .health (operator.read); and, on a development
+//                      instance only, .control.take, .control.release, .input
 //   HTTP upgrade       /clawtrate-computer/stream?ticket=…, the live frames
 //   event              plugin.clawtrate-computer.control (operator.read)
 //
 // Rights come only from the session the gateway admitted (its bot) and that
-// bot's live tab list from its own browser on loopback; never from tool
-// results. Every wait has a deadline; a lease or view ends when its caller's
-// connection closes, when it is not renewed, when its tab closes, when the
-// session's access is revoked, or when the plugin stops.
+// bot's live tab list from its own browser on loopback. A tool result only
+// narrows them: a task sees a tab only if the bot's own `open` in that task
+// returned it, and the browser still lists it. Every wait has a deadline; a
+// lease or view ends when its caller's connection closes, when it is not
+// renewed, when its tab closes, when the session's access is revoked, or when
+// the plugin stops.
 
 import { randomBytes, randomUUID } from "node:crypto";
 import { developmentInstanceProblem } from "./lib/development.js";
@@ -54,8 +58,17 @@ import {
  * hooks, another the gateway methods), so shared state lives in one
  * process-wide slot.
  */
-export const STATE_KEY = Symbol.for("clawtrate-computer.state.v1");
+// v3: the per-task tabs joined it (v2 was a prototype's, under docs/research).
+export const STATE_KEY = Symbol.for("clawtrate-computer.state.v3");
 export const STREAM_PATH = `/${PLUGIN_ID}/stream`;
+/** This release, as `clawtrate-computer.health` answers it; package.json carries the same. */
+export const VERSION = "0.2.0";
+/** The tabs remembered for one task, the newest kept. */
+export const MAX_TASK_TABS = 32;
+/** The tasks whose tabs are remembered, the most recently opened in kept. */
+export const MAX_TASKS = 256;
+/** A stream sends at most one frame in this long: ten a second. */
+export const FRAME_INTERVAL_MS = 100;
 /** How long a view ticket can be used. A late or unused ticket is harmless. */
 export const TICKET_TTL_MS = 60_000;
 /**
@@ -162,10 +175,16 @@ export function newState() {
      * and not end, carried to the next watch of the same browser.
      */
     unfinishedDownloads: new Map(),
+    /**
+     * agentId + sessionKey -> the targetIds the bot's `open` returned in that
+     * task, at most MAX_TASK_TABS each and MAX_TASKS in all, oldest first
+     */
+    taskTabs: new Map(),
   };
 }
 
 const callKey = (runId, toolCallId) => `${runId}\n${toolCallId}`;
+const taskKey = (agentId, sessionKey) => `${agentId}\n${sessionKey}`;
 const leaseKey = (profile, targetId) => `${profile}\n${targetId}`;
 const isPlainObject = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -235,11 +254,14 @@ export function inputCommands(params) {
 }
 
 /**
- * Register the plugin on `api`. Returns a handle for tests. `options` lets
- * tests replace the state slot, the deadlines and lifetimes, `fetch` and
+ * Register the plugin on `api`. Returns a handle for tests. `options.control`
+ * false registers watching only: no take, input or release, and no watch of
+ * the bots' browsers for a take to look at. The other options let tests
+ * replace the state slot, the deadlines and lifetimes, `fetch` and
  * `WebSocket`.
  */
 export function createComputer(api, options = {}) {
+  const control = options.control ?? true;
   const config = parseConfig(api.pluginConfig ?? {});
   // The gateway's environment: its port can come from there, and with it the
   // ports of the profiles it adds by itself.
@@ -263,6 +285,7 @@ export function createComputer(api, options = {}) {
   const quietWindowMs = options.quietWindowMs ?? QUIET_WINDOW_MS;
   const quietTimeoutMs = options.quietTimeoutMs ?? QUIET_TIMEOUT_MS;
   const callConfirmMs = options.callConfirmMs ?? CALL_CONFIRM_MS;
+  const frameIntervalMs = options.frameIntervalMs ?? FRAME_INTERVAL_MS;
   const logger = api.logger ?? {};
   const warn = (message) => logger.warn?.(`${PLUGIN_ID}: ${message}`);
   const registration = Symbol("registration");
@@ -514,6 +537,7 @@ export function createComputer(api, options = {}) {
     if (stream.ticket) state.tickets.delete(stream.ticket);
     clearTimeout(stream.expiry);
     clearTimeout(stream.ticketExpiry);
+    clearTimeout(stream.ackTimer);
     for (const unbind of stream.unbind) unbind();
     stream.abort.abort(reason);
     stream.cdp?.close();
@@ -652,11 +676,37 @@ export function createComputer(api, options = {}) {
     }
   }
 
-  /** The tab, live in the session's bot's own browser. */
-  async function admitTab(bot, targetId, caller) {
+  /** Whether the bot's `open` in this task returned the tab. */
+  const openedInTask = (bot, sessionKey, targetId) =>
+    state.taskTabs.get(taskKey(bot.agentId, sessionKey))?.has(targetId) === true;
+
+  /** Remember a tab the bot's `open` returned in a task, within the bounds. */
+  function rememberTaskTab(agentId, sessionKey, targetId) {
+    const key = taskKey(agentId, sessionKey);
+    const tabs = state.taskTabs.get(key) ?? new Set();
+    // Kept in the order they were last opened in: the oldest go first.
+    state.taskTabs.delete(key);
+    tabs.delete(targetId);
+    tabs.add(targetId);
+    while (tabs.size > MAX_TASK_TABS) tabs.delete(tabs.values().next().value);
+    state.taskTabs.set(key, tabs);
+    while (state.taskTabs.size > MAX_TASKS) {
+      state.taskTabs.delete(state.taskTabs.keys().next().value);
+    }
+  }
+
+  /**
+   * The tab, live in the session's bot's own browser and opened in this task.
+   * Another bot's tab, or a closed one, is not in the browser; a tab of this
+   * bot that another of its tasks opened, or that it did not open (one an
+   * admin or a page opened), is not this task's.
+   */
+  async function admitTab(bot, auth, targetId, caller) {
     const tab = (await liveTabs(bot, caller.signal)).find((t) => t.id === targetId);
     if (!tab)
       refuse("FORBIDDEN", "tab_not_in_bots_browser", "the tab is not in this bot's browser");
+    if (!openedInTask(bot, auth.target.sessionKey, targetId))
+      refuse("FORBIDDEN", "tab_not_in_task", "the tab was not opened in this task");
     return tab;
   }
 
@@ -729,6 +779,16 @@ export function createComputer(api, options = {}) {
       },
       { scope: "operator.write", sessionAccess: { mode: "write", requiredTool: "browser" } },
     );
+  // Taking control, input and release: on a development instance only, until their own
+  // review (README, "Taking over"). Elsewhere the gateway does not know the methods.
+  const controlMethod = control ? method : () => {};
+
+  // A fixed answer, the same for every caller and every call: no task, tab, picture or input.
+  api.registerGatewayMethod(
+    `${PLUGIN_ID}.health`,
+    async (opts) => opts.respond(true, { version: VERSION, control }),
+    { scope: "operator.read" },
+  );
 
   method("tabs", async (opts) => {
     const caller = callerOf(opts);
@@ -755,7 +815,8 @@ export function createComputer(api, options = {}) {
       agentId: bot.agentId,
       profile: bot.profile,
       browser: "running",
-      tabs: tabs.map((tab) => {
+      // Only this task's: the tabs the bot opened in it that its browser still lists.
+      tabs: tabs.filter((tab) => openedInTask(bot, auth.target.sessionKey, tab.id)).map((tab) => {
         const lease = state.leases.get(leaseKey(bot.profile, tab.id));
         return {
           targetId: tab.id,
@@ -774,7 +835,7 @@ export function createComputer(api, options = {}) {
     const caller = callerOf(opts);
     const { auth, bot } = admitBot(opts);
     const targetId = targetIdOf(params);
-    await admitTab(bot, targetId, caller);
+    await admitTab(bot, auth, targetId, caller);
     if (!stillCurrent(caller, auth)) accessEnded();
     const mine = [...state.streams.values()].filter((s) => s.connId === caller.connId);
     if (state.streams.size >= MAX_STREAMS || mine.length >= MAX_STREAMS_PER_CONNECTION) {
@@ -828,7 +889,7 @@ export function createComputer(api, options = {}) {
     if (params.streamId === undefined && params.generation === undefined) {
       refuse("INVALID_REQUEST", "bad_request", "give a streamId, a generation, or both");
     }
-    await admitTab(bot, targetId, caller);
+    await admitTab(bot, auth, targetId, caller);
     const stream =
       typeof params.streamId === "string" ? state.streams.get(params.streamId) : undefined;
     const ownStream =
@@ -868,11 +929,11 @@ export function createComputer(api, options = {}) {
     opts.respond(true, { ok: true, renewWithinMs: renewTimeoutMs, streamRenewed, leaseRenewed });
   });
 
-  method("control.take", async (opts, params) => {
+  controlMethod("control.take", async (opts, params) => {
     const caller = callerOf(opts);
     const { auth, bot } = admitBot(opts);
     const targetId = targetIdOf(params);
-    await admitTab(bot, targetId, caller);
+    await admitTab(bot, auth, targetId, caller);
     const key = leaseKey(bot.profile, targetId);
     if (state.leases.has(key)) {
       refuse("UNAVAILABLE", "control_held", "someone has or is taking control of this tab");
@@ -1035,7 +1096,7 @@ export function createComputer(api, options = {}) {
     });
   });
 
-  method("control.release", async (opts, params) => {
+  controlMethod("control.release", async (opts, params) => {
     const caller = callerOf(opts);
     const { bot } = admitBot(opts);
     // No browser round trip: a release completes even when the browser is stalled.
@@ -1050,7 +1111,7 @@ export function createComputer(api, options = {}) {
     opts.respond(true, { state: "released", generation: lease.generation, targetId });
   });
 
-  method("input", async (opts, params) => {
+  controlMethod("input", async (opts, params) => {
     const caller = callerOf(opts);
     const { auth, bot } = admitBot(opts);
     const targetId = targetIdOf(params);
@@ -1199,7 +1260,16 @@ export function createComputer(api, options = {}) {
         if (message.method === "Page.screencastFrame") {
           const { data, metadata = {}, sessionId } = message.params ?? {};
           if (!current()) return;
-          void cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
+          // Chromium sends the next frame only once this one is acknowledged, so an
+          // acknowledgement held back for the interval keeps a page that repaints without
+          // pause to ten frames a second.
+          clearTimeout(stream.ackTimer);
+          stream.ackTimer = unref(
+            setTimeout(() => {
+              if (!stream.ended)
+                void cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
+            }, frameIntervalMs),
+          );
           if (typeof data !== "string" || socket.destroyed) return;
           if (socket.writableLength > STREAM_BUFFER_LIMIT) return;
           // The built-in screencast's layout, so one decoder serves both:
@@ -1334,6 +1404,13 @@ export function createComputer(api, options = {}) {
       };
       const early = refusal();
       if (early) return refused(early);
+      // target "host": never a node or sandbox browser; when host control is
+      // not allowed for the session, the browser tool refuses the call.
+      const pinned = () => ({
+        params: { ...params, action, profile: bot.profile, target: "host" },
+      });
+      // Without takes there is nothing for a watch to tell.
+      if (!control) return pinned();
       // The plugin watches the bot's browser before the call runs, so that a
       // later take can see a download or a load the call starts. A browser not
       // running yet is watched once the call has started it (after_tool_call).
@@ -1341,9 +1418,7 @@ export function createComputer(api, options = {}) {
         // The hold and the config can have changed while it waited.
         const late = refusal();
         if (late) return refused(late);
-        // target "host": never a node or sandbox browser; when host control is
-        // not allowed for the session, the browser tool refuses the call.
-        return { params: { ...params, action, profile: bot.profile, target: "host" } };
+        return pinned();
       });
     },
     { matcher: ["browser"], priority: 1000 },
@@ -1429,10 +1504,26 @@ export function createComputer(api, options = {}) {
         untrackCall(key, record);
         // A call can have started the browser: watch it from now on.
         const bot = bots.get(record.agentId);
-        if (bot) void ensureWatch(bot);
+        if (bot && control) void ensureWatch(bot);
         const ran = profileSelector(event.params?.profile);
         if (ran !== undefined && ran !== record.profile) {
           warn(`a browser call of ${record.agentId} ran with profile ${ran}, not its own`);
+          return;
+        }
+        // The tab an `open` of this call opened is its task's. Only a call the pin let
+        // through (it has a record), that succeeded, and whose task is named; the tab is
+        // listed only while the bot's own browser lists it too.
+        // Compared as the gateway gives it, against the session it admits for a method.
+        const sessionKey = typeof ctx?.sessionKey === "string" ? ctx.sessionKey : "";
+        const targetId = event.result?.details?.targetId;
+        if (
+          toolString(event.params?.action) === "open" &&
+          !event.error &&
+          sessionKey &&
+          typeof targetId === "string" &&
+          TARGET_ID.test(targetId)
+        ) {
+          rememberTaskTab(record.agentId, sessionKey, targetId);
         }
       }
     },
@@ -1481,14 +1572,14 @@ export default {
   description:
     "A browser of its own for each configured bot, a live view of it, and a person's takeover and hand-back.",
   register(api) {
-    // Development gateways only, until the plugin is ready for others (README, issue #29): on
-    // any other gateway it registers no method, route, hook or service, and says why.
+    // Watching on any gateway whose owner installed and configured it. Taking control stays
+    // on named development instances only, until its own review (README, "Taking over"):
+    // elsewhere the take, input and release methods are not registered, and the log says why.
     const problem = developmentInstanceProblem();
     if (problem) {
-      const say = api.logger?.warn?.bind(api.logger) ?? console.warn;
-      say(`clawtrate-computer registers nothing here: ${problem}`);
-      return;
+      const say = api.logger?.info?.bind(api.logger) ?? console.info;
+      say(`clawtrate-computer: watching only, taking control is off here: ${problem}`);
     }
-    createComputer(api);
+    createComputer(api, { control: problem === null });
   },
 };

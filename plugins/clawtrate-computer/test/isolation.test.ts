@@ -352,18 +352,25 @@ describe("C-01: rights come from the session's bot and its live tab list, never 
     );
   });
 
-  it("every method is on the write tier with session access and the browser tool", () => {
+  it("every method but the fixed health read is on the write tier with session access and the browser tool", () => {
     const h = load();
     expect([...h.methods.keys()].sort()).toEqual(
-      ["control.release", "control.take", "input", "tabs", "view.open", "view.renew"].map(
-        (m) => `clawtrate-computer.${m}`,
-      ),
+      [
+        "control.release",
+        "control.take",
+        "health",
+        "input",
+        "tabs",
+        "view.open",
+        "view.renew",
+      ].map((m) => `clawtrate-computer.${m}`),
     );
-    for (const { opts } of h.methods.values()) {
-      expect(opts).toEqual({
-        scope: "operator.write",
-        sessionAccess: { mode: "write", requiredTool: "browser" },
-      });
+    for (const [name, { opts }] of h.methods) {
+      expect(opts, name).toEqual(
+        name === "clawtrate-computer.health"
+          ? { scope: "operator.read" }
+          : { scope: "operator.write", sessionAccess: { mode: "write", requiredTool: "browser" } },
+      );
     }
   });
 });
