@@ -86,6 +86,7 @@ import {
   TurnPictures,
 } from "./actions/index.ts";
 import { LeavingStatusLine, StatusLine } from "./StatusLine.tsx";
+import { useNothingNew } from "./nothing-new.ts";
 import { FindBar } from "./Find.tsx";
 import { contextWords, daysAgo, fullDate, stampTime } from "./format.ts";
 import { BudgetLine, UsageNotes } from "./usage/ConversationUsage.tsx";
@@ -218,6 +219,22 @@ function TaskContext({ task }: { task: Task }) {
 }
 
 const STAMP_GAP_MS = 10 * 60_000;
+
+/** Said where a conversation's history begins inside a run whose start wasn't read (#1670). */
+export const EARLIER_NOT_SHOWN = "Earlier messages aren't shown here.";
+
+/**
+ * The line over a conversation whose history begins inside a run, the message that started it not
+ * read (`Transcript.startsInRun`): one line, in place of a time with nothing of the run under it.
+ */
+export function EarlierNotShown({ transcript }: { transcript: Pick<Transcript, "startsInRun"> }) {
+  if (transcript.startsInRun !== true) return null;
+  return (
+    <p className="event-line" data-side="center" data-testid="earlier-not-shown">
+      {EARLIER_NOT_SHOWN}
+    </p>
+  );
+}
 
 /** What the reading of an action needs beyond each call: the bots' names, as the cards name them. */
 function useReading(): ReadingContext {
@@ -419,11 +436,18 @@ function TranscriptView({
   // bot thinks shows under it (7.11).
   const [commandsShown] = useShowCommands();
   const [thinkingShown] = useShowThinking();
+  // How long the open run has sent nothing (F-642): one count, for this task on this gateway.
+  const nothingNewFor = useNothingNew(
+    JSON.stringify([connection.gatewayId, connection.target, task.key]),
+    currentRun(transcript),
+    transcript,
+  );
   const live = buildLive(bot, task, transcript, {
     ...liveOptions,
     reading,
     quiet: !commandsShown,
     thinking: thinkingShown,
+    nothingNewFor,
   });
   const items = transcript.items;
   const scroller = useRef<HTMLDivElement>(null);
@@ -651,6 +675,7 @@ function TranscriptView({
                   {starter && <StartedLine starter={starter} onOpen={openTask} />}
                   <TaskContext task={task} />
                   {note}
+                  <EarlierNotShown transcript={transcript} />
                   {rows}
                   <BudgetLine bot={bot} />
                   <TrailingCards except={live.drawsCards} />
@@ -792,6 +817,8 @@ type LiveOptions = {
   quiet?: boolean;
   /** "Show thinking" is on (7.11). */
   thinking?: boolean;
+  /** Whole minutes the open run has sent nothing, once that is long enough to say (F-642). */
+  nothingNewFor?: number | null;
   connected: boolean;
   /** What the task shows is this connection's (`statusLineFor`): otherwise live work is last seen. */
   current: boolean;
