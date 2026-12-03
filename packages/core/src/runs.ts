@@ -438,7 +438,33 @@ export type RunError = {
    * only when its history says it answered nothing (`Run.quietEnd`).
    */
   quiet?: true;
+  /**
+   * Why the provider refused it, as the gateway classified the failure (`errorDetail`
+   * `failoverReason`, OpenClaw 2026.10.6 and 2026.11.10): only on the live end, which carries it.
+   */
+  reason?: FailureReason;
 };
+
+/** Why a provider refused a run, in the gateway's own classification (`failoverReason`). */
+export type FailureReason = "auth" | "billing" | "rate-limit" | "timeout";
+
+/** The gateway's failover reasons Get help names, each as one of `FailureReason`. */
+const FAILOVER_REASONS: Readonly<Record<string, FailureReason>> = {
+  auth: "auth",
+  auth_permanent: "auth",
+  billing: "billing",
+  rate_limit: "rate-limit",
+  overloaded: "rate-limit",
+  timeout: "timeout",
+};
+
+/** A chat error's typed reason (`errorDetail.failoverReason`), or null for any other. */
+export function failoverReasonOf(detail: unknown): FailureReason | null {
+  const reason = asRecord(detail)?.failoverReason;
+  return typeof reason === "string" && Object.hasOwn(FAILOVER_REASONS, reason)
+    ? FAILOVER_REASONS[reason]!
+    : null;
+}
 
 /** What a failed run's Raw holds (F-301). */
 export type RunErrorRaw = {
@@ -2577,9 +2603,11 @@ function applyChatEventTo(
         return finishRun({ ...run, ending: endingOf(payload, run.ending) }, "stopped", ctx);
       case "error": {
         const ended = { ...run, ending: endingOf(payload, run.ending) };
+        const reason = failoverReasonOf(payload.errorDetail);
         const error: RunError = {
           message: str(payload.errorMessage) ?? "The run failed.",
           kind: str(payload.errorKind),
+          ...(reason ? { reason } : {}),
           raw: rawEvent(ctx, run.id, "chat-event", payload),
           ...(payload.suppressErrorNotice === true ? { quiet: true as const } : {}),
         };

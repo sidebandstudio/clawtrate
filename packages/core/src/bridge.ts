@@ -2,6 +2,7 @@
 // the renderer. The host owns the gateway connection; the renderer receives state
 // snapshots and sends commands. Transport is IPC in Electron and a WebSocket on the web.
 
+import type { HelpSubject } from "./diagnostics-bot.ts";
 import { asRecord } from "./mapping.ts";
 import type {
   TaskModelPatch,
@@ -207,7 +208,11 @@ export type BridgeCommand =
    * Get help (#1649): open the panel or check again (`helpCheck`); reconnect on the route already
    * chosen and read again (`helpRepair`); close it (`helpClose`). None reaches a provider.
    */
-  | { type: "helpCheck" }
+  /**
+   * `subject`: the bot whose failure Help was opened from, with that run or routine; its checks
+   * are added (`diagnostics-bot.ts`).
+   */
+  | { type: "helpCheck"; subject?: HelpSubject }
   | { type: "helpRepair" }
   | { type: "helpClose" }
   | { type: "openSession"; key: string }
@@ -1348,6 +1353,19 @@ function settingValueOf(value: unknown): SettingValue {
   throw new Error("invalid setting value");
 }
 
+/** A Get help subject: a bot's id, and a run's task and id or a routine's id, nothing else. */
+function helpSubjectOf(value: unknown): HelpSubject {
+  const subject = asRecord(value);
+  if (!subject) throw new Error("invalid help subject");
+  const run = subject.run === undefined ? undefined : asRecord(subject.run);
+  if (subject.run !== undefined && !run) throw new Error("invalid help subject");
+  return {
+    botId: id(subject.botId, "bot id"),
+    ...(run ? { run: { key: sessionKey(run.key), runId: id(run.runId, "run id") } } : {}),
+    ...(subject.routine === undefined ? {} : { routine: id(subject.routine, "routine id") }),
+  };
+}
+
 function id(value: unknown, what: string): string {
   if (
     typeof value !== "string" ||
@@ -2294,8 +2312,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "connectDevGateway":
     case "suspend":
-    case "retry":
     case "helpCheck":
+      return command.subject === undefined
+        ? { type: "helpCheck" }
+        : { type: "helpCheck", subject: helpSubjectOf(command.subject) };
+    case "retry":
     case "helpRepair":
     case "helpClose":
     case "setupLook":
@@ -3257,7 +3278,7 @@ class ViewerSession implements BridgeSession {
       case "retry":
         return client.retryNow();
       case "helpCheck":
-        return client.checkHelp();
+        return client.checkHelp(command.subject);
       case "helpRepair":
         return client.repairHelp();
       case "helpClose":

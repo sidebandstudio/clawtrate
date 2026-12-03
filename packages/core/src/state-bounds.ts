@@ -29,6 +29,7 @@ import {
   type HelpCheck,
   type HelpState,
 } from "./diagnostics.ts";
+import type { HelpSubject } from "./diagnostics-bot.ts";
 import {
   MAX_SKILL_NAME_CHARS,
   MAX_SKILL_NOTE_AGENT_CHARS,
@@ -521,6 +522,7 @@ const runError = object<RunError>()({
   raw: object<RunErrorRaw>()({ holds: ENUM, chars: NUMBER }),
   beforeReply: FLAG,
   quiet: FLAG,
+  reason: ENUM,
 });
 const runEnding = object<RunEnding>()({
   stopReason: NAME,
@@ -1843,10 +1845,16 @@ export const HELP: Bound = object<HelpState>()({
       reason: text(MAX_HELP_LINE_CHARS),
       source: text(MAX_HELP_LINE_CHARS),
       words: text(MAX_HELP_WORDS_CHARS),
+      fix: ENUM,
     }),
   ),
   repair: ENUM,
   checkedAt: NUMBER,
+  subject: object<HelpSubject>()({
+    botId: ID,
+    run: object<NonNullable<HelpSubject["run"]>>()({ key: ID, runId: ID }),
+    routine: ID,
+  }),
 });
 
 /** Every part of the state but the transcripts, and the transcripts as one map. */
