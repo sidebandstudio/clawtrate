@@ -486,7 +486,8 @@ export function computerFixture(
     canWrite: () => get().connection.canWrite,
     online: () => get().connection.status === "connected",
     now: () => Date.now(),
-    get: () => get().computer ?? { plugin: null, control: [], panes: {} },
+    get: () => get().computer ?? { plugin: null, native: null, control: [], panes: {} },
+    canAdmin: () => get().connection.canAdmin,
     set: (computer: ComputerState) => set({ ...get(), computer }),
     pendingQuestion: (key) =>
       get().transcripts[key]?.questions.find((q) => q.status === "pending") ?? null,

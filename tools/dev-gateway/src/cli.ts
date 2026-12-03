@@ -3976,6 +3976,7 @@ export async function main(
       "with-http-api",
       "with-skill-review",
       "with-t3-code",
+      "with-browser",
       "with-npm",
       "renew-timeout-ms",
     ] as const) {
