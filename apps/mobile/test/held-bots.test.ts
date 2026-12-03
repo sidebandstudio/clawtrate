@@ -414,7 +414,12 @@ describe("pinning and hiding a bot on Home, on a connection that writes", () => 
     const writable = await phone();
     const readOnly = await phone({ read: true });
     const onBar = await draw(writable.client, undefined, DUO_FOLDED);
-    expect(barIds(onBar)).toEqual(["settings-button", "new-bot-open", "search-button"]);
+    expect(barIds(onBar)).toEqual([
+      "settings-button",
+      "home-sort",
+      "new-bot-open",
+      "search-button",
+    ]);
     expect(has(onBar, "new-bot-open")).toBe(false);
     expect(barIds(await draw(readOnly.client, undefined, DUO_FOLDED))).toEqual([
       "settings-button",
@@ -747,6 +752,29 @@ describe("moving bots on Home", () => {
       expect(textOf(one(drawn, "task-notice-text"))).toContain(reason);
     },
   );
+
+  it("F-417: Home's Sort opens Edit order and Done keeps the handle's move alongside another device's change", async () => {
+    const made = await phone({ prefs: { order: ["otto", "pip"] } });
+    const drawn = await draw(made.client);
+    await press(one(drawn, "home-sort"));
+    await choose(native.sheets.at(-1)!, "Edit order");
+    const handle = one(drawn, "order-handle-pip");
+    await act(async () =>
+      handle.props.onAccessibilityAction({ nativeEvent: { actionName: "decrement" } }),
+    );
+    expect(prefsSet(made)).toHaveLength(0);
+    const set = made.gateway.handlers["users.prefs.set"]!;
+    made.gateway.handlers["users.prefs.set"] = (params) => {
+      made.gateway.handlers["users.prefs.set"] = set;
+      made.kept.prefs = { order: ["otto", "pip"], hidden: ["main"], rev: 1 };
+      return set(params);
+    };
+    await press(one(drawn, "order-done"));
+    await settle(() => made.client.state.sidebar?.prefs?.rev === 2);
+    expect(where(drawn).rows).toEqual(["pip", "otto"]);
+    expect(made.kept.prefs).toMatchObject({ order: ["pip", "otto"], hidden: ["main"], rev: 2 });
+    expect(prefsSet(made)).toHaveLength(2);
+  });
 
   it("F-624: a VoiceOver move retries a conflict without losing another device's changes", async () => {
     const made = await phone({ prefs: { pins: [], sections: [], hidden: [], order: [] } });
