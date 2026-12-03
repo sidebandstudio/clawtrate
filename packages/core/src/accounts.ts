@@ -574,6 +574,11 @@ export type BotCreationState = {
    * bot of that name was found: the next Create looks for it again first.
    */
   uncertain: boolean;
+  /**
+   * The gateway refused the bot because a bot of the same id is still being removed
+   * (`deletion-pending`, #1648): that id, which Finish removing names before Create again.
+   */
+  pendingRemoval?: string;
 };
 
 /** The last write to a bot's settings or an account, for the line that says how it went. */
@@ -1163,6 +1168,13 @@ export function readKeyProviders(view: BotView | undefined): KeyProvider[] {
 
 export function readCatalog(answer: unknown): CatalogModel[] {
   return modelRows(answer).slice(0, MAX_CATALOG_MODELS);
+}
+
+/** The levels advertised for this exact model, even when it falls beyond the picker's bound. */
+export function modelEfforts(answer: unknown, provider: string, id: string): string[] {
+  if (!Array.isArray(asRecord(answer)?.models)) throw new Error("The model list was unreadable.");
+  const model = modelRows(answer).find((row) => row.provider === provider && row.id === id);
+  return [...new Set(model?.levels)];
 }
 
 function availableModel(rows: CatalogModel[], provider: string, preferred: string | null) {

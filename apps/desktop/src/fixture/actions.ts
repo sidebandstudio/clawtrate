@@ -42,6 +42,11 @@ export const ACTION_SCENES = [
   "actions-repeat",
   "actions-app",
   "actions-earlier-page",
+  "history-cut-in-run",
+  "history-run-start",
+  "history-earlier-not-shown",
+  "history-load-earlier",
+  "history-actions-first",
 ] as const;
 
 export type ActionScene = (typeof ACTION_SCENES)[number];
@@ -1462,6 +1467,117 @@ function earlierPage(now: number): Pick<Transcript, "items" | "runs" | "hasMore"
   };
 }
 
+/**
+ * A run of many actions after the person's message, then a second message and a short run (#1670).
+ * `cut` is the page as the gateway's latest rows give it, beginning inside the first run: as it was
+ * shown before the rows before it were read (`"before"`), and as it is shown when they couldn't be
+ * (`"not-shown"`, `startsInRun`). Without `cut`, the page joined with the rows before it.
+ */
+function longRun(
+  now: number,
+  cut?: "before" | "not-shown" | "latest",
+  /** A third message and its run, so the latest page is taller than a short view. */
+  third = false,
+): Partial<Transcript> {
+  const trails = ["ridge", "creek", "meadow", "pine", "lake", "summit", "canyon", "fern"];
+  const reads = Array.from({ length: 24 }, (_, i) => ({
+    call: read(
+      `notes/trails/${trails[i % trails.length]}-${Math.floor(i / trails.length) + 1}.md`,
+      `Trail notes: ${2 + (i % 5)} miles, ${i % 3 === 0 ? "shaded" : "open"}, last walked in October.`,
+    ),
+  }));
+  const turns: Turn[] = [
+    {
+      user: "Please look through all the trail notes and tell me which ones need updating.",
+      parts: [
+        ...reads,
+        {
+          text: "I read all 24 trail notes. Six of them still give last year's closures; the rest are current.",
+        },
+      ],
+    },
+    {
+      user: "Which of the six are shaded?",
+      parts: [
+        ...reads.slice(0, 3),
+        { text: "Two of them: the ridge and creek loops. The pine trail is open all the way." },
+      ],
+    },
+    ...(third
+      ? [
+          {
+            user: "Can you draft the corrections for those two?",
+            parts: [
+              ...reads.slice(0, 2),
+              {
+                text: [
+                  "Here are the corrections.",
+                  "",
+                  "Ridge loop: the north gate reopened in September, so the detour through the quarry road is no longer needed. The loop is 4.2 miles again, with shade for most of the climb.",
+                  "",
+                  "Creek loop: the footbridge was replaced in August. The note still says to cross at the ford; it should say to use the new bridge, which is wide enough for a stroller.",
+                ].join("\n"),
+              },
+            ],
+          },
+        ]
+      : []),
+  ];
+  const all = historyRows(turns, now - 40 * 60 * SECOND) as Rec[];
+  // "latest": the page begins with the second message, the first message and its run before it.
+  const second = all.flatMap((row, i) => (row.role === "user" ? [i] : []))[1]!;
+  const rows = cut === "latest" ? all.slice(second) : cut ? all.slice(9) : all;
+  const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
+  return {
+    items: mapHistory(rows),
+    runs: runsFromHistory(rows, null, ctx, { windowCut: cut !== undefined && cut !== "latest" }),
+    hasMore: cut !== undefined,
+    ...(cut === "not-shown" ? { startsInRun: true as const } : {}),
+  };
+}
+
+/**
+ * The answer to the reader reaching the top of the "history-load-earlier" scene (#1670): the
+ * page before, joined with what is shown. Null for every other scene, which has none to give.
+ */
+export function earlierLoaded(
+  name: string,
+  state: ClawtrateState,
+  now: number,
+): ClawtrateState | null {
+  if (name !== "history-load-earlier") return null;
+  return withOpenTask(state, (t) => ({ ...t, ...longRun(now, undefined, true) }));
+}
+
+/**
+ * A page that begins inside a run whose rows on it are actions only, every one in its line: the
+ * item draws nothing, and no time is drawn over it (#1670). Then the person's next message.
+ */
+function actionsFirst(now: number): Partial<Transcript> {
+  const reads = ["ridge", "creek", "meadow", "pine", "lake", "summit"].map((trail) => ({
+    call: read(
+      `notes/trails/${trail}-1.md`,
+      `Trail notes: ${trail}, open, last walked in October.`,
+    ),
+  }));
+  const turns: Turn[] = [
+    { user: "Check every trail note for closures.", parts: reads },
+    {
+      user: "Anything closed?",
+      parts: [{ text: "Nothing is closed. Every trail I read is open." }],
+    },
+  ];
+  const all = historyRows(turns, now - 40 * 60 * SECOND);
+  const rows = all.slice(3);
+  const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
+  return {
+    items: mapHistory(rows),
+    runs: runsFromHistory(rows, null, ctx, { windowCut: true }),
+    hasMore: true,
+    startsInRun: true,
+  };
+}
+
 // Scenes --------------------------------------------------------------------------------
 
 const withOpenTask = (
@@ -1540,7 +1656,17 @@ export function actionScene(
       ? retainedHistory(now)
       : name === "actions-earlier-page"
         ? earlierPage(now)
-        : fromHistory(scene(name), now);
+        : name === "history-cut-in-run"
+          ? longRun(now, "before")
+          : name === "history-earlier-not-shown"
+            ? longRun(now, "not-shown")
+            : name === "history-run-start"
+              ? longRun(now)
+              : name === "history-load-earlier"
+                ? longRun(now, "latest", true)
+                : name === "history-actions-first"
+                  ? actionsFirst(now)
+                  : fromHistory(scene(name), now);
   return {
     initial: withOpenTask(base, (t) => ({
       ...t,

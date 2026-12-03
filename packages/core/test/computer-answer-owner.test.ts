@@ -10,6 +10,14 @@ import type { FakeGateway } from "./fake-gateway.ts";
 import { grantingGateway, KEY, openTask, questionRecord } from "./client-harness.ts";
 import { deferred, helloOk, until } from "./fake-gateway.ts";
 
+/** A development instance's plugin: watching and taking control. */
+const PLUGIN_METHODS = [
+  "clawtrate-computer.tabs",
+  "clawtrate-computer.control.take",
+  "clawtrate-computer.control.release",
+  "clawtrate-computer.input",
+];
+
 const GEN = "d".repeat(32);
 const TAB = "TAB0000000000000000000000000000B";
 const ANSWER = { questionId: "ask_1", itemId: "color", option: 0 };
@@ -23,7 +31,7 @@ function computerGateway(release: () => unknown): FakeGateway {
       ok: true,
       payload: {
         ...helloOk(scopes, "device-token"),
-        features: { methods: ["clawtrate-computer.tabs"], events: [] },
+        features: { methods: PLUGIN_METHODS, events: [] },
       },
     };
   };

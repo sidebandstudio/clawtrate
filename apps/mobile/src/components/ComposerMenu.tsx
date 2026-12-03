@@ -21,6 +21,8 @@ import {
   View,
 } from "react-native";
 import { MENU_WORDS, shown, TAG } from "../../../../packages/ui/src/menu-rows.ts";
+import type { SkillSelection } from "./useComposerSkill.ts";
+import { scrubText } from "../presentation/action-details.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import {
   chipLabel,
@@ -77,13 +79,25 @@ type Read = { draft: string; trigger: "/" | "@"; rows: MenuRow[] | null; error: 
  * (`taskKey`, null for a new task) and the draft's gateway (`draft`): an answer for an earlier
  * read, a menu since closed, another task or another gateway is dropped.
  */
-export function useMenuRead(taskKey: string | null, draft: string, trigger: "/" | "@" | null) {
+export function useMenuRead(
+  taskKey: string | null,
+  draft: string,
+  trigger: "/" | "@" | null,
+  hello: number | null,
+  skillWrites: readonly MenuRow[],
+) {
   const { send, redact } = useRuntime();
   const [read, setRead] = useState<Read | null>(null);
   // Each opening, trigger and draft reads anew, shown loading until it answers; so does Try again.
-  const [asked, setAsked] = useState({ trigger, draft });
-  if (asked.trigger !== trigger || asked.draft !== draft) {
-    setAsked({ trigger, draft });
+  const changing = trigger === "/" ? skillWrites : null;
+  const [asked, setAsked] = useState({ trigger, draft, hello, changing });
+  if (
+    asked.trigger !== trigger ||
+    asked.draft !== draft ||
+    asked.hello !== hello ||
+    asked.changing !== changing
+  ) {
+    setAsked({ trigger, draft, hello, changing });
     setRead(null);
   }
   const [attempt, setAttempt] = useState(0);
@@ -93,7 +107,13 @@ export function useMenuRead(taskKey: string | null, draft: string, trigger: "/" 
     let waited = true;
     send({ type: "readComposerMenu", key: taskKey, trigger }).then(
       (rows) => {
-        if (waited) setRead({ draft, trigger, rows, error: null });
+        if (waited)
+          setRead({
+            draft,
+            trigger,
+            rows,
+            error: null,
+          });
       },
       (error: unknown) => {
         if (waited) setRead({ draft, trigger, rows: null, error: refusalWords(error, redact) });
@@ -102,7 +122,7 @@ export function useMenuRead(taskKey: string | null, draft: string, trigger: "/" 
     return () => {
       waited = false;
     };
-  }, [send, redact, taskKey, draft, trigger, attempt]);
+  }, [send, redact, taskKey, draft, trigger, attempt, hello, changing]);
   const current = read && read.draft === draft && read.trigger === trigger ? read : null;
   return {
     rows: current?.rows ?? null,
@@ -223,6 +243,61 @@ export function ComposerMenu({
             </Pressable>
           ))}
         </ScrollView>
+      )}
+    </View>
+  );
+}
+
+/** A task attachment is undone only from its confirmation. Removing the chip just edits the draft. */
+export function SkillLine({
+  state,
+  undo,
+  undoDisabled,
+  dismiss,
+}: {
+  state: SkillSelection;
+  undo: () => void;
+  undoDisabled: boolean;
+  dismiss: () => void;
+}) {
+  const { redact } = useRuntime();
+  const name = scrubText(state.row.name, redact);
+  const lines = {
+    attaching: `Attaching ${name} to this task…`,
+    attached: `Attached ${name} to this task.`,
+    detaching: `Detaching ${name} from this task…`,
+    detached: `Detached ${name} from this task.`,
+    failed: "",
+  };
+  const line = state.error ? scrubText(state.error, redact) : lines[state.phase];
+  const busy = state.phase === "attaching" || state.phase === "detaching";
+  useEffect(() => {
+    AccessibilityInfo.announceForAccessibilityWithOptions(line, { queue: true });
+  }, [line]);
+  return (
+    <View
+      style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: S["space-1"] }}
+    >
+      <Txt testID="skill-line" size={S["text-sm"]} style={{ flexGrow: 1, flexShrink: 1 }}>
+        {line}
+      </Txt>
+      {state.phase === "attached" && (
+        <Button
+          testID="skill-undo"
+          label="Undo"
+          spoken={`Undo: attached ${name} to this task`}
+          onPress={undo}
+          disabled={undoDisabled}
+        />
+      )}
+      {!busy && (
+        <Button
+          testID="skill-dismiss"
+          label="Dismiss"
+          spoken="Dismiss skill notice"
+          variant="quiet"
+          onPress={dismiss}
+        />
       )}
     </View>
   );
