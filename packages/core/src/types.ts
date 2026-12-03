@@ -571,6 +571,12 @@ export type Transcript = TaskActivity & {
    */
   startsInRun?: true;
   /**
+   * The task has history before what is shown that this conversation keeps no more of (#1670):
+   * the page before it, with the start of the run it begins in, would pass what a transcript keeps
+   * or what a read reads. Present and true only then.
+   */
+  earlierLimit?: true;
+  /**
    * Text of the task's active run, before it lands in history. Derived from
    * `runs`; kept for views that only draw one streaming bubble.
    */

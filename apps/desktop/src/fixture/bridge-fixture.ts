@@ -95,7 +95,7 @@ import {
   type LiveScene,
 } from "./live.ts";
 import { emptyTranscript, isRailScene, RAIL_SCENES, railCommands, railScene } from "./rail.ts";
-import { ACTION_SCENES, actionScene, isActionScene } from "./actions.ts";
+import { ACTION_SCENES, actionScene, earlierLoaded, isActionScene } from "./actions.ts";
 import {
   isPictureScene,
   PICTURE_SCENES,
@@ -1649,6 +1649,16 @@ export function createFixtureBridge(
         await new Promise<void>((resolve) => deferred(resolve, 300));
         set(catchingUp(state));
         setTimeout(() => set(caughtUp(state)), 700);
+        return;
+      }
+      case "loadEarlier": {
+        // The page before what is shown (#1670): a scene that has one shows it after a moment,
+        // which a test can hold.
+        sent.push({ ...command });
+        const loaded = earlierLoaded(name, state, now);
+        if (!loaded) return;
+        await new Promise<void>((resolve) => deferred(resolve, 300));
+        set(loaded);
         return;
       }
       case "reloadSession":
