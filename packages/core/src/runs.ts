@@ -1948,21 +1948,43 @@ export function historyQueuePairs(
     const started = message ? interSessionStart(message) : null;
     if (started !== null) startedElsewhere.add(started);
   }
-  for (const entry of rows) {
+  // Where the page first shows each of those runs (its message's row, or a row of it), and where
+  // the latest message of the person's is: a message sent after such a run was shown, with that
+  // run's rows after it, joined the run as a steer, as with any other run.
+  const shownAt = new Map<string, number>();
+  let sentAt = -1;
+  rows.forEach((entry, index) => {
     const message = asRecord(entry);
-    if (!message) continue;
+    if (!message) return;
     if (message.role === "user") {
       const key = rowIdempotencyKey(message);
       sendId = key?.endsWith(":user") ? key.slice(0, -":user".length) : null;
+      sentAt = index;
       if (sendId) {
         seen.add(sendId);
         waiting.add(sendId);
       } else unkeyed = true;
-      continue;
+      return;
     }
-    if (interSessionStart(message) !== null) continue;
+    const started = interSessionStart(message);
+    if (started !== null) {
+      if (!shownAt.has(started)) shownAt.set(started, index);
+      return;
+    }
     const runId = str(meta(message).runId);
-    if (!runId || startedElsewhere.has(runId)) continue;
+    if (!runId) return;
+    if (startedElsewhere.has(runId)) {
+      const shown = shownAt.get(runId);
+      if (shown === undefined) shownAt.set(runId, index);
+      else if (shown < sentAt) {
+        // The run was shown before the message: the message joined it, and has no run of its own.
+        if (sendId) waiting.delete(sendId);
+        unkeyed = false;
+        sendId = null;
+      }
+      // A run first shown after the message says nothing of that message.
+      return;
+    }
     // A failure's row never pairs by its place: a later message may sit between the send and it,
     // and the failure, with its Try again, would then belong to that one. Only a key, or a pairing
     // the gateway names (`sessions.changed` `clientRunId`), gives a failure its message (#686).
@@ -1981,7 +2003,7 @@ export function historyQueuePairs(
     // Rows came after a message with no key: they are its own, or it joined their run.
     unkeyed = false;
     sendId = null;
-  }
+  });
   return pairs;
 }
 

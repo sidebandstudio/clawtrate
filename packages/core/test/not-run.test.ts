@@ -1133,6 +1133,49 @@ describe("#686: the mark is the newest run's, never the latest-written failure's
     ).toEqual([["gateway-p", "person"]]);
   });
 
+  it("a steer into a run another session's message started is still a steer: a later queued turn pairs", () => {
+    const reply = (runId: string, id: string) => ({
+      role: "assistant",
+      content: [{ type: "text", text: "Done." }],
+      stopReason: "stop",
+      __openclaw: { id, runId },
+    });
+    const keyed = (runId: string) => ({
+      role: "user",
+      content: runId,
+      __openclaw: { id: `u-${runId}`, idempotencyKey: `${runId}:user` },
+    });
+    const incoming = (named: boolean) => ({
+      role: "assistant",
+      content: "From the other task.",
+      provenance: { kind: "inter_session", sourceSessionKey: "agent:atlas:main" },
+      __openclaw: { id: "m", idempotencyKey: "bot:user", ...(named ? { runId: "bot" } : {}) },
+    });
+    for (const named of [true, false]) {
+      // The steer's row sits among the rows of the run it joined, which the page showed before it.
+      expect(
+        historyQueuePairs([
+          incoming(named),
+          reply("bot", "r-1"),
+          keyed("steer"),
+          reply("bot", "r-2"),
+          keyed("q"),
+          reply("gateway-q", "r-q"),
+        ]),
+      ).toEqual([["gateway-q", "q"]]);
+      // Sent straight after the message, before any row of its run.
+      expect(
+        historyQueuePairs([
+          incoming(named),
+          keyed("steer"),
+          reply("bot", "r-1"),
+          keyed("q"),
+          reply("gateway-q", "r-q"),
+        ]),
+      ).toEqual([["gateway-q", "q"]]);
+    }
+  });
+
   it("the merge keeps history's word that a live failure never ran; a later reply row overrides it", () => {
     const ctx = { sessionKey: KEY, now: T0 + 1_000, raw: new RawTable() };
     // Live: the run failed with the gateway's words, nothing seen of a start.
