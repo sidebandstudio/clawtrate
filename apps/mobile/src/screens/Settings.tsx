@@ -3,7 +3,7 @@
 // device, the scopes the connection can use, the gateway's version, the error when
 // there is one, and while the connection only reads, its request for access (`Access`);
 // Disconnect, which keeps the pairing, Reconnect, and Use another gateway, which
-// forgets this one. Conversation and Advanced hold device settings.
+// forgets this one. Appearance, Conversation and Advanced hold device settings.
 
 import { barAction, barBack } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
@@ -30,14 +30,14 @@ import { BackIcon, ChevronIcon, CloseIcon } from "../components/icons.tsx";
 import { FONT_LICENSES } from "../font-licenses.ts";
 import { GatewaysPage } from "./Gateways.tsx";
 import { Cleartext, UseAnotherGateway } from "./Connect.tsx";
-import { Button, Dot, RoundButton, Txt } from "../components/ui.tsx";
+import { Button, Choice, Dot, RoundButton, Txt } from "../components/ui.tsx";
 import { DEVICE_NAME } from "../host/index.ts";
 import { useRuntime } from "../runtime.ts";
 import { Usage, USAGE_TITLE, type UsageSnapshot } from "./Usage.tsx";
 import type { Panes } from "../presentation/panes.ts";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
 import { useReduceMotion } from "../components/motion.ts";
-import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { FONTS, S, TOUCH, type BubblePreference, useTheme } from "../theme/index.ts";
 
 /** Where the embedded fonts' licenses are read. */
 const LICENSES_TITLE = "Font licenses";
@@ -169,6 +169,7 @@ function DeviceSwitchRow({ setting, shown }: { setting: DeviceSwitch; shown: boo
 }
 
 export function Settings({
+  appearance,
   state,
   now,
   visible,
@@ -178,6 +179,7 @@ export function Settings({
   layout,
   fullScreen = false,
 }: {
+  appearance: BubblePreference;
   state: Pick<ClawtrateState, "connection" | "discovery" | "bots" | DeviceSwitch["stateKey"]>;
   now: number;
   layout?: Panes;
@@ -192,6 +194,7 @@ export function Settings({
   const { send, redact } = useRuntime();
   const { c } = useTheme();
   const [showGateways, setShowGateways] = useState(false);
+  const [bubbleSaveFailed, setBubbleSaveFailed] = useState(false);
   const [licenses, setLicenses] = useState(false);
   const [usage, setUsage] = useState<{
     botId: string | null;
@@ -292,7 +295,7 @@ export function Settings({
           <ChevronIcon color={c["text-faint"]} />
         </Pressable>
         <Txt size={S["text-sm"]} color="text-faint">
-          {W.gateway}
+          {connection.gatewayName ? redact(connection.gatewayName) : W.gateway}
         </Txt>
         <View
           style={{
@@ -366,7 +369,11 @@ export function Settings({
         <View style={{ gap: S["space-2"] }}>
           {actions.reconnect && (
             <Button
-              label={W.reconnect}
+              label={
+                connection.gatewayName
+                  ? `Reconnect to ${redact(connection.gatewayName)}`
+                  : W.reconnect
+              }
               variant="primary"
               large
               onPress={() => void send({ type: "retry" })}
@@ -402,6 +409,39 @@ export function Settings({
             {redact(pairing)}
           </Txt>
         )}
+        <Txt size={S["text-sm"]} color="text-faint" accessibilityRole="header">
+          Appearance
+        </Txt>
+        <View style={{ gap: S["space-2"] }}>
+          <Txt weight="medium">Your messages</Txt>
+          <View
+            accessibilityRole="radiogroup"
+            accessibilityLabel="Your messages"
+            style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}
+          >
+            {(["accent", "neutral"] as const).map((choice) => (
+              <Choice
+                key={choice}
+                label={choice === "accent" ? "Accent" : "Neutral"}
+                selected={choice === appearance.bubbles}
+                onPress={() => {
+                  try {
+                    appearance.chooseBubbles(choice);
+                    setBubbleSaveFailed(false);
+                  } catch {
+                    setBubbleSaveFailed(true);
+                  }
+                }}
+                testID={`bubbles-${choice}`}
+              />
+            ))}
+          </View>
+          {bubbleSaveFailed && (
+            <Txt accessibilityRole="alert" color="danger">
+              This iPhone couldn't save the message color.
+            </Txt>
+          )}
+        </View>
         {DEVICE_SWITCHES.map((setting) => (
           <DeviceSwitchRow
             key={setting.id}

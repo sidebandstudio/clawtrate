@@ -49,11 +49,12 @@ describe("task rows", () => {
     const gateway = new FakeGateway();
     gateway.handlers["sessions.subscribe"] = () => ({
       subscribed: true,
-      list: { sessions: [row], hasMore: false },
+      list: { sessions: [{ ...row, lastInteractionAt: row.lastActivityAt }], hasMore: false },
     });
     const client = await connected(gateway);
     expect(client.state.tasksByBot.otto?.[0]).toMatchObject({
       preview: "Done. The disk is now at 61%.",
+      lastInteractionAt: row.lastActivityAt,
       context: { used: 18_432 },
     });
     gateway.emit("sessions.changed", {
@@ -68,8 +69,13 @@ describe("task rows", () => {
     await until(() => client.state.tasksByBot.otto?.[0]?.preview === "The disk is at 58% now.");
     expect(client.state.tasksByBot.otto?.[0]).toMatchObject({
       updatedAt: row.updatedAt + 60_000,
+      lastInteractionAt: row.lastActivityAt,
       context: { used: 19_100, window: 128_000 },
     });
+    gateway.emit("sessions.changed", { sessionKey: row.key, lastInteractionAt: row.updatedAt });
+    await until(() => client.state.tasksByBot.otto?.[0]?.lastInteractionAt === row.updatedAt);
+    gateway.emit("sessions.changed", { sessionKey: row.key, lastInteractionAt: null });
+    await until(() => client.state.tasksByBot.otto?.[0]?.lastInteractionAt === undefined);
     client.stop();
   });
 });

@@ -241,6 +241,15 @@
   color: var(--warn);
 }
 
+/* How long the run has sent nothing (F-642): plain, after the phrase, which gives way first. */
+.status-nothing-new {
+  flex: none;
+  margin-left: -6px;
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
 .status-elapsed {
   flex: none;
   font-size: var(--text-xs);
@@ -780,34 +789,51 @@ div.status-line:hover {
 }
 
 /* Passages from "Ask about this" (#1370), above the words they are sent with: the item, where in
-   it, and the passage's first words, which give way first, and wholly, before the item's name.
-   Where one item is quoted more than once, the place is what tells the chips apart: it is never
-   cut and is drawn as strongly as the name, which gives way before it. */
+   it, and the passage's first words. Where they don't fit one line, the first words take a line
+   of their own: what was quoted matters more than where. The item's name keeps at least about
+   eight characters, enough to tell two files apart; the place takes at most two lines, then "…"
+   (its whole text stays in the chip's title, its text for a screen reader and Remove's name).
+   Where one item is quoted more than once, the place is drawn as strongly as the name. Remove
+   stands in the chip's corner, in its own room. */
 .composer-quotes {
   padding: 3px 4px 8px;
 }
 
+.quote-chip {
+  position: relative;
+  flex-wrap: wrap;
+  row-gap: 2px;
+  height: auto;
+  min-height: 28px;
+  padding: 3px 28px 3px 10px;
+}
+
 .quote-chip b {
   flex: 0 1 auto;
-  min-width: 3em;
+  min-width: min(9ch, 100%);
   max-width: 45%;
 }
 
-/* A long place (a filtered or sorted sheet's) wraps inside the chip, word by word, rather than
-   pushing Remove out of it; the chip grows to hold it. */
-.quote-chip {
-  height: auto;
-  min-height: 28px;
-  padding-block: 3px;
-}
-
+/* Never wider than what the name leaves on its line, so the two share the first one. */
 .quote-chip span {
+  display: -webkit-box;
   flex: 0 1 auto;
+  min-width: 0;
+  max-width: calc(55% - 6px);
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   white-space: normal;
+  /* An unbroken word (a long name, an identifier) breaks too, so the two lines end in "…". */
+  overflow-wrap: anywhere;
 }
 
-.quote-chip .chip-remove {
-  flex: none;
+/* Over the touch rule that gives every Remove its wider touch area (`position: relative`). */
+.chip.quote-chip .chip-remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
 }
 
 .quote-chip[data-repeated] span {
@@ -816,9 +842,9 @@ div.status-line:hover {
 }
 
 .quote-chip q {
-  flex: 1 1 0;
+  flex: 1 1 6em;
   overflow: hidden;
-  min-width: 0;
+  min-width: 6em;
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--text-muted);

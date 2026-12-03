@@ -11,4 +11,5 @@
   - alert:
     - paragraph: A clawtrate folder, service or install record already exists. Clawtrate won't replace it.
   - button "Try again"
+  - button "Get help"
   - paragraph: Setting up OpenClaw

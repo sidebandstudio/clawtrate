@@ -1,3 +1,4 @@
+import { GetHelpButton } from "./GetHelp.tsx";
 import type {
   AvatarChoice,
   ConnectionError,
@@ -408,6 +409,7 @@ function ConnectForm({
             <button type="button" className="button" data-size="sm" onClick={tryAgain}>
               Try again
             </button>
+            <GetHelpButton />
             {onThisComputer && error.code !== null && LOCAL_CODES.has(error.code) && (
               <button type="button" className="button" data-size="sm" onClick={onThisComputer}>
                 Use This computer
@@ -498,6 +500,7 @@ function SetupPanel({
           >
             Try again
           </button>
+          <GetHelpButton />
         </div>
       )}
       {gatewayUrl && (

@@ -35,6 +35,7 @@ import {
 import {
   AccessibilityInfo,
   AppState,
+  Keyboard,
   Pressable,
   View,
   type AccessibilityActionEvent,
@@ -44,6 +45,8 @@ import {
   type ViewStyle,
 } from "react-native";
 import { shownSource } from "../markdown.ts";
+import { draftKey } from "../drafts.ts";
+import type { ChatShownRow } from "../presentation/questions.ts";
 import {
   CUT_WORDS,
   messageOf,
@@ -72,12 +75,14 @@ import {
   type PendingReaction,
   type ReplyTarget,
 } from "../presentation/message-actions.ts";
+import { replyThreads, threadRowWords } from "../presentation/reply-thread.ts";
+import { ReplyThread } from "../screens/ReplyThread.tsx";
 import { useRuntime } from "../runtime.ts";
 import { copyAndSay, SelectText } from "../screens/SelectText.tsx";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
-import { CloseIcon } from "./icons.tsx";
+import { ChevronIcon, CloseIcon } from "./icons.tsx";
 import { Txt } from "./ui.tsx";
 
 /** How long a finger holds a message before its menu opens, as iOS's own long press. */
@@ -97,6 +102,8 @@ export type MessageEnv = {
   /** How many times the conversation has scrolled: a hold it scrolled during opens nothing. */
   scrolls: () => number;
   reply: (target: ReplyTarget) => void;
+  openThread: (messageId: string) => void;
+  threads: ReturnType<typeof replyThreads>;
   /**
    * What each reply sent from here names, by its message's id in the outbox: the bubble it was
    * chosen on as Send was pressed, of a row that shows several, for the line above it there.
@@ -158,7 +165,7 @@ export function useMessageActions({
   botName: string;
   writes: boolean;
   /** The connection, whose gateway the composer's draft belongs to. */
-  connection: Pick<ConnectionState, "gatewayId" | "target">;
+  connection: Pick<ConnectionState, "gatewayId" | "target" | "status">;
   /** The gateway the chat was opened on (`useOpenedOn`): the one its sheets act on. */
   opened: GatewayStamp;
   covered: boolean;
@@ -231,6 +238,22 @@ export function useMessageActions({
       },
     );
   };
+  const items = transcript?.items;
+  const outbox = transcript?.outbox;
+  const [lastThreads] = useState(() => createLast<ReturnType<typeof replyThreads>>());
+  const threads = lastThreads([items, outbox], () => replyThreads(items ?? [], outbox ?? []));
+  const [thread, setThread] = useState<{
+    id: string;
+    taskKey: string;
+    sessionId: Transcript["sessionId"];
+  } | null>(null);
+  // The loaded thread stays readable while the same target identifies itself again.
+  const openThread =
+    thread?.taskKey === taskKey && thread.sessionId === transcript?.sessionId && !left && !covered
+      ? thread
+      : null;
+  if (thread && !openThread) setThread(null);
+  const sameGateway = sameStamp(opened, gatewayStamp(connection));
   const [replying, setReplying] = useState<{ draft: string; target: ReplyTarget } | null>(null);
   const copyInFlight = useRef<object | null>(null);
   const [copying, setCopying] = useState<object | null>(null);
@@ -269,6 +292,7 @@ export function useMessageActions({
     messageId: string,
     bubbleText: string,
     bubbleKey: string | undefined,
+    priority?: "low",
   ): MessageRead | { text: string } | null => {
     const at = latest.current;
     const message = messageAtPress(messageId, bubbleKey);
@@ -315,7 +339,13 @@ export function useMessageActions({
         if (!current()) return null;
         try {
           const text = await wholeMessageText(message, {
-            read: (itemId) => send({ type: "readHistoryItem", key: at.taskKey, itemId }),
+            read: (itemId) =>
+              send({
+                type: "readHistoryItem",
+                key: at.taskKey,
+                itemId,
+                ...(priority ? { priority } : {}),
+              }),
           });
           return current() ? { text: shownSource(text, redact) } : null;
         } catch (error: unknown) {
@@ -392,6 +422,12 @@ export function useMessageActions({
           writes,
           scrolls: () => scrolls.current,
           reply: (target) => setReplying({ draft: here(latest.current), target }),
+          threads,
+          openThread: (id) => {
+            if (covered || left || !threads.has(id)) return;
+            Keyboard.dismiss();
+            setThread({ id, taskKey, sessionId: transcript.sessionId });
+          },
           quoted,
           copy: (id, text, key) => void copy(id, text, key),
           select,
@@ -403,6 +439,42 @@ export function useMessageActions({
   );
   return {
     env,
+    threads,
+    renderThread: (rows: readonly ChatShownRow[]) =>
+      openThread && (
+        <ReplyThread
+          chatRows={rows}
+          taskReadKey={draftKey(opened, taskKey)}
+          messageId={openThread.id}
+          thread={threads.get(openThread.id)}
+          botName={botName}
+          connected={connection.status === "connected"}
+          hasMore={transcript?.hasMore ?? false}
+          prepareRead={
+            sameGateway && connection.status === "connected"
+              ? (id, text, key) => {
+                  const read = prepareRead(id, text, key, "low");
+                  return read && "read" in read ? read : null;
+                }
+              : null
+          }
+          onClose={() => setThread(null)}
+          onReply={
+            sameGateway && writes
+              ? (target) => {
+                  if (
+                    latest.current.visit !== visit ||
+                    !env?.writable() ||
+                    !messageAtPress(target.messageId, undefined)
+                  )
+                    return;
+                  env.reply(target);
+                  setThread(null);
+                }
+              : null
+          }
+        />
+      ),
     /** The message the composer replies to, where the connection writes. */
     replying: writes && replying && replying.draft === here() ? replying.target : null,
     /** A reply went into the outbox as this message, naming what was chosen as Send was pressed. */
@@ -732,42 +804,25 @@ function Reactions({
   );
 }
 
-/** A quote's rule and text, beside each other. */
-function Quoted({
-  words,
-  color,
-  rule,
-  lines,
-}: {
-  words: string;
-  color: ColorToken;
-  rule: ColorToken;
-  lines?: number;
-}) {
-  const { c } = useTheme();
-  return (
-    <View style={{ borderLeftWidth: 2, borderLeftColor: c[rule], paddingLeft: S["space-2"] }}>
-      <Txt size={S["text-sm"]} color={color} numberOfLines={lines}>
-        {words}
-      </Txt>
-    </View>
-  );
-}
-
 /** Above a reply: what it answers, in the desktop's words. */
 export function ReplyQuote({
   reference,
+  env,
 }: {
-  reference: { text: string | null; sender: string | null };
+  reference: { id: string; text: string | null; sender: string | null };
+  env: MessageEnv | null | undefined;
 }) {
-  const { redact } = useRuntime();
-  const words = redact(
-    replyQuoteWords({
-      sender: reference.sender,
-      text: reference.text === null ? null : shownSource(reference.text, redact),
-    }),
-  );
-  return <QuoteLine words={words} />;
+  const { redact, redactExcerpt = redact } = useRuntime();
+  const parent = reference.text === null ? env?.threads.get(reference.id)?.parent[0] : undefined;
+  let text = reference.text === null ? null : shownSource(redactExcerpt(reference.text), redact);
+  let sender = reference.sender;
+  if (parent && env) {
+    const words = threadRowWords(parent, redact, redactExcerpt);
+    text = words.text || words.files.join(", ") || null;
+    sender ??= parent.item.role === "user" ? "You" : env.botName;
+  }
+  const words = replyQuoteWords({ text, sender: sender && redactExcerpt(sender) });
+  return <QuoteLine words={words} onPress={() => env?.openThread(reference.id)} />;
 }
 
 /** Above a reply still in the outbox: what it answers, as this device shows that message. */
@@ -785,6 +840,7 @@ export function OutboxQuote({
   const chosen = env.quoted.get(messageId);
   return (
     <QuoteLine
+      onPress={() => env.openThread(replyToId)}
       words={redact(
         chosen
           ? replyQuoteWords(chosen)
@@ -794,16 +850,38 @@ export function OutboxQuote({
   );
 }
 
-function QuoteLine({ words }: { words: string }) {
+function QuoteLine({ words, onPress }: { words: string; onPress: () => void }) {
+  const { c } = useTheme();
   return (
-    <View
+    <Pressable
       testID="reply-quote"
-      accessible
+      accessibilityRole="button"
       accessibilityLabel={`Replying to ${words}`}
-      style={{ alignSelf: "flex-end", maxWidth: "78%", marginBottom: 2 }}
+      accessibilityHint="Opens the thread"
+      onPress={() => onPress()}
+      style={{
+        alignSelf: "flex-end",
+        flexDirection: "row",
+        alignItems: "center",
+        gap: S["space-1"],
+        minHeight: TOUCH.taskRow,
+        maxWidth: "78%",
+      }}
     >
-      <Quoted words={words} color="text-faint" rule="border-strong" lines={2} />
-    </View>
+      <View
+        style={{
+          flexShrink: 1,
+          borderLeftWidth: 2,
+          borderLeftColor: c["border-strong"],
+          paddingLeft: S["space-2"],
+        }}
+      >
+        <Txt size={S["text-sm"]} color="text-muted" numberOfLines={2}>
+          {words}
+        </Txt>
+      </View>
+      <ChevronIcon size={14} color={c["text-muted"]} />
+    </Pressable>
   );
 }
 
