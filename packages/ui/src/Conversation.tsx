@@ -1690,7 +1690,7 @@ export function Conversation({
       {task && !firstRun && bot && <NameLine bot={bot} onAnnounce={onAnnounce} />}
       {/* Not in the conversation first setup has just opened: there it would come before hello. */}
       {task?.isMain === true && !firstRun && !firstConversation && bot && (
-        <JobLine bot={bot} connection={connection} />
+        <JobLine bot={bot} connection={connection} readOnly={info.readOnly} />
       )}
       {task?.isMain === true && !firstRun && bot && <NewBotLines bot={bot} />}
       {task && !firstRun && bot && interactive && (

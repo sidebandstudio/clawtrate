@@ -51,6 +51,7 @@ export const LIVE_SCENES = [
   "run-finished-before-stop",
   "run-failed",
   "not-run-api-key",
+  "not-run-no-account",
   "not-run-other",
   "not-run-setting-up",
   "not-run-files-gone",
@@ -939,6 +940,17 @@ export function liveScene(
             kind: null,
             raw: { holds: "chat-event", chars: 240 },
           },
+        }),
+        steps: [],
+      };
+    // One its bot has no account for (#1647): the card offers Connect an account.
+    case "not-run-no-account":
+      return {
+        initial: withRun(base, now, {
+          state: "failed",
+          reportedStartAt: null,
+          endedAt: now - 2 * SECOND,
+          error: { message: 'No API key found for provider "acme".', kind: null },
         }),
         steps: [],
       };

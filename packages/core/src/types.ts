@@ -252,6 +252,8 @@ export type Task = {
   title: string;
   preview: string | null;
   updatedAt: number | null;
+  /** When the person last interacted with this session, if the gateway reported it. */
+  lastInteractionAt?: number;
   status: TaskStatus;
   unread: boolean;
   /**
