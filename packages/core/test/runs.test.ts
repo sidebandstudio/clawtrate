@@ -858,6 +858,69 @@ describe("rebuilding from history (F-107, F-093)", () => {
     ]);
   });
 
+  it("F-120: the same when the gateway names the run on the message's row too", () => {
+    // OpenClaw 2026.11.10, on a bot whose runtime mirrors its rows: the incoming message's row
+    // carries the run it started as well as that run's key.
+    const rows = [
+      { role: "user", content: "Reply with a note.", __openclaw: { id: "u1", seq: 1 } },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "A note." }],
+        __openclaw: { id: "a1", seq: 2, runId: "run-1" },
+      },
+      {
+        role: "assistant",
+        content: "Could you look over the plan?",
+        provenance: {
+          kind: "inter_session",
+          sourceSessionKey: "agent:atlas:main",
+          sourceTool: "sessions_send",
+        },
+        __openclaw: { id: "m1", seq: 3, runId: "run-2", idempotencyKey: "run-2:user" },
+      },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "Happy to help." }],
+        __openclaw: { id: "a2", seq: 4, runId: "run-2" },
+      },
+    ];
+    const runs = runsFromHistory(rows, null, ctx());
+    expect(runs.map((run) => [run.id, run.anchorItemId])).toEqual([
+      ["run-1", "u1:0"],
+      ["run-2", "m1:2"],
+    ]);
+  });
+
+  it("F-120: a page that begins with the message that started a run begins at that run's start", () => {
+    // A cut page whose first row names a run begins inside that run, except when that row is
+    // the message that started it: its steps then keep the ids they have with the start in view.
+    const page = (named: boolean) => [
+      {
+        role: "assistant",
+        content: "Could you look over the plan?",
+        provenance: { kind: "inter_session", sourceSessionKey: "agent:atlas:main" },
+        __openclaw: {
+          id: "m1",
+          seq: 1,
+          idempotencyKey: "run-2:user",
+          ...(named ? { runId: "run-2" } : {}),
+        },
+      },
+      {
+        role: "assistant",
+        content: [{ type: "thinking", thinking: "Thinking it over." }],
+        stopReason: "stop",
+        __openclaw: { id: "t1", seq: 2, runId: "run-2" },
+      },
+    ];
+    const stepIds = (named: boolean) =>
+      runsFromHistory(page(named), null, ctx(), { windowCut: true }).flatMap((run) =>
+        run.steps.map((step) => step.id),
+      );
+    expect(stepIds(true)).toEqual(["reasoning:run-2:s:0"]);
+    expect(stepIds(true)).toEqual(stepIds(false));
+  });
+
   it("gives the same runs and steps a reload shows as the live stream did", () => {
     const live = only(play(toolRun()).activity);
     raw = new RawTable();

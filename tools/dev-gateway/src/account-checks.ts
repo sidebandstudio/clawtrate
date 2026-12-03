@@ -25,6 +25,7 @@ import {
   profileHash,
   SCRIPTED_ACCOUNTS,
 } from "./accounts.ts";
+import { askedAgainWhenSuperseded } from "../../../packages/core/src/read-again.ts";
 import { logSection, logTail } from "./cli.ts";
 import type { OperatorSession } from "./operator.ts";
 import type { FailureStatus, RequestRecord } from "./scripted-accounts.ts";
@@ -246,7 +247,9 @@ export type ProviderView = JsonRecord & {
  * One bot's view of a provider's accounts, read with `refresh: true`. Without
  * it the gateway answers from a cached snapshot in which a bot that keeps no
  * account of its own lists the shared accounts as `saved` (see the check
- * "where a sign-in lands").
+ * "where a sign-in lands"). A read OpenClaw 2026.12.1 refuses as superseded,
+ * for a moment after a sign-in saves, is asked again as Clawtrate asks it
+ * (`askedAgainWhenSuperseded`); no other refusal is.
  */
 async function providerView(
   op: OperatorSession,
@@ -254,10 +257,14 @@ async function providerView(
   provider: string,
   refresh = true,
 ): Promise<ProviderView | undefined> {
-  const status = await op.request<{ providers?: ProviderView[] }>("models.authStatus", {
-    agentId: bot,
-    ...(refresh ? { refresh: true } : {}),
-  });
+  const status = await askedAgainWhenSuperseded(
+    () =>
+      op.request<{ providers?: ProviderView[] }>("models.authStatus", {
+        agentId: bot,
+        ...(refresh ? { refresh: true } : {}),
+      }),
+    () => true,
+  );
   return (status.providers ?? []).find((p) => p.provider === provider);
 }
 

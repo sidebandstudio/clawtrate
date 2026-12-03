@@ -422,6 +422,7 @@ async function engineConfirming(
     now: () => Date.now(),
     randomId: () => "id-1",
     log: () => {},
+    supersededAgain: <T>(read: () => Promise<T>) => read(),
   } as unknown as AccountsContext;
   const engine = new AccountsEngine(ctx);
   const changes = {

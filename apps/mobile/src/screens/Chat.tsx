@@ -42,6 +42,7 @@ import {
   type ReadingContext,
   type Task,
 } from "@clawtrate/core";
+import { contextWords } from "../../../../packages/ui/src/format.ts";
 import { MESSAGE_ACTION_WORDS } from "../presentation/message-actions.ts";
 import {
   CONVERSATION_WORDS as W,
@@ -658,19 +659,32 @@ export function NoChat() {
   );
 }
 
-/** The task's name, the first line of every transcript. */
-function TaskLine({ title }: { title: string }) {
+/** The transcript starts with its task's name and the context use the gateway reported. */
+function TaskHeading({ title, context }: { title: string; context: Task["context"] }) {
   const { redact } = useRuntime();
+  const words = contextWords(context);
   return (
-    <Txt
-      testID="task-line"
-      accessibilityRole="header"
-      size={S["text-base"]}
-      weight="medium"
-      style={{ textAlign: "center", marginBottom: S["space-2"] }}
-    >
-      {redact(title)}
-    </Txt>
+    <>
+      <Txt
+        testID="task-line"
+        accessibilityRole="header"
+        size={S["text-base"]}
+        weight="medium"
+        style={{ textAlign: "center" }}
+      >
+        {redact(title)}
+      </Txt>
+      {words && (
+        <Txt
+          testID="task-context"
+          size={S["text-xs"]}
+          color="text-faint"
+          style={{ textAlign: "center", fontVariant: ["tabular-nums"] }}
+        >
+          {words}
+        </Txt>
+      )}
+    </>
   );
 }
 
@@ -1722,8 +1736,11 @@ export function Chat({
             bringTarget();
           }}
         >
-          <View onLayout={(event) => measure(TASK_LINE, event)}>
-            <TaskLine title={task.isMain ? bot.name : task.title} />
+          <View
+            onLayout={(event) => measure(TASK_LINE, event)}
+            style={{ paddingBottom: S["space-2"] }}
+          >
+            <TaskHeading title={task.isMain ? bot.name : task.title} context={task.context} />
           </View>
           {body}
           {setupAsk?.state === "unasked" && (

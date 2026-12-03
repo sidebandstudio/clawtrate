@@ -883,6 +883,28 @@ function meta(message: RawRecord): RawRecord {
   return asRecord(message.__openclaw) ?? {};
 }
 
+/**
+ * The run a message from another session started, when the row is that message: `provenance.kind:
+ * "inter_session"` on a row that isn't a user row and, like a user row, the key `${runId}:user` of
+ * the run it started. OpenClaw 2026.10.6 names no run on that row. 2026.11.10 names the run it
+ * started there too when the bot's runtime mirrors its rows (`mirrorOrigin: "codex-app-server"`),
+ * so the row is told by its key, never by naming no run: read as a row of that run, the run's
+ * whole turn, its reply too, joins the message's own item, where the "Message from" card is drawn
+ * in its place and the reply is never shown. Null for any other row, and for a row that names
+ * another run than its key does.
+ */
+export function interSessionStart(message: RawRecord): string | null {
+  if (message.role === "user") return null;
+  const info = meta(message);
+  const provenance = asRecord(message.provenance) ?? asRecord(info.provenance);
+  if (provenance?.kind !== "inter_session") return null;
+  const key = rowIdempotencyKey(message);
+  if (!key?.endsWith(":user")) return null;
+  const started = key.slice(0, -":user".length);
+  const named = str(info.runId);
+  return started && (named === null || named === started) ? started : null;
+}
+
 const SYSTEM_ROW_TEXT: Record<string, string> = {
   compaction: "Earlier messages were compacted",
   reset: "Session was reset",
@@ -1145,7 +1167,9 @@ export function mapHistory(
         for (const block of blocks) {
           if (block.kind === "tool-call" && block.callId) pendingCalls.set(block.callId, block);
         }
-        const runId = str(info.runId);
+        // A message from another session that started a run is that run's start, never one of
+        // its rows, whether or not the gateway names the run on it (`interSessionStart`).
+        const runId = interSessionStart(message) === null ? str(info.runId) : null;
         const pictures = assistantPictures(message.content);
         const files = assistantFiles(message.content);
         const prompt =

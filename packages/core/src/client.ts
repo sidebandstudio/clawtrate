@@ -53,8 +53,10 @@ import { isRefusedDecision } from "./approval-refusals.ts";
 import {
   answerKind,
   askedAgain,
+  askedAgainWhenSuperseded,
   readAgain,
   READ_AGAIN_TRIES,
+  SUPERSEDED_WAIT_MS,
   type ReadAgainOptions,
 } from "./read-again.ts";
 import { fromBase64, randomId, sha256Hex, toBase64, utf8Bytes } from "./bytes.ts";
@@ -257,6 +259,7 @@ import {
   isExcludedSessionKey,
   isSessionRemoval,
   isTaskSession,
+  interSessionStart,
   mapAgents,
   mapHistory,
   plainPreview,
@@ -1083,6 +1086,8 @@ export type ClientOptions = {
   creationCheckMs?: number;
   /** First wait before a read answered as passing is asked again; `READ_AGAIN_MS` unless a test shortens it. */
   readAgainMs?: number;
+  /** The wait before an account read refused as superseded is asked again; `SUPERSEDED_WAIT_MS` unless a test shortens it. */
+  supersededMs?: number;
   /** OpenClaw's settings' read-back waits (`gateway-settings.ts`), unless a test shortens them. */
   settingsWaits?: { restartMs: number; pauseMs: number };
   /** How long a device that didn't send a run waits before applying a name its bot wrote (`CLAIM_DELAY_MS`). */
@@ -2383,6 +2388,11 @@ export class ClawtrateClient {
       return this.protocol.request(method, params, options);
     },
     readAgain: (read, current, options) => this.readAgain(read, current, undefined, options),
+    supersededAgain: (read, current) =>
+      askedAgainWhenSuperseded(read, current, {
+        waitMs: this.options.supersededMs ?? SUPERSEDED_WAIT_MS,
+        ended: this.connectionEnded.signal,
+      }),
     get: () => this.state.accounts,
     update: (change) =>
       this.store.update((state) => ({ ...state, accounts: change(state.accounts) })),
@@ -9618,13 +9628,14 @@ export class ClawtrateClient {
   async setBotPicture(
     botId: string,
     avatar: string,
+    expected: string | null,
     stamp?: GatewayStamp,
   ): Promise<{ confirmed: boolean }> {
-    if (stamp === undefined) return this.accounts.setBotPicture(botId, avatar);
+    if (stamp === undefined) return this.accounts.setBotPicture(botId, avatar, expected);
     const binding = await this.requireSameGateway(stamp).catch((error: unknown) => {
       throw new PictureSaveRefused(error);
     });
-    return this.accounts.setBotPicture(botId, avatar, binding);
+    return this.accounts.setBotPicture(botId, avatar, expected, binding);
   }
 
   /**
@@ -11216,8 +11227,14 @@ export class ClawtrateClient {
     key: string,
     artifactId: string,
     options: FileReadOptions = {},
+    stamp?: GatewayStamp,
   ): Promise<ChatPictureRead> {
-    return this.readHandedOver("picture", options, (ctx) => readChatPicture(ctx, key, artifactId));
+    return this.readHandedOver(
+      "picture",
+      options,
+      (ctx) => readChatPicture(ctx, key, artifactId),
+      stamp,
+    );
   }
 
   /**
@@ -11231,25 +11248,7 @@ export class ClawtrateClient {
     options: FileReadOptions = {},
     stamp?: GatewayStamp,
   ): Promise<ChatFileRead> {
-    // Checked before the read waits for a place and again after: the connection can move meanwhile.
-    const refusal = async (): Promise<string | null> => {
-      if (stamp === undefined) return null;
-      try {
-        await this.requireSameGateway(stamp);
-        return null;
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return /another gateway/.test(message) ? FILE_FROM_ANOTHER_GATEWAY : message;
-      }
-    };
-    const before = await refusal();
-    if (before !== null) return { status: "failed", message: before };
-    return this.readHandedOver(
-      "file",
-      options,
-      (ctx) => readChatFile(ctx, key, artifactId),
-      refusal,
-    );
+    return this.readHandedOver("file", options, (ctx) => readChatFile(ctx, key, artifactId), stamp);
   }
 
   /** A picture or file a bot handed over, read through the download the gateway issues. */
@@ -11257,13 +11256,24 @@ export class ClawtrateClient {
     noun: string,
     options: FileReadOptions,
     read: (ctx: ChatPictureContext) => Promise<R>,
-    /** Checked once the read has its place, just before anything is asked: why not, or null. */
-    refusal?: () => Promise<string | null>,
+    stamp?: GatewayStamp,
   ): Promise<R | { status: "failed"; message: string }> {
     // A turn hands over up to four pictures and a task can hold several such turns, all drawn
     // at once: a picture waits up to 30 s for one of the file reads' places, and of the
     // transfers' that carry a picture to its viewer, instead of failing.
     const generation = this.generation;
+    // Checked before the read waits for a place and again after: the connection can move meanwhile.
+    const refusal = async (shown: GatewayStamp): Promise<string | null> => {
+      try {
+        await this.requireSameGateway(shown);
+        return null;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return /another gateway/.test(message) ? FILE_FROM_ANOTHER_GATEWAY : message;
+      }
+    };
+    const before = stamp ? await refusal(stamp) : null;
+    if (before !== null) return { status: "failed", message: before };
     for (
       let waited = 0;
       (this.fileReads >= MAX_FILE_READS || this.fileTransfers.full()) && waited < 300;
@@ -11275,15 +11285,17 @@ export class ClawtrateClient {
       return { status: "failed", message: `The connection changed while this ${noun} waited.` };
     // A viewer that left while the picture waited asks for nothing.
     this.checkNotWithdrawn(options.owner);
-    const refused = refusal ? await refusal() : null;
-    if (refused !== null) return { status: "failed", message: refused };
-    // The refusal can wait for the gateway's identity: the viewer is checked again, last.
-    this.checkNotWithdrawn(options.owner);
     // The socket the read is asked on: one that answers after a reconnect is another's.
     const epoch = this.epoch;
     const gatewayUrl = this.state.connection.gatewayUrl ?? "";
     const answer = await this.fileRead(
-      (ctx) => read({ ...ctx, fetch: this.host.fetch ?? null, gatewayUrl }),
+      async (ctx) => {
+        // fileRead has reserved this slot. Several pictures can finish checking their stamp together.
+        const refused = stamp ? await refusal(stamp) : null;
+        if (refused !== null) return { status: "failed" as const, message: refused };
+        this.checkNotWithdrawn(options.owner);
+        return read({ ...ctx, fetch: this.host.fetch ?? null, gatewayUrl });
+      },
       { ...options, checksOwnConnection: true },
     );
     // Bytes that arrive after a switch to another gateway, or a reconnect, are the old
@@ -16909,7 +16921,11 @@ function oversizedWhere(
   const anchor = rest.slice(0, rest.lastIndexOf(":"));
   const first = asRecord(rows[0]);
   let current =
-    windowCut && first && first.role !== "user" && asRecord(first.__openclaw)?.runId === runId
+    windowCut &&
+    first &&
+    first.role !== "user" &&
+    interSessionStart(first) === null &&
+    asRecord(first.__openclaw)?.runId === runId
       ? "c"
       : "s";
   for (const entry of rows) {

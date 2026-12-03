@@ -5,7 +5,7 @@
 // events do not tie two things together, the selector does not either.
 
 import type { ApprovalCard } from "./approvals.ts";
-import { asRecord, type RawRecord } from "./mapping.ts";
+import { asRecord, interSessionStart, type RawRecord } from "./mapping.ts";
 import type { TranscriptItem } from "./types.ts";
 import {
   isOpenStep,
@@ -701,11 +701,9 @@ export function interSessionMessages(
     const itemId = `${str(meta.id) ?? `row-${index}`}:${index}`;
     if (briefs.has(itemId)) return;
     const senderSession = asRecord(row.senderSession) ?? asRecord(meta.senderSession);
-    // As `runsFromHistory` reads a turn's start: a row of the gateway's, not a user row.
-    const key =
-      row.role === "user" || str(meta.runId)
-        ? null
-        : (str(meta.idempotencyKey) ?? str(row.idempotencyKey));
+    // As `runsFromHistory` reads a turn's start (`interSessionStart`): a row of the gateway's, not
+    // a user row, keyed by the run it started, and naming no other run.
+    const started = interSessionStart(row);
     const content = row.content;
     const text =
       typeof content === "string"
@@ -724,7 +722,7 @@ export function interSessionMessages(
       senderLabel: str(row.senderLabel) ?? str(meta.senderLabel),
       senderAgentId: str(senderSession?.agentId),
       timestamp: typeof row.timestamp === "number" ? row.timestamp : null,
-      ...(key?.endsWith(":user") ? { runId: key.slice(0, -":user".length) } : {}),
+      ...(started !== null ? { runId: started } : {}),
     });
   });
   return out;

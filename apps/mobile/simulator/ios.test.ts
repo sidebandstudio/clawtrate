@@ -73,6 +73,16 @@ import { DETAIL_SHOWN_CHARS, detailText } from "../../../packages/ui/src/strip-d
 import { addressWords, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
 import { WebSocket, WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
+import { checkPicture, pictureInHistory } from "./bot-pictures.ts";
+import { issuedPath } from "../../../packages/core/src/pictures.ts";
+import { instanceForm, openInstance } from "../../../tools/dev-gateway/src/cli.ts";
+import {
+  IMAGE_PROMPT,
+  SEND_PICTURE_TEXT,
+  SEND_PICTURE_AFTER,
+} from "../../../tools/dev-gateway/src/scenarios.ts";
+import { scriptedPicture } from "../../../tools/dev-gateway/src/scripted-images.ts";
+import { trailMap } from "../../../tools/dev-gateway/src/seed-files.ts";
 import { scriptedRoutine } from "../../../tools/dev-gateway/src/routines.ts";
 import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
 import { NO_REPLY_WRITTEN } from "../../../tools/dev-gateway/src/scripts.ts";
@@ -192,6 +202,9 @@ type SessionRow = {
   isMain?: boolean;
   hasActiveRun?: boolean;
   status?: string;
+  totalTokens?: number;
+  contextTokens?: number;
+  totalTokensFresh?: boolean;
 };
 
 const isMainRow = (row: SessionRow) => row.isMain ?? /^agent:[^:]+:main$/.test(row.key);
@@ -2479,6 +2492,94 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-526: name one saved gateway on iPhone, disconnect, relaunch and clear its name", async () => {
+    const name = "Print studio";
+    let receivedRosterRead = false;
+    let receivedRename = false;
+    const second = await relay(env.gateway, {
+      fromPhone(frame) {
+        if (frame.method === "agents.list") receivedRosterRead = true;
+        if (frame.method === "nameGateway" || JSON.stringify(frame).includes(name))
+          receivedRename = true;
+        return null;
+      },
+    });
+    const address = second.url;
+    const firstRow = { id: "saved-gateway-0" };
+    const secondRow = { id: "saved-gateway-1" };
+    const open = [
+      tap({ id: "settings-button" }),
+      waitFor({ id: "settings" }, 20_000),
+      scrollTo({ id: "gateways-open" }, "DOWN", SETTINGS_SCROLL_MS),
+      tap({ id: "gateways-open" }),
+      waitFor(firstRow),
+    ];
+    const edit = [
+      tap(secondRow),
+      tap(lit("Rename gateway…")),
+      waitFor({ id: "gateway-name-address", text: lit(address) }),
+    ];
+    try {
+      await steps("gateway-name-add", [
+        ...open,
+        tap({ id: "add-gateway" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(address, env.token),
+        waitFor({ id: "home" }, 120_000),
+        ...open,
+        see({ ...secondRow, text: lit(`${address}. Connected`) }),
+      ]);
+      await shoot("gateway-name-before");
+      await steps("gateway-name-edit", [...edit, typeInto("gateway-name-field", name)]);
+      await shoot("gateway-name-dialog");
+      await steps("gateway-name-save", [
+        tap({ id: "gateway-name-save" }),
+        waitFor({ ...secondRow, text: lit(`${name}. ${address}. Connected`) }),
+        see({ ...firstRow, text: lit(gateway) }),
+      ]);
+      await shoot("gateway-name-after");
+      await steps("gateway-name-disconnect", [
+        tap({ id: "gateways-back" }),
+        scrollTo({ id: "disconnect" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "disconnect" }),
+        waitFor({ id: "reconnect", text: lit(`Reconnect to ${name}`) }),
+      ]);
+      launch({ devGateway: gateway, switcherProbePort: Number(new URL(browserUrl).port) });
+      await steps("gateway-name-relaunch", [
+        waitFor({ id: "reconnect-saved", text: lit(`Reconnect to ${name}`) }),
+        tap({ id: "connect-gateways" }),
+        waitFor({ ...secondRow, text: lit(`${name}. Disconnected`) }),
+        see({ ...firstRow, text: lit(gateway) }),
+        ...edit,
+        see({ id: "gateway-name-field", text: lit(name) }),
+        tap({ id: "gateway-name-field" }),
+        { eraseText: 80 },
+        tap({ id: "gateway-name-save" }),
+        waitFor({ ...secondRow, text: lit(`${address}. Disconnected`) }),
+        tap({ id: "gateways-back" }),
+        waitFor({ id: "reconnect-saved", text: lit(`Reconnect to ${new URL(address).host}`) }),
+      ]);
+      // Return to the suite's original address and leave its pairing in place.
+      await steps("gateway-name-original", [
+        tap({ id: "connect-gateways" }),
+        tap(firstRow),
+        waitFor({ id: "home" }, 120_000),
+        ...open,
+        see({ ...firstRow, text: lit(`${gateway}. Connected`) }),
+        { longPressOn: secondRow },
+        tap(lit("Remove")),
+        waitGone(secondRow),
+        tap({ id: "gateways-back" }),
+        tap({ id: "settings-close" }),
+        waitFor({ id: "home" }),
+      ]);
+      expect(receivedRosterRead).toBe(true);
+      expect(receivedRename).toBe(false);
+    } finally {
+      await second.close();
+    }
+  });
+
   it("on iPhone, Use another gateway lets go of what this phone read on that gateway: connected to it again, a task read before is unread again (#1200)", async () => {
     const { key, title } = await gatewayTask("pip", "Forget reads");
     await inject(key, "A note to read before forgetting.");
@@ -3457,6 +3558,85 @@ describe("the iOS app", () => {
       await avatarGateway.close();
     }
   });
+
+  it(
+    "F-535: on iPhone, a generated picture and a picture sent with the message tool appear with their messages, and a failed download can be retried",
+    { tags: ["bot-pictures"] },
+    async () => {
+      const made = await gatewayTask("pip", "Hill illustration");
+      const sent = await gatewayTask("pip", "Trail map");
+      const form = instanceForm(openInstance(env.instance));
+      await openclaw(["agent", "--agent", "pip", "--session-key", made.key, "--message", "#image"]);
+      const hill = await pictureInHistory(made.key, false, scriptedPicture());
+      if (form.pictureTurn) expect(hill.caption).toContain("Here is the picture you asked for.");
+      await gatewayCall("chat.send", {
+        sessionKey: sent.key,
+        message: "#send-picture",
+        idempotencyKey: sent.key,
+      });
+      const map = await pictureInHistory(sent.key, true, trailMap());
+      expect(map.caption).toBe(SEND_PICTURE_TEXT);
+
+      // The first map download fails. Every request from the phone must be one of
+      // these two ticketed downloads, including its second attempt at the map.
+      let failMap = true;
+      const front = await protectedFront(Number(new URL(env.gateway).port), (url) => {
+        if (failMap && issuedPath(sent.key, map.id, url.pathname + url.search)) {
+          failMap = false;
+          return { status: 503, headers: {} };
+        }
+        return null;
+      });
+      onTestFinished(() => front.close());
+      await pairArrangementPhone(front.url);
+      const open = (key: string) => [
+        waitFor({ id: `task-${lit(key)}` }),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "transcript" }),
+      ];
+      await steps("bot-picture-task", [
+        waitFor({ id: "bot-pip" }, 120_000),
+        ...openBotTasks("pip"),
+        ...open(made.key),
+      ]);
+
+      await checkPicture(
+        "bot-picture-made",
+        `Picture made from the description: ${IMAGE_PROMPT}`,
+        hill.caption,
+        scriptedPicture(),
+      );
+      await steps("bot-picture-sent-task", [tap({ id: "back" }), ...open(sent.key)]);
+      await steps("bot-picture-retry", [
+        waitFor({ id: "bot-picture-error", text: ".*The gateway answered 503 for this picture.*" }),
+        tap({ id: "bot-picture-retry" }),
+      ]);
+      await checkPicture(
+        "bot-picture-sent",
+        "A picture the bot handed over",
+        map.caption,
+        trailMap(),
+        form.messageSendEndsTurn ? undefined : SEND_PICTURE_AFTER,
+      );
+      expect(
+        front.requests.map((request) => [
+          issuedPath(made.key, hill.id, request.url)
+            ? "made"
+            : issuedPath(sent.key, map.id, request.url)
+              ? "sent"
+              : "unexpected path",
+          request.method,
+          request.status,
+          request.authorizations,
+          request.cookie !== undefined,
+        ]),
+      ).toEqual([
+        ["made", "GET", 200, 0, false],
+        ["sent", "GET", 503, 0, false],
+        ["sent", "GET", 200, 0, false],
+      ]);
+    },
+  );
 
   it("F-557: on iPhone, a picture you sent from another device shows in your message when the gateway's address is protected, read back with this device's token in one header and no cookie, and a redirect isn't followed; at a loopback ws:// address the message says this connection can't load it and nothing is asked for", async ({
     annotate,
@@ -5132,6 +5312,82 @@ describe("the iOS app", () => {
             console.error(`Couldn't remove the check's task ${key}:`, cleanup);
           },
         );
+    }
+  });
+
+  it("F-059: on iPhone, a new task shows no context line until the gateway reports both counts, then its header shows the counts after each run", async ({
+    annotate,
+  }) => {
+    await firstRun("otto", annotate);
+    const { key, title } = await gatewayTask("otto", "Backup schedule");
+    onTestFinished(async () => {
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true });
+    });
+    const row = async () => (await sessions()).find((session) => session.key === key);
+    const heading = { id: "task-line", text: lit(title) };
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    try {
+      launch({ fresh: true, devGateway: front.url });
+      await steps("context-connect", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      await until("the iPhone's pairing request", async () =>
+        (await devices()).pending.find((device) => device.displayName === "Clawtrate iPhone"),
+      );
+      devGateway("approve");
+      const empty = await row();
+      expect(empty).toBeDefined();
+      expect(empty?.totalTokens).toBeUndefined();
+      await steps("context-empty", [
+        waitFor({ id: "bot-otto" }, 120_000),
+        ...openBotTasks("otto"),
+        waitFor({ id: `task-${lit(key)}` }),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor(heading),
+        notSee({ id: "task-context" }),
+        notSee("Context: .*"),
+      ]);
+      await shoot("task-context-empty");
+
+      for (const [name, message, reply] of [
+        ["first", "Please reply in plain text.", "Here is a plain reply"],
+        ["next", "Think before you answer.", "I thought it over first"],
+      ] as const) {
+        await answered(`context-${name}-reply`, key, [
+          typeInto("composer-field", message),
+          tap({ id: "send" }),
+          waitFor({ text: `${lit(reply)}.*` }, 180_000),
+          waitGone({ id: "stop" }),
+        ]);
+        const words = await until("the completed task's context counts", async () => {
+          const reported = await row();
+          if (
+            reported?.hasActiveRun ||
+            reported?.totalTokens === undefined ||
+            !reported.contextTokens
+          )
+            return null;
+          const used = reported.totalTokens.toLocaleString("en-US");
+          const window = reported.contextTokens.toLocaleString("en-US");
+          return `Context: ${reported.totalTokensFresh === false ? "about " : ""}${used} of ${window} tokens`;
+        });
+        await annotate(`The gateway reported "${words}" after the ${name} run.`);
+        await steps(`context-${name}-header`, [
+          scrollTo(heading, "UP", TRANSCRIPT_SCROLL_MS),
+          // A row under the floating controls counts as visible to Maestro. Drag the
+          // transcript to its top to dismiss the keyboard and uncover the whole heading.
+          { swipe: { start: "50%,35%", end: "50%,70%", duration: 450 } },
+          still,
+          see(heading),
+          waitFor({ id: "task-context", text: lit(words) }),
+        ]);
+        await shoot(`task-context-${name}`);
+      }
+    } finally {
+      await front.close();
     }
   });
 

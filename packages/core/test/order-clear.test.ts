@@ -1986,6 +1986,7 @@ describe("F-592: a newer read published just after the press's read after", () =
       readStamp: () => ({ gatewayId: "gateway-a", target: 1, connectedAt: 1 }),
       now: () => 10,
       log: () => {},
+      supersededAgain: <T>(read: () => Promise<T>) => read(),
     } as unknown as AccountsContext;
     const engine = new AccountsEngine(ctx);
     await engine.clearOrder("press-0001", "otto", "acme", "acme:work", "unlock");
@@ -2066,6 +2067,7 @@ describe("F-592: a press settled only by a read of its own gateway", () => {
       readStamp: () => stamp,
       now: () => 10,
       log: () => {},
+      supersededAgain: <T>(read: () => Promise<T>) => read(),
     } as unknown as AccountsContext;
     const engine = new AccountsEngine(ctx);
     await engine.clearOrder("press-0001", "otto", "acme", "acme:work", "unlock");
@@ -2404,6 +2406,7 @@ describe("F-592: the answer's wait", () => {
       readStamp: () => ({ gatewayId: "gateway-a", target: 1, connectedAt: 1 }),
       now: () => 10,
       log: () => {},
+      supersededAgain: <T>(read: () => Promise<T>) => read(),
     } as unknown as AccountsContext;
     const engine = new AccountsEngine(ctx);
     await engine.clearOrder("press-0001", "otto", "acme", "acme:work", "unlock");

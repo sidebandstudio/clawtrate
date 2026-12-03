@@ -3,8 +3,7 @@
 
 import type { ConnectionState } from "@clawtrate/core";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
-import { gatewayLabel } from "../../../../packages/ui/src/format.ts";
-import { failureTitle } from "./connect-words.ts";
+import { failureTitle, pairingGateway } from "./connect-words.ts";
 
 export const GATEWAY_APPEARANCE = {
   connected: { label: "Connected", dot: "connected" },
@@ -161,5 +160,5 @@ export function addressWords(url: string | null): string {
 /** The pairing note, once the gateway has confirmed the pairing: what it keeps, and the access held. */
 export function pairingNote(connection: ConnectionState): string | null {
   if (!connection.paired || connection.gatewayUrl === null) return null;
-  return `${gatewayLabel(connection.gatewayUrl)} keeps this device's pairing while it is disconnected. This device ${canWrite(connection) ? "can read and send" : "can read"}.`;
+  return `${pairingGateway(connection)} keeps this device's pairing while it is disconnected. This device ${canWrite(connection) ? "can read and send" : "can read"}.`;
 }

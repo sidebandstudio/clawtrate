@@ -42,6 +42,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-020 F-323:", // 16 (9 to 20)
     "F-002:", // new, not timed yet
     "F-044 F-045:", // pairs with write and runs one turn
+    "F-059:", // reads the task back after two turns
   ],
   [
     "on iPhone at the largest text size", // 12 (7 to 15), with the job's pairing
@@ -52,6 +53,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-014 F-027 F-244 F-399:", // new, not timed yet
     "F-230 F-507:",
     "F-230 F-389 F-390:",
+    "F-526:",
     "on iPhone, Use another gateway lets go", // new, not timed yet, before Settings forgets it
     "F-131 F-232 F-233 F-235 F-237:", // new, with the job's read-only pairing
     "on iPhone, Settings shows", // 17 (9 to 25)
@@ -61,6 +63,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "on iPhone, a paired gateway that repeats", // 12 (8 to 16)
     "on iPhone, a long bot name", // 16 (11 to 24)
     "F-017:", // 13 (10 to 21)
+    "F-535:",
     "F-557:", // 12 (8 to 15)
     "F-115: on iPhone, a file a bot attaches", // 13 (8 to 16)
     "F-115: on iPhone, tapping a PDF",
@@ -111,6 +114,7 @@ export const OWN_START: readonly string[] = [
   "F-507: on iPhone, a device without a camera", // launches fresh to check camera fallback
   "F-507: setup sends no credential", // launches fresh to check TLS and redirects
   "F-507 F-509:", // pairs from a code at a protected address
+  "F-535:", // pairs at a protected address of its own
   "F-115: on iPhone, a file a bot attaches", // pairs at a protected address of its own
   "F-115: on iPhone, tapping a PDF", // pairs at a protected address of its own
   "F-002:", // pairs with write at a protected address of its own
@@ -118,6 +122,7 @@ export const OWN_START: readonly string[] = [
   "F-624:", // pairs with write and checks the shared arrangement
   "F-044 F-045:", // pairs with write at a protected address of its own
   "F-037 F-038:", // pairs and requests admin from the profile
+  "F-059:", // pairs with write at a protected address of its own
   "F-034 F-035 F-472 F-520 F-627:", // pairs with write and requests admin
   "F-068 F-073 F-097 F-106:", // pairs with write at a protected address of its own
   "F-022 F-056 F-277 F-278:", // pairs with write at a protected address of its own
@@ -168,6 +173,11 @@ export const VERSION_SENSITIVE: readonly VersionSensitive[] = [
     check: "F-115: on iPhone, tapping a PDF",
     versions: "2026.11.10 and later",
     why: "Preview reads through the same ticketed download as Save",
+  },
+  {
+    check: "F-535:",
+    versions: "2026.11.10 and later",
+    why: "the gateway delivers a generated picture without a caption and the message tool can end its own turn",
   },
   {
     check: null,
@@ -306,11 +316,16 @@ export function checkPattern(start: string, titles: readonly string[], follows =
 }
 
 /** The checks' titles as Vitest collects them here for this device form, running none of them. */
-function titles(): string[] {
+export function selectedTitles(args: readonly string[] = [], env = process.env): string[] {
   const listing = execFileSync(
     join(import.meta.dirname, "../../../node_modules/.bin/vitest"),
-    ["list", "--json", "--staticParse=false", "--root", import.meta.dirname],
-    { cwd: import.meta.dirname, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+    ["list", "--root", import.meta.dirname, ...args, "--json", "--staticParse=false"],
+    {
+      cwd: join(import.meta.dirname, "../../.."),
+      env,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    },
   );
   const block = `${SUITE} > `;
   return (JSON.parse(listing) as { name: string }[])
@@ -324,7 +339,7 @@ if (import.meta.main) {
   else if (first !== "check") console.log(jobPattern(Number(first)));
   else
     try {
-      console.log(checkPattern(start ?? "", titles()));
+      console.log(checkPattern(start ?? "", selectedTitles()));
     } catch (error) {
       console.error(error instanceof Error ? error.message : error);
       process.exitCode = 1;

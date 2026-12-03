@@ -1,4 +1,4 @@
-import { GATEWAY_SWITCH_WAITING, type ConnectionState } from "@clawtrate/core";
+import { gatewayAddress, GATEWAY_SWITCH_WAITING, type ConnectionState } from "@clawtrate/core";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   AccessibilityInfo,
@@ -9,7 +9,8 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { BackIcon } from "../components/icons.tsx";
+import { GatewayNameDialog } from "../components/GatewayNameDialog.tsx";
+import { BackIcon, ChevronIcon } from "../components/icons.tsx";
 import { SwipeRow } from "../components/SwipeRow.tsx";
 import { HOLD_MS } from "../components/TaskActions.tsx";
 import { Button, Dot, RoundButton, Txt } from "../components/ui.tsx";
@@ -66,17 +67,29 @@ export function GatewaysPage({
   fullScreen?: boolean;
   vertical?: boolean;
 }) {
-  const { gateways, redact } = useRuntime();
+  const { gateways, client, send, redact } = useRuntime();
   const { c, scheme } = useTheme();
   const entries = useSyncExternalStore(gateways.store.subscribe, gateways.store.entries);
   const { busy, problem } = useGatewayStatus();
   const [swiped, setSwiped] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
+  const [editor, setEditor] = useState<{
+    url: string;
+    target: number;
+    address: string;
+    name: string;
+  } | null>(null);
   const sheet = useRef({});
+  const selectedNow = (url: string, target: number) =>
+    !gateways.status().busy &&
+    client.state.connection.target === target &&
+    client.state.connection.gatewayUrl === url &&
+    gateways.store.entries().some((entry) => entry.url === url);
+  if (editor && !selectedNow(editor.url, editor.target)) setEditor(null);
   useEffect(() => {
     const owner = sheet.current;
     return () => dismissSheet(owner);
-  }, []);
+  }, [connection.target, busy]);
   const remove = (url: string, name: string) => {
     if (busy) return;
     showSheet(
@@ -146,9 +159,43 @@ export function GatewaysPage({
         )}
         {entries.map(({ url, name }, index) => {
           const address = redact(addressWords(url));
-          const title = name ? redact(name) : address;
           const selected = connection.gatewayUrl === url;
+          const localName = selected ? connection.gatewayName : name;
+          const title = localName ? redact(localName) : address;
           const state = selected ? GATEWAY_APPEARANCE[gatewayState(connection)] : null;
+          const subtitle =
+            localName && (!state || state === GATEWAY_APPEARANCE.connected)
+              ? address
+              : state?.label;
+          const nameAddress = selected ? gatewayAddress(url) : null;
+          const edit = () => {
+            if (nameAddress && selectedNow(url, connection.target))
+              setEditor({
+                url,
+                target: connection.target,
+                address: redact(nameAddress),
+                name: redact(localName ?? ""),
+              });
+          };
+          const menu = () => {
+            if (!nameAddress) return remove(url, title);
+            showSheet(
+              sheet.current,
+              {
+                title,
+                message: address === title ? state?.label : address,
+                options: ["Rename gateway…", "Remove…", "Cancel"],
+                destructiveButtonIndex: 1,
+                cancelButtonIndex: 2,
+                userInterfaceStyle: scheme,
+              },
+              (index) => {
+                if (!selectedNow(url, connection.target)) return;
+                if (index === 0) edit();
+                if (index === 1) remove(url, title);
+              },
+            );
+          };
           return (
             <SwipeRow
               key={url}
@@ -166,23 +213,32 @@ export function GatewaysPage({
               <Pressable
                 testID={`saved-gateway-${index}`}
                 accessibilityRole="button"
-                accessibilityLabel={[title, name && address, state?.label]
+                accessibilityLabel={[
+                  title,
+                  localName && subtitle === address && address,
+                  state?.label,
+                ]
                   .filter(Boolean)
                   .join(". ")}
                 accessibilityState={{ selected, disabled: busy }}
-                accessibilityActions={[{ name: "remove", label: "Remove gateway" }]}
+                accessibilityHint={selected ? "Opens the gateway menu" : undefined}
+                accessibilityActions={[
+                  ...(nameAddress ? [{ name: "rename", label: "Rename gateway" }] : []),
+                  { name: "remove", label: "Remove gateway" },
+                ]}
                 onAccessibilityAction={({ nativeEvent }) => {
+                  if (nativeEvent.actionName === "rename") edit();
                   if (nativeEvent.actionName === "remove") remove(url, title);
                 }}
                 disabled={busy}
                 delayLongPress={HOLD_MS}
-                onLongPress={() => remove(url, title)}
+                onLongPress={() => menu()}
                 onPress={() => {
                   if (swiped) return setSwiped(null);
-                  if (!selected)
-                    void gateways.choose(url).then((changed) => {
-                      if (changed) onSwitch();
-                    });
+                  if (selected) return menu();
+                  void gateways.choose(url).then((changed) => {
+                    if (changed) onSwitch();
+                  });
                 }}
                 style={({ pressed }) => ({
                   minHeight: TOUCH.taskRow,
@@ -196,9 +252,9 @@ export function GatewaysPage({
                 {state && <Dot tone={state.dot === "disconnected" ? "off" : state.dot} />}
                 <View style={{ flex: 1 }}>
                   <Txt weight="medium">{title}</Txt>
-                  {name && <Txt color="text-muted">{address}</Txt>}
-                  {state && <Txt color="text-muted">{state.label}</Txt>}
+                  {subtitle && <Txt color="text-muted">{subtitle}</Txt>}
                 </View>
+                {selected && <ChevronIcon color={c["text-faint"]} />}
               </Pressable>
             </SwipeRow>
           );
@@ -216,6 +272,17 @@ export function GatewaysPage({
           />
         )}
       </ScrollView>
+      {editor && (
+        <GatewayNameDialog
+          address={editor.address}
+          name={editor.name}
+          close={() => setEditor(null)}
+          save={async (name) => {
+            if (selectedNow(editor.url, editor.target))
+              await send({ type: "nameGateway", gatewayUrl: editor.url, name });
+          }}
+        />
+      )}
     </SafeAreaView>
   );
 }

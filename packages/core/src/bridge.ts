@@ -363,7 +363,7 @@ export type BridgeCommand =
   /** The checkout's patch for one of a task's files. */
   | { type: "readCheckoutDiff"; key: string; path: string }
   /** A picture the bot handed over in the task, by the id its message gave (`ChatPictureRead`). */
-  | { type: "readChatPicture"; key: string; artifactId: string }
+  | { type: "readChatPicture"; key: string; artifactId: string; stamp?: GatewayStamp }
   /** A file that isn't a picture the bot handed over, by the id its message gave (`ChatFileRead`). */
   | {
       type: "readChatFile";
@@ -664,6 +664,8 @@ export type BridgeCommand =
       type: "setBotPicture";
       botId: string;
       avatar: string;
+      /** The picture Edit picture showed (`pictureDigest`): saved only while it is still that one. */
+      expected: string | null;
       /** Where Edit picture was read (`GatewayStamp`); nothing is written anywhere else. */
       stamp: GatewayStamp;
     }
@@ -2181,11 +2183,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     case "setBotPicture":
+      if (
+        command.expected !== null &&
+        (typeof command.expected !== "string" || !/^[a-f0-9]{64}$/.test(command.expected))
+      )
+        throw new Error("invalid picture digest");
       return {
         type: "setBotPicture",
         stamp: gatewayStampOf(command.stamp),
         botId: botId(command.botId),
         avatar: shortText(command.avatar, 32_768, "picture"),
+        expected: command.expected,
       };
     case "changeBotAccount":
       return {
@@ -2532,6 +2540,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "readChatPicture",
         key: sessionKey(command.key),
         artifactId: id(command.artifactId, "picture id"),
+        ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
       };
     case "readChatFile":
       return {
@@ -3448,7 +3457,7 @@ class ViewerSession implements BridgeSession {
       case "releaseOpenClawUpdateHold":
         return client.releaseOpenClawUpdateHold();
       case "setBotPicture":
-        return client.setBotPicture(command.botId, command.avatar, command.stamp);
+        return client.setBotPicture(command.botId, command.avatar, command.expected, command.stamp);
       case "undoSkillChange":
         return client.undoSkillChange(command.agentId, command.reviewId, command.stamp, owner);
       case "refreshCheckIns":
@@ -3627,6 +3636,7 @@ class ViewerSession implements BridgeSession {
           this.mine(command.key),
           command.artifactId,
           this.fileOptions(command.key),
+          command.stamp,
         );
       case "readChatFile":
         return client.readChatFile(

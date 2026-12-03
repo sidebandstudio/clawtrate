@@ -22,6 +22,7 @@ import {
   failureTitle,
   footWords,
   isCleartext,
+  pairingGateway,
   pairingLede,
   pairingScopes,
   PRODUCT_NAME,
@@ -32,7 +33,7 @@ import {
   SETUP_CODE_WORDS as C,
   SLOGAN,
 } from "../presentation/connect-words.ts";
-import { gatewayLabel } from "../../../../packages/ui/src/format.ts";
+import { gatewayTitle } from "../../../../packages/ui/src/format.ts";
 import { addressWords } from "../presentation/gateway-state.ts";
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -357,7 +358,7 @@ export function Welcome({
       />
       {saved && (
         <Button
-          label={redact(W.reconnectTo(gatewayLabel(saved)))}
+          label={redact(W.reconnectTo(gatewayTitle(connection)))}
           large
           onPress={() => void send({ type: "retry" })}
           testID="reconnect-saved"
@@ -1046,8 +1047,8 @@ export function Pairing({
       <Txt size={S["text-base"]} color="text-muted" style={{ textAlign: "center" }}>
         {redact(
           onCodeBack
-            ? gatewayLabel(connection.gatewayUrl)
-            : pairingLede(connection.gatewayUrl, !checking && !checkFailed),
+            ? pairingGateway(connection)
+            : pairingLede(connection.gatewayUrl, !checking && !checkFailed, connection.gatewayName),
         )}
       </Txt>
       {onCodeBack && pairing.code && (
@@ -1177,7 +1178,7 @@ export function Protocol({
         color="text-muted"
         style={{ textAlign: "center" }}
       >
-        {redact(protocolLede(connection.gatewayUrl, error.protocol))}
+        {redact(protocolLede(connection, error.protocol))}
       </Txt>
       {onNewCode ? (
         <EndCodeAttempt onEnded={onNewCode} label={W.tryAgain} testID="protocol-retry" />

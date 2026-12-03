@@ -11,6 +11,9 @@ import {
 } from "../src/client.ts";
 import {
   answerKind,
+  askedAgainWhenSuperseded,
+  SUPERSEDED_TRIES,
+  SUPERSEDED_WAIT_MS,
   READ_AGAIN_MAX_MS,
   READ_AGAIN_MS,
   READ_AGAIN_TRIES,
@@ -660,5 +663,90 @@ describe("readAgain's bound", () => {
     // Four waits each for three reads, one at a time, and none left listening.
     expect(most).toBe(1);
     expect(listening).toBe(0);
+  });
+});
+
+describe("#1631: a read OpenClaw refuses as superseded is asked again, a few times, and only that", () => {
+  /** OpenClaw 2026.12.1's refusal while its worker rebuilds the model catalogue. */
+  const CATALOG = {
+    code: "UNAVAILABLE",
+    message:
+      "Error: prepared model runtime catalog generation was superseded for /s/agents/main/agent",
+  };
+  /** 2026.11's refusal that lasts minutes after a sign-in (#1008): not asked again. */
+  const PUBLICATION = {
+    code: "UNAVAILABLE",
+    message: "Error: prepared model runtime publication was superseded for /s/agents/pip/agent",
+  };
+  /** Refused by `shape` the first `refusals` times, then answered; counts its calls. */
+  const refusedThen = (shape: Shape | Error, refusals: number) => {
+    let calls = 0;
+    const read = async () => {
+      calls += 1;
+      if (calls <= refusals)
+        throw shape instanceof Error ? shape : new GatewayProtocolRequestError(shape);
+      return "answer";
+    };
+    return { read, calls: () => calls };
+  };
+
+  it("refused once as superseded, it is read again and answered", async () => {
+    const { read, calls } = refusedThen(CATALOG, 1);
+    await expect(askedAgainWhenSuperseded(read, () => true, { waitMs: 1 })).resolves.toBe("answer");
+    expect(calls()).toBe(2);
+  });
+
+  it(`it is asked ${SUPERSEDED_TRIES} more times, ${SUPERSEDED_WAIT_MS} ms apart, then the refusal is thrown`, async () => {
+    expect([SUPERSEDED_TRIES, SUPERSEDED_WAIT_MS]).toEqual([3, 500]);
+    const { read, calls } = refusedThen(CATALOG, 99);
+    await expect(askedAgainWhenSuperseded(read, () => true, { waitMs: 1 })).rejects.toThrow(
+      /catalog generation was superseded/,
+    );
+    expect(calls()).toBe(1 + SUPERSEDED_TRIES);
+    // Refused exactly as often as it may be asked, it is answered on the last try.
+    const last = refusedThen(CATALOG, SUPERSEDED_TRIES);
+    await expect(askedAgainWhenSuperseded(last.read, () => true, { waitMs: 1 })).resolves.toBe(
+      "answer",
+    );
+  });
+
+  it("any other refusal passes straight through, after one read", async () => {
+    for (const other of [
+      { code: "UNAVAILABLE", message: "status unavailable" },
+      PUBLICATION,
+      REGISTRY_CHANGING,
+      STARTING,
+      { ...CATALOG, code: "INVALID_REQUEST" },
+      new Error(CATALOG.message),
+    ]) {
+      const { read, calls } = refusedThen(other, 1);
+      await expect(askedAgainWhenSuperseded(read, () => true, { waitMs: 1 })).rejects.toThrow();
+      expect(calls()).toBe(1);
+    }
+  });
+
+  it("no try is made once its connection has gone", async () => {
+    let current = true;
+    const { read, calls } = refusedThen(CATALOG, 99);
+    const asking = askedAgainWhenSuperseded(
+      async () => {
+        current = false;
+        return read();
+      },
+      () => current,
+      { waitMs: 1 },
+    );
+    await expect(asking).rejects.toThrow(/superseded/);
+    expect(calls()).toBe(1);
+    const ended = new AbortController();
+    const waiting = refusedThen(CATALOG, 99);
+    const out = askedAgainWhenSuperseded(waiting.read, () => true, {
+      waitMs: 60_000,
+      ended: ended.signal,
+    });
+    await until(() => waiting.calls() === 1);
+    ended.abort();
+    await expect(out).rejects.toThrow(/superseded/);
+    expect(waiting.calls()).toBe(1);
   });
 });

@@ -67,6 +67,9 @@ import {
   type ModelChange,
 } from "./presentation/task-model.ts";
 
+/** In the transcript a gateway image keeps its description and dimensions for the inline view. */
+export type BotAttachment = ChatFile & { picture?: ChatPicture };
+
 export type ChatRow =
   | { kind: "stamp"; id: string; text: string }
   | {
@@ -85,7 +88,7 @@ export type ChatRow =
     }
   | { kind: "bot"; id: string; text: string; messageId?: string; replyToId?: string }
   /** The files a bot handed over, under the message that carried them (F-115). */
-  | { kind: "files"; id: string; files: readonly ChatFile[] }
+  | { kind: "files"; id: string; files: readonly BotAttachment[] }
   | {
       kind: "action";
       id: string;
@@ -318,14 +321,15 @@ function noteRow(item: TranscriptItem, reply = -1): ChatRow[] {
   return text ? [{ kind: "note", id: `shortened:${item.id}`, text }] : [];
 }
 
-/** The gateway gives pictures their own block. They can use the same stamped file row. */
-function pictureFile(picture: ChatPicture): ChatFile {
+/** The file list uses the same name for a picture as the transcript. */
+function pictureFile(picture: ChatPicture): BotAttachment {
   const mimeType = picture.mimeType?.toLowerCase() ?? null;
   const name = cleanFileName(picture.alt ?? "Picture");
   const extension = /^image\/(png|jpeg|gif|webp|heic|heif|avif|tiff|bmp)$/.exec(
     mimeType ?? "",
   )?.[1];
   return {
+    picture,
     artifactId: picture.artifactId,
     name:
       extension && !/\.[a-z0-9]+$/i.test(name)
@@ -338,7 +342,7 @@ function pictureFile(picture: ChatPicture): ChatFile {
   };
 }
 
-export function handedOverFiles(item: TranscriptItem): ChatFile[] {
+export function handedOverFiles(item: TranscriptItem): BotAttachment[] {
   return [...(item.files ?? []), ...(item.pictures ?? []).map(pictureFile)];
 }
 
@@ -349,7 +353,7 @@ function placeFiles(
   rowOf: ReadonlyMap<string, number>,
 ): ChatRow[] {
   // By the place in the turn each goes after; `turn.length` is its end.
-  const under = new Map<number, ChatFile[]>();
+  const under = new Map<number, BotAttachment[]>();
   for (const file of handedOverFiles(item)) {
     const at =
       (file.messageId === undefined ? undefined : rowOf.get(file.messageId)) ?? turn.length;
