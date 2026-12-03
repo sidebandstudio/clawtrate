@@ -211,8 +211,12 @@
       const large = new Image();
       large.src = shot.currentSrc || shot.src;
       large.alt = shot.alt;
-      // The file is twice the size it is shown at; a picture not loaded yet has no size of its own.
-      large.style.setProperty("--natural", `${shot.naturalWidth || shot.width * 2}px`);
+      // The file is twice its width attribute; a picture not loaded yet has no size of its own,
+      // and its width on screen may be less than the attribute says.
+      large.style.setProperty(
+        "--natural",
+        `${shot.naturalWidth || Number(shot.getAttribute("width")) * 2}px`,
+      );
       room.replaceChildren(large);
       view.showModal();
     };
