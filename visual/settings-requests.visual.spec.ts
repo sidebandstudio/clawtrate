@@ -146,7 +146,7 @@ test.describe("one press opens what it names, phone", () => {
   for (const request of REQUESTS)
     test(`F-627 F-480: ${request.name}, from the pane closed, by touch`, async ({ page }) => {
       await START[0]!.open(page, request);
-      await request.button(page).click();
+      await request.button(page).tap();
       await request.opened(page);
     });
 });
