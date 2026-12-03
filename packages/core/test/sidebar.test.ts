@@ -13,6 +13,7 @@ import {
   SIDEBAR_WRITE_ATTEMPTS,
   type SidebarContext,
 } from "../src/sidebar.ts";
+import { parseBridgeCommand } from "../src/bridge.ts";
 import { MAX_BOTS } from "../src/state-bounds.ts";
 
 /** A user-preference store that answers like `users.prefs` (compare-and-set). */
@@ -235,6 +236,54 @@ describe("the rail's arrangement on the gateway", () => {
       shown: ["bree", "cato", "atlas"],
     });
     expect(moved.order).toEqual(["bree", "cato", "atlas"]);
+  });
+
+  it("F-417: Done saves reordered pins and a section in one revision, preserving the slots of other bots", async () => {
+    const prefs = parseSidebar({
+      pins: ["a", "b"],
+      sections: [{ name: "Planning", bots: ["e", "c"] }],
+      order: ["c", "d", "e", "hidden"],
+      hidden: ["hidden"],
+    });
+    const store = prefsStore(prefs);
+    const change = {
+      op: "edit-order" as const,
+      shown: ["d", "c", "e"],
+      removed: [],
+      groups: [
+        { from: ["a", "b"], to: ["b", "a"] },
+        { section: "Planning", from: ["c", "e"], to: ["e", "c"] },
+      ],
+    };
+    const result = await changeSidebar(store.ctx, change, null);
+    expect(result.prefs).toEqual({
+      ...prefs,
+      pins: ["b", "a"],
+      order: ["e", "d", "c", "hidden"],
+      rev: 1,
+    });
+    expect(store.calls.filter((call) => call.method === "users.prefs.set")).toHaveLength(1);
+    const stale = prefsStore({ ...prefs, order: ["e", "d", "c", "hidden"] });
+    await expect(changeSidebar(stale.ctx, change, null)).rejects.toThrow("bots changed");
+    expect(stale.calls.some((call) => call.method === "users.prefs.set")).toBe(false);
+  });
+
+  it("F-417: the bridge requires a permutation of each group's bots", () => {
+    const command = (groups: unknown) => ({
+      type: "changeSidebar",
+      base: null,
+      change: { op: "edit-order", shown: ["a", "b"], removed: [], groups },
+    });
+    const group = { section: null, from: ["a", "b"], to: ["b", "a"] };
+    expect(parseBridgeCommand(command([group]))).toEqual(command([group]));
+    for (const groups of [
+      [null],
+      [group, group],
+      [{ ...group, to: ["b", "c"] }],
+      [{ ...group, from: ["b", "b"] }],
+      [{ ...group, to: ["a", "a"] }],
+    ])
+      expect(() => parseBridgeCommand(command(groups))).toThrow();
   });
 
   it("F-624: a pinned bot moves among the pinned bots, in their own order, and leaves the list's order alone", () => {
