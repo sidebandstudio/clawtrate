@@ -203,6 +203,13 @@ export type BridgeCommand =
   /** Close the connection and keep the gateway and the pairing, until `retry` reconnects. */
   | { type: "suspend" }
   | { type: "retry" }
+  /**
+   * Get help (#1649): open the panel or check again (`helpCheck`); reconnect on the route already
+   * chosen and read again (`helpRepair`); close it (`helpClose`). None reaches a provider.
+   */
+  | { type: "helpCheck" }
+  | { type: "helpRepair" }
+  | { type: "helpClose" }
   | { type: "openSession"; key: string }
   | { type: "closeSession"; key: string }
   /**
@@ -936,6 +943,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setupInstall: void;
   suspend: void;
   retry: void;
+  helpCheck: void;
+  helpRepair: void;
+  helpClose: void;
   openSession: void;
   closeSession: void;
   reloadSession: void;
@@ -2285,6 +2295,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "connectDevGateway":
     case "suspend":
     case "retry":
+    case "helpCheck":
+    case "helpRepair":
+    case "helpClose":
     case "setupLook":
     case "setupCancel":
     case "setupConnect":
@@ -3243,6 +3256,12 @@ class ViewerSession implements BridgeSession {
         return client.suspend();
       case "retry":
         return client.retryNow();
+      case "helpCheck":
+        return client.checkHelp();
+      case "helpRepair":
+        return client.repairHelp();
+      case "helpClose":
+        return client.closeHelp();
       case "openSession":
         if (!this.open.has(command.key)) {
           this.checkRoom();

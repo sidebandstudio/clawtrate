@@ -26,6 +26,11 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/memory-items.ts:blocks>found":
     "one call's blocks of one memory file, at most 256 KiB (`MAX_MEMORY_BYTES`), returned",
   "packages/core/src/bot-profile.ts:INSTRUCTION_FILES": "static, two workspace filenames",
+  "packages/core/src/diagnostics.ts:HELP_CHECK_IDS": "static, the six checks of Get help",
+  "packages/core/src/diagnostics.ts:APPROVAL_CODES":
+    "static, the seven typed refusals of a device's pairing",
+  "packages/core/src/diagnostics.ts:CHECKED_OPENCLAW_VERSIONS":
+    "static, the OpenClaw versions this build was checked with",
   "packages/core/src/bot-name-write.ts:GATEWAY_PLACEHOLDERS":
     "static, the placeholder values the gateway ignores on an identity line",
   "packages/core/src/bot-name-write.ts:IDENTITY_LABELS":

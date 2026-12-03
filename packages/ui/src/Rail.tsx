@@ -1,3 +1,4 @@
+import { useOpenHelp } from "./GetHelp.tsx";
 import type {
   ArchivedTask,
   Bot,
@@ -665,6 +666,8 @@ export function Rail({
   updating?: UpdatingHere | null;
 }) {
   const send = useCommand();
+  // Get help (#1649), where the app offers it.
+  const openHelp = useOpenHelp();
   const bridge = useBridge();
   const now = useMinuteClock();
   /**
@@ -1585,6 +1588,18 @@ export function Rail({
         onOpenSettings();
       },
     },
+    ...(openHelp
+      ? [
+          {
+            kind: "item",
+            label: "Get help…",
+            onSelect: () => {
+              closeMenu(true);
+              openHelp();
+            },
+          } satisfies MenuEntry,
+        ]
+      : []),
     ...(forgetUrl
       ? [
           {
