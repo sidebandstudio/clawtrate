@@ -4084,31 +4084,21 @@ describe("the iOS app", () => {
     annotate,
   }) => {
     const name = "Laurel";
-    const account = "scripted:effort";
-    const boundModel = `scripted/dev-1@${account}`;
     const admin = await operator("Clawtrate effort check", ["operator.admin"]);
     onTestFinished(() => admin.close());
-    // A shared account on this job's scripted provider. Only the named fixture gets a key.
-    const saved = openInstance(env.instance).runner.runSync(
-      [
-        "models",
-        "auth",
-        "paste-api-key",
-        "--provider",
-        "scripted",
-        "--profile-id",
-        account,
-        "--agent",
-        "main",
-      ],
-      { input: "scripted-dev-provider\n" },
-    );
-    expect(saved.status, "saved the shared fixture account").toBe(0);
+    // The gateway chooses the shared account's ID on this job's scripted provider.
+    const { profileId } = await admin.request<{ profileId: string }>("models.authSetApiKey", {
+      provider: "scripted",
+      apiKey: "scripted-dev-provider",
+      agentId: "main",
+    });
+    expect(profileId).toMatch(/^scripted:.+/);
+    const boundModel = `scripted/dev-1@${profileId}`;
     onTestFinished(() =>
       admin
         .request("models.authLogout", {
           provider: "scripted",
-          profileIds: [account],
+          profileIds: [profileId],
           agentId: "main",
         })
         .then(() => {}),
@@ -4130,9 +4120,18 @@ describe("the iOS app", () => {
     const before = (await config()).config.agents.entries[agentId]!;
     expect(readModelConfig(before.model).primary).toBe(boundModel);
     const catalog = await admin.request<{
-      models: { provider: string; id: string; thinkingLevels?: (string | { id: string })[] }[];
+      models: {
+        provider: string;
+        id: string;
+        available?: boolean;
+        thinkingLevels?: (string | { id: string })[];
+      }[];
     }>("models.list", { agentId, provider: "scripted", includeDetails: true });
     const model = catalog.models.find((row) => row.provider === "scripted" && row.id === "dev-1");
+    await annotate(
+      `Configured model catalogue availability: ${String(model?.available)}.`,
+      "notice",
+    );
     expect(
       model?.thinkingLevels?.map((level) => (typeof level === "string" ? level : level.id)),
     ).toContain("high");
