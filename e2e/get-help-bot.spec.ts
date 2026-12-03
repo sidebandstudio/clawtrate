@@ -1,6 +1,7 @@
 // Get help on a bot's failure (#1649, docs/parity.md F-654), against a development gateway of this
-// spec's own with the scripted provider accounts: two bots, each set to its own Acme account, one
-// answering 401 and one 402. A message to each fails; Get help opened on that run says the
+// spec's own with the scripted provider accounts: two bots, one on Acme, whose accounts all answer
+// 401, and one on Globex, whose account answers 402 (a provider refused once is rested by the
+// gateway, so each refusal has a provider of its own). A message to each fails; Get help opened on that run says the
 // account needs signing in again, or that the provider refused it for billing, and offers the
 // app's repair. Every request the scripted provider gets is counted: Help sends it none.
 import { expect, test } from "@playwright/test";
@@ -109,16 +110,18 @@ test.afterAll(async () => {
   expect(problems).toEqual([]);
 });
 
-for (const [status, account, signIn, attempt] of [
+for (const [status, model, failing, signIn, attempt] of [
   [
     401,
-    "acme:work",
+    "acme/dev-1@acme:work",
+    ["acme:work", "acme:home"],
     "This account needs you to sign in again.",
     "The provider refused the last attempt's sign-in.",
   ],
   [
     402,
-    "acme:home",
+    "globex/dev-1@globex:team",
+    ["globex:team"],
     "The gateway confirmed the sign-in.",
     "The provider refused the last attempt for billing.",
   ],
@@ -127,7 +130,7 @@ for (const [status, account, signIn, attempt] of [
     test.setTimeout(600_000);
     const made = await admin!.request<{ agentId: string }>("agents.create", {
       name: `Help ${status}`,
-      model: `acme/dev-1@${account}`,
+      model,
     });
     const botId = made.agentId;
     const read = await admin!.request<{ hash: string }>("config.get", {});
@@ -142,7 +145,7 @@ for (const [status, account, signIn, attempt] of [
     await expect
       .poll(() => client!.state.bots.some((bot) => bot.id === botId), { timeout: 60_000 })
       .toBe(true);
-    await scripted("/scripted/accounts/fail", { account, status });
+    for (const account of failing) await scripted("/scripted/accounts/fail", { account, status });
     // Sent by the operator, as another device would; the client reads the run from history.
     const key = `agent:${botId}:help-${status}`;
     const sent = await admin!.send(key, "#text");
@@ -168,6 +171,6 @@ for (const [status, account, signIn, attempt] of [
     expect(await requestCount()).toBe(before);
     client!.closeHelp();
     console.log(`gateway reports OpenClaw ${client!.state.connection.serverVersion}`);
-    await scripted("/scripted/accounts/clear", { account });
+    await scripted("/scripted/accounts/clear", {});
   });
 }
