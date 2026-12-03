@@ -10,6 +10,7 @@ import { agentEvent, KEY, openTask } from "./client-harness.ts";
 import { deferred, sleep, until } from "./fake-gateway.ts";
 import {
   applyAgentEvent,
+  applyChatEvent,
   emptyActivity,
   isActive,
   newRun,
@@ -247,6 +248,22 @@ describe("#1723: the rule, on what the gateway sends (the stray state built by h
 
   it("when the joined run ends on the gateway's word, the steer's empty run goes", () => {
     const after = ends(activity([joined(), stray()]));
+    expect(after.runs.map((run) => [run.id, run.state])).toEqual([["base", "completed"]]);
+  });
+
+  it("and when it ends on its chat final", () => {
+    const after = applyChatEvent(
+      activity([joined(), stray()]),
+      {
+        runId: "base",
+        sessionKey: KEY,
+        seq: 9,
+        state: "final",
+        message: { role: "assistant", content: [{ type: "text", text: "Done." }] },
+      },
+      "Done.",
+      ctx,
+    );
     expect(after.runs.map((run) => [run.id, run.state])).toEqual([["base", "completed"]]);
   });
 
