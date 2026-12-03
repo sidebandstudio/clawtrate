@@ -53,8 +53,10 @@ import { isRefusedDecision } from "./approval-refusals.ts";
 import {
   answerKind,
   askedAgain,
+  askedAgainWhenSuperseded,
   readAgain,
   READ_AGAIN_TRIES,
+  SUPERSEDED_WAIT_MS,
   type ReadAgainOptions,
 } from "./read-again.ts";
 import { fromBase64, randomId, sha256Hex, toBase64, utf8Bytes } from "./bytes.ts";
@@ -250,6 +252,14 @@ import type {
 import { externalChannelOf } from "./channels.ts";
 import { isOtherToolSession } from "./origins.ts";
 import {
+  connectT3Code,
+  disconnectT3Code,
+  loadT3Code,
+  type T3CodeView,
+  type T3Gateway,
+  type T3Outcome,
+} from "./t3-code.ts";
+import {
   asRecord,
   botIdFromSessionKey,
   rowBotOf,
@@ -257,6 +267,7 @@ import {
   isExcludedSessionKey,
   isSessionRemoval,
   isTaskSession,
+  interSessionStart,
   mapAgents,
   mapHistory,
   plainPreview,
@@ -534,6 +545,26 @@ import {
   QuietChecks,
   quietInHistory,
 } from "./quiet-end.ts";
+import {
+  earlierSelector,
+  findHistoryItem,
+  earliestStart,
+  fromRow,
+  joinEarlier,
+  MAX_EARLIER_PAGES,
+  keepable,
+  MAX_HELD_HISTORY_CHARS,
+  rowIdAt,
+  rowIndexOf,
+  spliceHeld,
+  textRows,
+  trimToFit,
+} from "./earlier-history.ts";
+
+export { MAX_EARLIER_PAGES, MAX_HELD_HISTORY_CHARS };
+
+/** A task's rows from its last history read, kept for the next one (#1670), and whether it keeps no more. */
+type HeldHistory = { rows: RawRecord; limit: boolean };
 import { QuietTailReads } from "./quiet-tails.ts";
 import {
   attachedCommand,
@@ -1083,6 +1114,8 @@ export type ClientOptions = {
   creationCheckMs?: number;
   /** First wait before a read answered as passing is asked again; `READ_AGAIN_MS` unless a test shortens it. */
   readAgainMs?: number;
+  /** The wait before an account read refused as superseded is asked again; `SUPERSEDED_WAIT_MS` unless a test shortens it. */
+  supersededMs?: number;
   /** OpenClaw's settings' read-back waits (`gateway-settings.ts`), unless a test shortens them. */
   settingsWaits?: { restartMs: number; pauseMs: number };
   /** How long a device that didn't send a run waits before applying a name its bot wrote (`CLAIM_DELAY_MS`). */
@@ -2241,6 +2274,14 @@ export class ClawtrateClient {
    */
   private readonly skillVerdicts = new Map<string, Map<string, boolean>>();
   /**
+   * Each followed task's rows its last history read showed, when they hold rows read before the
+   * latest page (#1670), at most `MAX_HELD_HISTORY_CHARS` each: the next read joins its latest
+   * page to them where it begins among them, so what the reader loaded stays, with no request.
+   */
+  private readonly heldHistory = new Map<string, HeldHistory>();
+  /** The followed tasks whose reader reached the conversation's top: their next read reads on. */
+  private readonly earlierAsked = new Set<string>();
+  /**
    * Each followed task's last history read: the session it was read in, when known, the
    * connection (`epoch`) and, once that connection names it, the gateway; `rereading` while a
    * title has asked for it again in the row's session. Only such a read of the row's session,
@@ -2248,7 +2289,14 @@ export class ClawtrateClient {
    */
   private readonly historyReads = new Map<
     string,
-    { session: string | null; epoch: number; gatewayId: string | null; rereading?: true }
+    {
+      session: string | null;
+      epoch: number;
+      gatewayId: string | null;
+      rereading?: true;
+      /** The rows shown were joined with rows read before the latest page (#1670). */
+      joined?: true;
+    }
   >();
   /**
    * The connection (`epoch`) whose gateway refused a history page's text length (`maxChars`): its
@@ -2350,8 +2398,9 @@ export class ClawtrateClient {
   private readonly listApplied = new Map<string, number>();
   /** Per task: its `tools.effective` read in flight, and whether another was asked for meanwhile. */
   private readonly toolReads = new Map<string, { again: boolean }>();
-  /** Whole reads from history in flight (`MAX_FULL_READS`). */
+  /** Whole reads in flight, including low-priority history reads. */
   private fullReads = 0;
+  private lowPriorityReads = 0;
   /** File content on its way to viewers, in chunks (`files.ts`): nothing else of a file is kept. */
   private readonly fileTransfers = new FileTransfers(() => this.now());
   /** File lists and reads in flight (`MAX_FILE_READS`). */
@@ -2382,6 +2431,11 @@ export class ClawtrateClient {
       return this.protocol.request(method, params, options);
     },
     readAgain: (read, current, options) => this.readAgain(read, current, undefined, options),
+    supersededAgain: (read, current) =>
+      askedAgainWhenSuperseded(read, current, {
+        waitMs: this.options.supersededMs ?? SUPERSEDED_WAIT_MS,
+        ended: this.connectionEnded.signal,
+      }),
     get: () => this.state.accounts,
     update: (change) =>
       this.store.update((state) => ({ ...state, accounts: change(state.accounts) })),
@@ -3667,6 +3721,27 @@ export class ClawtrateClient {
       void this.loadTranscript(key, subscribe, null);
   }
 
+  /**
+   * Read the page before what an open task shows, with the start of the run it begins in (#1670):
+   * what the reader reaching the conversation's top asks. Nothing is asked of a task with nothing
+   * before what it shows, or one that keeps no more of it; it is one read of the task, coalesced
+   * with a read under way as any read is, and settles when that read does.
+   */
+  loadEarlier(key: string): Promise<void> {
+    if (!this.openSessions.has(key)) throw new Error("That task isn't open.");
+    const shown = this.state.transcripts[key];
+    if (
+      this.state.connection.status !== "connected" ||
+      shown?.status !== "ready" ||
+      !shown.hasMore ||
+      shown.startsInRun === true ||
+      shown.earlierLimit === true
+    )
+      return Promise.resolve();
+    this.earlierAsked.add(key);
+    return this.loadTranscript(key, false, null);
+  }
+
   /** Keep only Raw entries that still belong to this task's retained state. */
   private retainTaskRaw(key: string, after: TaskActivity): void {
     this.raw.retainTask(
@@ -3694,6 +3769,8 @@ export class ClawtrateClient {
     }
     const before = this.keptKeys();
     this.openSessions.delete(key);
+    // With no view left, no reader is at its top: an earlier page asked for is not read (#1670).
+    this.earlierAsked.delete(key);
     this.relistIfHidden(key, before);
     const transcript = this.state.transcripts[key];
     if (transcript && hasUnsettledWork(transcript)) {
@@ -3841,6 +3918,8 @@ export class ClawtrateClient {
     // come back with its next history read.
     this.sentSources.delete(key);
     this.skillVerdicts.delete(key);
+    this.heldHistory.delete(key);
+    this.earlierAsked.delete(key);
     this.historyReads.delete(key);
     this.recipients.delete(key);
     for (const readKey of [...this.approvalReads.keys()])
@@ -8773,7 +8852,7 @@ export class ClawtrateClient {
     if (!approval) throw new Error("That approval is not in this task.");
     const source = APPROVAL_SOURCES.find((each) => each.kind === approval.kind)!;
     // A whole read like the others: it shares their gate, so viewers cannot hold many lists at once.
-    const value = await this.wholeRead(() => this.request(source.method, {}));
+    const value = await this.wholeRead(() => this.request(source.method, {}), "approval");
     const record = asRecord(value);
     const items = Array.isArray(value)
       ? value
@@ -8828,7 +8907,11 @@ export class ClawtrateClient {
    * request, never asked again here: a failure is said in Clawtrate's words, and another read is
    * the person's.
    */
-  async readHistoryItem(key: string, itemId: string): Promise<TranscriptItem | null> {
+  async readHistoryItem(
+    key: string,
+    itemId: string,
+    priority?: "low",
+  ): Promise<TranscriptItem | null> {
     if (!this.state.transcripts[key]) return null;
     const epoch = this.epoch;
     const target = this.target;
@@ -8847,7 +8930,7 @@ export class ClawtrateClient {
     let history: RawRecord | null;
     try {
       // The length needed is not known here: the most the gateway gives. An item it still cut says so.
-      history = await this.readHistoryWhole(key, MAX_HISTORY_READ_CHARS);
+      history = await this.readHistoryWhole(key, MAX_HISTORY_READ_CHARS, priority);
     } catch (error) {
       if (!current()) throw new Error(WHOLE_READ_CONNECTION_CHANGED, { cause: error });
       if (error instanceof GatewayProtocolRequestTimeoutError)
@@ -8858,14 +8941,17 @@ export class ClawtrateClient {
     }
     if (!current()) throw new Error(WHOLE_READ_CONNECTION_CHANGED);
     if (!sameOpening()) throw new Error(WHOLE_READ_TASK_CHANGED);
-    return (
+    return findHistoryItem(
       mapHistory(history?.messages, {
         startedAt: startedTaskSince(history),
         gatewayEvents: this.writesEvents(),
         skillNotesMarked: this.marksSkillNotes(),
         skillNoteConfirmed: (note, text) =>
           this.skillVerdicts.get(key)?.get(verdictKey(note, text)) === true,
-      }).find((item) => item.id === itemId) ?? null
+      }),
+      itemId,
+      this.historyReads.get(key)?.joined === true,
+      textRows(this.state.transcripts[key]?.items.find((item) => item.id === itemId)),
     );
   }
 
@@ -8874,9 +8960,13 @@ export class ClawtrateClient {
    * gateway that refuses those parameters gets today's request instead, on this read and on every
    * later one of this connection: asked once, never a refusal per page.
    */
-  private async readHistoryPage(key: string): Promise<unknown> {
+  private async readHistoryPage(
+    key: string,
+    before: { cursor: string } | { offset: number } | null = null,
+  ): Promise<unknown> {
     const epoch = this.epoch;
-    const plain = { sessionKey: key, limit: HISTORY_LIMIT };
+    // Without `before`, the latest rows; with it, the rows just before a page read (#1670).
+    const plain = { sessionKey: key, limit: HISTORY_LIMIT, ...before };
     if (this.plainHistoryEpoch === epoch) return this.request("chat.history", plain);
     try {
       return await this.request("chat.history", {
@@ -8895,26 +8985,155 @@ export class ClawtrateClient {
   }
 
   /**
+   * The latest rows of a task's history, joined with the rows before them it shows (#1670):
+   * - the rows the last read showed before them, where the latest page begins among them
+   *   (`heldHistory`, `spliceHeld`), with no request;
+   * - when the rows begin inside a run, the pages before them until that run's start is in;
+   * - when the reader reached the conversation's top (`further`), the page before what it shows,
+   *   and the start of the run that page begins in.
+   * At most `MAX_EARLIER_PAGES` pages are read, and rows are shown only as they can be kept
+   * (`keepable`). `startsInRun` says the latest rows, shown alone, begin inside a run whose start
+   * couldn't be read (the pages ran out, one failed or couldn't be joined, or the rows would not
+   * fit); `earlierLimit` says the page before what is shown would not fit or needs more pages.
+   * `keep` is what to hold for the next read. A read the task's opening or the connection outlived
+   * (`current`) stops reading; its answer is dropped where it lands.
+   */
+  private async readToRunStart(
+    key: string,
+    current: () => boolean,
+    further: boolean,
+  ): Promise<{
+    history: RawRecord | null;
+    startsInRun: boolean;
+    earlierLimit: boolean;
+    joined: boolean;
+    keep: HeldHistory | null;
+  }> {
+    const page = asRecord(await this.readHistoryPage(key));
+    const none = { startsInRun: false, earlierLimit: false, joined: false, keep: null };
+    if (!page) return { history: page, ...none };
+    const mapping = {
+      gatewayEvents: this.writesEvents(),
+      skillNotesMarked: this.marksSkillNotes(),
+    };
+    const fits = (rows: RawRecord) => keepable(rows, mapping);
+    // Every row read so far, the held rows joined to the latest page where it begins among them.
+    const held = this.heldHistory.get(key);
+    const spliced = held ? spliceHeld(held.rows, page) : null;
+    let rows = spliced ?? page;
+    let limit = spliced !== null && held?.limit === true;
+    const complete = (each: RawRecord) => earlierSelector(each) === null;
+    const startOf = (each: RawRecord) => earliestStart(each.messages, complete(each));
+    // Where a row stands among `each`, by its gateway id; the top for rows with none.
+    const placeOf = (each: RawRecord, row: string | null) =>
+      row === null ? 0 : rowIndexOf(each.messages, row);
+    let pages = MAX_EARLIER_PAGES;
+    let asked = "";
+    // The pages before `from` until `done`, one at least when `one`: within the pages left, never
+    // the same cursor or offset twice.
+    const readOn = async (
+      from: RawRecord,
+      one: boolean,
+      done: (each: RawRecord) => boolean,
+    ): Promise<{ joined: RawRecord; failed: boolean }> => {
+      let joined = from;
+      for (let first = one; first || !done(joined); first = false) {
+        const selector = earlierSelector(joined);
+        if (!selector || pages === 0 || !current() || JSON.stringify(selector) === asked) break;
+        asked = JSON.stringify(selector);
+        pages -= 1;
+        let earlier: RawRecord | null;
+        try {
+          earlier = asRecord(await this.readHistoryPage(key, selector));
+        } catch (error) {
+          this.logFailure("warn", "chat.history", error);
+          return { joined, failed: true };
+        }
+        const next = earlier && joinEarlier(earlier, joined, "offset" in selector);
+        if (!next) return { joined, failed: true };
+        joined = next;
+      }
+      return { joined, failed: false };
+    };
+    // The latest page's first run has its own start among the rows (never a steer met above it):
+    // read on until it has.
+    const latestTop = rowIdAt(page.messages, 0);
+    const reaches = (each: RawRecord) => {
+      const at = startOf(each);
+      return at !== null && at <= placeOf(each, latestTop);
+    };
+    if (!reaches(rows)) rows = (await readOn(rows, false, reaches)).joined;
+    if (!reaches(rows))
+      return { history: page, ...none, startsInRun: earlierSelector(page) !== null };
+    // Shown from the earliest row every run below has its own start from; rows of an older run
+    // above it, whose start wasn't read, are held, not shown.
+    let shown = fromRow(rows, startOf(rows)!);
+    if (!fits(shown)) {
+      // Past what a transcript keeps (rows arrived since earlier ones were loaded): the oldest
+      // whole turns go, the fewest that make the rest fit, never the latest page's first turn.
+      // What stays begins at a turn's own start, and the line says earlier messages aren't shown.
+      const cut = trimToFit(rows, startOf(rows)!, placeOf(rows, latestTop), fits);
+      if (cut === null)
+        return { history: page, ...none, startsInRun: earlierSelector(page) !== null };
+      rows = fromRow(rows, cut);
+      shown = rows;
+      limit = true;
+    }
+    if (further && this.openSessions.has(key) && !limit && shown.hasMore === true) {
+      const top = rowIdAt(shown.messages, 0);
+      const grows = (each: RawRecord) => {
+        const at = startOf(each);
+        return at !== null && at < placeOf(each, top);
+      };
+      const grown = await readOn(rows, true, grows);
+      const more = grows(grown.joined) ? fromRow(grown.joined, startOf(grown.joined)!) : null;
+      if (more && fits(more) && fits(grown.joined)) {
+        rows = grown.joined;
+        shown = more;
+      } else if (!grown.failed) limit = true;
+    }
+    const keep = (rows !== page || limit) && fits(rows) ? { rows, limit } : null;
+    return {
+      history: shown,
+      startsInRun: false,
+      earlierLimit: limit,
+      joined: shown !== page,
+      keep,
+    };
+  }
+
+  /**
    * A history page read for a whole value, at most `MAX_FULL_READS` at once,
    * asking the gateway for text up to `maxChars` (it cuts to 8,000 otherwise).
    */
-  private async readHistoryWhole(key: string, maxChars: number): Promise<RawRecord | null> {
+  private async readHistoryWhole(
+    key: string,
+    maxChars: number,
+    priority?: "low",
+  ): Promise<RawRecord | null> {
     return asRecord(
-      await this.wholeRead(() =>
-        this.request("chat.history", { sessionKey: key, limit: HISTORY_LIMIT, maxChars }),
+      await this.wholeRead(
+        () => this.request("chat.history", { sessionKey: key, limit: HISTORY_LIMIT, maxChars }),
+        priority,
       ),
     );
   }
 
   /** One whole read (history or an approval list), at most `MAX_FULL_READS` at once; past it, refused. */
-  private async wholeRead<T>(read: () => Promise<T>): Promise<T> {
-    if (this.fullReads >= MAX_FULL_READS)
+  private async wholeRead<T>(read: () => Promise<T>, priority?: "low" | "approval"): Promise<T> {
+    // While a thread expansion is in flight, only an approval can take the last slot.
+    const reserveForApproval =
+      priority !== "approval" && (priority === "low" || this.lowPriorityReads > 0);
+    const limit = reserveForApproval ? MAX_FULL_READS - 1 : MAX_FULL_READS;
+    if (this.fullReads >= limit)
       throw new Error("Other whole texts are being read; try again in a moment.");
     this.fullReads += 1;
+    if (priority === "low") this.lowPriorityReads += 1;
     try {
       return await read();
     } finally {
       this.fullReads -= 1;
+      if (priority === "low") this.lowPriorityReads -= 1;
     }
   }
 
@@ -9186,7 +9405,12 @@ export class ClawtrateClient {
    * Change a bot's job, on the gateway `stamp` names, with admin access: written as New bot writes
    * it, held to the file's hash and read back, one change of a bot's instructions at a time.
    */
-  async setBotJob(botId: string, job: string, stamp: GatewayStamp): Promise<{ job: string }> {
+  async setBotJob(
+    botId: string,
+    job: string,
+    stamp: GatewayStamp,
+    expected?: string | null,
+  ): Promise<{ job: string }> {
     const bound = await this.requireSameGateway(stamp);
     if (!this.state.connection.canAdmin)
       throw new Error("Changing a bot's job needs admin access.");
@@ -9197,7 +9421,7 @@ export class ClawtrateClient {
         ? this.request(method, params)
         : Promise.reject(new Error(CONNECTION_CHANGED));
     return {
-      job: await this.oneGuidesChangeAtATime(() => writeJob(request, botId, job)),
+      job: await this.oneGuidesChangeAtATime(() => writeJob(request, botId, job, expected)),
     };
   }
 
@@ -9607,13 +9831,14 @@ export class ClawtrateClient {
   async setBotPicture(
     botId: string,
     avatar: string,
+    expected: string | null,
     stamp?: GatewayStamp,
   ): Promise<{ confirmed: boolean }> {
-    if (stamp === undefined) return this.accounts.setBotPicture(botId, avatar);
+    if (stamp === undefined) return this.accounts.setBotPicture(botId, avatar, expected);
     const binding = await this.requireSameGateway(stamp).catch((error: unknown) => {
       throw new PictureSaveRefused(error);
     });
-    return this.accounts.setBotPicture(botId, avatar, binding);
+    return this.accounts.setBotPicture(botId, avatar, expected, binding);
   }
 
   /**
@@ -9751,6 +9976,57 @@ export class ClawtrateClient {
   ): Promise<{ workspace: string | null; asTyped: boolean }> {
     // The bot list carries no workspace: nothing else is read, so no late list can replace a newer one.
     return this.machines.setWorkspace(botId, path);
+  }
+
+  // T3 Code on the gateway (`t3-code.ts`; bots.md section 16) --------------------------------
+
+  /** What T3 Code is on the gateway, read now, never kept. Only the gateway talks to T3 Code. */
+  readT3Code(): Promise<T3CodeView> {
+    return loadT3Code((method, params) => this.request(method, params));
+  }
+
+  /** Save T3 Code's address on the gateway, switched off: one patch, read back, then its receipt. */
+  async connectT3Code(address: string, stamp: GatewayStamp): Promise<T3Outcome> {
+    return connectT3Code(await this.t3Gateway("Connecting T3 Code", stamp), address);
+  }
+
+  /** Take out exactly the entry Clawtrate wrote, read back, then its receipt. */
+  async disconnectT3Code(stamp: GatewayStamp): Promise<T3Outcome> {
+    return disconnectT3Code(await this.t3Gateway("Disconnecting T3 Code", stamp));
+  }
+
+  /**
+   * The gateway a T3 Code write goes to: the one the screen's read was made on (`stamp`), on the
+   * connection open now. Every request of the step, its reads, its patch and its receipt, is
+   * checked against both before it goes and again when it is answered: another gateway or
+   * connection meanwhile ends the step there, and nothing more is sent.
+   */
+  private async t3Gateway(what: string, stamp: GatewayStamp): Promise<T3Gateway> {
+    if (this.options.readOnly) throw new Error("This host only reads; it changes nothing.");
+    if (!this.holds(ADMIN_SCOPE) || !this.state.connection.scopes.includes(ADMIN_SCOPE))
+      throw new Error(`${what} needs admin access.`);
+    await this.requireSameGateway(stamp);
+    const holds = this.sameConnection(stamp);
+    const protocol = this.protocol;
+    let sent = false;
+    const check = () => {
+      holds(sent);
+      if (this.protocol !== protocol)
+        throw new Error(sent ? CONNECTION_CHANGED_AFTER_SEND : CONNECTION_CHANGED);
+    };
+    return {
+      request: async (method, params) => {
+        check();
+        if (method === "config.patch" || method === "users.prefs.set") sent = true;
+        const answer = await this.request(method, params);
+        check();
+        return answer;
+      },
+      answered: (error) => error instanceof GatewayProtocolRequestError,
+      stopped: (error) =>
+        error instanceof Error &&
+        (error.message === CONNECTION_CHANGED || error.message === CONNECTION_CHANGED_AFTER_SEND),
+    };
   }
 
   /** `owner` names the viewer that asked: once it is withdrawn, the write read first is not sent. */
@@ -11205,8 +11481,14 @@ export class ClawtrateClient {
     key: string,
     artifactId: string,
     options: FileReadOptions = {},
+    stamp?: GatewayStamp,
   ): Promise<ChatPictureRead> {
-    return this.readHandedOver("picture", options, (ctx) => readChatPicture(ctx, key, artifactId));
+    return this.readHandedOver(
+      "picture",
+      options,
+      (ctx) => readChatPicture(ctx, key, artifactId),
+      stamp,
+    );
   }
 
   /**
@@ -11220,25 +11502,7 @@ export class ClawtrateClient {
     options: FileReadOptions = {},
     stamp?: GatewayStamp,
   ): Promise<ChatFileRead> {
-    // Checked before the read waits for a place and again after: the connection can move meanwhile.
-    const refusal = async (): Promise<string | null> => {
-      if (stamp === undefined) return null;
-      try {
-        await this.requireSameGateway(stamp);
-        return null;
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return /another gateway/.test(message) ? FILE_FROM_ANOTHER_GATEWAY : message;
-      }
-    };
-    const before = await refusal();
-    if (before !== null) return { status: "failed", message: before };
-    return this.readHandedOver(
-      "file",
-      options,
-      (ctx) => readChatFile(ctx, key, artifactId),
-      refusal,
-    );
+    return this.readHandedOver("file", options, (ctx) => readChatFile(ctx, key, artifactId), stamp);
   }
 
   /** A picture or file a bot handed over, read through the download the gateway issues. */
@@ -11246,13 +11510,24 @@ export class ClawtrateClient {
     noun: string,
     options: FileReadOptions,
     read: (ctx: ChatPictureContext) => Promise<R>,
-    /** Checked once the read has its place, just before anything is asked: why not, or null. */
-    refusal?: () => Promise<string | null>,
+    stamp?: GatewayStamp,
   ): Promise<R | { status: "failed"; message: string }> {
     // A turn hands over up to four pictures and a task can hold several such turns, all drawn
     // at once: a picture waits up to 30 s for one of the file reads' places, and of the
     // transfers' that carry a picture to its viewer, instead of failing.
     const generation = this.generation;
+    // Checked before the read waits for a place and again after: the connection can move meanwhile.
+    const refusal = async (shown: GatewayStamp): Promise<string | null> => {
+      try {
+        await this.requireSameGateway(shown);
+        return null;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return /another gateway/.test(message) ? FILE_FROM_ANOTHER_GATEWAY : message;
+      }
+    };
+    const before = stamp ? await refusal(stamp) : null;
+    if (before !== null) return { status: "failed", message: before };
     for (
       let waited = 0;
       (this.fileReads >= MAX_FILE_READS || this.fileTransfers.full()) && waited < 300;
@@ -11264,15 +11539,17 @@ export class ClawtrateClient {
       return { status: "failed", message: `The connection changed while this ${noun} waited.` };
     // A viewer that left while the picture waited asks for nothing.
     this.checkNotWithdrawn(options.owner);
-    const refused = refusal ? await refusal() : null;
-    if (refused !== null) return { status: "failed", message: refused };
-    // The refusal can wait for the gateway's identity: the viewer is checked again, last.
-    this.checkNotWithdrawn(options.owner);
     // The socket the read is asked on: one that answers after a reconnect is another's.
     const epoch = this.epoch;
     const gatewayUrl = this.state.connection.gatewayUrl ?? "";
     const answer = await this.fileRead(
-      (ctx) => read({ ...ctx, fetch: this.host.fetch ?? null, gatewayUrl }),
+      async (ctx) => {
+        // fileRead has reserved this slot. Several pictures can finish checking their stamp together.
+        const refused = stamp ? await refusal(stamp) : null;
+        if (refused !== null) return { status: "failed" as const, message: refused };
+        this.checkNotWithdrawn(options.owner);
+        return read({ ...ctx, fetch: this.host.fetch ?? null, gatewayUrl });
+      },
       { ...options, checksOwnConnection: true },
     );
     // Bytes that arrive after a switch to another gateway, or a reconnect, are the old
@@ -13032,6 +13309,8 @@ export class ClawtrateClient {
     this.readBackBytes = 0;
     this.sentSources.clear();
     this.skillVerdicts.clear();
+    this.heldHistory.clear();
+    this.earlierAsked.clear();
     this.historyReads.clear();
     this.outboxOrigins.clear();
     this.unnamedSends.clear();
@@ -14556,6 +14835,8 @@ export class ClawtrateClient {
     const generation = this.generation;
     const epoch = this.epoch;
     const incarnation = this.incarnations.get(key);
+    // The reader asked for what is before the conversation's top: this read reads it (#1670).
+    const further = this.earlierAsked.delete(key) && this.openSessions.has(key);
     // The read belongs to its connection: after a drop and a new hello it publishes nothing,
     // a failure included, and the new connection's own read reloads the task.
     const stale = () =>
@@ -14591,7 +14872,17 @@ export class ClawtrateClient {
         );
         if (stale()) return;
       }
-      const { asked, askedOutbox, endsBefore, held, history } = await this.readAgain(
+      const {
+        asked,
+        askedOutbox,
+        endsBefore,
+        held,
+        history,
+        startsInRun,
+        earlierLimit,
+        keep,
+        joined,
+      } = await this.readAgain(
         async () => {
           // Live ends this attempt is asked after: it holds the rows the gateway wrote of those
           // runs (#912).
@@ -14613,8 +14904,8 @@ export class ClawtrateClient {
           const askedOutbox = sequenceEvidence(
             (this.state.transcripts[key] ?? emptyActivity).outbox,
           );
-          const raw = await this.readHistoryPage(key);
-          return { asked, askedOutbox, endsBefore, held, history: asRecord(raw) };
+          const read = await this.readToRunStart(key, () => !stale(), further);
+          return { asked, askedOutbox, endsBefore, held, ...read };
         },
         () => !stale(),
         historyTries,
@@ -14818,6 +15109,7 @@ export class ClawtrateClient {
         session: read === null || asked?.startsWith(`${read}\u0000`) ? asked : read,
         epoch: this.epoch,
         gatewayId: this.state.connection.gatewayId,
+        ...(joined ? { joined: true as const } : {}),
       });
       const rebuilt: Transcript = {
         ...current,
@@ -14834,6 +15126,8 @@ export class ClawtrateClient {
         ...(current.reactions ? { reactions: reactionsShown(current.reactions, items) } : {}),
         error: live ? null : LIVE_UPDATES_NOT_STARTED,
         hasMore: history?.hasMore === true,
+        ...(startsInRun ? { startsInRun: true as const } : {}),
+        ...(earlierLimit ? { earlierLimit: true as const } : {}),
         caughtUp: resync ? { reason: resync, at: this.now() } : current.caughtUp,
         loadedAt: this.now(),
       };
@@ -14842,6 +15136,10 @@ export class ClawtrateClient {
       // which no read names: its own key settles it, a sequence number never does.
       if (named === null) delete rebuilt.sessionId;
       else rebuilt.sessionId = sessionId ?? "";
+      if (!startsInRun) delete rebuilt.startsInRun;
+      if (!earlierLimit) delete rebuilt.earlierLimit;
+      if (keep) this.heldHistory.set(key, keep);
+      else this.heldHistory.delete(key);
       if (held) rebuilt.listedAs = { updatedAt: held.updatedAt, preview: held.preview };
       else delete rebuilt.listedAs;
       this.retainTaskRaw(key, rebuilt);
@@ -16188,6 +16486,9 @@ export class ClawtrateClient {
     // A verdict is what one connection's list said: a new socket, perhaps to another gateway at
     // the same address, reads the list again.
     this.skillVerdicts.clear();
+    // Rows held for a task's next read are this connection's gateway's, cursors included (#1670).
+    this.heldHistory.clear();
+    this.earlierAsked.clear();
     // Messages written before it named its gateway are named by no later connection.
     this.unnamedSends.clear();
   }
@@ -16898,7 +17199,11 @@ function oversizedWhere(
   const anchor = rest.slice(0, rest.lastIndexOf(":"));
   const first = asRecord(rows[0]);
   let current =
-    windowCut && first && first.role !== "user" && asRecord(first.__openclaw)?.runId === runId
+    windowCut &&
+    first &&
+    first.role !== "user" &&
+    interSessionStart(first) === null &&
+    asRecord(first.__openclaw)?.runId === runId
       ? "c"
       : "s";
   for (const entry of rows) {

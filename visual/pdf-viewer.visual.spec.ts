@@ -615,7 +615,8 @@ test.describe("pdf viewer behaviour", () => {
     await indicator(page).fill("12");
     await indicator(page).press("Enter");
     await expect(indicator(page)).toHaveValue("12");
-    await page.waitForTimeout(300);
+    // A jump is kept at once; the pages drawn there, with no fixed wait.
+    await rest(page);
     await reader(page).getByRole("button", { name: /^Back/ }).first().click();
     await expect(reader(page)).toHaveCount(0);
     // Every zoom the reader says from here on, from its first: none but the one it was read at.

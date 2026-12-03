@@ -227,6 +227,7 @@ The last thing in a running turn: the bot's avatar at 28 px and one short phrase
 | Bubbles and cards arrive                     | They render above the line. The line stays put. (F-081, F-089)                                               |
 | A card is pending                            | "Waiting for you", in `--warn`; the avatar is waiting. (F-292)                                               |
 | Stop is pressed                              | "Stopping…"; the avatar is idle; no shimmer. (F-097)                                                         |
+| Two minutes pass with nothing new            | "· nothing new for 3 min" follows the phrase, in whole minutes; anything new clears it. (F-642)              |
 | The run reaches completed, stopped or failed | The line is removed: it fades and lifts 4 px over 200 ms. No message says only that the bot is done. (F-089) |
 
 **The phrase.** While an action runs it is that action's card in its running form, verb and object, as section 8 words it (7.8 says which, when several run). Otherwise it is "Thinking". The gateway's own status phases give it more to say when no action is running:
@@ -248,6 +249,8 @@ The last thing in a running turn: the bot's avatar at 28 px and one short phrase
 | Back on the connection, the open task not loaded again yet      | Catching up. Last seen <last phrase, lower case>                      |
 | A task opened since, its history from before the connection     | Catching up. Last seen <last phrase, lower case>                      |
 | The open task's reload or live updates failed, connected        | Last seen <last phrase, lower case>                                   |
+
+**A run that has gone quiet.** A run can stop sending anything while the gateway still holds it open. Once an open run has sent nothing for two minutes (`NOTHING_NEW_AFTER_MS`), the line keeps its phrase and adds how long, after it: "Thinking · nothing new for 3 min", "Reading backup-2026-11-15.log · nothing new for 5 min". The added words are plain `--text-muted`, never shimmer, and are counted in whole minutes from what this device last received of the run; a task opened while its run goes counts from the newest time its history read gives for the run, else from when the device began watching it. Something new is anything the run sends: a word of reply, thinking, a step starting, updating or ending, any other event of the run, or a row the gateway writes (not the person's own). A long step that prints nothing, and a model whose thinking is hidden, send nothing until they end, so they read as quiet: that is what the line says, a fact, never that the run failed. A run waiting for the person ("Waiting for you", "Waiting for an answer") and "Stopping…" are never quiet, and the connection's lines ("Reconnecting", "Catching up") take its place. Stop stays where it is; nothing else is offered. The accessible name and the tooltip carry the added words. (F-642)
 
 Phrases are in the user's language, have no bot name in front and no trailing ellipsis except "Stopping…". A tool the app has no kind for gets the general card's words, built from its name (8.3), so the phrase is never the gateway's English title. (F-082, F-083)
 

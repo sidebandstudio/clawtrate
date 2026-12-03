@@ -1,10 +1,12 @@
-// Changing a bot's picture (bots.md section 8): `agents.update` with the
-// picture, saved only once the gateway's bot list shows it, and only on admin.
+// Changing a bot's picture (bots.md section 8; #864): the bots plugin's `picture.set` with the
+// picture and the one Edit picture showed, never `agents.update` (which rewrites IDENTITY.md);
+// saved only once the gateway's bot list shows it, and only on admin.
 
 import { describe, expect, it, onTestFinished } from "vitest";
-import { createBridgeSession } from "../src/bridge.ts";
+import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
 import { gatewayStamp } from "../src/types.ts";
 import { avatarFor, pictureWithChoice } from "../src/avatar.ts";
+import { PICTURE_METHOD, PICTURE_REFUSED, pictureDigest } from "../src/bot-picture.ts";
 import { INTERACTIVE_SCOPES } from "../src/scopes.ts";
 import { AccountsGateway, accountsClient } from "./accounts-fake.ts";
 import { PictureSaveRefused } from "../src/accounts-engine.ts";
@@ -12,14 +14,16 @@ import { GatewayError, deferred, tokenKey, until } from "./fake-gateway.ts";
 import { stampOn, URL_A, URL_B } from "./client-harness.ts";
 import { SLOW_CREATE_MS } from "../src/accounts.ts";
 
-/** A 2×2 PNG carrying a creature choice, as New bot and Edit picture send it. */
-const PICTURE = pictureWithChoice(
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGP4z8DAAMIM/4EAAB/uBfsL2WiLAAAAAElFTkSuQmCC",
-  { family: "shellfolk", shell: "turret", color: "pink" },
-)!;
+type Json = Record<string, unknown>;
+
+/** A 2×2 PNG, a person's own picture. */
+const PLAIN =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGP4z8DAAMIM/4EAAB/uBfsL2WiLAAAAAElFTkSuQmCC";
+/** The same PNG carrying a creature choice, as New bot and Edit picture send it. */
+const PICTURE = pictureWithChoice(PLAIN, { family: "shellfolk", shell: "turret", color: "pink" })!;
 
 describe("F-037: changing a bot's picture", () => {
-  it("sends it with agents.update and is saved once the bot list shows it, as the creature chosen", async () => {
+  it("sends it to the bots plugin with the picture shown, never agents.update, and is saved once the bot list shows it", async () => {
     const { client, fake } = await accountsClient();
     const viewer = createBridgeSession(client);
     expect(
@@ -27,12 +31,16 @@ describe("F-037: changing a bot's picture", () => {
         type: "setBotPicture",
         botId: "otto",
         avatar: PICTURE,
+        expected: null,
         stamp: stampOn("gateway-a", client),
       }),
     ).toEqual({
       confirmed: true,
     });
-    expect(fake.gateway.calls("agents.update")).toEqual([{ agentId: "otto", avatar: PICTURE }]);
+    expect(fake.gateway.calls(PICTURE_METHOD)).toEqual([
+      { bot: "otto", expected: null, avatar: PICTURE },
+    ]);
+    expect(fake.gateway.calls("agents.update")).toEqual([]);
     const otto = client.state.bots.find((bot) => bot.id === "otto")!;
     expect(otto.avatarUrl).toBe(PICTURE);
     expect(avatarFor(otto)).toEqual({
@@ -51,10 +59,11 @@ describe("F-037: changing a bot's picture", () => {
         type: "setBotPicture",
         botId: "otto",
         avatar: PICTURE,
+        expected: null,
         stamp: stampOn("gateway-b", client),
       }),
     ).rejects.toThrow("made for another gateway");
-    expect(fake.gateway.calls("agents.update")).toEqual([]);
+    expect(fake.gateway.calls(PICTURE_METHOD)).toEqual([]);
     client.stop();
   });
 
@@ -62,7 +71,7 @@ describe("F-037: changing a bot's picture", () => {
     // The dialog was opened before the gateway said which gateway it is.
     const named = await accountsClient();
     await expect(
-      named.client.setBotPicture("otto", PICTURE, stampOn(null, named.client)),
+      named.client.setBotPicture("otto", PICTURE, null, stampOn(null, named.client)),
     ).rejects.toThrow("hasn't said which gateway it is");
     named.client.stop();
     // A gateway that names none, with a dialog that has no identity either.
@@ -70,13 +79,13 @@ describe("F-037: changing a bot's picture", () => {
     fake.identity = "";
     const unnamed = await accountsClient({ gateway: fake });
     await expect(
-      unnamed.client.setBotPicture("otto", PICTURE, stampOn(null, unnamed.client)),
+      unnamed.client.setBotPicture("otto", PICTURE, null, stampOn(null, unnamed.client)),
     ).rejects.toThrow("hasn't said which gateway it is");
     // Named none is told apart from named another: what this gateway is isn't known (#782).
     await expect(
-      unnamed.client.setBotPicture("otto", PICTURE, stampOn("gateway-a", unnamed.client)),
+      unnamed.client.setBotPicture("otto", PICTURE, null, stampOn("gateway-a", unnamed.client)),
     ).rejects.toThrow("couldn't confirm which gateway this is");
-    expect(fake.gateway.calls("agents.update")).toEqual([]);
+    expect(fake.gateway.calls(PICTURE_METHOD)).toEqual([]);
     unnamed.client.stop();
   });
 
@@ -101,7 +110,9 @@ describe("F-037: changing a bot's picture", () => {
         () => "sent",
         (error: Error) => error.message,
       );
-    const picture = outcome(client.setBotPicture("otto", PICTURE, stampOn("gateway-a", client)));
+    const picture = outcome(
+      client.setBotPicture("otto", PICTURE, null, stampOn("gateway-a", client)),
+    );
     const created = outcome(
       client.createBot(
         {
@@ -120,7 +131,7 @@ describe("F-037: changing a bot's picture", () => {
     reply.resolve({ deviceId: "gateway-a" });
     expect(await picture).toMatch("connection changed");
     expect(await created).toMatch("connection changed");
-    expect(fake.gateway.calls("agents.update")).toEqual([]);
+    expect(fake.gateway.calls(PICTURE_METHOD)).toEqual([]);
     expect(fake.gateway.calls("agents.create")).toEqual([]);
     client.stop();
   });
@@ -128,63 +139,216 @@ describe("F-037: changing a bot's picture", () => {
   it("answers unconfirmed, not unsaved, when the gateway took it but the list can't be read", async () => {
     const { client, fake } = await accountsClient();
     fake.failListAfterUpdate = true;
-    expect(await client.setBotPicture("otto", PICTURE)).toEqual({ confirmed: false });
-    expect(fake.gateway.calls("agents.update")).toHaveLength(1);
+    expect(await client.setBotPicture("otto", PICTURE, null)).toEqual({ confirmed: false });
+    expect(fake.gateway.calls(PICTURE_METHOD)).toHaveLength(1);
     client.stop();
   });
 
-  it("distinguishes pre-send and gateway policy refusals from an ambiguous update error", async () => {
+  it("distinguishes pre-send and gateway policy refusals from an ambiguous error", async () => {
     const { client, fake } = await accountsClient();
     onTestFinished(() => client.stop());
     await expect(
-      client.setBotPicture("otto", PICTURE, stampOn("elsewhere", client)),
+      client.setBotPicture("otto", PICTURE, null, stampOn("elsewhere", client)),
     ).rejects.toBeInstanceOf(PictureSaveRefused);
-    await expect(client.setBotPicture("otto", "invalid")).rejects.toBeInstanceOf(
+    await expect(client.setBotPicture("otto", "invalid", null)).rejects.toBeInstanceOf(
       PictureSaveRefused,
     );
-    expect(fake.gateway.calls("agents.update")).toHaveLength(0);
-    for (const code of ["MISSING_SCOPE", "UPLOADS_DISABLED"]) {
-      fake.gateway.handlers["agents.update"] = () => {
-        throw new GatewayError({ code: "FORBIDDEN", message: "Denied", details: { code } });
+    expect(fake.gateway.calls(PICTURE_METHOD)).toHaveLength(0);
+    // Each refused before anything is written: the plugin's reasons, its absence, a missing scope.
+    const refusals = [
+      { code: "INVALID_REQUEST", message: "refused", details: { reason: "uploads-disabled" } },
+      { code: "INVALID_REQUEST", message: "refused", details: { reason: "picture-changed" } },
+      { code: "INVALID_REQUEST", message: `unknown method: ${PICTURE_METHOD}` },
+      { code: "FORBIDDEN", message: "Denied", details: { code: "MISSING_SCOPE" } },
+    ];
+    for (const shape of refusals) {
+      fake.gateway.handlers[PICTURE_METHOD] = () => {
+        throw new GatewayError(shape);
       };
-      await expect(client.setBotPicture("otto", PICTURE)).rejects.toBeInstanceOf(
-        PictureSaveRefused,
-      );
+      await expect(
+        client.setBotPicture("otto", PICTURE, null),
+        shape.message,
+      ).rejects.toBeInstanceOf(PictureSaveRefused);
     }
-    fake.gateway.handlers["agents.update"] = () => {
+    fake.gateway.handlers[PICTURE_METHOD] = () => {
       throw new GatewayError({ code: "UNAVAILABLE", message: "Unconfirmed" });
     };
-    await expect(client.setBotPicture("otto", PICTURE)).rejects.not.toBeInstanceOf(
+    await expect(client.setBotPicture("otto", PICTURE, null)).rejects.not.toBeInstanceOf(
       PictureSaveRefused,
     );
+    expect(fake.gateway.calls("agents.update")).toEqual([]);
   });
 
   it("answers unconfirmed when the gateway took it but its bot list does not show the picture", async () => {
     const { client, fake } = await accountsClient();
     fake.keepNoPicture = true;
-    expect(await client.setBotPicture("otto", PICTURE)).toEqual({ confirmed: false });
-    // In order: the update, then the list read again.
-    expect(fake.gateway.calls("agents.update")).toHaveLength(1);
+    expect(await client.setBotPicture("otto", PICTURE, null)).toEqual({ confirmed: false });
+    // In order: the picture, then the list read again, each time (`PICTURE_READS`, 7.5 s in all).
+    expect(fake.gateway.calls(PICTURE_METHOD)).toHaveLength(1);
+    client.stop();
+  }, 15_000);
+
+  it("reads the list again while the gateway hasn't applied the picture yet, and confirms it once shown", async () => {
+    const { client, fake } = await accountsClient();
+    const list = fake.gateway.handlers["agents.list"]!;
+    const take = fake.gateway.handlers[PICTURE_METHOD]!;
+    // The settings are written, and the gateway's list shows the old picture for two more reads.
+    let behind = 0;
+    fake.gateway.handlers[PICTURE_METHOD] = (params) => {
+      const answer = take(params);
+      behind = 2;
+      return answer;
+    };
+    fake.gateway.handlers["agents.list"] = (params) => {
+      const listed = list(params) as { agents: Array<{ id: string; identity: Json }> };
+      if (behind === 0) return listed;
+      behind -= 1;
+      return {
+        ...listed,
+        agents: listed.agents.map((each) =>
+          each.id === "otto" ? { ...each, identity: { name: "Otto" } } : each,
+        ),
+      };
+    };
+    expect(await client.setBotPicture("otto", PICTURE, null)).toEqual({ confirmed: true });
+    expect(behind).toBe(0);
+    expect(fake.gateway.calls(PICTURE_METHOD)).toHaveLength(1);
     client.stop();
   });
 
   it("needs admin, and sends nothing that is not a PNG small enough to keep", async () => {
     const below = await accountsClient({ scopes: INTERACTIVE_SCOPES });
-    await expect(below.client.setBotPicture("otto", PICTURE)).rejects.toThrow("needs admin access");
-    expect(below.fake.gateway.calls("agents.update")).toEqual([]);
+    await expect(below.client.setBotPicture("otto", PICTURE, null)).rejects.toThrow(
+      "needs admin access",
+    );
+    expect(below.fake.gateway.calls(PICTURE_METHOD)).toEqual([]);
     below.client.stop();
     const { client, fake } = await accountsClient();
     await expect(
-      client.setBotPicture("otto", "data:image/svg+xml;base64,PHN2Zy8+"),
+      client.setBotPicture("otto", "data:image/svg+xml;base64,PHN2Zy8+", null),
     ).rejects.toThrow("can't be kept");
     await expect(
-      client.setBotPicture("otto", `data:image/png;base64,${"A".repeat(40_000)}`),
+      client.setBotPicture("otto", `data:image/png;base64,${"A".repeat(40_000)}`, null),
     ).rejects.toThrow();
     // A PNG that is not well formed (bytes after its end) is refused before anything is sent.
-    await expect(client.setBotPicture("otto", `${PICTURE.slice(0, -4)}AAAA`)).rejects.toThrow(
+    await expect(client.setBotPicture("otto", `${PICTURE.slice(0, -4)}AAAA`, null)).rejects.toThrow(
       "can't be kept",
     );
+    expect(fake.gateway.calls(PICTURE_METHOD)).toEqual([]);
+    client.stop();
+  });
+
+  it("is saved only while the gateway has the picture Edit picture showed; one changed since is said, kept, and shown", async () => {
+    const { client, fake } = await accountsClient();
+    const otto = fake.bots.find((bot) => bot.id === "otto")!;
+    const shown = () => client.state.bots.find((bot) => bot.id === "otto")!.avatarUrl;
+    // The dialog's picture is sent as it is, not the host's list's: here the list hasn't caught up.
+    otto.avatar = PLAIN;
+    expect(shown()).toBeNull();
+    expect(await client.setBotPicture("otto", PICTURE, pictureDigest(PLAIN))).toEqual({
+      confirmed: true,
+    });
+    expect(fake.gateway.calls(PICTURE_METHOD)).toEqual([
+      { bot: "otto", expected: pictureDigest(PLAIN), avatar: PICTURE },
+    ]);
+    // Another admin puts their own picture on Otto while an Edit picture opened on PICTURE is open.
+    otto.avatar = PLAIN;
+    await expect(client.setBotPicture("otto", PICTURE, pictureDigest(PICTURE))).rejects.toThrow(
+      PICTURE_REFUSED["picture-changed"],
+    );
+    expect(otto.avatar).toBe(PLAIN);
+    // The list is read again, so the pane shows the picture it was changed to.
+    expect(shown()).toBe(PLAIN);
     expect(fake.gateway.calls("agents.update")).toEqual([]);
+    client.stop();
+  });
+
+  it("takes from a viewer only a picture digest it could have read, or null for none", () => {
+    const command = (expected: unknown) => ({
+      type: "setBotPicture",
+      botId: "otto",
+      avatar: PICTURE,
+      expected,
+      stamp: { gatewayId: "gateway-a", target: 1 },
+    });
+    expect(parseBridgeCommand(command(null))).toMatchObject({ expected: null });
+    expect(parseBridgeCommand(command(pictureDigest(PLAIN)))).toMatchObject({
+      expected: pictureDigest(PLAIN),
+    });
+    for (const expected of ["abc", pictureDigest(PLAIN)!.toUpperCase(), 7, undefined])
+      expect(() => parseBridgeCommand(command(expected))).toThrow("invalid picture digest");
+  });
+
+  it("says each refusal of the bots plugin in the host's words, and passes any other on as it is", async () => {
+    const { client, fake } = await accountsClient();
+    const reasons = [
+      "uploads-disabled",
+      "bot",
+      "picture-changed",
+      "picture-elsewhere",
+      "authority",
+      "config-changed",
+      "unavailable",
+    ] as const;
+    const refuse = (reason: string) => () => {
+      throw new GatewayError({
+        code: "INVALID_REQUEST",
+        message: "the gateway's words",
+        details: { reason },
+      });
+    };
+    for (const reason of reasons) {
+      fake.gateway.handlers[PICTURE_METHOD] = refuse(reason);
+      await expect(client.setBotPicture("otto", PICTURE, null)).rejects.toThrow(
+        PICTURE_REFUSED[reason],
+      );
+    }
+    for (const reason of ["invalid", "missing"]) {
+      fake.gateway.handlers[PICTURE_METHOD] = refuse(reason);
+      await expect(client.setBotPicture("otto", PICTURE, null)).rejects.toThrow(
+        "the gateway's words",
+      );
+    }
+    expect(fake.bots.find((bot) => bot.id === "otto")!.avatar).toBeUndefined();
+    expect(fake.gateway.calls("agents.update")).toEqual([]);
+    client.stop();
+  });
+
+  it("tells the person a gateway without the bots plugin can't change a picture, and sends no other write in its place", async () => {
+    const { client, fake } = await accountsClient();
+    delete fake.gateway.handlers[PICTURE_METHOD];
+    await expect(client.setBotPicture("otto", PICTURE, null)).rejects.toThrow(
+      PICTURE_REFUSED.missing,
+    );
+    // An older gateway names a missing method with INVALID_REQUEST.
+    fake.gateway.handlers[PICTURE_METHOD] = () => {
+      throw new GatewayError({
+        code: "INVALID_REQUEST",
+        message: `unknown method: ${PICTURE_METHOD}`,
+      });
+    };
+    await expect(client.setBotPicture("otto", PICTURE, null)).rejects.toThrow(
+      PICTURE_REFUSED.missing,
+    );
+    for (const write of ["agents.update", "config.patch", "agents.files.set"])
+      expect(fake.gateway.calls(write), write).toEqual([]);
+    expect(fake.bots.find((bot) => bot.id === "otto")!.avatar).toBeUndefined();
+    client.stop();
+  });
+
+  it("reads the list again when the picture went and its answer was lost, never sending it again", async () => {
+    const { client, fake } = await accountsClient();
+    const take = fake.gateway.handlers[PICTURE_METHOD]!;
+    fake.gateway.handlers[PICTURE_METHOD] = (params) => {
+      take(params);
+      fake.gateway.handlers[PICTURE_METHOD] = take;
+      // The gateway took it, and the connection went before its answer.
+      setTimeout(() => fake.gateway.dropAll(), 0);
+      return new Promise(() => {});
+    };
+    const result = await client.setBotPicture("otto", PICTURE, null);
+    expect(fake.gateway.calls(PICTURE_METHOD)).toHaveLength(1);
+    expect(result).toEqual({ confirmed: false });
     client.stop();
   });
 
@@ -277,6 +441,7 @@ describe("a bot write is bound to its gateway to the end", () => {
     "users.prefs.set",
     "sessions.create",
     "agents.update",
+    PICTURE_METHOD,
     "agents.files.set",
   ];
   const sentSince = (fake: AccountsGateway, from: number) =>
@@ -370,13 +535,13 @@ describe("a bot write is bound to its gateway to the end", () => {
     const { client, fake } = await accountsClient();
     onTestFinished(() => client.stop());
     const reply = deferred<unknown>();
-    fake.gateway.handlers["agents.update"] = () => reply.promise;
-    const saving = client.setBotPicture("otto", PICTURE, stampOn("gateway-a", client));
-    await until(() => fake.gateway.calls("agents.update").length === 1);
+    fake.gateway.handlers[PICTURE_METHOD] = () => reply.promise;
+    const saving = client.setBotPicture("otto", PICTURE, null, stampOn("gateway-a", client));
+    await until(() => fake.gateway.calls(PICTURE_METHOD).length === 1);
     resetCreation(client);
-    reply.resolve({ ok: true });
+    reply.resolve({ bot: "otto" });
     await expect(saving).rejects.not.toBeInstanceOf(PictureSaveRefused);
-    expect(fake.gateway.calls("agents.update")).toHaveLength(1);
+    expect(fake.gateway.calls(PICTURE_METHOD)).toHaveLength(1);
   });
 
   it("isn't disturbed by another session's picture saved while it is out, and leaves no guard behind", async () => {
@@ -394,6 +559,7 @@ describe("a bot write is bound to its gateway to the end", () => {
         type: "setBotPicture",
         botId: "otto",
         avatar: PICTURE,
+        expected: null,
         stamp: stampOn("gateway-a", client),
       }),
     ).toEqual({ confirmed: true });
@@ -406,6 +572,7 @@ describe("a bot write is bound to its gateway to the end", () => {
         type: "setBotPicture",
         botId: "viral",
         avatar: PICTURE,
+        expected: null,
         stamp: stampOn("gateway-a", client),
       }),
     ).toEqual({ confirmed: true });
