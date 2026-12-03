@@ -220,13 +220,16 @@ function entriesOf(
           ref: { text: block.text, messageId: block.messageId, replyToId: block.replyToId },
         });
     } else if (block.kind === "reasoning") {
-      if (!showThinking || !block.text.trim()) return;
       const step = matched ? reasoning?.[ordinal++] : undefined;
+      if (!showThinking || !block.text.trim()) return;
       entries.push({
         type: "reasoning",
         segment:
-          step && step.output?.text === block.text
-            ? segmentFromStep(step)
+          step &&
+          step.output &&
+          block.text.startsWith(step.output.text) &&
+          block.text.length === step.output.totalChars
+            ? { ...segmentFromStep(step), text: block.text }
             : { id: `${item.id}:r${i}`, text: block.text, startedAt: null, endedAt: null },
       });
     } else {
@@ -538,14 +541,13 @@ export function chatRows(
   const index = stepIndex(transcript.runs);
   // Messages from other sessions by their item, each with the run it started here (`anchorItemId`).
   const started = new Map(
-    transcript.runs.flatMap((run) => (run.anchorItemId ? [[run.anchorItemId, run.id]] : [])),
+    transcript.runs.flatMap((run) => (run.anchorItemId ? [[run.anchorItemId, run]] : [])),
   );
-  const byId = new Map(transcript.runs.map((run) => [run.id, run]));
   let previousUser: string | null = null;
   const incoming = new Map(
     transcript.interSession.map((message) => [
       message.itemId,
-      { message, runId: started.get(message.itemId) ?? null },
+      { message, runId: started.get(message.itemId)?.id ?? null },
     ]),
   );
   const active = activeRun(transcript);
@@ -579,10 +581,9 @@ export function chatRows(
     const from = incoming.get(item.id);
     const steered = isSteerRow(item, transcript);
     if (item.role === "user") previousUser = item.id;
-    const runId = previousUser && started.get(previousUser);
     const thoughtRun =
-      ends.showThinking && item.role === "assistant" && !item.runless && runId
-        ? byId.get(runId)
+      ends.showThinking && item.role === "assistant" && !item.runless && previousUser
+        ? started.get(previousUser)
         : undefined;
     const showThinking =
       ends.showThinking === true &&
