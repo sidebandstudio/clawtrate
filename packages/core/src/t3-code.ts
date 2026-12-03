@@ -22,7 +22,7 @@ export const T3_SERVER = "t3code";
 /** The deny Clawtrate adds beside each bot's own: every tool of that server. */
 export const T3_DENY = `${T3_SERVER}__*`;
 /** The only T3 Code tool the gateway lists from the server: sending to a thread. */
-export const T3_INCLUDED_TOOLS = ["t3_thread_send"] as const;
+export const T3_INCLUDED_TOOL = "t3_thread_send";
 
 export type T3AddressProblem = "empty" | "too-long" | "not-an-address" | "not-secure";
 
@@ -64,7 +64,7 @@ export function t3Entry(url: string) {
     url,
     transport: "streamable-http",
     auth: "oauth",
-    toolFilter: { include: [...T3_INCLUDED_TOOLS] },
+    toolFilter: { include: [T3_INCLUDED_TOOL] },
   };
 }
 
