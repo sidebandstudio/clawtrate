@@ -24,6 +24,14 @@ import type { WebSocketLike } from "../src/host.ts";
 import { utf8Bytes } from "../src/bytes.ts";
 import type { QuestionCard, Run } from "../src/runs.ts";
 
+/** A development instance's plugin: watching and taking control. */
+const PLUGIN_METHODS = [
+  "clawtrate-computer.tabs",
+  "clawtrate-computer.control.take",
+  "clawtrate-computer.control.release",
+  "clawtrate-computer.input",
+];
+
 const KEY = "agent:pip:trip";
 const TAB = "TAB0000000000000000000000000000A";
 const OTHER = "TAB0000000000000000000000000000B";
@@ -249,7 +257,7 @@ function harness(
 }
 
 async function ready(h: ReturnType<typeof harness>) {
-  h.views.hello(["clawtrate-computer.tabs"]);
+  h.views.hello(PLUGIN_METHODS);
   h.views.show(h.viewer, KEY);
   await flush();
   expect(h.pane().availability).toBe("ready");
@@ -292,7 +300,7 @@ describe("what the plugin answers for the task's bot (F-141, section 19)", () =>
         throw refused("UNAVAILABLE", "bot_not_configured");
       },
     });
-    await (h.views.hello(["clawtrate-computer.tabs"]), h.views.show(h.viewer, KEY), flush());
+    await (h.views.hello(PLUGIN_METHODS), h.views.show(h.viewer, KEY), flush());
     expect(h.pane().availability).toBe("not-configured");
 
     const p = harness({
@@ -300,7 +308,7 @@ describe("what the plugin answers for the task's bot (F-141, section 19)", () =>
         throw policy();
       },
     });
-    p.views.hello(["clawtrate-computer.tabs"]);
+    p.views.hello(PLUGIN_METHODS);
     p.views.show(p.viewer, KEY);
     await flush();
     expect(p.pane().availability).toBe("not-allowed");
@@ -310,7 +318,7 @@ describe("what the plugin answers for the task's bot (F-141, section 19)", () =>
         throw refused("FORBIDDEN", "session_access_required");
       },
     });
-    e.views.hello(["clawtrate-computer.tabs"]);
+    e.views.hello(PLUGIN_METHODS);
     e.views.show(e.viewer, KEY);
     await flush();
     expect(e.pane().availability).toBe("error");
@@ -334,7 +342,7 @@ describe("what the plugin answers for the task's bot (F-141, section 19)", () =>
 
   it("a read-only connection asks for none of the plugin's methods and is never shown a view", async () => {
     const h = harness({}, { write: false });
-    h.views.hello(["clawtrate-computer.tabs"]);
+    h.views.hello(PLUGIN_METHODS);
     h.views.show(h.viewer, KEY);
     await flush();
     expect(h.pane().availability).toBe("read-only");
@@ -511,6 +519,31 @@ describe("a view from start to end (F-142, section 17)", () => {
 });
 
 describe("taking control (F-142, F-144, section 18)", () => {
+  it("a plugin that watches only, whose hello lists no take: the tab watches, and a take asks the gateway nothing", async () => {
+    const h = harness();
+    h.views.hello(["clawtrate-computer.tabs"]);
+    h.views.show(h.viewer, KEY);
+    await flush();
+    expect([h.state().plugin, h.state().takeable, h.pane().availability]).toEqual([
+      true,
+      false,
+      "ready",
+    ]);
+    await h.views.watch(h.viewer);
+    h.streams.at(-1)!.frame();
+    expect(h.pane().view?.status).toBe("live");
+    await h.views.take(h.viewer);
+    await flush();
+    expect(h.calls("clawtrate-computer.control.take")).toEqual([]);
+    expect(h.pane().control.status).toBe("none");
+    // The same gateway with the take listed (a development instance) is asked.
+    h.views.hello(PLUGIN_METHODS);
+    await flush();
+    expect(h.state().takeable).toBe(true);
+    await h.views.take(h.viewer);
+    expect(h.calls("clawtrate-computer.control.take")).toHaveLength(1);
+  });
+
   it("F-142: says it waits while the take drains, then You have control only once the gateway grants it", async () => {
     let grant!: (value: unknown) => void;
     const h = harness({
@@ -652,7 +685,7 @@ describe("taking control (F-142, F-144, section 18)", () => {
         throw refused("UNAVAILABLE", "control_held");
       },
     });
-    h.views.hello(["clawtrate-computer.tabs"]);
+    h.views.hello(PLUGIN_METHODS);
     h.views.show(h.viewer, KEY);
     read();
     await flush();
@@ -1094,7 +1127,7 @@ describe("handing back (F-145, section 18)", () => {
     lease = { state: "granted", mine: false };
     h.views.reconnected();
     expect(h.pane().control.status).toBe("checking");
-    h.views.hello(["clawtrate-computer.tabs"]);
+    h.views.hello(PLUGIN_METHODS);
     await flush();
     expect(h.pane().control.status).toBe("maybe-held");
     lease = null;
@@ -1112,7 +1145,7 @@ describe("handing back (F-145, section 18)", () => {
     answer = { ...tabsAnswer(), browser: "not-running", reason: "discovery_timeout", tabs: [] };
     h.env.online = true;
     h.views.reconnected();
-    h.views.hello(["clawtrate-computer.tabs"]);
+    h.views.hello(PLUGIN_METHODS);
     await flush();
     expect(h.pane().browser).toBe("unknown");
     expect(h.pane().control.status).toBe("checking");
@@ -2044,7 +2077,7 @@ describe("lease recovery across a task switch (F-150, section 18)", () => {
     h.env.online = true;
     h.views.reconnected();
     hold = true;
-    h.views.hello(["clawtrate-computer.tabs"]);
+    h.views.hello(PLUGIN_METHODS);
     await flush();
     expect(h.pane().control.status).toBe("checking");
     // Another task before the old task's read answers: the new task's list says nothing of it.
@@ -2211,7 +2244,7 @@ describe("bounds at the engine and what a settled state says", () => {
     h.env.online = true;
     lease = { state: "granted", mine: false };
     h.views.reconnected();
-    h.views.hello(["clawtrate-computer.tabs"]);
+    h.views.hello(PLUGIN_METHODS);
     await flush();
     expect(h.pane().tabs).toHaveLength(16);
     expect(h.pane().control.status).toBe("maybe-held");

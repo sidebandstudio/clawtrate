@@ -1453,6 +1453,7 @@ const controlRecord = object<ControlRecord>()({
 export const COMPUTER = object<ComputerState>()({
   plugin: FLAG,
   native: FLAG,
+  takeable: FLAG,
   control: list(MAX_CONTROL_RECORDS, controlRecord),
   panes: map(MAX_COMPUTER_PANES, MAX_ID_CHARS, computerPane),
 });
