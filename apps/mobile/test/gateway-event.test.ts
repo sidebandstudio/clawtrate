@@ -52,6 +52,7 @@ vi.mock("react-native", () => ({
   Text: "Text",
   View: "View",
   ScrollView: "ScrollView",
+  useWindowDimensions: () => ({ fontScale: 1 }),
   KeyboardAvoidingView: "KeyboardAvoidingView",
 }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
