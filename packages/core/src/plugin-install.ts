@@ -909,6 +909,24 @@ export class PluginInstaller {
       // Step 0: what an install needs.
       const openclaw = this.ctx.serverVersion() ?? "";
       const digest = pin.sourceDigests[openclaw];
+      if (record?.pending === 7) {
+        // An enable whose reply was lost goes on only where its resume can: without a supported
+        // version or the app's tarball it is turned off here, before either check stops the
+        // attempt with the enable still unconfirmed (#1401, the enable and its check).
+        let blocked: Stop | null = digest ? null : new Stop("openclaw-version");
+        if (!blocked)
+          await this.verifiedArtifact(pin).catch((error: unknown) => {
+            if (!(error instanceof Stop)) throw error;
+            blocked = error;
+          });
+        if (blocked) {
+          await save({ turningOff: true });
+          if (!(await this.turnOffUntilApplied(epoch, pin))) throw new Stop("lost");
+          running(false);
+          await drop();
+          throw blocked;
+        }
+      }
       if (!digest) throw new Stop("openclaw-version");
       await this.verifiedArtifact(pin);
 

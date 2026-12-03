@@ -1364,31 +1364,19 @@ describe.each(VERSIONS)("on OpenClaw %s", (version) => {
       expect(ctx.records.get(ID)).toBeNull();
     });
 
-    // 2. An unresolved enable is never reported off, and its record is never lost.
-    it.each([
-      ["no full control", { admin: () => false }, "no-admin"],
-      ["an unsupported version", { serverVersion: "2026.1.1" }, "openclaw-version"],
-      [
-        "an unreadable tarball",
-        {
-          artifact: async () => {
-            throw new Error("EACCES");
-          },
-        },
-        "artifact",
-      ],
-    ])(
-      "a pending enable with %s says it may be running and keeps its record",
-      async (_, options, stop) => {
-        const g = at(version, "on");
-        const ctx = withRecord(g, record({ step: 6, pending: 7 }), options);
-        expect(await new PluginInstaller(ctx).resume(PIN)).toMatchObject({
-          stop,
-          mayBeRunning: true,
-        });
-        expect(ctx.records.get(ID)).toMatchObject({ pending: 7 });
-      },
-    );
+    // 2. An unresolved enable is never reported off until a read shows it off, and its record is
+    // never lost. Without full control nothing is sent; without a supported version or the app's
+    // tarball it is turned off before either check stops the attempt (#1401, the enable and its
+    // check, in "the follow-ups of #1401").
+    it("a pending enable with no full control says it may be running and keeps its record", async () => {
+      const g = at(version, "on");
+      const ctx = withRecord(g, record({ step: 6, pending: 7 }), { admin: () => false });
+      expect(await new PluginInstaller(ctx).resume(PIN)).toMatchObject({
+        stop: "no-admin",
+        mayBeRunning: true,
+      });
+      expect(ctx.records.get(ID)).toMatchObject({ pending: 7 });
+    });
 
     it("a turning-off record goes on with no tarball and no supported version", async () => {
       const g = at(version, "on");
@@ -1796,6 +1784,35 @@ describe.each(VERSIONS)("on OpenClaw %s", (version) => {
       expect(g.loaded).toBe(true);
       expect(ctx.records.get(ID)).toMatchObject({ takingOff: true });
     });
+
+    // The enable and its check (a later review comment on #1401).
+    it.each([
+      ["on an OpenClaw version the pin has no digest for", { serverVersion: "2026.9.1" }],
+      [
+        "without the app's tarball",
+        {
+          artifact: async () => {
+            throw new Error("the tarball is gone");
+          },
+        },
+      ],
+    ])(
+      "an unconfirmed enable resumed %s is turned off before that check stops it",
+      async (_, options) => {
+        const g = FakeGateway.at(version, "on");
+        gateways.push(g);
+        const ctx = withRecord(
+          g,
+          record({ step: 6, pending: 7, configHash: g.configHash }),
+          options,
+        );
+        const outcome = await new PluginInstaller(ctx).resume(PIN);
+        expect(outcome).toMatchObject({ kind: "stopped", mayBeRunning: false });
+        expect(writeLog(g)).toEqual([DISABLE]);
+        expect(g.loaded).toBe(false);
+        expect(ctx.records.get(ID) ?? null).toBeNull();
+      },
+    );
 
     it("4: this pin's own Update at step 1 is left for the person's press when settling", async () => {
       const g = at(version, "older-on");
