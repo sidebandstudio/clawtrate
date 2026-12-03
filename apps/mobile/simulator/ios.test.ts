@@ -4600,10 +4600,13 @@ describe("the iOS app", () => {
           tap({ id: "ask-to-set-up" }),
           waitGone({ id: "ask-to-set-up" }),
           waitFor({ text: `(?s).*${lit(`What you're for: ${job}`)}.*` }, 90_000),
-          waitFor({ text: `${lit(NO_REPLY_WRITTEN)}.*` }, 180_000),
         ],
         front.rpcReport,
       );
+      // The hosted gateway took over three minutes to start the model after accepting the retry.
+      await answered("new-bot-setup-reply", key, [
+        waitFor({ text: `${lit(NO_REPLY_WRITTEN)}.*` }, 300_000),
+      ]);
       await shoot("new-bot-first-message");
       const history = await until("the setup message stored in the main conversation", async () => {
         const { messages } = await gatewayCall<{
