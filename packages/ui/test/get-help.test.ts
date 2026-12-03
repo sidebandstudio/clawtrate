@@ -1,0 +1,126 @@
+// Get help's panel (#1649, F-653): one fixed line per check, its reason, source and the gateway's
+// words behind its "i" only; the repair offered only while the connection or a restart isn't
+// fine; and "Get help" beside a connection failure's Try again.
+import {
+  helpChecks,
+  initialState,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type ConnectionState,
+  type HelpState,
+  type HostInfo,
+} from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { ConnectScreen } from "../src/ConnectScreen.tsx";
+import { HelpProvider, HelpSheet, repairOffered } from "../src/GetHelp.tsx";
+
+const URL = "ws://127.0.0.1:19940";
+const info: HostInfo = { kind: "desktop", version: "test", devGateway: null };
+const ORIGIN = { gatewayId: "gw-a", target: 1 };
+
+const down: ConnectionState = {
+  ...initialState.connection,
+  status: "reconnecting" as const,
+  gatewayUrl: URL,
+  gatewayId: "gw-a",
+  target: 1,
+  serverVersion: "2026.10.6",
+  error: { code: "UNAVAILABLE", message: "connect ECONNREFUSED [removed]", hint: null },
+};
+const up: ConnectionState = { ...down, status: "connected", error: null };
+
+const helpFor = (connection: ConnectionState, answered: boolean): HelpState => ({
+  status: "ready",
+  origin: ORIGIN,
+  checks: helpChecks({
+    connection,
+    origin: ORIGIN,
+    read: answered ? { kind: "answered", gatewayId: "gw-a" } : { kind: "not-sent" },
+    setup: undefined,
+  }),
+  repair: null,
+  checkedAt: 1,
+});
+
+/** The markup of `element` under a bridge whose state holds `help`. */
+function render(element: ReturnType<typeof createElement>, help: HelpState | null) {
+  const state: ClawtrateState = { ...initialState, help };
+  const bridge = {
+    info,
+    getState: () => state,
+    subscribe: () => () => {},
+    send: async () => {},
+    invoke: async () => undefined,
+  } as unknown as ClawtrateBridge;
+  return renderToStaticMarkup(createElement(BridgeProvider, { bridge, children: element }));
+}
+
+describe("F-653: the Get help panel", () => {
+  it("F-653: each check is one line, and its reason, its source and the gateway's words are behind its information button only", () => {
+    const html = render(createElement(HelpSheet, { onClose: () => {} }), helpFor(down, false));
+    expect(html).toContain("This device can&#x27;t reach your gateway.");
+    expect(html).toContain("About This device can&#x27;t reach your gateway.");
+    // The card is in the page, hidden until its button opens it.
+    const card =
+      /<div class="info-tip-card" id="help-connection-why" role="note" hidden="">(.*?)<\/div>/.exec(
+        html,
+      );
+    expect(card?.[1]).toContain("The last attempt to connect got no greeting.");
+    expect(card?.[1]).toContain("From: This device&#x27;s attempts to connect");
+    expect(card?.[1]).toContain("What the gateway said: “connect ECONNREFUSED [removed]”");
+    // The gateway's words appear nowhere else.
+    expect(html.split("connect ECONNREFUSED").length).toBe(2);
+    expect(html).toContain("They use no bot and no account, and send nothing anywhere else.");
+  });
+
+  it("F-653: the repair is offered while the connection isn't fine, and not once everything answers", () => {
+    expect(repairOffered(helpFor(down, false))).toBe(true);
+    expect(repairOffered(helpFor(up, false))).toBe(true);
+    expect(repairOffered(helpFor(up, true))).toBe(false);
+    const restarting = helpFor({ ...up, restart: "restarting" }, true);
+    expect(repairOffered(restarting)).toBe(true);
+    const offered = render(createElement(HelpSheet, { onClose: () => {} }), helpFor(down, false));
+    expect(offered).toContain("Reconnect and check again");
+    const fine = render(createElement(HelpSheet, { onClose: () => {} }), helpFor(up, true));
+    expect(fine).not.toContain("Reconnect and check again");
+    expect(fine).toContain("Your gateway answered.");
+    expect(fine).toContain("Check again");
+  });
+
+  it("F-653: what the panel says while it checks, reconnects and after a repair", () => {
+    const says = (help: HelpState | null) =>
+      /data-testid="help-status">(.*?)<\/p>/.exec(
+        render(createElement(HelpSheet, { onClose: () => {} }), help),
+      )?.[1];
+    expect(says(null)).toBe("Checking…");
+    expect(says({ ...helpFor(down, false), status: "repairing" })).toBe(
+      "Reconnecting to your gateway…",
+    );
+    expect(says({ ...helpFor(up, true), repair: "restored" })).toBe("Your gateway answers again.");
+    expect(says({ ...helpFor(down, false), repair: "not-restored" })).toBe(
+      "Clawtrate couldn&#x27;t reach your gateway again.",
+    );
+    expect(says({ ...helpFor(up, true), repair: "other-gateway" })).toContain(
+      "A different gateway answered",
+    );
+  });
+
+  it("F-653: a connection failure offers Get help beside Try again, where the app offers Help", () => {
+    const screen = createElement(ConnectScreen, {
+      info,
+      setup: undefined,
+      connection: { ...down, status: "error" as const },
+      discovery: initialState.discovery,
+    });
+    const withHelp = render(
+      createElement(HelpProvider, { open: () => {}, children: screen }),
+      null,
+    );
+    expect(withHelp).toContain("Try again");
+    expect(withHelp).toContain('data-testid="get-help"');
+    expect(render(screen, null)).not.toContain('data-testid="get-help"');
+  });
+});

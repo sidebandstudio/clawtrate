@@ -1,7 +1,8 @@
 // A picture that zooms and pans in its frame (F-117), for the large view and the Work pane's
 // picture body: the wheel or a pinch zooms around the pointer, a double click switches between
 // fit and actual size, a drag pans a picture larger than its frame, and the keys the view passes
-// on (`zoomKey`) do the same from the keyboard. A small group shows the zoom with Fit and Actual
+// on (`zoomKey`) do the same from the keyboard. What zooms is a picture by its address, or an
+// element of a given size drawn at that size (a deck's slide, as live text). A small group shows the zoom with Fit and Actual
 // size, in the tab order. Steps from a key or a button ease over 120 ms, nothing at all under reduced motion; the
 // wheel, a pinch and a drag follow the hand. The arithmetic is in zoom.ts.
 
@@ -12,6 +13,7 @@ import {
   useState,
   type MouseEvent,
   type PointerEvent,
+  type ReactNode,
   type Ref,
 } from "react";
 import {
@@ -20,6 +22,7 @@ import {
   fitted,
   toggleActual,
   wheelPixels,
+  tallStart,
   wheelScale,
   zoomAt,
   zoomedFrame,
@@ -42,6 +45,8 @@ const middleOf = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) /
 
 export function useZoom({
   url,
+  content,
+  fillTall = false,
   alt,
   acrossWidth,
   imageRef,
@@ -50,8 +55,21 @@ export function useZoom({
   onBackground,
   onImageMenu,
   onOpen,
+  initial = null,
+  onView,
 }: {
+  /** A picture's address, drawn as an `<img>` at its own size. */
   url: string;
+  /**
+   * Instead of a picture, an element drawn at `size` CSS pixels and zoomed as a picture of that
+   * size is: its text stays text.
+   */
+  content?: { node: ReactNode; size: Size } | undefined;
+  /**
+   * Open a wide element filling a tall frame's height rather than at fit, when that is much
+   * larger (`tallStart`): a slide on a phone opens where its text reads.
+   */
+  fillTall?: boolean;
   alt: string;
   /** Fitted across the frame's width, the frame as tall as the picture: the Work pane's body. */
   acrossWidth: boolean;
@@ -66,12 +84,23 @@ export function useZoom({
    * It is given the button, for focus to come back to.
    */
   onOpen?: ((from: HTMLElement) => void) | undefined;
+  /** The view it opens at, clamped as any other (null is fit): the one it was read at last. */
+  initial?: View | null;
+  /** Told each view the person chooses (null is fit), to open at it again. */
+  onView?: ((chosen: View | null) => void) | undefined;
 }) {
   const frameRef = useRef<HTMLDivElement>(null);
-  const [picture, setPicture] = useState<Size | null>(null);
+  const [loaded, setPicture] = useState<Size | null>(null);
+  // An element's size is given; a picture's is known once it has loaded.
+  const picture = content ? content.size : loaded;
   const [room, setRoom] = useState<Size>({ width: 0, height: 0 });
   // Null is fit, kept through a resize; any other view is clamped to the frame as it is now.
-  const [chosen, setChosen] = useState<View | null>(null);
+  const [chosen, setChosen] = useState<View | null>(initial);
+  const told = useRef(onView);
+  useLayoutEffect(() => {
+    told.current = onView;
+  });
+  useEffect(() => told.current?.(chosen), [chosen]);
   const [eased, setEased] = useState(false);
   const [dragging, setDragging] = useState(false);
 
@@ -114,15 +143,24 @@ export function useZoom({
           tallest,
         )
       : fitFrame;
+  // Until the person zooms or pans, a wide element in a tall frame is shown filling its height
+  // (`fillTall`), anything else fitted.
+  const [moved, setMoved] = useState(false);
+  const start =
+    picture && frame && limits
+      ? ((fillTall && !moved ? tallStart(picture, frame, limits) : null) ??
+        fitted(picture, frame, limits))
+      : null;
   const view =
     picture && frame && limits
       ? chosen
         ? clampView(chosen, picture, frame, limits)
-        : fitted(picture, frame, limits)
+        : start
       : null;
 
   const show = (next: View, ease: boolean) => {
     setEased(ease);
+    setMoved(true);
     setChosen(limits && atFit(next, limits) ? null : next);
   };
   // The wheel's listener and the gestures read the view as it is drawn now.
@@ -191,6 +229,9 @@ export function useZoom({
   };
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
+    // An element's text is text: a mouse drag that starts on it selects it, and never pans.
+    if (content && event.pointerType === "mouse" && (event.target as Element).closest?.(TEXT))
+      return;
     pointers.current.set(event.pointerId, pointIn(event.clientX, event.clientY));
     begin();
   };
@@ -251,6 +292,15 @@ export function useZoom({
   };
 
   const pannable = picture && frame && view ? larger(picture, frame, view) : false;
+  // Where what zooms is drawn: at its own size, moved and scaled from its top left corner.
+  const placed =
+    picture && view
+      ? {
+          width: picture.width,
+          height: picture.height,
+          transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
+        }
+      : { visibility: "hidden" as const };
   const element = (
     <div
       className="picture-zoom-frame"
@@ -278,30 +328,32 @@ export function useZoom({
         );
       }}
     >
-      <img
-        className="picture-zoom-image"
-        ref={imageRef}
-        src={url}
-        alt={alt}
-        draggable={false}
-        data-eased={eased || undefined}
-        style={
-          picture && view
-            ? {
-                width: picture.width,
-                height: picture.height,
-                transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
-              }
-            : { visibility: "hidden" }
-        }
-        onLoad={(event) => {
-          const image = event.currentTarget;
-          setPicture({ width: image.naturalWidth || 1, height: image.naturalHeight || 1 });
-          onLoad?.();
-        }}
-        onError={onError}
-        onContextMenu={onImageMenu}
-      />
+      {content ? (
+        <div
+          className="picture-zoom-image picture-zoom-content"
+          data-eased={eased || undefined}
+          style={placed}
+        >
+          {content.node}
+        </div>
+      ) : (
+        <img
+          className="picture-zoom-image"
+          ref={imageRef}
+          src={url}
+          alt={alt}
+          draggable={false}
+          data-eased={eased || undefined}
+          style={placed}
+          onLoad={(event) => {
+            const image = event.currentTarget;
+            setPicture({ width: image.naturalWidth || 1, height: image.naturalHeight || 1 });
+            onLoad?.();
+          }}
+          onError={onError}
+          onContextMenu={onImageMenu}
+        />
+      )}
     </div>
   );
 
@@ -342,6 +394,9 @@ export function useZoom({
 
   return { picture: element, controls, onKey, frameRef };
 }
+
+/** What holds text in an element that zooms: a drag from it selects instead of panning. */
+const TEXT = ".picture-zoom-content :is(p, li, td, th, h1, h2, h3, h4, h5, h6)";
 
 /** The zoom group's row under the pane's picture, and the gap above it. */
 const CONTROLS_ROOM = 36 + 8;

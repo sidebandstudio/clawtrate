@@ -85,28 +85,31 @@
     - text: File 5 of 10
     - button "Next file"
     - list "crew-talk.pptx, 3 slides":
-      - listitem "Slide 1 of 3":
-        - paragraph:
-          - strong: "Ridge loop: spring repairs"
-        - paragraph: Volunteer crew briefing · June
+      - listitem:
+        - group "Slide 1 of 3":
+          - paragraph:
+            - strong: "Ridge loop: spring repairs"
+          - paragraph: Volunteer crew briefing · June
         - group: Notes
-      - listitem "Slide 2 of 3":
-        - paragraph:
-          - strong: What we found
-        - paragraph: "• Fern gully bridge: two boards cracked"
-        - paragraph: – The left rail is loose
-        - paragraph: "• Ridge top: the trail sign is gone"
-        - paragraph: "• Old mill: the path is clear"
+      - listitem:
+        - group "Slide 2 of 3":
+          - paragraph:
+            - strong: What we found
+          - paragraph: "• Fern gully bridge: two boards cracked"
+          - paragraph: – The left rail is loose
+          - paragraph: "• Ridge top: the trail sign is gone"
+          - paragraph: "• Old mill: the path is clear"
         - group: Notes
-      - listitem "Slide 3 of 3":
-        - paragraph:
-          - strong: Work, in order
-        - paragraph: • Replace the cracked boards
-        - paragraph: – Two boards of the same width
-        - paragraph: • Put up a new sign at the ridge top
-        - paragraph: • Walk the loop again in July
-    - text: Slide
-    - textbox "Slide of 3": "1"
+      - listitem:
+        - group "Slide 3 of 3":
+          - paragraph:
+            - strong: Work, in order
+          - paragraph: • Replace the cracked boards
+          - paragraph: – Two boards of the same width
+          - paragraph: • Put up a new sign at the ridge top
+          - paragraph: • Walk the loop again in July
+    - button "Slides"
+    - textbox "Go to slide": "1"
     - text: of 3
   - status
 - status

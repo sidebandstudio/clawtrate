@@ -12,4 +12,5 @@
     - paragraph: Install Node.js and OpenClaw failed. Clawtrate couldn't read or write a file it needs. Check that there is space and that its app data can be written. Check the clawtrate profile and Clawtrate’s app data. Some setup files may still be there.
   - group: Show details
   - button "Try again"
+  - button "Get help"
   - paragraph: Setting up OpenClaw

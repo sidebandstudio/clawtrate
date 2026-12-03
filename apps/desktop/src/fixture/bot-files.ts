@@ -30,10 +30,15 @@ import {
 } from "./bot-kinds.ts";
 import { fieldGuidePdf, sketchPdf } from "./bot-guide.ts";
 import { turnedPdf } from "./bot-turned.ts";
+import { compareAnswer, compareRows, longAnswer, longRows } from "./bot-compare.ts";
 import { outlineAnswer, outlineRows } from "./bot-outline.ts";
 import { cacheScreenshot } from "./bot-screenshot.ts";
-import { tableAnswer, tableRows } from "./bot-tables.ts";
-import { reportDocx, reviewedDocx } from "../../../../packages/ui/test/docx-fixtures.ts";
+import { rotaAnswer, rotaRows, tableAnswer, tableRows } from "./bot-tables.ts";
+import {
+  reportDocx,
+  reviewedDocx,
+  siteNotesDocx,
+} from "../../../../packages/ui/test/docx-fixtures.ts";
 import { budgetXlsx, longXlsx } from "../../../../packages/ui/test/xlsx-fixtures.ts";
 import {
   inheritedPptx,
@@ -49,6 +54,8 @@ import { chartPicture } from "./files.ts";
 // address outside the gateway and one the gateway lists without its content, for the Work
 // pane's view of each (work-pane.md, section 13).
 // `artifact-table` instead adds an answer with a table to sort and filter (`bot-tables.ts`).
+// `artifact-chart` instead adds an answer with a table of no numbers, for the chart's "nothing to
+// chart" (`bot-tables.ts`, F-640).
 // `artifact-limits` instead adds an answer with a PDF of more pages, and a text of more lines,
 // than the pane draws, for the sentence that says what it shows of each.
 // `artifact-kinds` instead adds an answer with a table, JSON, an SVG, a recording and a video, and
@@ -61,11 +68,18 @@ import { chartPicture } from "./files.ts";
 // `artifact-deck` instead adds an answer with presentations: a talk of bullets with notes, a report
 // with a picture, a two-column slide and a table, a briefing that leans on its layout and master,
 // and one that isn't a deck (F-652).
+// `artifact-diagram` instead adds an answer with a sequence diagram in its text, a deploy report
+// with a sequence diagram, a pie chart (a kind not drawn) and one that doesn't read, and a report of
+// three flowcharts of rising difficulty (F-639).
 // `artifact-sheet` instead adds an answer with spreadsheets: a budget of two sheets (and a hidden
 // one) with dates, percentages, formulas and a chart, a log longer than a sheet draws, and one that
 // isn't a workbook (F-651).
 // `artifact-word` instead adds an answer with Word documents: a report, one with tracked changes, a
-// comment, a text box and a chart, and one that isn't a document (F-650).
+// comment, a text box and a chart, one that isn't a document (F-650), and site notes whose first
+// paragraph has no heading over it, under a long heading a table (#1370).
+// `artifact-compare-long` instead adds two one-line logs at the comparison's bound (F-638).
+// `artifact-compare` instead adds answers with the same-named notes three times, a packing list
+// and a long camp log (`bot-compare.ts`), for "Compare with…" in the reader (F-638).
 // `artifact-turned` instead adds an answer with a PDF of turned pages and a page of two-point
 // units (`bot-turned.ts`), for a page's text laid over the page as it is drawn.
 // `artifact-picture` instead adds an answer with a screenshot whose text is too small to read at
@@ -73,6 +87,7 @@ import { chartPicture } from "./files.ts";
 export const BOT_FILE_SCENES = [
   "bot-files",
   "artifact-table",
+  "artifact-chart",
   "artifact-pane",
   "artifact-limits",
   "artifact-kinds",
@@ -82,8 +97,11 @@ export const BOT_FILE_SCENES = [
   "artifact-word",
   "artifact-sheet",
   "artifact-deck",
+  "artifact-diagram",
   "artifact-picture",
   "artifact-turned",
+  "artifact-compare",
+  "artifact-compare-long",
 ] as const;
 export type BotFileScene = (typeof BOT_FILE_SCENES)[number];
 
@@ -121,6 +139,7 @@ const RIDGE_PAGE = "artifact_managed_media_3c4d5e6f-7a8b-4c9d-e0f1-2a3b4c5d6e7f"
 const WORD_REPORT = "artifact_managed_media_d0c50a11-1b2c-4d3e-8f40-5a6b7c8d9e01";
 const WORD_ROTA = "artifact_managed_media_d0c50a12-1b2c-4d3e-8f40-5a6b7c8d9e02";
 const WORD_BROKEN = "artifact_managed_media_d0c50a13-1b2c-4d3e-8f40-5a6b7c8d9e03";
+const WORD_NOTES = "artifact_managed_media_d0c50a14-1b2c-4d3e-8f40-5a6b7c8d9e04";
 const SHEET_BUDGET = "artifact_managed_media_5eed0a21-1b2c-4d3e-8f40-5a6b7c8d9e11";
 const SHEET_LOG = "artifact_managed_media_5eed0a22-1b2c-4d3e-8f40-5a6b7c8d9e12";
 const SHEET_BROKEN = "artifact_managed_media_5eed0a23-1b2c-4d3e-8f40-5a6b7c8d9e13";
@@ -131,6 +150,172 @@ const DECK_BROKEN = "artifact_managed_media_dec0a004-1b2c-4d3e-8f40-5a6b7c8d9e24
 const DECK_LAUNCH = "artifact_managed_media_dec0a005-1b2c-4d3e-8f40-5a6b7c8d9e25";
 const DECK_LONG = "artifact_managed_media_dec0a006-1b2c-4d3e-8f40-5a6b7c8d9e26";
 const PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+const DIAGRAM_REPORT = "artifact_managed_media_d1a90001-1b2c-4d3e-8f40-5a6b7c8d9e31";
+const FLOW_REPORT = "artifact_managed_media_d1a90002-1b2c-4d3e-8f40-5a6b7c8d9e32";
+
+/** Three flowcharts of rising difficulty: a decision, a pipeline in subgraphs, workers in a loop. */
+const FLOW_TEXT = [
+  "# How the disk is kept",
+  "",
+  "When the disk fills:",
+  "",
+  "```mermaid",
+  "flowchart TD",
+  "    A[Disk almost full] --> B{Over 90%?}",
+  "    B -->|Yes| C[Rotate the logs]",
+  "    B -->|No| D[Wait an hour]",
+  "    C --> E([Done])",
+  "    D --> E",
+  "```",
+  "",
+  "How a release reaches the server:",
+  "",
+  "```mermaid",
+  "flowchart LR",
+  "    subgraph Build",
+  "        S[Source] --> T[Tests] --> I[(Image)]",
+  "    end",
+  "    subgraph Deploy",
+  "        R[Registry] --> H[Server]",
+  "    end",
+  "    I --> R",
+  "    H -.->|ping| M((Monitor))",
+  "```",
+  "",
+  "How the workers share the queue:",
+  "",
+  "```mermaid",
+  "flowchart TD",
+  "    Q[Queue] --> W1[Worker 1] & W2[Worker 2]",
+  "    W1 --> D{Done?}",
+  "    W2 --> D",
+  "    D -->|No| Q",
+  "    D ==>|Yes| S[[Store result]]",
+  "    S --> N>Notify]",
+  "    S --- L[/Log/]",
+  "    N --x X{{Alert}}",
+  "```",
+  "",
+].join("\n");
+
+/** How a sign-in reaches the gateway: a loop and an alternative, as a bot writes one. */
+const SIGN_IN_DIAGRAM = [
+  "```mermaid",
+  "sequenceDiagram",
+  "    actor P as Person",
+  "    participant A as App",
+  "    participant G as Gateway",
+  "    P->>A: Open the task",
+  "    A->>+G: Ask for the task",
+  "    loop Every 30 seconds",
+  "        A->>G: Keep the session alive",
+  "    end",
+  "    alt Signed in",
+  "        G-->>A: The task and its files",
+  "    else Signed out",
+  "        G--xA: Sign in again",
+  "        A-->>P: Ask to sign in",
+  "    end",
+  "    G-->>-A: Done",
+  "```",
+].join("\n");
+
+/** The deploy report: a drawn diagram, a kind not drawn yet, and one that doesn't read. */
+const DIAGRAM_TEXT = [
+  "# Deploy report",
+  "",
+  "How the nightly deploy runs, step by step.",
+  "",
+  "```mermaid",
+  "sequenceDiagram",
+  "    autonumber",
+  "    participant CI as Build server",
+  "    participant R as Registry",
+  "    participant H as Home server",
+  "    CI->>R: Push the image",
+  "    R-->>CI: Stored",
+  "    CI->>+H: Deploy the new image",
+  "    Note right of H: Old one kept<br/>for a rollback",
+  "    opt Health check fails",
+  "        H->>H: Roll back",
+  "    end",
+  "    H-->>-CI: Running",
+  "```",
+  "",
+  "Where the disk goes:",
+  "",
+  "```mermaid",
+  "pie title Disk use",
+  '    "Logs" : 40',
+  '    "Images" : 35',
+  "```",
+  "",
+  "And by folder:",
+  "",
+  "```mermaid",
+  "pie showData",
+  "    title Where the space goes on the archive server, by folder and year",
+  '    "Photos from the family archive, sorted by year" : 212',
+  '    "Old system backups kept for a rollback" : 148',
+  '    "Downloads" : 61',
+  '    "Videos recorded on the doorbell camera" : 57.5',
+  '    "Logs" : 40',
+  '    "Music" : 23',
+  '    "Mail attachments saved over the last three years" : 9',
+  '    "Scratch" : 0.5',
+  "```",
+  "",
+  "The services it touches:",
+  "",
+  "```mermaid",
+  "classDiagram",
+  "    Registry <|-- HomeServer",
+  "```",
+  "",
+  "A draft that was never finished:",
+  "",
+  "```mermaid",
+  "sequenceDiagram",
+  "    CI->>R: Push",
+  "    CI=>H: Deploy",
+  "```",
+  "",
+].join("\n");
+
+function diagramRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "How does signing in reach the gateway? And send the deploy report.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: `Like this:\n\n${SIGN_IN_DIAGRAM}\n\nAnd the report:` },
+        attachment(DIAGRAM_REPORT, "deploy-report.md", "text/markdown", DIAGRAM_TEXT.length),
+        attachment(FLOW_REPORT, "disk-flowcharts.md", "text/markdown", FLOW_TEXT.length),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
+/** The diagram scene's read: the deploy report's text. */
+function diagramAnswer(artifactId: string): ChatFileRead | null {
+  const text =
+    artifactId === DIAGRAM_REPORT ? DIAGRAM_TEXT : artifactId === FLOW_REPORT ? FLOW_TEXT : null;
+  if (text === null) return null;
+  return {
+    status: "content",
+    mimeType: "text/markdown",
+    bytes: text.length,
+    transfer: { id: null, chunks: 1, data: btoa(text) },
+  };
+}
 
 /** The presentation scene's decks, made once; the fourth is not a zip at all. */
 let deckFilesMade: Record<string, Uint8Array> | null = null;
@@ -218,6 +403,7 @@ const wordFile = (id: string) => {
     [WORD_REPORT]: reportDocx(chartPicture()),
     [WORD_ROTA]: reviewedDocx(),
     [WORD_BROKEN]: new TextEncoder().encode("PK\u0003\u0004 these minutes were never saved whole"),
+    [WORD_NOTES]: siteNotesDocx(),
   };
   return wordFiles[id] ?? null;
 };
@@ -599,7 +785,7 @@ function wordRows(start: number) {
   return [
     {
       role: "user",
-      content: "Send the trail report, the crew rota and last month's minutes.",
+      content: "Send the trail report, the crew rota, last month's minutes and the site notes.",
       timestamp: start + 120 * SECOND,
       __openclaw: { id: "row-7", seq: 7 },
     },
@@ -610,6 +796,7 @@ function wordRows(start: number) {
         attachment(WORD_REPORT, "trail-report.docx", DOCX_TYPE, wordFile(WORD_REPORT)!.length),
         attachment(WORD_ROTA, "crew-rota.docx", DOCX_TYPE, wordFile(WORD_ROTA)!.length),
         attachment(WORD_BROKEN, "old-minutes.docx", DOCX_TYPE, wordFile(WORD_BROKEN)!.length),
+        attachment(WORD_NOTES, "site-notes.docx", DOCX_TYPE, wordFile(WORD_NOTES)!.length),
       ],
       timestamp: start + 122 * SECOND,
       model: "scripted/dev-1",
@@ -794,6 +981,7 @@ export function botFileScene(
   const history = [
     ...rows(start),
     ...(scene === "artifact-table" ? tableRows(start, attachment) : []),
+    ...(scene === "artifact-chart" ? rotaRows(start, attachment) : []),
     ...(scene === "artifact-pane" ? paneRows(start) : []),
     ...(scene === "artifact-limits" ? limitRows(start) : []),
     ...(scene === "artifact-kinds" ? kindRows(start) : []),
@@ -803,8 +991,11 @@ export function botFileScene(
     ...(scene === "artifact-word" ? wordRows(start) : []),
     ...(scene === "artifact-sheet" ? sheetRows(start) : []),
     ...(scene === "artifact-deck" ? deckRows(start) : []),
+    ...(scene === "artifact-diagram" ? diagramRows(start) : []),
     ...(scene === "artifact-picture" ? pictureRows(start) : []),
     ...(scene === "artifact-turned" ? turnedRows(start) : []),
+    ...(scene === "artifact-compare" ? compareRows(start, attachment) : []),
+    ...(scene === "artifact-compare-long" ? longRows(start, attachment) : []),
   ];
   const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
   const transcript = base.transcripts[OPEN_TASK]!;
@@ -828,13 +1019,16 @@ export function botFileScene(
 export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
   const kind =
     kindAnswer(command.artifactId) ??
+    compareAnswer(command.artifactId) ??
+    longAnswer(command.artifactId) ??
     readAnswer(command.artifactId) ??
     outlineAnswer(command.artifactId) ??
     wordAnswer(command.artifactId) ??
     sheetAnswer(command.artifactId) ??
-    deckAnswer(command.artifactId);
+    deckAnswer(command.artifactId) ??
+    diagramAnswer(command.artifactId);
   if (kind) return kind;
-  const table = tableAnswer(command.artifactId);
+  const table = tableAnswer(command.artifactId) ?? rotaAnswer(command.artifactId);
   if (table) return table;
   if (command.artifactId === FAQ)
     return {

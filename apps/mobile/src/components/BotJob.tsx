@@ -1,0 +1,198 @@
+import {
+  cleanJob,
+  jobDigest,
+  JOB_CHANGED,
+  NEEDS_A_JOB,
+  sameStamp,
+  type Bot,
+  type ConnectionState,
+  type GatewayStamp,
+} from "@clawtrate/core";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { AccessibilityInfo, View } from "react-native";
+import { JOB_ROW, NOT_SET_YET } from "../../../../packages/ui/src/bots/setup-ask.ts";
+import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
+import { botListStamp } from "../../../../packages/ui/src/stamp.ts";
+import { useRuntime } from "../runtime.ts";
+import { S } from "../theme/index.ts";
+import { Access } from "./Access.tsx";
+import { BotJobInput } from "./BotJobInput.tsx";
+import { Button, Txt } from "./ui.tsx";
+
+type JobRead = { job: string | null; stamp: GatewayStamp };
+
+type Draft = { text: string; expected: string | null; masked: boolean };
+
+export function BotJob({
+  active = true,
+  bot,
+  connection,
+  scope,
+  load,
+}: {
+  active?: boolean;
+  bot: Bot;
+  connection: ConnectionState;
+  scope: string | null;
+  load: () => Promise<JobRead>;
+}) {
+  const { client, send, redact } = useRuntime();
+  const [read, retry] = useKeyedRead(scope, load);
+  const loaded = read.status === "ready" ? read.value : null;
+  const [saved, setSaved] = useState<{ read: JobRead; job: string } | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
+  const job = saved && saved.read === loaded ? saved.job : (loaded?.job ?? null);
+  const expected = useMemo(() => jobDigest(job), [job]);
+  const masked = job !== null && redact(job) !== job;
+  const initial = masked ? "" : (job ?? "");
+  const canEdit = active && connection.canAdmin && sameStamp(loaded?.stamp, connection);
+  if (draft && (!active || (connection.status === "connected" && !connection.canAdmin))) {
+    setDraft(null);
+    setProblem(null);
+  } else if (draft && loaded && (draft.expected !== expected || draft.masked !== masked)) {
+    setDraft(null);
+    setProblem(JOB_CHANGED);
+  }
+
+  // An event from a field that closed, or a late reply to its Save, belongs to that field.
+  const view = useMemo(() => ({ draft, loaded, canEdit }), [draft, loaded, canEdit]);
+  const field = useRef<typeof view | null>(null);
+  useLayoutEffect(() => {
+    field.current = view;
+    return () => {
+      field.current = null;
+    };
+  }, [view]);
+  const current = () => {
+    const now = client.store.get();
+    const roster = botListStamp(now.connection, now.discovery);
+    return (
+      canEdit &&
+      field.current === view &&
+      now.connection.canAdmin &&
+      sameStamp(loaded?.stamp, roster) &&
+      roster?.connectedAt === connection.connectedAt &&
+      now.bots.some((row) => row.id === bot.id)
+    );
+  };
+  const say = (text: string) =>
+    AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
+  const showProblem = (text: string) => {
+    setProblem(text);
+    say(text);
+  };
+  const save = async () => {
+    if (pending.current || !draft || draft.text === initial || !loaded || !current()) return;
+    const next = cleanJob(draft.text);
+    if (!next) return showProblem(NEEDS_A_JOB);
+    pending.current = true;
+    setBusy(true);
+    setProblem(null);
+    try {
+      const result = await send({
+        type: "setBotJob",
+        botId: bot.id,
+        job: next,
+        stamp: loaded.stamp,
+        expected: draft.expected,
+      });
+      if (!current()) return;
+      field.current = null;
+      setSaved({ read: loaded, job: result.job });
+      setDraft(null);
+      say("Saved");
+    } catch (error) {
+      if (!current()) return;
+      if (error instanceof Error && error.message === JOB_CHANGED) {
+        field.current = null;
+        setDraft(null);
+        retry();
+        showProblem(JOB_CHANGED);
+      } else showProblem("Couldn't save what it's for.");
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  };
+  return (
+    <View style={{ gap: S["space-2"] }} testID="bot-job">
+      <Txt accessibilityRole="header" size={S["text-lg"]} weight="strong">
+        {JOB_ROW}
+      </Txt>
+      {draft !== null && canEdit ? (
+        <>
+          <BotJobInput
+            id="bot-job-field"
+            label={`What ${redact(bot.name)} is for`}
+            value={draft.text}
+            onChange={(job) => {
+              if (!current() || pending.current) return;
+              setDraft({ ...draft, text: job });
+              setProblem(null);
+            }}
+            editable={!busy}
+            autoFocus
+          />
+          {masked && (
+            <Txt color="text-muted" testID="bot-job-masked">
+              Part of it is hidden on this phone, so type all of what it's for again.
+            </Txt>
+          )}
+          {problem && (
+            <Txt color="danger" accessibilityRole="alert">
+              {problem}
+            </Txt>
+          )}
+          <Button
+            label="Save"
+            testID="bot-job-save"
+            onPress={() => void save()}
+            busy={busy}
+            disabled={busy || draft.text === initial}
+          />
+          <Button
+            label="Cancel"
+            disabled={busy}
+            onPress={() => {
+              if (!current() || pending.current) return;
+              field.current = null;
+              setDraft(null);
+              setProblem(null);
+            }}
+          />
+        </>
+      ) : loaded ? (
+        <>
+          <Txt testID="bot-job-value">{job === null ? NOT_SET_YET : redact(job)}</Txt>
+          {problem === JOB_CHANGED && <Txt accessibilityRole="alert">{problem}</Txt>}
+          {canEdit && (
+            <Button
+              label="Change"
+              testID="bot-job-change"
+              spoken={`Change what ${redact(bot.name)} is for`}
+              onPress={() => {
+                if (!current() || pending.current) return;
+                field.current = null;
+                setDraft({ text: initial, masked, expected });
+                setProblem(null);
+              }}
+            />
+          )}
+        </>
+      ) : scope === null ? null : read.status === "error" ? (
+        <>
+          <Txt color="text-muted">Couldn't load what it's for.</Txt>
+          <Button label="Try again" onPress={retry} />
+        </>
+      ) : (
+        <Txt color="text-muted">Loading…</Txt>
+      )}
+      {scope !== null && !connection.canAdmin && (
+        <Access connection={connection} testID="bot-job-access" need="admin" />
+      )}
+    </View>
+  );
+}

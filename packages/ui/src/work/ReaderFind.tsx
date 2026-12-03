@@ -103,6 +103,8 @@ export function useReaderTools({
   useHeldHead(headingRef, drawn);
   const [wrap, setWrap] = useWrapLines(scope?.lines ?? null);
   const [open, setOpen] = useState(false);
+  // A view with nothing to find (Changes) closes Find: back in Source, it opens only when asked.
+  if (open && scope === null) setOpen(false);
   const finding = open && scope !== null;
   const opener = useRef<HTMLElement | null>(null);
   const fieldRef = useRef<HTMLInputElement>(null);
@@ -197,9 +199,9 @@ export function useReaderTools({
   };
 }
 
-/** The text Find searches: the code or the rendered report, never the sentence over it. */
+/** The text Find searches: the code, the rendered report or a comparison's lines, never a sentence over them. */
 const searched = (body: HTMLElement | null): Element | null =>
-  body?.querySelector(".code-view, .reader-preview") ?? null;
+  body?.querySelector(".code-view, .reader-preview, .compare-lines") ?? null;
 
 function ReaderFindBar({
   bodyRef,
@@ -233,13 +235,21 @@ function ReaderFindBar({
     [bodyRef],
   );
 
-  // The text is drawn again (its colours arrive, Preview and Source change): find again in it.
+  // The text is drawn again (its colours arrive, Preview and Source change): find again in it. A
+  // new root (a comparison opened or closed) is searched at once: the matches of the old one go.
   useEffect(() => {
     const body = bodyRef.current;
     if (!body) return;
+    let live = true;
+    queueMicrotask(() => {
+      if (live && queryRef.current) search(queryRef.current);
+    });
     const observer = new MutationObserver(() => search(queryRef.current));
     observer.observe(body, { childList: true, characterData: true, subtree: true });
-    return () => observer.disconnect();
+    return () => {
+      live = false;
+      observer.disconnect();
+    };
   }, [bodyRef, search]);
 
   // Mark every match, the current one more strongly, and bring the current one into view.

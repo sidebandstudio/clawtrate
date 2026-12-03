@@ -37,6 +37,7 @@ import { CloseIcon, MoreIcon } from "./icons.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
 import { downloadBytes } from "./work/download.ts";
 import { useZoom } from "./ZoomView.tsx";
+import type { View } from "./zoom.ts";
 
 /** Where a menu opens: at the pointer, or under the control that opened it. */
 type Point = { x: number; y: number };
@@ -222,7 +223,8 @@ function PictureMenu({
 }
 
 export function PictureViewer({
-  url,
+  url = "",
+  content,
   alt,
   onClose,
   onStep,
@@ -230,7 +232,9 @@ export function PictureViewer({
   menu,
   announcer,
 }: {
-  url: string;
+  url?: string;
+  /** Instead of a picture, an element of a given size, zoomed as one: a deck's slide (F-652). */
+  content?: { node: ReactNode; size: { width: number; height: number } };
   alt: string;
   onClose: () => void;
   /** Left and Right at fit: the previous and the next picture, where there are several. */
@@ -246,6 +250,9 @@ export function PictureViewer({
   useEffect(() => close.current?.focus(), []);
   const zoom = useZoom({
     url,
+    content,
+    // A slide opens where its text reads, on a phone too; a picture opens fitted, as before.
+    fillTall: content !== undefined,
     alt,
     acrossWidth: false,
     onBackground: onClose,
@@ -347,6 +354,7 @@ function PanePicture({
   onMenu,
   onOpen,
   more,
+  place,
 }: {
   url: string;
   alt: string;
@@ -359,8 +367,11 @@ function PanePicture({
   /** Open it larger, from the control focus comes back to when it closes. */
   onOpen: (from: HTMLElement | null) => void;
   more: ReactNode;
+  place?: PicturePlace | undefined;
 }) {
   const zoom = useZoom({
+    initial: place?.initial ?? null,
+    onView: place?.onView,
     url,
     alt,
     acrossWidth: true,
@@ -404,10 +415,13 @@ function PanePicture({
   );
 }
 
+/** Where the pane's picture was read last (F-634): the view it opens at, and where each is kept. */
+export type PicturePlace = { initial: View | null; onView: (chosen: View | null) => void };
+
 /**
  * A drawn picture that opens larger: its name is its text alternative. `name` is the file's own
  * name, which Save image… and Open in default app use; null for a picture a bot made. `inPane`,
- * the Work pane's body, zooms and pans in place too.
+ * the Work pane's body, zooms and pans in place too, from `place`; the large view opens at fit.
  */
 export function OpenablePicture({
   url,
@@ -415,12 +429,14 @@ export function OpenablePicture({
   name = null,
   onError,
   inPane = false,
+  place,
 }: {
   url: string;
   alt: string;
   name?: string | null;
   onError?: (() => void) | undefined;
   inPane?: boolean;
+  place?: PicturePlace | undefined;
 }) {
   const bridge = useBridgeIfAny();
   const [open, setOpen] = useState(false);
@@ -528,6 +544,7 @@ export function OpenablePicture({
             setOpen(true);
           }}
           more={more}
+          place={place}
         />
         {!open && shownMenu}
         {!open && announcer}

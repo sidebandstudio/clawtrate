@@ -74,6 +74,9 @@
       - tab "Preview" [selected]
       - tab "Source"
     - textbox "Filter rows": path
+    - tablist "See as":
+      - tab "Table" [selected]
+      - tab "Chart"
     - status: 3 of 12 rows
     - button "Copy table"
     - grid "trail-log.csv":

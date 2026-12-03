@@ -212,6 +212,7 @@
 
 /* new: a bot's job in its Settings: one row whose text wraps, changed in place. */
 .b-job-fact > div {
+  flex-wrap: wrap;
   align-items: flex-start;
   padding-block: 11px;
 }
@@ -242,8 +243,24 @@ button.b-job-text {
   color: var(--text-faint);
 }
 
-.b-job-ask {
-  margin-top: 8px;
+/* The offer under a first job (#1743): its own line, Ask and a quiet Not now at its end. */
+.b-job-fact dd.b-job-offer-row {
+  flex-basis: 100%;
+  overflow: visible;
+}
+
+.b-job-offer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.b-job-offer-note {
+  flex-basis: 100%;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
 }
 
 /* new: what the bot is for, in a sentence or two, under its name. */

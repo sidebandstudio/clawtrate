@@ -115,6 +115,9 @@
     - paragraph: Formulas are shown as their saved results. This preview leaves out its charts and hidden sheets.
     - tabpanel "Costs":
       - textbox "Filter rows"
+      - tablist "See as":
+        - tab "Table" [selected]
+        - tab "Chart"
       - status: 4 rows
       - button "Copy table"
       - grid "trail-budget.xlsx, Costs":

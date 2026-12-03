@@ -53,6 +53,18 @@ export function zoomLimits(picture: Size, frame: Size, acrossWidth = false): Lim
 }
 
 /**
+ * A view kept from an earlier read, to open at again (clamped then by `clampView`), or null for fit
+ * when it is not a view: a scale that is not above 0, or a position that is not a number.
+ */
+export function reopenedView(kept: unknown): View | null {
+  if (typeof kept !== "object" || kept === null) return null;
+  const { scale, x, y } = kept as Record<string, unknown>;
+  const finite = (value: unknown): value is number =>
+    typeof value === "number" && Number.isFinite(value);
+  return finite(scale) && scale > 0 && finite(x) && finite(y) ? { scale, x, y } : null;
+}
+
+/**
  * `view` within its limits: the scale between fit and bound; on each axis the picture centred
  * where it is narrower than the frame, and otherwise kept from leaving a gap at either edge.
  */
@@ -65,6 +77,17 @@ export function clampView(view: View, picture: Size, frame: Size, limits: Limits
     x: axis(view.x, picture.width * scale, frame.width),
     y: axis(view.y, picture.height * scale, frame.height),
   };
+}
+
+/**
+ * Where a wide element opens in a tall frame (a slide on a phone): as tall as the frame, from its
+ * left edge, when that is at least half as large again as fitting it whole; null otherwise, to
+ * open at fit.
+ */
+export function tallStart(picture: Size, frame: Size, limits: Limits): View | null {
+  const scale = Math.min(limits.max, frame.height / picture.height);
+  if (!(scale >= limits.fit * 1.5)) return null;
+  return clampView({ scale, x: 0, y: 0 }, picture, frame, limits);
 }
 
 /** The picture fitted and centred. */

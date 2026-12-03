@@ -676,9 +676,18 @@ async function read(bytes: Uint8Array): Promise<Deck> {
     cy: intIn(sldSz?.attrs.cy, SLIDE_MIN, SLIDE_MAX) ?? DEFAULT_SIZE.cy,
   };
 
-  // The theme's colours, and the first master's map of names onto them.
-  const themeRel = relOf(rels, "theme");
-  const themeRoot = themeRel ? await partOf(zip, resolveTarget(part, themeRel.target)) : null;
+  // The theme's colours, and the first master's map of names onto them. The theme is the first
+  // master's, as each master links its own; else the one the presentation links.
+  const masterRel = relOf(rels, "slideMaster");
+  const masterPart = masterRel ? resolveTarget(part, masterRel.target) : null;
+  const masterTheme = masterPart ? relOf(await relsOf(zip, masterPart), "theme") : undefined;
+  const presentationTheme = relOf(rels, "theme");
+  const themePart = masterTheme
+    ? resolveTarget(masterPart!, masterTheme.target)
+    : presentationTheme
+      ? resolveTarget(part, presentationTheme.target)
+      : null;
+  const themeRoot = themePart ? await partOf(zip, themePart) : null;
   const colors = new Map<string, string>();
   const scheme = find(themeRoot ?? undefined, "clrScheme");
   for (const each of scheme ? elements(scheme) : []) {
@@ -687,8 +696,7 @@ async function read(bytes: Uint8Array): Promise<Deck> {
   }
   const theme: Theme = { colors, map: new Map() };
 
-  const masterRel = relOf(rels, "slideMaster");
-  const firstMaster = masterRel ? await partOf(zip, resolveTarget(part, masterRel.target)) : null;
+  const firstMaster = masterPart ? await partOf(zip, masterPart) : null;
   const clrMap = kid(firstMaster ?? undefined, "clrMap");
   for (const [name, value] of Object.entries(clrMap?.attrs ?? {})) theme.map.set(name, value);
   if (!theme.map.size)

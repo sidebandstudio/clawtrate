@@ -85,42 +85,44 @@
     - text: File 6 of 10
     - button "Next file"
     - list "repairs-report.pptx, 2 slides":
-      - listitem "Slide 1 of 2":
-        - paragraph:
-          - strong: The bridge after the storm
-        - paragraph: • Two boards cracked across
-        - paragraph: • The left rail moves by hand
-        - paragraph: • Safe to walk with care
-        - button "The fern gully bridge, with its two cracked boards":
-          - img "The fern gully bridge, with its two cracked boards"
-        - button "More"
-        - status
+      - listitem:
+        - group "Slide 1 of 2":
+          - paragraph:
+            - strong: The bridge after the storm
+          - paragraph: • Two boards cracked across
+          - paragraph: • The left rail moves by hand
+          - paragraph: • Safe to walk with care
+          - button "The fern gully bridge, with its two cracked boards":
+            - img "The fern gully bridge, with its two cracked boards"
+          - button "More"
+          - status
         - group: Notes
-      - listitem "Slide 2 of 2":
-        - paragraph:
-          - strong: Costs
-        - table:
-          - rowgroup:
-            - row "Item Count Cost":
-              - columnheader "Item"
-              - columnheader "Count"
-              - columnheader "Cost"
-            - row "Boards 2 64.00":
-              - cell "Boards"
-              - cell "2"
-              - cell "64.00"
-            - row "Rail screws 12 9.60":
-              - cell "Rail screws"
-              - cell "12"
-              - cell "9.60"
-            - row "Sign 1 38.00":
-              - cell "Sign"
-              - cell "1"
-              - cell "38.00"
-        - paragraph:
-          - strong: Total 111.60
-    - text: Slide
-    - textbox "Slide of 2": "1"
+      - listitem:
+        - group "Slide 2 of 2":
+          - paragraph:
+            - strong: Costs
+          - table:
+            - rowgroup:
+              - row "Item Count Cost":
+                - columnheader "Item"
+                - columnheader "Count"
+                - columnheader "Cost"
+              - row "Boards 2 64.00":
+                - cell "Boards"
+                - cell "2"
+                - cell "64.00"
+              - row "Rail screws 12 9.60":
+                - cell "Rail screws"
+                - cell "12"
+                - cell "9.60"
+              - row "Sign 1 38.00":
+                - cell "Sign"
+                - cell "1"
+                - cell "38.00"
+          - paragraph:
+            - strong: Total 111.60
+    - button "Slides"
+    - textbox "Go to slide": "1"
     - text: of 2
   - status
 - status

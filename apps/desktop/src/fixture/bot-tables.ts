@@ -60,3 +60,50 @@ export function tableAnswer(artifactId: string): ChatFileRead | null {
     transfer: { id: null, chunks: 1, data: btoa(TRAIL_LOG) },
   };
 }
+
+/** A table with no numbers at all, for the chart's "nothing to chart" (F-640). Made up. */
+export const CREW_ROTA = [
+  "crew,task,day",
+  "North,Clear the path,Saturday",
+  "South,Mend the stile,Sunday",
+  "Bridge,Paint the sign,Saturday",
+  "",
+].join("\n");
+
+const ROTA = "artifact_managed_media_f6a7b8c9-d0e1-4f2a-b3c4-d5e6f7a8b9c0";
+
+/** The chart scene's later answer: a table with nothing to chart. */
+export function rotaRows(
+  start: number,
+  attachment: (id: string, label: string, mimeType: string, size: number) => unknown,
+) {
+  return [
+    {
+      role: "user",
+      content: "What does each crew do?",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here is the rota." },
+        attachment(ROTA, "crew-rota.csv", "text/csv", CREW_ROTA.length),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
+/** The rota's bytes as the host hands them over. */
+export function rotaAnswer(artifactId: string): ChatFileRead | null {
+  if (artifactId !== ROTA) return null;
+  return {
+    status: "content",
+    mimeType: "text/csv",
+    bytes: CREW_ROTA.length,
+    transfer: { id: null, chunks: 1, data: btoa(CREW_ROTA) },
+  };
+}
