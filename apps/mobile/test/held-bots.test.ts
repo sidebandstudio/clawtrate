@@ -143,14 +143,17 @@ afterEach(async () => {
  * `users.prefs` does, or none for this connection (`identity: false`, a shared token). `id` is the
  * identity it names, which a test changes to stand in for another gateway at the same address.
  */
-function prefsGateway(options: { prefs?: unknown; identity?: boolean } = {}) {
+function prefsGateway(options: { prefs?: unknown; identity?: boolean; extras?: string[] } = {}) {
   const gateway = grantingGateway();
   const id = { value: "gateway-a" };
   gateway.handlers["gateway.identity.get"] = () => ({ deviceId: id.value });
   gateway.handlers["agents.list"] = () => ({
     defaultId: "main",
+    mainKey: "main",
+    scope: "per-sender",
     agents: [
       { id: "main", identity: { name: "Juniper" } },
+      ...(options.extras ?? []).map((id) => ({ id })),
       { id: "otto", identity: { name: "Otto" } },
       { id: "pip", identity: { name: "Pip" } },
     ],
@@ -219,7 +222,7 @@ function changedElsewhere(made: ReturnType<typeof prefsGateway>, prefs: unknown)
 
 /** A phone paired with write (or only read), its bots listed and the gateway named. */
 async function phone(
-  options: { prefs?: unknown; identity?: boolean; read?: boolean } = {},
+  options: { prefs?: unknown; identity?: boolean; read?: boolean; extras?: string[] } = {},
 ): Promise<ReturnType<typeof prefsGateway> & { client: ClawtrateClient }> {
   const made = prefsGateway(options);
   const { client } = await openTask({
@@ -822,8 +825,34 @@ describe("moving bots on Home", () => {
     expect(prefsSet(made)).toEqual([]);
   });
 
+  it.each(["order", "pins"] as const)(
+    "F-417: Done keeps a live bot outside the phone's 32-bot roster in its saved %s slot",
+    async (field) => {
+      const made = await phone({
+        extras: Array.from({ length: 31 }, (_, i) => `extra-${i}`),
+        prefs: { [field]: ["otto", "extra-0", "pip"] },
+      });
+      expect(made.client.state.bots).toHaveLength(32);
+      expect(made.client.state.bots.some((bot) => bot.id === "extra-0")).toBe(false);
+      const drawn = await draw(made.client);
+      await editOrder(drawn);
+      await adjust(drawn, "pip", "decrement");
+      await press(one(drawn, "order-done"));
+      await settle(
+        () => made.client.state.sidebar?.prefs?.rev === 1 || has(drawn, "task-notice-text"),
+      );
+      expect(prefsSet(made)).toHaveLength(1);
+      expect(made.client.state.sidebar?.prefs?.[field].slice(0, 3)).toEqual([
+        "pip",
+        "extra-0",
+        "otto",
+      ]);
+    },
+  );
+
   it("F-417: a handle drops a vanished bot from the order and keeps an unrelated order added during a conflict", async () => {
-    const made = await phone({ prefs: { order: ["otto", "gone", "pip"] } });
+    const extras: string[] = [];
+    const made = await phone({ prefs: { order: ["otto", "gone", "pip"] }, extras });
     const drawn = await draw(made.client);
     await editOrder(drawn);
     await adjust(drawn, "otto", "increment");
@@ -831,6 +860,7 @@ describe("moving bots on Home", () => {
     const set = made.gateway.handlers["users.prefs.set"]!;
     made.gateway.handlers["users.prefs.set"] = (params) => {
       made.gateway.handlers["users.prefs.set"] = set;
+      extras.push("new");
       made.kept.prefs = { order: ["otto", "gone", "pip", "new"], rev: 1 };
       return set(params);
     };
@@ -838,6 +868,28 @@ describe("moving bots on Home", () => {
     await settle(() => made.client.state.sidebar?.prefs?.rev === 2);
     expect(made.kept.prefs).toMatchObject({ order: ["pip", "otto", "new"] });
   });
+
+  it.each(["order", "pins"] as const)(
+    "F-417: a retry preserves the %s slot of a bot restored on another device",
+    async (field) => {
+      const extras: string[] = [];
+      const made = await phone({ prefs: { [field]: ["otto", "gone", "pip"] }, extras });
+      const drawn = await draw(made.client);
+      await editOrder(drawn);
+      await adjust(drawn, "pip", "decrement");
+      const set = made.gateway.handlers["users.prefs.set"]!;
+      made.gateway.handlers["users.prefs.set"] = (params) => {
+        made.gateway.handlers["users.prefs.set"] = set;
+        extras.push("gone");
+        made.kept.prefs = { [field]: ["gone", "otto", "pip"], rev: 1 };
+        return set(params);
+      };
+      await press(one(drawn, "order-done"));
+      await settle(() => made.client.state.sidebar?.prefs?.rev === 2);
+      expect(prefsSet(made)).toHaveLength(2);
+      expect(made.kept.prefs).toMatchObject({ [field]: ["gone", "pip", "otto"] });
+    },
+  );
 
   it("F-624: a VoiceOver move retries a conflict without losing another device's changes", async () => {
     const made = await phone({ prefs: { pins: [], sections: [], hidden: [], order: [] } });

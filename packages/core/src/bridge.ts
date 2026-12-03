@@ -1504,8 +1504,8 @@ function budgetChange(value: unknown): BudgetChange {
   };
 }
 
-function orderIds(value: unknown, limit = MAX_SIDEBAR_BOTS): string[] {
-  if (!Array.isArray(value) || value.length > limit) throw new Error("invalid order");
+function orderIds(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > MAX_SIDEBAR_BOTS) throw new Error("invalid order");
   return value.map(botId);
 }
 
@@ -1546,13 +1546,7 @@ function sidebarChange(value: unknown): SidebarChange {
         };
       });
       if (seen.size > MAX_SIDEBAR_BOTS) throw new Error("invalid order");
-      // The union of pins and order can refer to two full lists of former bots.
-      return {
-        op: "edit-order",
-        shown: orderIds(change.shown),
-        removed: orderIds(change.removed, 2 * MAX_SIDEBAR_BOTS),
-        groups,
-      };
+      return { op: "edit-order", shown: orderIds(change.shown), groups };
     }
     case "move": {
       const known = change.known;

@@ -101,7 +101,6 @@ export function useBotActions({
   const [editing, setEditing] = useState<{
     groups: OrderGroup[];
     offer: Offer;
-    missing: string[];
   } | null>(null);
   if (
     editing &&
@@ -275,15 +274,7 @@ export function useBotActions({
       throw new Error(W.changed);
     const local = arrangements.get(at.gatewayId);
     const shown = shownArrangement(where, now.sidebar, local, latest.current.pending, at);
-    // Only prune ids already in the arrangement that a complete bot list says are gone.
-    // A new id another device adds during the compare-and-set must keep its place.
-    const missing =
-      shown && now.discovery.status === "ready" && !now.discovery.partial
-        ? [...new Set([...shown.pins, ...shown.order])].filter(
-            (id) => !now.bots.some((bot) => bot.id === id),
-          )
-        : [];
-    return { at, local, missing, layout: homeArrangement(now, latest.current.kept, shown) };
+    return { at, local, layout: homeArrangement(now, latest.current.kept, shown) };
   };
   const sort = () => {
     const offer = { at: stamp, synced: place.synced };
@@ -299,10 +290,9 @@ export function useBotActions({
       (index) => {
         if (index !== 0 || !mounted.current) return;
         try {
-          const { layout, missing } = orderContext(offer);
+          const { layout } = orderContext(offer);
           setEditing({
             offer,
-            missing,
             groups: [
               { bots: layout.pinned },
               { section: null, bots: layout.list },
@@ -321,7 +311,7 @@ export function useBotActions({
     setEditing(null);
     if (!groups.length) return;
     const save = async () => {
-      const { at, local, layout, missing } = orderContext(offer);
+      const { at, local, layout } = orderContext(offer);
       for (const { section, from } of groups) {
         const bots =
           section === undefined
@@ -335,12 +325,7 @@ export function useBotActions({
       const shown = [...layout.list, ...layout.sections.flatMap((s) => s.bots)].map(
         (bot) => bot.id,
       );
-      const change: SidebarChange = {
-        op: "edit-order",
-        groups,
-        shown,
-        removed: editing.missing.filter((id) => missing.includes(id)),
-      };
+      const change: SidebarChange = { op: "edit-order", groups, shown };
       if (offer.synced) await send({ type: "changeSidebar", change, base: local, stamp: at });
       else arrangements.change(at.gatewayId!, change);
     };
