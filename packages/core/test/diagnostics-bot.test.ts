@@ -251,6 +251,16 @@ describe("F-654: the bot's checks", () => {
         );
       }
     expect(reasonFromWords("Something else went wrong.")).toBeNull();
+    // A summary of every model failing names its reason in brackets at its end, whatever its words.
+    for (const [suffix, reason] of [
+      ["(auth)", "auth"],
+      ["(billing)", "billing"],
+      ["(rate_limit)", "rate-limit"],
+      ["(timeout)", "timeout"],
+    ] as const)
+      expect(reasonFromWords(`All models failed (1): acme/dev-1: it stopped ${suffix}`)).toBe(
+        reason,
+      );
     // The typed reason, as the gateway sends it on a run's end.
     expect(failoverReasonOf({ failoverReason: "auth" })).toBe("auth");
     expect(failoverReasonOf({ failoverReason: "auth_permanent" })).toBe("auth");
