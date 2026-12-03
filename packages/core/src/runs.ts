@@ -3904,13 +3904,34 @@ function mergeSteps(
     (history.steps.some((step) => step.kind === "reasoning") ||
       !live.steps.some((step) => step.kind === "reasoning"));
   if (complete) {
-    // The transcript holds the whole run: its steps, all of them, replace the
-    // live ones, and retention counts again from there. A reasoning block
-    // has the id its place gives it, which a live card at that place had too.
+    // The reply's history has no segment times or live events. Keep the ones actually observed
+    // only when the whole reasoning-only sequence agrees at every derived id, including text
+    // beyond the display bound. A split, re-anchor or correction takes history in full.
+    const sameThought =
+      !history.omittedSteps &&
+      !live.omittedSteps &&
+      history.steps.length === live.steps.length &&
+      history.steps.every((step, i) => {
+        const seen = live.steps[i]!;
+        return (
+          step.kind === "reasoning" &&
+          step.id === seen.id &&
+          seen.status === "done" &&
+          !seen.rowTimes &&
+          !seen.truncated &&
+          !step.truncated &&
+          seen.continuation &&
+          step.continuation &&
+          sameDigest(seen.continuation, step.continuation)
+        );
+      });
+    // Retention counts again from the transcript's complete record, in its order.
     return {
       steps: history.steps.map((step) => {
-        if (step.kind === "reasoning") return pick({ step, source: "history" });
         const current = liveById.get(step.id);
+        if (step.kind === "reasoning")
+          return sameThought && current ? current : pick({ step, source: "history" });
+
         const merged = pick(current ? mergeStep(current, step) : { step, source: "history" });
         // Retention counts again from history's whole record: its own gaps, not the live run's.
         const { omittedBefore: _, ...rest } = merged;
