@@ -3540,11 +3540,13 @@ export class ClawtrateClient {
       checkedAt: shown?.checkedAt ?? null,
       subject: about,
     });
-    // The bot's accounts, read with the app's own read when they aren't held: the gateway's
-    // records only, never a request to a provider. A connection that isn't up reads nothing.
+    // The bot's accounts, read with the app's own read when they aren't held, or were read
+    // before this bot was on the gateway: the gateway's records only, never a request to a
+    // provider. A connection that isn't up reads nothing.
     if (
       about &&
-      this.state.accounts.status !== "ready" &&
+      (this.state.accounts.status !== "ready" ||
+        !this.state.accounts.bindings.some((each) => each.botId === about.botId)) &&
       this.state.connection.status === "connected"
     )
       await this.refreshAccounts().catch(() => {});

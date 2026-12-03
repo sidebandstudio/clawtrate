@@ -330,6 +330,20 @@ describe("F-654: through the client", () => {
     );
     expect(sent).toContain("gateway.identity.get");
     expect(provider(fake.gateway)).toEqual([]);
+    // A bot the accounts read before it was made isn't in them: they are read again for it.
+    const read = fake.gateway.requests.length;
+    await client.closeHelp();
+    fake.bots.push({ id: "fern", name: "Fern" });
+    fake.config.agents.entries.fern = {
+      workspace: "/w/fern",
+      model: { primary: "acme/dev-1@acme:work" },
+    };
+    await client.checkHelp({ botId: "fern" });
+    expect(
+      fake.gateway.requests.slice(read).some((each) => each.method === "models.authStatus"),
+    ).toBe(true);
+    client.closeHelp();
+    await client.checkHelp({ botId: "otto" });
     // Checked again, the accounts held are used: no second read of them.
     const again = fake.gateway.requests.length;
     await client.checkHelp();
