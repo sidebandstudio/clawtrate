@@ -99,6 +99,7 @@ import {
   type AccountWrite,
   type BindingIntent,
   type BotBinding,
+  type BotCreationState,
   type ModelAllowed,
   type RefusedBotModel,
   type BotView,
@@ -117,6 +118,14 @@ import {
   GatewayProtocolRequestTimeoutError,
 } from "@openclaw/gateway-client/browser";
 import { isKeepablePicture } from "./avatar.ts";
+import {
+  PICTURE_METHOD,
+  PICTURE_READ_MS,
+  PICTURE_READS,
+  PICTURE_REFUSED,
+  pictureRefusal,
+} from "./bot-picture.ts";
+import { answerLost } from "./task-actions.ts";
 import {
   allowAddition,
   allowRemoval,
@@ -159,6 +168,13 @@ export type AccountsContext = {
    * (`askedAgainWhenSuperseded`, with the client's wait).
    */
   supersededAgain<T>(read: () => Promise<T>, current: () => boolean): Promise<T>;
+  /**
+   * Run a change of a bot's instructions in the client's one line of such changes
+   * (`oneGuidesChangeAtATime`). A new bot's job is then never read or written while another of
+   * this client's own saves of a bot's instructions is under way, which the gateway can refuse as
+   * an unsafe workspace file (#1741). Absent, the change runs at once.
+   */
+  guideTurn?<T>(run: () => Promise<T>): Promise<T>;
   /** How long a Refresh may take from the press, whole: `REFRESH_MODELS_MS` unless a test sets it. */
   refreshMs?: number;
   /** The monotonic clock a Refresh's deadline is measured on: `performance.now()` unless a test sets it. */
@@ -3344,20 +3360,22 @@ export class AccountsEngine {
   }
 
   /**
-   * Change a bot's picture (bots.md section 8), in this order: check access
-   * and the picture, `agents.update` with it, the bot list read again, and a
-   * comparison. `confirmed` is whether that list shows the picture sent.
+   * Change a bot's picture (bots.md section 8; `bot-picture.ts`), in this order: check access
+   * and the picture, `clawtrate-bots.picture.set` with it and `expected`, the digest of the
+   * picture Edit picture showed, the bot list read again, and a comparison. `confirmed` is
+   * whether that list shows the picture sent. A refusal is said in the person's words.
    */
   async setBotPicture(
     botId: string,
     avatar: string,
+    expected: string | null,
     binding?: WriteBinding,
   ): Promise<{ confirmed: boolean }> {
     let dispatched = false;
     try {
       return await this.boundTo(
         binding,
-        (ctx) => this.writePicture(ctx, botId, avatar),
+        (ctx) => this.writePicture(ctx, botId, avatar, expected),
         () => {
           dispatched = true;
         },
@@ -3372,30 +3390,45 @@ export class AccountsEngine {
     ctx: AccountsContext,
     botId: string,
     avatar: string,
+    expected: string | null,
   ): Promise<{ confirmed: boolean }> {
     this.requireAdmin("Changing a bot's picture");
     if (!isKeepablePicture(avatar)) throw new Error("That picture can't be kept.");
     try {
-      await ctx.request("agents.update", { agentId: botId, avatar });
+      await ctx.request(PICTURE_METHOD, { bot: botId, expected, avatar });
     } catch (error) {
-      // Both denials happen before publication. A later config failure can follow a workspace write.
-      const code = error instanceof GatewayProtocolRequestError && asRecord(error.details)?.code;
+      // Each of these is a refusal before anything is written: the plugin's own (its reason said
+      // in the person's words), a gateway without the method, a missing scope, or never sent.
+      const said = pictureRefusal(error);
+      if (said !== null) {
+        // The list read again, so the pane shows the picture it was changed to.
+        if (said === PICTURE_REFUSED["picture-changed"]) await ctx.refreshBots().catch(() => null);
+        throw new PictureSaveRefused(new Error(said, { cause: error }));
+      }
       if (
         (error instanceof GatewayProtocolRequestError &&
           error.gatewayCode === "FORBIDDEN" &&
-          (code === "MISSING_SCOPE" || code === "UPLOADS_DISABLED")) ||
+          asRecord(error.details)?.code === "MISSING_SCOPE") ||
         (error instanceof Error && error.name === "NotSentError")
       )
         throw new PictureSaveRefused(error);
-      throw error;
+      // Sent and unanswered: it may be saved, so the list read below says whether it shows it.
+      if (error instanceof WriteRetired || !answerLost(error)) throw error;
     }
     // The gateway took the picture. A list that can't be read now leaves it unconfirmed, not unsaved.
-    try {
-      await ctx.refreshBots();
-    } catch {
-      return { confirmed: false };
+    // Each OpenClaw after 2026.10.6 applies its written settings up to a second or two later, so
+    // a list that doesn't show the picture yet is read again a few times before it is unconfirmed.
+    for (let read = 1; ; read += 1) {
+      try {
+        await ctx.refreshBots();
+      } catch {
+        return { confirmed: false };
+      }
+      if (ctx.bots().find((bot) => bot.id === botId)?.avatarUrl === avatar)
+        return { confirmed: true };
+      if (read >= PICTURE_READS) return { confirmed: false };
+      await new Promise<void>((resolve) => setTimeout(resolve, PICTURE_READ_MS * 2 ** (read - 1)));
     }
-    return { confirmed: ctx.bots().find((bot) => bot.id === botId)?.avatarUrl === avatar };
   }
 
   /**
@@ -3448,7 +3481,9 @@ export class AccountsEngine {
     }
     if (steps.includes("job") && plan?.job) {
       try {
-        await writeJob((method, params) => ctx.request(method, params), botId, plan.job);
+        const job = plan.job;
+        const write = () => writeJob((method, params) => ctx.request(method, params), botId, job);
+        await (ctx.guideTurn ? ctx.guideTurn(write) : write());
       } catch (error) {
         if (error instanceof WriteRetired) throw cut(error, "job");
         failed("job", "its job was not saved", error);
@@ -3823,15 +3858,17 @@ export class AccountsEngine {
     if (this.slowTimer) clearTimeout(this.slowTimer);
     this.slowTimer = null;
     const name = ctx.get().creation?.name ?? "the bot";
+    const pendingRemoval = uncertain ? null : deletionPendingOf(error);
     ctx.update((a) => ({
       ...a,
       creation: a.creation
         ? {
-            ...a.creation,
+            ...withoutPendingRemoval(a.creation),
             status: "failed",
             slow: false,
             uncertain,
             ...(accountCheck ? { accountCheck } : {}),
+            ...(pendingRemoval !== null ? { pendingRemoval } : {}),
             error: uncertain
               ? `The gateway's answer did not say whether ${name} was made (${errorText(error)}). Create again looks for it first.`
               : errorText(error),
@@ -5178,6 +5215,23 @@ const CERTAIN_REFUSALS = new Set([
   "NOT_FOUND",
   "CONFLICT",
 ]);
+
+/**
+ * A create refused because a bot of that id is still being removed (`deletion-pending`): the id,
+ * or null for any other failure. All three versions word it `agent "<id>" deletion cleanup is
+ * still pending`, as `INVALID_REQUEST`.
+ */
+export function deletionPendingOf(error: unknown): string | null {
+  if (!(error instanceof GatewayProtocolRequestError)) return null;
+  const named = /\bagent "([^"]{1,256})" deletion cleanup is still pending\b/.exec(error.message);
+  return named ? named[1]! : null;
+}
+
+/** A creation as it was, without the removal an earlier refusal named. */
+function withoutPendingRemoval(creation: BotCreationState): BotCreationState {
+  const { pendingRemoval: _gone, ...rest } = creation;
+  return rest;
+}
 
 export function isCertainRefusal(error: unknown): boolean {
   return error instanceof GatewayProtocolRequestError && CERTAIN_REFUSALS.has(error.code);

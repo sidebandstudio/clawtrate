@@ -11,9 +11,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { JOB_ROW, JobRow } from "../src/bots/JobRow.tsx";
-import { settlement } from "../src/bots/settings-request.ts";
+import { JOB_FIELD, settlement } from "../src/bots/settings-request.ts";
 import {
   askWords,
+  canChangeJob,
   jobLineShows,
   noJobWords,
   noteJobSaved,
@@ -138,13 +139,62 @@ describe("F-627: the job in Settings, for every bot", () => {
     expect(html).not.toContain("data-bs-job");
   });
 
-  it("F-627: a press on the conversation's line goes to the row, once it is drawn", () => {
+  it("F-627: a press on the conversation's line opens the row's field, once it is drawn", () => {
     const request = { botId: "pip", part: "job" as const, seq: 1 };
     expect(settlement(request, "pip", () => null)).toBeNull();
+    // The row's own button is pressed, so the field opens with the cursor in it (#1647).
     expect(settlement(request, "pip", (s) => (s === "[data-bs-job]" ? "usable" : null))).toEqual({
       focus: "[data-bs-job]",
+      press: true,
     });
     expect(settlement(request, "otto", () => "usable")).toBeNull();
+    // The field already open: focused, never pressed again (#1647).
+    expect(
+      settlement(request, "pip", (s) =>
+        s === JOB_FIELD || s === "[data-bs-job]" ? "usable" : null,
+      ),
+    ).toEqual({ focus: JOB_FIELD, press: false });
+  });
+
+  it("F-627: Change model opens the model menu, and Change account the Change account page; each where it can", () => {
+    const model = { botId: "pip", part: "model" as const, seq: 1 };
+    const drawn =
+      (usable: string[], disabled: string[] = []) =>
+      (s: string) =>
+        usable.includes(s)
+          ? ("usable" as const)
+          : disabled.includes(s)
+            ? ("disabled" as const)
+            : null;
+    expect(settlement(model, "pip", drawn([]))).toBeNull();
+    expect(
+      settlement(model, "pip", drawn(["[data-bs='account']", '[data-testid="model-select"]'])),
+    ).toEqual({ focus: '[data-testid="model-select"]', press: true });
+    // Below admin the menu is disabled: the first page shows, and nothing is pressed.
+    expect(
+      settlement(model, "pip", drawn(["[data-bs='account']"], ['[data-testid="model-select"]'])),
+    ).toEqual({ focus: null, press: false });
+    const account = { botId: "pip", part: "account" as const, seq: 2 };
+    expect(settlement(account, "pip", drawn([]))).toBeNull();
+    expect(settlement(account, "pip", drawn(["[data-bs='change']", "[data-bs-focus]"]))).toEqual({
+      focus: "[data-bs='change']",
+      press: true,
+    });
+    // No Change here: the Account page's heading, nothing pressed.
+    expect(settlement(account, "pip", drawn(["[data-bs-focus]"]))).toEqual({
+      focus: "[data-bs-focus]",
+      press: false,
+    });
+    expect(settlement(account, "otto", drawn(["[data-bs='change']"]))).toBeNull();
+  });
+
+  it("F-627: the job can be changed only with admin rights, connected, on a host that isn't read-only", () => {
+    const at = (canAdmin: boolean, status: "connected" | "error") => ({ canAdmin, status });
+    expect(canChangeJob(at(true, "connected"), false)).toBe(true);
+    expect(canChangeJob(at(true, "connected"), undefined)).toBe(true);
+    expect(canChangeJob(at(false, "connected"), false)).toBe(false);
+    expect(canChangeJob(at(true, "error"), false)).toBe(false);
+    expect(canChangeJob(at(true, "connected"), true)).toBe(false);
   });
 
   it("F-627: saving a job sends nothing; Ask hands one ask to the shell, on the row's read", () => {

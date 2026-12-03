@@ -2,11 +2,13 @@ import {
   AdminNeededError,
   avatarFor,
   choiceFromPicture,
+  CONNECTION_CHANGED,
   defaultAvatar,
   encodeAvatarChoice,
   renamedElsewhere,
   MAX_BOT_NAME_CHARS,
   PictureSaveRefused,
+  pictureDigest,
   plainName,
   type Bot,
 } from "@clawtrate/core";
@@ -14,7 +16,7 @@ import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Modal, Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type Svg from "react-native-svg";
-import { editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { editStamp, sameShown, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { drawBotPicture, PICTURE_FAILED } from "../presentation/new-bot.ts";
 import { useRuntime, type ProfilePictureSave } from "../runtime.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
@@ -43,6 +45,7 @@ export function ProfileIdentity({
   shown: ShownStamp | null;
 }) {
   const [opened, setOpened] = useState<Opened | null>(null);
+  if (opened?.field === "name" && (!shown || !sameShown(opened.shown, shown))) setOpened(null);
   const { redact } = useRuntime();
   const safeBot =
     bot.avatarUrl && redact(bot.avatarUrl) !== bot.avatarUrl ? { ...bot, avatarUrl: null } : bot;
@@ -85,12 +88,20 @@ export function ProfileIdentity({
         {name}
       </Txt>
       {label && <Txt color="text-muted">{label}</Txt>}
-      {shown && opened && <Editor opened={opened} close={() => setOpened(null)} />}
+      {opened && <Editor opened={opened} currentShown={shown} close={() => setOpened(null)} />}
     </>
   );
 }
 
-function Editor({ opened, close }: { opened: Opened; close: () => void }) {
+function Editor({
+  opened,
+  currentShown,
+  close,
+}: {
+  opened: Opened;
+  currentShown: ShownStamp | null;
+  close: () => void;
+}) {
   const { bot, field, name, shown } = opened;
   const { client, send, redact, profilePictures } = useRuntime();
   const { c, scheme } = useTheme();
@@ -127,7 +138,8 @@ function Editor({ opened, close }: { opened: Opened; close: () => void }) {
 
   const checkedProfile = () => {
     const state = client.store.get();
-    const stamp = editStamp(state, shown);
+    if (!currentShown) throw new Error(CONNECTION_CHANGED);
+    const stamp = editStamp(state, currentShown);
     if (!state.connection.canAdmin) throw new Error("Editing this profile needs admin access.");
     const listed = state.bots.find((each) => each.id === bot.id);
     if (!listed) throw new Error("This bot is no longer on the gateway.");
@@ -169,6 +181,7 @@ function Editor({ opened, close }: { opened: Opened; close: () => void }) {
         type: "setBotPicture",
         botId: bot.id,
         avatar,
+        expected: pictureDigest(current.picture),
         stamp: current.stamp,
       });
       if (!result.confirmed) throw new Error("The gateway hasn't confirmed this picture yet.");
@@ -211,10 +224,12 @@ function Editor({ opened, close }: { opened: Opened; close: () => void }) {
         seen.current = current.name;
         setProblem(`The bot is now called ${redact(current.name)}. Tap Done to use your name.`);
       } else {
+        const message =
+          error instanceof Error && error.message ? error.message : "Couldn't save the change.";
         setProblem(
-          error instanceof Error && error.message
-            ? redact(error.message)
-            : "Couldn't save the change.",
+          redact(
+            isName ? message.replace(/ Press Enter to finish\.$/, " Tap Done to finish.") : message,
+          ),
         );
       }
     } finally {
@@ -264,7 +279,7 @@ function Editor({ opened, close }: { opened: Opened; close: () => void }) {
               testID="profile-edit-save"
               variant="primary"
               busy={saving}
-              disabled={saving || (!isName && !changedPicture)}
+              disabled={!currentShown || saving || (!isName && !changedPicture)}
               onPress={() => void save()}
             />
           </View>
