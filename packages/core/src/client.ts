@@ -4611,7 +4611,14 @@ export class ClawtrateClient {
             return;
           }
           settled();
-          this.failAccess(new AccessRequestError("error", this.scrub(errorMessage(error))));
+          // The gateway's words, shown and handed to every waiting send only as Get help shows
+          // them (#1738): a send copies its error into the outbox.
+          this.failAccess(
+            new AccessRequestError(
+              "error",
+              gatewayWords(errorMessage(error), this.secrets()) ?? undefined,
+            ),
+          );
         },
       );
   }
@@ -4766,7 +4773,12 @@ export class ClawtrateClient {
       this.state.connection.status === "connected"
     ) {
       this.requestAccess("interactive", true).catch((error: unknown) => {
-        this.failAccess(new AccessRequestError("error", errorMessage(error)));
+        this.failAccess(
+          new AccessRequestError(
+            "error",
+            gatewayWords(errorMessage(error), this.secrets()) ?? undefined,
+          ),
+        );
       });
     }
     return waiting;
