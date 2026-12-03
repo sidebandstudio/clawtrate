@@ -180,17 +180,18 @@ test("F-487: switched off, the gateway offers no bot its tools and no sign-in to
   await expect(
     admin.request("mcp.authLogin", { sessionId: randomUUID(), serverName: "t3code" }),
   ).rejects.toThrow(/cannot use operator browser sign-in/);
-  // Every bot's main conversation that the gateway reads tools for: none lists T3 Code's.
-  let read = 0;
+  // A conversation of each bot, made for this check and removed after it: none is offered T3
+  // Code's tools.
   for (const bot of bots) {
-    const tools = await admin
-      .request("tools.effective", { sessionKey: `agent:${bot}:main` })
-      .catch(() => null);
-    if (tools === null) continue;
-    read += 1;
-    expect(JSON.stringify(tools)).not.toContain("t3code");
+    const key = `agent:${bot}:t3-check-${randomUUID().slice(0, 8)}`;
+    await admin.request("sessions.create", { key, agentId: bot, label: "T3 Code check" });
+    try {
+      const tools = await admin.request("tools.effective", { sessionKey: key });
+      expect(JSON.stringify(tools)).not.toContain("t3code");
+    } finally {
+      await admin.request("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+    }
   }
-  expect(read).toBeGreaterThan(0);
   const part = await t3Part();
   await expect(part.getByRole("link")).toHaveCount(0);
   await page.keyboard.press("Escape");
