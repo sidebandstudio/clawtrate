@@ -827,6 +827,17 @@ export class ComputerViews {
     for (const live of this.lives.values()) void this.readTabs(live.viewer);
   }
 
+  /**
+   * The connection holds admin now: a pane the gateway's own route left at "needs admin" (read
+   * before the grant reached this connection, or refused for its scope while it did) reads again.
+   */
+  adminGained(): void {
+    for (const live of this.lives.values()) {
+      const pane = this.pane(live.viewer);
+      if (pane?.availability === "needs-admin" && live.shown) void this.readTabs(live.viewer);
+    }
+  }
+
   /** A control event, which every reader receives. */
   controlEvent(payload: unknown): void {
     const record = parseControlEvent(payload, this.ctx.now());

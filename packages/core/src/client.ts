@@ -4654,6 +4654,7 @@ export class ClawtrateClient {
 
   /** The scopes this connection holds, and every flag derived from them, set together. */
   private setEffectiveScopes(scopes: string[]): void {
+    const hadAdmin = this.state.connection.canAdmin;
     this.setConnection({
       scopes,
       canWrite: scopeSatisfied(scopes, WRITE_SCOPE),
@@ -4661,6 +4662,8 @@ export class ClawtrateClient {
       canApprove: scopeSatisfied(scopes, APPROVALS_SCOPE),
       canAdmin: scopes.includes(ADMIN_SCOPE),
     });
+    // A Computer tab told "needs admin" reads again once admin is held (#28).
+    if (!hadAdmin && this.state.connection.canAdmin) this.computer.adminGained();
   }
 
   // Sending ---------------------------------------------------------------------

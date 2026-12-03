@@ -2309,6 +2309,16 @@ describe("the gateway's own browser route: watch only, without the plugin", () =
     );
   });
 
+  it("a pane told it needs admin reads again once the connection holds admin", async () => {
+    const h = harness({ "browser.request": browser() }, { admin: false });
+    await nativeShown(h);
+    expect(h.pane().availability).toBe("needs-admin");
+    h.env.admin = true;
+    h.views.adminGained();
+    await flush();
+    expect(h.pane()).toMatchObject({ availability: "ready", route: "native", shown: TAB });
+  });
+
   it("with admin, only the task's own tabs, on the gateway's host; their debugging address is never kept", async () => {
     const h = harness({ "browser.request": browser() }, { admin: true });
     await nativeShown(h);
