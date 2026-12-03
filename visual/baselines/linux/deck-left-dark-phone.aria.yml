@@ -100,8 +100,7 @@
           - button "More"
           - status
     - button "Slides"
-    - text: Go to slide
-    - textbox "Go to slide of 2": "1"
+    - textbox "Go to slide": "1"
     - text: of 2
   - status
 - status

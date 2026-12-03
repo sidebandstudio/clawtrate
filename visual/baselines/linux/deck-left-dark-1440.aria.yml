@@ -112,8 +112,7 @@
     - heading "volunteers-launch.pptx" [level=3]
     - button "About volunteers-launch.pptx"
     - button "Slides"
-    - text: Go to slide
-    - textbox "Go to slide of 2": "1"
+    - textbox "Go to slide": "1"
     - text: of 2
     - button "Find in this file"
     - button "Download volunteers-launch.pptx"

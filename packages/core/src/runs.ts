@@ -16,6 +16,7 @@ import {
 import { projectArgs, projectDetails } from "./actions.ts";
 import {
   asRecord,
+  interSessionStart,
   liveTextFromChatMessage,
   RUN_FAILED_BEFORE_REPLY,
   type RawRecord,
@@ -1937,7 +1938,17 @@ export function historyQueuePairs(
   const waiting = new Set<string>();
   let unkeyed = false;
   let sendId: string | null = null;
-  for (const entry of Array.isArray(messages) ? messages : []) {
+  const rows = Array.isArray(messages) ? messages : [];
+  // The runs a message from another session started (`interSessionStart`): each is that message's
+  // own, never a queued send's under another id. Neither the message's row, which names the run on
+  // some gateways, nor any row of that run is evidence of a pair.
+  const startedElsewhere = new Set<string>();
+  for (const entry of rows) {
+    const message = asRecord(entry);
+    const started = message ? interSessionStart(message) : null;
+    if (started !== null) startedElsewhere.add(started);
+  }
+  for (const entry of rows) {
     const message = asRecord(entry);
     if (!message) continue;
     if (message.role === "user") {
@@ -1949,8 +1960,9 @@ export function historyQueuePairs(
       } else unkeyed = true;
       continue;
     }
+    if (interSessionStart(message) !== null) continue;
     const runId = str(meta(message).runId);
-    if (!runId) continue;
+    if (!runId || startedElsewhere.has(runId)) continue;
     // A failure's row never pairs by its place: a later message may sit between the send and it,
     // and the failure, with its Try again, would then belong to that one. Only a key, or a pairing
     // the gateway names (`sessions.changed` `clientRunId`), gives a failure its message (#686).
@@ -2001,6 +2013,35 @@ export function settleRunFromSendAnswer(
     }
     return run;
   });
+}
+
+/**
+ * #1723: a run kept under a steer's own id never outlives the run the steer joined. The gateway
+ * acknowledges a joined steer with one bare `chat final` under the steer's id and nothing else
+ * (OpenClaw 2026.10.6 and 2026.11.13); that acknowledgement is recorded in the joined run's
+ * `steers` (`tookSteer`). Once that run has ended on the gateway's word (`outcomeKnown`), a run still
+ * in flight under one of its steers' ids that holds nothing of its own (no step, no text, no start
+ * the gateway reported) is only the steer, and goes, with no line of its own. A steer the gateway
+ * ran as a turn of its own reports its own start, and is never touched. Never on a timer.
+ */
+export function settleJoinedSteerRuns(runs: Run[]): Run[] {
+  const joined = new Set<string>();
+  for (const run of runs)
+    if (isTerminal(run.state) && run.outcomeKnown)
+      for (const steer of run.steers ?? []) joined.add(steer);
+  if (joined.size === 0) return runs;
+  const stray = (run: Run) =>
+    joined.has(run.id) &&
+    isActive(run.state) &&
+    run.steps.length === 0 &&
+    !run.text &&
+    run.reportedStartAt === null;
+  return runs.some(stray) ? runs.filter((run) => !stray(run)) : runs;
+}
+
+function settleJoinedSteers(activity: TaskActivity): TaskActivity {
+  const runs = settleJoinedSteerRuns(activity.runs);
+  return runs === activity.runs ? activity : { ...activity, runs };
 }
 
 /**
@@ -2469,6 +2510,15 @@ export function applyChatEvent(
   projectedText: string | null,
   ctx: EngineContext,
 ): TaskActivity {
+  return settleJoinedSteers(applyChatEventTo(activity, payload, projectedText, ctx));
+}
+
+function applyChatEventTo(
+  activity: TaskActivity,
+  payload: RawRecord,
+  projectedText: string | null,
+  ctx: EngineContext,
+): TaskActivity {
   const raw = str(payload.runId);
   if (!raw) return activity;
   const runId = canonicalRunId(activity, raw);
@@ -2546,6 +2596,16 @@ export function applyChatEvent(
 
 /** An `agent` event for this task. */
 export function applyAgentEvent(
+  activity: TaskActivity,
+  payload: RawRecord,
+  ctx: EngineContext,
+): ApplyResult {
+  const applied = applyAgentEventTo(activity, payload, ctx);
+  const settled = settleJoinedSteers(applied.activity);
+  return settled === applied.activity ? applied : { ...applied, activity: settled };
+}
+
+function applyAgentEventTo(
   activity: TaskActivity,
   payload: RawRecord,
   ctx: EngineContext,
@@ -3462,8 +3522,10 @@ export function runsFromHistory(
   const beforeReply = new Map<string, string>();
   const rows = Array.isArray(messages) ? messages : [];
   const first = asRecord(rows[0]);
+  // A page that begins with the message that started a run begins at that run's start, whether or
+  // not the gateway names the run on that row (`interSessionStart`): nothing of it is cut.
   const cutRunId =
-    options.windowCut && first && first.role !== "user"
+    options.windowCut && first && first.role !== "user" && interSessionStart(first) === null
       ? (str(meta(first).runId) ?? str(asRecord(first.openclawAbort)?.runId))
       : null;
 
@@ -3486,12 +3548,13 @@ export function runsFromHistory(
       return;
     }
     const provenance = asRecord(message.provenance) ?? asRecord(meta(message).provenance);
-    if (provenance?.kind === "inter_session" && !str(meta(message).runId)) {
-      const key = rowIdempotencyKey(message);
-      if (key?.endsWith(":user"))
-        startedBy.set(key.slice(0, -":user".length), historyItemId(message, index));
+    // Told by its key, whether or not the gateway names the run on it (`interSessionStart`).
+    const started = interSessionStart(message);
+    if (started !== null) {
+      startedBy.set(started, historyItemId(message, index));
       return;
     }
+    if (provenance?.kind === "inter_session" && !str(meta(message).runId)) return;
     // The gateway's injected aborted-partial row names its run in `openclawAbort`.
     const runId = str(meta(message).runId) ?? str(asRecord(message.openclawAbort)?.runId);
     if (!runId) return;

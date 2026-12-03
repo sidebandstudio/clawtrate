@@ -170,12 +170,63 @@ export function pagesNear(
 export const pageTop = (layout: Layout, index: number): number =>
   Math.max(0, (layout.tops[index] ?? 0) - PAGE_GAP);
 
-/** The page a typed number names, from 1, kept to the pages there are; null for no number. */
-export function pageFromInput(text: string, total: number): number | null {
+/**
+ * A page asked for by number, from 1, and what to say when it isn't one the viewer holds: past
+ * the pages the preview shows, or past the file's own. The viewer goes to the nearest page it
+ * holds either way, and says so in words. Null for no number.
+ */
+export function pageAsked(
+  text: string,
+  shown: number,
+  total: number,
+): { page: number; beyond: { asked: number; shown: number; total: number } | null } | null {
   const match = /^\s*(\d{1,6})\s*$/.exec(text);
-  if (!match || total < 1) return null;
-  return Math.min(total, Math.max(1, Number(match[1])));
+  if (!match || shown < 1) return null;
+  const asked = Number(match[1]);
+  const page = Math.min(shown, Math.max(1, asked));
+  return { page, beyond: asked > shown ? { asked, shown, total: Math.max(total, shown) } : null };
 }
+
+/** What the viewer says of a page asked for past what it holds: "page" or "slide" in its words. */
+export function beyondWords(
+  beyond: { asked: number; shown: number; total: number },
+  noun: "page" | "slide" = "page",
+): string {
+  const many = `${noun}s`;
+  const count = (value: number) => value.toLocaleString("en-US");
+  if (beyond.asked > beyond.total)
+    return `This file has ${count(beyond.total)} ${beyond.total === 1 ? noun : many}.`;
+  const Noun = noun === "page" ? "Page" : "Slide";
+  return `${Noun} ${count(beyond.asked)} is past this preview, which shows the first ${count(beyond.shown)} ${many}.`;
+}
+
+/**
+ * What the field says of a number asked for: the words for one past what the viewer holds, only
+ * when its caller gave the file's own count (a PDF); otherwise (a deck) it only goes to the
+ * nearest, and says nothing, so a deck never speaks of pages.
+ */
+export const askedNote = (
+  asked: ReturnType<typeof pageAsked>,
+  total: number | undefined,
+  noun: "page" | "slide" = "page",
+): string | null => (asked?.beyond && total !== undefined ? beyondWords(asked.beyond, noun) : null);
+
+/**
+ * The point a zoom keeps in place: the pointer's for a pinch; otherwise, for a key or a button,
+ * the top of the view across its middle, so the line being read stays at the top.
+ */
+export const zoomAnchor = (
+  pointer: { x: number; y: number } | null,
+  viewWidth: number,
+): { x: number; y: number } => pointer ?? { x: viewWidth / 2, y: 0 };
+
+/**
+ * The PDF's own controls the reader's head holds: the page field and the zoom while the viewer is
+ * wide enough to put its page field there; none in a narrower one, where both stand in the bar
+ * under the pages, never folded away into More.
+ */
+export const headPdfControls = (place: "head" | "row"): Array<"page" | "zoom"> =>
+  place === "head" ? ["page", "zoom"] : [];
 
 /** The viewer's width from which the head has room for the page indicator, in CSS pixels. */
 export const INDICATOR_HEAD_FROM = 440;
@@ -366,4 +417,16 @@ export function thumbPlan(
       ),
     budget,
   );
+}
+
+/**
+ * The zoom a PDF reopens at, from the one kept with its place: Fit stays Fit (the choice, which
+ * follows the pane's width, never the share it drew at); a share is kept to 50%–400% as a pinch
+ * is; anything else is Fit.
+ */
+export function reopenedZoom(kept: { kind: string; zoom?: unknown } | null): Zoom {
+  if (!kept || kept.kind !== "pdf") return "fit";
+  const share = kept.zoom;
+  if (typeof share !== "number" || !Number.isFinite(share)) return "fit";
+  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, share));
 }

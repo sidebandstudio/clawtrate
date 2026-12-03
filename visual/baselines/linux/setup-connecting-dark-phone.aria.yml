@@ -13,5 +13,6 @@
       - strong: Could not connect
       - text: Nothing answered at 127.0.0.1:18789. Check that the gateway is running and that the address is right.
       - button "Try again"
+      - button "Get help"
     - button "Use another gateway"
   - paragraph: This device a41c9e02 · Web preview 0.1.0

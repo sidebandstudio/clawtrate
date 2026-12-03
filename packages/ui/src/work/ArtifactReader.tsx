@@ -29,7 +29,8 @@ import {
 import { flushSync } from "react-dom";
 import { copyText, selectContents } from "../clipboard.ts";
 import { stampTime } from "../format.ts";
-import { OpenablePicture } from "../PictureViewer.tsx";
+import { OpenablePicture, type PicturePlace } from "../PictureViewer.tsx";
+import { reopenedView } from "../zoom.ts";
 import {
   BackIcon,
   CollapseIcon,
@@ -37,9 +38,7 @@ import {
   CopyIcon,
   DownloadIcon,
   ExpandIcon,
-  MinusIcon,
   MoreIcon,
-  PlusIcon,
 } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { Markdown } from "../Markdown.tsx";
@@ -60,8 +59,10 @@ import {
 } from "./artifact.ts";
 import type { ArtifactBody, Kind, Preview } from "./artifact.ts";
 import { collectBytes } from "./content.ts";
+import { useCopyForm } from "./copy-form.ts";
 import { downloadBytes } from "./download.ts";
 import { useAskAboutThis } from "./ask-about-this.tsx";
+import { AskCells } from "./cells-quote.ts";
 import { whenNotSelecting } from "./selection-hold.ts";
 import { formatSize } from "./files-format.ts";
 import type { Line } from "./highlight.ts";
@@ -75,11 +76,20 @@ import type { DocxDocument } from "./docx/docx.ts";
 import { DOCX_WORDS } from "./docx/words.ts";
 import { XLSX_WORDS } from "./xlsx/words.ts";
 import { foldHead } from "./head-fold.ts";
-import { MediaPlayer } from "./MediaPlayer.tsx";
+import { MediaPlayer, type MediaPlace } from "./MediaPlayer.tsx";
 import { PageFrame, usePreparedPage } from "./PageFrame.tsx";
-import { PdfPages, type PdfZoom } from "./PdfPages.tsx";
+import { PdfPages, ZoomGroup, type PdfZoom } from "./PdfPages.tsx";
 import { useReading } from "./reading.ts";
-import { zoomAfter, zoomIn, zoomKey, zoomOut, zoomWords, type Zoom } from "./pdf-view.ts";
+import {
+  headPdfControls,
+  reopenedZoom,
+  zoomAfter,
+  zoomIn,
+  zoomKey,
+  zoomOut,
+  zoomWords,
+  type Zoom,
+} from "./pdf-view.ts";
 import { CodeView } from "./Reader.tsx";
 import { findScope } from "./reader-find.ts";
 import { FIND_NAME, useReaderTools, type ReaderTools } from "./ReaderFind.tsx";
@@ -88,6 +98,7 @@ import type { Handed } from "./reader-steps.ts";
 import { tableOf, type Table } from "./table.ts";
 import { TableView } from "./TableView.tsx";
 import { artifactWhere, useReadPlace } from "./useReadPlace.ts";
+import { keepPlayed, keepZoom, keptPlayed, keptZoom } from "./read-places.ts";
 
 /** What "Open in the Work pane" on a handed-over file asks the pane to show. */
 export type ArtifactRequest = {
@@ -344,13 +355,51 @@ export function ArtifactReader({
   const [actionNote, setActionNote] = useState<string | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const content = phase.status === "content" ? phase : null;
+  // A Markdown file's clean form for Copy, built off the page's thread once it is open.
+  const copyForm = useCopyForm(content?.body === "markdown" ? content.text : null);
   // A PDF's zoom: Fit width until the person chooses another, and the scale it draws at.
   const [zoom, setZoom] = useState<Zoom>("fit");
   const [scale, setScale] = useState(1);
+  // Where the PDF's page field and zoom stand: in the head, or in the bar under the pages.
+  const [pdfPlace, setPdfPlace] = useState<"head" | "row">("head");
   // Where the page indicator goes when the head has room for it (`PdfPages` puts it there).
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   // The content's own digest, so a changed file of the same length doesn't take its place (F-634).
   const version = useMemo(() => (content ? contentDigest(content.data) : null), [content]);
+  // A PDF reopens at the zoom it was read at, for the same content (F-634): set as its content
+  // arrives, in the same render, so no page is drawn at another zoom first; and kept as it
+  // changes. `zoomOf` is the content the zoom was set for, so another file's is never kept for it.
+  const zoomWhere = useMemo(() => artifactWhere(request), [request]);
+  const [zoomOf, setZoomOf] = useState<string | null>(null);
+  const isPdf = content?.body === "pdf";
+  if (isPdf && version !== null && zoomOf !== version) {
+    const reopened = reopenedZoom(keptZoom(zoomWhere, version));
+    setZoomOf(version);
+    setZoom(reopened);
+    // A share is the scale drawn, so the zoom says it from the first; Fit's waits for the width.
+    if (reopened !== "fit") setScale(reopened);
+  }
+  useEffect(() => {
+    if (!isPdf || version === null || zoomOf !== version) return;
+    keepZoom(zoomWhere, version, { kind: "pdf", zoom });
+  }, [isPdf, version, zoomWhere, zoomOf, zoom]);
+  // The pane's picture opens at the view it was read at, for the same content, and keeps each.
+  const picturePlace = useMemo((): PicturePlace | undefined => {
+    if (version === null) return undefined;
+    const kept = keptZoom(zoomWhere, version);
+    return {
+      initial: kept?.kind === "picture" ? reopenedView(kept.view) : null,
+      onView: (view) => keepZoom(zoomWhere, version, { kind: "picture", view }),
+    };
+  }, [version, zoomWhere]);
+  // A recording or video opens where it was paused or closed, for the same content.
+  const mediaPlace = useMemo((): MediaPlace | undefined => {
+    if (version === null) return undefined;
+    return {
+      at: keptPlayed(zoomWhere, version),
+      onPlayed: (seconds) => keepPlayed(zoomWhere, version, seconds),
+    };
+  }, [version, zoomWhere]);
   // Where it was read last in this session, and in which view (F-634).
   const [view, setView] = useReadPlace<"preview" | "source">(
     artifactWhere(request),
@@ -406,6 +455,7 @@ export function ArtifactReader({
           ? { open: pdfOpen, fieldRef: pdfField, onClose: pdfClose }
           : null,
       strip: wide,
+      onPlace: setPdfPlace,
     }),
     [zoom, slot, version, request, pdfOpen, pdfField, pdfClose, wide],
   );
@@ -416,7 +466,7 @@ export function ArtifactReader({
     [openedOn.gatewayId, taskKey],
   );
   const asked = useCallback(() => onWide(false), [onWide]);
-  const ask = useAskAboutThis({
+  const { action: ask, ask: askQuote } = useAskAboutThis({
     bridge,
     bodyRef,
     title: file.name,
@@ -427,7 +477,13 @@ export function ArtifactReader({
 
   const copy = async () => {
     if (content?.text == null) return;
-    const result = await copyText(content.text);
+    // A Markdown file in Preview: its clean form beside its text, so a paste keeps its form, when
+    // it is ready; the press never waits for it. Not while a comparison shows in its place.
+    const html =
+      content.body === "markdown" && view === "preview" && !comparing
+        ? copyForm(content.text)
+        : null;
+    const result = await copyText(content.text, html);
     if (result === "copied") {
       setActionNote(null);
       announce(`Copied ${file.name}`);
@@ -450,84 +506,94 @@ export function ArtifactReader({
     announce(result.announcement);
   };
 
+  // A table's selected cells are quoted the same way (`AskCells`).
+  const cells = useMemo(
+    () => (askQuote ? { title: file.name, ask: askQuote } : null),
+    [askQuote, file.name],
+  );
   return (
-    <div
-      className="reader artifact-reader"
-      data-testid="artifact-reader"
-      data-state={phase.status}
-      data-body={content?.body}
-      data-zoom={content?.body === "pdf" ? zoomWords(zoom, scale) : undefined}
-      onKeyDown={(event) => {
-        // A PDF's zoom keys, from anywhere in the reader: ⌘ or Ctrl with +, - and 0.
-        const key = content?.body === "pdf" ? zoomKey(event) : null;
-        if (key) {
-          event.preventDefault();
-          setZoom((now) => zoomAfter(now, scale, key));
-          return;
-        }
-        if (tools.onKeyDown(event)) return;
-        // Escape gives the window back first; Back is the next Escape.
-        if (event.key === "Escape" && wide) {
-          event.preventDefault();
-          event.stopPropagation();
-          onWide(false);
-        }
-      }}
-    >
-      <ArtifactView
-        file={file}
-        bot={bot}
-        sentAt={request.sentAt}
-        phase={phase}
-        view={view}
-        onView={setView}
-        wide={wide}
-        backLabel={backLabel}
-        actionNote={actionNote}
-        headingRef={headingRef}
-        bodyRef={bodyRef}
-        onBack={onBack}
-        onWide={onWide}
-        onDownload={() => void download()}
-        onCopy={() => void copy()}
-        onRetry={load}
-        pdfZoom={pdfZoom}
-        pdfScale={scale}
-        onPdfSlot={setSlot}
-        onShowInChat={() => onShowInChat(request.rowId)}
-        tools={tools}
-        steps={steps}
-        {...(canCompare ? { onCompare: startCompare } : {})}
-        compare={
-          comparing && content?.preview ? (
-            <ReaderCompare
-              bridge={bridge}
-              request={request}
-              text={content.preview.cut ? null : content.preview.text}
-              others={others}
-              rootRef={compareRef}
-              onClose={closeCompare}
-            />
-          ) : null
-        }
-        onCannotDraw={() =>
-          setPhase((now) =>
-            now.status === "content"
-              ? {
-                  ...now,
-                  body: "none",
-                  text: null,
-                  preview: null,
-                  sourceOnly: false,
-                  table: null,
-                  layout: null,
-                }
-              : now,
-          )
-        }
-      />
-      {ask}
-    </div>
+    <AskCells.Provider value={cells}>
+      <div
+        className="reader artifact-reader"
+        data-testid="artifact-reader"
+        data-state={phase.status}
+        data-body={content?.body}
+        data-zoom={content?.body === "pdf" ? zoomWords(zoom, scale) : undefined}
+        onKeyDown={(event) => {
+          // A PDF's zoom keys, from anywhere in the reader: ⌘ or Ctrl with +, - and 0.
+          const key = content?.body === "pdf" ? zoomKey(event) : null;
+          if (key) {
+            event.preventDefault();
+            setZoom((now) => zoomAfter(now, scale, key));
+            return;
+          }
+          if (tools.onKeyDown(event)) return;
+          // Escape gives the window back first; Back is the next Escape.
+          if (event.key === "Escape" && wide) {
+            event.preventDefault();
+            event.stopPropagation();
+            onWide(false);
+          }
+        }}
+      >
+        <ArtifactView
+          file={file}
+          bot={bot}
+          sentAt={request.sentAt}
+          phase={phase}
+          view={view}
+          onView={setView}
+          wide={wide}
+          backLabel={backLabel}
+          actionNote={actionNote}
+          headingRef={headingRef}
+          bodyRef={bodyRef}
+          onBack={onBack}
+          onWide={onWide}
+          onDownload={() => void download()}
+          onCopy={() => void copy()}
+          onRetry={load}
+          pdfZoom={pdfZoom}
+          {...(picturePlace ? { picturePlace } : {})}
+          {...(mediaPlace ? { mediaPlace } : {})}
+          pdfScale={scale}
+          pdfPlace={pdfPlace}
+          onPdfSlot={setSlot}
+          onShowInChat={() => onShowInChat(request.rowId)}
+          tools={tools}
+          steps={steps}
+          {...(canCompare ? { onCompare: startCompare } : {})}
+          compare={
+            comparing && content?.preview ? (
+              <ReaderCompare
+                bridge={bridge}
+                request={request}
+                text={content.preview.cut ? null : content.preview.text}
+                others={others}
+                rootRef={compareRef}
+                onClose={closeCompare}
+              />
+            ) : null
+          }
+          onCannotDraw={() =>
+            setPhase((now) =>
+              now.status === "content"
+                ? {
+                    ...now,
+                    body: "none",
+                    text: null,
+                    preview: null,
+                    sourceOnly: false,
+                    table: null,
+                    layout: null,
+                  }
+                : now,
+            )
+          }
+        />
+        {ask}
+      </div>
+    </AskCells.Provider>
   );
 }
 
@@ -552,7 +618,10 @@ export function ArtifactView({
   onShowInChat,
   onCannotDraw,
   pdfZoom,
+  picturePlace,
+  mediaPlace,
   pdfScale = 1,
+  pdfPlace = "head",
   onPdfSlot,
   tools,
   steps,
@@ -579,8 +648,14 @@ export function ArtifactView({
   onCannotDraw: () => void;
   /** A PDF's zoom, which the head's zoom group shows and sets. */
   pdfZoom?: PdfZoom;
+  /** Where the pane's picture was read last, to open at again (F-634). */
+  picturePlace?: PicturePlace;
+  /** Where a recording or video was paused or closed, to open at again (F-634). */
+  mediaPlace?: MediaPlace;
   /** The scale a PDF draws at now. */
   pdfScale?: number;
+  /** Where the PDF's page field and zoom stand: the head holds them only when they stand there. */
+  pdfPlace?: "head" | "row";
   /** The head's place for a PDF's page indicator. */
   onPdfSlot?: (slot: HTMLElement | null) => void;
   /** Find and Wrap lines, where the file open has text to find (`ReaderFind.tsx`). */
@@ -608,8 +683,13 @@ export function ArtifactView({
     headObserver.current = observer;
   }, []);
   const pdf = content?.body === "pdf" && pdfZoom ? pdfZoom : null;
+  // In a narrow viewer a PDF's page field and zoom stand in the bar under its pages, where they
+  // act: the head holds neither, and neither is folded into More.
+  const pdfControls = headPdfControls(pdfPlace);
   // A deck's slide field takes the PDF's page field's place in the head, and folds as it does.
-  const paged = pdf || (pdfZoom && (content?.pptx?.slides.length ?? 0) > 1);
+  const paged =
+    (pdf && pdfControls.includes("page")) ||
+    (!pdf && pdfZoom && (content?.pptx?.slides.length ?? 0) > 1);
   const headActions: HeadItem[] = [];
   if (paged)
     headActions.push({
@@ -687,7 +767,7 @@ export function ArtifactView({
       ),
       entries: [{ kind: "item", label: "Copy text", onSelect: onCopy }],
     });
-  if (pdf) {
+  if (pdf && pdfControls.includes("zoom")) {
     const out = zoomOut(pdfScale);
     const into = zoomIn(pdfScale);
     headActions.push({
@@ -811,6 +891,8 @@ export function ArtifactView({
             wrap={tools?.wrap ?? false}
             onCannotDraw={onCannotDraw}
             {...(pdfZoom ? { pdfZoom } : {})}
+            {...(picturePlace ? { picturePlace } : {})}
+            {...(mediaPlace ? { mediaPlace } : {})}
           />
         </div>
       )}
@@ -1036,49 +1118,6 @@ function HeadActions({ actions, width }: { actions: HeadItem[]; width: number | 
   );
 }
 
-/** A PDF's zoom in the head: out, the zoom (which goes back to fit width), and in. */
-function ZoomGroup({ zoom, scale }: { zoom: PdfZoom; scale: number }) {
-  const out = zoomOut(scale);
-  const into = zoomIn(scale);
-  const words = zoomWords(zoom.zoom, scale);
-  return (
-    <div className="pdf-zoom" role="group" aria-label="Zoom">
-      <button
-        type="button"
-        className="icon-button"
-        data-variant="quiet"
-        aria-label="Zoom out"
-        title="Zoom out (⌘−)"
-        disabled={out === null}
-        onClick={() => out !== null && zoom.onZoom(out)}
-      >
-        <MinusIcon />
-      </button>
-      <button
-        type="button"
-        className="pdf-zoom-level"
-        aria-label={zoom.zoom === "fit" ? "Zoom: fit width" : `Zoom: ${words}. Fit width`}
-        title="Fit width (⌘0)"
-        onClick={() => zoom.onZoom("fit")}
-        data-testid="pdf-zoom-level"
-      >
-        {words}
-      </button>
-      <button
-        type="button"
-        className="icon-button"
-        data-variant="quiet"
-        aria-label="Zoom in"
-        title="Zoom in (⌘+)"
-        disabled={into === null}
-        onClick={() => into !== null && zoom.onZoom(into)}
-      >
-        <PlusIcon />
-      </button>
-    </div>
-  );
-}
-
 export function ArtifactBodyView({
   phase,
   name,
@@ -1086,6 +1125,8 @@ export function ArtifactBodyView({
   wrap,
   onCannotDraw,
   pdfZoom,
+  picturePlace,
+  mediaPlace,
 }: {
   phase: Extract<ArtifactPhase, { status: "content" }>;
   name: string;
@@ -1093,6 +1134,10 @@ export function ArtifactBodyView({
   wrap: boolean;
   onCannotDraw: () => void;
   pdfZoom?: PdfZoom;
+  /** Where the pane's picture was read last, to open at again (F-634). */
+  picturePlace?: PicturePlace;
+  /** Where a recording or video was paused or closed, to open at again (F-634). */
+  mediaPlace?: MediaPlace;
 }) {
   const { body, data, mimeType } = phase;
   // JSON's preview is its layout; every other text shows the preview of the text as it came.
@@ -1242,7 +1287,13 @@ export function ArtifactBodyView({
     case "picture":
       return (
         <div className="reader-image">
-          <OpenablePicture url={url!} alt={name} onError={onCannotDraw} inPane />
+          <OpenablePicture
+            url={url!}
+            alt={name}
+            onError={onCannotDraw}
+            inPane
+            {...(picturePlace ? { place: picturePlace } : {})}
+          />
         </div>
       );
     case "pptx":
@@ -1262,7 +1313,15 @@ export function ArtifactBodyView({
       return phase.docx ? <DocxBody doc={phase.docx} drawn={String(phase.data.length)} /> : null;
     case "audio":
     case "video":
-      return <MediaPlayer kind={body} url={url!} name={name} onError={onCannotDraw} />;
+      return (
+        <MediaPlayer
+          kind={body}
+          url={url!}
+          name={name}
+          onError={onCannotDraw}
+          {...(mediaPlace ? { place: mediaPlace } : {})}
+        />
+      );
     case "none":
       return null;
   }

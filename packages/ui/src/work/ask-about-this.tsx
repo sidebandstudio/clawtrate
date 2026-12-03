@@ -19,6 +19,7 @@ import { canWrite } from "../access.ts";
 import { command } from "../Composer.tsx";
 import { addQuote, type QuotePlace } from "../quotes.ts";
 import { pdfQuote, type PagePiece } from "./pdf-quote.ts";
+import { officeWhere } from "./office-quote.ts";
 
 export const ASK_WORDS = {
   action: "Ask about this",
@@ -106,7 +107,9 @@ export function selectionQuote(body: Element, range: Range, title: string): Quot
     return quoteOf(text, title, where);
   }
   const preview = element?.closest(".reader-preview");
-  if (preview && body.contains(preview)) return quoteOf(range.toString(), title, null);
+  // A presentation names its slide and a Word document its heading; rendered Markdown, nothing.
+  if (preview && body.contains(preview))
+    return quoteOf(range.toString(), title, officeWhere(preview, range) ?? null);
   const pieces = pdfPieces(body, range);
   if (pieces) return pdfQuote(pieces, title);
   return null;
@@ -145,8 +148,10 @@ export function inSight(
 /**
  * The action for a selection in `bodyRef`'s reader: the button by the selection, or the sentence
  * that says one message holds no more, to be drawn right after the reader's body (so Tab reaches
- * it from there), in an element that is positioned. `onAsked` runs once a passage is added. Offered only where the
- * conversation has a message field: on a connection that can send.
+ * it from there), in an element that is positioned. `onAsked` runs once a passage is added.
+ * Offered only where the conversation has a message field: on a connection that can send. `ask`
+ * adds a passage made elsewhere in the reader (a table's selected cells) the same way, or is null
+ * where nothing is offered.
  */
 export function useAskAboutThis({
   bridge,
@@ -162,7 +167,7 @@ export function useAskAboutThis({
   place: QuotePlace;
   announce: (text: string) => void;
   onAsked: () => void;
-}): ReactNode {
+}): { action: ReactNode; ask: ((quote: Quote) => "added" | "full" | "nowhere") | null } {
   const [found, setFound] = useState<Found | null>(null);
   const [note, setNote] = useState<string | null>(null);
   /**
@@ -230,21 +235,22 @@ export function useAskAboutThis({
   const shown = writes ? found : null;
 
   const ask = useCallback(
-    (quote: Quote) => {
+    (quote: Quote): "added" | "full" | "nowhere" => {
       // The task's session as the gateway named it, as the message field reads it.
       const sessionId = bridge.getState().transcripts[place.taskKey]?.sessionId || undefined;
       const result = addQuote({ ...place, sessionId }, quote);
       if (result === "full") {
         setNote(ASK_WORDS.full);
         announce(ASK_WORDS.full);
-        return;
+        return result;
       }
-      if (result !== "added") return;
+      if (result !== "added") return result;
       setNote(null);
       globalThis.getSelection?.()?.removeAllRanges();
       setFound(null);
       announce(ASK_WORDS.added(quote.title));
       onAsked();
+      return result;
     },
     [bridge, place, announce, onAsked],
   );
@@ -291,9 +297,12 @@ export function useAskAboutThis({
       </button>
     </span>
   ) : null;
-  return (
-    <span className="ask-anchor" ref={anchorRef}>
-      {action}
-    </span>
-  );
+  return {
+    action: (
+      <span className="ask-anchor" ref={anchorRef}>
+        {action}
+      </span>
+    ),
+    ask: writes ? ask : null,
+  };
 }

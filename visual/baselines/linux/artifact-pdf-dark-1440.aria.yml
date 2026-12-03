@@ -108,8 +108,7 @@
     - button "Back to this task's files"
     - heading "reviews-draft.pdf" [level=3]
     - button "About reviews-draft.pdf"
-    - text: Page
-    - textbox "Page of 2": "1"
+    - textbox "Go to page": "1"
     - text: of 2
     - button "Find in this file"
     - button "Download reviews-draft.pdf"

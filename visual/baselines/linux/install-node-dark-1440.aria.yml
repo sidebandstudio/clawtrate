@@ -12,4 +12,5 @@
     - paragraph: Install Node.js and OpenClaw failed. Clawtrate couldn't confirm the installer would use the checked Node.js. Clawtrate removed this attempt's program files and install record.
   - group: Show details
   - button "Try again"
+  - button "Get help"
   - paragraph: Setting up OpenClaw

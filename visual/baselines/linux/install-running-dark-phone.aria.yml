@@ -12,4 +12,5 @@
     - paragraph: Install Node.js and OpenClaw failed. The installer didn't finish successfully. A program this step started is still running, so Clawtrate left this attempt’s files where they are.
   - group: Show details
   - button "Try again"
+  - button "Get help"
   - paragraph: Setting up OpenClaw

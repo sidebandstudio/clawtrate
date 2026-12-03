@@ -112,8 +112,7 @@
     - heading "rota-briefing.pptx" [level=3]
     - button "About rota-briefing.pptx"
     - button "Slides"
-    - text: Go to slide
-    - textbox "Go to slide of 3": "1"
+    - textbox "Go to slide": "1"
     - text: of 3
     - button "Find in this file"
     - button "Download rota-briefing.pptx"
