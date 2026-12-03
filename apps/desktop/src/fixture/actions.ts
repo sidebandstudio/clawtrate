@@ -42,6 +42,9 @@ export const ACTION_SCENES = [
   "actions-repeat",
   "actions-app",
   "actions-earlier-page",
+  "history-cut-in-run",
+  "history-run-start",
+  "history-earlier-not-shown",
 ] as const;
 
 export type ActionScene = (typeof ACTION_SCENES)[number];
@@ -1462,6 +1465,49 @@ function earlierPage(now: number): Pick<Transcript, "items" | "runs" | "hasMore"
   };
 }
 
+/**
+ * A run of many actions after the person's message, then a second message and a short run (#1670).
+ * `cut` is the page as the gateway's latest rows give it, beginning inside the first run: as it was
+ * shown before the rows before it were read (`"before"`), and as it is shown when they couldn't be
+ * (`"not-shown"`, `startsInRun`). Without `cut`, the page joined with the rows before it.
+ */
+function longRun(now: number, cut?: "before" | "not-shown"): Partial<Transcript> {
+  const trails = ["ridge", "creek", "meadow", "pine", "lake", "summit", "canyon", "fern"];
+  const reads = Array.from({ length: 24 }, (_, i) => ({
+    call: read(
+      `notes/trails/${trails[i % trails.length]}-${Math.floor(i / trails.length) + 1}.md`,
+      `Trail notes: ${2 + (i % 5)} miles, ${i % 3 === 0 ? "shaded" : "open"}, last walked in October.`,
+    ),
+  }));
+  const turns: Turn[] = [
+    {
+      user: "Please look through all the trail notes and tell me which ones need updating.",
+      parts: [
+        ...reads,
+        {
+          text: "I read all 24 trail notes. Six of them still give last year's closures; the rest are current.",
+        },
+      ],
+    },
+    {
+      user: "Which of the six are shaded?",
+      parts: [
+        ...reads.slice(0, 3),
+        { text: "Two of them: the ridge and creek loops. The pine trail is open all the way." },
+      ],
+    },
+  ];
+  const all = historyRows(turns, now - 40 * 60 * SECOND);
+  const rows = cut ? all.slice(9) : all;
+  const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
+  return {
+    items: mapHistory(rows),
+    runs: runsFromHistory(rows, null, ctx, { windowCut: cut !== undefined }),
+    hasMore: cut !== undefined,
+    ...(cut === "not-shown" ? { startsInRun: true as const } : {}),
+  };
+}
+
 // Scenes --------------------------------------------------------------------------------
 
 const withOpenTask = (
@@ -1540,7 +1586,13 @@ export function actionScene(
       ? retainedHistory(now)
       : name === "actions-earlier-page"
         ? earlierPage(now)
-        : fromHistory(scene(name), now);
+        : name === "history-cut-in-run"
+          ? longRun(now, "before")
+          : name === "history-earlier-not-shown"
+            ? longRun(now, "not-shown")
+            : name === "history-run-start"
+              ? longRun(now)
+              : fromHistory(scene(name), now);
   return {
     initial: withOpenTask(base, (t) => ({
       ...t,
