@@ -352,9 +352,7 @@ function gateway(options: { prefs?: "ok" | "none"; file?: string } = {}) {
               name: savedName(b),
               identity: {
                 name: savedName(b),
-                ...(b.id === "pip" && state.picture.length > 0
-                  ? { avatar: state.picture[0] }
-                  : {}),
+                ...(b.id === "pip" && state.picture.length > 0 ? { avatar: state.picture[0] } : {}),
               },
             },
           ]),
@@ -3342,7 +3340,9 @@ describe("#1646: a rename and its Undo keep the bot's own IDENTITY.md", () => {
     const gw = gateway({ file: authored("Vale", "avatars/me.png") });
     await device(gw).engine.rename("pip", "Maple", "Pip", STAMP);
     expect(gw.state.file).toBe(authored("Maple", "avatars/me.png"));
-    expect(((await settings(gw)) as { agents: { entries: { pip: unknown } } }).agents.entries.pip).toEqual({
+    expect(
+      ((await settings(gw)) as { agents: { entries: { pip: unknown } } }).agents.entries.pip,
+    ).toEqual({
       name: "Maple",
       identity: { name: "Maple" },
     });
@@ -3432,14 +3432,17 @@ describe("#1646: a rename and its Undo keep the bot's own IDENTITY.md", () => {
     gw.state.onUpdate = () => (gw.state.configRev += 1);
     const me = device(gw);
     await expect(me.engine.rename("pip", "Maple", "Pip", STAMP)).rejects.toThrow(
-      HALF("Maple", "Pip", "the gateway's settings changed meanwhile, so ", "Press Enter to finish."),
+      HALF(
+        "Maple",
+        "Pip",
+        "the gateway's settings changed meanwhile, so ",
+        "Press Enter to finish.",
+      ),
     );
     expect(gw.state.file).toBe(authored("Maple"));
     expect(gw.state.bots[0]!.name).toBe("Pip");
     expect(gw.kept().claims).toEqual([]);
-    expect(gw.kept().changes).toEqual([
-      expect.objectContaining({ to: "Maple", step: "settings" }),
-    ]);
+    expect(gw.kept().changes).toEqual([expect.objectContaining({ to: "Maple", step: "settings" })]);
     expect(gw.kept().changes[0]!.done).toBeUndefined();
     // Not a change the settings list, with no Undo.
     expect(shownChanges(gw.kept().changes, gw.state.bots)).toEqual([]);
@@ -3523,7 +3526,12 @@ describe("#1646: a rename and its Undo keep the bot's own IDENTITY.md", () => {
     const run = gw.kept().changes[0]!.run;
     gw.state.onUpdate = () => (gw.state.configRev += 1);
     await expect(me.engine.undo("pip", run, "Pip", STAMP)).rejects.toThrow(
-      HALF("Pip", "Maple", "the gateway's settings changed meanwhile, so ", "Press Undo again to finish."),
+      HALF(
+        "Pip",
+        "Maple",
+        "the gateway's settings changed meanwhile, so ",
+        "Press Undo again to finish.",
+      ),
     );
     expect(gw.state.file).toBe(authored("Pip"));
     expect(undoable(me, gw)).toBe(true);
@@ -3542,7 +3550,8 @@ describe("#1646: a rename and its Undo keep the bot's own IDENTITY.md", () => {
       at: NOW - CLAIM_EXPIRY_MS,
       ...(step ? { step } : {}),
     });
-    const entry = (step?: "file" | "settings") => change({ at: NOW - CLAIM_EXPIRY_MS, ...(step ? { step } : {}) });
+    const entry = (step?: "file" | "settings") =>
+      change({ at: NOW - CLAIM_EXPIRY_MS, ...(step ? { step } : {}) });
     const of = (step: "file" | "settings" | undefined, name: string) =>
       settled(
         parseNameRecord(record({ changes: [entry(step)], claims: [claim(step)] }), NOW),
@@ -3564,8 +3573,9 @@ describe("#1646: a rename and its Undo keep the bot's own IDENTITY.md", () => {
     expect(shownChanges([entry()], [bot("pip", "Juniper")])).toHaveLength(1);
     expect(shownChanges([entry("settings")], [bot("pip", "Juniper")])).toHaveLength(1);
     // A record entry of an earlier build keeps its meaning.
-    expect(parseNameRecord(record({ changes: [change({ step: "nope" as "file" })] }), NOW).changes)
-      .toEqual([change()]);
+    expect(
+      parseNameRecord(record({ changes: [change({ step: "nope" as "file" })] }), NOW).changes,
+    ).toEqual([change()]);
   });
 
   it("#1646 (the pinned limit): a writer outside the gateway's queue that lands between its compare and its write is overwritten, and the save still answers ok", async () => {

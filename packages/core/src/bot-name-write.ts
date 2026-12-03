@@ -48,10 +48,7 @@ function valueOf(line: string): string | null {
     .trim();
   let bare = value;
   if (bare.startsWith("(") && bare.endsWith(")")) bare = bare.slice(1, -1).trim();
-  bare = bare
-    .replace(/[–—]/g, "-")
-    .replace(/\s+/g, " ")
-    .toLowerCase();
+  bare = bare.replace(/[–—]/g, "-").replace(/\s+/g, " ").toLowerCase();
   return value && !GATEWAY_PLACEHOLDERS.has(bare) ? value : null;
 }
 
@@ -125,7 +122,8 @@ export function withName(
 /** Whether an error is the gateway refusing a file save because the file changed since its read. */
 export const fileChanged = (error: unknown) =>
   asRecord(asRecord(error)?.details)?.type === "agent_file_conflict" ||
-  (error instanceof Error && /changed since it was read|workspace changed since/i.test(error.message));
+  (error instanceof Error &&
+    /changed since it was read|workspace changed since/i.test(error.message));
 
 /** Whether a refused settings patch was refused for its hash: the settings changed since. */
 export const settingsChanged = (error: unknown) =>
@@ -236,9 +234,7 @@ export async function writeName(
   if (!release) return { kind: "refused", reason: "busy" };
   let read: FileRead;
   try {
-    read = fileRead(
-      await ctx.request("agents.files.get", { agentId: botId, name: IDENTITY_FILE }),
-    );
+    read = fileRead(await ctx.request("agents.files.get", { agentId: botId, name: IDENTITY_FILE }));
   } finally {
     release();
   }

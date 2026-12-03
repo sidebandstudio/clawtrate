@@ -1856,7 +1856,10 @@ export class BotNames {
       const last = record.changes.findLast((each) => each.bot === bot.id);
       if (last && halfMade(last, bots) && !this.dismissed.has(last.run)) {
         const shown = this.lines.get(bot.id);
-        if (shown && (["renaming", "undoing"].includes(shown.line.status) || shown.line.run === last.run))
+        if (
+          shown &&
+          (["renaming", "undoing"].includes(shown.line.status) || shown.line.run === last.run)
+        )
           continue;
         this.setLine({
           botId: bot.id,
