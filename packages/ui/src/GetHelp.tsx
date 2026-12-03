@@ -51,6 +51,10 @@ const REPAIR_WORDS: Record<HelpRepair, string> = {
   restored: "Your gateway answers again.",
   "not-restored": "Clawtrate couldn't reach your gateway again.",
   "other-gateway": "A different gateway answered, so Clawtrate doesn't count this as fixed.",
+  unconfirmed:
+    "A gateway answers, but Clawtrate couldn't tell whether it's the one you asked about.",
+  disconnected:
+    "You disconnected from this gateway, so Help didn't reconnect. Choose Reconnect in Settings to connect again.",
 };
 
 /** Whether the repair has something to do: the connection, or a restart, isn't fine. */
