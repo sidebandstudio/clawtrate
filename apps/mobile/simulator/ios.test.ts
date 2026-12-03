@@ -6631,9 +6631,13 @@ describe("the iOS app", () => {
 
     // F-093: Raw, what the gateway sent, with the call's ids.
     await steps("action-raw", [
-      scrollTo({ id: "action-tab-raw" }, "UP"),
+      // From the task heading the seeded read's tabs sit in the transcript. Scrolling to Raw
+      // itself can stop behind the fixed header or the iOS status bar, which scrolls to the top.
+      scrollTo({ id: "task-line" }, "UP"),
       still,
-      tap({ id: "action-tab-raw" }),
+      see({ id: "action-tab-readable", selected: true }),
+      tap({ id: "action-tab-raw", below: { id: "task-line" }, above: { id: "read-only" } }),
+      see({ id: "action-tab-raw", selected: true }),
       waitFor({ id: "action-raw" }, 10_000),
       scrollTo({ text: "call_otto_read_1" }, "DOWN"),
       see({ text: "Identifiers" }),
