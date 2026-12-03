@@ -520,8 +520,11 @@ function unconfirmedWithin(): number {
 test("F-142: when the gateway stops answering renewals, You have control ends within the lease: input stops at once, and the bar says control isn't confirmed", async ({
   browser,
 }) => {
-  await watchTask();
-  const { page, close } = await viewer(browser, true, WATCH_TASK);
+  // A task of its own with the sign-in page open: the shared task's tab is on the welcome page
+  // once the take check's slow navigation ends, and a task's view shows only its own tabs.
+  const label = "Computer renewals";
+  await runInTask(await createTask("e2e-computer-renewals", label), "#browse");
+  const { page, close } = await viewer(browser, true, label);
   // This run's own instance's gateway, by its PID from the tool's marker: paused, never stopped.
   const marker = readMarker(openInstance(COMPUTER).stateDir);
   const pid = marker?.gatewayPid;
