@@ -6,6 +6,7 @@ import {
   initialState,
   type ClawtrateBridge,
   type ClawtrateState,
+  type ConnectionState,
   type HelpState,
   type HostInfo,
 } from "@clawtrate/core";
@@ -20,7 +21,7 @@ const URL = "ws://127.0.0.1:19940";
 const info: HostInfo = { kind: "desktop", version: "test", devGateway: null };
 const ORIGIN = { gatewayId: "gw-a", target: 1 };
 
-const down = {
+const down: ConnectionState = {
   ...initialState.connection,
   status: "reconnecting" as const,
   gatewayUrl: URL,
@@ -29,9 +30,9 @@ const down = {
   serverVersion: "2026.10.6",
   error: { code: "UNAVAILABLE", message: "connect ECONNREFUSED [removed]", hint: null },
 };
-const up = { ...down, status: "connected" as const, error: null };
+const up: ConnectionState = { ...down, status: "connected", error: null };
 
-const helpFor = (connection: typeof down, answered: boolean): HelpState => ({
+const helpFor = (connection: ConnectionState, answered: boolean): HelpState => ({
   status: "ready",
   origin: ORIGIN,
   checks: helpChecks({
