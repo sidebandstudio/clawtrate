@@ -346,6 +346,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_XLSX_SHARED_STRINGS` 200,000: shared strings a spreadsheet may have; past them it isn't read
   - `MAX_XLSX_SHEETS` 16: visible sheets of a spreadsheet the Work pane offers; past them one sentence says how many of how many
   - `MAX_XLSX_TEXT` 4,194,304: characters of cell text the Work pane keeps of a spreadsheet, all its sheets together, each use of a shared string counted again; past them a sheet's later rows aren't kept
+  - `NOTHING_NEW_AFTER_MS` 120,000: how long, in milliseconds, an open run may send nothing before its status line says how long it has been quiet ("nothing new for 2 min"), counted from what this device last received of it
 
 - **The worst case of each item:**
 
