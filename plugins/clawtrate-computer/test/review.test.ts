@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { FRAME_INTERVAL_MS, MAX_FRAME_BASE64, withoutAddresses } from "../index.js";
 import { MAX_MESSAGE_CHARS } from "../lib/cdp.js";
-import { ATLAS_TAB, load, nextTurn, until } from "./harness.ts";
+import { ATLAS, ATLAS_TAB, load, nextTurn, page, until } from "./harness.ts";
 
 type Harness = ReturnType<typeof load>;
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]).toString("base64");
@@ -33,6 +33,106 @@ const acked = (h: Harness) =>
   h.browser
     .sent("Page.screencastFrameAck")
     .map((e) => (e.params as { sessionId: number }).sessionId);
+
+const TASK = "agent:atlas:task-one";
+const OTHER_TAB = "D".repeat(32);
+let calls = 0;
+/** The bot's `open` through both hooks, in `sessionKey` under the gateway's `sessionId`. */
+async function opened(
+  h: Harness,
+  sessionKey: string,
+  targetId: string,
+  sessionId = `sid-${sessionKey}`,
+) {
+  calls += 1;
+  const [runId, toolCallId] = [`run-${calls}`, `call-${calls}`];
+  const pinned = await h.before(
+    "atlas",
+    runId,
+    toolCallId,
+    { action: "open" },
+    { sessionKey, sessionId },
+  );
+  await h.hook(
+    "after_tool_call",
+    {
+      toolName: "browser",
+      runId,
+      toolCallId,
+      params: pinned?.params ?? {},
+      result: { details: { targetId } },
+    },
+    { agentId: "atlas", runId, toolCallId, sessionKey, sessionId },
+  );
+}
+const listed = async (h: Harness, caller: { sessionKey: string; sessionId?: string }) =>
+  (
+    (await h.call("tabs", {}, { agentId: "atlas", ...caller })).payload?.tabs as {
+      targetId: string;
+    }[]
+  ).map((t) => t.targetId);
+
+describe("a task's tabs are bound to its session and its browser (#1737, 1)", () => {
+  it("a task key the gateway gives a new session owns none of the old session's tabs", async () => {
+    const h = load({ opened: false });
+    await opened(h, TASK, ATLAS_TAB);
+    expect(await listed(h, { sessionKey: TASK })).toEqual([ATLAS_TAB]);
+    const renewed = { agentId: "atlas", sessionKey: TASK, sessionId: "sid-a-new-session" };
+    expect(await listed(h, renewed)).toEqual([]);
+    const view = await h.call("view.open", { targetId: ATLAS_TAB }, renewed);
+    expect(view.error?.details?.reason).toBe("tab_not_in_task");
+  });
+
+  it("records nothing from an open whose task has no session id", async () => {
+    const h = load({ opened: false });
+    await opened(h, TASK, ATLAS_TAB, "");
+    expect(h.state.taskTabs.size).toBe(0);
+  });
+
+  it("a replaced browser that reuses a tab id owns nothing of the old browser's records, which retire", async () => {
+    const h = load({ opened: false });
+    await opened(h, TASK, ATLAS_TAB);
+    h.browser.browserId = "fake-browser-0002";
+    expect(await listed(h, { sessionKey: TASK })).toEqual([]);
+    expect(h.state.taskTabs.size).toBe(0);
+  });
+
+  it("a tab that closed is retired, and its id coming back later is no tab of the task", async () => {
+    const h = load({ opened: false });
+    await opened(h, TASK, ATLAS_TAB);
+    h.browser.lists.set(ATLAS, [page(ATLAS, OTHER_TAB)]);
+    expect(await listed(h, { sessionKey: TASK })).toEqual([]);
+    expect(h.state.taskTabs.size).toBe(0);
+    h.browser.lists.set(ATLAS, [page(ATLAS, ATLAS_TAB)]);
+    expect(await listed(h, { sessionKey: TASK })).toEqual([]);
+  });
+
+  it("an open recorded while a list was being read is not retired by that list", async () => {
+    const h = load({ opened: false, control: false });
+    h.browser.lists.set(ATLAS, []);
+    // The list is read before the tab exists, and its read of the browser's id is slow; the open
+    // lands, and is recorded, before that read ends.
+    h.browser.versionDelays = [150, 0];
+    const reading = h.call("tabs", {}, { agentId: "atlas", sessionKey: TASK });
+    h.browser.lists.set(ATLAS, [page(ATLAS, ATLAS_TAB)]);
+    await opened(h, TASK, ATLAS_TAB);
+    expect(h.state.taskTabs.size).toBe(1);
+    await reading;
+    expect(await listed(h, { sessionKey: TASK })).toEqual([ATLAS_TAB]);
+  });
+
+  it("a ticket attaches only while its tab is still the task's, in the same browser", async () => {
+    const h = load();
+    const view = await h.call("view.open", { targetId: ATLAS_TAB });
+    expect(view.ok).toBe(true);
+    // The browser is replaced, keeping the tab's id, between the ticket and its use.
+    h.browser.browserId = "fake-browser-0002";
+    const socket = await h.upgrade(String(view.payload!.wsPath));
+    expect(socket.status).toBe("HTTP/1.1 401 Unauthorized");
+    expect(h.state.streams.size).toBe(0);
+    expect(h.browser.tabSockets).toEqual([]);
+  });
+});
 
 describe("what a caller and the log are told (#1737, 3)", () => {
   it("names no address: URLs, IPv4 and IPv6 endpoints and localhost become <address>", () => {

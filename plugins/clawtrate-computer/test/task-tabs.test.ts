@@ -38,7 +38,7 @@ async function botCall(
       params: pinned?.params ?? params,
       ...ended,
     },
-    { agentId, runId, toolCallId, sessionKey },
+    { agentId, runId, toolCallId, sessionKey, sessionId: `sid-${sessionKey}` },
   );
   return pinned;
 }
@@ -123,7 +123,7 @@ describe("a task sees only its own tabs", () => {
     const id = (n: number) => n.toString(16).toUpperCase().padStart(32, "0");
     for (let n = 1; n <= MAX_TASK_TABS + 2; n += 1)
       await botCall(h, TASK, { action: "open" }, opened(id(n)));
-    const kept = [...h.state.taskTabs.get(`atlas\n${TASK}`)!];
+    const kept = [...h.state.taskTabs.get(`atlas\n${TASK}`)!.keys()];
     expect(kept).toHaveLength(MAX_TASK_TABS);
     expect(kept[0]).toBe(id(3));
     for (let n = 0; n < MAX_TASKS; n += 1)

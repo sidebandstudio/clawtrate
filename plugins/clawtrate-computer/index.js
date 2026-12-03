@@ -41,7 +41,7 @@ import {
   profileSelector,
   toolString,
 } from "./lib/config.js";
-import { CdpError, TIMEOUTS, cdpTargets, openCdp } from "./lib/cdp.js";
+import { CdpError, TIMEOUTS, browserEndpoint, cdpTargets, openCdp } from "./lib/cdp.js";
 import { watchBrowser } from "./lib/watch.js";
 import {
   acceptUpgrade,
@@ -178,10 +178,13 @@ export function newState() {
      */
     unfinishedDownloads: new Map(),
     /**
-     * agentId + sessionKey -> the targetIds the bot's `open` returned in that
-     * task, at most MAX_TASK_TABS each and MAX_TASKS in all, oldest first
+     * agentId + sessionKey -> targetId -> { sessionId, browser, at }: each tab the bot's `open`
+     * returned in that task, bound to the gateway's session id for the task and the browser's
+     * own id, at most MAX_TASK_TABS each and MAX_TASKS in all, oldest first
      */
     taskTabs: new Map(),
+    /** Counts each task tab recorded and each list read begun, so an order can be told. */
+    order: 0,
   };
 }
 
@@ -685,30 +688,68 @@ export function createComputer(api, options = {}) {
     return targetId;
   };
 
+  /** The browser's own id, from its debugger address: another after the browser is replaced. */
+  const browserIdOf = async (bot, signal) => {
+    const url = await browserEndpoint(bot, { ...net, signal });
+    return url.slice(url.lastIndexOf("/") + 1);
+  };
+
+  /**
+   * The bot's live tabs and its browser's id, read together; the task records of tabs the
+   * browser no longer lists, or of another browser, are retired (#1737, 1). Only records made
+   * before this read began are retired, so an `open` that lands meanwhile keeps its own.
+   */
+  async function readBrowser(bot, signal) {
+    const began = ++state.order;
+    const [tabs, browser] = await Promise.all([
+      cdpTargets(bot, { ...net, signal }),
+      browserIdOf(bot, signal),
+    ]);
+    reconcile(bot, tabs);
+    const live = new Set(tabs.map((tab) => tab.id));
+    for (const [key, records] of state.taskTabs) {
+      if (!key.startsWith(`${bot.agentId}\n`)) continue;
+      for (const [targetId, record] of records)
+        if (record.browser !== browser || (record.at < began && !live.has(targetId)))
+          records.delete(targetId);
+      if (records.size === 0) state.taskTabs.delete(key);
+    }
+    return { tabs, browser };
+  }
+
   async function liveTabs(bot, signal) {
     try {
-      const tabs = await cdpTargets(bot, { ...net, signal });
-      reconcile(bot, tabs);
-      return tabs;
+      return await readBrowser(bot, signal);
     } catch (error) {
       const reason = error instanceof CdpError ? error.reason : "browser_unavailable";
       return refuse("UNAVAILABLE", reason, "the bot's browser did not answer");
     }
   }
 
-  /** Whether the bot's `open` in this task returned the tab. */
-  const openedInTask = (bot, sessionKey, targetId) =>
-    state.taskTabs.get(taskKey(bot.agentId, sessionKey))?.has(targetId) === true;
+  /**
+   * Whether the bot's `open` returned the tab in this task: under the session id the gateway
+   * admits it with now, in this same browser (#1737, 1). A task key the gateway gave a new
+   * session, and a browser that was replaced, own nothing of what was recorded before.
+   */
+  const openedInTask = (bot, target, targetId, browser) => {
+    const record = state.taskTabs.get(taskKey(bot.agentId, target.sessionKey))?.get(targetId);
+    return (
+      record !== undefined &&
+      typeof target.sessionId === "string" &&
+      record.sessionId === target.sessionId &&
+      record.browser === browser
+    );
+  };
 
   /** Remember a tab the bot's `open` returned in a task, within the bounds. */
-  function rememberTaskTab(agentId, sessionKey, targetId) {
+  function rememberTaskTab(agentId, sessionKey, targetId, record) {
     const key = taskKey(agentId, sessionKey);
-    const tabs = state.taskTabs.get(key) ?? new Set();
+    const tabs = state.taskTabs.get(key) ?? new Map();
     // Kept in the order they were last opened in: the oldest go first.
     state.taskTabs.delete(key);
     tabs.delete(targetId);
-    tabs.add(targetId);
-    while (tabs.size > MAX_TASK_TABS) tabs.delete(tabs.values().next().value);
+    tabs.set(targetId, record);
+    while (tabs.size > MAX_TASK_TABS) tabs.delete(tabs.keys().next().value);
     state.taskTabs.set(key, tabs);
     while (state.taskTabs.size > MAX_TASKS) {
       state.taskTabs.delete(state.taskTabs.keys().next().value);
@@ -722,10 +763,11 @@ export function createComputer(api, options = {}) {
    * admin or a page opened), is not this task's.
    */
   async function admitTab(bot, auth, targetId, caller) {
-    const tab = (await liveTabs(bot, caller.signal)).find((t) => t.id === targetId);
+    const { tabs, browser } = await liveTabs(bot, caller.signal);
+    const tab = tabs.find((t) => t.id === targetId);
     if (!tab)
       refuse("FORBIDDEN", "tab_not_in_bots_browser", "the tab is not in this bot's browser");
-    if (!openedInTask(bot, auth.target.sessionKey, targetId))
+    if (!openedInTask(bot, auth.target, targetId, browser))
       refuse("FORBIDDEN", "tab_not_in_task", "the tab was not opened in this task");
     return tab;
   }
@@ -814,8 +856,9 @@ export function createComputer(api, options = {}) {
     const caller = callerOf(opts);
     const { auth, bot } = admitBot(opts);
     let tabs;
+    let browser;
     try {
-      tabs = await cdpTargets(bot, { ...net, signal: caller.signal });
+      ({ tabs, browser } = await readBrowser(bot, caller.signal));
     } catch (error) {
       if (!stillCurrent(caller, auth)) accessEnded();
       // An empty list says only that there is nothing to show.
@@ -828,7 +871,6 @@ export function createComputer(api, options = {}) {
       });
       return;
     }
-    reconcile(bot, tabs);
     // Nothing about the tabs is said once the caller's access has ended.
     if (!stillCurrent(caller, auth)) accessEnded();
     opts.respond(true, {
@@ -837,7 +879,7 @@ export function createComputer(api, options = {}) {
       browser: "running",
       // Only this task's: the tabs the bot opened in it that its browser still lists.
       tabs: tabs
-        .filter((tab) => openedInTask(bot, auth.target.sessionKey, tab.id))
+        .filter((tab) => openedInTask(bot, auth.target, tab.id, browser))
         .map((tab) => {
           const lease = state.leases.get(leaseKey(bot.profile, tab.id));
           return {
@@ -870,6 +912,8 @@ export function createComputer(api, options = {}) {
       registration,
       bot,
       targetId,
+      // The task the view was opened in, as the gateway admitted it: checked again at the attach.
+      target: { sessionKey: auth.target.sessionKey, sessionId: auth.target.sessionId },
       connId: caller.connId,
       retained: retainOf(auth),
       abort: new AbortController(),
@@ -1218,6 +1262,20 @@ export function createComputer(api, options = {}) {
         refuseUpgrade(socket, 401, "Unauthorized");
         return true;
       }
+      // The tab is still this task's, in this browser, when the ticket attaches (#1737, 1).
+      let browser;
+      try {
+        browser = await browserIdOf(stream.bot, stream.abort.signal);
+      } catch {
+        endStream(stream, 1011, "browser_unavailable");
+        refuseUpgrade(socket, 401, "Unauthorized");
+        return true;
+      }
+      if (stream.ended || !openedInTask(stream.bot, stream.target, stream.targetId, browser)) {
+        endStream(stream, 4006, "authority_revoked");
+        refuseUpgrade(socket, 401, "Unauthorized");
+        return true;
+      }
       if (!acceptUpgrade(req, socket)) {
         endStream(stream, 1002, "bad_upgrade");
         refuseUpgrade(socket, 400, "Bad Request");
@@ -1551,17 +1609,27 @@ export function createComputer(api, options = {}) {
         // The tab an `open` of this call opened is its task's. Only a call the pin let
         // through (it has a record), that succeeded, and whose task is named; the tab is
         // listed only while the bot's own browser lists it too.
-        // Compared as the gateway gives it, against the session it admits for a method.
+        // Compared as the gateway gives them, against the session it admits for a method: its
+        // key and its id, so a task key given to a new session owns nothing of the old one's.
         const sessionKey = typeof ctx?.sessionKey === "string" ? ctx.sessionKey : "";
+        const sessionId = typeof ctx?.sessionId === "string" ? ctx.sessionId : "";
         const targetId = event.result?.details?.targetId;
         if (
+          bot &&
           toolString(event.params?.action) === "open" &&
           !event.error &&
           sessionKey &&
+          sessionId &&
           typeof targetId === "string" &&
           TARGET_ID.test(targetId)
         ) {
-          rememberTaskTab(record.agentId, sessionKey, targetId);
+          // Bound to this browser, by its own id: a replaced browser's reused id owns nothing.
+          const at = ++state.order;
+          return browserIdOf(bot).then(
+            (browser) =>
+              rememberTaskTab(record.agentId, sessionKey, targetId, { sessionId, browser, at }),
+            () => {},
+          );
         }
       }
     },
