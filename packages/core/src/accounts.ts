@@ -1169,7 +1169,7 @@ export function readCatalog(answer: unknown): CatalogModel[] {
 export function modelEfforts(answer: unknown, provider: string, id: string): string[] {
   if (!Array.isArray(asRecord(answer)?.models)) throw new Error("The model list was unreadable.");
   const model = modelRows(answer).find((row) => row.provider === provider && row.id === id);
-  return model?.available ? [...new Set(model.levels)] : [];
+  return [...new Set(model?.levels)];
 }
 
 function availableModel(rows: CatalogModel[], provider: string, preferred: string | null) {

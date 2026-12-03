@@ -130,13 +130,26 @@ function Section({ name, children }: { name: string; children: ReactNode }) {
   );
 }
 
-function Problem({ text, retry }: { text: string; retry: () => void }) {
+function Problem({
+  text,
+  retry,
+  retryId,
+}: {
+  text: string;
+  retry: () => void;
+  retryId?: string | undefined;
+}) {
   return (
     <View style={{ gap: S["space-2"], alignItems: "flex-start" }}>
       <Txt accessibilityRole="alert" color="text-muted">
         {text}
       </Txt>
-      <Button label="Try again" onPress={retry} style={{ minHeight: TOUCH.taskRow }} />
+      <Button
+        {...(retryId && { testID: retryId })}
+        label="Try again"
+        onPress={retry}
+        style={{ minHeight: TOUCH.taskRow }}
+      />
     </View>
   );
 }
@@ -145,16 +158,18 @@ function Result<T>({
   result,
   subject,
   retry,
+  retryId,
   children,
 }: {
   result: Read<T>;
   subject: string;
   retry: () => void;
+  retryId?: string;
   children: (value: T) => ReactNode;
 }) {
   if (result.status === "loading") return <Txt color="text-muted">Loading {subject}…</Txt>;
   if (result.status === "error")
-    return <Problem text={profileIssue(result.error, subject)} retry={retry} />;
+    return <Problem text={profileIssue(result.error, subject)} retry={retry} retryId={retryId} />;
   return children(result.value);
 }
 
@@ -416,7 +431,12 @@ export function BotProfile({
                 </Section>
                 <Section name="Effort">
                   {at !== null && (
-                    <Result result={settings} subject="effort" retry={retrySettings}>
+                    <Result
+                      result={settings}
+                      subject="effort"
+                      retry={retrySettings}
+                      retryId="profile-effort-retry"
+                    >
                       {(value) => (
                         <>
                           <Txt testID="profile-effort-value">

@@ -635,7 +635,12 @@ it("F-040 F-211 F-242 F-361: renders partial reads, opens documents, refreshes a
   }
 });
 
-it("F-043: a mounted profile offers only the shown model's levels, guards old presses and rereads the effort", async () => {
+it.each([true, false])(
+  "F-043: a mounted profile edits advertised effort with catalogue available=%s and preserves the configured account",
+  checkProfileEffort,
+);
+
+async function checkProfileEffort(available: boolean) {
   const { gateway, client, open } = fixture(true);
   const boundModel = "demo/one@demo:work";
   const entry = { model: boundModel, thinkingDefault: "low" };
@@ -647,7 +652,12 @@ it("F-043: a mounted profile offers only the shown model's levels, guards old pr
   gateway.handlers["models.list"] = () => ({
     models: [
       { provider: "other", id: "one", thinkingLevels: ["off"] },
-      { provider: "demo", id: "one", thinkingLevels: [{ id: "low" }, { id: "high" }, "high"] },
+      {
+        provider: "demo",
+        id: "one",
+        available,
+        thinkingLevels: [{ id: "low" }, { id: "high" }, "high"],
+      },
       { provider: "demo", id: "two", thinkingLevels: ["medium"] },
     ],
   });
@@ -725,6 +735,9 @@ it("F-043: a mounted profile offers only the shown model's levels, guards old pr
       includeDetails: true,
     });
     await press(change()[0]!);
+    const before = await client.readProfileSettings(botId, stamp);
+    expect(before.model.text).toBe(boundModel);
+    expect(before.effort.text).toBe("low");
     const reads = gateway.calls("config.get").length;
     // An acknowledged write alone doesn't establish the displayed value.
     gateway.handlers["config.patch"] = () => ({ ok: true });
@@ -746,17 +759,30 @@ it("F-043: a mounted profile offers only the shown model's levels, guards old pr
     expect(gateway.calls("config.get").length).toBeGreaterThan(reads + 1);
     expect(hosts("profile-effort-value")[0]!.props.children).toBe("Low");
     await press(change()[0]!);
-    gateway.handlers["config.patch"] = () => {
-      entry.thinkingDefault = "high";
+    gateway.handlers["config.patch"] = (params) => {
+      const patch = JSON.parse((params as { raw: string }).raw);
+      Object.assign(entry, patch.agents.entries.pip);
       return { ok: true };
     };
+    const patches = gateway.calls("config.patch").length;
+    vi.spyOn(client, "readProfileSettings").mockRejectedValueOnce(new Error("Read timed out."));
     await press(choices()[1]!);
+    expect(hosts("profile-effort-value")).toHaveLength(0);
+    await press(hosts("profile-effort-retry")[0]!);
     expect(hosts("profile-effort-value")[0]!.props.children).toBe("High");
-    expect(entry.model).toBe(boundModel);
+    const after = await client.readProfileSettings(botId, stamp);
+    expect(after.model.text).toBe(boundModel);
+    expect(after.effort.text).toBe("high");
     await act(async () => view!.unmount());
     view = undefined;
     await draw();
     expect(hosts("profile-effort-value")[0]!.props.children).toBe("High");
+    expect(gateway.calls("config.patch").slice(patches)).toEqual([
+      {
+        baseHash: "revision",
+        raw: JSON.stringify({ agents: { entries: { pip: { thinkingDefault: "high" } } } }),
+      },
+    ]);
     // Another admin changed the configured model before this phone's menu caught up.
     await press(change()[0]!);
     entry.model = "demo/two";
@@ -777,13 +803,8 @@ it("F-043: a mounted profile offers only the shown model's levels, guards old pr
     await press(change()[0]!);
     expect(choices().every((n) => !n.props.accessibilityState.checked)).toBe(true);
 
-    for (const details of [
-      { thinkingLevels: [] },
-      { thinkingLevels: ["high"], available: false },
-    ]) {
-      gateway.handlers["models.list"] = () => ({
-        models: [{ provider: "demo", id: "one", ...details }],
-      });
+    for (const models of [[], [{ provider: "demo", id: "one", thinkingLevels: [] }]]) {
+      gateway.handlers["models.list"] = () => ({ models });
       await reopen();
       expect(change()).toHaveLength(0);
     }
@@ -799,4 +820,4 @@ it("F-043: a mounted profile offers only the shown model's levels, guards old pr
     if (view) await act(async () => view!.unmount());
     client.stop();
   }
-});
+}

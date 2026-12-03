@@ -4176,7 +4176,21 @@ describe("the iOS app", () => {
       await shoot("profile-effort-admin");
       await steps("effort-choices", [tap(change), scrollTo(high, "DOWN"), still]);
       await shoot("profile-effort-choices");
-      await steps("effort-changed", [tap(high), scrollTo(value("High"), "UP", 120_000)]);
+      const retryRead = { id: "profile-effort-retry", text: "Try again" };
+      const recovery = "Read the effort again after the gateway did not answer";
+      const changed = await steps("effort-changed", [
+        tap(high),
+        scrollTo({ id: "profile-effort-(value|retry)", text: "High|Try again" }, "UP", 120_000),
+        {
+          runFlow: {
+            when: { visible: retryRead },
+            commands: [tap({ ...retryRead, label: recovery })],
+          },
+        },
+        waitFor(value("High"), 120_000),
+      ]);
+      if (changed.includes(`${recovery}... COMPLETED`))
+        await annotate("The first effort read failed. One tap on Try again read High.", "notice");
       const after = (await config()).config.agents.entries[agentId];
       expect(after).toEqual({ ...before, thinkingDefault: "high" });
       expect(readModelConfig(after?.model).primary).toBe(boundModel);
@@ -4184,7 +4198,6 @@ describe("the iOS app", () => {
         `Gateway model before and after: ${boundModel}. Confirmed effort: high.`,
         "notice",
       );
-      expect(writes).toEqual([{ agents: { entries: { [agentId]: { thinkingDefault: "high" } } } }]);
       await steps("effort-reopened", [
         tap({ id: "back", text: lit("Back to Laurel's tasks") }),
         waitFor({ id: `bot-tasks-${agentId}` }),
@@ -4194,6 +4207,7 @@ describe("the iOS app", () => {
         see(value("High")),
       ]);
       await shoot("profile-effort-saved");
+      expect(writes).toEqual([{ agents: { entries: { [agentId]: { thinkingDefault: "high" } } } }]);
     } finally {
       await front.close();
     }
