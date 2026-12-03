@@ -50,7 +50,6 @@ import {
   opensAtLatest,
 } from "../presentation/conversation-words.ts";
 import {
-  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -124,7 +123,6 @@ import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
 import { RunLine, StopNote, TurnError, type EndingEnv } from "../components/RunEnd.tsx";
 import { ThoughtLine } from "../components/ThoughtLine.tsx";
 import { Button, Txt } from "../components/ui.tsx";
-import { DetailContext } from "../conversation-details.ts";
 import { useGatewayRead, useOpenedOn } from "../gateway-read.ts";
 import { generationOf } from "../host/secrets.ts";
 import { scrubAction } from "../presentation/action-details.ts";
@@ -790,6 +788,7 @@ export function Chat({
   bot,
   task,
   now,
+  showThinking = false,
   onBack,
   onRead,
   autoFocus = false,
@@ -806,6 +805,7 @@ export function Chat({
   bot: Bot;
   task: Task;
   now: number;
+  showThinking?: boolean;
   onBack: () => void;
   /** The task has been read as of what it now shows. */
   onRead: (task: Task) => void;
@@ -902,7 +902,6 @@ export function Chat({
   // The gateway this chat was opened on: Send, Resend and a question card's press go only to it
   // (`sendWait`).
   const opened = useOpenedOn(state.connection);
-  const details = useContext(DetailContext);
   const wait = sendWait(opened, state);
   const modelStore = modelChanges(runtime);
   const receipts = useSyncExternalStore(modelStore.subscribe, modelStore.get);
@@ -1022,7 +1021,7 @@ export function Chat({
         withOutgoing(
           chatRows(task, transcript, bot.name, now, fresh, redact, {
             showThinking:
-              details.thinking &&
+              showThinking &&
               files !== undefined &&
               !elsewhere(files.drawnOn, opened) &&
               !elsewhere(opened, gatewayStamp(state.connection)),

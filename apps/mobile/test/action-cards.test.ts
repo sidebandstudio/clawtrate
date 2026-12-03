@@ -337,12 +337,13 @@ async function draw(
       remove: () => {},
     }),
   } as unknown as Runtime;
-  function Live({ task, state: shape }: Screen) {
+  function Live({ task, state: shape, thinking = false }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
     return createElement(Chat, {
       state: shape ? shape(live) : live,
       bot: BOT,
       task: task ?? TASK,
+      showThinking: thinking,
       now: 0,
       onBack: () => {},
       onRead: () => {},
