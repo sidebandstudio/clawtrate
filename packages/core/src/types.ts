@@ -1,6 +1,7 @@
 // View models the interface renders. Gateway payloads are mapped into these in
 // mapping.ts and runs.ts; nothing outside core needs to know the wire shapes.
 
+import type { HelpState } from "./diagnostics.ts";
 import type { NewBotLine } from "./bot-requests.ts";
 import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { OpenClawUpdateState } from "./openclaw-update.ts";
@@ -252,6 +253,8 @@ export type Task = {
   title: string;
   preview: string | null;
   updatedAt: number | null;
+  /** When the person last interacted with this session, if the gateway reported it. */
+  lastInteractionAt?: number;
   status: TaskStatus;
   unread: boolean;
   /**
@@ -565,6 +568,18 @@ export type Transcript = TaskActivity & {
   error: string | null;
   hasMore: boolean;
   /**
+   * The history shown begins inside a run whose start, the message that began it, was not read
+   * (#1670): the earlier pages it took were more than a read reads, one failed, or what they held
+   * would not fit what a transcript keeps. Present and true only then.
+   */
+  startsInRun?: true;
+  /**
+   * The task has history before what is shown that this conversation keeps no more of (#1670):
+   * the page before it, with the start of the run it begins in, would pass what a transcript keeps
+   * or what a read reads. Present and true only then.
+   */
+  earlierLimit?: true;
+  /**
    * Text of the task's active run, before it lands in history. Derived from
    * `runs`; kept for views that only draw one streaming bubble.
    */
@@ -728,6 +743,11 @@ export type ClawtrateState = {
    */
   setup?: SetupState;
   /**
+   * Get help with no model (`diagnostics.ts`, #1649): the checks of the connection, the gateway
+   * and this computer, and the one repair, while the panel is open; absent or null otherwise.
+   */
+  help?: HelpState | null;
+  /**
    * The bots' check-ins (`check-ins.ts`): their heartbeat jobs, the scheduler,
    * their own settings and the save under way. Absent until a screen reads them
    * (`refreshCheckIns`).
@@ -838,6 +858,12 @@ export type NameRecordChange = {
   file: string;
   /** When the bot list confirmed the rename; a claim without it never landed, as far as known. */
   done?: number;
+  /**
+   * How far a rename that writes its file and its settings apart got (`bot-name-write.ts`):
+   * `file` until its file is known to name it, `settings` from then on. Absent in a change an
+   * earlier build made with one request, whose bot list alone says whether it landed.
+   */
+  step?: "file" | "settings";
   /** When Undo put the name back, from any device. */
   undone?: number;
 };
@@ -941,6 +967,6 @@ export const initialState: ClawtrateState = {
   routines: initialRoutinesState,
   retention: { estimated: 0, bound: 0, near: false },
   sidebar: { status: "unknown", prefs: null },
-  computer: { plugin: null, control: [], panes: {} },
+  computer: { plugin: null, native: null, takeable: null, control: [], panes: {} },
   usage: initialUsage,
 };

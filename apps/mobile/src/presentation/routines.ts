@@ -119,7 +119,7 @@ export function sameRoutineConnection(drawn: ShownStamp, state: ClawtrateState) 
 }
 
 /** The scope and list version are checked again by core when the command arrives. */
-export function routineToggle(state: ClawtrateState, routine: Routine) {
+export function routineActionTarget(state: ClawtrateState, routine: Routine) {
   const stamp = gatewayStamp(state.connection);
   if (
     state.connection.status !== "connected" ||
@@ -138,17 +138,9 @@ export function routineToggle(state: ClawtrateState, routine: Routine) {
   };
 }
 
-export async function toggleRoutine(
-  target: NonNullable<ReturnType<typeof routineToggle>>,
-  enabled: boolean,
-  getState: () => ClawtrateState,
-  send: Send,
-  redraw: (enabled: boolean | null, note: string | null) => void,
-  rereadBot: (() => void) | undefined,
-  redact: (text: string) => string,
-) {
-  const here = () => sameRoutineConnection(target.drawn, getState());
-  const state = getState();
+export type RoutineActionTarget = NonNullable<ReturnType<typeof routineActionTarget>>;
+
+export function canActOnRoutine(target: RoutineActionTarget, state: ClawtrateState) {
   const { routines } = state;
   const latest = routines.routines.find((routine) => routine.id === target.id);
   // Outside the retained list, only the bot's read at the current revision proves ownership.
@@ -156,13 +148,25 @@ export async function toggleRoutine(
     routines.omitted > 0
       ? target.scopedRevision === routines.revision && (!latest || latest.botId === target.botId)
       : latest?.botId === target.botId;
-  if (
-    !sameRoutineConnection(target.drawn, state) ||
-    !state.connection.canAdmin ||
-    routines.listedOn !== target.listedOn ||
-    !owned
-  )
-    return;
+  return (
+    sameRoutineConnection(target.drawn, state) &&
+    state.connection.canAdmin &&
+    routines.status === "loaded" &&
+    routines.listedOn === target.listedOn &&
+    owned
+  );
+}
+
+export async function toggleRoutine(
+  target: RoutineActionTarget,
+  enabled: boolean,
+  getState: () => ClawtrateState,
+  send: Send,
+  redraw: (enabled: boolean | null, note: string | null) => void,
+  rereadBot: (() => void) | undefined,
+  redact: (text: string) => string,
+) {
+  if (!canActOnRoutine(target, getState())) return;
   redraw(enabled, null);
   let result: RoutineWrite;
   try {
@@ -178,7 +182,7 @@ export async function toggleRoutine(
   }
   const note = switchNote(enabled ? "resume" : "pause", result);
   redraw(null, note === null ? null : redact(note));
-  if (!here()) return;
+  if (!sameRoutineConnection(target.drawn, getState())) return;
   // Core checks a lost cron.update reply against cron.get. Reload the list too, including
   // if it answered with a job that did not show the change or this bot's list was capped.
   if (result.status === "unknown") void send({ type: "refreshRoutines" }).catch(() => {});

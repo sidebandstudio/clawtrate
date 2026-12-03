@@ -11,4 +11,5 @@
   - alert:
     - paragraph: This changed since you looked. Look again.
   - button "Look again"
+  - button "Get help"
   - paragraph: Setting up OpenClaw

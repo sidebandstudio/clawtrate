@@ -96,6 +96,7 @@ describe("a held bot's choices and the sheet", () => {
       "new",
       "profile",
       "pin",
+      "section",
       "hide",
     ]);
     expect(botActions({ writes: true, editable: true, pinned: true, hidden: false })).toEqual([
@@ -158,7 +159,7 @@ describe("a held bot's choices and the sheet", () => {
   });
 
   it("F-244 F-399: a swiped row has Pin or Unpin, and Hide", () => {
-    expect(swipeActions(["new", "pin", "hide"])).toEqual(["pin", "hide"]);
+    expect(swipeActions(["new", "pin", "section", "hide"])).toEqual(["pin", "hide"]);
     expect(swipeActions(["new", "unpin", "hide"])).toEqual(["unpin", "hide"]);
     expect(swipeActions(["new", "profile"])).toEqual([]);
   });

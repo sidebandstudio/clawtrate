@@ -18,6 +18,7 @@ import {
   type PointerEvent,
 } from "react";
 import { copyText } from "../clipboard.ts";
+import { htmlTable } from "../rich-copy.ts";
 import { ArrowDownIcon, ArrowUpIcon, CopyIcon, SearchIcon } from "../icons.tsx";
 import { Menu, type MenuEntry } from "../Menu.tsx";
 import type { Table } from "./table.ts";
@@ -232,15 +233,25 @@ export function TableView({
     setSaid(next ? `${rangeWords(next)} selected` : "");
   };
 
-  const write = async (copied: string, done: string) => {
-    const result = await copyText(copied);
+  const write = async (copied: string, done: string, html?: string | null) => {
+    const result = await copyText(copied, html);
     setSaid(result === "copied" ? done : "Couldn't copy.");
   };
   const copyRange = () => {
     if (!range) return;
     const { top, bottom, left, right } = rectOf(range);
     if (tooManyCells(bottom - top + 1, right - left + 1)) return setSaid(TOO_MANY_CELLS);
-    void write(rangeText(shownRows, range), `Copied ${rangeWords(range)}`);
+    // Beside the tab-separated text, the same cells as a table, so they paste as one.
+    void write(
+      rangeText(shownRows, range),
+      `Copied ${rangeWords(range)}`,
+      htmlTable(
+        null,
+        shownRows
+          .slice(top, bottom + 1)
+          .map((row) => Array.from({ length: right - left + 1 }, (_, at) => row[left + at] ?? "")),
+      ),
+    );
   };
   // "Ask about this" (#1370): the selected cells as a passage above the message field, where the
   // reader offers it.
@@ -268,7 +279,11 @@ export function TableView({
   };
   const copyMarkdown = () => {
     if (tooManyCells(shownRows.length + 1, width)) return setSaid(TOO_MANY_CELLS);
-    void write(markdownTable(head, shownRows), "Copied as Markdown table");
+    void write(
+      markdownTable(head, shownRows),
+      "Copied as Markdown table",
+      htmlTable(head, shownRows),
+    );
   };
   const copyCsv = () => {
     if (text !== null) void write(text, "Copied as CSV");

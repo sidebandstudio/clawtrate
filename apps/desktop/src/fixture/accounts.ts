@@ -24,6 +24,8 @@
 //   saved=1                   a sign-in that ended uncleanly left an account behind
 //   kept=1                    the gateway has no main bot with a shared store
 //   create=failed|slow|checking|partial|account-model   how New bot's Create goes
+//   create=pending   the gateway refuses the bot: one of the same id is still being removed
+//                    (#1648); Finish removing ends it, and Create then makes the bot
 //   finish=release|release-failed   New bot's Finish answers, or is refused, on releaseFinish()
 //   admin=grant               a request for admin access is approved after a moment, or on
 //                             release if a test holds answers
@@ -1280,6 +1282,9 @@ let signIns = 0;
  * The account commands, answered on the fixture's state. Returns undefined
  * for a command that is not one of them.
  */
+/** New bot's `create=pending`: whether Finish removing has ended the earlier bot's removal. */
+let pendingFinished = false;
+
 export function accountCommand(
   command: BridgeCommand,
   get: () => ClawtrateState,
@@ -1821,6 +1826,29 @@ export function accountCommand(
             else resolve({ botId: "made-elsewhere", missing: [] });
             return;
           }
+          // The first Create only: Finish removing ends the removal, and the next one makes it.
+          if (params.create === "pending" && !pendingFinished) {
+            const pending = name
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, "-")
+              .replace(/^-|-$/g, "");
+            put((a) =>
+              a.creation
+                ? {
+                    ...a,
+                    creation: {
+                      ...a.creation,
+                      status: "failed",
+                      error: `agent "${pending}" deletion cleanup is still pending`,
+                      uncertain: false,
+                      pendingRemoval: pending,
+                    },
+                  }
+                : a,
+            );
+            reject(new Error(`agent "${pending}" deletion cleanup is still pending`));
+            return;
+          }
           if (
             check ||
             params.create === "failed" ||
@@ -1944,6 +1972,15 @@ export function accountCommand(
         };
         fixture.releaseFinish = release;
       });
+    }
+    case "finishBotDelete": {
+      if (params.create !== "pending") return undefined;
+      return new Promise((resolve) =>
+        later(400, () => {
+          pendingFinished = true;
+          resolve({ kind: "finished", nothingLeft: false });
+        }),
+      );
     }
     case "dismissBotCreation":
       put((a) => ({ ...a, creation: null }));

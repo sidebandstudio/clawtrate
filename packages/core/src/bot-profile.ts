@@ -18,8 +18,10 @@ export function profileSettings(answer: unknown, botId: string) {
   const agents = asRecord(asRecord(config)?.agents);
   const bot = asRecord(asRecord(agents?.entries)?.[botId]);
   const defaults = readModelDefaults(config);
+  const ownModel = readModelConfig(bot?.model).primary;
   return {
-    model: profileText(readModelConfig(bot?.model).primary ?? defaults.primary ?? "", 512),
+    model: profileText(ownModel ?? defaults.primary ?? "", 512),
+    hasOwnModel: ownModel !== null,
     effort: profileText(
       str(bot?.thinkingDefault) ?? str(bot?.reasoningDefault) ?? defaults.thinking ?? "",
       128,

@@ -28,7 +28,9 @@ export * from "./pictures.ts";
 export * from "./chat-files.ts";
 export * from "./handed-files.ts";
 export * from "./bot-names.ts";
+export * from "./diagnostics.ts";
 export * from "./bot-label.ts";
+export * from "./bot-picture.ts";
 export * from "./instructions.ts";
 export * from "./bot-job.ts";
 export * from "./bot-requests.ts";
@@ -41,6 +43,7 @@ export * from "./routines.ts";
 export * from "./search.ts";
 export {
   AdminNeededError,
+  PictureSaveRefused,
   isActive as isSignInActive,
   type CreateBotInput,
   type CreatedBot,
@@ -147,4 +150,6 @@ export * from "./start-tasks.ts";
 export * from "./guides.ts";
 export * from "./guide-text.ts";
 export * from "./gateway-version.ts";
+export * from "./nothing-new.ts";
 export * from "./notifications.ts";
+export * from "./t3-code.ts";
