@@ -10524,7 +10524,7 @@ export class ClawtrateClient {
    * `agents.delete` for it, on the gateway the delete was asked on, while the gateway lists no bot
    * under its id (`finishBotDelete`). One at a time per gateway and bot, with the delete itself.
    */
-  async finishBotDelete(request: FinishRequest): Promise<BotDeleteOutcome> {
+  async finishBotDelete(request: Omit<FinishRequest, "finish">): Promise<BotDeleteOutcome> {
     const notSent = (message: string): BotDeleteOutcome => ({ kind: "not-sent", message });
     if (
       jsonTextLength(request.botId) > MAX_ID_CHARS ||
@@ -10878,7 +10878,8 @@ export class ClawtrateClient {
         );
         if (runs.length > 0)
           await Promise.all(
-            runs.map((run) => this.stopRun(key, run.id, { everyRun: true, bound })),
+            // The bot's own runs only: a run its messages started for another bot is that bot's.
+            runs.map((run) => this.stopRun(key, run.id, { everyRun: true, taskOnly: true, bound })),
           );
         else await link.request("chat.abort", { sessionKey: key });
       }),

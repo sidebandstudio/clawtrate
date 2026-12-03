@@ -2184,3 +2184,83 @@ describe("#1648: the bot's work ends before it is deleted", () => {
     client.stop();
   });
 });
+
+describe("#1648: a delete stops only the deleted bot's own work", () => {
+  it("a run Pip's task started for Marlow is not stopped when Pip is deleted", async () => {
+    const opened = await adminClient();
+    const { client, fake, gateway, transcript } = opened;
+    const MARLOW = "agent:marlow:main";
+    // Pip's run has messaged Marlow, whose run it started is going.
+    gateway.emit("agent", agentEvent("run-s", 1, "lifecycle", { phase: "start" }, PIP_TASK));
+    gateway.emit(
+      "agent",
+      agentEvent(
+        "run-s",
+        2,
+        "tool",
+        {
+          phase: "result",
+          name: "sessions_send",
+          toolCallId: "c0",
+          isError: false,
+          result: {
+            content: [{ type: "text", text: "{}" }],
+            details: { runId: "run-r", sessionKey: MARLOW, status: "accepted" },
+          },
+        },
+        PIP_TASK,
+      ),
+    );
+    gateway.emit("agent", agentEvent("run-r", 1, "lifecycle", { phase: "start" }, MARLOW));
+    await until(() => transcript().linkedRuns["run-r"]?.state === "running");
+    let running = true;
+    fake.handlers["sessions.list"] = (params) =>
+      (params as Json).agentId === "pip"
+        ? {
+            sessions: [
+              {
+                key: PIP_TASK,
+                agentId: "pip",
+                hasActiveRun: running,
+                status: running ? "running" : "done",
+              },
+            ],
+            hasMore: false,
+          }
+        : { sessions: [], hasMore: false };
+    fake.handlers["chat.abort"] = (params) => {
+      if ((params as Json).sessionKey === PIP_TASK) {
+        running = false;
+        setTimeout(
+          () =>
+            gateway.emit(
+              "agent",
+              agentEvent(
+                "run-s",
+                3,
+                "lifecycle",
+                { phase: "end", status: "cancelled", aborted: true },
+                PIP_TASK,
+              ),
+            ),
+          0,
+        );
+      }
+      return { ok: true, aborted: true, runIds: [] };
+    };
+    const read = await client.readBotDelete("pip");
+    const outcome = await client.deleteBot({
+      botId: "pip",
+      stamp: read.stamp,
+      deleteFiles: false,
+      reviewed: reviewOf(read),
+      typed: "Pip",
+    });
+    expect(outcome).toMatchObject({ kind: "answered" });
+    await sleep(60);
+    const aborts = fake.calls("chat.abort") as Json[];
+    expect(aborts.some((each) => each.sessionKey === PIP_TASK)).toBe(true);
+    expect(aborts.filter((each) => each.sessionKey === MARLOW)).toEqual([]);
+    client.stop();
+  });
+});
