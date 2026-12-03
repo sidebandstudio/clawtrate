@@ -1098,10 +1098,11 @@ describe.each(VERSIONS)("on OpenClaw %s", (version) => {
 
     it("Take it off never deletes hook settings it didn't read under the hash it sends", async () => {
       const g = at(version, "off");
-      // The owner sets the plugin's hooks after Clawtrate's check of the entry.
+      // The owner sets the plugin's hooks after Clawtrate's read of the entry, as its patch is on
+      // its way (#1401, 12): the patch arrives under the hash of a config that is no longer there.
       g.hooks.push({
-        method: "config.get",
-        nth: 3,
+        method: "config.patch",
+        nth: 1,
         before: (gw) => {
           gw.entry = {
             enabled: false,
@@ -1116,6 +1117,8 @@ describe.each(VERSIONS)("on OpenClaw %s", (version) => {
         allowPromptInjection: false,
       });
       expect(outcome).toMatchObject({ stop: "owner-settings" });
+      // The one patch sent was refused as stale, and none was sent again over the owner's.
+      expect(g.calls.filter((c) => c.method === "config.patch")).toHaveLength(1);
     });
 
     it("Take it off waits while a run goes, and stops with its record kept", async () => {
