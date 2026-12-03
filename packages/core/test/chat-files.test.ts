@@ -13,7 +13,12 @@ import { isTooLargeToSave, MAX_CHAT_FILE_BYTES } from "../src/chat-files.ts";
 import { ClawtrateClient, CONNECTION_CHANGED, FILE_FROM_ANOTHER_GATEWAY } from "../src/client.ts";
 import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
 import type { HttpFetch, HttpResponseLike } from "../src/host.ts";
-import { cleanFileName, mapHistory, MAX_FILE_NAME_BYTES } from "../src/mapping.ts";
+import {
+  cleanFileName,
+  mapHistory,
+  MAX_FILE_NAME_BYTES,
+  MAX_RAW_FILE_NAME_CHARS,
+} from "../src/mapping.ts";
 import { READ_SCOPES } from "../src/scopes.ts";
 import { enforceState } from "../src/state-bounds.ts";
 import type { Transcript } from "../src/types.ts";
@@ -82,13 +87,16 @@ const ATTACHED = [
 
 describe("F-115: a file a bot attaches, in history", () => {
   it("F-115: each attachment block is a file of the message that carried it, in its order, with the gateway's name, type and size, and its address is never kept", () => {
-    const turn = mapHistory(run(ATTACHED)).at(-1)!;
+    const rows = run(ATTACHED);
+    const sentAt = 1_784_000_000_000;
+    const turn = mapHistory([...rows.slice(0, -1), { ...rows.at(-1), timestamp: sentAt }]).at(-1)!;
     expect(turn.files).toEqual([
       {
         artifactId: PDF,
         name: "reviews-draft.pdf",
         mimeType: "application/pdf",
         sizeBytes: 861,
+        sentAt,
         messageId: ROW,
       },
       {
@@ -96,6 +104,7 @@ describe("F-115: a file a bot attaches, in history", () => {
         name: "reviews.txt",
         mimeType: "text/plain",
         sizeBytes: 55,
+        sentAt,
         messageId: ROW,
       },
     ]);
@@ -323,6 +332,153 @@ describe("F-115: the name shown and offered for saving", () => {
     expect(cleanFileName("folder/")).toBe("File");
   });
 
+  // A user part, built here so the source holds no address: made-up words only.
+  const userPart = `${["someone", "made-up-word"].join(":")}${"@"}`;
+
+  it("F-115: a name shaped like a link gives its last path segment only: its query, fragment and user part never reach the name", () => {
+    expect(cleanFileName("https://files.example/reports/report.pdf?key=made-up-word")).toBe(
+      "report.pdf",
+    );
+    expect(cleanFileName("https://files.example/reports/report.pdf#page-two")).toBe("report.pdf");
+    expect(cleanFileName(`https://${userPart}files.example/report.pdf`)).toBe("report.pdf");
+    expect(cleanFileName(`https://${userPart}files.example/a/report.pdf?key=word#page`)).toBe(
+      "report.pdf",
+    );
+    // A query that holds a path of its own is still the query.
+    expect(cleanFileName("https://files.example/report.pdf?next=/a/b/c.txt")).toBe("report.pdf");
+    // Any scheme, or none but the slashes; and a hidden character can't hide the start.
+    expect(cleanFileName("s3://bucket/runs/notes.txt?sig=made-up-word")).toBe("notes.txt");
+    expect(cleanFileName("//files.example/notes.txt?key=word")).toBe("notes.txt");
+    expect(cleanFileName("\u200Bhttps://files.example/notes.txt?key=word")).toBe("notes.txt");
+    // Decoded where that names no folder.
+    expect(cleanFileName("https://files.example/trail%20report.pdf")).toBe("trail report.pdf");
+    expect(cleanFileName("https://files.example/a%2Fb.pdf")).toBe("a%2Fb.pdf");
+    expect(cleanFileName("https://files.example/bad%E0.pdf")).toBe("bad%E0.pdf");
+  });
+
+  it("F-115: an encoded ? or # in a file's own name is its name, never a query's start", () => {
+    expect(cleanFileName("https://files.example/what%3F.pdf?key=word")).toBe("what?.pdf");
+    expect(cleanFileName("https://files.example/item%231.txt#top")).toBe("item#1.txt");
+  });
+
+  it("F-115: a link with no path names no file: never its host or its user part", () => {
+    expect(cleanFileName(`https://${userPart}files.example`)).toBe("File");
+    expect(cleanFileName(`https://${userPart}files.example?key=word`)).toBe("File");
+    expect(cleanFileName("https://files.example/")).toBe("File");
+  });
+
+  it("F-115: every separator form a link parser accepts is read as a link: backslashes and odd runs of slashes bring no query, fragment or user part", () => {
+    expect(cleanFileName("https:\\\\files.example\\a.pdf?key=word")).toBe("a.pdf");
+    expect(cleanFileName("https:\\\\files.example/a.pdf?key=word")).toBe("a.pdf");
+    expect(cleanFileName("https:/files.example/a.pdf#page")).toBe("a.pdf");
+    // A backslash inside the path is a folder separator too.
+    expect(cleanFileName("https://files.example/folder\\report.pdf")).toBe("report.pdf");
+    expect(cleanFileName(`https:///${userPart}files.example/a.pdf`)).toBe("a.pdf");
+    expect(cleanFileName(`https:///${userPart}files.example`)).toBe("File");
+    expect(cleanFileName("///files.example/notes.txt#top")).toBe("notes.txt");
+  });
+
+  it("F-115: a link inside a link's path never names the file with its host or its user part", () => {
+    // The inner link's own file is still the last segment.
+    expect(cleanFileName("https://outer.example/go/https://inner.example/plan.pdf?key=word")).toBe(
+      "plan.pdf",
+    );
+    // An inner host, or a user part before one, as the last segment is no name.
+    expect(cleanFileName(`https://outer.example/go/${userPart}inner.example`)).toBe("File");
+    expect(cleanFileName("https://outer.example/go/https:")).toBe("https:");
+    // The last segment an encoded link: its own file name, never its host or user part.
+    const inner = encodeURIComponent(`https://${userPart}inner.example/plan.pdf`);
+    expect(cleanFileName(`https://outer.example/go/${inner}`)).toBe("plan.pdf");
+    expect(cleanFileName(`https://outer.example/go/${encodeURIComponent("//inner.example")}`)).toBe(
+      "File",
+    );
+  });
+
+  it("F-115: a Windows network path is a path: its last segment as it is, with no link reading and no decoding", () => {
+    expect(cleanFileName("\\\\server\\share\\budget#final.pdf")).toBe("budget#final.pdf");
+    expect(cleanFileName("\\\\server\\share\\notes%20draft.txt")).toBe("notes%20draft.txt");
+    expect(cleanFileName("\\\\server\\share/what?.txt")).toBe("what?.txt");
+  });
+
+  it("F-115: punctuation in a link's encoded file name never makes it File", () => {
+    const name = ["Report: drafts ", " 2x.pdf"].join("@");
+    expect(cleanFileName(`https://files.example/${encodeURIComponent(name)}`)).toBe(name);
+    expect(cleanFileName("https://files.example/Report%3A%20drafts.pdf")).toBe(
+      "Report: drafts.pdf",
+    );
+  });
+
+  it("F-115: an embedded link with no file name of its own gives File, never the inner host", () => {
+    expect(cleanFileName("https://outer.example/go/https://inner.example")).toBe("File");
+    expect(cleanFileName("https://outer.example/go/https:/inner.example")).toBe("File");
+    expect(cleanFileName("https://outer.example/go/https%3A%2Finner.example")).toBe("File");
+    expect(cleanFileName("https://outer.example/go/https%3A%2F%2Finner.example")).toBe("File");
+  });
+
+  it("F-115: a recognised scheme is read as a link whatever its slashes, in any letter case", () => {
+    expect(cleanFileName("https:files.example/a.pdf?t=word")).toBe("a.pdf");
+    expect(cleanFileName("HTTPS:files.example/a.pdf?t=word")).toBe("a.pdf");
+    expect(cleanFileName("File:///notes/a.txt#top")).toBe("a.txt");
+  });
+
+  it("F-115: every ordinary name the rule lists reads as it did before: a plain name, a drive path and a network path keep every character", () => {
+    const at = ["a", "b.pdf"].join("@");
+    // What these gave before link-shaped names were read: their last segment, as it is.
+    const table: Array<[string, string]> = [
+      ["what? notes.txt", "what? notes.txt"],
+      ["item #1.txt", "item #1.txt"],
+      ["notes: draft.txt", "notes: draft.txt"],
+      [at, at],
+      ["trail%20report.pdf", "trail%20report.pdf"],
+      ["folder/plan?v2.md", "plan?v2.md"],
+      ["C:\\notes\\plan.txt", "plan.txt"],
+      ["C:/notes/plan.txt", "plan.txt"],
+      ["C:plan.txt", "C:plan.txt"],
+      ["\\\\server\\share\\budget#final.pdf", "budget#final.pdf"],
+      ["notes on https.txt", "notes on https.txt"],
+      ["s3 bucket: notes.txt", "s3 bucket: notes.txt"],
+    ];
+    for (const [name, before] of table) expect(cleanFileName(name), name).toBe(before);
+  });
+
+  it(`F-115: a name is read from its first ${MAX_RAW_FILE_NAME_CHARS} characters, and reading a very long one takes no time`, () => {
+    expect(MAX_RAW_FILE_NAME_CHARS).toBe(8_192);
+    // A link longer than the bound is cut, then read: its query past the bound is never there.
+    const long = `https://files.example/${"a".repeat(MAX_RAW_FILE_NAME_CHARS)}.pdf?key=word`;
+    const cut = cleanFileName(long);
+    expect(cut).toMatch(/^a+…$/);
+    expect(cut).not.toContain("?");
+    // Made to make a pattern scan the same text again and again: it returns at once.
+    for (const crafted of [
+      `https://files.example/${":".repeat(300_000)}`,
+      `https://files.example/${"a:".repeat(150_000)}x`,
+      `${":".repeat(300_000)}@`,
+      `//${"/".repeat(300_000)}`,
+    ]) {
+      const started = Date.now();
+      cleanFileName(crafted);
+      expect(Date.now() - started).toBeLessThan(50);
+    }
+  });
+
+  it("F-115: a drive path and a name with a colon are not links, and keep their names", () => {
+    expect(cleanFileName("C:\\notes\\plan.txt")).toBe("plan.txt");
+    expect(cleanFileName("C:/notes/plan.txt")).toBe("plan.txt");
+    expect(cleanFileName("notes: draft.txt")).toBe("notes: draft.txt");
+    // An at sign in a file's own name is its punctuation (built so the source holds no address).
+    const atName = ["a", "b.pdf"].join("@");
+    expect(cleanFileName(atName)).toBe(atName);
+    expect(cleanFileName("https://files.example/a%40b.pdf")).toBe(atName);
+  });
+
+  it("F-115: a plain file name that holds a ? or # keeps it", () => {
+    expect(cleanFileName("what? notes.txt")).toBe("what? notes.txt");
+    expect(cleanFileName("item #1.txt")).toBe("item #1.txt");
+    expect(cleanFileName("folder/plan?v2.md")).toBe("plan?v2.md");
+    // A name that only mentions a scheme is not shaped like a link.
+    expect(cleanFileName("notes on https.txt")).toBe("notes on https.txt");
+  });
+
   it(`F-115: a long name is cut to ${MAX_FILE_NAME_BYTES} UTF-8 bytes between characters, with its extension kept`, () => {
     const bytes = utf8Length;
     const cut = cleanFileName(`${"a".repeat(400)}.pdf`);
@@ -471,6 +627,70 @@ describe("F-115: a file a bot attaches, read", () => {
       message: "The gateway refused this file's download ticket.",
     });
     refused.client.stop();
+  });
+
+  it("F-307: a file the gateway lists without its content, or at an address somewhere else, is never fetched and says which", async () => {
+    const fetched: string[] = [];
+    const fetch: HttpFetch = async (url) => {
+      fetched.push(url);
+      return response(200, {}, BYTES);
+    };
+    const unsupported = await open(fetch, () => {
+      throw new Error("artifact_download_unsupported");
+    });
+    expect(await unsupported.client.readChatFile(KEY, PDF)).toEqual({
+      status: "unsupported",
+      message: "The gateway lists this file, but not its content.",
+    });
+    unsupported.client.stop();
+    const away = "https://help.library.example/files/lending-faq.pdf?x=1";
+    const elsewhere = await open(fetch, () => ({ url: away }));
+    expect(await elsewhere.client.readChatFile(KEY, PDF)).toEqual({
+      status: "elsewhere",
+      url: away,
+      host: "help.library.example",
+      message: "This file is at help.library.example, outside the gateway.",
+    });
+    elsewhere.client.stop();
+    // The gateway's own origin, or a scheme that isn't the web's, is not "somewhere else".
+    for (const url of [
+      `http://${new URL(URL_A).host}/files/lending-faq.pdf`,
+      "file:///etc/hosts",
+      "javascript:alert(1)",
+    ]) {
+      const own = await open(fetch, () => ({ url }));
+      expect(await own.client.readChatFile(KEY, PDF)).toEqual({
+        status: "failed",
+        message: "The gateway didn't give a download for this file.",
+      });
+      own.client.stop();
+    }
+    expect(fetched).toEqual([]);
+  });
+
+  it("F-307: an address elsewhere that carries a user name or a password is never passed on: only its host is", async () => {
+    const fetched: string[] = [];
+    const fetch: HttpFetch = async (url) => {
+      fetched.push(url);
+      return response(200, {}, BYTES);
+    };
+    // The sign-in and the host joined here, so no line of this file reads as an address of mail.
+    const at = (signIn: string) =>
+      `https://${signIn}${"@"}help.library.example/files/lending-faq.pdf`;
+    for (const away of [at("reader:s3cret"), at("reader"), at(":s3cret")]) {
+      const elsewhere = await open(fetch, () => ({ url: away }));
+      const read = await elsewhere.client.readChatFile(KEY, PDF);
+      expect(read).toEqual({
+        status: "elsewhere",
+        url: null,
+        host: "help.library.example",
+        message: "This file is at help.library.example, outside the gateway.",
+      });
+      expect(JSON.stringify(read)).not.toContain("s3cret");
+      expect(JSON.stringify(read)).not.toContain("reader");
+      elsewhere.client.stop();
+    }
+    expect(fetched).toEqual([]);
   });
 
   it("F-115: the bridge takes a file read only with a task key, an id and the stamp of the gateway that drew it", () => {

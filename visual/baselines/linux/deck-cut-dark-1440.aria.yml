@@ -1,0 +1,1128 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - list "Otto's tasks":
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+        - listitem:
+          - button "Disk almost full on the media box"
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+        - listitem:
+          - button "Certificate renewal warning"
+        - listitem:
+          - button "Router firmware"
+        - listitem:
+          - button "Printer offline again"
+        - listitem:
+          - button "Show all 14"
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Both reviews are in this two-page draft.
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
+    - button "Save reviews-draft.pdf": Save
+    - status
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
+    - button "Save reviews.txt": Save
+    - status
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
+    - status: "Too large to save here: Clawtrate saves files up to 5 MB."
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
+    - button "Save voice-note.wav": Save
+    - status
+    - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
+    - status: The gateway didn't hand this file over, so it can't be saved.
+    - toolbar "Message actions":
+      - button "More"
+    - group: Worked 1 action
+    - paragraph: And the route as a spreadsheet?
+    - toolbar "Message actions":
+      - button "More"
+    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+    - button "Save route.csv": Save
+    - status
+    - paragraph: Send the crew talk, the repairs report, the rota briefing, the launch deck, the readings and the old slides.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Here they are.
+    - button "crew-talk.pptx, Presentation, 17 KB. Open in the Work pane.": crew-talk.pptx Presentation · 17 KB
+    - button "Save crew-talk.pptx": Save
+    - status
+    - button "repairs-report.pptx, Presentation, 186 KB. Open in the Work pane.": repairs-report.pptx Presentation · 186 KB
+    - button "Save repairs-report.pptx": Save
+    - status
+    - button "rota-briefing.pptx, Presentation, 15 KB. Open in the Work pane.": rota-briefing.pptx Presentation · 15 KB
+    - button "Save rota-briefing.pptx": Save
+    - status
+    - button "volunteers-launch.pptx, Presentation, 183 KB. Open in the Work pane.": volunteers-launch.pptx Presentation · 183 KB
+    - button "Save volunteers-launch.pptx": Save
+    - status
+    - button "gauge-readings.pptx, Presentation, 338 KB. Open in the Work pane.": gauge-readings.pptx Presentation · 338 KB
+    - button "Save gauge-readings.pptx": Save
+    - status
+    - button "old-slides.pptx, Presentation, 36 B. Open in the Work pane.": old-slides.pptx Presentation · 36 B
+    - button "Save old-slides.pptx": Save
+    - status
+    - toolbar "Message actions":
+      - button "More"
+    - status
+  - region "Access":
+    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
+  - status
+- complementary "Work":
+  - separator "Work pane width"
+  - button "Close work panel"
+  - heading "Otto" [level=2]
+  - button "About changing Otto's name"
+  - paragraph: home server operations
+  - tablist "Work":
+    - tab "Details"
+    - tab "Files" [selected]
+    - tab "Computer"
+    - tab "Settings"
+  - tabpanel "Files":
+    - button "Back to this task's files"
+    - heading "gauge-readings.pptx" [level=3]
+    - button "About gauge-readings.pptx"
+    - button "Slides"
+    - textbox "Go to slide": "1"
+    - text: of 200
+    - button "Find in this file"
+    - button "Download gauge-readings.pptx"
+    - button "Show in the whole window"
+    - paragraph:
+      - button "Show in chat"
+    - button "Previous file"
+    - text: File 9 of 10
+    - button "Next file"
+    - paragraph: This preview shows the first 200 of 210 slides; Download gives the whole file.
+    - list "gauge-readings.pptx, 210 slides":
+      - listitem:
+        - group "Slide 1 of 210":
+          - paragraph:
+            - strong: Reading 1
+          - paragraph: • The gauge read 1 cm.
+      - listitem:
+        - group "Slide 2 of 210":
+          - paragraph:
+            - strong: Reading 2
+          - paragraph: • The gauge read 2 cm.
+      - listitem:
+        - group "Slide 3 of 210":
+          - paragraph:
+            - strong: Reading 3
+          - paragraph: • The gauge read 3 cm.
+      - listitem:
+        - group "Slide 4 of 210":
+          - paragraph:
+            - strong: Reading 4
+          - paragraph: • The gauge read 4 cm.
+      - listitem:
+        - group "Slide 5 of 210":
+          - paragraph:
+            - strong: Reading 5
+          - paragraph: • The gauge read 5 cm.
+      - listitem:
+        - group "Slide 6 of 210":
+          - paragraph:
+            - strong: Reading 6
+          - paragraph: • The gauge read 6 cm.
+      - listitem:
+        - group "Slide 7 of 210":
+          - paragraph:
+            - strong: Reading 7
+          - paragraph: • The gauge read 7 cm.
+      - listitem:
+        - group "Slide 8 of 210":
+          - paragraph:
+            - strong: Reading 8
+          - paragraph: • The gauge read 8 cm.
+      - listitem:
+        - group "Slide 9 of 210":
+          - paragraph:
+            - strong: Reading 9
+          - paragraph: • The gauge read 9 cm.
+      - listitem:
+        - group "Slide 10 of 210":
+          - paragraph:
+            - strong: Reading 10
+          - paragraph: • The gauge read 1 cm.
+      - listitem:
+        - group "Slide 11 of 210":
+          - paragraph:
+            - strong: Reading 11
+          - paragraph: • The gauge read 2 cm.
+      - listitem:
+        - group "Slide 12 of 210":
+          - paragraph:
+            - strong: Reading 12
+          - paragraph: • The gauge read 3 cm.
+      - listitem:
+        - group "Slide 13 of 210":
+          - paragraph:
+            - strong: Reading 13
+          - paragraph: • The gauge read 4 cm.
+      - listitem:
+        - group "Slide 14 of 210":
+          - paragraph:
+            - strong: Reading 14
+          - paragraph: • The gauge read 5 cm.
+      - listitem:
+        - group "Slide 15 of 210":
+          - paragraph:
+            - strong: Reading 15
+          - paragraph: • The gauge read 6 cm.
+      - listitem:
+        - group "Slide 16 of 210":
+          - paragraph:
+            - strong: Reading 16
+          - paragraph: • The gauge read 7 cm.
+      - listitem:
+        - group "Slide 17 of 210":
+          - paragraph:
+            - strong: Reading 17
+          - paragraph: • The gauge read 8 cm.
+      - listitem:
+        - group "Slide 18 of 210":
+          - paragraph:
+            - strong: Reading 18
+          - paragraph: • The gauge read 9 cm.
+      - listitem:
+        - group "Slide 19 of 210":
+          - paragraph:
+            - strong: Reading 19
+          - paragraph: • The gauge read 1 cm.
+      - listitem:
+        - group "Slide 20 of 210":
+          - paragraph:
+            - strong: Reading 20
+          - paragraph: • The gauge read 2 cm.
+      - listitem:
+        - group "Slide 21 of 210":
+          - paragraph:
+            - strong: Reading 21
+          - paragraph: • The gauge read 3 cm.
+      - listitem:
+        - group "Slide 22 of 210":
+          - paragraph:
+            - strong: Reading 22
+          - paragraph: • The gauge read 4 cm.
+      - listitem:
+        - group "Slide 23 of 210":
+          - paragraph:
+            - strong: Reading 23
+          - paragraph: • The gauge read 5 cm.
+      - listitem:
+        - group "Slide 24 of 210":
+          - paragraph:
+            - strong: Reading 24
+          - paragraph: • The gauge read 6 cm.
+      - listitem:
+        - group "Slide 25 of 210":
+          - paragraph:
+            - strong: Reading 25
+          - paragraph: • The gauge read 7 cm.
+      - listitem:
+        - group "Slide 26 of 210":
+          - paragraph:
+            - strong: Reading 26
+          - paragraph: • The gauge read 8 cm.
+      - listitem:
+        - group "Slide 27 of 210":
+          - paragraph:
+            - strong: Reading 27
+          - paragraph: • The gauge read 9 cm.
+      - listitem:
+        - group "Slide 28 of 210":
+          - paragraph:
+            - strong: Reading 28
+          - paragraph: • The gauge read 1 cm.
+      - listitem:
+        - group "Slide 29 of 210":
+          - paragraph:
+            - strong: Reading 29
+          - paragraph: • The gauge read 2 cm.
+      - listitem:
+        - group "Slide 30 of 210":
+          - paragraph:
+            - strong: Reading 30
+          - paragraph: • The gauge read 3 cm.
+      - listitem:
+        - group "Slide 31 of 210":
+          - paragraph:
+            - strong: Reading 31
+          - paragraph: • The gauge read 4 cm.
+      - listitem:
+        - group "Slide 32 of 210":
+          - paragraph:
+            - strong: Reading 32
+          - paragraph: • The gauge read 5 cm.
+      - listitem:
+        - group "Slide 33 of 210":
+          - paragraph:
+            - strong: Reading 33
+          - paragraph: • The gauge read 6 cm.
+      - listitem:
+        - group "Slide 34 of 210":
+          - paragraph:
+            - strong: Reading 34
+          - paragraph: • The gauge read 7 cm.
+      - listitem:
+        - group "Slide 35 of 210":
+          - paragraph:
+            - strong: Reading 35
+          - paragraph: • The gauge read 8 cm.
+      - listitem:
+        - group "Slide 36 of 210":
+          - paragraph:
+            - strong: Reading 36
+          - paragraph: • The gauge read 9 cm.
+      - listitem:
+        - group "Slide 37 of 210":
+          - paragraph:
+            - strong: Reading 37
+          - paragraph: • The gauge read 1 cm.
+      - listitem:
+        - group "Slide 38 of 210":
+          - paragraph:
+            - strong: Reading 38
+          - paragraph: • The gauge read 2 cm.
+      - listitem:
+        - group "Slide 39 of 210":
+          - paragraph:
+            - strong: Reading 39
+          - paragraph: • The gauge read 3 cm.
+      - listitem:
+        - group "Slide 40 of 210":
+          - paragraph:
+            - strong: Reading 40
+          - paragraph: • The gauge read 4 cm.
+      - listitem:
+        - group "Slide 41 of 210":
+          - paragraph:
+            - strong: Reading 41
+          - paragraph: • The gauge read 5 cm.
+      - listitem:
+        - group "Slide 42 of 210":
+          - paragraph:
+            - strong: Reading 42
+          - paragraph: • The gauge read 6 cm.
+      - listitem:
+        - group "Slide 43 of 210":
+          - paragraph:
+            - strong: Reading 43
+          - paragraph: • The gauge read 7 cm.
+      - listitem:
+        - group "Slide 44 of 210":
+          - paragraph:
+            - strong: Reading 44
+          - paragraph: • The gauge read 8 cm.
+      - listitem:
+        - group "Slide 45 of 210":
+          - paragraph:
+            - strong: Reading 45
+          - paragraph: • The gauge read 9 cm.
+      - listitem:
+        - group "Slide 46 of 210":
+          - paragraph:
+            - strong: Reading 46
+          - paragraph: • The gauge read 1 cm.
+      - listitem:
+        - group "Slide 47 of 210":
+          - paragraph:
+            - strong: Reading 47
+          - paragraph: • The gauge read 2 cm.
+      - listitem:
+        - group "Slide 48 of 210":
+          - paragraph:
+            - strong: Reading 48
+          - paragraph: • The gauge read 3 cm.
+      - listitem:
+        - group "Slide 49 of 210":
+          - paragraph:
+            - strong: Reading 49
+          - paragraph: • The gauge read 4 cm.
+      - listitem:
+        - group "Slide 50 of 210":
+          - paragraph:
+            - strong: Reading 50
+          - paragraph: • The gauge read 5 cm.
+      - listitem:
+        - group "Slide 51 of 210":
+          - paragraph:
+            - strong: Reading 51
+          - paragraph: • The gauge read 6 cm.
+      - listitem:
+        - group "Slide 52 of 210":
+          - paragraph:
+            - strong: Reading 52
+          - paragraph: • The gauge read 7 cm.
+      - listitem:
+        - group "Slide 53 of 210":
+          - paragraph:
+            - strong: Reading 53
+          - paragraph: • The gauge read 8 cm.
+      - listitem:
+        - group "Slide 54 of 210":
+          - paragraph:
+            - strong: Reading 54
+          - paragraph: • The gauge read 9 cm.
+      - listitem:
+        - group "Slide 55 of 210":
+          - paragraph:
+            - strong: Reading 55
+          - paragraph: • The gauge read 1 cm.
+      - listitem:
+        - group "Slide 56 of 210":
+          - paragraph:
+            - strong: Reading 56
+          - paragraph: • The gauge read 2 cm.
+      - listitem:
+        - group "Slide 57 of 210":
+          - paragraph:
+            - strong: Reading 57
+          - paragraph: • The gauge read 3 cm.
+      - listitem:
+        - group "Slide 58 of 210":
+          - paragraph:
+            - strong: Reading 58
+          - paragraph: • The gauge read 4 cm.
+      - listitem:
+        - group "Slide 59 of 210":
+          - paragraph:
+            - strong: Reading 59
+          - paragraph: • The gauge read 5 cm.
+      - listitem:
+        - group "Slide 60 of 210":
+          - paragraph:
+            - strong: Reading 60
+          - paragraph: • The gauge read 6 cm.
+      - listitem:
+        - group "Slide 61 of 210":
+          - paragraph:
+            - strong: Reading 61
+          - paragraph: • The gauge read 7 cm.
+      - listitem:
+        - group "Slide 62 of 210":
+          - paragraph:
+            - strong: Reading 62
+          - paragraph: • The gauge read 8 cm.
+      - listitem:
+        - group "Slide 63 of 210":
+          - paragraph:
+            - strong: Reading 63
+          - paragraph: • The gauge read 9 cm.
+      - listitem:
+        - group "Slide 64 of 210":
+          - paragraph:
+            - strong: Reading 64
+          - paragraph: • The gauge read 1 cm.
+      - listitem:
+        - group "Slide 65 of 210":
+          - paragraph:
+            - strong: Reading 65
+          - paragraph: • The gauge read 2 cm.
+      - listitem:
+        - group "Slide 66 of 210":
+          - paragraph:
+            - strong: Reading 66
+          - paragraph: • The gauge read 3 cm.
+      - listitem:
+        - group "Slide 67 of 210":
+          - paragraph:
+            - strong: Reading 67
+          - paragraph: • The gauge read 4 cm.
+      - listitem:
+        - group "Slide 68 of 210":
+          - paragraph:
+            - strong: Reading 68
+          - paragraph: • The gauge read 5 cm.
+      - listitem:
+        - group "Slide 69 of 210":
+          - paragraph:
+            - strong: Reading 69
+          - paragraph: • The gauge read 6 cm.
+      - listitem:
+        - group "Slide 70 of 210":
+          - paragraph:
+            - strong: Reading 70
+          - paragraph: • The gauge read 7 cm.
+      - listitem:
+        - group "Slide 71 of 210":
+          - paragraph:
+            - strong: Reading 71
+          - paragraph: • The gauge read 8 cm.
+      - listitem:
+        - group "Slide 72 of 210":
+          - paragraph:
+            - strong: Reading 72
+          - paragraph: • The gauge read 9 cm.
+      - listitem:
+        - group "Slide 73 of 210":
+          - paragraph:
+            - strong: Reading 73
+          - paragraph: • The gauge read 1 cm.
+      - listitem:
+        - group "Slide 74 of 210":
+          - paragraph:
+            - strong: Reading 74
+          - paragraph: • The gauge read 2 cm.
+      - listitem:
+        - group "Slide 75 of 210":
+          - paragraph:
+            - strong: Reading 75
+          - paragraph: • The gauge read 3 cm.
+      - listitem:
+        - group "Slide 76 of 210":
+          - paragraph:
+            - strong: Reading 76
+          - paragraph: • The gauge read 4 cm.
+      - listitem:
+        - group "Slide 77 of 210":
+          - paragraph:
+            - strong: Reading 77
+          - paragraph: • The gauge read 5 cm.
+      - listitem:
+        - group "Slide 78 of 210":
+          - paragraph:
+            - strong: Reading 78
+          - paragraph: • The gauge read 6 cm.
+      - listitem:
+        - group "Slide 79 of 210":
+          - paragraph:
+            - strong: Reading 79
+          - paragraph: • The gauge read 7 cm.
+      - listitem:
+        - group "Slide 80 of 210":
+          - paragraph:
+            - strong: Reading 80
+          - paragraph: • The gauge read 8 cm.
+      - listitem:
+        - group "Slide 81 of 210":
+          - paragraph:
+            - strong: Reading 81
+          - paragraph: • The gauge read 9 cm.
+      - listitem:
+        - group "Slide 82 of 210":
+          - paragraph:
+            - strong: Reading 82
+          - paragraph: • The gauge read 1 cm.
+      - listitem:
+        - group "Slide 83 of 210":
+          - paragraph:
+            - strong: Reading 83
+          - paragraph: • The gauge read 2 cm.
+      - listitem:
+        - group "Slide 84 of 210":
+          - paragraph:
+            - strong: Reading 84
+          - paragraph: • The gauge read 3 cm.
+      - listitem:
+        - group "Slide 85 of 210":
+          - paragraph:
+            - strong: Reading 85
+          - paragraph: • The gauge read 4 cm.
+      - listitem:
+        - group "Slide 86 of 210":
+          - paragraph:
+            - strong: Reading 86
+          - paragraph: • The gauge read 5 cm.
+      - listitem:
+        - group "Slide 87 of 210":
+          - paragraph:
+            - strong: Reading 87
+          - paragraph: • The gauge read 6 cm.
+      - listitem:
+        - group "Slide 88 of 210":
+          - paragraph:
+            - strong: Reading 88
+          - paragraph: • The gauge read 7 cm.
+      - listitem:
+        - group "Slide 89 of 210":
+          - paragraph:
+            - strong: Reading 89
+          - paragraph: • The gauge read 8 cm.
+      - listitem:
+        - group "Slide 90 of 210":
+          - paragraph:
+            - strong: Reading 90
+          - paragraph: • The gauge read 9 cm.
+      - listitem:
+        - group "Slide 91 of 210":
+          - paragraph:
+            - strong: Reading 91
+          - paragraph: • The gauge read 1 cm.
+      - listitem:
+        - group "Slide 92 of 210":
+          - paragraph:
+            - strong: Reading 92
+          - paragraph: • The gauge read 2 cm.
+      - listitem:
+        - group "Slide 93 of 210":
+          - paragraph:
+            - strong: Reading 93
+          - paragraph: • The gauge read 3 cm.
+      - listitem:
+        - group "Slide 94 of 210":
+          - paragraph:
+            - strong: Reading 94
+          - paragraph: • The gauge read 4 cm.
+      - listitem:
+        - group "Slide 95 of 210":
+          - paragraph:
+            - strong: Reading 95
+          - paragraph: • The gauge read 5 cm.
+      - listitem:
+        - group "Slide 96 of 210":
+          - paragraph:
+            - strong: Reading 96
+          - paragraph: • The gauge read 6 cm.
+      - listitem:
+        - group "Slide 97 of 210":
+          - paragraph:
+            - strong: Reading 97
+          - paragraph: • The gauge read 7 cm.
+      - listitem:
+        - group "Slide 98 of 210":
+          - paragraph:
+            - strong: Reading 98
+          - paragraph: • The gauge read 8 cm.
+      - listitem:
+        - group "Slide 99 of 210":
+          - paragraph:
+            - strong: Reading 99
+          - paragraph: • The gauge read 9 cm.
+      - listitem:
+        - group "Slide 100 of 210":
+          - paragraph:
+            - strong: Reading 100
+          - paragraph: • The gauge read 1 cm.
+      - listitem:
+        - group "Slide 101 of 210":
+          - paragraph:
+            - strong: Reading 101
+          - paragraph: • The gauge read 2 cm.
+      - listitem:
+        - group "Slide 102 of 210":
+          - paragraph:
+            - strong: Reading 102
+          - paragraph: • The gauge read 3 cm.
+      - listitem:
+        - group "Slide 103 of 210":
+          - paragraph:
+            - strong: Reading 103
+          - paragraph: • The gauge read 4 cm.
+      - listitem:
+        - group "Slide 104 of 210":
+          - paragraph:
+            - strong: Reading 104
+          - paragraph: • The gauge read 5 cm.
+      - listitem:
+        - group "Slide 105 of 210":
+          - paragraph:
+            - strong: Reading 105
+          - paragraph: • The gauge read 6 cm.
+      - listitem:
+        - group "Slide 106 of 210":
+          - paragraph:
+            - strong: Reading 106
+          - paragraph: • The gauge read 7 cm.
+      - listitem:
+        - group "Slide 107 of 210":
+          - paragraph:
+            - strong: Reading 107
+          - paragraph: • The gauge read 8 cm.
+      - listitem:
+        - group "Slide 108 of 210":
+          - paragraph:
+            - strong: Reading 108
+          - paragraph: • The gauge read 9 cm.
+      - listitem:
+        - group "Slide 109 of 210":
+          - paragraph:
+            - strong: Reading 109
+          - paragraph: • The gauge read 1 cm.
+      - listitem:
+        - group "Slide 110 of 210":
+          - paragraph:
+            - strong: Reading 110
+          - paragraph: • The gauge read 2 cm.
+      - listitem:
+        - group "Slide 111 of 210":
+          - paragraph:
+            - strong: Reading 111
+          - paragraph: • The gauge read 3 cm.
+      - listitem:
+        - group "Slide 112 of 210":
+          - paragraph:
+            - strong: Reading 112
+          - paragraph: • The gauge read 4 cm.
+      - listitem:
+        - group "Slide 113 of 210":
+          - paragraph:
+            - strong: Reading 113
+          - paragraph: • The gauge read 5 cm.
+      - listitem:
+        - group "Slide 114 of 210":
+          - paragraph:
+            - strong: Reading 114
+          - paragraph: • The gauge read 6 cm.
+      - listitem:
+        - group "Slide 115 of 210":
+          - paragraph:
+            - strong: Reading 115
+          - paragraph: • The gauge read 7 cm.
+      - listitem:
+        - group "Slide 116 of 210":
+          - paragraph:
+            - strong: Reading 116
+          - paragraph: • The gauge read 8 cm.
+      - listitem:
+        - group "Slide 117 of 210":
+          - paragraph:
+            - strong: Reading 117
+          - paragraph: • The gauge read 9 cm.
+      - listitem:
+        - group "Slide 118 of 210":
+          - paragraph:
+            - strong: Reading 118
+          - paragraph: • The gauge read 1 cm.
+      - listitem:
+        - group "Slide 119 of 210":
+          - paragraph:
+            - strong: Reading 119
+          - paragraph: • The gauge read 2 cm.
+      - listitem:
+        - group "Slide 120 of 210":
+          - paragraph:
+            - strong: Reading 120
+          - paragraph: • The gauge read 3 cm.
+      - listitem:
+        - group "Slide 121 of 210":
+          - paragraph:
+            - strong: Reading 121
+          - paragraph: • The gauge read 4 cm.
+      - listitem:
+        - group "Slide 122 of 210":
+          - paragraph:
+            - strong: Reading 122
+          - paragraph: • The gauge read 5 cm.
+      - listitem:
+        - group "Slide 123 of 210":
+          - paragraph:
+            - strong: Reading 123
+          - paragraph: • The gauge read 6 cm.
+      - listitem:
+        - group "Slide 124 of 210":
+          - paragraph:
+            - strong: Reading 124
+          - paragraph: • The gauge read 7 cm.
+      - listitem:
+        - group "Slide 125 of 210":
+          - paragraph:
+            - strong: Reading 125
+          - paragraph: • The gauge read 8 cm.
+      - listitem:
+        - group "Slide 126 of 210":
+          - paragraph:
+            - strong: Reading 126
+          - paragraph: • The gauge read 9 cm.
+      - listitem:
+        - group "Slide 127 of 210":
+          - paragraph:
+            - strong: Reading 127
+          - paragraph: • The gauge read 1 cm.
+      - listitem:
+        - group "Slide 128 of 210":
+          - paragraph:
+            - strong: Reading 128
+          - paragraph: • The gauge read 2 cm.
+      - listitem:
+        - group "Slide 129 of 210":
+          - paragraph:
+            - strong: Reading 129
+          - paragraph: • The gauge read 3 cm.
+      - listitem:
+        - group "Slide 130 of 210":
+          - paragraph:
+            - strong: Reading 130
+          - paragraph: • The gauge read 4 cm.
+      - listitem:
+        - group "Slide 131 of 210":
+          - paragraph:
+            - strong: Reading 131
+          - paragraph: • The gauge read 5 cm.
+      - listitem:
+        - group "Slide 132 of 210":
+          - paragraph:
+            - strong: Reading 132
+          - paragraph: • The gauge read 6 cm.
+      - listitem:
+        - group "Slide 133 of 210":
+          - paragraph:
+            - strong: Reading 133
+          - paragraph: • The gauge read 7 cm.
+      - listitem:
+        - group "Slide 134 of 210":
+          - paragraph:
+            - strong: Reading 134
+          - paragraph: • The gauge read 8 cm.
+      - listitem:
+        - group "Slide 135 of 210":
+          - paragraph:
+            - strong: Reading 135
+          - paragraph: • The gauge read 9 cm.
+      - listitem:
+        - group "Slide 136 of 210":
+          - paragraph:
+            - strong: Reading 136
+          - paragraph: • The gauge read 1 cm.
+      - listitem:
+        - group "Slide 137 of 210":
+          - paragraph:
+            - strong: Reading 137
+          - paragraph: • The gauge read 2 cm.
+      - listitem:
+        - group "Slide 138 of 210":
+          - paragraph:
+            - strong: Reading 138
+          - paragraph: • The gauge read 3 cm.
+      - listitem:
+        - group "Slide 139 of 210":
+          - paragraph:
+            - strong: Reading 139
+          - paragraph: • The gauge read 4 cm.
+      - listitem:
+        - group "Slide 140 of 210":
+          - paragraph:
+            - strong: Reading 140
+          - paragraph: • The gauge read 5 cm.
+      - listitem:
+        - group "Slide 141 of 210":
+          - paragraph:
+            - strong: Reading 141
+          - paragraph: • The gauge read 6 cm.
+      - listitem:
+        - group "Slide 142 of 210":
+          - paragraph:
+            - strong: Reading 142
+          - paragraph: • The gauge read 7 cm.
+      - listitem:
+        - group "Slide 143 of 210":
+          - paragraph:
+            - strong: Reading 143
+          - paragraph: • The gauge read 8 cm.
+      - listitem:
+        - group "Slide 144 of 210":
+          - paragraph:
+            - strong: Reading 144
+          - paragraph: • The gauge read 9 cm.
+      - listitem:
+        - group "Slide 145 of 210":
+          - paragraph:
+            - strong: Reading 145
+          - paragraph: • The gauge read 1 cm.
+      - listitem:
+        - group "Slide 146 of 210":
+          - paragraph:
+            - strong: Reading 146
+          - paragraph: • The gauge read 2 cm.
+      - listitem:
+        - group "Slide 147 of 210":
+          - paragraph:
+            - strong: Reading 147
+          - paragraph: • The gauge read 3 cm.
+      - listitem:
+        - group "Slide 148 of 210":
+          - paragraph:
+            - strong: Reading 148
+          - paragraph: • The gauge read 4 cm.
+      - listitem:
+        - group "Slide 149 of 210":
+          - paragraph:
+            - strong: Reading 149
+          - paragraph: • The gauge read 5 cm.
+      - listitem:
+        - group "Slide 150 of 210":
+          - paragraph:
+            - strong: Reading 150
+          - paragraph: • The gauge read 6 cm.
+      - listitem:
+        - group "Slide 151 of 210":
+          - paragraph:
+            - strong: Reading 151
+          - paragraph: • The gauge read 7 cm.
+      - listitem:
+        - group "Slide 152 of 210":
+          - paragraph:
+            - strong: Reading 152
+          - paragraph: • The gauge read 8 cm.
+      - listitem:
+        - group "Slide 153 of 210":
+          - paragraph:
+            - strong: Reading 153
+          - paragraph: • The gauge read 9 cm.
+      - listitem:
+        - group "Slide 154 of 210":
+          - paragraph:
+            - strong: Reading 154
+          - paragraph: • The gauge read 1 cm.
+      - listitem:
+        - group "Slide 155 of 210":
+          - paragraph:
+            - strong: Reading 155
+          - paragraph: • The gauge read 2 cm.
+      - listitem:
+        - group "Slide 156 of 210":
+          - paragraph:
+            - strong: Reading 156
+          - paragraph: • The gauge read 3 cm.
+      - listitem:
+        - group "Slide 157 of 210":
+          - paragraph:
+            - strong: Reading 157
+          - paragraph: • The gauge read 4 cm.
+      - listitem:
+        - group "Slide 158 of 210":
+          - paragraph:
+            - strong: Reading 158
+          - paragraph: • The gauge read 5 cm.
+      - listitem:
+        - group "Slide 159 of 210":
+          - paragraph:
+            - strong: Reading 159
+          - paragraph: • The gauge read 6 cm.
+      - listitem:
+        - group "Slide 160 of 210":
+          - paragraph:
+            - strong: Reading 160
+          - paragraph: • The gauge read 7 cm.
+      - listitem:
+        - group "Slide 161 of 210":
+          - paragraph:
+            - strong: Reading 161
+          - paragraph: • The gauge read 8 cm.
+      - listitem:
+        - group "Slide 162 of 210":
+          - paragraph:
+            - strong: Reading 162
+          - paragraph: • The gauge read 9 cm.
+      - listitem:
+        - group "Slide 163 of 210":
+          - paragraph:
+            - strong: Reading 163
+          - paragraph: • The gauge read 1 cm.
+      - listitem:
+        - group "Slide 164 of 210":
+          - paragraph:
+            - strong: Reading 164
+          - paragraph: • The gauge read 2 cm.
+      - listitem:
+        - group "Slide 165 of 210":
+          - paragraph:
+            - strong: Reading 165
+          - paragraph: • The gauge read 3 cm.
+      - listitem:
+        - group "Slide 166 of 210":
+          - paragraph:
+            - strong: Reading 166
+          - paragraph: • The gauge read 4 cm.
+      - listitem:
+        - group "Slide 167 of 210":
+          - paragraph:
+            - strong: Reading 167
+          - paragraph: • The gauge read 5 cm.
+      - listitem:
+        - group "Slide 168 of 210":
+          - paragraph:
+            - strong: Reading 168
+          - paragraph: • The gauge read 6 cm.
+      - listitem:
+        - group "Slide 169 of 210":
+          - paragraph:
+            - strong: Reading 169
+          - paragraph: • The gauge read 7 cm.
+      - listitem:
+        - group "Slide 170 of 210":
+          - paragraph:
+            - strong: Reading 170
+          - paragraph: • The gauge read 8 cm.
+      - listitem:
+        - group "Slide 171 of 210":
+          - paragraph:
+            - strong: Reading 171
+          - paragraph: • The gauge read 9 cm.
+      - listitem:
+        - group "Slide 172 of 210":
+          - paragraph:
+            - strong: Reading 172
+          - paragraph: • The gauge read 1 cm.
+      - listitem:
+        - group "Slide 173 of 210":
+          - paragraph:
+            - strong: Reading 173
+          - paragraph: • The gauge read 2 cm.
+      - listitem:
+        - group "Slide 174 of 210":
+          - paragraph:
+            - strong: Reading 174
+          - paragraph: • The gauge read 3 cm.
+      - listitem:
+        - group "Slide 175 of 210":
+          - paragraph:
+            - strong: Reading 175
+          - paragraph: • The gauge read 4 cm.
+      - listitem:
+        - group "Slide 176 of 210":
+          - paragraph:
+            - strong: Reading 176
+          - paragraph: • The gauge read 5 cm.
+      - listitem:
+        - group "Slide 177 of 210":
+          - paragraph:
+            - strong: Reading 177
+          - paragraph: • The gauge read 6 cm.
+      - listitem:
+        - group "Slide 178 of 210":
+          - paragraph:
+            - strong: Reading 178
+          - paragraph: • The gauge read 7 cm.
+      - listitem:
+        - group "Slide 179 of 210":
+          - paragraph:
+            - strong: Reading 179
+          - paragraph: • The gauge read 8 cm.
+      - listitem:
+        - group "Slide 180 of 210":
+          - paragraph:
+            - strong: Reading 180
+          - paragraph: • The gauge read 9 cm.
+      - listitem:
+        - group "Slide 181 of 210":
+          - paragraph:
+            - strong: Reading 181
+          - paragraph: • The gauge read 1 cm.
+      - listitem:
+        - group "Slide 182 of 210":
+          - paragraph:
+            - strong: Reading 182
+          - paragraph: • The gauge read 2 cm.
+      - listitem:
+        - group "Slide 183 of 210":
+          - paragraph:
+            - strong: Reading 183
+          - paragraph: • The gauge read 3 cm.
+      - listitem:
+        - group "Slide 184 of 210":
+          - paragraph:
+            - strong: Reading 184
+          - paragraph: • The gauge read 4 cm.
+      - listitem:
+        - group "Slide 185 of 210":
+          - paragraph:
+            - strong: Reading 185
+          - paragraph: • The gauge read 5 cm.
+      - listitem:
+        - group "Slide 186 of 210":
+          - paragraph:
+            - strong: Reading 186
+          - paragraph: • The gauge read 6 cm.
+      - listitem:
+        - group "Slide 187 of 210":
+          - paragraph:
+            - strong: Reading 187
+          - paragraph: • The gauge read 7 cm.
+      - listitem:
+        - group "Slide 188 of 210":
+          - paragraph:
+            - strong: Reading 188
+          - paragraph: • The gauge read 8 cm.
+      - listitem:
+        - group "Slide 189 of 210":
+          - paragraph:
+            - strong: Reading 189
+          - paragraph: • The gauge read 9 cm.
+      - listitem:
+        - group "Slide 190 of 210":
+          - paragraph:
+            - strong: Reading 190
+          - paragraph: • The gauge read 1 cm.
+      - listitem:
+        - group "Slide 191 of 210":
+          - paragraph:
+            - strong: Reading 191
+          - paragraph: • The gauge read 2 cm.
+      - listitem:
+        - group "Slide 192 of 210":
+          - paragraph:
+            - strong: Reading 192
+          - paragraph: • The gauge read 3 cm.
+      - listitem:
+        - group "Slide 193 of 210":
+          - paragraph:
+            - strong: Reading 193
+          - paragraph: • The gauge read 4 cm.
+      - listitem:
+        - group "Slide 194 of 210":
+          - paragraph:
+            - strong: Reading 194
+          - paragraph: • The gauge read 5 cm.
+      - listitem:
+        - group "Slide 195 of 210":
+          - paragraph:
+            - strong: Reading 195
+          - paragraph: • The gauge read 6 cm.
+      - listitem:
+        - group "Slide 196 of 210":
+          - paragraph:
+            - strong: Reading 196
+          - paragraph: • The gauge read 7 cm.
+      - listitem:
+        - group "Slide 197 of 210":
+          - paragraph:
+            - strong: Reading 197
+          - paragraph: • The gauge read 8 cm.
+      - listitem:
+        - group "Slide 198 of 210":
+          - paragraph:
+            - strong: Reading 198
+          - paragraph: • The gauge read 9 cm.
+      - listitem:
+        - group "Slide 199 of 210":
+          - paragraph:
+            - strong: Reading 199
+          - paragraph: • The gauge read 1 cm.
+      - listitem:
+        - group "Slide 200 of 210":
+          - paragraph:
+            - strong: Reading 200
+          - paragraph: • The gauge read 2 cm.
+  - status
+- status

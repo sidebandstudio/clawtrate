@@ -1,0 +1,84 @@
+// Previous and Next in the reader of a handed-over file (F-633): the files the
+// bot handed over in the open task's conversation, top to bottom as the
+// conversation shows them, read from the transcript the pane already holds.
+// Nothing is read from the gateway to make the list, and a file of another
+// task is never in it.
+
+import { isTooLargeToSave, type ChatFile, type Transcript } from "@clawtrate/core";
+import type { ArtifactRequest } from "./ArtifactReader.tsx";
+
+/** A file a bot handed over, with when its message was sent, as its row opens it. */
+export type Handed = { file: ChatFile; sentAt: number | null };
+
+/** The files the bot handed over in `transcript`, in the order its conversation shows them. */
+export function handedFiles(transcript: Transcript | undefined): Handed[] {
+  if (!transcript) return [];
+  return transcript.items.flatMap((item) =>
+    (item.files ?? []).map((file) => ({ file, sentAt: item.timestamp })),
+  );
+}
+
+/**
+ * Whether a handed-over file can be opened: one the gateway never handed over, or one over the size
+ * limit, says why in the reader, and Previous and Next pass it by (F-635).
+ */
+export const opens = (file: ChatFile) =>
+  file.artifactId !== null && !isTooLargeToSave(file.sizeBytes);
+
+/** The same file, read again: the same message, the same gateway id, the same name. */
+export const sameFile = (a: ChatFile, b: ChatFile) =>
+  a === b || (a.artifactId === b.artifactId && a.messageId === b.messageId && a.name === b.name);
+
+/** Where the open file stands in its list, and the files before and after it. */
+export type ReaderPlace = {
+  at: number;
+  count: number;
+  previous: Handed | null;
+  next: Handed | null;
+};
+
+/**
+ * Where `request`'s file stands among the files handed over in `transcript`: null when the list is
+ * another task's, when the file isn't in it, or when it is the only one (then nothing is shown).
+ */
+export function placeOf(
+  transcript: Transcript | undefined,
+  request: Pick<ArtifactRequest, "taskKey" | "file">,
+): ReaderPlace | null {
+  if (!transcript || transcript.sessionKey !== request.taskKey) return null;
+  return placeIn(handedFiles(transcript), request.file);
+}
+
+/** Where `file` stands among the files of `list` that open; null as for `placeOf`. */
+export function placeIn(handed: Handed[], file: ChatFile): ReaderPlace | null {
+  const list = handed.filter((each) => opens(each.file));
+  if (list.length < 2) return null;
+  const request = { file };
+  let at = list.findIndex((each) => each.file === request.file);
+  if (at < 0) at = list.findIndex((each) => sameFile(each.file, request.file));
+  if (at < 0) return null;
+  return { at, count: list.length, previous: list[at - 1] ?? null, next: list[at + 1] ?? null };
+}
+
+/** "File 2 of 7": the place in words, named apart from a page's or a match's count. */
+export const placeWords = (place: Pick<ReaderPlace, "at" | "count">) =>
+  `File ${place.at + 1} of ${place.count}`;
+
+/** The row each handed-over file was drawn in, for "Show in chat" after a move to it. */
+const rows = new WeakMap<ChatFile, string>();
+
+/** A file's row in the conversation, or "" when it isn't drawn there. */
+export const rowOf = (file: ChatFile) => rows.get(file) ?? "";
+
+/** A file's row in the conversation, noted as the row is drawn. */
+export function noteRow(file: ChatFile, rowId: string) {
+  rows.set(file, rowId);
+}
+
+/**
+ * The request for the file a move lands on: the same task, the same gateway's stamps and the same
+ * request number, so it stands exactly where the file it replaces stood; its own row and sent time.
+ */
+export function steppedRequest(request: ArtifactRequest, to: Handed): ArtifactRequest {
+  return { ...request, file: to.file, sentAt: to.sentAt, rowId: rows.get(to.file) ?? "" };
+}

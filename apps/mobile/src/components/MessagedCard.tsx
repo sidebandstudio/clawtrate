@@ -1,0 +1,420 @@
+// A message between bots in a task's chat on iPhone (conversation.md, section 10; F-119 F-121
+// F-122 F-123 F-124 F-125 F-437 F-438 F-439 F-440). Closed, the card is two lines: "Messaged",
+// the recipient's avatar and name and the state on the first, the message's first line on the
+// second; on the receiving side "Message from" and the sender. Tapped, it opens in place and holds
+// the reader's place as an action card does, and tapped again it closes: what was sent, with its
+// time, then what came back (the reply with its time, the recipient's live status while it works,
+// or the desktop's sentence), "Open in <bot>", and Raw a step further, scrubbed as an action's is.
+// Touch and hold offers "Copy message" and "Copy raw", which VoiceOver also has as actions. What is
+// open is kept under the call's id (`view-state.ts`), as an action card's is. The words are the
+// view's (presentation/messaged.ts). Nothing but the avatars moves, and they hold still with Reduce
+// Motion, as everywhere (`Creature`).
+
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  AccessibilityInfo,
+  Pressable,
+  View,
+  useWindowDimensions,
+  type AccessibilityActionEvent,
+} from "react-native";
+import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
+import { callRaw } from "../../../../packages/ui/src/cards/model.ts";
+import type { RawContent } from "../../../../packages/ui/src/cards/raw.ts";
+import { copiedWords, RAW_WORDS } from "../../../../packages/ui/src/cards/raw-format.ts";
+import { rawShown } from "../presentation/action-details.ts";
+import {
+  MESSAGED_WORDS as W,
+  rawToCopy,
+  type MessagedView,
+  type RawSource,
+} from "../presentation/messaged.ts";
+import { useRuntime } from "../runtime.ts";
+import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import {
+  CodeBlock,
+  copy,
+  RawPanel,
+  type ActionCards,
+  type Column,
+  type RawPanel as Panel,
+} from "./ActionCard.tsx";
+import { Avatar } from "./Avatar.tsx";
+import { ChevronIcon } from "./icons.tsx";
+import { HOLD_MS, type MessageEnv } from "./MessageActions.tsx";
+import { Txt } from "./ui.tsx";
+
+/** Where "Open in <bot>" goes: the task, and the run the message started there, if named. */
+export type OpenTarget = { botId: string; key: string; runId: string | null };
+
+/** The state's mark, held still: a ring while under way or not known, else a disc, in its tone. */
+function Mark({ mark, tone }: { mark: string; tone: "accent" | "warn" | "danger" | null }) {
+  const { c } = useTheme();
+  const color =
+    tone === "accent"
+      ? c["accent-line"]
+      : tone === "warn"
+        ? c.warn
+        : tone === "danger"
+          ? c.danger
+          : c["text-faint"];
+  const ring = mark === "working" || mark === "sending" || mark === "queued";
+  return (
+    <View
+      testID={`messaged-mark-${mark}`}
+      style={{
+        width: 10,
+        height: 10,
+        borderRadius: 5,
+        borderWidth: ring ? 2 : 0,
+        borderColor: color,
+        backgroundColor: ring ? "transparent" : color,
+      }}
+    />
+  );
+}
+
+/** The chevron at the line's end, turned down while open; it turns at once, never animated. */
+function Chevron({ open }: { open: boolean }) {
+  const { c } = useTheme();
+  return (
+    <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
+      <ChevronIcon color={c["text-faint"]} size={12} />
+    </View>
+  );
+}
+
+/** A message's text on its inset, selectable. */
+function Inset({ testID, text }: { testID: string; text: string }) {
+  const { c } = useTheme();
+  return (
+    <View style={{ padding: 10, borderRadius: S["radius-sm"], backgroundColor: c["bg-inset"] }}>
+      <Txt testID={testID} size={S["text-base"]} selectable>
+        {text}
+      </Txt>
+    </View>
+  );
+}
+
+/** A row of the exchange: who, what they did and when, over what it says. */
+function Item({
+  who,
+  verb,
+  at,
+  children,
+}: {
+  who: MessagedView["who"] | null;
+  verb: string;
+  at: string;
+  children?: ReactNode;
+}) {
+  return (
+    <View style={{ gap: S["space-1"] }}>
+      {who && (
+        <View
+          accessible
+          style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}
+        >
+          <Avatar bot={who} size={20} />
+          <Txt size={S["text-base"]} weight="medium">
+            {who.name}
+          </Txt>
+          {verb !== "" && (
+            <Txt size={S["text-base"]} color="text-muted">
+              {verb}
+            </Txt>
+          )}
+          {at !== "" && (
+            <Txt size={S["text-sm"]} color="text-faint">
+              {at}
+            </Txt>
+          )}
+        </View>
+      )}
+      {children}
+    </View>
+  );
+}
+
+/** Raw as the card shows it, from the call's payload as the action cards read it, or as kept. */
+function rawContent(source: RawSource, cards: ActionCards | null, panel: Panel): RawContent {
+  if (source.kind === "incoming") return source.content;
+  if (!cards) return { state: "unavailable", reason: RAW_WORDS.failed };
+  return callRaw(
+    cards.rawState(source.stepId, panel),
+    { toolName: source.toolName, startedAt: source.startedAt, endedAt: source.endedAt },
+    source.ids,
+    source.error,
+    source.running,
+    source.truncated,
+  );
+}
+
+export function MessagedCard({
+  view,
+  viewKey,
+  callId,
+  taskKey,
+  cards,
+  held,
+  column,
+  onDisclosureChange,
+  onOpen,
+}: {
+  view: MessagedView;
+  /** What its open state is kept under: the call's id, as its action card's (`viewKeys.call`). */
+  viewKey: string;
+  callId?: string | undefined;
+  taskKey: string;
+  /** What reads a call's Raw (`useActionCards`). */
+  cards: ActionCards | null;
+  /** What the chat's messages are held in: the sheet and the conversation's scrolls. */
+  held: MessageEnv | null | undefined;
+  column: Column;
+  /** The card or its Raw opened or closed. */
+  onDisclosureChange: (open: boolean) => void;
+  /** Open another task, from "Open in <bot>". */
+  onOpen: ((target: OpenTarget) => void) | null;
+}) {
+  const { c } = useTheme();
+  const { redact } = useRuntime();
+  const { fontScale } = useWindowDimensions();
+  const [open, setOpen] = useView<boolean>(taskKey, viewKey, false);
+  const [rawOpen, setRawOpen] = useView<boolean>(taskKey, `raw:${viewKey}`, false);
+  // This card's Raw, while it stays open: what it asked for by itself is asked once.
+  const [panel] = useState<Panel>(() => ({ asked: null }));
+  const raw = () => rawShown(rawContent(view.raw, cards, panel), redact);
+  const shown = rawOpen ? raw() : null;
+  // While Raw shows and nothing is kept for it, it is asked for, as an action's Raw is.
+  const loading = shown?.state === "loading";
+  useEffect(() => {
+    if (loading && view.raw.kind === "call") cards?.ask(view.raw.stepId, panel);
+  }, [loading, view.raw, cards, panel]);
+  useEffect(() => {
+    if (rawOpen && cards) return () => cards.release(panel);
+  }, [rawOpen, cards, panel]);
+
+  const message = view.message;
+  const choices = [
+    ...(message !== null
+      ? [
+          {
+            label: W.copyMessage,
+            act: () => void copy(message, copiedWords("message")),
+          },
+        ]
+      : []),
+    {
+      label: W.copyRaw,
+      act: () => {
+        const text = rawToCopy(raw());
+        if (text !== null) void copy(text, copiedWords("raw"));
+        else
+          AccessibilityInfo.announceForAccessibilityWithOptions(RAW_WORDS.notCopied, {
+            queue: true,
+          });
+      },
+    },
+  ];
+  const go = view.open && "key" in view.open ? view.open : null;
+  // How many times the conversation had scrolled when the finger went down.
+  const heldAt = useRef<number | null>(null);
+  const hold = () => {
+    // The conversation moved under the finger: no sheet, and it stays where it went.
+    if (!held || heldAt.current !== held.scrolls()) return;
+    held.sheet(
+      view.spoken,
+      choices.map((choice) => ({ ...choice, writes: false })),
+    );
+  };
+  const toggle = () => {
+    onDisclosureChange(!open);
+    setOpen(!open);
+  };
+
+  // At the largest sizes the state takes a line of its own, so the name keeps its room.
+  const stack = stacked(fontScale);
+  const state = view.state && (
+    <View
+      style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}
+      testID="messaged-state"
+    >
+      <Mark mark={view.state.mark} tone={view.state.tone} />
+      <Txt
+        size={S["text-sm"]}
+        color={
+          view.state.tone === "danger"
+            ? "danger"
+            : view.state.tone === "warn"
+              ? "warn"
+              : "text-muted"
+        }
+      >
+        {view.state.word}
+      </Txt>
+    </View>
+  );
+  const corner = (touches: boolean) => (touches ? 6 : S["radius-lg"]);
+  const back = view.back;
+  return (
+    <View
+      testID={view.state ? "messaged-card" : "messaged-line"}
+      style={{
+        alignSelf: "stretch",
+        maxWidth: 640,
+        // In a column of cards, 2 points from the next, as the action cards (7.2, F-439).
+        marginTop: column.above ? -2 : 0,
+        backgroundColor: c["bg-bubble"],
+        borderTopLeftRadius: corner(column.above),
+        borderTopRightRadius: corner(column.above),
+        borderBottomLeftRadius: corner(column.below),
+        borderBottomRightRadius: corner(column.below),
+        overflow: "hidden",
+      }}
+    >
+      <Pressable
+        ref={(node) => {
+          if (!node || !cards || !callId) return;
+          const id = callId;
+          cards.lines.set(id, node);
+          return () => void (cards.lines.get(id) === node && cards.lines.delete(id));
+        }}
+        testID="messaged-toggle"
+        accessibilityRole="button"
+        accessibilityLabel={view.spoken}
+        accessibilityState={{ expanded: open }}
+        accessibilityValue={open ? undefined : { text: "collapsed" }}
+        accessibilityActions={choices.map((choice, i) => ({
+          name: `copy-${i}`,
+          label: choice.label,
+        }))}
+        onAccessibilityAction={({ nativeEvent }: AccessibilityActionEvent) => {
+          const at = Number(nativeEvent.actionName.replace("copy-", ""));
+          choices[at]?.act();
+        }}
+        delayLongPress={HOLD_MS}
+        onPressIn={() => {
+          heldAt.current = held?.scrolls() ?? null;
+        }}
+        onLongPress={() => hold()}
+        onPress={() => toggle()}
+        style={({ pressed }) => ({
+          minHeight: TOUCH.taskRow,
+          justifyContent: "center",
+          gap: 2,
+          paddingVertical: 10,
+          paddingLeft: 14,
+          paddingRight: 12,
+          backgroundColor: pressed ? c["bg-selected"] : "transparent",
+        })}
+      >
+        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: S["space-2"] }}>
+          <Txt testID="messaged-who" size={TOUCH.bodyText} color="text-muted" style={{ flex: 1 }}>
+            {`${view.verb} `}
+            <Avatar bot={view.who} size={20} />
+            <Txt size={TOUCH.bodyText} weight="medium">
+              {` ${view.who.name}`}
+            </Txt>
+          </Txt>
+          {!stack && state}
+          <Chevron open={open} />
+        </View>
+        {stack && state}
+        {view.first !== "" && (
+          <Txt testID="messaged-first" size={S["text-md"]} color="text-muted" numberOfLines={2}>
+            {view.first}
+          </Txt>
+        )}
+      </Pressable>
+      {open && (
+        <View
+          testID="messaged-body"
+          style={{ paddingHorizontal: 14, paddingBottom: S["space-3"], gap: S["space-3"] }}
+        >
+          <Item who={view.sent.who} verb={view.sent.verb} at={view.sent.at}>
+            {view.sent.text !== null ? (
+              <Inset testID="messaged-sent" text={view.sent.text} />
+            ) : (
+              <Txt size={S["text-base"]} color="text-muted">
+                {W.noText}
+              </Txt>
+            )}
+          </Item>
+          {back?.kind === "live" && (
+            <View
+              testID="messaged-live"
+              accessible
+              style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}
+            >
+              <Avatar bot={back.who} size={22} />
+              <Mark mark="working" tone="accent" />
+              <Txt size={S["text-base"]} weight="medium">
+                {back.who.name}
+              </Txt>
+              <Txt size={S["text-base"]} color="text-muted">
+                {`· ${back.phrase}`}
+              </Txt>
+            </View>
+          )}
+          {back?.kind === "reply" && (
+            <Item who={back.who} verb="replied" at={back.at}>
+              <Inset testID="messaged-reply" text={back.text} />
+            </Item>
+          )}
+          {back?.kind === "note" && (
+            <Item who={back.who} verb="" at="">
+              <Txt testID="messaged-note" size={S["text-base"]} color="text-muted">
+                {back.text}
+              </Txt>
+              {back.error !== null && (
+                <CodeBlock
+                  testID="messaged-error"
+                  label={RAW_WORDS.error}
+                  text={back.error}
+                  danger
+                  truncated={null}
+                />
+              )}
+            </Item>
+          )}
+          {view.open && "line" in view.open && (
+            <Txt testID="messaged-not-listed" size={S["text-base"]} color="text-muted">
+              {view.open.line}
+            </Txt>
+          )}
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-4"] }}>
+            {go && onOpen && (
+              <Pressable
+                testID="messaged-open"
+                accessibilityRole="button"
+                accessibilityLabel={go.spoken}
+                onPress={() => onOpen({ botId: go.botId, key: go.key, runId: go.runId })}
+                style={{ minHeight: TOUCH.taskRow, justifyContent: "center" }}
+              >
+                <Txt size={S["text-base"]} weight="medium" color="accent">
+                  {go.label}
+                </Txt>
+              </Pressable>
+            )}
+            <Pressable
+              testID="messaged-raw-toggle"
+              accessibilityRole="button"
+              accessibilityLabel={RAW_WORDS.raw}
+              accessibilityState={{ expanded: rawOpen }}
+              onPress={() => {
+                onDisclosureChange(!rawOpen);
+                setRawOpen(!rawOpen);
+              }}
+              style={{ minHeight: TOUCH.taskRow, justifyContent: "center" }}
+            >
+              <Txt size={S["text-base"]} weight="medium" color="accent">
+                {RAW_WORDS.raw}
+              </Txt>
+            </Pressable>
+          </View>
+          {shown && <RawPanel raw={shown} />}
+        </View>
+      )}
+    </View>
+  );
+}

@@ -24,11 +24,21 @@ const panel = computerPanel;
 
 const SCENES: Scene[] = [
   {
-    name: "computer-noplugin",
+    name: "computer-browserfailed",
     rows: "F-141",
-    query: `${COMPUTER}&computer=noplugin`,
-    ready: (page) =>
-      expect(panel(page).getByText("Watching isn't set up on this gateway")).toBeVisible(),
+    query: `${COMPUTER}&computer=nopluginfailed`,
+    ready: async (page) => {
+      await expect(panel(page).getByTestId("computer-browser-failed")).toBeVisible();
+      // The gateway's reason, open behind its "i".
+      await panel(page).getByRole("button", { name: "About the gateway's reason" }).click();
+      await expect(panel(page).locator("#computer-browser-why")).toBeVisible();
+    },
+  },
+  {
+    name: "computer-nothing",
+    rows: "F-141",
+    query: `${COMPUTER}&computer=nopluginempty`,
+    ready: (page) => expect(panel(page).getByTestId("computer-nothing")).toBeVisible(),
   },
   {
     name: "computer-unconfigured",
@@ -66,16 +76,14 @@ const SCENES: Scene[] = [
       ).toBeVisible(),
   },
   {
-    name: "computer-tile",
-    rows: "F-144",
-    query: `${COMPUTER}&computer=watching`,
-    ready: tileReady,
-  },
-  {
-    name: "computer-firstwatch",
-    rows: "F-144",
-    query: `${COMPUTER}&computer=watching&firstwatch=1`,
-    ready: (page) => expect(panel(page).getByTestId("computer-first-watch")).toBeVisible(),
+    // The view can't be shown: one line and Try again (#1453).
+    name: "computer-viewfail",
+    rows: "F-140",
+    query: `${COMPUTER}&computer=viewfail`,
+    ready: (page) =>
+      expect(
+        panel(page).locator(".screen[data-state=ended]").getByRole("button", { name: "Try again" }),
+      ).toBeVisible(),
   },
   {
     name: "computer-watching",
@@ -189,8 +197,6 @@ const SCENES: Scene[] = [
     rows: "F-142",
     query: `${COMPUTER}&computer=ended`,
     ready: async (page) => {
-      await tileReady(page);
-      await panel(page).getByRole("button", { name: "Watch Juniper's browser" }).click();
       await expect(panel(page).getByText("The view ended.", { exact: true })).toBeVisible();
     },
   },
@@ -199,8 +205,6 @@ const SCENES: Scene[] = [
     rows: "F-142",
     query: `${COMPUTER}&computer=tabclosed`,
     ready: async (page) => {
-      await tileReady(page);
-      await panel(page).getByRole("button", { name: "Watch Juniper's browser" }).click();
       await expect(panel(page).getByText("This tab was closed.")).toBeVisible();
     },
   },
@@ -226,25 +230,19 @@ const SCENES: Scene[] = [
     },
   },
   {
-    name: "computer-machine",
-    rows: "F-147 F-148 F-153 F-154",
-    query: `${OTTO_COMPUTER}&computer=watching`,
+    // The gateway's desktop, on the page where Otto's machine is set (moved there, #1440).
+    name: "runs-on-desktop-preparefail",
+    rows: "F-150",
+    query: `${OTTO_COMPUTER.replace("tab=computer", "tab=settings")}&computer=desktopfail`,
     ready: async (page) => {
-      await expect(panel(page).getByTestId("computer-node")).toContainText("Connected");
-      await expect(panel(page).getByTestId("computer-commands")).toBeVisible();
+      await page.getByRole("button", { name: /^Where Otto runs: / }).click();
+      const runs = page.getByTestId("runs-on-page");
+      await runs.getByRole("button", { name: "Prepare it again" }).click();
+      await expect(runs.getByTestId("desktop-prepare-failed")).toBeVisible();
+      // The prepare's own reason, open behind its "i".
+      await runs.getByRole("button", { name: "About the gateway's reason" }).click();
+      await expect(runs.locator("#desktop-prepare-failed-why")).toBeVisible();
     },
-  },
-  {
-    name: "computer-offline",
-    rows: "F-148 F-150",
-    query: `${OTTO_COMPUTER}&computer=offline`,
-    ready: (page) => expect(panel(page).getByRole("button", { name: "Check again" })).toBeVisible(),
-  },
-  {
-    name: "computer-nodeunknown",
-    rows: "F-148",
-    query: `${OTTO_COMPUTER}&computer=nodeunknown`,
-    ready: (page) => expect(panel(page).getByTestId("computer-node")).toContainText("Unknown"),
   },
 ];
 

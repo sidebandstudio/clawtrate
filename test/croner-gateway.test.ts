@@ -25,6 +25,9 @@ const GATEWAY_CRONER: Record<OpenclawVersion, string> = {
   "2026.10.6": "10.0.1",
   "2026.11.10": "10.0.1",
   "2026.11.11": "10.0.1",
+  "2026.11.12": "10.0.1",
+  "2026.11.13": "10.0.1",
+  "2026.12.1": "10.0.1",
 };
 
 it("@clawtrate/ui pins the croner version every listed OpenClaw runs", () => {

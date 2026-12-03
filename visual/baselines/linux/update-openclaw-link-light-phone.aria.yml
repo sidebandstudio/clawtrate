@@ -72,14 +72,20 @@
 - dialog "Work":
   - button "Close work panel"
   - button "Change Otto's picture"
-  - heading "Otto" [level=2]
-  - paragraph: home server operations
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
     - tab "Details"
     - tab "Files"
     - tab "Computer"
     - tab "Settings" [selected]
   - tabpanel "Settings":
+    - heading "About" [level=3]
+    - button "Instructions How it works, 4 lines · Personality, 1 line"
+    - term: What it's for
+    - definition:
+      - 'button "What it''s for: Looks after the home server and tells me when something needs me.. Change"': Looks after the home server and tells me when something needs me.
     - heading "Model" [level=3]
     - 'button "Account: OpenAI · Work, Locked. Open."': Account OpenAI · Work Locked
     - 'button "Model: gpt-5.5"': Model gpt-5.5
@@ -95,6 +101,8 @@
     - heading "Runs on" [level=3]
     - 'button "Where Otto runs: Command setting: media-box. Open."': "Where Otto runs Command setting: media-box"
     - heading "Manage" [level=3]
+    - button "Duplicate…"
+    - button "Export…"
     - button "Delete bot…"
   - status
 - status

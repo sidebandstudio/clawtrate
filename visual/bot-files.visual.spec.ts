@@ -146,12 +146,20 @@ test.describe("bot files behaviour", () => {
       .boundingBox())!;
     const first = (await row(page, "reviews-draft.pdf").boundingBox())!;
     expect(first.y).toBeGreaterThan(bubble.y);
-    await expect(row(page, "reviews-draft.pdf")).toContainText("1 KB · application/pdf");
+    // Its kind in words, then its size; never its media type (#1370).
+    await expect(row(page, "reviews-draft.pdf")).toContainText(/PDF · \d+ (B|KB)/);
+    await expect(row(page, "reviews-draft.pdf")).not.toContainText("application/");
     await expect(row(page, "trail-photos.zip")).toHaveAttribute("data-state", "too-large");
     await expect(row(page, "trail-photos.zip")).toContainText(
       "Too large to save here: Clawtrate saves files up to 5 MB.",
     );
-    await expect(row(page, "trail-photos.zip").getByRole("button")).toHaveCount(0);
+    // No Save; the row still opens the file in the pane, which says why it can't be shown.
+    await expect(row(page, "trail-photos.zip").getByRole("button", { name: /^Save / })).toHaveCount(
+      0,
+    );
+    await expect(
+      row(page, "trail-photos.zip").getByRole("button", { name: /Open in the Work pane\.$/ }),
+    ).toHaveCount(1);
     await expect(row(page, "gps-track.bin")).toHaveAttribute("data-state", "unreadable");
     await expect(row(page, "gps-track.bin")).toContainText(
       "The gateway didn't hand this file over, so it can't be saved.",

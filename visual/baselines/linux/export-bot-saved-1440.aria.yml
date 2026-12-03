@@ -1,0 +1,83 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning" [expanded]: Pip planning
+      - list "Pip's tasks":
+        - listitem:
+          - button "Plan the week, unread": Plan the week
+        - listitem:
+          - button "Trip to the coast in March, last run failed": Trip to the coast in March
+        - listitem:
+          - button "Birthday dinner"
+        - listitem:
+          - button "Reading list for the spring"
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Pip. Show details.": Pip
+  - button "Hide work panel" [pressed]
+  - heading "Nothing here yet" [level=1]
+  - paragraph: Ask Pip anything, or to put work in a task.
+  - region "Access":
+    - text: Read-only. You can follow Pip's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
+  - status
+- complementary "Work":
+  - separator "Work pane width"
+  - button "Close work panel"
+  - heading "Pip" [level=2]
+  - button "About changing Pip's name"
+  - paragraph: planning
+  - tablist "Work":
+    - tab "Details"
+    - tab "Files"
+    - tab "Computer"
+    - tab "Settings" [selected]
+  - tabpanel "Settings":
+    - heading "About" [level=3]
+    - button "Instructions How it works, 4 lines · Personality, 1 line"
+    - term: What it's for
+    - definition: Plans my week and reminds me of what's coming up.
+    - heading "Model" [level=3]
+    - 'button "Account: OpenAI openai:home, Bound. Open."': Account OpenAI openai:home Bound
+    - 'button "Model: gpt-5.5-mini" [disabled]': Model gpt-5.5-mini
+    - 'button "Effort: Low" [disabled]': Effort Low
+    - paragraph: OpenAI's models, as the gateway lists them. Which ones this account may use is OpenAI's decision.
+    - heading "Memory" [level=3]
+    - button "Memory"
+    - heading "Usage" [level=3]
+    - 'button "Usage: This week: 379,000 tokens · about $0.74, as of 5:39 PM. Open."': "Usage This week: 379,000 tokens · about $0.74, as of 5:39 PM"
+    - heading "Runs on" [level=3]
+    - 'button "Where Pip runs: Command setting: not set. Open."': "Where Pip runs Command setting: not set"
+    - heading "Manage" [level=3]
+    - button "Duplicate…" [disabled]
+    - button "About Duplicate"
+    - button "Export…"
+    - button "Delete bot…"
+    - region "Access":
+      - text: Read-only. Changing Pip's settings needs admin access.
+      - button "Request admin access"
+  - status
+- dialog "Saved pip.clawtrate-bot.json, 416 bytes":
+  - banner:
+    - heading "Saved pip.clawtrate-bot.json, 416 bytes" [level=2]
+    - button "Close"
+  - contentinfo:
+    - button "Done"
+  - status: Saved pip.clawtrate-bot.json, 416 bytes
+- status

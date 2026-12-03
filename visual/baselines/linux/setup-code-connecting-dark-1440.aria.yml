@@ -1,0 +1,6 @@
+- status
+- main:
+  - button "Back"
+  - heading "Connecting to gateway.example" [level=2]
+  - status: Sending the code to the gateway.
+  - paragraph: Connecting to gateway.example

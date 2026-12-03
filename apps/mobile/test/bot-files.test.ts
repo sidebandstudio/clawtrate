@@ -203,6 +203,64 @@ describe("F-115: a bot's file among the iPhone chat's rows", () => {
     client.stop();
   });
 
+  it("F-115: a picture block produces a preview row with the gateway's artifact id", async () => {
+    const { client } = await iphone(fakeNative().native, [
+      { type: "image", artifactId: PDF, alt: "../../Lake", mimeType: "image/jpeg", sizeBytes: 3 },
+    ]);
+    try {
+      const rows = chatRows(TASK, client.state.transcripts[KEY]!, "Otto", Date.now(), LINK);
+      const at = rows.findIndex((row) => row.kind === "bot" && row.text === TEXT);
+      expect(at).toBeGreaterThan(-1);
+      expect(rows[at + 1]).toMatchObject({
+        kind: "files",
+        files: [{ artifactId: PDF, name: "Lake.jpg", mimeType: "image/jpeg", sizeBytes: 3 }],
+      });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("F-535: a mirrored picture appears once after its own caption and before a later action, and a textless turn keeps its own copy", async () => {
+    const picture = {
+      type: "image",
+      artifactId: PDF,
+      mimeType: "image/png",
+      url: "https://unused.example/picture",
+    };
+    const message = (id: string, runId: string, content: unknown[]) => ({
+      role: "assistant",
+      model: "delivery-mirror",
+      provider: "openclaw",
+      content,
+      __openclaw: { id, runId },
+    });
+    const { client } = await iphone(
+      fakeNative().native,
+      [],
+      [
+        message("first", "send", [{ type: "text", text: TEXT }, picture]),
+        message("later", "send", [
+          { type: "toolCall", id: "list", name: "read", arguments: { path: "notes.md" } },
+          picture,
+        ]),
+        message("empty", "following-turn", [picture]),
+      ],
+    );
+    try {
+      const rows = chatRows(TASK, client.state.transcripts[KEY]!, "Otto", Date.now(), LINK);
+      expect(rows.map((row) => row.kind)).toEqual(["bot", "files", "action", "files"]);
+      expect(rows[1]).toMatchObject({
+        files: [{ picture: { artifactId: PDF, messageId: "first" } }],
+      });
+      expect(rows[3]).toMatchObject({
+        files: [{ picture: { artifactId: PDF, messageId: "empty" } }],
+      });
+      expect(JSON.stringify(rows)).not.toContain("unused.example");
+    } finally {
+      client.stop();
+    }
+  });
+
   it("F-115: in a turn of two messages, a file goes under the first, the one that carried it, not at the turn's end", async () => {
     const LATER = "And here is what I did next.";
     const { client } = await iphone(
@@ -254,6 +312,7 @@ describe("F-115: a bot's file among the iPhone chat's rows", () => {
         status: "ready",
         items,
         runs: [],
+        interSession: [],
         hasMore: false,
       }) as unknown as Parameters<typeof chatRows>[1];
     const elsewhere = file({ messageId: "row-9" });

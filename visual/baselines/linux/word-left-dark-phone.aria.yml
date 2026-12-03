@@ -1,0 +1,121 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Both reviews are in this two-page draft.
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
+    - button "Save reviews-draft.pdf": Save
+    - status
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
+    - button "Save reviews.txt": Save
+    - status
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
+    - status: "Too large to save here: Clawtrate saves files up to 5 MB."
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
+    - button "Save voice-note.wav": Save
+    - status
+    - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
+    - status: The gateway didn't hand this file over, so it can't be saved.
+    - toolbar "Message actions":
+      - button "More"
+    - group: Worked 1 action
+    - paragraph: And the route as a spreadsheet?
+    - toolbar "Message actions":
+      - button "More"
+    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+    - button "Save route.csv": Save
+    - status
+    - paragraph: Send the trail report, the crew rota, last month's minutes and the site notes.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Here they are.
+    - button "trail-report.docx, Word document, 178 KB. Open in the Work pane.": trail-report.docx Word document · 178 KB
+    - button "Save trail-report.docx": Save
+    - status
+    - button "crew-rota.docx, Word document, 5.9 KB. Open in the Work pane.": crew-rota.docx Word document · 5.9 KB
+    - button "Save crew-rota.docx": Save
+    - status
+    - button "old-minutes.docx, Word document, 41 B. Open in the Work pane.": old-minutes.docx Word document · 41 B
+    - button "Save old-minutes.docx": Save
+    - status
+    - button "site-notes.docx, Word document, 5.1 KB. Open in the Work pane.": site-notes.docx Word document · 5.1 KB
+    - button "Save site-notes.docx": Save
+    - status
+    - toolbar "Message actions":
+      - button "More"
+    - status
+  - region "Access":
+    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
+  - status
+- button "Close work panel"
+- dialog "Work":
+  - button "Close work panel"
+  - heading "Otto" [level=2]
+  - button "About changing Otto's name"
+  - paragraph: home server operations
+  - tablist "Work":
+    - tab "Details"
+    - tab "Files" [selected]
+    - tab "Computer"
+    - tab "Settings"
+  - tabpanel "Files":
+    - button "Back to this task's files"
+    - heading "crew-rota.docx" [level=3]
+    - button "About crew-rota.docx"
+    - button "Find in this file"
+    - button "Download crew-rota.docx"
+    - button "Show in the whole window"
+    - paragraph:
+      - button "Show in chat"
+    - button "Previous file"
+    - text: File 6 of 8
+    - button "Next file"
+    - paragraph: Tracked changes are shown as accepted. This preview leaves out its comments, text boxes and charts.
+    - heading "Crew rota for June" [level=1]
+    - paragraph: Each crew works one Saturday. Bring gloves and water.
+    - paragraph: Meet at the lake car park at 07:30.
+    - table:
+      - rowgroup:
+        - row "Saturday Crew Work":
+          - columnheader "Saturday":
+            - paragraph:
+              - strong: Saturday
+          - columnheader "Crew":
+            - paragraph:
+              - strong: Crew
+          - columnheader "Work":
+            - paragraph:
+              - strong: Work
+        - row "7 June North Fern gully bridge":
+          - cell "7 June":
+            - paragraph: 7 June
+          - cell "North":
+            - paragraph: North
+          - cell "Fern gully bridge":
+            - paragraph: Fern gully bridge
+        - row "14 June South Ridge top sign":
+          - cell "14 June":
+            - paragraph: 14 June
+          - cell "South":
+            - paragraph: South
+          - cell "Ridge top sign":
+            - paragraph: Ridge top sign
+        - row "21 June North Old mill path":
+          - cell "21 June":
+            - paragraph: 21 June
+          - cell "North":
+            - paragraph: North
+          - cell "Old mill path":
+            - paragraph: Old mill path
+    - paragraph: Hours by crew are in the chart above.
+  - status
+- status

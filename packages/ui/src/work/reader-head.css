@@ -1,0 +1,49 @@
+/* The reader's title row (its name and buttons), held at the top of the reader while the text
+   scrolls, in both readers. Opaque, covering the reader's own top padding too, with a hairline
+   only while text is under it. Its height is as before. */
+.reader > .files-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--bg-pane);
+  box-shadow: 0 -8px 0 var(--bg-pane);
+}
+
+.reader > .files-head[data-held] {
+  box-shadow:
+    0 -8px 0 var(--bg-pane),
+    0 1px 0 var(--border);
+}
+
+/* Text scrolling under it fades into it rather than being cut at its edge. */
+.reader > .files-head[data-held]::after {
+  content: "";
+  position: absolute;
+  top: calc(100% + 1px);
+  right: 0;
+  left: 0;
+  height: 8px;
+  background: linear-gradient(var(--bg-pane), transparent);
+  pointer-events: none;
+}
+
+/* Find's bar, while open, is held just under it. A PDF's is the viewer's own, at its top. */
+.reader .reader-find:not(.pdf-viewer > .reader-find) {
+  top: var(--reader-head, 0px);
+}
+
+/* Anything of the file or of a comparison brought into view (a jump, a link to a part of it)
+   stops below the held row, never under it. What is held at the top itself (Find's bar, a PDF's
+   included) has no margin, so focusing it never scrolls; nor has what scrolls in a box of its own
+   inside the file (a table's grid, a PDF's pages, a deck's slides and their strips), which the
+   row is never over and which keeps its own room. `--reader-jump` is the row's real height at
+   this width, set with it (`reader-head.ts`). */
+.reader
+  > :is(.reader-body, .reader-compare)
+  :not(
+    .reader-find,
+    .reader-find *,
+    :is(.artifact-table, .pdf-scroll, .pdf-strip-scroll, .pptx-deck, .pptx-strip-scroll) *
+  ) {
+  scroll-margin-top: var(--reader-jump, 0px);
+}

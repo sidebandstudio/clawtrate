@@ -5,7 +5,7 @@
 
 import { useSyncExternalStore } from "react";
 
-export type BotSettingsPart = "model" | "account" | "connect";
+export type BotSettingsPart = "model" | "account" | "connect" | "job";
 export type BotSettingsRequest = { botId: string; part: BotSettingsPart; seq: number };
 
 let request: BotSettingsRequest | null = null;
@@ -37,6 +37,11 @@ export function settlement(
 ): { focus: string | null } | null {
   if (request.botId !== botId) return null;
   const usable = (selector: string) => (control(selector) === "usable" ? selector : null);
+  // What the bot is for, on the first page (#1444): its row, once it is drawn.
+  if (request.part === "job") {
+    const row = control("[data-bs-job]");
+    return row === null ? null : { focus: row === "usable" ? "[data-bs-job]" : null };
+  }
   if (request.part === "connect") {
     const focus = usable("[data-bs-connect]");
     return focus ? { focus } : null;

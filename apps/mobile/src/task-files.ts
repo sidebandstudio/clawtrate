@@ -1,0 +1,182 @@
+import {
+  fileMarks,
+  fileSteps,
+  toBase64,
+  type BridgeCommand,
+  type BridgeResultFor,
+  type ClawtrateState,
+  type FileMark,
+  type FileRead,
+  type GatewayStamp,
+  type TaskFileList,
+  type Transcript,
+  type WorkspaceEntry,
+} from "@clawtrate/core";
+import { limitSentence } from "../../../packages/ui/src/work/files-format.ts";
+import { sendWait } from "./presentation/composer.ts";
+import { collectPicture } from "./sent-pictures.ts";
+
+export type FileSelection = {
+  source: "task" | "workspace";
+  path: string;
+  name: string;
+  size: number | null;
+  updatedAt: number | null;
+};
+export type Sort = "name" | "modified";
+type Send = <C extends BridgeCommand>(command: C) => Promise<BridgeResultFor<C>>;
+
+export function sortFiles<T extends Pick<WorkspaceEntry, "name" | "updatedAt"> & { kind: string }>(
+  entries: readonly T[],
+  sort: Sort,
+): T[] {
+  return [...entries].sort((a, b) => {
+    const folders = Number(b.kind === "directory") - Number(a.kind === "directory");
+    const modified = (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
+    return folders || (sort === "modified" ? modified : 0) || a.name.localeCompare(b.name);
+  });
+}
+
+/** Match workspace entries only when core established that it is also the task's workspace. */
+function workspacePaths(list: TaskFileList | null, path: string): string[] {
+  if (!list?.folder.sameAsWorkspace) return [];
+  return [
+    ...new Set([
+      path,
+      ...list.files.filter((file) => file.workspacePath === path).map((file) => file.path),
+    ]),
+  ];
+}
+
+export function workspaceMarks(list: TaskFileList | null, marks: Map<string, FileMark>) {
+  const mapped = new Map<string, FileMark>();
+  if (!list?.folder.sameAsWorkspace) return mapped;
+  for (const [path, mark] of marks) {
+    const relative = list.files.find((file) => file.path === path)?.workspacePath ?? path;
+    mapped.set(relative, mark);
+  }
+  return mapped;
+}
+
+export const changeMarks = (transcript: Transcript | undefined) =>
+  transcript ? fileMarks(transcript) : new Map<string, FileMark>();
+
+/** An open reader reloads for results on its own path, including results that failed. */
+export function previewVersion(
+  transcript: Transcript | undefined,
+  list: TaskFileList | null,
+  file: FileSelection,
+): string {
+  const paths = file.source === "task" ? [file.path] : workspacePaths(list, file.path);
+  const changes = transcript
+    ? paths
+        .flatMap((path) => fileSteps(transcript, path))
+        .filter(
+          (step) => step.action !== "read" && ["done", "failed", "unknown"].includes(step.status),
+        )
+        .map((step) => step.toolCallId ?? step.stepId)
+    : [];
+  const changedAt = list?.files.find((entry) => paths.includes(entry.path))?.updatedAt ?? null;
+  return JSON.stringify([changedAt, [...new Set(changes)].sort()]);
+}
+
+export function fileConnection(
+  state: Pick<ClawtrateState, "connection" | "discovery">,
+  opened: GatewayStamp,
+): number | null {
+  return state.connection.status === "connected" && sendWait(opened, state) === null
+    ? state.connection.connectedAt
+    : null;
+}
+
+type Content = Extract<FileRead, { status: "content" }>;
+export type Preview = Exclude<FileRead, Content> | (Content & { data: Uint8Array });
+
+export async function readPreview(
+  send: Send,
+  file: FileSelection,
+  taskKey: string | null,
+  botId: string,
+  current: () => boolean,
+): Promise<Preview | null> {
+  if (!current() || (file.source === "task" && taskKey === null)) return null;
+  const read = await send(
+    file.source === "task"
+      ? { type: "readTaskFile", key: taskKey!, path: file.path }
+      : { type: "readWorkspaceFile", botId, key: taskKey, path: file.path, size: file.size },
+  );
+  if (read.status !== "content") return current() ? read : null;
+  const data = await collectPicture(send, read.transfer, read.bytes, () => !current());
+  if (!current()) return null;
+  return data
+    ? { ...read, data }
+    : { status: "failed", message: "The file's content arrived incomplete." };
+}
+
+export const isHtmlSource = (name: string) => /\.(html?|xhtml|shtml)$/i.test(name);
+
+export type PreviewBody =
+  | { kind: "text"; text: string; markdown: boolean }
+  | { kind: "image"; uri: string }
+  | { kind: "note"; text: string };
+
+const PICTURES = new Set([
+  "image/avif",
+  "image/heic",
+  "image/heif",
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/bmp",
+  "image/x-ms-bmp",
+]);
+
+/** The preview reads the bytes without changing them. */
+export function previewBody(
+  preview: Preview,
+  name: string,
+  bot: string,
+  reduceMotion: boolean,
+): PreviewBody {
+  switch (preview.status) {
+    case "failed":
+      return { kind: "note", text: preview.message };
+    case "missing":
+      return { kind: "note", text: "This file is missing." };
+    case "cannot-show":
+      return { kind: "note", text: limitSentence(name, preview.limit, bot) };
+    case "content":
+      if (preview.kind === "text") {
+        try {
+          // decodeURIComponent validates UTF-8 on Hermes as well as on Node.
+          const escaped = Array.from(
+            preview.data,
+            (byte) => `%${byte.toString(16).padStart(2, "0")}`,
+          );
+          const text = decodeURIComponent(escaped.join("")).replace(/^\uFEFF/, "");
+          return { kind: "text", text, markdown: /\.(md|markdown|mdx)$/i.test(name) };
+        } catch {
+          return { kind: "note", text: "The file's text is not UTF-8." };
+        }
+      }
+      if (preview.kind === "image" && preview.mimeType === "image/gif" && reduceMotion)
+        return { kind: "note", text: "GIFs play only when Reduce Motion is off." };
+      if (preview.kind === "image" && PICTURES.has(preview.mimeType))
+        return { kind: "image", uri: `data:${preview.mimeType};base64,${toBase64(preview.data)}` };
+      return { kind: "note", text: "This iPhone can't preview this type of file." };
+  }
+}
+
+/** The system can try data the existing reader received but couldn't draw. A refusal has no data. */
+export function taskDocumentBytes(
+  preview: Preview | null,
+  body: PreviewBody | null,
+  name: string,
+  imageFailed = false,
+): Uint8Array | null {
+  if (preview?.status !== "content" || isHtmlSource(name)) return null;
+  if (body?.kind !== "note" && !imageFailed) return null;
+  if (preview.mimeType === "image/gif" || !["text", "image"].includes(preview.kind)) return null;
+  return preview.data;
+}

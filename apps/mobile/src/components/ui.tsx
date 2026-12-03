@@ -61,6 +61,7 @@ export function Button({
   busy = false,
   large = false,
   spoken = label,
+  labelProps,
   hint,
   testID,
   style,
@@ -74,6 +75,7 @@ export function Button({
   large?: boolean;
   /** The accessible name, when the label alone doesn't say what it acts on. */
   spoken?: string;
+  labelProps?: Pick<TextProps, "numberOfLines" | "maxFontSizeMultiplier">;
   hint?: string;
   testID?: string;
   style?: StyleProp<ViewStyle>;
@@ -101,7 +103,7 @@ export function Button({
       accessibilityState={{ disabled, busy }}
       disabled={disabled}
       testID={testID}
-      onPress={onPress}
+      onPress={() => onPress()}
       style={({ pressed }) => [
         {
           minHeight: large ? TOUCH.large : TOUCH.roundButton,
@@ -115,7 +117,7 @@ export function Button({
         style,
       ]}
     >
-      <Txt weight="medium" size={S["text-base"]} color={text}>
+      <Txt weight="medium" size={S["text-base"]} color={text} {...labelProps}>
         {label}
       </Txt>
     </Pressable>
@@ -140,7 +142,7 @@ export function RoundButton({
       accessibilityRole="button"
       accessibilityLabel={label}
       testID={testID}
-      onPress={onPress}
+      onPress={() => onPress()}
       hitSlop={(TOUCH.taskRow - TOUCH.roundButton) / 2}
       style={({ pressed }) => ({
         width: TOUCH.roundButton,

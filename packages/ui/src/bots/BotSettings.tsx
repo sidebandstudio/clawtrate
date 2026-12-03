@@ -31,18 +31,24 @@ import {
   ShieldIcon,
   WarnIcon,
 } from "../icons.tsx";
-import { AccountChoices, GATEWAY_CHOICE, gatewayLine } from "./AccountChoices.tsx";
+import { AccountChoices, GATEWAY_CHOICE } from "./AccountChoices.tsx";
+import { gatewayLine } from "./words.ts";
 import { ClearOrderConfirm, ClearOutcome, type ClearAsk } from "./ClearOrder.tsx";
 import { settleBotSettingsRequest, settlement, useBotSettingsRequest } from "./settings-request.ts";
 import { Connect } from "./Connect.tsx";
 import { ModelAllowedLine } from "./ModelAllowedLine.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { UpdateOpenClawNote } from "./UpdateOpenClaw.tsx";
+import { copyOffer, copyUnavailable } from "./copy-words.ts";
 import { ManageGroup } from "./DeleteBot.tsx";
 import { connectionKey, RunsOnPage, RunsOnRow, usePlacement } from "../machines/RunsOn.tsx";
+import { DesktopState, type DesktopKept } from "../machines/DesktopState.tsx";
 import { BotMemory, MemoryRow } from "../memory/BotMemory.tsx";
+import { BotInstructions, InstructionsRow } from "./Instructions.tsx";
 import { StartTasksRow } from "./StartTasks.tsx";
+import { NotificationsRow } from "./NotificationsRow.tsx";
 import { NameChanges } from "./NameLine.tsx";
+import { JobRow } from "./JobRow.tsx";
 import { AdminBar, CommandBlock, GrantedBar, Note, useGranted, Wait } from "./parts.tsx";
 import {
   accountName,
@@ -112,7 +118,7 @@ function StoppedSteps({
   );
 }
 
-type View = "main" | "account" | "change" | "connect" | "runs" | "memory";
+type View = "main" | "account" | "change" | "connect" | "runs" | "memory" | "instructions";
 
 export function BotSettings({
   bot,
@@ -127,6 +133,8 @@ export function BotSettings({
   usagePage = null,
   extraGroups = null,
   onDeleteBot = null,
+  onDuplicateBot = null,
+  onExportBot = null,
 }: {
   bot: Bot;
   accounts: AccountsState;
@@ -143,6 +151,10 @@ export function BotSettings({
   extraGroups?: ReactNode;
   /** Opens Delete bot… for this bot; absent where the host offers no delete. */
   onDeleteBot?: (() => void) | null;
+  /** Opens Duplicate <Bot> for this bot; absent where the host offers no copy. */
+  onDuplicateBot?: (() => void) | null;
+  /** Opens Export <Bot> for this bot. */
+  onExportBot?: (() => void) | null;
 }) {
   const bridge = useBridge();
   const [view, setView] = useState<View>("main");
@@ -204,6 +216,16 @@ export function BotSettings({
     visible && (view === "main" || view === "runs"),
   );
   const nameOf = (id: string) => bots.find((each) => each.id === id)?.name ?? id;
+  // The gateway desktop's failed prepare, kept while these settings live for this bot on this
+  // connection, and each opening of the page where it shows.
+  const desktopFor = `${bot.id}\n${connectionKey(connection)}`;
+  const [desktopKept, setDesktopKept] = useState<{ key: string; kept: DesktopKept }>({
+    key: desktopFor,
+    kept: null,
+  });
+  const keptNow = desktopKept.key === desktopFor ? desktopKept.kept : null;
+  const runsOpen = visible && view === "runs";
+  const [runsShowing, setRunsShowing] = useState(0);
 
   // The tab reads the accounts when it is first shown, and again, once, for a bot the
   // last read did not have (one another client made since).
@@ -295,7 +317,7 @@ export function BotSettings({
   }
   if (request && request.seq !== requestShown && request.botId === bot.id) {
     setRequestShown(request.seq);
-    setView(request.part === "model" ? "main" : request.part);
+    setView(request.part === "model" || request.part === "job" ? "main" : request.part);
     setError(null);
     setPick(null);
   }
@@ -394,10 +416,52 @@ export function BotSettings({
           granted={granted}
           announce={announce}
           onBack={() => go("main", "[data-bs='runs-on']")}
+          desktop={
+            <DesktopState
+              bridge={bridge}
+              botId={bot.id}
+              online={runsOpen && connection.status === "connected"}
+              showing={runsShowing}
+              kept={keptNow}
+              onKeep={(next) =>
+                setDesktopKept((before) => ({
+                  key: desktopFor,
+                  kept: next(before.key === desktopFor ? before.kept : null),
+                }))
+              }
+            />
+          }
         />
       </div>
     );
   }
+
+  if (view === "instructions") {
+    return (
+      <div ref={rootRef} className="b-tab" data-testid="bot-settings">
+        <BotInstructions
+          // Another bot or gateway: another page, and no answer of this one's lands on it.
+          key={`${bot.id}\n${connection.gatewayId ?? ""}\n${connection.target}`}
+          botId={bot.id}
+          name={name}
+          connection={connection}
+          info={info}
+          visible={visible}
+          announce={announce}
+          onBack={() => go("main", "[data-bs='instructions']")}
+        />
+      </div>
+    );
+  }
+
+  const instructionsRow = (
+    <InstructionsRow
+      botId={bot.id}
+      connection={connection}
+      visible={visible && view === "main"}
+      onOpen={() => go("instructions")}
+    />
+  );
 
   if (view === "memory") {
     return (
@@ -424,6 +488,7 @@ export function BotSettings({
       onOpen={() => {
         // The page reads the gateway each time it opens.
         placement.reload();
+        setRunsShowing((n) => n + 1);
         go("runs");
       }}
     />
@@ -458,12 +523,20 @@ export function BotSettings({
             <div className="skeleton" style={{ height: 52, width: "100%" }} />
           </div>
         )}
+        {instructionsRow}
         <MemoryRow onOpen={() => go("memory")} />
+        <NotificationsRow botId={bot.id} name={name} announce={announce} />
         <StartTasksRow name={name} botId={bot.id} transcripts={transcripts} />
         {extraGroups}
         {runsOnRow}
         <NameChanges key={nameChangesKey} bot={bot} announce={announce} />
-        <ManageGroup bot={bot} onDelete={onDeleteBot} />
+        <ManageGroup
+          bot={bot}
+          onDelete={onDeleteBot}
+          onDuplicate={onDuplicateBot}
+          onExport={onExportBot}
+          duplicateReason={copyUnavailable(name, copyOffer(connection, info))}
+        />
       </div>
     );
   }
@@ -553,6 +626,14 @@ export function BotSettings({
     };
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
+        {instructionsRow}
+        <JobRow
+          bot={bot}
+          connection={connection}
+          info={info}
+          visible={onScreen}
+          announce={announce}
+        />
         <h3 className="b-tabgroup">Model</h3>
         <dl className="facts">
           <div>
@@ -631,11 +712,18 @@ export function BotSettings({
         {/* The model and the list that limits it (#799): what was added, or why tasks can't start. */}
         <ModelAllowedLine botId={bot.id} botName={name} />
         <MemoryRow onOpen={() => go("memory")} />
+        <NotificationsRow botId={bot.id} name={name} announce={announce} />
         <StartTasksRow name={name} botId={bot.id} transcripts={transcripts} />
         {extraGroups}
         {runsOnRow}
         <NameChanges key={nameChangesKey} bot={bot} announce={announce} />
-        <ManageGroup bot={bot} onDelete={onDeleteBot} />
+        <ManageGroup
+          bot={bot}
+          onDelete={onDeleteBot}
+          onDuplicate={onDuplicateBot}
+          onExport={onExportBot}
+          duplicateReason={copyUnavailable(name, copyOffer(connection, info))}
+        />
         {foot}
       </div>
     );

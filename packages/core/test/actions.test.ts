@@ -14,7 +14,6 @@ import {
   kindOf,
   lineOf,
   outcomeOf,
-  payloadOutcome,
   phraseCall,
   projectArgs,
   projectDetails,
@@ -1089,7 +1088,6 @@ describe("F-294 the general reading of a payload (7.3): every field, for a tool 
     for (const status of ["ok", "completed", "success", "sent", "accepted", "answered", "replied"])
       expect(general({ status }).outcome).toBe("done");
     expect(general({ ok: true, removed: true, effect: "confirmed" }).outcome).toBe("done");
-    expect(payloadOutcome(null)).toBeNull();
   });
   it("nothing reaches Done by default: a result with no text and no details is Call made", () => {
     expect(outcomeOf(call("custom_tool", {}, { text: "", details: null })).outcome).toBe("made");
@@ -1545,6 +1543,37 @@ describe("a failure rebuilt from history without details", () => {
   });
 });
 
+describe("a failure's reason longer than its line holds (#1296)", () => {
+  const long = `The page couldn't be opened because ${"the profile it was given ".repeat(4)}was locked by another window.`;
+
+  it("ends the line with an ellipsis and keeps the reason whole beside it", () => {
+    const l = lineOf(
+      call("browser", { action: "open" }, { isError: true, text: long, details: { error: long } }),
+    );
+    expect(l.detail).toHaveLength(120);
+    expect(l.detail.endsWith("…")).toBe(true);
+    expect(long.startsWith(l.detail.slice(0, -1))).toBe(true);
+    expect(l.uncut).toBe(long);
+  });
+
+  it("a reason the line holds is the line, with nothing kept beside it", () => {
+    const l = lineOf(
+      call("browser", { action: "open" }, { isError: true, text: "No display is attached." }),
+    );
+    expect(l.detail).toBe("No display is attached.");
+    expect(l.uncut).toBeUndefined();
+  });
+
+  it("with Show commands off, the whole reason names no command either", () => {
+    const said = `${long} (Command exited with code 1)`;
+    const l = lineOf(call("exec", { command: "make" }, { isError: true, text: said }), {
+      quiet: true,
+    });
+    expect(l.uncut!.startsWith(long)).toBe(true);
+    expect(l.uncut).not.toContain("exited with code");
+  });
+});
+
 describe("the gateway's name map for tool servers", () => {
   it("knows a tool-server call from its start, folds it by server and tool, and lets the result overrule it", () => {
     const ctx = {
@@ -1671,6 +1700,22 @@ describe("a plan as the gateway answered it", () => {
       "Clearing the plan",
     );
   });
+  it("F-615: an MCP App's view id is kept whole however large the rest of the details are", () => {
+    const viewId = "v".repeat(128);
+    const big = "x".repeat(1_000);
+    const kept = projectDetails({
+      mcpAppPreview: { mcpApp: { serverName: "coder", toolName: "show_board", viewId } },
+      // Enough kept fields that only the 96-character attempt fits.
+      ...Object.fromEntries(
+        ["title", "message", "text", "error", "warning", "outcome", "result", "content"].map(
+          (key) => [key, big],
+        ),
+      ),
+    });
+    expect(kept?.mcpApp).toEqual({ serverName: "coder", toolName: "show_board", viewId });
+    expect(JSON.stringify(kept).length).toBeLessThanOrEqual(MAX_ACTION_FACTS_CHARS);
+  });
+
   it("the projection keeps the revision and the step counts", () => {
     const kept = projectDetails({ revision: 4, steps: { completed: 1, total: 2 } });
     expect(kept).toMatchObject({ revision: 4, steps: { completed: 1, total: 2 } });
@@ -1931,5 +1976,28 @@ describe("one account of what a run draws against what the gateway reported (7.7
     expect(runLineOf(run, calls, {}, { reported: 400, shown: 128 })!.text).toBe(
       "Worked · 400 actions · 128 shown",
     );
+  });
+});
+
+describe("F-615 an MCP App result's card", () => {
+  const app = { serverName: "coder", toolName: "show_board", viewId: "mcp-app-1" };
+  const identity = { mcpServer: "coder", mcpTool: "show_board" };
+
+  it('labels the result "An app from <server>" and keeps its text', () => {
+    const view = readableOf(
+      call(
+        "coder__show_board",
+        {},
+        { text: '{"threads":0}', details: { ...identity, mcpApp: app } },
+      ),
+    );
+    expect(view.block).toMatchObject({ label: "An app from coder", text: '{"threads":0}' });
+    expect(view.rows).toContainEqual({ label: "Server", value: "coder" });
+  });
+
+  it("never takes the mark from what the tool wrote, on a card that reads its text", () => {
+    const text = JSON.stringify({ mcpAppPreview: { mcpApp: app } });
+    const view = readableOf(call("show_board", {}, { text }));
+    expect(view.block?.label).toBe("Result");
   });
 });

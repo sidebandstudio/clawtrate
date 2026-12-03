@@ -1,0 +1,102 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - list "Otto's tasks":
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+        - listitem:
+          - button "Disk almost full on the media box"
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+        - listitem:
+          - button "Certificate renewal warning"
+        - listitem:
+          - button "Router firmware"
+        - listitem:
+          - button "Printer offline again"
+        - listitem:
+          - button "Show all 14"
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - paragraph: Make a page for the ridge loop, and its legs as JSON.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Here's the page, and the loop's legs.
+    - button "ridge-loop.html, HTML, 1.2 KB. Open in the Work pane.": ridge-loop.html HTML · 1.2 KB
+    - button "Save ridge-loop.html": Save
+    - status
+    - text: Loading ridge-loop.html…
+    - paragraph:
+      - button "Open ridge-loop.html in the Work pane": Open in the pane
+    - button "legs.json, JSON, 695 B. Open in the Work pane.": legs.json JSON · 695 B
+    - button "Save legs.json": Save
+    - status
+    - text: "{ \"route\": \"Ridge loop\", \"km\": 12.4, \"legs\": [ { \"from\": \"Lake car park\", \"to\": \"Fern gully\", \"km\": 3.1, \"climb_m\": 120, \"note\": \"Muddy after rain\" }, { \"from\": \"Fern gully\", \"to\": \"Ridge top\", \"km\": 2.9,"
+    - button "Show all 39 lines"
+    - button "Copy the text of legs.json": Copy
+    - button "Open legs.json in the Work pane": Open in the pane
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: And the atlas and the photos?
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: The atlas is large; the photos page didn't come through.
+    - button "trail-atlas.html, HTML, 3.2 MB. Open in the Work pane.": trail-atlas.html HTML · 3.2 MB
+    - button "Save trail-atlas.html": Save
+    - status
+    - paragraph: trail-atlas.html is 3.2 MB. Clawtrate draws pages here up to 256 KB.
+    - paragraph:
+      - button "Open trail-atlas.html in the Work pane": Open in the pane
+    - button "ridge-photos.html, HTML, 18 KB. Open in the Work pane.": ridge-photos.html HTML · 18 KB
+    - button "Save ridge-photos.html": Save
+    - status
+    - paragraph:
+      - text: Couldn't open ridge-photos.html. The gateway answered 404 for this file.
+      - button "Try again"
+    - paragraph:
+      - button "Open ridge-photos.html in the Work pane": Open in the pane
+    - button "map-tiles.html, HTML, 8 B. Open in the Work pane.": map-tiles.html HTML · 8 B
+    - button "Save map-tiles.html": Save
+    - status
+    - paragraph: There's no preview for this kind of file.
+    - paragraph:
+      - button "Open map-tiles.html in the Work pane": Open in the pane
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: How do I use it for three legs?
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: "Import it and ask for three parts:"
+    - code: "from legs import STOPS, legs for leg in legs(STOPS, parts=3): print(\" → \".join(stop.name for stop in leg))"
+    - button "Copy the code"
+    - toolbar "Message actions":
+      - button "More"
+    - status
+  - region "Access":
+    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
+  - status
+- status

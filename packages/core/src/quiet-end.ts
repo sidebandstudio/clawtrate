@@ -10,6 +10,7 @@
 // found no row of it that answered nothing; until then it shows as the quiet answer it is meant to
 // be, and a read refused, failed or not reaching the run's start leaves the failure.
 
+import { interSessionStart } from "./mapping.ts";
 import { answeredNothing, capError, type Run } from "./runs.ts";
 import { rowIdempotencyKey } from "./update-notice.ts";
 
@@ -118,7 +119,12 @@ export function quietInHistory(messages: unknown, runId: string): boolean {
   return !rows.some((entry) => {
     const message = asRecord(entry);
     const meta = asRecord(message?.__openclaw);
-    return message !== null && meta?.runId === runId && answeredNothing(message);
+    return (
+      message !== null &&
+      meta?.runId === runId &&
+      interSessionStart(message) === null &&
+      answeredNothing(message)
+    );
   });
 }
 
@@ -127,7 +133,7 @@ export function quietInHistory(messages: unknown, runId: string): boolean {
  * mark `truncated: true`, `reason: "oversized"` (2026.10.6 and 2026.11.10 `chat-history-budget`,
  * `CHAT_HISTORY_OVERSIZED_PLACEHOLDER`). What the row said can't be read from it: it is no answer.
  */
-const OVERSIZED_PLACEHOLDER = "[chat.history omitted: message too large]";
+export const OVERSIZED_PLACEHOLDER = "[chat.history omitted: message too large]";
 
 const hasText = (message: RawRecord): boolean => {
   const meta = asRecord(message.__openclaw);
@@ -146,13 +152,18 @@ const hasText = (message: RawRecord): boolean => {
         });
 };
 
-/** Whether no row of the bot's in the run has text: it answered nothing (a step is no answer). */
+/**
+ * Whether no row of the bot's in the run has text: it answered nothing (a step is no answer). The
+ * message from another session that started the run is not the bot's, though some gateways name
+ * the run on its row (`interSessionStart`).
+ */
 const answeredNoText = (messages: unknown, runId: string): boolean =>
   !(Array.isArray(messages) ? messages : []).some((entry) => {
     const message = asRecord(entry);
     return (
       message?.role === "assistant" &&
       asRecord(message.__openclaw)?.runId === runId &&
+      interSessionStart(message) === null &&
       hasText(message)
     );
   });

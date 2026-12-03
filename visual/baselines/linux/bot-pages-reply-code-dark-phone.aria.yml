@@ -1,0 +1,65 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - paragraph: Make a page for the ridge loop, and its legs as JSON.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Here's the page, and the loop's legs.
+    - button "ridge-loop.html, HTML, 1.2 KB. Open in the Work pane.": ridge-loop.html HTML · 1.2 KB
+    - button "Save ridge-loop.html": Save
+    - status
+    - text: Loading ridge-loop.html…
+    - paragraph:
+      - button "Open ridge-loop.html in the Work pane": Open in the pane
+    - button "legs.json, JSON, 695 B. Open in the Work pane.": legs.json JSON · 695 B
+    - button "Save legs.json": Save
+    - status
+    - text: Loading legs.json…
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: And the atlas and the photos?
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: The atlas is large; the photos page didn't come through.
+    - button "trail-atlas.html, HTML, 3.2 MB. Open in the Work pane.": trail-atlas.html HTML · 3.2 MB
+    - button "Save trail-atlas.html": Save
+    - status
+    - paragraph: trail-atlas.html is 3.2 MB. Clawtrate draws pages here up to 256 KB.
+    - paragraph:
+      - button "Open trail-atlas.html in the Work pane": Open in the pane
+    - button "ridge-photos.html, HTML, 18 KB. Open in the Work pane.": ridge-photos.html HTML · 18 KB
+    - button "Save ridge-photos.html": Save
+    - status
+    - paragraph:
+      - text: Couldn't open ridge-photos.html. The gateway answered 404 for this file.
+      - button "Try again"
+    - paragraph:
+      - button "Open ridge-photos.html in the Work pane": Open in the pane
+    - button "map-tiles.html, HTML, 8 B. Open in the Work pane.": map-tiles.html HTML · 8 B
+    - button "Save map-tiles.html": Save
+    - status
+    - paragraph: There's no preview for this kind of file.
+    - paragraph:
+      - button "Open map-tiles.html in the Work pane": Open in the pane
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: How do I use it for three legs?
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: "Import it and ask for three parts:"
+    - code: "from legs import STOPS, legs for leg in legs(STOPS, parts=3): print(\" → \".join(stop.name for stop in leg))"
+    - button "Copy the code"
+    - toolbar "Message actions":
+      - button "More"
+    - status
+  - region "Access":
+    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
+  - status
+- status

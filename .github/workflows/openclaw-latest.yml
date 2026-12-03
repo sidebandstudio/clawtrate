@@ -7,8 +7,9 @@ name: OpenClaw latest
 # release step reads its runs. Keep its jobs out of ci.yml.
 #
 # A run started by hand can name another version or dist-tag. A pull request runs it only when it
-# changes this file. A failed run on main, from a push or the schedule, is kept in one open issue,
-# found by its label, until a later run on main passes.
+# changes this file or the script that installs the browser for its jobs. A failed run on main,
+# from a push or the schedule, is kept in one open issue, found by its label, until a later run on
+# main passes.
 
 on:
   push:
@@ -16,6 +17,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/openclaw-latest.yml
+      - .github/scripts/install-browser.sh
   schedule:
     - cron: "41 3 * * *"
   workflow_dispatch:
@@ -76,13 +78,13 @@ jobs:
       # The development gateway runs only the program OPENCLAW_BIN names, of a version it lists.
       - run: echo "OPENCLAW_BIN=$(npm prefix --global)/bin/openclaw" >> "$GITHUB_ENV"
       # The computer checks start the Chromium that Playwright installs.
-      - run: pnpm exec playwright install --with-deps chromium
+      - run: bash .github/scripts/install-browser.sh
       - run: pnpm scenarios
       # The routine editor's croner must be the one this OpenClaw runs (test/croner-gateway.test.ts).
       - if: ${{ !cancelled() }}
         run: OPENCLAW_PACKAGE_DIR="$(npm root --global)/openclaw" pnpm exec vitest run test/croner-gateway.test.ts
 
-  # The same three runners and lists as ci.yml's e2e job.
+  # The same six runners and lists as ci.yml's e2e job.
   e2e:
     name: latest e2e (${{ matrix.shard }})
     needs: resolve
@@ -93,7 +95,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -106,7 +108,7 @@ jobs:
       - run: openclaw --version
       # The development gateway runs only the program OPENCLAW_BIN names, of a version it lists.
       - run: echo "OPENCLAW_BIN=$(npm prefix --global)/bin/openclaw" >> "$GITHUB_ENV"
-      - run: pnpm exec playwright install --with-deps chromium
+      - run: bash .github/scripts/install-browser.sh
       - run: node e2e/shards.ts ${{ matrix.shard }} | tee "$RUNNER_TEMP/e2e-shard.txt"
       - run: xvfb-run --auto-servernum pnpm e2e --test-list "$RUNNER_TEMP/e2e-shard.txt"
       - if: failure()

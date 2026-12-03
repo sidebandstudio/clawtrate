@@ -271,6 +271,7 @@ test.afterAll(async () => {
   for (const botId of made)
     await admin.request("agents.delete", { agentId: botId, deleteFiles: true }).catch(() => {});
   await session?.close();
+  await page?.context().close();
   if (host) {
     await stopChild(host.child).catch(() => host?.child.kill("SIGKILL"));
     rmSync(host.data, { recursive: true, force: true });

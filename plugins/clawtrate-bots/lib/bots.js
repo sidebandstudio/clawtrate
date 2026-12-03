@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import * as Apply from "./apply.js";
 import { hashDevice, newId } from "./canonical.js";
 import * as L from "./ledger.js";
+import { setPicture } from "./picture.js";
 import { EXPIRES_MS, LIMITS, Refusal, requireId } from "./ledger.js";
 import { JOURNAL, NAMESPACE, Records, VERSIONS } from "./records.js";
 
@@ -96,6 +97,8 @@ export function createBots(api, options = {}) {
   // The gateway's conditional writes bound to a bot's incarnation (lib/apply.js).
   // OpenClaw 2026.10.6 has none and index.js passes none: only the unit tests' stand-in does.
   const effects = options.effects ?? null;
+  // The gateway's own config mutation (`mutateConfigFile`), for a bot's picture (lib/picture.js).
+  const runtimeConfig = options.runtimeConfig ?? api.runtime?.config;
   // Managers are read from config.get before each use, so writing them keeps this instance:
   // a replacement would wait on managers.set's own call, which waits on the write.
   api.registerReload?.({ noopPrefixes: [MANAGERS_PATH] });
@@ -362,6 +365,11 @@ export function createBots(api, options = {}) {
           throw new Refusal("unconfirmed", "Clawtrate couldn't confirm whether this changed.");
         return { managers };
       },
+    ],
+    // A bot's picture in the settings only, never its IDENTITY.md (#864, lib/picture.js).
+    "picture.set": [
+      "operator.admin",
+      (params, opts) => setPicture({ runtimeConfig, listBots: bots, params, opts }),
     ],
     "relay.grants.get": [
       "operator.read",

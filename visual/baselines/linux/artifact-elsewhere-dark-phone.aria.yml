@@ -1,0 +1,96 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Both reviews are in this two-page draft.
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
+    - button "Save reviews-draft.pdf": Save
+    - status
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
+    - button "Save reviews.txt": Save
+    - status
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
+    - status: "Too large to save here: Clawtrate saves files up to 5 MB."
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
+    - button "Save voice-note.wav": Save
+    - status
+    - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
+    - status: The gateway didn't hand this file over, so it can't be saved.
+    - toolbar "Message actions":
+      - button "More"
+    - group: Worked 1 action
+    - paragraph: And the route as a spreadsheet?
+    - toolbar "Message actions":
+      - button "More"
+    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+    - button "Save route.csv": Save
+    - status
+    - paragraph: Write up the disk report, and the script you used.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Here are the report and the script.
+    - button "disk-report.md, Markdown, 136 B. Open in the Work pane.": disk-report.md Markdown · 136 B
+    - button "Save disk-report.md": Save
+    - status
+    - button "disk_sizes.py, Code, 475 B. Open in the Work pane.": disk_sizes.py Code · 475 B
+    - button "Save disk_sizes.py": Save
+    - status
+    - text: "# Free space by folder, largest first. import shutil from pathlib import Path def sizes(root: Path) -> list[tuple[str, int]]: \"\"\"Each folder under root and its size in bytes.\"\"\" out = [] for folder in root.iterdir(): if folder.is_dir(): out.append((folder.name, sum(f.stat().st_size for f in folder.rglob(\"*\")))) return sorted(out, key=lambda pair: pair[1], reverse=True) print(shutil.disk_usage(\"/\").free // 1_000_000_000, \"GB free\")"
+    - button "Copy the text of disk_sizes.py": Copy
+    - button "Open disk_sizes.py in the Work pane": Open in the pane
+    - button "lending-faq.pdf, PDF, 47 KB. Open in the Work pane.": lending-faq.pdf PDF · 47 KB
+    - button "Save lending-faq.pdf": Save
+    - status
+    - button "cleanup.log, Text, 2 KB. Open in the Work pane.": cleanup.log Text · 2 KB
+    - button "Save cleanup.log": Save
+    - status
+    - toolbar "Message actions":
+      - button "More"
+    - status
+  - region "Access":
+    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
+  - status
+- button "Close work panel"
+- dialog "Work":
+  - button "Close work panel"
+  - heading "Otto" [level=2]
+  - button "About changing Otto's name"
+  - paragraph: home server operations
+  - tablist "Work":
+    - tab "Details"
+    - tab "Files" [selected]
+    - tab "Computer"
+    - tab "Settings"
+  - tabpanel "Files":
+    - button "Back to this task's files"
+    - heading "lending-faq.pdf" [level=3]
+    - button "About lending-faq.pdf"
+    - button "Show in the whole window"
+    - paragraph:
+      - button "Show in chat"
+    - button "Previous file"
+    - text: File 7 of 8
+    - button "Next file"
+    - term: Name
+    - definition: lending-faq.pdf
+    - term: Type
+    - definition: PDF · from help.library.example
+    - term: Size
+    - definition: 47 KB
+    - term: Sent
+    - definition: Today 5:22 PM
+    - paragraph: This file is at help.library.example, outside the gateway. Opening it leaves the app, and it may have changed since it was sent.
+    - paragraph:
+      - link "Open in your browser":
+        - /url: https://help.library.example/files/lending-faq.pdf
+  - status
+- status

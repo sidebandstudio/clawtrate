@@ -8,6 +8,10 @@
 // again each time, and the task list itself is the client's, updated by the
 // gateway's `sessions.changed`.
 
+import {
+  GatewayProtocolRequestError,
+  GatewayProtocolRequestTimeoutError,
+} from "@openclaw/gateway-client/browser";
 import { externalChannelOf } from "./channels.ts";
 import { isOtherToolSession } from "./origins.ts";
 import { asRecord, mapSessionRow, plainPreview, sessionRowKey, type RawRecord } from "./mapping.ts";
@@ -82,6 +86,16 @@ export type ArchivedList = { tasks: ArchivedTask[]; more: boolean };
 /** Archive or delete was asked of a task whose run is still active, without "Stop and …". */
 /** What an archive refused because the task is working says; it crosses the bridge as a message. */
 export const ACTIVE_RUN_MESSAGE = "This task is still working. Stop it first.";
+
+/**
+ * What a Delete refused after its archive step went through says first, once the gateway's own
+ * row shows the same session archived: the task is archived now, and where to try again. It
+ * crosses the bridge as a message.
+ */
+export const ARCHIVED_NOT_DELETED = "It is archived now: delete it from Archived to try again.";
+/** What it says when the gateway's row shows neither: its answer lost, or another session there. */
+export const DELETE_NOT_CONFIRMED =
+  "The gateway didn't confirm the delete. Look under Archived before you try again.";
 
 export class ActiveRunError extends Error {
   constructor() {
@@ -241,6 +255,13 @@ export async function listArchived(
     tasks: tasks.slice(0, MAX_ARCHIVED_LISTED),
     more: tasks.length > MAX_ARCHIVED_LISTED || more,
   };
+}
+
+/** A request that went and whose answer didn't come: neither a refusal nor never sent. */
+export function answerLost(error: unknown): boolean {
+  if (error instanceof GatewayProtocolRequestError) return false;
+  if (error instanceof GatewayProtocolRequestTimeoutError) return error.requestSent;
+  return !(error instanceof Error && error.name === "NotSentError");
 }
 
 /** One task's row as the gateway has it now, or null when it has none. */
@@ -438,9 +459,12 @@ export async function restoreTask(ctx: TaskActionContext, key: string): Promise<
 
 /**
  * Delete a task and its transcript, after the person confirmed. An active run
- * is stopped first and the stop confirmed; the task is archived, then deleted
- * with `archivedOnly`, the only delete the write tier may make. What the bot
- * saved to memory during the task is the bot's, and stays.
+ * is stopped first and the stop confirmed; the task is archived, unless it is
+ * already, then deleted with `archivedOnly`, the only delete the write tier may
+ * make. A delete whose answer was lost reads the row again: gone, it was
+ * deleted. A refused one was not: a row this connection may no longer read is
+ * gone to it too. What the bot saved to memory during the task is the bot's,
+ * and stays.
  */
 export async function deleteTask(ctx: TaskActionContext, key: string): Promise<void> {
   await ctx.ensureWrite();
@@ -449,5 +473,18 @@ export async function deleteTask(ctx: TaskActionContext, key: string): Promise<v
   if (isActive(row)) row = await stopAndSettle(ctx, key);
   const sessionId = sessionIdOf(row, key);
   if (row.archived !== true) await call(ctx, "sessions.patch", archiveParams(key, sessionId, true));
-  await call(ctx, "sessions.delete", deleteParams(key, sessionId));
+  try {
+    await call(ctx, "sessions.delete", deleteParams(key, sessionId));
+  } catch (error) {
+    // What happened, as the gateway's own row says now. No row is a delete only where its answer
+    // was lost: after a refusal the gateway said it didn't delete, and a row this connection may
+    // no longer read is no row to it too.
+    const now = await describe(ctx, key).catch(() => undefined);
+    if (now === null && answerLost(error)) return;
+    const archived = now?.archived === true && now.sessionId === sessionId;
+    const words = archived ? ARCHIVED_NOT_DELETED : DELETE_NOT_CONFIRMED;
+    throw new Error(`${words} ${error instanceof Error ? error.message : String(error)}`, {
+      cause: error,
+    });
+  }
 }

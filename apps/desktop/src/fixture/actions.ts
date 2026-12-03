@@ -40,6 +40,11 @@ export const ACTION_SCENES = [
   "actions-retained-history",
   "actions-outcomes",
   "actions-repeat",
+  "actions-app",
+  "actions-earlier-page",
+  "history-cut-in-run",
+  "history-run-start",
+  "history-earlier-not-shown",
 ] as const;
 
 export type ActionScene = (typeof ACTION_SCENES)[number];
@@ -64,14 +69,8 @@ type Call = {
 /** An item of a run, in order. */
 type Part = { call: Call } | { text: string } | { thinking: string; took?: number };
 
-const diff = (path: string, added: string[], removed: string[] = []) =>
-  [
-    `--- a/${path}`,
-    `+++ b/${path}`,
-    "@@ -1,3 +1,6 @@",
-    ...removed.map((l) => `-${l}`),
-    ...added.map((l) => `+${l}`),
-  ].join("\n");
+const diff = (path: string, added: string[]) =>
+  [`--- a/${path}`, `+++ b/${path}`, "@@ -1,3 +1,6 @@", ...added.map((l) => `+${l}`)].join("\n");
 const exec = (command: string, text: string, exitCode = 0, took = 0.8): Call => ({
   name: "exec",
   args: { command, workdir: "~/house" },
@@ -185,6 +184,39 @@ function scene(name: ActionScene): Turn[] {
             {
               text: "Yes. The log is there, and the backup finished at 3:25 AM. The next run is tonight at 2:14.",
             },
+          ],
+        },
+      ];
+    case "actions-app":
+      // A tool-server call whose result the gateway marked as an MCP App (`mcpAppPreview`), as
+      // OpenClaw 2026.10.6 sends it live and keeps it in history.
+      return [
+        {
+          user: "Show me the coding board.",
+          parts: [
+            {
+              call: {
+                name: "coder__show_board",
+                args: {},
+                text: '{"threads":2}',
+                details: {
+                  mcpServer: "coder",
+                  mcpTool: "show_board",
+                  mcpAppPreview: {
+                    kind: "canvas",
+                    view: { id: "mcp-app-1" },
+                    mcpApp: {
+                      viewId: "mcp-app-1",
+                      serverName: "coder",
+                      toolName: "show_board",
+                      uiResourceUri: "ui://coder/board",
+                      toolCallId: "call_1_01",
+                    },
+                  },
+                },
+              },
+            },
+            { text: "Here is the coding board. It has two threads open." },
           ],
         },
       ];
@@ -1388,6 +1420,94 @@ function retainedHistory(now: number): Pick<Transcript, "items" | "runs"> {
   return { items: mapHistory(rows), runs };
 }
 
+const DAY = 24 * 60 * 60 * SECOND;
+
+/**
+ * Yesterday's run and today's, read as one history page that starts inside yesterday's run: its
+ * message is on an earlier page (`hasMore`), so history rebuilds that run with no message (#1373).
+ */
+function earlierPage(now: number): Pick<Transcript, "items" | "runs" | "hasMore"> {
+  const checks = ["sda", "sdb", "sdc", "sdd"].map((disk, i) => ({
+    call: {
+      ...exec(
+        `smartctl -H /dev/${disk}`,
+        i === 2 ? `/dev/${disk}: no such device` : `/dev/${disk}: PASSED`,
+        i === 2 ? 1 : 0,
+        0.4,
+      ),
+      isError: i === 2,
+    },
+  }));
+  const turns: Turn[] = [
+    {
+      user: "Check every drive in the house for errors.",
+      parts: [
+        ...checks,
+        { text: "Three drives passed. The third slot is empty, so there was nothing to check." },
+      ],
+    },
+    {
+      user: "Is last night's backup log there, and did it finish?",
+      parts: scene("actions-short")[0]!.parts,
+    },
+  ];
+  const all = historyRows(turns, now - 30 * 60 * SECOND) as Rec[];
+  const today = all.findLastIndex((row) => row.role === "user");
+  // Yesterday's rows a day earlier; the page starts at its second call.
+  const rows = all
+    .map((row, i) => (i < today ? { ...row, timestamp: (row.timestamp as number) - DAY } : row))
+    .slice(3);
+  const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
+  return {
+    items: mapHistory(rows),
+    runs: runsFromHistory(rows, null, ctx, { windowCut: true }),
+    hasMore: true,
+  };
+}
+
+/**
+ * A run of many actions after the person's message, then a second message and a short run (#1670).
+ * `cut` is the page as the gateway's latest rows give it, beginning inside the first run: as it was
+ * shown before the rows before it were read (`"before"`), and as it is shown when they couldn't be
+ * (`"not-shown"`, `startsInRun`). Without `cut`, the page joined with the rows before it.
+ */
+function longRun(now: number, cut?: "before" | "not-shown"): Partial<Transcript> {
+  const trails = ["ridge", "creek", "meadow", "pine", "lake", "summit", "canyon", "fern"];
+  const reads = Array.from({ length: 24 }, (_, i) => ({
+    call: read(
+      `notes/trails/${trails[i % trails.length]}-${Math.floor(i / trails.length) + 1}.md`,
+      `Trail notes: ${2 + (i % 5)} miles, ${i % 3 === 0 ? "shaded" : "open"}, last walked in October.`,
+    ),
+  }));
+  const turns: Turn[] = [
+    {
+      user: "Please look through all the trail notes and tell me which ones need updating.",
+      parts: [
+        ...reads,
+        {
+          text: "I read all 24 trail notes. Six of them still give last year's closures; the rest are current.",
+        },
+      ],
+    },
+    {
+      user: "Which of the six are shaded?",
+      parts: [
+        ...reads.slice(0, 3),
+        { text: "Two of them: the ridge and creek loops. The pine trail is open all the way." },
+      ],
+    },
+  ];
+  const all = historyRows(turns, now - 40 * 60 * SECOND);
+  const rows = cut ? all.slice(9) : all;
+  const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
+  return {
+    items: mapHistory(rows),
+    runs: runsFromHistory(rows, null, ctx, { windowCut: cut !== undefined }),
+    hasMore: cut !== undefined,
+    ...(cut === "not-shown" ? { startsInRun: true as const } : {}),
+  };
+}
+
 // Scenes --------------------------------------------------------------------------------
 
 const withOpenTask = (
@@ -1462,7 +1582,17 @@ export function actionScene(
     };
   }
   const history =
-    name === "actions-retained-history" ? retainedHistory(now) : fromHistory(scene(name), now);
+    name === "actions-retained-history"
+      ? retainedHistory(now)
+      : name === "actions-earlier-page"
+        ? earlierPage(now)
+        : name === "history-cut-in-run"
+          ? longRun(now, "before")
+          : name === "history-earlier-not-shown"
+            ? longRun(now, "not-shown")
+            : name === "history-run-start"
+              ? longRun(now)
+              : fromHistory(scene(name), now);
   return {
     initial: withOpenTask(base, (t) => ({
       ...t,

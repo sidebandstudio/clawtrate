@@ -26,7 +26,12 @@ import {
 
 const PIP_TASK = "agent:pip:dashboard:2cc23cbf-30e2-4416-837a-56d92c983588";
 
-async function connected(held: readonly string[], options: { readOnly?: boolean } = {}) {
+async function connected(
+  held: readonly string[],
+  options: { readOnly?: boolean } = {},
+  /** One gateway's preferences, shared by every client connected with it. */
+  shared: { prefs: unknown } = { prefs: undefined },
+) {
   const gateway = grantingGateway();
   gateway.handlers["agents.list"] = () => ({
     defaultId: "main",
@@ -50,13 +55,12 @@ async function connected(held: readonly string[], options: { readOnly?: boolean 
     list: { sessions: rows, hasMore: false },
   });
   gateway.handlers["sessions.list"] = () => ({ sessions: rows, hasMore: false });
-  let prefs: unknown = undefined;
   gateway.handlers["users.prefs.get"] = () => ({
     status: "ok",
-    entries: prefs === undefined ? {} : { [SIDEBAR_PREF_KEY]: prefs },
+    entries: shared.prefs === undefined ? {} : { [SIDEBAR_PREF_KEY]: shared.prefs },
   });
   gateway.handlers["users.prefs.set"] = (params) => {
-    prefs = (params as { entries: Record<string, unknown> }).entries[SIDEBAR_PREF_KEY];
+    shared.prefs = (params as { entries: Record<string, unknown> }).entries[SIDEBAR_PREF_KEY];
     return { status: "ok" };
   };
   gateway.handlers["sessions.create"] = () => ({
@@ -84,7 +88,7 @@ async function connected(held: readonly string[], options: { readOnly?: boolean 
   await until(
     () => client.state.discovery.status === "ready" && client.state.sidebar?.status === "ok",
   );
-  return { client, gateway, setPrefs: (value: unknown) => (prefs = value) };
+  return { client, gateway, setPrefs: (value: unknown) => (shared.prefs = value) };
 }
 
 describe("the rail's actions through the client", () => {
@@ -188,6 +192,35 @@ describe("the rail's actions through the client", () => {
     await until(() => client.state.sidebar?.prefs?.pins[0] === "main");
     expect(client.state.sidebar?.prefs?.sections).toEqual([{ name: "Work", bots: ["pip"] }]);
     client.stop();
+  });
+
+  it("F-624: the order one client writes is the order a second client of the same gateway reads", async () => {
+    const shared = { prefs: undefined as unknown };
+    const first = await connected(INTERACTIVE_SCOPES, {}, shared);
+    const second = await connected(INTERACTIVE_SCOPES, {}, shared);
+    expect(second.client.state.sidebar).toEqual({ status: "ok", prefs: null });
+    await first.client.changeSidebar(
+      { op: "move", botId: "pip", before: "main", shown: ["main", "pip"], known: ["main", "pip"] },
+      null,
+    );
+    expect(first.client.state.sidebar?.prefs?.order).toEqual(["pip", "main"]);
+    // Through the arrangement's own write: one compare-and-set of the one key, with its revision.
+    expect(first.gateway.calls("users.prefs.set")).toHaveLength(1);
+    const written = first.gateway.calls("users.prefs.set")[0] as {
+      entries: Record<string, unknown>;
+    };
+    expect(Object.keys(written.entries)).toEqual([SIDEBAR_PREF_KEY]);
+    second.gateway.emit("users.prefs.changed", { profileId: "owner", keys: [SIDEBAR_PREF_KEY] });
+    await until(() => second.client.state.sidebar?.prefs?.order.length === 2);
+    expect(second.client.state.sidebar?.prefs).toEqual({
+      pins: [],
+      sections: [],
+      hidden: [],
+      order: ["pip", "main"],
+      rev: 1,
+    });
+    first.client.stop();
+    second.client.stop();
   });
 
   it("F-014: an answer older than what is shown never replaces it", async () => {
@@ -353,6 +386,31 @@ describe("the rail's actions through the client", () => {
     expect(gateway.calls("sessions.patch")).toEqual([]);
   });
 
+  it("F-016: the bridge keeps a section choice's write conditions and accepts legacy moves", () => {
+    const command = (fields: Record<string, unknown>) => ({
+      type: "changeSidebar",
+      base: null,
+      change: { op: "section", botId: "pip", ...fields },
+    });
+    for (const fields of [
+      { section: "Planning" },
+      { section: null },
+      { section: "Planning", requireExisting: true },
+      { section: null, fromSection: "Planning" },
+    ])
+      expect(parseBridgeCommand(command(fields))).toEqual(command(fields));
+    expect(parseBridgeCommand(command({ section: null, fromSection: "  Planning  " }))).toEqual(
+      command({ section: null, fromSection: "Planning" }),
+    );
+    for (const fields of [
+      { section: "Planning", requireExisting: "yes" },
+      { section: null, requireExisting: true },
+      { section: null, fromSection: 5 },
+      { section: null, fromSection: "  " },
+    ])
+      expect(() => parseBridgeCommand(command(fields))).toThrow();
+  });
+
   it("the bridge checks each command's fields and answers a new task's key", async () => {
     expect(parseBridgeCommand({ type: "newTask", botId: "pip", label: null })).toEqual({
       type: "newTask",
@@ -383,6 +441,43 @@ describe("the rail's actions through the client", () => {
       change: { op: "move", botId: "pip", before: "main", shown: ["main", "pip"] },
       base: { pins: ["pip"], sections: [], hidden: [], order: [] },
     });
+    // F-624: a move among the pins, from another sort's order, naming the gateway's bots.
+    expect(
+      parseBridgeCommand({
+        type: "changeSidebar",
+        change: {
+          op: "move",
+          botId: "pip",
+          before: null,
+          shown: ["pip"],
+          pinned: true,
+          restart: false,
+          known: ["main", "pip"],
+          junk: 1,
+        },
+        base: null,
+      }),
+    ).toEqual({
+      type: "changeSidebar",
+      change: {
+        op: "move",
+        botId: "pip",
+        before: null,
+        shown: ["pip"],
+        pinned: true,
+        restart: false,
+        known: ["main", "pip"],
+      },
+      base: null,
+    });
+    for (const bad of [{ pinned: "yes" }, { known: "pip" }, { known: ["bad id!"] }])
+      expect(() =>
+        parseBridgeCommand({
+          type: "changeSidebar",
+          change: { op: "move", botId: "pip", before: null, shown: [], ...bad },
+          base: null,
+        }),
+      ).toThrow();
     const stamp = { gatewayId: "gateway-a", target: 4 };
     expect(
       parseBridgeCommand({ type: "markTask", key: "agent:pip:main", unread: true, stamp }),

@@ -7,10 +7,11 @@
   - button "New"
   - list:
     - listitem:
-      - button "main, 0 tasks, primary bot": main
+      - button "main, primary bot": main
   - status
   - button "New gateway, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
   - button "main, no task selected. Show details.": main
   - button "Show work panel"

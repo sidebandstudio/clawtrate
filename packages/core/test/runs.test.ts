@@ -12,7 +12,6 @@ import {
   bindRun,
   cancelQueuedRun,
   emptyActivity,
-  failRun,
   failRunStart,
   MAX_STEP_TEXT,
   mergeHistoryRuns,
@@ -20,6 +19,7 @@ import {
   RAW_INLINE_LIMIT,
   RawTable,
   reconcileOutbox,
+  sequenceEvidence,
   registerSteerAlias,
   retainActivity,
   requestStop,
@@ -34,6 +34,7 @@ import {
   type Step,
   type TaskActivity,
 } from "../src/runs.ts";
+import { mapHistory } from "../src/mapping.ts";
 import { MAX_PREAMBLES_PER_RUN } from "../src/state-bounds.ts";
 
 const KEY = "agent:otto:disk-space";
@@ -454,17 +455,6 @@ describe("run states: the §5.6 table (F-468)", () => {
     expect(only(stopping).state).toBe("failed");
   });
 
-  it("running to failed at the turn limit (F-100)", () => {
-    let activity = bindRun(startLocalRun(emptyActivity, message("m1"), 1_000), "m1", "run-1");
-    activity = failRun(
-      activity,
-      "run-1",
-      { message: "Stopped at the 50-minute turn limit.", kind: "turn-limit" },
-      ctx(),
-    );
-    expect(only(activity)).toMatchObject({ state: "failed", error: { kind: "turn-limit" } });
-  });
-
   it("(none) or queued to failed when the gateway refuses to start the run (F-075)", () => {
     let activity = startLocalRun(emptyActivity, message("m1"), 1_000);
     activity = queueLocalRun(activity, message("m2", { mode: "queue", status: "queued" }), 1_000);
@@ -868,6 +858,69 @@ describe("rebuilding from history (F-107, F-093)", () => {
     ]);
   });
 
+  it("F-120: the same when the gateway names the run on the message's row too", () => {
+    // OpenClaw 2026.11.10, on a bot whose runtime mirrors its rows: the incoming message's row
+    // carries the run it started as well as that run's key.
+    const rows = [
+      { role: "user", content: "Reply with a note.", __openclaw: { id: "u1", seq: 1 } },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "A note." }],
+        __openclaw: { id: "a1", seq: 2, runId: "run-1" },
+      },
+      {
+        role: "assistant",
+        content: "Could you look over the plan?",
+        provenance: {
+          kind: "inter_session",
+          sourceSessionKey: "agent:atlas:main",
+          sourceTool: "sessions_send",
+        },
+        __openclaw: { id: "m1", seq: 3, runId: "run-2", idempotencyKey: "run-2:user" },
+      },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "Happy to help." }],
+        __openclaw: { id: "a2", seq: 4, runId: "run-2" },
+      },
+    ];
+    const runs = runsFromHistory(rows, null, ctx());
+    expect(runs.map((run) => [run.id, run.anchorItemId])).toEqual([
+      ["run-1", "u1:0"],
+      ["run-2", "m1:2"],
+    ]);
+  });
+
+  it("F-120: a page that begins with the message that started a run begins at that run's start", () => {
+    // A cut page whose first row names a run begins inside that run, except when that row is
+    // the message that started it: its steps then keep the ids they have with the start in view.
+    const page = (named: boolean) => [
+      {
+        role: "assistant",
+        content: "Could you look over the plan?",
+        provenance: { kind: "inter_session", sourceSessionKey: "agent:atlas:main" },
+        __openclaw: {
+          id: "m1",
+          seq: 1,
+          idempotencyKey: "run-2:user",
+          ...(named ? { runId: "run-2" } : {}),
+        },
+      },
+      {
+        role: "assistant",
+        content: [{ type: "thinking", thinking: "Thinking it over." }],
+        stopReason: "stop",
+        __openclaw: { id: "t1", seq: 2, runId: "run-2" },
+      },
+    ];
+    const stepIds = (named: boolean) =>
+      runsFromHistory(page(named), null, ctx(), { windowCut: true }).flatMap((run) =>
+        run.steps.map((step) => step.id),
+      );
+    expect(stepIds(true)).toEqual(["reasoning:run-2:s:0"]);
+    expect(stepIds(true)).toEqual(stepIds(false));
+  });
+
   it("gives the same runs and steps a reload shows as the live stream did", () => {
     const live = only(play(toolRun()).activity);
     raw = new RawTable();
@@ -937,6 +990,98 @@ describe("rebuilding from history (F-107, F-093)", () => {
     expect(runs[1]!.error?.message).toBe("provider down");
     expect(runs[1]!.steps[0]).toMatchObject({ status: "done", truncated: true });
     expect(runs[2]!.steps[0]!.status).toBe("running");
+  });
+
+  it("F-102: a run that failed after it started names the row the gateway stored its error in (#723)", () => {
+    const rows = [
+      // No `<runId>:user` key and no `startedBy`: nothing ties the run to a message.
+      { role: "user", content: "a", __openclaw: { id: "u1", seq: 1 } },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "provider down" }],
+        stopReason: "error",
+        errorMessage: "provider down",
+        __openclaw: { id: "a1", seq: 2, runId: "r1" },
+      },
+      { role: "user", content: "b", __openclaw: { id: "u2", seq: 3 } },
+      {
+        role: "assistant",
+        content: [
+          { type: "text", text: "Looking." },
+          { type: "toolCall", id: "c1", name: "exec", arguments: {} },
+        ],
+        stopReason: "error",
+        __openclaw: { id: "a2", seq: 4, runId: "r2" },
+      },
+    ];
+    const [failed, withCall] = runsFromHistory(rows, null, ctx());
+    expect(failed).toMatchObject({ state: "failed", anchorItemId: null, errorItemId: "a1:1" });
+    expect(mapHistory(rows).map((item) => item.id)).toContain("a1:1");
+    // A row that holds more than the error is not the error alone.
+    expect(withCall!.state).toBe("failed");
+    expect(withCall!.errorItemId).toBeUndefined();
+  });
+
+  it("F-102: a failed run's error row stays when its failure card doesn't say all of it (#723)", () => {
+    const failedWith = (text: string, errorMessage?: string) =>
+      runsFromHistory(
+        [
+          { role: "user", content: "a", __openclaw: { id: "u1", seq: 1 } },
+          {
+            role: "assistant",
+            content: [{ type: "text", text }],
+            stopReason: "error",
+            ...(errorMessage ? { errorMessage } : {}),
+            __openclaw: { id: "a1", seq: 2, runId: "r1" },
+          },
+        ],
+        null,
+        ctx(),
+      )[0]!;
+    // The card cuts a long error: the row keeps the rest of it.
+    const long = failedWith("x".repeat(2_048), "x".repeat(2_048));
+    expect(long.error!.message.length).toBeLessThan(2_048);
+    expect(long.errorItemId).toBeUndefined();
+    // The card says the gateway's error message, which isn't what the row holds.
+    expect(
+      failedWith("Retrying with a smaller model.", "provider down").errorItemId,
+    ).toBeUndefined();
+    // With no message of the gateway's own, the row's text may be the model's partial reply.
+    expect(failedWith("provider down").errorItemId).toBeUndefined();
+    expect(failedWith("provider down", "provider down").errorItemId).toBe("a1:1");
+  });
+
+  it("F-102: a failed run's error row stays when the live error its card keeps says something else (#723)", () => {
+    const history = (text: string) =>
+      runsFromHistory(
+        [
+          { role: "user", content: "a", __openclaw: { id: "u1", seq: 1 } },
+          {
+            role: "assistant",
+            content: [{ type: "text", text }],
+            stopReason: "error",
+            errorMessage: text,
+            __openclaw: { id: "a1", seq: 2, runId: "run-1" },
+          },
+        ],
+        null,
+        ctx(),
+      );
+    const failed = (message: string) =>
+      play([
+        A("run-1", 1, "lifecycle", { phase: "start", startedAt: 1_001 }),
+        C("run-1", 2, "error", { errorMessage: message }),
+      ]).activity.runs;
+    // The card keeps the live error: the row says other words, so it is drawn.
+    const other = mergeHistoryRuns(failed("timeout"), history("provider down"), ctx()).runs[0]!;
+    expect(other.error?.message).toBe("timeout");
+    expect(other.errorItemId).toBeUndefined();
+    // The same words: the row is the card's, and is left out.
+    const same = mergeHistoryRuns(failed("provider down"), history("provider down"), ctx()).runs;
+    expect(same[0]!.errorItemId).toBe("a1:1");
+    // A mark an earlier read left goes when history no longer marks the row.
+    const stale = mergeHistoryRuns(same, history("timeout and more"), ctx()).runs;
+    expect(stale[0]!.errorItemId).toBeUndefined();
   });
 
   it("merges a reload into live runs without duplicating runs or steps", () => {
@@ -1016,6 +1161,270 @@ describe("outbox reconciliation (F-075, F-107)", () => {
     const once = reconcileOutbox(activity, rows);
     expect(reconcileOutbox(once, rows)).toBe(once);
     expect(once.outbox).toEqual([]);
+  });
+
+  it("settles a message bound to a session by its key from any history, and by its sequence number only from history of that session (F-278)", () => {
+    const activity: TaskActivity = {
+      ...emptyActivity,
+      outbox: [
+        message("m1", { status: "sent", sessionId: "s-A" }),
+        message("m2", { status: "unconfirmed", text: "Second", messageSeq: 8, sessionId: "s-A" }),
+      ],
+    };
+    const left = (sessionId?: string | null) =>
+      reconcileOutbox(activity, rows, sessionId).outbox.map((each) => each.id);
+    // A key names one message, whichever session the gateway wrote it in: m1 is settled by any
+    // read. Another session's row at m2's sequence number, or a read that names none, is no
+    // evidence of m2.
+    expect(left("s-B")).toEqual(["m2"]);
+    expect(left(null)).toEqual(["m2"]);
+    expect(left()).toEqual(["m2"]);
+    // Its own session's rows settle it as any message: by key, then by sequence number.
+    expect(left("s-A")).toEqual([]);
+    // Not by a row at its sequence number whose key names another message, in its own session too.
+    const foreign = rows.map((row) =>
+      row.__openclaw.id === "u2"
+        ? { ...row, __openclaw: { ...row.__openclaw, idempotencyKey: "m9" } }
+        : row,
+    );
+    expect(reconcileOutbox(activity, foreign, "s-A").outbox.map((each) => each.id)).toEqual(["m2"]);
+  });
+
+  it("settles a message written in a session past the id cap by its key alone (F-278)", () => {
+    const activity: TaskActivity = {
+      ...emptyActivity,
+      outbox: [
+        message("m1", { status: "sent", sessionId: "" }),
+        message("m2", { status: "unconfirmed", text: "Second", messageSeq: 8, sessionId: "" }),
+      ],
+    };
+    // Kept as no id: its key settles it from any history, and its sequence number from none, as
+    // neither a named session, nor none, nor an empty one stands in for it.
+    for (const sessionId of ["s-A", null, ""]) {
+      expect(reconcileOutbox(activity, rows, sessionId).outbox.map((each) => each.id)).toEqual([
+        "m2",
+      ]);
+    }
+  });
+
+  it("matches by sequence number only a number the message held when the read was asked (F-278)", () => {
+    const now = message("m2", { status: "sent", text: "Second", messageSeq: 8 });
+    const activity: TaskActivity = { ...emptyActivity, outbox: [now] };
+    // Sent after the read was asked, given its number since, or another message's number then: the
+    // row at 8 may be another message.
+    expect(reconcileOutbox(activity, rows, null, [])).toBe(activity);
+    expect(reconcileOutbox(activity, rows, null, [{ ...now, messageSeq: null }])).toBe(activity);
+    expect(reconcileOutbox(activity, rows, null, [{ ...now, messageSeq: 7 }])).toBe(activity);
+    expect(
+      reconcileOutbox(activity, rows, null, [message("m9", { status: "sent", messageSeq: 8 })]),
+    ).toBe(activity);
+    // Held when it was asked: matched, as always.
+    expect(reconcileOutbox(activity, rows, null, [now]).outbox).toEqual([]);
+    // Its own key is matched however early the read was asked.
+    const keyed: TaskActivity = {
+      ...emptyActivity,
+      outbox: [message("m1", { status: "sent", messageSeq: 99 })],
+    };
+    expect(reconcileOutbox(keyed, rows, null, []).outbox).toEqual([]);
+  });
+
+  it("matches by sequence number only with evidence of the session the message is bound to now (F-278)", () => {
+    const resent = message("m2", {
+      status: "sent",
+      text: "Second",
+      messageSeq: 8,
+      sessionId: "s-B",
+    });
+    const activity: TaskActivity = { ...emptyActivity, outbox: [resent] };
+    // Asked while it was written for another session, or bound to none: a row at 8 may be another's.
+    expect(
+      reconcileOutbox(activity, rows, "s-B", [{ id: "m2", messageSeq: 8, sessionId: "s-A" }]),
+    ).toBe(activity);
+    expect(reconcileOutbox(activity, rows, "s-B", [{ id: "m2", messageSeq: 8 }])).toBe(activity);
+    expect(
+      reconcileOutbox(activity, rows, "s-B", [{ id: "m2", messageSeq: 8, sessionId: "s-B" }])
+        .outbox,
+    ).toEqual([]);
+    // Its own key is matched whatever the request kept.
+    const keyed: TaskActivity = {
+      ...emptyActivity,
+      outbox: [message("m1", { status: "sent", sessionId: "s-B" })],
+    };
+    expect(reconcileOutbox(keyed, rows, "s-B", []).outbox).toEqual([]);
+  });
+
+  it("clears by a row's key only the message whose own id it is, read after read: a send's answer naming another message's id as its run is not that message (F-075, F-278)", () => {
+    // A's send was answered with B's id as its run, and with the sequence number B's row has.
+    const a = message("a", { status: "sent", runId: "b", messageSeq: 1, sessionId: "s-A" });
+    const b = message("b", { status: "sent", sessionId: "s-A" });
+    const rowOfB = {
+      role: "user",
+      content: "Clear it.",
+      __openclaw: { id: "u-b", seq: 1, idempotencyKey: "b:user" },
+    };
+    const left = (activity: TaskActivity) => activity.outbox.map((each) => each.id);
+    for (const outbox of [
+      [a, b],
+      [b, a],
+    ]) {
+      const first = reconcileOutbox(
+        startLocalRun({ ...emptyActivity, outbox }, b, 1_000),
+        [rowOfB],
+        "s-A",
+      );
+      expect(left(first)).toEqual(["a"]);
+      expect(only(first, "b")).toMatchObject({ messageId: null, anchorItemId: "u-b:0" });
+      // The same history read again, B gone from the outbox: its row is still B's, never A's.
+      expect(left(reconcileOutbox(first, [rowOfB], "s-A"))).toEqual(["a"]);
+    }
+    // A's own evidence clears it: its own key, or a row with no key at its sequence number. A row
+    // there whose key names another message does not.
+    const alone: TaskActivity = { ...emptyActivity, outbox: [a] };
+    const at = (key?: string) => ({
+      role: "user",
+      content: "Clear it.",
+      __openclaw: { id: "u-a", seq: 1, ...(key ? { idempotencyKey: key } : {}) },
+    });
+    expect(left(reconcileOutbox(alone, [at("a:user")], "s-A"))).toEqual([]);
+    expect(left(reconcileOutbox(alone, [at()], "s-A"))).toEqual([]);
+    expect(left(reconcileOutbox(alone, [at("z:user")], "s-A"))).toEqual(["a"]);
+  });
+
+  it("never clears a message by a run id: not one its send's answer named, nor the run a steer joined (F-075)", () => {
+    const named = {
+      role: "user",
+      content: "Clear it.",
+      __openclaw: { id: "u-r", seq: 1, idempotencyKey: "r-1:user" },
+    };
+    const answered = message("m1", { status: "sent", runId: "r-1" });
+    const steer = message("s1", { status: "sent", mode: "steer", runId: "r-1" });
+    for (const outgoing of [answered, steer]) {
+      expect(reconcileOutbox({ ...emptyActivity, outbox: [outgoing] }, [named]).outbox).toEqual([
+        outgoing,
+      ]);
+    }
+    // Its own key clears it, and its run follows that row.
+    const own = {
+      role: "user",
+      content: "Clear it.",
+      __openclaw: { id: "u-m", seq: 2, idempotencyKey: "m1:user" },
+    };
+    const activity = startLocalRun({ ...emptyActivity, outbox: [answered] }, answered, 1_000);
+    const settled = reconcileOutbox(activity, [named, own]);
+    expect(settled.outbox).toEqual([]);
+    expect(only(settled, "m1")).toMatchObject({ messageId: null, anchorItemId: "u-m:1" });
+  });
+
+  it("anchors a run by its key to the person's row, and to a row the gateway wrote under that key only when there is none (#686)", () => {
+    const system = {
+      role: "user",
+      content: "The gateway restarted.",
+      provenance: { kind: "internal_system" },
+      __openclaw: { id: "sys-1", seq: 1, idempotencyKey: "m1:user" },
+    };
+    const person = {
+      role: "user",
+      content: "Clear it.",
+      __openclaw: { id: "u-1", seq: 2, idempotencyKey: "m1:user" },
+    };
+    const reply = {
+      role: "assistant",
+      content: [{ type: "text", text: "Done." }],
+      stopReason: "stop",
+      __openclaw: { id: "a-1", seq: 3, runId: "m1" },
+    };
+    const rows = [system, person, reply];
+    expect(runsFromHistory(rows, null, ctx())[0]).toMatchObject({
+      id: "m1",
+      anchorItemId: "u-1:1",
+      anchorKeyed: true,
+    });
+    // The person's row settles the message, and its run stays on that row.
+    const sent = message("m1", { status: "sent" });
+    let activity = startLocalRun({ ...emptyActivity, outbox: [sent] }, sent, 1_000);
+    activity = {
+      ...activity,
+      runs: mergeHistoryRuns(activity.runs, runsFromHistory(rows, null, ctx()), ctx()).runs,
+    };
+    activity = reconcileOutbox(activity, rows);
+    expect(activity.outbox).toEqual([]);
+    expect(only(activity, "m1")).toMatchObject({ messageId: null, anchorItemId: "u-1:1" });
+    // The gateway's row alone settles no message, but the run it is keyed by is anchored to it.
+    const alone = [system, reply];
+    expect(runsFromHistory(alone, null, ctx())[0]).toMatchObject({
+      anchorItemId: "sys-1:0",
+      anchorKeyed: true,
+    });
+    expect(reconcileOutbox({ ...emptyActivity, outbox: [sent] }, alone).outbox).toEqual([sent]);
+    // Whichever comes first, the person's row is the one the run is anchored to.
+    expect(runsFromHistory([person, system, reply], null, ctx())[0]).toMatchObject({
+      anchorItemId: "u-1:0",
+      anchorKeyed: true,
+    });
+  });
+
+  it("anchors a run the gateway continued on its own to the row it continued with, its failure too", () => {
+    // `sessions.recover` (OpenClaw 2026.10.6): the gateway's own turn, keyed by the run it starts.
+    const recovery = {
+      role: "user",
+      content: "Continue the unfinished work.",
+      provenance: { kind: "internal_system", sourceTool: "sessions.recover" },
+      __openclaw: { id: "rec-1", seq: 1, idempotencyKey: "r1:user" },
+    };
+    const next = { role: "user", content: "Is it ready?", __openclaw: { id: "u-2", seq: 3 } };
+    const replied = {
+      role: "assistant",
+      content: [{ type: "text", text: "Going on." }],
+      stopReason: "stop",
+      __openclaw: { id: "a-1", seq: 2, runId: "r1" },
+    };
+    const refused = {
+      role: "custom",
+      customType: "run-failed-before-reply",
+      display: true,
+      content: "Your request couldn't be completed: Model unavailable.",
+      __openclaw: { id: "f-1", seq: 2, runId: "r1" },
+    };
+    const anchored = { id: "r1", anchorItemId: "rec-1:0", anchorKeyed: true };
+    expect(runsFromHistory([recovery, replied, next], null, ctx())[0]).toMatchObject(anchored);
+    // While it runs, before any of its rows but that one.
+    expect(runsFromHistory([recovery], { runId: "r1" }, ctx())[0]).toMatchObject(anchored);
+    expect(runsFromHistory([recovery, refused, next], null, ctx())[0]).toMatchObject({
+      ...anchored,
+      state: "failed",
+    });
+  });
+
+  it("keeps, of the outbox a request is asked with, only ids, sequence numbers and sessions", () => {
+    const words = {
+      text: "Private words.",
+      attachments: [{ fileName: "notes.txt", mimeType: "text/plain", sizeBytes: 4 }],
+      replyToId: "m-0",
+    };
+    expect(
+      sequenceEvidence([
+        message("m1", { status: "sent", messageSeq: 3, sessionId: "s-A", ...words }),
+        message("m2", { status: "unconfirmed", messageSeq: 4, ...words }),
+        message("m3", { status: "sent", messageSeq: null, ...words }),
+        message("m4", { status: "sending", messageSeq: 5, sessionId: "s-A", ...words }),
+        message("m5", { status: "failed", messageSeq: 6, ...words }),
+      ]),
+    ).toEqual([
+      { id: "m1", messageSeq: 3, sessionId: "s-A" },
+      { id: "m2", messageSeq: 4 },
+    ]);
+  });
+
+  it("settles a message bound to no session from any history, as before", () => {
+    const activity: TaskActivity = {
+      ...emptyActivity,
+      outbox: [
+        message("m1", { status: "sent" }),
+        message("m2", { status: "sent", text: "Second", messageSeq: 8 }),
+      ],
+    };
+    expect(reconcileOutbox(activity, rows, "s-B").outbox).toEqual([]);
+    expect(reconcileOutbox(activity, rows, null).outbox).toEqual([]);
   });
 });
 

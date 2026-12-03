@@ -825,6 +825,8 @@ describe("full access, with no switch", () => {
 describe("a client held to the interactive tier (`interactiveOnly`, the iOS app's)", () => {
   const HELD = { client: { interactiveOnly: true } };
   const NO_MORE = "This host asks for no admin or device access.";
+  // The hello, an upgrade's target, the record an upgrade saves and a first pairing's record are
+  // each capped again behind an earlier cap, so undoing one of those caps alone fails no test here.
 
   it("asks a first pairing at a protected address for the interactive tier alone, holds it from a gateway that grants all six, and asks for nothing more", async () => {
     const gateway = grantingGateway([...FULL_SCOPES]);

@@ -14,6 +14,7 @@ import type { Writable } from "node:stream";
 import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   readFileSync,
   readlinkSync,
@@ -48,7 +49,6 @@ import {
 
 /** The default instance's ports. Named instances record their own. */
 export const GATEWAY_PORT = DEFAULT_GATEWAY_PORT;
-export const GATEWAY_URL = `ws://127.0.0.1:${GATEWAY_PORT}`;
 export const PROVIDER_PORT = DEFAULT_PROVIDER_PORT;
 export const PROVIDER_ID = "scripted";
 export const IOS_STREAM_HOLD_FILE = "ios-stream-hold";
@@ -80,11 +80,6 @@ export function assertInstanceStateDir(
     const expected = instance === null ? "~/.openclaw-dev" : `~/.openclaw-${profileFor(instance)}`;
     throw new Error(`refusing to use ${path}: this instance lives only in ${expected}`);
   }
-}
-
-/** The default instance's check, kept for its callers. */
-export function assertDevStateDir(path: string, home: string = homedir()): void {
-  assertInstanceStateDir(path, null, home);
 }
 
 /** Variables passed through from the caller's shell. Everything else is dropped. */
@@ -211,19 +206,42 @@ export function agentStandInsDir(root: string = AGENT_STAND_INS_DIR): string {
 }
 
 /**
- * A gateway's `PATH`: a test's stand-ins, this tool's agent stand-ins, the folder with its Node,
- * the system's folders.
+ * A gateway's `PATH`: a test's stand-ins, this tool's agent stand-ins, the instance's `npm` when its
+ * start asked for one, the folder with its Node, the system's folders.
  */
 export function gatewayPath(
   source: NodeJS.ProcessEnv,
   nodeDir: string | null = null,
   agentStandIns: string | null = null,
+  npmDir: string | null = null,
 ): string {
   const tools =
     agentStandIns === null ? null : pathEntry(agentStandIns, "The folder of agent stand-ins");
+  const npm = npmDir === null ? null : pathEntry(npmDir, "The folder with the gateway's npm");
   const node = nodeDir === null ? null : pathEntry(nodeDir, "The folder with the gateway's Node");
-  return [standInsDir(source), tools, node, ...SYSTEM_PATH].filter(Boolean).join(":");
+  return [standInsDir(source), tools, npm, node, ...SYSTEM_PATH].filter(Boolean).join(":");
 }
+
+/**
+ * The folder in an instance's state that holds one link, `npm`, to the npm beside the Node its
+ * gateway runs on: `plugins.install` runs `npm` by name on both versions. Only a start with
+ * `--with-npm` or `--install-plugin` makes it, and `reset` removes it with the state.
+ */
+export const npmDirIn = (stateDir: string) => join(stateDir, "npm-path");
+
+/** Makes `npmDirIn(stateDir)` for the gateway's Node `node`; returns the folder. */
+export function giveNpm(stateDir: string, node: string): string {
+  const npm = join(dirname(realpathSync(node)), "npm");
+  if (!existsSync(npm)) throw new Error(`No npm beside the gateway's Node (${npm})`);
+  const dir = npmDirIn(stateDir);
+  mkdirSync(dir, { recursive: true });
+  symlinkSync(npm, join(dir, "npm"));
+  return dir;
+}
+
+/** The instance's npm folder for its gateway's `PATH`, or null when its start didn't ask for it. */
+export const npmEntry = (stateDir: string) =>
+  existsSync(npmDirIn(stateDir)) ? npmDirIn(stateDir) : null;
 
 function allowlisted(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
@@ -260,10 +278,11 @@ export function openclawEnv(
   },
   nodeDir: string | null = null,
   agentStandIns: string | null = null,
+  npmDir: string | null = null,
 ): NodeJS.ProcessEnv {
   return {
     ...allowlisted(source),
-    PATH: gatewayPath(source, nodeDir, agentStandIns),
+    PATH: gatewayPath(source, nodeDir, agentStandIns, npmDir),
     [PATH_BOOTSTRAPPED_ENV]: "1",
     ...(instance.name !== null && source.FS_SAFE_NATIVE_MODE === "require"
       ? { FS_SAFE_NATIVE_MODE: "require" }
@@ -381,6 +400,11 @@ export class OpenclawRunner {
     return nodeLinkDir(node);
   }
 
+  /** Gives the instance's gateway the npm beside its Node (`giveNpm`), before it starts. */
+  giveNpm(): void {
+    giveNpm(this.stateDir, join(this.nodeDir(), "node"));
+  }
+
   /** The OpenClaw version this runner's program is, which the gateway it starts runs. */
   openclawVersion(): OpenclawVersion {
     return this.openclaw().version;
@@ -424,7 +448,13 @@ export class OpenclawRunner {
     mkdirSync(gatewayHome(this.stateDir), { recursive: true });
     return {
       cwd: this.stateDir,
-      env: openclawEnv(process.env, instance, this.nodeDir(), agentStandInsDir()),
+      env: openclawEnv(
+        process.env,
+        instance,
+        this.nodeDir(),
+        agentStandInsDir(),
+        npmEntry(this.stateDir),
+      ),
     };
   }
 

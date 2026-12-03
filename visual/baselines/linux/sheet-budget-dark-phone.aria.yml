@@ -1,0 +1,135 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Both reviews are in this two-page draft.
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
+    - button "Save reviews-draft.pdf": Save
+    - status
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
+    - button "Save reviews.txt": Save
+    - status
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
+    - status: "Too large to save here: Clawtrate saves files up to 5 MB."
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
+    - button "Save voice-note.wav": Save
+    - status
+    - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
+    - status: The gateway didn't hand this file over, so it can't be saved.
+    - toolbar "Message actions":
+      - button "More"
+    - group: Worked 1 action
+    - paragraph: And the route as a spreadsheet?
+    - toolbar "Message actions":
+      - button "More"
+    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+    - button "Save route.csv": Save
+    - status
+    - paragraph: Send the trail budget, the gauge log and the old rota.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Here they are.
+    - button "trail-budget.xlsx, Spreadsheet, 6.9 KB. Open in the Work pane.": trail-budget.xlsx Spreadsheet · 6.9 KB
+    - button "Save trail-budget.xlsx": Save
+    - status
+    - button "gauge-log.xlsx, Spreadsheet, 95 KB. Open in the Work pane.": gauge-log.xlsx Spreadsheet · 95 KB
+    - button "Save gauge-log.xlsx": Save
+    - status
+    - button "old-rota.xlsx, Spreadsheet, 36 B. Open in the Work pane.": old-rota.xlsx Spreadsheet · 36 B
+    - button "Save old-rota.xlsx": Save
+    - status
+    - toolbar "Message actions":
+      - button "More"
+    - status
+  - region "Access":
+    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
+  - status
+- button "Close work panel"
+- dialog "Work":
+  - button "Close work panel"
+  - heading "Otto" [level=2]
+  - button "About changing Otto's name"
+  - paragraph: home server operations
+  - tablist "Work":
+    - tab "Details"
+    - tab "Files" [selected]
+    - tab "Computer"
+    - tab "Settings"
+  - tabpanel "Files":
+    - button "Back to this task's files"
+    - heading "trail-budget.xlsx" [level=3]
+    - button "About trail-budget.xlsx"
+    - button "Download trail-budget.xlsx"
+    - button "Show in the whole window"
+    - paragraph:
+      - button "Show in chat"
+    - button "Previous file"
+    - text: File 5 of 7
+    - button "Next file"
+    - tablist "Sheets":
+      - tab "Costs" [selected]
+      - tab "Hours"
+    - paragraph: Formulas are shown as their saved results. This preview leaves out its charts and hidden sheets.
+    - tabpanel "Costs":
+      - textbox "Filter rows"
+      - tablist "See as":
+        - tab "Table" [selected]
+        - tab "Chart"
+      - status: 4 rows
+      - button "Copy table"
+      - grid "trail-budget.xlsx, Costs":
+        - rowgroup:
+          - row "Item Count Cost Ordered Share Paid":
+            - columnheader "Item":
+              - button "Item"
+            - columnheader "Count":
+              - button "Count"
+            - columnheader "Cost":
+              - button "Cost"
+            - columnheader "Ordered":
+              - button "Ordered"
+            - columnheader "Share":
+              - button "Share"
+            - columnheader "Paid":
+              - button "Paid"
+        - rowgroup:
+          - row "Boards 2 64 2026-05-15 59.4% TRUE":
+            - gridcell "Boards"
+            - gridcell "2"
+            - gridcell "64"
+            - gridcell "2026-05-15"
+            - gridcell "59.4%"
+            - gridcell "TRUE"
+          - row "Rail screws 12 9.6 2026-05-16 8.9% FALSE":
+            - gridcell "Rail screws"
+            - gridcell "12"
+            - gridcell "9.6"
+            - gridcell "2026-05-16"
+            - gridcell "8.9%"
+            - gridcell "FALSE"
+          - row "Sign 1 38 2026-05-22 35.3% TRUE":
+            - gridcell "Sign"
+            - gridcell "1"
+            - gridcell "38"
+            - gridcell "2026-05-22"
+            - gridcell "35.3%"
+            - gridcell "TRUE"
+          - 'row "Total 15 111.6 #DIV/0!"':
+            - gridcell "Total"
+            - gridcell "15"
+            - gridcell "111.6"
+            - gridcell
+            - gridcell "#DIV/0!"
+            - gridcell
+      - status
+  - status
+- status

@@ -1,0 +1,498 @@
+/* A table open in the reader (F-631): "Filter rows" and its count over the table, and headings
+   that sort. */
+.table-reader {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.table-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-width: 0;
+}
+
+.table-filter-field {
+  display: flex;
+  /* Never narrower than its words: where the row has no room, the field takes a row of its own. */
+  flex: 1 1 11em;
+  align-items: center;
+  gap: 8px;
+  min-width: min(100%, 11em);
+  max-width: 320px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-bubble);
+  color: var(--text-muted);
+}
+
+.table-filter-field:focus-within {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+
+.table-filter-field input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: var(--text-md);
+  color: var(--text);
+}
+
+.table-filter-field input:focus {
+  outline: none;
+}
+
+.table-filter-field input::placeholder {
+  color: var(--text-faint);
+}
+
+[data-input="touch"] .table-filter-field {
+  height: 40px;
+}
+
+[data-input="touch"] .table-filter-field input {
+  font-size: var(--text-lg);
+}
+
+/* Table or Chart, the count and Copy table, kept together; Copy table at the row's end. Where the
+   filter leaves them no room they take the next row, the whole of it. */
+.table-tools {
+  display: flex;
+  /* Never wider than the bar: where its controls don't fit, they wrap within it. */
+  flex: 1 1 auto;
+  max-width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-width: 0;
+}
+
+.table-count {
+  flex: none;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--text-faint);
+}
+
+/* A heading is its button, the whole cell wide; an arrow says which way it sorts. */
+.table-reader .artifact-table th {
+  padding: 0;
+}
+
+.table-sort {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  padding: 7px 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  cursor: pointer;
+}
+
+.table-sort:hover {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.table-sort:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -2px;
+}
+
+.table-sort .icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  color: var(--accent);
+}
+
+.table-none {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 0;
+  padding: 12px;
+  font-size: var(--text-md);
+  color: var(--text-muted);
+}
+
+/* A table's cells as a grid (F-636): the cell holding the tab stop is ringed when reached by
+   keyboard, a range is tinted, and "Copy cells" stands over the table's foot while it is there. */
+.table-reader .artifact-table td:focus {
+  outline: none;
+}
+
+.table-reader .artifact-table td:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -2px;
+}
+
+.table-reader .artifact-table td[aria-selected="true"] {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.table-reader table[data-selecting] tbody {
+  user-select: none;
+}
+
+.table-area,
+.table-grid {
+  position: relative;
+  min-width: 0;
+}
+
+/* A range's row has its own place under the table, never over a cell, and while the table goes on
+   below the view it is held at the view's foot, on the pane's own colour; the range's last row is
+   brought up clear of it (TableView.tsx). */
+.table-selection {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 12px;
+  min-height: 40px;
+  margin-top: 2px;
+  padding: 6px 0;
+  background: var(--bg-pane);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+/* Held at the foot, the bar stands on the pane's padding: the strip under it is the pane's colour
+   too, so no row shows through below it. */
+.table-selection::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  height: 24px;
+  background: var(--bg-pane);
+  pointer-events: none;
+}
+
+.table-selection span {
+  min-width: 0;
+}
+
+.table-selection .button {
+  flex: none;
+}
+
+.table-copy {
+  position: relative;
+  flex: none;
+  margin-left: auto;
+}
+
+/* The choices open above the button, its right edge on the button's, over the filter row and what
+   is above it: never over the cells, and within the pane at any width. */
+.table-copy-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  min-width: 220px;
+}
+
+/* A side the table can still be scrolled toward fades out over the headings and the rows alike,
+   so a cut column reads as more that way. A cell reached by keyboard is scrolled clear of it. */
+.table-grid::before,
+.table-grid::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  width: 64px;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.table-grid::before {
+  left: 0;
+  border-radius: var(--radius-md) 0 0 var(--radius-md);
+  background: linear-gradient(to right, var(--bg-bubble) 10%, transparent);
+}
+
+.table-grid::after {
+  right: 0;
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background: linear-gradient(to left, var(--bg-bubble) 10%, transparent);
+}
+
+.table-grid[data-more-left]::before,
+.table-grid[data-more-right]::after {
+  opacity: 1;
+}
+
+.table-reader .artifact-table {
+  scroll-padding: 48px 68px 0;
+}
+
+/* A table seen as a chart (F-640, TableChart.tsx): its choices in one row over it, then the chart
+   on the table's own surface. Series are told apart by colour and by a pattern (bars) or a marker
+   (a line); the text keeps the text colours, never a series colour. */
+.table-seen {
+  flex: none;
+}
+
+.table-chart {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.chart-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.seg button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.chart-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.chart-pick select {
+  max-width: 14em;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-bubble);
+  color: var(--text);
+  font: inherit;
+}
+
+.chart-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.chart-value {
+  max-width: 14em;
+  height: 28px;
+  padding: 0 10px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.chart-value[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--bg-selected);
+  color: var(--text);
+}
+
+.chart-value:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.chart-area {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.chart-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.chart-legend li span,
+.chart-unit {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chart-legend li svg {
+  flex: none;
+}
+
+.chart-unit {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.chart-box {
+  position: relative;
+  min-width: 0;
+  padding: 8px 0;
+  border-radius: var(--radius-md);
+  background: var(--bg-bubble);
+}
+
+.chart-box:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+
+.chart-svg {
+  display: block;
+  overflow: visible;
+}
+
+.chart-grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.chart-zero {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.chart-tick {
+  fill: var(--text-faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-fill-1 {
+  fill: var(--chart-1);
+}
+
+.chart-fill-2 {
+  fill: var(--chart-2);
+}
+
+.chart-fill-3 {
+  fill: var(--chart-3);
+}
+
+.chart-fill-4 {
+  fill: var(--chart-4);
+}
+
+.chart-hatch {
+  stroke: var(--bg-bubble);
+  stroke-width: 1.6;
+}
+
+.chart-dot {
+  fill: var(--bg-bubble);
+}
+
+.chart-on {
+  stroke: var(--text);
+  stroke-width: 1.5;
+}
+
+.chart-s1 {
+  color: var(--chart-1);
+}
+
+.chart-s2 {
+  color: var(--chart-2);
+}
+
+.chart-s3 {
+  color: var(--chart-3);
+}
+
+.chart-s4 {
+  color: var(--chart-4);
+}
+
+.chart-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.chart-s1 :is(circle, rect, polygon),
+.chart-s2 :is(circle, rect, polygon),
+.chart-s3 :is(circle, rect, polygon),
+.chart-s4 :is(circle, rect, polygon) {
+  fill: currentColor;
+  stroke: var(--bg-bubble);
+  stroke-width: 1.5;
+}
+
+.chart-rule {
+  stroke: var(--text-faint);
+  stroke-dasharray: 3 3;
+}
+
+.chart-tip {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 220px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.chart-tip strong {
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.chart-none {
+  margin: 0;
+}

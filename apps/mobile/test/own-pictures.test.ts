@@ -341,6 +341,7 @@ describe("F-557: your picture in the iPhone chat", () => {
       text: "look",
       messageKey: "m1:user",
       files: [{ fileName: "shot.png", mimeType: "image/png", sizeBytes: 111 }],
+      messageId: expect.any(String),
     });
     expect(await load()).toEqual({
       status: "shown",
@@ -548,7 +549,7 @@ describe("F-557: what the iPhone chat shows for the files you sent", () => {
         .slice(source.indexOf(head), source.indexOf("\n}\n", source.indexOf(head)))
         .split("\n")
         .slice(1);
-    const composer = readFileSync(join(UI, "Composer.tsx"), "utf8");
+    const composer = readFileSync(join(UI, "file-limits.ts"), "utf8");
     const mobile = readFileSync(
       join(import.meta.dirname, "../src/presentation/sent-files.ts"),
       "utf8",

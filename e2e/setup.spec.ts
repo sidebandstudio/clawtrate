@@ -394,6 +394,81 @@ test("F-493: Advanced is the address-and-token form, and it still connects", asy
   await close(launched);
 });
 
+/** A gateway method on this file's instance, through the development tool's runner. */
+async function gatewayCall<T>(method: string, params: unknown): Promise<T> {
+  const result = await openInstance(SETUP).runner.run([
+    "gateway",
+    "call",
+    method,
+    "--params",
+    JSON.stringify(params),
+    "--json",
+  ]);
+  if (result.status !== 0)
+    throw new Error(`gateway call ${method} failed:\n${result.stdout}${result.stderr}`);
+  return parseJsonOutput<T>(result.stdout);
+}
+
+// Before F-602, which stops this file's instance. The app's page is the built renderer, loaded
+// from `file://` as a packaged app loads it: this is where the PDF reader's module worker must start.
+test("F-307: a PDF a bot hands over draws its pages in the app's own window, its reader started from the app's file:// page", async () => {
+  const launched = await launch();
+  const { page } = launched;
+  expect(new URL(page.url()).protocol).toBe("file:");
+  await page.getByRole("button", { name: "Advanced" }).click();
+  const connection = readDevConnection(openInstance(SETUP).connectionFile)!;
+  await page.getByPlaceholder("Gateway address").fill(connection.url);
+  await page.getByPlaceholder("Gateway token, for pairing").fill(connection.token);
+  await page.getByRole("button", { name: "Connect a gateway" }).click();
+  await expect(page.locator(".shell")).toBeVisible({ timeout: 60_000 });
+
+  // A task of Pip's own, opened here; then the scripted bot hands over its two-page PDF.
+  const key = `agent:pip:e2e-pdf-${RUN}`;
+  const task = `A PDF in the app ${RUN}`;
+  await gatewayCall("sessions.create", { key, agentId: "pip", label: task });
+  // Without the seed the bot may carry its id as its name: matched either way.
+  const row = page.getByTestId("bot-list").getByRole("button", { name: /^pip\b/i });
+  await expect(row).toBeVisible({ timeout: 30_000 });
+  if ((await row.getAttribute("aria-expanded")) !== "true") await row.click();
+  const list = page.getByRole("list", { name: /^pip's tasks$/i });
+  const all = list.getByRole("button", { name: /^Show all/ });
+  if (await all.isVisible()) await all.click();
+  await list.getByTestId("task").filter({ hasText: task }).click();
+  await gatewayCall("chat.send", {
+    sessionKey: key,
+    message: "#attach",
+    idempotencyKey: `e2e-pdf-${RUN}`,
+  });
+  const open = page.getByRole("button", {
+    name: /^reviews-draft\.pdf, .*Open in the Work pane\.$/,
+  });
+  await expect(open).toBeVisible({ timeout: 90_000 });
+  await open.click();
+
+  // Drawn by the worker, not only listed: a reader that can't start says there's no preview.
+  const reader = page.getByTestId("artifact-reader");
+  await expect(reader).toHaveAttribute("data-body", "pdf", { timeout: 30_000 });
+  await expect(reader.locator(".pdf-page")).toHaveCount(2);
+  await expect(reader.getByTestId("pdf-page-input")).toHaveValue("1");
+  await expect(reader.locator(".pdf-page").first()).toHaveAttribute("aria-label", "Page 1 of 2");
+  await expect(reader.locator(".pdf-page[data-drawn]").first()).toBeVisible({ timeout: 30_000 });
+  // The first page's pixels carry its line of text: dark ink on the white page.
+  const inked = await reader
+    .locator(".pdf-canvas")
+    .first()
+    .evaluate((element) => {
+      const canvas = element as HTMLCanvasElement;
+      const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+      let dark = 0;
+      for (let at = 0; at < data.length; at += 4)
+        if (data[at]! < 128 && data[at + 3]! > 0) dark += 1;
+      return dark;
+    });
+  expect(inked).toBeGreaterThan(50);
+  await expect(reader.getByTestId("artifact-cannot")).toHaveCount(0);
+  await close(launched);
+});
+
 test("F-602: a gateway that is stopped is installed but not running, with nothing listening on its port", async () => {
   devGateway(SETUP, "stop");
   const launched = await launch();

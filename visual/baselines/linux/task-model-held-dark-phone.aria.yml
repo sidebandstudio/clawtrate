@@ -1,0 +1,42 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Rotate the logs on every machine in the rack before the disks fill up again. Show details.": Otto
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Rotate the logs on every machine in the rack before the disks fill up again" [level=1]
+    - paragraph: "Context: 10,275 of 128,000 tokens"
+    - text: Today 5:37 PM
+    - paragraph: Rotate the logs on every machine in the rack before the disks fill up again.
+    - paragraph: Rotating logs on rack-2
+    - paragraph: Rack-1 is done. Rotating logs on rack-2 now.
+    - group "Otto, thinking.": Thinking
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Stop Otto"
+  - button "Request a steer" [disabled]
+  - status
+- button "Close work panel"
+- dialog "Work":
+  - button "Close work panel"
+  - heading "Otto" [level=2]
+  - button "About changing Otto's name"
+  - paragraph: home server operations
+  - tablist "Work":
+    - tab "Details" [selected]
+    - tab "Files"
+    - tab "Computer"
+    - tab "Settings"
+  - tabpanel "Details":
+    - paragraph: Rotate the logs on every machine in the rack before the disks fill up again
+    - heading "Model About this task's model" [level=3]:
+      - text: Model
+      - button "About this task's model"
+    - 'button "Model: dev-1" [disabled]': Model dev-1
+    - 'button "Effort: High" [disabled]': Effort High
+    - paragraph: Held until Otto's turn ends.
+    - term: Last activity
+    - definition: Today 5:39 PM
+  - status: Held until Otto's turn ends
+- status

@@ -9,6 +9,11 @@ const io = vi.hoisted(() => {
   const device = "41D5162E-6110-4853-98C5-0B53076DE619";
   const name = `Clawtrate checks ${"11".repeat(24)}`;
   const simulator = { interruptCreate: false, duplicate: false };
+  const titles = [
+    "the iOS app > F-535: bot pictures",
+    "the iOS app > F-059: context use",
+    "the iOS app > F-557: sent picture",
+  ];
   const runtimes = JSON.stringify({
     runtimes: [
       {
@@ -24,6 +29,15 @@ const io = vi.hoisted(() => {
     name,
     simulator,
     execFileSync: vi.fn((_command: string, args: string[]) => {
+      if (args[0] === "list") {
+        const pattern = args
+          .find((arg) => arg.startsWith("--testNamePattern="))
+          ?.slice("--testNamePattern=".length);
+        const selected = pattern
+          ? titles.filter((title) => new RegExp(pattern).test(title))
+          : titles;
+        return JSON.stringify(selected.map((name) => ({ name })));
+      }
       if (args[0] === "-o") return "Thu Nov 19 08:20:00 2026";
       if (args[1] === "list" && args[2] === "runtimes") return runtimes;
       if (args[1] === "list" && args[2] === "devices") {
@@ -57,6 +71,7 @@ const io = vi.hoisted(() => {
     })),
     writeFileSync: vi.fn((_path: string, _data: string) => {}),
     rmSync: vi.fn(),
+    saveDevLogs: vi.fn(),
   };
 });
 
@@ -93,6 +108,7 @@ vi.mock("node:net", () => ({
 vi.mock("../../desktop/src/host/runtime.ts", () => ({
   readDevConnection: () => ({ url: "ws://127.0.0.1:47001", token: "check-signal-token" }),
 }));
+vi.mock("../simulator/harness.ts", () => ({ saveDevLogs: io.saveDevLogs }));
 vi.mock("../scripts/build.ts", () => ({
   APP_PATH: "/check-signal/Clawtrate.app",
   BUILD_DIR: "/check-signal/build",
@@ -100,11 +116,12 @@ vi.mock("../scripts/build.ts", () => ({
 }));
 vi.mock("../scripts/xcode.ts", () => ({ findDeveloperDir: () => "/check-signal/Xcode" }));
 
+import { jobPattern } from "../simulator/jobs.ts";
 import { main } from "../scripts/check.ts";
 
 describe("the Simulator check stopped early", () => {
   const run = "11".repeat(24);
-  const gatewayCommand = (action: "start" | "reset") => [
+  const gatewayCommand = (action: "start" | "reset", withPictures = false) => [
     process.execPath,
     [
       join(import.meta.dirname, "../../../tools/dev-gateway/src/cli.ts"),
@@ -113,6 +130,7 @@ describe("the Simulator check stopped early", () => {
       `ios-${run.slice(0, 12)}`,
       "--run-id",
       run,
+      ...(action === "start" && withPictures ? ["--with-images", "--with-message-tool"] : []),
     ],
   ];
   const calls = () => io.spawnSync.mock.calls.map((call) => (call as unknown[]).slice(0, 2));
@@ -170,6 +188,19 @@ describe("the Simulator check stopped early", () => {
     vi.unstubAllEnvs();
   });
 
+  it.each([
+    ["the focused picture check", "F-535:", true],
+    ["another focused check", "F-059:", false],
+    ["the mixed picture shard before the picture check", jobPattern(4), false],
+    ["the remaining checks shard", jobPattern(6), false],
+  ] as const)(
+    "starts the gateway with the tools selected for %s",
+    async (_case, pattern, withPictures) => {
+      expect(await main([`--testNamePattern=${pattern}`])).toBe(130);
+      expect(calls()).toContainEqual(gatewayCommand("start", withPictures));
+    },
+  );
+
   it("starts no driver after a SIGINT that comes while it finds its loopback port, and removes only its own device and instance", async () => {
     io.spawn.mockImplementation(() => {
       const child = new EventEmitter();
@@ -177,11 +208,15 @@ describe("the Simulator check stopped early", () => {
       return child;
     });
     const logged = vi.spyOn(console, "log");
-    expect(await main()).toBe(130);
+    expect(await main([])).toBe(130);
     // The install is timed apart from the appearance command.
     expect(logged).toHaveBeenCalledWith(`simctl install ${io.device} took 0 s`);
     logged.mockRestore();
     expect(io.spawn).not.toHaveBeenCalled();
+    expect(io.saveDevLogs).toHaveBeenCalledWith(`ios-${run.slice(0, 12)}`, run);
+    expect(io.saveDevLogs.mock.invocationCallOrder[0]).toBeLessThan(
+      io.spawnSync.mock.invocationCallOrder.at(-1)!,
+    );
     expect(calls()).toEqual([
       ["xcrun", ["simctl", "boot", io.device]],
       ["xcrun", ["simctl", "bootstatus", io.device, "-b"]],
@@ -224,7 +259,7 @@ describe("the Simulator check stopped early", () => {
     const printed = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       // The signal decides the run's own code, and a cleanup that failed makes the process's 1.
-      expect(await main()).toBe(130);
+      expect(await main([])).toBe(130);
       expect(process.exitCode).toBe(1);
       expect(printed).toHaveBeenCalledWith(
         `Could not shut down ${io.name}: spawnSync xcrun ETIMEDOUT`,
@@ -242,7 +277,7 @@ describe("the Simulator check stopped early", () => {
 
   it("recovers the named device when creation was interrupted before recording its identifier", async () => {
     io.simulator.interruptCreate = true;
-    await expect(main()).rejects.toThrow("Interrupted while creating the device");
+    await expect(main([])).rejects.toThrow("Interrupted while creating the device");
     const create = io.execFileSync.mock.calls.findIndex(([, args]) => args[1] === "create");
     expect(create).toBeGreaterThanOrEqual(0);
     expect(JSON.parse(io.writeFileSync.mock.calls[0]![1])).toMatchObject({
@@ -264,9 +299,57 @@ describe("the Simulator check stopped early", () => {
   it("keeps the run record and leaves both devices alone if the name is ambiguous", async () => {
     io.simulator.interruptCreate = true;
     io.simulator.duplicate = true;
-    await expect(main()).rejects.toThrow("Interrupted while creating the device");
+    await expect(main([])).rejects.toThrow("Interrupted while creating the device");
     expect(calls()).toEqual([gatewayCommand("reset")]);
     expect(io.rmSync).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "retries after the gateway exits before answering",
+      "the development gateway exited after 247 s, before it answered",
+      false,
+      2,
+    ],
+    [
+      "retries a startup timeout only once",
+      "timed out after 300 s waiting for the development gateway, which is still running",
+      true,
+      2,
+    ],
+    ["does not retry a failed seed", "the seed stopped: the gateway did not respond", true, 1],
+    [
+      "does not retry an exec policy failure after the gateway answered",
+      "the start's exec policy check stopped: the gateway did not respond",
+      true,
+      1,
+    ],
+  ] as const)("%s", async (_name, diagnostic, fails, count) => {
+    const original = io.spawnSync.getMockImplementation()!;
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    let starts = 0;
+    io.spawnSync.mockImplementation((...args) => {
+      const [command, argv] = args;
+      if (command === process.execPath && argv?.[1] === "start" && (++starts === 1 || fails)) {
+        return { status: 1, stdout: "", stderr: `${diagnostic}\n  last health check: none\n` };
+      }
+      return original(...args);
+    });
+    try {
+      if (fails) await expect(main([])).rejects.toThrow("pnpm dev-gateway start failed");
+      else expect(await main([])).toBe(130);
+      expect(calls().filter(([, args]) => (args as string[])[1] === "start")).toEqual(
+        Array.from({ length: count }, () => gatewayCommand("start")),
+      );
+      expect(stderr).toHaveBeenCalledWith(expect.stringContaining(diagnostic));
+      const retry = "The development gateway did not answer during startup. Starting it once more.";
+      expect(log.mock.calls.flat().filter((line) => line === retry)).toHaveLength(count - 1);
+    } finally {
+      io.spawnSync.mockImplementation(original);
+      log.mockRestore();
+      stderr.mockRestore();
+    }
   });
 
   it("says why the dev tool never ran when it can't be started, and that its start failed", async () => {
@@ -281,7 +364,7 @@ describe("the Simulator check stopped early", () => {
     );
     const printed = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      await expect(main()).rejects.toThrow(
+      await expect(main([])).rejects.toThrow(
         new Error("pnpm dev-gateway start failed; its output above says which step."),
       );
       expect(printed).toHaveBeenCalledWith(`pnpm dev-gateway start: ${spawnFailed.message}`);

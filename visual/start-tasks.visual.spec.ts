@@ -21,13 +21,15 @@ test.describe("whether a bot can start tasks", () => {
     await expect(tab.getByRole("heading", { name: "Tasks", level: 3 })).toBeVisible();
     await expect(tab.getByTestId("start-tasks").getByRole("button")).toHaveCount(0);
     await expect(tab.getByRole("switch", { name: /task/i })).toHaveCount(0);
-    // Nothing was sent to the gateway for it.
+    // Nothing was sent to the gateway for it. The page's own reads (the bot's voice, its job) aren't.
     const sent = await page.evaluate(
       () =>
         (window as unknown as { clawtrateFixture: { sent: { type: string }[] } }).clawtrateFixture
           .sent,
     );
-    expect(sent.filter((command) => /tool|config|Bot(?!Voice)/.test(command.type))).toEqual([]);
+    expect(
+      sent.filter((command) => /tool|config|Bot(?!Voice|Instructions|Job)/.test(command.type)),
+    ).toEqual([]);
   });
 
   test("F-566: without a reason from the gateway, none is made up", async ({ page }) => {

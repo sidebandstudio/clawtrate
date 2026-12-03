@@ -77,6 +77,8 @@ export type UsageCost =
 /** One figure as read: tokens, cost, the gateway's time for it, and whether it is still counting. */
 export type UsageFigure = {
   tokens: UsageTokens;
+  /** Fields the gateway omitted. The numeric totals still serve existing arithmetic. */
+  missingTokens?: Array<Exclude<keyof UsageTokens, "total">>;
   cost: UsageCost;
   /** The gateway's `updatedAt` for this figure; it may serve a figure up to 30 s old. */
   asOf: number | null;
@@ -248,13 +250,13 @@ export function figureOf(result: unknown): UsageFigure {
   // A total the gateway gave, or every part of one: an empty totals record is no zero.
   const given = (value: unknown) =>
     typeof value === "number" && Number.isFinite(value) && value >= 0;
-  if (
-    !given(totals.totalTokens) &&
-    !["input", "output", "cacheRead", "cacheWrite"].every((part) => given(totals[part]))
-  )
+  const parts = ["input", "output", "cacheRead", "cacheWrite"] as const;
+  const missingTokens = parts.filter((part) => !given(totals[part]));
+  if (!given(totals.totalTokens) && missingTokens.length > 0)
     throw new Error("The gateway's answer had no token totals.");
   return {
     tokens: tokensOf(record.totals),
+    ...(missingTokens.length > 0 ? { missingTokens } : {}),
     cost: costOf(record.totals),
     asOf: typeof record.updatedAt === "number" ? record.updatedAt : null,
     counting: stillCounting(record.cacheStatus),

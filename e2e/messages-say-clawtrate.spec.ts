@@ -165,6 +165,7 @@ test.beforeAll(async ({ browser }) => {
 
 test.afterAll(async () => {
   test.setTimeout(180_000);
+  await page?.context().close();
   for (const host of hosts) {
     await stopChild(host.child).catch(() => host.child.kill("SIGKILL"));
     rmSync(host.data, { recursive: true, force: true });
@@ -311,6 +312,8 @@ test("#666 #743: a task's first message carries the marker, from New task and fr
   await botRow(page, "Marlow").first().click();
   await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
   await page.getByRole("menuitem", { name: "New task for Marlow" }).click();
+  // The new task is the one open, not the bot's main conversation, before anything is typed (#1376).
+  await expect(page.locator(".title-pill-task")).toHaveText("New task", { timeout: 20_000 });
   await expect(page.getByTestId("composer-input")).toBeFocused({ timeout: 20_000 });
   const first = `First words, ${STAMP}`;
   await page.getByTestId("composer-input").fill(first);

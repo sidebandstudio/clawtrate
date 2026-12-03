@@ -49,6 +49,8 @@ const SCENES: Scene[] = [
     ready: models,
   },
   { name: "settings-openclaw-long-backups", query: `${ADMIN}&models=long`, ready: models },
+  // The backups come from a file the config includes: read-only, saying so.
+  { name: "settings-openclaw-indirect-backups", query: `${ADMIN}&models=indirect`, ready: models },
   // What a change replaced was too long to keep: the line says why there is no Put back.
   { name: "settings-openclaw-cut", query: `${ADMIN}&models=cut`, ready: models },
   // Save and restart failed before it was sent: why, beside the same two buttons.
@@ -58,6 +60,15 @@ const SCENES: Scene[] = [
     ready: heldFailed,
   },
   { name: "settings-openclaw-read", query: `scene=main&${OTTO_DISK}&access=read`, ready: models },
+  // A failed accounts load: the heading's words and Try again, never the gateway's sentence (#1292).
+  {
+    name: "settings-openclaw-failed",
+    query: `${ADMIN}&accounts=error`,
+    ready: async (page) => {
+      await models(page);
+      await expect(page.getByTestId("models-failed")).toBeVisible();
+    },
+  },
 ];
 
 /** Light too, for the section and a change: the others differ from dark only in colour. */
@@ -78,6 +89,29 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     });
   }
 }
+
+test.describe("Settings › Models at phone width", () => {
+  test.use(
+    contextFor(
+      SIZES.find((each) => each.phone)!,
+      "dark",
+    ),
+  );
+
+  test("an included file's long name wraps inside its card, no wider than the screen", async ({
+    page,
+  }) => {
+    await openFixture(page, `${ADMIN}&models=indirectlong`, "dark");
+    await models(page);
+    await page.getByRole("button", { name: "About where these backups come from" }).click();
+    const card = page.locator("#models-backups-from");
+    await expect(card).toBeVisible();
+    await expect(card).toContainText(`Included file: ${"b".repeat(74)}.json5`);
+    const width = await card.evaluate((element) => element.getBoundingClientRect().width);
+    const screen = await page.evaluate(() => document.documentElement.clientWidth);
+    expect(width).toBeLessThanOrEqual(screen);
+  });
+});
 
 test.describe("Settings › Models in the fixture", () => {
   test.use(contextFor(SIZES[0]!, "dark"));
@@ -177,6 +211,7 @@ test.describe("Settings › Models in the fixture", () => {
   }) => {
     await openFixture(page, ADMIN);
     await page.keyboard.press("ControlOrMeta+n");
+    await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
     await page.getByRole("button", { name: "Next" }).click();
     await page.getByRole("button", { name: "Connect another account" }).click();
     const newBot = page.getByTestId("new-bot");

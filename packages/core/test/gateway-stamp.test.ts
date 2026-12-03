@@ -44,7 +44,14 @@ const NEW_BOT = {
   effort: null,
 } as const;
 /** What a write sends to a gateway: none of these may reach the one the screen wasn't read on. */
-const WRITES = ["agents.update", "agents.create", "agents.files.set", "config.patch", "cron.add"];
+const WRITES = [
+  "agents.update",
+  "clawtrate-bots.picture.set",
+  "agents.create",
+  "agents.files.set",
+  "config.patch",
+  "cron.add",
+];
 
 /** A host paired with two gateways that both say they are "gateway-a", and connected to the first. */
 async function twoGateways() {
@@ -104,7 +111,13 @@ describe("a write from a stale screen", () => {
     expect(client.state.connection.target).not.toBe(stamp.target);
     const viewer = createBridgeSession(client);
     await expect(
-      viewer.apply({ type: "setBotPicture", botId: "otto", avatar: PICTURE, stamp }),
+      viewer.apply({
+        type: "setBotPicture",
+        botId: "otto",
+        avatar: PICTURE,
+        expected: null,
+        stamp,
+      }),
     ).rejects.toThrow(CONNECTION_CHANGED);
     await expect(viewer.apply({ type: "createBot", ...NEW_BOT, stamp })).rejects.toThrow(
       CONNECTION_CHANGED,
@@ -120,10 +133,11 @@ describe("a write from a stale screen", () => {
         type: "setBotPicture",
         botId: "otto",
         avatar: PICTURE,
+        expected: null,
         stamp: gatewayStamp(client.state.connection),
       }),
     ).toEqual({ confirmed: true });
-    expect(sent(b).map((request) => request.method)).toEqual(["agents.update"]);
+    expect(sent(b).map((request) => request.method)).toEqual(["clawtrate-bots.picture.set"]);
     client.stop();
   });
 
@@ -253,6 +267,7 @@ describe("the host's target", () => {
       type: "setBotPicture",
       botId: "otto",
       avatar: PICTURE,
+      expected: null,
       stamp,
     });
 
@@ -264,7 +279,7 @@ describe("the host's target", () => {
     await until(() => ready(client, URL_A) && client.state.connection.connectedAt !== was);
     expect(client.state.connection.target).toBe(stamp.target);
     expect(await picture(client, stamp)).toEqual({ confirmed: true });
-    expect(a.gateway.calls("agents.update")).toHaveLength(1);
+    expect(a.gateway.calls("clawtrate-bots.picture.set")).toHaveLength(1);
     client.stop();
   });
 
@@ -276,7 +291,7 @@ describe("the host's target", () => {
     await client.connect({ url: URL_A });
     await until(() => ready(client, URL_A));
     await expect(picture(client, stamp)).rejects.toThrow(CONNECTION_CHANGED);
-    expect(a.gateway.calls("agents.update")).toEqual([]);
+    expect(a.gateway.calls("clawtrate-bots.picture.set")).toEqual([]);
     // Read again, it goes.
     expect(await picture(client, gatewayStamp(client.state.connection))).toEqual({
       confirmed: true,
@@ -291,7 +306,9 @@ describe("the host's target", () => {
     await client.retryNow();
     await until(() => ready(client, URL_A));
     expect(client.state.connection.target).toBeGreaterThan(stamp.target);
-    await expect(client.setBotPicture("otto", PICTURE, stamp)).rejects.toThrow(CONNECTION_CHANGED);
+    await expect(client.setBotPicture("otto", PICTURE, null, stamp)).rejects.toThrow(
+      CONNECTION_CHANGED,
+    );
     expect(sent(a)).toEqual([]);
     client.stop();
   });
@@ -308,7 +325,9 @@ describe("the host's target", () => {
     await until(() => ready(second, URL_A));
     await second.connect({ url: URL_B });
     await until(() => ready(second, URL_B));
-    await expect(second.setBotPicture("otto", PICTURE, stamp)).rejects.toThrow(CONNECTION_CHANGED);
+    await expect(second.setBotPicture("otto", PICTURE, null, stamp)).rejects.toThrow(
+      CONNECTION_CHANGED,
+    );
     expect(sent(a)).toEqual([]);
     expect(sent(b)).toEqual([]);
     second.stop();
@@ -562,6 +581,40 @@ describe("a removal, a task, a bot's model and account, a routine's switch from 
     );
     expect(sentOf(a, TASK_WRITES)).toEqual([]);
     expect(sentOf(b, TASK_WRITES)).toEqual([]);
+    client.stop();
+  });
+
+  it("Tasks: a Restore listed on one gateway reaches neither after a switch to another with the same id, nor one behind a plain reconnect; with no stamp, as the desktop sends it, it goes", async () => {
+    // The task is archived on both, so a Restore would unarchive it on either.
+    const archived = (fake: AccountsGateway) => {
+      tasks(fake);
+      fake.gateway.handlers["sessions.describe"] = () => ({
+        session: { key: KEY, sessionId: "s-logs", status: "done", archived: true },
+      });
+    };
+    const switched = await twoGateways();
+    archived(switched.a);
+    archived(switched.b);
+    const stamp = gatewayStamp(switched.client.state.connection);
+    await switched.switchToB();
+    const viewer = createBridgeSession(switched.client);
+    await expect(viewer.apply({ type: "restoreTask", key: KEY, stamp })).rejects.toThrow(
+      CONNECTION_CHANGED,
+    );
+    expect(sentOf(switched.a, TASK_WRITES)).toEqual([]);
+    expect(sentOf(switched.b, TASK_WRITES)).toEqual([]);
+    await viewer.apply({ type: "restoreTask", key: KEY });
+    expect(sentOf(switched.b, TASK_WRITES)).toHaveLength(1);
+    switched.client.stop();
+
+    const { client, a } = await twoGateways();
+    archived(a);
+    const read = gatewayStamp(client.state.connection);
+    await replacedBehindReconnect(client, a);
+    await expect(
+      createBridgeSession(client).apply({ type: "restoreTask", key: KEY, stamp: read }),
+    ).rejects.toThrow("This change was made for another gateway, so nothing was sent.");
+    expect(sentOf(a, TASK_WRITES)).toEqual([]);
     client.stop();
   });
 

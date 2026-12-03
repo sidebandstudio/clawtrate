@@ -98,7 +98,9 @@ function afterReload(): { reason: string; changeAccount: boolean } {
 
 /** The task's line on a page, its words as the gateway's history rebuilds them. */
 async function lineFromHistory(on: Page): Promise<void> {
+  // The bot's row opens its main conversation; its one task is listed under it.
   await botRow(on).click();
+  await on.getByRole("list", { name: "Wren's tasks" }).getByTestId("task").first().click();
   const line = on.getByTestId("turn-error");
   await expect(line).toContainText("The gateway couldn't run this message", { timeout: 60_000 });
   const { reason, changeAccount } = afterReload();
@@ -152,6 +154,7 @@ test.beforeAll(async ({ accountsInstance, browser }) => {
 test.afterAll(async () => {
   await admin?.request("agents.delete", { agentId: BOT, deleteFiles: true }).catch(() => {});
   await admin?.close();
+  await page?.context().close();
   for (const each of [host, second]) {
     if (!each) continue;
     await stopChild(each.child);
@@ -166,6 +169,8 @@ test("F-480 #663 #664: a message the gateway couldn't run says why, after a relo
   await botRow().click();
   await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
   await page.getByRole("menuitem", { name: "New task for Wren" }).click();
+  // The new task is the one open, not the bot's main conversation, before anything is typed (#1376).
+  await expect(page.locator(".title-pill-task")).toHaveText("New task", { timeout: 20_000 });
   const composer = page.getByTestId("composer-input");
   await expect(composer).toBeFocused({ timeout: 20_000 });
   await composer.fill("hello");
@@ -235,6 +240,9 @@ test("F-480 #988: after the same pre-run failure, the card leads with recovery a
   await setModel("acme/dev-1@acme:missing");
   const key = `agent:${BOT}:picture-retry`;
   await admin.request("sessions.create", { key, agentId: BOT, label: "Picture retry" });
+  // The row is a toggle only once it lists two tasks, and the open bot's row then opens by itself:
+  // read it after the new task has reached it, or a click meant to open it closes it.
+  await expect(botRow()).toHaveAttribute("aria-expanded", /^(true|false)$/, { timeout: 20_000 });
   if ((await botRow().getAttribute("aria-expanded")) !== "true") await botRow().click();
   await page.getByTestId("task").filter({ hasText: "Picture retry" }).click();
   const composer = page.getByTestId("composer-input");

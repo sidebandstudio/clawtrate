@@ -170,6 +170,13 @@ export const StarIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Two files side by side, compared: arrows each way. */
+export const CompareIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M3 5.25h9.5M10 2.75l2.5 2.5L10 7.75M13 10.75H3.5M6 8.25l-2.5 2.5L6 13.25" />
+  </Icon>
+);
+
 export const DownloadIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M8 2.75v7.5M4.75 7 8 10.25 11.25 7M3 13.25h10" />
@@ -273,6 +280,13 @@ export const SectionIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** A document's outline: headings set in by their level. */
+export const OutlineIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M2.75 3.75h10.5M5.25 8h8M5.25 12.25h8" />
+  </Icon>
+);
+
 export const MoreIcon = (props: IconProps) => (
   <Icon {...props}>
     <circle cx="3.5" cy="8" r="0.6" fill="currentColor" />
@@ -326,12 +340,6 @@ export const KeyboardIcon = (props: IconProps) => (
 export const MinusIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M3.5 8h9" />
-  </Icon>
-);
-
-export const PluginIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="M6 2.75v2.5M10 2.75v2.5M4.25 5.25h7.5v2.5a3.75 3.75 0 0 1-7.5 0v-2.5ZM8 11.5v1.75" />
   </Icon>
 );
 

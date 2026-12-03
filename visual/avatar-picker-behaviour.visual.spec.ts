@@ -70,6 +70,7 @@ test("F-035: New bot picks a family, its parts and a colour, and the new bot is 
     .locator(".b-body")
     .evaluate((body) => (body.scrollTop = 0));
   await expect(page).toHaveScreenshot("avatar-picker-new-bot-dark.png");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
   await page.getByTestId("create").click();
@@ -94,6 +95,7 @@ test("F-035: left untouched, New bot sends no picture and the new bot gets the C
   await openFixture(page, ADMIN, "dark");
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "Name" }).fill("Viral");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
   await page.getByTestId("create").click();
@@ -463,6 +465,7 @@ test("F-035: a creature that can't be drawn is not sent: Create keeps the draft 
   });
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("radio", { name: "Shellfolk" }).click();
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
   await page.getByTestId("create").click();
@@ -563,6 +566,7 @@ test("F-034: a New bot draft closed while its picture was being drawn is never c
   });
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("radio", { name: "Shellfolk" }).click();
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
   await page.getByTestId("create").click();
@@ -580,7 +584,7 @@ test("F-034: a New bot draft closed while its picture was being drawn is never c
   await settled(page);
   expect((await sent(page)).map((each) => each.type)).not.toContain("createBot");
   await expect(page.getByTestId("new-bot")).toBeVisible();
-  await expect(page.getByTestId("create")).toHaveText("Create");
+  await expect(page.getByTestId("create")).toHaveText("Create and set up");
 });
 
 test("F-034: a Create answered after its dialog closed doesn't close or clear the draft opened since", async ({
@@ -589,6 +593,7 @@ test("F-034: a Create answered after its dialog closed doesn't close or clear th
   await openFixture(page, `${ADMIN}&create=release`, "dark");
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "Name" }).fill("First");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
   await page.getByTestId("create").click();
@@ -613,6 +618,7 @@ test("F-034: a Create refusal is announced only for the draft that was submitted
   await page.keyboard.press("ControlOrMeta+n");
   const name = page.getByRole("textbox", { name: "Name" });
   await name.fill("First");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   const next = page.getByRole("button", { name: "Next" });
   await next.click();
   await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
@@ -707,6 +713,7 @@ test("F-035: after a picture can't be drawn, Use the default picture creates the
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "Name" }).fill("Viral");
   await page.getByRole("radio", { name: "Shellfolk" }).click();
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
   await page.getByTestId("create").click();
@@ -742,6 +749,7 @@ for (const outcome of ["release", "release-failed"] as const)
     await openFixture(page, `${ADMIN}&create=${outcome}`, "dark");
     await page.keyboard.press("ControlOrMeta+n");
     await page.getByRole("textbox", { name: "Name" }).fill("First");
+    await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
     await page.getByRole("button", { name: "Next" }).click();
     await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
     await page.getByTestId("create").click();
@@ -772,6 +780,7 @@ test("F-034: a reconnect to the same gateway, as an access grant makes, doesn't 
   await openFixture(page, `${ADMIN}&create=release`, "dark");
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "Name" }).fill("First");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
   await page.getByTestId("create").click();
@@ -795,6 +804,7 @@ test("F-034: a Create answered after the host was pointed at the gateway anew, s
   await openFixture(page, `${ADMIN}&create=release`, "dark");
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "Name" }).fill("First");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
   await page.getByTestId("create").click();
@@ -829,6 +839,7 @@ for (const outcome of ["release", "release-failed"] as const)
     await openFixture(page, `${ADMIN}&create=${outcome}`, "dark");
     await page.keyboard.press("ControlOrMeta+n");
     await page.getByRole("textbox", { name: "Name" }).fill("First");
+    await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
     await page.getByRole("button", { name: "Next" }).click();
     await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
     await page.getByTestId("create").click();
@@ -895,6 +906,7 @@ for (const [then, landsOn] of [
     await identify(page, "gateway-a");
     await page.getByRole("textbox", { name: "Name" }).fill("First");
     await page.getByRole("radio", { name: "Shellfolk" }).click();
+    await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
     await page.getByRole("button", { name: "Next" }).click();
     await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
     await page.getByTestId("create").click();
@@ -922,6 +934,7 @@ async function heldFinish(page: Page, outcome: "release" | "release-failed") {
   await openFixture(page, `${ADMIN}&create=partial&finish=${outcome}`, "dark");
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "Name" }).fill("Viral");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^OpenAI · Home/ }).click();
   await page.getByTestId("create").click();
@@ -972,6 +985,7 @@ test("F-034: switching gateways disables Create and keeps the draft for reopenin
   await identify(page, "gateway-a");
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "Name" }).fill("First");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
   const create = page.getByTestId("create");

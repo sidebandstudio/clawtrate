@@ -38,7 +38,7 @@
       - paragraph: Home
       - list "Home":
         - listitem:
-          - button "Marlow, 1 task, editing": Marlow editing
+          - button "Marlow, editing": Marlow editing
     - listitem:
       - paragraph: Work
       - list "Work":
@@ -55,6 +55,7 @@
     - separator
     - menuitem "Archive": Archive Ends anything running in this task.
     - menuitem "Delete…"
+- separator "Sidebar width"
 - region "Conversation":
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Show work panel"

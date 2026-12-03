@@ -240,7 +240,7 @@ describe("gateway actions when the iOS Keychain is unavailable", () => {
   });
 
   it.each(["pairing", "connected"] as const)(
-    "keeps the %s gateway until forgetting it succeeds",
+    "keeps the %s gateway, and its drafts, until forgetting it succeeds",
     async (status) => {
       const keychain = fakeKeychain();
       const storage = createKeychainStore(keychain, ACCESSIBLE);
@@ -257,17 +257,21 @@ describe("gateway actions when the iOS Keychain is unavailable", () => {
         const saved = await storage.get("connection");
         expect(saved).not.toBeNull();
 
-        const attempt = forgetGateway(send, GATEWAY, showAddress);
+        // Its drafts go with it, and stay with a gateway that stays.
+        const drafts = { forget: vi.fn() };
+        const attempt = forgetGateway(send, GATEWAY, showAddress, drafts);
         await until(() => remove.mock.calls.length > 0);
         expect(showAddress).not.toHaveBeenCalled();
         deletion.reject(new Error("Keychain unavailable"));
         await expect(attempt).resolves.toBe(false);
         expect(showAddress).not.toHaveBeenCalled();
+        expect(drafts.forget).not.toHaveBeenCalled();
         expect(await storage.get("connection")).toBe(saved);
         expect(client.state.connection).toMatchObject({ status, gatewayUrl: GATEWAY });
 
-        await expect(forgetGateway(send, GATEWAY, showAddress)).resolves.toBe(true);
+        await expect(forgetGateway(send, GATEWAY, showAddress, drafts)).resolves.toBe(true);
         expect(showAddress).toHaveBeenCalledTimes(1);
+        expect(drafts.forget).toHaveBeenCalledTimes(1);
         expect(await storage.get("connection")).toBeNull();
         expect(client.state.connection.gatewayUrl).toBeNull();
       } finally {
@@ -277,6 +281,27 @@ describe("gateway actions when the iOS Keychain is unavailable", () => {
       }
     },
   );
+});
+
+describe("forgetting the gateway on iOS", () => {
+  it("says it failed when its drafts couldn't be deleted, and pressed again deletes them without disconnecting twice", async () => {
+    const send = vi.fn(async () => ({}));
+    const showAddress = vi.fn();
+    let deletes = 0;
+    const drafts = {
+      forget: vi.fn(async () => {
+        if ((deletes += 1) === 1) throw new Error("Keychain unavailable");
+      }),
+    };
+    await expect(forgetGateway(send, GATEWAY, showAddress, drafts)).resolves.toBe(false);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(showAddress).not.toHaveBeenCalled();
+    // The disconnect stays done: the screen has no gateway left to disconnect.
+    await expect(forgetGateway(send, null, showAddress, drafts)).resolves.toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(drafts.forget).toHaveBeenCalledTimes(2);
+    expect(showAddress).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("the iOS host's store", () => {
@@ -459,5 +484,15 @@ describe("the iOS host's credential scrubbing", () => {
     secrets.learn("deviceToken:sample", JSON.stringify({ token: device }));
     expect(secrets.redact(device)).toBe(REDACTED);
     expect(secrets.redact(`${bootstrap} and ${device}`)).toBe(`${REDACTED} and ${REDACTED}`);
+  });
+
+  it("scrubs a token with a quote or a backslash in JSON text too, as it is written there (#1269)", () => {
+    const secrets = createSecrets();
+    const token = 'pass"word\\tail';
+    secrets.learn("connection", JSON.stringify({ token }));
+    const json = JSON.stringify({ args: { password: token } });
+    expect(json).not.toContain(token);
+    expect(secrets.redact(json)).toBe(`{"args":{"password":"${REDACTED}"}}`);
+    expect(secrets.redact(`said ${token}`)).toBe(`said ${REDACTED}`);
   });
 });

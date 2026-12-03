@@ -6,6 +6,7 @@ import {
   foldLineOf,
   initialState,
   lineOf,
+  MAX_TEXT_BLOCK_CHARS,
   type Bot,
   type ClawtrateState,
   type Task,
@@ -17,6 +18,8 @@ import { describe, expect, it } from "vitest";
 import { addressAttemptInProgress, addressSubmission } from "../src/address.ts";
 import { homeModel, keptAfterOpening, taskRows } from "../src/lists.ts";
 import { back, connectView, current, HOME, inShell, keptMismatch } from "../src/navigation.ts";
+import { pairingLede, setupSteps } from "../src/presentation/connect-words.ts";
+import { stripFor, stripText } from "../src/presentation/strip.ts";
 import { gatewayActions, gatewayState, pairingNote } from "../src/presentation/gateway-state.ts";
 import { chatRows, runningWords } from "../src/transcript.ts";
 
@@ -66,6 +69,26 @@ describe("submitting the iPhone gateway address", () => {
 });
 
 describe("iPhone gateway settings", () => {
+  it("F-526: reconnect lines use the name and pairing keeps the safe address beside it", () => {
+    const connection = {
+      ...initialState.connection,
+      gatewayName: "Print studio",
+      gatewayUrl: "wss://studio.example.test/work/?ticket=hidden",
+      status: "reconnecting" as const,
+    };
+    const gateway = "Print studio (wss://studio.example.test/work)";
+    expect(setupSteps(connection, false)[0]?.label).toBe(`Connecting to ${gateway}`);
+    expect(pairingLede(connection.gatewayUrl, true, connection.gatewayName)).toContain(
+      `${gateway} requires approval`,
+    );
+    const retry = stripFor({ ...initialState, connection }, "dropped", null)!;
+    expect(stripText(retry, 4)).toBe("Reconnecting to Print studio in 4s");
+    expect(
+      stripFor({ ...initialState, connection: { ...connection, status: "error" } }, "dropped", null)
+        ?.text,
+    ).toBe("Can't reach Print studio");
+  });
+
   it("shows a saved pairing only when the connection has confirmed one", () => {
     const closed = {
       ...initialState.connection,
@@ -506,7 +529,12 @@ describe("the iPhone chat's rows", () => {
       kind: "running",
       id: "running",
       text: "The gateway reports a run for Otto.",
+      name: "Otto",
       tone: "live",
+      state: "working",
+      badge: null,
+      shimmer: true,
+      callId: null,
     });
     const done = chatRows(
       task("agent:otto:disk", at, { status: "done" }),
@@ -520,22 +548,33 @@ describe("the iPhone chat's rows", () => {
 
   it("never says a cached task is working while the connection is lost or closed, and says which", () => {
     const cached = task("agent:otto:disk", at, { status: "running" });
+    // Blocked, as the desktop's line is while the connection is lost, and still.
+    const lastSeen = {
+      name: "Otto",
+      state: "blocked",
+      badge: "blocked",
+      shimmer: false,
+      callId: null,
+    };
     expect(
       runningWords(cached, transcript([]), "Otto", { connected: false, closed: false }),
     ).toEqual({
       text: "Reconnecting. Last seen working",
       tone: "lost",
+      ...lastSeen,
     });
     expect(
       runningWords(cached, transcript([]), "Otto", { connected: false, closed: true }),
     ).toEqual({
       text: "Disconnected. Last seen working",
       tone: "off",
+      ...lastSeen,
     });
     // A task opened while offline has no transcript: the gateway's row says what was last seen.
     expect(runningWords(cached, undefined, "Otto", { connected: false, closed: true })).toEqual({
       text: "Disconnected. Last seen working",
       tone: "off",
+      ...lastSeen,
     });
     // With a run loaded, the status line's words, closed or dropped.
     const live = {
@@ -561,7 +600,17 @@ describe("the iPhone chat's rows", () => {
     );
     expect(rows.slice(-2)).toEqual([
       { kind: "bot", id: "live:run-1", text: "Half a reply" },
-      { kind: "running", id: "running", text: "Writing", tone: "live" },
+      {
+        kind: "running",
+        id: "running",
+        text: "Writing",
+        name: "Otto",
+        tone: "live",
+        state: "thinking",
+        badge: null,
+        shimmer: true,
+        callId: null,
+      },
     ]);
   });
 
@@ -594,7 +643,12 @@ describe("the iPhone chat's rows", () => {
       role: "assistant",
       timestamp: at,
       model: null,
-      blocks: [{ kind: "text", text: `${"word ".repeat(500)}Last sentence.` }],
+      blocks: [
+        {
+          kind: "text",
+          text: `${"word ".repeat(Math.ceil(MAX_TEXT_BLOCK_CHARS / 5) + 1)}Last sentence.`,
+        },
+      ],
     };
     const bounded = enforceState({
       ...initialState,
@@ -635,7 +689,10 @@ describe("the iPhone chat's rows", () => {
       timestamp: at,
       model: null,
       blocks: [
-        { kind: "text", text: `${"word ".repeat(500)}Missing tail of first block.` },
+        {
+          kind: "text",
+          text: `${"word ".repeat(Math.ceil(MAX_TEXT_BLOCK_CHARS / 5) + 1)}Missing tail of first block.`,
+        },
         { kind: "text", text: "Final block is whole." },
       ],
     };

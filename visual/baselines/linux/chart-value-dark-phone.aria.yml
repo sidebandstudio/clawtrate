@@ -1,0 +1,146 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Both reviews are in this two-page draft.
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
+    - button "Save reviews-draft.pdf": Save
+    - status
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
+    - button "Save reviews.txt": Save
+    - status
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
+    - status: "Too large to save here: Clawtrate saves files up to 5 MB."
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
+    - button "Save voice-note.wav": Save
+    - status
+    - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
+    - status: The gateway didn't hand this file over, so it can't be saved.
+    - toolbar "Message actions":
+      - button "More"
+    - group: Worked 1 action
+    - paragraph: And the route as a spreadsheet?
+    - toolbar "Message actions":
+      - button "More"
+    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+    - button "Save route.csv": Save
+    - status
+    - paragraph: Send the leg log as a table.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Here it is.
+    - button "trail-log.csv, CSV, 507 B. Open in the Work pane.": trail-log.csv CSV · 507 B
+    - button "Save trail-log.csv": Save
+    - status
+    - toolbar "Message actions":
+      - button "More"
+    - status
+  - region "Access":
+    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
+  - status
+- button "Close work panel"
+- dialog "Work":
+  - button "Close work panel"
+  - heading "Otto" [level=2]
+  - button "About changing Otto's name"
+  - paragraph: home server operations
+  - tablist "Work":
+    - tab "Details"
+    - tab "Files" [selected]
+    - tab "Computer"
+    - tab "Settings"
+  - tabpanel "Files":
+    - button "Back to this task's files"
+    - heading "trail-log.csv" [level=3]
+    - button "About trail-log.csv"
+    - button "Download trail-log.csv"
+    - button "Copy the text of trail-log.csv"
+    - button "Show in the whole window"
+    - paragraph:
+      - button "Show in chat"
+    - button "Previous file"
+    - text: File 5 of 5
+    - button "Next file" [disabled]
+    - tablist "View":
+      - tab "Preview" [selected]
+      - tab "Source"
+    - textbox "Filter rows"
+    - tablist "See as":
+      - tab "Table"
+      - tab "Chart" [selected]
+    - status: 12 rows
+    - button "Copy table"
+    - radiogroup "Kind of chart":
+      - radio "Bars" [checked]
+      - radio "Line"
+    - text: By
+    - combobox "By category":
+      - option "leg" [selected]
+      - option "stop"
+      - option "km"
+      - option "climb_m"
+      - option "surface"
+      - option "note"
+      - option "Row number"
+    - group "Values drawn":
+      - button "km values" [pressed]: km
+      - button "climb_m values": climb_m
+    - group "Chart of km by leg. Arrow keys go through the values.":
+      - strong: L10
+      - text: "km: 21.4"
+    - status: "L10: km: 21.4"
+    - 'table "trail-log.csv: km by leg"':
+      - caption: "trail-log.csv: km by leg"
+      - rowgroup:
+        - row "leg km":
+          - columnheader "leg"
+          - columnheader "km"
+      - rowgroup:
+        - row "L1 0":
+          - rowheader "L1"
+          - cell "0"
+        - row "L2 3.1":
+          - rowheader "L2"
+          - cell "3.1"
+        - row "L10 21.4":
+          - rowheader "L10"
+          - cell "21.4"
+        - row "L3 6.0":
+          - rowheader "L3"
+          - cell "6.0"
+        - row "L4 7.5":
+          - rowheader "L4"
+          - cell "7.5"
+        - row "L5 8.2":
+          - rowheader "L5"
+          - cell "8.2"
+        - row "L6 9.0":
+          - rowheader "L6"
+          - cell "9.0"
+        - row "L7 13.8":
+          - rowheader "L7"
+          - cell "13.8"
+        - row "L8 16.1":
+          - rowheader "L8"
+          - cell "16.1"
+        - row "L9 18.0":
+          - rowheader "L9"
+          - cell "18.0"
+        - row "L11 23.0":
+          - rowheader "L11"
+          - cell "23.0"
+        - row "L12 24.2":
+          - rowheader "L12"
+          - cell "24.2"
+    - status
+  - status
+- status

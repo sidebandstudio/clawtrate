@@ -14,8 +14,8 @@ import {
   type AvatarShape,
   type AvatarVariation,
 } from "@clawtrate/core";
-import { memo, useEffect, useId, useMemo, useState, type ReactNode } from "react";
-import { AccessibilityInfo, Easing } from "react-native";
+import { memo, useEffect, useId, useMemo, useState, type ReactNode, type Ref } from "react";
+import { Easing } from "react-native";
 import Svg, { Circle, ClipPath, Defs, Ellipse, G, Path, Rect } from "react-native-svg";
 import {
   avatarElement,
@@ -25,31 +25,7 @@ import {
   type AvatarFrame,
   type AvatarSvgOptions,
 } from "../presentation/avatar.ts";
-
-/** Whether iOS's Reduce Motion is on. A creature starts still until iOS has answered. */
-function useReduceMotion(animate: boolean): boolean {
-  const [reduce, setReduce] = useState(true);
-  useEffect(() => {
-    if (!animate) return;
-    let live = true;
-    let changed = false;
-    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", (value) => {
-      changed = true;
-      setReduce(value);
-    });
-    void AccessibilityInfo.isReduceMotionEnabled().then(
-      (value) => {
-        if (live && !changed) setReduce(value);
-      },
-      () => {},
-    );
-    return () => {
-      live = false;
-      subscription.remove();
-    };
-  }, [animate]);
-  return reduce;
-}
+import { useReduceMotion } from "./motion.ts";
 
 type ShapeProps = { shape: AvatarShape; options: AvatarSvgOptions };
 
@@ -144,12 +120,14 @@ export function Creature({
   size,
   state = "idle",
   animate = true,
+  svgRef,
 }: {
   choice: AvatarChoice;
   variation: AvatarVariation;
   size: number;
   state?: string;
   animate?: boolean;
+  svgRef?: Ref<Svg>;
 }) {
   const clipId = `av${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   const reduce = useReduceMotion(animate);
@@ -164,7 +142,7 @@ export function Creature({
   );
 
   return (
-    <Svg width={size} height={size} viewBox="0 0 40 40">
+    <Svg ref={svgRef} width={size} height={size} viewBox="0 0 40 40">
       <Defs>
         {Object.entries(AVATAR_EYE_CLIP).map(([name, r]) => (
           <ClipPath key={name} id={`${clipId}-${name}`}>

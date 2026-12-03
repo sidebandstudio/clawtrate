@@ -185,7 +185,11 @@ async function openTask(page: Page, bot: string, task: string) {
   const back = page.getByRole("button", { name: "Back to bots" });
   if (await back.isVisible()) await back.click();
   const row = botRow(page, bot);
-  if ((await row.getAttribute("aria-expanded")) !== "true") await row.click();
+  if ((await row.getAttribute("aria-expanded")) !== "true") {
+    // The row opens the bot's main conversation; on a phone, Back shows its tasks under it.
+    await row.click();
+    if (await back.isVisible()) await back.click();
+  }
   const list = page.getByRole("list", { name: `${bot}'s tasks` });
   const all = list.getByRole("button", { name: /^Show all/ });
   if (await all.isVisible()) await all.click();
@@ -203,9 +207,8 @@ async function showComputer(page: Page) {
   await page.getByRole("tab", { name: /^Computer/ }).click();
 }
 
-/** Watch, and wait for a picture: the canvas has the page's frame. */
+/** The view starts by itself when the tab is shown (#1453): wait for its picture. */
 async function watch(page: Page) {
-  await panel(page).getByRole("button", { name: "Watch Pip's browser" }).click({ timeout: 30_000 });
   await expect
     .poll(
       () =>
@@ -279,7 +282,7 @@ const watchTask = () =>
     return key;
   }));
 
-test("F-139 F-142: a bot opens a scripted loopback page in its own browser; the Computer tab shows nothing until Watch, then the page live, full window on Open", async ({
+test("F-139 F-142: a bot opens a scripted loopback page in its own browser; opening the Computer tab shows the page live by itself, full window on Open", async ({
   browser,
 }) => {
   await watchTask();
@@ -290,11 +293,6 @@ test("F-139 F-142: a bot opens a scripted loopback page in its own browser; the 
     await expect(button).toHaveAccessibleName("Pip's computer. Show the computer");
     await button.click();
     await expect(page.getByRole("tab", { name: "Computer" })).toBeFocused();
-    // The precondition: the bot's own browser call opened the page on the gateway.
-    await expect(
-      panel(page).getByTestId("computer-actions"),
-      "Pip's browser call failed on the gateway, so there is no page to watch",
-    ).not.toContainText("Couldn't use the browser");
     // The tab list is the plugin's answer, read from the bot's browser: wait for it.
     await expect(panel(page).getByTestId("computer-caption")).toContainText(
       "Pip's browser, used by all of its tasks",
@@ -302,10 +300,6 @@ test("F-139 F-142: a bot opens a scripted loopback page in its own browser; the 
     );
     await expect(panel(page).getByTestId("computer-caption")).toContainText(
       "Scripted sign-in · 127.0.0.1:",
-    );
-    await expect(panel(page).locator("canvas")).toHaveCount(0);
-    await expect(panel(page).getByTestId("computer-machine")).toContainText(
-      "The gateway's machine, in Pip's own browser",
     );
     await watch(page);
     await shoot(page, "watching-1440");
@@ -330,7 +324,7 @@ test("F-139 F-142: a bot opens a scripted loopback page in its own browser; the 
     await page.keyboard.press("Escape");
     await expect(full(page)).toHaveCount(0);
     await panel(page).getByRole("button", { name: "Stop watching" }).click();
-    await expect(panel(page).getByRole("button", { name: "Watch Pip's browser" })).toBeVisible();
+    await expect(panel(page).getByRole("button", { name: "Try again" })).toBeVisible();
   } finally {
     await close();
   }
@@ -677,7 +671,7 @@ test("F-142 F-150: a dropped connection ends the view and control at once, and o
     // The view does not come back by itself; watching again is the person's choice.
     await expect(panel(page)).toContainText("The view ended when the connection dropped.");
     await expect(panel(page).getByTestId("computer-elsewhere")).toHaveCount(0);
-    await panel(page).getByRole("button", { name: "Watch again" }).click();
+    await panel(page).getByRole("button", { name: "Try again" }).click();
     await expect
       .poll(
         () =>
@@ -693,7 +687,7 @@ test("F-142 F-150: a dropped connection ends the view and control at once, and o
   }
 });
 
-test("F-141: without the computer plugin the screen section says watching isn't set up, and the rest of the tab works", async ({
+test("F-141: without the computer plugin watching isn't offered or explained, and the tab shows what the gateway reports", async ({
   browser,
 }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -702,15 +696,15 @@ test("F-141: without the computer plugin the screen section says watching isn't 
     await pair(page, await hostOn(MAIN), MAIN);
     await openTask(page, "Otto", "Disk almost full on the media box");
     await showComputer(page);
-    await expect(panel(page).getByTestId("computer-noplugin")).toContainText(
-      "Watching isn't set up on this gateway",
-    );
-    await expect(panel(page).getByTestId("computer-noplugin")).toContainText(
-      "On a gateway without it, bots that use the browser may share one default profile, with its sign-ins.",
-    );
-    await expect(panel(page).getByTestId("computer-machine")).toContainText(
-      "Command approval target",
-    );
+    // One line: that the browser couldn't be used, or that there is no computer to show.
+    await expect(
+      panel(page)
+        .getByTestId("computer-nothing")
+        .or(panel(page).getByTestId("computer-browser-failed")),
+    ).toHaveCount(1);
+    for (const words of ["Watching", "development gateway", "Not reported"])
+      await expect(panel(page)).not.toContainText(words);
+    await expect(panel(page).getByRole("heading", { name: "Screen" })).toHaveCount(0);
     await shoot(page, "noplugin-1440");
     if (SHOTS) {
       await page.setViewportSize({ width: 390, height: 844 });

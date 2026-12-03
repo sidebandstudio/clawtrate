@@ -9,3 +9,26 @@ packages:
 allowBuilds:
   electron: false
   electron-winstaller: false
+# pdfjs-dist names a native canvas only for rendering under Node; the app draws PDFs in its own
+# renderer, so that package (a prebuilt binary for each platform) is never installed.
+ignoredOptionalDependencies:
+  - "@napi-rs/canvas"
+# minimatch from 7.0.0 to before 11.0.1 can multiply a pattern's parts without bound
+# (GHSA-g3hv-75wg-m249). Only build tools bring those copies: electron-builder's app-builder-lib
+# and @electron/universal, and Expo's fingerprint. None has a release on 11 yet, and each uses
+# only `minimatch()` and `Minimatch`'s `match`, `negate`, `pattern` and (electron-builder's
+# `hasMagic`) `set`, its rows of strings and matchers, which 11 keeps.
+overrides:
+  "minimatch@>=7.0.0 <11.0.1": 11.0.9
+  # cross-spawn from 7.0.0 to before 7.1.0 quotes an argument for a Windows batch file so that the
+  # batch file's own parse can break out of it (GHSA-ghv9-86vm-4v8m). Only build and development
+  # tools bring it (electron-builder, Expo's and React Native's tools, eslint), every one asking for
+  # `^7`; this keeps the lockfile on a fixed 7.x. 7.1 changes only how it runs a command through
+  # cmd.exe on Windows.
+  "cross-spawn@>=7.0.0 <7.1.0": 7.1.2
+  # ws from 8.0.0 to before 8.23.0 answers a peer's pings without bound while that peer stops
+  # reading, until it runs out of memory (GHSA-37g9-w4hg-h9qr). The one copy in that range came
+  # from @openclaw/gateway-client's Node entry, which only the development gateway and the update
+  # check load; it requires ws's `lib/websocket.js`, `lib/websocket-server.js` and `lib/stream.js`
+  # by path, which 8.23.0 keeps. 8.23.0 is the version this repository already declares.
+  "ws@>=8.0.0 <8.23.0": 8.23.0

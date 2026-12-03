@@ -199,6 +199,35 @@ describe("the plugins the app carries", () => {
     expect(voice!.grants).toEqual({ hooks: { allowConversationAccess: true } });
   });
 
+  it("pins the grant of every hook the plugin's code registers", async () => {
+    // A plugin that isn't a bundle can't declare its hooks: OpenClaw reads no `hooks` from its
+    // manifest and reports `declared.hooks: []` for it (docs/design/plugins-install.md,
+    // section 1). So what its code registers is held here instead, by registering it with a
+    // stand-in host: each hook must be in this table, and its grant in the pin's `grants`.
+    // OpenClaw registers a prompt hook of a plugin it didn't bundle only with
+    // `allowConversationAccess: true` (plugins/clawtrate-voice/README.md).
+    const HOOK_GRANTS: Record<string, Record<string, unknown>> = {
+      before_prompt_build: { hooks: { allowConversationAccess: true } },
+    };
+    const registered: string[] = [];
+    const plugin = (await import(join(VOICE, "index.js"))) as {
+      default: { register(api: unknown): void };
+    };
+    plugin.default.register({
+      config: {},
+      on: (name: string) => registered.push(name),
+      registerGatewayMethod: () => {},
+      registerService: () => {},
+      runtime: { state: { openKeyedStore: () => ({ lookup: async () => undefined }) } },
+    });
+    expect(registered).toEqual(["before_prompt_build"]);
+    const [voice] = packCarried(temp()).plugins;
+    for (const hook of registered) {
+      expect(HOOK_GRANTS[hook], `${hook} has a grant in this table`).toBeDefined();
+      expect(voice!.grants).toMatchObject(HOOK_GRANTS[hook]!);
+    }
+  });
+
   it("carries a source digest for each OpenClaw version the development gateway runs", () => {
     // Versions the development gateway runs, the pin among them; a version added to versions.ts
     // later gets no install until its digest is recorded (the engine's step 0), and fails nothing.
@@ -210,6 +239,37 @@ describe("the plugins the app carries", () => {
     expect(Object.keys(voice!.sourceDigests)).toEqual(readRecord().openclaw);
     for (const digest of Object.values(voice!.sourceDigests))
       expect(digest).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("records voice 0.1.0 on OpenClaw 2026.11.12 with the digest its gateway reported", () => {
+    // plugins.setEnabled's runtime.sourceDigests on a development gateway of 2026.11.12, the same
+    // digest 2026.10.6, 2026.11.10 and 2026.11.11 reported for this packing.
+    const record = readRecord();
+    expect(record.openclaw).toContain("2026.11.12");
+    expect(record.plugins["clawtrate-voice"]!.sourceDigests["2026.11.12"]).toBe(
+      "99dfd0ed8aedfd66ca983024dc0bd56510358a3236b8530d1943eb722556c760",
+    );
+  });
+
+  it("records voice 0.1.0 on OpenClaw 2026.11.13 with the digest 2026.11.12 reported", () => {
+    // Not yet read from a 2026.11.13 gateway: a comparison of the published packages predicts the
+    // same digest for the same packing. The OpenClaw latest workflow's plugin-install row 1 reads
+    // plugins.setEnabled's runtime.sourceDigests and fails on any other value.
+    const record = readRecord();
+    expect(record.openclaw).toContain("2026.11.13");
+    expect(record.plugins["clawtrate-voice"]!.sourceDigests["2026.11.13"]).toBe(
+      record.plugins["clawtrate-voice"]!.sourceDigests["2026.11.12"],
+    );
+  });
+
+  it("records voice 0.1.0 on OpenClaw 2026.12.1 with the digest its gateway reported", () => {
+    // plugins.setEnabled's runtime.sourceDigests on a development gateway of 2026.12.1, the same
+    // digest every earlier listed version reported for this packing.
+    const record = readRecord();
+    expect(record.openclaw).toContain("2026.12.1");
+    expect(record.plugins["clawtrate-voice"]!.sourceDigests["2026.12.1"]).toBe(
+      "99dfd0ed8aedfd66ca983024dc0bd56510358a3236b8530d1943eb722556c760",
+    );
   });
 
   it("records every capability group the voice plugin's manifest declares", () => {

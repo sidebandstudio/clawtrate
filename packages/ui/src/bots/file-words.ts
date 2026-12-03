@@ -1,0 +1,281 @@
+// The words of Export <Bot> and Import a bot (docs/design/bots.md section 26, F-049, F-265): what
+// the file will hold and never holds, how a save ended as the host reported it, why a file is
+// refused, and the review of what Add Bot will create. Every sentence a person reads is here.
+
+import {
+  IMPORT_MODELS_UNREAD,
+  megabytes,
+  type BotExportRead,
+  type BotFile,
+  type ExportFile,
+  type GatewayAccount,
+  type ImportModelCheck,
+  type SaveResult,
+} from "@clawtrate/core";
+import { accountName, type CopyOffer } from "./copy-words.ts";
+
+export const EXPORT_INTRO =
+  "A Clawtrate file: this app's own JSON format, for another Clawtrate to read. The gateway doesn't know it.";
+export const HOLDS_HEADING = "The file will hold exactly this";
+export const CHOOSE_HEADING = "Instructions, if you choose them";
+export const EXPORT_WARNING =
+  "The file leaves out account bindings and sign-in stores. The fields you export can contain private text, credentials or paths. Review them before saving.";
+export const NEVER_HEADING = "Never in a Clawtrate file";
+export const NEVER_LINES = [
+  "Tool permissions and skills",
+  "Memory and About you (MEMORY.md, notes, USER.md)",
+  "Tasks and their transcripts",
+  "Routines",
+  "Approvals and rules",
+  "Channel routes",
+  "Other files in the workspace folder",
+];
+export const CHANGED_SINCE =
+  "The bot changed on the gateway since this was read. Review the new values before saving.";
+export const WAITING_SAVE = "Waiting for the save dialog…";
+
+/** The facts Export shows, as they will be written. */
+export function exportFacts(
+  read: BotExportRead,
+  accounts: GatewayAccount[],
+  picture: { type: string; width: number; height: number } | null,
+): Array<[string, string]> {
+  const kinds: Record<string, string> = {
+    "image/png": "PNG",
+    "image/jpeg": "JPEG",
+    "image/webp": "WebP",
+    "image/gif": "GIF",
+  };
+  return [
+    ["Name", read.name],
+    ["Label", read.label ?? "None"],
+    [
+      "Picture",
+      read.picture === null
+        ? "None"
+        : read.picture.kind === "outside"
+          ? "Left out: it's an outside address"
+          : read.picture.kind === "unfit"
+            ? "Left out: it isn't a picture a file can carry"
+            : picture
+              ? `${kinds[picture.type] ?? "Picture"}, ${picture.width} by ${picture.height}`
+              : "Left out: it doesn't decode",
+    ],
+    [
+      "Model",
+      read.model === null
+        ? "None: the gateway's default"
+        : read.account
+          ? `${read.model} · its account, ${accountName(read.account, accounts)}, left out`
+          : read.model,
+    ],
+    ["Effort", read.effort ?? "None"],
+  ];
+}
+
+/** A file's line under its box. */
+/** What a person calls each instruction file, as the bot's Instructions page does. */
+export const INSTRUCTION_NAMES = {
+  "AGENTS.md": "How it works",
+  "SOUL.md": "Personality",
+} as const satisfies Record<InstructionName, string>;
+export type InstructionName = "AGENTS.md" | "SOUL.md";
+/** Behind the "i": the file that holds it, by its name, on purpose. */
+export const instructionFileLine = (name: InstructionName) =>
+  `Kept in the bot's workspace as ${name}.`;
+export const SHOW = "Show";
+export const HIDE = "Hide";
+
+export function exportFileLine(name: InstructionName, file: ExportFile): string {
+  const what = INSTRUCTION_NAMES[name];
+  switch (file.state) {
+    case "present":
+      return `${what} · ${file.lines === 1 ? "1 line" : `${file.lines} lines`}`;
+    case "unshown":
+      return `${what} · too large to show in this window`;
+    case "too-large":
+      return `${what} · larger than a Clawtrate file holds`;
+    case "missing":
+      return `${what} · not on the gateway`;
+  }
+}
+
+/** The values the file is made of, as shown: a change in any of them is a change to review. */
+export const shownBytesKey = (read: BotExportRead, chosen: string[]) =>
+  JSON.stringify([
+    read.name,
+    read.label,
+    read.picture?.kind === "inline" ? read.picture.url : null,
+    read.model,
+    read.effort,
+    read.job,
+    chosen.map((name) => {
+      const file = read.files[name as keyof typeof read.files];
+      return file.state === "present" ? file.text : null;
+    }),
+  ]);
+
+/** "820 bytes", "14 KB", "2.1 MB". */
+export const sizeWords = (bytes: number): string =>
+  bytes < 1000
+    ? `${bytes} bytes`
+    : bytes < 1_000_000
+      ? `${Math.round(bytes / 1000)} KB`
+      : megabytes(bytes);
+
+export type SaveView = { title: string; line: string | null; done: boolean };
+
+/** How Export file… ended, as the host reported it; only `saved` names a file. */
+export function saveView(result: SaveResult | "download", size: number): SaveView {
+  const shown = sizeWords(size);
+  if (result === "download")
+    return {
+      title: "Download requested",
+      line: "Your browser decides where the file goes and whether it keeps it.",
+      done: true,
+    };
+  if (result.status === "saved")
+    return { title: `Saved ${result.name}, ${shown}`, line: null, done: true };
+  if (result.status === "cancelled")
+    return {
+      title: "Not saved",
+      line: "You closed the save dialog. Nothing was written.",
+      done: false,
+    };
+  const message = result.message.replace(/\.$/, "");
+  switch (result.target) {
+    case "unchanged":
+      return {
+        title: "Couldn't save",
+        line: `${message}. The selected file still contains its previous bytes.`,
+        done: false,
+      };
+    case "absent":
+      return {
+        title: "Couldn't save",
+        line: `${message}. The selected file isn't there.`,
+        done: false,
+      };
+    case "saved-anyway":
+      return {
+        title: `Export saved, ${shown}`,
+        line: "The save reported an error, but the selected file contains the export.",
+        done: true,
+      };
+    default:
+      return {
+        title: "Couldn't save",
+        line: `${message}. Clawtrate couldn't tell what the selected file holds now.`,
+        done: false,
+      };
+  }
+}
+
+export const IMPORT_TITLE = "Import a bot";
+export const IMPORT_INTRO =
+  "Choose a Clawtrate file. Review the settings and instructions the file would add before creating the bot.";
+export const DROP_LINE = "Drop a .clawtrate-bot.json file here";
+export const DROP_LIMIT = "At most 5 MB. Reading it changes nothing on the gateway.";
+export const readingLine = (fileName: string) => `Reading ${fileName}…`;
+export const REFUSED_LEAD = "Clawtrate can't read this file.";
+export const refusedRest = (reason: string) => `${reason} Nothing in it was used.`;
+export const PICTURE_UNDECODED = "Its picture isn't a PNG, JPEG, WebP or GIF image that decodes.";
+export const PICTURE_TOO_BIG = "Its picture is larger than 128 by 128.";
+export const sizeRefusal = (bytes: number) =>
+  `It is ${megabytes(bytes)}, and a Clawtrate bot file holds at most 5 MB.`;
+
+export const reviewTitle = (name: string) => `Add ${name}?`;
+export function reviewLine(file: BotFile, fileName: string): string {
+  return `${file.label ? `Label: ${file.label} · ` : ""}${fileName}.${file.writtenBy ? ` The file says it was written by ${file.writtenBy}.` : ""}`;
+}
+export const REVIEW_NOTE =
+  "These files will become instructions the new bot may follow when it runs. Read them first: Clawtrate shows them and doesn't run them, and nothing is created until Add Bot.";
+
+const lines = (text: string) => {
+  const count = text === "" ? 0 : text.replace(/\n$/, "").split("\n").length;
+  return count === 1 ? "1 line" : `${count} lines`;
+};
+
+/** The two files' rows: in full when the file has them, or what happens without them. */
+export function fileRows(
+  file: BotFile,
+): Array<{ name: InstructionName; title: string; text: string | null }> {
+  return (["AGENTS.md", "SOUL.md"] as const).map((name) => {
+    const what = INSTRUCTION_NAMES[name];
+    const text = file.instructions[name];
+    return text === undefined
+      ? {
+          name,
+          title: `${what} · Not in the file. Nothing is written; the new bot keeps what it starts with.`,
+          text: null,
+        }
+      : { name, title: `${what} · ${lines(text)}`, text };
+  });
+}
+
+export type SettingLine = { what: string; word: string };
+
+/** The settings row: what will be written, and what is left out and why. */
+export function settingsRow(
+  file: BotFile,
+  check: ImportModelCheck | null,
+): { title: string; lines: SettingLine[]; after: string | null } {
+  const out: SettingLine[] = [];
+  let after: string | null = null;
+  const model = file.model;
+  if (model !== null) {
+    if (check === null) out.push({ what: `Model: ${model}`, word: "Checking…" });
+    else if (check.model === "listed") {
+      out.push({ what: `Model: ${model}`, word: "Will be written" });
+    } else {
+      out.push({
+        what: `Model: ${model}`,
+        word: check.model === "unknown" ? "Not checked" : "Not available here, left out",
+      });
+      after = `With its model left out, ${file.name} uses the gateway's default model, ${check.defaultModel ?? "none"}, until you choose one, and its effort is left out with it.`;
+    }
+  }
+  if (file.effort !== null) {
+    const word =
+      check === null
+        ? "Checking…"
+        : model === null || check.model !== "listed"
+          ? "Left out with the model"
+          : check.effort === "offered"
+            ? "Will be written"
+            : check.effort === "refused"
+              ? `This gateway does not list that effort for ${model}. Left out.`
+              : "Couldn't check this effort. Left out.";
+    out.push({ what: `Effort: ${file.effort}`, word });
+  }
+  if (model !== null && check?.model === "listed")
+    out.push({ what: "Fallback list: none", word: "Will be written" });
+  const writes = out.filter((line) => line.word === "Will be written").length;
+  const title =
+    model !== null && check === null
+      ? `Settings · ${MODELS_READING}`
+      : check?.model === "unknown"
+        ? `Settings · ${MODELS_UNREAD_TITLE}`
+        : `Settings · ${writes} to write`;
+  return { title, lines: out, after };
+}
+
+export const MODELS_READING = "Reading this gateway's models…";
+export const MODELS_UNREAD_TITLE = "Couldn't read this gateway's models";
+/** The failed read's one line, as the host says it when Add Bot meets one. */
+export const MODELS_UNREAD_LINE = IMPORT_MODELS_UNREAD;
+export const WITHOUT_MODEL = "Add it without the model";
+
+export const NOT_CREATED_TITLE = "Not created · a Clawtrate file never carries these";
+export const NO_ACCOUNT_LINE =
+  "Nor any account binding or sign-in store: the gateway chooses one of the provider's accounts for each run.";
+export const ADD_NEEDS_ADMIN = "Adding a bot needs admin access.";
+
+/** Why Import a bot… isn't offered, in the menu's note: it adds a bot, so it needs admin. */
+export function importUnavailable(offer: CopyOffer): string | null {
+  if (offer === "offline")
+    return "Not connected to the gateway. Importing a bot needs the connection.";
+  if (offer === "needs-admin") return "Importing a bot needs admin access.";
+  return null;
+}
+export const IMPORT_FROM = "the bot the file came from";

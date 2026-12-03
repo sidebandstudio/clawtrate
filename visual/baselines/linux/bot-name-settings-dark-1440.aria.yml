@@ -9,11 +9,11 @@
     - listitem:
       - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
     - listitem:
-      - button "Johnny, 1 task": Johnny
+      - button "Johnny"
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
@@ -21,11 +21,12 @@
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
-  - button "Johnny, Main. Show details.": Johnny ·Main
+  - button "Johnny. Show details.": Johnny
   - button "Hide work panel" [pressed]
   - region "Transcript":
-    - heading "Main" [level=1]
+    - heading "Johnny" [level=1]
     - text: Today 5:35 PM
     - paragraph: can i name u
     - toolbar "Message actions":
@@ -53,20 +54,29 @@
     - status: Renamed to Johnny
     - 'button "Undo: back to New bot"'
     - button "Close"
+  - region "What Johnny is for":
+    - paragraph: Johnny has no job yet.
+    - button "Set what it's for"
+    - button "Close"
   - button "Attach files"
   - textbox "Message Johnny"
   - button "Send" [disabled]
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - button "Change Johnny's picture"
-  - heading "Johnny" [level=2]
+  - heading "Johnny" [level=2]:
+    - button "Johnny. Rename": Johnny
+  - button "Add a label to Johnny": Add a label
   - tablist "Work":
     - tab "Details"
     - tab "Files"
     - tab "Computer"
     - tab "Settings" [selected]
   - tabpanel "Settings":
+    - heading "About" [level=3]
+    - button "Instructions How it works, 4 lines · Personality, 1 line"
     - heading "Memory" [level=3]
     - button "Memory"
     - heading "Usage" [level=3]
@@ -79,6 +89,8 @@
         - text: Renamed from New bot to Johnny · Mon 5:35 PM
         - 'button "Undo: back to New bot"'
     - heading "Manage" [level=3]
+    - button "Duplicate…"
+    - button "Export…"
     - button "Delete bot…"
   - status
 - status

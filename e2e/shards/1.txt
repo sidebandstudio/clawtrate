@@ -1,12 +1,13 @@
 # CI's first e2e shard (ci.yml, through e2e/shards.ts and `playwright test --test-list`), paths from e2e/.
-# The three lists split the spec files by how long each takes on CI, so the shards end together
+# The six lists split the spec files by how long each takes on CI, so the shards end together
 # (#485). A spec file goes in one list, in the one whose shard finishes first; one in no list
 # runs in the last shard (e2e/shards.ts). test/e2e-shards.test.ts checks the lists.
-preview.spec.ts
-bot-voice.spec.ts
-gateway-bot.spec.ts
-other-tools.spec.ts
-ui-pictures.spec.ts
-memory.spec.ts
-search.spec.ts
-device-approval.spec.ts
+# The specs that share the accounts instance (e2e/accounts-instance.ts) stay in one list: each
+# shard that runs one of them starts that instance, which takes about a minute.
+accounts.spec.ts
+check-ins.spec.ts
+machines.spec.ts
+model-refresh.spec.ts
+not-run.spec.ts
+settings-models.spec.ts
+task-model.spec.ts

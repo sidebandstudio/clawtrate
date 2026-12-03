@@ -3,6 +3,7 @@
 // it. `assertPublic` checks the finished object again before it is written.
 import { readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { OBSERVATION_FAILURES } from "./sampler.ts";
 import { isSettingsReadLine, settingsReadCounts, settingsReadLog } from "./settings-read-log.ts";
 import { PICTURE_SCREENS, REQUIRED_SCOPES, WITHHELD } from "./screens.ts";
 import { FORBIDDEN_KINDS, STEPS, verdict, type StepStatus } from "./verdict.ts";
@@ -33,6 +34,7 @@ export const OUTCOMES = [
   "screen-did-not-appear",
   "forbidden-screen",
   "system-observation-failed",
+  "walk-out-of-time",
   "setup-could-not-tell",
   "gateway-keeps-account",
   "account-check-failed",
@@ -123,6 +125,7 @@ export const FIXTURE_NOTES = [
   "provider-started",
   "config-written",
   "account-saved",
+  "account-save-retried",
   "label-reader-failed-once",
 ] as const;
 export type FixtureNote = (typeof FIXTURE_NOTES)[number];
@@ -181,6 +184,8 @@ export type RawResult = {
   accountTiming: Record<string, number | boolean | null>;
   pressCounts: Record<string, number>;
   accessibility: { rereads: number; recovered: number; lostRead?: string | null };
+  /** Tries of a window or process list repeated, and the list lost after its last try. */
+  systemObservation?: { retries: number; failure: string | null };
   trace: {
     kind: string;
     text: string;
@@ -339,6 +344,7 @@ export function publicResult(raw: RawResult) {
         "railConnectedAt",
         "sheetAdvancedAt",
         "savedBeforeConnected",
+        "saveTries",
       ].map((key) => {
         const value = raw.accountTiming[key];
         return [key, typeof value === "boolean" ? value : number(value)];
@@ -351,6 +357,10 @@ export function publicResult(raw: RawResult) {
       rereads: number(raw.accessibility.rereads) ?? 0,
       recovered: number(raw.accessibility.recovered) ?? 0,
       lostRead: LOST_READS.find((id) => id === raw.accessibility.lostRead) ?? null,
+    },
+    systemObservation: {
+      retries: number(raw.systemObservation?.retries) ?? 0,
+      failure: OBSERVATION_FAILURES.find((id) => id === raw.systemObservation?.failure) ?? null,
     },
     trace: raw.trace.flatMap((entry) => {
       const base = { seconds: number(entry.seconds) ?? 0, step: pick(entry.step, STEPS, STEPS[0]) };
@@ -406,8 +416,6 @@ export function publicResult(raw: RawResult) {
   };
 }
 
-export type PublicResult = ReturnType<typeof publicResult>;
-
 /** Strings allowed anywhere: every id above. Others must have the shape their key allows. */
 const ANYWHERE = new Set<string>([
   ...OUTCOMES,
@@ -423,6 +431,7 @@ const ANYWHERE = new Set<string>([
   ...WITHHELD,
   ...PERMISSION_OWNERS,
   ...LOST_READS,
+  ...OBSERVATION_FAILURES,
   "passed",
   "failed",
   "not-reached",

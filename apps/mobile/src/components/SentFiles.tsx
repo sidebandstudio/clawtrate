@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { Image, Modal, Pressable, StyleSheet, View, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRuntime } from "../runtime.ts";
+import { useHeldPress, useHeldText } from "./MessageActions.tsx";
 import {
   drawsAsPicture,
   fileSize,
@@ -25,7 +26,7 @@ import { CloseIcon, FileIcon } from "./icons.tsx";
 import { Button, Txt } from "./ui.tsx";
 
 /** A picture's frame, the desktop's: 70% of the row and at most 280 points wide, in its proportions. */
-const frame = (c: Theme["c"], ratio: number): ViewStyle => ({
+export const pictureFrame = (c: Theme["c"], ratio: number): ViewStyle => ({
   width: "70%",
   maxWidth: 280,
   minHeight: 72,
@@ -50,6 +51,7 @@ function FileLine({
   onRetry?: (() => void) | undefined;
 }) {
   const { c } = useTheme();
+  const held = useHeldText();
   const size = file.sizeBytes === null ? "" : fileSize(file.sizeBytes);
   return (
     <View
@@ -67,6 +69,7 @@ function FileLine({
       <View
         testID={testID}
         accessible
+        {...held}
         accessibilityLabel={[[file.fileName, size].filter(Boolean).join(", "), line]
           .filter(Boolean)
           .join(". ")}
@@ -102,7 +105,7 @@ function FileLine({
 }
 
 /** A picture over the whole app, at its own size and never larger; Close or the backdrop closes it. */
-function PictureViewer({
+export function PictureViewer({
   uri,
   alt,
   size,
@@ -130,7 +133,7 @@ function PictureViewer({
       >
         <Pressable
           accessible={false}
-          onPress={onClose}
+          onPress={() => onClose()}
           style={[StyleSheet.absoluteFill, { backgroundColor: c.bg, opacity: 0.96 }]}
         />
         {/* Close at the top, inside the safe area: the system's bar takes taps above it. */}
@@ -142,7 +145,7 @@ function PictureViewer({
             testID="picture-viewer-close"
             accessibilityRole="button"
             accessibilityLabel="Close"
-            onPress={onClose}
+            onPress={() => onClose()}
             style={({ pressed }) => ({
               flexDirection: "row",
               alignItems: "center",
@@ -226,14 +229,18 @@ function SentPicture({
   }, [send, client, taskKey, messageKey, index, onScreen, attempt]);
 
   const alt = sentPictureAlt(file);
+  // In a message that can be held: its actions for VoiceOver, and the hold over its own press.
+  const held = useHeldText();
+  const press = useHeldPress();
   if (shown.status === "loading")
     return (
       <View
         testID="sent-picture"
         accessible
+        {...held}
         accessibilityLabel={`Loading ${alt}`}
         accessibilityState={{ busy: true }}
-        style={frame(c, 4 / 3)}
+        style={pictureFrame(c, 4 / 3)}
       />
     );
   if (shown.status === "shown")
@@ -244,8 +251,10 @@ function SentPicture({
           accessibilityRole="imagebutton"
           accessibilityLabel={alt}
           accessibilityHint="Opens it larger"
+          {...held}
+          {...press}
           onPress={() => setOpen(true)}
-          style={frame(c, size ? pictureRatio(size.width, size.height) : 4 / 3)}
+          style={pictureFrame(c, size ? pictureRatio(size.width, size.height) : 4 / 3)}
         >
           <Image
             source={{ uri: shown.uri }}

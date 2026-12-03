@@ -23,6 +23,7 @@ import {
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
 import { CloseIcon } from "../icons.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
   changedLine,
   confirmLabel,
@@ -537,33 +538,78 @@ export function DeleteBot({
   );
 }
 
-/** The bot settings' Manage group: Delete bot…, or why the Main Bot has none. */
+/**
+ * The bot settings' Manage group: Duplicate… (shown, and not offered with the reason behind its
+ * "i", on a connection that can't make the copy) and Delete bot…, or why the Main Bot has none.
+ */
 export function ManageGroup({
   bot,
   onDelete,
+  onDuplicate = null,
+  duplicateReason = null,
+  onExport = null,
 }: {
   bot: { name: string; isDefault: boolean };
   onDelete: (() => void) | null;
+  onDuplicate?: (() => void) | null;
+  /** Why Duplicate… isn't offered here; null when it is. */
+  duplicateReason?: string | null;
+  /** Export…, which only reads, at every tier. */
+  onExport?: (() => void) | null;
 }) {
-  if (!onDelete && !bot.isDefault) return null;
+  if (!onDelete && !onDuplicate && !onExport && !bot.isDefault) return null;
   return (
     <>
       <h3 className="b-tabgroup">Manage</h3>
+      {onDuplicate && (
+        <div className="b-manage-row">
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            data-bs="duplicate-bot"
+            disabled={duplicateReason !== null}
+            aria-describedby={duplicateReason ? "b-duplicate-why" : undefined}
+            onClick={onDuplicate}
+          >
+            Duplicate…
+          </button>
+          {duplicateReason && (
+            <>
+              <InfoTip id="b-duplicate-why" about="Duplicate" />
+              <InfoCard id="b-duplicate-why">{duplicateReason}</InfoCard>
+            </>
+          )}
+          {onExport && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              data-bs="export-bot"
+              onClick={onExport}
+            >
+              Export…
+            </button>
+          )}
+        </div>
+      )}
       {bot.isDefault ? (
         <p className="b-hint b-manage-note" data-testid="delete-main-note">
           {mainBotLine(bot.name)}
         </p>
       ) : (
-        <button
-          type="button"
-          className="button b-delete-open"
-          data-tone="danger"
-          data-size="sm"
-          data-bs="delete-bot"
-          onClick={onDelete!}
-        >
-          Delete bot…
-        </button>
+        onDelete && (
+          <button
+            type="button"
+            className="button b-delete-open"
+            data-tone="danger"
+            data-size="sm"
+            data-bs="delete-bot"
+            onClick={onDelete}
+          >
+            Delete bot…
+          </button>
+        )
       )}
     </>
   );

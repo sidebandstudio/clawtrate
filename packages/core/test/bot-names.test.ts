@@ -156,8 +156,11 @@ describe("F-552: whose ask a rename was", () => {
     expect(before(step("subagents")).source).toBe("conversation");
     expect(before(step("exec")).source).toBe("tool");
     expect(before(step("some_new_tool")).source).toBe("tool");
-    for (const quiet of ["ask_user", "progress_card", "sessions_spawn", "clawtrate_bots"])
+    for (const quiet of ["ask_user", "progress_card", "sessions_spawn"])
       expect(before(step(quiet)).whose, quiet).toBe("person");
+    // F-628: Clawtrate's own reads hold text a bot may have written: they are outside content too.
+    for (const read of ["clawtrate_bots", "clawtrate_tasks", "clawtrate_here"])
+      expect(before(step(read)), read).toEqual({ whose: "bot", source: "tool" });
     // A reasoning step has no tool.
     expect(before({ toolName: null, args: null, ok: true }).whose).toBe("person");
     // The last write is the one judged: an earlier edit of the file, then a web read, then the edit.
@@ -3030,5 +3033,162 @@ describe("F-552: through the client", () => {
     } finally {
       client.stop();
     }
+  });
+});
+
+describe("F-026, F-038: a name the person types, through the same rename path", () => {
+  it("F-026: a typed name is renamed through the record: one agents.update, the person's change with the name before, and the line offers Undo", async () => {
+    const gw = gateway();
+    const me = device(gw);
+    await me.engine.rename("pip", "  Maple   Leaf ", "Pip", STAMP);
+    expect(gw.state.updates).toEqual(["Maple Leaf"]);
+    const kept = gw.kept();
+    expect(kept.changes).toHaveLength(1);
+    expect(kept.changes[0]).toMatchObject({
+      bot: "pip",
+      from: "Pip",
+      to: "Maple Leaf",
+      whose: "person",
+      source: null,
+    });
+    expect(kept.changes[0]!.done).toBe(NOW);
+    expect(kept.claims).toEqual([]);
+    expect(me.line()).toMatchObject({ status: "renamed", from: "Pip", to: "Maple Leaf" });
+    expect(undoable(me, gw)).toBe(true);
+    // Not held to IDENTITY.md: the person didn't write it.
+    expect(gw.state.reads).toBe(0);
+  });
+
+  it("F-038: Undo puts the name before back, as for a bot's own rename", async () => {
+    const gw = gateway();
+    const me = device(gw);
+    await me.engine.rename("pip", "Maple", "Pip", STAMP);
+    const run = gw.kept().changes[0]!.run;
+    await me.engine.undo("pip", run, "Pip", STAMP);
+    expect(gw.state.updates).toEqual(["Maple", "Pip"]);
+    expect(me.line()).toMatchObject({ status: "undone", after: "Pip" });
+  });
+
+  it("F-038: a bot renamed elsewhere before the send is said to the field, nothing is sent, and the claim goes", async () => {
+    const gw = gateway();
+    const me = device(gw, { cached: true });
+    // Another writer renames it while the person types: the list this device holds is older.
+    gw.state.bots = [bot("pip", "Plum"), bot("otto", "Otto")];
+    await expect(me.engine.rename("pip", "Maple", "Pip", STAMP)).rejects.toThrow(
+      "Pip was renamed to Plum elsewhere. Press Enter to use yours.",
+    );
+    expect(gw.state.updates).toEqual([]);
+    expect(gw.kept().claims).toEqual([]);
+    expect(gw.kept().changes).toEqual([]);
+    expect(me.lines()).toEqual([]);
+  });
+
+  it("F-038: a field that started from a name the bot no longer has sends nothing", async () => {
+    const gw = gateway();
+    const me = device(gw);
+    await expect(me.engine.rename("pip", "Maple", "Pipkin", STAMP)).rejects.toThrow(
+      "Pipkin was renamed to Pip elsewhere. Press Enter to use yours.",
+    );
+    expect(gw.state.updates).toEqual([]);
+    expect(gw.state.sets).toBe(0);
+  });
+
+  it("F-026: a name another bot has is refused with the reason, and nothing is sent", async () => {
+    const gw = gateway();
+    const me = device(gw);
+    await expect(me.engine.rename("pip", "otto", "Pip", STAMP)).rejects.toThrow(
+      "Another bot is called otto.",
+    );
+    expect(gw.state.updates).toEqual([]);
+  });
+
+  it("F-026: the day's limit on a bot renaming itself doesn't stop the person", async () => {
+    const gw = gateway();
+    gw.state.record = record({ counts: [{ bot: "pip", day: dayOf(NOW), n: 3 }] });
+    const me = device(gw);
+    await me.engine.rename("pip", "Maple", "Pip", STAMP);
+    expect(gw.state.updates).toEqual(["Maple"]);
+    expect(gw.kept().changes[0]).toMatchObject({ to: "Maple", done: NOW });
+  });
+
+  it("F-038: a refusal says the gateway's reason, takes the claim back and leaves the conversation's line as it was", async () => {
+    const gw = gateway();
+    const me = device(gw);
+    gw.state.update = "refused";
+    await expect(me.engine.rename("pip", "Maple", "Pip", STAMP)).rejects.toThrow("refused");
+    expect(gw.kept().claims).toEqual([]);
+    expect(gw.kept().changes).toEqual([]);
+    expect(me.lines()).toEqual([]);
+  });
+
+  it("F-038: without admin access nothing is sent", async () => {
+    const gw = gateway();
+    const me = device(gw, { admin: false });
+    await expect(me.engine.rename("pip", "Maple", "Pip", STAMP)).rejects.toThrow(
+      "Renaming a bot needs admin access.",
+    );
+    expect(gw.state.updates).toEqual([]);
+    expect(gw.state.sets).toBe(0);
+  });
+
+  it("F-026: a field read on another gateway is refused before anything is read or sent", async () => {
+    const gw = gateway();
+    const me = device(gw);
+    await expect(
+      me.engine.rename("pip", "Maple", "Pip", { gatewayId: "gw-b", target: 1 }),
+    ).rejects.toThrow("This bot was read on another gateway, so nothing was sent.");
+    expect(gw.state.gets).toBe(0);
+    expect(gw.state.updates).toEqual([]);
+  });
+
+  it("F-038: an answer that comes after a switch to another gateway is dropped: no line is left for it", async () => {
+    const gw = gateway();
+    const me = device(gw);
+    let release!: () => void;
+    gw.state.hold = new Promise<void>((resolve) => (release = resolve));
+    let arrived!: () => void;
+    const sent = new Promise<void>((resolve) => (arrived = resolve));
+    gw.state.onUpdate = () => arrived();
+    const renaming = me.engine.rename("pip", "Maple", "Pip", STAMP);
+    await sent;
+    me.engine.reset();
+    release();
+    await expect(renaming).rejects.toThrow();
+    expect(me.lines()).toEqual([]);
+  });
+
+  it("F-038: a rename typed by hand belongs to the connection it was pressed on: after a reconnect nothing is sent on the new one", async () => {
+    const gw = gateway();
+    let generation = "1:1";
+    const me = device(gw, { generation: () => generation });
+    // The claim is written on the first connection; then the socket is replaced.
+    gw.state.afterSet = () => (generation = "2:1");
+    await expect(me.engine.rename("pip", "Maple", "Pip", STAMP)).rejects.toThrow(
+      "The connection changed, so nothing was sent.",
+    );
+    expect(gw.state.updates).toEqual([]);
+    expect(me.lines()).toEqual([]);
+  });
+
+  it("F-026: the stamp is checked as each request leaves: a gateway that changed after the claim is sent no rename", async () => {
+    const gw = gateway();
+    let stamp: GatewayStamp = STAMP;
+    const me = device(gw, { stamp: () => stamp });
+    gw.state.afterSet = () => (stamp = { gatewayId: "gw-b", target: 1 });
+    await expect(me.engine.rename("pip", "Maple", "Pip", STAMP)).rejects.toThrow(
+      "The connection changed, so nothing was sent.",
+    );
+    expect(gw.state.updates).toEqual([]);
+  });
+
+  it("F-026: the same name, or an empty one, sends nothing", async () => {
+    const gw = gateway();
+    const me = device(gw);
+    await me.engine.rename("pip", " Pip ", "Pip", STAMP);
+    await expect(me.engine.rename("pip", "   ", "Pip", STAMP)).rejects.toThrow(
+      "A bot needs a name.",
+    );
+    expect(gw.state.gets).toBe(0);
+    expect(gw.state.updates).toEqual([]);
   });
 });

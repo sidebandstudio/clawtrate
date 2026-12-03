@@ -19,27 +19,31 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { ChevronIcon } from "../icons.tsx";
 import { BudgetForm, type BudgetTarget } from "./Budget.tsx";
-import { Bars, PeriodChoice, ShownOnly, stillCounted, useNow, useUsageReport } from "./parts.tsx";
+import { Bars, PeriodChoice, ShownOnly, useNow, useUsageReport } from "./parts.tsx";
 import {
-  asOf,
   botBars,
   botsLeftOut,
   budgetLine,
   figureLine,
   full,
   kindWord,
-  meterTone,
+  LIMITS_ERROR,
+  LIMITS_LOADING,
+  limitsNone,
+  limitWords,
   PARTIAL_COUNT,
   refreshFailed,
   sourceBars,
   sourcesNote,
+  silentLimit,
+  stillCounted,
+  USAGE_COUNTING,
+  USAGE_LOADING,
+  usageError,
   USAGE_WAITING,
   zoneWords,
 } from "./words.ts";
 import "./usage.css";
-
-const day = (at: number) =>
-  new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
 /**
  * One provider limit: the share used and the reset first, in larger type over a
@@ -54,19 +58,13 @@ function Limit({
   window: LimitWindow;
   updatedAt: number | null;
 }) {
-  // The share as shown; its colour follows the shown number, so "80% used" is always amber.
-  const percent = Math.round(window.usedPercent);
+  const words = limitWords(provider, window, updatedAt);
   return (
-    <div className="c-limit" data-tone={meterTone(percent, 100)} data-testid="limit">
-      <div className="c-limit-which">
-        {provider} · {window.label}
-        {updatedAt !== null ? ` · ${asOf(updatedAt)}` : ""}
-      </div>
+    <div className="c-limit" data-tone={words.tone} data-testid="limit">
+      <div className="c-limit-which">{words.heading}</div>
       <div className="c-limit-figures">
-        <span className="c-limit-share">{percent}% used</span>
-        {window.resetAt ? (
-          <span className="c-limit-reset">resets {day(window.resetAt)}</span>
-        ) : null}
+        <span className="c-limit-share">{words.share}</span>
+        {words.reset && <span className="c-limit-reset">{words.reset}</span>}
       </div>
       <div
         className="c-meter-bar"
@@ -74,9 +72,9 @@ function Limit({
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={Math.min(window.usedPercent, 100)}
-        aria-label={`${provider}'s ${window.label} limit: ${percent}% used${updatedAt !== null ? `, ${asOf(updatedAt)}` : ""}`}
+        aria-label={words.spoken}
       >
-        <span style={{ width: `${Math.min(100, window.usedPercent)}%` }} />
+        <span style={{ width: `${words.width}%` }} />
       </div>
     </div>
   );
@@ -89,13 +87,13 @@ function Limits() {
   if (!limits || limits.status === "unknown")
     return (
       <p className="b-hint" style={{ marginTop: 0 }}>
-        Reading the providers' limits…
+        {LIMITS_LOADING}
       </p>
     );
   if (limits.status === "error")
     return (
       <p className="b-hint" style={{ marginTop: 0 }} data-testid="limits-error">
-        Couldn't read the providers' limits from the gateway.
+        {LIMITS_ERROR}
       </p>
     );
   const reporting = limits.providers.filter((each) => each.windows.length > 0);
@@ -104,7 +102,7 @@ function Limits() {
     <div data-testid="limits">
       {reporting.length === 0 && (
         <p className="b-hint" style={{ marginTop: 0 }} data-testid="limits-none">
-          No limits reported{limits.updatedAt === null ? "" : `, ${asOf(limits.updatedAt)}`}.
+          {limitsNone(limits.updatedAt)}
         </p>
       )}
       {reporting.flatMap((provider) =>
@@ -119,12 +117,7 @@ function Limits() {
       )}
       {silent.length > 0 && (
         <p className="b-hint">
-          {silent
-            .map(
-              (each) =>
-                `${each.displayName}: no limits reported${each.error ? ` (${each.error})` : ""}.`,
-            )
-            .join(" ")}
+          {silent.map((each) => silentLimit(each.displayName, each.error)).join(" ")}
         </p>
       )}
       {limits.providers.length > 0 && (
@@ -382,13 +375,13 @@ function ByBot({ bots, shown }: { bots: readonly Bot[]; shown: boolean }) {
         </p>
       )}
       {!r && report.status === "loading" && (
-        <div aria-busy="true" aria-label="Loading usage">
+        <div aria-busy="true" aria-label={USAGE_LOADING}>
           <div className="skeleton" style={{ height: 80, width: "100%", marginTop: 8 }} />
         </div>
       )}
       {!r && report.status === "error" && (
         <p className="b-hint" data-testid="usage-error">
-          Couldn't load usage: {report.error}{" "}
+          {usageError(report.error)}{" "}
           <button type="button" className="link-button" onClick={report.retry}>
             Try again
           </button>
@@ -406,7 +399,7 @@ function ByBot({ bots, shown }: { bots: readonly Bot[]; shown: boolean }) {
           )}
           {stillCounted(r) && (
             <p className="b-hint" style={{ marginTop: 0 }} data-testid="usage-counting">
-              Some of the gateway's records are still being counted.
+              {USAGE_COUNTING}
             </p>
           )}
           <Bars

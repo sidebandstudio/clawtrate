@@ -1,0 +1,107 @@
+/* A Word document in the reader (F-650): the rendered Markdown view's type and measure (`.md`
+   inside `.reader-preview`), with what a document has beyond it. */
+
+/* Word keeps spaces and tabs as written. */
+.docx .docx-p,
+.docx li,
+.docx :is(td, th) {
+  white-space: pre-wrap;
+}
+
+.docx .docx-title {
+  margin-top: 0;
+  font-size: var(--text-title-sm);
+}
+
+.docx h1,
+.docx h2 {
+  font-size: var(--text-lg);
+}
+
+.docx h3,
+.docx h4,
+.docx h5,
+.docx h6 {
+  font-size: var(--text-base);
+}
+
+/* A list item shows the number or bullet its document gives it, in its own column. */
+.docx .docx-list {
+  padding-left: 0;
+  list-style: none;
+}
+
+.docx .docx-list .docx-list {
+  margin: 4px 0 0;
+  padding-left: 24px;
+}
+
+.docx .docx-list > li {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 8px;
+}
+
+.docx .docx-list > li > .docx-label {
+  min-width: 1.2em;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.docx .docx-list > li > :is(.docx-list) {
+  grid-column: 1 / -1;
+}
+
+.docx .table-wrap table {
+  border-collapse: collapse;
+}
+
+.docx :is(td, th) {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.docx th {
+  background: var(--bg-inset);
+}
+
+.docx :is(td, th) > :last-child {
+  margin-bottom: 0;
+}
+
+/* A page break: a quiet rule. */
+.docx .docx-page {
+  height: 0;
+  margin: 20px 0;
+  border: 0;
+  border-top: 1px dashed var(--border);
+}
+
+.docx .docx-picture {
+  display: block;
+  margin: 4px 0;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+}
+
+.docx .docx-picture img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.docx .docx-note-ref {
+  color: var(--text-muted);
+  font-size: 0.75em;
+}
+
+/* The notes, after a rule, smaller. */
+.docx .docx-notes {
+  margin: 20px 0 0;
+  padding: 12px 0 0 20px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}

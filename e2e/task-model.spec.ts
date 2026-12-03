@@ -130,6 +130,8 @@ async function newTask(): Promise<Locator> {
   await connected();
   await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
   await page.getByRole("menuitem", { name: "New task for Linnet" }).click();
+  // The new task is the one open, not the bot's main conversation, before anything is typed (#1376).
+  await expect(page.locator(".title-pill-task")).toHaveText("New task", { timeout: 20_000 });
   const composer = page.getByTestId("composer-input");
   await expect(composer).toBeFocused({ timeout: 20_000 });
   return composer;
@@ -203,6 +205,7 @@ test.beforeAll(async ({ accountsInstance, browser }) => {
 test.afterAll(async () => {
   await admin?.request("agents.delete", { agentId: BOT, deleteFiles: true }).catch(() => {});
   await admin?.close();
+  await page?.context().close();
   if (host) {
     await stopChild(host.child);
     rmSync(host.data, { recursive: true, force: true });

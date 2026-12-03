@@ -7,7 +7,7 @@ import {
   type ClawtrateState,
   type Transcript,
 } from "@clawtrate/core";
-import { gatewayLabel } from "../../../../packages/ui/src/format.ts";
+import { gatewayTitle } from "../../../../packages/ui/src/format.ts";
 import { detailText } from "../../../../packages/ui/src/strip-detail.ts";
 import { SIZE_TOKENS as S } from "../theme/tokens.ts";
 import { CONVERSATION_WORDS } from "./conversation-words.ts";
@@ -114,7 +114,7 @@ export function stripFor(
     case "connecting":
       return {
         tone: "warn",
-        text: "Reconnecting",
+        text: connection.gatewayName ? `Reconnecting to ${connection.gatewayName}` : "Reconnecting",
         more: "showing saved messages",
         action: "retry",
         countdown: true,
@@ -122,8 +122,8 @@ export function stripFor(
     case "error":
       return {
         tone: "danger",
-        text: `Can't reach ${gatewayLabel(connection.gatewayUrl)}`,
-        short: "Can't reach the gateway",
+        text: `Can't reach ${gatewayTitle(connection)}`,
+        ...(!connection.gatewayName && { short: "Can't reach the gateway" }),
         more: connection.error?.message ?? "showing saved messages",
         action: "retry",
         countdown: false,
@@ -131,7 +131,9 @@ export function stripFor(
     case "disconnected":
       return {
         tone: "off",
-        text: "Disconnected",
+        text: connection.gatewayName
+          ? `Disconnected from ${connection.gatewayName}`
+          : "Disconnected",
         more: "showing saved messages",
         action: "reconnect",
         countdown: false,
@@ -175,7 +177,7 @@ export function stripFor(
 /** The strip's words for its state, with the host's retry countdown when it shows one. */
 export function stripText(strip: Strip, seconds: number | null): string {
   if (!strip.countdown) return strip.text;
-  return seconds ? `Reconnecting in ${seconds}s` : "Reconnecting…";
+  return seconds ? `${strip.text} in ${seconds}s` : `${strip.text}…`;
 }
 
 /**
