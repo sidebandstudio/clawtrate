@@ -737,6 +737,9 @@ export type SimctlResult = {
 /** Runs `xcrun simctl` with these arguments, stopped once it has taken `limitMs`. */
 export type SimctlRunner = (args: string[], limitMs: number) => SimctlResult;
 
+/** The most a run may print, the app's log included (`runWithin`). */
+const RUN_OUTPUT_LIMIT = 64 * 1024 * 1024;
+
 /**
  * Run a program to its end, or stop it at `limitMs` with `ETIMEDOUT`. It is
  * killed outright, since a hung program may ignore SIGTERM, and spawnSync would
@@ -752,7 +755,7 @@ export function runWithin(
   // past this ends with ENOBUFS, and `simctlOutput` fails it rather than return part of its output.
   const result = spawnSync(command, args, {
     encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
+    maxBuffer: RUN_OUTPUT_LIMIT,
     timeout: limitMs,
     killSignal: "SIGKILL",
     input,
@@ -3659,7 +3662,12 @@ export async function relay(
   upstream: string,
   hooks: {
     fromPhone?: (frame: RelayFrame) => RelayFrame | null | Promise<RelayFrame | null>;
-    fromGateway?: (frame: RelayFrame, method: string | undefined) => void | Promise<void>;
+    /** Return false to hold this frame and forward it later, in wire order. */
+    fromGateway?: (
+      frame: RelayFrame,
+      method: string | undefined,
+      forward: () => void,
+    ) => void | false | Promise<void | false>;
   },
 ): Promise<{ url: string; drop: () => void; close: () => Promise<void> }> {
   const sockets = new Set<WebSocket>();
@@ -3690,8 +3698,11 @@ export async function relay(
     });
     gateway.on("message", async (data) => {
       const frame = JSON.parse(String(data)) as RelayFrame;
-      await hooks.fromGateway?.(frame, frame.id === undefined ? undefined : methods.get(frame.id));
-      if (phone.readyState === WebSocket.OPEN) phone.send(JSON.stringify(frame));
+      const forward = () => {
+        if (phone.readyState === WebSocket.OPEN) phone.send(JSON.stringify(frame));
+      };
+      const method = frame.id === undefined ? undefined : methods.get(frame.id);
+      if ((await hooks.fromGateway?.(frame, method, forward)) !== false) forward();
     });
   });
   const port = (server.address() as { port: number }).port;
@@ -3758,13 +3769,36 @@ export function sharedFolders(): string[] {
   }
 }
 
+/** Keep React Native's JavaScript warnings on this run's Simulator until the token checks read them. */
+export function keepAppWarnings(run: SimctlRunner = xcrunSimctl): void {
+  simctlOnce(
+    [
+      "spawn",
+      env.device,
+      "log",
+      "config",
+      "--subsystem",
+      "com.facebook.react.log",
+      "--category",
+      "javascript",
+      "--mode",
+      "level:info,persist:info",
+    ],
+    run,
+  );
+}
+
 /**
  * The app's own log lines from the last `sinceSeconds`, from the device's
  * unified log. The start is fixed once, as a date `log show` takes, so a read
  * that is asked again still begins where the first one did. With `timeoutMs`,
  * the read has that long in all, across its attempts and pauses (`simctlRead`). `style`
- * is the form `log show` gives it in. The JSON one also has the Info records, where
- * React Native writes the app's warnings, core's records about connecting among them.
+ * is the form `log show` gives it in. Either has the Info records, which `log show`
+ * leaves out unless asked: React Native writes the app's warnings there
+ * (`RCTLogTypeForLogLevel` in React/Base/RCTLog.mm), core's among them. Not the Debug
+ * records: of the app's JavaScript, React Native writes only `console.debug` and
+ * `console.trace` there, which the app never calls, and the device keeps none unless
+ * its log is set to.
  */
 export function appLog(
   sinceSeconds: number,
@@ -3787,7 +3821,7 @@ export function appLog(
       start,
       "--style",
       style,
-      ...(style === "ndjson" ? ["--info"] : []),
+      "--info",
       "--predicate",
       'process == "Clawtrate"',
     ],
@@ -3810,8 +3844,8 @@ export const APP_LOG_TOTAL_MS = 5 * 60_000;
 
 /**
  * `appLog` with `timeoutMs` in all, handing `note` a line on how long the read took and how many
- * attempts it made, whether it gave the log or failed. The token checks add the line to their
- * result, as the evidence for APP_LOG_TOTAL_MS.
+ * attempts it made, whether it gave the log or failed, and how much it gave. The token checks add
+ * the line to their result, as the evidence for APP_LOG_TOTAL_MS and the 64 MB a run may print.
  */
 export function timedAppLog(
   sinceSeconds: number,
@@ -3823,7 +3857,7 @@ export function timedAppLog(
 ): string {
   const begun = now();
   let attempts = 0;
-  let read = false;
+  let bytes: number | null = null;
   try {
     const log = appLog(
       sinceSeconds,
@@ -3835,13 +3869,46 @@ export function timedAppLog(
       pause,
       now,
     );
-    read = true;
+    bytes = Buffer.byteLength(log);
     return log;
   } finally {
     const took = `${((now() - begun) / 1000).toFixed(1)} s of its ${timeoutMs / 1000} s`;
     const tries = `${attempts} ${attempts === 1 ? "attempt" : "attempts"}`;
-    note(`The app's log ${read ? "was read in" : "failed after"} ${took}, in ${tries}.`);
+    const mb = 1024 * 1024;
+    const size =
+      bytes === null ? "" : `: ${(bytes / mb).toFixed(1)} MB of its ${RUN_OUTPUT_LIMIT / mb} MB`;
+    note(
+      `The app's log ${bytes === null ? "failed after" : "was read in"} ${took}, in ${tries}${size}.`,
+    );
   }
+}
+
+/**
+ * Core's warning when a socket to the gateway fails before its handshake (`onConnectError`), as
+ * the app logs it, at Info as React Native writes every warning. F-001's check causes it at the
+ * address nothing listens on: refused, React Native's socket gives its error before its close.
+ */
+export const CONNECT_FAILED_WARNING = "[core] connection attempt failed: WebSocket error";
+
+/**
+ * Fails unless `log`, a read of the app's log for a token, holds `warning`, which `cause` is
+ * expected to have made the app write.
+ */
+export function expectWarning(log: string, warning: string, cause: string): void {
+  const message = `[com.facebook.react.log:javascript] ${warning}`;
+  if (
+    log
+      .split("\n")
+      .some((line) => /^\S+ \S+\s+I\s+Clawtrate\[/.test(line) && line.endsWith(message))
+  )
+    return;
+  throw new Error(`The app log is missing the expected Info warning from ${cause}: "${warning}".`);
+}
+
+/** Check the whole log without putting its contents or the token in a failing test report. */
+export function expectNoLogTokens(log: string, ...tokens: string[]): void {
+  if (tokens.some((token) => log.includes(token)))
+    throw new Error("The app logged a gateway token.");
 }
 
 /** One of the device's built-in displays, as CoreDevice reports it, in points. */

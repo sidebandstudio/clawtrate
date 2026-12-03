@@ -99,6 +99,7 @@ import {
   backInFront,
   backWhereItWas,
   closeWithin,
+  CONNECT_FAILED_WARNING,
   connectionLines,
   containerHits,
   countAttempts,
@@ -108,6 +109,8 @@ import {
   displays,
   echoingGateway,
   env,
+  expectNoLogTokens,
+  expectWarning,
   farPictureSteps,
   farReadProblems,
   gatewayCall,
@@ -116,6 +119,7 @@ import {
   holdStreamCompletion,
   infoPlist,
   inject,
+  keepAppWarnings,
   launch,
   layout,
   lookWords,
@@ -133,6 +137,7 @@ import {
   pictureFailure,
   pictureReasons,
   setPasteboard,
+  simctlOnce,
   protectedFront,
   protocolFiveGateway,
   Proxy,
@@ -428,6 +433,23 @@ async function expectMoving(
     throw new Error(stillWords(look, workingAvatar(await layout(), bot) !== undefined));
 }
 
+/** The visible part of each bubble in a chat, in screen points. */
+function chatBubbles(at: Awaited<ReturnType<typeof layout>>) {
+  const view = at.get("transcript")![0]!;
+  const shown = (id: string) => {
+    const box = at.get(id)!.find((b) => Math.min(b.y2, view.y2) - Math.max(b.y1, view.y1) > 30)!;
+    return { ...box, y1: Math.max(box.y1, view.y1), y2: Math.min(box.y2, view.y2) };
+  };
+  const user = shown("turn-user");
+  const bot = shown("turn-bot");
+  const width = view.x2;
+  expect(user.x2).toBeGreaterThan(width - 24);
+  expect(user.x1).toBeGreaterThan(width * 0.2);
+  expect(bot.x1).toBeLessThan(24);
+  expect(bot.x2).toBeLessThan(width * 0.9);
+  return { view, width, user, bot };
+}
+
 /**
  * Whether the row of creatures stands at the foot of a connection screen:
  * their colours fill the bottom band of the screen. They are decoration,
@@ -612,6 +634,7 @@ const browser = createServer((req, res) => {
 const switcherProbe = new WebSocketServer({ server: browser });
 
 beforeAll(async () => {
+  keepAppWarnings();
   started = Date.now();
   // Read while the rest is set up; it never throws.
   openclawRun = ranOn(instanceReads());
@@ -683,7 +706,7 @@ async function arrangementDevice(name: string) {
 }
 
 /** Pair a fresh phone with write access to the check's protected gateway. */
-async function pairArrangementPhone(url: string) {
+async function pairWritingPhone(url: string) {
   launch({ fresh: true, devGateway: url });
   await steps("arrangement-connect", [
     waitFor({ id: "welcome" }),
@@ -691,10 +714,11 @@ async function pairArrangementPhone(url: string) {
     ...typeAddress(url, env.token),
     waitFor({ id: "pairing" }, 90_000),
   ]);
-  await until("the app's pairing request", async () =>
+  const phone = await until("the app's pairing request", async () =>
     (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
   );
   devGateway("approve");
+  return phone;
 }
 
 describe("the iOS app", () => {
@@ -750,7 +774,7 @@ describe("the iOS app", () => {
 
     const dead = `ws://127.0.0.1:${await deadPort()}`;
     await steps("unreachable", [
-      ...typeAddress(dead, "unused-token"),
+      ...typeAddress(dead, env.token),
       waitFor({ id: "connect-error-title", text: "Could not connect" }, 90_000),
       see({
         id: "connect-error-message",
@@ -761,6 +785,20 @@ describe("the iOS app", () => {
       see({ id: "connect-error-code", text: "UNREACHABLE" }),
       see({ id: "try-again", text: lit(CONNECT_WORDS.tryAgain) }),
     ]);
+    // Check the warning as soon as the app reports the refusal, before any other connection.
+    const checkLog = () => {
+      const log = timedAppLog(
+        Math.ceil((Date.now() - started) / 1000) + 30,
+        APP_LOG_TOTAL_MS,
+        (line) => void annotate(line),
+      );
+      expectWarning(log, CONNECT_FAILED_WARNING, "the address nothing answered");
+      expectNoLogTokens(log, env.token);
+    };
+    checkLog();
+    await annotate(
+      "The app logged the refused connection warning. The log contained no gateway token.",
+    );
     await shoot("connection-error");
 
     // A gateway that answers with everything the app sent: the token is never shown.
@@ -774,6 +812,8 @@ describe("the iOS app", () => {
       notSee(`.*${lit(env.token)}.*`),
     ]);
     await shoot("credential-scrubbed");
+    // Nothing the app logged holds the token the echoing gateway sent back.
+    checkLog();
 
     await steps("another-protocol", [
       ...anotherGateway(),
@@ -800,13 +840,8 @@ describe("the iOS app", () => {
       tap({ id: "choose-another" }),
       waitFor({ id: "address-field" }, 20_000),
     ]);
-    // Nothing the app logged holds the token the echoing gateway sent back.
-    const log = timedAppLog(
-      Math.ceil((Date.now() - started) / 1000) + 30,
-      APP_LOG_TOTAL_MS,
-      (line) => void annotate(line),
-    );
-    expect(log).not.toContain(env.token);
+    // Nor anything it logged after that read.
+    checkLog();
   });
 
   it("F-002 F-003 F-009: on iPhone, a read-only pairing lists the read scope this device signed with the dev tool's approve command to copy, an expired request and a rejected one are no longer pending, and approval opens Home by itself", async () => {
@@ -1436,6 +1471,77 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-064: on iPhone, Appearance changes your sent bubbles to neutral, keeps them after relaunch and switches them back to accent", async () => {
+    const openChat = [
+      ...openBotTasks("otto"),
+      waitFor({ id: "bot-tasks-otto" }),
+      tap({ id: `task-${lit("agent:otto:disk-space")}` }),
+      waitFor({ id: "turn-bot" }),
+    ];
+    const leaveChat = [
+      tap({ id: "back" }),
+      waitFor({ id: "bot-tasks-otto" }),
+      ...backToBots(),
+      waitFor({ id: "home" }),
+    ];
+    const openChooser = [
+      tap({ id: "settings-button" }),
+      waitFor({ id: "settings" }),
+      scrollTo({ id: "bubbles-neutral" }, "DOWN", SETTINGS_SCROLL_MS),
+      see("Your messages"),
+      see({ id: "bubbles-accent" }),
+    ];
+    const closeChooser = [tap({ id: "settings-close" }), waitFor({ id: "home" })];
+
+    async function checkChat(choice: "accent" | "neutral", shot: string) {
+      await steps(shot, openChat);
+      const { width, user, bot } = chatBubbles(await layout());
+      try {
+        for (const [scheme, c] of [
+          ["light", LIGHT],
+          ["dark", DARK],
+        ] as const) {
+          simctlOnce(["ui", env.device, "appearance", scheme]);
+          const pixel = await until(`chat to draw in ${scheme}`, async () => {
+            const read = screen(width);
+            return near(read(bot.x1 + 6, (bot.y1 + bot.y2) / 2), rgb(c["bg-bubble"])) ? read : null;
+          });
+          const fill = rgb(c[choice === "accent" ? "bubble-user" : "bg-inverse"]);
+          const ink = rgb(c[choice === "accent" ? "bubble-user-text" : "text-inverse"]);
+          expect(
+            near(pixel(user.x1 + 6, (user.y1 + user.y2) / 2), fill),
+            `${scheme} ${choice} fill`,
+          ).toBe(true);
+          expect(near(pixel(user.x1 + 1, user.y1 + 1), rgb(c.bg)), "rounded corner").toBe(true);
+          let letters = 0;
+          for (let y = user.y1 + 8; y < user.y2 - 8; y++)
+            for (let x = user.x1 + 14; x < user.x2 - 14; x++)
+              if (near(pixel(x, y), ink, 12)) letters++;
+          expect(letters, `${scheme} ${choice} text`).toBeGreaterThan(20);
+        }
+        await shoot(shot);
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+      await steps(`${shot}-back`, leaveChat);
+    }
+
+    await checkChat("accent", "bubbles-default");
+    await steps("bubbles-choose-neutral", [...openChooser, tap({ id: "bubbles-neutral" })]);
+    await shoot("bubbles-chooser");
+    await steps("bubbles-close", closeChooser);
+    await checkChat("neutral", "bubbles-neutral");
+    launch({ devGateway: gateway, switcherProbePort: Number(new URL(browserUrl).port) });
+    await steps("bubbles-relaunch", [waitFor({ id: "home" }, 120_000)]);
+    await checkChat("neutral", "bubbles-kept");
+    await steps("bubbles-choose-accent", [
+      ...openChooser,
+      tap({ id: "bubbles-accent" }),
+      ...closeChooser,
+    ]);
+    await checkChat("accent", "bubbles-restored");
+  });
+
   it("F-063 F-065: on iPhone, a task's chat opens on its title under the header band, puts a stamp before the first message and after a pause, shows your messages and the bot's as bubbles with the bot's markdown and tables that scroll sideways, and each action as one line in the engine's words", async ({
     annotate,
   }) => {
@@ -1461,20 +1567,8 @@ describe("the iOS app", () => {
     await shoot("transcript");
     // Your bubble on the right in your colour, the bot's on the left in the raised fill.
     const at = await layout();
-    const view = at.get("transcript")![0]!;
-    const width = view.x2;
+    const { view, width, user, bot } = chatBubbles(at);
     const pixel = screen(width);
-    // A bubble on screen, and a point inside the part of it that is.
-    const shown = (id: string) => {
-      const box = at.get(id)!.find((b) => Math.min(b.y2, view.y2) - Math.max(b.y1, view.y1) > 30)!;
-      return { ...box, y1: Math.max(box.y1, view.y1), y2: Math.min(box.y2, view.y2) };
-    };
-    const user = shown("turn-user");
-    const bot = shown("turn-bot");
-    expect(user.x2).toBeGreaterThan(width - 24);
-    expect(user.x1).toBeGreaterThan(width * 0.2);
-    expect(bot.x1).toBeLessThan(24);
-    expect(bot.x2).toBeLessThan(width * 0.9);
     expect(near(pixel(user.x1 + 6, (user.y1 + user.y2) / 2), rgb(LIGHT["bubble-user"]))).toBe(true);
     expect(near(pixel(bot.x1 + 6, (bot.y1 + bot.y2) / 2), rgb(LIGHT["bg-bubble"]))).toBe(true);
     // One read-only line, under the transcript.
@@ -1683,7 +1777,8 @@ describe("the iOS app", () => {
       APP_LOG_TOTAL_MS,
       (line) => void annotate(line),
     );
-    expect(log).not.toContain(env.token);
+    // F-001 checks that the same log reader sees a known app warning at Info.
+    expectNoLogTokens(log, env.token);
   });
 
   it("F-020 F-323: on iPhone, a run started on the gateway shows its bot working on Home, its avatar moving, and in its open chat what it writes; disconnected, the chat says so; quit while a run goes on, the app opened again shows it running, then how it ended", async ({
@@ -2285,7 +2380,7 @@ describe("the iOS app", () => {
     const header = { id: "section-Planning" };
     await keep(seeded, before);
     try {
-      await pairArrangementPhone(front.url);
+      await pairWritingPhone(front.url);
       await steps("sections-home", [
         waitFor({ id: "bot-pip" }),
         see({ id: "bot-marlow" }),
@@ -2343,7 +2438,7 @@ describe("the iOS app", () => {
     onTestFinished(() => front.close());
     await keep(seeded, before);
     try {
-      await pairArrangementPhone(front.url);
+      await pairWritingPhone(front.url);
       const pip = { id: "bot-pip" };
       const marlow = { id: "bot-marlow" };
       const otto = { id: "pin-otto" };
@@ -2960,7 +3055,8 @@ describe("the iOS app", () => {
         APP_LOG_TOTAL_MS,
         (line) => void annotate(line),
       );
-      expect(tokens.map((token) => log.includes(token))).toEqual([false, false]);
+      // F-001 checks that the same log reader sees a known app warning at Info.
+      expectNoLogTokens(log, ...tokens);
       expect(containerHits(tokens)).toEqual([0, 0]);
     } finally {
       for (const phone of server.clients) phone.terminate();
@@ -3589,7 +3685,7 @@ describe("the iOS app", () => {
         return null;
       });
       onTestFinished(() => front.close());
-      await pairArrangementPhone(front.url);
+      await pairWritingPhone(front.url);
       const open = (key: string) => [
         waitFor({ id: `task-${lit(key)}` }),
         tap({ id: `task-${lit(key)}` }),
@@ -4023,6 +4119,7 @@ describe("the iOS app", () => {
         see("Every hour"),
         see("Next run"),
         notSee({ id: "routine-active" }),
+        notSee({ id: "routine-run-now" }),
         scrollTo({ text: lit(instruction) }, "DOWN"),
         scrollTo({ text: "Run history" }, "DOWN"),
         waitFor(lit("No runs yet.")),
@@ -4040,6 +4137,85 @@ describe("the iOS app", () => {
     } finally {
       await gatewayCall("cron.remove", { id }).catch(() => {});
     }
+  });
+
+  it("F-351: on iPhone, Run once now runs a paused routine once and leaves it paused", async ({
+    annotate,
+  }) => {
+    const name = "Morning notes";
+    const sessionKey = "agent:pip:ios-morning-notes";
+    const { id } = await gatewayCall<{ id: string }>("cron.add", {
+      ...scriptedRoutine(name, "pip", "Read the morning notes. #slow 35"),
+      sessionTarget: `session:${sessionKey}`,
+      enabled: false,
+    });
+    onTestFinished(() => gatewayCall("cron.remove", { id }).then(() => {}));
+    const writes: unknown[] = [];
+    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
+      fromPhone(frame) {
+        if (frame.method === "cron.run" || frame.method === "cron.update")
+          writes.push([frame.method, (frame as { params?: unknown }).params]);
+        return null;
+      },
+    });
+    onTestFinished(() => front.close());
+    const phone = await pairWritingPhone(front.url);
+    await steps("routine-request-admin", [
+      waitFor({ id: "bot-pip" }, 120_000),
+      ...openBotTasks("pip"),
+      tap({ id: "bot-name", text: "Pip" }),
+      scrollTo({ id: "bot-job-access-ask" }, "DOWN"),
+      tap({ id: "bot-job-access-ask" }),
+    ]);
+    await until("the phone's admin request", async () =>
+      (await devices()).pending.find(
+        (r) => r.deviceId === phone.deviceId && r.scopes?.includes("operator.admin"),
+      ),
+    );
+    devGateway("approve");
+    const row = { id: `routine-${lit(id)}` };
+    await steps("routine-paused", [
+      scrollTo({ id: "profile-edit" }, "UP", 120_000),
+      tap({ id: "back", text: lit("Back to Pip's tasks") }),
+      scrollTo({ id: "bot-routines" }, "DOWN"),
+      tap({ id: "bot-routines" }),
+      waitFor(row),
+      tap(row),
+      waitFor({ id: "routines-title", text: name }),
+      see({ id: "routine-active" }),
+    ]);
+    await shoot("routine-paused");
+    const run = { id: "routine-run-now", text: "Run once now" };
+    const release = holdStreamCompletion(sessionKey);
+    onTestFinished(release);
+    await steps("routine-run-once", [
+      see(run),
+      tap(run),
+      waitFor(lit("Running once. It stays paused.")),
+      tap(run),
+      waitFor(lit("It's already running.")),
+    ]);
+    expect(await gatewayCall("cron.get", { id })).toMatchObject({
+      id,
+      enabled: false,
+      state: { runningAtMs: expect.any(Number) },
+    });
+    release();
+    await steps("routine-finished", [
+      scrollTo({ text: "Run history" }, "DOWN"),
+      scrollTo({ id: "routine-run-.*", text: ".*started by hand, Succeeded.*" }, "DOWN", 120_000),
+    ]);
+    await shoot("routine-run-finished");
+    expect(writes).toEqual(Array(2).fill(["cron.run", { id, mode: "force" }]));
+    expect(await gatewayCall("cron.get", { id })).toMatchObject({ id, enabled: false });
+    const history = await gatewayCall<{ entries: unknown[] }>("cron.runs", { id, limit: 5 });
+    expect(history.entries).toEqual([expect.objectContaining({ jobId: id, status: "ok" })]);
+    await annotate(
+      "The gateway recorded one successful run. It reported the routine paused during the run and after it finished.",
+      "notice",
+    );
+    await gatewayCall("cron.update", { id, patch: { enabled: true } });
+    await steps("routine-now-active", [scrollTo({ id: "routine-run-now", text: "Run now" }, "UP")]);
   });
 
   it("F-252: on iPhone, Next run names the viewer's time for a cron routine without a zone", async () => {
@@ -4700,6 +4876,127 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-071: on iPhone, choosing a personal skill saved after the task started attaches it, Undo takes only that skill off, and its chip sends the confirmed command", async ({
+    annotate,
+  }) => {
+    const person = await operator("Clawtrate skill check", ["operator.read", "operator.write"]);
+    onTestFinished(() => person.close());
+    type Skill = { skillId: string; name: string; revision: string };
+    const save = async (slug: string, description: string) => {
+      const { entry } = await person.request<{ entry: Skill }>("skills.library.save", {
+        slug,
+        expectedRevision: null,
+        content: `---\nname: ${slug}\ndescription: ${description}\n---\n\n${description}\n`,
+      });
+      onTestFinished(() =>
+        person
+          .request("skills.library.mutate", {
+            skillId: entry.skillId,
+            expectedRevision: entry.revision,
+            action: "remove",
+          })
+          .then(() => {}),
+      );
+      return entry;
+    };
+    const earlier = await save("harbour-tides", "Give the next high tide at the harbour.");
+    const key = "agent:marlow:ios-skill-selection";
+    await person.request("sessions.create", { key, agentId: "marlow", label: "Night sky" });
+    onTestFinished(() =>
+      gatewayCall("sessions.delete", { key, deleteTranscript: true }).then(() => {}),
+    );
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    onTestFinished(() => front.close());
+    await pairWritingPhone(front.url);
+    await steps("skill-open", [
+      waitFor({ id: "home" }, 120_000),
+      waitFor({ id: "bot-marlow" }, 60_000),
+      ...openBotTasks("marlow"),
+      waitFor({ id: `task-${lit(key)}` }, 60_000),
+      tap({ id: `task-${lit(key)}` }),
+      waitFor({ id: "composer-field" }, 120_000),
+    ]);
+
+    const slug = "moon-phase";
+    const later = await save(slug, "Give the phase of the moon tonight.");
+    const list = async () =>
+      (
+        await person.request<{
+          session: { selections: Skill[]; attachable: Skill[] };
+        }>("skills.library.list", { sessionKey: key })
+      ).session;
+    const selected = async () => (await list()).selections.map((s) => s.skillId).sort();
+    const before = await selected();
+    expect(before).toContain(earlier.skillId);
+    expect(before).not.toContain(later.skillId);
+    expect((await list()).attachable.map((s) => s.skillId)).toContain(later.skillId);
+    await annotate(
+      "The gateway listed the earlier skill as selected and moon-phase as attachable.",
+    );
+    const row = { id: "composer-menu-row", text: `${slug}, Your skill(, .*)?` };
+    const attached = { id: "skill-line", text: lit(`Attached ${slug} to this task.`) };
+    const token = { id: "token-chip", text: lit(`Your skill, ${slug}`) };
+    await steps("skill-list", [
+      typeInto("composer-field", "/moon"),
+      waitFor({ id: "composer-menu-(row|empty)" }, 30_000),
+    ]);
+    await shoot("skill-menu");
+    await steps("skill-choose", [
+      tap(row),
+      waitFor(attached, 30_000),
+      see(token),
+      see({ id: "skill-undo" }),
+    ]);
+    const withSkill = [...before, later.skillId].sort();
+    expect(await selected()).toEqual(withSkill);
+    await annotate("After selection, the gateway listed both skills on Night sky.");
+    await shoot("skill-attached");
+    await steps("skill-undo", [
+      tap({ id: "skill-undo" }),
+      waitFor({ id: "skill-line", text: lit(`Detached ${slug} from this task.`) }, 30_000),
+      notSee({ id: "token-chip" }),
+    ]);
+    expect(await selected()).toEqual(before);
+    await annotate("After Undo, the gateway listed exactly the original selections.");
+    await shoot("skill-detached");
+    await steps("skill-send", [
+      typeInto("composer-field", "/moon"),
+      waitFor(row),
+      tap(row),
+      waitFor(attached, 30_000),
+      // Typing behind the chip keeps it. Erasing an empty field would remove it.
+      tap({ id: "composer-field" }),
+      { inputText: "for tonight" },
+      waitFor({ id: "composer-field", text: lit("for tonight") }),
+      see(token),
+      tap({ id: "send" }),
+    ]);
+    await until(
+      "the skill's message and reply in gateway history",
+      async () => {
+        const { messages } = await person.request<{
+          messages: Array<{ role: string; content: unknown }>;
+        }>("chat.history", { sessionKey: key, limit: 20 });
+        const user = messages.filter((m) => m.role === "user");
+        const reply = messages
+          .filter((m) => m.role === "assistant")
+          .map((m) => contentText(m.content))
+          .join(" ");
+        return (
+          user.length === 1 &&
+          contentText(user[0]!.content).includes(`/skill ${later.name} for tonight`) &&
+          reply.includes("Use the following explicitly referenced skills") &&
+          reply.includes(later.name)
+        );
+      },
+      180_000,
+    );
+    expect(await selected()).toEqual(withSkill);
+    await annotate(
+      "Gateway history held the chip command in one user message and the scripted reply named the referenced skill.",
+    );
+  });
+
   it("F-061 F-096 F-281 F-282: on iPhone, paired with write, during a run the mode word opens the send menu in the system's sheet; Queue after this turn waits as Queued with Send now and Cancel, Cancel takes it away, and Start as new task starts one under the same bot while this chat stays open", async ({
     annotate,
   }) => {
@@ -4981,7 +5278,7 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-243 F-260 F-283: on iPhone, paired with write, touching and holding a message offers Reply, React, Copy and Select Text; Copy copies it, a reaction shows as a badge under it and goes when pressed again, a reply names the message above the composer and then above the reply, and Select Text's Add to Chat quotes it in the composer, sent as a block quote", async ({
+  it("F-067 F-243 F-260 F-283: on iPhone, a reply opens its thread from the quote and the parent's reply count, and holding a message can reply, react, copy or add selected text to the composer", async ({
     annotate,
   }) => {
     await firstRun("marlow", annotate);
@@ -5128,6 +5425,31 @@ describe("the iOS app", () => {
       });
       expect(answered.sent.__openclaw?.replyToId).toBe(answered.target.__openclaw?.id);
       await shoot("held-replied");
+
+      await steps("held-open-thread", [
+        tap({ id: "reply-quote" }),
+        waitFor({ id: "thread-close" }, 10_000),
+        see({ text: lit(answer) }),
+        waitFor({ id: "thread-reply", text: lit(reply) }, 60_000),
+        notSee({ text: lit(code) }),
+      ]);
+      await shoot("held-thread");
+      await steps("held-thread-from-parent", [
+        // Dismiss the native page sheet by its header, then open it again at the parent.
+        { swipe: { start: "50%,12%", end: "50%,85%", duration: 400 } },
+        waitGone({ id: "thread-close" }, 10_000),
+        scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+        still,
+        tap({ id: "thread-count-link" }),
+        waitFor({ id: "thread-write" }, 10_000),
+        see({ text: lit(answer) }),
+        see({ id: "thread-reply", text: lit(reply) }),
+        tap({ id: "thread-write" }),
+        waitFor({ id: "reply-clear" }, 10_000),
+        see({ text: `Replying to Marlow: ${lit(answer)}` }),
+        tap({ id: "reply-clear" }),
+        waitGone({ id: "reply-bar" }, 10_000),
+      ]);
 
       // Select Text: the text to select, and Add to Chat puts it in the composer as a quote,
       // sent as a block quote.
@@ -5589,6 +5911,110 @@ describe("the iOS app", () => {
       waitFor({ id: "bot-tasks-otto" }, 20_000),
       ...backToBots(),
       waitFor({ id: "home" }, 20_000),
+    ]);
+  });
+
+  it("F-095 F-433: on iPhone, the reply grows in its marked bubble, clears the marker when complete, and keeps interrupted text as Incomplete", async () => {
+    const { key } = await gatewayTask("marlow", "Streaming reply");
+    onTestFinished(() =>
+      gatewayCall("sessions.delete", { key, deleteTranscript: true }).then(() => {}),
+    );
+    const runId = `ios-stream-${Date.now().toString(36)}`;
+    // Hold delivery after the first real piece. The model can keep writing while the phone
+    // reads that piece. Releasing delivers every subsequent frame in its original order.
+    let first = "";
+    let holding = false;
+    const pending: Array<() => void> = [];
+    const front = await relay(env.gateway, {
+      fromGateway(frame, _method, forward) {
+        if (holding) {
+          pending.push(forward);
+          return false;
+        }
+        const p = frame.payload;
+        if (first || p?.runId !== runId) return;
+        const data = p.data as { text?: string } | undefined;
+        const message = p.message as { content?: unknown } | undefined;
+        const text =
+          p.stream === "assistant"
+            ? data?.text
+            : p.state === "delta"
+              ? contentText(message?.content)
+              : "";
+        if (text?.trim()) {
+          first = text.trim();
+          holding = true;
+        }
+      },
+    });
+    onTestFinished(() => front.close());
+    await pairWritingPhone(front.url);
+    await steps("stream-open", [
+      waitFor({ id: "bot-marlow" }, 120_000),
+      ...openBotTasks("marlow"),
+      waitFor({ id: `task-${lit(key)}` }),
+      tap({ id: `task-${lit(key)}` }),
+      waitFor(lit(CONVERSATION_WORDS.emptyTitle)),
+    ]);
+    const release = holdStreamCompletion(key);
+    onTestFinished(release);
+    await gatewayCall("chat.send", {
+      sessionKey: key,
+      message: "#stream 1",
+      idempotencyKey: runId,
+    });
+    await until("the first piece of the scripted reply", async () => first, 90_000);
+    expect("Here is a long answer, streamed slowly.").toContain(first);
+    const marker = { id: "streaming-reply" };
+    // iOS exposes the bubble and its text as siblings. The text must still be inside the
+    // one visible bot bubble, both before and after the next pieces arrive.
+    const expectInsideReply = async (text: string) => {
+      const shown = await layout(text);
+      const bubbles = shown.get("turn-bot") ?? [];
+      expect(bubbles).toHaveLength(1);
+      const words = shown.get("streaming-reply")?.[0] ?? shown.get(text)?.[0];
+      expect(words).toBeDefined();
+      expect(words!.x1).toBeGreaterThanOrEqual(bubbles[0]!.x1);
+      expect(words!.y1).toBeGreaterThanOrEqual(bubbles[0]!.y1);
+      expect(words!.x2).toBeLessThanOrEqual(bubbles[0]!.x2);
+      expect(words!.y2).toBeLessThanOrEqual(bubbles[0]!.y2);
+    };
+    await steps("stream-first", [
+      waitFor({ ...marker, text: lit(first) + ".*" }),
+      notSee({ text: "Done\\." }),
+      see({ id: "running" }),
+    ]);
+    await expectInsideReply(first);
+    holding = false;
+    for (const forward of pending.splice(0)) forward();
+    await steps("stream-grown", [
+      waitFor({ ...marker, text: "Done\\..*" }),
+      see({ text: "Still writing, part 1 of 4.*part 4 of 4.*" }),
+      see({ id: "running" }),
+    ]);
+    await expectInsideReply("Done.");
+    await shoot("streaming-reply");
+    release();
+    await steps("stream-complete", [
+      waitGone({ id: "streaming-reply" }),
+      waitFor({ text: lit("Done.") }),
+      notSee({ id: "incomplete" }),
+      waitGone({ id: "running" }),
+    ]);
+    const unhold = holdStreamCompletion(key);
+    onTestFinished(unhold);
+    const interrupted = "Here is a plain reply, streamed in small pieces with no reasoning first.";
+    await gatewayCall("chat.send", {
+      sessionKey: key,
+      message: "#text",
+      idempotencyKey: runId + "-stop",
+    });
+    await steps("stream-before-stop", [waitFor({ ...marker, text: lit(interrupted) + ".*" })]);
+    await gatewayCall("chat.abort", { sessionKey: key, runId: runId + "-stop" });
+    await steps("stream-interrupted", [
+      waitFor({ id: "incomplete", text: "Incomplete" }),
+      see({ text: lit(interrupted) }),
+      notSee({ id: "streaming-reply" }),
     ]);
   });
 

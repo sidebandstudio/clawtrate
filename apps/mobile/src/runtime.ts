@@ -46,6 +46,8 @@ export type ProfilePictureSave = {
 };
 
 export type Runtime = {
+  /** Gateway and task keys with a Show all read still in flight, even after its sheet closes. */
+  threadReads: Store<readonly string[]>;
   profilePictures: Store<readonly ProfilePictureSave[]>;
   client: ClawtrateClient;
   gateways: Gateways;
@@ -196,6 +198,7 @@ export function startRuntime(): Runtime {
     previous = connection;
   });
   runtime = {
+    threadReads: createStore<readonly string[]>([]),
     inlinePictures,
     profilePictures,
     client,

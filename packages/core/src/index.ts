@@ -149,4 +149,6 @@ export * from "./start-tasks.ts";
 export * from "./guides.ts";
 export * from "./guide-text.ts";
 export * from "./gateway-version.ts";
+export * from "./nothing-new.ts";
 export * from "./notifications.ts";
+export * from "./t3-code.ts";

@@ -84,6 +84,7 @@ import {
   type AccountParams,
 } from "./accounts.ts";
 import { machineCommands, NO_MACHINE_PARAMS, type MachineParams } from "./machines.ts";
+import { t3CodeCommands } from "./t3-code.ts";
 import { botDeleteCommands, NO_BOT_DELETE_PARAMS, type BotDeleteParams } from "./bot-delete.ts";
 import { botCopyCommands, exportSave, NO_BOT_COPY_PARAMS, type BotCopyParams } from "./bot-copy.ts";
 import {
@@ -95,7 +96,7 @@ import {
   type LiveScene,
 } from "./live.ts";
 import { emptyTranscript, isRailScene, RAIL_SCENES, railCommands, railScene } from "./rail.ts";
-import { ACTION_SCENES, actionScene, isActionScene } from "./actions.ts";
+import { ACTION_SCENES, actionScene, earlierLoaded, isActionScene } from "./actions.ts";
 import {
   isPictureScene,
   PICTURE_SCENES,
@@ -854,6 +855,8 @@ export function createFixtureBridge(
     /** OpenClaw's settings waiting in Settings › OpenClaw's foot (`gateway-settings.ts`). */
     settings?: SettingsParam;
     machines?: MachineParams;
+    /** What the gateway holds of T3 Code (`t3-code.ts`): `t3=` in the address. */
+    t3Code?: string | null;
     botDelete?: BotDeleteParams;
     botCopy?: BotCopyParams;
     computer?: ComputerParams;
@@ -1258,6 +1261,7 @@ export function createFixtureBridge(
   const railRace = { archive: false };
   const railCommand = railCommands(now, railRefused, railRace);
   const machineCommand = machineCommands(now, options.machines ?? NO_MACHINE_PARAMS);
+  const t3Command = t3CodeCommands(options.t3Code ?? null);
   const botDeleteCommand = botDeleteCommands(options.botDelete ?? NO_BOT_DELETE_PARAMS);
   const botCopyCommand = botCopyCommands(options.botCopy ?? NO_BOT_COPY_PARAMS);
   const memory = memoryCommands(now);
@@ -1406,6 +1410,11 @@ export function createFixtureBridge(
     if (machine) {
       sent.push(command);
       return machine;
+    }
+    const t3 = t3Command(command, () => state, deferred);
+    if (t3) {
+      sent.push(command);
+      return t3;
     }
     if (!accountParams.plan) {
       if (command.type === "startSignIn" && command.methodId === SETUP_TOKEN_METHOD)
@@ -1649,6 +1658,16 @@ export function createFixtureBridge(
         await new Promise<void>((resolve) => deferred(resolve, 300));
         set(catchingUp(state));
         setTimeout(() => set(caughtUp(state)), 700);
+        return;
+      }
+      case "loadEarlier": {
+        // The page before what is shown (#1670): a scene that has one shows it after a moment,
+        // which a test can hold.
+        sent.push({ ...command });
+        const loaded = earlierLoaded(name, state, now);
+        if (!loaded) return;
+        await new Promise<void>((resolve) => deferred(resolve, 300));
+        set(loaded);
         return;
       }
       case "reloadSession":

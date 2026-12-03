@@ -46,6 +46,7 @@ import {
   type ModelRefresh,
 } from "./accounts.ts";
 import { allowRefProblem, withoutProfile } from "./model-allow.ts";
+import { t3Address, type T3CodeView, type T3Outcome } from "./t3-code.ts";
 import { parseInput, type ComputerFrame, type ComputerInput } from "./computer.ts";
 import type { MachineFacts } from "./machine.ts";
 import { FULL_SCOPES } from "./scopes.ts";
@@ -70,6 +71,7 @@ import {
   MAX_MESSAGE_LINE_CHARS,
   MAX_NAME_CHARS,
   MAX_PHONE_CODE_ID_CHARS,
+  MAX_T3_ADDRESS_CHARS,
 } from "./state-bounds.ts";
 import type { ComputerUseChange } from "./not-run.ts";
 import type {
@@ -208,6 +210,8 @@ export type BridgeCommand =
    * With `failed`, the host reads only if the task is still in `error` with that error.
    */
   | { type: "reloadSession"; key: string; failed?: string }
+  /** Read the page before what an open task shows: its reader reached the top (#1670). */
+  | { type: "loadEarlier"; key: string }
   /** Ask the gateway's owner for the interactive scopes; shown in `connection.upgrade`. */
   /** Ask the gateway's owner for the interactive tier, or with `tier: "admin"` for admin with it. */
   | { type: "requestAccess"; tier?: "admin" | "pairing" }
@@ -316,7 +320,7 @@ export type BridgeCommand =
   /** Read back an approval whose last decision was refused or got no answer. */
   | { type: "checkApproval"; key: string; approvalId: string }
   /** A history item whole, read again and not kept. */
-  | { type: "readHistoryItem"; key: string; itemId: string }
+  | { type: "readHistoryItem"; key: string; itemId: string; priority?: "low" }
   /**
    * The exact raw call and result behind a step card, read whole: available,
    * or not available yet when it was too long to keep and history does not
@@ -790,6 +794,11 @@ export type BridgeCommand =
       baseHash: string | null;
     }
   | { type: "setBotWorkspace"; botId: string; path: string }
+  // T3 Code on the gateway (t3-code.ts). Read now, never kept; writes need admin, are bound to the
+  // gateway and connection the screen's read was made on, and are read back.
+  | { type: "readT3Code" }
+  | { type: "connectT3Code"; address: string; stamp: GatewayStamp }
+  | { type: "disconnectT3Code"; stamp: GatewayStamp }
   | {
       type: "setMachineDefaults";
       machineId: string;
@@ -928,6 +937,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   openSession: void;
   closeSession: void;
   reloadSession: void;
+  loadEarlier: void;
   requestAccess: void;
   requestFullControl: void;
   dismissFullControl: void;
@@ -1091,6 +1101,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readMachines: MachinesView;
   setCommandMachine: ConfigSave;
   setBotWorkspace: { workspace: string | null; asTyped: boolean };
+  readT3Code: T3CodeView;
+  connectT3Code: T3Outcome;
+  disconnectT3Code: T3Outcome;
   setMachineDefaults: ApprovalsFile;
   renameMachine: void;
   removeMachine: void;
@@ -2487,6 +2500,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "readHistoryItem",
         key: sessionKey(command.key),
         itemId: id(command.itemId, "item id"),
+        ...(command.priority === "low" ? { priority: "low" } : {}),
       };
     case "retryCreation":
     case "dismissCreation":
@@ -2523,6 +2537,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           ? {}
           : { failed: shortText(command.failed, MAX_MESSAGE_LINE_CHARS, "error") }),
       };
+    case "loadEarlier":
+      return { type: "loadEarlier", key: sessionKey(command.key) };
     case "listTaskFiles":
       return { type: "listTaskFiles", key: sessionKey(command.key) };
     case "listHandedFiles":
@@ -2890,6 +2906,16 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         botId: botId(command.botId),
         path: shortText(command.path, MAX_PATH_CHARS, "path"),
       };
+    case "readT3Code":
+      return { type: command.type };
+    case "disconnectT3Code":
+      return { type: command.type, stamp: gatewayStampOf(command.stamp) };
+    case "connectT3Code": {
+      const address = shortText(command.address, MAX_T3_ADDRESS_CHARS, "address");
+      // Refused here too, before anything is dispatched: one that could carry a secret included.
+      if ("problem" in t3Address(address)) throw new Error("invalid address");
+      return { type: "connectT3Code", address, stamp: gatewayStampOf(command.stamp) };
+    }
     case "setMachineDefaults": {
       if (!DEFAULTS_CHOICES.includes(command.choice as DefaultsChoice))
         throw new Error("invalid choice");
@@ -3222,6 +3248,9 @@ class ViewerSession implements BridgeSession {
       case "reloadSession":
         if (!this.open.has(command.key)) throw new Error(NOT_OPEN_IN_VIEW);
         return client.reloadSession(command.key, command.failed);
+      case "loadEarlier":
+        if (!this.open.has(command.key)) throw new Error(NOT_OPEN_IN_VIEW);
+        return client.loadEarlier(command.key);
       case "requestAccess":
         return client.requestAccess(command.tier ?? "interactive");
       case "requestFullControl":
@@ -3609,7 +3638,7 @@ class ViewerSession implements BridgeSession {
       case "checkApproval":
         return client.checkApproval(this.mine(command.key), command.approvalId);
       case "readHistoryItem":
-        return client.readHistoryItem(this.mine(command.key), command.itemId);
+        return client.readHistoryItem(this.mine(command.key), command.itemId, command.priority);
       case "retryCreation":
         return this.created(() => client.retryCreation(command.creationId, { owner }));
       case "dismissCreation":
@@ -3801,6 +3830,12 @@ class ViewerSession implements BridgeSession {
         );
       case "setBotWorkspace":
         return client.setBotWorkspace(command.botId, command.path);
+      case "readT3Code":
+        return client.readT3Code();
+      case "connectT3Code":
+        return client.connectT3Code(command.address, command.stamp);
+      case "disconnectT3Code":
+        return client.disconnectT3Code(command.stamp);
       case "readBotCopy":
         return client.readBotCopy(command.botId);
       case "readBotExport":
