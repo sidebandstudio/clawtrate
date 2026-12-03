@@ -62,7 +62,7 @@ import {
 export const STATE_KEY = Symbol.for("clawtrate-computer.state.v3");
 export const STREAM_PATH = `/${PLUGIN_ID}/stream`;
 /** This release, as `clawtrate-computer.health` answers it; package.json carries the same. */
-export const VERSION = "0.2.0";
+export const VERSION = "0.2.1";
 /** The tabs remembered for one task, the newest kept. */
 export const MAX_TASK_TABS = 32;
 /** The tasks whose tabs are remembered, the most recently opened in kept. */
