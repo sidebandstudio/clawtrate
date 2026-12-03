@@ -266,6 +266,7 @@ describe("#1370 F-307: the head folds its actions into More, least used first", 
     expect(Object.keys(FOLD_ORDER)).toEqual([
       "copy",
       "download",
+      "compare",
       "outline",
       "find",
       "page",

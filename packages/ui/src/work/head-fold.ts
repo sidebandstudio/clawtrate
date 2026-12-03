@@ -1,7 +1,7 @@
 // The reader's head when there is little room (#1370): one rule for every kind of file and any
 // number of actions. Back, the name, its "i" and the whole-window button never fold, and the name
 // keeps a readable width. As room runs out, the actions fold into one "More" menu, least used
-// first: Copy, Download, Outline, Find, then for a PDF the page field (a deck's slide field
+// first: Copy, Download, Compare, Outline, Find, then for a PDF the page field (a deck's slide field
 // too) and, last, the zoom. A folded page field shows in its row under the pages; folded zoom
 // steps are items of the menu.
 
@@ -16,6 +16,7 @@ export const MORE_WIDTH = 36;
 export const FOLD_ORDER: Readonly<Record<string, number>> = {
   copy: 10,
   download: 20,
+  compare: 25,
   outline: 30,
   find: 40,
   page: 80,

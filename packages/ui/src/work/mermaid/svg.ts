@@ -22,7 +22,28 @@ export type Colours = {
   accent: string;
   /** Text on the accent. */
   onAccent: string;
+  /** A pie's slices, in order: the chart series' four, then the same a lightness step apart. */
+  chart1: string;
+  chart2: string;
+  chart3: string;
+  chart4: string;
+  chart5: string;
+  chart6: string;
+  chart7: string;
+  chart8: string;
 };
+
+/** The colours of a pie's slices, in order. */
+export const sliceColours = (colours: Colours): string[] => [
+  colours.chart1,
+  colours.chart2,
+  colours.chart3,
+  colours.chart4,
+  colours.chart5,
+  colours.chart6,
+  colours.chart7,
+  colours.chart8,
+];
 
 /** The font every label is measured and drawn in: the system's sans, the same in both. */
 export const FONT_FAMILY = "sans-serif";
@@ -40,6 +61,14 @@ export const FALLBACK_COLOURS: Colours = {
   noteLine: "rgb(13, 143, 119)",
   accent: "rgb(10, 110, 92)",
   onAccent: "rgb(255, 255, 255)",
+  chart1: "rgb(42, 111, 201)",
+  chart2: "rgb(196, 86, 31)",
+  chart3: "rgb(15, 138, 95)",
+  chart4: "rgb(154, 106, 0)",
+  chart5: "rgb(23, 74, 143)",
+  chart6: "rgb(138, 53, 16)",
+  chart7: "rgb(10, 92, 63)",
+  chart8: "rgb(102, 70, 0)",
 };
 
 const COLOUR =

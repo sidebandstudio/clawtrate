@@ -99,8 +99,7 @@
     - button "Back to this task's files"
     - heading "survey-scans.pdf" [level=3]
     - button "About survey-scans.pdf"
-    - text: Page
-    - textbox "Page of 100": "1"
+    - textbox "Go to page": "1"
     - text: of 100
     - button "Find in this file"
     - button "Download survey-scans.pdf"

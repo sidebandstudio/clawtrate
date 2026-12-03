@@ -10,4 +10,5 @@
   - alert:
     - paragraph: Couldn't make a one-time code. OpenClaw exited with code 1.
   - button "Try again"
+  - button "Get help"
   - paragraph: Connecting
