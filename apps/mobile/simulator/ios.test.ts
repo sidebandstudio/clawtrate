@@ -25,6 +25,7 @@ import {
   figureOf,
   rangeFor,
   rangeParams,
+  readModelConfig,
   INBOUND_MEDIA_ROUTE,
   INTERACTIVE_SCOPES,
   pictureWithChoice,
@@ -4056,6 +4057,125 @@ describe("the iOS app", () => {
       } finally {
         await front.close();
       }
+    }
+  });
+
+  it("F-043: on iPhone, only an admin changes a bot's effort and its profile reads it back", async ({
+    annotate,
+  }) => {
+    const name = "Laurel";
+    const account = "scripted:effort";
+    const boundModel = `scripted/dev-1@${account}`;
+    const admin = await operator("Clawtrate effort check", ["operator.admin"]);
+    onTestFinished(() => admin.close());
+    // A shared account on this job's scripted provider. Only the named fixture gets a key.
+    const saved = openInstance(env.instance).runner.runSync(
+      [
+        "models",
+        "auth",
+        "paste-api-key",
+        "--provider",
+        "scripted",
+        "--profile-id",
+        account,
+        "--agent",
+        "main",
+      ],
+      { input: "scripted-dev-provider\n" },
+    );
+    expect(saved.status, "saved the shared fixture account").toBe(0);
+    onTestFinished(() =>
+      admin
+        .request("models.authLogout", {
+          provider: "scripted",
+          profileIds: [account],
+          agentId: "main",
+        })
+        .then(() => {}),
+    );
+    const { agentId } = await admin.request<{ agentId: string }>("agents.create", {
+      name,
+      workspace: workspaceFor("profile-laurel"),
+      model: boundModel,
+    });
+    onTestFinished(() =>
+      admin.request("agents.delete", { agentId, deleteFiles: true }).then(() => {}),
+    );
+    const config = () =>
+      admin.request<{
+        config: {
+          agents: { entries: Record<string, { model: unknown; thinkingDefault?: string }> };
+        };
+      }>("config.get", {});
+    const before = (await config()).config.agents.entries[agentId]!;
+    expect(readModelConfig(before.model).primary).toBe(boundModel);
+    const catalog = await admin.request<{
+      models: { provider: string; id: string; thinkingLevels?: (string | { id: string })[] }[];
+    }>("models.list", { agentId, provider: "scripted", includeDetails: true });
+    const model = catalog.models.find((row) => row.provider === "scripted" && row.id === "dev-1");
+    expect(
+      model?.thinkingLevels?.map((level) => (typeof level === "string" ? level : level.id)),
+    ).toContain("high");
+    const writes: unknown[] = [];
+    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
+      fromPhone(frame) {
+        if (frame.method === "config.patch")
+          writes.push(JSON.parse((frame as { params: { raw: string } }).params.raw));
+        return null;
+      },
+    });
+    const value = (text: string) => ({ id: "profile-effort-value", text });
+    const change = { id: "profile-change-effort" };
+    const high = { id: "profile-effort-choice", text: "High" };
+    try {
+      const phone = await pairWritingPhone(front.url);
+      await steps("effort-profile", [
+        waitFor({ id: `bot-${agentId}` }, 120_000),
+        ...tapUntilShown({ id: `bot-${agentId}` }, { id: "conversation-tasks" }, "Open Laurel"),
+        tap({ id: "conversation-tasks" }),
+        tap({ id: "bot-name", text: name }),
+        scrollTo(value("Low"), "DOWN"),
+        see("scripted/dev-1"),
+        notSee(change),
+        notSee({ id: "profile-effort-choice" }),
+        scrollTo({ id: "bot-job-access-ask" }, "UP"),
+        tap({ id: "bot-job-access-ask" }),
+      ]);
+      await until("the phone's admin request", async () =>
+        (await devices()).pending.find(
+          (r) => r.deviceId === phone.deviceId && r.scopes?.includes("operator.admin"),
+        ),
+      );
+      devGateway("approve");
+      await steps("effort-admin", [
+        scrollTo({ id: "profile-edit" }, "UP", 120_000),
+        scrollTo(change, "DOWN"),
+        see("scripted/dev-1"),
+        see(value("Low")),
+      ]);
+      await shoot("profile-effort-admin");
+      await steps("effort-choices", [tap(change), scrollTo(high, "DOWN"), still]);
+      await shoot("profile-effort-choices");
+      await steps("effort-changed", [tap(high), scrollTo(value("High"), "UP", 120_000)]);
+      const after = (await config()).config.agents.entries[agentId];
+      expect(after).toEqual({ ...before, thinkingDefault: "high" });
+      expect(readModelConfig(after?.model).primary).toBe(boundModel);
+      await annotate(
+        `Gateway model before and after: ${boundModel}. Confirmed effort: high.`,
+        "notice",
+      );
+      expect(writes).toEqual([{ agents: { entries: { [agentId]: { thinkingDefault: "high" } } } }]);
+      await steps("effort-reopened", [
+        tap({ id: "back", text: lit("Back to Laurel's tasks") }),
+        waitFor({ id: `bot-tasks-${agentId}` }),
+        tap({ id: "bot-name", text: name }),
+        scrollTo(change, "DOWN"),
+        see("scripted/dev-1"),
+        see(value("High")),
+      ]);
+      await shoot("profile-effort-saved");
+    } finally {
+      await front.close();
     }
   });
 

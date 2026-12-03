@@ -1,6 +1,8 @@
 import {
   INSTRUCTION_FILES,
   ROOT_MEMORY,
+  formatModelRef,
+  parseModelRef,
   sameStamp,
   type Bot,
   type ClawtrateState,
@@ -15,6 +17,7 @@ import { levelWord } from "../../../../packages/ui/src/bots/words.ts";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
 import { botListStamp } from "../../../../packages/ui/src/stamp.ts";
+import { ProfileEffort } from "../components/ProfileEffort.tsx";
 import { ProfileIdentity } from "../components/ProfileIdentity.tsx";
 import { BotJob } from "../components/BotJob.tsx";
 import { ChevronIcon } from "../components/icons.tsx";
@@ -205,8 +208,9 @@ export function BotProfile({
   const [identity, retryIdentity] = useKeyedRead(scope, () =>
     ask("identity", () => client.refreshProfileBot(bot.id, stamp)),
   );
-  const [settings, retrySettings] = useKeyedRead(scope, () =>
-    ask("settings", () => client.readProfileSettings(bot.id, stamp)),
+  const settingsKey = scope === null ? null : JSON.stringify([scope, bot.model]);
+  const [settings, retrySettings] = useKeyedRead(settingsKey, () =>
+    ask("settings", () => client.readProfileSettings(bot.id, stamp), settingsKey!),
   );
   const [agents, retryAgents] = useKeyedRead(scope, () =>
     ask("agents", () => client.readProfileInstruction(bot.id, stamp, "AGENTS.md")),
@@ -288,6 +292,19 @@ export function BotProfile({
   const identityStamp =
     visible && detail === null && scope !== null && state.connection.canAdmin
       ? botListStamp(state.connection, state.discovery)
+      : null;
+  const configuredModel =
+    settings.status === "ready" && settings.value.hasOwnModel && !settings.value.model.cut
+      ? parseModelRef(settings.value.model.text)
+      : null;
+  // agents.list can omit the account suffix config.get keeps for the same model.
+  const effortModel =
+    configuredModel &&
+    !bot.cut?.includes("model") &&
+    (!bot.model ||
+      bot.model === formatModelRef(configuredModel) ||
+      bot.model === `${configuredModel.provider}/${configuredModel.model}`)
+      ? configuredModel
       : null;
   const renameWarning = state.botNames?.find(
     (line) =>
@@ -390,9 +407,23 @@ export function BotProfile({
                   {at !== null && (
                     <Result result={settings} subject="effort" retry={retrySettings}>
                       {(value) => (
-                        <Txt>
-                          {value.effort.text ? levelWord(cleanValue(value.effort)) : "Not reported"}
-                        </Txt>
+                        <>
+                          <Txt testID="profile-effort-value">
+                            {value.effort.text
+                              ? levelWord(cleanValue(value.effort))
+                              : "Not reported"}
+                          </Txt>
+                          {identityStamp && effortModel && (
+                            <ProfileEffort
+                              key={JSON.stringify([settingsKey, effortModel])}
+                              bot={bot}
+                              shown={identityStamp}
+                              model={effortModel}
+                              effort={value.effort.cut ? null : value.effort.text}
+                              reread={retrySettings}
+                            />
+                          )}
+                        </>
                       )}
                     </Result>
                   )}
