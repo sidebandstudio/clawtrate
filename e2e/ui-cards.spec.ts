@@ -22,6 +22,13 @@ import { join } from "node:path";
 import { mcpToolMap } from "../packages/core/src/cards.ts";
 import { MAX_MCP_TOOLS } from "../packages/core/src/state-bounds.ts";
 import { openInstance, openOperator } from "../tools/dev-gateway/src/cli.ts";
+import { T3_SEND_MESSAGE } from "../tools/dev-gateway/src/scenarios.ts";
+import {
+  T3_LINK_BASE,
+  T3_MISSING_THREAD,
+  T3_THREADS,
+  t3Link,
+} from "../tools/dev-gateway/src/t3-code-mcp.ts";
 import type { OperatorSession } from "../tools/dev-gateway/src/operator.ts";
 import { openCheckClients, type ClientName } from "../tools/dev-gateway/src/scenario-check.ts";
 import { devGateway, startHost, stopChild } from "./global-setup.ts";
@@ -878,8 +885,120 @@ test.describe("tool-server calls on a real gateway", () => {
     const map = mcpToolMap(answer, MAX_MCP_TOOLS);
     expect(map["coder__send_message"]).toEqual({ server: "coder", tool: "send_message" });
     expect(map["coder__run_checks"]).toEqual({ server: "coder", tool: "run_checks" });
+    // The T3 Code stand-in's, which this instance runs too, by its own name and T3 Code's tool's.
+    expect(map["t3code__t3_thread_send"]).toEqual({ server: "t3code", tool: "t3_thread_send" });
     // Built-in tools are not tool-server tools.
-    expect(Object.keys(map).every((name) => name.startsWith("coder__"))).toBe(true);
+    expect(Object.keys(map).every((name) => /^(coder|t3code)__/.test(name))).toBe(true);
+  });
+
+  /** Every request the page makes to the stand-in's inert link host, which never resolves. */
+  const linkRequests = (on: Page) => {
+    const seen: string[] = [];
+    const listen = (request: { url(): string }) => {
+      if (request.url().startsWith(T3_LINK_BASE)) seen.push(request.url());
+    };
+    on.context().on("request", listen);
+    return { seen, stop: () => on.context().off("request", listen) };
+  };
+
+  test("F-132 F-133 F-138: a send to T3 Code's own tool is a Messaged T3 Code card with what was sent and what came back; its link opens only when chosen", async () => {
+    // Sent from the host's own device, as a person's message is: the gateway sends a run's tool
+    // events with the result's own `details.mcpTool` to the connection that started it, and
+    // history keeps no `details` for a tool-server call.
+    const t = await hostTask("clawtrate-main-bot", "T3 send", "#t3-send");
+    const outbound = linkRequests(page);
+    await page.context().route(`${T3_LINK_BASE}**`, (route) => route.abort());
+    try {
+      await openTask(page, "Juniper", t.title);
+      await expect(transcript(page)).toContainText(
+        `T3 Code took it (queued): ${t3Link(T3_THREADS[0])}`,
+        { timeout: 30_000 },
+      );
+      const messaged = card(page, "t3-card");
+      await expect(messaged).toHaveCount(1);
+      // Folded: the mark, "T3 Code", the first line sent and the call's state.
+      const summary = messaged.locator(":scope > summary");
+      await expect(summary).toHaveAttribute(
+        "aria-label",
+        `Messaged T3 Code: ${T3_SEND_MESSAGE} Call made.`,
+      );
+      await expect(summary.locator(".messaged-who")).toHaveText("T3 Code");
+      await expect(summary.locator(".messaged-who svg")).toHaveCount(1);
+      await expect(summary.locator(".messaged-first")).toHaveText(T3_SEND_MESSAGE);
+      await summary.click();
+      // Open: the exact text sent and the thread it went to, then what came back, each timed.
+      const sentItem = messaged.locator(".exchange-item").nth(0);
+      const cameBack = messaged.locator(".exchange-item").nth(1);
+      await expect(sentItem.locator(".exchange-text")).toHaveText(T3_SEND_MESSAGE);
+      await expect(sentItem.locator(".chip")).toHaveText([`Thread ${T3_THREADS[0]}`]);
+      await expect(sentItem.locator("time")).toHaveText(/^\d+:\d\d [AP]M$/);
+      await expect(cameBack.locator(".exchange-meta")).toHaveText(
+        /^T3 Code· the call returned\d+:\d\d [AP]M$/,
+      );
+      // T3 Code's own result: how it was delivered, the run and the message it made.
+      const result = cameBack.locator(".exchange-text");
+      for (const field of ['"delivery": "queued"', '"runId": "run-1"', '"messageId": "message-1"'])
+        await expect(result).toContainText(field);
+      await expect(
+        messaged.getByText(
+          "This shows the call was made. It does not show that the work is finished.",
+        ),
+      ).toBeVisible();
+      const link = messaged.getByRole("link", { name: "Open the T3 Code thread in your browser" });
+      await expect(link).toHaveAttribute("href", t3Link(T3_THREADS[0]));
+      await shot(messaged, "t3-call-made");
+      // Raw, with nothing fetched for it either.
+      await messaged.getByRole("button", { name: "Raw" }).click();
+      await expect(messaged.locator(".tool-name")).toHaveText("t3code__t3_thread_send");
+      expect(outbound.seen).toEqual([]);
+      const chosen = page
+        .context()
+        .waitForEvent("request", (request) => request.url().startsWith(T3_LINK_BASE));
+      await link.click();
+      expect((await chosen).url()).toBe(t3Link(T3_THREADS[0]));
+      expect(outbound.seen).toEqual([t3Link(T3_THREADS[0])]);
+    } finally {
+      outbound.stop();
+      await page.context().unroute(`${T3_LINK_BASE}**`);
+      for (const opened of page
+        .context()
+        .pages()
+        .filter((each) => each !== page))
+        await opened.close();
+    }
+    // From history alone, after a reload, the result names no tool, and the gateway's map alone
+    // never makes a call Call made: it is the call's step, in the card's words, and no card.
+    await reload(page, "Juniper", t.title);
+    await expect(transcript(page)).toContainText(
+      `T3 Code took it (queued): ${t3Link(T3_THREADS[0])}`,
+    );
+    await expect(card(page, "t3-card")).toHaveCount(0);
+    const step = page.getByTestId("tool-call").filter({ hasText: "T3 Code" });
+    await expect(step).toHaveCount(1);
+    await expect(step).toHaveAttribute("data-kind", "t3");
+    await expect(step.locator(":scope > summary")).toHaveAccessibleName(
+      `Messaging T3 Code, ${T3_SEND_MESSAGE}, call made`,
+    );
+  });
+
+  test("F-314: a send T3 Code refuses is the card's Failed, with T3 Code's error, and no link", async () => {
+    const t = await called("t3-refused", "#t3-refused");
+    await clients.plain.terminal(t.runId);
+    await openTask(page, "Juniper", t.title);
+    const messaged = card(page, "t3-card");
+    await expect(messaged).toHaveCount(1);
+    await expect(messaged.locator(":scope > summary .state")).toHaveText("Failed");
+    await messaged.locator(":scope > summary").click();
+    await expect(messaged.locator(".exchange-item").first().locator(".chip")).toHaveText([
+      `Thread ${T3_MISSING_THREAD}`,
+    ]);
+    await expect(messaged.getByText("The call failed.")).toBeVisible();
+    const error = messaged.locator("pre[data-tone=danger]");
+    await expect(error).toContainText('"code": "thread_not_found"');
+    await expect(error).toContainText(`No thread ${T3_MISSING_THREAD} in this environment.`);
+    await expect(messaged.getByRole("link")).toHaveCount(0);
+    await shot(messaged, "t3-refused");
+    await expect(transcript(page)).toContainText("T3 Code refused it (thread_not_found).");
   });
 
   test("F-615: a result the gateway marks as an MCP App says which server's app it is, live and from history, with no Open app", async () => {

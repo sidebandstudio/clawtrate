@@ -40,9 +40,10 @@ test.describe.serial("scenario check", () => {
       (botId, key, message) => ownerAgent(inst, botId, key, message),
       `http://127.0.0.1:${instancePorts(inst).providerPort}`,
       // Global setup starts this instance with `--with-images` and `--with-message-tool`
-      // (e2e/ui-pictures.spec.ts).
+      // (e2e/ui-pictures.spec.ts), and `--with-t3-code` (e2e/ui-cards.spec.ts).
       recordedStartOptions(inst).images === true,
       recordedStartOptions(inst).messageTool === true,
+      recordedStartOptions(inst).t3Code === true,
     );
     await prepareRecipient(harness);
   });

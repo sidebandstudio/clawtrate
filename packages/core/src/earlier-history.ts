@@ -65,6 +65,9 @@ export function runStartIndex(messages: unknown, runId: string, complete: boolea
   const rows = Array.isArray(messages) ? messages : [];
   const first = rows.findIndex((row) => runOf(row) === runId);
   if (first < 0) return null;
+  // A message from another conversation that names its run is that run's first row and its start.
+  const opener = asRecord(rows[first]);
+  if (opener && interSessionStart(opener) === runId) return first;
   for (let at = first - 1; at >= 0; at--) {
     const row = asRecord(rows[at]);
     if (!row) continue;

@@ -275,6 +275,14 @@ describe("the rows a page begins in (#1670)", () => {
       __openclaw: { id: "x1", idempotencyKey: "run-x:user", runId: "run-x" },
     };
     expect(runCutAtStart([opener, ...run("run-x", 1, "Two are.")])).toBeNull();
+    // Its start, when the rows above it are another run's, or a steer: the opener itself.
+    const steer = {
+      role: "user",
+      content: [{ type: "text", text: "Also the creek loop." }],
+      __openclaw: { id: "s9", idempotencyKey: "steer-9" },
+    };
+    const rows = [steer, opener, ...run("run-x", 1, "Two are.")];
+    expect(runStartIndex(rows, "run-x", false)).toBe(1);
   });
 
   it("a run's own start is its keyed row, or the row after an older run: never a steer into it", () => {
