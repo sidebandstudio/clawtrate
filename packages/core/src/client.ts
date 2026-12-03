@@ -2443,6 +2443,7 @@ export class ClawtrateClient {
         waitMs: this.options.supersededMs ?? SUPERSEDED_WAIT_MS,
         ended: this.connectionEnded.signal,
       }),
+    guideTurn: (run) => this.oneGuidesChangeAtATime(run),
     get: () => this.state.accounts,
     update: (change) =>
       this.store.update((state) => ({ ...state, accounts: change(state.accounts) })),
@@ -10728,6 +10729,7 @@ export class ClawtrateClient {
       readBots: shared.readBots,
       admin: shared.admin,
       wanted: shared.wanted,
+      guideTurn: (run) => this.oneGuidesChangeAtATime(run),
       // Read now, on this gateway, as the account screens read them: whose store keeps each.
       accounts: async () => {
         await this.accounts.load();

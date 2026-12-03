@@ -168,6 +168,13 @@ export type AccountsContext = {
    * (`askedAgainWhenSuperseded`, with the client's wait).
    */
   supersededAgain<T>(read: () => Promise<T>, current: () => boolean): Promise<T>;
+  /**
+   * Run a change of a bot's instructions in the client's one line of such changes
+   * (`oneGuidesChangeAtATime`). A new bot's job is then never read or written while another of
+   * this client's own saves of a bot's instructions is under way, which the gateway can refuse as
+   * an unsafe workspace file (#1741). Absent, the change runs at once.
+   */
+  guideTurn?<T>(run: () => Promise<T>): Promise<T>;
   /** How long a Refresh may take from the press, whole: `REFRESH_MODELS_MS` unless a test sets it. */
   refreshMs?: number;
   /** The monotonic clock a Refresh's deadline is measured on: `performance.now()` unless a test sets it. */
@@ -3474,7 +3481,9 @@ export class AccountsEngine {
     }
     if (steps.includes("job") && plan?.job) {
       try {
-        await writeJob((method, params) => ctx.request(method, params), botId, plan.job);
+        const job = plan.job;
+        const write = () => writeJob((method, params) => ctx.request(method, params), botId, job);
+        await (ctx.guideTurn ? ctx.guideTurn(write) : write());
       } catch (error) {
         if (error instanceof WriteRetired) throw cut(error, "job");
         failed("job", "its job was not saved", error);
