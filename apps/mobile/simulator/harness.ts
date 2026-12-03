@@ -3661,7 +3661,12 @@ export async function relay(
   upstream: string,
   hooks: {
     fromPhone?: (frame: RelayFrame) => RelayFrame | null;
-    fromGateway?: (frame: RelayFrame, method: string | undefined) => void;
+    /** Return false to hold this frame and forward it later, in wire order. */
+    fromGateway?: (
+      frame: RelayFrame,
+      method: string | undefined,
+      forward: () => void,
+    ) => void | false;
   },
 ): Promise<{ url: string; drop: () => void; close: () => Promise<void> }> {
   const sockets = new Set<WebSocket>();
@@ -3688,8 +3693,17 @@ export async function relay(
     });
     gateway.on("message", (data) => {
       const frame = JSON.parse(String(data)) as RelayFrame;
-      hooks.fromGateway?.(frame, frame.id === undefined ? undefined : methods.get(frame.id));
-      if (phone.readyState === WebSocket.OPEN) phone.send(JSON.stringify(frame));
+      const forward = () => {
+        if (phone.readyState === WebSocket.OPEN) phone.send(JSON.stringify(frame));
+      };
+      if (
+        hooks.fromGateway?.(
+          frame,
+          frame.id === undefined ? undefined : methods.get(frame.id),
+          forward,
+        ) !== false
+      )
+        forward();
     });
   });
   const port = (server.address() as { port: number }).port;

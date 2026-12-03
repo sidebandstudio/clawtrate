@@ -5894,6 +5894,110 @@ describe("the iOS app", () => {
     ]);
   });
 
+  it("F-095 F-433: on iPhone, the reply grows in its marked bubble, clears the marker when complete, and keeps interrupted text as Incomplete", async () => {
+    const { key } = await gatewayTask("marlow", "Streaming reply");
+    onTestFinished(() =>
+      gatewayCall("sessions.delete", { key, deleteTranscript: true }).then(() => {}),
+    );
+    const runId = `ios-stream-${Date.now().toString(36)}`;
+    // Hold delivery after the first real piece. The model can keep writing while the phone
+    // reads that piece. Releasing delivers every subsequent frame in its original order.
+    let first = "";
+    let holding = false;
+    const pending: Array<() => void> = [];
+    const front = await relay(env.gateway, {
+      fromGateway(frame, _method, forward) {
+        if (holding) {
+          pending.push(forward);
+          return false;
+        }
+        const p = frame.payload;
+        if (first || p?.runId !== runId) return;
+        const data = p.data as { text?: string } | undefined;
+        const message = p.message as { content?: unknown } | undefined;
+        const text =
+          p.stream === "assistant"
+            ? data?.text
+            : p.state === "delta"
+              ? contentText(message?.content)
+              : "";
+        if (text?.trim()) {
+          first = text.trim();
+          holding = true;
+        }
+      },
+    });
+    onTestFinished(() => front.close());
+    await pairWritingPhone(front.url);
+    await steps("stream-open", [
+      waitFor({ id: "bot-marlow" }, 120_000),
+      ...openBotTasks("marlow"),
+      waitFor({ id: `task-${lit(key)}` }),
+      tap({ id: `task-${lit(key)}` }),
+      waitFor(lit(CONVERSATION_WORDS.emptyTitle)),
+    ]);
+    const release = holdStreamCompletion(key);
+    onTestFinished(release);
+    await gatewayCall("chat.send", {
+      sessionKey: key,
+      message: "#stream 1",
+      idempotencyKey: runId,
+    });
+    await until("the first piece of the scripted reply", async () => first, 90_000);
+    expect("Here is a long answer, streamed slowly.").toContain(first);
+    const marker = { id: "streaming-reply" };
+    // iOS exposes the bubble and its text as siblings. The text must still be inside the
+    // one visible bot bubble, both before and after the next pieces arrive.
+    const expectInsideReply = async (text: string) => {
+      const shown = await layout(text);
+      const bubbles = shown.get("turn-bot") ?? [];
+      expect(bubbles).toHaveLength(1);
+      const words = shown.get("streaming-reply")?.[0] ?? shown.get(text)?.[0];
+      expect(words).toBeDefined();
+      expect(words!.x1).toBeGreaterThanOrEqual(bubbles[0]!.x1);
+      expect(words!.y1).toBeGreaterThanOrEqual(bubbles[0]!.y1);
+      expect(words!.x2).toBeLessThanOrEqual(bubbles[0]!.x2);
+      expect(words!.y2).toBeLessThanOrEqual(bubbles[0]!.y2);
+    };
+    await steps("stream-first", [
+      waitFor({ ...marker, text: lit(first) + ".*" }),
+      notSee({ text: "Done\\." }),
+      see({ id: "running" }),
+    ]);
+    await expectInsideReply(first);
+    holding = false;
+    for (const forward of pending.splice(0)) forward();
+    await steps("stream-grown", [
+      waitFor({ ...marker, text: "Done\\..*" }),
+      see({ text: "Still writing, part 1 of 4.*part 4 of 4.*" }),
+      see({ id: "running" }),
+    ]);
+    await expectInsideReply("Done.");
+    await shoot("streaming-reply");
+    release();
+    await steps("stream-complete", [
+      waitGone({ id: "streaming-reply" }),
+      waitFor({ text: lit("Done.") }),
+      notSee({ id: "incomplete" }),
+      waitGone({ id: "running" }),
+    ]);
+    const unhold = holdStreamCompletion(key);
+    onTestFinished(unhold);
+    const interrupted = "Here is a plain reply, streamed in small pieces with no reasoning first.";
+    await gatewayCall("chat.send", {
+      sessionKey: key,
+      message: "#text",
+      idempotencyKey: runId + "-stop",
+    });
+    await steps("stream-before-stop", [waitFor({ ...marker, text: lit(interrupted) + ".*" })]);
+    await gatewayCall("chat.abort", { sessionKey: key, runId: runId + "-stop" });
+    await steps("stream-interrupted", [
+      waitFor({ id: "incomplete", text: "Incomplete" }),
+      see({ text: lit(interrupted) }),
+      notSee({ id: "streaming-reply" }),
+    ]);
+  });
+
   it("F-081 F-084 F-089: on iPhone, while a bot works the chat ends in the status line, the bot's avatar moving beside the phrase, and the line goes only as the run ends", async ({
     annotate,
   }) => {
