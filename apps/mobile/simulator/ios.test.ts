@@ -25,6 +25,7 @@ import {
   figureOf,
   rangeFor,
   rangeParams,
+  readModelConfig,
   INBOUND_MEDIA_ROUTE,
   INTERACTIVE_SCOPES,
   pictureWithChoice,
@@ -4175,6 +4176,148 @@ describe("the iOS app", () => {
       }
     },
   );
+
+  it("F-043: on iPhone, only an admin changes a bot's effort and its profile reads it back", async ({
+    annotate,
+  }) => {
+    const name = "Laurel";
+    const admin = await operator("Clawtrate effort check", ["operator.admin"]);
+    onTestFinished(() => admin.close());
+    // The gateway chooses the shared account's ID on this job's scripted provider.
+    const { profileId } = await admin.request<{ profileId: string }>("models.authSetApiKey", {
+      provider: "scripted",
+      apiKey: "scripted-dev-provider",
+      agentId: "main",
+    });
+    expect(profileId).toMatch(/^scripted:.+/);
+    const boundModel = `scripted/dev-1@${profileId}`;
+    onTestFinished(() =>
+      admin
+        .request("models.authLogout", {
+          provider: "scripted",
+          profileIds: [profileId],
+          agentId: "main",
+        })
+        .then(() => {}),
+    );
+    const { agentId } = await admin.request<{ agentId: string }>("agents.create", {
+      name,
+      workspace: workspaceFor("profile-laurel"),
+      model: boundModel,
+    });
+    onTestFinished(() =>
+      admin.request("agents.delete", { agentId, deleteFiles: true }).then(() => {}),
+    );
+    const config = () =>
+      admin.request<{
+        config: {
+          agents: { entries: Record<string, { model: unknown; thinkingDefault?: string }> };
+        };
+      }>("config.get", {});
+    const before = (await config()).config.agents.entries[agentId]!;
+    expect(readModelConfig(before.model).primary).toBe(boundModel);
+    const catalog = await admin.request<{
+      models: {
+        provider: string;
+        id: string;
+        available?: boolean;
+        thinkingLevels?: (string | { id: string })[];
+      }[];
+    }>("models.list", { agentId, provider: "scripted", includeDetails: true });
+    const model = catalog.models.find((row) => row.provider === "scripted" && row.id === "dev-1");
+    await annotate(
+      `Configured model catalogue availability: ${String(model?.available)}.`,
+      "notice",
+    );
+    expect(
+      model?.thinkingLevels?.map((level) => (typeof level === "string" ? level : level.id)),
+    ).toContain("high");
+    const writes: unknown[] = [];
+    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
+      fromPhone(frame) {
+        if (frame.method === "config.patch")
+          writes.push(JSON.parse((frame as { params: { raw: string } }).params.raw));
+        return null;
+      },
+    });
+    const value = (text: string) => ({ id: "profile-effort-value", text });
+    const change = { id: "profile-change-effort" };
+    const high = { id: "profile-effort-choice", text: "High" };
+    // The model is already in the roster. Scrolling to Change while settings load can
+    // carry the model above the fixed header before the change button appears.
+    const showModel = {
+      scrollUntilVisible: {
+        element: { text: lit("scripted/dev-1") },
+        direction: "DOWN",
+        timeout: 30_000,
+        centerElement: true,
+      },
+    };
+    try {
+      const phone = await pairWritingPhone(front.url);
+      await steps("effort-profile", [
+        waitFor({ id: `bot-${agentId}` }, 120_000),
+        ...tapUntilShown({ id: `bot-${agentId}` }, { id: "conversation-tasks" }, "Open Laurel"),
+        tap({ id: "conversation-tasks" }),
+        tap({ id: "bot-name", text: name }),
+        showModel,
+        waitFor(value("Low")),
+        notSee(change),
+        notSee({ id: "profile-effort-choice" }),
+        scrollTo({ id: "bot-job-access-ask" }, "UP"),
+        tap({ id: "bot-job-access-ask" }),
+      ]);
+      await until("the phone's admin request", async () =>
+        (await devices()).pending.find(
+          (r) => r.deviceId === phone.deviceId && r.scopes?.includes("operator.admin"),
+        ),
+      );
+      devGateway("approve");
+      await steps("effort-admin", [
+        scrollTo({ id: "profile-edit" }, "UP", 120_000),
+        showModel,
+        waitFor(value("Low")),
+        waitFor(change),
+      ]);
+      await shoot("profile-effort-admin");
+      await steps("effort-choices", [tap(change), scrollTo(high, "DOWN"), still]);
+      await shoot("profile-effort-choices");
+      const retryRead = { id: "profile-effort-retry", text: "Try again" };
+      const recovery = "Read the effort again after the gateway did not answer";
+      const changed = await steps("effort-changed", [
+        tap(high),
+        scrollTo({ id: "profile-effort-(value|retry)", text: "High|Try again" }, "UP", 120_000),
+        {
+          runFlow: {
+            when: { visible: retryRead },
+            commands: [tap({ ...retryRead, label: recovery })],
+          },
+        },
+        waitFor(value("High"), 120_000),
+      ]);
+      if (changed.includes(`${recovery}... COMPLETED`))
+        await annotate("The first effort read failed. One tap on Try again read High.", "notice");
+      const after = (await config()).config.agents.entries[agentId];
+      expect(after).toEqual({ ...before, thinkingDefault: "high" });
+      expect(readModelConfig(after?.model).primary).toBe(boundModel);
+      await annotate(
+        `Gateway model before and after: ${boundModel}. Confirmed effort: high.`,
+        "notice",
+      );
+      await steps("effort-reopened", [
+        tap({ id: "back", text: lit("Back to Laurel's tasks") }),
+        waitFor({ id: `bot-tasks-${agentId}` }),
+        tap({ id: "bot-name", text: name }),
+        showModel,
+        waitFor(value("High")),
+        waitFor(change),
+      ]);
+      await shoot("profile-effort-saved");
+      expect(writes).toEqual([{ agents: { entries: { [agentId]: { thinkingDefault: "high" } } } }]);
+    } finally {
+      await front.close();
+    }
+  });
 
   it("F-040 F-042 F-242: on iPhone, the bot header opens its profile and its instructions", async () => {
     await readSteps("bot-profile", [
