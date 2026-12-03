@@ -3872,3 +3872,84 @@ textarea {
 .rail[data-width="pictures"] .rail-notice[data-tone="info"] {
   --tint: var(--bg-hover);
 }
+
+/* Get help (GetHelp.tsx, #1649): one line per check, its reason behind its "i". */
+.b-dialog[data-kind="confirm"]:has(.get-help) {
+  width: min(520px, calc(100vw - 32px));
+}
+
+.get-help .b-body {
+  max-height: calc(100dvh - 200px);
+  overflow-y: auto;
+}
+
+.help-lead {
+  margin: 0 0 var(--space-4);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.help-checks {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.help-check {
+  display: grid;
+  grid-template-columns: 10px 1fr;
+  column-gap: var(--space-3);
+  align-items: baseline;
+}
+
+.help-mark {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  transform: translateY(-1px);
+}
+
+.help-check[data-outcome="ok"] .help-mark {
+  background: var(--accent);
+}
+
+.help-check[data-outcome="note"] .help-mark,
+.help-check[data-outcome="waiting"] .help-mark {
+  background: var(--warn);
+}
+
+.help-check[data-outcome="problem"] .help-mark {
+  background: var(--danger);
+}
+
+.help-line {
+  overflow-wrap: anywhere;
+}
+
+.help-check .info-tip-card {
+  grid-column: 2;
+  margin-top: var(--space-2);
+}
+
+.help-check .info-tip-card p {
+  margin: 0 0 var(--space-2);
+}
+
+.help-source,
+.help-words {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.help-words {
+  overflow-wrap: anywhere;
+}
+
+.help-status {
+  min-height: 1.4em;
+  margin: var(--space-4) 0 0;
+  font-size: var(--text-sm);
+}
