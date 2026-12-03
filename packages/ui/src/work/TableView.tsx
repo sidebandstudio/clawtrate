@@ -97,6 +97,8 @@ export function TableView({
   /** The sides the table can still be scrolled toward: each has a fade, so a cut column reads as more. */
   const [more, setMore] = useState({ left: false, right: false });
   const dragging = useRef(false);
+  /** An Escape press that cleared the range: while it is held, its repeats are the table's too. */
+  const escaping = useRef(false);
   // Each row keeps its place in the file, which keys it.
   const shown = useMemo(() => {
     const place = new Map(body.map((cells, at) => [cells, at]));
@@ -314,9 +316,18 @@ export function TableView({
       return;
     }
     if (key === "Escape") {
+      // A held Escape that cleared the range repeats on the cell: those repeats go no further
+      // (no Back, no window given back) until it is let go and pressed again.
+      if (event.repeat && escaping.current) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      escaping.current = false;
       if (!range) return;
       event.preventDefault();
       event.stopPropagation();
+      escaping.current = true;
       select(null);
       return;
     }
@@ -514,6 +525,9 @@ export function TableView({
               aria-multiselectable="true"
               aria-label={name}
               onKeyDown={onKeyDown}
+              onKeyUp={(event) => {
+                if (event.key === "Escape") escaping.current = false;
+              }}
               data-selecting={range !== null || undefined}
             >
               <thead>
@@ -581,7 +595,21 @@ export function TableView({
         {range && (
           <div className="table-selection" data-testid="table-selection" ref={barRef}>
             <span>{sizeWords}</span>
-            <button type="button" className="button" onClick={copyRange}>
+            <button
+              type="button"
+              className="button"
+              onClick={copyRange}
+              onKeyDown={(event) => {
+                // Escape here ends the range, as in the table, with focus back on the active cell;
+                // the reader's own Escape waits for the next press.
+                if (event.key !== "Escape") return;
+                event.preventDefault();
+                event.stopPropagation();
+                escaping.current = true;
+                select(null);
+                moveTo(here);
+              }}
+            >
               Copy cells
             </button>
             {askCells && (

@@ -83,7 +83,8 @@ describe("deadlines", () => {
       h.call("input", { ...tab, generation, kind: "text", text: "x" }),
     );
     expect(value.error?.details?.reason).toBe("input_not_delivered");
-    expect(value.error?.message).toMatch(/not answered in time/);
+    // In a fixed sentence (#1737, 3): the command deadline ended it, well before the test's own.
+    expect(value.error?.message).toBe("the input was not delivered");
     expect(ms).toBeLessThan(1500);
   });
 });

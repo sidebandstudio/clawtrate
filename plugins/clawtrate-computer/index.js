@@ -41,7 +41,7 @@ import {
   profileSelector,
   toolString,
 } from "./lib/config.js";
-import { CdpError, TIMEOUTS, cdpTargets, openCdp } from "./lib/cdp.js";
+import { CdpError, TIMEOUTS, browserEndpoint, cdpTargets, openCdp } from "./lib/cdp.js";
 import { watchBrowser } from "./lib/watch.js";
 import {
   acceptUpgrade,
@@ -62,12 +62,12 @@ import {
 export const STATE_KEY = Symbol.for("clawtrate-computer.state.v3");
 export const STREAM_PATH = `/${PLUGIN_ID}/stream`;
 /** This release, as `clawtrate-computer.health` answers it; package.json carries the same. */
-export const VERSION = "0.2.0";
+export const VERSION = "0.2.1";
 /** The tabs remembered for one task, the newest kept. */
 export const MAX_TASK_TABS = 32;
 /** The tasks whose tabs are remembered, the most recently opened in kept. */
 export const MAX_TASKS = 256;
-/** A stream sends at most one frame in this long: ten a second. */
+/** A stream writes at most one frame in this long: ten a second. */
 export const FRAME_INTERVAL_MS = 100;
 /** How long a view ticket can be used. A late or unused ticket is harmless. */
 export const TICKET_TTL_MS = 60_000;
@@ -91,8 +91,10 @@ const NAVIGATION_EVENTS = new Set([
 const SETTLE_CAP_MS = 1000;
 const MAX_STREAMS = 64;
 const MAX_STREAMS_PER_CONNECTION = 8;
-/** Frames are dropped, not queued, while this much is still unsent to a viewer. */
+/** A frame is dropped, not queued, when it would leave more than this unsent to a viewer. */
 const STREAM_BUFFER_LIMIT = 4 * 1024 * 1024;
+/** The largest screencast frame kept, as the base64 Chromium sends: 2 MiB of JPEG. */
+export const MAX_FRAME_BASE64 = Math.ceil((2 * 1024 * 1024) / 3) * 4;
 const TARGET_ID = /^[A-Za-z0-9]{8,64}$/;
 const GENERATION = /^[0-9a-f]{32}$/;
 const COORDINATE_LIMIT = 100000;
@@ -176,10 +178,13 @@ export function newState() {
      */
     unfinishedDownloads: new Map(),
     /**
-     * agentId + sessionKey -> the targetIds the bot's `open` returned in that
-     * task, at most MAX_TASK_TABS each and MAX_TASKS in all, oldest first
+     * agentId + sessionKey -> targetId -> { sessionId, browser, at }: each tab the bot's `open`
+     * returned in that task, bound to the gateway's session id for the task and the browser's
+     * own id, at most MAX_TASK_TABS each and MAX_TASKS in all, oldest first
      */
     taskTabs: new Map(),
+    /** Counts each task tab recorded and each list read begun, so an order can be told. */
+    order: 0,
   };
 }
 
@@ -207,6 +212,18 @@ class RequestError extends Error {
     this.reason = reason;
   }
 }
+/**
+ * A message with every URL and host:port in it replaced by "<address>": what the plugin logs or
+ * throws names no debugger endpoint (#1737, 3).
+ */
+export const withoutAddresses = (text) =>
+  String(text)
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s,;)]+/gi, "<address>")
+    .replace(
+      /\[[0-9a-f:.]+\](?::\d+)?|\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b|\blocalhost(?::\d+)?\b/gi,
+      "<address>",
+    );
+
 const refuse = (code, reason, message) => {
   throw new RequestError(code, reason, message);
 };
@@ -268,7 +285,9 @@ export function createComputer(api, options = {}) {
   const env = options.env ?? process.env;
   const startProblems = browserConfigProblems(api.config, config, env);
   if (startProblems.length > 0) {
-    throw new Error(`${PLUGIN_ID}: the browser config does not match: ${startProblems.join("; ")}`);
+    throw new Error(
+      `${PLUGIN_ID}: the browser config does not match: ${startProblems.map(withoutAddresses).join("; ")}`,
+    );
   }
   const state = options.state ?? (globalThis[STATE_KEY] ??= newState());
   const timeouts = { ...TIMEOUTS, ...options.timeouts };
@@ -537,7 +556,8 @@ export function createComputer(api, options = {}) {
     if (stream.ticket) state.tickets.delete(stream.ticket);
     clearTimeout(stream.expiry);
     clearTimeout(stream.ticketExpiry);
-    clearTimeout(stream.ackTimer);
+    clearTimeout(stream.flushTimer);
+    stream.pending = null;
     for (const unbind of stream.unbind) unbind();
     stream.abort.abort(reason);
     stream.cdp?.close();
@@ -644,10 +664,13 @@ export function createComputer(api, options = {}) {
     const problems = browserConfigProblems(currentConfig(), config, env);
     if (problems.length > 0) {
       retireBot(bot, "browser-config-changed");
+      // The caller gets a fixed sentence and the reason code: which endpoint the gateway resolves
+      // is the owner's to read in the log, without its address (#1737, 3).
+      warn(`${bot.agentId}'s browser config no longer matches: ${withoutAddresses(problems[0])}`);
       refuse(
         "UNAVAILABLE",
         "browser_config_mismatch",
-        `the browser config changed: ${problems[0]}`,
+        "the gateway's browser config no longer matches this plugin's",
       );
     }
     return { auth, bot };
@@ -665,30 +688,68 @@ export function createComputer(api, options = {}) {
     return targetId;
   };
 
+  /** The browser's own id, from its debugger address: another after the browser is replaced. */
+  const browserIdOf = async (bot, signal) => {
+    const url = await browserEndpoint(bot, { ...net, signal });
+    return url.slice(url.lastIndexOf("/") + 1);
+  };
+
+  /**
+   * The bot's live tabs and its browser's id, read together; the task records of tabs the
+   * browser no longer lists, or of another browser, are retired (#1737, 1). Only records made
+   * before this read began are retired, so an `open` that lands meanwhile keeps its own.
+   */
+  async function readBrowser(bot, signal) {
+    const began = ++state.order;
+    const [tabs, browser] = await Promise.all([
+      cdpTargets(bot, { ...net, signal }),
+      browserIdOf(bot, signal),
+    ]);
+    reconcile(bot, tabs);
+    const live = new Set(tabs.map((tab) => tab.id));
+    for (const [key, records] of state.taskTabs) {
+      if (!key.startsWith(`${bot.agentId}\n`)) continue;
+      for (const [targetId, record] of records)
+        if (record.browser !== browser || (record.at < began && !live.has(targetId)))
+          records.delete(targetId);
+      if (records.size === 0) state.taskTabs.delete(key);
+    }
+    return { tabs, browser };
+  }
+
   async function liveTabs(bot, signal) {
     try {
-      const tabs = await cdpTargets(bot, { ...net, signal });
-      reconcile(bot, tabs);
-      return tabs;
+      return await readBrowser(bot, signal);
     } catch (error) {
       const reason = error instanceof CdpError ? error.reason : "browser_unavailable";
       return refuse("UNAVAILABLE", reason, "the bot's browser did not answer");
     }
   }
 
-  /** Whether the bot's `open` in this task returned the tab. */
-  const openedInTask = (bot, sessionKey, targetId) =>
-    state.taskTabs.get(taskKey(bot.agentId, sessionKey))?.has(targetId) === true;
+  /**
+   * Whether the bot's `open` returned the tab in this task: under the session id the gateway
+   * admits it with now, in this same browser (#1737, 1). A task key the gateway gave a new
+   * session, and a browser that was replaced, own nothing of what was recorded before.
+   */
+  const openedInTask = (bot, target, targetId, browser) => {
+    const record = state.taskTabs.get(taskKey(bot.agentId, target.sessionKey))?.get(targetId);
+    return (
+      record !== undefined &&
+      typeof target.sessionId === "string" &&
+      record.sessionId === target.sessionId &&
+      record.browser === browser
+    );
+  };
 
   /** Remember a tab the bot's `open` returned in a task, within the bounds. */
-  function rememberTaskTab(agentId, sessionKey, targetId) {
+  function rememberTaskTab(agentId, sessionKey, targetId, record) {
     const key = taskKey(agentId, sessionKey);
-    const tabs = state.taskTabs.get(key) ?? new Set();
+    const tabs = state.taskTabs.get(key) ?? new Map();
     // Kept in the order they were last opened in: the oldest go first.
     state.taskTabs.delete(key);
     tabs.delete(targetId);
-    tabs.add(targetId);
-    while (tabs.size > MAX_TASK_TABS) tabs.delete(tabs.values().next().value);
+    tabs.set(targetId, record);
+    while (tabs.size > MAX_TASK_TABS) tabs.delete(tabs.keys().next().value);
     state.taskTabs.set(key, tabs);
     while (state.taskTabs.size > MAX_TASKS) {
       state.taskTabs.delete(state.taskTabs.keys().next().value);
@@ -702,10 +763,11 @@ export function createComputer(api, options = {}) {
    * admin or a page opened), is not this task's.
    */
   async function admitTab(bot, auth, targetId, caller) {
-    const tab = (await liveTabs(bot, caller.signal)).find((t) => t.id === targetId);
+    const { tabs, browser } = await liveTabs(bot, caller.signal);
+    const tab = tabs.find((t) => t.id === targetId);
     if (!tab)
       refuse("FORBIDDEN", "tab_not_in_bots_browser", "the tab is not in this bot's browser");
-    if (!openedInTask(bot, auth.target.sessionKey, targetId))
+    if (!openedInTask(bot, auth.target, targetId, browser))
       refuse("FORBIDDEN", "tab_not_in_task", "the tab was not opened in this task");
     return tab;
   }
@@ -794,8 +856,9 @@ export function createComputer(api, options = {}) {
     const caller = callerOf(opts);
     const { auth, bot } = admitBot(opts);
     let tabs;
+    let browser;
     try {
-      tabs = await cdpTargets(bot, { ...net, signal: caller.signal });
+      ({ tabs, browser } = await readBrowser(bot, caller.signal));
     } catch (error) {
       if (!stillCurrent(caller, auth)) accessEnded();
       // An empty list says only that there is nothing to show.
@@ -808,7 +871,6 @@ export function createComputer(api, options = {}) {
       });
       return;
     }
-    reconcile(bot, tabs);
     // Nothing about the tabs is said once the caller's access has ended.
     if (!stillCurrent(caller, auth)) accessEnded();
     opts.respond(true, {
@@ -817,7 +879,7 @@ export function createComputer(api, options = {}) {
       browser: "running",
       // Only this task's: the tabs the bot opened in it that its browser still lists.
       tabs: tabs
-        .filter((tab) => openedInTask(bot, auth.target.sessionKey, tab.id))
+        .filter((tab) => openedInTask(bot, auth.target, tab.id, browser))
         .map((tab) => {
           const lease = state.leases.get(leaseKey(bot.profile, tab.id));
           return {
@@ -850,6 +912,8 @@ export function createComputer(api, options = {}) {
       registration,
       bot,
       targetId,
+      // The task the view was opened in, as the gateway admitted it: checked again at the attach.
+      target: { sessionKey: auth.target.sessionKey, sessionId: auth.target.sessionId },
       connId: caller.connId,
       retained: retainOf(auth),
       abort: new AbortController(),
@@ -1143,18 +1207,14 @@ export function createComputer(api, options = {}) {
           await lease.cdp.send(name, args, { signal: lease.abort.signal });
         }
       });
-    } catch (error) {
+    } catch {
       // However the input ended (refused, failed, or its reply never came),
       // a lease whose caller has lost access is ended, not kept.
       if (!accessHolds()) {
         await endLease(lease, "revoked", "access-revoked");
         accessEnded();
       }
-      refuse(
-        "UNAVAILABLE",
-        "input_not_delivered",
-        `input not delivered: ${error?.message ?? error}`,
-      );
+      refuse("UNAVAILABLE", "input_not_delivered", "the input was not delivered");
     }
     // The last reply waited too: nothing is confirmed, and the lease is not
     // extended, unless the lease and the caller's access still hold now.
@@ -1198,6 +1258,20 @@ export function createComputer(api, options = {}) {
       try {
         stream.retained.assertCurrent();
       } catch {
+        endStream(stream, 4006, "authority_revoked");
+        refuseUpgrade(socket, 401, "Unauthorized");
+        return true;
+      }
+      // The tab is still this task's, in this browser, when the ticket attaches (#1737, 1).
+      let browser;
+      try {
+        browser = await browserIdOf(stream.bot, stream.abort.signal);
+      } catch {
+        endStream(stream, 1011, "browser_unavailable");
+        refuseUpgrade(socket, 401, "Unauthorized");
+        return true;
+      }
+      if (stream.ended || !openedInTask(stream.bot, stream.target, stream.targetId, browser)) {
         endStream(stream, 4006, "authority_revoked");
         refuseUpgrade(socket, 401, "Unauthorized");
         return true;
@@ -1257,38 +1331,58 @@ export function createComputer(api, options = {}) {
       socket.write(
         textFrame({ type: "ready", targetId: stream.targetId, url, title: cdp.target.title }),
       );
+      /**
+       * Write the newest frame, once the interval since the last write has passed (#1737, 4),
+       * and only when the viewer's backlog with this frame in it stays within the limit (5).
+       */
+      const flushFrame = () => {
+        if (stream.ended || !stream.pending || stream.flushTimer) return;
+        const wait = (stream.lastWrite ?? -Infinity) + frameIntervalMs - Date.now();
+        if (wait > 0) {
+          stream.flushTimer = unref(
+            setTimeout(() => {
+              stream.flushTimer = null;
+              flushFrame();
+            }, wait),
+          );
+          return;
+        }
+        const { data, metadata } = stream.pending;
+        stream.pending = null;
+        if (!current() || socket.destroyed) return;
+        const jpeg = Buffer.from(data, "base64");
+        // The built-in screencast's layout, so one decoder serves both:
+        // a 4-byte big-endian header length, the JSON header, the JPEG.
+        const header = Buffer.from(
+          JSON.stringify({
+            url,
+            cssWidth: metadata.deviceWidth,
+            cssHeight: metadata.deviceHeight,
+            scrollX: metadata.scrollOffsetX,
+            scrollY: metadata.scrollOffsetY,
+            ts: metadata.timestamp,
+          }),
+        );
+        const length = Buffer.alloc(4);
+        length.writeUInt32BE(header.length, 0);
+        const out = binaryFrame(Buffer.concat([length, header, jpeg]));
+        if (socket.writableLength + out.length > STREAM_BUFFER_LIMIT) return;
+        stream.lastWrite = Date.now();
+        socket.write(out);
+      };
       cdp.on((message) => {
         if (stream.ended) return;
         if (message.method === "Page.screencastFrame") {
           const { data, metadata = {}, sessionId } = message.params ?? {};
           if (!current()) return;
-          // Chromium sends the next frame only once this one is acknowledged, so an
-          // acknowledgement held back for the interval keeps a page that repaints without
-          // pause to ten frames a second.
-          clearTimeout(stream.ackTimer);
-          stream.ackTimer = unref(
-            setTimeout(() => {
-              if (!stream.ended)
-                void cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
-            }, frameIntervalMs),
-          );
-          if (typeof data !== "string" || socket.destroyed) return;
-          if (socket.writableLength > STREAM_BUFFER_LIMIT) return;
-          // The built-in screencast's layout, so one decoder serves both:
-          // a 4-byte big-endian header length, the JSON header, the JPEG.
-          const header = Buffer.from(
-            JSON.stringify({
-              url,
-              cssWidth: metadata.deviceWidth,
-              cssHeight: metadata.deviceHeight,
-              scrollX: metadata.scrollOffsetX,
-              scrollY: metadata.scrollOffsetY,
-              ts: metadata.timestamp,
-            }),
-          );
-          const length = Buffer.alloc(4);
-          length.writeUInt32BE(header.length, 0);
-          socket.write(binaryFrame(Buffer.concat([length, header, Buffer.from(data, "base64")])));
+          // Every frame is acknowledged at once, one dropped too: Chromium keeps up to three in
+          // flight and sends no more until they are (#1737, 4).
+          void cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
+          // Bounded before anything is decoded (#1737, 5).
+          if (typeof data !== "string" || data.length > MAX_FRAME_BASE64) return;
+          // Only the newest frame waits for its turn: one write at most every interval.
+          stream.pending = { data, metadata };
+          flushFrame();
         } else if (message.method === "Page.frameNavigated" && !message.params?.frame?.parentId) {
           if (!current()) return;
           url = String(message.params?.frame?.url ?? "").slice(0, 2048);
@@ -1515,17 +1609,27 @@ export function createComputer(api, options = {}) {
         // The tab an `open` of this call opened is its task's. Only a call the pin let
         // through (it has a record), that succeeded, and whose task is named; the tab is
         // listed only while the bot's own browser lists it too.
-        // Compared as the gateway gives it, against the session it admits for a method.
+        // Compared as the gateway gives them, against the session it admits for a method: its
+        // key and its id, so a task key given to a new session owns nothing of the old one's.
         const sessionKey = typeof ctx?.sessionKey === "string" ? ctx.sessionKey : "";
+        const sessionId = typeof ctx?.sessionId === "string" ? ctx.sessionId : "";
         const targetId = event.result?.details?.targetId;
         if (
+          bot &&
           toolString(event.params?.action) === "open" &&
           !event.error &&
           sessionKey &&
+          sessionId &&
           typeof targetId === "string" &&
           TARGET_ID.test(targetId)
         ) {
-          rememberTaskTab(record.agentId, sessionKey, targetId);
+          // Bound to this browser, by its own id: a replaced browser's reused id owns nothing.
+          const at = ++state.order;
+          return browserIdOf(bot).then(
+            (browser) =>
+              rememberTaskTab(record.agentId, sessionKey, targetId, { sessionId, browser, at }),
+            () => {},
+          );
         }
       }
     },
@@ -1580,7 +1684,8 @@ export default {
     const problem = developmentInstanceProblem();
     if (problem) {
       const say = api.logger?.info?.bind(api.logger) ?? console.info;
-      say(`clawtrate-computer: watching only, taking control is off here: ${problem}`);
+      // A fixed line: the reason names this machine's folders (#1737, 3).
+      say("clawtrate-computer: watching only; taking control is on development instances alone");
     }
     createComputer(api, { control: problem === null });
   },

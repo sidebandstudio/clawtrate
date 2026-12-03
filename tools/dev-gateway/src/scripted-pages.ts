@@ -68,6 +68,22 @@ const welcomePage = () => `<!doctype html>
 <body><h1>Welcome to the scripted library</h1><p>This page is served by the development gateway's scripted side.</p></body></html>
 `;
 
+/** A page that repaints on every animation frame, for as long as it is open (#1737, 4). */
+export const BUSY_TITLE = "Scripted busy page";
+const busyPage = () => `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>${BUSY_TITLE}</title></head>
+<body><h1 id="n">0</h1><script>
+  let n = 0;
+  const paint = () => {
+    n += 1;
+    document.body.style.background = "hsl(" + (n % 360) + ", 60%, 70%)";
+    document.getElementById("n").textContent = String(n);
+    requestAnimationFrame(paint);
+  };
+  requestAnimationFrame(paint);
+</script></body></html>
+`;
+
 /** The cookie the account's sign-in sets: kept by the browser profile that signed in (F-275). */
 export const ACCOUNT_COOKIE = "scripted-account=signed-in";
 export const SIGNED_IN_TITLE = "Scripted account: signed in";
@@ -212,6 +228,10 @@ export function startScriptedPages(options: { port: number; log?: (line: string)
           }
         }, SLOW_DOWNLOAD_MS / 16);
         req.socket.once("close", () => clearInterval(timer));
+        return;
+      }
+      if (req.method === "GET" && url.pathname === `${PAGES_PREFIX}busy`) {
+        send(res, 200, "text/html; charset=utf-8", busyPage());
         return;
       }
       if (req.method === "GET" && url.pathname === `${PAGES_PREFIX}account/sign-in`) {

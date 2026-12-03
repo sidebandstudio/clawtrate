@@ -352,7 +352,8 @@ describe("the take's watch is set up only while the caller's access holds", () =
     access.revoked = true;
     expect(ended(await take)).toEqual([false, "FORBIDDEN", "session_access_ended"]);
     expect(h.browser.sent().map((e) => e.method)).toEqual([]);
-    expect(h.browser.fetches.some((f) => f.url.endsWith("/json/version"))).toBe(false);
+    // Admission reads the browser's own id (#1737, 1); the watch never connects to the browser.
+    expect(h.browser.sockets.some((s) => s.url.includes("/devtools/browser/"))).toBe(false);
     expect(h.state.leases.size).toBe(0);
     await h.stop();
   });

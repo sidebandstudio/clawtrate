@@ -465,6 +465,69 @@ test.describe("table copy cells behaviour", () => {
     await expect(selected(page)).toHaveCount(0);
   });
 
+  test("F-636: Escape on Copy cells clears the range with focus back on its cell, and the next Escape is the reader's, beside the conversation and in the whole window", async ({
+    page,
+  }) => {
+    const copyCells = () => pill(page).getByRole("button", { name: "Copy cells" });
+    const focusShows = () => cell(page, 1, 1).evaluate((each) => each.matches(":focus-visible"));
+    for (const whole of [false, true]) {
+      await open(page);
+      await show(page, "trail-log.csv");
+      if (whole) {
+        await reader(page).getByRole("button", { name: "Show in the whole window" }).click();
+        await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
+      }
+      await drag(page, [1, 1], [3, 2]);
+      await expect(cell(page, 1, 1)).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(copyCells()).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(selected(page)).toHaveCount(0);
+      await expect(pill(page)).toHaveCount(0);
+      await expect(cell(page, 1, 1)).toBeFocused();
+      expect(await focusShows()).toBe(true);
+      await expect(grid(page).locator('[tabindex="0"]')).toHaveCount(1);
+      await expect(reader(page)).toBeVisible();
+      if (whole) await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
+      // Nothing left to clear: the reader's Escape, the window given back first, else Back.
+      await page.keyboard.press("Escape");
+      if (whole) {
+        await expect(page.locator(".shell")).not.toHaveAttribute("data-wide", "true");
+        await expect(reader(page)).toBeVisible();
+      } else {
+        await expect(reader(page)).toHaveCount(0);
+      }
+    }
+  });
+
+  test("F-636: Cmd or Ctrl+C in the table copies only a range, and outside the table the copy is the page's own", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "trail-log.csv");
+    // Every row's leg holds an L, so the filter keeps them all, in the file's order.
+    await filter(page).fill("L");
+    await drag(page, [1, 1], [3, 2]);
+    await page.evaluate(() => navigator.clipboard.writeText("sentinel"));
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Escape");
+    await expect(cell(page, 1, 1)).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+C");
+    expect(await clipboard(page)).toBe("sentinel");
+    await page.keyboard.press("Shift+ArrowDown");
+    await page.keyboard.press("ControlOrMeta+C");
+    // Windows' clipboard gives the line breaks back as CRLF.
+    expect((await clipboard(page)).replace(/\r\n/g, "\n")).toBe(
+      `${fileRows[1]![1]}\n${fileRows[2]![1]}`,
+    );
+    // With the range still selected, the filter's own text copies as the browser copies it.
+    await filter(page).focus();
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.press("ControlOrMeta+C");
+    expect(await clipboard(page)).toBe("L");
+    await expect(pill(page)).toContainText("2 rows, 1 column");
+  });
+
   test("F-636: a heading press sorts and selects nothing, and a range does not outlive a new order", async ({
     page,
   }) => {
@@ -612,6 +675,91 @@ test.describe("table copy cells behaviour", () => {
     expect(menu!.x).toBeGreaterThanOrEqual(0);
   });
 });
+
+// Escape held down: its first keydown clears the range, the repeats that follow on the cell go no
+// further, and only a fresh press once it is let go is the reader's: Back, the window given back,
+// or the phone's drawer closed.
+const HELD = [
+  { place: "on Copy cells beside the conversation", size: WIDE, whole: false, bar: true },
+  { place: "on Copy cells in the whole window", size: WIDE, whole: true, bar: true },
+  { place: "on Copy cells in the phone drawer", size: PHONE, whole: false, bar: true },
+  { place: "in the table beside the conversation", size: WIDE, whole: false, bar: false },
+];
+
+for (const { place, size, whole, bar } of HELD) {
+  test.describe(`table copy cells Escape held ${place}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test(`F-636: Escape held ${place} only clears the range, and the reader's Escape waits for a fresh press`, async ({
+      page,
+    }) => {
+      await open(page);
+      await show(page, "trail-log.csv");
+      if (whole) {
+        await reader(page).getByRole("button", { name: "Show in the whole window" }).click();
+        await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
+      }
+      await drag(page, [1, 1], [3, 2]);
+      await expect(cell(page, 1, 1)).toBeFocused();
+      if (bar) {
+        await page.keyboard.press("Tab");
+        await expect(pill(page).getByRole("button", { name: "Copy cells" })).toBeFocused();
+      }
+      // Each Escape keydown the page gets: a press or a repeat, and where it lands.
+      await page.evaluate(() => {
+        const seen: string[] = [];
+        Object.assign(window, { escapes: seen });
+        window.addEventListener(
+          "keydown",
+          (event) => {
+            if (event.key !== "Escape") return;
+            const at = event.target as HTMLElement;
+            const where = at.dataset.cell ?? (at === document.body ? "body" : at.textContent);
+            seen.push(`${event.repeat ? "repeat" : "press"} ${where}`);
+          },
+          true,
+        );
+      });
+      const escapes = () =>
+        page.evaluate(() => (window as unknown as { escapes: string[] }).escapes);
+      const focusShows = () => cell(page, 1, 1).evaluate((each) => each.matches(":focus-visible"));
+      const cleared = async () => {
+        await expect(selected(page)).toHaveCount(0);
+        await expect(pill(page)).toHaveCount(0);
+        await expect(cell(page, 1, 1)).toBeFocused();
+        expect(await focusShows()).toBe(true);
+        await expect(grid(page).locator('[tabindex="0"]')).toHaveCount(1);
+        await expect(reader(page)).toBeVisible();
+        await expect(page.locator(".shell")).toHaveAttribute("data-panel", "open");
+        if (whole) await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
+      };
+      // One press held: Playwright sends each later keydown of a key still down as a repeat.
+      for (let each = 0; each < 4; each += 1) await page.keyboard.down("Escape");
+      expect(await escapes()).toEqual([
+        `press ${bar ? "Copy cells" : "1:1"}`,
+        "repeat 1:1",
+        "repeat 1:1",
+        "repeat 1:1",
+      ]);
+      await settle(page);
+      await cleared();
+      await page.keyboard.up("Escape");
+      await settle(page);
+      await cleared();
+      // A fresh press, with nothing left to clear, is the reader's.
+      await page.keyboard.press("Escape");
+      if (whole) {
+        await expect(page.locator(".shell")).not.toHaveAttribute("data-wide", "true");
+        await expect(reader(page)).toBeVisible();
+      } else if (size.phone) {
+        await expect(page.locator(".shell")).toHaveAttribute("data-panel", "closed");
+      } else {
+        await expect(reader(page)).toHaveCount(0);
+        await expect(page.locator(".shell")).toHaveAttribute("data-panel", "open");
+      }
+    });
+  });
+}
 
 test.describe("ask about cells behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
