@@ -16,7 +16,7 @@ import {
 import { MAX_HISTORY_BLOCKS } from "../src/state-bounds.ts";
 import type { ClawtrateClient } from "../src/client.ts";
 import { grantingGateway, KEY, openTask } from "./client-harness.ts";
-import { deferred, GatewayError, until } from "./fake-gateway.ts";
+import { deferred, GatewayError, sleep, until } from "./fake-gateway.ts";
 
 type Row = Record<string, unknown>;
 
@@ -368,7 +368,7 @@ describe("a conversation read from a page that begins inside a run (#1670)", () 
     );
     opened.client.closeSession(KEY);
     held.resolve({ messages: rows.slice(0, 20) });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await sleep(50);
     expect(opened.client.state.transcripts[KEY]).toBeUndefined();
   });
 
