@@ -796,7 +796,7 @@ describe("moving bots on Home", () => {
       rev: 1,
     };
     changedElsewhere(made, remote);
-    await settle(() => where(drawn).pinned.includes("pip"));
+    await settle(() => made.client.state.sidebar?.prefs?.pins.includes("pip") === true);
     await press(one(drawn, "order-done"));
     await settle(() => has(drawn, "task-notice-text"));
     expect(textOf(one(drawn, "task-notice-text"))).toContain(W.changed);

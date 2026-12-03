@@ -2665,6 +2665,26 @@ describe("the iOS app", () => {
       await annotate(line, "notice");
       return { first: `${a.x},${a.y}`, second: `${b.x},${b.y}` };
     };
+    const editorShot = async (name: string) => {
+      const box = (await layout()).get("order-editor")?.[0];
+      expect(box, "editor bounds").toBeDefined();
+      try {
+        for (const [scheme, palette] of [
+          ["light", LIGHT],
+          ["dark", DARK],
+        ] as const) {
+          simctlOnce(["ui", env.device, "appearance", scheme]);
+          await until(
+            `the editor's ${scheme} background`,
+            async () =>
+              near(screen(box!.x2)(box!.x2 / 2, box!.y2 - 55), rgb(palette.bg)) || undefined,
+          );
+          await shoot(name, scheme);
+        }
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    };
     await keep(seeded, before);
     try {
       await pairWritingPhone(front.url);
@@ -2682,14 +2702,14 @@ describe("the iOS app", () => {
         tap("Edit order"),
         waitFor({ id: "order-handle-pip" }),
       ]);
-      await shoot("order-edit-before");
+      await editorShot("order-edit-before");
       const handles = await positions("Handles before", "order-handle", "pip", "marlow");
       // Both endpoints come from the actual handles in the iOS accessibility tree, in points.
       await steps("handle-drag", [
         { swipe: { start: handles.second, end: handles.first, duration: 650 } },
       ]);
       await positions("Handles after dragging", "order-handle", "marlow", "pip");
-      await shoot("order-edit-after");
+      await editorShot("order-edit-after");
       expect(await read()).toEqual(seeded);
       // Another device hides the gateway's own bot while the draft is open.
       const concurrent = { ...seeded, hidden: ["main"], rev: seeded.rev + 1 };

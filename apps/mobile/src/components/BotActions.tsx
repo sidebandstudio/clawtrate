@@ -50,7 +50,7 @@ import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
 import { useTheme } from "../theme/index.ts";
 import type { SwipeAction } from "./SwipeRow.tsx";
-import { BotOrderSheet, type OrderGroup } from "./BotOrderSheet.tsx";
+import { BotOrderEditor, type OrderGroup } from "./BotOrderEditor.tsx";
 import { BotSectionSheet, type SectionChoice } from "./BotSectionSheet.tsx";
 import { HOLD_MS, TaskNotice, type HeldRow } from "./TaskActions.tsx";
 
@@ -427,8 +427,8 @@ export function useBotActions({
     /** The arrangement Home shows, with the changes on their way. */
     arrangement,
     sort: writes && place.editable ? sort : null,
-    orderSheet: editing && (
-      <BotOrderSheet
+    orderEditor: editing && (
+      <BotOrderEditor
         groups={editing.groups}
         local={!editing.offer.synced}
         onCancel={() => setEditing(null)}

@@ -298,6 +298,7 @@ export function Home({
   // No bots: loading, a failed read (never "No bots" then), or a gateway that has none.
   const note = listNote(state.bots.length, state.discovery);
   const newBot = !!onNewBot && canWrite(state.connection);
+  if (actions.orderEditor) return actions.orderEditor;
   return (
     <SafeAreaView edges={["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
       {vertical && (
@@ -462,7 +463,6 @@ export function Home({
           </Txt>
         )}
       </ScrollView>
-      {actions.orderSheet}
       {actions.sectionSheet}
     </SafeAreaView>
   );
