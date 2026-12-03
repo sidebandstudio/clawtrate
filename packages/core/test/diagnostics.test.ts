@@ -1,4 +1,4 @@
-// Get help with no model (#1649, F-641): the checks of the connection, a restart or pairing,
+// Get help with no model (#1649, F-653): the checks of the connection, a restart or pairing,
 // which gateway answered, its version and, on desktop, this computer; and the one repair,
 // reconnecting on the route already chosen and reading again. Nothing reaches a provider.
 
@@ -75,8 +75,8 @@ const look = (patch: Partial<SetupLook>): SetupLook => ({
 });
 const setup = (patch: Partial<SetupState>): SetupState => ({ ...initialSetupState, ...patch });
 
-describe("F-641: each check's sentence", () => {
-  it("F-641: the connection: answered, open but silent, refused, unreachable, and nothing chosen", () => {
+describe("F-653: each check's sentence", () => {
+  it("F-653: the connection: answered, open but silent, refused, unreachable, and nothing chosen", () => {
     expect(line({}, "connection")).toMatchObject({ outcome: "ok", line: "Your gateway answered." });
     expect(line({ read: { kind: "no-answer" } }, "connection")).toMatchObject({
       outcome: "problem",
@@ -102,7 +102,7 @@ describe("F-641: each check's sentence", () => {
     ).toBe("This device hasn't been given a gateway to reach yet.");
   });
 
-  it("F-641: a restart or a pairing: announced, late, approval needed, another protocol, nothing waiting", () => {
+  it("F-653: a restart or a pairing: announced, late, approval needed, another protocol, nothing waiting", () => {
     const down = { status: "reconnecting" as const };
     expect(
       line({ connection: connection({ ...down, restart: "restarting" }) }, "restart"),
@@ -140,7 +140,7 @@ describe("F-641: each check's sentence", () => {
     expect(line({ connection: connection(down) }, "restart").outcome).toBe("unknown");
   });
 
-  it("F-641: which gateway answered: the one asked about, another, or can't tell", () => {
+  it("F-653: which gateway answered: the one asked about, another, or can't tell", () => {
     expect(line({}, "gateway")).toMatchObject({
       outcome: "ok",
       line: "This is the gateway you asked about.",
@@ -157,7 +157,7 @@ describe("F-641: each check's sentence", () => {
     expect(line({ origin: { gatewayId: null, target: 1 } }, "gateway").outcome).toBe("unknown");
   });
 
-  it("F-641: the version: checked with, not checked with, unreadable", () => {
+  it("F-653: the version: checked with, not checked with, unreadable", () => {
     for (const version of CHECKED_OPENCLAW_VERSIONS)
       expect(
         line({ connection: connection({ serverVersion: version }) }, "version").line,
@@ -178,7 +178,7 @@ describe("F-641: each check's sentence", () => {
     );
   });
 
-  it("F-641: this computer, from the host's last look: running, stopped, not installed, can't tell, no look yet", () => {
+  it("F-653: this computer, from the host's last look: running, stopped, not installed, can't tell, no look yet", () => {
     const service = (state: SetupState) => line({ setup: state }, "local-service").line;
     expect(service(setup({ look: look({}) }))).toBe("OpenClaw is running on this computer.");
     expect(service(setup({ look: look({ outcome: "stopped" }) }))).toBe(
@@ -193,7 +193,7 @@ describe("F-641: each check's sentence", () => {
     expect(service(setup({}))).toBe("Clawtrate hasn't looked for OpenClaw on this computer yet.");
   });
 
-  it("F-641: this computer's setup: Clawtrate's own, another, still running, stopped before it finished, unproved", () => {
+  it("F-653: this computer's setup: Clawtrate's own, another, still running, stopped before it finished, unproved", () => {
     const install = (state: SetupState) => line({ setup: state }, "local-install").line;
     expect(install(setup({ look: look({}) }))).toBe("OpenClaw is set up here.");
     expect(install(setup({ look: look({ profile: "default" }) }))).toBe(
@@ -233,7 +233,7 @@ describe("F-641: each check's sentence", () => {
     ).toBe("Clawtrate couldn't prove this install was its own.");
   });
 
-  it("F-641: the checks of this computer only where the host looks at it", () => {
+  it("F-653: the checks of this computer only where the host looks at it", () => {
     expect(helpChecks(input()).map((each) => each.id)).toEqual([
       "connection",
       "restart",
@@ -244,8 +244,8 @@ describe("F-641: each check's sentence", () => {
   });
 });
 
-describe("F-641: what the gateway said is data", () => {
-  it("F-641: a forged error with a secret: no line carries it, and its words behind the button have the secret, the token and the home folder taken out", () => {
+describe("F-653: what the gateway said is data", () => {
+  it("F-653: a forged error with a secret: no line carries it, and its words behind the button have the secret, the token and the home folder taken out", () => {
     const down = connection({
       status: "error",
       error: { code: "AUTH_TOKEN_MISMATCH", message: FORGED, hint: null },
@@ -262,7 +262,7 @@ describe("F-641: what the gateway said is data", () => {
     expect(words).toContain("~/.openclaw");
   });
 
-  it("F-641: the scrubber takes out held credentials, key prefixes, assignments, long runs and sign-in parts of addresses, and folds controls", () => {
+  it("F-653: the scrubber takes out held credentials, key prefixes, assignments, long runs and sign-in parts of addresses, and folds controls", () => {
     expect(gatewayWords(`held abcdefgh1234 here`, ["abcdefgh1234"])).toBe("held [removed] here");
     expect(gatewayWords("api_key: AIzaSyD-abcdef123")).not.toContain("AIza");
     expect(gatewayWords("password=hunter2!")).toBe("password=[removed]");
@@ -274,13 +274,13 @@ describe("F-641: what the gateway said is data", () => {
   });
 });
 
-describe("F-641: through the client", () => {
+describe("F-653: through the client", () => {
   const provider = (gateway: { requests: Array<{ method: string }> }) =>
     gateway.requests.filter((each) => PROVIDER_OR_WRITE.includes(each.method));
   const identityReads = (gateway: { calls: (m: string) => unknown[] }) =>
     gateway.calls("gateway.identity.get").length;
 
-  it("F-641: a saved route that is down: Help says it can't reach the gateway and sends nothing; the repair reconnects on that route, and is restored only once the read works", async () => {
+  it("F-653: a saved route that is down: Help says it can't reach the gateway and sends nothing; the repair reconnects on that route, and is restored only once the read works", async () => {
     const { client, gateway } = await openTask();
     const urls = () => gateway.sockets.map((each) => each.url);
     gateway.refuseConnections = true;
@@ -307,7 +307,7 @@ describe("F-641: through the client", () => {
     client.stop();
   });
 
-  it("F-641: a wrong gateway answering at the same address: said, and a repair isn't counted as restored", async () => {
+  it("F-653: a wrong gateway answering at the same address: said, and a repair isn't counted as restored", async () => {
     const { client, gateway } = await openTask();
     await until(() => client.state.connection.gatewayId === "gateway-test");
     await client.checkHelp();
@@ -325,7 +325,7 @@ describe("F-641: through the client", () => {
     client.stop();
   });
 
-  it("F-641: an announced restart reads as OpenClaw restarting", async () => {
+  it("F-653: an announced restart reads as OpenClaw restarting", async () => {
     const { client, gateway } = await openTask();
     gateway.emit("shutdown", { reason: "gateway restarting", restartExpectedMs: 1500 });
     gateway.refuseConnections = true;
@@ -342,7 +342,7 @@ describe("F-641: through the client", () => {
     client.stop();
   });
 
-  it("F-641: a read that times out after the greeting: said, never sent twice while on its way, and the repair opens the same route again and reads once more", async () => {
+  it("F-653: a read that times out after the greeting: said, never sent twice while on its way, and the repair opens the same route again and reads once more", async () => {
     const { client, gateway } = await openTask();
     const hang = deferred<unknown>();
     gateway.handlers["gateway.identity.get"] = () => hang.promise;
@@ -370,7 +370,7 @@ describe("F-641: through the client", () => {
     client.stop();
   });
 
-  it("F-641: a forged error from the gateway's own refusal of the greeting never reaches a line, and its secret isn't kept", async () => {
+  it("F-653: a forged error from the gateway's own refusal of the greeting never reaches a line, and its secret isn't kept", async () => {
     const { client, gateway } = await openTask();
     gateway.connectReply = () => ({
       ok: false,
@@ -388,7 +388,7 @@ describe("F-641: through the client", () => {
     client.stop();
   });
 
-  it("F-641: closing Help drops it, and a check still on its way doesn't open it again", async () => {
+  it("F-653: closing Help drops it, and a check still on its way doesn't open it again", async () => {
     const { client, gateway } = await openTask();
     const hold = deferred<unknown>();
     gateway.handlers["gateway.identity.get"] = () => hold.promise;

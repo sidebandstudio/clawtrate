@@ -1,4 +1,4 @@
-// Get help with no model (#1649, docs/parity.md F-641), in the fixture mode: the panel the gateway
+// Get help with no model (#1649, docs/parity.md F-653), in the fixture mode: the panel the gateway
 // menu opens over a dead connection, over a restart the gateway announced, and with everything
 // answering. Each check is one line; its reason is behind its "i". Dark first, at 1440 and phone
 // width. Every name and address here is made up.
@@ -33,7 +33,7 @@ for (const theme of [...THEMES].reverse()) {
       test.use(contextFor(size, theme));
 
       for (const state of STATES) {
-        test(`F-641: Get help with the gateway ${state.name}`, async ({ page }) => {
+        test(`F-653: Get help with the gateway ${state.name}`, async ({ page }) => {
           await openFixture(page, state.scene, theme);
           const panel = await openHelp(page);
           await expect(panel.getByTestId("help-connection")).toContainText(state.first);
@@ -55,7 +55,7 @@ for (const theme of [...THEMES].reverse()) {
 test.describe("behaviour", () => {
   test.use(contextFor(SIZES[0]!, "dark"));
 
-  test("F-641: the reason is behind the information button, and the repair sends only the reconnect", async ({
+  test("F-653: the reason is behind the information button, and the repair sends only the reconnect", async ({
     page,
   }) => {
     await openFixture(page, "scene=offline-down", "dark");

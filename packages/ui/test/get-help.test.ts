@@ -1,4 +1,4 @@
-// Get help's panel (#1649, F-641): one fixed line per check, its reason, source and the gateway's
+// Get help's panel (#1649, F-653): one fixed line per check, its reason, source and the gateway's
 // words behind its "i" only; the repair offered only while the connection or a restart isn't
 // fine; and "Get help" beside a connection failure's Try again.
 import {
@@ -58,8 +58,8 @@ function render(element: ReturnType<typeof createElement>, help: HelpState | nul
   return renderToStaticMarkup(createElement(BridgeProvider, { bridge, children: element }));
 }
 
-describe("F-641: the Get help panel", () => {
-  it("F-641: each check is one line, and its reason, its source and the gateway's words are behind its information button only", () => {
+describe("F-653: the Get help panel", () => {
+  it("F-653: each check is one line, and its reason, its source and the gateway's words are behind its information button only", () => {
     const html = render(createElement(HelpSheet, { onClose: () => {} }), helpFor(down, false));
     expect(html).toContain("This device can&#x27;t reach your gateway.");
     expect(html).toContain("About This device can&#x27;t reach your gateway.");
@@ -76,7 +76,7 @@ describe("F-641: the Get help panel", () => {
     expect(html).toContain("They use no bot and no account, and send nothing anywhere else.");
   });
 
-  it("F-641: the repair is offered while the connection isn't fine, and not once everything answers", () => {
+  it("F-653: the repair is offered while the connection isn't fine, and not once everything answers", () => {
     expect(repairOffered(helpFor(down, false))).toBe(true);
     expect(repairOffered(helpFor(up, false))).toBe(true);
     expect(repairOffered(helpFor(up, true))).toBe(false);
@@ -90,7 +90,7 @@ describe("F-641: the Get help panel", () => {
     expect(fine).toContain("Check again");
   });
 
-  it("F-641: what the panel says while it checks, reconnects and after a repair", () => {
+  it("F-653: what the panel says while it checks, reconnects and after a repair", () => {
     const says = (help: HelpState | null) =>
       /data-testid="help-status">(.*?)<\/p>/.exec(
         render(createElement(HelpSheet, { onClose: () => {} }), help),
@@ -108,7 +108,7 @@ describe("F-641: the Get help panel", () => {
     );
   });
 
-  it("F-641: a connection failure offers Get help beside Try again, where the app offers Help", () => {
+  it("F-653: a connection failure offers Get help beside Try again, where the app offers Help", () => {
     const screen = createElement(ConnectScreen, {
       info,
       setup: undefined,

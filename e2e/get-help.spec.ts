@@ -1,4 +1,4 @@
-// Get help with no model (#1649, docs/parity.md F-641), against a development gateway of this
+// Get help with no model (#1649, docs/parity.md F-653), against a development gateway of this
 // spec's own: a paired client, the gateway stopped under it, Get help saying it can't reach the
 // gateway; the gateway started again, the repair reconnecting on the route already chosen and the
 // read working on the same gateway. Every request the client sends is counted: none reaches a
@@ -97,7 +97,7 @@ test.afterAll(async () => {
   expect(problems).toEqual([]);
 });
 
-test("F-641: with the gateway answering, Get help says so, and its only read is the gateway's identity", async () => {
+test("F-653: with the gateway answering, Get help says so, and its only read is the gateway's identity", async () => {
   sent.length = 0;
   await client!.checkHelp();
   expect(line("connection")?.line).toBe("Your gateway answered.");
@@ -106,7 +106,7 @@ test("F-641: with the gateway answering, Get help says so, and its only read is 
   expect(sent).toEqual(["gateway.identity.get"]);
 });
 
-test("F-641: the gateway stopped: Get help says this device can't reach it, sending nothing; started again, the repair reconnects and the read works", async () => {
+test("F-653: the gateway stopped: Get help says this device can't reach it, sending nothing; started again, the repair reconnects and the read works", async () => {
   test.setTimeout(300_000);
   const origin = client!.state.connection.gatewayId;
   devGateway(HELP, "stop");

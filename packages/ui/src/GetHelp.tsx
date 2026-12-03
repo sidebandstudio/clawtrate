@@ -1,4 +1,4 @@
-// Get help with no model (#1649, F-641): one press from a connection or setup failure, or from
+// Get help with no model (#1649, F-653): one press from a connection or setup failure, or from
 // the gateway menu, to checks that need no bot and no account. Each check is one line of fixed
 // words; its reason, where it came from and what the gateway said are behind its "i". The one
 // repair reconnects on the route already chosen and reads again. Nothing here reaches a provider.
