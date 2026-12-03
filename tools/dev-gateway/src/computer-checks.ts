@@ -1225,6 +1225,38 @@ export const COMPUTER_CHECKS: ComputerCheck[] = [
     },
   },
   {
+    name: "a viewer whose device is left with read access only loses its stream at once",
+    covers: [],
+    async run(ctx, world) {
+      const { admin } = ctx.clients;
+      const { key, targetId } = world.tabs.get(ctx.bots[0]!.id)!;
+      const viewer = await ctx.openExtra("Clawtrate computer check (viewer made read-only)");
+      let stream: Stream | undefined;
+      try {
+        const watched = answered(
+          await call(viewer, "view.open", { sessionKey: key, targetId }),
+          "the viewer's view.open",
+        );
+        stream = await openStream(ctx, String(watched.wsPath));
+        await until("the viewer's ready message", () => stream!.texts.length > 0, 15_000);
+        // Only the scope changes: the device keeps its pairing, with read access alone.
+        await admin.request("device.token.rotate", {
+          deviceId: viewer.deviceId,
+          role: "operator",
+          scopes: ["operator.read"],
+        });
+        same(
+          (await withTimeout(stream.closed, 5_000, "the read-only viewer's stream to close")).code,
+          4006,
+          "the read-only viewer's stream's close code",
+        );
+      } finally {
+        stream?.socket.close();
+        await viewer.close().catch(() => {});
+      }
+    },
+  },
+  {
     name: "a task key the gateway gives a new session owns none of the old session's tabs",
     covers: [],
     async run(ctx, world) {
