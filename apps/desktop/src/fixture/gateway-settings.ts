@@ -169,6 +169,14 @@ const SCHEMA: SchemaSetting[] = [
   }),
   setting({ path: "gateway.projects.nativeGitHubSearch", kind: "switch" }),
   setting({
+    path: "media.maxSizeMb",
+    label: "Largest file a bot takes, in MB",
+    help: "A file bigger than this is refused.",
+    group: "Media",
+    kind: "number",
+    check: { integer: true, min: 1, max: 500 },
+  }),
+  setting({
     path: "browser.tabCleanup.enabled",
     label: "Close the browser's idle tabs",
     help: "Closes tabs OpenClaw's browser hasn't used for a while.",
@@ -211,6 +219,7 @@ const values = new Map<string, SettingValue>([
   ["gateway.auth.token", "__OPENCLAW_REDACTED__"],
   ["gateway.tls.enabled", false],
   ["discovery.mdns.mode", "off"],
+  ["media.maxSizeMb", 25],
   ["browser.tabCleanup.enabled", true],
   ["memory.search.cache.enabled", false],
   ["messages.ackReaction", "👀"],
@@ -222,6 +231,7 @@ const RESTARTS = new Set([
   "gateway.port",
   "gateway.tls.enabled",
   "discovery.mdns.mode",
+  "media.maxSizeMb",
   "browser.tabCleanup.enabled",
   "memory.search.cache.enabled",
 ]);
@@ -229,6 +239,7 @@ const RESTARTS = new Set([
 /** The group sizes a whole schema has, made up. */
 const GROUP_TOTALS: Record<string, number> = {
   Gateway: 212,
+  Media: 12,
   Browser: 14,
   Memory: 40,
   Messages: 31,

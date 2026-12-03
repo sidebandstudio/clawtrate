@@ -146,6 +146,14 @@ describe("a message the gateway marked as earlier unanswered (#1082)", () => {
       "2026.11.12",
       "[Earlier unanswered user message. Address this request alongside the current input; follow the latest user instruction if they conflict.]",
     ],
+    [
+      "2026.11.13",
+      "[Earlier unanswered user message. Address this request alongside the current input; follow the latest user instruction if they conflict.]",
+    ],
+    [
+      "2026.12.1",
+      "[Earlier unanswered user message. Address this request alongside the current input; follow the latest user instruction if they conflict.]",
+    ],
   ])("is matched in OpenClaw %s's wording", (_version, line) => {
     expect(normalizePrompt(`${stamp}${line}\nWhat time is it?\n\n${turn.prompt}${runtime}`)).toBe(
       turn.prompt,

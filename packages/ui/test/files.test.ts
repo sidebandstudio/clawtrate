@@ -12,6 +12,7 @@ import { downloadBytes } from "../src/work/download.ts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { FileRow } from "../src/work/FileRow.tsx";
+import { folderWords } from "../src/machines/RunsOn.tsx";
 import { formatSize, limitSentence, nameParts, shownFolder } from "../src/work/files-format.ts";
 import { parseNumberedDiff, parsePatch, patchCounts } from "../src/work/patch.ts";
 
@@ -218,5 +219,13 @@ describe("a file's folder is where it sits in the workspace, never an absolute p
     const shown = html.replace(/data-row="[^"]*"/, "");
     expect(shown).not.toContain("/var/sam");
     expect(shown).toContain('aria-label="report.md, 2.4 KB"');
+  });
+});
+
+describe("Where a bot runs names its folder as Files does (#1453)", () => {
+  it("F-274: an absolute workspace path, which may be in the person's home, is never the folder line: it reads as the bot's workspace", () => {
+    expect(folderWords("/var/sam/.bots/workspaces/otto", "Otto")).toBe("Otto's workspace");
+    expect(folderWords("~/workspaces/otto", "Otto")).toBe("Otto's workspace");
+    expect(folderWords("workspaces/otto", "Otto")).toBe("workspaces/otto");
   });
 });

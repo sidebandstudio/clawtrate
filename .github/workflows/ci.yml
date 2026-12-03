@@ -56,9 +56,13 @@ jobs:
       visual: ${{ steps.diff.outputs.visual }}
       scenarios: ${{ steps.diff.outputs.scenarios }}
     steps:
+      # Every branch's history, for the merge base, but no file contents: the step below only
+      # compares names, and the contents of every branch (their pictures above all) took most of
+      # this job's five minutes to fetch, and at times all of them.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          filter: blob:none
       - id: diff
         env:
           BASE: ${{ github.base_ref }}
@@ -115,6 +119,7 @@ jobs:
           # and pnpm-workspace.yaml decide what the job installs, Playwright's Chromium among it.
           SCENARIOS_PATHS: |
             .github/workflows/ci.yml
+            .github/scripts/install-browser.sh
             package.json
             pnpm-lock.yaml
             pnpm-workspace.yaml
@@ -203,7 +208,7 @@ jobs:
       # The settings reader's test checks its pinned native-module hashes against this package.
       - run: echo "CLAWTRATE_PINNED_OPENCLAW=$(npm root --global)/openclaw" >> "$GITHUB_ENV"
       # The development gateway's browser tests start the Chromium that Playwright installs.
-      - run: pnpm exec playwright install --with-deps chromium
+      - run: bash .github/scripts/install-browser.sh
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
@@ -233,7 +238,7 @@ jobs:
       # The development gateway runs this runner's copy, which is the pinned version.
       - run: echo "OPENCLAW_BIN=$(npm prefix --global)/bin/openclaw" >> "$GITHUB_ENV"
       - run: openclaw --version
-      - run: pnpm exec playwright install --with-deps chromium
+      - run: bash .github/scripts/install-browser.sh
       # e2e/setup.spec.ts drives the desktop app's development build, which needs a display.
       # This runner's list; the last one also runs every spec file that no list names.
       - run: node e2e/shards.ts ${{ matrix.shard }} | tee "$RUNNER_TEMP/e2e-shard.txt"
@@ -420,7 +425,7 @@ jobs:
       # The pinned OpenClaw, and a Node it supports, into the tool's own folder.
       - run: pnpm dev-gateway setup
       # The computer checks start the Chromium that Playwright installs.
-      - run: pnpm exec playwright install --with-deps chromium
+      - run: bash .github/scripts/install-browser.sh
       - run: pnpm scenarios
 
   # The scenario check's one check for branch protection, as `visual` is the screenshot shards'.

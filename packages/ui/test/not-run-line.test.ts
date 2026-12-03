@@ -165,7 +165,7 @@ describe("#663: a message the gateway couldn't run says so, and why", () => {
     expect(endingOf(failed("401 Invalid API key", { origin: "history" }))?.kind).toBe("failed");
   });
 
-  it("a request settles on its own bot's page only, once drawn, focusing what can take focus", () => {
+  it("a request settles on its own bot's page only, once drawn, pressing what opens its part", () => {
     const model: BotSettingsRequest = { botId: "otto", part: "model", seq: 1 };
     const account: BotSettingsRequest = { botId: "otto", part: "account", seq: 2 };
     const page =
@@ -176,7 +176,11 @@ describe("#663: a message the gateway couldn't run says so, and why", () => {
       "[data-bs='account']": "usable",
       '[data-testid="model-select"]': "usable",
     });
-    expect(settlement(model, "otto", first)).toEqual({ focus: '[data-testid="model-select"]' });
+    // The model menu, pressed open (#1647).
+    expect(settlement(model, "otto", first)).toEqual({
+      focus: '[data-testid="model-select"]',
+      press: true,
+    });
     // Another bot's page, drawn with an enabled model menu: Otto's request is not settled there.
     expect(settlement(model, "pip", first)).toBeNull();
     expect(settlement(account, "pip", page({ "[data-bs='change']": "usable" }))).toBeNull();
@@ -189,13 +193,16 @@ describe("#663: a message the gateway couldn't run says so, and why", () => {
         "otto",
         page({ "[data-bs='account']": "usable", '[data-testid="model-select"]': "disabled" }),
       ),
-    ).toEqual({ focus: null });
-    // The Account page: its Change button, else its heading.
+    ).toEqual({ focus: null, press: false });
+    // The Account page: its Change button pressed, so the Change account page opens; else its
+    // heading.
     expect(settlement(account, "otto", page({ "[data-bs='change']": "usable" }))).toEqual({
       focus: "[data-bs='change']",
+      press: true,
     });
     expect(settlement(account, "otto", page({ "[data-bs-focus]": "usable" }))).toEqual({
       focus: "[data-bs-focus]",
+      press: false,
     });
   });
 

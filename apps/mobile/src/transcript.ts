@@ -67,6 +67,9 @@ import {
   type ModelChange,
 } from "./presentation/task-model.ts";
 
+/** In the transcript a gateway image keeps its description and dimensions for the inline view. */
+export type BotAttachment = ChatFile & { picture?: ChatPicture };
+
 export type ChatRow =
   | { kind: "stamp"; id: string; text: string }
   | {
@@ -83,9 +86,16 @@ export type ChatRow =
       /** The message it replies to, as the gateway's history says. */
       replyTo?: ReplyReference;
     }
-  | { kind: "bot"; id: string; text: string; messageId?: string }
+  | {
+      kind: "bot";
+      id: string;
+      text: string;
+      messageId?: string;
+      replyToId?: string;
+      streaming?: true;
+    }
   /** The files a bot handed over, under the message that carried them (F-115). */
-  | { kind: "files"; id: string; files: readonly ChatFile[] }
+  | { kind: "files"; id: string; files: readonly BotAttachment[] }
   | {
       kind: "action";
       id: string;
@@ -171,7 +181,7 @@ const seen = (call: ActionCall, link: Link): ActionCall => ({
 });
 
 /** A bubble's text, and the gateway's id of the row it came from: its files go under it. */
-type Ref = { text: string; messageId?: string | undefined };
+type Ref = { text: string; messageId?: string | undefined; replyToId?: string | undefined };
 
 /** Every tool step of the task's runs, by tool call id: history's block reads better with it. */
 function stepIndex(runs: Run[]): Map<string, { step: Step; run: Run }> {
@@ -198,7 +208,7 @@ function entriesOf(
         entries.push({
           type: "bubble",
           id: messageBubbleKey(item.id, i),
-          ref: { text: block.text, messageId: block.messageId },
+          ref: { text: block.text, messageId: block.messageId, replyToId: block.replyToId },
         });
     } else if (block.kind === "reasoning") {
       entries.push({
@@ -318,14 +328,15 @@ function noteRow(item: TranscriptItem, reply = -1): ChatRow[] {
   return text ? [{ kind: "note", id: `shortened:${item.id}`, text }] : [];
 }
 
-/** The gateway gives pictures their own block. They can use the same stamped file row. */
-function pictureFile(picture: ChatPicture): ChatFile {
+/** The file list uses the same name for a picture as the transcript. */
+function pictureFile(picture: ChatPicture): BotAttachment {
   const mimeType = picture.mimeType?.toLowerCase() ?? null;
   const name = cleanFileName(picture.alt ?? "Picture");
   const extension = /^image\/(png|jpeg|gif|webp|heic|heif|avif|tiff|bmp)$/.exec(
     mimeType ?? "",
   )?.[1];
   return {
+    picture,
     artifactId: picture.artifactId,
     name:
       extension && !/\.[a-z0-9]+$/i.test(name)
@@ -333,8 +344,13 @@ function pictureFile(picture: ChatPicture): ChatFile {
         : name,
     mimeType,
     sizeBytes: picture.sizeBytes,
+    ...(picture.sentAt === undefined ? {} : { sentAt: picture.sentAt }),
     ...(picture.messageId === undefined ? {} : { messageId: picture.messageId }),
   };
+}
+
+export function handedOverFiles(item: TranscriptItem): BotAttachment[] {
+  return [...(item.files ?? []), ...(item.pictures ?? []).map(pictureFile)];
 }
 
 /** A bot's turn with each of its files under the bubble of the row that carried it, the rest at its end. */
@@ -344,8 +360,8 @@ function placeFiles(
   rowOf: ReadonlyMap<string, number>,
 ): ChatRow[] {
   // By the place in the turn each goes after; `turn.length` is its end.
-  const under = new Map<number, ChatFile[]>();
-  for (const file of [...(item.files ?? []), ...(item.pictures ?? []).map(pictureFile)]) {
+  const under = new Map<number, BotAttachment[]>();
+  for (const file of handedOverFiles(item)) {
     const at =
       (file.messageId === undefined ? undefined : rowOf.get(file.messageId)) ?? turn.length;
     under.set(at, [...(under.get(at) ?? []), file]);
@@ -416,6 +432,7 @@ function rowsOf(
         id: group.key,
         text: group.ref.text,
         ...(group.ref.messageId ? { messageId: group.ref.messageId } : {}),
+        ...(group.ref.replyToId ? { replyToId: group.ref.replyToId } : {}),
       });
     } else if (group.type === "action") {
       const call = seen(group.call, link);
@@ -559,7 +576,14 @@ export function chatRows(
   for (const run of transcript.runs) {
     if (run !== active && !replyAwaited(run, transcript.items)) continue;
     if (run.text.trim() === "") continue;
-    rows.push({ kind: "bot", id: `live:${run.id}`, text: run.text });
+    const streaming =
+      run === active && !run.textComplete && link.connected && link.current !== false;
+    rows.push({
+      kind: "bot",
+      id: `live:${run.id}`,
+      text: run.text,
+      ...(streaming ? { streaming: true as const } : {}),
+    });
     if (run.cut?.includes("text"))
       rows.push({
         kind: "note",

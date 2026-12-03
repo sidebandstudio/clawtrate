@@ -1,6 +1,7 @@
 // View models the interface renders. Gateway payloads are mapped into these in
 // mapping.ts and runs.ts; nothing outside core needs to know the wire shapes.
 
+import type { HelpState } from "./diagnostics.ts";
 import type { NewBotLine } from "./bot-requests.ts";
 import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { OpenClawUpdateState } from "./openclaw-update.ts";
@@ -252,6 +253,8 @@ export type Task = {
   title: string;
   preview: string | null;
   updatedAt: number | null;
+  /** When the person last interacted with this session, if the gateway reported it. */
+  lastInteractionAt?: number;
   status: TaskStatus;
   unread: boolean;
   /**
@@ -398,6 +401,8 @@ export type ChatPicture = {
   width: number | null;
   height: number | null;
   sizeBytes: number | null;
+  /** When the gateway recorded the message that handed it over. */
+  sentAt?: number;
   /**
    * The row that carried it (`__openclaw.id`): a message the bot sent with its
    * message tool is a row of its own, and the picture is drawn with that row's text.
@@ -418,6 +423,8 @@ export type ChatFile = {
   name: string;
   mimeType: string | null;
   sizeBytes: number | null;
+  /** When the gateway recorded the message that handed it over. */
+  sentAt?: number;
   /** The row that carried it (`__openclaw.id`), as for a picture. */
   messageId?: string;
 };
@@ -560,6 +567,18 @@ export type Transcript = TaskActivity & {
   items: TranscriptItem[];
   error: string | null;
   hasMore: boolean;
+  /**
+   * The history shown begins inside a run whose start, the message that began it, was not read
+   * (#1670): the earlier pages it took were more than a read reads, one failed, or what they held
+   * would not fit what a transcript keeps. Present and true only then.
+   */
+  startsInRun?: true;
+  /**
+   * The task has history before what is shown that this conversation keeps no more of (#1670):
+   * the page before it, with the start of the run it begins in, would pass what a transcript keeps
+   * or what a read reads. Present and true only then.
+   */
+  earlierLimit?: true;
   /**
    * Text of the task's active run, before it lands in history. Derived from
    * `runs`; kept for views that only draw one streaming bubble.
@@ -724,6 +743,11 @@ export type ClawtrateState = {
    */
   setup?: SetupState;
   /**
+   * Get help with no model (`diagnostics.ts`, #1649): the checks of the connection, the gateway
+   * and this computer, and the one repair, while the panel is open; absent or null otherwise.
+   */
+  help?: HelpState | null;
+  /**
    * The bots' check-ins (`check-ins.ts`): their heartbeat jobs, the scheduler,
    * their own settings and the save under way. Absent until a screen reads them
    * (`refreshCheckIns`).
@@ -755,6 +779,11 @@ export type ClawtrateState = {
    * "Made <Bot>" with Open and Undo, or why none was made. Absent until the first.
    */
   botRequests?: NewBotLine[];
+  /**
+   * The runs whose request for a new bot was judged, by gateway (`bot-requests.ts`): each is acted
+   * on once, ever, whatever became of its line. The latest `MAX_JUDGED_RUNS`.
+   */
+  botRequestRuns?: { gatewayId: string | null; run: string }[];
   /**
    * Updating OpenClaw from Clawtrate (`openclaw-update.ts`): the run followed, the press being
    * sent, and why the gateway can't update itself. Absent until the first.
@@ -829,6 +858,12 @@ export type NameRecordChange = {
   file: string;
   /** When the bot list confirmed the rename; a claim without it never landed, as far as known. */
   done?: number;
+  /**
+   * How far a rename that writes its file and its settings apart got (`bot-name-write.ts`):
+   * `file` until its file is known to name it, `settings` from then on. Absent in a change an
+   * earlier build made with one request, whose bot list alone says whether it landed.
+   */
+  step?: "file" | "settings";
   /** When Undo put the name back, from any device. */
   undone?: number;
 };
@@ -932,6 +967,6 @@ export const initialState: ClawtrateState = {
   routines: initialRoutinesState,
   retention: { estimated: 0, bound: 0, near: false },
   sidebar: { status: "unknown", prefs: null },
-  computer: { plugin: null, control: [], panes: {} },
+  computer: { plugin: null, native: null, takeable: null, control: [], panes: {} },
   usage: initialUsage,
 };

@@ -28,7 +28,9 @@ import {
   type ModelRef,
 } from "./accounts.ts";
 import { INSTRUCTION_FILES, type InstructionFile } from "./bot-profile.ts";
+import { cleanJob, jobOf, NEEDS_A_JOB, readJob, withJob, writeJob } from "./bot-job.ts";
 import { sha256Hex, utf8Bytes } from "./bytes.ts";
+import { GUIDES_FILE } from "./guides.ts";
 import { MAX_REASON_CHARS } from "./machines.ts";
 import { asRecord, safeAvatarUrl, type RawRecord } from "./mapping.ts";
 import { MAX_PICTURE_CHARS as MAX_AVATAR_CHARS } from "./avatar.ts";
@@ -246,6 +248,7 @@ export const COPY_ROWS = [
   "skills",
   "AGENTS.md",
   "SOUL.md",
+  "job",
 ] as const;
 export type CopyRowKey = (typeof COPY_ROWS)[number];
 
@@ -320,6 +323,8 @@ export type BotCopySource = {
   /** Its limits that are its own and aren't copied. */
   limitsLeftOut: LimitLeftOut[];
   files: Record<InstructionFile, CopySourceFile>;
+  /** What it is for, as its instructions hold it (`jobOf`); null when it has none. */
+  job: string | null;
   /** Its routines by name; null when they couldn't be read. */
   routines: string[] | null;
   routinesOmitted: number;
@@ -337,6 +342,8 @@ export type DuplicateRequest = {
    * by it alone. null: no account, the gateway chooses. Absent: the source's own.
    */
   account?: string | null;
+  /** What the copy is for, as the person left it in the dialog: required, as in New bot. */
+  job: string;
 };
 
 export type BotCopyOutcome =
@@ -372,6 +379,8 @@ export type MadeCopy = {
   origin?: "file";
   /** An import's settings, which only the file had: its picture and files aren't kept. */
   settings?: Array<{ key: CopyRowKey; value: unknown }>;
+  /** The job written to it, as cleaned: a later Try again of its instructions keeps it. */
+  job?: string;
   rows: CopyRow[];
 };
 
@@ -390,6 +399,11 @@ export type BotCopyContext = {
   wanted(): boolean;
   /** A pause between config reads while a patch is applied. */
   pause?(ms: number): Promise<void>;
+  /**
+   * Run the copy's job write in the client's one line of changes to bots' instructions
+   * (`AccountsContext.guideTurn`, #1741). Absent, it runs at once.
+   */
+  guideTurn?<T>(run: () => Promise<T>): Promise<T>;
   /** The gateway's accounts, read now, with whose store keeps each. Throws when unread. */
   accounts(): Promise<CopyAccount[]>;
   /**
@@ -544,8 +558,10 @@ export async function readCopySource(ctx: BotCopyContext, botId: string): Promis
   const entry = entryOf(config, botId);
   const defaults = rec(rec(config.agents).defaults);
   const files = {} as Record<InstructionFile, CopySourceFile>;
+  let job: string | null = null;
   for (const name of INSTRUCTION_FILES) {
     const file = await readFile(ctx, botId, name, true);
+    if (name === "AGENTS.md" && !file.missing) job = sourceJob(file.content ?? "");
     files[name] = file.missing
       ? { state: "missing" }
       : utf8Bytes(file.content ?? "").length > MAX_INSTRUCTION_BYTES
@@ -588,6 +604,7 @@ export async function readCopySource(ctx: BotCopyContext, botId: string): Promis
     toolsTooLarge: tools === null || skills === null,
     limitsLeftOut: limits.leftOut,
     files,
+    job,
     routines: routines?.slice(0, MAX_COPY_ROUTINE_NAMES) ?? null,
     routinesOmitted: routines ? Math.max(0, routines.length - MAX_COPY_ROUTINE_NAMES) : 0,
     route: bindings.some((binding) => binding.agentId === botId),
@@ -609,6 +626,8 @@ type Values = {
   config: Wanted[];
   files: { name: InstructionFile; content: string | null }[];
   model: ModelRef | null;
+  /** The job to write, cleaned (`cleanJob`); null writes none (a Try again of other rows). */
+  job: string | null;
 };
 
 const describe = (key: CopyRowKey, value: unknown, defaults: Defaults): string => {
@@ -782,7 +801,21 @@ async function readCopy(
       found.set(key, null);
     }
   }
+  if (keys.includes("job"))
+    try {
+      const job = await readJob((method, params) => ctx.request(method, params), plan.botId);
+      found.set("job", { key: job === null ? "none" : hashOf(job), shown: job ?? "no job" });
+    } catch {
+      found.set("job", null);
+    }
   return found;
+}
+
+/** A bot's job as a copy or a file carries it: read from its instructions, cleaned and bounded. */
+export function sourceJob(file: string): string | null {
+  const job = jobOf(file);
+  const clean = job === null ? "" : cleanJob(job);
+  return clean === "" ? null : clean;
 }
 
 /** A row's status from what a read found. A settled row (written, no source) never changes. */
@@ -866,6 +899,7 @@ async function sourceValues(
     config: wanted,
     files,
     model,
+    job: null,
   };
 }
 
@@ -890,6 +924,8 @@ export async function duplicateBot(
   }
   const name = copyName(request.name);
   if (name === null) return notSent("The copy needs a name. Nothing was made.");
+  const job = cleanJob(request.job);
+  if (job === "") return notSent(`${NEEDS_A_JOB} Nothing was made.`);
   let values: Values;
   let before: Set<string>;
   let sourceName: string;
@@ -901,7 +937,10 @@ export async function duplicateBot(
     if (!agent) throw new Error("The gateway no longer lists that bot.");
     sourceName = cap(givenName(agent) ?? request.botId, MAX_NAME_CHARS);
     before = new Set(agents.map((each) => String(each.id)));
-    values = await sourceValues(ctx, request, configOf(await ctx.request("config.get", {})), agent);
+    values = {
+      ...(await sourceValues(ctx, request, configOf(await ctx.request("config.get", {})), agent)),
+      job,
+    };
   } catch (error) {
     if (error instanceof AccountChanged) return { kind: "account-changed", message: error.message };
     return notSent(`${errorText(error).replace(/\.$/, "")}. Nothing was made.`);
@@ -917,6 +956,7 @@ export async function duplicateBot(
     {
       copy: [...request.copy],
       ...(request.account === undefined ? {} : { account: request.account }),
+      job,
     },
   );
 }
@@ -932,7 +972,7 @@ async function createCopy(
   values: Values,
   sourceName: string,
   before: Set<string>,
-  chosen: Pick<MadeCopy, "copy" | "account" | "settings">,
+  chosen: Pick<MadeCopy, "copy" | "account" | "settings" | "job">,
 ): Promise<BotCopyOutcome> {
   const { name } = made;
   let botId: string;
@@ -998,7 +1038,7 @@ async function writeCopy(
   /** The source's name, for what each row says was chosen. */
   sourceName: string,
   /** What the press chose, kept with the copy for a later Try again. */
-  chosen: Pick<MadeCopy, "copy" | "account" | "settings">,
+  chosen: Pick<MadeCopy, "copy" | "account" | "settings" | "job">,
 ): Promise<BotCopyOutcome> {
   const { botId } = made;
   // The new bot's starting values, before anything is written to it.
@@ -1103,21 +1143,38 @@ async function writeCopy(
       continue;
     }
     const start = await readFile(ctx, botId, file.name, false).catch(() => null);
+    // A copied AGENTS.md holds the copy's own job, as the job's write below will leave it.
+    const content = withCopyJob(file.name, file.content, values.job);
     rows.push({
       key: file.name,
       status: "unchecked",
       requested: `${sourceName}'s ${file.name}`,
       start: start ? (start.missing ? "no file" : "its starting file") : null,
       observed: null,
-      want: hashOf(file.content),
+      want: hashOf(content),
       from: start ? fileKey(start) : null,
     });
     if (start)
       try {
-        await setFile(ctx, botId, file.name, file.content, start);
+        await setFile(ctx, botId, file.name, content, start);
       } catch (error) {
         if (conflict(error)) refused.add(file.name);
       }
+  }
+  // What it is for, by New bot's own writer, held to the file's hash and read back.
+  if (values.job !== null) {
+    rows.push({
+      key: "job",
+      status: "unchecked",
+      requested: values.job,
+      start: null,
+      observed: null,
+      want: hashOf(values.job),
+      from: null,
+    });
+    const job = values.job;
+    const write = () => writeJob((method, params) => ctx.request(method, params), botId, job);
+    await (ctx.guideTurn ? ctx.guideTurn(write) : write()).catch(() => {});
   }
   const after = await readApplied(ctx, startConfig, patched).catch(() => null);
   const found = await readCopy(
@@ -1153,6 +1210,10 @@ async function writeCopy(
   });
   return { kind: "made", plan: { ...made, rows: settled } };
 }
+
+/** An instruction file as a copy writes it: AGENTS.md with the copy's job in it. */
+const withCopyJob = (name: string, content: string, job: string | null | undefined) =>
+  name === GUIDES_FILE && job ? withJob(content, job) : content;
 
 const conflict = (error: unknown) =>
   error instanceof GatewayProtocolRequestError &&
@@ -1274,6 +1335,7 @@ export async function retryBotCopy(ctx: BotCopyContext, plan: CopyPlan): Promise
       config: (made.settings ?? []).map((each) => ({ ...each, requested: "" })),
       files: [],
       model: null,
+      job: null,
     };
   else {
     const source = bots.find((each) => each.id === made.sourceId);
@@ -1299,6 +1361,15 @@ export async function retryBotCopy(ctx: BotCopyContext, plan: CopyPlan): Promise
       throw error;
     }
   }
+  // A copied AGENTS.md is written again with the copy's own job in it, as it was the first time.
+  values = {
+    ...values,
+    files: values.files.map((each) =>
+      each.content === null
+        ? each
+        : { ...each, content: withCopyJob(each.name, each.content, made.job) },
+    ),
+  };
   const now = await readCopy(
     ctx,
     made,
@@ -1387,6 +1458,8 @@ export type BotExportRead = {
   account: string | null;
   effort: string | null;
   files: Record<InstructionFile, ExportFile>;
+  /** What it is for, as its instructions hold it: the file's own field. Null when it has none. */
+  job: string | null;
 };
 
 /**
@@ -1410,9 +1483,11 @@ export async function readBotExport(ctx: BotCopyContext, botId: string): Promise
           : { kind: "unfit" };
   const ref = parseModelRef(readModelConfig(entry.model).primary);
   const files = {} as Record<InstructionFile, ExportFile>;
+  let job: string | null = null;
   for (const name of INSTRUCTION_FILES) {
     const file = await readFile(ctx, botId, name, true);
     const text = file.missing ? null : (file.content ?? "");
+    if (name === "AGENTS.md" && text !== null) job = sourceJob(text);
     files[name] =
       text === null
         ? { state: "missing" }
@@ -1432,6 +1507,7 @@ export async function readBotExport(ctx: BotCopyContext, botId: string): Promise
     account: ref?.account ?? null,
     effort: effort === null ? null : cap(effort, MAX_BOT_FILE_TEXT_CHARS),
     files,
+    job,
   };
 }
 
@@ -1518,6 +1594,8 @@ export type ImportRequest = {
   name: string;
   /** The person chose to go on without the file's model when the models couldn't be read. */
   withoutModel?: boolean;
+  /** What the new bot is for, as the review's field has it: the file's, or the person's own. */
+  job: string;
 };
 
 export const IMPORT_MODELS_UNREAD =
@@ -1546,6 +1624,8 @@ export async function importBot(
   const file = parsed.file;
   const name = copyName(request.name);
   if (name === null) return notSent("The bot needs a name. Nothing was made.");
+  const job = cleanJob(request.job);
+  if (job === "") return notSent(`${NEEDS_A_JOB} Nothing was made.`);
   let before: Set<string>;
   let check: ImportModelCheck;
   let defaults: Defaults;
@@ -1579,6 +1659,7 @@ export async function importBot(
       (each) => ({ name: each, content: file.instructions[each]! }),
     ),
     model,
+    job,
   };
   if (!ctx.wanted()) return notSent("The window that asked for this closed. Nothing was made.");
   return createCopy(
@@ -1589,6 +1670,6 @@ export async function importBot(
     before,
     // The settings only the file had, kept with the copy for Try again; never a permission or an
     // account (the file carries none).
-    { copy: [], settings: wanted.map(({ key, value }) => ({ key, value })) },
+    { copy: [], settings: wanted.map(({ key, value }) => ({ key, value })), job },
   );
 }

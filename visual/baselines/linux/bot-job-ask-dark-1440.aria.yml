@@ -29,11 +29,16 @@
     - paragraph: Can you tighten the intro of the newsletter draft?
     - paragraph: Tightened the intro and cut about 80 words.
     - status
+  - region "Setting Marlow up":
+    - paragraph: Marlow hasn't been asked to set itself up yet.
+    - button "Ask Marlow to set up"
+    - button "Not now"
   - button "Attach files"
   - textbox "Message Marlow"
   - button "Send" [disabled]
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - button "Change Marlow's picture"
   - heading "Marlow" [level=2]:
@@ -50,7 +55,9 @@
     - term: What it's for
     - definition:
       - 'button "What it''s for: Keeps my reading list and tells me what to read next.. Change"': Keeps my reading list and tells me what to read next.
+    - definition:
       - button "Ask Marlow to set up"
+      - button "Not now"
     - heading "Model" [level=3]
     - 'button "Account: OpenAI · Work, Bound. Open."': Account OpenAI · Work Bound
     - 'button "Model: gpt-5.5"': Model gpt-5.5

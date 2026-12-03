@@ -2,7 +2,13 @@
 // results, the waiting line, commands and codes with their copy buttons, the
 // model and effort selects, the access bar for admin, and the announcer.
 
-import type { ConnectionState, HostInfo } from "@clawtrate/core";
+import {
+  MAX_BOT_JOB_CHARS,
+  NEEDS_A_JOB,
+  type ConnectionState,
+  type HostInfo,
+} from "@clawtrate/core";
+import { JOB_EXAMPLE, JOB_PROMPT, jobGiven } from "./setup-ask.ts";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useCommand } from "../bridge.tsx";
 import { copyText } from "../clipboard.ts";
@@ -584,5 +590,48 @@ export function GrantedBar() {
         </span>
       </div>
     </section>
+  );
+}
+
+/**
+ * "What is it for?" (#1444), as New bot asks it: a bot's job, required. Duplicate and Import a bot
+ * show it filled with the job read, or empty, and say that it's needed while it's empty.
+ */
+export function JobField({
+  value,
+  onChange,
+  disabled,
+  testId,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  disabled: boolean;
+  testId: string;
+}) {
+  const id = useId();
+  const empty = !jobGiven(value);
+  return (
+    <>
+      <label className="b-field">
+        <span>{JOB_PROMPT}</span>
+        <textarea
+          className="input b-job"
+          rows={2}
+          maxLength={MAX_BOT_JOB_CHARS}
+          placeholder={JOB_EXAMPLE}
+          value={value}
+          disabled={disabled}
+          data-testid={testId}
+          aria-invalid={empty || undefined}
+          aria-describedby={empty ? `${id}-error` : undefined}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </label>
+      {empty && (
+        <p className="b-field-error" id={`${id}-error`}>
+          {NEEDS_A_JOB}
+        </p>
+      )}
+    </>
   );
 }

@@ -58,13 +58,10 @@ test.describe("the full view on the desktop", () => {
     expect(width).toBeGreaterThan(1000);
   });
 
-  test("F-142: nothing is drawn until Watch; Escape in Watching closes the full view, focus returns to Open, and watching continues", async ({
+  test("F-142: Escape in Watching closes the full view, focus returns to Open, and watching continues", async ({
     page,
   }) => {
     await openFixture(page, `${COMPUTER}&computer=watching`, "light");
-    await tileReady(page);
-    expect(await sentOf(page, "computerWatch")).toEqual([]);
-    await expect(computerPanel(page).locator("canvas")).toHaveCount(0);
     await openFull(page);
     await expect(fullView(page)).toHaveAttribute("role", "dialog");
     await expect(fullView(page).getByText("Watching", { exact: true })).toBeVisible();
@@ -606,7 +603,7 @@ test.describe("the full view on the desktop", () => {
       return wheel.defaultPrevented;
     });
     expect(queued).toBe(true);
-    await expect(frame.getByRole("button", { name: "Watch again" })).toBeVisible();
+    await expect(frame.getByRole("button", { name: "Try again" })).toBeVisible();
     await expect(controlBar(page)).toContainText("You have control");
     await expect(frame).toBeFocused();
     await page.keyboard.type("unseen");
@@ -631,43 +628,92 @@ test.describe("the full view on the desktop", () => {
     expect(await sentOf(page, "computerLeave")).not.toHaveLength(0);
   });
 
-  test("Show live when I open Computer is kept for the bot, and starts watching when the tab opens", async ({
+  test("F-140: opening the tab shows the computer by itself: the view starts once, watching only, and Take control is never sent", async ({
     page,
   }) => {
     await openFixture(page, `${COMPUTER}&computer=watching`, "light");
-    await tileReady(page);
-    await computerPanel(page).getByLabel("Show live when I open Computer").check();
-    await page.getByRole("tab", { name: "Files" }).click();
-    await page.getByRole("tab", { name: "Computer" }).click();
-    await expect(computerPanel(page).locator(".screen[data-state=live]")).toBeVisible();
+    await expect(computerPanel(page).locator(".screen[data-state=live] canvas")).toBeVisible();
+    await page.waitForTimeout(800);
+    expect(await sentOf(page, "computerWatch")).toHaveLength(1);
+    expect(await sentOf(page, "computerTake")).toEqual([]);
+    await expect(computerPanel(page).getByRole("button", { name: /^Watch/ })).toHaveCount(0);
+    await expect(computerPanel(page).getByText("Show live when I open Computer")).toHaveCount(0);
   });
 
-  test("with Show live on, leaving the Computer tab leaves the view closed: nothing asks to watch until it is shown again", async ({
+  test("F-140: leaving the tab ends the view and nothing asks to watch; shown again, it starts once more", async ({
     page,
   }) => {
     await openFixture(page, `${COMPUTER}&computer=watching`, "light");
-    await tileReady(page);
-    await computerPanel(page).getByLabel("Show live when I open Computer").check();
     await expect(computerPanel(page).locator(".screen[data-state=live]")).toBeVisible();
-    const watches = (await sentOf(page, "computerWatch")).length;
     await page.getByRole("tab", { name: "Files" }).click();
     await expect.poll(async () => (await pane(page))?.view ?? null).toBeNull();
     await page.waitForTimeout(800);
-    expect(await sentOf(page, "computerWatch")).toHaveLength(watches);
-    expect((await pane(page))?.view ?? null).toBeNull();
+    expect(await sentOf(page, "computerWatch")).toHaveLength(1);
     await page.getByRole("tab", { name: "Computer" }).click();
     await expect(computerPanel(page).locator(".screen[data-state=live]")).toBeVisible();
-    expect(await sentOf(page, "computerWatch")).toHaveLength(watches + 1);
+    expect(await sentOf(page, "computerWatch")).toHaveLength(2);
   });
 
-  test("the one-time note before the first watch goes for good", async ({ page }) => {
-    await openFixture(page, `${COMPUTER}&computer=watching&firstwatch=1`, "light");
-    await expect(computerPanel(page).getByTestId("computer-first-watch")).toContainText(
+  test("F-140: leaving the conversation ends the view", async ({ page }) => {
+    await openFixture(page, `${COMPUTER}&computer=watching`, "light");
+    await expect(computerPanel(page).locator(".screen[data-state=live]")).toBeVisible();
+    const leaves = (await sentOf(page, "computerLeave")).length;
+    await page.getByTestId("task").filter({ hasText: "Heat pump" }).first().click();
+    await expect
+      .poll(async () => (await sentOf(page, "computerLeave")).length)
+      .toBeGreaterThan(leaves);
+    await expect.poll(async () => (await pane(page))?.view ?? null).toBeNull();
+  });
+
+  test("F-140: a hidden window ends the view, and nothing asks to watch while it is hidden", async ({
+    page,
+  }) => {
+    await openFixture(page, `${COMPUTER}&computer=watching`, "light");
+    await expect(computerPanel(page).locator(".screen[data-state=live]")).toBeVisible();
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect.poll(async () => (await pane(page))?.view ?? null).toBeNull();
+    await page.waitForTimeout(800);
+    expect(await sentOf(page, "computerWatch")).toHaveLength(1);
+  });
+
+  test("F-140: a view that can't be shown says so in one line with Try again, which starts it once; nothing starts it by itself", async ({
+    page,
+  }) => {
+    await openFixture(page, `${COMPUTER}&computer=viewfail`, "light");
+    const tile = computerPanel(page).locator(".screen[data-state=ended]");
+    await expect(tile.getByRole("status")).toBeVisible();
+    await page.waitForTimeout(800);
+    expect(await sentOf(page, "computerWatch")).toHaveLength(1);
+    await tile.getByRole("button", { name: "Try again" }).click();
+    await expect.poll(async () => (await sentOf(page, "computerWatch")).length).toBe(2);
+    await page.waitForTimeout(800);
+    expect(await sentOf(page, "computerWatch")).toHaveLength(2);
+  });
+
+  test("F-140: after Stop watching the tile says no view is open, with Try again, which starts it once; nothing starts it by itself", async ({
+    page,
+  }) => {
+    await openFixture(page, `${COMPUTER}&computer=watching`, "light");
+    await expect(computerPanel(page).locator(".screen[data-state=live]")).toBeVisible();
+    await computerPanel(page).getByRole("button", { name: "Stop watching" }).click();
+    const tile = computerPanel(page).locator(".screen[data-state=idle]");
+    await expect(tile.getByRole("status")).toHaveText("No view open");
+    await page.waitForTimeout(800);
+    expect(await sentOf(page, "computerWatch")).toHaveLength(1);
+    await tile.getByRole("button", { name: "Try again" }).click();
+    await expect(computerPanel(page).locator(".screen[data-state=live]")).toBeVisible();
+    expect(await sentOf(page, "computerWatch")).toHaveLength(2);
+  });
+
+  test("F-140: who can see the live browser is behind the caption's i", async ({ page }) => {
+    await openFixture(page, `${COMPUTER}&computer=watching`, "light");
+    await computerPanel(page).getByRole("button", { name: "About Juniper's browser" }).click();
+    await expect(computerPanel(page).locator("#computer-live-why")).toHaveText(
       "This is Juniper's browser, used by all of Juniper's tasks. It may be signed in to sites, and what you see here is live: anyone who can see your screen sees it too.",
     );
-    await watch(page);
-    await computerPanel(page).getByRole("button", { name: "Stop watching" }).click();
-    await expect(computerPanel(page).getByTestId("computer-first-watch")).toHaveCount(0);
   });
 });
 
@@ -717,7 +763,7 @@ test.describe("the computer button, recovery and the machine", () => {
     await expect(controlBar(page)).toContainText("Juniper is still acting");
   });
 
-  test("the Computer tab asks the gateway nothing while another tab of the pane is shown", async ({
+  test("F-140: the Computer tab asks the gateway nothing while another tab of the pane is shown", async ({
     page,
   }) => {
     await openFixture(
@@ -1044,7 +1090,7 @@ test.describe("the full view on the phone (section 18, On the phone)", () => {
       .click();
     await expect(fullView(page).locator(".control-dock")).toContainText("You have control");
     await fullView(page).getByRole("button", { name: "Type into the page" }).click();
-    await expect(fullView(page).getByRole("button", { name: "Watch again" })).toBeVisible();
+    await expect(fullView(page).getByRole("button", { name: "Try again" })).toBeVisible();
     const before = (await sentOf(page, "computerInput")).length;
     await fullView(page)
       .getByRole("textbox", { name: "Type into the page" })
@@ -1161,7 +1207,7 @@ test.describe("closing edits", () => {
     await expect(fullView(page)).toContainText("No view open");
     await expect(fullView(page).getByText("Watching", { exact: true })).toHaveCount(0);
     await expect(fullView(page)).not.toContainText("Connecting to Juniper's browser");
-    await fullView(page).getByRole("button", { name: "Watch", exact: true }).click();
+    await fullView(page).getByRole("button", { name: "Try again", exact: true }).click();
     await expect(fullView(page).getByText("Watching", { exact: true })).toBeVisible();
   });
 

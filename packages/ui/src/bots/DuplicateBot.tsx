@@ -7,6 +7,7 @@
 // connection it opened on: once either changes, it offers nothing more.
 
 import {
+  cleanJob,
   copyName,
   gatewayStamp,
   parseModelRef,
@@ -50,7 +51,8 @@ import {
 } from "./copy-words.ts";
 import { newestOnly } from "./delete-words.ts";
 import { Dialog } from "./Dialog.tsx";
-import { AdminBar, Note, Wait } from "./parts.tsx";
+import { AdminBar, JobField, Note, Wait } from "./parts.tsx";
+import { jobGiven } from "./setup-ask.ts";
 
 type Phase =
   | { at: "reading" }
@@ -93,6 +95,8 @@ export function DuplicateBot({
   const bridge = useBridge();
   const [phase, setPhase] = useState<Phase>({ at: "reading" });
   const [name, setName] = useState(defaultCopyName(bot.name));
+  // What the copy is for: the source's, read with it, until the person changes it.
+  const [job, setJob] = useState<string | null>(null);
   const [ticked, setTicked] = useState<Set<CopyItem>>(
     () => new Set<CopyItem>(["picture", "model", "instructions", "tools"]),
   );
@@ -204,6 +208,8 @@ export function DuplicateBot({
   const send = (source: BotCopySource) => {
     const named = copyName(name);
     if (named === null) return;
+    const wanted = cleanJob(job ?? source.job ?? "");
+    if (wanted === "") return;
     const items = [...ticked].filter((item) =>
       checklist(source, accounts, ticked).some((each) => each.item === item),
     );
@@ -217,6 +223,7 @@ export function DuplicateBot({
         name: named,
         copy: items,
         ...(items.includes("model") && kept && choice.chosen ? { account: choice.account } : {}),
+        job: wanted,
       })
       .then(
         (outcome) => ended(source, outcome),
@@ -441,10 +448,12 @@ export function DuplicateBot({
     const needsChoice =
       ticked.has("model") && kept !== null && items.some((each) => each.item === "model");
     const named = copyName(name);
+    const jobText = job ?? source.job ?? "";
     const canSend =
       !making &&
       offer === "ready" &&
       named !== null &&
+      jobGiven(jobText) &&
       sameStamp(gatewayStamp(connection), source.stamp) &&
       connection.connectedAt === source.stamp.connectedAt &&
       (!needsChoice || choice.chosen);
@@ -480,6 +489,7 @@ export function DuplicateBot({
             </Note>
           </div>
         )}
+        <JobField value={jobText} onChange={setJob} disabled={making} testId="copy-job" />
         <h3 className="b-group b-copy-heading">
           {COPIED_HEADING} <InfoTip id="b-copy-unlinked" about="copies" />
         </h3>

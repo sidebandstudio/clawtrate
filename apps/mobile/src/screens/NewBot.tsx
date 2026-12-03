@@ -1,5 +1,11 @@
-import { ADMIN_SCOPE, sameStamp, type ClawtrateState } from "@clawtrate/core";
-import { useEffect, useRef, useState } from "react";
+import {
+  ADMIN_SCOPE,
+  cleanJob,
+  NEEDS_A_JOB,
+  sameStamp,
+  type ClawtrateState,
+} from "@clawtrate/core";
+import { useEffect, useRef, useState, type ComponentRef } from "react";
 import {
   AccessibilityInfo,
   KeyboardAvoidingView,
@@ -7,11 +13,11 @@ import {
   Pressable,
   ScrollView,
   TextInput,
-  useWindowDimensions,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type Svg from "react-native-svg";
+import { jobGiven, JOB_PROMPT, type SetupAsk } from "../../../../packages/ui/src/bots/setup-ask.ts";
 import {
   accountGroups,
   accountLine,
@@ -25,8 +31,14 @@ import {
   sharedAccounts,
 } from "../../../../packages/ui/src/bots/words.ts";
 import { Access } from "../components/Access.tsx";
+import { BotJobInput } from "../components/BotJobInput.tsx";
 import { Creature } from "../components/Creature.tsx";
-import { CreaturePicker, PICKER_VARIATION } from "../components/CreaturePicker.tsx";
+import {
+  capturePicture,
+  CreaturePicker,
+  PictureForCapture,
+  PICKER_VARIATION,
+} from "../components/CreaturePicker.tsx";
 import { BackIcon, CheckIcon, CloseIcon } from "../components/icons.tsx";
 import { Button, RoundButton, Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
@@ -34,6 +46,7 @@ import {
   accountPlan,
   drawBotPicture,
   newBotFoot,
+  newBotSetup,
   PICTURE_FAILED,
   STARTER,
   type NewBotDraft,
@@ -45,23 +58,6 @@ import { FONTS, useTheme } from "../theme/index.ts";
 const announce = (text: string) =>
   AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
 
-function capturePicture(svg: Svg | null): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (!svg) return reject(new Error(PICTURE_FAILED));
-    // The native module may return without a callback if the view goes away.
-    const timer = setTimeout(() => reject(new Error(PICTURE_FAILED)), 2500);
-    try {
-      svg.toDataURL((base64) => {
-        clearTimeout(timer);
-        resolve(base64 ?? "");
-      });
-    } catch (error) {
-      clearTimeout(timer);
-      reject(error);
-    }
-  });
-}
-
 export function NewBotSheet({
   state,
   draftState,
@@ -71,7 +67,7 @@ export function NewBotSheet({
   state: ClawtrateState;
   draftState: ReturnType<typeof useNewBotDraft>;
   onClose: () => void;
-  onCreated: (botId: string) => void;
+  onCreated: (botId: string, ask?: SetupAsk) => void;
 }) {
   return (
     <NewBot
@@ -79,9 +75,9 @@ export function NewBotSheet({
       draft={draftState.draft}
       setDraft={draftState.patch}
       onClose={onClose}
-      onCreated={(botId) => {
+      onCreated={(botId, ask) => {
         draftState.reset();
-        onCreated(botId);
+        onCreated(botId, ask);
       }}
     />
   );
@@ -98,26 +94,27 @@ function NewBot({
   draft: NewBotDraft;
   setDraft: (patch: Partial<NewBotDraft>) => void;
   onClose: () => void;
-  onCreated: (botId: string) => void;
+  onCreated: (botId: string, ask?: SetupAsk) => void;
 }) {
   const { c, scheme } = useTheme();
-  const { scale } = useWindowDimensions();
-  const picturePoints = 128 / scale;
   const { send, client, redact } = useRuntime();
   const { accounts, bots, connection } = state;
   const stamp = useOpenedOn(connection);
   const same = sameStamp(stamp, connection);
   const connected = same && connection.status === "connected";
   const admin = connected && connection.canAdmin;
-  const onAccount = draft.step === "account";
+  const hasJob = jobGiven(draft.job);
+  const onAccount = draft.step === "account" && hasJob;
   const picture = draft.picture ?? STARTER;
   const name = draft.name.trim() || "New bot";
   const svg = useRef<Svg>(null);
+  const jobField = useRef<ComponentRef<typeof TextInput>>(null);
   const pending = useRef(false);
   const handledCreation = useRef(false);
   const active = useRef(false);
   const autoChosen = useRef(false);
   const [working, setWorking] = useState(false);
+  const [jobMissing, setJobMissing] = useState(false);
   const [problem, setProblem] = useState<"picture" | "create" | null>(null);
   const [granted, setGranted] = useState(false);
   const hadAdmin = useRef(connection.canAdmin);
@@ -164,17 +161,27 @@ function NewBot({
   const plan = currentRead ? accountPlan(accounts, draft.account) : null;
   const creation = same ? accounts.creation : null;
   const partial = creation?.status === "partial" ? creation : null;
-  const foot = newBotFoot(creation, working, problem === "create", admin && !!plan);
+  // Finish and a check after an uncertain Create use the original creation plan.
+  const canGoBack = !partial && !creation?.uncertain;
+  const foot = newBotFoot(creation, working, problem === "create", admin && !!plan && hasJob);
   const live = () => {
     const now = client.store.get().connection;
     return active.current && now.status === "connected" && now.canAdmin && sameStamp(stamp, now);
   };
-  const showCreated = (botId: string, name: string) => {
+  const submitted = draft.submittedJob;
+  const retainedSubmission =
+    submitted &&
+    submitted.gatewayId === stamp.gatewayId &&
+    submitted.name === creation?.name &&
+    (submitted.botId === null || submitted.botId === creation.botId)
+      ? submitted
+      : null;
+  const showCreated = (botId: string, name: string, job: string | undefined, automatic = false) => {
     if (handledCreation.current) return;
     handledCreation.current = true;
     void send({ type: "dismissBotCreation" }).catch(() => {});
     announce(`Created ${redact(name)}`);
-    onCreated(botId);
+    onCreated(botId, job ? newBotSetup(botId, job, stamp, automatic) : undefined);
   };
   useEffect(() => {
     // Core keeps a settled creation across a reconnect to the same gateway.
@@ -186,17 +193,34 @@ function NewBot({
       creation.botId &&
       bots.some((bot) => bot.id === creation.botId)
     ) {
-      showCreated(creation.botId, creation.name);
+      showCreated(creation.botId, creation.name, retainedSubmission?.text);
     }
   });
   const changeStep = (step: NewBotDraft["step"]) => {
-    if (!foot.busy) setDraft({ step });
+    if (foot.busy || (step === "look" && !canGoBack)) return;
+    if (step === "account" && !hasJob) {
+      setJobMissing(true);
+      const field = jobField.current;
+      if (field) {
+        field.focus();
+        AccessibilityInfo.sendAccessibilityEvent(field, "focus");
+      }
+      announce(NEEDS_A_JOB);
+      return;
+    }
+    setDraft({ step });
   };
   const close = () => {
     if (!pending.current && !foot.busy) onClose();
   };
   const create = async (finish?: string) => {
-    if (pending.current || !live() || (finish === undefined && (foot.disabled || !plan))) return;
+    if (
+      !live() ||
+      stamp.gatewayId === null ||
+      pending.current ||
+      (finish === undefined && (foot.disabled || !plan))
+    )
+      return;
     pending.current = true;
     setWorking(true);
     setProblem(null);
@@ -215,12 +239,31 @@ function NewBot({
         if (!live()) return;
       }
       announce("Creating the bot");
+      const resuming = finish !== undefined || creation?.uncertain;
+      const submission = resuming
+        ? retainedSubmission
+        : { text: cleanJob(draft.job), gatewayId: stamp.gatewayId, name, botId: null };
+      if (!resuming) setDraft({ submittedJob: submission });
       const result = finish
         ? await send({ type: "finishBot", botId: finish, stamp })
-        : await send({ type: "createBot", name: draft.name.trim(), avatar, ...plan!, stamp });
+        : await send({
+            type: "createBot",
+            name: draft.name.trim(),
+            job: submission?.text ?? cleanJob(draft.job),
+            avatar,
+            ...plan!,
+            stamp,
+          });
       const now = client.store.get().connection;
-      if (active.current && sameStamp(stamp, now) && result.missing.length === 0) {
-        showCreated(result.botId, name);
+      if (active.current && sameStamp(stamp, now)) {
+        if (result.missing.length === 0)
+          showCreated(
+            result.botId,
+            submission?.name ?? name,
+            submission?.text,
+            finish === undefined,
+          );
+        else if (submission) setDraft({ submittedJob: { ...submission, botId: result.botId } });
       }
     } catch {
       if (live()) {
@@ -280,7 +323,8 @@ function NewBot({
         ? `Checking whether ${redact(creation.name)} was created…`
         : foot.note;
   return (
-    <Modal presentationStyle="fullScreen" visible animationType="slide" onRequestClose={close}>
+    // Keep the React Native root in the window to receive system appearance changes.
+    <Modal presentationStyle="overFullScreen" visible animationType="slide" onRequestClose={close}>
       <SafeAreaView
         testID="new-bot"
         accessibilityViewIsModal
@@ -288,7 +332,7 @@ function NewBot({
       >
         <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
           <View style={{ flexDirection: "row", gap: 12, alignItems: "center", padding: 16 }}>
-            {onAccount && !foot.busy && (
+            {onAccount && !foot.busy && canGoBack && (
               <RoundButton label="Back" testID="new-bot-back" onPress={() => changeStep("look")}>
                 <BackIcon color={c.text} />
               </RoundButton>
@@ -309,22 +353,7 @@ function NewBot({
           >
             <View style={{ alignItems: "center" }}>
               {onAccount ? (
-                <View
-                  style={{
-                    height: 56,
-                    justifyContent: "center",
-                    transform: [{ scale: 56 / picturePoints }],
-                  }}
-                >
-                  {/* Keep the native bounds at 128 pixels, even when the preview is shown larger. */}
-                  <Creature
-                    choice={picture}
-                    variation={PICKER_VARIATION}
-                    size={picturePoints}
-                    animate={false}
-                    svgRef={svg}
-                  />
-                </View>
+                <PictureForCapture choice={picture} size={56} svg={svg} />
               ) : (
                 <Creature choice={picture} variation={PICKER_VARIATION} size={104} />
               )}
@@ -411,7 +440,10 @@ function NewBot({
                   value={draft.name}
                   onChangeText={(name) => setDraft({ name })}
                   returnKeyType="next"
-                  onSubmitEditing={() => changeStep("account")}
+                  submitBehavior="submit"
+                  onSubmitEditing={() =>
+                    hasJob ? changeStep("account") : jobField.current?.focus()
+                  }
                   style={{
                     minHeight: 52,
                     borderRadius: 26,
@@ -423,6 +455,23 @@ function NewBot({
                     paddingHorizontal: 16,
                   }}
                 />
+                <View style={{ gap: 6 }}>
+                  <Txt weight="medium" accessibilityElementsHidden>
+                    {JOB_PROMPT}
+                  </Txt>
+                  <BotJobInput
+                    inputRef={jobField}
+                    id="new-bot-job"
+                    label={JOB_PROMPT}
+                    value={draft.job}
+                    onChange={(job) => setDraft({ job })}
+                  />
+                  {jobMissing && !hasJob && (
+                    <Txt testID="new-bot-job-error" color="danger" accessibilityRole="alert">
+                      {NEEDS_A_JOB}
+                    </Txt>
+                  )}
+                </View>
                 <CreaturePicker choice={picture} onChoose={(picture) => setDraft({ picture })} />
               </>
             )}
@@ -458,12 +507,30 @@ function NewBot({
                       {redact(partial.error ?? "")}
                     </Txt>
                     <Button
+                      testID="new-bot-finish"
                       label={`Finish ${redact(partial.name)}`}
                       variant="primary"
                       large
                       disabled={foot.busy}
                       onPress={() => void create(partial.botId!)}
                     />
+                    {!partial.missing.includes("listed") &&
+                      !partial.missing.includes("identity") && (
+                        <Button
+                          label={`Open ${redact(partial.name)} as it is`}
+                          disabled={foot.busy}
+                          onPress={() => {
+                            if (live())
+                              showCreated(
+                                partial.botId!,
+                                partial.name,
+                                partial.missing.includes("job")
+                                  ? undefined
+                                  : retainedSubmission?.text,
+                              );
+                          }}
+                        />
+                      )}
                   </>
                 ) : (
                   <Button

@@ -154,6 +154,112 @@ test.describe("your order, desktop", () => {
     expect(await kept(page)).toBeNull();
   });
 
+  test("F-624: let go over its own row after Escape, the row doesn't open; the next click on it does", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    const marlow = bot(page, "Marlow");
+    const box = (await marlow.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + 10, { steps: 4 });
+    await expect(page.locator("[data-dragged]")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-dragged]")).toHaveCount(0);
+    // Still over Marlow's row: the release ends the drag Escape put back, and opens nothing.
+    await page.mouse.up();
+    await settle(page);
+    await expect(marlow).not.toHaveAttribute("aria-current");
+    await expect.poll(() => listOrder(page)).toEqual(LIST);
+    // The person's next click is a click.
+    await marlow.click();
+    await expect(marlow).toHaveAttribute("aria-current", "true");
+  });
+
+  test("F-624: a drop whose release makes no click holds back only that pointer's click: a key's activation elsewhere, before any timer runs, opens its bot", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    // Controlled ordering: the drag, its release and both clicks are dispatched in one task, so no
+    // timer runs between them. Chromium sends no click for a release when the pressed row has left
+    // the page. Its click for a key's activation has pointer id -1 and detail 0. Each dispatch says
+    // whether its click went through.
+    const through = await page.evaluate(() => {
+      const row = (name: string) =>
+        [...document.querySelectorAll<HTMLElement>('[data-testid="bot-list"] button.bot')].find(
+          (button) => button.getAttribute("aria-label")!.startsWith(name),
+        )!;
+      const marlow = row("Marlow");
+      const from = marlow.getBoundingClientRect();
+      const to = row("Otto").getBoundingClientRect();
+      const x = from.left + from.width / 2;
+      const y = from.top + from.height / 2;
+      const fire = (target: HTMLElement, type: string, init: PointerEventInit) =>
+        target.dispatchEvent(
+          new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, ...init }),
+        );
+      const mouse = { pointerId: 1, pointerType: "mouse", isPrimary: true, button: 0, clientX: x };
+      fire(marlow, "pointerdown", { ...mouse, buttons: 1, clientY: y });
+      fire(marlow, "pointermove", { ...mouse, buttons: 1, clientY: y + 8 });
+      fire(marlow, "pointermove", { ...mouse, buttons: 1, clientY: to.top + 6 });
+      fire(marlow, "pointerup", { ...mouse, buttons: 0, clientY: to.top + 6 });
+      return {
+        key: fire(row("Juniper"), "click", { pointerId: -1, pointerType: "", detail: 0 }),
+        pointer: fire(marlow, "click", { pointerId: 1, pointerType: "mouse", detail: 1 }),
+      };
+    });
+    // The key's activation went through and opened Juniper; a click from the dragged pointer was
+    // held back and didn't open Marlow; the drop put Marlow before Otto.
+    expect(through).toEqual({ key: true, pointer: false });
+    await settle(page);
+    await expect
+      .poll(() => listOrder(page))
+      .toEqual(["Marlow", ...LIST.filter((name) => name !== "Marlow")]);
+    await expect(bot(page, "Juniper")).toHaveAttribute("aria-current", "true");
+    await expect(bot(page, "Marlow")).not.toHaveAttribute("aria-current");
+  });
+
+  test("F-624: after Escape, a touch elsewhere, or one that starts a press on another row, leaves the mouse's release held back; the touch's own tap opens its bot", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    // Browser input: the mouse through Playwright, the touches through CDP, as Chromium sends them.
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type: "touchStart" | "touchEnd", at?: { x: number; y: number }) =>
+      cdp.send("Input.dispatchTouchEvent", { type, touchPoints: at ? [at] : [] });
+    const middle = async (locator: Locator) => {
+      const box = (await locator.boundingBox())!;
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+    const marlow = bot(page, "Marlow");
+    const pip = bot(page, "Pip");
+    const m = await middle(marlow);
+    // Below the last row, where the sidebar shows nothing.
+    const last = (await bot(page, "Quartermaster").boundingBox())!;
+    const elsewhere = { x: m.x, y: last.y + last.height + 60 };
+    for (const at of [elsewhere, await middle(pip)]) {
+      await page.mouse.move(m.x, m.y);
+      await page.mouse.down();
+      await page.mouse.move(m.x, m.y + 10, { steps: 4 });
+      await expect(page.locator("[data-dragged]")).toHaveCount(1);
+      await page.keyboard.press("Escape");
+      await expect(page.locator("[data-dragged]")).toHaveCount(0);
+      // A finger comes down while the mouse is still held from before Escape.
+      await touch("touchStart", at);
+      await page.mouse.up();
+      await settle(page);
+      await expect(marlow).not.toHaveAttribute("aria-current");
+      await touch("touchEnd");
+    }
+    // The touch on Pip ended as a tap of its own, and opened Pip; a fresh click opens Marlow.
+    await expect(pip).toHaveAttribute("aria-current", "true");
+    await marlow.click();
+    await expect(marlow).toHaveAttribute("aria-current", "true");
+    await expect.poll(() => listOrder(page)).toEqual(LIST);
+  });
+
   test("F-624: Move up and Move down in the row's menu, said with the bot's new place; Move up at the top does nothing and says so", async ({
     page,
   }) => {

@@ -24,6 +24,8 @@ export const MAX_BOT_FILE_INSTRUCTION_BYTES = 2_097_152;
 export const MAX_BOT_FILE_PICTURE_CHARS = 32_768;
 /** The picture's decoded width and height, at most: the size Clawtrate sends a picture at. */
 export const MAX_BOT_FILE_PICTURE_SIDE = 128;
+/** What the bot is for, in characters (code points): a bot's job (`MAX_BOT_JOB_CHARS`). */
+export const MAX_BOT_FILE_JOB_CHARS = 400;
 /** The file's name ending, offered by the save dialog and named in the import's drop area. */
 export const BOT_FILE_SUFFIX = ".clawtrate-bot.json";
 
@@ -39,14 +41,22 @@ export type BotFile = {
   /** `<provider>/<model>`, never with an account. */
   model: string | null;
   effort: string | null;
+  /** What the bot is for, as the person said it; null in a file without one (an older file). */
+  job: string | null;
   instructions: BotFileInstructions;
 };
 
 export type BotFileRead = { ok: true; file: BotFile } | { ok: false; reason: string };
 
+// The characters a job never holds (`cleanJob`): control characters, and those that change a
+// line's direction or hide in it.
+const JOB_UNSAFE =
+  // eslint-disable-next-line no-control-regex
+  /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
+
 const PICTURE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 const TOP_FIELDS = ["format", "formatVersion", "writtenBy", "bot"];
-const BOT_FIELDS = ["name", "label", "picture", "model", "effort", "instructions"];
+const BOT_FIELDS = ["name", "label", "picture", "model", "effort", "job", "instructions"];
 const FILE_FIELDS = ["AGENTS.md", "SOUL.md"];
 
 /** How the person reads a field's name. */
@@ -60,6 +70,7 @@ const FIELD_WORDS: Record<string, string> = {
   picture: "picture",
   model: "model",
   effort: "effort",
+  job: "job",
   instructions: "instructions",
   "AGENTS.md": "AGENTS.md",
   "SOUL.md": "SOUL.md",
@@ -260,6 +271,16 @@ export function readBotFile(bytes: Uint8Array): BotFileRead {
       );
     if (!/^[^/\s]+\/\S+$/.test(model)) return refuse("Its model isn't written as provider/model.");
   }
+  // The job, by a job's own rules (`bot-job.ts`): text, bounded, with no control or direction
+  // character; empty is none.
+  let job: string | null = null;
+  if (bot.job !== undefined && bot.job !== null) {
+    if (typeof bot.job !== "string") return refuse(`Its job is ${kind(bot.job)}, not text.`);
+    if (Array.from(bot.job).length > MAX_BOT_FILE_JOB_CHARS)
+      return refuse(`Its job is longer than ${MAX_BOT_FILE_JOB_CHARS} characters.`);
+    if (JOB_UNSAFE.test(bot.job)) return refuse("Its job has a control or direction character.");
+    job = bot.job.trim() === "" ? null : bot.job;
+  }
   if (bot.instructions !== undefined && !instructions)
     return refuse(`Its instructions are ${kind(bot.instructions)}, not a set of fields.`);
   const files: BotFileInstructions = {};
@@ -288,6 +309,7 @@ export function readBotFile(bytes: Uint8Array): BotFileRead {
       picture,
       model,
       effort: fields.effort ?? null,
+      job,
       instructions: files,
     },
   };
@@ -308,6 +330,8 @@ export function writeBotFile(file: BotFile): Uint8Array {
       picture: file.picture,
       model: file.model,
       effort: file.effort,
+      // Left out when there is none, so the file still opens where a job isn't read.
+      ...(file.job !== null ? { job: file.job } : {}),
       ...(Object.keys(file.instructions).length > 0 ? { instructions: file.instructions } : {}),
     },
   };

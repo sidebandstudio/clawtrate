@@ -24,7 +24,7 @@ export function countedHolds(apply: Apply): Holds {
   // A hold handed over and not taken yet, by its key: what taking it back checks.
   const handing = new Map<string, object>();
   // Opening and closing a task answer nothing.
-  const nothing = <C extends BridgeCommand>() => undefined as unknown as BridgeResultFor<C>;
+  const nothing = <C extends BridgeCommand>() => undefined as BridgeResultFor<C>;
   const counted = async <C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> => {
     if (command.type === "openSession") {
       // The hold handed over becomes this one's.

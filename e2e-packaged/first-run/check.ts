@@ -19,6 +19,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { INSTALL_OPENCLAW_VERSION } from "../../packages/core/src/setup.ts";
 import { appEnv } from "../desktop-driver.ts";
+import { ACCOUNT_SAVE_PATIENCE_MS, RESULT_RESERVE_MS, WALK_BUDGET_MS } from "./patience.ts";
 import { SCRIPTED_REPLY, scriptedProvider, successfulScriptedRequests } from "./provider.ts";
 import {
   assertPublic,
@@ -156,6 +157,8 @@ const moments = {
   railConnected: null as number | null,
   sheetAdvanced: null as number | null,
 };
+/** Tries the fixture's account save took, once it succeeded. */
+let saveTries: number | null = null;
 let installLogWatch: ReturnType<typeof setInterval> | undefined;
 let active = stepResults[0]!;
 let latest: Element[] = [];
@@ -170,7 +173,9 @@ let accountSheet: RawResult["accountSheet"] = null;
 let accountProbe: RawResult["accountProbe"] = null;
 let notFoundAdvancedCount: number | null = null;
 
-const system = observeMac(raw);
+/** The last moment the walk starts anything: the rest of its budget writes the result. */
+const walkEnds = start + WALK_BUDGET_MS - RESULT_RESERVE_MS;
+const system = observeMac(raw, () => walkEnds);
 
 const now = () => performance.now() - start;
 const seconds = (duration: number) => Math.round(duration / 100) / 10;
@@ -266,6 +271,10 @@ async function sample(atStep = false) {
 }
 
 async function readWindow() {
+  // Every wait of the walk reads the window: none of them runs past the walk's own deadline.
+  if (performance.now() >= walkEnds) {
+    throw new Stop("walk-out-of-time", "The walk used its whole budget.");
+  }
   const [snapshot, systemWindows] = await Promise.all([ax("read"), sample()]);
   latest = parse(snapshot);
   const at = seconds(now());
@@ -353,10 +362,16 @@ async function press(
   }
 }
 
-/** The window and the system's own windows, read once, or null if the read failed. */
+/**
+ * The window and the system's own windows, read once, or null if either read failed. The system
+ * sample gets one try here: a picture is never judged by a moment the sampler could not see whole.
+ */
 async function readElements(): Promise<Element[] | null> {
   try {
-    const [snapshot, systemWindows] = await Promise.all([ax("read"), sample()]);
+    const [snapshot, systemWindows] = await Promise.all([
+      ax("read"),
+      system.sample(active.step as (typeof STEPS)[number], child?.pid, false, { retry: false }),
+    ]);
     return [...systemWindows, ...parse(snapshot)];
   } catch {
     return null;
@@ -573,11 +588,20 @@ async function configureAccount() {
   moments.config = now();
   // The account is saved while the gateway restarts for the new config, before the app
   // sees it connected again, so the open picker has to notice the account by itself.
-  const saving = fixture.saveAccount().then(() => {
+  const cancel = new AbortController();
+  const saving = fixture.saveAccount(cancel.signal).then((tries) => {
     moments.saved = now();
+    saveTries = tries;
   });
   void saving.catch(() => undefined);
-  await waitForGatewayReturn(performance.now() + 150_000);
+  try {
+    await waitForGatewayReturn(performance.now() + ACCOUNT_SAVE_PATIENCE_MS);
+  } catch (error) {
+    // The walk stops here: the save is cancelled, and its writer has closed before it goes on.
+    cancel.abort();
+    await saving.catch(() => undefined);
+    throw error;
+  }
   try {
     await saving;
   } catch (error) {
@@ -866,7 +890,9 @@ try {
         moments.saved === null || moments.railConnected === null
           ? null
           : moments.saved < moments.railConnected,
+      saveTries,
     },
+    systemObservation: system.lists(),
     pressCounts,
     accessibility,
     trace,

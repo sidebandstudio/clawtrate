@@ -38,6 +38,7 @@
   - button "Send" [disabled]
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - button "Change Marlow's picture"
   - heading "Marlow" [level=2]:
@@ -53,7 +54,7 @@
     - button "Instructions How it works, 4 lines · Personality, 1 line"
     - term: What it's for
     - definition:
-      - 'button "What it''s for: Not set yet. Change"': Not set yet
+      - textbox "What Marlow is for"
     - heading "Model" [level=3]
     - 'button "Account: OpenAI · Work, Bound. Open."': Account OpenAI · Work Bound
     - 'button "Model: gpt-5.5"': Model gpt-5.5

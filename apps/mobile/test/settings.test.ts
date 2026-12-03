@@ -10,6 +10,7 @@ import {
   parseLimits,
   type BridgeCommand,
   type ClawtrateState,
+  type ConnectionState,
   type UsageReport,
 } from "@clawtrate/core";
 import { createElement, type ReactNode } from "react";
@@ -21,12 +22,14 @@ import {
   type DeviceSwitch,
 } from "../src/presentation/gateway-state.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import { GatewaysPage } from "../src/screens/Gateways.tsx";
 import { Settings } from "../src/screens/Settings.tsx";
 import { Access } from "../src/components/Access.tsx";
 import { CLEARTEXT_WORDS } from "../src/presentation/connect-words.ts";
 import { createSwitchSaves } from "../src/switch-saves.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
-import { themeFor, ThemeContext } from "../src/theme/index.ts";
+import { themeFor, ThemeContext, useBubbleChoice } from "../src/theme/index.ts";
+import type { ReadsStore } from "../src/reads.ts";
 import { DARK, TOUCH } from "../src/theme/tokens.ts";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
@@ -34,6 +37,10 @@ import type { Panes, WindowShape } from "../src/presentation/panes.ts";
 
 const native = vi.hoisted(() => ({
   focus: vi.fn(),
+  sheet:
+    vi.fn<
+      (options: { title: string; options: string[] }, choose: (index: number) => void) => void
+    >(),
   app: {
     currentState: "active",
     addEventListener: vi.fn(() => ({ remove: () => {} })),
@@ -43,6 +50,9 @@ const native = vi.hoisted(() => ({
 vi.mock("react-native", async () => {
   const { createElement } = await import("react");
   return {
+    ActionSheetIOS: { showActionSheetWithOptions: native.sheet, dismissActionSheet: () => {} },
+    ActivityIndicator: "ActivityIndicator",
+    TextInput: "TextInput",
     View: "View",
     Text: "Text",
     ScrollView: "ScrollView",
@@ -112,17 +122,20 @@ function settings(
   connection = initialState.connection,
   shape: WindowShape | null = null,
   onClose = () => {},
+  store: ReadsStore = { get: () => null, set: () => {} },
 ) {
   const redact = (text: string) => text;
   const runtime = { send, redact, saves: createSwitchSaves(send, redact) } as unknown as Runtime;
-  const sheet = (visible: boolean, shown: Shown) =>
-    createElement(
+  function Sheet({ visible, shown }: { visible: boolean; shown: Shown }) {
+    const appearance = useBubbleChoice(store);
+    return createElement(
       RuntimeContext.Provider,
       { value: runtime },
       createElement(
         VerticalBarHost.Provider,
         { value: { shape, BarView: NativeBar } },
         createElement(Settings, {
+          appearance,
           state: { ...initialState, connection, ...shown },
           now: 0,
           visible,
@@ -132,6 +145,8 @@ function settings(
         }),
       ),
     );
+  }
+  const sheet = (visible: boolean, shown: Shown) => createElement(Sheet, { visible, shown });
   let renderer!: ReactTestRenderer;
   act(() => {
     renderer = create(sheet(true, OFF));
@@ -236,6 +251,49 @@ function press(renderer: ReactTestRenderer, testID: string) {
   );
   act(() => button.props.onPress({ nativeEvent: {} }));
 }
+
+it("F-064: Appearance reads and saves the choice on this iPhone, with Accent selected for an existing install", () => {
+  const values = new Map<string, string>();
+  const store = {
+    get: (key: string) => values.get(key) ?? null,
+    set: (key: string, value: string) => void values.set(key, value),
+  };
+  const send = vi.fn();
+  const open = () => settings(send, initialState.connection, null, undefined, store).renderer;
+  let renderer = open();
+  const radio = (name: string) => byRole(renderer, "radio", name)[0]!;
+  const checked = (neutral: boolean) => {
+    expect(radio("Accent").props.accessibilityState.checked).toBe(!neutral);
+    expect(radio("Neutral").props.accessibilityState.checked).toBe(neutral);
+  };
+  checked(false);
+  press(renderer, "bubbles-neutral");
+  checked(true);
+  act(() => renderer.unmount());
+  renderer = open();
+  checked(true);
+  press(renderer, "bubbles-accent");
+  checked(false);
+  act(() => renderer.unmount());
+  renderer = open();
+  checked(false);
+  expect(send).not.toHaveBeenCalled();
+  act(() => renderer.unmount());
+});
+
+it("F-064: if the device cannot read or save the choice, Appearance keeps Accent and reports the failed save", () => {
+  const unavailable = () => {
+    throw new Error("unavailable");
+  };
+  const { renderer } = settings(vi.fn(), initialState.connection, null, undefined, {
+    get: unavailable,
+    set: unavailable,
+  });
+  press(renderer, "bubbles-neutral");
+  expect(byRole(renderer, "radio", "Accent")[0]!.props.accessibilityState.checked).toBe(true);
+  expect(byRole(renderer, "alert", "This iPhone couldn't save the message color.")).toHaveLength(1);
+  act(() => renderer.unmount());
+});
 
 describe("Settings' device switches on iPhone", () => {
   it("F-562: Settings → Advanced has the switch, found by its role and name, off by default; turning it on asks core to show the gateway's own bot", async () => {
@@ -539,6 +597,7 @@ async function usageSettings(
           VerticalBarHost.Provider,
           { value: { shape, BarView: NativeBar } },
           createElement(Settings, {
+            appearance: { bubbles: "accent", chooseBubbles: () => {} },
             state,
             now,
             layout,
@@ -1021,4 +1080,139 @@ describe("Usage in iPhone Settings", () => {
       native.app.currentState = "active";
     }
   });
+});
+
+it("F-526: the saved gateway menu names only the address shown, including with VoiceOver", async () => {
+  const a = "wss://example.test:8443/one/?ticket=private-query";
+  const b = "wss://example.test:8443/two";
+  let entries = [
+    { url: a, name: "Studio" },
+    { url: b, name: "Second" },
+  ];
+  let busy = false;
+  let connection: ConnectionState = {
+    ...initialState.connection,
+    gatewayUrl: a,
+    gatewayName: "Studio",
+    status: "connected",
+    target: 1,
+  };
+  const client = {
+    get state() {
+      return { connection };
+    },
+  };
+  const send = vi.fn(async (_command: BridgeCommand) => {});
+  const subscribe = () => () => {};
+  const runtime = {
+    client,
+    send,
+    redact: (s: string) => s,
+    gateways: {
+      store: { entries: () => entries, subscribe },
+      subscribe,
+      status: () => (busy ? working : idle),
+    },
+  } as unknown as Runtime;
+  const idle = { busy: false };
+  const working = { busy: true };
+  const tree = () =>
+    createElement(
+      RuntimeContext.Provider,
+      { value: runtime },
+      createElement(GatewaysPage, {
+        connection,
+        onBack: () => {},
+        onSwitch: () => {},
+        onAdd: () => {},
+      }),
+    );
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(tree());
+  });
+  const element = (id: string) =>
+    renderer.root.find((node) => typeof node.type === "string" && node.props.testID === id);
+  const row = () => element("saved-gateway-0");
+  const field = () => element("gateway-name-field");
+  const pressEvent = { nativeEvent: {} };
+  const viaVoiceOver = () =>
+    act(() => row().props.onAccessibilityAction({ nativeEvent: { actionName: "rename" } }));
+  const fill = (value: string) => act(() => field().props.onChangeText(value));
+  try {
+    expect(row().props.accessibilityActions).toContainEqual({
+      name: "rename",
+      label: "Rename gateway",
+    });
+    expect(element("saved-gateway-1").props.accessibilityActions).not.toContainEqual({
+      name: "rename",
+      label: "Rename gateway",
+    });
+    act(() => row().props.onLongPress(pressEvent));
+    const [heldMenu, cancel] = native.sheet.mock.calls.at(-1)!;
+    expect(heldMenu.options).toContain("Rename gateway…");
+    act(() => cancel(heldMenu.options.indexOf("Cancel")));
+    act(() => row().props.onPress(pressEvent));
+    const [options, choose] = native.sheet.mock.calls.at(-1)!;
+    expect(options.title).toBe("Studio");
+    act(() => choose(options.options.indexOf("Rename gateway…")));
+    expect(textOf(element("gateway-name-address"))).toBe("wss://example.test:8443/one");
+    expect(JSON.stringify(renderer.toJSON())).not.toContain("private-query");
+    expect(field().props).toMatchObject({ value: "Studio", accessibilityLabel: "Gateway name" });
+    fill("  My studio  ");
+    send.mockRejectedValueOnce(new Error("storage unavailable"));
+    await act(async () => element("gateway-name-save").props.onPress(pressEvent));
+    expect(field().props.value).toBe("  My studio  ");
+    expect(byRole(renderer, "alert", "Couldn't save the gateway name. Try again.")).toHaveLength(1);
+    await act(async () => element("gateway-name-save").props.onPress(pressEvent));
+    expect(send).toHaveBeenLastCalledWith({
+      type: "nameGateway",
+      gatewayUrl: a,
+      name: "My studio",
+    });
+    viaVoiceOver();
+    fill("   ");
+    await act(async () => field().props.onSubmitEditing());
+    expect(send).toHaveBeenLastCalledWith({ type: "nameGateway", gatewayUrl: a, name: "" });
+
+    send.mockClear();
+    viaVoiceOver();
+    fill("Obsolete");
+    const oldSave = element("gateway-name-save").props.onPress;
+    // A new selection is already live while the screen still shows the old snapshot.
+    connection = { ...connection, gatewayUrl: b, gatewayName: "Second", target: 2 };
+    await act(async () => oldSave(pressEvent));
+    await act(async () => renderer.update(tree()));
+    connection = {
+      ...connection,
+      gatewayUrl: a,
+      gatewayName: "Studio",
+      target: 3,
+      status: "disconnected",
+    };
+    await act(async () => renderer.update(tree()));
+    expect(textOf(row())).toBe("StudioDisconnected");
+    await act(async () => oldSave(pressEvent));
+    viaVoiceOver();
+    expect(field().props.value).toBe("Studio");
+    fill("Draft before switching");
+    connection = { ...connection, gatewayUrl: b, gatewayName: "Second", target: 4 };
+    await act(async () => renderer.update(tree()));
+    expect(renderer.root.findAllByProps({ testID: "gateway-name-field" })).toHaveLength(0);
+    connection = { ...connection, gatewayUrl: a, gatewayName: "Studio", target: 5 };
+    await act(async () => renderer.update(tree()));
+    viaVoiceOver();
+    expect(field().props.value).toBe("Studio");
+    fill("Removed");
+    const removedSave = element("gateway-name-save").props.onPress;
+    busy = true;
+    await act(async () => renderer.update(tree()));
+    entries = entries.slice(1);
+    busy = false;
+    await act(async () => renderer.update(tree()));
+    await act(async () => removedSave(pressEvent));
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => renderer.unmount());
+  }
 });

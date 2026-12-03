@@ -4,6 +4,7 @@ import {
   createBridgeSession,
   type ClawtrateState,
   type KeyValueStore,
+  type MenuRow,
   type Task,
 } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
@@ -27,6 +28,7 @@ import { createKeychainSigner, DEVICE_KEY_ITEM } from "../src/host/signer.ts";
 import { createSocketFactory, type WebSocketConstructor } from "../src/host/socket.ts";
 import { createSecrets, learningStore, REDACTED } from "../src/host/secrets.ts";
 import { createKeychainStore } from "../src/host/store.ts";
+import { shownRows } from "../src/presentation/composer-menus.ts";
 import { homeModel } from "../src/lists.ts";
 import { DEVICE_SWITCHES } from "../src/presentation/gateway-state.ts";
 
@@ -78,6 +80,34 @@ function readOnlyClient(gateway: FakeGateway, storage: KeyValueStore) {
     { readOnly: true, reconnect: { initialMs: 60_000, maxMs: 60_000 } },
   );
 }
+
+it("F-071: the phone host scrubs a library skill before display and excludes a row whose command or attachment identifiers carry a saved credential", async () => {
+  const secrets = createSecrets();
+  const storage = learningStore(createKeychainStore(fakeKeychain(), ACCESSIBLE), secrets);
+  await storage.set(
+    tokenKey(GATEWAY),
+    JSON.stringify({ token: "sample-device-token", grantedScopes: ["operator.write"] }),
+  );
+  const row: MenuRow = {
+    kind: "your-skill",
+    name: "moon-phase",
+    description: "Read sample-device-token",
+    insert: "/skill s_moon",
+    attach: { skillId: "moon", revision: "first" },
+  };
+  expect(
+    shownRows(
+      [
+        row,
+        { ...row, insert: "/skill sample-device-token" },
+        { ...row, attach: { skillId: "sample-device-token", revision: "first" } },
+        { ...row, attach: { skillId: "moon", revision: "sample-device-token" } },
+      ],
+      "",
+      secrets.redact,
+    ),
+  ).toEqual([{ ...row, description: "Read " + REDACTED }]);
+});
 
 describe("F-562: the gateway's own bot on iPhone", () => {
   function setup() {

@@ -204,6 +204,15 @@ describe("the packaged app's launches", () => {
       process.kill(child.pid!, "SIGKILL");
     }
   });
+
+  it("the launch check signals a PID only for the run's own app, never one a process list showed", () => {
+    // A command line says only how a process was started, and a PID can be reused. A child the
+    // check started is ended through its own handle, and a helper still listed fails the test.
+    const source = readFileSync(join(ROOT, "e2e-packaged/launch.spec.ts"), "utf8");
+    const targets = [...source.matchAll(/process\.kill\(\s*([^,)]+)/g)].map(([, pid]) => pid);
+    expect(targets.length).toBeGreaterThan(0);
+    expect(new Set(targets)).toEqual(new Set(["APP_PID"]));
+  });
 });
 
 // Windows can end the app before Node reports how it ended (#326): until the

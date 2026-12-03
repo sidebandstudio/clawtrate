@@ -71,6 +71,8 @@ const NODES: Record<string, { kind: string | null; schema: Record<string, unknow
   "messages.ackReaction": { kind: "hot", schema: { type: "string", enum: ["👀", "✅", "👍"] } },
   "browser.profile": { kind: "hot", schema: { type: "boolean" } },
   "browser.mode": { kind: "hot", schema: { enum: ["a", "b"] } },
+  "browser.tabs": { kind: "hot", schema: { type: "integer", minimum: 1, maximum: 10 } },
+  "browser.limit": { kind: "hot", schema: { type: "number" } },
   // A path no reload rule matches comes back without a kind.
   "plugins.unknownThing": { kind: null, schema: { type: "boolean" } },
   // Shapes that are not a switch or a choice, each changed here never.
@@ -761,15 +763,16 @@ describe("#794 round 2: what may wait, what a refusal may say, and what Discard 
 });
 
 describe("#794 round 3: only a switch or a choice waits, a refusal is a fixed sentence, a setting is named one way", () => {
-  it("1. every kind that is not a switch or a choice is refused, and nothing of its value is kept anywhere", async () => {
+  it("1. every kind that is not a switch, a choice or a number in its bounds is refused, and nothing of its value is kept anywhere", async () => {
     const { change, client, fake } = await settings();
     const secret = "made-up-secret-7k2";
     const cases: Array<[string, SettingValue]> = [
-      // An object, a list, free text and a number outside a fixed list.
+      // An object, a list, free text, and a number outside its bounds or not whole.
       ["hooks.relay", { endpoint: { header: secret } }],
       ["hooks.names", [secret]],
       ["hooks.note", secret],
-      ["hooks.limit", 7],
+      ["hooks.limit", 0],
+      ["hooks.limit", 7.5],
       // A value not in the setting's list.
       ["gateway.bind", secret],
       ["gateway.port", 18799],
@@ -1159,7 +1162,9 @@ const WALK = {
         properties: {
           profile: { type: "boolean" },
           mode: { enum: ["a", "b"] },
-          tabs: { type: "integer" },
+          tabs: { type: "integer", minimum: 1, maximum: 10 },
+          limit: { type: "number" },
+          apiKeyDays: { type: "integer", minimum: 1 },
           note: { type: "string" },
           hosts: { type: "array", items: { type: "string" } },
           env: { type: "object", additionalProperties: { type: "string" } },
@@ -1188,7 +1193,11 @@ const WALK = {
         properties: {
           futureListener: {
             type: "object",
-            properties: { enabled: { type: "boolean" }, mode: { enum: ["a", "b"] } },
+            properties: {
+              enabled: { type: "boolean" },
+              mode: { enum: ["a", "b"] },
+              count: { type: "integer" },
+            },
           },
         },
       },
@@ -1197,7 +1206,11 @@ const WALK = {
         properties: {
           futureRelay: {
             type: "object",
-            properties: { enabled: { type: "boolean" }, mode: { enum: ["a", "b"] } },
+            properties: {
+              enabled: { type: "boolean" },
+              mode: { enum: ["a", "b"] },
+              count: { type: "integer" },
+            },
           },
         },
       },
@@ -1215,6 +1228,7 @@ const WALK = {
                     properties: {
                       futureSwitch: { type: "boolean" },
                       futureChoice: { enum: ["a"] },
+                      futureCount: { type: "integer" },
                     },
                   },
                 },
@@ -1271,6 +1285,11 @@ const CLOSED_CHOICES = [
   "hooks.futureRelay.mode",
   "plugins.entries.acme.config.futureChoice",
 ];
+const CLOSED_NUMBERS = [
+  "gateway.futureListener.count",
+  "hooks.futureRelay.count",
+  "plugins.entries.acme.config.futureCount",
+];
 
 /** A settings client whose gateway serves `WALK`, with each switch's value set. */
 async function walking() {
@@ -1305,18 +1324,20 @@ describe("F-623: All OpenClaw settings: the list and the command", () => {
     expect(decided.filter(([, offered]) => offered).map(([path]) => path)).toEqual([
       "browser.profile",
       "browser.mode",
+      "browser.tabs",
+      "browser.limit",
       "diagnostics.enabled",
       "agents.defaults.flag",
     ]);
-    // Neither offers a choice under a closed subtree, nor one with an option shaped like a
-    // credential.
-    for (const path of [...CLOSED_CHOICES, "feed.source"])
+    // Neither offers a choice or a number under a closed subtree, a choice with an option shaped
+    // like a credential, nor a number under a key that marks a secret.
+    for (const path of [...CLOSED_CHOICES, ...CLOSED_NUMBERS, "feed.source", "browser.apiKeyDays"])
       expect(decided.find(([each]) => each === path)?.[1], path).toBe(false);
     // A setting the schema doesn't list is refused.
     expect(await client.gatewaySettingRefusal("browser.unlisted", stamp)).toBe(NOT_LISTED);
   });
 
-  it("C. a made-up switch or choice under gateway, hooks or plugins is refused by the bridge's command before anything is changed", async () => {
+  it("C. a made-up switch, choice or number under gateway, hooks or plugins is refused by the bridge's command before anything is changed", async () => {
     const { fake, state, stamp, viewer } = await walking();
     const asked = () =>
       ["config.schema.lookup", "config.patch"].map((method) => fake.gateway.calls(method).length);
@@ -1324,6 +1345,7 @@ describe("F-623: All OpenClaw settings: the list and the command", () => {
     for (const [path, value, shown] of [
       ...CLOSED_SWITCHES.map((path) => [path, true, false] as const),
       ...CLOSED_CHOICES.map((path) => [path, "a", "b"] as const),
+      ...CLOSED_NUMBERS.map((path) => [path, 2, 1] as const),
     ])
       await expect(
         viewer.apply({
@@ -1389,6 +1411,64 @@ describe("F-623: All OpenClaw settings: the list and the command", () => {
       ).rejects.toThrow(CANT_CHANGE_HERE);
     expect(fake.gateway.calls("config.schema.lookup")).toHaveLength(before[2]!);
     expect(fake.gateway.calls("config.patch")).toHaveLength(before[3]!);
+    viewer.dispose();
+  });
+
+  it("a number outside the subtrees is offered, and the number typed is the one written", async () => {
+    const { fake, stamp, viewer } = await walking();
+    const found = await viewer.apply({ type: "searchGatewaySettings", query: "tabs", stamp });
+    const row = found.rows.find((each) => each.path === "browser.tabs")!;
+    expect(row).toMatchObject({ kind: "number", offered: true, value: 4 });
+    await expect(viewer.apply(pressOf(row, 7, found.stamp))).resolves.toBe("applied");
+    const patches = fake.gateway.calls("config.patch");
+    expect(JSON.parse((patches.at(-1) as { raw: string }).raw)).toEqual({ browser: { tabs: 7 } });
+    expect((fake.config.browser as Config).tabs).toBe(7);
+    viewer.dispose();
+  });
+
+  it("a number the setting doesn't take is refused by the bridge's command before anything is staged: not finite, a fraction, each bound, unsafe, a text or a boolean", async () => {
+    const { fake, state, stamp, viewer } = await walking();
+    const written = () => fake.gateway.calls("config.patch").length;
+    const before = written();
+    for (const [path, value] of [
+      ["browser.tabs", Number.NaN],
+      ["browser.tabs", 2.5],
+      ["browser.tabs", 0],
+      ["browser.tabs", 11],
+      ["browser.limit", 2 ** 60],
+      ["browser.tabs", "7"],
+      ["browser.tabs", true],
+    ] as const)
+      await expect(
+        viewer.apply({
+          type: "changeGatewaySetting",
+          path,
+          value,
+          shown: path === "browser.tabs" ? { value: 4, set: true } : { value: null, set: false },
+          stamp,
+        }),
+        `${path} ${String(value)}`,
+      ).rejects.toThrow(CANT_CHANGE_HERE);
+    expect(written()).toBe(before);
+    expect(state()?.staged ?? []).toEqual([]);
+    // Bounds narrower in the fresh lookup than in the list: the gateway's own decide.
+    const node = NODES["browser.tabs"]!;
+    const listed = node.schema;
+    node.schema = { type: "integer", minimum: 1, maximum: 5 };
+    try {
+      await expect(
+        viewer.apply({
+          type: "changeGatewaySetting",
+          path: "browser.tabs",
+          value: 8,
+          shown: { value: 4, set: true },
+          stamp,
+        }),
+      ).rejects.toThrow(CANT_CHANGE_HERE);
+    } finally {
+      node.schema = listed;
+    }
+    expect(written()).toBe(before);
     viewer.dispose();
   });
 

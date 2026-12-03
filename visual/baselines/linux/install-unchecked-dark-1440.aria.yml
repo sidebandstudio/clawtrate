@@ -4,11 +4,12 @@
   - heading "Setting up OpenClaw" [level=2]
   - paragraph
   - list "Steps":
-    - listitem "Download and check OpenClaw 2026.11.12, waiting": Download and check OpenClaw 2026.11.12
+    - listitem "Download and check OpenClaw 2026.11.13, waiting": Download and check OpenClaw 2026.11.13
     - listitem "Install Node.js and OpenClaw, waiting": Install Node.js and OpenClaw
     - listitem "Set up the gateway, waiting": Set up the gateway
     - listitem "Start and check, waiting": Start and check
   - alert:
     - paragraph: Clawtrate couldn't check whether OpenClaw was already set up. Look again.
   - button "Look again"
+  - button "Get help"
   - paragraph: Setting up OpenClaw

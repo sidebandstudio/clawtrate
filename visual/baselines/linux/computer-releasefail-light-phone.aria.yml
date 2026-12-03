@@ -59,14 +59,15 @@
       - heading "Screen" [level=3]
       - 'img "Juniper''s browser, live: Your account"'
       - text: Live
-      - paragraph: Juniper's browser, used by all of its tasks Your account · library.example
+      - paragraph:
+        - text: Juniper's browser, used by all of its tasks
+        - button "About Juniper's browser"
+        - text: Your account · library.example
       - list "Juniper's tabs":
         - listitem:
           - button "Your account library.example"
         - listitem:
           - button "Lending apps shelfwise.example"
-      - checkbox "Show live when I open Computer"
-      - text: Show live when I open Computer
   - status: You have control of Juniper's browser. Juniper's new browser actions are paused. Something it already started can still change this page.
 - status
 - dialog "Juniper's browser":

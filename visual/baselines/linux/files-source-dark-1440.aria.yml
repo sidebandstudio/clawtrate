@@ -102,6 +102,7 @@
     - button "Request access"
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - heading "Otto" [level=2]
   - button "About changing Otto's name"
@@ -114,6 +115,7 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "media-box.md" [level=3]
+    - button "Find in this file"
     - button "Download media-box.md"
     - button "Copy the text of media-box.md"
     - paragraph: notes · 34 B · Yesterday 3:40 PM

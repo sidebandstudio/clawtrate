@@ -36,6 +36,10 @@ for (const size of SHOWN) {
       const dialog = await openCopy(page, "");
       await expect(dialog.getByTestId("copy-name")).toBeFocused();
       await expect(dialog.getByTestId("copy-name")).toHaveValue("Pip copy");
+      // What it's for: Pip's own, read with it, to keep or change.
+      await expect(dialog.getByRole("textbox", { name: "What is it for?" })).toHaveValue(
+        "Plans the week with the household and keeps the lists short.",
+      );
       for (const item of [
         "Picture and label",
         "Model, account and effort",
@@ -186,6 +190,25 @@ test.describe("behaviour", () => {
       "Couldn't confirm creation. The gateway doesn't list a bot called Pip copy.",
     );
     expect(await sentCopies(page)).toHaveLength(1);
+  });
+
+  test("F-627: Duplicate isn't offered without what the copy is for, and sends the changed one", async ({
+    page,
+  }) => {
+    const dialog = await openCopy(page, "");
+    const job = dialog.getByRole("textbox", { name: "What is it for?" });
+    const press = dialog.getByTestId("copy-send");
+    await job.fill("  ");
+    await expect(dialog.getByText("Say what it's for.")).toBeVisible();
+    await expect(press).toBeDisabled();
+    await job.fill("Keeps the shopping list.");
+    await expect(dialog.getByText("Say what it's for.")).toHaveCount(0);
+    await press.click();
+    await expect
+      .poll(async () =>
+        (await sentCopies(page)).map((command) => (command as { job?: string }).job),
+      )
+      .toEqual(["Keeps the shopping list."]);
   });
 
   test("F-048: without admin, Duplicate… is shown and not offered, with the reason behind its “i”", async ({

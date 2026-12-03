@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   botFileName,
   MAX_BOT_FILE_BYTES,
+  MAX_BOT_FILE_JOB_CHARS,
   MAX_BOT_FILE_PICTURE_CHARS,
   pictureProblem,
   readBotFile,
@@ -15,6 +16,7 @@ import {
 import { MAX_PICTURE_CHARS } from "../src/avatar.ts";
 import { utf8Bytes } from "../src/bytes.ts";
 import { MAX_SAVE_BYTES } from "../src/files.ts";
+import { cleanJob, MAX_BOT_JOB_CHARS } from "../src/bot-job.ts";
 
 const PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -49,6 +51,8 @@ describe("F-265 the order a file is read in", () => {
         picture: PNG,
         model: "openai/gpt-5.5",
         effort: "medium",
+        // An older file, with no job: none is read.
+        job: null,
         instructions: { "AGENTS.md": "# Wren\n", "SOUL.md": "Patient and practical.\n" },
       },
     });
@@ -145,6 +149,7 @@ describe("F-049 the file Export writes", () => {
     picture: null,
     model: "openai/gpt-5.5",
     effort: null,
+    job: null,
     instructions: { "SOUL.md": "Patient.\n" },
   };
 
@@ -167,5 +172,61 @@ describe("F-049 the file Export writes", () => {
 
   it("F-049 is named after the bot, with the format's ending", () => {
     expect(botFileName("Wren of the Garden!")).toBe("wren-of-the-garden.clawtrate-bot.json");
+  });
+});
+
+describe("F-627 F-265 the job a file carries, untrusted", () => {
+  const withJob = (job: unknown) => ({ ...good(), bot: { ...good().bot, job } });
+
+  it("F-265 a file's job is read as text, by a job's own bound", () => {
+    expect(MAX_BOT_FILE_JOB_CHARS).toBe(MAX_BOT_JOB_CHARS);
+    const read = readBotFile(bytesOf(withJob("Plans the garden.")));
+    expect(read.ok && read.file.job).toBe("Plans the garden.");
+    // Characters, not UTF-16 units: 400 of a character outside the first plane still pass.
+    expect(reason(withJob("🌱".repeat(MAX_BOT_JOB_CHARS)))).toBeNull();
+  });
+
+  it("F-265 a job over the bound, of another type, or with a control or direction character refuses the whole file", () => {
+    expect(reason(withJob("a".repeat(MAX_BOT_JOB_CHARS + 1)))).toBe(
+      "Its job is longer than 400 characters.",
+    );
+    expect(reason(withJob(7))).toBe("Its job is a number, not text.");
+    expect(reason(withJob("Plans\nthe garden."))).toBe(
+      "Its job has a control or direction character.",
+    );
+    expect(reason(withJob("Plans \u202ethe garden."))).toBe(
+      "Its job has a control or direction character.",
+    );
+  });
+
+  it("F-265 the file refuses exactly the characters a job never keeps", () => {
+    for (let code = 0; code <= 0x2100; code += 1) {
+      const ch = String.fromCodePoint(code);
+      const text = `a${ch}b`;
+      const refused = reason(withJob(text)) !== null;
+      // Refused only for a character a job turns into a space; and every such one that isn't
+      // plain white space is refused.
+      if (refused) expect(cleanJob(text), `U+${code.toString(16)}`).toBe("a b");
+      else if (!/\s/.test(ch)) expect(cleanJob(text), `U+${code.toString(16)}`).not.toBe("a b");
+    }
+    expect(reason(withJob("a\ufeffb"))).toBe("Its job has a control or direction character.");
+  });
+
+  it("F-049 the file holds the job as its own field, and one without a job leaves the field out", () => {
+    const file: BotFile = {
+      writtenBy: null,
+      name: "Wren",
+      label: null,
+      picture: null,
+      model: null,
+      effort: null,
+      job: "Plans the garden.",
+      instructions: {},
+    };
+    const parsed = JSON.parse(utf8Strict(writeBotFile(file))!);
+    expect(parsed.bot.job).toBe("Plans the garden.");
+    // A file with no job has no such field: the version before this one still opens it.
+    const older = JSON.parse(utf8Strict(writeBotFile({ ...file, job: null }))!);
+    expect("job" in older.bot).toBe(false);
   });
 });

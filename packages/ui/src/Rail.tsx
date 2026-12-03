@@ -1,3 +1,4 @@
+import { useOpenHelp } from "./GetHelp.tsx";
 import type {
   ArchivedTask,
   Bot,
@@ -101,6 +102,7 @@ import {
   taskMenuItems,
 } from "./task-menu.ts";
 import { isUnread } from "./unread.ts";
+import { dropQuotes } from "./quotes.ts";
 
 /**
  * The gateway's state in words, for the footer, its menu and its accessible name; while OpenClaw
@@ -664,6 +666,8 @@ export function Rail({
   updating?: UpdatingHere | null;
 }) {
   const send = useCommand();
+  // Get help (#1649), where the app offers it.
+  const openHelp = useOpenHelp();
   const bridge = useBridge();
   const now = useMinuteClock();
   /**
@@ -1002,6 +1006,8 @@ export function Rail({
           key: task.key,
           stamp: await screenStamp(bridge, shown),
         });
+        // Its passages quoted with "Ask about this" go with it.
+        dropQuotes(shown.gatewayId, task.key);
         setAnnouncement(TASK_SAID.deleted(task.title));
         if (listed) await afterRemoval(bot, task as Task, remaining, next);
         else {
@@ -1582,6 +1588,18 @@ export function Rail({
         onOpenSettings();
       },
     },
+    ...(openHelp
+      ? [
+          {
+            kind: "item",
+            label: "Get help…",
+            onSelect: () => {
+              closeMenu(true);
+              openHelp();
+            },
+          } satisfies MenuEntry,
+        ]
+      : []),
     ...(forgetUrl
       ? [
           {

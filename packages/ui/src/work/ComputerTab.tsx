@@ -22,7 +22,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useBridge } from "../bridge.tsx";
 import { EyeIcon, EyeOffIcon, ExpandIcon, HandIcon, ScreenIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { readPreference, writePreference } from "../preferences.ts";
 import { browserReason, withoutPlugin } from "./computer-plain.ts";
 import { pictureWords, useFrames, useNow, type FrameCanvases, type Picture } from "./frames.ts";
 import { ScreenView } from "./ScreenView.tsx";
@@ -123,21 +122,33 @@ export function ComputerTab(props: ComputerTabProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [browserEnds]);
 
-  // "Show live when I open Computer", kept per bot on this device.
-  const [showLive, setShowLive] = useState(() => readPreference(`computerLive.${bot.id}`) === "1");
-  const [noteSeen, setNoteSeen] = useState(() => readPreference(`computerNote.${bot.id}`) === "1");
+  // Shown, the tab shows the computer by itself (#1453): the view starts once for each showing,
+  // watching only. Leaving the tab, the task or the window, or closing the pane, ends it; a view
+  // that ended or failed is started again only by Try again.
+  // A new showing of the tab, or another task, starts it again; a reconnect, which gives the tab a
+  // new viewer, does not.
   const autoStarted = useRef(false);
   useEffect(() => {
     autoStarted.current = false;
-  }, [viewer, taskKey, shown]);
+  }, [taskKey, shown]);
+  // Each showing of the tab has its number: Stop watching holds for this task and this showing.
+  const [shownWas, setShownWas] = useState(shown);
+  const [shownCount, setShownCount] = useState(0);
+  if (shown !== shownWas) {
+    setShownWas(shown);
+    if (shown) setShownCount((count) => count + 1);
+  }
+  const showingKey = `${taskKey}\n${shownCount}`;
+  const [stoppedIn, setStoppedIn] = useState<string | null>(null);
+  const watchStopped = stoppedIn === showingKey;
   useEffect(() => {
     // Only while the tab is in front of the person and its pane is about this task: leaving
     // clears the pane's view, and that never starts watching again.
-    if (!pane || !shown || pane.key !== taskKey || !showLive || autoStarted.current) return;
+    if (!pane || !shown || !interactive || pane.key !== taskKey || autoStarted.current) return;
     if (pane.availability !== "ready" || !pane.shown || pane.view || !use.used) return;
     autoStarted.current = true;
     send({ type: "computerWatch" });
-  }, [pane, shown, taskKey, showLive, send, use.used]);
+  }, [pane, shown, interactive, taskKey, send, use.used]);
 
   const [fullFor, setFullFor] = useState<number | null>(null);
   const full = shown && fullFor === showing;
@@ -192,11 +203,9 @@ export function ComputerTab(props: ComputerTabProps) {
     setFull(true);
     send({ type: "computerTake" });
   };
+  /** Try again, after a view ended, failed or was stopped: it starts the view once. */
   const watch = () => {
-    if (!noteSeen) {
-      writePreference(`computerNote.${bot.id}`, "1");
-      setNoteSeen(true);
-    }
+    setStoppedIn(null);
     send({ type: "computerWatch" });
   };
 
@@ -210,7 +219,12 @@ export function ComputerTab(props: ComputerTabProps) {
   // Take control is offered only while the shown tab can be asked for: no request or control
   // of someone else's on it, and nothing of this viewer's under way.
   const shownLease = pane?.tabs.find((each) => each.targetId === pane.shown)?.lease ?? null;
+  // The gateway's own route only watches: Take control stays with the plugin, and only one
+  // that offers it (off a development instance the plugin watches only).
+  const native = pane?.route === "native";
+  const takeable = !native && computer?.takeable === true;
   const canAsk =
+    takeable &&
     !(shownLease && shownLease.holder !== "this-viewer") &&
     ["none", "ended", "busy", "unsettled"].includes(status);
   const banner =
@@ -272,8 +286,11 @@ export function ComputerTab(props: ComputerTabProps) {
       />
     ) : null;
 
-  // Without the computer plugin watching can't be offered: the tab shows what the gateway reports.
-  const noPlugin = withoutPlugin(computer);
+  // Without the computer plugin, watching is offered on the gateway's own route when its hello
+  // lists it, for a task that used the browser, with a tab of its own to watch or the one
+  // sentence that this device lacks the rights. Otherwise the tab shows what the gateway reports,
+  // as before: a failed browser call, or nothing to show.
+  const noPlugin = withoutPlugin(computer) && !nativeScreen(computer, pane, use.used);
 
   return (
     <div className="computer" data-testid="computer">
@@ -294,24 +311,22 @@ export function ComputerTab(props: ComputerTabProps) {
             online={online}
             frames={frames}
             picture={picture}
-            noteSeen={noteSeen}
-            showLive={showLive}
             full={fullShown}
             onOpenButton={(element) => {
               openRef.current = element;
             }}
-            onNoteSeen={() => {
-              writePreference(`computerNote.${bot.id}`, "1");
-              setNoteSeen(true);
-            }}
-            onShowLive={(on) => {
-              writePreference(`computerLive.${bot.id}`, on ? "1" : null);
-              setShowLive(on);
-            }}
+            watchStopped={watchStopped}
             onWatch={watch}
-            onStop={() => send({ type: "computerStopWatching" })}
+            onStop={() => {
+              setStoppedIn(showingKey);
+              send({ type: "computerStopWatching" });
+            }}
             onOpen={() => setFull(true)}
-            onChoose={(targetId) => send({ type: "computerChoose", targetId })}
+            onChoose={(targetId) => {
+              send({ type: "computerChoose", targetId });
+              // Shown, the chosen tab is watched too: once, when nothing is being watched.
+              if (!pane?.view || pane.view.status === "ended") watch();
+            }}
             onRelease={() => send({ type: "computerRelease", answer: null })}
             onCheck={() => send({ type: "computerCheck" })}
             onRetry={() => send({ type: "computerTabs" })}
@@ -336,7 +351,7 @@ export function ComputerTab(props: ComputerTabProps) {
               )?.focus(),
             );
           }}
-          onTake={take}
+          onTake={takeable ? take : undefined}
           onWatch={watch}
           onCancel={() => send({ type: "computerCancelTake" })}
           onRelease={(answer) => send({ type: "computerRelease", answer })}
@@ -580,6 +595,27 @@ function NoPluginScreen({
   );
 }
 
+/**
+ * Whether the screen section stands on the gateway's own route (no plugin): the hello lists it,
+ * the task used the browser, and there is a tab of the task's to watch, a view, a read under way,
+ * a read that failed, or the sentence that watching needs admin.
+ */
+export function nativeScreen(
+  computer: Pick<ComputerState, "native"> | undefined,
+  pane: ComputerPane | null,
+  used: boolean,
+): boolean {
+  if (computer?.native !== true || !used || !pane || pane.route === "plugin") return false;
+  return (
+    pane.availability === "unknown" ||
+    pane.availability === "checking" ||
+    pane.availability === "needs-admin" ||
+    pane.availability === "error" ||
+    pane.view !== null ||
+    pane.tabs.length > 0
+  );
+}
+
 /** A bot with no computer to show: the tab's one line. */
 export const noComputerLine = (name: string) => `${name} has no computer to show.`;
 
@@ -594,12 +630,11 @@ type ScreenProps = {
   online: boolean;
   frames: FrameCanvases;
   picture: Picture;
-  noteSeen: boolean;
-  showLive: boolean;
   full: boolean;
+  /** The person stopped watching in this showing: no view starts until Try again. */
+  watchStopped: boolean;
   onOpenButton: (element: HTMLButtonElement | null) => void;
-  onNoteSeen: () => void;
-  onShowLive: (on: boolean) => void;
+  /** Try again: the view starts once. */
   onWatch: () => void;
   onStop: () => void;
   onOpen: () => void;
@@ -669,6 +704,16 @@ function ScreenSection(props: ScreenProps) {
         </Empty>
       </div>
     );
+  // The gateway's own route without admin: one sentence, and nothing asked for.
+  if (pane?.availability === "needs-admin")
+    return (
+      <div className="screen computer-dark" data-state="blocked" data-testid="computer-needs-admin">
+        <div className="screen-blank">
+          <EyeIcon />
+          <p>{words.needsAdminLine(name)}</p>
+        </div>
+      </div>
+    );
   if (pane?.availability === "not-allowed")
     return (
       <div data-testid="computer-not-allowed">
@@ -685,7 +730,7 @@ function ScreenSection(props: ScreenProps) {
           <div className="screen-blank">
             <EyeIcon />
             <p>{words.readOnlyLine}</p>
-            {props.onRequestAccess && (
+            {props.onRequestAccess && pane?.route !== "native" && (
               <button
                 type="button"
                 className="button"
@@ -765,17 +810,14 @@ function Tile({
   picture,
   computer,
   full,
-  noteSeen,
-  showLive,
+  watchStopped,
   onOpenButton,
   onOpen,
   onStop,
   onWatch,
-  onNoteSeen,
   onRelease,
   onCheck,
   onChoose,
-  onShowLive,
 }: ScreenProps & { pane: ComputerPane }) {
   const view = pane.view;
   // An open view keeps its picture when no listed tab matches it: its own title and address.
@@ -854,8 +896,7 @@ function Tile({
         <div className="screen-blank">
           <p role="status">{words.viewEndLine(name, view.end ?? "gateway-ended", view.error)}</p>
           <button type="button" className="screen-watch" onClick={onWatch}>
-            <EyeIcon />
-            Watch again
+            Try again
           </button>
         </div>
       </div>
@@ -864,33 +905,26 @@ function Tile({
     tile = (
       <div className="screen computer-dark" data-state="idle" data-testid="computer-tile">
         <div className="screen-blank">
-          <ScreenIcon />
-          <button
-            type="button"
-            className="screen-watch"
-            aria-label={`Watch ${name}'s browser`}
-            onClick={onWatch}
-          >
-            <EyeIcon />
-            Watch
-          </button>
+          {watchStopped ? (
+            <>
+              <p role="status">{words.noViewLine}</p>
+              <button type="button" className="screen-watch" onClick={onWatch}>
+                Try again
+              </button>
+            </>
+          ) : (
+            <p>{words.connectingLine(name)}</p>
+          )}
         </div>
       </div>
     );
   }
   return (
     <>
-      {!noteSeen && !view && (
-        <p className="files-alert" data-tone="quiet" role="note" data-testid="computer-first-watch">
-          {words.firstWatchLine(name)}
-          <button type="button" className="button" data-size="sm" onClick={onNoteSeen}>
-            Got it
-          </button>
-        </p>
-      )}
       {tile}
       <p className="screen-caption" data-testid="computer-caption">
-        {words.captionLine(name)}
+        {pane.route === "native" ? words.nativeCaptionLine : words.captionLine(name)}{" "}
+        <InfoTip id="computer-live-why" about={`${name}'s browser`} />
         <br />
         <span>
           {title || "Untitled"}
@@ -936,14 +970,9 @@ function Tile({
           ))}
         </ul>
       )}
-      <label className="screen-auto">
-        <input
-          type="checkbox"
-          checked={showLive}
-          onChange={(event) => onShowLive(event.target.checked)}
-        />{" "}
-        Show live when I open Computer
-      </label>
+      <InfoCard id="computer-live-why">
+        {pane.route === "native" ? words.nativeFirstWatchLine(name) : words.firstWatchLine(name)}
+      </InfoCard>
     </>
   );
 }

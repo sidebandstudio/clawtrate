@@ -162,6 +162,7 @@
   - button "Send" [disabled]
   - status
 - complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - button "Change Otto's picture"
   - heading "Otto" [level=2]:

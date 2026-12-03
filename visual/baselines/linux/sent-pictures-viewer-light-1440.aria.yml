@@ -74,6 +74,10 @@
 - status
 - 'dialog "Your picture: calendar.png"':
   - 'img "Your picture: calendar.png"'
+  - group "Zoom":
+    - status: 100%
+    - button "Fit" [pressed]
+    - button "Actual size" [pressed]
   - button "More"
   - button "Close"
   - status

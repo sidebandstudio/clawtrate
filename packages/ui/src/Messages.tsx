@@ -33,6 +33,7 @@ import { Menu, type MenuEntry } from "./Menu.tsx";
 import {
   CUT_WORDS,
   CutMarkdown,
+  PersonText,
   CutNotice,
   cutOf,
   useWholeReadsContext,
@@ -944,9 +945,17 @@ export function ThreadView({ messageId, onClose }: { messageId: string; onClose:
     return (
       <div className="thread-msg" data-role={item.role} key={key} data-testid="thread-message">
         <p className="thread-author">{item.author ?? (role === "user" ? "You" : env.botName)}</p>
-        <div className="bubble">
-          <CutMarkdown text={item.text} cut={item.cut} role={role} />
-        </div>
+        {role === "user" ? (
+          <PersonText
+            text={item.text}
+            cut={item.cut}
+            bubble={(words) => <div className="bubble">{words}</div>}
+          />
+        ) : (
+          <div className="bubble">
+            <CutMarkdown text={item.text} cut={item.cut} role={role} />
+          </div>
+        )}
         <CutNotice text={item.text} cut={item.cut} role={role} />
       </div>
     );
