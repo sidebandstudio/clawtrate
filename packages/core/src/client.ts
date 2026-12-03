@@ -378,6 +378,7 @@ import {
   sequenceEvidence,
   settleMissingQuestions,
   settleQuestionsOfEndedRuns,
+  settleJoinedSteerRuns,
   settleVanishedRuns,
   settleQuietEnds,
   endsRead,
@@ -8421,15 +8422,18 @@ export class ClawtrateClient {
         const merged = mergeHistoryRuns(followed, found, ctx, busy).runs;
         // A row said the run ended, but idle history cannot say how: settle it as
         // vanished rather than leave the card working, unless a turn is in flight.
-        const runs = settleVanishedRuns(
-          merged,
-          activeBefore,
-          historyIds,
-          inFlightId,
-          ctx,
-          busy,
-          ended,
-          inferred,
+        // A run under a steer's id no history read can bring back past its joined run (#1723).
+        const runs = settleJoinedSteerRuns(
+          settleVanishedRuns(
+            merged,
+            activeBefore,
+            historyIds,
+            inFlightId,
+            ctx,
+            busy,
+            ended,
+            inferred,
+          ),
         );
         // Only what the read holds whole: the others are read on (`settleForeignQuiet`).
         const settled = settleQuietEnds(
@@ -15104,7 +15108,9 @@ export class ClawtrateClient {
       const ended = endsRead(
         settleQuietEnds(
           settleUnboundStops(
-            settleVanishedRuns(merge.runs, activeBefore, historyIds, inFlightId, ctx, busy),
+            settleJoinedSteerRuns(
+              settleVanishedRuns(merge.runs, activeBefore, historyIds, inFlightId, ctx, busy),
+            ),
             inFlightId,
             historyIds,
             awaitingAnswer,

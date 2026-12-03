@@ -2016,6 +2016,35 @@ export function settleRunFromSendAnswer(
 }
 
 /**
+ * #1723: a run kept under a steer's own id never outlives the run the steer joined. The gateway
+ * acknowledges a joined steer with one bare `chat final` under the steer's id and nothing else
+ * (OpenClaw 2026.10.6 and 2026.11.13); that acknowledgement is recorded in the joined run's
+ * `steers` (`tookSteer`). Once that run has ended on the gateway's word (`outcomeKnown`), a run still
+ * in flight under one of its steers' ids that holds nothing of its own (no step, no text, no start
+ * the gateway reported) is only the steer, and goes, with no line of its own. A steer the gateway
+ * ran as a turn of its own reports its own start, and is never touched. Never on a timer.
+ */
+export function settleJoinedSteerRuns(runs: Run[]): Run[] {
+  const joined = new Set<string>();
+  for (const run of runs)
+    if (isTerminal(run.state) && run.outcomeKnown)
+      for (const steer of run.steers ?? []) joined.add(steer);
+  if (joined.size === 0) return runs;
+  const stray = (run: Run) =>
+    joined.has(run.id) &&
+    isActive(run.state) &&
+    run.steps.length === 0 &&
+    !run.text &&
+    run.reportedStartAt === null;
+  return runs.some(stray) ? runs.filter((run) => !stray(run)) : runs;
+}
+
+function settleJoinedSteers(activity: TaskActivity): TaskActivity {
+  const runs = settleJoinedSteerRuns(activity.runs);
+  return runs === activity.runs ? activity : { ...activity, runs };
+}
+
+/**
  * The run a steer is an alias of keeps the steer's id, once the gateway took the steer in: under
  * the id it has now, through a rename to its send's id (`registerRunAlias`).
  */
@@ -2481,6 +2510,15 @@ export function applyChatEvent(
   projectedText: string | null,
   ctx: EngineContext,
 ): TaskActivity {
+  return settleJoinedSteers(applyChatEventTo(activity, payload, projectedText, ctx));
+}
+
+function applyChatEventTo(
+  activity: TaskActivity,
+  payload: RawRecord,
+  projectedText: string | null,
+  ctx: EngineContext,
+): TaskActivity {
   const raw = str(payload.runId);
   if (!raw) return activity;
   const runId = canonicalRunId(activity, raw);
@@ -2558,6 +2596,16 @@ export function applyChatEvent(
 
 /** An `agent` event for this task. */
 export function applyAgentEvent(
+  activity: TaskActivity,
+  payload: RawRecord,
+  ctx: EngineContext,
+): ApplyResult {
+  const applied = applyAgentEventTo(activity, payload, ctx);
+  const settled = settleJoinedSteers(applied.activity);
+  return settled === applied.activity ? applied : { ...applied, activity: settled };
+}
+
+function applyAgentEventTo(
   activity: TaskActivity,
   payload: RawRecord,
   ctx: EngineContext,
