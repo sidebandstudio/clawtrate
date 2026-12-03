@@ -278,6 +278,23 @@ export class FakeGateway {
         return this.listAnswer();
       case "sessions.list": {
         const answer = clone(this.f.sessions);
+        if (params.activeOnly === true) {
+          // Both versions select the sessions with running or queued work first, then page them.
+          const all =
+            this.sessionRows ??
+            this.sessionPages?.flat() ??
+            (this.busy ? [{ key: "agent:main:main", hasActiveRun: true }] : []);
+          const active = all.filter((row) => row.hasActiveRun === true);
+          const at = typeof params.offset === "number" ? params.offset : 0;
+          const limit = typeof params.limit === "number" ? params.limit : active.length;
+          answer.sessions = active.slice(at, at + limit);
+          answer.offset = at;
+          answer.count = answer.sessions.length;
+          answer.totalCount = active.length;
+          answer.hasMore = at + answer.sessions.length < active.length;
+          answer.nextOffset = answer.hasMore ? at + answer.sessions.length : null;
+          return answer;
+        }
         if (this.sessionRows) {
           const at = typeof params.offset === "number" ? params.offset : 0;
           const limit = typeof params.limit === "number" ? params.limit : this.sessionRows.length;

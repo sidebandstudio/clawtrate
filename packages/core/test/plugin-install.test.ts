@@ -642,16 +642,47 @@ describe.each(VERSIONS)("on OpenClaw %s", (version) => {
       expect(ctx.records.get(ID)).toBeNull();
     });
 
-    it("reads every page of sessions.list before it calls the gateway idle", async () => {
+    it("asks the gateway's own activity check for sessions: one running past the first page is busy", async () => {
       const g = at(version, "fresh");
       g.sessionPages = [[{ key: "agent:main:a" }], [{ key: "agent:pip:b", hasActiveRun: true }]];
       const outcome = await new PluginInstaller(contextFor(g)).install(PIN);
       expect(outcome).toMatchObject({ stop: "bots-busy" });
       expect(g.writes()).toEqual([]);
-      const offsets = g.calls
-        .filter((c) => c.method === "sessions.list")
-        .map((c) => c.params.offset);
-      expect(offsets).toContain(1);
+      for (const c of g.calls.filter((c) => c.method === "sessions.list"))
+        expect(c.params).toMatchObject({ activeOnly: true, includeGlobal: true });
+    });
+
+    // #1401, 3: idle needs the gateway's own check, or a list of one page.
+    it("sessions that aren't running are idle on the activity check's one page", async () => {
+      const g = at(version, "fresh");
+      g.sessionRows = Array.from({ length: 250 }, (_, i) => ({
+        key: `agent:main:s${i}`,
+        hasActiveRun: false,
+      }));
+      expect(await new PluginInstaller(contextFor(g)).install(PIN)).toEqual({ kind: "enabled" });
+      expect(g.calls.some((c) => c.method === "sessions.list" && c.params.offset)).toBe(false);
+    });
+
+    it("routines on more than one page are busy, even when the pages agree and the total holds", async () => {
+      const g = at(version, "fresh");
+      g.routinePages = [
+        [{ id: "a", name: "A", enabled: true }],
+        [{ id: "b", name: "B", enabled: true }],
+      ];
+      // Between the two pages, routine a goes and r, running, comes in front of the offset.
+      g.hooks.push({
+        method: "cron.list",
+        nth: 2,
+        before: (gw) =>
+          (gw.routinePages = [
+            [{ id: "r", name: "R", enabled: true, runningAtMs: 1_795_800_000_000 }],
+            [{ id: "b", name: "B", enabled: true }],
+          ]),
+      });
+      expect(await new PluginInstaller(contextFor(g)).install(PIN)).toMatchObject({
+        stop: "bots-busy",
+      });
+      expect(g.writes()).toEqual([]);
     });
 
     it("keeps the warning after a lost Update disable when resume lacks admin or cannot read", async () => {

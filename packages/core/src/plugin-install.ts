@@ -200,9 +200,6 @@ const RUN_POLL_MS = 5_000;
 const OTHER_DEVICE_MS = 60_000;
 const BUSY_TRIES = 3;
 const SESSION_PAGE = 200;
-const MAX_SESSION_PAGES = 50;
-/** Passes over every page that must agree before a list reads idle. */
-const STABLE_PASSES = 3;
 const BUSY_WAITS = [1_000, 2_000, 4_000];
 const OFF_WAITS = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000];
 const OFF_EVERY_MS = 30_000;
@@ -643,21 +640,23 @@ export class PluginInstaller {
   }
 
   /**
-   * Whether a run is going that a read can show (3.4, "No run going"): a session's, over every
-   * page of `sessions.list` with the global and unknown rows it leaves out by default, and a
-   * routine's, over every page of `cron.list`, since `sessions.list` never lists a routine's run
-   * on either version. More pages than `MAX_SESSION_PAGES`, or a page that says there are more
-   * without saying where, count as busy: idle is never assumed.
+   * Whether a run is going that a read can show (3.4, "No run going"): a session's, through the
+   * gateway's own activity check, and a routine's, over `cron.list`, since `sessions.list` never
+   * lists a routine's run on either version. `activeOnly` selects every session with running or
+   * queued work before the list is paged (`<1006>/dist/session-utils-list-BEVv4eAk.mjs:547`, the
+   * same option in 2026.11.13), with the global and unknown rows it leaves out by default, so any
+   * row it gives is a run going. `cron.list` has no such check and no snapshot, so routines are
+   * idle only on one page (#1401, 3).
    */
   private async anyRunGoing(epoch: number): Promise<boolean> {
-    const sessions = this.anyPage(
+    const sessions = this.onePage(
       epoch,
       "sessions.list",
-      { limit: SESSION_PAGE, includeGlobal: true, includeUnknown: true },
+      { limit: SESSION_PAGE, includeGlobal: true, includeUnknown: true, activeOnly: true },
       { rows: "sessions", key: "key", total: "totalCount" },
-      (row) => row.hasActiveRun === true,
+      () => true,
     );
-    const routines = this.anyPage(
+    const routines = this.onePage(
       epoch,
       "cron.list",
       { includeDisabled: true, compact: true, limit: SESSION_PAGE },
@@ -669,52 +668,34 @@ export class PluginInstaller {
   }
 
   /**
-   * Whether any row of any page of `method` is `going`. A row can move across an offset between
-   * two pages (both versions apply the next offset to the list as it is then:
+   * Whether `method`'s list shows a row `going`, from its first page alone. A list of more than one
+   * page is busy: a row can move behind the offset between two pages while the total stays the
+   * same (both versions apply the next offset to the list as it is then:
    * `<1006>/dist/session-utils-list-BEVv4eAk.mjs:395`, `<1006>/dist/service-Ct8asiQx.mjs:5196`,
    * `<1110>/dist/session-utils-list-CibNM9_J.mjs:9`, `<1110>/dist/service-BsZQ3nRe.mjs:83`), so
-   * an idle answer needs a pass whose pages agree: the same total on every page, no row twice,
-   * and every row of that total seen. A pass that doesn't is read again from the start, and
-   * `STABLE_PASSES` that don't are busy, as is a page that can't be followed.
+   * no pages read one after another prove that nothing is going. So is a page without a total, or
+   * one whose rows aren't its total, each once.
    */
-  private async anyPage(
+  private async onePage(
     epoch: number,
     method: string,
-    first: Json,
+    params: Json,
     fields: { rows: string; key: string; total: string },
     going: (row: Json) => boolean,
   ): Promise<boolean> {
-    for (let pass = 0; pass < STABLE_PASSES; pass += 1) {
-      const seen = new Set<string>();
-      let total: number | null = null;
-      let stable = true;
-      let params = first;
-      for (let pages = 0; ; pages += 1) {
-        if (pages >= MAX_SESSION_PAGES) return true;
-        const page = await this.call(epoch, method, params);
-        const rows = page[fields.rows];
-        if (!Array.isArray(rows)) throw new Lost("a read missing a field");
-        if (rows.some((row) => going(rec(row)))) return true;
-        const count = page[fields.total];
-        if (typeof count !== "number") return true;
-        if (total === null) total = count;
-        else if (count !== total) stable = false;
-        for (const row of rows) {
-          const key = str(rec(row)[fields.key]);
-          if (key === null || seen.has(key)) stable = false;
-          else seen.add(key);
-        }
-        if (!stable) break;
-        if (page.hasMore !== true) {
-          if (seen.size !== total) stable = false;
-          break;
-        }
-        if (typeof page.nextOffset !== "number") return true;
-        params = { ...first, offset: page.nextOffset };
-      }
-      if (stable) return false;
-    }
-    return true;
+    const page = await this.call(epoch, method, params);
+    const rows = page[fields.rows];
+    if (!Array.isArray(rows)) throw new Lost("a read missing a field");
+    if (rows.some((row) => going(rec(row)))) return true;
+    if (page.hasMore === true) return true;
+    const total = page[fields.total];
+    const keys = new Set(rows.map((row) => str(rec(row)[fields.key])));
+    return (
+      typeof total !== "number" ||
+      keys.has(null) ||
+      keys.size !== rows.length ||
+      total !== rows.length
+    );
   }
 
   private async inspect(epoch: number, pin: PluginPin): Promise<Json> {
