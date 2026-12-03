@@ -1747,6 +1747,23 @@ describe.each(VERSIONS)("on OpenClaw %s", (version) => {
       expect(g.loaded).toBe(false);
     });
 
+    // 9. Take it off with an enable unresolved.
+    it.each([
+      ["an enable whose reply was lost", { step: 6, pending: 7 }],
+      ["a turn-off not yet seen applied", { step: 7, turningOff: true }],
+    ])("9: Take it off after %s turns it off first, even while bots are busy", async (_, at) => {
+      const g = FakeGateway.at(version, "on");
+      gateways.push(g);
+      g.busy = true;
+      const ctx = withRecord(g, record(at));
+      const outcome = await new PluginInstaller(ctx).takeOff(PIN);
+      // The grant's removal still waits for the bots, and the record stays for it.
+      expect(outcome).toMatchObject({ kind: "stopped", stop: "bots-busy", mayBeRunning: false });
+      expect(writeLog(g)).toEqual([DISABLE]);
+      expect(g.loaded).toBe(false);
+      expect(ctx.records.get(ID)).toMatchObject({ takingOff: true });
+    });
+
     it("4: this pin's own Update at step 1 is left for the person's press when settling", async () => {
       const g = at(version, "older-on");
       const ctx = withRecord(g, record({ mode: "update", step: 1 }));

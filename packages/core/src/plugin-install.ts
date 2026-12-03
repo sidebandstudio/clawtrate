@@ -1521,6 +1521,14 @@ export class PluginInstaller {
       const route = this.ctx.route();
       if (!this.ctx.admin() || (route !== "same-computer" && route !== "ssh"))
         throw new Stop("taking-off-later");
+      // An enable the record leaves unresolved (sent with its reply lost, or a turn-off not yet seen
+      // applied) is settled first, whatever is running: a busy gateway never holds it back. The
+      // idle wait is for removing the grant and for an ordinary turn-off (#1401, 9).
+      if (kept !== null && (kept.pending === 7 || kept.turningOff)) {
+        if (!(await this.turnOffUntilApplied(epoch, pin))) throw new Stop("lost");
+        mayBeRunning = false;
+        this.live = false;
+      }
 
       const read = await this.idleRead(epoch, pin, saw);
       if (read.shape === null || read.keptOut) throw new Stop(this.describe(read, pin));
