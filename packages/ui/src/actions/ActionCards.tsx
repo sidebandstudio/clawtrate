@@ -40,14 +40,13 @@ import {
   RawView,
   useRawDisclosure,
 } from "../cards/parts.tsx";
-import type { RawContent } from "../cards/raw.ts";
 import { RAW_WORDS } from "../cards/raw-format.ts";
 import type { StepRawState } from "../cards/useCards.ts";
 import { useStepHandover } from "../cards/context.tsx";
 import { ChevronIcon, FileIcon } from "../icons.tsx";
 import { useNow } from "../StatusLine.tsx";
 import { KindIcon } from "./icons.tsx";
-import { rawContentOf } from "./raw-content.ts";
+import { rawContentOf, thoughtRaw } from "./raw-content.ts";
 import { readView, useView, viewKeys, writeView } from "./view-state.ts";
 import "./actions.css";
 
@@ -644,35 +643,6 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
 }
 
 // Reasoning ----------------------------------------------------------------------------
-
-/** What the gateway sent for reasoning: each segment's event as received. */
-function thoughtRaw(thought: Thought, env: ActionEnv): { content: RawContent; load: () => void } {
-  const states = thought.segments.map((segment) => env.rawState(segment.id));
-  const pending = states.find((s) => s.state === "pending");
-  const load = () => states.forEach((s) => s.load());
-  if (pending && pending.state === "pending") return { content: pending.content, load };
-  const events: Array<[string, unknown]> = [];
-  states.forEach((s, i) => {
-    if (s.state !== "available" || !s.raw) return;
-    const label =
-      s.raw.source === "live"
-        ? `Reasoning event as received${states.length > 1 ? ` (${i + 1})` : ""}`
-        : `Reasoning as the gateway's history returned it${states.length > 1 ? ` (${i + 1})` : ""}`;
-    events.push([label, s.raw.call]);
-  });
-  return {
-    load,
-    content: {
-      state: "loaded",
-      events,
-      ids: [
-        { label: "Reasoning", value: thought.id },
-        { label: "Session", value: env.sessionKey },
-      ],
-      ...(events.length ? {} : { notes: ["The gateway did not keep this event."] }),
-    },
-  };
-}
 
 /**
  * "Thought for 4s": inside the card it led to, over the reply, or at the end

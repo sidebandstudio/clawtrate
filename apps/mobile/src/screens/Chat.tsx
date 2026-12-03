@@ -32,6 +32,9 @@
 // opening it there brings its card into view, open. A chat covered by the one it opened marks
 // nothing read until it shows again.
 
+import { ThoughtLine } from "../components/ThoughtLine.tsx";
+import { DetailContext } from "../conversation-details.ts";
+import { useContext } from "react";
 import {
   botMainConversationKey,
   gatewayStamp,
@@ -182,6 +185,17 @@ function redactRow(
       files: row.files.map((file) => ({ ...file, fileName: redact(file.fileName) })),
     };
   // An action's calls, scrubbed before anything reads them, and its words read from them.
+  if (row.kind === "thought")
+    return {
+      ...row,
+      thought: {
+        ...row.thought,
+        segments: row.thought.segments.map((segment) => ({
+          ...segment,
+          text: excerpt(segment.text),
+        })),
+      },
+    };
   if (row.kind === "action") return scrubAction(row, ctx, redact);
   // Only ids: its words are scrubbed as its view is made (presentation/messaged.ts).
   if (row.kind === "messaged" || row.kind === "received") return row;
@@ -415,6 +429,8 @@ function RowView({
   const toggled = (open: boolean) => onEventDisclosureChange?.(rowKey(row), open, null, true);
   const ringed = ring && <Ring {...ring} />;
   switch (row.kind) {
+    case "thought":
+      return cards ? <ThoughtLine row={row} cards={cards} onToggle={toggled} /> : null;
     case "stamp":
       return (
         <Txt
@@ -886,6 +902,7 @@ export function Chat({
   // The gateway this chat was opened on: Send, Resend and a question card's press go only to it
   // (`sendWait`).
   const opened = useOpenedOn(state.connection);
+  const details = useContext(DetailContext);
   const wait = sendWait(opened, state);
   const modelStore = modelChanges(runtime);
   const receipts = useSyncExternalStore(modelStore.subscribe, modelStore.get);
@@ -1004,6 +1021,11 @@ export function Chat({
     ? withQuestions(
         withOutgoing(
           chatRows(task, transcript, bot.name, now, fresh, redact, {
+            showThinking:
+              details.thinking &&
+              files !== undefined &&
+              !elsewhere(files.drawnOn, opened) &&
+              !elsewhere(opened, gatewayStamp(state.connection)),
             writes: sends,
             bots: state.bots,
             modelChanges: visibleChanges,
@@ -1519,7 +1541,9 @@ export function Chat({
                       : !obscured && onScreen.has(rowKey(row)),
                     files?.drawnOn,
                     files?.canLoad,
-                    row.kind === "action" ? cards?.drawn : actions.env?.drawn,
+                    row.kind === "action" || row.kind === "thought"
+                      ? cards?.drawn
+                      : actions.env?.drawn,
                     row.kind === "user" &&
                       row.replyTo?.text === null &&
                       actions.threads.get(row.replyTo.id)?.parent[0]?.item,

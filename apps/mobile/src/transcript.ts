@@ -35,6 +35,8 @@ import {
   readingContextOf,
   replyAwaited,
   replyRow,
+  segmentFromStep,
+  type Thought,
   type ActionCall,
   type FeedEntry,
   type InterSessionMessage,
@@ -94,6 +96,7 @@ export type ChatRow =
       replyToId?: string;
       streaming?: true;
     }
+  | { kind: "thought"; id: string; thought: Thought; revision: number }
   /** The files a bot handed over, under the message that carried them (F-115). */
   | { kind: "files"; id: string; files: readonly BotAttachment[] }
   | {
@@ -200,7 +203,13 @@ function entriesOf(
   item: TranscriptItem,
   index: Map<string, { step: Step; run: Run }>,
   reply: number,
+  showThinking: boolean,
+  run: Run | undefined,
 ): FeedEntry<Ref>[] {
+  const reasoning = run?.steps.filter((step) => step.kind === "reasoning");
+  const matched =
+    reasoning?.length === item.blocks.filter((block) => block.kind === "reasoning").length;
+  let ordinal = 0;
   const entries: FeedEntry<Ref>[] = [];
   item.blocks.forEach((block, i) => {
     if (block.kind === "text") {
@@ -211,9 +220,14 @@ function entriesOf(
           ref: { text: block.text, messageId: block.messageId, replyToId: block.replyToId },
         });
     } else if (block.kind === "reasoning") {
+      if (!showThinking || !block.text.trim()) return;
+      const step = matched ? reasoning?.[ordinal++] : undefined;
       entries.push({
         type: "reasoning",
-        segment: { id: `${item.id}:r${i}`, text: block.text, startedAt: null, endedAt: null },
+        segment:
+          step && step.output?.text === block.text
+            ? segmentFromStep(step)
+            : { id: `${item.id}:r${i}`, text: block.text, startedAt: null, endedAt: null },
       });
     } else {
       const found = index.get(block.callId);
@@ -384,6 +398,8 @@ function rowsOf(
   given: number,
   incoming: Incoming | undefined,
   steered: boolean,
+  showThinking: boolean,
+  run: Run | undefined,
 ): ChatRow[] {
   const rows: ChatRow[] = [];
   // Another bot's message is drawn as it came, never as yours or the bot's own words.
@@ -424,7 +440,7 @@ function rowsOf(
   // (`placeFiles`); the rest go under the turn.
   const turn: ChatRow[] = [];
   const rowOf = new Map<string, number>();
-  for (const group of groupFeed(entriesOf(item, index, given), ctx)) {
+  for (const group of groupFeed(entriesOf(item, index, given, showThinking, run), ctx)) {
     if (group.type === "bubble") {
       if (group.ref.messageId) rowOf.set(group.ref.messageId, turn.length);
       turn.push({
@@ -433,6 +449,13 @@ function rowsOf(
         text: group.ref.text,
         ...(group.ref.messageId ? { messageId: group.ref.messageId } : {}),
         ...(group.ref.replyToId ? { replyToId: group.ref.replyToId } : {}),
+      });
+    } else if (group.type === "thought" && group.place === "reply") {
+      turn.push({
+        kind: "thought",
+        id: group.key,
+        thought: group.thought,
+        revision: run?.reasoningRevision ?? 0,
       });
     } else if (group.type === "action") {
       const call = seen(group.call, link);
@@ -472,6 +495,7 @@ const itemRows = createKept<TranscriptItem, ChatRow[]>();
  * gateway the chat was opened on), and the bots, to name the other bots' runs a stop stopped.
  */
 export type Ends = {
+  showThinking?: boolean;
   writes?: boolean;
   bots?: readonly Pick<Bot, "id" | "name">[];
   modelChanges?: readonly ModelChange[];
@@ -516,6 +540,8 @@ export function chatRows(
   const started = new Map(
     transcript.runs.flatMap((run) => (run.anchorItemId ? [[run.anchorItemId, run.id]] : [])),
   );
+  const byId = new Map(transcript.runs.map((run) => [run.id, run]));
+  let previousUser: string | null = null;
   const incoming = new Map(
     transcript.interSession.map((message) => [
       message.itemId,
@@ -552,7 +578,20 @@ export function chatRows(
     });
     const from = incoming.get(item.id);
     const steered = isSteerRow(item, transcript);
+    if (item.role === "user") previousUser = item.id;
+    const runId = previousUser && started.get(previousUser);
+    const thoughtRun =
+      ends.showThinking && item.role === "assistant" && !item.runless && runId
+        ? byId.get(runId)
+        : undefined;
+    const showThinking =
+      ends.showThinking === true &&
+      item.role === "assistant" &&
+      !item.blocks.some((block) => block.kind === "tool-call") &&
+      !(thoughtRun?.omittedTools || thoughtRun?.steps.some((step) => step.kind === "tool"));
     const read = [
+      showThinking,
+      thoughtRun,
       given,
       steered,
       from?.message,
@@ -564,7 +603,9 @@ export function chatRows(
       ...steps,
     ];
     rows.push(
-      ...itemRows(item, null, read, () => rowsOf(item, index, ctx, link, given, from, steered)),
+      ...itemRows(item, null, read, () =>
+        rowsOf(item, index, ctx, link, given, from, steered, showThinking, thoughtRun),
+      ),
     );
     if (places.incomplete.has(item.id))
       rows.push({ kind: "note", id: `incomplete:${item.id}`, text: ENDING_WORDS.incomplete });
@@ -578,6 +619,28 @@ export function chatRows(
     if (run.text.trim() === "") continue;
     const streaming =
       run === active && !run.textComplete && link.connected && link.current !== false;
+    if (
+      ends.showThinking &&
+      !run.omittedTools &&
+      run.steps.length &&
+      run.steps.every((step) => step.kind === "reasoning")
+    ) {
+      const thought = groupFeed(
+        run.steps
+          .filter((step) => step.output?.text.trim())
+          .map((step) => ({
+            type: "reasoning",
+            segment: segmentFromStep(step),
+          })),
+      )[0];
+      if (thought?.type === "thought")
+        rows.push({
+          kind: "thought",
+          id: thought.key,
+          thought: thought.thought,
+          revision: run.reasoningRevision,
+        });
+    }
     rows.push({
       kind: "bot",
       id: `live:${run.id}`,
