@@ -99,6 +99,7 @@ import {
   backInFront,
   backWhereItWas,
   closeWithin,
+  CONNECT_FAILED_WARNING,
   connectionLines,
   containerHits,
   countAttempts,
@@ -108,6 +109,8 @@ import {
   displays,
   echoingGateway,
   env,
+  expectNoLogTokens,
+  expectWarning,
   farPictureSteps,
   farReadProblems,
   gatewayCall,
@@ -116,6 +119,7 @@ import {
   holdStreamCompletion,
   infoPlist,
   inject,
+  keepAppWarnings,
   launch,
   layout,
   lookWords,
@@ -611,6 +615,7 @@ const browser = createServer((req, res) => {
 const switcherProbe = new WebSocketServer({ server: browser });
 
 beforeAll(async () => {
+  keepAppWarnings();
   started = Date.now();
   // Read while the rest is set up; it never throws.
   openclawRun = ranOn(instanceReads());
@@ -749,7 +754,7 @@ describe("the iOS app", () => {
 
     const dead = `ws://127.0.0.1:${await deadPort()}`;
     await steps("unreachable", [
-      ...typeAddress(dead, "unused-token"),
+      ...typeAddress(dead, env.token),
       waitFor({ id: "connect-error-title", text: "Could not connect" }, 90_000),
       see({
         id: "connect-error-message",
@@ -760,6 +765,20 @@ describe("the iOS app", () => {
       see({ id: "connect-error-code", text: "UNREACHABLE" }),
       see({ id: "try-again", text: lit(CONNECT_WORDS.tryAgain) }),
     ]);
+    // Check the warning as soon as the app reports the refusal, before any other connection.
+    const checkLog = () => {
+      const log = timedAppLog(
+        Math.ceil((Date.now() - started) / 1000) + 30,
+        APP_LOG_TOTAL_MS,
+        (line) => void annotate(line),
+      );
+      expectWarning(log, CONNECT_FAILED_WARNING, "the address nothing answered");
+      expectNoLogTokens(log, env.token);
+    };
+    checkLog();
+    await annotate(
+      "The app logged the refused connection warning. The log contained no gateway token.",
+    );
     await shoot("connection-error");
 
     // A gateway that answers with everything the app sent: the token is never shown.
@@ -773,6 +792,8 @@ describe("the iOS app", () => {
       notSee(`.*${lit(env.token)}.*`),
     ]);
     await shoot("credential-scrubbed");
+    // Nothing the app logged holds the token the echoing gateway sent back.
+    checkLog();
 
     await steps("another-protocol", [
       ...anotherGateway(),
@@ -799,13 +820,8 @@ describe("the iOS app", () => {
       tap({ id: "choose-another" }),
       waitFor({ id: "address-field" }, 20_000),
     ]);
-    // Nothing the app logged holds the token the echoing gateway sent back.
-    const log = timedAppLog(
-      Math.ceil((Date.now() - started) / 1000) + 30,
-      APP_LOG_TOTAL_MS,
-      (line) => void annotate(line),
-    );
-    expect(log).not.toContain(env.token);
+    // Nor anything it logged after that read.
+    checkLog();
   });
 
   it("F-002 F-003 F-009: on iPhone, a read-only pairing lists the read scope this device signed with the dev tool's approve command to copy, an expired request and a rejected one are no longer pending, and approval opens Home by itself", async () => {
@@ -1682,7 +1698,8 @@ describe("the iOS app", () => {
       APP_LOG_TOTAL_MS,
       (line) => void annotate(line),
     );
-    expect(log).not.toContain(env.token);
+    // F-001 checks that the same log reader sees a known app warning at Info.
+    expectNoLogTokens(log, env.token);
   });
 
   it("F-020 F-323: on iPhone, a run started on the gateway shows its bot working on Home, its avatar moving, and in its open chat what it writes; disconnected, the chat says so; quit while a run goes on, the app opened again shows it running, then how it ended", async ({
@@ -2959,7 +2976,8 @@ describe("the iOS app", () => {
         APP_LOG_TOTAL_MS,
         (line) => void annotate(line),
       );
-      expect(tokens.map((token) => log.includes(token))).toEqual([false, false]);
+      // F-001 checks that the same log reader sees a known app warning at Info.
+      expectNoLogTokens(log, ...tokens);
       expect(containerHits(tokens)).toEqual([0, 0]);
     } finally {
       for (const phone of server.clients) phone.terminate();
