@@ -75,6 +75,7 @@ import { addressWords, SETTINGS_WORDS } from "../src/presentation/gateway-state.
 import { WebSocket, WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
 import { checkPicture, pictureInHistory } from "./bot-pictures.ts";
+import { checkNewBotIdentity } from "./new-bot-identity.ts";
 import { checkCreaturePreview } from "./creature-preview.ts";
 import { issuedPath } from "../../../packages/core/src/pictures.ts";
 import { instanceForm, openInstance } from "../../../tools/dev-gateway/src/cli.ts";
@@ -4868,6 +4869,12 @@ describe("the iOS app", () => {
     } finally {
       await front.close();
     }
+  });
+
+  it("F-520: on iPhone, Finish saves the chosen identity and the first run starts without the bootstrap file", async ({
+    annotate,
+  }) => {
+    await checkNewBotIdentity(pairWritingPhone, annotate);
   });
 
   it("F-034 F-035 F-472 F-520 F-627: on iPhone, New bot saves the chosen creature and job and retries its refused first message once", async () => {
