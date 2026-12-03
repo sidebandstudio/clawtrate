@@ -176,7 +176,7 @@ private final class RawTouchProbe: NSObject, UIGestureRecognizerDelegate {
       }
       target = item.superview
     }
-    let detail = "touch x=\(Int(point.x)) y=\(Int(point.y)) raw=\(NSStringFromCGRect(frame)) target=\(path.joined(separator: "/"))"
+    let detail = "touch x=\(Int(point.x)) y=\(Int(point.y)) raw=\(NSCoder.string(for: frame)) target=\(path.joined(separator: "/"))"
     Self.log.notice("raw-proof \(detail, privacy: .public)")
     return false
   }
