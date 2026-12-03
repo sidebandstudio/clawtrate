@@ -74,6 +74,7 @@ import { addressWords, SETTINGS_WORDS } from "../src/presentation/gateway-state.
 import { WebSocket, WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
 import { checkPicture, pictureInHistory } from "./bot-pictures.ts";
+import { checkCreaturePreview } from "./creature-preview.ts";
 import { issuedPath } from "../../../packages/core/src/pictures.ts";
 import { instanceForm, openInstance } from "../../../tools/dev-gateway/src/cli.ts";
 import {
@@ -4515,6 +4516,17 @@ describe("the iOS app", () => {
       await gatewayCall("sessions.delete", { key: own.key, deleteTranscript: true }).catch(
         () => {},
       );
+    }
+  });
+
+  it("F-035: on iPhone, choosing a creature part or colour moves its ring and changes the large New bot picture", async () => {
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    try {
+      await pairWritingPhone(front.url);
+      await steps("creature-home", [waitFor({ id: "new-bot-open" }, 120_000)]);
+      await checkCreaturePreview();
+    } finally {
+      await front.close();
     }
   });
 

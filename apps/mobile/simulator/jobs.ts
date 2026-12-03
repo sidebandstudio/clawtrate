@@ -74,6 +74,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-034 F-035 F-472 F-520 F-627:",
   ],
   [
+    "F-035:", // pairs with write to open New bot
     "F-618:", // with the job's read-only pairing
     "F-022 F-056 F-277 F-278:", // new, not timed yet
     "F-112 F-113 F-114 F-292 F-302 F-303:", // new, not timed yet
@@ -126,6 +127,7 @@ export const OWN_START: readonly string[] = [
   "F-037 F-038:", // pairs and requests admin from the profile
   "F-095 F-433:", // pairs read-only through a relay that holds the first reply in place
   "F-351:", // pairs and requests admin before running a routine
+  "F-035:", // pairs with write to open New bot
   "F-059:", // pairs with write at a protected address of its own
   "F-034 F-035 F-472 F-520 F-627:", // pairs with write and requests admin
   "F-068 F-073 F-097 F-106:", // pairs with write at a protected address of its own
