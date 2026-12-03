@@ -18,6 +18,11 @@ export type SetupAsk = {
   stamp: GatewayStamp | null;
   /** `send` waits for the conversation; `unasked` shows the line with its button. */
   state: "send" | "sending" | "unasked";
+  /**
+   * An ask pressed on the offer a job set in Settings makes (`setup-offers.ts`): the gateway it
+   * was read on and the job it is for. Its outcome goes to the offer, which says it wasn't sent.
+   */
+  offer?: { scope: string; job: string };
 };
 
 export const JOB_PROMPT = "What is it for?";
@@ -45,6 +50,15 @@ export const canChangeJob = (
   connection: Pick<ConnectionState, "canAdmin" | "status">,
   readOnly: boolean | undefined,
 ): boolean => connection.canAdmin && connection.status === "connected" && !readOnly;
+
+/**
+ * Whether this window can send the ask to set up (#1743): connected, allowed to write, on a host
+ * that isn't read-only. Its button is drawn only then.
+ */
+export const canAsk = (
+  connection: Pick<ConnectionState, "canWrite" | "status">,
+  readOnly: boolean | undefined,
+): boolean => connection.status === "connected" && connection.canWrite && !readOnly;
 
 /** Whether New bot may go past the job: never without one. */
 export const jobGiven = (job: string) => cleanJob(job) !== "";

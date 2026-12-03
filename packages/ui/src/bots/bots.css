@@ -242,8 +242,20 @@ button.b-job-text {
   color: var(--text-faint);
 }
 
-.b-job-ask {
+/* The offer under a first job (#1743): Ask and a quiet Not now, at the row's end. */
+.b-job-offer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  justify-content: flex-end;
   margin-top: 8px;
+}
+
+.b-job-offer-note {
+  flex-basis: 100%;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
 }
 
 /* new: what the bot is for, in a sentence or two, under its name. */
