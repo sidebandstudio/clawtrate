@@ -3482,6 +3482,16 @@ describe("#1646: a rename and its Undo keep the bot's own IDENTITY.md", () => {
     expect(me.line()).toMatchObject({ status: "renamed" });
   });
 
+  it("F-038: the list alone doesn't confirm a rename by hand: a file that names another name when read back is said, and it isn't called done", async () => {
+    const gw = gateway({ file: authored("Vale") });
+    // The bot puts its old name back in its file just after the save.
+    gw.state.onUpdate = () => (gw.state.file = authored("Vale"));
+    await expect(device(gw).engine.rename("pip", "Maple", "Pip", STAMP)).rejects.toThrow(
+      "Rename was sent, but it doesn't all show yet. Now its identity file names Vale, its settings name Maple, and the gateway lists it as Maple. Wait a moment, then look again.",
+    );
+    expect(gw.kept().changes[0]!.done).toBeUndefined();
+  });
+
   it("F-038: settings saved but not applied yet: the list doesn't show it, and it isn't called done", async () => {
     const gw = gateway({ file: authored("Vale") });
     gw.state.unapplied = true;
