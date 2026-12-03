@@ -1,4 +1,4 @@
-name: Desktop hidden bot check
+name: Recheck local test failures
 on: workflow_dispatch
 permissions:
   contents: read
@@ -17,6 +17,23 @@ jobs:
       - run: npm install --global openclaw@2026.10.6
       - run: echo "OPENCLAW_BIN=$(npm prefix --global)/bin/openclaw" >> "$GITHUB_ENV"
       - run: bash .github/scripts/install-browser.sh
-      - run: pnpm exec vitest run apps/mobile/test/held-bots.test.ts apps/mobile/test/bot-actions.test.ts packages/core/test/sidebar.test.ts test/ios-jobs.test.ts test/parity.test.ts
       - run: |
-          xvfb-run --auto-servernum pnpm e2e e2e/preview.spec.ts -g 'F-027: a hidden bot keeps working'
+          echo "OPENCLAW_PACKAGE_DIR=$(npm root --global)/openclaw" >> "$GITHUB_ENV"
+          echo "CLAWTRATE_PINNED_OPENCLAW=$(npm root --global)/openclaw" >> "$GITHUB_ENV"
+      - run: >-
+          pnpm exec vitest run
+          apps/desktop/test/carried-plugins.test.ts
+          apps/desktop/test/local-connect.test.ts
+          apps/desktop/test/t3-naming.test.ts
+          apps/mobile/test/action-cards.test.ts
+          apps/mobile/test/send-modes.test.ts
+          packages/core/test/avatar-accessories.test.ts
+          packages/core/test/no-reply.test.ts
+          plugins/clawtrate-memory/test/memory.test.ts
+          test/bot-delete-path.test.ts
+          test/croner-gateway.test.ts
+          test/parity.test.ts
+          test/send-marker-sources.test.ts
+          tools/dev-gateway/test/lifecycle.test.ts
+      - run: |
+          xvfb-run --auto-servernum pnpm e2e e2e/accounts.spec.ts -g 'F-034 F-472: New bot asks for admin access'
