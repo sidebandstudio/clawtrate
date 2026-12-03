@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   APP_LOG_TOTAL_MS,
   CONNECT_FAILED_WARNING,
+  expectNoLogTokens,
   expectWarning,
+  keepAppWarnings,
   timedAppLog,
   type SimctlResult,
 } from "../simulator/harness.ts";
@@ -61,6 +63,28 @@ describe("the token checks' read of the app's log", () => {
   beforeEach(() => vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted"));
   afterEach(() => vi.unstubAllEnvs());
 
+  it("persists only the JavaScript logger's Info records on the run's Simulator", () => {
+    const run = vi.fn(() => ({ status: 0, stdout: "", stderr: "" }));
+    keepAppWarnings(run);
+    expect(run.mock.calls).toEqual([
+      [
+        [
+          "spawn",
+          "booted",
+          "log",
+          "config",
+          "--subsystem",
+          "com.facebook.react.log",
+          "--category",
+          "javascript",
+          "--mode",
+          "level:info,persist:info",
+        ],
+        expect.any(Number),
+      ],
+    ]);
+  });
+
   it("asks for the Info records, where the app's warnings are, and not the Debug ones", () => {
     const simctl = tokenRead([DEFAULT, WARNING]);
     simctl.read();
@@ -90,15 +114,17 @@ describe("the token checks' read of the app's log", () => {
   });
 
   it("fails a read without the warning, saying what it couldn't see", () => {
-    const log = tokenRead([DEFAULT]).read();
+    const log = tokenRead([
+      DEFAULT,
+      record("Df", "javascript", CONNECT_FAILED_WARNING),
+      record("I ", "native", CONNECT_FAILED_WARNING),
+      record("I ", "javascript", `${CONNECT_FAILED_WARNING} with extra text`),
+    ]).read();
     expect(() =>
       expectWarning(log, CONNECT_FAILED_WARNING, "the address nothing answered"),
     ).toThrow(
       new Error(
-        `The app's log has no "${CONNECT_FAILED_WARNING}", which the address nothing answered made ` +
-          "the app write. React Native writes the app's warnings at Info: this read left those " +
-          "records out, or the device dropped them before it, so a token in one of the app's " +
-          "warnings could have gone unseen.",
+        `The app log is missing the expected Info warning from the address nothing answered: "${CONNECT_FAILED_WARNING}".`,
       ),
     );
   });
@@ -106,8 +132,9 @@ describe("the token checks' read of the app's log", () => {
   it("fails the check when a token is only in a warning, at Info", () => {
     const leak = record("I ", "javascript", `[core] sessions.list failed: bad token ${TOKEN}`);
     const log = tokenRead([DEFAULT, WARNING, leak]).read();
-    // The check's own assertion fails on it.
-    expect(() => expect(log).not.toContain(TOKEN)).toThrow();
+    expect(() => expectNoLogTokens(log, "other-token", TOKEN)).toThrow(
+      new Error("The app logged a gateway token."),
+    );
   });
 
   it.each([

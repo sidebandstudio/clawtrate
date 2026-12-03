@@ -3756,6 +3756,25 @@ export function sharedFolders(): string[] {
   }
 }
 
+/** Keep React Native's JavaScript warnings on this run's Simulator until the token checks read them. */
+export function keepAppWarnings(run: SimctlRunner = xcrunSimctl): void {
+  simctlOnce(
+    [
+      "spawn",
+      env.device,
+      "log",
+      "config",
+      "--subsystem",
+      "com.facebook.react.log",
+      "--category",
+      "javascript",
+      "--mode",
+      "level:info,persist:info",
+    ],
+    run,
+  );
+}
+
 /**
  * The app's own log lines from the last `sinceSeconds`, from the device's
  * unified log. The start is fixed once, as a date `log show` takes, so a read
@@ -3860,15 +3879,23 @@ export const CONNECT_FAILED_WARNING = "[core] connection attempt failed: WebSock
 
 /**
  * Fails unless `log`, a read of the app's log for a token, holds `warning`, which `cause` is
- * certain to have made the app write. A read without it had none of the app's warnings.
+ * expected to have made the app write.
  */
 export function expectWarning(log: string, warning: string, cause: string): void {
-  if (log.includes(warning)) return;
-  throw new Error(
-    `The app's log has no "${warning}", which ${cause} made the app write. React Native writes ` +
-      "the app's warnings at Info: this read left those records out, or the device dropped them " +
-      "before it, so a token in one of the app's warnings could have gone unseen.",
-  );
+  const message = `[com.facebook.react.log:javascript] ${warning}`;
+  if (
+    log
+      .split("\n")
+      .some((line) => /^\S+ \S+\s+I\s+Clawtrate\[/.test(line) && line.endsWith(message))
+  )
+    return;
+  throw new Error(`The app log is missing the expected Info warning from ${cause}: "${warning}".`);
+}
+
+/** Check the whole log without putting its contents or the token in a failing test report. */
+export function expectNoLogTokens(log: string, ...tokens: string[]): void {
+  if (tokens.some((token) => log.includes(token)))
+    throw new Error("The app logged a gateway token.");
 }
 
 /** One of the device's built-in displays, as CoreDevice reports it, in points. */
