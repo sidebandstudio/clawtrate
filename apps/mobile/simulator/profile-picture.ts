@@ -156,12 +156,14 @@ export async function checkPictureSaves(
     await shoot(`profile-picture-${failure}`);
     await readback(`Injected ${failure}`, null);
   }
-  await steps("profile-confirm", [
-    tap(save),
-    editorGone,
-    see({ ...change, text: `Change ${name}'s picture` }),
-    see({ id: "profile-name", text: name }),
-  ]);
+  await steps("profile-submit-picture", [tap(save)]);
+  // The gateway took nearly a minute to answer on 2026.11.10. The phone still needs
+  // to read the published bot list before closing the editor.
+  await until(
+    "the gateway answered the phone's first picture save",
+    async () => traffic.replies.find((reply) => reply.id === traffic.requests[2]?.id),
+    120_000,
+  );
   const original = submitted(2, null);
   expect(submitted(0, null)).toBe(original);
   expect(submitted(1, null)).toBe(original);
@@ -172,6 +174,11 @@ export async function checkPictureSaves(
   });
   checkedReply(2, original);
   await readback("Phone save confirmed", original);
+  await steps("profile-confirm", [
+    editorGone,
+    see({ ...change, text: `Change ${name}'s picture` }),
+    see({ id: "profile-name", text: name }),
+  ]);
   await shoot("profile-after");
 
   // Hold the phone's actual frame on its authenticated connection. The independent
