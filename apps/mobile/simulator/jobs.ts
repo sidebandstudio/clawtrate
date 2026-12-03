@@ -103,6 +103,9 @@ export const PAIRING = "F-002 F-003 F-009:";
  * pairing check pairs that way first (ios.test.ts).
  */
 export const OWN_START: readonly string[] = [
+  ...(process.env.CLAWTRATE_IOS_DEVICE_TYPE === "iPhone SE (3rd generation)"
+    ? ["F-082: on iPhone SE"]
+    : []),
   "F-001 F-009 F-263:", // launches the app fresh
   PAIRING, // starts on the address screen the welcome check leaves
   "on iPhone, a paired gateway that repeats",

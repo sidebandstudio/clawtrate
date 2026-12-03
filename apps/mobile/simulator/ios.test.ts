@@ -141,6 +141,7 @@ import {
   scrollTo,
   see,
   shoot,
+  simctlRead,
   stampPattern,
   steps,
   still,
@@ -687,6 +688,114 @@ async function pairArrangementPhone(url: string) {
 }
 
 describe("the iOS app", () => {
+  if (process.env.CLAWTRATE_IOS_DEVICE_TYPE === "iPhone SE (3rd generation)") {
+    it("F-082: on iPhone SE at the largest text size, Jump to latest fits and takes the reader to the end", async () => {
+      const { key, title } = await gatewayTask("otto", "Travel notes");
+      const note = Array.from(
+        { length: 18 },
+        (_, i) => `Note ${i + 1}. The winter timetable lists the train and bus connections.`,
+      ).join("\n\n");
+      await inject(key, note);
+      onTestFinished(async () => {
+        await gatewayCall("sessions.delete", { key, deleteTranscript: true });
+      });
+      const front = await protectedFront(Number(new URL(env.gateway).port));
+      const jump = { id: "jump-to-latest" };
+      const heading = { id: "task-line", text: lit(title) };
+      const top: Step[] = [
+        scrollTo(heading, "UP", LARGEST_TEXT_SCROLL_MS),
+        { swipe: { start: "50%,35%", end: "50%,70%", duration: 450 } },
+        still,
+        waitFor(jump, 60_000),
+      ];
+      const capture = async (name: string, label: string, size: string) => {
+        type Box = { x1: number; x2: number; y1: number; y2: number };
+        const frames: Array<{ button: Box; task: Box }> = [];
+        await shoot(name, async (appearance) => {
+          const at = await layout();
+          const button = at.get(jump.id)?.[0];
+          const transcript = at.get("transcript")?.[0];
+          const task = at.get("task-line")?.[0];
+          const header = at.get("title-pill")?.[0];
+          const category = simctlRead(["ui", env.device, "content_size"]).trim();
+          const style = simctlRead(["ui", env.device, "appearance"]).trim();
+          console.log(
+            "Jump layout",
+            JSON.stringify({ name, style, category, button, transcript, task, header }),
+          );
+          expect(style).toBe(appearance);
+          expect(category).toBe(size);
+          expect(button?.text).toBe(label);
+          expect(transcript!.x2 - transcript!.x1).toBe(375);
+          expect(button!.x1).toBeGreaterThanOrEqual(transcript!.x1 + 8);
+          expect(button!.x2).toBeLessThanOrEqual(transcript!.x2 - 8);
+          expect(button!.y1).toBeGreaterThanOrEqual(header!.y2);
+          expect(Math.abs(transcript!.y2 - button!.y2 - 10)).toBeLessThanOrEqual(1);
+          expect(button!.y2 - button!.y1).toBeGreaterThanOrEqual(44);
+          frames.push({ button: button!, task: task! });
+        });
+        expect(frames).toHaveLength(2);
+        return frames[0]!;
+      };
+      const largest = "accessibility-extra-extra-extra-large";
+      const idle = "Jump to latest";
+      const phrase = 'Searching the web for "winter travel"';
+      try {
+        await pairArrangementPhone(front.url);
+        await steps("jump-open", [
+          waitFor({ id: "bot-otto" }, 120_000),
+          ...tapUntilShown({ id: "bot-otto" }, { id: "conversation-tasks" }, "open Otto"),
+          tap({ id: "conversation-tasks" }),
+          waitFor({ id: `task-${lit(key)}` }),
+          tap({ id: `task-${lit(key)}` }),
+          waitFor({ id: "transcript" }),
+          ...top,
+        ]);
+        const regular = await capture("jump-standard", idle, "large");
+        textSize(largest);
+        await steps("jump-large", top);
+        const staticButton = await capture("jump-static-ax5", idle, largest);
+        expect(staticButton.button.x2 - staticButton.button.x1).toBeGreaterThan(
+          regular.button.x2 - regular.button.x1,
+        );
+        const before = (await layout()).get("task-line")![0]!;
+        const runId = "jump-layout-run";
+        const event = (seq: number, stream: string, data: Record<string, unknown>) =>
+          front.agentEvent({ sessionKey: key, runId, seq, stream, data, ts: Date.now() });
+        event(1, "lifecycle", { phase: "start" });
+        event(2, "tool", {
+          phase: "start",
+          name: "web_search",
+          toolCallId: "search",
+          args: { query: "winter travel" },
+        });
+        const liveName = `${phrase}. ${idle}`;
+        await steps("jump-live", [waitFor({ ...jump, text: lit(liveName) }, 60_000)]);
+        const live = await capture("jump-live-ax5", liveName, largest);
+        expect(live.task.y1).toBe(before.y1);
+        expect(live.button.y2 - live.button.y1).toBeGreaterThan(
+          staticButton.button.y2 - staticButton.button.y1,
+        );
+        await steps("jump-live-tap", [
+          tap(jump),
+          waitGone(jump, 60_000),
+          waitFor({ id: "running" }),
+        ]);
+        event(3, "lifecycle", { phase: "end" });
+        await steps("jump-static-tap", [
+          waitGone({ id: "running" }, 60_000),
+          { swipe: { start: "50%,30%", end: "50%,72%", duration: 450 } },
+          waitFor({ ...jump, text: lit(idle) }, 60_000),
+          tap(jump),
+          waitGone(jump, 60_000),
+        ]);
+      } finally {
+        textSize("large");
+        await front.close();
+      }
+    });
+  }
+
   it("F-001 F-009 F-263: on iPhone, the first screen is the welcome with the mark, the tagline and setup choices; an empty address, a gateway nobody answers and one on another protocol each get the desktop's words and a way on, and Retry repeats only the handshake", async ({
     annotate,
   }) => {
