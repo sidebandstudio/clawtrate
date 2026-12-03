@@ -705,7 +705,7 @@ async function arrangementDevice(name: string) {
 }
 
 /** Pair a fresh phone with write access to the check's protected gateway. */
-async function pairArrangementPhone(url: string) {
+async function pairWritingPhone(url: string) {
   launch({ fresh: true, devGateway: url });
   await steps("arrangement-connect", [
     waitFor({ id: "welcome" }),
@@ -2379,7 +2379,7 @@ describe("the iOS app", () => {
     const header = { id: "section-Planning" };
     await keep(seeded, before);
     try {
-      await pairArrangementPhone(front.url);
+      await pairWritingPhone(front.url);
       await steps("sections-home", [
         waitFor({ id: "bot-pip" }),
         see({ id: "bot-marlow" }),
@@ -2437,7 +2437,7 @@ describe("the iOS app", () => {
     onTestFinished(() => front.close());
     await keep(seeded, before);
     try {
-      await pairArrangementPhone(front.url);
+      await pairWritingPhone(front.url);
       const pip = { id: "bot-pip" };
       const marlow = { id: "bot-marlow" };
       const otto = { id: "pin-otto" };
@@ -3684,7 +3684,7 @@ describe("the iOS app", () => {
         return null;
       });
       onTestFinished(() => front.close());
-      await pairArrangementPhone(front.url);
+      await pairWritingPhone(front.url);
       const open = (key: string) => [
         waitFor({ id: `task-${lit(key)}` }),
         tap({ id: `task-${lit(key)}` }),
@@ -4139,7 +4139,7 @@ describe("the iOS app", () => {
       },
     });
     onTestFinished(() => front.close());
-    const phone = await pairArrangementPhone(front.url);
+    const phone = await pairWritingPhone(front.url);
     await steps("routine-request-admin", [
       waitFor({ id: "bot-pip" }, 120_000),
       ...openBotTasks("pip"),
@@ -4854,6 +4854,127 @@ describe("the iOS app", () => {
       await front?.close();
       await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
     }
+  });
+
+  it("F-071: on iPhone, choosing a personal skill saved after the task started attaches it, Undo takes only that skill off, and its chip sends the confirmed command", async ({
+    annotate,
+  }) => {
+    const person = await operator("Clawtrate skill check", ["operator.read", "operator.write"]);
+    onTestFinished(() => person.close());
+    type Skill = { skillId: string; name: string; revision: string };
+    const save = async (slug: string, description: string) => {
+      const { entry } = await person.request<{ entry: Skill }>("skills.library.save", {
+        slug,
+        expectedRevision: null,
+        content: `---\nname: ${slug}\ndescription: ${description}\n---\n\n${description}\n`,
+      });
+      onTestFinished(() =>
+        person
+          .request("skills.library.mutate", {
+            skillId: entry.skillId,
+            expectedRevision: entry.revision,
+            action: "remove",
+          })
+          .then(() => {}),
+      );
+      return entry;
+    };
+    const earlier = await save("harbour-tides", "Give the next high tide at the harbour.");
+    const key = "agent:marlow:ios-skill-selection";
+    await person.request("sessions.create", { key, agentId: "marlow", label: "Night sky" });
+    onTestFinished(() =>
+      gatewayCall("sessions.delete", { key, deleteTranscript: true }).then(() => {}),
+    );
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    onTestFinished(() => front.close());
+    await pairWritingPhone(front.url);
+    await steps("skill-open", [
+      waitFor({ id: "home" }, 120_000),
+      waitFor({ id: "bot-marlow" }, 60_000),
+      ...openBotTasks("marlow"),
+      waitFor({ id: `task-${lit(key)}` }, 60_000),
+      tap({ id: `task-${lit(key)}` }),
+      waitFor({ id: "composer-field" }, 120_000),
+    ]);
+
+    const slug = "moon-phase";
+    const later = await save(slug, "Give the phase of the moon tonight.");
+    const list = async () =>
+      (
+        await person.request<{
+          session: { selections: Skill[]; attachable: Skill[] };
+        }>("skills.library.list", { sessionKey: key })
+      ).session;
+    const selected = async () => (await list()).selections.map((s) => s.skillId).sort();
+    const before = await selected();
+    expect(before).toContain(earlier.skillId);
+    expect(before).not.toContain(later.skillId);
+    expect((await list()).attachable.map((s) => s.skillId)).toContain(later.skillId);
+    await annotate(
+      "The gateway listed the earlier skill as selected and moon-phase as attachable.",
+    );
+    const row = { id: "composer-menu-row", text: `${slug}, Your skill(, .*)?` };
+    const attached = { id: "skill-line", text: lit(`Attached ${slug} to this task.`) };
+    const token = { id: "token-chip", text: lit(`Your skill, ${slug}`) };
+    await steps("skill-list", [
+      typeInto("composer-field", "/moon"),
+      waitFor({ id: "composer-menu-(row|empty)" }, 30_000),
+    ]);
+    await shoot("skill-menu");
+    await steps("skill-choose", [
+      tap(row),
+      waitFor(attached, 30_000),
+      see(token),
+      see({ id: "skill-undo" }),
+    ]);
+    const withSkill = [...before, later.skillId].sort();
+    expect(await selected()).toEqual(withSkill);
+    await annotate("After selection, the gateway listed both skills on Night sky.");
+    await shoot("skill-attached");
+    await steps("skill-undo", [
+      tap({ id: "skill-undo" }),
+      waitFor({ id: "skill-line", text: lit(`Detached ${slug} from this task.`) }, 30_000),
+      notSee({ id: "token-chip" }),
+    ]);
+    expect(await selected()).toEqual(before);
+    await annotate("After Undo, the gateway listed exactly the original selections.");
+    await shoot("skill-detached");
+    await steps("skill-send", [
+      typeInto("composer-field", "/moon"),
+      waitFor(row),
+      tap(row),
+      waitFor(attached, 30_000),
+      // Typing behind the chip keeps it. Erasing an empty field would remove it.
+      tap({ id: "composer-field" }),
+      { inputText: "for tonight" },
+      waitFor({ id: "composer-field", text: lit("for tonight") }),
+      see(token),
+      tap({ id: "send" }),
+    ]);
+    await until(
+      "the skill's message and reply in gateway history",
+      async () => {
+        const { messages } = await person.request<{
+          messages: Array<{ role: string; content: unknown }>;
+        }>("chat.history", { sessionKey: key, limit: 20 });
+        const user = messages.filter((m) => m.role === "user");
+        const reply = messages
+          .filter((m) => m.role === "assistant")
+          .map((m) => contentText(m.content))
+          .join(" ");
+        return (
+          user.length === 1 &&
+          contentText(user[0]!.content).includes(`/skill ${later.name} for tonight`) &&
+          reply.includes("Use the following explicitly referenced skills") &&
+          reply.includes(later.name)
+        );
+      },
+      180_000,
+    );
+    expect(await selected()).toEqual(withSkill);
+    await annotate(
+      "Gateway history held the chip command in one user message and the scripted reply named the referenced skill.",
+    );
   });
 
   it("F-061 F-096 F-281 F-282: on iPhone, paired with write, during a run the mode word opens the send menu in the system's sheet; Queue after this turn waits as Queued with Send now and Cancel, Cancel takes it away, and Start as new task starts one under the same bot while this chat stays open", async ({
