@@ -93,6 +93,8 @@ import {
   type DefaultsBackupEdit,
   type ModelList,
   type ModelRefresh,
+  type ModelRef,
+  modelEfforts,
   type OrderClear,
   parseModelRef,
 } from "./accounts.ts";
@@ -11041,6 +11043,18 @@ export class ClawtrateClient {
     return this.profileRead(botId, stamp, async () =>
       profileSettings(await this.request("config.get", {}), botId),
     );
+  }
+
+  readProfileEfforts(botId: string, stamp: GatewayStamp, ref: ModelRef): Promise<string[]> {
+    return this.profileRead(botId, stamp, async () => {
+      const answer = await this.request("models.list", {
+        agentId: botId,
+        provider: ref.provider,
+        ...(ref.account ? { authProfileId: ref.account } : {}),
+        includeDetails: true,
+      });
+      return modelEfforts(answer, ref.provider, ref.model);
+    });
   }
 
   readProfileInstruction(botId: string, stamp: GatewayStamp, name: InstructionFile) {
