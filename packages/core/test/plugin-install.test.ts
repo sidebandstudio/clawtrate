@@ -669,10 +669,11 @@ describe.each(VERSIONS)("on OpenClaw %s", (version) => {
         [{ id: "a", name: "A", enabled: true }],
         [{ id: "b", name: "B", enabled: true }],
       ];
-      // Between the two pages, routine a goes and r, running, comes in front of the offset.
+      // In the read before the first write (its second page), routine a goes and r, running,
+      // comes in front of the offset: every page agrees, and r is never on one.
       g.hooks.push({
         method: "cron.list",
-        nth: 2,
+        nth: 4,
         before: (gw) =>
           (gw.routinePages = [
             [{ id: "r", name: "R", enabled: true, runningAtMs: 1_795_800_000_000 }],
