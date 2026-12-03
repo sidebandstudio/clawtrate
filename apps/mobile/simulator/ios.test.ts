@@ -5292,10 +5292,17 @@ describe("the iOS app", () => {
     annotate,
   }) => {
     await firstRun("marlow", annotate);
-    const { key } = await gatewayTask("marlow", "Send modes check");
+    const { key, title } = await gatewayTask("marlow", "Send modes check");
     const queued = "Queued from the iPhone";
-    const started = "A new task from the iPhone";
+    const started = "Reply with a note on the picnic plan.";
+    const reply = "Happy to help. The plan looks sound; I would leave half an hour earlier.";
     const before = new Set((await sessions()).map((row) => row.key));
+    const history = async (sessionKey: string) => {
+      const { messages } = await gatewayCall<{
+        messages: Array<{ role: string; content: unknown }>;
+      }>("chat.history", { sessionKey, limit: 40 });
+      return messages.map((m) => ({ role: m.role, text: contentText(m.content) }));
+    };
     let created: string | null = null;
     let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
     /** Open the mode word's sheet and choose in it. */
@@ -5329,7 +5336,7 @@ describe("the iOS app", () => {
         tap({ id: `task-${lit(key)}` }),
         waitFor({ id: "composer-field" }, 120_000),
       ]);
-      // A run held open until the check ends; with words, the mode word reads Steer.
+      // Hold the original run open while choosing Queue, cancelling it and starting the new task.
       await answered("modes-queue", key, [
         typeInto("composer-field", "#stream 20"),
         tap({ id: "send" }),
@@ -5358,22 +5365,19 @@ describe("the iOS app", () => {
         ...menu("Start as new task"),
         waitGone({ id: "send" }, 30_000),
         see({ id: "transcript" }),
+        see({ id: "stop", text: "Stop Marlow" }),
         notSee({ text: `${lit(started)}.*` }),
       ]);
-      created = await until("the task Start as new task made", async () => {
+      const newKey = await until("the task Start as new task made", async () => {
         for (const row of await sessions()) {
           if (before.has(row.key) || !row.key.startsWith("agent:marlow:")) continue;
-          if (
-            await storedAt(row.key, started).then(
-              () => true,
-              () => false,
-            )
-          )
-            return row.key;
+          const turns = await history(row.key);
+          if (turns.some((m) => m.role === "user" && m.text === started)) return row.key;
         }
         return null;
       });
-      // Once the run ends, its history holds the first message, and never the cancelled one.
+      created = newKey;
+      expect(newKey).not.toBe(key);
       unhold();
       await until(
         "the run's end",
@@ -5383,14 +5387,49 @@ describe("the iOS app", () => {
         },
         120_000,
       );
-      // Read whole: the history that holds the first message has none with the cancelled words.
-      const history = await gatewayCall<{ messages?: unknown[] }>("chat.history", {
-        sessionKey: key,
-        limit: 40,
-      });
-      const held = (history.messages ?? []).map((message) => JSON.stringify(message));
-      expect(held.some((message) => message.includes("#stream 20"))).toBe(true);
-      expect(held.filter((message) => message.includes(queued))).toEqual([]);
+      const turns = await until(
+        "Marlow's reply in the new task's history",
+        async () => {
+          const rows = await history(newKey);
+          return rows.some((m) => m.role === "assistant" && m.text) ? rows : null;
+        },
+        180_000,
+      );
+      expect(turns.filter((m) => m.role === "user" || m.role === "assistant")).toEqual([
+        { role: "user", text: started },
+        { role: "assistant", text: reply },
+      ]);
+      const original = await history(key);
+      expect(original.filter((m) => m.role === "user")).toEqual([
+        { role: "user", text: "#stream 20" },
+      ]);
+      for (const text of [queued, started, reply])
+        expect(original.some((m) => m.text.includes(text))).toBe(false);
+      await annotate(
+        "The new Marlow task held the picnic request followed by its scripted reply. The original held only the stream request from the user.",
+      );
+
+      const heading = { id: "task-line", text: lit(title) };
+      await steps("modes-original-chat", [
+        scrollTo(heading, "UP", TRANSCRIPT_SCROLL_MS),
+        { swipe: { start: "50%,35%", end: "50%,70%", duration: 450 } },
+        still,
+        see(heading),
+        see({ text: lit("#stream 20") }),
+        notSee({ text: lit(reply) }),
+      ]);
+      await shoot("modes-original-chat");
+      const newTask = { id: `task-${lit(newKey)}` };
+      await steps("modes-open-new-task", [
+        tap({ id: "back", text: "Back to Marlow's tasks" }),
+        waitFor({ id: "bot-tasks-marlow" }, 20_000),
+        waitFor(newTask, 60_000),
+        tap(newTask),
+        waitFor({ text: lit(reply) }, 60_000),
+        see({ text: lit(started) }),
+        notSee({ text: lit("#stream 20") }),
+      ]);
+      await shoot("modes-new-task-reply");
     } finally {
       unhold();
       await front?.close();
