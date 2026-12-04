@@ -20,8 +20,8 @@
     - heading "Budgets About Budgets" [level=4]:
       - text: Budgets
       - button "About Budgets"
-    - button "Otto · weekly · 1,640,000 of 2,500,000 tokens this week · your time. Shown only. Change.": Otto 1,640,000 of 2,500,000 tokens this week
-    - button "Routine Weekly cleanup (Otto) · daily · 41,000 of 200,000 tokens today · your time. Shown only. Change.": Routine Weekly cleanup (Otto) 41,000 of 200,000 tokens today
+    - button "Otto · weekly · 1,640,000 of 2,500,000 tokens this week. Shown only. Change.": Otto 1,640,000 of 2,500,000 tokens this week
+    - button "Routine Weekly cleanup (Otto) · daily · 41,000 of 200,000 tokens today. Shown only. Change.": Routine Weekly cleanup (Otto) 41,000 of 200,000 tokens today
     - button "Add a budget"
     - heading "By bot as of 5:39 PM" [level=4]
     - radiogroup "Period":
