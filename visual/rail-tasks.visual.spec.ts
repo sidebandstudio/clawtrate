@@ -28,7 +28,14 @@ async function taskMenu(page: Page, title: string) {
   await expect(page.getByRole("menu")).toBeVisible();
 }
 
-type Scene = { name: string; rows: string; query: string; prepare: (page: Page) => Promise<void> };
+type Scene = {
+  name: string;
+  rows: string;
+  query: string;
+  prepare: (page: Page) => Promise<void>;
+  /** Recorded in the dark theme alone. */
+  darkOnly?: true;
+};
 
 export const RAIL_TASK_SCENES: Scene[] = [
   {
@@ -50,6 +57,32 @@ export const RAIL_TASK_SCENES: Scene[] = [
       await taskRow(page, "Certificate renewal").focus();
       await page.keyboard.press("F2");
       await expect(page.getByTestId("task-rename")).toBeVisible();
+    },
+  },
+  {
+    // "Regenerate name" on its way, on a task Clawtrate made: the row's title breathes until the
+    // answer comes (#1673).
+    name: "rail-regenerating",
+    rows: "F-056",
+    query: `scene=rail-write&${OTTO}`,
+    darkOnly: true,
+    prepare: async (page) => {
+      await showList(page);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { holdRail(type: string): void };
+        };
+        clawtrateFixture.holdRail("regenerateTaskName");
+      });
+      await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
+      await page.getByRole("menu", { name: "New" }).getByRole("menuitem").first().click();
+      await expect(page.locator(".title-pill-task")).toHaveText("New task");
+      // A phone shows the new task's chat: back to the list.
+      await showList(page);
+      await taskMenu(page, "New task");
+      await page.getByRole("menuitem", { name: "Regenerate name" }).click();
+      await page.mouse.move(0, 0);
+      await expect(taskRow(page, "New task")).toHaveAttribute("aria-busy", "true");
     },
   },
   {
@@ -138,6 +171,7 @@ for (const size of SIZES) {
     test.describe(`${size.name} ${theme}`, () => {
       test.use(contextFor(size, theme));
       for (const scene of RAIL_TASK_SCENES) {
+        if (scene.darkOnly && theme !== "dark") continue;
         test(`${scene.rows}: ${scene.name}`, async ({ page }) => {
           await openFixture(page, scene.query, theme);
           await settle(page);

@@ -376,12 +376,14 @@ async function draw(
   await act(async () => {
     renderer = create(tree(screen), { createNodeMock });
   });
-  return {
+  const drawn: Drawn = {
     renderer,
     commands,
     held,
     update: (next) => act(async () => renderer.update(tree(next))),
   };
+  await openActivity(drawn);
+  return drawn;
 }
 
 function textOf(node: ReactTestInstance | string): string {
@@ -396,6 +398,13 @@ const one = (drawn: Drawn, id: string, within?: ReactTestInstance) => {
 };
 /** A press, with the event React Native hands it. */
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
+/** These checks exercise individual cards after their activity line is open. */
+async function openActivity(drawn: Drawn) {
+  for (const id of ["run-line", "running"]) {
+    for (const line of all(drawn, id))
+      if (line.props.accessibilityState?.expanded === false) await press(line);
+  }
+}
 const settle = (check: () => boolean) => act(() => until(check));
 /** The line of the card, or fold, VoiceOver reads starting with these words. */
 const card = (drawn: Drawn, words: string) => {
@@ -916,6 +925,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
       expect(all(drawn, "thought-line")).toHaveLength(0);
       expect(shownWords(drawn)).not.toContain(text);
       await drawn.update({ task, thinking: true });
+      await openActivity(drawn);
       expect(line().props.accessibilityLabel).toBe("Thought for 4s");
       expect(isOpen(line())).toBe(false);
       expect(all(drawn, "thought-text")).toHaveLength(0);
@@ -945,7 +955,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
       expect(isOpen(line())).toBe(true);
       expect(JSON.parse(textOf(one(drawn, "action-raw-block-text")))).toEqual(thought);
       expect(all(drawn, "action-line")).toHaveLength(0);
-      expect(all(drawn, "run-line")).toHaveLength(0);
+      expect(one(drawn, "run-line").props.accessibilityLabel).toBe("Thought for 4s");
       await drawn.update({ task, commandsShown: true });
       expect(all(drawn, "thought-line")).toHaveLength(0);
       expect(shownWords(drawn)).not.toContain(text);
@@ -1037,7 +1047,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
       client.openSession(other);
       await settle(() => client.state.transcripts[other]?.status === "ready");
       await drawn.update({ ...both, task: { ...task, key: other, botId: "fern" } });
-      expect(isOpen(line())).toBe(false);
+      expect(all(drawn, "thought-line")).toHaveLength(0);
       expect(shownWords(drawn)).not.toContain(text);
       await drawn.update(both);
       expect(isOpen(line())).toBe(true);
@@ -1169,6 +1179,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
       },
     ];
     gateway.emit("session.message", { sessionKey: task.key });
+    await openActivity(drawn);
     await settle(() => all(drawn, "action-line").length === 1);
     const line = () => one(drawn, "action-line");
     expect(line().props.accessibilityLabel).toMatch(/^Running du/);

@@ -1151,3 +1151,49 @@ test.describe("on a phone", () => {
     await expect(page.locator(".title-pill-task")).toHaveText("New task");
   });
 });
+
+test("Regenerate name (#1673): offered only on a task Clawtrate made; the row works until the answer, a name that fits is said once, and so is a refusal", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  // Another tool's task: Rename, and no Regenerate.
+  await taskMenu(page, "Certificate renewal");
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Regenerate name" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("menu", { name: "New" }).getByRole("menuitem").first().click();
+  await expect(page.locator(".title-pill-task")).toHaveText("New task");
+  const fixture = (call: "holdRail" | "releaseRail" | "refuse") =>
+    page.evaluate((call) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: Record<"holdRail" | "releaseRail" | "refuse", (type?: string) => void>;
+      };
+      clawtrateFixture[call]("regenerateTaskName");
+    }, call);
+  const row = taskRow(page, "New task");
+  await fixture("holdRail");
+  await taskMenu(page, "New task");
+  await page.getByRole("menuitem", { name: "Regenerate name" }).click();
+  await expect(row).toHaveAttribute("aria-busy", "true");
+  await expect(page.getByTestId("rail-notice")).toHaveCount(0);
+  await fixture("releaseRail");
+  await expect(row).not.toHaveAttribute("aria-busy", "true");
+  await expect(page.getByTestId("rail-notice")).toHaveText("The name already fits this task.");
+  expect(await sent(page, "regenerateTaskName")).toEqual([
+    expect.objectContaining({
+      type: "regenerateTaskName",
+      key: expect.stringMatching(/^agent:otto:dashboard:/) as unknown as string,
+      // The session the row was pressed on goes with the press.
+      sessionId: expect.stringMatching(/^new-/) as unknown as string,
+    }),
+  ]);
+  await fixture("refuse");
+  await taskMenu(page, "New task");
+  await page.getByRole("menuitem", { name: "Regenerate name" }).click();
+  await expect(page.getByTestId("rail-notice")).toHaveText(
+    "Couldn't regenerate the name. The gateway refused the change.",
+  );
+  await expect(page.getByTestId("rail-notice")).toHaveCount(1);
+  await expect(row).toContainText("New task");
+});
