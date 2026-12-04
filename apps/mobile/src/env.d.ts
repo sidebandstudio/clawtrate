@@ -4,3 +4,8 @@ declare module "*.png" {
   const asset: number;
   export default asset;
 }
+
+declare module "clawtrate-desktop-view" {
+  const html: string;
+  export default html;
+}

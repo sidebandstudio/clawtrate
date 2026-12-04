@@ -54,20 +54,17 @@ const native = vi.hoisted(() => ({
   announced: [] as string[],
   copied: [] as string[],
   focused: [] as number[],
+  choose: undefined as ((index: number) => void) | undefined,
 }));
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
+  const motion = (await import("./animated-native.ts")).animatedNative();
   return {
+    ...motion,
     View: "View",
     Keyboard: { dismiss: () => {} },
     StyleSheet: { absoluteFill: {} },
-    Animated: {
-      View: "AnimatedView",
-      Value: class {
-        setValue() {}
-      },
-    },
     PanResponder: { create: (panHandlers: object) => ({ panHandlers }) },
     Text: "Text",
     ScrollView: "ScrollView",
@@ -82,10 +79,16 @@ vi.mock("react-native", async () => {
     KeyboardAvoidingView: "KeyboardAvoidingView",
     Linking: { openURL: async () => {} },
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
-    ActionSheetIOS: { showActionSheetWithOptions: () => {}, dismissActionSheet: () => {} },
+    ActionSheetIOS: {
+      showActionSheetWithOptions: (_: unknown, choose: (index: number) => void) => {
+        native.choose = choose;
+      },
+      dismissActionSheet: () => {},
+    },
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     findNodeHandle: (node: { focusId?: number } | null) => node?.focusId ?? null,
     AccessibilityInfo: {
+      ...motion.AccessibilityInfo,
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
       sendAccessibilityEvent: () => {},
       setAccessibilityFocus: (node: number) => native.focused.push(node),
@@ -153,6 +156,7 @@ beforeEach(() => {
   native.copied = [];
   native.focused = [];
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
+  vi.stubGlobal("cancelAnimationFrame", clearTimeout);
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -1255,7 +1259,8 @@ it("F-045: the task model picker filters, marks availability, holds a choice, sc
       (node) => typeof node.type === "string" && node.props.accessibilityLabel === label,
     )[0]!;
   try {
-    await press(one(drawn, "title-pill"));
+    await press(one(drawn, "chat-more"));
+    await act(async () => native.choose?.(0));
     expect(one(drawn, "task-model-row").props.accessibilityLabel).toBe(
       "Model, scripted/first · Low",
     );

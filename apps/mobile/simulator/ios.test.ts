@@ -6,8 +6,9 @@
 // Each title starts with the parity rows it proves on iOS.
 
 import { randomBytes } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ADMIN_SCOPES,
@@ -91,6 +92,11 @@ import {
   mustApprove,
   openInstance,
 } from "../../../tools/dev-gateway/src/cli.ts";
+import { DESKTOP_PORT_OFFSET } from "../../../tools/dev-gateway/src/instance.ts";
+import {
+  DESKTOP_ACCOUNT,
+  type DesktopInput,
+} from "../../../tools/dev-gateway/src/scripted-desktop.ts";
 import {
   IMAGE_PROMPT,
   SEND_PICTURE_TEXT,
@@ -180,6 +186,8 @@ import {
   switcherSnapshot,
   tap,
   backToBots,
+  chatAction,
+  chatTasks,
   openBotTasks,
   tapsTaken,
   tapUntilGone,
@@ -211,6 +219,7 @@ import {
   type HeldRun,
 } from "./held-runs.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
+import { serveScriptedDesktop } from "./desktop-fixture.ts";
 import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
 import { instanceReads, ranOn } from "./openclaw-version.ts";
 import { coverWhileBlocked } from "./switcher-block.ts";
@@ -1049,7 +1058,7 @@ describe("the iOS app", () => {
   // Registered only when `pnpm mobile:check` runs on an iPhone Duo (CLAWTRATE_IOS_DEVICE_TYPE),
   // never on the run's usual iPhone; see docs/development/ios.md.
   if (process.env.CLAWTRATE_IOS_FORM === "duo") {
-    it("F-622: on iPhone Duo folded, Settings, Back and Tasks work from the vertical bar", async () => {
+    it("F-622: on iPhone Duo folded, Settings, Back and More work from the vertical bar", async () => {
       await steps("duo-bar-home", [waitFor({ id: "home" }, 30_000)]);
       const seen = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1);
       expect(seen?.bar === "left" || seen?.bar === "right").toBe(true);
@@ -1074,17 +1083,23 @@ describe("the iOS app", () => {
         tap({ id: "settings-close" }),
         waitFor({ id: "home" }, 20_000),
         tap({ id: "bot-otto" }),
-        waitFor({ id: "conversation-tasks" }, 20_000),
+        waitFor({ id: "chat-more" }, 20_000),
         see({ id: "title-pill", text: "Otto" }),
-        see({ id: "conversation-tasks", text: "Otto's tasks, [1-9]\\d*" }),
       ]);
-      await inBar("back", "conversation-tasks", "title-pill");
+      await inBar("back", "chat-more");
       await shoot("duo-bar-conversation");
+      await steps("duo-bar-task-details", [
+        ...chatAction("Task details"),
+        waitFor({ id: "task-info" }),
+        tap({ id: "back", text: "Back to chat" }),
+        waitFor({ id: "chat-more" }),
+      ]);
+      await inBar("back", "chat-more");
       await steps("duo-bar-back-and-tasks", [
-        tap({ id: "conversation-tasks" }),
+        ...chatTasks(),
         waitFor({ id: "bot-tasks-otto" }, 20_000),
         tap({ id: "back" }),
-        waitFor({ id: "conversation-tasks" }, 20_000),
+        waitFor({ id: "chat-more" }, 20_000),
         tap({ id: "back" }),
         waitFor({ id: "home" }, 20_000),
       ]);
@@ -1218,7 +1233,7 @@ describe("the iOS app", () => {
     ]);
   });
 
-  it("F-015 F-017 F-019 F-562: on iPhone, Home lists every bot by its latest activity with its avatar, name, label pill, latest line and time, but not the gateway's own bot while another exists, and so no star", async () => {
+  it("F-015 F-017 F-019 F-562: on iPhone, Home lists the Main Bot first, then other bots by latest activity with their avatar, name, label, preview and time", async () => {
     const listed = await gatewayCall<{
       agents: Array<{ id: string; name?: string; identity?: { name?: string; theme?: string } }>;
       defaultId: string;
@@ -1232,7 +1247,7 @@ describe("the iOS app", () => {
     );
     // The gateway's own bot stays off Home while another bot exists (F-562), and with it the
     // primary bot's star. F-017 draws the star, on a gateway that lists only its own bot.
-    const agents = listed.agents.filter((a) => a.id !== defaultId);
+    const agents = listed.agents.filter((a) => a.id !== defaultId && a.id !== MAIN_BOT);
     const rows = await sessions();
     const latest = (id: string) =>
       Math.max(...rows.filter((r) => r.agentId === id).map((r) => r.updatedAt ?? 0));
@@ -1253,6 +1268,7 @@ describe("the iOS app", () => {
           see({ id: `bot-time-${agent.id}`, text: ".+" }),
         ];
       }),
+      see({ id: `bot-${MAIN_BOT}`, above: { id: `bot-${order[0]!.id}` } }),
       // In order of their latest activity, newest first.
       ...order
         .slice(1)
@@ -1321,6 +1337,59 @@ describe("the iOS app", () => {
     expect(proxy.connections).toBe(connections);
   });
 
+  it("F-646: on iPhone, the chat has a large bot face, a profile pill and a menu for its other actions", async () => {
+    const main = { id: `bot-${MAIN_BOT}` };
+    const profile = { id: "title-pill", text: "Juniper" };
+    const color = rgb(AVATAR_COLORS[defaultAvatar(MAIN_BOT).color]);
+    const expectFace = (width: number, box: { x1: number; y1: number; x2: number; y2: number }) => {
+      const pixel = screen(width);
+      let left = box.x2;
+      let right = box.x1;
+      for (let y = box.y1; y < box.y2; y += 2)
+        for (let x = box.x1; x < box.x2; x += 2)
+          if (near(pixel(x, y), color)) {
+            left = Math.min(left, x);
+            right = Math.max(right, x);
+          }
+      expect(right - left).toBeGreaterThan(TOUCH.avatarRow * 1.25);
+      expect(Math.abs(left + right - box.x1 - box.x2)).toBeLessThanOrEqual(8);
+    };
+    await steps("main-bot-face", [waitFor(main), see({ ...main, text: "Juniper, .*" })]);
+    const home = await layout();
+    expectFace(home.get("home")![0]!.x2, home.get(main.id)![0]!);
+    await shoot("main-bot-face");
+    await steps("chat-face", [
+      tap(main),
+      waitFor(profile),
+      see({ id: "back" }),
+      see({ id: "chat-more" }),
+      notSee({ id: "conversation-tasks" }),
+    ]);
+    const chat = await layout();
+    const pill = chat.get("title-pill")![0]!;
+    expectFace(chat.get("chat-header")![0]!.x2, pill);
+    expect(chat.get("back")![0]!.x2).toBeLessThan(pill.x1);
+    expect(chat.get("chat-more")![0]!.x1).toBeGreaterThan(pill.x2);
+    await shoot("chat-face");
+    await steps("chat-more", [
+      tap({ id: "chat-more" }),
+      see("Tasks \\(\\d+\\)"),
+      see("Task details"),
+      tap("Task details"),
+      waitFor({ id: "task-info" }),
+      tap({ id: "back", text: "Back to chat" }),
+      waitFor(profile),
+    ]);
+    await steps("chat-profile", [
+      tap(profile),
+      waitFor({ id: "profile-name", text: "Juniper" }),
+      tap({ id: "back", text: "Back to chat" }),
+      waitFor(profile),
+      tap({ id: "back", text: "Back to bots" }),
+      waitFor(main),
+    ]);
+  });
+
   it("F-427: on iPhone, tapping a bot opens its main conversation and Tasks opens its list", async () => {
     const mainKey = "agent:otto:main";
     const tasks = await sessions();
@@ -1328,15 +1397,15 @@ describe("the iOS app", () => {
     const count = tasks.filter((row) => row.agentId === "otto" && !isMainRow(row)).length;
     await readSteps("bot-main", [
       tap({ id: "bot-otto" }),
-      waitFor({ id: "conversation-tasks", text: `Otto's tasks, ${count}` }),
+      waitFor({ id: "chat-more" }),
       see({ id: "title-pill", text: "Otto" }),
       notSee({ id: "bot-tasks-otto" }),
       ...(!existing ? [waitFor(lit("Ask Otto anything, or to put work in a task."))] : []),
-      tap({ id: "conversation-tasks" }),
+      ...chatAction(lit(`Tasks (${count})`)),
       waitFor({ id: "bot-tasks-otto" }),
       notSee({ id: `task-${lit(mainKey)}` }),
       tap({ id: "back", text: "Back to Otto" }),
-      waitFor({ id: "conversation-tasks" }),
+      waitFor({ id: "chat-more" }),
       tap({ id: "back", text: "Back to bots" }),
       waitFor({ id: "home" }),
     ]);
@@ -1419,7 +1488,7 @@ describe("the iOS app", () => {
       swipeBack,
       waitFor({ id: "bot-tasks-otto" }),
       swipeBack,
-      waitFor({ id: "conversation-tasks" }),
+      waitFor({ id: "chat-more" }),
       swipeBack,
       waitFor({ id: "home" }),
     ]);
@@ -2960,7 +3029,7 @@ describe("the iOS app", () => {
         expect(at.get(first)?.[0]?.[axis], first).toBeLessThan(at.get(second)?.[0]?.[axis] ?? -1);
       };
       await precedes(pip.id, marlow.id, "y1");
-      await precedes(otto.id, juniper.id, "x1");
+      await precedes(otto.id, juniper.id, "y1");
       await shoot("bot-order-before");
 
       await steps("bot-order-move-row", [{ longPressOn: pip }, waitFor("Move down", 10_000)]);
@@ -2986,7 +3055,7 @@ describe("the iOS app", () => {
       });
       expect(next.pins).toEqual([MAIN_BOT, "otto"]);
       expect(next.order).toEqual(moved.order);
-      await precedes(juniper.id, otto.id, "x1");
+      await precedes(juniper.id, otto.id, "y1");
       await shoot("bot-order-after");
 
       // launch terminates the app before starting it with its saved pairing.
@@ -2998,7 +3067,7 @@ describe("the iOS app", () => {
         see(otto),
       ]);
       await precedes(marlow.id, pip.id, "y1");
-      await precedes(juniper.id, otto.id, "x1");
+      await precedes(juniper.id, otto.id, "y1");
       expect(await read()).toEqual(next);
       await shoot("bot-order-relaunch");
 
@@ -3038,7 +3107,11 @@ describe("the iOS app", () => {
       expect(localReads).toBeGreaterThan(0);
       // Without a saved order Home uses recent activity, which earlier checks can change.
       const at = await layout();
-      const [first, second] = rows.sort((a, b) => at.get(a)![0]!.y1 - at.get(b)![0]!.y1);
+      const ordered = [pip.id, marlow.id, "bot-otto"].sort(
+        (a, b) => at.get(a)![0]!.y1 - at.get(b)![0]!.y1,
+      );
+      const first = ordered[0]!;
+      const second = ordered[1]!;
       await steps("bot-order-local-menu", [
         { longPressOn: { id: second } },
         waitFor("Move up"),
@@ -3913,7 +3986,7 @@ describe("the iOS app", () => {
         );
     }
   });
-  it("on iPhone, a long bot name, a long pinned name and a long task title are whole in each row's and tile's accessible name, and at the largest text size each takes more than one line", async () => {
+  it("on iPhone, long names: a long bot name, a long pinned name and a long task title are whole in each row's and tile's accessible name, and at the largest text size each takes more than one line", async () => {
     const LONG_BOT = "Otto, the caretaker of the media box, the backups and the certificates";
     const LONG_PIN = "Pip, the planner of weekend trips, errands and dinners";
     const LONG_TITLE = "Disk almost full on the media box, and the backup drive is filling up too";
@@ -4014,12 +4087,12 @@ describe("the iOS app", () => {
       await shoot("long-tasks-largest");
       await steps("long-read-only-largest", [
         tap({ id: "back" }),
-        waitFor({ id: "conversation-tasks" }),
+        waitFor({ id: "chat-more" }),
         see({ id: "title-pill", text: lit(LONG_BOT) }),
         { swipe: { from: { id: "read-only-scroll" }, direction: "UP", duration: 400 } },
         still,
         see({ id: "read-only-ask", text: "Request access" }),
-        tap({ id: "conversation-tasks" }),
+        ...chatTasks(),
         waitFor({ id: "bot-tasks-otto" }),
       ]);
       await steps("long-home-largest", [
@@ -4044,7 +4117,7 @@ describe("the iOS app", () => {
       ]);
       const name = await heightOf("bot-name-otto", LONG_BOT);
       await steps("long-control-row", [
-        scrollTo({ id: `bot-name-${MAIN_BOT}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        scrollTo({ id: `bot-name-${MAIN_BOT}` }, "UP", LARGEST_TEXT_SCROLL_MS),
       ]);
       expect(name).toBeGreaterThan(1.8 * (await heightOf(`bot-name-${MAIN_BOT}`, "Jo")));
       await shoot("home-long-largest");
@@ -4577,8 +4650,8 @@ describe("the iOS app", () => {
         await openclaw(["devices", "approve", phone.requestId!, "--json"]);
         await steps("profile-before-admin", [
           waitFor({ id: `bot-${agentId}` }, 120_000),
-          ...tapUntilShown({ id: `bot-${agentId}` }, { id: "conversation-tasks" }, "Open Meadow"),
-          tap({ id: "conversation-tasks" }),
+          ...tapUntilShown({ id: `bot-${agentId}` }, { id: "chat-more" }, "Open Meadow"),
+          ...chatTasks(),
           tap({ id: "bot-name", text: name }),
           waitFor({ id: "profile-name", text: name }),
           notSee({ id: "profile-edit" }),
@@ -4986,8 +5059,8 @@ describe("the iOS app", () => {
       const phone = await pairWritingPhone(front.url);
       await steps("effort-profile", [
         waitFor({ id: `bot-${agentId}` }, 120_000),
-        ...tapUntilShown({ id: `bot-${agentId}` }, { id: "conversation-tasks" }, "Open Laurel"),
-        tap({ id: "conversation-tasks" }),
+        ...tapUntilShown({ id: `bot-${agentId}` }, { id: "chat-more" }, "Open Laurel"),
+        ...chatTasks(),
         tap({ id: "bot-name", text: name }),
         showModel,
         waitFor(value("Low")),
@@ -5437,7 +5510,7 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-115: on iPhone, tapping a PDF from chat or Task info opens the reader with file information and Close returns to its opener", async ({
+  it("F-115: on iPhone, tapping a PDF: chat and Task details open the reader with file information, and Close returns to its opener", async ({
     annotate,
   }) => {
     const own = await gatewayTask("pip", "Preview check");
@@ -5458,10 +5531,10 @@ describe("the iOS app", () => {
         waitFor({ id: "bot-pip" }, 120_000),
         // Just after pairing, a tap on a slow runner can land while Home is still settling and
         // not open the bot (#1437), so it is tapped again while its conversation hasn't come.
-        ...tapUntilShown({ id: "bot-pip" }, { id: "conversation-tasks" }, "open Pip", {
+        ...tapUntilShown({ id: "bot-pip" }, { id: "chat-more" }, "open Pip", {
           ms: 20_000,
         }),
-        tap({ id: "conversation-tasks" }),
+        ...chatTasks(),
         waitFor({ id: `task-${lit(own.key)}` }, 60_000),
         tap({ id: `task-${lit(own.key)}` }),
         waitFor({ id: "composer-field" }, 60_000),
@@ -5510,7 +5583,7 @@ describe("the iOS app", () => {
         waitFor(close),
         tap(close),
         waitFor(pdf, 30_000),
-        tap({ id: "title-pill" }),
+        ...chatAction("Task details"),
         waitFor({ id: "task-handed-over-files" }),
         scrollTo(pdf, "DOWN"),
         tap(pdf),
@@ -6894,7 +6967,7 @@ describe("the iOS app", () => {
     expect(sends).toHaveLength(2);
   });
 
-  it("F-059: on iPhone, a new task shows no context line until the gateway reports both counts, then its header shows the counts after each run", async ({
+  it("F-059: on iPhone, Task details shows context use when the gateway reports both counts after a run", async ({
     annotate,
   }) => {
     await firstRun("otto", annotate);
@@ -6928,8 +7001,15 @@ describe("the iOS app", () => {
         waitFor(heading),
         notSee({ id: "task-context" }),
         notSee("Context: .*"),
+        ...chatAction("Task details"),
+        waitFor({ id: "task-info" }),
+        notSee({ id: "task-context" }),
       ]);
       await shoot("task-context-empty");
+      await steps("context-empty-back", [
+        tap({ id: "back", text: "Back to chat" }),
+        waitFor({ id: "chat-more" }),
+      ]);
 
       for (const [name, message, reply] of [
         ["first", "Please reply in plain text.", "Here is a plain reply"],
@@ -6956,17 +7036,17 @@ describe("the iOS app", () => {
           return `Context: ${reported.totalTokensFresh === false ? "about " : ""}${used} of ${window} tokens`;
         });
         await annotate(`The gateway reported "${words}" after the ${name} run.`);
-        await answered(`context-${name}-header`, key, [
+        await answered(`context-${name}-details`, key, [
           waitGone({ id: "stop" }),
-          scrollTo(heading, "UP", TRANSCRIPT_SCROLL_MS),
-          // A row under the floating controls counts as visible to Maestro. Drag the
-          // transcript to its top to dismiss the keyboard and uncover the whole heading.
-          { swipe: { start: "50%,35%", end: "50%,70%", duration: 450 } },
-          still,
-          see(heading),
+          notSee({ id: "task-context" }),
+          ...chatAction("Task details"),
           waitFor({ id: "task-context", text: lit(words) }),
         ]);
         await shoot(`task-context-${name}`);
+        await steps(`context-${name}-back`, [
+          tap({ id: "back", text: "Back to chat" }),
+          waitFor({ id: "chat-more" }),
+        ]);
       }
     } finally {
       await front.close();
@@ -7020,7 +7100,7 @@ describe("the iOS app", () => {
         waitFor({ id: `task-${lit(key)}` }),
         tap({ id: `task-${lit(key)}` }),
         waitFor({ id: "title-pill" }),
-        tap({ id: "title-pill" }),
+        ...chatAction("Task details"),
         waitFor({ id: "task-model-row" }),
         tap({ id: "task-model-row" }),
         scrollTo(choice, "DOWN"),
@@ -7061,7 +7141,7 @@ describe("the iOS app", () => {
       waitFor({ id: "bot-tasks-otto" }, 20_000),
       tap({ id: `task-${lit(key)}` }),
       waitFor({ id: "title-pill" }, 60_000),
-      tap({ id: "title-pill" }),
+      ...chatAction("Task details"),
       waitFor({ id: "task-info-details" }),
       waitFor(file, 60_000),
       scrollTo({ text: "Read" }, "DOWN"),
@@ -7086,6 +7166,282 @@ describe("the iOS app", () => {
       waitFor({ id: "home" }),
     ]);
   });
+
+  it(
+    "F-660 F-661: on iPhone, Task Details signs in to the gateway computer, watches it and gives back control",
+    {
+      tags: ["host-desktop"],
+    },
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "clawtrate-ios-desktop-"));
+      onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+      const record = join(dir, "input.jsonl");
+      appendFileSync(record, "");
+      const inputs = () =>
+        readFileSync(record, "utf8")
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as DesktopInput);
+      const { gatewayPort } = instancePorts(openInstance(env.instance));
+      const port = gatewayPort + DESKTOP_PORT_OFFSET;
+      const admin = await operator("Clawtrate computer check", ["operator.admin"]);
+      onTestFinished(() => admin.close());
+      let upgradeId: string | undefined;
+      const writes: unknown[] = [];
+      const front = await protectedFront(gatewayPort, undefined, undefined, {
+        fromPhone(frame) {
+          if (frame.method === "config.patch")
+            writes.push(JSON.parse((frame.params as { raw: string }).raw));
+          if (frame.method === "device.scopes.waitUpgrade")
+            upgradeId = (frame.params as { requestId: string }).requestId;
+          return null;
+        },
+      });
+      onTestFinished(() => front.close());
+      // The password server takes the instance's reserved port. The account server gets its own.
+      let closeDesktop: (() => Promise<void>) | undefined;
+      onTestFinished(() => closeDesktop?.());
+
+      const state = (text: string) => ({ id: "phone-computer-state", text: lit(text) });
+      const row = (text: string) => ({ id: "phone-computer-open", text: `.*, ${lit(text)}` });
+      const watching = { id: "phone-computer-watching", selected: true };
+      const control = { id: "phone-computer-control" };
+      const controlling = { ...control, selected: true, enabled: true };
+      const back = { id: "phone-computer-back" };
+      const password = { id: "phone-computer-password" };
+      const name = { id: "phone-computer-name" };
+      const signIn = { pressKey: "Enter" };
+      const privateSteps = { discardArtifacts: true };
+      const info = [tap({ id: "title-pill" }), waitFor({ id: "task-info-details" })];
+      const backToChat = [tap({ id: "back", text: "Back to chat" }), waitFor({ id: "transcript" })];
+      const observerClosed = () =>
+        until("the phone's desktop observer to close", async () => front.desktopObservers() === 0);
+      const startDesktop = async (kind: "password" | "account", account = DESKTOP_ACCOUNT) => {
+        const desktop = await serveScriptedDesktop({
+          kind,
+          port: kind === "password" ? port : 0,
+          record,
+          account,
+        });
+        closeDesktop = desktop.close;
+        if (kind === "account") {
+          // OpenClaw caches the source's authentication type. A new port tells it this is a
+          // different desktop and makes it read the account fixture's authentication offer.
+          const before = await admin.request<{ hash: string }>("config.get", {});
+          await admin.request("config.patch", {
+            raw: JSON.stringify({ desktop: { host: { port: desktop.port } } }),
+            baseHash: before.hash,
+          });
+          await until("the gateway to apply the account desktop's port", async () => {
+            const current = await admin.request<{
+              appliedConfigHash: string;
+              configRevisionHash: string;
+              config: { desktop: { host: { port: number } } };
+            }>("config.get", {});
+            return (
+              current.config.desktop.host.port === desktop.port &&
+              current.appliedConfigHash === current.configRevisionHash
+            );
+          });
+        }
+        // Listening on TCP doesn't say the gateway completed its short RFB probe. On a busy
+        // runner it can time out with UNAVAILABLE even when the fixture is serving.
+        await until("the gateway to recognize the scripted desktop", async () => {
+          try {
+            const ticket = await admin.request<{ wsPath: string; auth: string }>(
+              "desktop.observe",
+              {
+                source: { kind: "host" },
+                control: false,
+              },
+            );
+            await admin.request("desktop.release", { wsPath: ticket.wsPath });
+            expect(kind).toBe("password");
+            expect(ticket.auth).toBe("vnc-password");
+            return true;
+          } catch (error) {
+            const refusal = error as { gatewayCode?: string; details?: { code?: string } };
+            if (refusal.gatewayCode === "UNAVAILABLE") return null;
+            if (kind === "account" && refusal.details?.code === "DESKTOP_CREDENTIALS_REQUIRED")
+              return true;
+            throw error;
+          }
+        });
+        return desktop.close;
+      };
+      const retryButton = { id: "phone-computer-retry" };
+      const retry = (shown: { id: string; text?: string }) =>
+        tapUntilShown(retryButton, shown, "Retry gateway computer", {
+          ms: 25_000,
+        });
+      // Put fixture credentials into the fields through the system pasteboard. The flow files,
+      // logs and screenshots carry none of the typed values.
+      const fill = async (
+        label: string,
+        field: { id: string },
+        value: string,
+        { before = [], after = [] }: { before?: Step[]; after?: Step[] } = {},
+      ) => {
+        setPasteboard("computer sign-in", value);
+        try {
+          await steps(
+            label,
+            [
+              ...before,
+              tap(field),
+              still,
+              { longPressOn: field },
+              waitFor("Paste", 15_000),
+              tap("Paste"),
+              ...after,
+            ],
+            privateSteps,
+          );
+        } finally {
+          setPasteboard("clear sign-in pasteboard", "");
+        }
+      };
+
+      const phone = await pairWritingPhone(front.url);
+      await steps("computer-access", [
+        waitFor({ id: "home" }, 120_000),
+        tap({ id: "settings-button" }),
+        waitFor({ id: "settings" }),
+        scrollTo({ id: "gateways-open" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "gateways-open" }),
+        waitFor({ id: "saved-gateway-0" }),
+        tap({ id: "saved-gateway-0" }),
+        tap(lit("Rename gateway…")),
+        typeInto("gateway-name-field", "Studio gateway"),
+        tap({ id: "gateway-name-save" }),
+        tap({ id: "gateways-back" }),
+        tap({ id: "settings-close" }),
+        waitFor({ id: "bot-otto" }, 120_000),
+        ...openBotTasks("otto"),
+        waitFor({ id: "bot-tasks-otto" }),
+        tap({ id: `task-${lit("agent:otto:disk-space")}` }),
+        waitFor({ id: "title-pill" }),
+        ...info,
+        waitFor(state("Needs full control")),
+        notSee({ id: "phone-computer-thumbnail" }),
+        tap({ id: "phone-computer-access-ask" }),
+      ]);
+      expect(writes).toEqual([]);
+      const requestId = await until(
+        "the phone waiting for approval of its desktop access",
+        async () => {
+          if (!upgradeId) return null;
+          const { pending } = await admin.request<{ pending: Device[] }>("device.pair.list", {});
+          return pending.find(
+            (request) =>
+              request.requestId === upgradeId &&
+              request.deviceId === phone.deviceId &&
+              request.scopes?.includes("operator.admin"),
+          )?.requestId;
+        },
+      );
+      await admin.request("device.pair.approve", { requestId });
+      await steps("computer-first-press", [
+        waitFor(row("Not set up"), 120_000),
+        tap(row("Not set up")),
+        waitFor(state("Can't reach it"), 120_000),
+      ]);
+      expect(writes).toEqual([{ desktop: { host: { enabled: true } } }]);
+      const { config } = await admin.request<{
+        config: { desktop: { host: { enabled: boolean; port: number } } };
+      }>("config.get", {});
+      expect(config.desktop.host).toMatchObject({ enabled: true, port });
+      const stopPassword = await startDesktop("password");
+      await steps("computer-retry", [...retry(password), notSee(name)]);
+      await fill("computer-refuses-password", password, "refused", {
+        after: [
+          signIn,
+          waitFor({ id: "phone-computer-refused" }),
+          see(password),
+          notSee(retryButton),
+        ],
+      });
+      await fill("computer-live-row", password, DESKTOP_ACCOUNT.password, {
+        after: [signIn, waitFor(row("Awake"), 120_000)],
+      });
+      expect(front.dropDesktopObservers()).toBe(1);
+      await steps("computer-retries-kept-password", [
+        waitFor(state("Can't reach it")),
+        ...retry(row("Awake")),
+        notSee(password),
+      ]);
+      expect(front.desktopObservers()).toBe(1);
+      await shoot("computer-row");
+
+      const click = { tapOn: { point: "50%,45%" } };
+      const before = inputs().length;
+      await steps("computer-watching", [
+        tap(row("Awake")),
+        waitFor(watching),
+        see({ ...control, enabled: true }),
+        click,
+      ]);
+      await shoot("computer-watching");
+      expect(inputs().slice(before)).toEqual([]);
+      await steps("computer-control", [
+        tap(control),
+        waitFor(controlling),
+        click,
+        tap(controlling),
+        { inputText: "a" },
+      ]);
+      await until("the desktop receiving a click and its release", async () => {
+        const pointer = inputs()
+          .slice(before)
+          .filter((event) => event.kind === "pointer");
+        const down = pointer.findIndex((event) => event.buttons === 1);
+        return down >= 0 && pointer.slice(down + 1).some((event) => event.buttons === 0);
+      });
+      await until("the desktop receiving the key and its release", async () => {
+        const events = inputs()
+          .slice(before)
+          .filter((event) => event.kind === "key");
+        return (
+          events.some((event) => event.keysym === 97 && event.down) &&
+          events.some((event) => event.keysym === 97 && !event.down)
+        );
+      });
+      const after = inputs().length;
+      await steps("computer-back-to-watching", [
+        tap(back),
+        waitFor(row("Awake")),
+        tap(row("Awake")),
+        waitFor(watching),
+        see({ ...control, enabled: true }),
+        click,
+        tap(back),
+        waitFor(row("Awake")),
+        ...backToChat,
+      ]);
+      await observerClosed();
+      expect(inputs()).toHaveLength(after);
+
+      await stopPassword();
+      const account = { ...DESKTOP_ACCOUNT, password: ["remote", "desktop"].join("-") };
+      await startDesktop("account", account);
+      await fill("computer-account-name", name, account.username, {
+        before: [...info, waitFor(name)],
+      });
+      await fill("computer-account-live", password, account.password, {
+        after: [
+          signIn,
+          waitFor(row("Awake"), 120_000),
+          tap(row("Awake")),
+          waitFor(watching),
+          tap(back),
+          waitFor(row("Awake")),
+          ...backToChat,
+        ],
+      });
+      await observerClosed();
+    },
+  );
 
   it("F-423 F-090 F-429: an exposed thought opens above its iPhone reply", async ({ annotate }) => {
     const { key } = await gatewayTask("otto", "Reasoning check");

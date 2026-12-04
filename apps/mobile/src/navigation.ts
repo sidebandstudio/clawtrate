@@ -16,6 +16,7 @@ export type ProfileRoute = GatewayStamp & {
   botId: string;
   page: "overview" | "usage" | "files";
   fromHome?: true;
+  fromChat?: Extract<Route, { name: "task" | "new" }>;
 };
 
 export type RoutinesRoute = {
@@ -95,7 +96,7 @@ export function back(route: Route): Route {
       return route.from === "search" || route.main ? HOME : { name: "bot", botId: route.botId };
     case "profile":
       if (route.page !== "overview") return { ...route, page: "overview" };
-      return route.fromHome ? HOME : { name: "bot", botId: route.botId };
+      return route.fromChat ?? (route.fromHome ? HOME : { name: "bot", botId: route.botId });
     case "routines":
       return route.id === null
         ? (route.profile ?? { name: "bot", botId: route.botId })
@@ -286,7 +287,12 @@ export function panesFor(
   const chat = route.name === "task" || route.name === "new";
   if (route.name === "routines" || route.name === "profile") {
     const profile = route.name === "profile" ? route : route.profile;
-    return { list: split ? (profile?.fromHome ? home : "bot") : null, chat: route.name };
+    const besideProfile = profile?.fromChat
+      ? panesFor(profile.fromChat, true, searching).list
+      : profile?.fromHome
+        ? home
+        : "bot";
+    return { list: split ? besideProfile : null, chat: route.name };
   }
   if (!split) return chat ? { list: null, chat: "task" } : { list, chat: null };
   return { list, chat: chat ? "task" : "none" };
