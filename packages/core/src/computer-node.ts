@@ -246,15 +246,23 @@ export type Display = {
   sourceHeight: number;
 };
 
-/** The screenshot's size for a reference width: the source's, narrowed to `refWidth`. */
+/**
+ * The screenshot's size for a reference width: the source's, its longest edge fitted within
+ * `refWidth`, as OpenClaw's own Mac provider sizes it and its image sanitizer delivers it (a
+ * picture within `refWidth` on both axes, which never exceeds the sanitizer's limit, goes to the
+ * model unchanged). Coordinates are mapped against this same size.
+ */
 export function capturedSize(
   display: Display,
   refWidth: number,
 ): { width: number; height: number } {
-  if (display.sourceWidth <= refWidth)
-    return { width: display.sourceWidth, height: display.sourceHeight };
-  const height = Math.max(1, Math.round((display.sourceHeight * refWidth) / display.sourceWidth));
-  return { width: refWidth, height };
+  const longest = Math.max(display.sourceWidth, display.sourceHeight);
+  if (longest <= refWidth) return { width: display.sourceWidth, height: display.sourceHeight };
+  const scale = refWidth / longest;
+  return {
+    width: Math.max(1, Math.round(display.sourceWidth * scale)),
+    height: Math.max(1, Math.round(display.sourceHeight * scale)),
+  };
 }
 
 /** Binds a screenshot to the display's identity, geometry and reference width. */

@@ -6,6 +6,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { crc32, deflateSync } from "node:zlib";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   COMPUTER_ACTIONS,
@@ -60,7 +61,18 @@ async function chunk(
   return { text, named };
 }
 
+type Images = {
+  sanitizeContentBlocksImages: (
+    blocks: { type: string; data?: string; mimeType?: string }[],
+    label: string,
+    opts: { maxDimensionPx: number },
+  ) => Promise<{ type: string; data?: string }[]>;
+  convertImageToJpeg: (buffer: Buffer) => Promise<Buffer>;
+  readImageMetadataFromHeader: (buffer: Buffer) => { width: number; height: number } | null;
+};
+
 let contract: Contract;
+let images: Images;
 let registration: string;
 let tool: string;
 
@@ -68,6 +80,10 @@ beforeAll(async () => {
   const dist = openclawDist();
   contract = (await chunk(dist, /^computer-use-contract-.*\.mjs$/)).named as unknown as Contract;
   registration = (await chunk(dist, /^computer-use-[A-Za-z0-9_-]{8}\.mjs$/)).text;
+  images = {
+    ...(await chunk(dist, /^tool-images-[A-Za-z0-9_-]{8}\.mjs$/)).named,
+    ...(await chunk(dist, /^image-ops-[A-Za-z0-9_-]{8}\.mjs$/)).named,
+  } as unknown as Images;
   tool = readFileSync(
     join(
       dist,
@@ -179,6 +195,100 @@ describe("what it accepts", () => {
       await computer.close();
     }
   });
+});
+
+/** A blank picture as a PNG, from zlib alone: OpenClaw's own processor makes the JPEG. */
+function blankPng(width: number, height: number): Buffer {
+  const chunkOf = (type: string, data: Buffer) => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, crc]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 2, 0, 0, 0], 8);
+  const row = Buffer.alloc(1 + width * 3, 0x60);
+  row[0] = 0;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunkOf("IHDR", header),
+    chunkOf("IDAT", deflateSync(Buffer.concat(Array.from({ length: height }, () => row)))),
+    chunkOf("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+describe("where a click on the delivered picture lands", () => {
+  // OpenClaw's tool asks for `maxWidth: refWidth` and its own sanitizer then fits the picture
+  // within refWidth on both axes (resolveReferenceWidth: at most its 1200 px default).
+  const REF = 1200;
+  const TALL: Display = {
+    id: 4,
+    x: 0,
+    y: 0,
+    width: 1080,
+    height: 1920,
+    sourceWidth: 2160,
+    sourceHeight: 3840,
+  };
+  const WIDE: Display = {
+    id: 5,
+    x: -3440,
+    y: 0,
+    width: 3440,
+    height: 1440,
+    sourceWidth: 3440,
+    sourceHeight: 1440,
+  };
+
+  for (const [name, display] of [
+    ["tall", TALL],
+    ["wide", WIDE],
+  ] as const) {
+    it(`is the display's own corner on a ${name} display`, async () => {
+      const posts: HandEvent[] = [];
+      const computer = new ThisComputer({
+        hands: stillHands([display], posts),
+        ownPids: () => [1],
+      });
+      try {
+        const shot = await computer.snapshot(
+          JSON.stringify({ executionId: EXECUTION, maxWidth: REF }),
+          null,
+        );
+        const jpeg = await images.convertImageToJpeg(blankPng(shot.width, shot.height));
+        const [delivered] = await images.sanitizeContentBlocksImages(
+          [{ type: "image", data: jpeg.toString("base64"), mimeType: "image/jpeg" }],
+          "computer:screenshot",
+          { maxDimensionPx: REF },
+        );
+        const size = images.readImageMetadataFromHeader(Buffer.from(delivered!.data!, "base64"))!;
+        // What the model sees is the frame the node issued, so the node maps the same pixels.
+        expect(size).toEqual({ width: shot.width, height: shot.height });
+        await computer.act(
+          JSON.stringify({
+            action: "mouse_move",
+            executionId: EXECUTION,
+            x: size.width - 1,
+            y: size.height - 1,
+            refWidth: REF,
+            displayFrameId: shot.displayFrameId,
+          }),
+          null,
+        );
+        const moved = posts.at(-1) as { x: number; y: number };
+        expect(moved.x).toBeGreaterThan(display.x + display.width - 4);
+        expect(moved.y).toBeGreaterThan(display.y + display.height - 4);
+        expect(moved.x).toBeLessThan(display.x + display.width);
+        expect(moved.y).toBeLessThan(display.y + display.height);
+      } finally {
+        await computer.close();
+      }
+    });
+  }
 });
 
 describe("what it answers", () => {

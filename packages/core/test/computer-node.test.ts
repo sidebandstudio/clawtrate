@@ -5,11 +5,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { toBase64, utf8Bytes } from "../src/bytes.ts";
 import {
+  capturedSize,
   ComputerRefusal,
   frameId,
   MAX_STOPPED_USES,
   setupCodeToken,
   ThisComputer,
+  toGlobal,
   type ComputerUse,
   type Display,
   type HandEvent,
@@ -352,6 +354,23 @@ describe("a missing permission", () => {
 });
 
 describe("the frame and geometry checks", () => {
+  it("fits the picture's longest edge to the reference width, so a tall display maps true", () => {
+    const tall: Display = {
+      id: 3,
+      x: 0,
+      y: 0,
+      width: 1080,
+      height: 1920,
+      sourceWidth: 1080,
+      sourceHeight: 1920,
+    };
+    expect(capturedSize(tall, 1200)).toEqual({ width: 675, height: 1200 });
+    expect(capturedSize(DISPLAY, 1200)).toEqual({ width: 1200, height: 750 });
+    // The bottom-right pixel of the delivered tall picture is the display's bottom-right corner.
+    expect(toGlobal(tall, 1200, 674, 1199)).toEqual({ x: 1078.4, y: 1918.4 });
+    expect(toGlobal(DISPLAY, REF, 600, 375)).toEqual({ x: 720, y: 450 });
+  });
+
   it("refuses a stale frame and a point far outside", async () => {
     const h = hands();
     const c = computer(h);
