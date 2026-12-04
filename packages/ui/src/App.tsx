@@ -12,6 +12,7 @@ import { ThisComputerStage } from "./this-computer.ts";
 import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
 import { GetHelp, HelpProvider } from "./GetHelp.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton } from "./TitleBar.tsx";
+import { Restarting } from "./Restarting.tsx";
 
 /**
  * Touch sizes when the primary pointer is coarse, and reduced motion when the
@@ -169,6 +170,8 @@ export function App({
             />
           )}
           <UpdateAnnouncer reading={updated} />
+          {(updated.snapshot?.state.kind === "preparing" ||
+            updated.snapshot?.state.kind === "handing-off") && <Restarting state={state} />}
           {helpOpen && (
             <GetHelp
               key={

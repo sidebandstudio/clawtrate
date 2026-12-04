@@ -48,6 +48,9 @@ export interface UpdateServiceOptions {
   loopbackHttpForTests?: LoopbackHttpForTests;
 }
 
+/** How often the app checks by itself, after the check at launch. */
+export const QUIET_CHECK_EVERY_MS = 60 * 60 * 1000;
+
 function idleCapability(installer?: UpdateInstaller): DesktopUpdateSnapshot["install"] {
   const reason = installer ? (installer.unavailable ?? "no-verified-download") : "build-not-signed";
   return { kind: "unavailable-in-this-build", reason };
@@ -84,6 +87,9 @@ export class DesktopUpdateService {
   private switching = false;
   private closed = false;
   private nativeSubmitted = false;
+  /** The download under way was started by the app itself (background downloads). */
+  private downloadingInBackground = false;
+  private quietChecks: ReturnType<typeof setInterval> | null = null;
   /** The attempt handed off in this run, and when the app was asked to quit for it. */
   private handoff: { time: string; quitAskedAt: number | null } | null = null;
   private readonly shutdownSignal = new AbortController();
@@ -112,6 +118,7 @@ export class DesktopUpdateService {
     let lastCheck: DesktopUpdateSnapshot["lastCheck"] = null;
     let preferenceIssue: DesktopUpdateSnapshot["preferenceIssue"] = null;
     let lastAttempt: DesktopUpdateSnapshot["lastAttempt"] = null;
+    let backgroundDownload = false;
     try {
       const stored = await options.store.readPreferences?.();
       if (stored?.invalid.size)
@@ -120,6 +127,9 @@ export class DesktopUpdateService {
           : "preferences-not-read";
       const saved = stored ? stored.prefs.selectedTrack : await options.store.get("selectedTrack");
       selectedTrack = tracks.find((t) => t.track === saved)?.track ?? selectedTrack;
+      backgroundDownload = stored
+        ? stored.prefs.backgroundDownload === true
+        : (await options.store.get("backgroundDownload").catch(() => null)) === "true";
       if (stored) lastCheck = stored.prefs.lastCheck ?? null;
       else {
         // A bad last check must not hide the attempt read below.
@@ -168,6 +178,7 @@ export class DesktopUpdateService {
       },
       install: idleCapability(options.installer),
       lastAttempt,
+      ...(backgroundDownload && { backgroundDownload: true }),
       ...buildFacts(options),
     });
   }
@@ -280,6 +291,16 @@ export class DesktopUpdateService {
     }
   }
 
+  /** The same state and install with a new fact beside them, such as the last check's time. */
+  private republish() {
+    this.snapshot = this.withNotes({ ...this.snapshot, revision: this.snapshot.revision + 1 });
+    try {
+      this.options.changed(this.snapshot);
+    } catch {
+      // A closing renderer cannot change what the service holds.
+    }
+  }
+
   /** The installer's record of why an inspection failed, for that refusal only. */
   private failureFor(reason: string): { failure?: UpdateInspectionFailure } {
     const failure = reason === "inspection-failed" && this.options.installer?.inspectionFailure;
@@ -364,6 +385,7 @@ export class DesktopUpdateService {
   shutdown(): void {
     if (this.closed) return;
     this.closed = true;
+    if (this.quietChecks) clearInterval(this.quietChecks);
     this.pendingInstall = null;
     this.shutdownSignal.abort();
     this.retireFile();
@@ -430,6 +452,176 @@ export class DesktopUpdateService {
     return work;
   }
 
+  /** An engine for one offer. It reports progress only while it is the service's own. */
+  private newEngine(
+    offerId: string,
+    track: UpdateTrack,
+    runningVersion: string,
+    onFeedRead: () => void,
+  ): UpdateEngine {
+    const engine: UpdateEngine = new UpdateEngine({
+      offerId,
+      currentVersion: runningVersion,
+      track,
+      feedAddress: this.options.feeds[track],
+      buildReleaseDate: this.options.releaseDate,
+      downloadDir: join(this.options.downloadDir, offerId),
+      platform: this.options.platform,
+      arch: this.options.arch,
+      ...(this.options.loopbackHttpForTests && {
+        loopbackHttpForTests: this.options.loopbackHttpForTests,
+      }),
+      onFeedRead,
+      onState: (state) => {
+        if (this.engine !== engine) return;
+        if (state.kind === "downloading" && state.received !== 0)
+          this.publish({
+            kind: "downloading",
+            version: state.version,
+            received: state.received,
+            expected: state.total,
+            ...(state.step && { step: state.step }),
+            ...(this.downloadingInBackground && { background: true }),
+          });
+      },
+    });
+    return engine;
+  }
+
+  /** One write to the preferences file at a time: each replaces the whole file. */
+  private writes: Promise<unknown> = Promise.resolve();
+  private write(key: string, value: string): Promise<void> {
+    const write = this.writes.then(() => this.options.store.set(key, value));
+    this.writes = write.catch(() => {});
+    return write;
+  }
+
+  private async saveCheck(lastCheck: NonNullable<DesktopUpdateSnapshot["lastCheck"]>) {
+    try {
+      await this.write("lastCheck", JSON.stringify(lastCheck));
+      if (!this.closed) this.clearIssue("last-check-not-saved");
+    } catch {
+      if (!this.closed && this.snapshot.lastCheck === lastCheck)
+        this.snapshot = { ...this.snapshot, preferenceIssue: "last-check-not-saved" };
+    }
+  }
+
+  /** Main only: a quiet check now and then every hour, until the service shuts down. */
+  checkHourly(): void {
+    if (this.closed || this.quietChecks) return;
+    void this.checkQuietly();
+    this.quietChecks = setInterval(() => void this.checkQuietly(), QUIET_CHECK_EVERY_MS);
+    this.quietChecks.unref?.();
+  }
+
+  /**
+   * The check the app makes by itself. It reads the feed without showing Checking, and a
+   * failure changes nothing. It changes the screen only when there was nothing to show yet or
+   * when the feed offers a newer build than the one shown: that build then replaces it, and an
+   * older download is dropped, so Restart never installs a build that is no longer the newest.
+   * Nothing downloads unless background downloads are on.
+   */
+  async checkQuietly(): Promise<void> {
+    const before = this.snapshot;
+    const current = this.engine;
+    const { runningVersion, selectedTrack, state } = before;
+    if (this.closed || this.restarting || this.switching || this.work) return;
+    if (
+      !selectedTrack ||
+      !runningVersion ||
+      unavailable(this.options, runningVersion, selectedTrack)
+    )
+      return;
+    if (state.kind === "checking" || state.kind === "downloading") return;
+    const offerId = selectedTrack + "-" + randomUUID();
+    let checkedAt: string | null = null;
+    const engine = this.newEngine(offerId, selectedTrack, runningVersion, () => {
+      checkedAt = new Date().toISOString();
+    });
+    const result = await engine.check().catch(() => null);
+    // Anything that happened meanwhile, a press included, wins over what this read found.
+    if (
+      this.closed ||
+      this.engine !== current ||
+      this.snapshot.revision !== before.revision ||
+      this.restarting ||
+      this.switching ||
+      this.work
+    ) {
+      engine.cancel();
+      return;
+    }
+    if (checkedAt) {
+      const lastCheck = { track: selectedTrack, readAt: checkedAt };
+      this.snapshot = { ...this.snapshot, lastCheck };
+      void this.saveCheck(lastCheck);
+    }
+    const blank =
+      state.kind === "not-checked" || state.kind === "nothing-newer" || state.kind === "failed";
+    const newer =
+      result?.kind === "available" &&
+      (blank || !("version" in state) || result.version !== state.version);
+    if (!newer && !(blank && result?.kind === "up-to-date")) {
+      engine.cancel();
+      if (checkedAt) this.republish();
+      return;
+    }
+    this.retireFile();
+    current?.cancel();
+    this.engine = engine;
+    this.notes = null;
+    const feed = checkFeedAddress(
+      this.options.feeds[selectedTrack],
+      this.options.loopbackHttpForTests,
+    );
+    if (feed.ok) void this.readNotes(engine, selectedTrack, feed.url, runningVersion);
+    if (result.kind !== "available") {
+      this.publish({ kind: "nothing-newer" });
+      return;
+    }
+    const offered: DesktopUpdateState = {
+      kind: "offered",
+      version: result.version,
+      releaseDate: result.releaseDate,
+      offerId,
+    };
+    // The older download goes before anything else may start: no Download until it is gone.
+    await this.runWork(
+      engine,
+      offered,
+      async () => {
+        try {
+          await this.clearDownloads();
+        } catch {
+          if (this.engine === engine)
+            this.snapshot = { ...this.snapshot, preferenceIssue: "update-folder-unavailable" };
+        }
+        return undefined;
+      },
+      offered,
+    );
+    if (this.snapshot.backgroundDownload && this.engine === engine)
+      await this.download(offerId, true);
+  }
+
+  /** Whether a newer build the app finds by itself downloads without a press. */
+  async setBackgroundDownload(on: unknown): Promise<DesktopUpdateReply> {
+    if (this.closed || typeof on !== "boolean") return this.reply("invalid");
+    try {
+      await this.write("backgroundDownload", String(on));
+    } catch {
+      return this.reply("invalid");
+    }
+    if (this.closed) return this.reply("superseded");
+    const rest = { ...this.snapshot };
+    delete rest.backgroundDownload;
+    this.snapshot = on ? { ...rest, backgroundDownload: true } : rest;
+    this.republish();
+    const { state } = this.snapshot;
+    if (on && state.kind === "offered") void this.download(state.offerId, true);
+    return this.reply("accepted");
+  }
+
   async check(expectedTrack: unknown, expectedRevision: unknown): Promise<DesktopUpdateReply> {
     if (this.closed) return this.reply("invalid");
     if (this.restarting || this.switching || this.work) return this.reply("busy");
@@ -450,32 +642,8 @@ export class DesktopUpdateService {
     this.engine?.cancel();
     const offerId = selectedTrack + "-" + randomUUID();
     let checkedAt: string | null = null;
-    const engine: UpdateEngine = new UpdateEngine({
-      offerId,
-      currentVersion: runningVersion,
-      track: selectedTrack,
-      feedAddress: this.options.feeds[selectedTrack],
-      buildReleaseDate: this.options.releaseDate,
-      downloadDir: join(this.options.downloadDir, offerId),
-      platform: this.options.platform,
-      arch: this.options.arch,
-      ...(this.options.loopbackHttpForTests && {
-        loopbackHttpForTests: this.options.loopbackHttpForTests,
-      }),
-      onFeedRead: () => {
-        if (this.engine === engine) checkedAt = new Date().toISOString();
-      },
-      onState: (state) => {
-        if (this.engine !== engine) return;
-        if (state.kind === "downloading" && state.received !== 0)
-          this.publish({
-            kind: "downloading",
-            version: state.version,
-            received: state.received,
-            expected: state.total,
-            ...(state.step && { step: state.step }),
-          });
-      },
+    const engine: UpdateEngine = this.newEngine(offerId, selectedTrack, runningVersion, () => {
+      if (this.engine === engine) checkedAt = new Date().toISOString();
     });
     this.engine = engine;
     this.notes = null;
@@ -508,13 +676,7 @@ export class DesktopUpdateService {
         if (lastCheck) {
           this.snapshot = { ...this.snapshot, lastCheck };
           this.publish(this.snapshot.state);
-          try {
-            await this.options.store.set("lastCheck", JSON.stringify(lastCheck));
-            if (!this.closed) this.clearIssue("last-check-not-saved");
-          } catch {
-            if (!this.closed && this.snapshot.lastCheck === lastCheck)
-              this.snapshot = { ...this.snapshot, preferenceIssue: "last-check-not-saved" };
-          }
+          await this.saveCheck(lastCheck);
         }
         switch (result.kind) {
           case "available":
@@ -538,7 +700,8 @@ export class DesktopUpdateService {
     return this.reply("accepted");
   }
 
-  async download(id: unknown): Promise<DesktopUpdateReply> {
+  /** `background`: started by the app itself, never by the renderer's request. */
+  async download(id: unknown, background = false): Promise<DesktopUpdateReply> {
     const { state } = this.snapshot;
     const engine = this.engine;
     if (this.closed) return this.reply("invalid");
@@ -554,9 +717,16 @@ export class DesktopUpdateService {
       retry: "check",
       lastOffer: { version: state.version, releaseDate: state.releaseDate },
     });
+    this.downloadingInBackground = background;
     await this.runWork(
       engine,
-      { kind: "downloading", version: state.version, received: 0, expected },
+      {
+        kind: "downloading",
+        version: state.version,
+        received: 0,
+        expected,
+        ...(background && { background: true }),
+      },
       async () => {
         if (this.engine !== engine) return;
         try {

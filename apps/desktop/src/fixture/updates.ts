@@ -273,6 +273,13 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
       publish({ state: { kind: "preparing", version: snapshot.state.version, offerId: id } });
       return reply("accepted");
     },
+    setBackgroundDownload: async (on) => {
+      const rest = { ...snapshot };
+      delete rest.backgroundDownload;
+      snapshot = on ? { ...rest, backgroundDownload: true } : rest;
+      publish({});
+      return reply("accepted");
+    },
     download: async (id) => {
       if (snapshot.pendingTrack) return reply("busy");
       if (snapshot.state.kind !== "offered" || snapshot.state.offerId !== id) return reply("stale");

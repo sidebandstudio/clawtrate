@@ -160,6 +160,80 @@
   animation: none;
 }
 
+/* The update's panel, under the button: it fades and settles in, and out the same way. */
+.update-panel {
+  position: fixed;
+  inset: auto;
+  top: calc(anchor(bottom) + 8px);
+  left: anchor(left);
+  position-try-fallbacks: flip-inline;
+  width: min(320px, calc(100vw - 24px));
+  margin: 0;
+  padding: 16px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
+  opacity: 0;
+  transform: translateY(-4px);
+  transition:
+    opacity var(--dur-quick) var(--ease-out),
+    transform var(--dur-quick) var(--ease-out),
+    overlay var(--dur-quick) allow-discrete,
+    display var(--dur-quick) allow-discrete;
+}
+
+.update-panel:popover-open {
+  opacity: 1;
+  transform: none;
+}
+
+@starting-style {
+  .update-panel:popover-open {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.update-panel h2 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+}
+
+.update-panel-behind {
+  margin: 2px 0 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.update-panel-lines {
+  margin: 12px 0 0;
+  padding-left: 18px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.update-panel-lines li + li {
+  margin-top: 4px;
+}
+
+.update-panel-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.update-panel-keep {
+  flex: 1;
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
 /* The one-pane form: a round button the size of the rail's others. */
 .update-button[data-shape="round"] {
   justify-content: center;

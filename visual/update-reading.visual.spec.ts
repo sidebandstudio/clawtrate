@@ -97,6 +97,7 @@ test("F-231 F-030: Settings and the sidebar keep the latest revision across reop
           restart: (id) => send("restart " + id),
           download: (id) => send("download " + id),
           chooseTrack: (track) => send("choose " + track),
+          setBackgroundDownload: (on) => send("background " + on),
         };
       },
     });

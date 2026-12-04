@@ -186,3 +186,12 @@ export function restartWaitingMessages(
     );
   return warnings.join(" ");
 }
+
+/**
+ * The line that says the bots go on while Clawtrate restarts: they run on the gateway, not in
+ * the app. The one place that decides whether it shows, beside Restart and on the restarting
+ * screen; a bot that runs through the app itself would pause, and the line would leave.
+ */
+export function keepWorkingLine(): string | null {
+  return "Your bots keep working while Clawtrate updates.";
+}

@@ -293,6 +293,7 @@ export function Updates({
   check,
   download,
   restart,
+  setBackgroundDownload,
   waitingMessages = "",
 }: ReturnType<typeof useDesktopUpdateSnapshot> & { waitingMessages?: string }) {
   const [confirmId, setConfirmId] = useState<string | null>(null);
@@ -433,6 +434,19 @@ export function Updates({
             </label>
           ))}
         </fieldset>
+      )}
+      {source && (
+        <div className="b-field background-download">
+          <span id="background-download-label">Download updates in the background</span>
+          <button
+            type="button"
+            className="b-switch"
+            role="switch"
+            aria-checked={s.backgroundDownload === true}
+            aria-labelledby="background-download-label"
+            onClick={() => void setBackgroundDownload(s.backgroundDownload !== true)}
+          />
+        </div>
       )}
       {saving && <p className="b-hint">{saving}</p>}
       {!pending &&
