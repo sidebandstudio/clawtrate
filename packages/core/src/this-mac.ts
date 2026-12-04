@@ -177,6 +177,9 @@ export function isThisMacNote(words: string): boolean {
  */
 export const thisMacSetUpKey = (gateway: string) => `thisMac:setUp:${encodeURIComponent(gateway)}`;
 
+/** The gateways a run keeps the person's yes for in memory; the oldest goes past this. */
+export const MAX_WANTED_GATEWAYS = 16;
+
 /** A pairing refused for this long is not retried by itself. */
 const NODE_START_MS = 30_000;
 
@@ -232,6 +235,16 @@ export class ThisMac {
     this.ctx.note?.(words);
   }
 
+  /** The person's yes for a gateway, the newest last, at most `MAX_WANTED_GATEWAYS`. */
+  private want(gateway: string): void {
+    this.wanted.delete(gateway);
+    this.wanted.add(gateway);
+    for (const oldest of this.wanted) {
+      if (this.wanted.size <= MAX_WANTED_GATEWAYS) break;
+      this.wanted.delete(oldest);
+    }
+  }
+
   /** How the person's yes for a gateway is kept: by its id, else its address. */
   private gatewayOf(url: string): string {
     return this.ctx.gatewayId?.() ?? url;
@@ -264,7 +277,7 @@ export class ThisMac {
       if (this.wanted.has(gateway)) this.note("the helper did not answer");
       return this.patch({ status: "unavailable", bot: null });
     }
-    if ((await this.ctx.storage.get(thisMacSetUpKey(gateway))) === "1") this.wanted.add(gateway);
+    if ((await this.ctx.storage.get(thisMacSetUpKey(gateway))) === "1") this.want(gateway);
     if (turn !== this.turn) return;
     // A set-up this gateway refused stays "Couldn't set up" until its press.
     if (!this.wanted.has(gateway))
@@ -298,7 +311,7 @@ export class ThisMac {
       case "off":
       case "failed":
         this.note("the row's press starts the set-up");
-        this.wanted.add(this.gatewayOf(url));
+        this.want(this.gatewayOf(url));
         this.patch({ status: "setting-up" });
         if (pane.status === "failed") await this.ctx.host.signer.reset();
         break;

@@ -27,7 +27,7 @@ export function helperHands(path: string, args: string[] = []): HelperHands {
   /** Each process's own waiting calls: one that ends fails its own, never a newer one's. */
   const waitingOn = new WeakMap<ChildProcess, Waiting>();
 
-  const started = () => {
+  function started(): ChildProcess {
     if (child) return child;
     const made = spawn(path, args, { stdio: ["pipe", "pipe", "ignore"] });
     const pending: Waiting = new Map();
@@ -63,7 +63,7 @@ export function helperHands(path: string, args: string[] = []): HelperHands {
     });
     child = made;
     return made;
-  };
+  }
   const call = <T>(op: string, fields: Record<string, unknown> = {}): Promise<T> =>
     new Promise<T>((resolve, reject) => {
       const id = next++;

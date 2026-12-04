@@ -656,7 +656,7 @@ describe("one setup code for one set-up (review A2)", () => {
     await vi.waitFor(() => expect(w.ctx.nodeCode).toHaveBeenCalledTimes(1));
     const again = mac.refresh(); // the app brought to the front meanwhile
     // Long enough for that read to reach its own pairing, were it to start one.
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 20));
     give("code");
     await Promise.all([pressed, again]);
     expect(w.ctx.nodeCode).toHaveBeenCalledTimes(1);
